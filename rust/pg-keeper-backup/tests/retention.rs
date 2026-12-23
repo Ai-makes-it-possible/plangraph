@@ -95,6 +95,30 @@ fn a_dump_without_the_restore_test_is_never_counted_and_can_be_tested_by_hand() 
 }
 
 #[test]
+fn an_untested_dump_under_a_plain_name_neither_counts_nor_goes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let tested = names::dump_name(19200, NOW - 3_600);
+    let untested = names::dump_name(19201, NOW);
+    let mut ledger = String::new();
+    for (name, verified) in [(&tested, "yes"), (&untested, "skipped")] {
+        std::fs::write(tmp.path().join(name), "old").unwrap();
+        ledger += &format!(
+            "{} seq=1 size=3 sha256=0 verified={verified} file={name}\n",
+            names::stamp(NOW)
+        );
+    }
+    let path = tmp.path().join("keeper-schema-ledger.txt");
+    std::fs::write(&path, ledger).unwrap();
+    assert!(retention::prune(tmp.path(), 14).unwrap().is_empty());
+    assert!(tmp.path().join(&tested).exists() && tmp.path().join(&untested).exists());
+    // a ledger that cannot be read is not an empty one
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    assert!(retention::prune(tmp.path(), 14).is_err());
+    assert!(tmp.path().join(&tested).exists());
+}
+
+#[test]
 fn two_runs_that_prune_at_once_both_succeed() {
     for _ in 0..5 {
         let tmp = tempfile::tempdir().unwrap();

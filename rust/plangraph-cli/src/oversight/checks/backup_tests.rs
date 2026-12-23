@@ -196,12 +196,35 @@ fn a_missing_folder_alarms_at_once_and_so_does_one_without_a_verified_dump() {
     world.file(&format!("{FOLDER}/{fresh}"), "");
     let folder = world.home.path().join(FOLDER).join(&fresh);
     world.probe.files.get_mut(&folder).unwrap().0.file = false;
+    let gone = names::dump_name(19200, (NOW - 31 * 24 * HOUR - 60) as u64);
     world.file(
         LEDGER,
-        &format!("{old} seq=19200 size=4 sha256=0 verified=yes file=gone\n"),
+        &format!("{old} seq=19200 size=4 sha256=0 verified=yes file={gone}\n"),
     );
     let seen = world.check(Value::Null, NOW);
-    assert_eq!(subjects(&seen), ["_keeper", "_restore-test", "compact"]);
+    assert_eq!(subjects(&seen), ["_keeper", "restore", "compact"]);
+}
+
+#[test]
+fn an_untested_dump_under_a_plain_name_does_not_count_as_fresh() {
+    let mut world = World::new();
+    world.all(HOUR);
+    world.local(27 * HOUR);
+    let tested = names::dump_name(19200, (NOW - 27 * HOUR) as u64);
+    let plain = names::dump_name(19200, (NOW - HOUR) as u64);
+    world.file(&format!("{FOLDER}/{plain}"), "dump");
+    // without a record it counts
+    assert!(subjects(&world.check(Value::Null, NOW)).is_empty());
+    let line = |verified: &str, file: &str| {
+        let stamp = names::stamp((NOW - HOUR) as u64);
+        format!("{stamp} seq=19200 size=4 sha256=0 verified={verified} file={file}\n")
+    };
+    let ledger = line("yes", &tested) + &line("skipped", &plain);
+    world.file(LEDGER, &ledger);
+    assert_eq!(subjects(&world.check(Value::Null, NOW)), ["_keeper"]);
+    // the last record of the file is the one that says
+    world.file(LEDGER, &(ledger + &line("yes", &plain)));
+    assert!(subjects(&world.check(Value::Null, NOW)).is_empty());
 }
 
 #[test]
@@ -234,16 +257,28 @@ fn an_unreadable_registry_hides_no_place_and_known_hosts_keep_their_count() {
 }
 
 #[test]
+fn a_ledger_that_cannot_be_read_for_a_moment_is_not_an_empty_one() {
+    let mut world = World::new();
+    world.all(HOUR);
+    let first = world.check(Value::Null, NOW);
+    assert!(subjects(&first).is_empty(), "{:?}", first.signals);
+    world.probe.reads_fail = true;
+    let next = world.check(first.data, NOW + HOUR);
+    assert!(subjects(&next).is_empty(), "{:?}", next.signals);
+    assert_eq!(next.data["_restore-test"]["read_at"], NOW);
+}
+
+#[test]
 fn an_unreadable_ledger_keeps_its_alarm_and_lets_a_recovered_host_clear() {
     let mut world = World::new();
     world.all(HOUR);
     world.remote("compact", 30 * HOUR);
     world.file(LEDGER, "");
     let first = world.check(Value::Null, NOW);
-    assert_eq!(subjects(&first), ["_restore-test", "compact"]);
+    assert_eq!(subjects(&first), ["restore", "compact"]);
     world.probe.reads_fail = true;
     world.remote("compact", HOUR);
     let next = world.check(first.data, NOW + HOUR);
-    assert_eq!(subjects(&next), ["_restore-test"]);
+    assert_eq!(subjects(&next), ["restore"]);
     assert!(next.complete);
 }

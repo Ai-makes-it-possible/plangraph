@@ -4,7 +4,7 @@
 //! this run's copy has retention run on it. A host that fails is named in the ledger and
 //! never fails the dump.
 
-use crate::{ledger, retention};
+use crate::{ledger, names, retention};
 use pg_worker_core::host_command::{capture, ssh};
 use pg_worker_core::hosts::{HostEntry, HostRegistry, Os};
 use std::io;
@@ -115,15 +115,24 @@ fn scp_target(route: &str, path: &str) -> String {
 /// interrupted run left there more than a day ago are removed first.
 fn send(place: &Place, source: &Path, file: &str, sha256: &str) -> Result<(), String> {
     let Place { route, dir } = place;
-    remote(
+    let old = remote(
         route,
         &format!(
             "umask 077 && mkdir -p -- {dir} && chmod 700 -- {dir} && \
-             {{ find {dir}/ -maxdepth 1 -type f -name '.keeper-schema-seq*.dump.*.part' \
-             -mmin +1440 -delete || true; }}"
+             {{ find {dir}/ -maxdepth 1 -type f -name '.keeper-schema-seq*.part' \
+             -mmin +1440 -printf '%f\\n' || true; }}"
         ),
     )?;
-    let part = format!("{dir}/.{file}.{}.part", std::process::id());
+    let old: Vec<String> = old
+        .lines()
+        .filter(|name| names::is_part(name))
+        .map(|name| format!("{dir}/{name}"))
+        .collect();
+    if !old.is_empty() {
+        // A leftover that stays is no reason to lose this run's copy.
+        let _ = remote(route, &format!("rm -f -- {}", old.join(" ")));
+    }
+    let part = format!("{dir}/{}", names::part_name(file, std::process::id()));
     let sent = (|| {
         let mut scp = Command::new("scp");
         scp.args(["-q", "-B", "-o", "ConnectTimeout=5", "--"])

@@ -1,8 +1,7 @@
 //! Stand-ins for `ssh` and `scp`: each "remote" host is a folder on this machine. `ssh` runs
 //! the command line here; `FAKE_SSH_AWAY` names a host that does not answer and
-//! `FAKE_SCP_BROKEN` one whose copies arrive cut short. `FAKE_SCP_THEN` damages the backup
-//! folder during a transfer: `seal` forbids removing from it, `block-ledger` puts a folder
-//! where the ledger was.
+//! `FAKE_SCP_BROKEN` one whose copies arrive cut short. `FAKE_SCP_THEN=block-ledger` puts a
+//! folder where the ledger was during a transfer.
 
 use super::log_call;
 use std::io::Write;
@@ -22,11 +21,6 @@ fn away(host: &str) {
 }
 
 fn then(folder: &Path) {
-    if is("FAKE_SCP_THEN", "seal") {
-        let mut sealed = std::fs::metadata(folder).unwrap().permissions();
-        sealed.set_readonly(true);
-        std::fs::set_permissions(folder, sealed).unwrap();
-    }
     if is("FAKE_SCP_THEN", "block-ledger") {
         let ledger = folder.join("keeper-schema-ledger.txt");
         if std::fs::remove_file(&ledger).is_ok() {

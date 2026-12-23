@@ -1,8 +1,8 @@
 //! Alarm when a host holds no recent verified Keeper dump, or no restore test passed lately.
-//! Only a dump that passed its restore test has a plain dump name, on this host and on every
-//! copy host, so the names alone say how old the newest one is. Every place is judged by
-//! itself; one that cannot be read keeps what it last said and alarms once that has lasted
-//! as long as a dump may age.
+//! Only a dump that passed its restore test has a plain dump name, so the names say how old
+//! the newest one is; on this host the ledger also rules out a plain name that an earlier
+//! release gave an untested dump. Every place is judged by itself; one that cannot be read
+//! keeps what it last said and alarms once that has lasted as long as a dump may age.
 
 use super::{Context, Observation};
 
@@ -37,6 +37,8 @@ mod unix {
     const LOCAL: &str = "_keeper";
     const RESTORE: &str = "_restore-test";
     const REGISTRY: &str = "_copy-hosts";
+    /// The finding subject of the restore alarm; open findings are kept under it.
+    const RESTORE_FINDING: &str = "restore";
 
     #[derive(Clone, Deserialize, Serialize)]
     struct Seen {
@@ -63,15 +65,24 @@ mod unix {
         }
     }
 
-    /// The age of the newest dump file in the backup folder of this host.
+    /// The ledger of this host, empty when there is none yet.
+    fn ledger_text(ctx: &Context<'_>, dir: &Path) -> Result<String, String> {
+        let bytes = ctx.probe.read_file(&dir.join(ledger::LEDGER_NAME))?;
+        Ok(String::from_utf8_lossy(&bytes.unwrap_or_default()).into_owned())
+    }
+
+    /// The age of the newest dump file in the backup folder of this host that the ledger
+    /// does not show as untested.
     fn local(ctx: &Context<'_>, dir: &Path) -> Reading {
+        let text = ledger_text(ctx, dir)?;
+        let untested = ledger::untested(&text);
         let mut newest = None;
         for path in ctx.probe.list_dir(dir)? {
             let name = path.file_name().and_then(|name| name.to_str());
-            let Some(at) = name.and_then(dumped_at) else {
+            let Some((name, at)) = name.and_then(|name| Some((name, dumped_at(name)?))) else {
                 continue;
             };
-            if ctx.probe.stat(&path)?.is_some_and(|meta| meta.file) {
+            if !untested.contains(name) && ctx.probe.stat(&path)?.is_some_and(|meta| meta.file) {
                 newest = newest.max(Some(at));
             }
         }
@@ -80,11 +91,7 @@ mod unix {
 
     /// Whether the ledger of this host records a passed restore test lately.
     fn restore(ctx: &Context<'_>, dir: &Path) -> Reading {
-        let text = ctx
-            .probe
-            .read_file(&dir.join(ledger::LEDGER_NAME))?
-            .unwrap_or_default();
-        let last = ledger::passed(&String::from_utf8_lossy(&text))
+        let last = ledger::passed(&ledger_text(ctx, dir)?)
             .max()
             .and_then(|secs| i64::try_from(secs).ok());
         Ok(last
@@ -175,7 +182,11 @@ mod unix {
                     host => host,
                 };
                 let summary = format!("{label}: {reason}");
-                signals.push(Signal::new(&subject, Severity::Urgent, &summary));
+                let finding = match subject.as_str() {
+                    RESTORE => RESTORE_FINDING,
+                    other => other,
+                };
+                signals.push(Signal::new(finding, Severity::Urgent, &summary));
             }
             next.insert(subject, seen);
         }

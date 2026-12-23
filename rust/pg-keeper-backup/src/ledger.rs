@@ -3,6 +3,7 @@
 
 use crate::names;
 use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
 use std::os::unix::fs::{FileExt, OpenOptionsExt};
@@ -69,8 +70,8 @@ impl<W: Write> Write for Hashing<W> {
     }
 }
 
-/// Append one line and make it durable (file and directory entry fsynced) before the
-/// caller publishes the archive it records; the ledger is created with mode 0600.
+/// Append the line of a published archive and make it durable (file and directory entry
+/// fsynced); the ledger is created with mode 0600.
 pub fn append(dir: &Path, entry: &Entry) -> io::Result<()> {
     append_line(dir, &entry.line())
 }
@@ -95,18 +96,53 @@ pub fn append_line(dir: &Path, line: &str) -> io::Result<()> {
     File::open(dir)?.sync_all()
 }
 
-/// The unix times of the dumps that passed their restore test. Only a whole line that holds
-/// exactly one dump record counts.
-pub fn passed(text: &str) -> impl Iterator<Item = u64> + '_ {
+/// The ledger of `dir`, empty when there is none yet. A read error is not an empty ledger.
+pub fn read(dir: &Path) -> io::Result<String> {
+    match std::fs::read(dir.join(LEDGER_NAME)) {
+        Ok(bytes) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+        Err(error) => Err(error),
+    }
+}
+
+/// One dump record of the ledger.
+pub struct Record<'a> {
+    pub at: u64,
+    pub verified: &'a str,
+    pub file: &'a str,
+}
+
+/// The dump records: whole lines that hold exactly one, up to a complete archive name.
+pub fn records(text: &str) -> impl Iterator<Item = Record<'_>> {
     text.split_inclusive('\n').filter_map(|line| {
         let fields: Vec<_> = line.strip_suffix('\n')?.split(' ').collect();
-        let [stamp, seq, size, sha256, "verified=yes", file] = fields[..] else {
+        let [stamp, seq, size, sha256, verified, file] = fields[..] else {
             return None;
         };
-        let record = seq.starts_with("seq=")
-            && size.starts_with("size=")
-            && sha256.starts_with("sha256=")
-            && file.starts_with("file=");
-        names::unix_secs(stamp).filter(|_| record)
+        let keyed =
+            seq.starts_with("seq=") && size.starts_with("size=") && sha256.starts_with("sha256=");
+        Some(Record {
+            at: names::unix_secs(stamp).filter(|_| keyed)?,
+            verified: verified.strip_prefix("verified=")?,
+            file: file
+                .strip_prefix("file=")
+                .filter(|f| names::is_archive(f))?,
+        })
     })
+}
+
+/// The unix times of the dumps that passed their restore test.
+pub fn passed(text: &str) -> impl Iterator<Item = u64> + '_ {
+    records(text)
+        .filter(|record| record.verified == "yes")
+        .map(|record| record.at)
+}
+
+/// The files whose last record says that no restore test ran. Releases without the
+/// `.skipped` name published such a dump under a plain one.
+pub fn untested(text: &str) -> BTreeSet<&str> {
+    let last: BTreeMap<_, _> = records(text).map(|r| (r.file, r.verified)).collect();
+    last.into_iter()
+        .filter_map(|(file, verified)| (verified == "skipped").then_some(file))
+        .collect()
 }

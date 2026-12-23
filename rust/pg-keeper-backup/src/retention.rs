@@ -5,7 +5,7 @@
 //! Dumps that failed their restore test (`<name>.unverified`) never count; the newest
 //! [`KEEP_UNVERIFIED`] stay for diagnosis.
 
-use crate::names;
+use crate::{ledger, names};
 use std::collections::BTreeSet;
 use std::fs;
 use std::io;
@@ -89,9 +89,14 @@ fn remove(dir: &Path, doomed: Vec<String>) -> io::Result<Vec<String>> {
     Ok(doomed)
 }
 
-/// Delete the planned files from `dir`; returns the deleted names.
+/// Delete the planned files from `dir`; returns the deleted names. A dump that the ledger
+/// shows as untested neither counts nor goes, whatever its name.
 pub fn prune(dir: &Path, days: usize) -> io::Result<Vec<String>> {
-    remove(dir, plan(&files(dir)?, days))
+    let text = ledger::read(dir)?;
+    let untested = ledger::untested(&text);
+    let mut names = files(dir)?;
+    names.retain(|name| !untested.contains(name.as_str()));
+    remove(dir, plan(&names, days))
 }
 
 /// Delete only old quarantined dumps: the run has no verified dump, so no dump goes.

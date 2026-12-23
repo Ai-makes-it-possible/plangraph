@@ -66,7 +66,9 @@ pub fn prune_dumps(dir: &Path, entry: &ledger::Entry, keep: usize) -> io::Result
 /// * failed: `<name>.dump.unverified`, a `verified=no` line, the oldest `.unverified` beyond
 ///   the cap pruned, verified dumps untouched, and the run fails.
 ///
-/// A name is given by hard link, which refuses to overwrite.
+/// A name is given by hard link, which refuses to overwrite. An archive that an earlier run
+/// of this minute published without a ledger line gets its line now, if it holds the same
+/// bytes or passes the restore test, and the run goes on with it.
 pub fn publish_dump(
     pg: &dyn Pg,
     dir: &Path,
@@ -162,13 +164,7 @@ fn publish(
         _ => format!("{name}{}", names::UNVERIFIED),
     };
     let target = dir.join(&file);
-    if target.exists() {
-        return Err(format!(
-            "{}: a dump of seq {seq} already exists for this minute",
-            target.display()
-        ));
-    }
-    let entry = ledger::Entry {
+    let mut entry = ledger::Entry {
         stamp: names::stamp(now),
         seq,
         size,
@@ -176,13 +172,42 @@ fn publish(
         file,
         verified,
     };
-    fs::hard_link(part, &target).map_err(|e| format!("{}: {e}", target.display()))?;
-    fs::File::open(dir)
-        .and_then(|d| d.sync_all())
-        .map_err(|e| format!("{}: {e}", dir.display()))?;
+    if target.exists() {
+        // An earlier run of this minute may have published and then failed to record it.
+        let taken = || {
+            format!(
+                "{}: a dump of seq {seq} already exists for this minute",
+                target.display()
+            )
+        };
+        let text = ledger::read(dir).map_err(|e| format!("ledger: {e}"))?;
+        if verified == "no" || ledger::records(&text).any(|r| r.file == entry.file) {
+            return Err(taken());
+        }
+        let (sha256, size) = hashed(&target).map_err(|e| format!("{}: {e}", target.display()))?;
+        if sha256 != entry.sha256 {
+            let v = verify.ok_or_else(taken)?;
+            let tables = Some(v.tables.unwrap_or(live_tables));
+            check_dump(pg, &target, name, seq, schema, tables, v.min_seq)
+                .map_err(|e| format!("{}: {e}", taken()))?;
+        }
+        (entry.sha256, entry.size) = (sha256, size);
+    } else {
+        fs::hard_link(part, &target).map_err(|e| format!("{}: {e}", target.display()))?;
+        fs::File::open(dir)
+            .and_then(|d| d.sync_all())
+            .map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
     ledger::append(dir, &entry)
         .map_err(|e| format!("ledger: {e}; {} has no ledger line", entry.file))?;
     Ok((entry, failure))
+}
+
+/// The sha256 and size of a file that exists already.
+fn hashed(path: &Path) -> io::Result<(String, u64)> {
+    let mut out = ledger::Hashing::new(io::sink());
+    io::copy(&mut fs::File::open(path)?, &mut out)?;
+    out.finish()
 }
 
 #[derive(Debug)]

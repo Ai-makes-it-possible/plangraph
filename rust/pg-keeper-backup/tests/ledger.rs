@@ -8,7 +8,8 @@ fn a_line_that_an_interrupted_run_left_open_is_ended_first() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("backups");
     std::fs::create_dir(&dir).unwrap();
-    let open = "20261106T2000Z seq=19200 size=4 sha256=0 verified=yes ";
+    // cut in the middle of the file name
+    let open = "20261106T2000Z seq=19200 size=4 sha256=0 verified=yes file=keeper-schema-se";
     std::fs::write(dir.join(ledger::LEDGER_NAME), open).unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_pg-keeper-backup"))
         .args(["dump", "--verify", "--dir"])
@@ -23,12 +24,14 @@ fn a_line_that_an_interrupted_run_left_open_is_ended_first() {
     assert_eq!(lines.len(), 2, "{text}");
     assert_eq!(lines[0], open);
     assert!(lines[1].contains(" verified=yes file=keeper-"), "{text}");
+    assert_eq!(ledger::passed(&text).count(), 1, "{text}");
 }
 
 #[test]
 fn only_a_whole_line_with_one_record_counts_as_a_passed_restore_test() {
+    let name = names::dump_name(1, 1_700_000_000);
     let record = |day: u32, verified: &str| {
-        format!("202611{day:02}T2000Z seq=1 size=4 sha256=0 verified={verified} file=x")
+        format!("202611{day:02}T2000Z seq=1 size=4 sha256=0 verified={verified} file={name}")
     };
     let times = |text: &str| ledger::passed(text).collect::<Vec<_>>();
     let at = |day: u32| names::unix_secs(&format!("202611{day:02}T2000Z")).unwrap();
@@ -47,7 +50,32 @@ fn only_a_whole_line_with_one_record_counts_as_a_passed_restore_test() {
     );
     assert!(times(&joined).is_empty(), "{joined}");
     assert!(times(&record(6, "yes")).is_empty());
-    assert!(times("20261107T2000Z seq=1 sha256=0 copied=a failed=- file=x\n").is_empty());
+    let copies = format!("20261107T2000Z seq=1 sha256=0 copied=a failed=- file={name}\n");
+    assert!(times(&copies).is_empty(), "{copies}");
+    // an ended line whose file name was cut off anywhere
+    let whole = record(8, "yes");
+    let start = whole.len() - name.len();
+    for cut in start..whole.len() {
+        let line = format!("{}\n", &whole[..cut]);
+        assert!(times(&line).is_empty(), "{line}");
+    }
+    for complete in [names::skipped(&name), format!("{name}.unverified")] {
+        let line = format!("{}\n", whole.replace(&name, &complete));
+        assert_eq!(times(&line), [at(8)], "{line}");
+    }
+}
+
+#[test]
+fn the_last_record_of_a_file_says_whether_it_was_tested() {
+    let [a, b] = [1, 2].map(|seq| names::dump_name(seq, 1_700_000_000));
+    let line = |verified: &str, file: &str| {
+        format!("20261101T2000Z seq=1 size=4 sha256=0 verified={verified} file={file}\n")
+    };
+    let text = [line("skipped", &a), line("skipped", &b), line("yes", &b)].concat();
+    assert_eq!(
+        ledger::untested(&text).into_iter().collect::<Vec<_>>(),
+        [a.as_str()]
+    );
 }
 
 #[test]
