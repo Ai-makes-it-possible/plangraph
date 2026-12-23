@@ -199,6 +199,25 @@ fn queue_refresh_admits_only_authenticated_runner_ids() {
     assert_eq!(api.runners[0]["labels"].as_array().unwrap().len(), 1);
 }
 
+/// `runner register` sets no default labels, and GitHub then answers `unknown` for the system.
+#[test]
+fn queue_refresh_reads_the_system_of_a_registration_without_default_labels() {
+    let labels = canary_labels(&json!({"first": LABEL}).to_string()).unwrap();
+    for (os, admitted) in [
+        (json!("unknown"), true),
+        (json!("Linux"), true),
+        (json!("Windows"), false),
+        (json!("macOS"), false),
+        (Value::Null, false),
+    ] {
+        let mut api = forge();
+        api.runners[0]["os"] = os.clone();
+        let observed = refresh(&mut api, 42, POOL, &labels, &[11], || 100).unwrap();
+        assert_eq!(observed.pool.runners.len(), usize::from(admitted), "{os}");
+        assert_eq!(observed.pool.placement(42, 100).is_ok(), admitted, "{os}");
+    }
+}
+
 /// Multi-label, wrong event, and incorrect runner readbacks never confer qualification.
 #[test]
 fn queue_refresh_rejects_untrusted_canary_readback() {
