@@ -137,14 +137,22 @@ fn comparison(samples: &[Shadow], runs: &[Value], host: &str, now: i64) -> Value
         .iter()
         .filter(|row| window.contains(&row.at))
         .collect();
-    let shadow: BTreeSet<_> = recent
-        .iter()
-        .flat_map(|row| {
+    let evaluated = |row: &Shadow| !matches!(row.outcome, Outcome::Unavailable | Outcome::Legacy);
+    let mut shadow = BTreeSet::new();
+    let mut not_compared = BTreeSet::new();
+    for row in &recent {
+        let proposals = if evaluated(row) {
+            &mut shadow
+        } else {
+            &mut not_compared
+        };
+        proposals.extend(
             row.batches
                 .iter()
-                .map(|keys| (row.host.as_str(), keys.clone()))
-        })
-        .collect();
+                .map(|keys| (row.host.as_str(), keys.clone())),
+        );
+    }
+    not_compared.retain(|pair| !shadow.contains(pair));
     let origins = || runs.iter().filter(|row| origin_in_scope(row, &window));
     let real = || {
         runs.iter()
@@ -181,7 +189,7 @@ fn comparison(samples: &[Shadow], runs: &[Value], host: &str, now: i64) -> Value
         "window_seconds": WINDOW_SECONDS,
         "samples": recent.len(),
         "latest_at": recent.iter().map(|row| row.at).max(),
-        "evaluated": recent.iter().filter(|row| !matches!(row.outcome, Outcome::Unavailable | Outcome::Legacy)).count(),
+        "evaluated": recent.iter().filter(|row| evaluated(row)).count(),
         "failed_ticks": recent.iter().filter(|row| row.outcome == Outcome::Unavailable)
             .map(|row| json!({"host":row.host,"at":row.at,"reason_code":row.reason_code,"reason":row.reason}))
             .collect::<Vec<_>>(),
@@ -196,7 +204,9 @@ fn comparison(samples: &[Shadow], runs: &[Value], host: &str, now: i64) -> Value
             .map(|row| row["run_id"].clone()).collect::<Vec<_>>(),
         "matched": shadow.intersection(&placements_seen).count(),
         "shadow_only": placements(shadow.difference(&placements_seen).collect()),
-        "placed_only": placements(placements_seen.difference(&shadow).collect()),
+        "placed_only": placements(placements_seen.difference(&shadow)
+            .filter(|pair| !not_compared.contains(*pair)).collect()),
+        "not_compared": not_compared.len(),
         "idle": idle
     })
 }
@@ -209,9 +219,9 @@ mod tests {
     #[test]
     fn reports_host_mismatches_and_idle_slots_within_the_window() {
         let samples: Vec<Shadow> = serde_json::from_value(json!([
-            {"at":2000,"host":"fixture-a","batches":[["demo:A","demo:B"],["demo:C"]],
+            {"at":2000,"host":"fixture-a","outcome":"proposed","batches":[["demo:A","demo:B"],["demo:C"]],
              "idle_slots":1,"reason":"ram","refusals":["ram"]},
-            {"at":100,"host":"fixture-a","batches":[["demo:OLD"]],
+            {"at":100,"host":"fixture-a","outcome":"proposed","batches":[["demo:OLD"]],
              "idle_slots":0,"reason":"eligible","refusals":[]}
         ]))
         .unwrap();
@@ -239,5 +249,24 @@ mod tests {
         assert_eq!(row["idle"][0]["slots"], 1);
         assert_eq!(row["idle"][0]["reason"], "ram");
         assert_eq!(row["samples"], 1);
+    }
+
+    /// A proposal of an unevaluated tick is no evidence for or against a placement.
+    #[test]
+    fn a_batch_proposed_only_by_a_stale_quota_tick_is_not_compared() {
+        let samples: Vec<Shadow> = serde_json::from_value(json!([
+            {"at":2000,"host":"fixture-a","batches":[["demo:A"]],"idle_slots":0,
+             "reason":"eligible","refusals":[],"notices":["quota_stale: fixture"],
+             "outcome":"unavailable","reason_code":"source_unavailable"}
+        ]))
+        .unwrap();
+        let runs = [json!({"started":2001,"host":"fixture-a","role":"implement",
+                           "item_key":"demo:A"})];
+        let row = comparison(&samples, &runs, "fixture-a", 2005);
+        assert_eq!(row["evaluated"], 0);
+        assert_eq!(row["matched"], 0);
+        assert_eq!(row["placed_only"], json!([]));
+        assert_eq!(row["shadow_only"], json!([]));
+        assert_eq!(row["not_compared"], 1);
     }
 }

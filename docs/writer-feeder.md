@@ -371,6 +371,9 @@ The 30-minute `feeder/shadow.json` history retains decisions, notices and idle s
 `plangraph oversight run --check feeder.shadow` reports matches, shadow-only and
 actual-only placements, idle slots, and gaps in local placement evidence.
 Run the check on each feeder host.
+A tick with a `quota_stale`, `quota_booking_unreadable` or `windows_ram_live_probe`
+notice, whether it proposes work, idles or refuses, is recorded as `source_unavailable`,
+is not counted as evaluated and has no batch compared that no evaluated tick proposed.
 Live and recorded shadow ticks accumulate `notice_counts` by host and kind in
 `feeder/notices.json`. Readback leaves the totals untouched. The `feeder.notice`
 oversight check warns after 24 hours of repeated notices. A healthy tick or a gap
