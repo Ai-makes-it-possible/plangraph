@@ -84,7 +84,7 @@ impl Fixture {
         let (world, schema, config) = Python::attach(|py| -> PyResult<_> {
             let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
             let sys = py.import("sys")?;
-            for name in ["src", "tests"] { sys.getattr("path")?.call_method1("insert", (0, base.join(name)))?; }
+            for name in ["src", "tests"] { sys.getattr("path")?.call_method1("insert", (0, base.join(name).to_str().unwrap()))?; }
             super::hooks::install_packages(py)?;
             super::hooks::watch_read_closures(py, Arc::clone(&probes.read_closes))?;
             let options = PyDict::new(py);
