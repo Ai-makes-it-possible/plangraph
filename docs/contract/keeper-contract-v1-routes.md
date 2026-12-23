@@ -15,7 +15,8 @@ The native daemon answers with `Connection: close` when request bytes may remain
 a `POST` whose `Content-Length` bytes it did not all read (an unknown route, a
 wrong method, a failed authentication, a health probe, a missing or unreadable
 length, a body cut short) and any request with `Transfer-Encoding`. A client
-opens a new connection for its next request.
+opens a new connection for its next request. It never reads a body sent with
+`Transfer-Encoding`: a `POST` that needs one answers `400 validation` at once.
 
 ## Reads (GET)
 

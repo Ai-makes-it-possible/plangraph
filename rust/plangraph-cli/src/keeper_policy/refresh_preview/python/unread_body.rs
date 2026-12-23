@@ -1,6 +1,7 @@
 //! Close a connection whose request body was not read, so it cannot become the next request.
 use super::{
     batch::{invoke, method},
+    delivery::refused,
     Object, Python, Raw, Result,
 };
 use std::os::raw::c_long;
@@ -17,11 +18,8 @@ pub(super) fn install(py: &Python) -> Result<()> {
     py.bind_method(&handler, "send_response", &RESPOND)
 }
 
-/// The one plain `Content-Length`; absent, repeated, unreadable or chunked framing has none.
+/// The one plain `Content-Length`; an absent, repeated or unreadable value is none.
 fn declared_length(py: &Python, headers: &Object<'_>) -> Result<Option<u64>> {
-    if chunked(py, headers)? {
-        return Ok(None);
-    }
     let values: Option<Vec<String>> = headers
         .method("get_all", &[&py.text("Content-Length")?])?
         .decode_json()?;
@@ -43,6 +41,10 @@ unsafe extern "C" fn read_body(original: Raw, args: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
         let handler = args.tuple_at(0)?;
         let headers = handler.attr("headers")?;
+        // The frozen reader would wait for a `Content-Length` that does not frame this body.
+        if chunked(py, &headers)? {
+            return refused(py, "validation", "body is not valid JSON");
+        }
         let limit: u64 = py
             .module("plangraph.keeper.api")?
             .attr("MAX_BODY")?

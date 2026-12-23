@@ -37,6 +37,7 @@ fn selected_snapshot_fields_keep_effective_counts() {
         .env(SCHEMA, &keeper.schema)
         .output()
         .unwrap();
+    assert!(output.status.success(), "{output:?}");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let (_, answer) = stdout
         .lines()
