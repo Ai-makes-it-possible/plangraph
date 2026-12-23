@@ -425,6 +425,15 @@ The local review-evidence fixture uses the shared Rust PostgreSQL test setup.
 The temporary database stays available while the fixture verifies Keeper's
 review gate.
 
+## Spec gate on claims
+
+The native Keeper daemon asks, for each claim of an open lane, whether the
+item's spec packet is on the project's main. Set `repos.<project>.spec_gate` in
+the `--config` file of the daemon to `refuse` to refuse such a claim; the default
+`notice` records it. The daemon also serves `POST /v1/spec_gate` for a claim to
+write a spec and for the report. See
+[the spec gate](spec-tools.md#require-a-spec-on-main-before-a-claim).
+
 ## Read-only Keeper merge refresh
 
 On the Keeper controller, run from the checkout whose Python package matches

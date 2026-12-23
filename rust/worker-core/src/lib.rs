@@ -116,6 +116,7 @@ pub mod remote_auth;
 pub mod remote_steps;
 pub mod rust_build;
 mod shared_target;
+pub mod spec_gate;
 pub mod sweep_facts;
 mod sweep_runs;
 pub use sweep_runs::finished as run_finished;
