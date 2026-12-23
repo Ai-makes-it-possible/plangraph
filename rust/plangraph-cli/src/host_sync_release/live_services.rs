@@ -1,6 +1,6 @@
 //! What is installed is what runs: after every timer run, restart the idle shipped services that
 //! still execute a replaced file, and report the others until they no longer do.
-use super::{binary_dir, restart_plan, rollout::restore::unit_dir, state_path};
+use super::{binary_dir, restart_plan, rollout::restore::unit_dir};
 use crate::deploy_manifest::{systemd::enabled, Manifest, Scope};
 use crate::wait_pid::is_pid_alive;
 use std::{
@@ -9,21 +9,24 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
     thread,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 #[path = "live_process.rs"]
 mod process;
+#[path = "live_sightings.rs"]
+mod sightings;
 #[path = "live_spawnd.rs"]
 pub(super) mod spawnd;
 use process::{file_name, replaced, work};
+use sightings::overdue;
 use spawnd::SPAWND;
 
 /// Keeper has its own restart rule, so it is only reported here.
 const KEEPER: &str = "plangraph-keeper.service";
-const OVERDUE_SECS: u64 = 60 * 60;
-const SIGHTINGS: &str = "installed-not-live.json";
-const SETTLE_TRIES: u32 = 30;
+/// The one time limit of a wait for a service's state, and the most a single query may take.
+const SETTLE_LIMIT: Duration = Duration::from_secs(120);
+const QUERY_LIMIT: Duration = Duration::from_secs(45);
 
 /// Restart idle services on replaced files. Fails on an unready spawner, on a service that cannot
 /// be checked and on one stale past the limit; one service's error does not end the sweep. A dry
@@ -56,11 +59,8 @@ pub(super) fn sweep(repo: &Path, home: &Path, host: &str, dry_run: bool) -> Resu
             found.not_live.entry(unit.clone()).or_insert(error);
         }
     }
-    // A spawner whose enablement is unknown was not read, so its first sighting stays.
-    let kept = unread
-        .is_some()
-        .then_some(SPAWND)
-        .filter(|unit| !units.contains(*unit));
+    // A spawner whose enablement is unknown was not read as healthy: its first sighting stays.
+    let kept = unread.is_some().then_some(SPAWND);
     found.errors.extend(unread);
 
     if let Some(version) = found.spawner {
@@ -123,14 +123,16 @@ impl Sweep<'_> {
         }
         // Only the restart waits: an unready spawner fails this run.
         if unit == SPAWND {
-            spawnd::ready(self.home).map_err(|unready| unready.why)?;
+            let deadline = Instant::now() + SETTLE_LIMIT;
+            spawnd::ready(self.home, deadline).map_err(|unready| unready.why)?;
         }
         Ok(())
     }
 
     /// Record a service that is not serving from the installed file.
     fn settle(&mut self, unit: &str, binary: Option<&str>, when: &str) -> Result<(), String> {
-        match settle(unit, binary, self.home, &self.manifest) {
+        let deadline = Instant::now() + SETTLE_LIMIT;
+        match settle(unit, binary, self.home, &self.manifest, deadline) {
             Settled::Live(version) => self.spawner = version.or(self.spawner.take()),
             Settled::Unready(why) | Settled::Absent(why) => {
                 self.errors.push(format!("{unit}{when}: {why}"));
@@ -245,7 +247,9 @@ fn candidates(
 }
 
 fn spawner_enabled() -> Result<bool, String> {
-    let reply = output(Command::new("systemctl").args(["--user", "is-enabled", SPAWND]))?;
+    let mut command = Command::new("systemctl");
+    command.args(["--user", "is-enabled", SPAWND]);
+    let reply = output(&mut command, QUERY_LIMIT)?;
     let state = String::from_utf8_lossy(&reply.stdout);
     let state = state.trim();
     if state.is_empty() {
@@ -259,11 +263,17 @@ fn spawner_enabled() -> Result<bool, String> {
 }
 
 fn main_pid(unit: &str) -> Result<u32, String> {
-    Ok(systemctl(&["show", unit, "--property=MainPID"])?
-        .lines()
-        .find_map(|line| line.strip_prefix("MainPID="))
-        .and_then(|pid| pid.trim().parse().ok())
-        .unwrap_or(0))
+    main_pid_within(unit, QUERY_LIMIT)
+}
+
+fn main_pid_within(unit: &str, limit: Duration) -> Result<u32, String> {
+    Ok(
+        systemctl_within(&["show", unit, "--property=MainPID"], limit)?
+            .lines()
+            .find_map(|line| line.strip_prefix("MainPID="))
+            .and_then(|pid| pid.trim().parse().ok())
+            .unwrap_or(0),
+    )
 }
 
 enum Settled {
@@ -274,17 +284,35 @@ enum Settled {
     Absent(String),
 }
 
+/// What a query of a wait may take: never past its end.
+fn rest(deadline: Instant) -> Duration {
+    deadline
+        .saturating_duration_since(Instant::now())
+        .min(QUERY_LIMIT)
+}
+
 /// Wait for a restarted service to execute the installed file; the spawner also has to be ready.
 /// `binary` is the installed program a restart has to bring up: until it does, the main process
-/// may still be the manager's launcher.
-fn settle(unit: &str, binary: Option<&str>, home: &Path, manifest: &Manifest) -> Settled {
+/// may still be the manager's launcher. No query of the wait runs past `deadline`.
+fn settle(
+    unit: &str,
+    binary: Option<&str>,
+    home: &Path,
+    manifest: &Manifest,
+    deadline: Instant,
+) -> Settled {
+    let pause = Duration::from_secs(1);
     let mut last = Settled::Absent("has no main process".to_owned());
-    for attempt in 0..SETTLE_TRIES {
+    for attempt in 0.. {
         if attempt > 0 {
-            thread::sleep(Duration::from_secs(1));
+            // A query started with no time left would only report its own timeout.
+            if rest(deadline) < pause * 2 {
+                break;
+            }
+            thread::sleep(pause);
         }
-        // A failed query leaves the state unknown: it is asked again while the settle time lasts.
-        let pid = match main_pid(unit) {
+        // A failed query leaves the state unknown: it is asked again while the limit lasts.
+        let pid = match main_pid_within(unit, rest(deadline)) {
             Ok(0) => {
                 last = Settled::Absent("has no main process".to_owned());
                 continue;
@@ -306,7 +334,7 @@ fn settle(unit: &str, binary: Option<&str>, home: &Path, manifest: &Manifest) ->
                 Settled::Absent("has not started the installed program".to_owned())
             }
             Ok(None) if unit != SPAWND => return Settled::Live(None),
-            Ok(None) => match spawnd::ready(home) {
+            Ok(None) => match spawnd::ready(home, deadline) {
                 Ok(version) => return Settled::Live(Some(version)),
                 Err(unready) if unready.absent => Settled::Absent(unready.why),
                 Err(unready) => return Settled::Unready(unready.why),
@@ -316,49 +344,19 @@ fn settle(unit: &str, binary: Option<&str>, home: &Path, manifest: &Manifest) ->
     last
 }
 
-/// Persist first sightings so the limit holds across timer runs.
-fn overdue(
-    home: &Path,
-    not_live: &BTreeMap<String, String>,
-    kept: Option<&str>,
-    dry_run: bool,
-) -> Result<Vec<String>, String> {
-    let path = state_path(home).join(SIGHTINGS);
-    let mut seen: BTreeMap<String, u64> = match fs::read(&path) {
-        Ok(bytes) => serde_json::from_slice(&bytes)
-            .map_err(|error| format!("{}: {error}", path.display()))?,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => BTreeMap::new(),
-        Err(error) => return Err(format!("{}: {error}", path.display())),
-    };
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|error| error.to_string())?
-        .as_secs();
-    let had_sightings = !seen.is_empty();
-    seen.retain(|unit, _| not_live.contains_key(unit) || kept == Some(unit.as_str()));
-    for unit in not_live.keys() {
-        seen.entry(unit.clone()).or_insert(now);
-    }
-    if !dry_run && (had_sightings || !seen.is_empty()) {
-        fs::create_dir_all(state_path(home)).map_err(|error| error.to_string())?;
-        let bytes = serde_json::to_vec(&seen).map_err(|error| error.to_string())?;
-        crate::atomic::write(&path, &bytes).map_err(|error| error.to_string())?;
-    }
-    Ok(seen
-        .iter()
-        .filter(|(_, first)| now.saturating_sub(**first) > OVERDUE_SECS)
-        .map(|(unit, _)| format!("{unit} has run a replaced file for over 60 minutes"))
-        .collect())
-}
-
-fn output(command: &mut Command) -> Result<Output, String> {
+fn output(command: &mut Command, limit: Duration) -> Result<Output, String> {
     let program = command.get_program().to_string_lossy().into_owned();
-    pg_worker_core::host_command::capture(command.stdin(Stdio::null()), Duration::from_secs(45))
+    pg_worker_core::host_command::capture(command.stdin(Stdio::null()), limit)
         .map_err(|error| format!("{program}: {error}"))
 }
 
 fn systemctl(args: &[&str]) -> Result<String, String> {
-    let reply = output(Command::new("systemctl").arg("--user").args(args))?;
+    systemctl_within(args, QUERY_LIMIT)
+}
+
+fn systemctl_within(args: &[&str], limit: Duration) -> Result<String, String> {
+    let mut command = Command::new("systemctl");
+    let reply = output(command.arg("--user").args(args), limit)?;
     if !reply.status.success() {
         return Err(format!(
             "systemctl --user {} {}",

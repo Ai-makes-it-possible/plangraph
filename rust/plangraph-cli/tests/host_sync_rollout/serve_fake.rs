@@ -15,6 +15,14 @@ fn main() {
         Some("--version") => println!("pg-spawnd 0.1.0"),
         Some("serve") => {
             let unit = env::var("UNIT").unwrap_or_default();
+            if unit == "pg-spawnd-serve.service" {
+                // Every spawner daemon writes down which program it is.
+                let own = fs::read("/proc/self/exe").unwrap();
+                let old = own.ends_with(b"the previous release");
+                let mut ran = fs::OpenOptions::new().create(true).append(true)
+                    .open(format!("{home}/ran")).unwrap();
+                ran.write_all(if old { b"previous\n" } else { b"installed\n" }).unwrap();
+            }
             if flag(&format!("undumpable-{unit}")) {
                 unsafe { prctl(4, 0, 0, 0, 0) };
             }
@@ -139,9 +147,12 @@ boot() {
   case "$program" in %h*) program=$HOME${program#??} ;; esac
   [ -x "$program" ] || exit 1
   /usr/bin/rm -f "${HOME:?}/up-${unit:?}"
-  UNIT=$unit "$program" "$@" </dev/null >/dev/null 2>&1 &
+  # Its own session: a daemon booted while a query runs is not part of that query.
+  UNIT=$unit /usr/bin/setsid "$program" "$@" </dev/null >/dev/null 2>&1 &
   # A daemon that is not recorded could never be stopped.
   echo $! > "$units/$unit.pid" || { kill $!; exit 1; }
+  tries=0
+  while [ ! -e "$HOME/up-$unit" ] && [ $tries -lt 500 ]; do /usr/bin/sleep 0.01; tries=$((tries + 1)); done
 }
 halt() {
   if alive "$unit"; then
@@ -157,7 +168,17 @@ halt() {
 link="$config/default.target.wants/$unit"
 case "$verb" in
   show)
+    # `hang-show`: the manager never answers.
+    [ -e "$HOME/hang-show" ] && exec /usr/bin/sleep 170
     [ -e "$HOME/fail-show-$unit" ] && exit 1
+    # `starting`: a start job is queued. It ends after two queries.
+    if [ -e "$HOME/starting" ]; then
+      echo . >> "$HOME/starting"
+      if [ "$(/usr/bin/wc -l < "$HOME/starting")" -gt 2 ]; then
+        /usr/bin/rm "${HOME:?}/starting"
+        boot
+      fi
+    fi
     # `fail-query`: the manager does not answer about the installed unit.
     [ -e "$HOME/fail-query" ] && [ ! -f "$transient/$unit" ] && exit 1
     # `stopping`: a stop job is under way. It ends after two queries, as the definitions then read.
@@ -179,8 +200,12 @@ case "$verb" in
     if [ -e "$HOME/vanished" ] && [ ! -f "$transient/$unit" ]; then echo MainPID=4194304
     elif alive "$unit"; then echo "MainPID=$number"; else echo MainPID=0; fi
     if [ -e "$HOME/stopping" ]; then echo ActiveState=deactivating; echo Job=7
+    elif [ -e "$HOME/starting" ]; then echo ActiveState=activating; echo Job=8
     elif alive "$unit"; then echo ActiveState=active; echo Job=
     else echo ActiveState=inactive; echo Job=; fi ;;
+  list-jobs)
+    if [ -e "$HOME/stopping" ]; then echo "7 $unit stop waiting"
+    elif [ -e "$HOME/starting" ]; then echo "8 $unit start waiting"; fi ;;
   stop)
     if [ -e "$HOME/fail-stop" ]; then /usr/bin/rm "${HOME:?}/fail-stop"; exit 1; fi
     # The run is killed while its stop job is still under way.
@@ -199,9 +224,14 @@ case "$verb" in
     fi ;;
   start)
     alive "$unit" && exit 0
+    # The manager answers again once the way back starts the previous daemon.
+    if [ -f "$transient/$unit" ] && [ -e "$HOME/hang-show" ]; then /usr/bin/rm "${HOME:?}/hang-show"; fi
     if [ ! -f "$transient/$unit" ]; then
       if [ -e "$HOME/kill-at-start" ]; then /usr/bin/rm "$HOME/kill-at-start"; kill -9 $PPID; exit 1; fi
       [ -e "$HOME/fail-start" ] && exit 1
+      if [ -e "$HOME/kill-while-starting" ]; then
+        /usr/bin/rm "${HOME:?}/kill-while-starting"; : > "$HOME/starting"; kill -9 $PPID; exit 1
+      fi
     fi
     boot
     if [ ! -f "$transient/$unit" ] && [ -e "$HOME/kill-after-start" ]; then

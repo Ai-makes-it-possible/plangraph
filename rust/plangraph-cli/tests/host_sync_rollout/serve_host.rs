@@ -92,6 +92,19 @@ impl Host {
         }
     }
 
+    /// Start a timer run without waiting for it.
+    pub(super) fn spawn_run(&self, report: std::process::Stdio) -> std::process::Child {
+        Command::new(env!("CARGO_BIN_EXE_plangraph"))
+            .env_clear()
+            .env("HOME", &self.fixture.home)
+            .env("PATH", &self.fixture.tools)
+            .args(["host-sync", "run"])
+            .arg(&self.fixture.config)
+            .stdout(report)
+            .spawn()
+            .unwrap()
+    }
+
     pub(super) fn path(&self, name: &str) -> PathBuf {
         self.fixture.home.join(name)
     }

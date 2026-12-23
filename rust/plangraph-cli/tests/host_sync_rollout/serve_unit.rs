@@ -3,6 +3,8 @@ use super::*;
 
 #[path = "serve_host.rs"]
 mod host;
+#[path = "serve_recovery.rs"]
+mod recovery;
 #[path = "serve_restart.rs"]
 mod restart;
 use host::{alive, wait_for, Host};
@@ -29,6 +31,11 @@ fn previous_program(host: &Host) -> Vec<u8> {
     let mut program = fs::read(&host.daemon).unwrap();
     program.extend_from_slice(b"the previous release");
     program
+}
+
+/// Which program each spawner daemon that started was, in order.
+fn ran(host: &Host) -> String {
+    fs::read_to_string(host.path("ran")).unwrap()
 }
 
 /// A complete receipt, with the checks `binary` and `codex` as given.
@@ -279,55 +286,10 @@ fn spawnd_host_unit_unknown_state_restarts_the_previous_daemon() {
     fails_back("fail-query");
 }
 
-/// A run killed while its stop is still under way: the next one waits for the stop and brings
-/// the previous daemon back before it switches, without ending the seats.
-#[test]
-fn spawnd_host_unit_waits_for_a_stop_under_way() {
-    let host = releasing_host(&[]);
-    let previous = host.pid(SPAWND);
-    host.touch("kill-during-stop");
-    let killed = host.fixture.run();
-    assert_eq!(killed.status.code(), None, "{killed:?}");
-    assert!(alive(&previous));
-    let next = host.fixture.run();
-    assert!(next.status.success(), "{next:?}");
-    assert_switched(&host, &previous);
-    assert!(alive(&seat(&host)), "the seat run");
-}
-
 /// The override that spares the seats stays until a stop has succeeded.
 #[test]
 fn spawnd_host_unit_failed_stop_keeps_the_seats() {
     fails_back("fail-stop");
-}
-
-/// A run killed between the stop and the start is finished by the next one.
-#[test]
-fn spawnd_host_unit_finishes_a_switch_cut_short() {
-    let host = releasing_host(&[]);
-    let previous = host.pid(SPAWND);
-    host.touch("kill-at-start");
-    let killed = host.fixture.run();
-    assert_eq!(killed.status.code(), None, "{killed:?}");
-    assert!(!alive(&previous));
-    assert!(!host.transient(SPAWND).exists());
-    let next = host.fixture.run();
-    assert!(next.status.success(), "{next:?}");
-    assert_switched(&host, &previous);
-}
-
-/// A run killed after the start, before any answer, keeps the way back for the next one.
-#[test]
-fn spawnd_host_unit_keeps_the_way_back_until_the_daemon_answers() {
-    let host = releasing_host(&[]);
-    host.touch("mute");
-    host.touch("kill-after-start");
-    let killed = host.fixture.run();
-    assert_eq!(killed.status.code(), None, "{killed:?}");
-    assert!(record(&host).exists());
-    let next = host.fixture.run();
-    assert_eq!(next.status.code(), Some(1), "{next:?}");
-    assert_restored(&host);
 }
 
 /// A busy spawner keeps running and fails the run while it is unready; only the switch waits. The

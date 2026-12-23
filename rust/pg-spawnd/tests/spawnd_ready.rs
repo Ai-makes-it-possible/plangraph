@@ -263,3 +263,52 @@ fn spawnd_ready_refuses_an_installation_without_the_launch_module() {
     let partial = ready_with(home, &daemon.socket, &["--receipt"]);
     assert_eq!(answer(&partial, 0)["checks"]["adapter"], "failed");
 }
+
+/// Neither adapter probe leaves bytecode in a checkout it could write to.
+#[test]
+fn spawnd_ready_leaves_no_bytecode_in_the_checkout() {
+    let python = test_python::command();
+    let source = python
+        .get_envs()
+        .find_map(|(key, value)| (key == "PYTHONPATH").then_some(value).flatten())
+        .map(PathBuf::from)
+        .unwrap();
+    let tmp = TempDir::new();
+    let home = tmp.path();
+    std::fs::create_dir(home.join("tools")).unwrap();
+    let checkout = home.join("src");
+    let mut caches = Vec::new();
+    let mut folders = vec![source.join("plangraph")];
+    while let Some(folder) = folders.pop() {
+        let into = checkout.join(folder.strip_prefix(&source).unwrap());
+        std::fs::create_dir_all(&into).unwrap();
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.ends_with("__pycache__") {
+                continue;
+            }
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                let file = into.join(path.file_name().unwrap());
+                std::fs::write(file, std::fs::read(path).unwrap()).unwrap();
+            }
+        }
+        caches.push(into.join("__pycache__"));
+    }
+    let mut command = daemon(home, home, "codex");
+    command
+        .env_remove("PG_SPAWND_ADAPTER")
+        .env_remove("PG_SPAWND_LAUNCH_CMD")
+        .env("PG_SPAWND_PYTHON", python.get_program())
+        .env("PYTHONPATH", &checkout);
+    let daemon = serve(command, home);
+    // Whatever the daemon's own start imported is not this check's doing.
+    for cache in &caches {
+        let _ = std::fs::remove_dir_all(cache);
+    }
+    let checked = ready_with(home, &daemon.socket, &["--receipt"]);
+    assert_eq!(answer(&checked, 0)["checks"]["adapter"], "ok");
+    let written: Vec<_> = caches.iter().filter(|cache| cache.exists()).collect();
+    assert!(written.is_empty(), "{written:?}");
+}

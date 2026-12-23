@@ -14,10 +14,8 @@ impl LaunchAdapter {
         let configured = self.program.is_some();
         if configured {
             command.arg("--help");
-        } else {
-            command.env("PYTHONDONTWRITEBYTECODE", "1");
         }
-        crate::adapter::run_command(command, timeout).is_ok_and(|(code, _, refusal)| {
+        crate::adapter::run_probe(command, timeout).is_ok_and(|(code, _, refusal)| {
             if configured {
                 code == 0
             } else {

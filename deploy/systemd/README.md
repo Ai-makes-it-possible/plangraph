@@ -325,7 +325,8 @@ through the apply step of `--apply-release-restart`:
   and the run fails.
 - An error on one service is kept and the others are still handled; the run
   fails with all of them. The result is written while the rollout lock is held.
-  A spawner whose enablement cannot be read keeps its first sighting.
+  A spawner whose enablement cannot be read keeps its first sighting, also when
+  it runs and answers ready.
 - `plangraph-keeper.service` is never restarted here; it is only reported.
 - Oneshot services are not listed: their next start reads the new file.
   System-scope units are out of reach of the user timer.
@@ -352,7 +353,8 @@ must import the launch module and refuse an empty request;
 `opencode` files (`PLANGRAPH_<NAME>_BIN`, absolute after `~`, or `PATH`, each
 executable by the daemon's user) and the gateway URL and a nonblank management
 credential. It reaches only a socket in a private folder served by the same
-user, and one 10 s deadline covers the exchange. The receipt on stdout holds a
+user, and one 10 s deadline covers the exchange. The adapter questions leave no
+bytecode in the checkout. The receipt on stdout holds a
 status, check names, states and the running version. It exits 0 when `ready`, 1
 when `unready` and 2 when no daemon answers (`absent`); `--receipt` exits 0 for
 every printed receipt. An unready daemon or another version fails the host-sync
@@ -370,12 +372,15 @@ change the restart step keeps a copy of the running program as
 pointed at that copy, in `~/.local/state/plangraph/spawnd-handover.json`. It
 then stops the transient unit under a `KillMode=process` drop-in, which stays
 until a stop has succeeded, and starts the installed one. If no daemon of the
-installed unit answers, or the manager cannot say whether it runs within the
-settle time, the previous one is started again. The saved definition stays until
-the installed daemon has answered ready; one that answers unready stays in place,
-and each later run looks again. A run that is killed in between is finished by
-the next one: it keeps the previous daemon only while that unit is `active` with
-no queued job, and otherwise waits for a stop under way and brings it back.
+installed unit answers, or the manager cannot say whether it runs, the previous
+one is started again. Each such wait has one limit of 120 s that all its queries
+share. The saved definition stays until the installed daemon has answered ready;
+one that answers unready stays in place, and each later run looks again. A run
+that is killed in between is finished by the next one. It keeps the previous
+daemon only while that unit is `active` with no queued job. It waits for a queued
+stop and then brings the previous daemon back. It waits for a queued start or
+restart of the installed unit without cancelling it, and that daemon stays only
+if it then answers ready.
 
 The worker liveness timer asks `pg-spawnd ready --receipt` over SSH on each
 reachable worker, with 16 s of its own for the exchange. Only exit status 0 with

@@ -179,14 +179,12 @@ fn host_sync_writes_its_finding_under_the_rollout_lock() {
     let inbox = open("oversight/inbox.plangraph-lock");
     inbox.lock().unwrap();
     let wanted = fs::canonicalize(state.join("oversight/inbox.plangraph-lock")).unwrap();
-    let mut run = Command::new(env!("CARGO_BIN_EXE_plangraph"))
-        .env_clear()
-        .env("HOME", &host.fixture.home)
-        .env("PATH", &host.fixture.tools)
-        .args(["host-sync", "run"])
-        .arg(&host.fixture.config)
-        .spawn()
-        .unwrap();
+    let log = host.path("sweep.log");
+    let mut run = host.spawn_run(fs::File::create(&log).unwrap().into());
+    // Until it reports, the run may still hold the test's own handle that it inherited.
+    wait_for("the sweep's report", || {
+        fs::read_to_string(&log).is_ok_and(|log| log.contains("installed, not live: "))
+    });
     let descriptors = format!("/proc/{}/fd", run.id());
     wait_for("the blocked inbox edit", || {
         fs::read_dir(&descriptors).is_ok_and(|open| {
@@ -218,4 +216,27 @@ fn host_sync_keeps_the_sighting_of_an_unread_spawner() {
     assert_eq!(output.status.code(), Some(1), "{output:?}");
     assert!(text(&output.stderr).contains("is-enabled"), "{output:?}");
     assert_eq!(fs::read_to_string(host.sightings()).unwrap(), first_seen);
+}
+
+/// An enablement unread once in the middle does not restart the 60 minutes, also when the
+/// spawner runs and answers ready.
+#[test]
+fn host_sync_keeps_the_sighting_of_a_running_unread_spawner() {
+    let host = running_host(&[(SPAWND, "pg-spawnd")], &[]);
+    fs::create_dir_all(host.path(".local/state/plangraph")).unwrap();
+    let first_seen = json!({ SPAWND: 1 }).to_string();
+    fs::write(host.sightings(), &first_seen).unwrap();
+    host.touch("fail-enabled");
+    let unread = host.fixture.run();
+    assert_eq!(unread.status.code(), Some(1), "{unread:?}");
+    assert!(text(&unread.stderr).contains("is-enabled"), "{unread:?}");
+    assert_eq!(fs::read_to_string(host.sightings()).unwrap(), first_seen);
+    fs::remove_file(host.path("fail-enabled")).unwrap();
+    host.install("pg-spawnd");
+    host.touch(&format!("busy-{SPAWND}"));
+    wait_for("the daemon's work", || {
+        host.path(&format!("work-{SPAWND}")).exists()
+    });
+    let stale = host.fixture.run();
+    assert!(text(&stale.stderr).contains("over 60 minutes"), "{stale:?}");
 }

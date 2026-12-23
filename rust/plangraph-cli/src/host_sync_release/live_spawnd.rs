@@ -7,7 +7,7 @@ use super::super::{
     state_path,
     units::{query, systemctl},
 };
-use super::{main_pid, output, settle, systemctl as systemctl_text, work, Settled, SETTLE_TRIES};
+use super::{main_pid, output, rest, settle, systemctl_within, work, Settled, SETTLE_LIMIT};
 use crate::deploy_manifest::Manifest;
 use crate::land::deploy_host::{RealSys, Sys};
 use pg_worker_core::readiness_receipt::{parse, Receipt};
@@ -17,7 +17,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub(in crate::host_sync::release) const SPAWND: &str = "pg-spawnd-serve.service";
@@ -39,11 +39,11 @@ pub(super) struct Unready {
 
 /// Ask the running daemon whether it can launch and that it is the installed version. Only a
 /// complete receipt is an answer.
-pub(super) fn ready(home: &Path) -> Result<String, Unready> {
+pub(super) fn ready(home: &Path, deadline: Instant) -> Result<String, Unready> {
     let unanswered = |why: String| Unready { why, absent: true };
     let answered = |why: String| Unready { why, absent: false };
     let bin = binary_dir(home).join("pg-spawnd");
-    let run = |arg: &str| output(Command::new(&bin).arg(arg)).map_err(unanswered);
+    let run = |arg: &str| output(Command::new(&bin).arg(arg), rest(deadline)).map_err(unanswered);
     let version = String::from_utf8_lossy(&run("--version")?.stdout)
         .trim()
         .to_owned();
@@ -241,8 +241,8 @@ fn revived(home: &Path, dir: &Path, why: String) -> String {
 
 /// The record goes once the installed daemon has answered ready. One that answers otherwise stays
 /// in place, with the record; without an answer the previous daemon runs again.
-fn judge(home: &Path, dir: &Path, manifest: &Manifest) -> Result<(), String> {
-    match settle(SPAWND, Some("pg-spawnd"), home, manifest) {
+fn judge(home: &Path, dir: &Path, manifest: &Manifest, deadline: Instant) -> Result<(), String> {
+    match settle(SPAWND, Some("pg-spawnd"), home, manifest, deadline) {
         Settled::Live(_) => forget_way_back(home),
         Settled::Unready(_) => Ok(()),
         Settled::Absent(why) => Err(revived(home, dir, why)),
@@ -250,9 +250,14 @@ fn judge(home: &Path, dir: &Path, manifest: &Manifest) -> Result<(), String> {
 }
 
 /// Start the installed unit and judge what answers.
-fn take_over(home: &Path, dir: &Path, manifest: &Manifest) -> Result<(), String> {
+fn take_over(
+    home: &Path,
+    dir: &Path,
+    manifest: &Manifest,
+    deadline: Instant,
+) -> Result<(), String> {
     match step(&["start", SPAWND]) {
-        Ok(()) => judge(home, dir, manifest),
+        Ok(()) => judge(home, dir, manifest, deadline),
         Err(why) => Err(revived(home, dir, why)),
     }
 }
@@ -275,7 +280,7 @@ pub(super) fn hand_over(home: &Path, dir: &Path, manifest: &Manifest) -> Result<
     // A collected transient unit is not loaded any more, which reset-failed reports as an error.
     let _ = query(&RealSys, &["reset-failed", SPAWND]);
     remove_drop_in(dir)?;
-    take_over(home, dir, manifest)?;
+    take_over(home, dir, manifest, Instant::now() + SETTLE_LIMIT)?;
     Ok(true)
 }
 
@@ -283,69 +288,111 @@ pub(super) fn hand_over(home: &Path, dir: &Path, manifest: &Manifest) -> Result<
 struct UnitState {
     transient: bool,
     pid: u32,
-    /// A stop job is still under way.
-    stopping: bool,
-    /// Active with nothing queued for it, so its main process keeps running.
-    stays: bool,
+    active: bool,
+    queued: Option<Job>,
 }
 
-/// Ask the manager once for everything recovery decides on.
-fn unit_state() -> Result<UnitState, String> {
-    let shown = systemctl_text(&[
-        "show",
-        SPAWND,
-        "--property=Transient",
-        "--property=MainPID",
-        "--property=ActiveState",
-        "--property=Job",
-    ])?;
-    let value = |name: &str| shown.lines().find_map(|line| line.strip_prefix(name));
-    let pid = value("MainPID=")
-        .and_then(|pid| pid.trim().parse().ok())
-        .unwrap_or(0);
-    let active = value("ActiveState=").unwrap_or_default().trim();
-    let job = !value("Job=").unwrap_or_default().trim().is_empty();
+#[derive(Clone, Copy)]
+enum Job {
+    /// The unit is being ended, by a stop or anything else that is not a start.
+    Stop,
+    /// A start or a restart of it.
+    Start,
+}
+
+/// Ask the manager for everything recovery decides on, within the wait's limit.
+fn unit_state(deadline: Instant) -> Result<UnitState, String> {
+    let shown = systemctl_within(
+        &[
+            "show",
+            SPAWND,
+            "--property=Transient",
+            "--property=MainPID",
+            "--property=ActiveState",
+            "--property=Job",
+        ],
+        rest(deadline),
+    )?;
+    let value = |name: &str| {
+        let line = shown.lines().find_map(|line| line.strip_prefix(name));
+        line.unwrap_or_default().trim()
+    };
+    let id = value("Job=");
+    let queued = if id.is_empty() {
+        (value("ActiveState=") == "deactivating").then_some(Job::Stop)
+    } else {
+        let jobs = systemctl_within(
+            &["list-jobs", "--plain", "--no-legend", SPAWND],
+            rest(deadline),
+        )?;
+        let kind = jobs.lines().find_map(|line| {
+            let mut fields = line.split_whitespace();
+            (fields.next() == Some(id)).then(|| fields.nth(1))?
+        });
+        match kind {
+            Some("start" | "restart") => Some(Job::Start),
+            Some(_) => Some(Job::Stop),
+            // It ended since it was shown: the whole state is asked again.
+            None => return Err(format!("{SPAWND}: job {id} is no longer listed")),
+        }
+    };
     Ok(UnitState {
-        transient: value("Transient=").is_some_and(|value| value.trim() == "yes"),
-        pid,
-        stopping: job || active == "deactivating",
-        stays: !job && active == "active" && pid != 0,
+        transient: value("Transient=") == "yes",
+        pid: value("MainPID=").parse().unwrap_or(0),
+        active: value("ActiveState=") == "active",
+        queued,
     })
 }
 
 /// Finish a switch that an earlier run left open: cut short, or with a daemon not yet ready.
+/// Nothing queued is cancelled while the one limit of the wait lasts.
 pub(super) fn resume(home: &Path, dir: &Path, manifest: &Manifest) -> Result<(), String> {
     if !state_path(home).join(WAY_BACK).exists() {
         return Ok(());
     }
-    // A stop an earlier run asked for may still be under way. Wait for it, and ask again while
-    // the manager does not answer.
-    let mut stopped = false;
-    let mut state = unit_state();
-    for _ in 1..SETTLE_TRIES {
-        match &state {
-            Ok(state) if !state.stopping => break,
-            Ok(_) => stopped = true,
-            Err(_) => {}
+    let deadline = Instant::now() + SETTLE_LIMIT;
+    let pause = Duration::from_secs(1);
+    let (mut stopped, mut started) = (false, false);
+    let state = loop {
+        let state = unit_state(deadline);
+        match state.as_ref().ok().map(|state| state.queued) {
+            Some(None) => break state,
+            Some(Some(Job::Stop)) => stopped = true,
+            Some(Some(Job::Start)) => started = true,
+            // Unknown: asked again while the limit lasts.
+            None => {}
         }
-        thread::sleep(Duration::from_secs(1));
-        state = unit_state();
-    }
+        if rest(deadline) < pause * 2 {
+            break state;
+        }
+        thread::sleep(pause);
+    };
     match state {
+        // A stop was under way: what it ended comes back.
+        _ if stopped => revive(home, dir),
         // The previous daemon runs: never stopped, or brought back.
-        Ok(state) if state.transient && state.stays && !stopped => {
+        Ok(state)
+            if state.queued.is_none() && state.transient && state.active && state.pid != 0 =>
+        {
             remove_drop_in(dir)?;
             forget_way_back(home)
         }
         // The stop had succeeded before this run.
-        Ok(state) if !state.transient && !state.stopping && !stopped => {
+        Ok(state) if state.queued.is_none() && !state.transient => {
             remove_drop_in(dir)?;
-            if state.pid == 0 {
-                take_over(home, dir, manifest)
+            if started {
+                // Its start was under way: it stays only if it answers ready.
+                match settle(SPAWND, Some("pg-spawnd"), home, manifest, deadline) {
+                    Settled::Live(_) => forget_way_back(home),
+                    Settled::Unready(why) | Settled::Absent(why) => Err(revived(home, dir, why)),
+                }
+            } else if state.pid == 0 {
+                take_over(home, dir, manifest, deadline)
             } else {
-                judge(home, dir, manifest)
+                judge(home, dir, manifest, deadline)
             }
         }
+        // Unknown or still queued when the limit ended, or the previous daemon is down.
         _ => revive(home, dir),
     }
 }

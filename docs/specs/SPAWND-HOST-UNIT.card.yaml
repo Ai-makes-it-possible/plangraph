@@ -5,7 +5,6 @@
       "outcome": "Install a managed pg-spawnd service on each registered host and verify launch readiness through its serving instance.",
       "read_set": [
         "deploy/systemd/pg-worker-liveness.service",
-        "rust/pg-spawnd/src/adapter.rs",
         "rust/pg-spawnd/src/reconcile_serve.rs",
         "rust/plangraph-cli/src/host_sync_release/unit_plan.rs",
         "rust/pg-spawnd/src/adapter_scope.rs",
@@ -68,7 +67,11 @@
         "rust/worker-core/src/readiness_receipt.rs",
         "rust/worker-core/src/lib.rs",
         "rust/pg-spawnd/src/native_writer_tools.rs",
-        "docs-map.d/3a59af350cfb50406c5c06fb5e523bab91b43073b5025324200cd4449b3e2277.map"
+        "docs-map.d/3a59af350cfb50406c5c06fb5e523bab91b43073b5025324200cd4449b3e2277.map",
+        "rust/plangraph-cli/src/host_sync_release/live_sightings.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout/serve_recovery.rs",
+        "rust/pg-spawnd/src/adapter.rs",
+        "docs-map.d/a124431d878dac56fcdc90f42f70466cd664153930298c5bd26e7f1c853c594e.map"
       ],
       "exports": [
         "pg-spawnd-serve.service",

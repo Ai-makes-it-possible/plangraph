@@ -275,7 +275,11 @@ fn deliver(state: &Path, out: &mut dyn Write, until: Instant) -> Result<(), Stri
             action => {
                 failed = true;
                 // A quarantined file is gone, and an unrenewed one only keeps its place.
-                let _ = fs::File::options()
+                let mut renew = fs::File::options();
+                // A pipe put in the file's place must not hold the tick.
+                #[cfg(unix)]
+                std::os::unix::fs::OpenOptionsExt::custom_flags(&mut renew, libc::O_NONBLOCK);
+                let _ = renew
                     .write(true)
                     .open(&path)
                     .and_then(|file| file.set_modified(SystemTime::now()));

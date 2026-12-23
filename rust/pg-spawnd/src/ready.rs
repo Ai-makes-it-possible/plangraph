@@ -71,7 +71,7 @@ fn adapter(state: &Path) -> &'static str {
             crate::adapter::command(false)
                 .and_then(|mut command| {
                     command.arg("--help");
-                    crate::adapter::run_command(command, ADAPTER_BUDGET)
+                    crate::adapter::run_probe(command, ADAPTER_BUDGET)
                 })
                 .is_ok_and(|(code, ..)| code == 0)
         });
