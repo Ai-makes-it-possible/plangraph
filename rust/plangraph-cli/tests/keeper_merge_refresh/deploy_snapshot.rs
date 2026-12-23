@@ -2,6 +2,35 @@ use super::{git, policy};
 use serde_json::{json, Value};
 use std::fs;
 
+/// The compatibility command combines host trailers even when a later part only edits the binary.
+#[test]
+fn keeper_deploy_part_hosts_preserves_later_binary_hosts() {
+    let output = policy(
+        "deploy-part-hosts",
+        json!([
+            [
+                [
+                    ["A", "rust/fixture/src/main.rs"],
+                    ["M", "deploy/systemd/fixture.service"]
+                ],
+                ["first-node"]
+            ],
+            [
+                [["M", "rust/fixture/src/main.rs"]],
+                ["second-node", "first-node"]
+            ]
+        ]),
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+        json!({
+            "bin:fixture": ["first-node", "second-node"],
+            "fixture.service": ["first-node"]
+        })
+    );
+}
+
 /// Two candidates introduced together share the same immutable tree comparison.
 #[test]
 fn keeper_deploy_batch_reuses_one_repository_read_for_shared_landing() {

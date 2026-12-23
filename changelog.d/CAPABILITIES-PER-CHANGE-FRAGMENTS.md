@@ -1,0 +1,1 @@
+- Declare a new capability in its own file `capabilities.d/<ITEM>.toml`, so two pull requests no longer conflict on `capabilities.toml`.

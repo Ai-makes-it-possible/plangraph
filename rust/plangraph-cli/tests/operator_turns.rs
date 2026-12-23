@@ -7,6 +7,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+mod walk_support;
+use walk_support::walk;
+
 const H1: &str = "a7529611e6c74d1d4e1356b338de9c50ca6708c68daac64715c584bc3b08c384";
 const H2: &str = "0523017060d5ca57c158bcefa357197b257499c7234756cfde382939c12028f7";
 const H3: &str = "4cd0e21a9a0795a14ec9aa5f0e7d1abff0492565770e43eafdf1e3e8afed1f33";
@@ -531,19 +534,6 @@ fn checkout_with_crlf_is_restored_when_materialized() {
     let restored = tempfile::tempdir().unwrap();
     copy_tree(crlf.path(), restored.path());
     assert_eq!(load(restored.path()).unwrap().len(), 7);
-}
-
-fn walk(dir: &Path) -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    for entry in fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            out.extend(walk(&path));
-        } else {
-            out.push(path);
-        }
-    }
-    out
 }
 
 #[test]

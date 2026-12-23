@@ -169,10 +169,11 @@ exit 2
 }
 
 fn spawn_key(fixture: &mut Fixture, key: &str) -> Value {
+    let repo = pg_worker_core::git_test_support::main_checkout();
     fixture.client.request(
         "tools/call",
         json!({"name":"plangraph_agent_spawn","arguments":{
-            "card":{"run_kind":"native-codex","repo":"/repo"},
+            "card":{"run_kind":"native-codex","repo":repo.path()},
             "prompt":format!("Brief\n### {key} | t\nWhy: x\n")}}),
     )
 }

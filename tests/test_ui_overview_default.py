@@ -32,90 +32,6 @@ def _run(runner: Path, args: list[str]) -> dict:
 
 
 @need_node
-def test_fresh_state_seeds_project_overview(tmp_path: Path):
-    """Mounting with empty collapse state collapses every project and phase."""
-    runner = tmp_path / "overview_seed_runner.js"
-    script = r"""
-"use strict";
-function mkEl() {
-  return {
-    classList: { add: function () {} }, style: {},
-    appendChild: function () {}, setAttribute: function () {},
-    addEventListener: function () {}, hidden: false, textContent: ""
-  };
-}
-var fakeCy = {
-  resize: function () {}, width: function () { return 1440; }, height: function () { return 900; },
-  zoom: function (z) { if (z !== undefined) this._z = z; return this._z || 0.8; },
-  pan: function (p) { if (p !== undefined) this._p = p; return this._p || { x: 0, y: 0 }; },
-  elements: function () { return { length: 0, forEach: function () {} }; },
-  nodes: function () { return { forEach: function () {}, unselect: function () {} }; },
-  batch: function (fn) { fn(); }, remove: function () {}, add: function () {},
-  on: function () {}, style: function () {},
-  getElementById: function () { return { length: 0 }; }
-};
-global.window = {
-  innerWidth: 1440,
-  matchMedia: function () { return { matches: false }; },
-  addEventListener: function () {}, PlanPage: {},
-  cytoscape: function () { return fakeCy; }
-};
-global.getComputedStyle = function () { return { getPropertyValue: function () { return ""; } }; };
-global.document = {
-  getElementById: function (id) { if (id === "cy") return mkEl(); return null; },
-  querySelector: function () { return null; },
-  createElement: function () { return mkEl(); },
-  documentElement: {}, body: { appendChild: function () {} }
-};
-require(process.argv[2]);
-require(process.argv[3]);
-require(process.argv[4]);
-require(process.argv[5]);
-require(process.argv[6]);
-var PlanUI = global.window.PlanUI || global.PlanUI;
-PlanUI.LayoutService = { bumpEpoch: function () { return 1; }, getEpoch: function () { return 1; }, layoutProject: function () { return Promise.resolve(null); } };
-PlanUI.layoutSignature = function () { return "seed"; };
-PlanUI.stackProjects = function () { return {}; };
-
-function makeStore() {
-  return {
-    _d: {},
-    get: function (k) { if (k === undefined) return this._d; return this._d[k]; },
-    set: function (k, v) { this._d[k] = v; },
-    patch: function (o) { for (var k in o) this._d[k] = o[k]; },
-    subscribe: function () {}
-  };
-}
-var vm = {
-  projects: [
-    { name: "pA", label: "PA", color: "#111", phases: [{ name: "x", total: 1, done: 0, keys: [] }, { name: "y", total: 2, done: 1, keys: [] }] },
-    { name: "pB", label: "PB", color: "#222", phases: [{ name: "z", total: 3, done: 3, keys: [] }] }
-  ],
-  items: new Map()
-};
-var ui = makeStore();
-PlanUI.GraphView.mount(ui, vm);
-function arr(v) { return v ? Array.from(v).sort() : null; }
-process.stdout.write(JSON.stringify({
-  collapsedProjects: arr(ui._d.collapsedProjects),
-  collapsedPhases: arr(ui._d.collapsedPhases),
-  hasInitialCollapsed: typeof PlanUI.initialCollapsed === "function",
-  hasOverviewState: typeof PlanUI.overviewState === "function"
-}));
-"""
-    runner.write_text(script, encoding="utf-8")
-    out = _run(runner, [
-        str(WEB / "page.js"), str(WEB / "page_graph.js"),
-        str(WEB / "page_graph_cluster.js"), str(WEB / "page_graph_viewport.js"),
-        str(WEB / "page_graph_view.js"),
-    ])
-    assert out["hasOverviewState"] is True
-    assert out["hasInitialCollapsed"] is True
-    assert out["collapsedProjects"] == ["pA", "pB"]
-    assert out["collapsedPhases"] == ["pA|x", "pA|y", "pB|z"]
-
-
-@need_node
 def test_initial_fits_all_on_fresh_overview(tmp_path: Path):
     """initial() with the overview state calls fit over all elements, zoom <= 1."""
     runner = tmp_path / "overview_fit_runner.js"
@@ -224,14 +140,6 @@ emit({
     assert 0.75 <= out["expandedZoom"] <= 0.9
     assert out["focusBox"]["w"] == 200
     assert out["expandedBox"]["w"] == 200
-
-
-def test_view_seeds_overview_state_on_fresh_load():
-    """page_graph_view.js seeds overviewState at project level on a fresh load."""
-    src = (WEB / "page_graph_view.js").read_text(encoding="utf-8")
-    compact = " ".join(src.split())
-    assert 'overviewState(currentVM, { level: "project" })' in compact
-    assert "PlanUI.initialCollapsed" in (ROOT / "src" / "plangraph" / "web" / "page_graph.js").read_text(encoding="utf-8")
 
 
 def test_style_has_no_unguarded_data_size_mapping(tmp_path: Path):

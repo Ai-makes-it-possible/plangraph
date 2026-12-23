@@ -2,6 +2,7 @@
 pub(super) mod objects;
 pub(super) mod topology;
 
+use crate::land::deploy_derive::deploy_scope_key;
 use objects::{Change, Objects, Read};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -17,7 +18,30 @@ use topology::Topology;
 
 pub(super) type History = BTreeMap<String, (Vec<String>, Option<Commit>)>;
 type Paths = BTreeSet<Change>;
+type HostsByTarget = BTreeMap<String, BTreeSet<String>>;
 type RangeCache<'a> = HashMap<(&'a str, &'a str, bool), Rc<HashSet<&'a str>>>;
+
+/// Combine pre-scoped train changes for the Keeper compatibility close path.
+pub(super) fn part_host_scopes(parts: Vec<(Paths, BTreeSet<String>)>) -> HostsByTarget {
+    let mut per_unit = HostsByTarget::new();
+    for (paths, hosts) in parts {
+        add_part_hosts(&mut per_unit, &paths, &hosts);
+    }
+    per_unit
+}
+
+/// Attribute each part's hosts by the artifact used by both close paths.
+fn add_part_hosts(per_unit: &mut HostsByTarget, paths: &Paths, hosts: &BTreeSet<String>) {
+    if hosts.is_empty() {
+        return;
+    }
+    for (_, path) in paths {
+        per_unit
+            .entry(deploy_scope_key(path).into_owned())
+            .or_default()
+            .extend(hosts.iter().cloned());
+    }
+}
 
 #[derive(Deserialize)]
 pub(super) struct Request {
@@ -185,7 +209,7 @@ impl<'a> Scan<'a> {
         let hosts = if explicit_hosts {
             BTreeMap::new()
         } else {
-            part_hosts(objects, &parts)?
+            Self::part_hosts(objects, &parts)?
         };
         Ok(json!([[self.request.head, tagged, hosts], paths]))
     }
@@ -334,43 +358,20 @@ impl<'a> Scan<'a> {
         }
         Ok(false)
     }
-}
 
-/// Attach part host declarations only to units touched by that part's own landed diff.
-fn part_hosts(
-    objects: &mut Objects,
-    parts: &BTreeMap<&str, (&str, Paths)>,
-) -> Read<BTreeMap<String, BTreeSet<String>>> {
-    static UNIT: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r"^deploy/systemd/([^/]+\.(?:service|timer|socket|path))$").unwrap()
-    });
-    static BIN: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r"^rust/[^/]+/src/(?:main\.rs|bin/[^/]+\.rs)$").unwrap()
-    });
-    let mut per_unit = BTreeMap::<_, BTreeSet<_>>::new();
-    for (merge, (part, paths)) in parts {
-        let targets: BTreeSet<_> = paths
-            .iter()
-            .filter_map(|(status, path)| {
-                // A program is its package's to name, so an added entry point keeps its path.
-                UNIT.captures(path)
-                    .map(|m| m[1].to_owned())
-                    .or_else(|| (*status == 'A' && BIN.is_match(path)).then(|| path.clone()))
-            })
-            .collect();
-        if targets.is_empty() {
-            continue;
+    /// Attach declared hosts to their changed paths without opening another repository reader.
+    fn part_hosts(
+        objects: &mut Objects,
+        parts: &BTreeMap<&str, (&str, Paths)>,
+    ) -> Read<HostsByTarget> {
+        let mut per_unit = HostsByTarget::new();
+        for (merge, (part, paths)) in parts {
+            let mut hosts = objects.deployment_hosts(merge)?;
+            if hosts.is_empty() {
+                hosts = objects.deployment_hosts(part)?;
+            }
+            add_part_hosts(&mut per_unit, paths, &hosts);
         }
-        let mut hosts = objects.deployment_hosts(merge)?;
-        if hosts.is_empty() {
-            hosts = objects.deployment_hosts(part)?;
-        }
-        for target in targets {
-            per_unit
-                .entry(target)
-                .or_default()
-                .extend(hosts.iter().cloned());
-        }
+        Ok(per_unit)
     }
-    Ok(per_unit)
 }

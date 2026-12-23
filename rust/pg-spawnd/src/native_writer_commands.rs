@@ -277,6 +277,7 @@ fn execute_request(request: &Value, mut record: Value) -> Result<(), String> {
             .as_str()
             .ok_or("record_path missing")?,
     );
+    pg_worker_core::priority::enter(pg_worker_core::priority::Class::AGENT);
     mark_process(&mut record);
     pg_spawnd::lane_guard::publish_marker(request, &mut record);
     let mut host = Host::from_request(request, &record, record_path)?;
@@ -301,6 +302,10 @@ fn execute_request(request: &Value, mut record: Value) -> Result<(), String> {
         record["plan"]["static_v0"] = json!("native-codex");
     }
     record["cwd"] = json!(host.cwd);
+    record["review_dir"] = json!(host.reviews);
+    if let Some(reference) = request["card"]["push_ref"].as_str() {
+        record["push_ref"] = json!(reference);
+    }
     for field in ["writer_status_path", "writer_slices_path"] {
         if let Some(path) = request["card"][field].as_str() {
             record[field] = json!(path);

@@ -35,7 +35,17 @@ pub(crate) fn part_failure_owners(
 
 /// Resolve the configured repository through the same origin CI Watch uses.
 pub(crate) fn github() -> Result<Gh> {
-    let origin = github::command("git", &["remote", "get-url", "origin"])?;
+    let output = pg_worker_core::host_command::capture(
+        pg_worker_core::workspace_resolver::git_command(Path::new("."))
+            .args(["remote", "get-url", "origin"]),
+        std::time::Duration::from_secs(15),
+    )
+    .map_err(|_| "origin repository lookup failed")?;
+    if !output.status.success() {
+        return Err("origin repository lookup failed".into());
+    }
+    let origin =
+        String::from_utf8(output.stdout).map_err(|_| "invalid origin repository encoding")?;
     Ok(Gh {
         repo: github::repository(&origin)?,
     })

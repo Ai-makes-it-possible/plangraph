@@ -1,5 +1,8 @@
 # Placement rule loader (R8B A)
 
+The same crate also holds `ci_base_policy`, the policy program that CI takes from the
+base commit; see [the prebuilt policy binary](ci-base-policy.md).
+
 ## Python spawn overflow (HOST-RUN-CAPS slice 2)
 
 Default CLI/MCP admission and SSH target selection use the registry role RAM
@@ -43,10 +46,10 @@ integration does not change the Rust placement-rule rollout gates below.
 The host's `writer_places` value in `configuration/hosts/<host>.toml` overrides
 the hardware default. Set it to zero to disable native writer admission.
 Existing profiles can spell it `max_writers`. When both keys are present,
-`writer_places` takes precedence. A registry
-entry can set `writer_places` for a host whose profile leaves the limit unset.
-A worker's default is the lower of one place per eight CPU cores and one place
-per 12 GiB of total memory. An orchestration-only host defaults to zero and is
+`writer_places` takes precedence. A registry entry can set `writer_places` where the profile leaves the limit
+unset. Admission applies this rule in `overflow.py`; `agents-view` applies its Rust twin (`native-writer-policy places`).
+A worker's default is the lower of one place per four CPU cores and one place
+per 6 GiB of total memory. An orchestration-only host defaults to zero and is
 considered after workers when it has places. The target host counts its running
 and waiting native writers that hold a writer place and publishes a run record
 under the admission lock. Waiting native writers retain their own lane keys.
@@ -57,6 +60,8 @@ Site profiles can put project IDs and independent limits in
 `[project_writer_places]`. The default table is empty. Runs are matched from
 their checkout name or item-key project, and a listed project's writers use
 its own places. Review and research runs consume no native writer places.
+A writer place does not raise a run's priority: a placed run starts below the
+host's own work ([priority of fleet work](operations/run-priority.md)).
 
 If placement runs out of writer places, the capacity queue publishes
 `reason=no_writer_place` and `queue_position`. The supervisor rechecks admission
@@ -411,3 +416,38 @@ The Rust report fixture runs the keeper projection with the Cargo-built placemen
 helper and allocates a fresh PostgreSQL schema for each case. It drops the schema
 after the case finishes. It checks class defaults and host overrides using
 synthetic host IDs. The PostgreSQL CI job supplies the disposable database.
+
+## Writer PostgreSQL test fixture
+
+Package placement reads each assigned member's structured selector from its
+card in the pinned `origin/main` tree. A launch can also request the fixture
+with `requires_postgres_test_fixture: true`. A false bit leaves any positive
+card requirement in effect. The whole batch requires a positive, fresh
+`postgres_test_fixture` observation from its candidate host. An unavailable
+fixture appears as `postgres_test_fixture_unavailable` with the host identity
+in the placement report.
+
+Native admission reads the actual member keys and probes the local fixture
+again before admitting a writer. Attended fixture-dependent launches should
+use this native admission path. A fixture refusal uses the configured host
+label or the local machine name when available.
+
+The requirements lookup resolves checkout subdirectories to their Git root.
+An explicit fixture request with no assigned keys uses the same root to find
+the checkout interpreter. Only requests with assigned keys need a pinned tree.
+An invalid launch roster or unavailable trusted tree refuses the request
+before host selection or lane admission.
+
+The worker library's `remote_auth` module holds the App token of the branch
+deletion in memory for one Git child at a time; it plays no part in placement.
+See [lane lifetime](lane-lifetime.md).
+
+A start reads the size of a Cargo target from the stored measurement of the disk
+hygiene pass and never walks the tree; see
+[Cargo target size](operations/spawner-disk-admission.md#cargo-target-size).
+
+## Home folders
+
+The worker library's `user_database` module reads home folders from the host's user
+database: a named user's for the shared Cargo cache path, and the publisher's own
+account's for the jail of its interface build.

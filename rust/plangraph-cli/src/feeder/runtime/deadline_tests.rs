@@ -85,7 +85,7 @@ impl Launch for DeadlineFixture<'_> {
     ) -> Result<Value, (String, bool)> {
         let work = match self.scenario {
             "launch" | "lookup" => Some(self.arm(4, 8)),
-            "between" => super::super::deadline::work_deadline(),
+            "between" => super::super::deadline::deadlines().map(|deadline| deadline.work),
             _ => None,
         };
         let result = self.adapter.start_with_ownership(card, brief, claims);
@@ -97,6 +97,14 @@ impl Launch for DeadlineFixture<'_> {
             );
         }
         result
+    }
+
+    fn reserve(&mut self, claims: &BTreeMap<String, u64>) -> Result<Vec<Value>, String> {
+        self.adapter.reserve(claims)
+    }
+
+    fn abandon(&mut self, claims: &BTreeMap<String, u64>, reason: &str) {
+        self.adapter.abandon(claims, reason)
     }
 
     fn release(&mut self, key: &str, epoch: u64) -> Result<(), String> {
@@ -111,6 +119,21 @@ impl Launch for DeadlineFixture<'_> {
 fn recorded_seed_release(log: &str) -> bool {
     serde_json::from_str::<Value>(log)
         .is_ok_and(|request| request == json!({"key":"plangraph:AAA-1","epoch":1}))
+}
+
+/// The cutoff for starting a batch does not prematurely time out source reads.
+#[test]
+fn source_reads_can_finish_after_the_batch_cutoff() {
+    let now = Instant::now();
+    let _guard = Deadlines {
+        work: now,
+        launch: now + Duration::from_secs(10),
+        hard: now + Duration::from_secs(20),
+    }
+    .install();
+    let mut child = std::process::Command::new("/bin/echo");
+    child.arg("{}");
+    assert_eq!(super::super::adapters::output(child).unwrap(), json!({}));
 }
 
 #[test]
@@ -153,6 +176,8 @@ fn deadline_compensates_before_launch_and_retains_after_spawn() {
     done
     printf '%s\n' "$verb" >> "$FIXTURE/calls" || exit 1
     case "$verb" in
+      'feeder_backoff?fmt=json')
+        printf '{"granted":true,"dispatch":true,"settled":true}\n200' ;;
       'snapshot?fmt=json')
         [ -z "$data" ] || exit 1
         if [ "$SCENARIO" = fair ] && [ -f "$FIXTURE/held-6" ]; then
@@ -274,6 +299,7 @@ fn deadline_compensates_before_launch_and_retains_after_spawn() {
             scenario,
             phase: None,
         };
+        let checkout = pg_worker_core::git_test_support::main_checkout();
         let repo = d.path().to_string_lossy();
         let started_at = Instant::now();
         let row = tick(
@@ -282,7 +308,7 @@ fn deadline_compensates_before_launch_and_retains_after_spawn() {
             &facts,
             &policy,
             "rules",
-            &repo,
+            checkout.path().to_str().unwrap(),
             &repo,
             false,
             &mut launch,

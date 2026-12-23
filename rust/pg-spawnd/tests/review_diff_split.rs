@@ -5,6 +5,8 @@ mod common;
 #[path = "common/placement.rs"]
 #[allow(dead_code)]
 mod placement;
+#[path = "../../test_support/review_registry.rs"]
+mod review_registry;
 use common::{ChildGuard, McpClient, TempDir};
 use placement::payload;
 use serde_json::{json, Value};
@@ -14,6 +16,7 @@ struct ReviewFixture {
     repo: std::path::PathBuf,
     _guard: ChildGuard,
     client: McpClient,
+    checked: bool,
 }
 
 impl ReviewFixture {
@@ -21,7 +24,28 @@ impl ReviewFixture {
         Self::with_daemon(binary::spawnd(), max_request_tokens, command)
     }
 
+    /// Prepare a real native witness for split verdict tests.
+    fn checked(max_request_tokens: u64, command: &str) -> Self {
+        Self::with_harness(binary::spawnd(), max_request_tokens, command, true)
+    }
+
+    fn assert_checked_seat(&self, seat: &Value) {
+        let run = seat["run_id"].as_str().unwrap();
+        let path = self.state.path().join("runs").join(run).join("record.json");
+        let record: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert!(
+            record["checked_review_result"]["artifact_digest"].is_string(),
+            "run {run} did not seal a checked result: {}",
+            record["checked_review_gap"],
+        );
+    }
+
     fn with_daemon(daemon: &str, max_request_tokens: u64, command: &str) -> Self {
+        Self::with_harness(daemon, max_request_tokens, command, false)
+    }
+
+    /// Keep route-shape tests on MiMo and exercise checked results on a witnessed Claude stream.
+    fn with_harness(daemon: &str, max_request_tokens: u64, command: &str, checked: bool) -> Self {
         let state = TempDir::new();
         let repo = state.path().join("repo");
         std::fs::create_dir_all(&repo).unwrap();
@@ -46,14 +70,19 @@ impl ReviewFixture {
         run_git(&["add", "init.txt"]);
         run_git(&["commit", "-qm", "base"]);
 
-        let leg = json!({
-            "id": "mimo-v2.6-pro",
-            "harness": "opencode",
-            "model": "mimo/mimo-v2.6-pro",
-            "family": "mimo",
-            "tool_mode": "inline-only",
-            "max_request_tokens": max_request_tokens
-        });
+        let leg = if checked {
+            json!({"id":"fixture-claude","harness":"claude","model":"claude-fixture",
+                "family":"claude","tool_mode":"inline-only","max_request_tokens":max_request_tokens})
+        } else {
+            json!({
+                "id": "mimo-v2.6-pro",
+                "harness": "opencode",
+                "model": "mimo/mimo-v2.6-pro",
+                "family": "mimo",
+                "tool_mode": "inline-only",
+                "max_request_tokens": max_request_tokens
+            })
+        };
         let plan = json!({"legs": [leg.clone()], "first_leg": leg, "skipped": []});
         let route = state.path().join("route");
         pg_worker_core::executable_test_support::write_executable(
@@ -65,9 +94,18 @@ impl ReviewFixture {
         );
 
         let launch = state.path().join("launch");
+        let (command, launch_cwd) = if checked {
+            let init = json!({"type":"system","subtype":"init","model":"claude-fixture"});
+            (
+                format!("printf '%s\\n' '{init}'\n{command}"),
+                repo.as_path(),
+            )
+        } else {
+            (command.to_owned(), state.path())
+        };
         let spec = json!({
             "argv": ["/bin/sh", "-c", command],
-            "cwd": state.path(),
+            "cwd": launch_cwd,
             "env": {},
             "prompt": "review",
             "stdin": "review"
@@ -80,42 +118,16 @@ impl ReviewFixture {
             ),
         );
 
-        let cfg_dir = state.path().join("xdg/plangraph");
-        std::fs::create_dir_all(&cfg_dir).unwrap();
-        let hosts = json!({
-            "version": 1,
-            "self": "local",
-            "hosts": [{
-                "id": "local",
-                "class": "worker",
-                "aliases": [],
-                "transport": "ssh",
-                "os": "linux",
-                "state_dir": state.path(),
-                "caps": {"max_runs": 8, "max_writers": 2, "max_seats": 4, "max_sessions": 4, "mem_floor_mb": 1024},
-                "warmup": {"warmup_s": 1, "ramp_mb": {"review": 0}},
-                "session_mb": 256,
-                "roles": ["review"],
-                "repos": {
-                    "demo": {
-                        "root": repo,
-                        "worktrees_root": state.path().join("wt"),
-                        "remote": "https://example.invalid/demo.git",
-                        "import_roots": [],
-                        "cache_env": {}
-                    }
-                }
-            }]
-        });
-        std::fs::write(cfg_dir.join("hosts.json"), hosts.to_string()).unwrap();
+        let config = state.path().join("xdg");
+        review_registry::write(&config, "local", state.path(), &repo);
 
         let socket = state.path().join("socket");
         let mut cmd = std::process::Command::new(daemon);
-        cmd.args(["serve", "--no-scope", "--socket"])
+        cmd.args(["serve", "--no-scope", "--host-id", "local", "--socket"])
             .arg(&socket)
             .arg("--state")
             .arg(state.path())
-            .env("XDG_CONFIG_HOME", state.path().join("xdg"))
+            .env("XDG_CONFIG_HOME", config)
             .env("PG_SPAWND_ADAPTER", &route)
             .env("PG_SPAWND_LAUNCH_CMD", &launch);
         let child = cmd.spawn().unwrap();
@@ -127,6 +139,7 @@ impl ReviewFixture {
             repo,
             _guard: guard,
             client,
+            checked,
         }
     }
 
@@ -159,6 +172,10 @@ impl ReviewFixture {
     }
 
     fn spawn_review(&mut self, diff_ref: Value) -> Value {
+        let mut card = json!({"diff_ref":diff_ref});
+        if self.checked {
+            card["item_key"] = json!("demo:REVIEW");
+        }
         self.client.request(
             "tools/call",
             json!({
@@ -166,7 +183,7 @@ impl ReviewFixture {
                 "arguments": {
                     "role": "review",
                     "prompt": "review",
-                    "card": {"diff_ref": diff_ref},
+                    "card": card,
                     "wait_seconds": 5,
                     "verbose": true
                 }
@@ -283,9 +300,12 @@ fn mcp_response_wait_stops_at_its_deadline() {
 fn oversize_diff_splits_into_group_seats_covering_full_diff_and_fitting_limit() {
     // Allow for the inline verdict contract while keeping the combined diff over budget.
     let max_request_tokens = 250;
-    let mut f = ReviewFixture::new(
+    let mut f = ReviewFixture::checked(
         max_request_tokens,
-        r#"cat >/dev/null; printf '%s\n' '{"type":"result","is_error":false,"result":"Reviewed.\nFILES READ: alpha/a.txt, beta/b.txt\nVERDICT: ACCEPT\n"}'"#,
+        r#"cat >/dev/null
+head=$(git rev-parse HEAD) || exit 2
+printf '{"type":"result","is_error":false,"result":"FILES READ: alpha/one.txt, alpha/two.txt, beta/b.txt, gamma/g.txt\\nHEAD: %s\\nVERDICT: ACCEPT\\n"}\n' "$head"
+"#,
     );
     let base = f.git(&["rev-parse", "HEAD"]);
     std::fs::create_dir_all(f.repo.join("alpha")).unwrap();
@@ -326,6 +346,7 @@ fn oversize_diff_splits_into_group_seats_covering_full_diff_and_fitting_limit() 
     let mut combined_diff = String::new();
     for (idx, seat) in seats.iter().enumerate() {
         assert_eq!(seat["status"], "completed", "{seat}");
+        f.assert_checked_seat(seat);
         let run_id = seat["run_id"].as_str().unwrap();
         let prompt =
             std::fs::read_to_string(f.state.path().join("runs").join(run_id).join("prompt.txt"))
@@ -428,14 +449,15 @@ fn single_file_over_limit_refuses_naming_file() {
 fn group_request_changes_fails_review() {
     let cmd = r#"
 input=$(cat)
+head=$(git rev-parse HEAD) || exit 2
 if printf '%s' "$input" | grep -q 'beta/bad.txt'; then
-  printf '%s\n' '{"type":"result","is_error":false,"result":"Bug in beta/bad.txt.\nVERDICT: REQUEST_CHANGES\n"}'
+  printf '{"type":"result","is_error":false,"result":"Bug in beta/bad.txt.\\nHEAD: %s\\nVERDICT: REQUEST_CHANGES\\n"}\n' "$head"
 else
-  printf '%s\n' '{"type":"result","is_error":false,"result":"LGTM.\nFILES READ: alpha/a.txt\nVERDICT: ACCEPT\n"}'
+  printf '{"type":"result","is_error":false,"result":"FILES READ: alpha/good.txt\\nHEAD: %s\\nVERDICT: ACCEPT\\n"}\n' "$head"
 fi
 "#;
     // Each group needs room for its diff and the inline verdict contract.
-    let mut f = ReviewFixture::new(250, cmd);
+    let mut f = ReviewFixture::checked(250, cmd);
     let base = f.git(&["rev-parse", "HEAD"]);
     std::fs::create_dir_all(f.repo.join("alpha")).unwrap();
     std::fs::create_dir_all(f.repo.join("beta")).unwrap();
@@ -464,6 +486,9 @@ fi
     assert_eq!(row["passed"], false, "{row}");
     let seats = row["seats"].as_array().unwrap();
     assert_eq!(seats.len(), 2, "{row}");
+    for seat in seats {
+        f.assert_checked_seat(seat);
+    }
 }
 
 #[test]

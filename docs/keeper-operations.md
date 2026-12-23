@@ -12,6 +12,11 @@ path takes the shared request lock briefly for each read on the writer's connect
 With request timing enabled and valid clock samples, a completed authenticated poll
 emits one `request_timing` record with `verb=messages` and the authenticated principal.
 
+## Owner answers and project order
+
+The owner's saves from the web page are keeper messages of the principal `owner-web`. Read them with
+`plangraph owner answers` and `plangraph owner order`; see [owner web](owner-web.md).
+
 ## Registered deployment hosts
 
 Keeper resolves `Deploy-Hosts:` against the host-sync roster. If the line
@@ -52,6 +57,10 @@ without a gap leaves no event). Decision ids carry the DECISION cell of their ro
 ISO datetime (entries at or after it, UTC). The text is a pure function of the events: header
 `changelog since X | head #N | M entries`, `## YYYY-MM-DD` groups, `HH:MMZ #seq type key | title | detail` lines, a
 `totals:` line (`no changes` when empty). Freezing the result into CHANGELOG.md is a manual step.
+
+## Live page incident
+
+The installed `plangraph live-page follow` command records an incident on `plangraph:PH-UI-STABLE` when the render head stays behind main or a fetch or Git failure prevents a fresh comparison for more than 24 hours. `PLANGRAPH_ALARM_ITEM` can override the incident item. See the [live-page deployment](../deploy/README.md#live-page).
 
 ## Plan metadata audit (PG-AUDIT-META, D-1012/D-1013)
 
@@ -133,6 +142,8 @@ writes. The client saves a fresh invocation ID and one file per write before sen
 `PG_OUTBOX` to the run's original JSONL path to use the adjacent `.d` directory and import
 its entries in order. With no override, the client uses its local state directory and a queue
 bound to the run credential.
+
+The `plangraph` verbs that build or test (`fast-checks`, `ci`, `affected-test-run`, `test-vacuity`) lower themselves to [build priority](operations/run-priority.md); keeper verbs keep the caller's.
 
 `pg replay` resumes the same queue with the original run credential. The keeper authenticates
 before reading request bodies. A verified revoked run credential only permits exact receipt
@@ -279,6 +290,28 @@ change is a `priority_set` event with `was` and `reason`. `digest` carries `prio
 items per level) and `level10_warning` when level 10 holds more open items than lanes closed in
 the last 7 days.
 
+## Decisions reads of a write request
+
+The native daemon reads the decisions document (`origin/main` of its repository) once per write
+request. It reads before it takes the request lock when the request names a D-id or holds a
+`close_on_decision` or an `add_evidence` of kind `decision` (`apply_ops` and its dry run,
+`add_evidence`, `close_on_decision` with a `batch_ref`, `close_merged`, `reopen`, `answer`,
+`withdraw_review`, `waive_second_family`); `submit` and any other batch read when a check first
+needs the document. A row that reaches `main` after that read is not seen by the request's checks.
+So before a request that used the document commits, the Keeper asks the remote for the head of
+`main` once more (`git ls-remote`). That question runs under the lock and has a limit of its own,
+5 seconds, whatever the read limit is; over it the request is rolled back and refused with
+`the decisions could not be checked, send it again`. When the head moved, nothing is committed:
+the document is read again outside the lock and the request runs again; after the third move it is
+refused with `the decisions changed three times while this request ran, send it again`. A head that
+cannot be read refuses like an unreadable origin. A request that did not use the document, and a
+dry run, do not ask. A refusal rolls back the batch's changes; the record of an oversight refusal
+is still committed, except over the cap on refusals, where none is written. A row that lands
+between this question and the commit itself is still not seen. A failed early read is not kept: the
+verb tries once more when it needs the document, which is then under the lock. Requests never share
+a document. Keep a batch to at most 20 ops; its author cuts a larger one before sending it (the
+Keeper itself refuses only above 500).
+
 ## Merge refresh readback
 
 Keeper uses `plangraph keeper-policy refresh-merged-default-ref` to fetch
@@ -303,6 +336,12 @@ whose own or explicitly named repository failed retain the per-project refusal.
 The `deploy_snapshot_ms` counter measures repository deployment history and
 diff work. The `merge_refresh_release_snapshot` record reports the duration
 of the fleet receipt read and coverage indexing, including unavailable hosts.
+When one train part adds a binary entry point and another edits it, the
+snapshot combines their `Deploy:` hosts under one key: `bin:<folder>` for
+`src/main.rs` and the file's path for a `src/bin` file, so packages that share a
+file name keep their own hosts. The compatibility close path sends each part's
+changed paths and declared hosts to `plangraph keeper-policy deploy-part-hosts`
+and uses the same scope.
 
 Keeper parses GO rows with the installed Rust `plangraph` binary at
 `~/.local/bin/plangraph`. Service deployments can set `PG_KEEPER_POLICY_BIN`
@@ -482,6 +521,10 @@ first-parent commits on main. Its membership report keeps the merged PR's
 original head and landed commit separately. A single-parent landing requires
 a forge-proved single-commit PR to attribute that commit to the PR.
 
+`plangraph pull-requests [--json] [--out PATH]` lists every open pull request with the one reason it waits for, and
+`plangraph-pull-requests.timer` writes that list every two minutes. It changes no Keeper state; see the
+[spec](specs/WEB-DATA-PULL-REQUESTS-WAIT-REASON.md).
+
 Keeper counts a landing for an item when a contributing commit carries the item's
 own `Plan-Item` trailer and changes a path outside `docs/specs/`, `changelog.d/` and
 the direct `.map` files in `docs-map.d/`. A deletion qualifies. In a merged PR,
@@ -563,3 +606,106 @@ Check for a `closed` row or a nonzero exit with the Keeper's refresh failure
 reason. If the scan is healthy but no item qualifies, the report lists the
 remaining dispositions. Compare the installed unit's `ExecStart` with the
 scoped service definition above when the controller still invokes `--scheduled`.
+
+### Named merge close and deployment duties
+
+A named close with a recorded grant evaluates each exact key on the pinned
+default branch. Review, checks and per-item delivery evidence still apply.
+Preview the approved list using `plangraph merge-close --dry-run --key PROJECT:ITEM
+--decision D-NNNN`. Repeat `--key` for each approved key. Use `--apply` with the
+same grant and key list after the overseer approves the report and verifies the
+reaper dependency requirements.
+
+`plangraph merge-close --undeployed --json` returns known outstanding
+`project`, `key`, `host` and `unit` pairs visible to the authenticated caller.
+Use `--project`, `--host` and `--unit` to narrow the report. The response includes
+a distinct item count, a pair count and a holds list. Historical unknowns and
+work classified as nothing to deploy are absent from the outstanding pairs.
+
+The native Keeper reads the preceding schema during deployment rollout. The
+deployment-duty endpoint becomes available once the protected migration
+installs its projection. A follow-up pull request will require the migrated
+schema in the Keeper unit after the live migration.
+
+On Unix, `plangraph keeper --as ROLE show KEY` displays a completed item's
+deployment disposition. The same launcher uses explicit deployed edges in
+offline ready, blocked, critical, alerts and digest reads. For local administration,
+`plangraph keeper-policy client --config FILE admin export DIR` and the
+corresponding `admin import` preserve deployed edges in YAML.
+
+## Feeder start budget
+
+`serve-merge-refresh` also serves `/v1/feeder_backoff`, the shared count of
+feeder starts per item. Its records are Keeper journal events of the frozen
+`apply_revoked` ledger type, keyed to the item and tagged in the payload as
+`kind` `feeder_reserved`, `feeder_dispatched`, `feeder_settled`, `feeder_stopped`
+or `feeder_released`. The count therefore holds across hosts, restarts, released
+claims and item epochs. It needs no schema change, and the offline `admin verify`
+command accepts the records. A journal event whose type is itself `feeder_*` is
+an unreleased form: a request that would read it is refused and names the type.
+
+- An item gets at most two starts in any rolling hour. An attempt settled as
+  `capacity` uses no start.
+- Failed starts in a row delay the next one by 10, 30 and 90 minutes, measured
+  from the recorded outcome. The third stops the item and appends one
+  `incident_appended` event to it, also when the item is done or cancelled by
+  then. A success resets the streak.
+- A changed item definition (title, description, done criteria, dependencies or
+  card) or a new revision of its spec packet on the project's main ref opens a new
+  streak. The starts of the last hour still count.
+- A reservation without a recorded outcome holds the item as
+  `feeder_attempt_unresolved`.
+- The spec packets are read by their three file names. Each project repository's
+  ref is resolved to one commit, every file is read from that commit with
+  `git cat-file --batch-check`, and all of a request's reads share one deadline of
+  5 seconds. A reservation records the digest with its commit; only the digest is
+  compared, so a moved ref with the same files releases nothing.
+- A read of the projection holds the items of a repository that gave no answer as
+  `feeder_spec_unavailable` (held, spec not readable), shows their history under
+  the last packet a reservation read, and answers the other projects. A `reserve`,
+  `release` of a stop or `settle` that needs that repository fails.
+
+`GET /v1/feeder_backoff?fmt=json&project=plangraph` is read-only. It returns the
+limits and, per unfinished item with history, the count, streak, stop identity,
+next eligible time and unresolved attempts.
+
+`POST /v1/feeder_backoff` takes `op` `reserve`, `dispatch`, `settle` or
+`release`. `reserve` and `dispatch` come from the `l1` or `worker` principal that
+holds the claims, and `dispatch` names every member of the reservation. `settle`
+comes from the principal that reserved the attempt, also after its claim is gone.
+`success` needs a dispatch. An `abandoned` settlement may be `capacity` or
+`failure`: the feeder decides from its stored state, and without a stored state it
+is `capacity`. `reserve` and `dispatch` refuse control characters and backslashes
+in `attempt`, `host` and `status`.
+`release` comes from the router. It names `key`, a decision `reference` and
+either the current `stop`, or an unresolved `attempt` with `proof` that it started
+nothing and an item that is no longer claimed:
+
+```json
+{"op":"release","key":"plangraph:EXAMPLE","stop":"<stop from the read>","reference":"D-1"}
+```
+
+## Split-review receipt read-back
+
+The Rust merge-refresh service accepts a `part_review_reconciliation` config
+object with `dispatcher` and `proof_root`. Use a project-scoped spawner
+principal and a private absolute proof directory owned by the service account.
+The service registers the part-credit endpoints when this configuration is present.
+The split supervisor uses the configured `PG_PART_REVIEW_PROOF_ROOT`,
+`PG_URL` and `PG_TOKEN_FILE` to bind the round and send its immutable requests.
+Provision the same protected proof directory for the supervisor and the
+service before enabling delivery.
+
+Use `plangraph keeper-outbox part-credit URL BUNDLE_DIR --dry-run` to validate
+request structure. Live delivery requires the matching full and compact
+generation files. Retrying the same bundle preserves its per-item delivery
+identities. Use an independently authenticated all-project principal to post
+a bounded project window to `/v1/part_review_receipts` after restarting the
+client. Match the event and stored receipt to the exact item, epoch, round,
+head and source run IDs before recording the canary.
+
+The outbox delivers each item independently and returns the persisted receipt
+on exact replay. Retryable delivery failures remain pending for their item.
+The native service also accepts `--ready-file PATH` and writes the bound host
+and port after its authenticated routes are installed. Bind port zero to
+let the operating system allocate a fixture port without a handoff race.

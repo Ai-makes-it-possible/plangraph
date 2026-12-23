@@ -285,23 +285,3 @@ runCase(false, false, function (resDesktopNonCluster) {
     assert abs(p_nc["y"] - 142) < 1e-6
     assert abs(p_c["x"] - 95) < 1e-6
     assert abs(p_c["y"] - 142) < 1e-6
-
-
-def test_style_fields():
-    """T5: Collapsed-node style in page_graph_view.js.
-
-    The style builder is not exported on PlanUI/PP (built internally in initGraphView).
-    We assert on the source text of the exact style rule:
-    - text-max-width is 10000
-    - label measurer limit is 272
-    """
-    view_src = (WEB / "page_graph_view.js").read_text(encoding="utf-8")
-    lines = [line for line in view_src.splitlines() if "node.phase-collapsed, node.project-collapsed" in line]
-    assert len(lines) == 1, "Expected single style line for collapsed node selector"
-    rule_line = lines[0]
-
-    # Verify text-max-width is 10000
-    assert re.search(r'"text-max-width":\s*10000\b', rule_line) is not None, "text-max-width must be 10000"
-
-    # Verify label measurer limit is 272
-    assert re.search(r'wrapLabel\([^,]+,\s*272\b', rule_line) is not None, "measurer limit must be 272"

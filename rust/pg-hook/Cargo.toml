@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 
+# The hook program `.claude/settings.json` registers ships with the release build.
+[package.metadata.plangraph]
+host-binaries = ["pg-hook"]
+
 [dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 globset = "0.4"

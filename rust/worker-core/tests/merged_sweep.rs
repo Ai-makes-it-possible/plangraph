@@ -305,16 +305,30 @@ fn lane_delete_refuses_a_ref_that_is_the_base_of_an_open_pull() {
         &work,
         &["push", "-q", "origin", "HEAD:refs/heads/lane/parent"],
     );
+    git(
+        &work,
+        &["config", "remote.origin.plangraph-lane-delete", "app"],
+    );
     let sha = git(&work, &["rev-parse", "HEAD"]).trim().to_string();
     let record = root.join("restore.tsv");
     fs::write(&record, "repo\tpath\tbranch\tsha\tPR\n").unwrap();
     let gh = root.join("bin/gh");
     fs::create_dir_all(gh.parent().unwrap()).unwrap();
-    let child = r#"[{"number":6,"headRefName":"lane/child","baseRefName":"lane/parent","headRefOid":"1111111111111111111111111111111111111111"}]"#;
-    fs::write(gh.with_extension("base"), child).unwrap();
+    // More stacked children than any one page holds, all of them on the same base.
+    let rows: Vec<String> = (0..1200)
+        .map(|n| {
+            format!(r#"{{"number":{n},"headRefName":"lane/child-{n}","baseRefName":"lane/parent","headRefOid":"1111111111111111111111111111111111111111"}}"#)
+        })
+        .collect();
+    fs::write(gh.with_extension("base"), format!("[{}]", rows.join(","))).unwrap();
+    // Like the real `gh`, at most `--limit` rows come back, 30 without it.
     pg_worker_core::executable_test_support::write_private_executable(
         &gh,
-        "#!/bin/sh\ncase \"$*\" in *--base*) cat \"$0.base\" ;; *) echo '[]' ;; esac\n",
+        r##"#!/bin/sh
+limit=30; last=
+for arg in "$@"; do [ "$last" = --limit ] && limit="$arg"; last="$arg"; done
+case "$*" in *--base*) awk -v n="$limit" '{ s = s $0 } END { c = split(s, row, /\},\{/); if (c <= n) { print s; exit } out = row[1]; for (i = 2; i <= n; i++) out = out "},{" row[i]; print out "}]" }' "$0.base" ;; *) echo '[]' ;; esac
+"##,
     );
     let original = std::env::var_os("PATH");
     let mut paths = vec![gh.parent().unwrap().to_path_buf()];
@@ -323,6 +337,8 @@ fn lane_delete_refuses_a_ref_that_is_the_base_of_an_open_pull() {
     ));
     std::env::set_var("PATH", std::env::join_paths(paths).unwrap());
     let reference = "refs/heads/lane/parent";
+    let listed =
+        pg_worker_core::lane_delete::open_pulls(&work, None, Some(("--base", "lane/parent")));
     let blocked = delete(&work, "origin", reference, &sha, &record);
     let still = git(&bare, &["rev-parse", reference]);
     fs::write(gh.with_extension("base"), "[]").unwrap();
@@ -331,6 +347,7 @@ fn lane_delete_refuses_a_ref_that_is_the_base_of_an_open_pull() {
         Some(value) => std::env::set_var("PATH", value),
         None => std::env::remove_var("PATH"),
     }
+    assert_eq!(listed.unwrap().len(), 1200);
     let error = blocked.unwrap_err().to_string();
     assert!(error.contains("protected: open-pr-base"), "{error}");
     assert_eq!(still.trim(), sha);

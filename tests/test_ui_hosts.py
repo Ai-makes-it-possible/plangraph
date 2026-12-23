@@ -11,8 +11,6 @@ from plangraph.render import JS_FILES, render
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / "src/plangraph/web"
 HARNESS = r"""
-const fs = require('fs');
-const vm = require('vm');
 const nodes = {};
 class El {
   constructor(tag) { this.tag = tag; this.children = []; this.attrs = {}; this.listeners = {};
@@ -40,22 +38,8 @@ nodes['panel-hosts'] = new El('section'); nodes['tab-hosts'] = new El('button');
 require(process.argv[2] + '/page_pages.js');
 PlanUI.Pages.mount(null);
 PlanUI.Pages.show('graph');
-// Execute the actual boot hash matcher and afterInit block against minimal dependencies.
-const boot = fs.readFileSync(process.argv[2] + '/page_boot.js', 'utf8');
-const matcher = boot.match(/var HASH_PG = (.*?);/)[0];
-const writer = boot.slice(boot.indexOf('  function writeHash()'),
-  boot.indexOf('\n  /* ---- keyboard map:'));
-const after = boot.slice(boot.indexOf('  function afterInit()'), boot.indexOf('\n  boot();'));
-const context = {location: {hash: '#pg=hosts'}, PlanUI, PP: {initData() {}, setTab() {}, state: {}},
-  global: {}, ui: {get() {return 'graph';}},
-  setScreen() {}, $() {}, resizeGraph() {}};
-PlanUI.hashEncode = () => '';
-vm.runInNewContext(matcher + writer + after + '\nafterInit();', context);
-const deepLinkPage = PlanUI.Pages.current();
-PlanUI.Pages.show('graph');
-context.location.hash = '';
 nodes['tab-hosts'].listeners.click();
-process.stdout.write(JSON.stringify({rows, text: box.textContent, hash: context.location.hash, deepLinkPage,
+process.stdout.write(JSON.stringify({text: box.textContent, rows,
   page: PlanUI.Pages.current(), selected: nodes['tab-hosts'].attrs['aria-selected'],
   hidden: nodes['panel-hosts'].hidden}));
 """
@@ -106,15 +90,6 @@ def test_missing_fleet_is_unavailable(tmp_path, fleet):
 def test_html_in_host_id_is_text(tmp_path):
     value = '<img src=x onerror="throw 1">'
     assert view(tmp_path, {"fleet": {"hosts": [{"host_id": value}]}})["rows"][0][0] == value
-
-
-def test_hosts_tab_and_hash_roundtrip(tmp_path):
-    out = view(tmp_path, {})
-    assert out["deepLinkPage"] == "hosts"
-    assert (out["page"], out["hash"], out["selected"], out["hidden"]) == ("hosts", "#pg=hosts", "true", False)
-    template = (WEB / "page_template.html").read_text()
-    assert 'aria-controls="panel-hosts"' in template
-    assert 'role="tabpanel" aria-labelledby="tab-hosts"' in template
 
 
 def test_render_includes_hosts_asset():

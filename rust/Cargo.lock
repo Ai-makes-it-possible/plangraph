@@ -1789,6 +1789,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
 
 [[package]]
+name = "httpdate"
+version = "1.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "62d75c6c4b2ce8385bdbe2bd2355b3df6a50f75d42b18d460d05c6e094c025b3"
+
+[[package]]
 name = "hybrid-array"
 version = "0.4.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1811,6 +1817,7 @@ dependencies = [
  "http",
  "http-body",
  "httparse",
+ "httpdate",
  "itoa",
  "pin-project-lite",
  "smallvec",
@@ -2462,6 +2469,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "pg-page-check"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde_json",
+]
+
+[[package]]
 name = "pg-policy"
 version = "0.1.0"
 dependencies = [
@@ -2596,6 +2611,7 @@ dependencies = [
 name = "pg-worker-core"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
  "globset",
  "libc",
@@ -2652,13 +2668,18 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 name = "plangraph-cli"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "chrono",
  "getrandom 0.3.4",
  "gix",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
  "libc",
  "og-memory",
  "pg-ctx",
  "pg-hook",
+ "pg-page-check",
  "pg-session-resume",
  "pg-worker-core",
  "postgres",
@@ -2667,7 +2688,9 @@ dependencies = [
  "pyo3-build-config",
  "quick-xml",
  "regex",
+ "ring",
  "rusqlite",
+ "rustls-pki-types",
  "saphyr",
  "scip",
  "serde",
@@ -2675,6 +2698,7 @@ dependencies = [
  "sha2 0.10.9",
  "shlex 1.3.0",
  "tempfile",
+ "tokio",
  "toml",
  "ureq",
  "windows-sys 0.61.2",

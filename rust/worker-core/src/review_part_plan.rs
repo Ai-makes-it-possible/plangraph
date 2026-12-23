@@ -62,6 +62,17 @@ pub struct ReviewPlan {
     pub manifest: ReviewManifest,
     /// Byte-exact evidence in the same order as the manifest's parts.
     pub patches: Vec<Vec<u8>>,
+    /// Supervisor-pinned contract and reader evidence by zero-based part index.
+    pub integration: BTreeMap<usize, Vec<ReviewReaderEdge>>,
+}
+
+/// An integration scope's pinned changed contract and, when known, reader location.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ReviewReaderEdge {
+    pub contract: String,
+    pub symbol: String,
+    pub reader: Option<String>,
+    pub line: Option<u64>,
 }
 
 #[derive(Clone, Copy)]
@@ -109,6 +120,16 @@ impl ReviewLimits {
 /// Hash exact patch bytes or serialized manifest fields.
 pub fn digest(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
+}
+
+/// Hash the canonical, length-delimited item, round, head and family scope.
+pub fn part_delivery_id(key: &str, epoch: u64, round: u64, head: &str, family: &str) -> String {
+    let mut hash = Sha256::new();
+    for field in [key, &epoch.to_string(), &round.to_string(), head, family] {
+        hash.update((field.len() as u64).to_be_bytes());
+        hash.update(field.as_bytes());
+    }
+    format!("{:x}", hash.finalize())
 }
 
 fn payload(group: &[Fragment<'_>]) -> Vec<u8> {
@@ -338,5 +359,6 @@ pub fn plan_review_parts<'a>(
             parts,
         },
         patches,
+        integration: BTreeMap::new(),
     })
 }
