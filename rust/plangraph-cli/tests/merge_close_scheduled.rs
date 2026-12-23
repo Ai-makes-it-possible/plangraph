@@ -192,8 +192,8 @@ fn scheduled_cli_pending_streak_survives_processes_and_resets() {
 /bin/cat >/dev/null
 printf '%s\n' "$*" >> "$LOG"
 case "$*" in
-  *'"refresh":"status"'*) printf '{"scan":"%s"}\n200' "$(/bin/cat "$MODE")" ;;
-  *'"refresh":"start"'*|*'"refresh":"resume"'*) printf '{"scan":"running"}\n200' ;;
+  *'"refresh":"status"'*) printf '{"scan":"%s","generation":3}\n200' "$(/bin/cat "$MODE")" ;;
+  *'"refresh":"start"'*|*'"refresh":"resume"'*) printf '{"scan":"running","generation":3}\n200' ;;
   *'"refresh":"projects"'*) printf '{"projects":["demo"]}\n200' ;;
   *) printf '{"closed":[{"key":"demo:A"}],"merged_not_done":0}\n200' ;;
 esac
@@ -305,7 +305,7 @@ fn the_merge_close_service_runs_the_scheduled_mode_with_a_state_directory() {
     let retry = include_str!("../../../deploy/systemd/pg-merge-close-continue.service");
     let timer = include_str!("../../../deploy/systemd/pg-merge-close-continue.timer");
     let keeper = include_str!("../../../deploy/systemd/plangraph-keeper.service");
-    assert!(service.contains(" merge-close --keeper-scope\n"));
+    assert!(service.contains(" merge-close --keeper-scope --scheduled\n"));
     assert!(keeper.contains("StateDirectory=plangraph-keeper\n"));
     assert!(keeper.contains(" --cursor-state %S/plangraph-keeper/merge-close.json\n"));
     assert!(retry.contains("StateDirectory=pg-merge-close\n"));
@@ -439,7 +439,7 @@ fn reconcile_cli_skips_running_refresh_and_fails_on_real_error() {
         root.path().join("curl"),
         r#"#!/bin/sh
 case "$*" in
-  *'"refresh":"start"'*|*'"refresh":"status"'*) printf '{"scan":"%s"}\n200' "$SCAN" ;;
+  *'"refresh":"start"'*|*'"refresh":"status"'*) printf '{"scan":"%s","generation":3}\n200' "$SCAN" ;;
   *) exit 22 ;;
 esac
 "#,
@@ -461,7 +461,7 @@ esac
         if scan == "running" {
             assert_eq!(
                 String::from_utf8(output.stdout).unwrap(),
-                "refresh_pending\t0\n"
+                "refresh_pending\t0\tdisposition=skipped-refresh\n"
             );
         } else {
             assert!(String::from_utf8(output.stderr)

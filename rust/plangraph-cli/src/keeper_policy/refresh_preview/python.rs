@@ -4,6 +4,7 @@ mod batch;
 #[cfg(test)]
 pub(super) mod budget_test;
 pub(super) mod claim;
+mod commit_alias;
 mod daemon;
 mod decision_reads;
 mod delivery;

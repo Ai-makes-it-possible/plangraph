@@ -72,8 +72,9 @@ idempotent. Imports refuse ambiguous or cyclic alias graphs.
 `plangraph keeper commit-map ancestor --project NAME --repo DIR --ancestor SHA --descendant SHA`
 resolves both full object names through the imported maps before comparing
 them in Git. Its JSON result records the resolved names and whether the
-ancestor is reachable. Keep production history intact until the Keeper server's
-evidence and closure verifiers also resolve those aliases.
+ancestor is reachable. The Keeper service also reads the map for a refused `commit+ci` evidence
+row, see [commit ids after a history rewrite](keeper/merged-close.md#commit-ids-after-a-history-rewrite).
+The other readers listed there do not: keep production history intact until you have checked them.
 
 Committed snapshot readers use an independent PostgreSQL read-only transaction
 at repeatable-read isolation. Oversight checks inspect the PostgreSQL catalog for

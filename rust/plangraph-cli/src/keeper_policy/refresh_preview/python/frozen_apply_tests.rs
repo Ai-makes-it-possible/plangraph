@@ -166,6 +166,9 @@ pub(in super::super) fn exercise_error_reports<'py>(
             report["reason"],
             format!("keeper committed merge close failed: {reason}")
         );
+        // The page was entered, so the pass must not claim that nothing was applied.
+        assert_eq!(report["phase"], "apply", "{report}");
+        assert_eq!(report["apply_started"], true, "{report}");
     }
     Ok(())
 }

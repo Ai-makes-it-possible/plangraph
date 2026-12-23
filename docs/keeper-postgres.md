@@ -35,8 +35,10 @@ Evidence rows keep their original references.
 `plangraph keeper commit-remap resolve --schema keeper --project demo SHA`
 reads back an alias. Use `after-main --schema keeper --project demo --repo DIR SHA MAIN_SHA`
 in place of `resolve` to verify ancestry against a pinned main commit.
-Keep production history intact until the Keeper server's evidence and closure
-verifiers also resolve those aliases.
+The Keeper service also reads the map for a refused `commit+ci` evidence row, see
+[commit ids after a history rewrite](keeper/merged-close.md#commit-ids-after-a-history-rewrite).
+The other readers of commit ids listed there do not, so keep production history
+intact until you have checked them.
 
 ## Seam
 
