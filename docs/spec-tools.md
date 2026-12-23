@@ -48,15 +48,16 @@ Rendering is a local check. Publication and design approval are separate
 steps. A reviewer verifies that cited decisions are still in force and
 resolves the design points before admission.
 
-## Require a spec on main before a writer starts
+## Require a spec on main before a claim
 
-A writer start asks Keeper one question: are `docs/specs/KEY.md`,
+Keeper asks each claim of an open lane one question: are `docs/specs/KEY.md`,
 `KEY.card.yaml` and `KEY.tree.tsv` regular files on main of the item's project
 repository, and does the card parse as one YAML document, the loader
-`spec render` uses?
-Age and code changes are not compared. The answer is ok, `needs_spec` with the
-missing file or the parse error, or `unknown` when main or its tree cannot be
-read.
+`spec render` uses? Age and code changes are not compared. The answer is ok,
+`needs_spec` with the missing file or the parse error, or `unknown` when main or
+its tree cannot be read. The read gets what is left of the claim's preflight
+budget, ten seconds at most; past the budget the claim answers as any late claim
+does, and nothing is written.
 
 Set the mode per project in the config file Keeper is started with, the
 `--config` of its unit (`~/.local/share/plangraph/keeper.json` in
@@ -67,52 +68,19 @@ Set the mode per project in the config file Keeper is started with, the
 ```
 
 `notice` is the default, also when the setting is absent. Keeper warns at start
-about any other value, a non-string too, and uses `notice`. With `notice` the start goes on and is
-recorded. With `refuse` it is refused with `needs_spec` (or `unknown`), the item
-key and what is missing.
+about any other value, a non-string too, and uses `notice`. With `notice` the
+claim goes on and is recorded. With `refuse` it is refused with `needs_spec` (or
+`unknown`), the item key and what is missing.
 
-| Recorded path | Writer start that asks |
-| --- | --- |
-| `claim` | `claim`, batch claim and phase-worker claim; the feeder and the native batch claim first |
-| `spawner` | native writer launch (`pg-spawnd lane-admit`) and MCP `plangraph_agent_spawn` |
-| `fleet` | typed-batch session launch |
-| `hand` | `plangraph spawn-writer` and `plangraph launch writer` |
-
-The keys asked are the one the start takes (`item_key`, else `item`, else
-`PLANGRAPH_SPAWN_ITEM`) and the members of a batch, without a repeated project
-prefix. A live claim, a resume or fix round, an item whose kind is not `lane`,
-and defining or planning an item are never asked, nor is a dry run. The native
-and MCP spawner exempt, key by key, what an earlier writer round of the batch on
-that host carried. The question comes before the spawner checks the checkout, so
-a start that then fails on it can leave a record. To write or refresh a spec,
-claim the item with `plangraph spec claim PROJECT:KEY`, which waits as long as
-any claim.
-
-A start that does not claim asks over `POST /v1/spec_gate` with the Keeper
-settings of the program, for a writer launch of `plangraph` with its env file,
-whose address and token file path its spawner inherits. It is asked where the
-launch enters, before placement can forward it: a refused launch is never sent,
-and no address or token travels. The launch card carries the answered keys in
-`spec_gate_asked` and the verdict in `spec_gate_notice`; the computer that starts
-the writer asks only about a key without an answer, and records it as `unknown`
-when it has no Keeper. A typed-batch session forwarded to a peer has no card: it
-is asked before it is sent, and a peer with a Keeper asks once more. When Keeper is
-unreachable, older than the gate or silent for 10 seconds, such a start prints
-`spec gate: unknown` and goes on, also for a `refuse` project. Without `PG_URL`
-there is no Keeper to ask: the
-start goes on, and the lane guard reports `local-only`. Notices and `unknown`
-are printed by the hand and fleet launchers and are in `spec_gate_notice` of a
-native or MCP launch receipt. A non-native writer started for an unclaimed item
-by the Python spawner CLI or the Python MCP server, and a fleet session without
-a typed batch brief, are not asked.
+`claim`, batch claim and phase-worker claim are asked. A live claim, an item
+whose kind is not `lane`, and defining or planning an item are never asked. To
+write or refresh a spec, claim the item with `plangraph spec claim PROJECT:KEY`,
+which waits as long as any claim.
 
 `plangraph spec starts [--hours N]` (default 24) prints, per project and word,
-the number of recorded starts and their keys. The records are Keeper's
-`audit_log` rows with action `spec_gate`: item key, word, path, mode, actor and
-time. A record says that a start was asked about and judged, not that it
-happened; Keeper checks its own time only between its steps. One writer can be
-asked twice, for example a queued native launch, so
-`starts` counts questions and `keys` lists each item once.
+the number of recorded claims (`starts`) and their keys. The records are Keeper's
+`audit_log` rows with action `spec_gate`: item key, word, mode, actor and time.
+A noticed claim is recorded with its lease, a refused one before the refusal.
 
 ## Declare dispatch prerequisites
 

@@ -26,10 +26,11 @@ fn run() -> i32 {
             return plangraph_cli::keeper_define::run_compat(flags);
         }
     }
-    // Only a writer launch asks Keeper, so only it loads the env file below.
-    let launch = args.first().is_some_and(|arg| arg == "launch");
-    if launch && args.get(1).is_none_or(|kind| kind != "writer") {
-        return plangraph_cli::plan_order_launch::run(&Default::default(), &args[1..]);
+    if args.first().is_some_and(|arg| arg == "launch") {
+        return plangraph_cli::plan_order_launch::run(&args[1..]);
+    }
+    if args.first().map(String::as_str) == Some("spawn-writer") {
+        return writer_launch::run(&args[1..]);
     }
     if args.first().map(String::as_str) == Some("skill") {
         return skill_fit::run(&args[1..]);
@@ -304,13 +305,6 @@ fn run() -> i32 {
     }
     if args.first().is_some_and(|arg| arg == "spec") {
         return plangraph_cli::spec::run(&effective, &args[1..]);
-    }
-    // The hand launches ask Keeper's spec gate, so they run with the env file loaded.
-    if launch {
-        return plangraph_cli::plan_order_launch::run(&effective, &args[1..]);
-    }
-    if args.first().map(String::as_str) == Some("spawn-writer") {
-        return writer_launch::run(&effective, &args[1..]);
     }
     if matches!(args.as_slice(), [keeper, define, ..] if keeper == "keeper" && define == "define") {
         return plangraph_cli::keeper_define::run(&effective, &args[2..]);

@@ -1,9 +1,13 @@
 //! Is there a valid spec packet for an item on its project's main? (PLAN-CLAIM-GATE)
-//! The one answer every writer start gets: nothing about age, no comparison of code paths.
+//! The one answer every claim gets: nothing about age, no comparison of code paths.
 
 use crate::spec::prerequisite_git::Inventory;
 use serde_json::{json, Map, Value};
-use std::{path::Path, time::Instant};
+use std::{
+    path::Path,
+    sync::mpsc,
+    time::{Duration, Instant},
+};
 
 /// The packet of one item at one commit of main.
 #[derive(Debug, PartialEq)]
@@ -16,7 +20,7 @@ pub(crate) enum Answer {
 }
 
 impl Answer {
-    /// The word of a start without a proven packet, with what is missing.
+    /// The word of a claim without a proven packet, with what is missing.
     pub(crate) fn problem(&self) -> Option<(&'static str, &str)> {
         match self {
             Self::Ok => None,
@@ -26,8 +30,31 @@ impl Answer {
     }
 }
 
-/// Answer for `key` (`project:ID`) from the tree of the commit `rev` in `repo`.
-pub(crate) fn packet(repo: &Path, rev: &str, key: &str, deadline: Instant) -> Answer {
+/// Answer for `key` (`project:ID`) from the tree of the commit `rev` in `repo`, within `limit`.
+/// Without time left the repository is not read; a read that outlasts the limit is left behind.
+pub(crate) fn packet(repo: &Path, rev: &str, key: &str, limit: Duration) -> Answer {
+    let late =
+        || Answer::Unknown("main of the project's repository was not read in time".to_owned());
+    if limit.is_zero() {
+        return late();
+    }
+    let (repo, rev, key) = (repo.to_owned(), rev.to_owned(), key.to_owned());
+    let deadline = Instant::now() + limit;
+    let (send, answer) = mpsc::channel();
+    std::thread::spawn(move || send.send(read(&repo, &rev, &key, deadline)));
+    answer.recv_timeout(limit).unwrap_or_else(|_| late())
+}
+
+/// Milliseconds a test holds the read up, as a stalled object store would.
+#[cfg(test)]
+pub(crate) static STALL_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Read the packet of `key` from the commit; a stalled object read blocks here.
+fn read(repo: &Path, rev: &str, key: &str, deadline: Instant) -> Answer {
+    #[cfg(test)]
+    std::thread::sleep(Duration::from_millis(
+        STALL_MS.load(std::sync::atomic::Ordering::SeqCst),
+    ));
     let id = key.split_once(':').map_or(key, |(_, id)| id);
     let card = match Inventory::read(repo, rev, deadline).and_then(|tree| tree.whole_set_card(id)) {
         Err(error) => return Answer::Unknown(error),
@@ -42,7 +69,7 @@ pub(crate) fn packet(repo: &Path, rev: &str, key: &str, deadline: Instant) -> An
     }
 }
 
-/// Whether the project refuses such a start: `repos.<project>.spec_gate` of the Keeper config is
+/// Whether the project refuses such a claim: `repos.<project>.spec_gate` of the Keeper config is
 /// `refuse`. Absent and every other value are `notice`.
 pub(crate) fn refuses(config: &Value, project: &str) -> bool {
     config["repos"][project]["spec_gate"] == "refuse"
@@ -61,7 +88,7 @@ pub(crate) fn odd_modes(config: &Value) -> Vec<&str> {
         .collect()
 }
 
-/// Group the records `(key, word)` per project and word, with the number of starts and the keys.
+/// Group the records `(key, word)` per project and word, with their number (`starts`) and the keys.
 pub(crate) fn report(rows: &[(String, String)]) -> Value {
     let mut projects: Map<String, Value> = Map::new();
     for (key, word) in rows {
@@ -84,7 +111,7 @@ pub(crate) fn report(rows: &[(String, String)]) -> Value {
 mod tests {
     use super::*;
     use pg_worker_core::git_test_support;
-    use std::{fs, time::Duration};
+    use std::fs;
 
     /// Run Git in an isolated fixture checkout.
     fn git(repo: &Path, args: &[&str]) -> String {
@@ -96,7 +123,7 @@ mod tests {
     /// The packet answer at the commit `main` names.
     fn at_main(repo: &Path, key: &str) -> Answer {
         let head = git(repo, &["rev-parse", "main"]);
-        packet(repo, &head, key, Instant::now() + Duration::from_secs(10))
+        packet(repo, &head, key, Duration::from_secs(10))
     }
 
     /// Commit `files` as the whole packet directory of `main`.
@@ -145,11 +172,17 @@ mod tests {
             detail.starts_with("docs/specs/A.card.yaml does not parse: "),
             "{detail}"
         );
-        let soon = Instant::now() + Duration::from_secs(10);
+        let soon = Duration::from_secs(10);
         assert!(matches!(
             packet(whole.path(), &"0".repeat(40), "demo:A", soon),
             Answer::Unknown(_)
         ));
+        // Without time left the repository is not even opened.
+        let gone = whole.path().join("no-repository");
+        assert_eq!(
+            packet(&gone, &"0".repeat(40), "demo:A", Duration::ZERO),
+            Answer::Unknown("main of the project's repository was not read in time".into())
+        );
         assert!(matches!(
             at_main(whole.path(), "demo:../A"),
             Answer::NeedsSpec(_)

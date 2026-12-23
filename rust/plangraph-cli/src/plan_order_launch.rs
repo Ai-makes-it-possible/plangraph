@@ -10,12 +10,12 @@ const USAGE: &str =
     "usage: plangraph launch <writer|seat> --card FILE --prompt-file FILE [--state DIR] [--parent-session NAME]";
 
 /// Return the spawner's exit status and print an input error if dispatch could not start.
-pub fn run(env: &std::collections::BTreeMap<String, String>, args: &[String]) -> i32 {
+pub fn run(args: &[String]) -> i32 {
     if args.is_empty() || args == ["--help"] || args == ["-h"] {
         println!("{USAGE}");
         return 0;
     }
-    match launch(env, args) {
+    match launch(args) {
         Ok(code) => code,
         Err(error) => {
             eprintln!("plangraph launch: {error}");
@@ -25,10 +25,7 @@ pub fn run(env: &std::collections::BTreeMap<String, String>, args: &[String]) ->
 }
 
 /// Forward the exact part roster without pinning a host, leg, or review checkout.
-fn launch(
-    env: &std::collections::BTreeMap<String, String>,
-    args: &[String],
-) -> Result<i32, String> {
+fn launch(args: &[String]) -> Result<i32, String> {
     let (role, options) = match args {
         [kind, options @ ..] if kind == "writer" => ("implement", options),
         [kind, options @ ..] if kind == "seat" => ("review", options),
@@ -66,8 +63,7 @@ fn launch(
     if seat {
         place_on_worker_host(&mut card);
     }
-    // A copy, so the gate's answer can go on the card below.
-    let source = if seat { &card["diff_ref"] } else { &card }.clone();
+    let source = if seat { &card["diff_ref"] } else { &card };
     let repo = source["repo"]
         .as_str()
         .map(Path::new)
@@ -89,16 +85,6 @@ fn launch(
     }
     if seat && source["base"].as_str().is_none_or(str::is_empty) {
         return Err("seat card must name diff_ref.base".into());
-    }
-
-    // A writer is asked here, before the spawner can forward the card with the answer.
-    let keeper = crate::env::keeper_settings(env);
-    if !seat {
-        // `normalize_part` put the start's own key on the card.
-        let keys = pg_worker_core::spec_gate::start_keys(&card, None);
-        pg_worker_core::spec_gate::forget(&mut card);
-        let settings = |name: &str| keeper.get(name).map(Into::into);
-        pg_worker_core::spec_gate::admit_card(settings, &mut card, &keys, "hand")?;
     }
 
     // The spawner reads the same card that passed validation even if the caller changes its file.
@@ -131,13 +117,8 @@ fn launch(
         for family in families {
             cmd.args(["--exclude-family", &family]);
         }
-    } else {
-        if keeper.contains_key("PG_TOKEN_FILE") {
-            cmd.envs(&keeper);
-        }
-        if !native {
-            cmd.arg("--cwd").arg(repo);
-        }
+    } else if !native {
+        cmd.arg("--cwd").arg(repo);
     }
     cmd.status()
         .map(|status| status.code().unwrap_or(1))

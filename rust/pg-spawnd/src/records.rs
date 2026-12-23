@@ -92,15 +92,6 @@ mod tests {
     }
 
     #[test]
-    fn the_default_receipt_keeps_the_spec_gate_notice() {
-        let notice = json!(["spec gate: unknown (keeper unreachable); the start goes on"]);
-        let record = json!({"run_id":"run-1", "spec_gate_notice":notice});
-        let text = mcp_run_text(record, Path::new("fixture-state"), false);
-        let receipt: Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(receipt["spec_gate_notice"], notice);
-    }
-
-    #[test]
     fn mcp_status_list_stays_within_receipt_line_limit() {
         let job_ids: Vec<_> = (0..24).map(|index| format!("job-{index}")).collect();
         let jobs: Vec<_> = job_ids
@@ -274,9 +265,6 @@ fn mcp_receipt(record: &Value, state: &Path) -> Value {
                 .entry(key)
                 .or_insert_with(|| Value::String(value.chars().take(2048).collect()));
         }
-    }
-    if let Some(notice) = record.get("spec_gate_notice") {
-        receipt.insert("spec_gate_notice".into(), notice.clone());
     }
     if let Some(id) = record["run_id"].as_str().filter(|id| valid_run_id(id)) {
         let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));

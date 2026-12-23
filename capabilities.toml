@@ -422,10 +422,10 @@ documentation = "docs/pg-reap.md#scheduled-hand-writer-cleanup"
 documentation = "docs/spec-tools.md#declare-dispatch-prerequisites"
 
 ["plangraph spec claim"]
-documentation = "docs/spec-tools.md#require-a-spec-on-main-before-a-writer-starts"
+documentation = "docs/spec-tools.md#require-a-spec-on-main-before-a-claim"
 
 ["plangraph spec starts"]
-documentation = "docs/spec-tools.md#require-a-spec-on-main-before-a-writer-starts"
+documentation = "docs/spec-tools.md#require-a-spec-on-main-before-a-claim"
 
 ["plangraph spec prerequisites-report"]
 documentation = "docs/spec-tools.md#report-prerequisite-drift"

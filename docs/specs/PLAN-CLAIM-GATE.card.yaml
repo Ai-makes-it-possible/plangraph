@@ -8,71 +8,59 @@
   ],
   "cards": {
     "PLAN-CLAIM-GATE": {
-      "outcome": "Every writer start asks whether the item's spec packet is on main; a project records the start or refuses it.",
+      "outcome": "Every claim of an open lane asks whether the item's spec packet is on main; a project records the claim or refuses it.",
       "read_set": [
         "src/plangraph/keeper/store_verbs.py",
         "src/plangraph/keeper/api_routes.py",
         "src/plangraph/keeper/config.py",
-        "src/plangraph/spawner/overflow.py",
-        "rust/plangraph-cli/src/feeder/workflow.rs",
-        "rust/pg-spawnd/src/native_batch_services.rs"
+        "src/plangraph/keeper/timing.py"
       ],
       "write_set": [
         "rust/plangraph-cli/src/keeper_policy/spec_gate.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate/route.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate/tests.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate/tests/budget.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate/tests/daemon.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/direct.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/tests.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
         "rust/plangraph-cli/src/keeper_policy.rs",
         "rust/plangraph-cli/src/spec/mod.rs",
         "rust/plangraph-cli/src/spec/packet.rs",
-        "rust/plangraph-cli/src/feeder/adapters/http.rs",
+        "rust/plangraph-cli/src/spec/prerequisite_git.rs",
         "rust/worker-core/src/spec_gate.rs",
         "rust/worker-core/src/lib.rs",
-        "rust/pg-spawnd/src/lane_keeper.rs",
-        "rust/pg-spawnd/src/lane_admit.rs",
-        "rust/pg-spawnd/src/spawn.rs",
-        "rust/pg-spawnd/src/session/external_run.rs",
-        "rust/pg-spawnd/src/session/lane_tests.rs",
-        "rust/plangraph-cli/src/writer_launch.rs",
-        "rust/plangraph-cli/src/plan_order_launch.rs",
-        "rust/pg-spawnd/tests/spec_gate_starts.rs",
-        "rust/plangraph-cli/tests/writer_launch.rs",
-        "rust/pg-spawnd/tests/native_writer_fixture/slices.rs",
-        "rust/test_support/spec_gate_keeper.rs",
+        "rust/plangraph-cli/tests/spec_gate_cli.rs",
         "capabilities.toml",
         "docs/spec-tools.md",
-        "changelog.d/PLAN-CLAIM-GATE.md",
-        "docs-map.d/0694813b6044bf8b9e1bbddd2f8aa0cdec70b1418a0a0239a579e771f9b3b5a4.map",
-        "docs-map.d/bacf02fa3e84cd5fc87e353bc11731fcdaf829cdcc2852f937d71ada91bc2bd6.map",
-        "docs-map.d/1265e0eb13f96ce4791bbe29be47f8967460df9536a5f122e9f1b1d618a864c0.map",
-        "docs-map.d/a312cb1ca8c85a9ed1525ffaf47ca674977c76822628217c2c03409b277bbb85.map",
-        "docs/native-writer-progress-admission.md",
         "docs/keeper-operations.md",
-        "docs/operations/spawner-writer-launch.md",
         "docs/contract/keeper-contract-v1-routes.md",
+        "changelog.d/PLAN-CLAIM-GATE.md",
+        "docs-map.d/bacf02fa3e84cd5fc87e353bc11731fcdaf829cdcc2852f937d71ada91bc2bd6.map",
+        "docs-map.d/ec54bdc284080a746c610db22c11a76970923707df06971eb79992310ec9d95c.map",
+        "docs-map.d/a312cb1ca8c85a9ed1525ffaf47ca674977c76822628217c2c03409b277bbb85.map",
+        "docs-map.d/62ca3e2a547c877596fc350c0bc08861c9fc926aed247bdbf3f6596443210806.map",
         "skills/spec-creation/SKILL.md",
         "skills/plangraph-oversight/SKILL.md"
       ],
       "exports": [
         "E1 one packet answer and one mode per project",
         "E2 gated claim",
-        "E3 POST /v1/spec_gate and plangraph spec claim",
-        "E8 plangraph spec starts"
+        "E3 POST /v1/spec_gate, plangraph spec claim and plangraph spec starts"
       ],
       "forbid_paths": [
         ".github/",
         "src/"
       ],
       "smoke_checks": [
+        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib spec_gate",
         "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib spec_gate",
-        "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test writer_launch",
-        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test spec_gate_starts",
-        "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --lib a_fleet_writer_batch_asks_the_spec_gate"
+        "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test spec_gate_cli"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib spec_gate && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test writer_launch && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test spec_gate_starts && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --lib a_fleet_writer_batch_asks_the_spec_gate",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib spec_gate && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib spec_gate && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test spec_gate_cli",
       "window_class": "256k",
       "risk_tags": [
         "auth",

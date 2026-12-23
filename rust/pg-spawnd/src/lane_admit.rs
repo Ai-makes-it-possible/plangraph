@@ -5,7 +5,7 @@ use crate::{
     errors::{RefusalKind, ToolError},
     placement::{parameter, Args},
 };
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -13,9 +13,7 @@ use std::{
 
 const USAGE: &str = "usage: pg-spawnd lane-admit --state PATH (JSON {prompt, card} on stdin)";
 /// The refusal reasons of the lane guard, as they open a refusal message.
-const REASONS: [&str; 6] = [
-    "needs_spec",
-    "unknown",
+const REASONS: [&str; 4] = [
     "lane_unreadable",
     "lane_collision",
     "lane_too_many_keys",
@@ -102,79 +100,17 @@ pub(crate) fn card_keys(card: &Value, inherited: Option<String>) -> Vec<String> 
     keys.retain(|key| crate::records::valid_item(key));
     keys
 }
-
-/// The item keys a writer start asks the spec gate about. A preview and another role ask nothing,
-/// and neither does a key an earlier round of the batch carried.
-fn gate_keys(state: &Path, args: &Args) -> Vec<String> {
-    if args.get("role").is_some_and(|role| role != "implement")
-        || args.get("dry_run") == Some(&json!(true))
-    {
-        return Vec::new();
-    }
-    let card = args.get("card").cloned().unwrap_or_default();
-    let inherited = std::env::var("PLANGRAPH_SPAWN_ITEM").ok();
-    let own = pg_worker_core::spec_gate::start_keys(&card, inherited);
-    let prompt = args
-        .get("prompt")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    // A brief that cannot name its members is refused by its own check; the card's keys stand.
-    let mut keys = pg_spawnd::lane_guard::launch_keys(prompt, &own).unwrap_or(own);
-    let carried = crate::round_progress::carried_keys(state, args);
-    keys.retain(|key| !carried.contains(key));
-    keys
-}
-
-/// A refusal of the gate as the spawner's own.
-fn gate_refused(refusal: pg_spawnd::lane_guard::Refusal) -> ToolError {
-    ToolError::Refused {
-        kind: RefusalKind::Lane(refusal.code),
-        message: refusal.message,
-        legs: vec![],
-    }
-}
-
-/// Ask the spec gate for a writer that no other computer will ask about, with a request that is
-/// already sound. Returns the lines for the launcher.
-pub(crate) fn admit_spec(state: &Path, args: &Args) -> Result<Vec<String>, ToolError> {
-    pg_spawnd::lane_keeper::spec_admit(&gate_keys(state, args), "spawner").map_err(gate_refused)
-}
-
-/// Ask about the native writer of `request` and put the answer on `card`: where the launch
-/// enters, and at lane admission for what the entry has no answer for.
-pub(crate) fn admit_native(
-    state: &Path,
-    request: &Args,
-    card: &mut Value,
-) -> Result<(), ToolError> {
-    let keys = gate_keys(state, request);
-    pg_spawnd::lane_keeper::spec_admit_card(card, &keys, "spawner").map_err(gate_refused)
-}
-
-/// Put the gate's lines on a launch receipt, where its launcher reads them.
-pub(crate) fn noticed(mut record: Value, lines: Vec<String>) -> Value {
-    if !lines.is_empty() {
-        record["spec_gate_notice"] = json!(lines);
-    }
-    record
-}
-
 /// Refuse a native writer for an item key another live writer run holds, naming the run; a run
 /// whose liveness cannot be decided refuses with the reason `lane_unreadable`. Check only: the admitted
 /// keys replace the card's `item_keys`, with the mark that they were admitted; any `item_keys`
 /// or mark the caller sent is dropped.
 pub(crate) fn admit_lane(state: &Path, args: &Args) -> Result<Args, ToolError> {
-    let mut admitted = admit_with(
+    admit_with(
         state,
         args,
         std::env::var("PLANGRAPH_SPAWN_ITEM").ok(),
         pg_spawnd::lane_keeper::admit,
-    )?;
-    // Asked after the lane guard: a lane override never admits a start without its spec packet.
-    let mut card = admitted.remove("card").unwrap_or_default();
-    admit_native(state, args, &mut card)?;
-    admitted.insert("card".into(), card);
-    Ok(admitted)
+    )
 }
 
 /// Check local ownership first, confirm the keys with Keeper, then mark the returned card.

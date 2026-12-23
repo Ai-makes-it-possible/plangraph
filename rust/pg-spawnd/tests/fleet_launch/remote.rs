@@ -8,7 +8,7 @@ use std::path::{Component, Path};
 const DRY: &str = "forwarded dry run\n";
 const STARTED: &str = "remote stdout\nfleet-launch: started 12345678-1234-1234-1234-123456789abc\n";
 
-pub(super) fn placement(s: &Sandbox) {
+fn placement(s: &Sandbox) {
     s.hosts(json!([
         {"name":LOCAL, "memory_floor_gib":0, "last_resort":true},
         {"name":"fixture-other", "ssh":"fixture-other", "memory_floor_gib":4},

@@ -101,7 +101,7 @@ as the check: a silent alarm is itself a line-7 finding.
   and .tree.tsv. A batch takes an item that meets `references/item-standard.md`; the writer gets
   its files and symbols from the item and never has to look for them.
 - An item that falls short is the planning session's work before it is handed out, not the writer's.
-- Writer starts are checked for a spec on main. Before you set a project to `refuse`
+- Claims of a lane are checked for a spec on main. Before you set a project to `refuse`
   (`repos.<project>.spec_gate` in keeper.json), read its `needs_spec` and `unknown` keys in
   `plangraph spec starts`: give `needs_spec` items their specs; for `unknown` first find why main
   could not be read.

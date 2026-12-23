@@ -1,8 +1,12 @@
 //! Drive the gate through the production bindings over the Store's claim verbs and real Git. With
-//! a test database the scenario runs on the real Store, else on its real verbs over two tables.
+//! a test database the claims run on the real Store, else on its real verbs over two tables.
 use super::super::super::super::daemon::test_support::interpreter_with;
 use super::super::super::{Object, Python};
 use super::super::tests::{git, keeper_postgres};
+use pyo3::{
+    prelude::*,
+    types::{PyDict, PyList},
+};
 use serde_json::{json, Value};
 use std::fs;
 
@@ -43,34 +47,195 @@ fn get<'py>(py: &'py Python, namespace: &Object<'py>, name: &str) -> Object<'py>
         .unwrap()
 }
 
-/// The registered route as the daemon calls it; `Err` names the exception it left pending.
-fn ask(py: &Python, namespace: &Object<'_>, body: Value) -> Result<Value, String> {
-    let route = py
-        .module("plangraph.keeper.api_routes")
-        .unwrap()
-        .attr("ROUTER_VERBS")
-        .unwrap()
-        .method("__getitem__", &[&py.text("spec_gate").unwrap()])
-        .unwrap();
-    let none = py.module("builtins").unwrap().attr("None").unwrap();
-    let args = [
-        &get(py, namespace, "store"),
-        &get(py, namespace, "lead"),
-        &py.json(&body).unwrap(),
-        &none,
-    ];
-    match route.call_preserving_error(&args, || Ok(())).unwrap() {
-        Some(reply) => Ok(reply.decode_json().unwrap()),
-        None => Err(py.exception_summary().unwrap()),
+/// Run `drive` on the fixture namespace, with the interpreter's own objects.
+fn with_fixture(
+    py: &Python,
+    namespace: &Object<'_>,
+    drive: impl FnOnce(&Bound<'_, PyAny>) -> PyResult<()>,
+) {
+    py.module("sys").unwrap().set("fixture", namespace).unwrap();
+    pyo3::Python::attach(|py| drive(&py.import("sys")?.getattr("fixture")?)).unwrap();
+}
+
+/// The lead's claim of `demo:KEY`: its epoch, else the refusal.
+fn claim(fixture: &Bound<'_, PyAny>, key: &str) -> PyResult<Result<u64, String>> {
+    let lead = fixture.get_item("lead")?;
+    let store = fixture.get_item("store")?;
+    Ok(
+        match store.call_method1("claim", (lead, format!("demo:{key}"))) {
+            Ok(reply) => Ok(reply.get_item("epoch")?.extract()?),
+            Err(refused) => Err(refused.value(fixture.py()).to_string()),
+        },
+    )
+}
+
+/// The registered route as the lead calls it.
+fn route<'py>(fixture: &Bound<'py, PyAny>, body: Value) -> PyResult<Value> {
+    let py = fixture.py();
+    let body = py
+        .import("json")?
+        .call_method1("loads", (body.to_string(),))?;
+    let reply = py
+        .import("plangraph.keeper.api_routes")?
+        .getattr("ROUTER_VERBS")?
+        .get_item("spec_gate")?
+        .call1((
+            fixture.get_item("store")?,
+            fixture.get_item("lead")?,
+            body,
+            py.None(),
+        ))?;
+    value(&reply)
+}
+
+/// A reply of the Store or the route as JSON.
+fn value(reply: &Bound<'_, PyAny>) -> PyResult<Value> {
+    let json = reply.py().import("json")?;
+    let text: String = json.call_method1("dumps", (reply,))?.extract()?;
+    Ok(serde_json::from_str(&text).unwrap())
+}
+
+/// Every record of the gate as `key word message`.
+fn records(fixture: &Bound<'_, PyAny>) -> PyResult<Vec<String>> {
+    let sql = "SELECT key || ' ' || code || ' ' || msg FROM audit_log \
+               WHERE action='spec_gate' ORDER BY id";
+    let rows = fixture
+        .get_item("store")?
+        .getattr("conn")?
+        .call_method1("execute", (sql,))?
+        .call_method0("fetchall")?;
+    rows.try_iter()?
+        .map(|row| row?.get_item(0)?.extract())
+        .collect()
+}
+
+/// The in-memory fixture's `_write` keeps the transaction of a refused claim open.
+fn roll_back(fixture: &Bound<'_, PyAny>) -> PyResult<()> {
+    let conn = fixture.get_item("store")?.getattr("conn")?;
+    if conn
+        .getattr("in_transaction")
+        .is_ok_and(|open| open.is_truthy().unwrap_or(false))
+    {
+        conn.call_method0("rollback")?;
     }
+    Ok(())
+}
+
+/// Claim and batch claim in both modes, the claim for spec work, an unreadable main and the report.
+fn claims_in_both_modes(fixture: &Bound<'_, PyAny>) -> PyResult<()> {
+    let py = fixture.py();
+    let lanes = vec!["BARE", "READY", "NOPE", "BATCH", "BLIND", "HAND"];
+    fixture.get_item("define")?.call1((lanes,))?;
+    // Defining and planning an item without a spec stays allowed.
+    assert!(records(fixture)?.is_empty());
+
+    // Notice is the default: the claim goes on and is counted once, a whole packet is not.
+    assert_eq!(claim(fixture, "BARE")?, Ok(1));
+    assert_eq!(claim(fixture, "READY")?, Ok(1));
+    let noticed = "demo:BARE needs_spec mode=notice docs/specs/BARE.md is not on main";
+    assert_eq!(records(fixture)?, [noticed]);
+
+    let settings = fixture.get_item("settings")?;
+    let demo = settings.get_item("repos")?.get_item("demo")?;
+    demo.set_item("spec_gate", "refuse")?;
+    let refusal = "needs_spec: demo:NOPE: docs/specs/NOPE.md is not on main";
+    assert_eq!(claim(fixture, "NOPE")?, Err(refusal.to_owned()));
+    assert_eq!(
+        records(fixture)?.last().unwrap(),
+        "demo:NOPE needs_spec mode=refuse docs/specs/NOPE.md is not on main"
+    );
+    // A live claim and an item that is not a lane are never asked.
+    for key in ["BARE", "ASK"] {
+        let said = claim(fixture, key)?.err().unwrap_or_default();
+        assert!(!said.starts_with("needs_spec"), "{key}: {said}");
+        roll_back(fixture)?;
+    }
+    assert_eq!(records(fixture)?.len(), 2);
+
+    // A refused member of a batch claim gets its own error row.
+    let batch = fixture.get_item("store")?.call_method1(
+        "claim_batch",
+        (fixture.get_item("lead")?, vec!["demo:BATCH", "demo:BARE"]),
+    )?;
+    let batch = value(&batch)?;
+    let row = batch["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["key"] == "demo:BATCH")
+        .unwrap();
+    assert_eq!(row["error"], "needs_spec", "{batch}");
+
+    // A claim to write or refresh the spec is never refused; the next claim is judged again.
+    let claimed = route(fixture, json!({"claim_for_spec":"demo:NOPE"}))?;
+    assert_eq!(claimed["epoch"], 1, "{claimed}");
+    assert!(claim(fixture, "BATCH")?.is_err());
+
+    // An unreadable main is its own word: refused only in refuse mode.
+    demo.set_item("ref", "no-such-main")?;
+    let adapter = py
+        .import("plangraph.keeper.evidence_git")?
+        .getattr("GitAdapter")?
+        .call1((settings.get_item("repos")?,))?;
+    let context = PyDict::new(py);
+    context.set_item("git", adapter)?;
+    fixture.get_item("store")?.setattr("ctx", context)?;
+    let blind = claim(fixture, "BLIND")?.unwrap_err();
+    assert!(
+        blind.starts_with("unknown: demo:BLIND: ") && blind.contains("unreadable"),
+        "{blind}"
+    );
+    demo.del_item("spec_gate")?;
+    assert_eq!(claim(fixture, "BLIND")?, Ok(1));
+
+    let report = route(fixture, json!({"report_hours":24}))?;
+    assert_eq!(
+        report,
+        json!({"demo":{
+            "needs_spec":{"starts":4, "keys":["demo:BARE", "demo:NOPE", "demo:BATCH"]},
+            "unknown":{"starts":2, "keys":["demo:BLIND"]}}})
+    );
+    fixture.get_item("advance")?.call1((25 * 3600,))?;
+    assert_eq!(route(fixture, json!({"report_hours":24}))?, json!({}));
+    Ok(())
+}
+
+/// A connection lost under the judging or under the record keeps its type, which the Keeper's
+/// handler answers with 503. `HAND` is open and main is unreadable.
+fn lost_connection(fixture: &Bound<'_, PyAny>) -> PyResult<()> {
+    let py = fixture.py();
+    let demo = fixture
+        .get_item("settings")?
+        .get_item("repos")?
+        .get_item("demo")?;
+    demo.set_item("spec_gate", "refuse")?;
+    let store = fixture.get_item("store")?;
+    let lost = py
+        .import("plangraph.keeper.errors")?
+        .call_method0("ConnectionLost")?;
+    let mock = py.import("unittest.mock")?.getattr("Mock")?;
+    // The claim reads the item first; the gate's own read is the second.
+    let row = store.call_method1("_item", ("demo:HAND",))?;
+    let reads = PyList::new(py, [row, lost.clone()])?.into_any();
+    for (name, effect) in [("_item", reads), ("_audit", lost)] {
+        let kwargs = PyDict::new(py);
+        kwargs.set_item("side_effect", effect)?;
+        store.setattr(name, mock.call((), Some(&kwargs))?)?;
+        let error = store
+            .call_method1("claim", (fixture.get_item("lead")?, "demo:HAND"))
+            .unwrap_err();
+        assert_eq!(error.get_type(py).name()?, "ConnectionLost", "{name}");
+        store.delattr(name)?;
+    }
+    Ok(())
 }
 
 #[test]
-fn claims_and_starts_ask_for_the_packet_and_leave_one_record() {
+fn claims_ask_for_the_packet_and_leave_one_record() {
     const DB: &str = "PG_NATIVE_SPEC_GATE_DB";
     let Some(py) = interpreter_with(
         module_path!(),
-        "claims_and_starts_ask_for_the_packet_and_leave_one_record",
+        "claims_ask_for_the_packet_and_leave_one_record",
         |child| {
             child.env_remove(DB);
             let postgres = keeper_postgres::command();
@@ -101,54 +266,10 @@ fn claims_and_starts_ask_for_the_packet_and_leave_one_record() {
     let class = get(&py, &namespace, "store").attr("__class__").unwrap();
     py.bind_spec_gate(&class, &get(&py, &namespace, "settings"))
         .unwrap();
-    run(&py, &namespace, SCENARIO);
-    lost_connection_and_late_answer(&py, &namespace);
-}
-
-/// What the scenario leaves behind: `HAND` is open and main is unreadable.
-fn lost_connection_and_late_answer(py: &Python, namespace: &Object<'_>) {
-    let store = get(py, namespace, "store");
-    let hand = json!({"keys":["demo:HAND"], "path":"hand"});
-    let mock = py.module("unittest.mock").unwrap().attr("Mock").unwrap();
-    // A connection lost under the judging or under the record keeps its type, which the Keeper's
-    // handler answers with 503.
-    let lost = py
-        .module("plangraph.keeper.errors")
-        .unwrap()
-        .method("ConnectionLost", &[])
-        .unwrap();
-    let dead = mock.call(&[], &[("side_effect", &lost)]).unwrap();
-    for read in ["_item", "_audit"] {
-        store.set(read, &dead).unwrap();
-        assert_eq!(
-            ask(py, namespace, hand.clone()),
-            Err("ConnectionLost: statement".to_owned()),
-            "{read}"
-        );
-        store.delete(read).unwrap();
-    }
-
-    // Judged too late: unknown, and no record.
-    let recorded = ask(py, namespace, json!({"report_hours":48})).unwrap();
-    let slow = py
-        .module("itertools")
-        .unwrap()
-        .method("count", &[&py.int(0).unwrap(), &py.int(9).unwrap()])
-        .unwrap();
-    let slow = mock.call(&[], &[("side_effect", &slow)]).unwrap();
-    py.module("plangraph.keeper.timing")
-        .unwrap()
-        .set("clock", &slow)
-        .unwrap();
-    assert_eq!(
-        ask(py, namespace, hand).unwrap(),
-        json!({"refused":null,
-            "notices":["unknown: demo:HAND: the Keeper's deadline passed"]})
-    );
-    assert_eq!(
-        ask(py, namespace, json!({"report_hours":48})).unwrap(),
-        recorded
-    );
+    with_fixture(&py, &namespace, |fixture| {
+        claims_in_both_modes(fixture)?;
+        lost_connection(fixture)
+    });
 }
 
 /// The real Store on the test database.
@@ -245,74 +366,4 @@ def define(lanes):
     for name in lanes + ["ASK"]:
         store.conn.execute("INSERT INTO items(key,project,kind,state,epoch) VALUES(?,?,?,?,0)",
             ("demo:" + name, "demo", "operator_task" if name == "ASK" else "lane", "open"))
-"#;
-
-const SCENARIO: &str = r#"
-from plangraph.keeper import api_routes
-from plangraph.keeper.errors import Refused
-
-def records():
-    rows = store.conn.execute(
-        "SELECT key, code, msg FROM audit_log WHERE action='spec_gate' ORDER BY id").fetchall()
-    return [tuple(row) for row in rows]
-
-def gate(**body):
-    return api_routes.ROUTER_VERBS["spec_gate"](store, lead, body, None)
-
-def start(path, *names):
-    return gate(path=path, keys=["demo:" + name for name in names])
-
-def refused(key, code):
-    try:
-        store.claim(lead, "demo:" + key)
-    except Refused as error:
-        assert error.code == code, error
-        assert "demo:" + key in error.msg, error
-        return error.msg
-    raise AssertionError(key + " was claimed")
-
-# Defining and planning an item without a spec stays allowed.
-lanes = ["BARE", "READY", "NOPE", "BATCH", "HAND", "BLIND", "DARK"]
-define(lanes)
-assert records() == []
-
-# Notice is the default: the start goes on and is counted once, a whole packet is not.
-assert store.claim(lead, "demo:BARE")["epoch"] == 1
-assert store.claim(lead, "demo:READY")["epoch"] == 1
-missing = "docs/specs/BARE.md is not on main"
-assert records() == [("demo:BARE", "needs_spec", "path=claim mode=notice " + missing)]
-# A claim that is live, and an item without a writer, are never asked.
-assert start("spawner", "BARE", "ASK") == {"refused": None, "notices": []}
-assert len(records()) == 1
-
-settings["repos"]["demo"]["spec_gate"] = "refuse"
-assert "docs/specs/NOPE.md is not on main" in refused("NOPE", "needs_spec")
-assert records()[-1][2].startswith("path=claim mode=refuse ")
-assert start("hand", "HAND", "BARE") == {
-    "refused": "needs_spec: demo:HAND: docs/specs/HAND.md is not on main", "notices": []}
-assert records()[-1] == ("demo:HAND", "needs_spec",
-                         "path=hand mode=refuse docs/specs/HAND.md is not on main")
-batch = store.claim_batch(lead, ["demo:BATCH", "demo:BARE"])
-rows = {row["key"]: row for row in batch["results"]}
-assert rows["demo:BATCH"]["error"] == "needs_spec", batch
-# A claim to write or refresh the spec is never refused, and the writer then starts.
-assert gate(claim_for_spec="demo:NOPE")["epoch"] == 1
-assert start("spawner", "NOPE")["refused"] is None
-assert refused("BATCH", "needs_spec")
-
-# An unreadable main is its own word: refused only in refuse mode.
-settings["repos"]["demo"]["ref"] = "no-such-main"
-store.ctx = {"git": GitAdapter(settings["repos"])}
-assert "unreadable" in refused("BLIND", "unknown")
-del settings["repos"]["demo"]["spec_gate"]
-told = start("spawner", "DARK")
-assert told["refused"] is None and told["notices"][0].startswith("unknown: demo:DARK: "), told
-assert store.claim(lead, "demo:BLIND")["epoch"] == 1
-
-report = gate(report_hours=24)
-assert report["demo"]["needs_spec"] == {"starts": 5, "keys": [
-    "demo:BARE", "demo:NOPE", "demo:HAND", "demo:BATCH"]}, report
-assert report["demo"]["unknown"] == {"starts": 3, "keys": ["demo:BLIND", "demo:DARK"]}, report
-advance(25 * 3600)
-assert gate(report_hours=24) == {}
 "#;

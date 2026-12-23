@@ -63,9 +63,6 @@ If placement runs out of writer places, the capacity queue publishes
 for up to 24 hours and records the admitted run ID as `child_run_id`. Health
 reports flag live occupancy above the last recorded capacity.
 
-When the spec gate said something at lane admission (a notice or "unknown"), the
-launch receipt of a native writer carries that text as `spec_gate_notice`.
-
 ### Remote-first orchestration (D-5188, slice 1)
 
 An optional per-host `orchestration_only: true` in `hosts.json` (or the local

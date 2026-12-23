@@ -24,22 +24,6 @@ pub(super) fn fresh_prompt(prompt: &Path, cwd: &Path) -> io::Result<(String, Val
     fresh_prompt_with(prompt, cwd, check_writer_lanes)
 }
 
-/// Ask the spec gate for the members of a typed batch whose new session is about to start.
-pub(super) fn ask_spec(admitted: &Value) -> io::Result<()> {
-    let keys = pg_worker_core::spec_gate::start_keys(admitted, None);
-    crate::lane_keeper::spec_admit(&keys, "fleet")
-        .map(drop)
-        .map_err(|refusal| io::Error::other(refusal.message))
-}
-
-/// Ask for the members a typed batch brief names, before the brief goes to another computer.
-pub(super) fn ask_brief(brief: &str) -> io::Result<()> {
-    match crate::batch_writer_brief::typed_keys(brief) {
-        Some(Ok(keys)) => ask_spec(&json!({"item_keys": keys})),
-        _ => Ok(()),
-    }
-}
-
 /// Validate typed membership before handing out the writer brief.
 pub(super) fn fresh_prompt_with(
     prompt: &Path,

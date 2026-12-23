@@ -3,7 +3,7 @@ use crate::{errors::ToolError, placement::Args};
 use pg_worker_core::{lockfile::LockGuard, run::record::run_dir};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeSet, path::Path};
+use std::path::Path;
 
 #[path = "round_progress_history.rs"]
 mod history;
@@ -96,30 +96,6 @@ pub(crate) struct Admission {
     _lock: Option<LockGuard>,
     pub fields: Value,
 }
-/// The item keys the earlier writer rounds of this request's batch carried on this host, by the
-/// ledger identity `admit` counts them under. Those are a fix round or resume; no other key is.
-pub(crate) fn carried_keys(state: &Path, args: &Args) -> BTreeSet<String> {
-    let card = args.get("card").unwrap_or(&Value::Null);
-    let mut identity = json!({"role":"implement"});
-    if identify_writer(args, &mut identity).is_err() {
-        return BTreeSet::new();
-    }
-    let batch = card["batch_key"]
-        .as_str()
-        .or_else(|| identity["item_key"].as_str());
-    let runs = batch.and_then(|batch| batch_runs(state, batch).ok());
-    runs.into_iter()
-        .flatten()
-        .filter(|run| run["round_cause"] == INITIAL || run["writer_round"].is_u64())
-        .flat_map(|run| {
-            let own = recorded_item(&run).map(pg_spawnd::lane_guard::normalize);
-            pg_spawnd::lane_guard::record_keys(&run)
-                .into_iter()
-                .chain(own)
-        })
-        .collect()
-}
-
 pub(crate) fn admit(state: &Path, args: &Args) -> Result<Admission, ToolError> {
     let untracked = || Admission {
         _lock: None,

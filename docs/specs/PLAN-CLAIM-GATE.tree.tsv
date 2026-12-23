@@ -1,44 +1,34 @@
 path	disposition	required	row IDs	label
 rust/plangraph-cli/src/keeper_policy/spec_gate.rs	write	yes	E1	new
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate.rs	write	yes	E2 E3 E8	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate.rs	write	yes	E2	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate/route.rs	write	yes	E3	new
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate/tests.rs	write	yes	E2	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate/tests/budget.rs	write	yes	E2	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate/tests/daemon.rs	write	yes	E2	new
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim.rs	write	yes	E2	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/direct.rs	write	yes	E2	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/tests.rs	write	yes	E2	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	yes	E2	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	yes	E2	changed
 rust/plangraph-cli/src/keeper_policy.rs	write	yes	E1	changed
-rust/plangraph-cli/src/spec/mod.rs	write	yes	E3 E8	changed
+rust/plangraph-cli/src/spec/mod.rs	write	yes	E3	changed
 rust/plangraph-cli/src/spec/packet.rs	write	yes	E1	changed
-rust/plangraph-cli/src/feeder/adapters/http.rs	write	yes	E2	changed
+rust/plangraph-cli/src/spec/prerequisite_git.rs	write	yes	E1	changed
 rust/worker-core/src/spec_gate.rs	write	yes	E3	new
 rust/worker-core/src/lib.rs	write	yes	E3	changed
-rust/pg-spawnd/src/lane_keeper.rs	write	yes	E4	changed
-rust/pg-spawnd/src/lane_admit.rs	write	yes	E4 E5	changed
-rust/pg-spawnd/src/spawn.rs	write	yes	E5	changed
-rust/pg-spawnd/src/session/external_run.rs	write	yes	E6	changed
-rust/pg-spawnd/src/session/lane_tests.rs	write	yes	E6	changed
-rust/plangraph-cli/src/writer_launch.rs	write	yes	E7	changed
-rust/plangraph-cli/src/plan_order_launch.rs	write	yes	E7	changed
-rust/pg-spawnd/tests/spec_gate_starts.rs	write	yes	E4 E5	new
-rust/plangraph-cli/tests/writer_launch.rs	write	yes	E3 E7	changed
-rust/pg-spawnd/tests/native_writer_fixture/slices.rs	write	yes	E4	changed
-rust/test_support/spec_gate_keeper.rs	write	yes	E4 E7	new
-capabilities.toml	write	yes	E3 E8	changed
+rust/plangraph-cli/tests/spec_gate_cli.rs	write	yes	E3	new
+capabilities.toml	write	yes	E3	changed
 docs/spec-tools.md	write	yes	E1	changed
-changelog.d/PLAN-CLAIM-GATE.md	write	yes	E1	new
-docs-map.d/0694813b6044bf8b9e1bbddd2f8aa0cdec70b1418a0a0239a579e771f9b3b5a4.map	write	yes	E1	new
-docs-map.d/bacf02fa3e84cd5fc87e353bc11731fcdaf829cdcc2852f937d71ada91bc2bd6.map	write	yes	E1	new
-docs-map.d/1265e0eb13f96ce4791bbe29be47f8967460df9536a5f122e9f1b1d618a864c0.map	write	yes	E1	new
-docs-map.d/a312cb1ca8c85a9ed1525ffaf47ca674977c76822628217c2c03409b277bbb85.map	write	yes	E1	new
-docs/native-writer-progress-admission.md	write	yes	E4 E6	changed
 docs/keeper-operations.md	write	yes	E2	changed
-docs/operations/spawner-writer-launch.md	write	yes	E7	changed
 docs/contract/keeper-contract-v1-routes.md	write	yes	E3	changed
+changelog.d/PLAN-CLAIM-GATE.md	write	yes	E1	new
+docs-map.d/bacf02fa3e84cd5fc87e353bc11731fcdaf829cdcc2852f937d71ada91bc2bd6.map	write	yes	E1	new
+docs-map.d/ec54bdc284080a746c610db22c11a76970923707df06971eb79992310ec9d95c.map	write	yes	E3	new
+docs-map.d/a312cb1ca8c85a9ed1525ffaf47ca674977c76822628217c2c03409b277bbb85.map	write	yes	E3	new
+docs-map.d/62ca3e2a547c877596fc350c0bc08861c9fc926aed247bdbf3f6596443210806.map	write	yes	E3	new
 skills/spec-creation/SKILL.md	write	yes	E3	changed
-skills/plangraph-oversight/SKILL.md	write	yes	E8	changed
+skills/plangraph-oversight/SKILL.md	write	yes	E3	changed
 src/plangraph/keeper/store_verbs.py	read	yes	E2	base context
 src/plangraph/keeper/api_routes.py	read	yes	E3	base context
 src/plangraph/keeper/config.py	read	yes	E1	base context
-src/plangraph/spawner/overflow.py	read	yes	E4	base context
-rust/plangraph-cli/src/feeder/workflow.rs	read	yes	E2	base context
-rust/pg-spawnd/src/native_batch_services.rs	read	yes	E2	base context
+src/plangraph/keeper/timing.py	read	yes	E2	base context

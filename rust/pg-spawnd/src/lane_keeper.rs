@@ -4,8 +4,10 @@
 use crate::lane_guard::{refuse_held, Lane, Refusal};
 use serde_json::Value;
 use std::{
+    fs,
+    io::Write,
     path::Path,
-    process::Command,
+    process::{Command, Stdio},
     time::{Duration, Instant},
 };
 
@@ -124,54 +126,59 @@ fn from_env() -> Option<Fetch> {
     }))
 }
 
-/// Read the existing show endpoint.
+/// Read the existing show endpoint with the authorization header carried on stdin.
 fn show(
     url: &str,
     token_file: &std::ffi::OsStr,
     key: &str,
     timeout: Duration,
 ) -> Result<Value, String> {
-    let query = format!("key={key}");
-    let args = [
-        "--fail",
-        "--get",
-        "--data-urlencode",
-        &query,
-        "--data-urlencode",
-        "fmt=json",
-    ];
-    let endpoint = format!("{}/v1/show", url.trim_end_matches('/'));
-    pg_worker_core::spec_gate::request(token_file, &args, &endpoint, timeout).map_err(|error| {
-        match error.as_str() {
-            "keeper unreachable" => format!("keeper unreachable for {key}"),
-            _ => error,
-        }
-    })
-}
-
-/// The spec gate's answer for a writer start on `path`: the lines for its launcher, else a
-/// refusal of the launch.
-pub fn spec_admit(keys: &[String], path: &str) -> Result<Vec<String>, Refusal> {
-    let settings = |name: &str| std::env::var_os(name);
-    pg_worker_core::spec_gate::admit(settings, keys, path).map_err(spec_refusal)
-}
-
-/// `spec_admit` for a launch card, which carries the answer on to where the writer starts.
-pub fn spec_admit_card(card: &mut Value, keys: &[String], path: &str) -> Result<(), Refusal> {
-    let settings = |name: &str| std::env::var_os(name);
-    pg_worker_core::spec_gate::admit_card(settings, card, keys, path).map_err(spec_refusal)
-}
-
-/// The refusal of a launch that opens with the gate's word.
-fn spec_refusal(message: String) -> Refusal {
-    Refusal {
-        code: if message.starts_with("unknown:") {
-            "unknown"
-        } else {
-            "needs_spec"
-        },
-        message,
+    let token = fs::read_to_string(token_file).map_err(|_| "keeper token file unreadable")?;
+    let token = token.trim();
+    if token.is_empty()
+        || !token
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.=+/".contains(&b))
+    {
+        return Err("invalid keeper token".into());
     }
+    let mut child = Command::new("curl")
+        .args([
+            "-q",
+            "--silent",
+            "--fail",
+            "--max-time",
+            &format!("{:.3}", timeout.as_secs_f64()),
+            "--proto",
+            "=http,https",
+            "--globoff",
+            "--config",
+            "-",
+            "--get",
+            "--data-urlencode",
+        ])
+        .arg(format!("key={key}"))
+        .args(["--data-urlencode", "fmt=json"])
+        .arg("--")
+        .arg(format!("{}/v1/show", url.trim_end_matches('/')))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "cannot execute curl")?;
+    child
+        .stdin
+        .take()
+        .ok_or("curl stdin unavailable")?
+        .write_all(format!("header = \"Authorization: Bearer {token}\"\n").as_bytes())
+        .map_err(|_| "keeper request failed")?;
+    let out = child
+        .wait_with_output()
+        .map_err(|_| "keeper request failed")?;
+    if !out.status.success() {
+        return Err(format!("keeper unreachable for {key}"));
+    }
+    serde_json::from_slice(&out.stdout).map_err(|_| "keeper returned invalid JSON".into())
 }
 
 #[cfg(test)]

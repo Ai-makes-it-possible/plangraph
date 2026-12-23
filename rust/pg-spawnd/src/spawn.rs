@@ -327,8 +327,6 @@ pub(crate) fn spawn(
     admitted.remove(crate::seat_fallback::FLAG);
     admitted.remove(crate::seat_fallback::SELECTED_GROUP);
     let args = &admitted;
-    // A native writer is asked by `lane-admit`; every other writer here, or in `checkout_spawn`.
-    let notices = crate::lane_admit::admit_spec(state, args)?;
     let plan: Value = serde_json::from_str(&placement::route(state, args)?)
         .map_err(|_| ToolError::Internal("route adapter returned invalid output".into()))?;
     let leg = &plan["first_leg"];
@@ -445,7 +443,7 @@ pub(crate) fn spawn(
             }]);
             save(state, host, base, Status::Failed)
         }
-        result => result.map(|record| crate::lane_admit::noticed(record, notices)),
+        result => result,
     }
 }
 

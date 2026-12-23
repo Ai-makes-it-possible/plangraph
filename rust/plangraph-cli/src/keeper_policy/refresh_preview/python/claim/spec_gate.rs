@@ -1,6 +1,6 @@
-//! The Keeper's side of the spec gate (PLAN-CLAIM-GATE): the claim asks here, every other writer
-//! start asks over `POST /v1/spec_gate`, and each start without a packet leaves one record in the
-//! audit log.
+//! The Keeper's side of the spec gate (PLAN-CLAIM-GATE): every claim of an open lane asks here,
+//! and each claim without a packet leaves one record in the audit log. `POST /v1/spec_gate` claims
+//! for spec work and reports the records.
 mod route;
 #[cfg(test)]
 mod tests;
@@ -17,7 +17,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::BTreeMap,
     path::Path,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 static PREPARE: MethodDef = method(c"native_spec_prepare_claim", prepare);
@@ -25,23 +25,22 @@ static COMMIT: MethodDef = method(c"native_spec_commit_claim", commit);
 static ROUTE: MethodDef = method(c"native_spec_gate_route", route::route);
 
 thread_local! {
-    /// The starts this request's preflight let pass in notice mode; the committed claim records them.
-    static PENDING: RefCell<BTreeMap<String, Start>> = const { RefCell::new(BTreeMap::new()) };
+    /// The claims this request's preflight let pass in notice mode; the committed claim records them.
+    static PENDING: RefCell<BTreeMap<String, Missing>> = const { RefCell::new(BTreeMap::new()) };
     /// Set while this request claims an item to write or refresh its spec.
     static FOR_SPEC: Cell<bool> = const { Cell::new(false) };
 }
 
-/// A writer start without a proven packet.
-struct Start {
+/// A claim without a proven packet.
+struct Missing {
     word: &'static str,
     detail: String,
-    path: String,
     refuse: bool,
 }
 
 impl Python {
-    /// Wrap the claim of the Store class and register the route of the other writer starts, before
-    /// the Keeper serves a request. `settings` is the Keeper config, read on every question.
+    /// Wrap the claim of the Store class and register the gate's route, before the Keeper serves a
+    /// request. `settings` is the Keeper config, read on every question.
     pub(in super::super::super) fn bind_spec_gate(
         &self,
         class: &Object<'_>,
@@ -83,15 +82,14 @@ fn keeper<'py>(
     object.attr(name)?.call_preserving_error(args, || Ok(()))
 }
 
-/// The one question of every writer start: nothing for an item without a writer, a running item
-/// or a whole packet.
+/// The one question of every claim: nothing for an item without a writer, a running item or a
+/// whole packet.
 fn judge<'py>(
     py: &'py Python,
     store: &Object<'py>,
     key: &str,
     settings: &Object<'py>,
-    path: &str,
-) -> Result<Option<Option<Start>>> {
+) -> Result<Option<Option<Missing>>> {
     let Some(item) = keeper(store, "_item", &[&py.text(key)?])? else {
         return Ok(None);
     };
@@ -106,10 +104,9 @@ fn judge<'py>(
     let Some((word, detail)) = answer.problem() else {
         return Ok(Some(None));
     };
-    Ok(Some(Some(Start {
+    Ok(Some(Some(Missing {
         word,
         detail: detail.to_owned(),
-        path: path.to_owned(),
         refuse: spec_gate::refuses(&settings.decode_json()?, project),
     })))
 }
@@ -140,25 +137,25 @@ fn read_packet<'py>(
             return unknown("main of the project's repository is unreadable");
         };
         let (repo, head) = (py.decode(&repo)?, py.decode(&head)?);
-        // Ten seconds, and for a claim no more than what is left of its preflight budget.
+        // What is left of the claim's preflight budget, ten seconds at most.
         let left: f64 = timing
             .method("io_timeout", &[&py.json(&10.0)?])?
             .decode_json()?;
-        let deadline = Instant::now() + Duration::from_secs_f64(left);
-        Ok(py.native(|| spec_gate::packet(Path::new(&repo), &head, key, deadline)))
+        let limit = Duration::from_secs_f64(left);
+        Ok(py.native(|| spec_gate::packet(Path::new(&repo), &head, key, limit)))
     })
 }
 
-/// Keep the one record of a start without a packet; the caller holds the write transaction.
+/// Keep the one record of a claim without a packet; the caller holds the write transaction.
 fn audit<'py>(
     py: &'py Python,
     store: &Object<'py>,
     principal: &Object<'py>,
     key: &str,
-    start: &Start,
+    missing: &Missing,
 ) -> Result<Option<()>> {
-    let mode = if start.refuse { "refuse" } else { "notice" };
-    let message = format!("path={} mode={mode} {}", start.path, start.detail);
+    let mode = if missing.refuse { "refuse" } else { "notice" };
+    let message = format!("mode={mode} {}", missing.detail);
     let row = keeper(
         store,
         "_audit",
@@ -167,23 +164,21 @@ fn audit<'py>(
             &py.text("spec_gate")?,
             &py.text(key)?,
             &py.module("builtins")?.attr("True")?,
-            &py.text(start.word)?,
+            &py.text(missing.word)?,
             &py.text(&message)?,
         ],
     )?;
     Ok(row.map(drop))
 }
 
-/// Keep the records of `starts` in one write transaction of the Store; an exception rolls it back.
+/// Keep the record of a refused claim in its own write transaction; an exception rolls it back.
 fn record<'py>(
     py: &'py Python,
     store: &Object<'py>,
     principal: &Object<'py>,
-    starts: &[(String, Start)],
+    key: &str,
+    missing: &Missing,
 ) -> Result<Option<()>> {
-    if starts.is_empty() {
-        return Ok(Some(()));
-    }
     let stack = py.module("contextlib")?.method("ExitStack", &[])?;
     let exit = stack.attr("__exit__")?;
     let builtins = py.module("builtins")?;
@@ -197,21 +192,19 @@ fn record<'py>(
     if keeper(&stack, "enter_context", &[&transaction])?.is_none() {
         return Ok(None);
     }
-    for (key, start) in starts {
-        match audit(py, store, principal, key, start) {
-            Ok(Some(())) => {}
-            Ok(None) => return py.unwind_error(&exit, &rollback).map(|_| None),
-            Err(error) => {
-                py.rollback(&exit, &rollback);
-                return Err(error);
-            }
+    match audit(py, store, principal, key, missing) {
+        Ok(Some(())) => {}
+        Ok(None) => return py.unwind_error(&exit, &rollback).map(|_| None),
+        Err(error) => {
+            py.rollback(&exit, &rollback);
+            return Err(error);
         }
     }
     Ok(exit.forward_preserving_error(&commit, || Ok(()))?.map(drop))
 }
 
 /// `_prepare_claim(self, principal, key, ...)` runs before the write lock for every claim: a
-/// refused start stops here.
+/// refused claim stops here.
 unsafe extern "C" fn prepare(payload: Raw, args: Raw) -> Raw {
     invoke(payload, args, |py, payload, args| {
         let original = payload.tuple_at(0)?;
@@ -225,7 +218,7 @@ unsafe extern "C" fn prepare(payload: Raw, args: Raw) -> Raw {
             return Ok(Some(found));
         }
         let store = args.tuple_at(0)?;
-        let Some(judged) = judge(py, &store, &key, &payload.tuple_at(1)?, "claim")? else {
+        let Some(judged) = judge(py, &store, &key, &payload.tuple_at(1)?)? else {
             return Ok(None);
         };
         // A claim past its preflight budget answers as the Store does, before any write.
@@ -233,23 +226,21 @@ unsafe extern "C" fn prepare(payload: Raw, args: Raw) -> Raw {
         if keeper(&timing, "check_io_deadline", &[&py.text("spec gate")?])?.is_none() {
             return Ok(None);
         }
-        let Some(start) = judged else {
+        let Some(missing) = judged else {
             return Ok(Some(found));
         };
-        if !start.refuse {
-            PENDING.with_borrow_mut(|pending| pending.insert(key, start));
+        if !missing.refuse {
+            PENDING.with_borrow_mut(|pending| pending.insert(key, missing));
             return Ok(Some(found));
         }
-        let refusal = format!("{key}: {}", start.detail);
-        let word = start.word;
-        if record(py, &store, &args.tuple_at(1)?, &[(key, start)])?.is_none() {
+        if record(py, &store, &args.tuple_at(1)?, &key, &missing)?.is_none() {
             return Ok(None);
         }
-        refused(py, word, &refusal)
+        refused(py, missing.word, &format!("{key}: {}", missing.detail))
     })
 }
 
-/// `_commit_claim(self, principal, key, ...)` records a noticed start with the claim it commits.
+/// `_commit_claim(self, principal, key, ...)` records a noticed claim with the claim it commits.
 unsafe extern "C" fn commit(payload: Raw, args: Raw) -> Raw {
     invoke(payload, args, |py, payload, args| {
         let original = payload.tuple_at(0)?;
@@ -257,8 +248,8 @@ unsafe extern "C" fn commit(payload: Raw, args: Raw) -> Raw {
             return Ok(None);
         };
         let key = py.decode(&args.tuple_at(2)?)?;
-        if let Some(start) = PENDING.with_borrow_mut(|pending| pending.remove(&key)) {
-            if audit(py, &args.tuple_at(0)?, &args.tuple_at(1)?, &key, &start)?.is_none() {
+        if let Some(missing) = PENDING.with_borrow_mut(|pending| pending.remove(&key)) {
+            if audit(py, &args.tuple_at(0)?, &args.tuple_at(1)?, &key, &missing)?.is_none() {
                 return Ok(None);
             }
         }

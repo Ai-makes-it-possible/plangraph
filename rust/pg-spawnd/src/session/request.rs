@@ -1,6 +1,5 @@
 use super::{
     arguments::{Arguments, ParseError, USAGE},
-    external_run,
     paths::{basename, repr, resolve, var, Paths},
     placement::{Host, Placement},
     policy::{self, refused_role, Admission},
@@ -228,19 +227,7 @@ pub(super) fn launch(mut args: Vec<String>, paths: &Paths, out: &mut dyn Write) 
             );
             return Ok(2);
         }
-        // A new session is asked where the request enters: a refused batch is never sent. A
-        // session brief has no card for the answer, so a peer with a Keeper asks once more.
-        let prompt = remote_prompt.or_else(|| remote::read_brief(&request).ok());
-        let new = !(request.args.dry || request.args.respawn || numbered);
-        if let Some(Err(error)) = prompt
-            .as_deref()
-            .filter(|_| new && request.restart.is_none())
-            .map(external_run::ask_brief)
-        {
-            eprintln!("fleet-launch: {error}");
-            return Ok(2);
-        }
-        return remote::launch(&request, paths, &host, prompt, out);
+        return remote::launch(&request, paths, &host, remote_prompt, out);
     }
     // Keep the selected record stable across local, live resume and publication.
     let _lock = if numbered && !request.args.dry {

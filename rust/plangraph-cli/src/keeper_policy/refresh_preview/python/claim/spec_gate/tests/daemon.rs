@@ -1,19 +1,19 @@
 //! The daemon installs the gate before it answers its first request.
 use super::super::super::super::super::daemon::test_support::interpreter_for;
-use super::{repository, run, VERBS};
+use super::{claim, repository, route, run, VERBS};
 use pyo3::{
     prelude::*,
     types::{PyCFunction, PyDict, PyTuple},
 };
-use serde_json::json;
+use serde_json::{json, Value};
 use std::{
     fs,
     os::unix::fs::PermissionsExt as _,
     sync::{Arc, Mutex},
 };
 
-/// A claim and a question of a writer start, against what is installed at this moment.
-fn first_requests(py: Python<'_>) -> PyResult<[String; 2]> {
+/// A claim and the gate's route, against what is installed at this moment.
+fn first_requests(py: Python<'_>) -> PyResult<(Result<u64, String>, Value)> {
     let daemon = py.import("plangraph.keeper.daemon")?;
     let fixture = daemon.getattr("fixture")?;
     let store = fixture.get_item("store")?;
@@ -26,31 +26,23 @@ fn first_requests(py: Python<'_>) -> PyResult<[String; 2]> {
             .call1(("Served", bases, PyDict::new(py)))?;
     store.setattr("__class__", served)?;
     fixture.get_item("define")?.call1((vec!["BARE"],))?;
-    let lead = fixture.get_item("lead")?;
-    let claim = match store.call_method1("claim", (&lead, "demo:BARE")) {
-        Ok(reply) => format!("claimed {reply}"),
-        Err(refused) => refused.value(py).to_string(),
-    };
-    let body = PyDict::new(py);
-    body.set_item("keys", vec!["demo:BARE"])?;
-    body.set_item("path", "hand")?;
-    let routes = py.import("plangraph.keeper.api_routes")?;
-    let told = routes
-        .getattr("ROUTER_VERBS")?
-        .get_item("spec_gate")?
-        .call1((&store, &lead, body, py.None()))?;
-    Ok([claim, told.get_item("refused")?.str()?.to_string()])
+    let claimed = claim(&fixture, "BARE")?;
+    let report = route(&fixture, json!({"report_hours":24}))?;
+    Ok((claimed, report))
 }
 
+/// What the stand-in heard.
+type Heard = Arc<Mutex<Option<(Result<u64, String>, Value)>>>;
+
 /// Stand in for the serving loop with one that asks both doors while it "serves".
-fn serve_first_requests(told: Arc<Mutex<Vec<String>>>) {
+fn serve_first_requests(told: Heard) {
     pyo3::Python::attach(|py| -> PyResult<()> {
         let serve = PyCFunction::new_closure(
             py,
             None,
             None,
             move |args: &Bound<'_, PyTuple>, _: Option<&Bound<'_, PyDict>>| -> PyResult<i32> {
-                told.lock().unwrap().extend(first_requests(args.py())?);
+                *told.lock().unwrap() = Some(first_requests(args.py())?);
                 Ok(0)
             },
         )?;
@@ -85,9 +77,10 @@ fn the_daemon_installs_the_gate_before_it_serves() {
         .unwrap()
         .set("fixture", &namespace)
         .unwrap();
-    let told = Arc::new(Mutex::new(Vec::new()));
+    let told = Heard::default();
     serve_first_requests(told.clone());
     assert_eq!(py.run_daemon(&config, &py.dict().unwrap()), Ok(0));
-    let refused = "needs_spec: demo:BARE: docs/specs/BARE.md is not on main";
-    assert_eq!(*told.lock().unwrap(), [refused, refused]);
+    let refused = "needs_spec: demo:BARE: docs/specs/BARE.md is not on main".to_owned();
+    let recorded = json!({"demo":{"needs_spec":{"starts":1, "keys":["demo:BARE"]}}});
+    assert_eq!(*told.lock().unwrap(), Some((Err(refused), recorded)));
 }
