@@ -62,3 +62,57 @@ fn batch_fix_bad_transcript_does_not_mask_another_roles_stall() {
         .iter()
         .any(|line| line.starts_with("STALLED other")));
 }
+
+/// A daemon stop later in the same boot takes the resumed session down again; the pair the
+/// stop wrote shows that it was alive then, so the role is resumed once more.
+#[test]
+fn a_role_that_a_later_daemon_stop_took_down_is_resumed_again_in_the_same_boot() {
+    let dir = tempfile::tempdir().unwrap();
+    setup(dir.path());
+    let ctx = ctx(dir.path());
+    let host = Fake::new(
+        vec![row(OLD, "routing-0001", Some("stopped"), 1)],
+        vec![NEW1, NEW2],
+        vec![],
+    );
+    assert_eq!(
+        boot_resume(&host, &ctx, "routing", "boot-a"),
+        Resume::Started(NEW1.to_owned())
+    );
+    *host.clock.borrow_mut() += 3600.0;
+    pre_shutdown(&host, &ctx, &roles());
+    host.rows
+        .borrow_mut()
+        .iter_mut()
+        .for_each(|r| r["state"] = json!("stopped"));
+    assert_eq!(
+        boot_resume(&host, &ctx, "routing", "boot-a"),
+        Resume::Started(NEW2.to_owned())
+    );
+    // Without a new stop nothing is repeated, and a role stopped on purpose stays stopped.
+    host.rows
+        .borrow_mut()
+        .iter_mut()
+        .for_each(|r| r["state"] = json!("stopped"));
+    assert!(matches!(
+        boot_resume(&host, &ctx, "routing", "boot-a"),
+        Resume::Skipped(_)
+    ));
+    *host.clock.borrow_mut() += 3600.0;
+    host.rows
+        .borrow_mut()
+        .iter_mut()
+        .for_each(|r| r["state"] = json!("working"));
+    pre_shutdown(&host, &ctx, &roles());
+    host.rows
+        .borrow_mut()
+        .iter_mut()
+        .for_each(|r| r["state"] = json!("stopped"));
+    fs::create_dir_all(ctx.state.join("stopped-roles")).unwrap();
+    fs::write(ctx.state.join("stopped-roles/routing.json"), "{}").unwrap();
+    assert_eq!(
+        boot_resume(&host, &ctx, "routing", "boot-a"),
+        Resume::Skipped("role deliberately stopped".to_owned())
+    );
+    assert_eq!(host.launches(), 2);
+}

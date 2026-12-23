@@ -40,6 +40,28 @@ Urgent transitions notify the configured recipient roles through
 `fleet-msg`. Delivery failures appear in the runner journal and the
 finding remains readable from the inbox.
 
+## Why a computer is loaded
+
+`plangraph oversight run --check host.load` reads load counters from every work host of the
+registry each five minutes and keeps them per host. On each host `pg-spawnd host-load` prints
+one reading as JSON. It uses counters every user may read: the kernel's count of created tasks,
+the CPU time of all processors and of each process, and the restart count each service manager
+keeps per unit. Of a process it keeps the CPU time, the start time, its number and the group
+its short name falls into (`build`, `agent`, `python`, `shell`, `ssh`, `git`, `system`,
+`other`). It reads no command lines, environments or file names, and switches on no auditing.
+
+The check's data holds, for each host, the tasks started per second, the processors each group
+kept busy, the units that restarted and how often, and the number of restarting units.
+`unattributed` is CPU time that no listed process accounts for, mostly work that started and
+ended between two readings. A measure that could not be read is listed under `unavailable` with
+the reason. A first reading, a reboot and a counter that went back make a measure unavailable
+for that interval; they never show as a spike.
+
+Two findings exist. `host.load:<host>:churn` opens when a host starts 20 tasks a second or more
+in two readings running. `host.load:<host>:restarts:<scope>/<unit>` opens when a unit restarted
+at least twice in each of two readings. A host that does not answer, or whose spawner does not
+know the command yet, makes the check blind for that pass and clears no finding.
+
 ## Feeder shadow
 
 On each attended pass, read `plangraph oversight run --check feeder.shadow`

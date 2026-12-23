@@ -29,6 +29,12 @@ fn add_session(s: &mut Value, id: &str) {
 fn message(event: &Value) -> &str {
     event["message"].as_str().unwrap()
 }
+/// The alert without its two times, which it must carry.
+fn unstamped(line: &str) -> &str {
+    let (head, times) = line.split_once(" stalled_at=").expect(line);
+    assert!(times.contains(" noticed_at="), "{line}");
+    head
+}
 fn invoke(dir: &Path, snapshot: &Value) -> std::process::Output {
     let input = dir.join("input.json");
     fs::write(&input, snapshot.to_string()).unwrap();
@@ -59,7 +65,10 @@ fn line(events: &[Value]) -> &str {
     line
 }
 fn exact(events: &[Value], detail: &str) {
-    assert_eq!(line(events), format!("FLOW-WATCHDOG: busy-quiet {detail}"));
+    assert_eq!(
+        unstamped(line(events)),
+        format!("FLOW-WATCHDOG: busy-quiet {detail}")
+    );
 }
 fn active(dir: &Path) -> String {
     fs::read_to_string(dir.join("active")).unwrap_or_default()
@@ -108,7 +117,7 @@ fn latest_ended_run_is_own_and_ties_choose_greatest_id_in_either_order() {
             run["ended"] = ended.into();
         }
         for _ in 0..2 {
-            assert_eq!(line(&events(&s)), "FLOW-WATCHDOG: busy-quiet session=\"session-1\" role=\"build\" quiet_age_seconds=1260 last_ended_run=\"run-last\"");
+            assert_eq!(unstamped(line(&events(&s))), "FLOW-WATCHDOG: busy-quiet session=\"session-1\" role=\"build\" quiet_age_seconds=1260 last_ended_run=\"run-last\"");
             rows(&mut s, "runs").reverse();
         }
     }
@@ -131,7 +140,7 @@ fn idle_or_live_own_run_clears_identity_and_recovery_allows_first_or_repeat_aler
         assert_eq!(active(dir.path()), "");
         let found = pass(dir.path(), &snapshot());
         assert_eq!(found.len(), before.len() + 1);
-        assert!(line(&found[before.len()..]).ends_with("last_ended_run=\"run-last\""));
+        assert!(unstamped(line(&found[before.len()..])).ends_with("last_ended_run=\"run-last\""));
         if already_alerted {
             assert_eq!(found[0], found[1]); // Unchanged quiet period can re-alert after recovery.
         }
@@ -300,7 +309,10 @@ fn invalid_snapshots_preserve_quiet_identity_until_an_observed_recovery() {
         let found = pass(dir.path(), &snapshot());
         assert_eq!(found.len(), 2, "{found:?}");
         assert_eq!(found[0], first[0]);
-        assert_eq!(message(&found[1]), "FLOW-WATCHDOG: invalid snapshot");
+        assert_eq!(
+            unstamped(message(&found[1])),
+            "FLOW-WATCHDOG: invalid snapshot"
+        );
         let mut recovered = snapshot();
         recovered["session_activity"]["sessions"][0]["busy"] = false.into();
         assert_eq!(pass(dir.path(), &recovered), found);
@@ -326,7 +338,10 @@ fn outer_deserialization_and_validation_errors_supersede_quiet_evidence() {
             let found: Vec<Value> =
                 serde_json::from_slice(&fs::read(dir.path().join("queue.json")).unwrap()).unwrap();
             assert_eq!(found.len(), 1, "{found:?}");
-            assert_eq!(found[0]["message"], "FLOW-WATCHDOG: invalid snapshot");
+            assert_eq!(
+                unstamped(message(&found[0])),
+                "FLOW-WATCHDOG: invalid snapshot"
+            );
         }
     }
 }

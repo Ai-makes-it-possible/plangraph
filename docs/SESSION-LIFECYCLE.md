@@ -128,7 +128,9 @@ The checker treats a code fence in a list item as a code block when reading head
 successful recovery pass. Stopping the daemon stops the lifecycle unit first,
 so `pre-shutdown` can collect the required roles' handoffs while the daemon is
 available. The Rust recovery path leaves live roles in place and records each
-boot recovery attempt before it launches a replacement.
+boot recovery attempt before it launches a replacement. A role is resumed once per boot and
+daemon stop: after a later `pre-shutdown` of the same boot has collected the role again, the
+next `boot-resume` resumes it again.
 
 On the controller, install the lifecycle unit beside the daemon's user unit.
 The installed `pg-spawnd` needs the router ops directory, including
@@ -148,3 +150,39 @@ alert path.
 A failed launcher call includes its argument vector as a JSON array and the
 last six nonblank stderr lines in the lifecycle alert. The argument boundaries
 are preserved when paths contain spaces.
+
+## Context watchdog pass
+
+`pg-spawnd session-lifecycle context-watchdog` prints what one pass of the context watchdog
+would do with every session. It changes nothing without `--apply`; `--only-session ID` limits
+the pass to one session. With `--apply` one pass runs at a time, and it runs again while new
+ready markers appear, for up to five minutes.
+
+The pass reads the sessions of this computer and of every enabled host in the launch policy,
+each separately. A host that does not answer within its time limit is unknown: its sessions are
+neither dead nor recovered, the reachable sessions are decided as usual, one alert is written
+for that host and outage, and the pass exits 0. A host that answers with something unreadable is
+treated the same, and alerted at the third pass. A fault of this computer (its roster, its
+policy or its records) makes the pass exit 1.
+
+For a session of this computer the pass:
+
+- recycles it when its ready marker names a fresh handoff and card pair, through the same
+  successor step as the `ready` command, and refuses with a hint when the pair does not hold.
+  When the router's marker names no card, the card judged is the lowest-numbered
+  `routing-<number>.card.md` in the router's `status` directory;
+- alerts when it is idle for 30 minutes after a hard-cap warning without a ready marker, or
+  reached a cap without a launch record;
+- leaves attended sessions, deliberately stopped roles, sessions with live children and
+  sessions under the handoff cap alone;
+- retries the stop of an old session whose successor was confirmed.
+
+A required role without a live session on any host is started again from its restart record,
+at most once in 30 minutes. A role stopped on purpose stays stopped. A missing restart record
+or handoff raises one alert and launches nothing. A role last seen on a host that is unknown
+now is not started here.
+
+The pass does not check stalled flows or writers, forward messages to a relaunched role or
+recycle sessions of other hosts; a session on another host is recycled by its own `ready` step.
+The scheduled unit in `deploy/ctx-watchdog` still calls the earlier script, which covers these
+checks; its owner decides when to switch it.

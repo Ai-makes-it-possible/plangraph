@@ -95,6 +95,28 @@ behind count do not alert merely because the checkout is old. These two addition
 conditions emit stable per-host identities with JSON-escaped identifiers; no Git or host access
 is performed by the checker. Collectors must refresh origin/main before measuring.
 
+## Floor of legs
+
+`leg-floor` alerts while fewer watched model legs are usable than the floor, two unless the
+snapshot sets `leg_floor`. A floor above the number of watched legs counts as that number.
+The snapshot's `leg_keys` names the watched legs and `leg_state` holds the newest observation of
+each account and combo of a leg. A leg is down when every such observation is a limit or a
+failure that still holds: status 400 or higher with a `reset_at` later than the snapshot, or,
+without a reset time, observed within the last hour. A failed probe of a leg that still serves
+and a booking that a later probe retired do not count. A leg that was never observed counts as
+usable. The line names the down legs:
+`FLOW-WATCHDOG: leg-floor usable=1 floor=2 down="A","B"`. It is queued once and ends when
+enough legs are usable again; a snapshot without `leg_state` ends nothing.
+
+## Times on an alert
+
+Every `FLOW-WATCHDOG:` line ends with `stalled_at=<time> noticed_at=<time>` in UTC.
+`noticed_at` is when the watchdog queued the line. Where the input measures how long the stall
+has lasted (ages of items and reviews, idle writers and sessions, quiet transcripts, a checkout
+behind main, a deleted working directory, the leg floor) `stalled_at` is that start. Every other
+rule has no measured start, and `stalled_at` is the time the snapshot was collected. The
+`TURN-BUDGET` line keeps its exact form.
+
 ## Busy sessions with quiet transcripts (D-5225)
 
 The optional injectable `session_activity` snapshot reader adds one `busy-quiet`
@@ -249,9 +271,11 @@ fields are omitted.
   state directory's `fleet` subdirectory. A future, unreachable or more than five-minute-old
   row cannot establish placement. The local checkout observation uses
   `PLANGRAPH_HOST_NAME`, `PLANGRAPH_HOST` or the host registry.
-- Optional `PLANGRAPH_FLOW_LEGS` selects comma-separated leg keys for recent scoped
-  observations from the existing leg-state store. `PLANGRAPH_FLOW_LEG_STATE_DB` overrides
-  its path. The observations include time, status, account and combo.
+- Optional `PLANGRAPH_FLOW_LEGS` selects comma-separated leg keys. The collector publishes
+  them as `leg_keys` with the newest observation of each account and combo from the existing
+  leg-state store, however old, and leaves out reservations of a new probe.
+  `PLANGRAPH_FLOW_LEG_STATE_DB` overrides the store's path. The observations include time,
+  status, account and combo.
 - Optional `PLANGRAPH_FLOW_HOST_IDLE_FILE` names a separately published JSON object with
   `observed_at` in Unix seconds and `snapshot` in the host-idle schema below. The
   collector validates that schema through the watchdog's resource evaluator and checks

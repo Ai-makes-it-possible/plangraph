@@ -1,6 +1,7 @@
 //! `pg-spawnd session-lifecycle successor <ready marker>|pre-shutdown|boot-resume|retire`.
 
 use super::{
+    context_watch,
     lifecycle::{read_json, row_is_live, worker_is_live, Ctx, Host, CONFIRM_S},
     retire,
     shutdown::{boot_resume, pre_shutdown, Resume},
@@ -18,7 +19,7 @@ use std::{
 };
 
 const USAGE: &str =
-    "usage: session-lifecycle successor <ready-marker.json> | pre-shutdown | boot-resume | retire | watch-stalled";
+    "usage: session-lifecycle successor <ready-marker.json> | pre-shutdown | boot-resume | retire | watch-stalled | context-watchdog [--apply]";
 
 /// Field 22 of /proc/<pid>/stat, the process start time the daemon roster records.
 fn process_start(pid: i64) -> Option<String> {
@@ -27,9 +28,13 @@ fn process_start(pid: i64) -> Option<String> {
     after_name.split_whitespace().nth(19).map(str::to_owned)
 }
 
-struct Machine {
-    config: PathBuf,
+pub(super) struct Machine {
+    pub(super) config: PathBuf,
     state: PathBuf,
+    /// The router's ops directory: the fleet policy and its hosts.
+    pub(super) ops: PathBuf,
+    /// This computer's fleet host name.
+    pub(super) local: String,
 }
 
 impl Machine {
@@ -116,6 +121,25 @@ impl Host for Machine {
     }
 
     fn alert(&self, line: &str) {
+        self.stored_alert(line);
+    }
+
+    /// Unix seconds by the system clock.
+    fn now(&self) -> f64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0.0, |d| d.as_secs_f64())
+    }
+
+    /// Sleep for `seconds`.
+    fn wait(&self, seconds: f64) {
+        std::thread::sleep(Duration::from_secs_f64(seconds));
+    }
+}
+
+impl Machine {
+    /// Append the alert to the inbox and push it; false when the inbox did not take it.
+    pub(super) fn stored_alert(&self, line: &str) -> bool {
         eprintln!("session-lifecycle: {line}");
         // The L0 inbox the watchdog alerts to, unless the watchdog's own override is set.
         let path =
@@ -124,23 +148,17 @@ impl Host for Machine {
             let _ = fs::create_dir_all(parent);
         }
         let entry = format!("{} session-lifecycle: {line}\n", self.now() as i64);
-        if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(path) {
-            let _ = io::Write::write_all(&mut file, entry.as_bytes());
-        }
+        let stored = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .and_then(|mut file| io::Write::write_all(&mut file, entry.as_bytes()))
+            .is_ok();
         if let Some(mut argv) = push_command() {
             argv.push(line.to_owned());
             let _ = self.run(&argv);
         }
-    }
-
-    fn now(&self) -> f64 {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0.0, |d| d.as_secs_f64())
-    }
-
-    fn wait(&self, seconds: f64) {
-        std::thread::sleep(Duration::from_secs_f64(seconds));
+        stored
     }
 }
 
@@ -207,13 +225,18 @@ pub fn main(args: &[String], ops: &Path) -> i32 {
         .map_or_else(|_| "pg-spawnd".to_owned(), |p| p.display().to_string());
     let local = var("FLEET_LOCAL_HOST").unwrap_or_else(crate::session::local_hostname);
     let ctx = Ctx {
-        host: local,
+        host: local.clone(),
         state: state.clone(),
         launcher: vec![exe, "session".to_owned()],
         confirm_s: CONFIRM_S,
         step_s: 5.0,
     };
-    let host = Machine { config, state };
+    let host = Machine {
+        config,
+        state,
+        ops: ops.to_owned(),
+        local,
+    };
     match args.first().map(String::as_str) {
         Some("watch-stalled") => {
             let watchdog_ops = match args {
@@ -241,6 +264,9 @@ pub fn main(args: &[String], ops: &Path) -> i32 {
                     1
                 }
             }
+        }
+        Some("context-watchdog") => {
+            context_watch::machine::main(&host, &ctx, &args[1..], required_roles(ops))
         }
         Some("successor") if args.len() == 2 => {
             match successor::run(&host, &ctx, Path::new(&args[1])) {

@@ -1,0 +1,1 @@
+The oversight check `host.load` shows for every work host why it is loaded: tasks started per second, processors per program group and restarting units, read by `pg-spawnd host-load` from counters every user may read.

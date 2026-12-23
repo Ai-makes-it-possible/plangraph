@@ -1,0 +1,227 @@
+//! What the pass does to sessions: recycle a ready one, retry a stop that failed and see a
+//! successor that is already there. Launch, confirmation and stop are the ready step's own
+//! (`successor::run`), so both paths start a role the same way.
+
+use super::{
+    decide::{complete, spec_for},
+    notes::Seen,
+    Watch, WatchHost,
+};
+use crate::session::{
+    paths::resolve,
+    restart::{
+        lifecycle::{
+            counter_of, read_json, session_id, started_at, stop_verified, write_json, Host,
+        },
+        successor::{self, Outcome},
+    },
+    role_of,
+};
+use serde_json::{json, Value};
+use std::{
+    cell::RefCell,
+    io,
+    path::{Path, PathBuf},
+};
+
+/// A launch recorded this long ago with no outcome is given up and may be tried again.
+const UNKNOWN_OUTCOME_S: f64 = 600.0;
+
+/// The ready step's view of the machine, with its alerts held back so that one fact is told
+/// once although the pass runs every few minutes.
+struct Held<'a> {
+    host: &'a dyn WatchHost,
+    alerts: RefCell<Vec<String>>,
+}
+
+impl Host for Held<'_> {
+    /// The roster of the machine.
+    fn roster(&self) -> io::Result<Vec<Value>> {
+        self.host.roster()
+    }
+    /// Liveness as the machine judges it.
+    fn live(&self, row: &Value) -> bool {
+        self.host.live(row)
+    }
+    /// Run through the machine.
+    fn run(&self, argv: &[String]) -> io::Result<(i32, String)> {
+        self.host.run(argv)
+    }
+    /// Run through the machine, keeping stderr apart.
+    fn run_captured(&self, argv: &[String]) -> io::Result<(i32, String, String)> {
+        self.host.run_captured(argv)
+    }
+    /// The machine's turn evidence.
+    fn assistant_turn(&self, session_id: &str) -> bool {
+        self.host.assistant_turn(session_id)
+    }
+    /// The machine's attended mark.
+    fn attended(&self, session_id: &str, window_s: u64) -> bool {
+        self.host.attended(session_id, window_s)
+    }
+    /// The machine's handoff check.
+    fn handoff_check(&self) -> Result<(), String> {
+        self.host.handoff_check()
+    }
+    /// Hold the alert back for the pass to tell once.
+    fn alert(&self, line: &str) {
+        self.alerts.borrow_mut().push(line.to_owned());
+    }
+    /// The machine's clock.
+    fn now(&self) -> f64 {
+        self.host.now()
+    }
+    /// The machine's wait.
+    fn wait(&self, seconds: f64) {
+        self.host.wait(seconds);
+    }
+}
+
+/// Where the recycle of one old session is recorded.
+fn record_path(watch: &Watch<'_>, sid: &str) -> PathBuf {
+    watch.ctx.state.join("recycle").join(format!("{sid}.json"))
+}
+
+/// A younger live session of the row's role in the same checkout: an earlier recycle's
+/// successor. Numbered writers run beside each other and never replace one another.
+pub(super) fn successor_of<'a>(
+    watch: &Watch<'_>,
+    row: &Value,
+    live: &[&'a Value],
+) -> Option<&'a Value> {
+    let role = role_of(row["name"].as_str().unwrap_or_default());
+    let (spec_role, spec) = spec_for(&watch.ctx.state, row);
+    let spec = spec.filter(complete)?;
+    if role == "writer" || counter_of(row, &spec_role).is_none() || started_at(row) <= 0.0 {
+        return None;
+    }
+    let checkout = |row: &Value| row["cwd"].as_str().map(|cwd| resolve(Path::new(cwd)));
+    let recorded = spec["cwd"].as_str().map(|cwd| resolve(Path::new(cwd)));
+    let same_checkout =
+        |other: &Value| checkout(other).is_some_and(|cwd| Some(&cwd) == recorded.as_ref());
+    if !same_checkout(row) && spec["session_id"] != session_id(row) {
+        return None;
+    }
+    live.iter()
+        .copied()
+        .filter(|other| {
+            session_id(other) != session_id(row)
+                && started_at(other) > started_at(row)
+                && counter_of(other, &spec_role).is_some()
+                && other["kind"] == "background"
+                && same_checkout(other)
+        })
+        .max_by(|a, b| started_at(a).total_cmp(&started_at(b)))
+}
+
+/// A confirmed successor whose predecessor would not stop: try the stop again. True when
+/// the row was such a predecessor, whatever came of it.
+pub(super) fn retry_stop(
+    host: &dyn WatchHost,
+    watch: &Watch<'_>,
+    seen: &mut Seen,
+    name: &str,
+    sid: &str,
+    live: &[&Value],
+) -> bool {
+    let path = record_path(watch, sid);
+    let Some(mut record) = read_json(&path).filter(|r| {
+        r["status"] == "confirmed" && r["replacement"].is_string() && r["stop_status"] != "stopped"
+    }) else {
+        return false;
+    };
+    let successor = record["replacement"].as_str().unwrap_or_default();
+    if !live.iter().any(|row| session_id(row) == successor) {
+        let line =
+            format!("{name}: confirmed replacement no longer live; old session kept running");
+        seen.once(host, &format!("{name}|{sid}|gone"), &line);
+        return true;
+    }
+    let stopped = stop_verified(host, sid);
+    record["stop_status"] = json!(if stopped { "stopped" } else { "failed" });
+    if let Err(error) = write_json(&path, &record) {
+        eprintln!("context-watchdog: recycle record write failed: {error}");
+    }
+    if !stopped {
+        stop_failed(host, seen, name, sid);
+    }
+    true
+}
+
+/// Tell once that an old session would not stop.
+fn stop_failed(host: &dyn WatchHost, seen: &mut Seen, name: &str, sid: &str) {
+    let line = format!(
+        "{name}: stop failed; the replacement keeps running -> stop the old session by hand"
+    );
+    seen.once(host, &format!("{name}|{sid}|stop"), &line);
+}
+
+/// Recycle one ready session and return the line to print.
+pub(super) fn recycle(
+    host: &dyn WatchHost,
+    watch: &Watch<'_>,
+    seen: &mut Seen,
+    name: &str,
+    sid: &str,
+) -> String {
+    let marker_path = watch.guard.join(format!("{sid}.ready.json"));
+    let marker_ts = read_json(&marker_path).map_or(Value::Null, |m| m["ts"].clone());
+    let path = record_path(watch, sid);
+    let prior = read_json(&path).filter(|r| r["old_sid"] == sid && r["marker_ts"] == marker_ts);
+    if let Some(prior) = prior {
+        if prior["status"] == "confirmed" {
+            return format!("{name}: WAIT marker already recorded; no second launch");
+        }
+        if prior["status"] == "launching" {
+            let age = host.now() - prior["attempt_ts"].as_f64().unwrap_or_else(|| host.now());
+            if age < UNKNOWN_OUTCOME_S {
+                return format!("{name}: WAIT a launch is under way; no second launch");
+            }
+        }
+    }
+    let mut record = json!({"old_sid": sid, "name": name, "marker_ts": marker_ts,
+        "attempt_ts": host.now(), "status": "launching"});
+    // Durable before the side effect: a crash after the launch must not launch at once again.
+    if let Err(error) = write_json(&path, &record) {
+        let line = format!("{name}: recycle record write failed: {error}; no launch");
+        seen.once(host, &format!("{name}|{sid}|record"), &line);
+        return line;
+    }
+    let held = Held {
+        host,
+        alerts: RefCell::default(),
+    };
+    let outcome = successor::run(&held, watch.ctx, &marker_path);
+    for alert in held.alerts.into_inner() {
+        // The stop's key is the one the retry of a later pass uses: one fact, one alert.
+        let key = if alert.contains("still live after the stop") {
+            format!("{name}|{sid}|stop")
+        } else {
+            format!("{name}|{sid}|launch|{marker_ts}")
+        };
+        seen.once(host, &key, &alert);
+    }
+    let line = match outcome {
+        Outcome::Started(successor) => {
+            let old_live = host
+                .roster()
+                .is_ok_and(|rows| rows.iter().any(|r| session_id(r) == sid && host.live(r)));
+            record["status"] = json!("confirmed");
+            record["replacement"] = json!(successor);
+            record["stop_status"] = json!(if old_live { "failed" } else { "stopped" });
+            format!("{name}: recycled, successor {successor}")
+        }
+        Outcome::Skipped(why) => {
+            record["status"] = json!("failed");
+            format!("{name}: WAIT {why}")
+        }
+        Outcome::Failed(why) => {
+            record["status"] = json!("failed");
+            format!("{name}: recycle failed, the session was not stopped: {why}")
+        }
+    };
+    if let Err(error) = write_json(&path, &record) {
+        eprintln!("context-watchdog: recycle record write failed: {error}");
+    }
+    line
+}

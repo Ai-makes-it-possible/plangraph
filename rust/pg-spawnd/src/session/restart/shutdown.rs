@@ -162,10 +162,23 @@ pub enum Resume {
     Failed(String),
 }
 
-/// Starts `role` from its newest real session once per `boot_id`.
+/// Whether this boot already resumed the role and no daemon stop took it down since: a
+/// shutdown pair written after the boot record shows the role was alive at a later stop.
+fn resumed_this_boot(state: &Path, role: &str, record: &Path, boot_id: &str) -> bool {
+    read_json(record)
+        .filter(|r| r["boot_id"] == boot_id)
+        .is_some_and(|resumed| {
+            let stop = read_json(&pair_record(state, role)).and_then(|p| p["ts"].as_f64());
+            let at = resumed["ts"].as_f64();
+            !stop.zip(at).is_some_and(|(stop, at)| stop > at)
+        })
+}
+
+/// Starts `role` from its newest real session once per `boot_id` and once per daemon stop
+/// within it.
 pub fn boot_resume(host: &dyn Host, ctx: &Ctx, role: &str, boot_id: &str) -> Resume {
     let record = ctx.state.join("boot-resume").join(format!("{role}.json"));
-    if read_json(&record).is_some_and(|r| r["boot_id"] == boot_id) {
+    if resumed_this_boot(&ctx.state, role, &record, boot_id) {
         return Resume::Skipped("already resumed once this boot".to_owned());
     }
     if role_stopped(&ctx.state, role) {
@@ -238,7 +251,7 @@ pub fn boot_resume(host: &dyn Host, ctx: &Ctx, role: &str, boot_id: &str) -> Res
     if role_stopped(&ctx.state, role) {
         return Resume::Skipped("role deliberately stopped".to_owned());
     }
-    if read_json(&record).is_some_and(|r| r["boot_id"] == boot_id) {
+    if resumed_this_boot(&ctx.state, role, &record, boot_id) {
         return Resume::Skipped("already resumed once this boot".to_owned());
     }
     match host.roster() {
