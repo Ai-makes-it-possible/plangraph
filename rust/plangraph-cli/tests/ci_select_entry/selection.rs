@@ -33,7 +33,7 @@ fn selection(output: Output) -> BTreeMap<String, String> {
 }
 
 /// Run the selector with an isolated output file and no inherited push revision.
-fn select(root: &Path, args: &[&str]) -> BTreeMap<String, String> {
+pub(super) fn select(root: &Path, args: &[&str]) -> BTreeMap<String, String> {
     let output_path = root.join("selection.txt");
     std::fs::write(&output_path, "").unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_plangraph"))
@@ -342,69 +342,4 @@ fn ci_select_rust_inputs_feed_the_linux_and_windows_workflow_jobs() {
     ));
     let docs = fs::read_to_string(checkout.join("docs/rust-hooks.md")).unwrap();
     assert!(docs.contains("slice 1 is Unix-only"));
-}
-
-/// Commit one more file and return the new head.
-fn commit(root: &Path, path: &str) -> String {
-    write(root, path, path);
-    super::git(root, &["add", path]);
-    super::git(root, &["commit", "-qm", path]);
-    let head = super::git_command(root)
-        .args(["rev-parse", "HEAD"])
-        .output()
-        .unwrap();
-    String::from_utf8(head.stdout).unwrap().trim().to_owned()
-}
-
-/// A pull request and a merge group run the interface's checks when their change reaches them,
-/// though a merge group runs every other suite; every other full run runs them.
-#[test]
-fn ci_select_ui_follows_the_change_of_a_pull_request_and_of_a_merge_group() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path().join("repo");
-    fs::create_dir(&root).unwrap();
-    super::git(&root, &["init", "-q"]);
-    super::git(&root, &["config", "user.name", "Fixture"]);
-    super::git(&root, &["config", "user.email", "fixture@example.invalid"]);
-    let mut base = commit(&root, "README.md");
-    for (path, ui) in [
-        ("ui/src/App.tsx", "true"),
-        ("rust/sample/src/lib.rs", "false"),
-        ("docs/change.md", "false"),
-        (".github/workflows/tests.yml", "true"),
-        ("tools/new_code_allowlist.txt", "true"),
-        ("src/plangraph/web/agents_schema.json", "true"),
-        ("rust/plangraph-cli/tests/owner_web/replies.json", "true"),
-    ] {
-        let head = commit(&root, path);
-        let pull = ["--event", "pull_request", "--base", &base, "--head", &head];
-        assert_eq!(select(&root, &pull)["ui"], ui, "{path}");
-        let full = ["--full", "--base", &base, "--head", &head];
-        let queued = select(&root, &[&full[..], &["--event", "merge_group"]].concat());
-        assert_eq!(queued["ui"], ui, "{path}");
-        assert_eq!(queued["full"], "true", "{path}");
-        assert_eq!(queued["rust"], "true", "{path}");
-        assert_eq!(select(&root, &full)["ui"], "true", "{path}");
-        base = head;
-    }
-    let unread = "0".repeat(40);
-    let args = [
-        "--full",
-        "--event",
-        "merge_group",
-        "--base",
-        &unread,
-        "--head",
-        &base,
-    ];
-    assert_eq!(select(&root, &args)["ui"], "true");
-    let pull = [
-        "--event",
-        "pull_request",
-        "--base",
-        &unread,
-        "--head",
-        &base,
-    ];
-    assert_eq!(select(&root, &pull)["ui"], "true");
 }

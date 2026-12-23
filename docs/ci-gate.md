@@ -61,8 +61,10 @@ when a change touches `ui/` or a file of the list `UI_FILES` in
 job runs, and the files the tests of `ui/` read outside it. A test of the
 selector searches `ui/` for paths that lead out and fails when the list lacks
 one; a change of `ui/` alone runs that test first in the merge queue. A pull
-request and a merge group select the job by the same paths; every other full
-selection runs it. `ci-gate` requires it whenever it is selected.
+request and a merge group select the job by the same paths, and on the safe side
+a path the selector does not know selects it like every other class, as does
+every full run but a merge group's, so a pull request labelled `ci-full` runs it
+for a change of documents alone. `ci-gate` requires it whenever it is selected.
 
 `plangraph ci ui-check` checks the committed HEAD of a checkout. npm and the code
 of its packages run only in the bubblewrap jail of the live page's build: the
