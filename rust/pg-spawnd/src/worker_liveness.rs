@@ -283,11 +283,11 @@ fn delivery_cause(result: &io::Result<std::process::Output>) -> String {
         .status
         .code()
         .map_or_else(|| "signal".into(), |code| code.to_string());
-    let stderr = String::from_utf8_lossy(&reply.stderr);
+    let stderr = pg_worker_core::redact::redact(&String::from_utf8_lossy(&reply.stderr));
     let line = stderr.lines().rev().find(|line| !line.trim().is_empty());
     format!(
         "host-link-deliver exit {exit}: {}",
-        pg_worker_core::redact::redact(line.unwrap_or("no message"))
+        line.unwrap_or("no message")
     )
 }
 

@@ -80,3 +80,27 @@ fn missing_applied_schema_version_is_blind() {
         );
     }
 }
+
+/// A minute timer reads twice within 60 seconds of silence, and the second read alarms.
+#[test]
+fn a_keeper_silent_for_sixty_seconds_raises_the_host_alert() {
+    use crate::oversight::config::{Config, BUILTIN};
+    let config = Config::parse(BUILTIN).unwrap();
+    let check = config.check.iter().find(|row| row.id == "keeper.health");
+    let check = check.unwrap();
+    let mut failures = 0;
+    let mut last = None;
+    let mut alarmed_at = None;
+    // The timer is accurate to a second, so a start can come 59 seconds after the last one.
+    for now in [0, 59] {
+        if crate::oversight::schedule::is_due(&crate::oversight::clock::FakeClock(now), check, last)
+        {
+            last = Some(now);
+            let (signals, streak) =
+                health(Err("down".into()), failures, check.limit, || Ok(1)).unwrap();
+            failures = streak;
+            alarmed_at = (!signals.is_empty()).then_some(now);
+        }
+    }
+    assert_eq!(alarmed_at, Some(59));
+}

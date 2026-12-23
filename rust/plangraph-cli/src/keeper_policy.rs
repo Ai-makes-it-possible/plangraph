@@ -9,6 +9,8 @@ pub(crate) mod merged_pr_batch;
 mod refresh_observations;
 #[cfg(unix)]
 mod refresh_preview;
+#[cfg(unix)]
+pub(crate) mod signal_sender;
 
 use serde::Deserialize;
 use serde_json::{json, Value};

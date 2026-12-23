@@ -5,6 +5,7 @@ use super::{
     scrub::Scrubber,
     tail::{Keeper, RECENT, STDOUT_HEAD, STDOUT_TAIL},
 };
+use crate::redact_carry::Carry;
 use serde_json::{json, Value};
 use std::{
     io::{self, Read},
@@ -35,6 +36,8 @@ struct Input {
     pending: String,
     done: bool,
     keeper: Keeper,
+    /// A secret that the lines read so far leave open.
+    carry: Carry,
 }
 struct State {
     inputs: [Input; 2],
@@ -100,7 +103,7 @@ impl State {
             return;
         }
         let active = block.split_inclusive(['\n', '\r']).any(is_activity);
-        let text = self.scrubber.scrub(&block);
+        let text = input.carry.redact(&block, |part| self.scrubber.scrub(part));
         let final_text = |k: &Keeper| {
             if index == 0 {
                 k.render()
@@ -133,6 +136,7 @@ impl Capture {
             pending: String::new(),
             done: false,
             keeper,
+            carry: Carry::default(),
         };
         Self {
             state: Mutex::new(State {
@@ -176,11 +180,15 @@ impl Capture {
         let state = self.state.lock().unwrap();
         let text = |index: usize| {
             let input = &state.inputs[index];
-            state.scrubber.scrub(&format!(
-                "{}\n{}",
-                input.keeper.recent(RECENT),
-                input.pending
-            ))
+            // Inside an open secret the unfinished line belongs to it.
+            let pending = if input.carry.is_open() {
+                ""
+            } else {
+                &input.pending
+            };
+            state
+                .scrubber
+                .scrub(&format!("{}\n{pending}", input.keeper.recent(RECENT)))
         };
         super::review_quota::reason(&text(0), &text(1))
     }

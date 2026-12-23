@@ -109,6 +109,35 @@ not read, or carries no readable `last_activity`, and every such item while the
 open questions cannot be read, is `not checked`. A stored
 `watermark_stale` alarm is reported only while the watermark cannot be read.
 
+`checks.always-failing` runs on every host every hour. It reads the journal of
+the services in `deploy/manifest.toml`, the spawner's run records (by role and by
+route) and the feeder's events of the last 30 hours. A group opens when every run
+of the last 24 hours failed, there were at least four, and the failures began a
+day or more ago. A run that exits 0 counts as failed when a line of it reports an
+error or a refusal (`ALERT`, `ERROR`, `error:`, `BLOCKED`, `REFUSED`, or a JSON
+line with `error`, a refusing `decision` or `status`, or `alarm` with no freed
+byte). Dry runs and the feeder's routine refusals do not count as failures. A
+service whose timer is off, or that is inactive and not enabled, opens nothing.
+Each group is one finding for `attended-impl`. When an open item declares
+`Friction-Signature:` for the cause, or for `failed systemd unit NAME`, that item
+gets one incident, and one more when a run succeeds and the group ends. The check
+never defines an item. An unreadable record or journal is reported as unreadable.
+
+`disk.refusals` alarms when three or more native writers ended with `disk_low`
+within an hour although a fresh reading of the named filesystem shows more than
+20 GB free.
+
+`disk.used` alarms `orchestrator` and `overseer` once while the root filesystem is
+above 85% used, naming the five largest directories that `pg-disk-hygiene`
+measured on it.
+
+`install.current` warns when an installed program differs from the release receipt
+of this host, or the receipt's Rust source differs from the checkout's
+`origin/main`.
+
+`keeper.health` reads the Keeper each minute and alarms on the second read in a
+row that gets no answer.
+
 A runner that no longer starts cannot report itself. `oversight.keeper-runner`
 runs on the worker and WSL hosts, reads the heartbeat of every registry host
 whose `env.PG_HOST_ROLES` names `keeper`, and alarms `attended-impl` and

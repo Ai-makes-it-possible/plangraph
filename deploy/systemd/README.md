@@ -59,7 +59,7 @@ unverified host.
 | pg-throughput-ready.service + .timer | Read live Keeper readiness every minute for the [throughput report](../../docs/throughput-telemetry.md) | keeper host |
 | pg-five-numbers.service + .timer | Publish the [weekly landing metrics](../../docs/weekly-five-numbers.md) to telemetry and the evidence directory on Mondays | keeper host |
 | pg-lane-cleanup.service + .timer | daily `plangraph lane-cleanup --apply` (delete merged, in-main-by-patch and recorded-superseded `lane/*` heads) and `close-probes`; needs `lane-cleanup.env` (`PG_GH_REPO`, `PG_LANE_STATE`, `PG_LANE_DELETE_REMOTE`) and the land App remote; see [lane lifetime](../../docs/lane-lifetime.md) | land host |
-| plangraph-keeper.service | Persistent daemon launched by `plangraph keeper-policy serve-merge-refresh`. Set `PG_KEEPER_PYTHON` for a matching virtualenv. The [Keeper deployment smoke](keeper-deploy.md) checks the new invocation's startup record. | keeper host |
+| plangraph-keeper.service | Persistent daemon launched by `plangraph keeper-policy serve-merge-refresh`. Set `PG_KEEPER_PYTHON` for a matching virtualenv. The [Keeper deployment smoke](keeper-deploy.md) checks the new invocation's startup record. The unit has `Restart=always`: the Keeper starts again after any exit that nobody ordered, and `systemctl --user stop` still stops it. On SIGTERM or SIGINT the journal gets one line `keeper: SIGTERM from pid N uid N: COMMAND`. | keeper host |
 | pg-keeper-backup.service + .timer | daily keeper schema dump (newest 14 verified kept, ledger, restore test); see [keeper backup](../../docs/keeper-backup.md); needs `~/.config/plangraph/keeper-backup.env` (mode 0600, template `keeper-backup.env.example`) | keeper host |
 | plangraph-projector.service | continuous projector run loop (30 s poll): attempts reach the keeper | keeper host |
 | pg-oversight.service + .timer | Host findings and inbox heartbeat every minute | hosts with the timer installed |
@@ -183,6 +183,8 @@ leg and runs before Cargo admission. The card supplies the spawner's minimum
 positive token estimate because the probe makes no model request. A site-specific
 probe wrapper without the `spawn` subcommand still receives its configured `--dry-run`
 arguments.
+The identity check is asked again every two seconds for up to 45 seconds, the
+time a restarted Keeper needs before it answers.
 Host sync installs the release's eligible manifest files as regular files,
 replacing checkout symlinks atomically. It enables and starts eligible user
 timers and services. The release receipt's `units` map

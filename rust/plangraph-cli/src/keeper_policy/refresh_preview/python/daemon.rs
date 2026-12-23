@@ -113,6 +113,8 @@ unsafe extern "C" fn ready(settings: Raw, args: Raw) -> Raw {
         refresh.set("control", &py.scoped_callable(&CONTROL, &data)?)?;
         super::reconcile::install(py, &server)?;
         super::request_rss::install(py)?;
+        // Keeper installed its own handlers just before this; record the sender ahead of them.
+        crate::keeper_policy::signal_sender::record_senders();
         eprintln!("{}", crate::keeper_policy::NATIVE_REFRESH_READY);
         Ok(Some(py.module("builtins")?.attr("None")?))
     })

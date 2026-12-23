@@ -34,6 +34,9 @@ pub(crate) struct LaunchAdapter {
     cargo_mounts: std::io::Result<bool>,
 }
 #[cfg(all(test, unix))]
+#[path = "launch_redaction_tests.rs"]
+mod redaction_tests;
+#[cfg(all(test, unix))]
 #[path = "launch_tests.rs"]
 mod tests;
 #[derive(Clone, Deserialize)]
@@ -320,7 +323,7 @@ impl LaunchAdapter {
             }
             0 => Err(invalid()),
             2 | 10 => {
-                let text = String::from_utf8_lossy(&stderr);
+                let text = pg_worker_core::redact::redact(&String::from_utf8_lossy(&stderr));
                 let line = text
                     .lines()
                     .next()
@@ -328,23 +331,15 @@ impl LaunchAdapter {
                     .unwrap_or("launch refused");
                 Err(ToolError::Refused {
                     kind: RefusalKind::Spawn,
-                    message: pg_worker_core::redact::redact(line)
-                        .chars()
-                        .take(300)
-                        .collect(),
+                    message: line.chars().take(300).collect(),
                     legs: vec![],
                 })
             }
             n => {
-                let text = String::from_utf8_lossy(&stderr);
+                let text = pg_worker_core::redact::redact(&String::from_utf8_lossy(&stderr));
                 let last = text.lines().rev().find(|line| !line.trim().is_empty());
                 let detail: String = last
-                    .map(|line| {
-                        pg_worker_core::redact::redact(line.trim())
-                            .chars()
-                            .take(300)
-                            .collect()
-                    })
+                    .map(|line| line.trim().chars().take(300).collect())
                     .unwrap_or_default();
                 Err(internal(&if detail.is_empty() {
                     format!("launch adapter failed (exit {n})")

@@ -20,6 +20,35 @@ pub(super) fn retry<T>(
     })
 }
 
+/// The Keeper needs about 40 seconds from its start until it answers.
+pub(super) const KEEPER_START: Duration = Duration::from_secs(45);
+
+/// Ask again until the probe answers or `limit` has passed since the first try.
+pub(super) fn wait_for<T>(
+    step: &str,
+    limit: Duration,
+    mut clock: impl FnMut() -> Duration,
+    mut pause: impl FnMut(Duration),
+    mut probe: impl FnMut() -> Result<T, String>,
+) -> Result<T, String> {
+    let start = clock();
+    let mut told = false;
+    loop {
+        let error = match probe() {
+            Ok(answer) => return Ok(answer),
+            Err(error) => error,
+        };
+        if clock().saturating_sub(start) >= limit {
+            return Err(error);
+        }
+        if !told {
+            eprintln!("RETRY host-sync {step}: {}", redact::redact(&error));
+            told = true;
+        }
+        pause(Duration::from_secs(2));
+    }
+}
+
 /// Run one bounded command on the candidate checkout and surface its sanitized failure.
 pub(super) fn command(repo: &Path, program: &OsStr, args: &[&str]) -> Result<String, String> {
     capture(repo, Command::new(program).args(args))
@@ -293,3 +322,7 @@ fn list_units(repo: &Path, state: &str) -> Result<BTreeSet<String>, String> {
         })
         .collect())
 }
+
+#[cfg(test)]
+#[path = "rollout_health_wait_tests.rs"]
+mod wait_tests;

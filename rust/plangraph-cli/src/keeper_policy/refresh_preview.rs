@@ -130,13 +130,37 @@ fn preview(options: &Options, ledger: Option<&Ledger>) -> Result<bool> {
     })();
     sys.set("stderr", &previous)?;
     let log = py.decode(&capture.method("getvalue", &[])?)?;
-    for line in log
-        .lines()
-        .filter(|line| !(line.contains("merge_index_refresh") && line.contains(" outcome=")))
-    {
-        eprintln!("{}", pg_worker_core::redact::redact(line));
+    for line in redacted_log(&log) {
+        eprintln!("{line}");
     }
     result
+}
+
+/// The captured log as it may be printed: redacted whole, without the refresh's outcome lines.
+fn redacted_log(log: &str) -> Vec<String> {
+    pg_worker_core::redact::redact(log)
+        .lines()
+        .filter(|line| !(line.contains("merge_index_refresh") && line.contains(" outcome=")))
+        .map(str::to_owned)
+        .collect()
+}
+
+#[cfg(test)]
+#[test]
+fn a_key_in_the_captured_log_is_gone_before_the_log_is_split() {
+    let mark = |edge: &str| ["-----", edge, " TEST PRIVATE", " KEY-----"].concat();
+    let body: Vec<_> = (0..8).map(|line| format!("invented{line}body")).collect();
+    for end in [mark("END"), String::new()] {
+        let log = format!(
+            "before\n{}\n{}\n{end}\nafter",
+            mark("BEGIN"),
+            body.join("\n")
+        );
+        let printed = redacted_log(&log).join("\n");
+        assert!(!printed.contains("invented"), "{printed}");
+        assert!(printed.starts_with("before\n[REDACTED]"), "{printed}");
+        assert_eq!(printed.ends_with("after"), !end.is_empty(), "{printed}");
+    }
 }
 
 struct Session<'py> {

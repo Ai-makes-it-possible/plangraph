@@ -358,3 +358,16 @@ fn commit(path: &Path, subject: &str) {
 }
 
 include!("daemon_tests/messages_wait.rs");
+
+/// The ready Keeper records who sends the signal that stops it, ahead of its own handler.
+#[test]
+fn the_ready_keeper_records_the_sender_of_a_signal() {
+    let name = "the_ready_keeper_records_the_sender_of_a_signal";
+    let Some(py) = super::test_support::interpreter_for(module_path!(), name) else {
+        return;
+    };
+    let _fixture = Fixture::new(&py, false);
+    assert!(crate::keeper_policy::signal_sender::recording(
+        libc::SIGTERM
+    ));
+}

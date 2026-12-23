@@ -36,7 +36,7 @@ D-5751 pins both historical modules to full commit `e7964367542646ea603a1fc84f67
 Secrecy-safe over-masks remain unchanged: mismatched or half quotes around wider names, Unicode line and paragraph separators counted as blanks, and a comparison sign after a subscript name.
 The catalog covers OpenAI, GitHub, Slack, AWS and Google prefixes; wrapped bodies
 share its alphabets/floors and bounded 4096-byte LF/CRLF joins.
-Source spans must start and end on line boundaries; invalid spans (even empty ones) withhold the prompt.
+Source spans must start and end on line boundaries; invalid spans (even empty ones) withhold the prompt. Error texts are redacted whole before a line is cut out of them or they are shortened. A PEM private key block is hidden from its BEGIN line to its END line, or to the end of the text; outside source mode a quoted credential value is hidden to its closing quote over several lines. The live run log and the journal readers keep an open key, quote or backslash continuation hidden across the parts they read (`worker-core/src/redact_carry.rs`), so a BEGIN line without an END line hides the rest of that stream.
 Long hex (32+), then base64/url-safe blobs (40+, mixing letters and digits), run
 only on child output via Python's `redact_output`, and as part of Rust's `redact`.
 Python never runs these broad rules on prompts or record structures: SHAs and hashes

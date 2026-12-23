@@ -69,6 +69,14 @@ fn patterns() -> &'static [regex::Regex] {
     })
 }
 
+/// A value that a quote carries over several lines; the one-line rules below see only its first.
+fn quoted_over_lines() -> &'static regex::Regex {
+    static RULE: OnceLock<regex::Regex> = OnceLock::new();
+    RULE.get_or_init(|| {
+        regex::Regex::new(&super::redact_carry::quoted_over_lines()).expect("redact rule compiles")
+    })
+}
+
 /// Replace secret-shaped text, including credential-name assignments.
 pub fn redact(text: &str) -> String {
     redact_inner(text, Mode::Full, &BTreeSet::new())
@@ -101,6 +109,13 @@ fn redact_inner(text: &str, mode: Mode, allow_shas: &BTreeSet<String>) -> String
     let rs = patterns();
     let out = rs[0].replace_all(text, REDACTED).into_owned();
     let out = rs[1].replace_all(&out, REDACTED).into_owned();
+    let out = if mode == Mode::Source {
+        out
+    } else {
+        quoted_over_lines()
+            .replace_all(&out, "${1}[REDACTED]")
+            .into_owned()
+    };
     let out = super::redact_wrapped::redact_bearer_wrapped(&out);
     let out = rs[2].replace_all(&out, "Bearer [REDACTED]").into_owned();
     let source = mode == Mode::Source;

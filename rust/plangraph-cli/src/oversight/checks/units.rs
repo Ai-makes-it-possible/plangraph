@@ -3,11 +3,13 @@ use crate::deploy_manifest::Scope;
 use crate::oversight::config::Check;
 use crate::oversight::finding::{Severity, Signal};
 use crate::oversight::probe::Probe;
+use pg_worker_core::redact_carry::Carry;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod inventory;
+pub(super) mod journal_runs;
 pub(super) mod keeper_runner;
 mod manager;
 mod oversight;
@@ -255,6 +257,8 @@ pub(super) fn noisy(
         Scope::System => "--system",
     };
     let mut counts = BTreeMap::<String, i64>::new();
+    // A key that the journal holds as one row per line stays hidden across the rows.
+    let mut carry = Carry::default();
     probe.lines(
         "journalctl",
         &[
@@ -272,7 +276,8 @@ pub(super) fn noisy(
         &mut |row| {
             let row: Value = serde_json::from_str(row).map_err(std::io::Error::other)?;
             if let Some(message) = row["MESSAGE"].as_str() {
-                let normalized = normalize(message);
+                let shown = carry.redact(&format!("{message}\n"), pg_worker_core::redact::redact);
+                let normalized = normalize(&shown);
                 if !normalized.is_empty() {
                     *counts.entry(normalized).or_default() += 1;
                 }
@@ -307,8 +312,7 @@ fn normalize(line: &str) -> String {
         regex::Regex::new(r"(?i)\b[0-9a-f]{8,}(?:-[0-9a-f]{4,})*\b|\d+")
             .expect("fixed normalization pattern")
     });
-    let text = pg_worker_core::redact::redact(line);
-    IDS.replace_all(&text, "")
+    IDS.replace_all(line, "")
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")

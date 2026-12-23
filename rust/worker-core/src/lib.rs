@@ -106,6 +106,7 @@ mod reap_run_dirs;
 #[cfg(unix)]
 pub mod reaper;
 pub mod redact;
+pub mod redact_carry;
 mod redact_tokens;
 pub mod remote_steps;
 pub mod rust_build;

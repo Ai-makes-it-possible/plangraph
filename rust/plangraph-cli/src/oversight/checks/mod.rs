@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path};
 
 mod alpha;
+pub(super) mod always_failing;
 mod bus;
 #[cfg(test)]
 mod bus_tests;
@@ -14,8 +15,10 @@ mod cargo_queue;
 mod cargo_queue_tests;
 mod ci_variables;
 mod disk;
+mod disk_refusals;
 #[cfg(test)]
 mod disk_tests;
+mod disk_used;
 mod feeder;
 #[cfg(test)]
 mod feeder_schedule_tests;
@@ -23,6 +26,7 @@ pub(super) mod feeder_shadow;
 #[cfg(test)]
 mod feeder_tests;
 pub(super) mod friction;
+mod install_current;
 mod keeper;
 #[cfg(test)]
 mod keeper_tests;
@@ -32,6 +36,8 @@ mod quota;
 #[cfg(test)]
 mod quota_tests;
 pub(crate) mod ready;
+#[cfg(test)]
+mod redaction_tests;
 mod repo;
 #[cfg(test)]
 mod repo_tests;
@@ -88,6 +94,10 @@ pub(super) const CHECK_IDS: &[&str] = &[
     alpha::ID,
     retirement::ID,
     waiting::ID,
+    always_failing::ID,
+    disk_refusals::ID,
+    install_current::ID,
+    disk_used::ID,
 ];
 #[cfg(test)]
 pub(super) const META_IDS: &[&str] = &["oversight.blind"];
@@ -131,12 +141,16 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         alpha::ID => alpha::evaluate(ctx),
         retirement::ID => retirement::evaluate(ctx),
         waiting::ID => waiting::evaluate(ctx),
+        always_failing::ID => always_failing::evaluate(ctx),
         feeder_shadow::ID => feeder_shadow::evaluate(ctx),
         "feeder.error" | "feeder.refusal" | "feeder.stuck" | "feeder.silent" | "hold.unowned" => {
             feeder::evaluate(ctx)
         }
         "timer.failed" | "timer.late" | "timer.noisy" | "units.failed" => units::evaluate(ctx),
         "disk.free" | "disk.growth" => disk::evaluate(ctx),
+        disk_refusals::ID => disk_refusals::evaluate(ctx),
+        install_current::ID => install_current::evaluate(ctx),
+        disk_used::ID => disk_used::evaluate(ctx),
         "keeper.health" => keeper::evaluate(ctx),
         "quota.runway" => quota::evaluate(ctx),
         "session.silent" | "session.expected" | "session.ctx" => sessions::evaluate(ctx),

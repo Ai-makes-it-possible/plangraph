@@ -362,3 +362,24 @@ fn pumps_finish_after_eof_and_error() {
     );
     assert_eq!(c.snapshot().stderr_final, "abc");
 }
+
+/// A key that arrives in two reads of the live run log leaves no line of it anywhere.
+#[test]
+fn a_key_split_between_two_reads_of_the_live_log_stays_hidden() {
+    let mark = |edge: &str| ["-----", edge, " TEST PRIVATE", " KEY-----"].concat();
+    let body: Vec<_> = (0..8).map(|line| format!("invented{line}body")).collect();
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("live.log");
+    let c = capture(Some(path.clone()));
+    let first = format!("before\n{}\n{}\n", mark("BEGIN"), body[..4].join("\n"));
+    let second = format!("{}\n{}\nafter\n", body[4..].join("\n"), mark("END"));
+    c.feed(Stdout, first.as_bytes());
+    c.feed(Stdout, second.as_bytes());
+    c.finish(Stdout);
+    let snapshot = c.snapshot();
+    let log = fs::read_to_string(path).unwrap();
+    for text in [snapshot.stdout_final, snapshot.stdout_recent, log] {
+        assert!(!text.contains("invented"), "{text}");
+        assert!(text.contains("before") && text.contains("after"), "{text}");
+    }
+}

@@ -576,3 +576,12 @@ Check for a `closed` row or a nonzero exit with the Keeper's refresh failure
 reason. If the scan is healthy but no item qualifies, the report lists the
 remaining dispositions. Compare the installed unit's `ExecStart` with the
 scoped service definition above when the controller still invokes `--scheduled`.
+
+## A stopped Keeper
+
+`plangraph-keeper.service` has `Restart=always`, so the Keeper starts again after
+any exit that nobody ordered; `systemctl --user stop` still stops it. On SIGTERM
+or SIGINT it writes one line to the journal before it shuts down:
+`keeper: SIGTERM from pid N uid N: COMMAND`. Read it with
+`journalctl --user -u plangraph-keeper.service`. `host-sync` waits up to 45 seconds
+for the Keeper to answer before `keeper-whoami` fails a rollout.

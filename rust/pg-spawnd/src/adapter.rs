@@ -167,17 +167,17 @@ pub(crate) fn run_command_input(
             }
         }
         let status = status.ok_or_else(|| ToolError::Internal("route adapter timed out".into()))?;
-        let line = pg_worker_core::redact::redact(
-            String::from_utf8_lossy(&stderr)
-                .lines()
-                // The CLI prints its refusal last; host banners and warnings come first.
-                .rev()
-                .find(|line| !line.trim().is_empty())
-                .unwrap_or(""),
-        )
-        .chars()
-        .take(300)
-        .collect();
+        // Redacted whole, so that no line of a secret over several lines is cut loose.
+        let text = pg_worker_core::redact::redact(&String::from_utf8_lossy(&stderr));
+        let line = text
+            .lines()
+            // The CLI prints its refusal last; host banners and warnings come first.
+            .rev()
+            .find(|line| !line.trim().is_empty())
+            .unwrap_or("")
+            .chars()
+            .take(300)
+            .collect();
         Ok((status.code().unwrap_or(-1), stdout, line))
     }
 }
@@ -322,5 +322,27 @@ mod tests {
         };
         assert_eq!((code, line.as_str()), (2, "refused: accepted names: codex"));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+    /// A key without its END line must not leave its last body line as the refusal.
+    #[test]
+    fn a_key_on_stderr_is_gone_before_the_last_line_is_cut() {
+        let _env = ADAPTER_ENV.lock().unwrap_or_else(|e| e.into_inner());
+        let temp = tempfile::tempdir().unwrap();
+        let script = temp.path().join("adapter");
+        let mark = ["-----", "BEGIN TEST PRIVATE", " KEY-----"].concat();
+        let body: String = (0..9)
+            .map(|line| format!("echo 'invented{line}body' >&2\n"))
+            .collect();
+        pg_worker_core::executable_test_support::write_executable(
+            &script,
+            format!("#!/bin/sh\necho 'banner' >&2\necho '{mark}' >&2\n{body}exit 2\n"),
+        );
+        std::env::set_var("PG_SPAWND_ADAPTER", &script);
+        let result = Adapter(temp.path()).run(&[], Duration::from_secs(5));
+        std::env::remove_var("PG_SPAWND_ADAPTER");
+        let Ok((code, _, line)) = result else {
+            panic!("adapter failed")
+        };
+        assert_eq!((code, line.as_str()), (2, "[REDACTED]"));
     }
 }

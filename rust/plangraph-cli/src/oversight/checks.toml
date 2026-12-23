@@ -307,7 +307,8 @@ limit = 10800
 id = "keeper.health"
 signal = "keeper health response, reachability and expected schema version"
 algorithm = "threshold"
-period = 120
+# Two unanswered reads in a row, 60 seconds apart, raise the alarm; a minute timer may start a little early.
+period = 55
 hosts = ["keeper"]
 dedup = "keeper.health:<host>:<subject>"
 to = ["overseer"]
@@ -422,3 +423,43 @@ period = 300
 hosts = ["all"]
 dedup = "units.service-failed:<host>:<subject>"
 to = ["attended-impl"]
+
+[[check]]
+id = "checks.always-failing"
+signal = "a unit, route, spawner role or feeder that failed every run for 24 hours, at least four runs"
+algorithm = "threshold"
+period = 3600
+hosts = ["all"]
+dedup = "checks.always-failing:<host>:<subject>"
+to = ["attended-impl"]
+clear_after = 1
+
+[[check]]
+id = "disk.refusals"
+signal = "three or more native disk_low refusals in an hour while the named filesystem has over 20 GB free"
+algorithm = "threshold"
+period = 300
+hosts = ["all"]
+dedup = "disk.refusals:<host>:<subject>"
+to = ["overseer", "orchestrator"]
+clear_after = 1
+
+[[check]]
+id = "install.current"
+signal = "an installed program that is not the released build, or a release built from an older source than main"
+algorithm = "absence"
+period = 3600
+hosts = ["all"]
+dedup = "install.current:<host>:<subject>"
+to = ["attended-impl"]
+clear_after = 1
+
+[[check]]
+id = "disk.used"
+signal = "the root filesystem above 85% used, with the five largest directories measured on it"
+algorithm = "threshold"
+period = 300
+hosts = ["all"]
+dedup = "disk.used:<host>"
+to = ["orchestrator", "overseer"]
+clear_after = 1
