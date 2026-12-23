@@ -54,6 +54,26 @@ struct Bin {
     path: Option<String>,
 }
 
+/// A `src/main.rs` or `src/bin` file: its package's folder, its path there and the `src/bin` stem.
+fn entry_point(path: &str) -> Option<(&str, &str, Option<&str>)> {
+    let (package, file) = path.strip_prefix("rust/")?.split_once('/')?;
+    let stem = file
+        .strip_prefix("src/bin/")
+        .and_then(|name| name.strip_suffix(".rs"))
+        .filter(|name| !name.contains('/'));
+    (stem.is_some() || file == "src/main.rs").then_some((package, file, stem))
+}
+
+/// Whether more than one changed entry point goes by `name`, whether or not each builds a program.
+pub(super) fn shared(programs: &Programs, name: &str) -> bool {
+    programs
+        .keys()
+        .filter_map(|path| entry_point(path))
+        .filter(|(package, _, stem)| name.strip_prefix("bin:") == Some(stem.unwrap_or(package)))
+        .nth(1)
+        .is_some()
+}
+
 /// Name each added entry point as its package's Cargo.toml does: the `[[bin]]` of that file, else
 /// the package for `src/main.rs` and the file stem under `src/bin`. With `autobins = false` an
 /// undeclared file builds nothing.
@@ -70,19 +90,9 @@ pub(super) fn programs(
             None if change[0] == "A" => change[1].as_str().unwrap_or_default(),
             None => continue,
         };
-        let Some((package, file)) = path
-            .strip_prefix("rust/")
-            .and_then(|rest| rest.split_once('/'))
-        else {
+        let Some((package, file, stem)) = entry_point(path) else {
             continue;
         };
-        let stem = file
-            .strip_prefix("src/bin/")
-            .and_then(|name| name.strip_suffix(".rs"))
-            .filter(|name| !name.contains('/'));
-        if stem.is_none() && file != "src/main.rs" {
-            continue;
-        }
         let cargo = blob(repo, head, &format!("rust/{package}/Cargo.toml"), limit)?
             .and_then(|bytes| toml::from_str::<Cargo>(std::str::from_utf8(&bytes).ok()?).ok());
         let Some(cargo) = cargo else {

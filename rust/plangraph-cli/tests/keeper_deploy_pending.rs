@@ -417,3 +417,20 @@ fn two_packages_with_one_file_name_keep_their_own_part_hosts() {
     expected.sort();
     assert_eq!(fixture.missing(&request), expected);
 }
+
+#[test]
+fn a_file_that_builds_no_program_still_makes_its_name_shared() {
+    let fixture = Fixture::new();
+    let mut request = fixture.request(&["bin:agent"]);
+    // `manual` has autobins off and does not declare this file.
+    request["changes"] = json!([
+        ["A", "rust/alpha/src/bin/agent.rs"],
+        ["A", "rust/manual/src/bin/agent.rs"]
+    ]);
+    request["parts"] = json!({"bin:agent": ["fixture-outside"]});
+    prove(&mut request, &[("fixture-outside", "bin:alpha-agent")]);
+    assert_eq!(
+        fixture.missing(&request),
+        [BUILD, KEEPER, WSL].map(|host| format!("{host}:bin:alpha-agent"))
+    );
+}

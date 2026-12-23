@@ -15,8 +15,9 @@ reads them: `PG_HOST_ROLES`, the `host-roles` file and the registry entry for th
 local host, the registry entry for the others.
 
 A part's trailers count for the program that its own package builds from the
-file the part added. Where only a folder or file name is known and it can mean
-several programs, each of them also owes the release roster.
+file the part added. Where only a folder or file name is known and more than one
+changed file goes by it, whether or not each builds a program, every program it
+can mean also owes the release roster.
 
 `deploy/manifest.toml` at the pinned default tip then narrows the pairs:
 

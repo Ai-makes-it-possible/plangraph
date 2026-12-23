@@ -302,12 +302,11 @@ impl Request {
             .collect();
         // A part declares hosts under its file, folder or file name; proofs carry the installed one.
         for (key, mut hosts) in parts {
-            let names = sources::built([&key], &programs);
-            // A name that can mean several programs narrows none of them.
-            if names.len() > 1 {
+            // A name several changed files go by ties its hosts to none of their programs.
+            if sources::shared(&programs, &key) {
                 hosts.extend(gate.every_host());
             }
-            for name in names {
+            for name in sources::built([&key], &programs) {
                 gate.request
                     .parts
                     .entry(name)
