@@ -312,6 +312,15 @@ fn a_condition_over_a_job_that_does_not_exist_is_refused() {
 }
 
 #[test]
+#[should_panic(expected = "no result helper.result")]
+fn a_condition_over_an_existing_job_outside_its_needs_is_refused() {
+    let mut wf = workflow();
+    assert!(wf["jobs"]["helper"].is_object());
+    wf["jobs"]["pytest"]["needs"] = serde_json::json!(["select"]);
+    left_to_the_queue(&wf, &BTreeMap::new());
+}
+
+#[test]
 fn the_run_summary_names_each_job_left_to_the_merge_queue() {
     let wf = workflow();
     let changes: [&[&str]; 3] = [

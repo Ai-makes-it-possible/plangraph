@@ -22,6 +22,10 @@ fn python_shards_wait_for_the_helper_and_run_when_it_is_skipped() {
         let condition = jobs[job]["if"].as_str().unwrap();
         // Without a status function GitHub adds success(), and a skipped helper then skips the job.
         assert!(condition.starts_with("${{ !cancelled() && "), "{condition}");
+        // `holds` reads an output nobody supplies as empty, so the table below covers this one only.
+        let outputs = condition.split("needs.select.outputs.").skip(1);
+        let outputs = outputs.map(|rest| rest.split(' ').next().unwrap());
+        assert_eq!(outputs.collect::<Vec<_>>(), [job], "{condition}");
         let check = |select: &str, selected: &str, helper: &str, fixtures: &str| {
             let wanted = select == "success"
                 && selected == "true"
