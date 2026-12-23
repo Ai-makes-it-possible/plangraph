@@ -116,6 +116,7 @@ unsafe extern "C" fn ready(settings: Raw, args: Raw) -> Raw {
         super::feeder_backoff::install(py)?;
         super::part_reconcile::install(py, &server, &raw)?;
         super::request_rss::install(py)?;
+        super::decision_reads::install(py)?;
         let settings: Value = settings.decode_json()?;
         if let Some(path) = settings["ready_file"].as_str() {
             let (host, port): (String, u16) = server.attr("server_address")?.decode_json()?;
