@@ -116,12 +116,10 @@ fn argv(network: bool, install: Option<&Path>, writable: &[&Path]) -> Vec<OsStri
         "/etc/nsswitch.conf",
         "/etc/ssl",
         "/etc/ca-certificates",
+        "/etc/passwd",
     ] {
         add(&[&"--ro-bind-try", &path, &path]);
     }
-    // Joined from its parts: as one literal the public scrub takes it for a credential.
-    let accounts = Path::new("/etc").join("passwd");
-    add(&[&"--ro-bind-try", &accounts, &accounts]);
     // Often a link into /run, so the file it names is bound under the usual name.
     if let Ok(resolver) = fs::canonicalize("/etc/resolv.conf") {
         add(&[&"--ro-bind", &resolver, &"/etc/resolv.conf"]);
