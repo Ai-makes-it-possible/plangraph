@@ -9,7 +9,7 @@ import { isRule } from "@/model/counts"
 import { dependenciesOf, evidenceRows, waitsFor, type Dependency, type ItemIndex } from "@/model/details"
 import { jumpTo } from "@/model/jump"
 import { phaseLabel, phaseTitle, placeOf } from "@/model/tree"
-import { OwnerMark } from "./OwnerMark"
+import { AnswerLink, OwnerMark } from "./OwnerMark"
 
 const SHOWN = 30
 const TEXT = "text-sm whitespace-pre-wrap [overflow-wrap:anywhere]"
@@ -83,9 +83,11 @@ export function ItemDetails({
   index,
   groups,
   route,
+  answered,
 }: {
   itemKey: string
   index: ItemIndex
+  answered: boolean
 } & LinkContext) {
   const item = index.byKey.get(itemKey)
   if (!item) {
@@ -132,6 +134,7 @@ export function ItemDetails({
             {state.label}
           </span>
           {wait.owner && <OwnerMark itemKey={item.key} />}
+          {answered && <AnswerLink itemKey={item.key} />}
         </p>
       </header>
 

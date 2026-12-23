@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, type RefObject } from "react"
 import { noGroups, phaseKey, projectName, resolvePhase, type GroupsFile } from "@/data/groups"
 import type { Failure, Loaded } from "@/data/load"
 import type { Item, PlanFile } from "@/data/plan"
+import { hisWords } from "@/data/owner"
 import { useData, type Data } from "@/data/useData"
 import { useNewerQuestions } from "@/data/useNewerQuestions"
 import { useAnswers, type Answers } from "@/data/useAnswers"
@@ -95,9 +96,10 @@ export function App() {
   const searched = useMemo(() => plan?.items.filter((i) => !groups.projects.get(i.project)?.hidden) ?? NO_ITEMS, [plan, groups])
   const now = useNow(60_000, plan)
   const order = owner.state?.order ?? null
+  const saved = owner.state?.answers
   const questions = useMemo(
-    () => (plan && data.groups ? questionsOf(plan.items, now, projectOrder(plan.items, groups, order)) : null),
-    [plan, data.groups, groups, order, now],
+    () => (plan && data.groups ? questionsOf(plan.items, now, projectOrder(plan.items, groups, order), saved) : null),
+    [plan, data.groups, groups, order, saved, now],
   )
   const answers = useAnswers(owner, learn)
   // Until the saved answers have been read once, the number would count answered questions too.
@@ -180,7 +182,7 @@ function Page({ route, data, plan, groups, owner, answers, questions, now, cameF
       {unread}
       <div className="min-h-0 flex-1 overflow-auto">
         {route.page === "project" ? (
-          <ProjectPage key={route.project} items={plan.items} groups={groups} route={route} />
+          <ProjectPage key={route.project} items={plan.items} groups={groups} route={route} answers={owner.state?.answers} />
         ) : route.page === "questions" ? (
           route.key === null ? (
             <QuestionsPage questions={questions!} groups={groups} owner={owner} now={now} cameFrom={cameFrom} />
@@ -203,7 +205,19 @@ type OneProps = Pick<PageProps, "groups" | "owner" | "answers" | "now"> & { item
 function OneQuestion({ itemKey, plan, questions, now, ...rest }: OneProps) {
   const index = useMemo(() => indexItems(plan.items), [plan])
   const item = index.byKey.get(itemKey)
-  if (!item) return <Note>There is no item {itemKey} in the plan.</Note>
+  if (!item) {
+    const answer = rest.owner.state?.answers.get(itemKey)
+    return (
+      <>
+        <Note>There is no item {itemKey} in the plan.</Note>
+        {answer && (
+          <p data-testid="your-answer" className="px-3 py-2 text-sm [overflow-wrap:anywhere] sm:px-4">
+            Your answer: {hisWords(answer)}
+          </p>
+        )}
+      </>
+    )
+  }
   const question = questions.find((q) => q.item.key === itemKey) ?? describeQuestion(item, index, now)
   return <QuestionView key={itemKey} {...{ question, index, plan, now }} {...rest} />
 }

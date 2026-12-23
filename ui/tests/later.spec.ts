@@ -103,7 +103,7 @@ test("a task without options offers no Done, and what is not asked yet still tak
     { key: "harbour:H-SIGN", options: [], text: "words for H-SIGN" },
   ])
   await app.open("#/questions")
-  await expect(page.getByRole("list", { name: "Answered, not closed yet" }).getByTestId("question")).toHaveCount(2)
+  await expect(page.getByRole("list", { name: "Answered" }).getByTestId("question")).toHaveCount(2)
   await expect(count(page)).toHaveText("2")
   await app.open("#/questions/harbour:D-REC")
   await expect(page.getByTestId("question-view")).toContainText("Not asked yet.")
@@ -148,7 +148,7 @@ test("a saved answer is shown also when the question has lost its options under 
   for (const again of [false, true]) {
     if (again) await page.reload()
     await expect(page.getByTestId("answer-status")).toContainText("The question has changed.")
-    await expect(page.getByTestId("your-answer")).toHaveText("Your answer: hemp")
+    await expect(page.getByTestId("your-answer")).toHaveText("Your answer: Hemp")
     await expect(page.getByLabel("In your own words")).toHaveValue("after all, neither")
     await expect(page.getByRole("radio")).toHaveCount(0)
   }

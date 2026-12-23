@@ -21,7 +21,7 @@ test.afterEach(() => {
 })
 
 const waiting = (page: Page) => page.getByRole("list", { name: "Waiting for your answer" }).getByTestId("question")
-const answered = (page: Page) => page.getByRole("list", { name: "Answered, not closed yet" }).getByTestId("question")
+const answered = (page: Page) => page.getByRole("list", { name: "Answered" }).getByTestId("question")
 const count = (page: Page) => page.getByTestId("question-count").filter({ visible: true })
 const status = (page: Page) => page.getByTestId("answer-status")
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true })

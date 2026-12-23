@@ -60,7 +60,11 @@ is asked all the same and says so in one line. The age of a check is shown, in t
 "taken without an answer". The text of a waiting question stands open above the options. Lines that
 number on by one, from any first number, show as a list with the numbers of the text.
 
-A saved choice of an earlier wording is named by its option id, not by the present label.
+Every item with a saved answer is listed under "Answered", whoever it belongs to now and whether it is
+open, done or cancelled; a key the plan no longer holds is listed by the key. The details of such an
+item link to its page as "your answer". A saved choice is shown in the words the service stored with
+the answer, never by the present label; an answer without stored words is shown by its option ids.
+"If you do not answer: …" stands whole in the list.
 An answer carries a digest of the question it was given to. When the question has changed in the
 keeper meanwhile, nothing is stored and the page shows the present one until `plan.json` has it.
 
