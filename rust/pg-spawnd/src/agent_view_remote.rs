@@ -65,9 +65,11 @@ pub(super) fn dated(mut entry: Value) -> Value {
 }
 /// Ask one host for its local inventory over SSH, in the state directory configured for it. An
 /// ssh that ends with its failure at once is run a second time within what is left of the time
-/// limit. A remote shell that itself returns 255 is asked again as well: the inventory only
-/// reads, and an environment file is sourced again, as by every collection. The journal gets
-/// one line: the last failure, or the first one when the second try did not fail.
+/// limit. A remote shell that itself returns 255 is asked again as well. The inventory only
+/// reads; of a configured environment file the second try repeats what every try does: the
+/// shell of a POSIX host sources it, the step runner of a WSL guest parses it as assignments.
+/// Without a file there is nothing to repeat. The journal gets one line: the last failure, or
+/// the first one when the second try did not fail.
 pub(super) fn remote(host: &str, config: &Value, timeout: Duration) -> Value {
     let Some(ssh) = config["ssh"].as_str().filter(|s| !s.is_empty()) else {
         return unavailable(host, "no_route");
