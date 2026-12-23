@@ -140,13 +140,15 @@ Each delete first pins the commit as `refs/plangraph/restore/<sha>` and syncs a 
 `<state>/sweep/<ts>.tsv` (repo, `-`, ref, sha).
 
 The way back by hand, from the checkout the sweep ran in (`--repo`), where the pin lives. Type each
-value in as it is; `read -r` keeps a name with a quote or a space one word:
+value in as it is; `IFS= read -r` keeps a name with a quote or a space one word. In this order: the
+App remote; the branch, for a lane ref without `lane/`; the commit, from the restore record; the path
+of that checkout; a new directory, for a lane ref:
 ```sh
-read -r remote     # the App remote
-read -r name       # the branch, for a lane ref without `lane/`
-read -r sha        # the commit, from the restore record
-read -r checkout   # the path of that checkout
-read -r dir        # a new directory, for a lane ref
+IFS= read -r remote
+IFS= read -r name
+IFS= read -r sha
+IFS= read -r checkout
+IFS= read -r dir
 ```
 
 A checkout that uses the legacy hook directly (`core.hooksPath tools/hooks`, as CONTRIBUTING.md sets

@@ -185,7 +185,7 @@ fn a_normal_push_passes_and_a_delete_is_refused_whatever_the_host_lacks() {
         "#!/bin/sh\nif [ \"$1 $2\" = 'lane-cleanup delete-gate' ]; then echo usage >&2; exit 2; fi\nexec '{}' \"$@\"\n",
         real.display()
     );
-    let offline = "#!/bin/sh\necho 'error connecting to api.github.com' >&2\nexit 1\n";
+    let offline = "#!/bin/sh\necho 'no connection' >&2\nexit 1\n";
     let dead = [
         ("http_proxy", "http://127.0.0.1:9"),
         ("https_proxy", "http://127.0.0.1:9"),
