@@ -10,7 +10,8 @@ pub(super) struct Activity {
 }
 
 impl Activity {
-    pub(super) fn alert(&self) -> Option<Alert> {
+    /// One alert while the first leg served nothing in a window ending at `at`.
+    pub(super) fn alert(&self, at: u64) -> Option<Alert> {
         if self.window_seconds < 3600
             || self.first_leg.trim().is_empty()
             || self
@@ -29,6 +30,7 @@ impl Activity {
             message: format!("{active} served=0 window_seconds={}", self.window_seconds),
             active,
             recipient: None,
+            since: Some(at.saturating_sub(self.window_seconds)),
         })
     }
 }

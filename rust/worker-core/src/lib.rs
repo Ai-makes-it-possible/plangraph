@@ -66,6 +66,7 @@ pub mod host_command;
 pub mod host_idle;
 pub mod host_launch;
 pub mod host_link;
+pub mod host_load;
 pub mod host_metrics;
 pub mod host_overflow;
 pub mod host_policy_copy;

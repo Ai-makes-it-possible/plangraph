@@ -148,3 +148,34 @@ alert path.
 A failed launcher call includes its argument vector as a JSON array and the
 last six nonblank stderr lines in the lifecycle alert. The argument boundaries
 are preserved when paths contain spaces.
+
+## Context watchdog pass
+
+`pg-spawnd session-lifecycle context-watchdog` prints what one pass of the context watchdog
+reports about the sessions of this computer. It starts and stops no session. It writes nothing
+without `--apply`; with `--apply` it raises its alerts, and one pass runs at a time.
+
+The pass reads the sessions of this computer and of every enabled host in the launch policy,
+each separately. A host that does not answer within its time limit is unknown: the sessions of
+this computer are decided as usual, one alert is written for that host and outage, and the pass
+exits 0. A host that answers with something unreadable is treated the same, and alerted at the
+third pass; so is an enabled host without an SSH route.
+A fault of this computer (its roster, its daemon roster, its policy, a missing router ops
+directory, the pass lock, the pass's own records or an SSH that cannot be run) makes the pass
+exit 1. The roster counts as unreadable when a row names no session or has neither `status`
+nor `state`, or when the daemon roster is there but is not a map of workers that each name a
+process.
+
+For a session of this computer the pass:
+
+- judges it on its own launch record and the context caps it was launched with;
+- alerts when it is idle for 30 minutes after a hard-cap warning without a ready marker, or
+  reached a cap without a launch record;
+- leaves attended sessions, deliberately stopped roles, sessions with live children and
+  sessions under the handoff cap alone, and reports once a session it skips at the hard cap;
+- says nothing about a session whose ready marker names a handoff, when it has a launch record
+  and its role was not stopped on purpose: the step that recycles sessions serves that marker.
+
+The pass does not recycle or respawn sessions, check stalled flows or writers or forward
+messages. The scheduled unit in `deploy/ctx-watchdog` still calls the earlier script, which
+does these; its owner decides when to switch it.

@@ -351,6 +351,7 @@ pub(super) fn collect(env: &Env, started: u64) -> Value {
         "leg_state",
         super::leg_state(env, started),
     );
+    readings.insert("leg_keys".into(), json!(list(env, "PLANGRAPH_FLOW_LEGS")));
     let resources = env
         .get("PLANGRAPH_FLOW_HOST_IDLE_FILE")
         .ok_or_else(|| "typed host-idle resource file is not configured".to_owned())
