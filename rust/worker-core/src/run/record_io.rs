@@ -1,7 +1,7 @@
 //! Private, same-directory atomic replacement and bounded Windows sharing retries.
 use std::{
     fs::{self, OpenOptions},
-    io::{self, Seek, Write},
+    io::{self, Read, Seek, Write},
     path::Path,
     time::Duration,
 };
@@ -132,25 +132,22 @@ pub fn append_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     file.sync_all()
 }
 
-/// Append `bytes` in one write, or not at all: a write that ends short or does not reach the
-/// disk is cut off again, so the next writer starts on a whole line.
-pub fn append_private_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
+/// Append `row` in one write that starts on a line of its own. A write that ends short is an
+/// error and leaves what it wrote: other programs append here, so nothing is ever cut off.
+pub fn append_private_whole(path: &Path, row: &[u8]) -> io::Result<()> {
     let mut file = open_append(path)?;
-    let written = file.write(bytes)?;
-    let kept = match written == bytes.len() {
-        true => file.sync_all(),
-        false => Err(io::Error::new(io::ErrorKind::WriteZero, "row ended short")),
-    };
-    if kept.is_err() {
-        let end = file.stream_position()?;
-        // Only while the file still ends with these bytes: a row appended after them stays.
-        if file.metadata()?.len() == end {
-            // The append handle cannot truncate on Windows.
-            let cut = OpenOptions::new().write(true).open(path)?;
-            cut.set_len(end - written as u64)?;
-        }
+    let mut last = *b"\n";
+    let length = file.seek(io::SeekFrom::End(0))?;
+    if length > 0 {
+        file.seek(io::SeekFrom::Start(length - 1))?;
+        file.read_exact(&mut last)?;
     }
-    kept
+    let ends_mid_row = last != *b"\n";
+    let line = [if ends_mid_row { &b"\n"[..] } else { b"" }, row].concat();
+    if file.write(&line)? != line.len() {
+        return Err(io::Error::new(io::ErrorKind::WriteZero, "row ended short"));
+    }
+    file.sync_all()
 }
 
 /// Open an owner-only file for appending, creating it and its directory.
@@ -161,7 +158,7 @@ fn open_append(path: &Path) -> io::Result<fs::File> {
             .unwrap_or(Path::new(".")),
     )?;
     let mut options = OpenOptions::new();
-    options.append(true).create(true);
+    options.read(true).append(true).create(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;

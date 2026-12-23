@@ -3,7 +3,7 @@ use super::*;
 use crate::{
     affected_scratch,
     cargo_cache::ExclusiveLease,
-    cargo_pool_trim::{remove_guarded_if, stamp},
+    cargo_pool_trim::{remove_guarded_until, stamp},
     disk_hygiene::Device,
     idle_targets,
 };
@@ -161,14 +161,25 @@ impl Layout<'_> {
             now,
         );
         sweep.extend(0..found.len());
-        let protected_repo = policy.protects_repo(self.repo)?;
-        // SAFETY: geteuid has no preconditions.
-        let uid = unsafe { libc::geteuid() };
-        for (tree, locked, detached) in super::super::fast_worktrees::registered(
+        // Listed first: the identity read may use up what is left of the stage.
+        let trees = super::super::fast_worktrees::registered(
             self.repo,
             end.saturating_duration_since(clock()),
-        )? {
-            if !permit() {
+        )?;
+        // A read that runs out of time keeps this repository's trees; the pass goes on.
+        let repo_kept = match policy.protects_repo_until(self.repo, Some(end)) {
+            Ok(protected) => protected.then_some("protected_project"),
+            Err(error) if error.kind() == io::ErrorKind::TimedOut => {
+                report.budget_exhausted = true;
+                Some("run_budget")
+            }
+            Err(error) => return Err(error),
+        };
+        // SAFETY: geteuid has no preconditions.
+        let uid = unsafe { libc::geteuid() };
+        for (tree, locked, detached) in trees {
+            // A kept repository names every one of its trees, time left or not.
+            if repo_kept.is_none() && !permit() {
                 report.keep_boundary(tree, "discovery_budget");
                 break;
             }
@@ -183,8 +194,9 @@ impl Layout<'_> {
             if let Some(meta) = tree.metadata().ok().filter(|meta| meta.uid() == uid) {
                 owned_worktree_devices.insert(meta.dev());
             }
-            if protected_repo || policy.protects_path(&tree) {
-                report.keep_boundary(tree, "protected_project");
+            let named = || policy.protects_path(&tree).then_some("protected_project");
+            if let Some(reason) = repo_kept.or_else(named) {
+                report.keep_boundary(tree, reason);
                 continue;
             }
             let target = tree.join("rust/target");
@@ -823,6 +835,7 @@ impl FinalProof {
         &self,
         apply: bool,
         state: Option<&Path>,
+        end: Option<Instant>,
         allowed: impl FnOnce() -> io::Result<bool>,
         before_unlink: impl FnOnce() -> bool,
     ) -> io::Result<Option<u64>> {
@@ -843,7 +856,7 @@ impl FinalProof {
                 .and_then(|name| name.to_str())
                 .ok_or_else(|| io::Error::other("invalid run target name"))?;
             let policy = crate::cleanup_policy::Policy::load()?;
-            recorded = crate::sweep_runs::target_run_ownership(state, id, None, &policy)?;
+            recorded = crate::sweep_runs::target_run_ownership(state, id, end, &policy)?;
             if recorded.active || recorded.protected {
                 return Ok(None);
             }
@@ -851,18 +864,19 @@ impl FinalProof {
         } else {
             repo
         };
-        let removed = remove_guarded_if(
+        let removed = remove_guarded_until(
             &self.item.boundary,
             &self.item.path,
             apply,
             (repo, state, "disk-hygiene"),
+            end,
             |path| {
                 authorized = allowed();
                 matches!(authorized, Ok(true))
                     && fs::symlink_metadata(path).ok().map(|meta| stamp(&meta))
                         == self.walk.root_stamp()
-                    && (!apply || before_unlink())
             },
+            before_unlink,
         )?;
         authorized?;
         Ok(removed.then_some(self.walk.credit))

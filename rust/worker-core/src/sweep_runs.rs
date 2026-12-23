@@ -111,11 +111,11 @@ pub(crate) fn target_run_ownership(
                     .filter(|repo| !repo.is_empty())
                     .ok_or_else(|| io::Error::other("invalid run repository"))?,
             );
-            ownership.protected |= policy.protects_repo(&repo)?;
+            ownership.protected |= policy.protects_repo_until(&repo, deadline)?;
             repos.insert(repo);
         }
         for checkout in paths(&row)? {
-            ownership.protected |= policy.protects_repo(&checkout)?;
+            ownership.protected |= policy.protects_repo_until(&checkout, deadline)?;
         }
     }
     if repos.len() == 1 {

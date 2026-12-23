@@ -111,7 +111,7 @@ fn reap_candidates(
                 .push("work-copy reaper budget exhausted".into());
             break;
         }
-        let result = verify_disposable(row, roots).and_then(|()| {
+        let result = verify_disposable_until(row, roots, Some(end)).and_then(|()| {
             if let Some(remove) = &mut remove {
                 let bytes = remove(row)?;
                 report.freed_bytes = report.freed_bytes.saturating_add(bytes);
@@ -144,8 +144,18 @@ fn reap_candidates(
     report
 }
 
-/// Require a terminal managed clone with no unique commits or working changes.
+/// [`verify_disposable_until`] outside a stage.
+#[cfg(test)]
 fn verify_disposable(row: &WorkCopy, roots: &[PathBuf]) -> io::Result<()> {
+    verify_disposable_until(row, roots, None)
+}
+
+/// Require a terminal managed clone with no unique commits or working changes.
+fn verify_disposable_until(
+    row: &WorkCopy,
+    roots: &[PathBuf],
+    end: Option<Instant>,
+) -> io::Result<()> {
     if row.state == CopyState::Live {
         return Err(io::Error::other("checkout is still live"));
     }
@@ -173,7 +183,7 @@ fn verify_disposable(row: &WorkCopy, roots: &[PathBuf]) -> io::Result<()> {
     if git_worktree_path(&repo.canonicalize()?) == canonical {
         return Err(io::Error::other("checkout is the source repository"));
     }
-    cleanup_policy::Policy::load()?.check(path, Some(repo))?;
+    cleanup_policy::Policy::load()?.check_until(path, Some(repo), end)?;
     #[cfg(target_os = "linux")]
     crate::reap_journal::check_mounts(path)?;
     match row.creation_head.as_deref() {
@@ -280,10 +290,15 @@ fn source_retains_refs(repo: &Path, clone: &Path, base: &str) -> io::Result<bool
     .is_ok_and(|commits| commits.is_empty()))
 }
 
-/// Remove a clone owned by this operation.
-pub(super) fn delete_clone(path: &Path) -> io::Result<()> {
+/// Remove a clone owned by this operation; a stage deadline bounds its last read.
+pub(super) fn delete_clone(path: &Path, end: Option<Instant>) -> io::Result<()> {
     #[cfg(windows)]
-    super::restore_managed_cache_acl(path)?;
+    {
+        super::windows_acl::restore_managed_cache_acl_until(path, end)?;
+        cleanup_policy::in_time(end)?;
+    }
+    #[cfg(not(windows))]
+    let _ = end;
     fs::remove_dir_all(path)
 }
 
@@ -295,19 +310,20 @@ fn remove_disposable(
     end: Instant,
     can_remove: impl FnOnce(&Path) -> io::Result<bool>,
 ) -> io::Result<()> {
-    verify_disposable(row, roots)?;
+    verify_disposable_until(row, roots, Some(end))?;
     check_removal_evidence(&row.path, end, can_remove)?;
-    cleanup_policy::remove(
+    cleanup_policy::remove_until(
         &row.path,
         row.repository.as_deref(),
         state,
         "ended-disposable-work-copy",
+        Some(end),
         || {
-            verify_disposable(row, roots)?;
+            verify_disposable_until(row, roots, Some(end))?;
             if Instant::now() >= end {
                 return Err(io::Error::other("cleanup budget protects checkout"));
             }
-            delete_clone(&row.path)
+            delete_clone(&row.path, Some(end))
         },
     )
 }

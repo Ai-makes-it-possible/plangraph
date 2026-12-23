@@ -114,7 +114,7 @@ pub fn sweep_finished_runs_with_units(
             };
             reap_journal::directory(&run)?;
             let meta = reap_journal::directory(&worktree)?;
-            let Some((repo, row)) = owner(&run, &worktree)? else {
+            let Some((repo, row)) = owner(&run, &worktree, Some(end))? else {
                 return Ok(None);
             };
             let ended = !registry_unavailable && ended_locally(&row);
@@ -122,7 +122,7 @@ pub fn sweep_finished_runs_with_units(
             if !finished && !ended && !old_enough {
                 return Ok(None);
             }
-            Policy::load()?.check(&worktree, Some(&repo))?;
+            Policy::load()?.check_until(&worktree, Some(&repo), Some(end))?;
             if guards.protects(&worktree) {
                 return Err(io::Error::other("pinned or in use"));
             }
@@ -131,7 +131,8 @@ pub fn sweep_finished_runs_with_units(
             if apply {
                 _creation = worktree::mutation_lock(&repo).map_err(io::Error::other)?;
                 _writer = reap_run_dirs::lock_writer(&run)?;
-                if !owner(&run, &worktree)?.is_some_and(|fresh| fresh.0 == repo && fresh.1 == row)
+                if !owner(&run, &worktree, Some(end))?
+                    .is_some_and(|fresh| fresh.0 == repo && fresh.1 == row)
                     || Guards::load(pins, state)?.protects(&worktree)
                     || !reap_journal::directory(&worktree).is_ok_and(|fresh| {
                         crate::disk_hygiene::file_identity(&fresh)
@@ -182,16 +183,18 @@ pub fn sweep_finished_runs_with_units(
                     require_merged_main(&repo, &registration.head)?;
                 }
                 let remove = || {
-                    cleanup_policy::remove(
+                    cleanup_policy::remove_until(
                         &worktree,
                         Some(&repo),
                         Some(state),
                         "finished-run-worktree",
+                        Some(end),
                         || {
                             if git(&worktree, &["rev-parse", "HEAD"])?.trim() != registration.head {
                                 return Err(io::Error::other("run worktree HEAD changed"));
                             }
                             merged_sweep::verify_checkout(&registration)?;
+                            cleanup_policy::in_time(Some(end))?;
                             crate::git::git(
                                 &repo,
                                 &["worktree", "remove", "--", &registration.path],
@@ -311,6 +314,7 @@ fn require_merged_main(repo: &Path, head: &str) -> io::Result<()> {
 pub(crate) fn owner(
     run: &Path,
     checkout: &Path,
+    end: Option<Instant>,
 ) -> io::Result<Option<(PathBuf, serde_json::Value)>> {
     let path = run.join("record.json");
     if !path.symlink_metadata()?.is_file() {
@@ -328,7 +332,7 @@ pub(crate) fn owner(
         .map(Path::new)
         .filter(|path| path.is_absolute())
         .ok_or_else(|| io::Error::other("run repository ownership unavailable"))?;
-    Policy::load()?.check(checkout, Some(repo))?;
+    Policy::load()?.check_until(checkout, Some(repo), end)?;
     Ok(Some((repo.canonicalize()?, row)))
 }
 

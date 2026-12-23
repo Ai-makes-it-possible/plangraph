@@ -5,7 +5,6 @@
 mod support;
 use pg_worker_core::{
     cargo_cache::try_exclusive_lease,
-    cleanup_policy::{bound_reads, remove, Policy},
     disk_hygiene::{
         reclaim_with_final_protection, Budget, Candidate, Device, HygieneInventory, HygieneReport,
         ReclaimChecks, StatedThresholds, Thresholds,
@@ -219,7 +218,7 @@ fn a_full_journal_takes_its_old_name_and_loses_no_row() {
 }
 
 #[test]
-fn a_row_cut_short_is_closed_before_the_next_and_a_held_lease_only_appends() {
+fn a_row_cut_short_stays_the_next_has_its_own_line_and_a_held_lease_only_appends() {
     let tmp = tempfile::tempdir().unwrap();
     let journal = tmp.path().join("disk-hygiene.ndjson");
     let old = tmp.path().join("disk-hygiene.ndjson.1");
@@ -241,20 +240,20 @@ fn a_row_cut_short_is_closed_before_the_next_and_a_held_lease_only_appends() {
     drop(lease);
     fs::write(&journal, &cut).unwrap();
     write();
-    assert!(fs::read_to_string(&old).unwrap() == format!("{cut}\n"));
+    assert!(fs::read_to_string(&old).unwrap() == cut);
     assert_eq!(fs::read_to_string(&journal).unwrap(), next);
 }
 
 /// The disk that fills up mid-row is a file size limit here, in a process of its own.
 #[test]
-fn a_write_that_ends_short_leaves_the_journal_as_it_was() {
+fn a_row_after_a_short_one_is_read_whole_and_no_row_is_lost() {
     if !support::isolated_test(|_| ()) {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();
     let journal = tmp.path().join("disk-hygiene.ndjson");
-    let old = row(100_000);
-    fs::write(&journal, &old).unwrap();
+    let other = row(100_000);
+    fs::write(&journal, &other).unwrap();
     let mut limit = libc::rlimit {
         rlim_cur: 0,
         rlim_max: 0,
@@ -265,7 +264,7 @@ fn a_write_that_ends_short_leaves_the_journal_as_it_was() {
         assert_eq!(libc::getrlimit(libc::RLIMIT_FSIZE, &mut limit), 0);
     }
     let short = libc::rlimit {
-        rlim_cur: old.len() as libc::rlim_t + 10,
+        rlim_cur: other.len() as libc::rlim_t + 10,
         ..limit
     };
     // SAFETY: the limit lives through the call.
@@ -274,51 +273,16 @@ fn a_write_that_ends_short_leaves_the_journal_as_it_was() {
     // SAFETY: as above.
     assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_FSIZE, &limit) }, 0);
     assert!(written.is_err());
-    assert_eq!(fs::read_to_string(&journal).unwrap(), old);
+    let left = fs::read_to_string(&journal).unwrap();
+    assert!(left.starts_with(&other) && left.len() == other.len() + 10);
+    let next = write_hygiene_report(tmp.path(), &json!({"ts": 2})).unwrap();
+    let next = String::from_utf8(next).unwrap();
     let mut admission = fs::OpenOptions::new().append(true).open(&journal).unwrap();
     admission.write_all(b"{\"alarm\":true}\n").unwrap();
     let rows = fs::read_to_string(&journal).unwrap();
-    assert_eq!(rows, format!("{old}{{\"alarm\":true}}\n"));
-}
-
-/// Put a `git` first on the child's PATH that takes `seconds` to name a common directory.
-fn slow_git(child: &mut std::process::Command, tools: &std::path::Path, seconds: u32) {
-    let path = std::env::var_os("PATH").unwrap();
-    let real = std::env::split_paths(&path)
-        .map(|dir| dir.join("git"))
-        .find(|git| git.is_file())
-        .unwrap();
-    let script = format!(
-        "#!/bin/sh\ncase \"$*\" in *--git-common-dir*) sleep {seconds};; esac\n\
-         exec '{}' \"$@\"\n",
-        real.display()
-    );
-    pg_worker_core::executable_test_support::write_script(tools, "git", &script);
-    let dirs = std::iter::once(tools.to_path_buf()).chain(std::env::split_paths(&path));
-    child.env("PATH", std::env::join_paths(dirs).unwrap());
-}
-
-#[test]
-fn a_slow_repository_read_has_the_shared_limit_ends_with_the_pass_and_keeps_the_tree() {
-    let tools = tempfile::tempdir().unwrap();
-    if !support::isolated_test(|child| slow_git(child, tools.path(), 4)) {
-        return;
-    }
-    let (tmp, repo, trees) = support::fixture();
-    let policy = Policy::load().unwrap();
-    // Four seconds is a slow host, not a fault.
-    assert!(!policy.protects_repo(&repo).unwrap());
-    let target = trees.join("clean/target");
-    let reads = bound_reads(Instant::now() + Duration::from_secs(1));
-    let began = Instant::now();
-    let removal = remove(&target, Some(&repo), Some(tmp.path()), "fixture", || {
-        fs::remove_dir_all(&target)
-    });
-    assert_eq!(removal.unwrap_err().kind(), io::ErrorKind::TimedOut);
-    assert!(began.elapsed() < Duration::from_secs(3));
-    assert!(target.exists());
-    drop(reads);
-    assert!(!policy.protects_repo(&repo).unwrap());
+    assert_eq!(rows, format!("{left}\n{next}\n{{\"alarm\":true}}\n"));
+    let read = rows.lines().map(serde_json::from_str::<Value>);
+    assert!(read.map(|row| row.is_ok()).eq([true, false, true, true]));
 }
 
 #[test]

@@ -4,13 +4,13 @@ use crate::{
     tests::slot,
 };
 use pg_worker_core::{
-    disk_hygiene::{Budget, HygieneInventory},
+    disk_hygiene::{Budget, HygieneInventory, HygieneReport},
     disk_runtime::DiskSpace,
 };
 use std::{
     cell::Cell,
     fs,
-    path::Path,
+    path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime},
 };
 
@@ -105,8 +105,9 @@ fn round2_protections_published_after_ranking_are_seen_before_removal() {
     }
 }
 
-#[test]
-fn a_slow_git_read_ends_inside_the_pass_budget_and_keeps_the_tree() {
+/// Run one pass of 3, 5 and 12 s stages in a child where the identity read `read` of the
+/// checkout `checkout` hangs.
+fn pass_with_hanging_git(checkout: &str, read: &str) -> Option<(HygieneReport, PathBuf, PathBuf)> {
     let tools = tempfile::tempdir().unwrap();
     let slow = |child: &mut std::process::Command| {
         let path = std::env::var_os("PATH").unwrap();
@@ -115,7 +116,7 @@ fn a_slow_git_read_ends_inside_the_pass_budget_and_keeps_the_tree() {
             .find(|git| git.is_file())
             .unwrap();
         let script = format!(
-            "#!/bin/sh\ncase \"$(pwd -P) $*\" in */trees/clean*--git-common-dir*) sleep 60;; esac\n\
+            "#!/bin/sh\ncase \"$(pwd -P) $*\" in */{checkout}\\ *{read}*) sleep 60;; esac\n\
              exec '{}' \"$@\"\n",
             real.display()
         );
@@ -124,7 +125,7 @@ fn a_slow_git_read_ends_inside_the_pass_budget_and_keeps_the_tree() {
         child.env("PATH", std::env::join_paths(dirs).unwrap());
     };
     if !support::isolated_test(slow) {
-        return;
+        return None;
     }
     let (tmp, repo, trees) = support::fixture();
     let target = support::aged_rust_target(&trees.join("clean"), 8192);
@@ -146,9 +147,8 @@ fn a_slow_git_read_ends_inside_the_pass_budget_and_keeps_the_tree() {
     .map(str::to_owned);
     let began = Instant::now();
     let mut budget = Budget::new(began, &Instant::now);
-    let whole = Duration::from_secs(8);
-    (budget.rank_for, budget.first_for, budget.pass_for) = (whole, whole, whole);
-    let _ = execute_with(
+    [budget.rank_for, budget.first_for, budget.pass_for] = [3, 5, 12].map(Duration::from_secs);
+    let report = execute_with(
         &args,
         crate::release::ReleasePolicy::Unrestricted,
         &tmp.path().join("state"),
@@ -162,8 +162,35 @@ fn a_slow_git_read_ends_inside_the_pass_budget_and_keeps_the_tree() {
         pg_worker_core::disk_runtime::disk_space,
         || Ok((vec![], vec![], None)),
         Default::default(),
-    );
+    )
+    .unwrap();
     let spent = began.elapsed();
-    assert!(spent < Duration::from_secs(20), "{spent:?}");
-    assert!(target.exists());
+    assert!(spent < Duration::from_secs(30), "{spent:?}");
+    assert!(target.exists(), "{report:?}");
+    let tree = trees.join("clean");
+    Some((report, tree, target))
+}
+
+fn reason<'a>(report: &'a HygieneReport, path: &Path) -> Option<&'a str> {
+    let row = report.kept.iter().find(|row| row.path == path);
+    row.map(|row| row.reason)
+}
+
+#[test]
+fn a_read_that_reaches_the_first_removal_deadline_keeps_the_tree_and_times_no_removal() {
+    let Some((report, _, target)) = pass_with_hanging_git("trees/clean", "--git-common-dir") else {
+        return;
+    };
+    assert_eq!(reason(&report, &target), Some("run_budget"), "{report:?}");
+    assert_eq!(report.time_to_first_removal, None, "{report:?}");
+}
+
+#[test]
+fn a_ranking_read_stops_at_the_ranking_deadline_and_keeps_the_repository_trees() {
+    let Some((report, tree, _)) = pass_with_hanging_git("main", "remote.origin.url") else {
+        return;
+    };
+    assert!(report.stage_durations["discovery"] < 4.5, "{report:?}");
+    assert_eq!(reason(&report, &tree), Some("run_budget"), "{report:?}");
+    assert!(report.budget_exhausted);
 }

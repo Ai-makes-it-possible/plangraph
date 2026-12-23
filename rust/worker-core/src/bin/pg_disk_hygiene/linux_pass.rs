@@ -26,7 +26,6 @@ pub(super) fn execute_with(
     caches: impl FnOnce() -> io::Result<(Vec<PathBuf>, Vec<PathBuf>, Option<PathBuf>)>,
     build: (Vec<BuildRoot>, Vec<Sample>),
 ) -> io::Result<HygieneReport> {
-    let _reads = pg_worker_core::cleanup_policy::bound_reads(budget.start + budget.pass_for);
     let Options {
         repo,
         pins,
@@ -232,6 +231,10 @@ pub(super) fn execute_with(
                 thresholds.or(Default::default()),
                 apply,
                 Some(state),
+                Some(end),
+                &|| {
+                    budget.before_unlink(end);
+                },
                 |tree| {
                     let item = Candidate::new(tree.to_path_buf(), root.clone(), SystemTime::now())?;
                     if !usable.get() || (budget.clock)() >= end {
@@ -241,7 +244,7 @@ pub(super) fn execute_with(
                     Ok(disk_hygiene::idle_tree(tree, cutoff, end)?
                         && !facts.blocks(tree)
                         && final_protection(&item, end)?.is_none()
-                        && (!apply || (tree.to_str().is_some() && budget.before_unlink(end))))
+                        && (!apply || tree.to_str().is_some()))
                 },
             )?;
             device.freed_bytes = device.freed_bytes.saturating_add(maintenance.freed_bytes);

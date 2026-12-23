@@ -390,6 +390,7 @@ pub fn reclaim_with_final_protection(
             let result = proof.as_ref().unwrap().remove(
                 apply,
                 state,
+                Some(end),
                 || {
                     if now() >= end {
                         return Ok(false);
@@ -437,6 +438,9 @@ pub fn reclaim_with_final_protection(
                 Ok(None) if !usable || now() >= end => break,
                 Ok(None) => {
                     row.reason.get_or_insert("unsafe");
+                }
+                Err(error) if error.kind() == io::ErrorKind::TimedOut => {
+                    row.reason = Some("run_budget");
                 }
                 Err(error) => {
                     row.reason = Some("remove_failed");

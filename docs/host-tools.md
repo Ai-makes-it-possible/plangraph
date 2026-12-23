@@ -171,18 +171,20 @@ Every invocation with a usable state destination replaces
 Collection failures write `alarm:true` and `error` and exit nonzero, replacing
 stale healthy reports. A row that would take `disk-hygiene.ndjson` past 50 MB
 first renames it to `disk-hygiene.ndjson.1`, replacing the previous one; read
-both files. A row goes out in one write, and one that ends short is cut off
-again. A reader of the journal skips a line it cannot parse and counts it. The
-command prints, and so the unit
+both files. A row goes out in one write that starts on a line of its own.
+Nothing is cut from the journal: a row that ends short stays as a broken line,
+and whoever reads the journal skips and counts such a line. The command prints, and so the unit
 journals, one JSON line: `started_at`, `dry_run`, the counts `actions`,
 `skipped` and `kept`, `freed_bytes`, `would_free_bytes`, `error` and `report`,
 the path of `disk-hygiene.json`. Read the paths and reasons from that file.
 A pass ranks candidates until 180 s, starts its first removal before 240 s and
 ends by 900 s. A check that meets its deadline keeps that one candidate as
 `run_budget`; candidates whose turn comes after the ranking deadline are ranked
-last and checked at removal. The repository identity reads have the 30 s Git
-limit of the cleaner and end by the pass deadline; one that times out keeps the
-tree. `--state DIR` overrides the destination. An unwritable
+last and checked at removal. Each repository identity read has the 30 s Git
+limit of the cleaner and ends by the deadline of its stage, 180 s, 240 s or
+900 s; one that runs out of time keeps the tree as `run_budget`, and the
+deadline is asked again directly before an unlink. `--state DIR` overrides the
+destination. An unwritable
 state directory is a hard error. `--apply --dry-run` is refused.
 The report lists active remote receipts and local runs with no checkout in
 `skipped`. A pathless local run still protects its own run directory.

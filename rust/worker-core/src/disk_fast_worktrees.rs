@@ -37,6 +37,7 @@ pub fn registered(
 }
 
 /// Remove a clean idle fast-check worktree through the shared cleanup journal.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn remove_old_fast_tree(
     repo: &Path,
     path: &Path,
@@ -44,6 +45,8 @@ pub(super) fn remove_old_fast_tree(
     apply: bool,
     state: Option<&Path>,
     report: &mut Report,
+    end: Option<std::time::Instant>,
+    unlink: &dyn Fn(),
     safe_to_remove: &impl Fn(&Path) -> io::Result<bool>,
 ) -> io::Result<()> {
     let (bytes, newest) = scan(path)?;
@@ -78,9 +81,11 @@ pub(super) fn remove_old_fast_tree(
             .push(format!("{}: active work or build", path.display()));
         return Ok(());
     }
-    crate::cleanup_policy::Policy::load()?.check(path, Some(repo))?;
+    crate::cleanup_policy::Policy::load()?.check_until(path, Some(repo), end)?;
     if apply {
-        crate::cleanup_policy::remove(path, Some(repo), state, "idle-fast-worktree", || {
+        let rule = "idle-fast-worktree";
+        crate::cleanup_policy::remove_until(path, Some(repo), state, rule, end, || {
+            unlink();
             let path = path
                 .to_str()
                 .ok_or_else(|| io::Error::other("non-UTF8 worktree path"))?;

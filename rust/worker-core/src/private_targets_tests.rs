@@ -469,7 +469,7 @@ fn selector_scratch_uses_its_run_lease_for_final_proof() {
         .join("pg-affected-fixture.plangraph-lock")
         .exists());
     assert!(proof
-        .remove(true, None, || Ok(true), || true)
+        .remove(true, None, None, || Ok(true), || true)
         .unwrap()
         .is_some());
     assert!(!target.exists());

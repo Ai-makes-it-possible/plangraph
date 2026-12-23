@@ -2,8 +2,7 @@
 use crate::disk_hygiene::{Guards, Report};
 use crate::run::record_io;
 use std::{
-    fs,
-    io::{self, Read, Seek},
+    fs, io,
     path::Path,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -29,35 +28,17 @@ pub fn write_hygiene_report(state: &Path, report: &serde_json::Value) -> io::Res
     Ok(bytes)
 }
 
-/// Append one row whole or not at all. A full journal first takes its one old name, so no row
-/// of another writer is rewritten away; readers read both files.
+/// Append one row on its own line. A full journal first takes its one old name, so no row of
+/// another writer is rewritten away; readers read both files.
 fn append_journal(state: &Path, row: &[u8]) -> io::Result<()> {
     let journal = state.join("disk-hygiene.ndjson");
     // One rotation at a time. A writer that finds the disk state lease held only appends.
     let lease = crate::cargo_cache::try_exclusive_lease(&state.join("disk-watermarks.json"))?;
-    if ends_mid_row(&journal)? {
-        record_io::append_private(&journal, b"\n")?;
-    }
     let len = fs::metadata(&journal).map_or(0, |meta| meta.len());
     if lease.is_some() && len > 0 && len + row.len() as u64 > 50_000_000 {
         fs::rename(&journal, state.join("disk-hygiene.ndjson.1"))?;
     }
     record_io::append_private_whole(&journal, row)
-}
-
-/// Whether the journal ends inside a row, as a write that failed half way leaves it.
-fn ends_mid_row(journal: &Path) -> io::Result<bool> {
-    let mut file = match fs::File::open(journal) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-        file => file?,
-    };
-    if file.metadata()?.len() == 0 {
-        return Ok(false);
-    }
-    file.seek(io::SeekFrom::End(-1))?;
-    let mut last = [0];
-    file.read_exact(&mut last)?;
-    Ok(last != *b"\n")
 }
 
 /// The line a host's journal gets for a persisted report: counts, and the file with the paths.

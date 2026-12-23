@@ -52,7 +52,6 @@ pub(super) fn run() -> io::Result<()> {
         .map_err(io::Error::other)?;
     let (apply, state) = options(&std::env::args().skip(1).collect::<Vec<_>>())?;
     let state = state.map_or_else(cleanup_policy::site_state, Ok)?;
-    let _reads = cleanup_policy::bound_reads(deadline);
     let mut report = HygieneReport::new(started, !apply);
     match work_copies::reap_disposable(
         Some(&state),

@@ -2,7 +2,6 @@
 use crate::workspace_launch::git_worktree_path;
 use globset::{GlobBuilder, GlobMatcher};
 use std::{
-    cell::Cell,
     collections::BTreeSet,
     env, fs, io,
     path::{Path, PathBuf},
@@ -166,6 +165,12 @@ impl Policy {
 
     /// Check the owner, including a linked checkout's common directory and origin repository name.
     pub fn protects_repo(&self, repo: &Path) -> io::Result<bool> {
+        self.protects_repo_until(repo, None)
+    }
+
+    /// [`Self::protects_repo`] in a cleanup stage: each Git read has the cleaner's limit and
+    /// ends by the stage's deadline, `end`.
+    pub fn protects_repo_until(&self, repo: &Path, end: Option<Instant>) -> io::Result<bool> {
         if self.protects_path(repo) {
             return Ok(true);
         }
@@ -173,10 +178,9 @@ impl Policy {
             return Ok(false);
         }
         let run = |args: &[&str]| {
+            in_time(end)?;
             let shared = crate::disk_hygiene::GIT_LIMIT;
-            let left = PASS_END
-                .get()
-                .map_or(shared, |end| end.saturating_duration_since(Instant::now()));
+            let left = end.map_or(shared, |end| end.saturating_duration_since(Instant::now()));
             crate::host_command::capture(
                 crate::workspace_resolver::git_command(repo).args(args),
                 shared.min(left),
@@ -210,13 +214,23 @@ impl Policy {
 
     /// Refuse a protected path, owner, or a configured path-glob match within a removal tree.
     pub fn check(&self, path: &Path, repo: Option<&Path>) -> io::Result<()> {
+        self.check_until(path, repo, None)
+    }
+
+    /// [`Self::check`] in a cleanup stage that ends at `end`.
+    pub(crate) fn check_until(
+        &self,
+        path: &Path,
+        repo: Option<&Path>,
+        end: Option<Instant>,
+    ) -> io::Result<()> {
         if self.protects_path(path) {
             return Err(protected());
         }
         let resolved = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
         let owners = [repo, enclosing_repo(path)?, enclosing_repo(&resolved)?];
         for owner in owners.into_iter().flatten().collect::<BTreeSet<_>>() {
-            if self.protects_repo(owner)? {
+            if self.protects_repo_until(owner, end)? {
                 return Err(protected());
             }
         }
@@ -251,23 +265,12 @@ impl Policy {
     }
 }
 
-thread_local! {
-    /// The deadline of the cleanup pass on this thread.
-    static PASS_END: Cell<Option<Instant>> = const { Cell::new(None) };
-}
-
-/// Restores the previous bound of [`bound_reads`] when dropped.
-pub struct ReadBound(Option<Instant>);
-
-/// End this thread's repository identity reads by the deadline of its cleanup pass.
-pub fn bound_reads(end: Instant) -> ReadBound {
-    ReadBound(PASS_END.replace(Some(end)))
-}
-
-impl Drop for ReadBound {
-    fn drop(&mut self) {
-        PASS_END.set(self.0);
+/// Refuse to go on once the stage's deadline has passed.
+pub(crate) fn in_time(end: Option<Instant>) -> io::Result<()> {
+    if end.is_some_and(|end| Instant::now() >= end) {
+        return Err(io::ErrorKind::TimedOut.into());
     }
+    Ok(())
 }
 
 /// Use the same refusal text for all project protection checks.
@@ -336,7 +339,20 @@ pub fn remove<T>(
     rule: &str,
     operation: impl FnOnce() -> io::Result<T>,
 ) -> io::Result<T> {
-    Policy::load()?.check(path, repo)?;
+    remove_until(path, repo, state, rule, None, operation)
+}
+
+/// [`remove`] in a cleanup stage: the deadline bounds the reads and is asked once more
+/// directly before the operation, which does not run after it.
+pub fn remove_until<T>(
+    path: &Path,
+    repo: Option<&Path>,
+    state: Option<&Path>,
+    rule: &str,
+    end: Option<Instant>,
+    operation: impl FnOnce() -> io::Result<T>,
+) -> io::Result<T> {
+    Policy::load()?.check_until(path, repo, end)?;
     let default;
     let state = match state {
         Some(state) => state,
@@ -358,7 +374,7 @@ pub fn remove<T>(
         crate::run::record_io::append_private(&journal, &line)
     };
     log("removal-started")?;
-    let result = operation();
+    let result = in_time(end).and_then(|()| operation());
     log(if result.is_ok() {
         "removed"
     } else {

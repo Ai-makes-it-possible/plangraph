@@ -93,8 +93,22 @@ pub(crate) fn remove_guarded_if(
     boundary: &Path,
     path: &Path,
     apply: bool,
-    (repo, state, rule): (Option<&Path>, Option<&Path>, &str),
+    journal: (Option<&Path>, Option<&Path>, &str),
     confirm: impl FnOnce(&Path) -> bool,
+) -> io::Result<bool> {
+    remove_guarded_until(boundary, path, apply, journal, None, confirm, || true)
+}
+
+/// [`remove_guarded_if`] in a cleanup stage that ends at `end`. `last` runs after the last
+/// read, directly before the unlink; its refusal or a passed deadline keeps the path.
+pub(crate) fn remove_guarded_until(
+    boundary: &Path,
+    path: &Path,
+    apply: bool,
+    (repo, state, rule): (Option<&Path>, Option<&Path>, &str),
+    end: Option<std::time::Instant>,
+    confirm: impl FnOnce(&Path) -> bool,
+    last: impl FnOnce() -> bool,
 ) -> io::Result<bool> {
     let boundary = boundary.canonicalize()?;
     let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
@@ -109,9 +123,14 @@ pub(crate) fn remove_guarded_if(
         return Ok(false);
     }
     if apply {
-        cleanup_policy::remove(&resolved, repo, state, rule, || remove_path(&resolved))?;
+        cleanup_policy::remove_until(&resolved, repo, state, rule, end, || {
+            if !last() {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            remove_path(&resolved)
+        })?;
     } else {
-        Policy::load()?.check(&resolved, repo)?;
+        Policy::load()?.check_until(&resolved, repo, end)?;
     }
     Ok(true)
 }

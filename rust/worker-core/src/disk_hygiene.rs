@@ -29,7 +29,7 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
     process::Command,
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 #[derive(Default)]
@@ -638,6 +638,8 @@ fn clean_caches(
     apply: bool,
     state: Option<&Path>,
     report: &mut Report,
+    end: Option<Instant>,
+    unlink: &dyn Fn(),
     safe_to_remove: &impl Fn(&Path) -> io::Result<bool>,
 ) -> io::Result<()> {
     let Some(caches) = disposable_caches(path, report)? else {
@@ -659,7 +661,7 @@ fn clean_caches(
         {
             continue;
         }
-        crate::cleanup_policy::Policy::load()?.check(&cache, Some(repo))?;
+        crate::cleanup_policy::Policy::load()?.check_until(&cache, Some(repo), end)?;
         let bytes = scan(&cache)?.0;
         if !safe_to_remove(path)? {
             report
@@ -668,12 +670,16 @@ fn clean_caches(
             break;
         }
         if apply {
-            crate::cleanup_policy::remove(
+            crate::cleanup_policy::remove_until(
                 &cache,
                 Some(repo),
                 state,
                 "idle-worktree-cache",
-                || fs::remove_dir_all(&cache),
+                end,
+                || {
+                    unlink();
+                    fs::remove_dir_all(&cache)
+                },
             )?;
             report.freed_bytes = report.freed_bytes.saturating_add(bytes);
         } else {
@@ -731,11 +737,14 @@ pub fn sweep_checked(
         thresholds,
         apply,
         None,
+        None,
+        &|| (),
         safe_to_remove,
     )
 }
 
-/// Reclaim worktree contents using the invocation's cleanup journal.
+/// Reclaim worktree contents using the invocation's cleanup journal. Identity reads end by
+/// `end`, and `unlink` runs directly before each removal.
 #[allow(clippy::too_many_arguments)]
 pub fn sweep_checked_in(
     repo: &Path,
@@ -746,6 +755,8 @@ pub fn sweep_checked_in(
     thresholds: Thresholds,
     apply: bool,
     state: Option<&Path>,
+    end: Option<Instant>,
+    unlink: &dyn Fn(),
     safe_to_remove: impl Fn(&Path) -> io::Result<bool>,
 ) -> io::Result<Report> {
     let root = root.canonicalize()?;
@@ -760,7 +771,15 @@ pub fn sweep_checked_in(
         ..Default::default()
     };
     let policy = crate::cleanup_policy::Policy::load()?;
-    let protected_repo = policy.protects_repo(repo)?;
+    let protected_repo = match policy.protects_repo_until(repo, end) {
+        Err(error) if error.kind() == io::ErrorKind::TimedOut => {
+            report
+                .skipped
+                .push(format!("{}: run_budget", repo.display()));
+            return Ok(report);
+        }
+        protected => protected?,
+    };
     let listing = git(repo, &["worktree", "list", "--porcelain", "-z"])?;
     for (index, block) in listing.split("\0\0").filter(|s| !s.is_empty()).enumerate() {
         let fields: Vec<_> = block.split('\0').collect();
@@ -809,6 +828,8 @@ pub fn sweep_checked_in(
                 apply,
                 state,
                 &mut report,
+                end,
+                unlink,
                 &safe_to_remove,
             )
         } else {
@@ -820,6 +841,8 @@ pub fn sweep_checked_in(
                 apply,
                 state,
                 &mut report,
+                end,
+                unlink,
                 &safe_to_remove,
             )
         };
