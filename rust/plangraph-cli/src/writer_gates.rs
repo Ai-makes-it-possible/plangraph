@@ -4,7 +4,7 @@ use pg_worker_core::{
     host_command,
     writer_publish::{
         default_scrub_words, is_managed_repository, private_remote, publication_git,
-        python_interpreter,
+        python_interpreter, GATE_COMMAND_LIMIT, WRITER_GATES_REMOTE,
     },
 };
 use std::{
@@ -13,18 +13,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-const USAGE: &str = "usage: plangraph ci writer-gates [--remote NAME] --base REV [--head SHA]";
-const CARGO_LIMIT: Duration = Duration::from_secs(30 * 60);
+const USAGE: &str = "usage: plangraph ci writer-gates [--worktree DIR] --base REV [--head SHA]";
 const OTHER_LIMIT: Duration = Duration::from_secs(120);
-/// The head gate ends this command after an hour. A child has its own process group and would
-/// outlive that, so every child ends before it.
-const GATE_LIMIT: Duration = Duration::from_secs(55 * 60);
 
 /// Run every gate on the committed head and name each one that fails.
 pub(crate) fn run(root: &Path, argv: &[String]) -> Result<(), String> {
-    let end = Instant::now() + GATE_LIMIT;
-    let (remote, argv) = match argv {
-        [flag, remote, rest @ ..] if flag == "--remote" => (Some(remote.as_str()), rest),
+    let remote = std::env::var(WRITER_GATES_REMOTE).ok();
+    // A push hook installed from an earlier head names its checkout this way.
+    let (checkout, argv) = match argv {
+        [flag, checkout, rest @ ..] if flag == "--worktree" => (Some(checkout), rest),
         _ => (None, argv),
     };
     let (base, expected) = match argv {
@@ -43,6 +40,9 @@ pub(crate) fn run(root: &Path, argv: &[String]) -> Result<(), String> {
     let words = std::env::var_os("PLANGRAPH_SCRUB_WORDS")
         .map(from_caller)
         .transpose()?;
+    if let Some(checkout) = checkout {
+        std::env::set_current_dir(checkout).map_err(|error| format!("writer gates: {error}"))?;
+    }
     // Inherited Git variables would turn every child to another repository or index.
     for variable in read(root, &["rev-parse", "--local-env-vars"])?.lines() {
         std::env::remove_var(variable);
@@ -86,14 +86,14 @@ pub(crate) fn run(root: &Path, argv: &[String]) -> Result<(), String> {
     let results = [
         (
             "public-scrub",
-            public_scrub(root, [&base, &head], remote, rules, words, end),
+            public_scrub(root, [&base, &head], remote.as_deref(), rules, words),
         ),
-        ("cargo-fmt", lint(root, &paths, "fmt", end)),
-        ("clippy", lint(root, &paths, "clippy", end)),
+        ("cargo-fmt", lint(root, &paths, "fmt")),
+        ("clippy", lint(root, &paths, "clippy")),
         (
             // Holds the selection tests of the Rust inputs.
             "repository-guards",
-            repository_guards::run_for(root, &paths, end),
+            repository_guards::run(root, &["--base", &base, "--head", &head].map(String::from)),
         ),
     ];
     let count = results.len();
@@ -131,7 +131,6 @@ fn public_scrub(
     remote: Option<&str>,
     rules: Option<PathBuf>,
     words: Option<PathBuf>,
-    end: Instant,
 ) -> Result<(), String> {
     // Only a remote this clone marks private goes without the private words.
     let private = remote.is_some_and(|remote| private_remote(root, remote).unwrap_or(false));
@@ -161,16 +160,16 @@ fn public_scrub(
             .ok_or("the host's private word list is missing or unreadable (scrub-words.txt)")?;
         scrub.arg("--words").arg(words);
     }
-    succeed(&mut scrub, OTHER_LIMIT, end)
+    succeed(&mut scrub, OTHER_LIMIT)
 }
 
 /// Run the lint commands of one Cargo verb for the changed crates.
-fn lint(root: &Path, paths: &[String], verb: &str, end: Instant) -> Result<(), String> {
+fn lint(root: &Path, paths: &[String], verb: &str) -> Result<(), String> {
     for argv in lint_commands(root, paths)? {
         if argv[1] == verb {
             let mut command = Command::new(&argv[0]);
             command.args(&argv[1..]).current_dir(root);
-            succeed(&mut command, CARGO_LIMIT, end)?;
+            succeed(&mut command, GATE_COMMAND_LIMIT)?;
         }
     }
     Ok(())
@@ -178,8 +177,8 @@ fn lint(root: &Path, paths: &[String], verb: &str, end: Instant) -> Result<(), S
 
 /// Run one child under its limit and end its process group with it. The child reports its own
 /// findings; a failure here names neither its arguments nor the paths they hold.
-fn succeed(command: &mut Command, limit: Duration, end: Instant) -> Result<(), String> {
-    let deadline = end.min(Instant::now() + limit);
+fn succeed(command: &mut Command, limit: Duration) -> Result<(), String> {
+    let deadline = Instant::now() + limit;
     let status = host_command::stream_until(command.stdin(Stdio::null()), deadline)
         .map_err(|error| error.to_string())?;
     status
@@ -221,12 +220,7 @@ mod tests {
         child
             .args(["-c", "(sleep 1; : > \"$0\") & wait"])
             .arg(&marker);
-        let error = succeed(
-            &mut child,
-            Duration::from_millis(200),
-            Instant::now() + GATE_LIMIT,
-        )
-        .unwrap_err();
+        let error = succeed(&mut child, Duration::from_millis(200)).unwrap_err();
         assert!(error.contains("timed out"), "{error}");
         std::thread::sleep(Duration::from_millis(1500));
         assert!(!marker.exists());

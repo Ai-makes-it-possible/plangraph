@@ -146,15 +146,21 @@ impl Host {
 
     /// Run the format and lint steps from the shared affected plan in the writer's reserved slot.
     pub(super) fn pre_review_lints(&self) -> Result<(), String> {
-        // A tracked done gate lints these crates inside the head gate that ran just before.
-        if self.cwd.join(pg_spawnd::head_gate::WRITER_GATES).is_file()
-            || !self.cwd.join("rust/Cargo.toml").is_file()
+        if !self.cwd.join("rust/Cargo.toml").is_file()
             || ![
                 "tools/ci_select.py",
                 pg_worker_core::check_role::CI_POLICY_SOURCE,
             ]
             .iter()
             .any(|path| self.cwd.join(path).is_file())
+        {
+            return Ok(());
+        }
+        // A tracked done gate lints these crates inside the head gate that ran just before.
+        let gate = pg_spawnd::head_gate::WRITER_GATES;
+        if !self
+            .git(&["ls-tree", "--name-only", "HEAD", "--", gate])?
+            .is_empty()
         {
             return Ok(());
         }
@@ -323,6 +329,11 @@ mod tests {
         fs::create_dir_all(gate.parent().unwrap()).unwrap();
         fs::write(gate, "").unwrap();
         fs::remove_file(cwd.join("plan-args")).unwrap();
+        // Only a head that tracks the entry ran its gate.
+        host.pre_review_lints().unwrap();
+        fs::remove_file(cwd.join("plan-args")).unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-qm", "track the gate"]);
         host.pre_review_lints().unwrap();
         assert!(!cwd.join("plan-args").exists());
     }

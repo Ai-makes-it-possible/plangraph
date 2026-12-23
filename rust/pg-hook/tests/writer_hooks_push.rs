@@ -1,5 +1,5 @@
 #![cfg(unix)]
-//! Each launch path gives a clone hooks that run on a real push, in every worktree of it.
+//! Each launch path gives the worktree it starts in hooks that run on a real push.
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
@@ -204,7 +204,7 @@ impl Fixture {
         .is_empty()
     }
 
-    /// An ordinary lane push passes, a private word is refused, a second worktree runs the hooks.
+    /// An ordinary lane push passes, a private word is refused, a worktree added later runs the hooks.
     fn assert_hooks_run(&self, clone: &Path, path: &str) {
         let clean = self.push(clone, "ordinary content\n", path);
         assert!(clean.status.success(), "{path}: {clean:?}");
@@ -222,32 +222,25 @@ impl Fixture {
     }
 }
 
-/// The hand launch starts in a fresh clone.
+/// The hand launch starts in a fresh clone, the attended one in a clone with a worktree setting.
 #[test]
-fn a_hand_launched_clone_runs_the_managed_hooks_on_every_push() {
+fn hand_and_attended_launches_run_the_managed_hooks_on_push() {
     let fixture = Fixture::new();
-    let clone = fixture.clone("hand");
-    writer_hooks::arm(&clone, &fixture.registry, fixture.cargo()).unwrap();
-    fixture.assert_hooks_run(&clone, "hand");
+    for path in ["hand", "attended"] {
+        let clone = fixture.clone(path);
+        if path == "attended" {
+            run(&clone, &["config", "extensions.worktreeConfig", "true"]);
+            let setting = ["config", "--worktree", "core.hooksPath", "tools/hooks"];
+            run(&clone, &setting);
+        }
+        writer_hooks::arm(&clone, &fixture.registry, fixture.cargo()).unwrap();
+        fixture.assert_hooks_run(&clone, path);
+    }
 }
 
-/// The attended launch starts in a clone that exists, with a worktree-scoped setting.
+/// The native writer installs into a linked worktree; the host checkout keeps its own setting.
 #[test]
-fn an_attended_launch_moves_a_worktree_setting_to_the_whole_clone() {
-    let fixture = Fixture::new();
-    let clone = fixture.clone("attended");
-    run(&clone, &["config", "extensions.worktreeConfig", "true"]);
-    run(
-        &clone,
-        &["config", "--worktree", "core.hooksPath", "tools/hooks"],
-    );
-    writer_hooks::arm(&clone, &fixture.registry, fixture.cargo()).unwrap();
-    fixture.assert_hooks_run(&clone, "attended");
-}
-
-/// The native writer installs into a linked worktree; its removal leaves the hooks in place.
-#[test]
-fn a_native_writer_worktree_installs_hooks_the_whole_clone_keeps() {
+fn a_native_writer_worktree_installs_hooks_for_itself_only() {
     let fixture = Fixture::new();
     let host = fixture.clone("host");
     let worktree = fixture.linked(&host, "native");
@@ -263,12 +256,13 @@ fn a_native_writer_worktree_installs_hooks_the_whole_clone_keeps() {
     )
     .unwrap();
     fixture.assert_hooks_run(&worktree, "native");
-    run(
-        &host,
-        &["worktree", "remove", "--force", worktree.to_str().unwrap()],
-    );
-    let later = fixture.linked(&host, "later");
-    let refused = fixture.push(&later, &format!("{PRIVATE_WORD}\n"), "later");
-    assert!(!refused.status.success(), "{refused:?}");
-    assert!(!fixture.published("later"));
+    let setting = |checkout: &Path| {
+        command(checkout)
+            .args(["config", "--get", "core.hooksPath"])
+            .status()
+            .unwrap()
+            .success()
+    };
+    assert!(setting(&worktree));
+    assert!(!setting(&host));
 }

@@ -169,13 +169,14 @@ esac
             r#"#!/bin/sh
 [ "$1" = --install-managed ] || exit 0
 set -e
-hooks=$(git -C "$2" rev-parse --path-format=absolute --git-common-dir)/pg-managed-hooks-fixture
+hooks=$(git -C "$2" rev-parse --path-format=absolute --git-dir)/pg-managed-hooks-fixture
 mkdir -p "$hooks"
 printf '#!/bin/sh\n# {version}\n[ -z "$1" ] || echo ran >> "$0.ran"\n' > "$hooks/pre-push"
 cp "$hooks/pre-push" "$hooks/commit-msg"
 chmod +x "$hooks/pre-push" "$hooks/commit-msg"
 printf %s '{version}' > "$hooks/.managed-version"
-git -C "$2" config --local core.hooksPath "$hooks"
+git -C "$2" config extensions.worktreeConfig true
+git -C "$2" config --worktree core.hooksPath "$hooks"
 "#
         ),
     );

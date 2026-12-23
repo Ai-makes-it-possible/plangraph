@@ -168,7 +168,11 @@ fn writer_gates_entry_runs_on_a_head_that_tracks_it() {
     let cli = root.join("plangraph-fixture");
     write_ready_executable(
         &cli,
-        b"#!/bin/sh\necho \"$*\" >> \"$FIXTURE/calls\"\n[ \"$FAIL\" = false ] || { echo 'writer gate clippy: rust/x.rs:1'; exit 1; }\n",
+        br#"#!/bin/sh
+[ "$1 $2 $3 $5 $#" = "ci writer-gates --base --head 6" ] || { echo "unknown argument: $*"; exit 2; }
+echo "$PLANGRAPH_WRITER_GATES_REMOTE $*" >> "$FIXTURE/calls"
+[ "$FAIL" = false ] || { echo 'writer gate clippy: rust/x.rs:1'; exit 1; }
+"#,
     );
     let check = |head: &str, fail: bool| {
         run_with(
@@ -195,7 +199,7 @@ fn writer_gates_entry_runs_on_a_head_that_tracks_it() {
     assert_eq!(checks[0].label, "writer-gates");
     assert_eq!(
         fs::read_to_string(root.join("calls")).unwrap(),
-        format!("ci writer-gates --remote origin --base {base} --head {base}\n")
+        format!("origin ci writer-gates --base {base} --head {base}\n")
     );
     let refusal = check(&base, true).unwrap_err();
     assert!(refusal.contains("rust/x.rs:1"), "{refusal}");

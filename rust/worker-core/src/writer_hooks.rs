@@ -1,4 +1,5 @@
-//! One rule for a writer clone's Git hooks: the managed set, installed for the whole clone.
+//! A writer launch installs the managed Git hooks for its own worktree; a push from a plangraph
+//! worktree without checked hooks is refused.
 use crate::{
     host_command,
     hosts::HostRegistry,
@@ -20,43 +21,7 @@ pub fn host_registry() -> PathBuf {
     crate::host_projection::config_dir(&home).join("hosts.json")
 }
 
-/// Set the hooks directory for the whole clone. This worktree's own setting would hide it.
-pub fn set_hooks_path(checkout: &Path, hooks: &Path) -> Result<(), String> {
-    let extension = setting(
-        checkout,
-        &[
-            "--type=bool",
-            "--local",
-            "--get",
-            "extensions.worktreeConfig",
-        ],
-    )?;
-    // Without the extension `--worktree` names the shared file.
-    if extension.as_deref() == Some("true")
-        && setting(checkout, &["--worktree", "--get-all", "core.hooksPath"])?.is_some()
-    {
-        git(
-            checkout,
-            &["config", "--worktree", "--unset-all", "core.hooksPath"],
-        )?;
-    }
-    let hooks = hooks.to_str().ok_or("non-UTF8 hooks path")?;
-    if setting(checkout, &["--local", "--get", "core.hooksPath"])?.as_deref() != Some(hooks) {
-        git(
-            checkout,
-            &[
-                "config",
-                "--local",
-                "--replace-all",
-                "core.hooksPath",
-                hooks,
-            ],
-        )?;
-    }
-    Ok(())
-}
-
-/// Refuse a plangraph clone that runs neither the managed hooks nor the pinned checkout's.
+/// Refuse a plangraph worktree that runs neither the managed hooks nor the pinned checkout's.
 pub fn require(checkout: &Path, registry: &Path) -> Result<(), String> {
     let Some(root) = plangraph_root(checkout)? else {
         return Ok(());
@@ -77,20 +42,11 @@ pub fn require(checkout: &Path, registry: &Path) -> Result<(), String> {
     ))
 }
 
-/// Give a plangraph clone the managed hooks, built from the pinned main checkout, unless its
-/// clone-wide setting runs them already.
+/// Give the plangraph worktree a launch starts in the managed hooks of the pinned checkout.
 pub fn arm(checkout: &Path, registry: &Path, mut cargo: Command) -> Result<(), String> {
     let Some(root) = plangraph_root(checkout)? else {
         return Ok(());
     };
-    if verify_managed_hooks(&root).is_ok() {
-        if let Some(shared) = setting(&root, &["--local", "--get", "core.hooksPath"])? {
-            if root.join(shared).canonicalize().ok() == effective_hooks(&root)?.canonicalize().ok()
-            {
-                return Ok(());
-            }
-        }
-    }
     let source = pinned_root(registry)?;
     let _lease = policy_lease(&source, &mut cargo)?;
     install(&source, &root, cargo, |installer| Command::new(installer))
@@ -176,16 +132,6 @@ fn effective_hooks(root: &Path) -> Result<PathBuf, String> {
         &["rev-parse", "--path-format=absolute", "--git-path", "hooks"],
     )
     .map(|hooks| root.join(hooks))
-}
-
-/// One configuration value, or None when it is unset.
-fn setting(checkout: &Path, args: &[&str]) -> Result<Option<String>, String> {
-    let output = bounded(checkout, &[&["config"], args].concat())?;
-    match output.status.code() {
-        Some(0) => Ok(Some(text(&output))),
-        Some(1) => Ok(None),
-        _ => Err(failed("config", &output)),
-    }
 }
 
 /// Run one Git command that has to succeed.

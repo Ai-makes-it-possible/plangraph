@@ -19,25 +19,12 @@ fn cargo(fixture: &WriterClone) -> Command {
     Command::new(fixture.tools.join("cargo"))
 }
 
-/// Add a second linked worktree of the fixture clone.
-fn linked(directory: &tempfile::TempDir, fixture: &WriterClone) -> PathBuf {
-    let linked = directory.path().join("linked");
-    output(
-        &fixture.clone,
-        &[
-            "worktree",
-            "add",
-            "--detach",
-            "-q",
-            linked.to_str().unwrap(),
-        ],
-    );
-    linked
-}
-
 #[test]
 fn a_clone_without_hooks_is_refused_with_the_command_that_repairs_it() {
     let (directory, fixture) = fixture();
+    let linked = directory.path().join("linked");
+    let path = linked.to_str().unwrap();
+    output(&fixture.clone, &["worktree", "add", "-q", "--detach", path]);
     let refusal = require(&fixture.clone, &fixture.registry).unwrap_err();
     assert!(refusal.starts_with("writer hooks missing"), "{refusal}");
     let repair = refusal.split_once("repair with: ").unwrap().1;
@@ -53,16 +40,8 @@ fn a_clone_without_hooks_is_refused_with_the_command_that_repairs_it() {
         .unwrap();
     assert!(status.success(), "{repair}");
     require(&fixture.clone, &fixture.registry).unwrap();
-    require(&linked(&directory, &fixture), &fixture.registry).unwrap();
-}
-
-#[test]
-fn arming_a_linked_worktree_covers_the_whole_clone() {
-    let (directory, fixture) = fixture();
-    let linked = linked(&directory, &fixture);
-    arm(&linked, &fixture.registry, cargo(&fixture)).unwrap();
-    require(&linked, &fixture.registry).unwrap();
-    require(&fixture.clone, &fixture.registry).unwrap();
+    // The repair is for the worktree it names, not for one that existed already.
+    require(&linked, &fixture.registry).unwrap_err();
 }
 
 #[test]

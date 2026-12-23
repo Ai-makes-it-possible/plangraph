@@ -1,4 +1,4 @@
-//! Install hooks for the whole clone and replay Git's exact pre-push input.
+//! Install hooks in the worktree Git directory and replay Git's exact pre-push input.
 use pg_hook::pre_push::{self, MANAGED_POLICY, MANAGED_REMOTE};
 use pg_worker_core::writer_publish;
 use std::{
@@ -24,11 +24,10 @@ pub(super) fn invoked_as(name: &str) -> bool {
         == Some(OsStr::new(name))
 }
 
-/// Publish a complete managed hook directory before setting the clone's config.
+/// Publish a complete managed worktree hook directory before setting its config.
 pub(super) fn install(root: &Path) -> Result<i32> {
     let root = root.canonicalize()?;
-    // The directory every worktree shares: removing one worktree must not remove the hooks.
-    let git_dir = rev_path(&root, "--git-common-dir")?;
+    let git_dir = rev_path(&root, "--git-dir")?;
     let effective = rev_path(&root, "hooks")?;
     let old_managed = effective.join(".managed-version").is_file();
     let stock = root.join("tools/hooks");
@@ -43,7 +42,6 @@ pub(super) fn install(root: &Path) -> Result<i32> {
         && same_file(&effective.join(super::GATE_SNAPSHOT), &gate)
         && reusable_pre_commit(&effective.join("pre-commit"), &git_dir, &binary)?
     {
-        configure(&root, &effective)?;
         println!("Git managed hooks installed: {}", effective.display());
         return Ok(0);
     }
@@ -97,15 +95,29 @@ pub(super) fn install(root: &Path) -> Result<i32> {
         &hooks.join(".managed-version"),
         writer_publish::MANAGED_HOOK_VERSION.as_bytes(),
     )?;
-    configure(&root, hooks)?;
+    for args in [
+        vec![
+            OsStr::new("config"),
+            OsStr::new("extensions.worktreeConfig"),
+            OsStr::new("true"),
+        ],
+        vec![
+            OsStr::new("config"),
+            OsStr::new("--worktree"),
+            OsStr::new("core.hooksPath"),
+            hooks.as_os_str(),
+        ],
+    ] {
+        if !writer_publish::publication_git(&root)
+            .args(args)
+            .status()?
+            .success()
+        {
+            return Err(super::WORKTREE_CONFIG_ERROR.into());
+        }
+    }
     println!("Git managed hooks installed: {}", temp.keep().display());
     Ok(0)
-}
-
-/// Point the whole clone at a complete hook directory.
-fn configure(root: &Path, hooks: &Path) -> Result<()> {
-    pg_worker_core::writer_hooks::set_hooks_path(root, hooks)
-        .map_err(|error| format!("{}: {error}", super::WORKTREE_CONFIG_ERROR).into())
 }
 
 /// Compare an installed file without changing it.

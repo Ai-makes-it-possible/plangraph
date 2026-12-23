@@ -31,16 +31,13 @@ fn plangraph(fixture: &WriterClone, args: &[&str], env: &[(&str, &Path)]) -> Out
         .unwrap()
 }
 
-/// The hand and attended launches give the whole clone they start in the managed hooks.
+/// The hand and attended launches give the worktree they start in the managed hooks.
 #[test]
-fn spawn_writer_arms_the_clone_it_launches_from() {
+fn spawn_writer_arms_the_worktree_it_launches_from() {
     let dir = tempfile::tempdir().unwrap();
     let fixture = writer_clone(dir.path());
     let receiver = dir.path().join("spawner");
-    write_executable(
-        &receiver,
-        "#!/bin/sh\ngit config --local --get core.hooksPath\n",
-    );
+    write_executable(&receiver, "#!/bin/sh\ngit config --get core.hooksPath\n");
     let card = dir.path().join("card.json");
     let prompt = dir.path().join("prompt.txt");
     fs::write(&card, "{}").unwrap();

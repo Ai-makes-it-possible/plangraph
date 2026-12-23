@@ -126,15 +126,20 @@ fn affected_cargo_steps(
 
 /// fmt and clippy, test targets included, over the changed crates and their dependents.
 pub(crate) fn lint_commands(root: &Path, paths: &[String]) -> Result<Vec<Vec<String>>> {
+    // A shared CI input lints every crate, as the fast-check plan does.
+    let shared = !paths.is_empty()
+        && crate::ci_select::local_selection(paths, false, false)
+            .lines()
+            .any(|line| line == "full=true");
     let rust: Vec<String> = paths
         .iter()
         .filter(|path| path.starts_with("rust/") || *path == "rust-toolchain.toml")
         .cloned()
         .collect();
-    if rust.is_empty() {
+    if rust.is_empty() && !shared {
         return Ok(Vec::new());
     }
-    let mut selected = packages(root, &rust, false, false)?;
+    let mut selected = packages(root, &rust, shared, shared)?;
     if selected.is_empty() {
         // A path no crate owns lints every crate, as the push preflight does.
         selected = packages(root, &rust, true, true)?;

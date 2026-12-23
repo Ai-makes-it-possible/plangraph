@@ -568,7 +568,7 @@ Install the pre-push scrub gate (scans the files changed in the pushed commits w
 ```bash
 git config core.hooksPath tools/hooks        # per clone; undo: git config --unset core.hooksPath
 ```
-A writer clone runs the managed hooks instead; see
+A writer worktree runs the managed hooks instead; see
 [writer clone hooks](docs/operations/spawner-writer-launch.md#writer-clone-hooks).
 Or set `PLANGRAPH_PUBLIC_REMOTES` to comma-separated remote substrings (empty items ignored) and run `python3 tools/check_push_gate.py --install PATH`; audit with `python3 tools/check_push_gate.py --root DIR` (unset or empty: all remotes are public; installation refuses without writing).
 

@@ -87,6 +87,10 @@ pub fn verify_managed_hooks(repository: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Names the push remote for `plangraph ci writer-gates`; a CLI without the name ignores it.
+pub const WRITER_GATES_REMOTE: &str = "PLANGRAPH_WRITER_GATES_REMOTE";
+/// Waiting in the host's build queue (an hour) and running (half an hour), for one gate command.
+pub const GATE_COMMAND_LIMIT: Duration = Duration::from_secs(5_400);
 pub const MANIFEST: &str = "rust/pg-policy/Cargo.toml";
 
 /// Build and stage the Cargo-reported executable before invoking the policy wrapper.

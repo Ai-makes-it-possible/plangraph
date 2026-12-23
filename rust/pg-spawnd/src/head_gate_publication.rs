@@ -65,7 +65,12 @@ pub(crate) fn install_publication_fixture(repo: &Path, tools: &Path) {
         );
     }
     std::fs::write(hooks.join(".managed-version"), version).unwrap();
-    pg_worker_core::writer_hooks::set_hooks_path(repo, &hooks).unwrap();
+    assert!(pg_worker_core::git_test_support::command(repo)
+        .args(["config", "core.hooksPath"])
+        .arg(&hooks)
+        .status()
+        .unwrap()
+        .success());
     let policy = tools.join("policy");
     write_ready_executable(&policy, b"#!/bin/sh\nexit 0\n");
     let artifact = serde_json::json!({

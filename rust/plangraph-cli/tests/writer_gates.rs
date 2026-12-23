@@ -107,6 +107,7 @@ echo 'test result: ok. 1 passed; 0 failed'
             .env("CALLS", self.directory.path().join("calls"))
             .env_remove("PLANGRAPH_SCRUB_WORDS")
             .env_remove("PLANGRAPH_SCRUB_RULES")
+            .env_remove("PLANGRAPH_WRITER_GATES_REMOTE")
             .env_remove("PREFLIGHT_PYTHON")
             .envs(env.iter().copied())
             .args(["ci", "writer-gates"])
@@ -190,10 +191,20 @@ fn a_missing_word_list_refuses_unless_the_named_remote_is_private() {
         report.contains("writer gate public-scrub:") && report.contains("word list is missing"),
         "{report}"
     );
+    let toward = |remote: &str| {
+        let env = [("PLANGRAPH_WRITER_GATES_REMOTE", Path::new(remote))];
+        fixture.invoke(&fixture.repo, &[], &env)
+    };
     for (remote, passes) in [("hidden", true), ("origin", false)] {
-        let output = fixture.invoke(&fixture.repo, &["--remote", remote], &[]);
+        let output = toward(remote);
         assert_eq!(output.status.success(), passes, "{}", text(&output));
     }
+    // A private remote goes without the private words, never without the public rules.
+    // Assembled here so this file itself passes the scrub.
+    fixture.gates(&format!("// /{}/{}/notes\n", "home", "quartzowner"));
+    let report = text(&toward("hidden"));
+    assert!(report.contains("home-path"), "{report}");
+    assert!(report.contains("writer gates: 3/4 passed"), "{report}");
 }
 
 #[test]
@@ -208,16 +219,51 @@ fn work_that_is_not_in_the_head_is_refused() {
 }
 
 /// The top level is found first; relative site rules belong to the caller's folder.
+/// A push hook installed from an earlier head names the checkout with `--worktree`.
 #[test]
 fn a_run_from_a_subdirectory_gates_the_whole_checkout() {
     let fixture = Fixture::new();
     let below = fixture.repo.join("rust/sample");
     let rules = [("PLANGRAPH_SCRUB_RULES", Path::new("../../../rules.toml"))];
-    fs::write(fixture.directory.path().join("rules.toml"), "").unwrap();
-    assert!(fixture.gates("// LINT\n").status.code() == Some(1));
-    let report = text(&fixture.invoke(&below, &[], &rules));
-    assert!(report.contains("writer gate clippy:"), "{report}");
-    assert!(report.contains("writer gates: 3/4 passed"), "{report}");
+    fs::write(
+        fixture.directory.path().join("rules.toml"),
+        "[scrub]\nhostname_patterns = ['quartzbox']\n",
+    )
+    .unwrap();
+    assert!(fixture.gates("// LINT quartzbox\n").status.code() == Some(1));
+    let outside = fixture.directory.path();
+    let named = ["--worktree", fixture.repo.to_str().unwrap()];
+    for output in [
+        fixture.invoke(&below, &[], &rules),
+        fixture.invoke(
+            outside,
+            &named,
+            &[("PLANGRAPH_SCRUB_RULES", Path::new("rules.toml"))],
+        ),
+    ] {
+        let report = text(&output);
+        assert!(report.contains("hostname"), "{report}");
+        assert!(report.contains("writer gate clippy:"), "{report}");
+        assert!(report.contains("writer gates: 2/4 passed"), "{report}");
+    }
+}
+
+#[test]
+fn a_shared_ci_input_lints_the_workspace() {
+    let fixture = Fixture::new();
+    let action = fixture.repo.join(".github/actions/bounded-step/action.yml");
+    fs::create_dir_all(action.parent().unwrap()).unwrap();
+    fs::write(action, "name: bounded\n").unwrap();
+    assert!(command(&fixture.repo)
+        .args(["add", "."])
+        .status()
+        .unwrap()
+        .success());
+    let output = fixture.gates("\n");
+    assert!(output.status.success(), "{}", text(&output));
+    let calls = fs::read_to_string(fixture.directory.path().join("calls")).unwrap();
+    let lint = "clippy --manifest-path rust/Cargo.toml -p sample --all-targets -- -D warnings";
+    assert!(calls.contains(lint), "{calls}");
 }
 
 #[test]

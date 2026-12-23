@@ -1,12 +1,14 @@
 //! Shared seconds-fast validation of an exact, completed writer head.
-use pg_worker_core::writer_publish::{policy_lease, CheckRunner, Policy};
+use pg_worker_core::writer_publish::{
+    policy_lease, CheckRunner, Policy, GATE_COMMAND_LIMIT, WRITER_GATES_REMOTE,
+};
 pub use pg_worker_core::writer_publish::{Checks, Lease};
 use serde_json::{json, Value};
 use std::{
     io::Write,
     path::{Path, PathBuf},
     process::Command,
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 /// The inputs pinned by the writer's run record.
@@ -237,8 +239,9 @@ pub fn run_with(
         let mut child = command("plangraph");
         child
             .current_dir(gate.cwd)
+            .args(range(&["ci", "writer-gates"]))
             // Every native and lane push goes to `origin`.
-            .args(range(&["ci", "writer-gates", "--remote", "origin"]));
+            .env(WRITER_GATES_REMOTE, "origin");
         if let Some(words) = gate.words {
             child.env("PLANGRAPH_SCRUB_WORDS", words);
         }
@@ -249,8 +252,8 @@ pub fn run_with(
             Policy::None,
             || command("cargo"),
             &prepare_policy,
-            // Above the gate's own limit, so it ends its children before this ends it.
-            Some(Instant::now() + Duration::from_secs(3600)),
+            // A backstop above a full run: the gate limits each of its own commands.
+            Some(Instant::now() + 12 * GATE_COMMAND_LIMIT),
         )?;
     }
     if git(gate.cwd, &["rev-parse", "HEAD"])? != gate.head {
