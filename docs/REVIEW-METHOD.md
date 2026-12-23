@@ -212,6 +212,8 @@ for each scope until it starts or produces a verdict. Canonical CLI review metad
 such as `TEST_GAMING` is read outside Markdown quotes and fences.
 The [split review invariants](specs/MUSE-EMBER-REQUIRED-REVIEW-SEAT-OPENCODE-GO-FIRST.md#split-review-invariants)
 define the join and fallback outcomes.
+A saved route without a `routed_at` time of the last six hours reserves no seat,
+for a first seat or a spare.
 
 Use `plangraph review --report` to read wall time, the slowest part, reviewer
 families, findings by severity and part, and repeated seats. Select a head with

@@ -124,6 +124,7 @@ pub use sweep_runs::pending_recovery as pending_writer_recovery;
 #[cfg(windows)]
 mod disk_runtime_windows;
 pub mod unit_refs;
+pub mod usage_evidence;
 pub mod work_copies;
 pub mod work_disks;
 pub mod worker_host;

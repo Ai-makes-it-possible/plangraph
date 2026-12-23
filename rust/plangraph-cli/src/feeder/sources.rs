@@ -194,6 +194,7 @@ fn merge_hand_lanes(data: &mut Value, home: &Path, env: &Env) -> Result<(), Stri
             })
         },
         pid_alive: &lanes::pid_alive,
+        state_fresh: lanes::STATE_FRESH,
     });
     if let Some(expired) = roster_failure.into_inner() {
         return Err(expired.into());

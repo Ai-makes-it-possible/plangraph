@@ -236,6 +236,7 @@ impl Gate {
             listed: &listed,
             roster: &roster,
             pid_alive: &lanes::pid_alive,
+            state_fresh: lanes::STATE_FRESH,
         })
         .iter()
         .filter(|row| row["host"].as_str().is_some_and(here))

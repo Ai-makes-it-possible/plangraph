@@ -587,3 +587,22 @@ fn dry_tick_records_the_batch_and_first_refused_candidate() {
         assert!(!feeder.at(file).exists(), "{file}");
     }
 }
+
+/// A limit booked more than six hours ago is unknown, whatever reset it names.
+#[test]
+fn stale_booking_with_future_reset_is_not_a_quota_refusal() {
+    let feeder = Feeder::new(HOST);
+    let db = booking_store(&feeder);
+    let now = chrono::Utc::now().timestamp();
+    for (age, refused) in [(7 * 3_600, false), (3_600, true)] {
+        db.execute("DELETE FROM leg_events", []).unwrap();
+        db.execute(
+            "INSERT INTO leg_events (leg_key, status, reset_at, ts, caller, source)
+             VALUES ('gpt-6.2-sol', 429, ?1, ?2, 'spawner:harness', 'harness-stderr')",
+            rusqlite::params![now + 2 * 86_400, now - age],
+        )
+        .unwrap();
+        let (row, _) = dry(&mut feeder.feed_command(), FIXED_FACTS);
+        assert_eq!(row["reason"] == "provider_quota", refused, "{age}: {row}");
+    }
+}

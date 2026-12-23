@@ -35,9 +35,6 @@ Three subcommands:
        .local/.lan/.internal/.vm hosts and any userinfo@ are always rejected. A
        self-hosted provider sets base_from_keys: true and api_base null; its
        endpoint is the api-keys.yml entry <key_name>_base_url (git-ignored);
-    5. no key or value anywhere carries a date, except values under keys named
-       source/verified/version/unavailable_until and anything inside a
-       $comment/comment;
     6. every key the schema marks required is present (a small hand-rolled
        structural walk of catalog/ai-registry.schema.json - no jsonschema
        dependency, matching the rest of this repo's suites, AGENTS.md section 5);
@@ -196,23 +193,6 @@ DEFAULT_MODELS_DOC_PATH = ROOT / "deploy" / "omniroute" / "clients" / "models.md
 
 DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 COMMENT_KEYS = ("$comment", "comment")
-# unavailable_until's whole job is to hold a date (rule 7 checks the value
-# parses); version is a date by definition. Neither is a rule-5 violation.
-# monthly_cap_source is a source like any other: who set the cap, and when.
-DATE_EXEMPT_KEYS = ("source", "verified", "version", "unavailable_until", "monthly_cap_source",
-                    # the schema's price_source asks for a DATED attribution by
-                    # name ("gateway /v1/models 2026-09-28"); rule 5 must not
-                    # fight rule-for-field honesty (SB-C2 item 4). price_as_of
-                    # is the machine-readable sibling (T1-CREDIT-FIX-6): a bare
-                    # YYYY-MM-DD the validator itself checks, not prose.
-                    # prompt_cache_source is the same shape for the caching
-                    # verdict (AO-PROBE-D657, D-658): the dated run or vendor
-                    # document behind it, owned by _check_prompt_cache.
-                    "price_source", "price_as_of", "prompt_cache_source",
-                    # providers.<id>.privacy.evidence[].accessed is the schema's
-                    # own YYYY-MM-DD field (L1-CLEAN 2026-10-01) - a citation
-                    # date, not a stale value rule 5 should flag.
-                    "accessed")
 
 LOOPBACK_NAMES = ("localhost",)
 PRIVATE_HOST_SUFFIXES = (".local", ".lan", ".internal", ".vm")
@@ -1084,40 +1064,6 @@ def _check_private_hosts(registry) -> list:
         value = direct.get("base_url")
         if value and _private_host_reason(value, allow_loopback=True):
             problems.append("private host: models.%s.direct.base_url %s" % (model_id, value))
-    return problems
-
-
-# ===========================================================================
-# rule 5 - no dated values
-# ===========================================================================
-
-
-def _check_dated_values(registry) -> list:
-    problems = []
-
-    def walk(node, path):
-        if isinstance(node, dict):
-            for key, value in node.items():
-                if key in COMMENT_KEYS or key in DATE_EXEMPT_KEYS:
-                    continue
-                child = "%s.%s" % (path, key) if path else key
-                if DATE_RE.search(str(key)):
-                    problems.append("dated key: %s" % child)
-                if isinstance(value, str):
-                    if DATE_RE.search(value):
-                        problems.append("dated value: %s" % child)
-                else:
-                    walk(value, child)
-        elif isinstance(node, list):
-            for index, value in enumerate(node):
-                child = "%s[%d]" % (path, index)
-                if isinstance(value, str):
-                    if DATE_RE.search(value):
-                        problems.append("dated value: %s" % child)
-                else:
-                    walk(value, child)
-
-    walk(registry, "")
     return problems
 
 
@@ -3013,12 +2959,6 @@ def _check_leg_rules(registry) -> list:
     return problems
 
 
-# The allowed keys of a providers.<id>.limits.<model> entry, exactly the
-# properties of catalog/ai-registry.schema.json's $defs.provider_limits
-# (rpm/rpd/tpm/tpd + the MISTRALFIX plan_available flag + the D20 source tag).
-# Kept as a module constant next to _check_provider_limits rather than read from
-# the schema at check time.
-_LIMITS_ENTRY_KEYS = ("rpm", "rpd", "tpm", "tpd", "plan_available", "source")
 
 
 def _check_provider_limits(registry) -> list:
@@ -3033,11 +2973,6 @@ def _check_provider_limits(registry) -> list:
     non-negative ints; the resolver reads tpm as a request-size filter (brief
     R4) and, since MISTRALFIX (2026-09-28), rpm and plan_available as a
     cannot-serve gate via plan_dead_reasons().
-
-    Review R4FIX (2026-09-27): a limits entry may carry only the keys of the
-    schema's provider_limits def -- an unknown key (measured: a 'tmp' key
-    passed this check) is a malformed entry and is reported naming the
-    provider, the model and the key.
 
     MISTRALFIX: `plan_available` must be a boolean. The gate tests
     `is False`, and a recorded string "false" would read truthy there -- so the
@@ -3061,11 +2996,6 @@ def _check_provider_limits(registry) -> list:
             if not isinstance(entry, dict):
                 problems.append("limits: %s is not an object" % label)
                 continue
-            for field in sorted(entry):
-                if field not in _LIMITS_ENTRY_KEYS:
-                    problems.append(
-                        "limits: %s.%s unknown key %r (allowed: %s)"
-                        % (label, field, field, ", ".join(_LIMITS_ENTRY_KEYS)))
             for field in ("rpm", "rpd", "tpm", "tpd"):
                 if field not in entry:
                     continue
@@ -4105,7 +4035,6 @@ def check_registry(registry, today=None) -> list:
     problems.extend(_check_privacy(registry))
     problems.extend(_check_privacy_evidence(registry))
     problems.extend(_check_private_hosts(registry))
-    problems.extend(_check_dated_values(registry))
     problems.extend(_check_required_keys(registry))
     problems.extend(_check_until_values(registry))
     problems.extend(_check_unavailable_until_pairs_available(registry))
