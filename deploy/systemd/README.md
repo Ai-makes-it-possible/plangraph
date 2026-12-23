@@ -540,6 +540,10 @@ keeps the timer stopped and disabled. The release receipt and deployment scan
 report `owner_hold` after the timer is inactive and disabled. When the owner
 lifts the switch, host sync can enable scheduled dry observations.
 
+Keep both merge-close timers inactive and the merge-close marker present while
+rehearsing or installing the additive Keeper deployment schema. See the
+[native deployment schema procedure](../../docs/keeper-postgres.md#native-deployment-schema).
+
 ## Writer PostgreSQL test fixture
 
 The worker-only `plangraph-writer-test-postgres.service` owns the scratch

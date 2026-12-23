@@ -230,6 +230,9 @@ with closing(open_db(sys.argv[1], create=True)) as conn:
 #[path = "keeper_storage_schema/locking.rs"]
 mod locking;
 
+#[path = "keeper_storage_schema/deployment.rs"]
+mod deployment;
+
 /// Another record's escaped NUL does not break the feeder's attempt lookup on PostgreSQL.
 #[test]
 fn feeder_backoff_attempt_lookup_passes_an_escaped_nul() {
