@@ -4,7 +4,7 @@ use super::agent_view_projection::{complete, mark_stale, project, project_view};
 use super::agent_view_remote::{carry, configured_hosts, keep_hosts, local_run_hosts, Computer};
 use serde_json::{json, Value};
 use std::{
-    collections::{BTreeSet, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
@@ -39,6 +39,8 @@ struct Inventory<'a> {
     roster: Roster,
     agents: Vec<Value>,
     seen: HashSet<(Option<String>, Option<PathBuf>)>,
+    /// The row of each session that a launcher record lists.
+    launched: HashMap<String, usize>,
     failed: BTreeSet<(&'static str, &'static str)>,
     read: bool,
 }
@@ -92,10 +94,6 @@ impl Inventory<'_> {
         } else {
             ids
         };
-        if ids.iter().any(|id| self.seen.contains(id)) {
-            return;
-        }
-        self.seen.extend(ids);
         let runtime = match kind {
             Source::Run | Source::Session => "spawner-run",
             Source::ClaudeJob => "claude",
@@ -112,6 +110,19 @@ impl Inventory<'_> {
             (Life::Alive, _) => "running",
             _ => "unknown",
         });
+        let session = |key: &str| record[key].as_str();
+        if ids.iter().any(|id| self.seen.contains(id)) {
+            // One session is one row: the job's own state wins over its launcher's word.
+            let launched = session("sessionId").and_then(|id| self.launched.get(id));
+            if let (Source::ClaudeJob, Some(&at)) = (kind, launched) {
+                self.agents[at]["state"] = row["state"].take();
+            }
+            return;
+        }
+        self.seen.extend(ids);
+        if let (Source::Session, Some(id)) = (kind, session("session_id")) {
+            self.launched.insert(id.to_owned(), self.agents.len());
+        }
         self.agents.push(row);
     }
     fn lanes(&mut self, home: &Path) {
@@ -154,6 +165,7 @@ fn local(home: &Path, state: &Path, host: &str, now: f64) -> Value {
         roster,
         agents: vec![],
         seen: HashSet::new(),
+        launched: HashMap::new(),
         failed: BTreeSet::new(),
         read: false,
     };

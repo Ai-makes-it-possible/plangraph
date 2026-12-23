@@ -160,3 +160,99 @@ fn a_claude_job_is_listed_while_its_process_lives_whatever_its_state_says() {
     assert_eq!(listed(&data), pairs(&living), "{data}");
     cleanup(&home);
 }
+
+/// The names and states of the listed rows, in order of the names.
+#[cfg(target_os = "linux")]
+fn states(data: &Value) -> Vec<(String, String)> {
+    let mut rows: Vec<_> = data["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| [&row["name"], &row["state"]].map(|v| v.as_str().unwrap().to_owned()))
+        .map(|[name, state]| (name, state))
+        .collect();
+    rows.sort();
+    rows
+}
+
+#[cfg(target_os = "linux")]
+fn pairs(rows: &[(&str, &str)]) -> Vec<(String, String)> {
+    rows.iter()
+        .map(|(name, state)| (name.to_string(), state.to_string()))
+        .collect()
+}
+
+/// A process id may have passed to another process: only its start time says whose it is.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_living_process_id_proves_nothing_without_its_start_time() {
+    let home = fixture();
+    empty_sources(&home);
+    let mut other = Command::new("sleep").arg("30").spawn().unwrap();
+    let pid = other.id();
+    let mut workers = serde_json::Map::new();
+    for (kind, start) in [
+        ("missing", None),
+        ("empty", Some("")),
+        ("different", Some("1")),
+    ] {
+        for state in ["done", "working"] {
+            let id = format!("{kind}-{state}");
+            put(
+                &home,
+                &format!(".claude/jobs/{id}/state.json"),
+                json!({"state":state,"sessionId":format!("s-{id}"),"name":id}),
+            );
+            let mut worker = json!({"pid":pid});
+            if let Some(start) = start {
+                worker["procStart"] = json!(start);
+            }
+            workers.insert(id, worker);
+        }
+    }
+    put(
+        &home,
+        ".claude/daemon/roster.json",
+        json!({"workers":workers}),
+    );
+    let data = local(&home, &home.join("state"), "local", 0.0);
+    other.kill().unwrap();
+    other.wait().unwrap();
+    // As with no roster: what says it is over stays away, the rest is undecided. A different
+    // start time says that the recorded process is gone.
+    let undecided = [("empty-working", "unknown"), ("missing-working", "unknown")];
+    assert_eq!(states(&data), pairs(&undecided), "{data}");
+    cleanup(&home);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_launched_session_is_one_row_with_the_state_of_its_job() {
+    let home = fixture();
+    empty_sources(&home);
+    let own = std::process::id();
+    let start = pg_worker_core::run::group_unix::proc_start_time(Path::new("/proc"), own).unwrap();
+    let live = json!({"pid":own,"procStart":start.to_string()});
+    for (id, state) in [("between", "done"), ("asking", "blocked")] {
+        let session = format!("s-{id}");
+        put(
+            &home,
+            &format!("state/sessions/{id}.json"),
+            json!({"state":"running","session_id":session,"job_id":id,"name":id}),
+        );
+        put(
+            &home,
+            &format!(".claude/jobs/{id}/state.json"),
+            json!({"state":state,"sessionId":session,"name":"own name"}),
+        );
+    }
+    put(
+        &home,
+        ".claude/daemon/roster.json",
+        json!({"workers":{"between":live,"asking":live}}),
+    );
+    let data = local(&home, &home.join("state"), "local", 0.0);
+    let rows = [("asking", "blocked"), ("between", "waiting")];
+    assert_eq!(states(&data), pairs(&rows), "{data}");
+    cleanup(&home);
+}

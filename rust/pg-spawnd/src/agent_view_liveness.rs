@@ -72,7 +72,9 @@ impl Roster {
         }
     }
 
-    /// The fleet's one rule for a live background session (`row_is_live`).
+    /// The fleet's one rule for a live background session (`row_is_live`), on a worker that
+    /// records when its process started. Without that a living process id may belong to any
+    /// process, so it leaves the life undecided.
     #[cfg(target_os = "linux")]
     fn life(&self, job: Option<&str>, session: Option<&str>) -> Life {
         let Some(workers) = &self.0 else {
@@ -84,8 +86,20 @@ impl Roster {
             pg_worker_core::run::group_unix::proc_start_time(Path::new("/proc"), pid)
                 .map(|start| start.to_string())
         };
-        if pg_spawnd::session::row_is_live(&row, workers, &start_of) {
+        let started = workers
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(_, worker)| {
+                worker["procStart"]
+                    .as_str()
+                    .is_some_and(|start| !start.is_empty())
+            });
+        let started = Value::Object(started.map(|(id, w)| (id.clone(), w.clone())).collect());
+        if pg_spawnd::session::row_is_live(&row, &started, &start_of) {
             Life::Alive
+        } else if pg_spawnd::session::row_is_live(&row, workers, &start_of) {
+            Life::Unknown
         } else {
             Life::Dead
         }
