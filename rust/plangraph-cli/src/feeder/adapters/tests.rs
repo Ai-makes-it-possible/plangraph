@@ -532,3 +532,14 @@ fn a_local_fault_before_the_dispatch_is_a_failed_start() {
         assert_eq!(attempt["outcome"], "failure", "{url}: {attempt}");
     }
 }
+
+#[test]
+fn waiting_reviews_ignore_dead_runs_and_refuse_a_partial_listing() {
+    let snapshot = serde_json::json!({"items":[{"key":"p:A","state":"in_review"}]});
+    let run = |stale: bool| serde_json::json!({"role":"review","status":"running","item_key":"p:A","stale":stale});
+    let count = |rows: Vec<Value>| waiting_in(&snapshot, serde_json::json!({"runs":rows}));
+    assert_eq!(count(vec![run(false)]), Ok(0));
+    assert_eq!(count(vec![run(true)]), Ok(1));
+    let unreachable = serde_json::json!({"host":"h","status":"unknown"});
+    assert!(count(vec![run(false), unreachable]).is_err());
+}

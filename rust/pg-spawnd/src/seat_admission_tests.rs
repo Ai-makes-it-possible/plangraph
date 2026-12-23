@@ -765,6 +765,10 @@ fn evidence_that_expires_during_admission_takes_no_slot() {
                 1000.0
             }
         }
+        // The wait budget takes no wall-clock reading: only the first evidence check is fresh.
+        fn monotonic(&self) -> f64 {
+            0.0
+        }
         fn sleep(&mut self, _: Duration) {}
     }
     let state = tempfile::tempdir().unwrap();

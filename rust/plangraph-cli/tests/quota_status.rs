@@ -4,6 +4,7 @@ mod test_python;
 
 use std::path::Path;
 use std::process::{Command, Output};
+use std::time::{Duration, Instant};
 
 fn quota_status(db: &Path) -> Output {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -387,5 +388,30 @@ fn quota_export_and_push_publish_the_store_and_the_switched_on_native_rows() {
     assert_eq!(
         accounts(&worker.join(".config/plangraph/quota-facts.json")),
         ["db", "a"]
+    );
+}
+
+#[test]
+fn quota_export_gives_up_on_a_store_adapter_that_hangs() {
+    let dir = tempfile::tempdir().unwrap();
+    let adapter = dir.path().join("python");
+    pg_worker_core::executable_test_support::write_private_executable(
+        &adapter,
+        "#!/bin/sh\nexec sleep 60\n",
+    );
+    let began = Instant::now();
+    let out = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        .current_dir(dir.path())
+        .env("PLANGRAPH_ENV_FILE", dir.path().join("none.env"))
+        .env("PLANGRAPH_PYTHON", &adapter)
+        .args(["quota", "--export"])
+        .arg(dir.path().join("out.json"))
+        .output()
+        .unwrap();
+    assert!(!out.status.success(), "{}", streams(&out));
+    assert!(
+        began.elapsed() < Duration::from_secs(50),
+        "{}",
+        streams(&out)
     );
 }

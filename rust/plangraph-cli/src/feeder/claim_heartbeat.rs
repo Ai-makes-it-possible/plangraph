@@ -139,7 +139,10 @@ fn results<'a>(reply: &'a Value, chunk: &[&Claim]) -> Option<&'a Vec<Value>> {
         && rows.iter().zip(chunk).all(|(row, claim)| {
             row["key"] == claim.key.as_str()
                 && (row["error"].is_string()
-                    || (row["epoch"] == claim.epoch && row["lease_until"].is_string()))
+                    || (row["epoch"] == claim.epoch
+                        && row["lease_until"]
+                            .as_str()
+                            .is_some_and(|text| DateTime::parse_from_rfc3339(text).is_ok())))
         }))
     .then_some(rows)
 }

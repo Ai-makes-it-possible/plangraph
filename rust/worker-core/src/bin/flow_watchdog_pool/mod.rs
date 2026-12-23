@@ -32,9 +32,9 @@ struct Window {
 }
 
 impl Window {
-    /// Used and pace share, unknown once the window has reset.
+    /// Used and pace share, unknown without a reset time that still lies ahead.
     fn reading(&self, now: u64) -> Option<(f64, f64)> {
-        let open = self.reset_at.is_none_or(|at| at > now as f64);
+        let open = self.reset_at.is_some_and(|at| at > now as f64);
         self.used_pct.zip(self.pace_pct).filter(|_| open)
     }
 
@@ -53,10 +53,7 @@ pub(super) struct Tick<'a> {
 impl<'a> Tick<'a> {
     /// `block` is `None` when the snapshot is invalid or carries no pool block.
     pub(super) fn new(block: Option<&'a Block>) -> Self {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
+        let now = unix_now();
         let findings = block.map_or_else(Vec::new, |block| block.findings(now));
         Self {
             block,
@@ -70,6 +67,13 @@ impl<'a> Tick<'a> {
         line.starts_with("pool-use ")
             && self.block.is_none_or(|block| block.retains(line, self.now))
     }
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
 }
 
 pub(super) struct Finding {
@@ -140,20 +144,21 @@ pub(super) fn offer(event: &str) -> bool {
         let mut input = tempfile::tempfile()?;
         input.write_all(event.as_bytes())?;
         input.rewind()?;
-        let output = host_command::capture_with_stdin(
+        let status = host_command::status_until(
             Command::new(program).args(args).stdin(input),
             Instant::now() + START_LIMIT,
         )?;
-        Ok(output.status.success())
+        Ok(status.success())
     };
     run().unwrap_or(false)
 }
 
 /// Offer each active finding to the start program until it accepts it once. `active` holds the
-/// alert keys of this tick; a key that recovered may start again later.
+/// alert keys of this tick; a key that recovered may start again later. The alert deliveries and
+/// earlier offers take time, so each finding must still hold when its own offer is made.
 pub(super) fn start(
     dir: &Path,
-    findings: &[Finding],
+    tick: &Tick,
     active: &str,
     deliver: impl Fn(&str) -> bool,
 ) -> std::io::Result<()> {
@@ -167,8 +172,15 @@ pub(super) fn start(
         .lines()
         .filter(|key| active.lines().any(|line| line == *key))
         .collect();
-    for finding in findings {
-        if !started.contains(&finding.key.as_str()) && deliver(&finding.event.to_string()) {
+    let holds = |key: &str| {
+        tick.block
+            .is_some_and(|block| block.findings(unix_now()).iter().any(|f| f.key == key))
+    };
+    for finding in &tick.findings {
+        if !started.contains(&finding.key.as_str())
+            && holds(&finding.key)
+            && deliver(&finding.event.to_string())
+        {
             started.push(&finding.key);
         }
     }

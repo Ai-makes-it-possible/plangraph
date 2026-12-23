@@ -436,7 +436,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     // Last, so a slow start program holds up no alert delivery.
-    pool::start(dir, &pool_tick.findings, &active, pool::offer)?;
+    pool::start(dir, &pool_tick, &active, pool::offer)?;
     validated.map(|_| ())
 }
 

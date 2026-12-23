@@ -102,6 +102,18 @@ pub(crate) fn waiting_reviews(env: &Env, repo: &Path, snapshot: &Value) -> Resul
         return Err("keeper snapshot has no items".into());
     }
     let listing = output_within(spawner_listing(env, repo), Duration::from_secs(60))?;
+    waiting_in(snapshot, listing)
+}
+
+/// The count of one listing. A listing that misses a host's runs gives none, and a stale row is a
+/// dead process that holds no review.
+fn waiting_in(snapshot: &Value, mut listing: Value) -> Result<usize, String> {
+    if let Some(rows) = listing.get_mut("runs").and_then(Value::as_array_mut) {
+        if rows.iter().any(|row| row["status"] == "unknown") {
+            return Err("a host did not list all of its runs".into());
+        }
+        rows.retain(|row| row["stale"] != true);
+    }
     let runs = super::sources::read_runs(&listing)?;
     Ok(super::pool::ready_reviews(snapshot, &runs))
 }

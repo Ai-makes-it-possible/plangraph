@@ -93,3 +93,8 @@ settle as capacity; every other known end, a quota stop inside a run included, i
 a failure. A later tick settles from the spawner inventory once the run, or the
 last child it handed off to, has ended with no surviving process. An attempt whose
 outcome cannot be proven stays reserved until a router release.
+
+## Waiting reviews
+
+The flow snapshot counts waiting reviews from the spawner listing through the feeder adapters. The
+rules for stale runs and unlisted hosts are in [flow watchdog](flow-watchdog.md), "Pool use".

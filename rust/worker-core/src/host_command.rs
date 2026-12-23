@@ -192,6 +192,23 @@ pub fn capture_with_stdin(command: &mut Command, deadline: Instant) -> io::Resul
     capture_with_environment_until(command, deadline)
 }
 
+/// Run one command for its exit status alone, with its output discarded. Its process group is
+/// stopped only when it misses the deadline, so a worker it started lives on.
+pub fn status_until(
+    command: &mut Command,
+    deadline: Instant,
+) -> io::Result<std::process::ExitStatus> {
+    command.stdout(Stdio::null()).stderr(Stdio::null());
+    run_bounded(
+        command,
+        None,
+        Some((deadline, deadline)),
+        &mut false,
+        true,
+        Ok,
+    )
+}
+
 /// Preserve caller stdin and stream both output channels until the command ends.
 pub fn stream_until(
     command: &mut Command,

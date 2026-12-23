@@ -214,6 +214,7 @@ fn claim_heartbeat_never_reports_an_unusable_reply_as_renewed() {
         json!({"key":"p:A"}),
         json!({"key":"p:A","epoch":1}),
         json!({"key":"p:A","epoch":2,"lease_until":LEASE}),
+        json!({"key":"p:A","epoch":1,"lease_until":""}),
     ] {
         let mut keeper = Fake::new(vec![claim("p:A", 1, "plan-order", LEASE)]);
         keeper.answer = Some(json!([row]));
