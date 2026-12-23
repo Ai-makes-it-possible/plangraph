@@ -123,30 +123,29 @@ The checker treats a code fence in a list item as a code block when reading head
 
 ### The ready pair and late notes
 
-A ready marker that names a snapshot (`<stem>.ready-snapshot.md`), or has `v: 2`, commits a restart
-to the whole pair: both files, each at its recorded SHA-256. A marker without snapshots uses the
-originals, both at their hashes. A missing, changed or partial pair starts nothing and leaves the
-predecessor, even while the originals still match. Intact snapshots are enough when the originals
-are gone. The direct successor, the restart and the watchdog use the same check:
+A restart takes the newest card of the role. Where a ready marker that names a snapshot
+(`<stem>.ready-snapshot.md`), or has `v: 2`, is about that card, the restart uses the whole pair,
+both files at their recorded SHA-256, or starts nothing, even while the originals still match.
+Intact snapshots are enough when the originals are gone. A watchdog asks the same check with:
 
 ```
 pg-spawnd session-lifecycle ready-verify --marker FILE --json
 ```
 
 It prints `handoff`, `card`, `ready_marker_sha256` and, when there are notes, `late_notes`, and
-fails before anything is started when the pair does not hold. The watchdog's service sets
-`PLANGRAPH_READY_VERIFY_BIN` to the installed `pg-spawnd`; a watchdog appends the arguments above.
+exits 1 when the pair does not hold. The watchdog's service sets `PLANGRAPH_READY_VERIFY_BIN` to
+the installed `pg-spawnd`; a watchdog appends the arguments above.
 
-Before the successor step retires the predecessor it also runs `handoff-check <card> --children`
-on the verified card, so a child or subagent that appeared after `ready` keeps the predecessor.
+The successor step of `ready` checks the handoff alone before it calls the launcher. The launcher's
+restart then applies the pair check above, to the marker of the session in the role's launch record.
 
-When the session changed its handoff or card after `ready`, the changed lines are written to
-`<stem>.late-notes.md` next to the original handoff (`+` new, `-` gone, secret-shaped text
-withheld), and that file is removed when nothing changed. Its first line is
+When the session changed its handoff or card after `ready`, the restart and `ready-verify` write
+the changed lines to `<stem>.late-notes.md` next to the original handoff (`+` new, `-` gone,
+secret-shaped text withheld) and remove that file when nothing changed. A write that fails is a
+warning, not a refusal. The first line of the file is
 `ready_marker_sha256: <hash of the marker's bytes>`. `plangraph resume-digest --role <role>` shows
 it under `== Late notes after ready` (at most 40 lines) only while a marker with that hash exists
-and its pair still verifies, so notes of an earlier `ready` are not shown. When the successor step
-cannot write the notes it starts nothing; the next restart tries again, and warns if it still cannot.
+and its pair still verifies, so notes of an earlier `ready` are not shown.
 
 ## Controller startup and shutdown
 
@@ -178,10 +177,12 @@ are preserved when paths contain spaces.
 
 ## Restart prompt
 
-A restarted session gets exactly one restart line, `Restart from handoff <path>. Run
+A restarted session gets one restart line, `Restart from handoff <path>. Run
 `plangraph resume-digest --role <role>` first.`, a blank line and the body of the source prompt.
 Every leading blank line, earlier restart line and generated `Model:`/`Effort:`/`Caps:` preamble
-behind such a line is removed; from the first other line on, the text is kept as it is.
+behind such a line is removed; from the first other line on, the text is kept. The launcher and the
+successor, boot and stalled-session starts share this renderer. Those starts use an empty body when
+the source prompt cannot be read.
 
 ```
 pg-spawnd session-lifecycle restart-prompt --role ROLE --handoff PATH [--original PATH | --minimal] --output PATH
@@ -205,10 +206,12 @@ the file's time; without a card every message is listed. A message from before t
 when no turn took it: it did not reach the input of a turn that began an answer afterwards.
 
 The predecessor is the newest numbered session of the role in the launch records that is older than
-the one asking. While it still runs (the successor step stops it once the successor has answered),
-the digest waits up to 30 seconds so that what reaches it until then is read, and says so when it
-did not stop. When it never answered (a start that was given up), the session before it is read
-too, up to five. Transcripts are only read. The `enqueue` rows of the transcript are the messages.
-The part is limited to 64 KiB, filled from the newest message, and then says how many earlier ones
+the one asking. While it still runs on this computer (the successor step stops it once the successor
+has answered), the digest waits up to 30 seconds so that what reaches it until then is read, and
+says so when it did not stop. It does not wait when the asking session is not yet in the launch
+records, or the session list or daemon roster cannot be read; run the digest again in that case.
+When the predecessor never answered (a start that was given up), the session before it is read too,
+up to five. Transcripts are only read. The `enqueue` rows of the transcript are the messages. The
+part is limited to 64 KiB, filled from the newest message, and then says how many earlier ones
 there are and in which file. When there is no predecessor, or its transcript is not on this
 computer, a note says so.

@@ -56,49 +56,7 @@ fn ready_fixture_uses_the_checkout_template_without_a_host_plangraph() {
         .is_file());
 }
 
-/// The guard finds the installed checker on PATH with no router data checkout: a refused card
-/// leaves no marker, a passing one writes it.
-#[cfg(unix)]
-#[test]
-fn the_ready_step_uses_the_installed_native_checker() {
-    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let fixture = tempfile::tempdir().unwrap();
-    let dir = fixture.path().canonicalize().unwrap();
-    let bin = dir.join("bin");
-    fs::create_dir_all(&bin).unwrap();
-    std::os::unix::fs::symlink(
-        env!("CARGO_BIN_EXE_handoff-check"),
-        bin.join("handoff-check"),
-    )
-    .unwrap();
-    let handoff = dir.join("handoff.md");
-    fs::write(&handoff, plangraph_cli_template()).unwrap();
-    let ready = || guard_ready(&repo, &dir);
-    let marker = dir.join("state/autoos/ctx-guard/fixture.ready.json");
-
-    fs::write(dir.join("handoff.card.md"), "# worker card\n").unwrap();
-    let refused = ready();
-    let stderr = String::from_utf8_lossy(&refused.stderr);
-    assert!(!refused.status.success(), "{stderr}");
-    assert!(stderr.contains("missing heading \"## Goal\""), "{stderr}");
-    assert!(!marker.exists());
-
-    fs::write(dir.join("handoff.card.md"), GOOD_CARD).unwrap();
-    let accepted = ready();
-    assert!(
-        accepted.status.success(),
-        "{}",
-        String::from_utf8_lossy(&accepted.stderr)
-    );
-    let record: serde_json::Value = serde_json::from_slice(&fs::read(marker).unwrap()).unwrap();
-    assert_eq!(record["v"], 2, "{record}");
-    assert!(record["card_sha256"].is_string(), "{record}");
-}
-
-#[cfg(unix)]
-const GOOD_CARD: &str = "# L1 card · build-L1-0002 · 2026-10-31T05:10Z\n## Goal\n- x\n## Keeper\n- none\n## Done\n- none\n## In flight\n- none\n## Planned\n- none\n## Open\n- none\n## Traps\n- none\n## Drill-down\n- none\n";
-
-/// The guard's `ready` step for `handoff.md` of `dir`, with the checker of `dir/bin`.
+/// The guard's `ready` step for `handoff.md` of `dir`, with a card checker that accepts.
 #[cfg(unix)]
 fn guard_ready(repo: &Path, dir: &Path) -> std::process::Output {
     test_python::command()
@@ -106,14 +64,14 @@ fn guard_ready(repo: &Path, dir: &Path) -> std::process::Output {
         .arg("ready")
         .arg(dir.join("handoff.md"))
         .current_dir(dir)
-        .env("PATH", dir.join("bin"))
+        .env("PATH", dir)
         .env("HOME", dir)
         .env("XDG_STATE_HOME", dir.join("state"))
         .env("ROUTING_STATE_DIR", dir.join("routing"))
         .env("CLAUDE_CODE_SESSION_ID", "fixture")
         .env("AUTOOS_READY_KICK", "0")
         .env_remove("AUTOOS_CTX_STATE")
-        .env_remove("AUTOOS_HANDOFF_CHECK")
+        .env("AUTOOS_HANDOFF_CHECK", "/bin/true")
         .env_remove("AUTOOS_HANDOFF_FORM_CHECK")
         .output()
         .unwrap()
@@ -128,17 +86,11 @@ fn ready_snapshot_pair_replays_through_native_digest() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let fixture = tempfile::tempdir().unwrap();
     let dir = fixture.path().canonicalize().unwrap();
-    fs::create_dir_all(dir.join("bin")).unwrap();
-    std::os::unix::fs::symlink(
-        env!("CARGO_BIN_EXE_handoff-check"),
-        dir.join("bin/handoff-check"),
-    )
-    .unwrap();
     let handoff = dir.join("handoff.md");
     let original = String::from_utf8(plangraph_cli_template()).unwrap();
     let ready = |handoff_text: &str| {
         fs::write(&handoff, handoff_text).unwrap();
-        fs::write(dir.join("handoff.card.md"), GOOD_CARD).unwrap();
+        fs::write(dir.join("handoff.card.md"), "# worker card\n").unwrap();
         let out = guard_ready(&repo, &dir);
         assert!(out.status.success(), "{out:?}");
         Marker::read(&dir.join("state/autoos/ctx-guard/fixture.ready.json")).unwrap()

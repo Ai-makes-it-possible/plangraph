@@ -1,12 +1,17 @@
 //! Whether the process or unit behind an inventory record is alive now.
 use pg_worker_core::{
     run::record::is_terminal_status,
-    session_live::{exited, record_life},
+    slots::{GroupLiveness, GroupState, ProcessState},
 };
 use serde_json::Value;
 use std::{fs, io, path::Path};
 
-pub(super) use pg_worker_core::session_live::Life;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Life {
+    Alive,
+    Dead,
+    Unknown,
+}
 
 #[derive(Clone, Copy)]
 pub(super) enum Source {
@@ -41,6 +46,17 @@ fn workers(path: &Path) -> io::Result<Value> {
         .filter(|workers| workers.is_object())
         .map(Value::take)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "expected a worker map"))
+}
+
+/// A process that has exited is over even while nobody has reaped it.
+fn exited(pid: u32) -> bool {
+    #[cfg(unix)]
+    return pg_spawnd::unix_process::pid_gone(pid, None);
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        false
+    }
 }
 
 impl Roster {
@@ -81,12 +97,71 @@ impl Roster {
     }
 }
 
+fn host_probe() -> Option<Box<dyn GroupLiveness>> {
+    #[cfg(target_os = "linux")]
+    return Some(Box::new(pg_worker_core::slots::LinuxLiveness::host()));
+    #[cfg(windows)]
+    return Some(Box::new(pg_worker_core::slots::JobLiveness));
+    #[cfg(not(any(target_os = "linux", windows)))]
+    None
+}
+
+/// Any live identity or group member proves life; death needs every probe to prove it.
+fn recorded(record: &Value) -> Life {
+    let Some(probe) = host_probe() else {
+        return Life::Unknown;
+    };
+    let (mut dead, mut unknown) = (false, false);
+    if let Some(group) = record["proc"]["group"].as_str() {
+        match probe.group_state(group) {
+            GroupState::Live(_) => return Life::Alive,
+            GroupState::Empty | GroupState::Gone => dead = true,
+            GroupState::Unknown => unknown = true,
+        }
+    }
+    for (identity, pid, start) in [
+        (&record["proc"], "pid", "start_time"),
+        (record, "pid", "pid_start"),
+        (record, "supervisor_pid", "supervisor_pid_start"),
+        (&record["external_owner"], "pid", "start"),
+        (&record["external_child"], "pid", "start"),
+    ] {
+        let Some(pid) = identity[pid]
+            .as_u64()
+            .and_then(|pid| u32::try_from(pid).ok())
+            .filter(|pid| *pid > 0)
+        else {
+            continue;
+        };
+        let life = match identity[start].as_u64() {
+            _ if exited(pid) => Life::Dead,
+            Some(start) => match probe.process_state(pid, start) {
+                ProcessState::Alive => Life::Alive,
+                ProcessState::Dead => Life::Dead,
+                ProcessState::Unknown => Life::Unknown,
+            },
+            // Without its start time a process is only ever proven gone, never alive.
+            None => Life::Unknown,
+        };
+        match life {
+            Life::Alive => return Life::Alive,
+            Life::Dead => dead = true,
+            Life::Unknown => unknown = true,
+        }
+    }
+    if dead && !unknown {
+        Life::Dead
+    } else {
+        Life::Unknown
+    }
+}
+
 pub(super) fn life(source: Source, record: &Value, job: Option<&str>, roster: &Roster) -> Life {
     match source {
-        Source::Run | Source::Lane => record_life(record, &exited),
+        Source::Run | Source::Lane => recorded(record),
         Source::Session => match record["session_id"].as_str() {
             Some(session) => roster.life(record["job_id"].as_str(), Some(session)),
-            None => record_life(record, &exited),
+            None => recorded(record),
         },
         Source::ClaudeJob => match record["state"].as_str() {
             Some("working" | "blocked") => roster.life(job, record["sessionId"].as_str()),

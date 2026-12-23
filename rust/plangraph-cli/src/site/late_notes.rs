@@ -3,7 +3,7 @@
 //! the role's newest launch record. Notes are shown only for the ready marker they name,
 //! after its pair has been verified again.
 
-use crate::handoff_check::scrub;
+use super::predecessor::scrub;
 use pg_worker_core::{
     ready_pair::{guard_dir, sidecar_of, verify, Marker, SIDECAR_KEY},
     session_live::newest_launch_record,

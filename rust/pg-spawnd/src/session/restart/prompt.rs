@@ -4,7 +4,6 @@
 
 use crate::session::paths::shell_quote;
 use pg_worker_core::run::record_io::atomic_write_private_in_existing_dir;
-use serde_json::Value;
 use std::{fs, io, path::Path};
 
 /// How every restart directive line starts.
@@ -26,22 +25,6 @@ pub(crate) fn directive(role: &str, handoff: &Path) -> String {
 /// The directive, a blank line and the body of `original`.
 pub(crate) fn render(role: &str, handoff: &Path, original: &str) -> String {
     format!("{}\n\n{}", directive(role, handoff), body(original))
-}
-
-/// The prompt a restart starts from: the body of the launch spec's prompt file behind the
-/// one restart line naming `handoff`. A spec without a prompt file, or a `minimal` launch,
-/// has the line alone; a named file that cannot be read is an error.
-pub(super) fn for_launch(
-    role: &str,
-    spec: &Value,
-    handoff: &Path,
-    minimal: bool,
-) -> Result<String, String> {
-    let original = match spec["prompt_file"].as_str().filter(|_| !minimal) {
-        Some(path) => read_original(path)?,
-        None => String::new(),
-    };
-    Ok(render(role, handoff, &original))
 }
 
 fn read_original(path: &str) -> Result<String, String> {

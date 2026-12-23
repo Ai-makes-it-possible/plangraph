@@ -165,24 +165,6 @@ pub fn write_executable(path: &Path, bytes: &[u8]) -> io::Result<()> {
     publish_executable_with(path, |file| file.write_all(bytes))
 }
 
-/// As `publish_executable_with`, over a link that the caller has identified as replaceable.
-pub(crate) fn publish_executable_over_link(
-    path: &Path,
-    write: impl FnOnce(&mut File) -> io::Result<()>,
-) -> io::Result<()> {
-    stage_replacement(path, |file| {
-        write(file)?;
-        #[cfg(unix)]
-        {
-            set_executable(file)
-        }
-        #[cfg(not(unix))]
-        {
-            Ok(())
-        }
-    })
-}
-
 /// Stream an executable into a staging file, then replace the destination directory entry.
 pub(crate) fn publish_executable_with(
     path: &Path,

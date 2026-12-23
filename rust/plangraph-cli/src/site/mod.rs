@@ -2,13 +2,14 @@
 //! (`config`): `host-run`, `keeper --as`, `resume-digest --role` and `doctor site`.
 //! Every run appends one JSON line to `<state>/site-commands.jsonl` (command, outcome,
 //! counts; never config values or arguments).
-pub mod carried;
+mod carried;
 pub mod check;
 pub mod config;
 pub mod host_profile;
 pub mod host_run;
 pub mod keeper_as;
 pub mod late_notes;
+mod predecessor;
 pub mod resume;
 pub mod resume_git;
 
@@ -333,11 +334,10 @@ fn resume_cli(home: &Path, cfg: &SiteConfig, args: &[String]) -> Result<i32, Str
         lines.push("== Waits".into());
         lines.extend(crate::watchers::digest(job).map_err(|e| e.to_string())?);
     }
-    let places = crate::handoff_check::Places::from_env(home);
-    // Late notes and child status quote other sessions' text: it raises no flag.
+    let places = predecessor::Places::from_env(home);
+    // Late notes quote another session's text: they raise no flag.
     let quoted = lines.len();
     lines.extend(late_notes::section(&places.routing, home, &a.role));
-    lines.extend(crate::handoff_check::children_section(home, &a.role));
     let quoted = quoted..lines.len();
     lines.push("== Oversight".into());
     match crate::oversight::open_inbox(home, now.timestamp()) {

@@ -106,8 +106,6 @@ fn main() {
     println!("fleet-launch fixture parent_session_is_recorded passed");
     parent::invalid_parent_is_not_recorded(&rust);
     println!("fleet-launch fixture invalid_parent_is_not_recorded passed");
-    parent::two_children_of_one_role_keep_their_records(&rust);
-    println!("fleet-launch fixture two_children_of_one_role_keep_their_records passed");
     interrupted::check(&rust);
     interrupted::check_counter(&rust, false);
     interrupted::check_counter(&rust, true);

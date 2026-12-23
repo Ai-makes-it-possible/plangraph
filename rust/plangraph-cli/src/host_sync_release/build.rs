@@ -130,7 +130,7 @@ pub(super) fn publish(
     let mut input = fs::File::open(source)?;
     let mut digest = Sha256::new();
     let mut installed_digest = String::new();
-    let write = |staged: &mut fs::File| {
+    atomic::publish_executable_with(destination, |staged| {
         let mut buffer = [0; 64 * 1024];
         loop {
             let count = input.read(&mut buffer)?;
@@ -149,13 +149,7 @@ pub(super) fn publish(
             )));
         }
         Ok(())
-    };
-    // The router checkout's checker was installed as a link where the release now publishes.
-    if crate::host_sync::checker::router_link(destination).is_some() {
-        atomic::publish_executable_over_link(destination, write)?;
-    } else {
-        atomic::publish_executable_with(destination, write)?;
-    }
+    })?;
     if !is_executable(destination) {
         return Err(io::Error::other(format!(
             "{} is not executable",

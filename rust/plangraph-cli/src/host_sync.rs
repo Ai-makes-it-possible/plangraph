@@ -6,8 +6,6 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-#[path = "host_sync_checker.rs"]
-pub(crate) mod checker;
 #[path = "host_sync_profile.rs"]
 pub(crate) mod host_profile;
 #[path = "host_sync_test_postgres.rs"]
@@ -166,26 +164,20 @@ pub fn sync(options: &Options, env: &Env) -> (i32, Vec<String>) {
     let mut lines = Vec::with_capacity(FLEET_TOOLS.len());
     lines.push(muse_check(env.path.as_deref(), env.home.as_deref()));
     let mut missing = Vec::new();
-    let mut refused = false;
+    let mut policy_failed = false;
 
     for (name, result) in policy::sync_launch_config(options, env) {
         match result {
             Ok(line) => lines.push(line),
             Err(error) => {
-                refused = true;
+                policy_failed = true;
                 lines.push(format!("FAIL {name}: {error}"));
             }
         }
     }
 
     for tool in FLEET_TOOLS {
-        let native = (tool == checker::CHECKER)
-            .then(|| checker::native(options, env))
-            .flatten();
-        if let Some(row) = native {
-            refused |= row.is_err();
-            lines.push(row.unwrap_or_else(|reason| format!("FAIL {tool}: {reason}")));
-        } else if let Some(resolved) = resolve_on_path(tool, env.path.as_deref()) {
+        if let Some(resolved) = resolve_on_path(tool, env.path.as_deref()) {
             lines.push(format!("OK {tool}: {}", resolved.display()));
         } else {
             missing.push(tool);
@@ -193,7 +185,7 @@ pub fn sync(options: &Options, env: &Env) -> (i32, Vec<String>) {
     }
 
     if missing.is_empty() {
-        return (i32::from(refused), lines);
+        return (i32::from(policy_failed), lines);
     }
 
     let bin_dir = match resolve_bin_dir(options, env) {
@@ -237,7 +229,7 @@ pub fn sync(options: &Options, env: &Env) -> (i32, Vec<String>) {
         }
     }
 
-    (i32::from(failed || refused), lines)
+    (i32::from(failed || policy_failed), lines)
 }
 
 /// Report the Muse installation using the same lookup as the spawner.

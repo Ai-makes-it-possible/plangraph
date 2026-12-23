@@ -286,30 +286,6 @@ fn a_future_dated_attended_marker_counts_as_attended_for_a_stop_and_stays() {
     assert!(marker.exists());
 }
 
-#[cfg(unix)]
-#[test]
-fn an_edit_after_ready_reaches_the_late_notes() {
-    let dir = tempfile::tempdir().unwrap();
-    let marker = setup(dir.path());
-    let work = dir.path().join("work");
-    let edited = "snapshot body\nthe release failed, roll it back\n";
-    fs::write(work.join("h.md"), edited).unwrap();
-    let host = Fake::new(
-        vec![row(OLD, "routing-0001", Some("working"), 1)],
-        vec![NEW1],
-        vec![],
-    );
-    assert_eq!(
-        successor::run(&host, &ctx(dir.path()), &marker),
-        Outcome::Started(NEW1.to_owned())
-    );
-    let notes = fs::read_to_string(work.join("h.late-notes.md")).unwrap();
-    assert!(
-        notes.contains("+ the release failed, roll it back"),
-        "{notes}"
-    );
-}
-
 #[test]
 fn restart_prompt_restarts_twice_without_stacking_legacy_lines() {
     let dir = tempfile::tempdir().unwrap();

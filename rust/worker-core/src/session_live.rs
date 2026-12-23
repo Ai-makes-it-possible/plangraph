@@ -1,7 +1,6 @@
-//! Whether the process behind a session row or a run record is alive: the one rule that the
-//! restart lifecycle, the agent inventory and the handoff checker share.
+//! What the restart lifecycle and `resume-digest` both decide about sessions: whether a
+//! session row is live, and which launch record of a role is the newest.
 
-use crate::slots::{GroupLiveness, GroupState, ProcessState};
 use serde_json::Value;
 
 /// One definition of "this `claude agents --json` row is a live session" (the fleet's
@@ -61,43 +60,6 @@ pub fn exited_stat(stat: &str) -> bool {
         .is_some_and(|state| matches!(state, "Z" | "X"))
 }
 
-/// Prove that a positive PID exited (a zombie has) or, on Linux, belongs to another process.
-#[cfg(unix)]
-pub fn pid_gone(pid: u32, expected_start: Option<u64>) -> bool {
-    let Ok(pid) = i32::try_from(pid) else {
-        return false;
-    };
-    if pid == 0 {
-        return false;
-    }
-    #[cfg(target_os = "linux")]
-    match std::fs::read_to_string(format!("/proc/{pid}/stat")) {
-        Ok(stat) => {
-            return crate::run::group_unix::parse_stat(&stat).is_some_and(|(state, _, start)| {
-                matches!(state, 'Z' | 'X') || expected_start.is_some_and(|want| start != want)
-            });
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(_) => return false,
-    }
-    #[cfg(not(target_os = "linux"))]
-    let _ = expected_start;
-    // SAFETY: signal zero only probes existence of this positive PID.
-    (unsafe { libc::kill(pid, 0) } == -1)
-        && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
-}
-
-/// A process that has exited is over even while nobody has reaped it.
-pub fn exited(pid: u32) -> bool {
-    #[cfg(unix)]
-    return pid_gone(pid, None);
-    #[cfg(not(unix))]
-    {
-        let _ = pid;
-        false
-    }
-}
-
 /// A role's launch record, or its `.pending.json` twin when that is the later launch: ordered
 /// by the record's own `seq`, then `ts` (the pending one wins a tie); by file time only when
 /// either record carries neither. A start that no one promoted yet is still the newest launch.
@@ -127,96 +89,4 @@ pub fn newest_launch_record(
 pub fn start_time_of(stat: &str) -> Option<String> {
     let (_, after_name) = stat.rsplit_once(')')?;
     after_name.split_whitespace().nth(19).map(str::to_owned)
-}
-
-/// What the recorded identities of a run prove about it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Life {
-    Alive,
-    Dead,
-    Unknown,
-}
-
-/// The process probe of this platform, when it has one.
-fn host_probe() -> Option<Box<dyn GroupLiveness>> {
-    #[cfg(target_os = "linux")]
-    return Some(Box::new(crate::slots::LinuxLiveness::host()));
-    #[cfg(windows)]
-    return Some(Box::new(crate::slots::JobLiveness));
-    #[cfg(not(any(target_os = "linux", windows)))]
-    None
-}
-
-/// Any live identity or group member of a run record proves life; death needs every probe to
-/// prove it. Only for records whose processes run on this computer. `exited` says whether a
-/// process is over although its parent has not reaped it.
-pub fn record_life(record: &Value, exited: &dyn Fn(u32) -> bool) -> Life {
-    let Some(probe) = host_probe() else {
-        return Life::Unknown;
-    };
-    let group = record["proc"]["group"]
-        .as_str()
-        .map(|group| match probe.group_state(group) {
-            GroupState::Live(_) => Life::Alive,
-            GroupState::Empty | GroupState::Gone => Life::Dead,
-            GroupState::Unknown => Life::Unknown,
-        });
-    identities_life(
-        record,
-        group,
-        exited,
-        &|pid, start| match probe.process_state(pid, start) {
-            ProcessState::Alive => Life::Alive,
-            ProcessState::Dead => Life::Dead,
-            ProcessState::Unknown => Life::Unknown,
-        },
-    )
-}
-
-/// `record_life` with what was observed of the group and of each process, so a record of
-/// another computer is judged by the same identities.
-pub fn identities_life(
-    record: &Value,
-    group: Option<Life>,
-    exited: &dyn Fn(u32) -> bool,
-    process: &dyn Fn(u32, u64) -> Life,
-) -> Life {
-    let (mut dead, mut unknown) = (false, false);
-    match group {
-        Some(Life::Alive) => return Life::Alive,
-        Some(Life::Dead) => dead = true,
-        Some(Life::Unknown) => unknown = true,
-        None => {}
-    }
-    for (identity, pid, start) in [
-        (&record["proc"], "pid", "start_time"),
-        (record, "pid", "pid_start"),
-        (record, "supervisor_pid", "supervisor_pid_start"),
-        (&record["external_owner"], "pid", "start"),
-        (&record["external_child"], "pid", "start"),
-    ] {
-        let Some(pid) = identity[pid]
-            .as_u64()
-            .and_then(|pid| u32::try_from(pid).ok())
-            .filter(|pid| *pid > 0)
-        else {
-            continue;
-        };
-        let life = match identity[start].as_u64() {
-            _ if exited(pid) => Life::Dead,
-            Some(start) => process(pid, start),
-            // Without its start time a process is only ever proven gone, never alive.
-            None => Life::Unknown,
-        };
-        match life {
-            Life::Alive => return Life::Alive,
-            Life::Dead => dead = true,
-            Life::Unknown => unknown = true,
-        }
-    }
-    if dead && !unknown {
-        Life::Dead
-    } else {
-        Life::Unknown
-    }
 }

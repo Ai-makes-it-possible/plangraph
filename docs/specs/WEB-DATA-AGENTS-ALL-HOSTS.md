@@ -39,7 +39,7 @@ E1. `rust/pg-spawnd/src/agent_view.rs::local` collects one host. E2. `rust/pg-sp
 
 ## Reuse
 
-`rust/worker-core/src/slots/liveness.rs::GroupLiveness` and its Linux and Windows probes; `rust/pg-spawnd/src/session/restart/lifecycle.rs::row_is_live`; `rust/worker-core/src/run/record.rs::is_terminal_status`; `rust/worker-core/src/run/review_signal.rs::is_origin_copy`; the existing `remote` SSH collection. The record and session-row checks now live in `rust/worker-core/src/session_live.rs` (`record_life`, `row_is_live`), shared with the handoff card check.
+`rust/worker-core/src/slots/liveness.rs::GroupLiveness` and its Linux and Windows probes; `rust/pg-spawnd/src/session/restart/lifecycle.rs::row_is_live`; `rust/worker-core/src/run/record.rs::is_terminal_status`; `rust/worker-core/src/run/review_signal.rs::is_origin_copy`; the existing `remote` SSH collection.
 
 ## Tests
 

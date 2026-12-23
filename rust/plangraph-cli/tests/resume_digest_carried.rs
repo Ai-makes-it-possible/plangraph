@@ -2,11 +2,56 @@
 //! and before it what no turn took.
 #![cfg(unix)]
 
-#[path = "support/handoff_card.rs"]
-mod handoff_card;
-
-use handoff_card::Home;
 use serde_json::{json, Value};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+/// An isolated home with its own routing state and transcripts.
+struct Home {
+    root: tempfile::TempDir,
+}
+
+impl Home {
+    fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join("home")).unwrap();
+        fs::create_dir_all(root.path().join("bin")).unwrap();
+        Self { root }
+    }
+
+    fn path(&self, relative: &str) -> PathBuf {
+        self.root.path().join(relative)
+    }
+
+    fn write(&self, relative: &str, text: &str) -> PathBuf {
+        let path = self.path(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, text).unwrap();
+        path
+    }
+
+    /// An executable at `relative`, published by the shared fixture writer.
+    fn program(&self, relative: &str, body: &str) {
+        let path = self.write(relative, "");
+        pg_worker_core::executable_test_support::write_executable(&path, body);
+    }
+
+    /// A command that sees only this home: no variable of the caller's session reaches it.
+    fn command(&self, program: impl AsRef<Path>) -> Command {
+        let mut command = Command::new(program.as_ref());
+        command
+            .env_clear()
+            .env("HOME", self.path("home"))
+            .env("PATH", self.path("bin"))
+            .env("ROUTING_STATE_DIR", self.path("routing"))
+            .env("CLAUDE_CONFIG_DIR", self.path("claude"))
+            .current_dir(self.root.path());
+        command
+    }
+}
 
 fn session(home: &Home, name: &str, id: &str) {
     home.write(

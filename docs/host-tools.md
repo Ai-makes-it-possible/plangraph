@@ -17,10 +17,6 @@ state and user bus settings.
 and writes the configured floor for hosts with Windows memory placement.
 See [the WSL rollout notes](operations/worker-disks.md#wsl-cache-guard).
 
-`host-sync` also reports the handoff card check. Once the release installed `handoff-check`, a link to
-the router checkout's script earlier on `PATH` is repointed to it, and any other earlier executable
-fails the run ([the card check](handoff-check.md#installation)).
-
 NOTE Host-sync sessions. Add `host-sync --check-protoc` to the host setup check
 and record its output on all three workers. On the affected worker, install the
 well-known include files that match its system protoc and repeat the check.

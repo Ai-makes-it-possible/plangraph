@@ -37,7 +37,7 @@ configured upstream before committing or pushing a handoff.
 4. **docs/LESSONS.md**: each new measured lesson with its D-id or incident. Mechanical ones are candidates for code (D-103): also send them to the build L1.
 5. Update the progress record named in the handoff with plan percentages and workstreams. No plan page or plan artifact (D-1277): the plan lives only in the plan graph (plangraph keeper); never republish the retired plan artifacts.
 6. `git add -A && git commit` (with the attribution trailer) and push to the verified upstream of the current branch. Check `git status -sb` shows no `ahead`.
-7. `cd "$ROUTER_HOME" && handoff-check "$ROUTER_CARD" --log`. It must exit 0; otherwise it prints one reason per line: fix the card, redo step 6, run it again. `--log` adds the card's new Done lines to `FLEET_WORKLOG`, which `bin/work-summary` reads.
+7. `cd "$ROUTER_HOME" && bin/handoff-check "$ROUTER_CARD" --log`. It must exit 0; otherwise it prints one reason per line: fix the card, redo step 6, run it again. `--log` adds the card's new Done lines to `FLEET_WORKLOG`, which `bin/work-summary` reads.
 8. **Last tool call of the turn:** run the installed context guard from the restart handoff with `ready HANDOFF.md`. Then end the turn with one line and start NO new work: bin/ctx-watchdog stops this session within about 5 minutes and starts a NEW one (`claude stop`, then `bin/fleet-launch router ... --respawn` as `<router role>-NNNN`, restart prompt; never /clear + /rename, D-3610). If you must act before that, redo steps 1, 6, 7 and 8 afterwards.
 
 The successor (a new session) gets the card via the hook. It runs `CronList` and reports in 5 lines or fewer how well the card worked (D-096).

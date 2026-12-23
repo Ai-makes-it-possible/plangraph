@@ -4,10 +4,10 @@
 //! carried either way. The predecessor is found through the launch records and its transcript
 //! is only read. See `docs/SESSION-LIFECYCLE.md`.
 
-use super::late_notes::{handoff_of, original_of};
-use crate::{
-    handoff_check::{card_stamp, session_running, Places},
-    site::resume::role_of,
+use super::{
+    late_notes::{handoff_of, original_of},
+    predecessor::{card_stamp, session_running, Places},
+    resume::role_of,
 };
 use chrono::{DateTime, Utc};
 use regex::Regex;
@@ -324,7 +324,7 @@ fn wait_for_stop(places: &Places, role: &str, record: &Value) -> Option<String> 
 
 /// The page lines for `role`; `job` is the job directory of the session asking. A session that
 /// never answered (a start that was given up) does not hide the one before it.
-pub fn section(places: &Places, role: &str, job: Option<&Path>) -> Vec<String> {
+pub(super) fn section(places: &Places, role: &str, job: Option<&Path>) -> Vec<String> {
     let (records, own) = older(places, role, job);
     let card = card_time(places, role);
     let mut from = None;

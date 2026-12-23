@@ -96,30 +96,3 @@ pub fn invalid_parent_is_not_recorded(launcher: &Launcher) {
     ];
     agree(launcher, &invalid, false);
 }
-
-/// Two sessions of one role launched with `--parent` each keep their own record, and the
-/// parent's index names both.
-pub fn two_children_of_one_role_keep_their_records(launcher: &Launcher) {
-    let s = Sandbox::new(launcher);
-    for _ in 0..2 {
-        let out = s
-            .launch("writer")
-            .args(["--parent", "build-L1-0002"])
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "{}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-    }
-    for name in ["writer-0001", "writer-0002"] {
-        let record = s.json(&format!("state/launch/sessions/{name}.json"));
-        assert_eq!(record["session_name"], name);
-        assert_eq!(record["parent"], "build-L1");
-    }
-    assert_eq!(
-        std::fs::read_to_string(s.path("state/launch/children/build-L1.txt")).unwrap(),
-        "writer-0001\nwriter-0002\n"
-    );
-}

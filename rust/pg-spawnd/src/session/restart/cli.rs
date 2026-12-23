@@ -101,32 +101,6 @@ impl Host for Machine {
         ))
     }
 
-    fn children_check(&self, card: &Path) -> Result<(), String> {
-        let name = format!("handoff-check{}", std::env::consts::EXE_SUFFIX);
-        let sibling = std::env::current_exe()
-            .ok()
-            .map(|path| path.with_file_name(name))
-            .filter(|path| path.is_file());
-        let program = var("AUTOOS_HANDOFF_CHECK")
-            .map(PathBuf::from)
-            .or(sibling)
-            .unwrap_or_else(|| "handoff-check".into());
-        let (rc, output) = self
-            .run(&[
-                program.to_string_lossy().into_owned(),
-                "--children".into(),
-                card.display().to_string(),
-            ])
-            .map_err(|e| format!("handoff-check unavailable at cutover: {e}"))?;
-        if rc == 0 {
-            return Ok(());
-        }
-        Err(format!(
-            "handoff-check refused the cutover ({rc}): {}",
-            output.trim()
-        ))
-    }
-
     fn assistant_turn(&self, session_id: &str) -> bool {
         let Ok(projects) = fs::read_dir(self.config.join("projects")) else {
             return false;
