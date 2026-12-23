@@ -115,6 +115,53 @@ fn a_mapping_that_came_to_the_base_after_the_branch_point_applies() {
 }
 
 #[test]
+fn a_file_the_base_renamed_is_judged_under_its_name_after_the_merge() {
+    let repo = Repo::new();
+    // Enough unchanged lines that Git still sees a rename after the branch's edit.
+    repo.write("src/a.rs", "// one\n// two\n// three\n// four\n// five\n");
+    let branch_point = repo.commit("Add source");
+    repo.write(
+        "src/a.rs",
+        "// one\n// two\n// three\n// four\n// changed\n",
+    );
+    repo.write("changelog.d/ITEM.md", "- Changed the fixture.\n");
+    let head = repo.commit("Change source");
+    repo.git(&["switch", "-qc", "moved", &branch_point]);
+    repo.git(&["mv", "src/a.rs", "src/b.rs"]);
+    repo.commit("Rename source");
+    let result = repo.check("moved", &["--head", &head]);
+    let text = String::from_utf8_lossy(&result.stdout);
+    assert_eq!(result.status.code(), Some(1), "{text}");
+    assert!(text.contains("src/b.rs matches 'src/**'"), "{text}");
+    assert!(!text.contains("src/a.rs"), "{text}");
+}
+
+#[test]
+fn a_conflict_without_a_named_file_says_so() {
+    let repo = Repo::new();
+    repo.write("old/x", "x1\nx2\nx3\n");
+    repo.write("old/y", "y1\ny2\ny3\n");
+    let branch_point = repo.commit("Add a folder");
+    repo.write("old/z", "z\n");
+    let head = repo.commit("Add to the folder");
+    repo.git(&["switch", "-qc", "moved", &branch_point]);
+    // Git cannot tell where the folder went when its files are split evenly.
+    fs::create_dir(repo.0.path().join("one")).unwrap();
+    fs::create_dir(repo.0.path().join("two")).unwrap();
+    repo.git(&["mv", "old/x", "one/x"]);
+    repo.git(&["mv", "old/y", "two/y"]);
+    repo.commit("Split the folder");
+    let result = repo.check("moved", &["--head", &head]);
+    let text = String::from_utf8_lossy(&result.stdout);
+    assert_eq!(result.status.code(), Some(1), "{text}");
+    assert!(
+        text.trim_end()
+            .ends_with("merge conflict between base and head, Git names no file"),
+        "{text}"
+    );
+}
+
+#[test]
 fn fragmented_policy_cannot_be_removed_or_replaced_by_legacy() {
     let repo = Repo::new();
     repo.git(&["rm", ".docs-map"]);

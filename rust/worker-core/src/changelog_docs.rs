@@ -124,7 +124,12 @@ fn merged_head(root: &Path, base: &str, head: &str) -> Result<String, String> {
     let tree = lines.next().unwrap_or_default();
     if merge.status.code() == Some(1) {
         let paths = lines.collect::<Vec<_>>().join(", ");
-        return Err(format!("merge conflict between base and head in: {paths}"));
+        let named = if paths.is_empty() {
+            ", Git names no file".to_owned()
+        } else {
+            format!(" in: {paths}")
+        };
+        return Err(format!("merge conflict between base and head{named}"));
     }
     // A commit, not the bare tree, because the policy history checks walk from it.
     let commit = run(&["commit-tree", tree, "-p", base, "-p", head, "-m", "merge"])?;
