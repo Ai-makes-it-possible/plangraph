@@ -24,7 +24,7 @@ pub(super) fn start_daemon(
     configure: impl Fn(u16),
     client: &Agent,
     token: &str,
-    plain: bool,
+    ready: Option<&Path>,
 ) -> io::Result<(Child, String)> {
     let deadline = Instant::now() + Duration::from_secs(25);
     for _ in 0..3 {
@@ -33,9 +33,12 @@ pub(super) fn start_daemon(
         let port = listener.local_addr()?.port();
         configure(port);
         drop(listener);
+        if let Some(file) = ready.filter(|file| file.exists()) {
+            fs::remove_file(file)?;
+        }
         let mut daemon = test_process::start(command, Streams::Live)?;
         let base = format!("http://127.0.0.1:{port}");
-        if wait_for_keeper(&mut daemon, client, &base, token, deadline, plain)? {
+        if wait_for_keeper(&mut daemon, client, &base, token, deadline, ready)? {
             return Ok((daemon, base));
         }
         daemon.stop()?;
@@ -70,33 +73,30 @@ pub(super) fn keeper_config(
     serde_json::to_writer(file, &settings).unwrap();
 }
 
-/// Wait for the native callback to appear on the authenticated ready route.
+/// Wait for the native ready file; a daemon without hooks only has to answer.
 fn wait_for_keeper(
     daemon: &mut Child,
     client: &Agent,
     base: &str,
     token: &str,
     deadline: Instant,
-    plain: bool,
+    ready: Option<&Path>,
 ) -> io::Result<bool> {
     loop {
         test_process::checkpoint(deadline)?;
         if daemon.exited()? {
             return Ok(false);
         }
-        if let Ok(mut reply) = client
-            .get(format!("{}/v1/ready?fmt=json", base))
-            .header("Authorization", format!("Bearer {}", token))
-            .call()
-        {
-            if reply.status().is_success()
-                && reply
-                    .body_mut()
-                    .read_json::<Value>()
-                    .is_ok_and(|body| plain || body.get("spec_blocked").is_some())
-            {
-                return Ok(!daemon.exited()?);
-            }
+        let up = match ready {
+            Some(file) => file.exists(),
+            None => client
+                .get(format!("{}/v1/ready?fmt=json", base))
+                .header("Authorization", format!("Bearer {}", token))
+                .call()
+                .is_ok_and(|reply| reply.status().is_success()),
+        };
+        if up {
+            return Ok(!daemon.exited()?);
         }
         std::thread::sleep(Duration::from_millis(25));
     }

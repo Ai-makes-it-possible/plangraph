@@ -6,28 +6,53 @@ use super::{
 use std::ptr;
 
 static COMMIT: MethodDef = super::method(c"native_decision_commit", commit);
-static DOCUMENT: MethodDef = MethodDef {
-    name: c"native_decision_document".as_ptr(),
-    call: MethodCall { keywords: document },
-    flags: 0x0001 | 0x0002, // METH_VARARGS | METH_KEYWORDS
-    doc: ptr::null(),
-};
+static DOCUMENT: MethodDef = keywords(c"native_decision_document", document);
+static TAKEN: MethodDef = keywords(c"native_decision_taken", taken);
 
+const FETCH_FAILED: &str = "DecisionsFetchFailed";
+const UNREAD: &str = "DecisionsOriginUnreadable";
 const UNREADABLE: &str = "could not read the decisions file (DecisionsFetchFailed)";
+const UNCHECKED: &str = "the decisions could not be checked, send it again";
 const THREE_MOVES: &str = "the decisions changed three times while this request ran, send it again";
 const MOVED_LATE: &str = "the decisions changed while this request ran, send it again";
-const READ_ERRORS: [&str; 2] = ["DecisionsFetchFailed", "DecisionsOriginUnreadable"];
+/// The limit of the one question asked while the request holds the lock.
+const UNDER_LOCK_SECONDS: i32 = 5;
+/// The class of this code's own signal, kept where the commit hook finds it.
+const SIGNAL: &str = "_NativeDecisionsMoved";
 
-/// Wrap the adapter's read and the database's transaction control.
+const fn keywords(
+    name: &'static std::ffi::CStr,
+    call: unsafe extern "C" fn(Raw, Raw, Raw) -> Raw,
+) -> MethodDef {
+    MethodDef {
+        name: name.as_ptr(),
+        call: MethodCall { keywords: call },
+        flags: 0x0001 | 0x0002, // METH_VARARGS | METH_KEYWORDS
+        doc: ptr::null(),
+    }
+}
+
+/// Wrap the adapter's reads and the database's transaction control.
 pub(super) fn install(py: &Python) -> Result<()> {
     let adapters = py.module("plangraph.keeper.evidence_decisions")?;
     let adapter = adapters.attr("DecisionsAdapter")?;
     super::wrap(py, &adapter, "_read_document", &DOCUMENT)?;
+    super::wrap(py, &adapter, "_document", &TAKEN)?;
     let database = py.module("plangraph.keeper.db_pg")?;
+    let builtins = py.module("builtins")?;
+    // Not an `Exception`: it passes every handler and only rolls back.
+    let bases = py.arguments(&[&builtins.attr("BaseException")?])?;
+    let signal = builtins.method("type", &[&py.text(SIGNAL)?, &bases, &py.dict()?])?;
+    database.set(SIGNAL, &signal)?;
     super::wrap(py, &database.attr("PgConnection")?, "_control", &COMMIT)
 }
 
-/// Serve a request's read from a named commit, so the commit check knows what was used.
+/// The class raised when the head moved; nothing else raises it.
+pub(super) fn moved_signal(py: &Python) -> Result<Object<'_>> {
+    py.module("plangraph.keeper.db_pg")?.attr(SIGNAL)
+}
+
+/// Serve a request's read from a named commit, so the commit check knows what was read.
 unsafe extern "C" fn document(original: Raw, args: Raw, keywords: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
         let adapter = args.tuple_at(0)?;
@@ -46,22 +71,31 @@ unsafe extern "C" fn document(original: Raw, args: Raw, keywords: Raw) -> Raw {
                 return unreadable(py, class);
             }
         }
-        let errors = py.module("plangraph.keeper.evidence_decisions")?;
-        let classes = [errors.attr(READ_ERRORS[0])?, errors.attr(READ_ERRORS[1])?];
-        if original.forward_keywords(&args, keywords)?.is_none() {
-            let pending = |class: &Object<'_>| unsafe { (py.0.error_matches)(class.value) != 0 };
-            let failed = classes.iter().position(pending).filter(|_| strict);
-            scoped(|scope| scope.failed = failed.map(|index| READ_ERRORS[index]));
-            return Ok(None);
+        match read_at_a_commit(py, &adapter)? {
+            Ok((head, text)) => {
+                // The first commit stays: a later read of a newer one counts as moved.
+                scoped(|scope| {
+                    scope.head.get_or_insert(head);
+                });
+                Ok(Some(text))
+            }
+            Err(class) => {
+                scoped(|scope| scope.failed = strict.then_some(class));
+                unreadable(py, class)
+            }
         }
-        let Some((head, text)) = pinned(py, &adapter)? else {
-            return unreadable(py, READ_ERRORS[1]);
-        };
-        // The first commit stays: a later read of a newer one counts as moved.
-        scoped(|scope| {
-            scope.head.get_or_insert(head);
-        });
-        Ok(Some(text))
+    })
+}
+
+/// Note that the running verb took the document: only then does its commit ask for the head.
+unsafe extern "C" fn taken(original: Raw, args: Raw, keywords: Raw) -> Raw {
+    invoke(original, args, |_, original, args| {
+        let reply = original.forward_keywords(&args, keywords)?;
+        let adapter = args.tuple_at(0)?.value as usize;
+        if reply.is_some() {
+            scoped(|scope| scope.used |= scope.armed && scope.adapter == adapter);
+        }
+        Ok(reply)
     })
 }
 
@@ -75,61 +109,111 @@ fn unreadable<'py>(py: &'py Python, class: &str) -> Result<Option<Object<'py>>> 
     Ok(None)
 }
 
-/// The commit of origin/main and the document as that commit holds it.
-fn pinned<'py>(py: &'py Python, adapter: &Object<'py>) -> Result<Option<(String, Object<'py>)>> {
-    let path = adapter.attr("_path")?.method("resolve", &[])?;
-    let name = py.decode(&path.attr("name")?)?;
-    let thirty = py.int(30)?;
-    let head = ["rev-parse", "--verify", "refs/remotes/origin/main^{commit}"];
-    let Some(head) = git(py, &path, &head, &thirty)? else {
-        return Ok(None);
-    };
-    let head = py.decode(&head)?.trim().to_owned();
-    let blob = format!("{head}:./{name}");
-    let text = git(py, &path, &["cat-file", "blob", &blob], &thirty)?;
-    Ok(text.map(|text| (head, text)))
+/// Where git runs for the document, the document's name there, and the environment.
+struct Beside<'py> {
+    py: &'py Python,
+    directory: String,
+    name: String,
+    environment: Object<'py>,
 }
 
-/// Run one git command beside the document as the origin reader does; `None` when it fails.
-fn git<'py>(
+impl<'py> Beside<'py> {
+    fn new(py: &'py Python, adapter: &Object<'py>) -> Result<Self> {
+        let adapters = py.module("plangraph.keeper.evidence_decisions")?;
+        let environment = adapters.method("_origin_git_env", &[])?;
+        let path = adapter.attr("_path")?.method("resolve", &[])?;
+        let builtins = py.module("builtins")?;
+        let parent = builtins.method("str", &[&path.attr("parent")?])?;
+        Ok(Self {
+            py,
+            directory: py.decode(&parent)?,
+            name: py.decode(&path.attr("name")?)?,
+            environment,
+        })
+    }
+
+    /// Run one git command as the origin reader does; `None` when it fails.
+    fn git(&self, args: &[&str], seconds: i32) -> Result<Option<Object<'py>>> {
+        let py = self.py;
+        let command: Vec<&str> = ["git", "-C", &self.directory]
+            .into_iter()
+            .chain(args.iter().copied())
+            .collect();
+        let timing = py.module("plangraph.keeper.timing")?;
+        let timeout = timing.method("io_timeout", &[&py.int(seconds.into())?])?;
+        let yes = py.module("builtins")?.attr("True")?;
+        let run = py.module("subprocess")?.attr("run")?;
+        let done = run.call_with_keywords_preserving(
+            &[&py.json(&command)?],
+            &[
+                ("check", &yes),
+                ("capture_output", &yes),
+                ("env", &self.environment),
+                ("timeout", &timeout),
+            ],
+        )?;
+        let Some(done) = done else {
+            py.clear_exception();
+            return Ok(None);
+        };
+        let decode = done.attr("stdout")?.attr("decode")?;
+        let text = decode.call_preserving_error(&[], || Ok(()))?;
+        if text.is_none() {
+            py.clear_exception();
+        }
+        Ok(text)
+    }
+}
+
+/// Run `work` with all its git commands inside one limit of `seconds`.
+fn within<'py, T>(
     py: &'py Python,
-    path: &Object<'py>,
-    args: &[&str],
     seconds: &Object<'py>,
-) -> Result<Option<Object<'py>>> {
-    let builtins = py.module("builtins")?;
-    let parent = builtins.method("str", &[&path.attr("parent")?])?;
-    let parent = py.decode(&parent)?;
-    let command: Vec<&str> = ["git", "-C", &parent]
-        .into_iter()
-        .chain(args.iter().copied())
-        .collect();
-    let adapters = py.module("plangraph.keeper.evidence_decisions")?;
-    let environment = adapters.method("_origin_git_env", &[])?;
+    work: impl FnOnce(&dyn Fn() -> Result<bool>) -> Result<T>,
+) -> Result<T> {
     let timing = py.module("plangraph.keeper.timing")?;
-    let timeout = timing.method("io_timeout", &[seconds])?;
-    let yes = builtins.attr("True")?;
-    let run = py.module("subprocess")?.attr("run")?;
-    let done = run.call_with_keywords_preserving(
-        &[&py.json(&command)?],
-        &[
-            ("check", &yes),
-            ("capture_output", &yes),
-            ("env", &environment),
-            ("timeout", &timeout),
-        ],
-    )?;
-    let Some(done) = done else {
-        py.clear_exception();
-        return Ok(None);
-    };
-    let out = done.attr("stdout")?;
-    let decode = out.attr("decode")?;
-    let Some(text) = decode.call_preserving_error(&[], || Ok(()))? else {
-        py.clear_exception();
-        return Ok(None);
-    };
-    Ok(Some(text))
+    let budget = timing.method("io_budget", &[seconds])?;
+    py.with(&budget, |_| {
+        let one = py.int(1)?;
+        work(&|| Ok(!timing.method("io_timeout", &[&one])?.truth()?))
+    })
+}
+
+type Read<'py> = std::result::Result<(String, Object<'py>), &'static str>;
+
+/// One read of the document and of the commit that holds it, inside the adapter's time limit.
+/// A failure is the name of the origin reader's error for the step that failed.
+fn read_at_a_commit<'py>(py: &'py Python, adapter: &Object<'py>) -> Result<Read<'py>> {
+    let timing = py.module("plangraph.keeper.timing")?;
+    let limit = timing.method("io_timeout", &[&adapter.attr("_read_timeout_s")?])?;
+    within(py, &limit, |over| {
+        let at = Beside::new(py, adapter)?;
+        if at.git(&["rev-parse", "--show-toplevel"], 30)?.is_none() {
+            return Ok(Err(UNREAD));
+        }
+        let fetch = [
+            "fetch",
+            "origin",
+            "+refs/heads/main:refs/remotes/origin/main",
+        ];
+        if at.git(&fetch, 60)?.is_none() {
+            return Ok(Err(FETCH_FAILED));
+        }
+        let main = ["rev-parse", "--verify", "refs/remotes/origin/main^{commit}"];
+        let Some(head) = at.git(&main, 30)? else {
+            return Ok(Err(UNREAD));
+        };
+        let head = py.decode(&head)?.trim().to_owned();
+        let blob = format!("{head}:./{}", at.name);
+        let Some(text) = at.git(&["cat-file", "blob", &blob], 30)? else {
+            return Ok(Err(UNREAD));
+        };
+        Ok(if over()? {
+            Err(UNREAD)
+        } else {
+            Ok((head, text))
+        })
+    })
 }
 
 /// Whether the Keeper is recording a refusal, which grants nothing.
@@ -142,67 +226,81 @@ fn recording_a_refusal(py: &Python) -> Result<bool> {
         .truth()
 }
 
-/// The remote's main now, asked with the time limit of the read.
-fn remote_head(py: &Python, adapter: &Object<'_>) -> Result<Option<String>> {
-    let path = adapter.attr("_path")?.method("resolve", &[])?;
-    let limit = adapter.attr("_read_timeout_s")?;
-    let ask = ["ls-remote", "origin", "refs/heads/main"];
-    let Some(out) = git(py, &path, &ask, &limit)? else {
-        return Ok(None);
-    };
-    Ok(py
-        .decode(&out)?
-        .split_whitespace()
-        .next()
-        .map(str::to_owned))
+type Head = std::result::Result<String, (&'static str, &'static str)>;
+
+/// The remote's main now. A failure is the refusal to give: its code and its reason.
+fn remote_head(py: &Python, adapter: &Object<'_>) -> Result<Head> {
+    within(py, &py.int(UNDER_LOCK_SECONDS.into())?, |over| {
+        let at = Beside::new(py, adapter)?;
+        let ask = ["ls-remote", "origin", "refs/heads/main"];
+        let Some(out) = at.git(&ask, UNDER_LOCK_SECONDS)? else {
+            return Ok(Err(if over()? {
+                ("conflict", UNCHECKED)
+            } else {
+                ("evidence_unverified", UNREADABLE)
+            }));
+        };
+        // The pattern also matches longer names that end in it.
+        Ok(py
+            .decode(&out)?
+            .lines()
+            .find_map(|line| line.strip_suffix("\trefs/heads/main"))
+            .map(str::to_owned)
+            .ok_or(("evidence_unverified", UNREADABLE)))
+    })
 }
 
-/// Before a request that used the decisions commits, make sure they still stand.
+/// Before a request that took the decisions commits, make sure they still stand.
 unsafe extern "C" fn commit(original: Raw, args: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
-        let used = scoped(|scope| scope.head.clone().filter(|_| scope.armed)).flatten();
+        if scoped(|scope| scope.armed) != Some(true) || py.decode(&args.tuple_at(1)?)? != "commit" {
+            return original.forward_keywords(&args, ptr::null_mut());
+        }
+        let used = scoped(|scope| scope.head.clone().filter(|_| scope.used)).flatten();
         let used = match used {
-            Some(head) if py.decode(&args.tuple_at(1)?)? == "commit" => head,
-            _ => return original.forward_keywords(&args, ptr::null_mut()),
+            Some(head) if !recording_a_refusal(py)? => Some(head),
+            _ => None,
         };
-        if recording_a_refusal(py)? {
-            return original.forward_keywords(&args, ptr::null_mut());
-        }
-        let Some(address) = scoped(|scope| scope.adapter) else {
-            return original.forward_keywords(&args, ptr::null_mut());
-        };
-        // The server holds its adapter for as long as it serves.
-        unsafe { (py.0.incref)(address as Raw) };
-        let adapter = py.object(address as Raw, "decisions adapter")?;
-        let Some(now) = remote_head(py, &adapter)? else {
-            return refused(py, "evidence_unverified", UNREADABLE);
-        };
-        if now == used {
-            let done = original.forward_keywords(&args, ptr::null_mut())?;
-            scoped(|scope| scope.committed |= done.is_some());
-            return Ok(done);
-        }
-        // A request that has already committed something is never run again.
-        let refusal = scoped(|scope| {
-            scope.moves += 1;
-            match (scope.committed, scope.moves < 3) {
-                (true, _) => Some(MOVED_LATE),
-                (false, false) => Some(THREE_MOVES),
-                (false, true) => {
-                    scope.moved = true;
-                    None
-                }
-            }
-        });
-        match refusal.flatten() {
-            Some(reason) => refused(py, "conflict", reason),
-            None => {
-                // Not an `Exception`: it passes every handler and only rolls back.
-                let builtins = py.module("builtins")?;
-                let kind = builtins.attr("BaseException")?;
-                unsafe { (py.0.set_exception)(kind.value, builtins.attr("None")?.value) };
-                Ok(None)
+        if let Some(used) = used {
+            let Some(address) = scoped(|scope| scope.adapter) else {
+                return Err("decision scope lost its adapter".into());
+            };
+            // The server holds its adapter for as long as it serves.
+            unsafe { (py.0.incref)(address as Raw) };
+            let adapter = py.object(address as Raw, "decisions adapter")?;
+            match remote_head(py, &adapter)? {
+                Err((code, reason)) => return refused(py, code, reason),
+                Ok(now) if now != used => return moved(py),
+                Ok(_) => {}
             }
         }
+        let done = original.forward_keywords(&args, ptr::null_mut())?;
+        scoped(|scope| scope.committed |= done.is_some());
+        Ok(done)
     })
+}
+
+/// Roll the request back: to run it again, or to refuse it.
+fn moved(py: &Python) -> Result<Option<Object<'_>>> {
+    // A request that has already committed something is never run again.
+    let refusal = scoped(|scope| {
+        scope.moves += 1;
+        match (scope.committed, scope.moves < 3) {
+            (true, _) => Some(MOVED_LATE),
+            (false, false) => Some(THREE_MOVES),
+            (false, true) => {
+                scope.moved = true;
+                None
+            }
+        }
+    });
+    match refusal.flatten() {
+        Some(reason) => refused(py, "conflict", reason),
+        None => {
+            let kind = moved_signal(py)?;
+            let signal = kind.call(&[], &[])?;
+            unsafe { (py.0.set_exception)(kind.value, signal.value) };
+            Ok(None)
+        }
+    }
 }

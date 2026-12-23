@@ -89,6 +89,8 @@ impl Keeper {
         admin
             .batch_execute(&format!("SET search_path TO {schema}"))
             .unwrap();
+        // The native daemon writes this file once its hooks are installed.
+        let ready = (!setup.plain).then(|| dir.path().join("ready.json"));
         let mut daemon = if setup.plain {
             let mut daemon = Command::new(postgres.get_program());
             daemon.args(["-m", "plangraph.keeper.daemon", "--config"]);
@@ -101,7 +103,9 @@ impl Keeper {
             daemon
                 .arg(dir.path().join("cursors.json"))
                 .arg("--python")
-                .arg(postgres.get_program());
+                .arg(postgres.get_program())
+                .arg("--ready-file")
+                .arg(dir.path().join("ready.json"));
             daemon
         };
         copy_command_env(&postgres, &mut daemon);
@@ -122,7 +126,7 @@ impl Keeper {
             .build()
             .into();
         let configure = |port| keeper_config(&config, repo, &schema, reference, port, &setup.extra);
-        let (daemon, base) = start_daemon(&daemon, configure, &client, &token, setup.plain)
+        let (daemon, base) = start_daemon(&daemon, configure, &client, &token, ready.as_deref())
             .unwrap_or_else(|err| {
                 let _ = admin.batch_execute(&format!("DROP SCHEMA {schema} CASCADE"));
                 panic!("native Keeper start failed: {err}");
@@ -157,6 +161,13 @@ impl Keeper {
                 reply.body_mut().read_json().unwrap(),
             )
         }
+    }
+
+    /// The daemon's address and the router's authorization, for a hand-written request.
+    #[allow(dead_code)] // Only the decision-read tests write their own requests.
+    pub(super) fn endpoint(&self) -> (String, String) {
+        let address = self.base.trim_start_matches("http://").to_owned();
+        (address, format!("Bearer {}", self.token))
     }
 
     /// Send one write as the lane-holding principal.

@@ -291,12 +291,15 @@ request. It reads before it takes the request lock when the request names a D-id
 `withdraw_review`, `waive_second_family`); `submit` and any other batch read when a check first
 needs the document. A row that reaches `main` after that read is not seen by the request's checks.
 So before a request that used the document commits, the Keeper asks the remote for the head of
-`main` once more (`git ls-remote`, with the time limit of the read). When it moved, nothing is
-committed: the document is read again outside the lock and the request runs again; after the third
-move it is refused with `the decisions changed three times while this request ran, send it again`.
-A head that cannot be read refuses like an unreadable origin. A refusal and a dry run commit nothing
-and do not ask. A row that lands between this question and the commit itself is still not seen. A
-failed early read is not kept: the verb tries once more when it needs the document, which is then
+`main` once more (`git ls-remote`). That question runs under the lock and has a limit of its own,
+5 seconds, whatever the read limit is; over it the request is rolled back and refused with
+`the decisions could not be checked, send it again`. When the head moved, nothing is committed:
+the document is read again outside the lock and the request runs again; after the third move it is
+refused with `the decisions changed three times while this request ran, send it again`. A head that
+cannot be read refuses like an unreadable origin. A request that did not use the document, and a
+dry run, do not ask. A refusal rolls back the batch's changes; the record of an oversight refusal
+is still committed. A row that lands between this question and the commit itself is still not seen.
+A failed early read is not kept: the verb tries once more when it needs the document, which is then
 under the lock. Requests never share a document. Keep a batch to at most 20 ops; its author cuts a
 larger one before sending it (the Keeper itself refuses only above 500).
 

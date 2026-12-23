@@ -14,11 +14,15 @@ mod test_python;
 mod world;
 
 use serde_json::{json, Value};
-use std::thread;
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
 use world::{close_ops, closing, document, World, LANES};
 
 const UNREADABLE: &str = "could not read the decisions file (DecisionsFetchFailed)";
 const THREE_MOVES: &str = "the decisions changed three times while this request ran, send it again";
+const UNCHECKED: &str = "the decisions could not be checked, send it again";
 
 /// Hold the first fetch of `verb`, answer a second locked request, then let the first finish.
 fn while_the_fetch_is_held(world: &World, verb: &'static str, body: Value) -> (u16, Value) {
@@ -30,6 +34,20 @@ fn while_the_fetch_is_held(world: &World, verb: &'static str, body: Value) -> (u
     assert_eq!(status, 200, "a second request needs the lock: {reply}");
     world.release();
     request.join().unwrap()
+}
+
+/// Claim demo:OTHER and submit it on D-0001, so that it can be reopened.
+fn put_in_review(world: &World) {
+    let holder = |verb, body| {
+        let (status, reply) = world.keeper.post_as_holder(verb, body);
+        assert_eq!(status, 200, "{verb}: {reply}");
+        reply
+    };
+    let epoch = holder("claim", json!({"key":"demo:OTHER"}))["epoch"].clone();
+    let evidence =
+        json!({"key":"demo:OTHER","epoch":epoch,"kind":"decision","ref":{"id":"D-0001"}});
+    holder("add_evidence", evidence);
+    holder("submit", json!({"key":"demo:OTHER","epoch":epoch}));
 }
 
 #[test]
@@ -86,6 +104,7 @@ fn an_unreachable_origin_refuses_as_before_and_waits_without_the_lock() {
     for world in [&plain, &native] {
         world.seed(&["A", "B"]);
         assert_eq!(world.post("add_evidence_router", attach.clone()).0, 200);
+        put_in_review(world);
         world.set("offline");
         world.forget_calls();
     }
@@ -103,7 +122,7 @@ fn an_unreachable_origin_refuses_as_before_and_waits_without_the_lock() {
     let strict = [plain, native].map(|world| {
         let batch = world.batch_ref();
         let close = json!({"key":"demo:A","batch_ref":batch});
-        let reopen = json!({"key":"demo:A","reason":"x","decision_id":"D-0001"});
+        let reopen = json!({"key":"demo:OTHER","reason":"x","decision_id":"D-0001"});
         [("close_on_decision", close), ("reopen", reopen)].map(|(verb, body)| {
             let (status, reply) = world.post(verb, body);
             (status, reply["error"].clone(), reply["msg"].clone())
@@ -113,6 +132,11 @@ fn an_unreachable_origin_refuses_as_before_and_waits_without_the_lock() {
     assert!(
         strict[1][0].2.as_str().unwrap().contains(UNREADABLE),
         "{strict:?}"
+    );
+    let reopened = strict[1][1].2.as_str().unwrap();
+    assert!(
+        reopened.contains("decision D-0001 is not in the decisions file"),
+        "{reopened}"
     );
 }
 
@@ -224,6 +248,110 @@ fn a_head_that_cannot_be_read_refuses_like_an_unreadable_origin() {
 }
 
 #[test]
+fn a_decision_write_with_an_absolute_request_target_is_checked() {
+    let Some(world) = World::start(false) else {
+        return;
+    };
+    world.seed(&["A"]);
+    let body = world.close_batch(&["A"]).to_string();
+    let (status, reply) = world.post_raw(true, "apply_ops", &body);
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(world.calls(), ["fetch", "ls-remote"]);
+}
+
+#[test]
+fn a_number_no_float_holds_in_an_unused_field_keeps_the_check() {
+    let Some(world) = World::start(false) else {
+        return;
+    };
+    world.seed(&["A"]);
+    let body = world
+        .close_batch(&["A"])
+        .to_string()
+        .replacen('{', r#"{"unused":1e999,"#, 1);
+    let (status, reply) = world.post_raw(false, "apply_ops", &body);
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(world.calls(), ["fetch", "ls-remote"]);
+}
+
+#[test]
+fn a_database_lost_during_the_roll_back_of_a_moved_head_is_not_run_again() {
+    let Some(mut world) = World::start(false) else {
+        return;
+    };
+    world.seed(&["B"]);
+    world.land_before_commit(&[document(&[
+        closing(&LANES),
+        ("D-0002", "Something else.".to_owned()),
+    ])]);
+    world.set("hold_remote");
+    let post = world.keeper.poster();
+    let body = world.close_batch(&["B"]);
+    let request = thread::spawn(move || post("apply_ops", body));
+    world.wait_until_held();
+    // End the session that holds the write lock, so the roll back cannot reach the database.
+    let ended = world
+        .keeper
+        .admin
+        .query(
+            "SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' \
+             AND objsubid = 2 AND classid = 7366401 AND objid = hashtext(current_schema())::oid",
+            &[],
+        )
+        .unwrap();
+    assert_eq!(ended.len(), 1);
+    world.release();
+    let (status, reply) = request.join().unwrap();
+    assert_eq!(status, 503, "{reply}");
+    assert_eq!(world.calls(), ["fetch", "ls-remote"]);
+}
+
+#[test]
+fn a_remote_that_hangs_at_the_commit_holds_the_lock_five_seconds() {
+    let Some(world) = World::start(false) else {
+        return;
+    };
+    world.seed(&["A"]);
+    world.set("hang");
+    let post = world.keeper.poster();
+    let body = world.close_batch(&["A"]);
+    let request = thread::spawn(move || post("apply_ops", body));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !world.calls().contains(&"ls-remote".to_owned()) {
+        assert!(Instant::now() < deadline, "the head was never asked for");
+        thread::sleep(Duration::from_millis(10));
+    }
+    let started = Instant::now();
+    let (status, reply) = world.post("set_priority", json!({"key":"demo:OTHER","n":3}));
+    assert_eq!(status, 200, "{reply}");
+    let waited = started.elapsed();
+    assert!(waited < Duration::from_secs(7), "{waited:?}");
+    let (status, reply) = request.join().unwrap();
+    assert_eq!(
+        (status, reply["error"].as_str(), reply["msg"].as_str()),
+        (409, Some("conflict"), Some(UNCHECKED))
+    );
+    // The refused batch left nothing behind: it still applies.
+    world.clear("hang");
+    let (status, reply) = world.post("apply_ops", world.close_batch(&["A"]));
+    assert_eq!(status, 200, "{reply}");
+}
+
+#[test]
+fn evidence_that_does_not_use_the_document_is_recorded_while_origin_is_away() {
+    let Some(world) = World::start(false) else {
+        return;
+    };
+    world.seed(&["A"]);
+    world.set("deaf");
+    let attach = json!({"key":"demo:A","kind":"decision","ref":{"id":"unknown"}});
+    let (status, reply) = world.post("add_evidence_router", attach);
+    assert_eq!(status, 200, "{reply}");
+    assert_eq!(reply["verified"], json!(false), "{reply}");
+    assert_eq!(world.calls(), ["fetch"]);
+}
+
+#[test]
 fn requests_on_other_threads_read_their_own_document() {
     let Some(world) = World::start(false) else {
         return;
@@ -291,11 +419,18 @@ fn single_verbs_read_before_their_lock() {
     );
     assert_eq!(world.calls(), ["fetch", "ls-remote"]);
 
-    // A GO-row close reads its row early too; its refusal is its own.
+    // A GO-row close reads its row early too; its refusal is its own: this project has no remote.
     world.forget_calls();
     let merged = json!({"key":"demo:OTHER","decision_id":"D-0001"});
     let (status, reply) = world.post("close_merged", merged);
-    assert!(status >= 400, "{reply}");
+    assert_eq!(
+        (status, reply["error"].as_str(), reply["msg"].as_str()),
+        (
+            400,
+            Some("evidence_unverified"),
+            Some("merged_default_ref_refresh_failed")
+        )
+    );
     assert_eq!(world.calls(), ["fetch"]);
 }
 

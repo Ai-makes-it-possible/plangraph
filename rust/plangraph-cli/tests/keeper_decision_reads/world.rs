@@ -1,42 +1,47 @@
 //! A Keeper daemon over a real decisions origin, seen through a stand-in git.
 use super::daemon::{Keeper, Setup};
 use super::fixture::git;
-use pg_worker_core::executable_test_support::write_private_executable;
+use pg_worker_core::{env_check::find_cli, executable_test_support::write_private_executable};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
+    io::{Read, Write},
+    net::TcpStream,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
 /// Logs, holds, fails and moves the origin around the two network calls on the mirror.
 const STAND_IN: &str = r#"#!/bin/sh
+held() {
+  n=0
+  while [ -e "@CTL@/holding" ] && [ $n -lt 1500 ]; do sleep 0.02; n=$((n+1)); done
+}
 case " $* " in
 *"@MIRROR@ "*)
   case " $* " in
   *" fetch "*)
     echo fetch >>"@CTL@/calls"
-    if mv "@CTL@/hold" "@CTL@/holding" 2>/dev/null; then
-      n=0
-      while [ -e "@CTL@/holding" ] && [ $n -lt 1500 ]; do sleep 0.02; n=$((n+1)); done
-    fi
+    mv "@CTL@/hold" "@CTL@/holding" 2>/dev/null && held
     rm "@CTL@/blip" 2>/dev/null && exit 128
     [ -e "@CTL@/offline" ] && exit 128 ;;
   *" ls-remote "*)
     echo ls-remote >>"@CTL@/calls"
     mv "@CTL@/hold_next" "@CTL@/hold" 2>/dev/null
+    mv "@CTL@/hold_remote" "@CTL@/holding" 2>/dev/null && held
+    [ -e "@CTL@/hang" ] && exec sleep 30
     [ -e "@CTL@/deaf" ] || [ -e "@CTL@/offline" ] && exit 128
     next=$(ls "@CTL@/moves" | head -n 1)
     if [ -n "$next" ]; then
-      mv "@CTL@/moves/$next" "@AUTHOR@/DECISIONS.md"
-      @GIT@ -C "@AUTHOR@" -c user.name=fixture -c user.email=fixture@example.invalid \
-        commit -qam move >/dev/null 2>&1
-      @GIT@ -C "@AUTHOR@" push -q origin main >/dev/null 2>&1
+      mv "@CTL@/moves/$next" "@AUTHOR@/DECISIONS.md" &&
+        "@GIT@" -C "@AUTHOR@" -c user.name=fixture -c user.email=fixture@example.invalid \
+          commit -qam move >/dev/null &&
+        "@GIT@" -C "@AUTHOR@" push -q origin main >/dev/null 2>&1 || exit 1
     fi ;;
   esac ;;
 esac
-exec @GIT@ "$@"
+exec "@GIT@" "$@"
 "#;
 
 pub struct World {
@@ -126,13 +131,13 @@ impl World {
         }
     }
 
-    /// Wait until a fetch is held, then release it with [`World::release`].
+    /// Wait until a network call is held, then release it with [`World::release`].
     pub fn wait_until_held(&self) {
         let deadline = Instant::now() + Duration::from_secs(20);
         while !self.ctl("holding").exists() {
             assert!(
                 Instant::now() < deadline,
-                "no fetch of the decisions started"
+                "no call on the decisions remote was held"
             );
             std::thread::sleep(Duration::from_millis(10));
         }
@@ -158,6 +163,33 @@ impl World {
     /// Send one write and return status and body.
     pub fn post(&self, verb: &str, body: Value) -> (u16, Value) {
         self.keeper.poster()(verb, body)
+    }
+
+    /// Send one write as the router with the request target and the body exactly as given.
+    pub fn post_raw(&self, absolute: bool, verb: &str, body: &str) -> (u16, Value) {
+        let (address, authorization) = self.keeper.endpoint();
+        let origin = if absolute {
+            format!("http://{address}")
+        } else {
+            String::new()
+        };
+        let mut stream = TcpStream::connect(&address).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .unwrap();
+        write!(
+            stream,
+            "POST {origin}/v1/{verb} HTTP/1.1\r\nHost: {address}\r\n\
+             Authorization: {authorization}\r\nContent-Type: application/json\r\n\
+             Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply).unwrap();
+        let (head, body) = reply.split_once("\r\n\r\n").unwrap();
+        let status = head.split_whitespace().nth(1).unwrap().parse().unwrap();
+        (status, serde_json::from_str(body).unwrap())
     }
 
     /// Create lanes that close on a decision and put them in `claimed`, plus one bystander.
@@ -274,10 +306,7 @@ fn decision_lane(id: &str) -> Value {
 
 /// Put the stand-in ahead of git on the daemon's PATH.
 fn stand_in(base: &Path) {
-    let real = std::env::split_paths(&std::env::var_os("PATH").unwrap())
-        .map(|dir| dir.join("git"))
-        .find(|file| file.is_file())
-        .expect("git on PATH");
+    let real = find_cli("git", std::env::var_os("PATH").as_deref()).expect("git on PATH");
     let script = STAND_IN
         .replace("@CTL@", base.join("ctl").to_str().unwrap())
         .replace("@MIRROR@", base.join("mirror").to_str().unwrap())
