@@ -24,7 +24,7 @@ An order lists project keys, first is most important. A project that is not in t
 
 ## Call paths
 
-- E1 `ui/src/data/owner.ts::loadOwnerState` reads `GET /next/api/state`. Missing, broken or refused: the page shows the start order of the plan data and no edit control, with one line that says why.
+- E1 `ui/src/data/owner.ts::loadOwnerState` reads `GET /next/api/state`. Missing, broken or refused: the page shows the start order of the plan data, or the last order that it has read, and no edit control, with one line that says why.
 - E2 `ui/src/pages/ProjectList.tsx` sorts its open projects by the order. The finished projects stay in their own part.
 - E3 with `can_write` the list has a button "Change order". It opens an edit mode: drag by a handle, and per row the buttons "Up" and "Down" that work by keyboard and on a phone. "Save" and "Cancel" stand above the list. Outside the edit mode nothing can be moved by accident. A move changes the full saved order: projects that are not drawn keep their place relative to their neighbours, and they are part of what is sent.
 - E4 "Save" calls `ui/src/data/owner.ts::saveOrder` with a fresh `request_id` and the `seq` that the page has read. "Saved, <name>, <time>" appears only for `saved: true`. For `saved: false` the page says "Not saved" with the reason and keeps the new order in the edit mode. For `unknown: true` it says "Not confirmed yet" and repeats the identical request with the same `request_id` up to 3 times. Any change of the draft gets a new `request_id`.

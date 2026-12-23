@@ -12,6 +12,11 @@ path takes the shared request lock briefly for each read on the writer's connect
 With request timing enabled and valid clock samples, a completed authenticated poll
 emits one `request_timing` record with `verb=messages` and the authenticated principal.
 
+## Owner answers and project order
+
+The owner's saves from the web page are keeper messages of the principal `owner-web`. Read them with
+`plangraph owner answers` and `plangraph owner order`; see [owner web](owner-web.md).
+
 ## Registered deployment hosts
 
 Keeper resolves `Deploy-Hosts:` against the host-sync roster. If the line

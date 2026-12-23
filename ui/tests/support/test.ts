@@ -52,8 +52,9 @@ async function app(page: Page, origin: string): Promise<App> {
     return route.fulfill({ status: 200, contentType: "application/json", body })
   })
   page.on("console", (message) => {
-    // A missing side file is a normal state; the browser still logs the request.
-    const missing = message.text().startsWith("Failed to load resource") && message.location().url.endsWith(".json")
+    // A missing side file and a service that does not save are normal states; the browser still logs the request.
+    const at = message.location().url
+    const missing = message.text().startsWith("Failed to load resource") && (at.endsWith(".json") || at.includes("/next/api/"))
     if (message.type() === "error" && !missing) self.problems.push(`console: ${message.text()}`)
   })
   page.on("pageerror", (error) => self.problems.push(`thrown: ${error.message}`))

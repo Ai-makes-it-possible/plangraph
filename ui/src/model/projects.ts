@@ -14,11 +14,12 @@ export interface ProjectRow extends Counts {
   finished: boolean
 }
 
-export function projectRows(items: Item[], groups: GroupsFile): ProjectRow[] {
+/** Hidden projects are left out unless the whole order is wanted. */
+export function projectRows(items: Item[], groups: GroupsFile, withHidden = false): ProjectRow[] {
   const rows = new Map<string, ProjectRow>()
   for (const item of items) {
     const setting = groups.projects.get(item.project)
-    if (setting?.hidden) continue
+    if (setting?.hidden && !withHidden) continue
     let row = rows.get(item.project)
     if (!row) {
       const paused = setting?.paused ?? null
@@ -32,16 +33,15 @@ export function projectRows(items: Item[], groups: GroupsFile): ProjectRow[] {
   return [...rows.values()]
 }
 
-/** The stored order first; then the order of groups.json; then most open items, then name. */
-export function orderRows(rows: ProjectRow[], stored: string[], groups: GroupsFile): ProjectRow[] {
-  const mine = new Map(stored.map((name, i) => [name, i]))
+/** A saved order first and the rest by the name shown; without one, the order of groups.json, then most open items, then name. */
+export function orderRows(rows: ProjectRow[], saved: string[] | null, groups: GroupsFile): ProjectRow[] {
+  const place = new Map(saved?.map((name, i) => [name, i]))
+  const rank = (name: string) => place.get(name) ?? place.size
   const given = (name: string) => groups.projects.get(name)?.order ?? Number.MAX_SAFE_INTEGER
-  return [...rows].sort(
-    (a, b) =>
-      (mine.get(a.name) ?? stored.length) - (mine.get(b.name) ?? stored.length) ||
-      given(a.name) - given(b.name) ||
-      b.open - a.open ||
-      a.label.localeCompare(b.label),
+  return [...rows].sort((a, b) =>
+    saved
+      ? rank(a.name) - rank(b.name) || a.label.localeCompare(b.label)
+      : given(a.name) - given(b.name) || b.open - a.open || a.label.localeCompare(b.label),
   )
 }
 
