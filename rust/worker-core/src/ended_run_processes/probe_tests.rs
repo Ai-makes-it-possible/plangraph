@@ -484,6 +484,19 @@ fn a_replaced_file_that_kept_the_old_times_changes_the_listed_folder() {
     assert!(!folder.unchanged(Instant::now() + Duration::from_secs(20)));
 }
 
+/// Another directory takes the name between the folder's first reading and the scan of its tree.
+#[test]
+fn a_directory_swapped_in_before_the_scan_is_not_listed() {
+    let (_root, folder, _backend) = real_folder();
+    let first = folder.path.symlink_metadata().unwrap();
+    // The first one lives on elsewhere, so the replacement cannot take its inode.
+    std::fs::rename(&folder.path, folder.path.with_file_name("moved")).unwrap();
+    std::fs::create_dir(&folder.path).unwrap();
+    let end = Instant::now() + Duration::from_secs(20);
+    let listed = ProbeFolder::listed(folder.path.clone(), &first, false, end);
+    assert!(listed.is_none(), "{listed:?}");
+}
+
 /// A check that ran out of time is no verdict on the folder, and the pass says so.
 #[test]
 fn a_budget_spent_on_the_last_folder_leaves_the_pass_incomplete() {

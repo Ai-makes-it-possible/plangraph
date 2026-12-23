@@ -40,7 +40,12 @@ pub(super) struct ProbeFolder {
 
 impl ProbeFolder {
     /// Read one real folder of this user. A folder whose own times cannot be read is not listed.
-    fn listed(path: PathBuf, meta: &fs::Metadata, removed: bool, end: Instant) -> Option<Self> {
+    pub(super) fn listed(
+        path: PathBuf,
+        meta: &fs::Metadata,
+        removed: bool,
+        end: Instant,
+    ) -> Option<Self> {
         // SAFETY: geteuid does not dereference pointers.
         let uid = unsafe { libc::geteuid() };
         (meta.is_dir() && meta.uid() == uid).then_some(())?;
@@ -49,7 +54,16 @@ impl ProbeFolder {
             (seconds(meta.modified()), Entries::new())
         } else {
             let (newest, entries) = contents(&path, end).unzip();
-            (newest.flatten(), entries.unwrap_or_default())
+            let entries = entries.unwrap_or_default();
+            // The owner and birth time hold only for the directory that `meta` was read from.
+            let first = (meta.dev(), meta.ino());
+            if entries
+                .get(&path)
+                .is_some_and(|row| (row.0, row.1) != first)
+            {
+                return None;
+            }
+            (newest.flatten(), entries)
         };
         Some(Self {
             born: seconds(meta.created())?,
