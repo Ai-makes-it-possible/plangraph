@@ -41,6 +41,9 @@ See docs/SPAWNER.md for registry defaults, host policy installation and receipt
 boundaries. This Python
 integration does not change the Rust placement-rule rollout gates below.
 
+Placement does not call the worker-core `routing_policy` module, which judges
+launch transports ([candidate projection](routing.md#rust-candidate-projection)).
+
 ### Native writer places
 
 The host's `writer_places` value in `configuration/hosts/<host>.toml` overrides
@@ -137,6 +140,10 @@ D-6967. A switch set to `false` closes placement. The generated ps and overflow
 routes carry `wsl_distro` and `env.PATH`. The PATH is a colon-separated list of
 absolute guest directories, using letters, digits and `_./+-`. Include the
 guest's user tool directory and system tool directories.
+
+`plangraph resume-digest` asks `pg_worker_core::session_live` whether a `claude agents` row is a
+live session, and looks only at its own computer. The restart lifecycle of `pg-spawnd` applies the
+same rule in its own code.
 
 ## Operator view: local Rust rule source
 
