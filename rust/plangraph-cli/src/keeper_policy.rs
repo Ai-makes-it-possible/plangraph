@@ -1,11 +1,13 @@
 //! Policy for verified evidence assembled by Keeper.
 
+pub(crate) mod decision_parts;
 mod deploy_snapshot;
 mod lane_ancestry;
 mod local;
 mod merge_refresh;
 mod merge_scope;
 pub(crate) mod merged_pr_batch;
+pub(crate) mod question_rules;
 mod refresh_observations;
 #[cfg(unix)]
 pub(crate) mod refresh_preview;
@@ -87,6 +89,24 @@ impl Deployment {
     }
 }
 
+/// Print the open questions and operator tasks that lack a part, oldest first.
+fn question_report() -> i32 {
+    let env = std::env::vars_os()
+        .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
+        .collect();
+    let read = crate::ci_watch::keeper::http(&env).and_then(|keeper| keeper.question_items());
+    match read {
+        Ok((items, aliases)) => {
+            println!("{}", question_rules::report(&items, &aliases));
+            0
+        }
+        Err(error) => {
+            eprintln!("keeper-policy question-report: {error}");
+            1
+        }
+    }
+}
+
 /// Read internal Keeper facts on stdin and return the JSON policy result.
 pub fn run(args: &[String]) -> i32 {
     #[cfg(unix)]
@@ -106,6 +126,9 @@ pub fn run(args: &[String]) -> i32 {
     #[cfg(unix)]
     if args.first().is_some_and(|action| action == "merge-refresh") {
         return refresh_preview::run(&args[1..]);
+    }
+    if args.len() == 1 && args[0] == "question-report" {
+        return question_report();
     }
     let input = io::stdin().lock();
     let result = match args.first().map(String::as_str).filter(|_| args.len() == 1) {
@@ -176,7 +199,7 @@ pub fn run(args: &[String]) -> i32 {
             };
         }
         _ => {
-            eprintln!("usage: plangraph keeper-policy required-deploy-hosts|host-sync-proof|local-ref|local-check|refresh-merged-default-ref|order-merge-refresh-projects|close-scan-projects|batch-deploy-snapshot|deploy-part-hosts|batch-lane-ancestry|batch-refresh-observations|batch-merged-prs|merge-refresh|merge-scope");
+            eprintln!("usage: plangraph keeper-policy required-deploy-hosts|host-sync-proof|local-ref|local-check|refresh-merged-default-ref|order-merge-refresh-projects|close-scan-projects|batch-deploy-snapshot|deploy-part-hosts|batch-lane-ancestry|batch-refresh-observations|batch-merged-prs|merge-refresh|merge-scope|question-report");
             return 2;
         }
     };

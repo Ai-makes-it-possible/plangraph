@@ -21,6 +21,21 @@ impl Python {
         self.scoped_callable(&READY, settings)
     }
 
+    /// Run the installed daemon. Its `ready` callback comes after the HTTP thread started,
+    /// so the Store rules are bound before.
+    pub(in super::super) fn run_daemon(
+        &self,
+        config: &Object<'_>,
+        settings: &Object<'_>,
+    ) -> Result<i32> {
+        self.bind_store_rules()?;
+        let ready = self.daemon_ready(settings)?;
+        self.module("plangraph.keeper.daemon")?
+            .attr("run")?
+            .call(&[config], &[("ready", &ready)])?
+            .decode_json()
+    }
+
     /// Save the caught scan exception before Keeper publishes the failed generation.
     pub(in super::super) fn capture_scan_failures(
         &self,
@@ -99,6 +114,7 @@ unsafe extern "C" fn ready(settings: Raw, args: Raw) -> Raw {
         py.bind_delivery_gate()?;
         let store = server.attr("store")?;
         py.bind_spec_prerequisites(&store)?;
+        py.bind_keeper_rules(&store)?;
         let builtins = py.module("builtins")?;
         let none = builtins.attr("None")?;
         let config = builtins.method("getattr", &[&server, &py.text("config")?, &none])?;

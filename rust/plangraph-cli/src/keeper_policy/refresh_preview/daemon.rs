@@ -73,12 +73,7 @@ pub(in crate::keeper_policy) fn serve(args: &[String]) -> i32 {
         super::deployment::verify_startup(&py, &settings.config)?;
         // The server answers requests before `ready`, so the commit map is bound first.
         py.bind_commit_aliases(&config)?;
-        let ready = py.daemon_ready(&py.json(&settings)?)?;
-        let result = py
-            .module("plangraph.keeper.daemon")?
-            .attr("run")?
-            .call(&[&config], &[("ready", &ready)])?
-            .decode_json::<i32>();
+        let result = py.run_daemon(&config, &py.json(&settings)?);
         result
     })();
     result.unwrap_or_else(|error| {
