@@ -447,3 +447,8 @@ hygiene pass and never walks the tree; see
 The worker library's `user_database` module reads home folders from the host's user
 database: a named user's for the shared Cargo cache path, and the publisher's own
 account's for the jail of its interface build.
+
+## Spec claims
+
+The worker library's `spec_gate` module is the client of the Keeper's spec gate: it claims
+the writing of a spec and reads the recorded claims for `plangraph spec`. It places nothing.
