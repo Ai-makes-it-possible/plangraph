@@ -115,7 +115,7 @@ pub(super) fn install_release(home: &Path) -> PathBuf {
 set -eu
 test "$1" = --user
 case "$2" in
-    daemon-reload) ;;
+    daemon-reload|list-units) ;;
     enable) : > "$FIXTURE_TOOLS/$3.enabled" ;;
     is-enabled)
         if [ -f "$FIXTURE_TOOLS/$3.enabled" ]; then printf 'enabled\n'
