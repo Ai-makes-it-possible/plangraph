@@ -105,7 +105,11 @@ pub(super) fn settle(state: &Path, run_id: &str, keeper: &Keeper) -> Result<bool
 }
 
 /// Settle every marked run; a failed delivery waits twice as long before each next try.
-fn sweep(state: &Path, keeper: &Keeper, waits: &mut HashMap<String, (Instant, Duration)>) {
+pub(super) fn sweep(
+    state: &Path,
+    keeper: &Keeper,
+    waits: &mut HashMap<String, (Instant, Duration)>,
+) {
     let Ok(markers) = fs::read_dir(state.join(MARKERS)) else {
         return;
     };

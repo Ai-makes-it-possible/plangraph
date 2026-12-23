@@ -65,7 +65,10 @@ pub(crate) fn gateway(state: PathBuf) -> Gateway {
                 let record: Value = serde_json::from_slice(&fs::read(state.join("runs").join(run).join("record.json")).ok()?).ok()?;
                 let attempt = record["attempts"].as_array()?.last()?;
                 let model = attempt["leg"]["model"].as_str()?;
-                Some(json!([{"sessionTag":tag,"model":model,"status":200,"finishReason":"stop"}]))
+                // A test may name another finish than the normal one for every attempt.
+                let finish = fs::read_to_string(state.join("gateway-finish"))
+                    .unwrap_or_else(|_| "stop".into());
+                Some(json!([{"sessionTag":tag,"model":model,"status":200,"finishReason":finish}]))
             }).unwrap_or_else(|| json!([]));
             let bytes = serde_json::to_vec(&reply).unwrap();
             loop {

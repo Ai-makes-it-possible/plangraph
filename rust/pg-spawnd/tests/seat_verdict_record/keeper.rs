@@ -24,6 +24,7 @@ struct Shared {
     refuse_admission: AtomicBool,
     lose_reply: AtomicBool,
     busy_bind: AtomicBool,
+    busy_receipt: AtomicBool,
     closed: AtomicBool,
     done: AtomicBool,
 }
@@ -104,9 +105,10 @@ impl Keeper {
         self.shared.lose_reply.store(true, Ordering::Release);
     }
 
-    /// Answer the next bind as the Keeper does while its database is locked.
+    /// Answer the next bind and the next receipt as the Keeper does while its database is locked.
     pub(crate) fn busy_once(&self) {
         self.shared.busy_bind.store(true, Ordering::Release);
+        self.shared.busy_receipt.store(true, Ordering::Release);
     }
 
     /// Show the item as closed, so no verdict can count for it.
@@ -160,6 +162,10 @@ fn answer(shared: &Shared, route: &str, body: &Value) -> (&'static str, Value) {
             json!({"error":"conflict","msg":"keeper database is busy"}),
         ),
         "bind_seat_verdict" => ("200 OK", json!({"binding":body["binding"]})),
+        "write_receipt" if shared.busy_receipt.swap(false, Ordering::AcqRel) => (
+            "409 Conflict",
+            json!({"error":"conflict","msg":"keeper database is busy"}),
+        ),
         "write_receipt" if shared.lose_reply.swap(false, Ordering::AcqRel) => (
             "503 Service Unavailable",
             json!({"error":"unavailable","msg":"try again"}),

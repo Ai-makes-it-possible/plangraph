@@ -261,7 +261,7 @@ fn commits(repo: &Path) -> (String, String) {
     (base, head)
 }
 
-/// Two seats on one head post their own receipts; the first reply of one is lost.
+/// Two seats on one head post their own receipts; one meets a busy Keeper and a lost reply.
 #[test]
 fn route_started_seats_reach_the_keeper_on_their_admitted_head() {
     let mut route = Route::start();
@@ -299,7 +299,7 @@ fn route_started_seats_reach_the_keeper_on_their_admitted_head() {
         assert!(receipts.iter().all(|request| request.body == last.body));
         assert_eq!(
             receipts.len(),
-            if family == "anthropic" { 2 } else { 1 },
+            if family == "anthropic" { 3 } else { 1 },
             "{requests:?}"
         );
         assert!(requests
@@ -330,6 +330,26 @@ fn a_zero_finding_review_posts_no_verdict() {
     let decision = route.saved(run, "seat-verdict.json");
     assert_eq!(decision["no_vote"], "run_not_completed", "{decision}");
     assert!(decision["ok"].is_null(), "{decision}");
+    assert!(route
+        .keeper
+        .requests(run)
+        .iter()
+        .all(|request| request.route == "admit_seat_verdict"));
+}
+
+/// An answer the gateway saw cut at its length limit is no review, whatever it says.
+#[test]
+fn a_truncated_seat_is_not_enrolled_and_stays_open_for_fallback() {
+    let mut route = Route::start();
+    fs::write(route.path().join("state/gateway-finish"), "length").unwrap();
+    route.adapters(SUBQ, FINDING);
+    let record = route.ended(SUBQ);
+    assert_eq!(record["status"], "failed", "{record}");
+    assert_eq!(record["review_status"], "no_verdict", "{record}");
+    assert_eq!(record["review_result"], "length_stop", "{record}");
+    assert!(record["completion"].is_null(), "{record}");
+    let run = record["run_id"].as_str().unwrap();
+    route.settled(run);
     assert!(route
         .keeper
         .requests(run)

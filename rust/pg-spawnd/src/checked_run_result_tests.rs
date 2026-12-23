@@ -135,6 +135,12 @@ VERDICT: PASS
     );
     let artifact = result(&record, &good, &BTreeSet::new()).expect("formatted checked review");
     assert_eq!(artifact["answer"], good);
+    // A lost append of this attempt leaves its answer unproven; an earlier attempt's does not.
+    let mut lost = record.clone();
+    lost["events"] = json!([{"event":"live_log_error"}]);
+    assert!(result(&lost, &good, &BTreeSet::new()).is_none());
+    lost["events"] = json!([{"event":"live_log_error"},{"event":"review_quota_fallthrough"}]);
+    assert!(result(&lost, &good, &BTreeSet::new()).is_some());
     let wrong = format!(
         "{good}    **HeAd**: {}
 ",

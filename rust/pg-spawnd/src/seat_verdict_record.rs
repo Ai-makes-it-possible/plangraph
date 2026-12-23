@@ -13,13 +13,13 @@ use crate::{
 mod attempt;
 #[path = "seat_verdict_delivery.rs"]
 mod delivery;
-pub(crate) use attempt::{enroll, reject_unfounded};
+pub(crate) use attempt::{enroll, reject_unusable};
 pub(crate) use delivery::start;
 use pg_worker_core::{
     lane_delete::valid_sha,
     offline_seat::is_canonical_family,
     redact::redact_review_answer,
-    review_finding::with_findings,
+    review_finding::{finding_payload, with_findings},
     review_split::{parse_test_gaming_text, unquoted_lines, SeatVerdict, TestGaming},
     review_text::AnswerDecision,
     run::{record_io::atomic_write_private, scrub::resolve_commit_sha},
@@ -189,49 +189,109 @@ fn scope_paths(record: &Value) -> Vec<String> {
         .collect()
 }
 
-/// A markdown code block by indentation; an indented list item is not one.
-fn indented_code(line: &str) -> bool {
-    let text = line.trim_start();
+/// A line that opens a markdown list item.
+fn list_item(text: &str) -> bool {
     let numbered = text.trim_start_matches(|c: char| c.is_ascii_digit());
-    (line.starts_with("    ") || line.starts_with('\t'))
-        && !["- ", "* ", "+ "].iter().any(|mark| text.starts_with(mark))
-        && !(numbered.len() < text.len() && numbered.starts_with(['.', ')']))
+    ["- ", "* ", "+ "].iter().any(|mark| text.starts_with(mark))
+        || (numbered.len() < text.len() && numbered.starts_with(['.', ')']))
 }
 
-/// A cited line that only reports that nothing was found.
+/// Words that add nothing about the change to "no findings" or "nothing".
+const FILLER: &str = "actionable additional any apparent are at behavioral behavioural blocking \
+    change changes code concrete correctness critical detected diff file flag for found further \
+    here high identified in is line low major material meaningful med medium minor new notable \
+    noted observed obvious of open other outstanding patch real relevant remaining report \
+    reported security serious severity significant specific substantive such the this to was \
+    were with";
+const NOUNS: &str =
+    "bug bugs concern concerns defect defects finding findings issue issues problem problems \
+    regression regressions";
+
+/// A cited line whose first clause only reports that nothing was found.
 fn states_nothing(description: &str) -> bool {
-    let words = description
+    let text = description
         .trim_start_matches(|c: char| !c.is_alphanumeric())
         .to_ascii_lowercase();
-    [
-        "no findings",
-        "no finding",
-        "no issues",
-        "no problems",
-        "no defects",
-        "no concerns",
-        "none",
-        "nothing",
-        "n/a",
-    ]
-    .into_iter()
-    .filter_map(|phrase| words.strip_prefix(phrase))
-    .any(|tail| {
-        let tail = tail.trim_start();
-        !tail.starts_with(char::is_alphanumeric)
-            || ["found", "noted", "here", "in this"]
-                .iter()
-                .any(|word| tail.starts_with(word))
-    })
+    let clause = text.split(" - ").next().unwrap_or_default();
+    let clause = clause
+        .split(['.', ',', ';', ':', '!', '(', '\u{2013}', '\u{2014}'])
+        .next()
+        .unwrap_or_default();
+    let mut words = clause
+        .split_whitespace()
+        .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()));
+    let first = words.next().unwrap_or_default();
+    let rest: Vec<_> = words.collect();
+    let among = |list: &str, word: &str| list.split_whitespace().any(|known| known == word);
+    let empty = rest
+        .iter()
+        .all(|word| among(FILLER, word) || among(NOUNS, word));
+    match first {
+        "none" | "nothing" | "n/a" => empty,
+        "no" => empty && rest.iter().any(|word| among(NOUNS, word)),
+        "lgtm" => rest.is_empty(),
+        "looks" => matches!(rest[..], ["good" | "fine" | "correct"]),
+        _ => false,
+    }
 }
 
-/// Every cited finding that says something; an example or a "no findings" line is none.
+/// The words of a severity line, after its path when it names one.
+fn severity_words(line: &str) -> Option<String> {
+    crate::review_part_credit::cited_finding(line, |_| true)
+        .map(|finding| finding.description)
+        .or_else(|| {
+            let (_, payload, _) = finding_payload(line)?;
+            let words = payload
+                .split_once(" - ")
+                .map_or(payload, |(_, words)| words);
+            Some(words.to_owned())
+        })
+}
+
+/// The answer lines that say something of their own: no quote, no code block and no severity
+/// line that only reports that nothing was found. The verdict and the findings read these.
+fn said(answer: &str) -> String {
+    let mut unquoted = unquoted_lines(answer).peekable();
+    // Indented code starts only where no paragraph runs on: after a gap or in its own block.
+    let (mut gap, mut list) = (true, false);
+    let mut kept = Vec::new();
+    for line in answer.lines() {
+        if unquoted
+            .peek()
+            .is_none_or(|next| next.as_ptr() != line.as_ptr())
+        {
+            gap = true;
+            continue;
+        }
+        unquoted.next();
+        let text = line.trim_start();
+        if text.is_empty() {
+            gap = true;
+            continue;
+        }
+        let indented = line.starts_with("    ") || line.starts_with('\t');
+        // In a list an indented item is nested, and text indented a little is its content.
+        let nested = list && (list_item(text) || !line.starts_with("      "));
+        if indented && gap && !nested {
+            continue;
+        }
+        if text.len() == line.len() || list_item(text) {
+            list = list_item(text);
+        }
+        gap = text.starts_with('#');
+        if !severity_words(line).is_some_and(|words| states_nothing(&words)) {
+            kept.push(line);
+        }
+    }
+    kept.join("\n")
+}
+
+/// Every cited finding of the lines that say something.
 fn cited(answer: &str, paths: &[String]) -> Vec<Finding> {
     let scoped = |path: &str| paths.iter().any(|scope| scope == path);
-    unquoted_lines(answer)
-        .filter(|line| !indented_code(line))
+    said(answer)
+        .lines()
         .filter_map(|line| crate::review_part_credit::cited_finding(line, scoped))
-        .filter(|finding| !states_nothing(&finding.description))
         .collect()
 }
 
@@ -276,7 +336,7 @@ fn vote(record: &Value, answer: Option<&str>) -> Result<Vote, &'static str> {
     let answer = answer.ok_or("no_answer")?;
     let verdict = verified_answer(record, answer, head).ok_or("no_checked_verdict")?;
     // A pass that names a blocking finding asks for changes.
-    let ok = match with_findings(AnswerDecision::Review(verdict), answer).verdict() {
+    let ok = match with_findings(AnswerDecision::Review(verdict), &said(answer)).verdict() {
         SeatVerdict::Pass => true,
         SeatVerdict::RequestChanges | SeatVerdict::Fail => false,
         SeatVerdict::Pending => return Err("no_checked_verdict"),

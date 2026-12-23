@@ -160,12 +160,31 @@ pub(crate) fn serving_witness(attempt: &Value) -> Option<Value> {
     .then(|| json!({"kind":kind,"model":model,"family":family,"finish_reason":finish}))
 }
 
+/// Whether the present attempt's live log lost an append, so it may end on an earlier answer.
+/// A retry keeps the events of the attempts before it.
+pub(crate) fn log_lost_append(events: Option<&Value>) -> bool {
+    events.and_then(Value::as_array).is_some_and(|events| {
+        events
+            .iter()
+            .rev()
+            .map(|event| event["event"].as_str())
+            .take_while(|event| {
+                !matches!(
+                    event,
+                    Some("review_transport_retry" | "review_quota_fallthrough")
+                )
+            })
+            .any(|event| event == Some("live_log_error"))
+    })
+}
+
 /// Assemble evidence from the rendered terminal stream and the supervisor's admission record.
 fn result(record: &Value, answer: &str, allow_shas: &BTreeSet<String>) -> Option<Value> {
     if record["role"] != "review"
         || record["exit_code"] != 0
         || !record["survivors"].is_null()
         || !record["review_binding_error"].is_null()
+        || log_lost_append(record.get("events"))
     {
         return None;
     }

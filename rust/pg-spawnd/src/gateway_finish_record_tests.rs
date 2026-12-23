@@ -119,6 +119,12 @@ fn a_cut_live_log_names_no_client_reason() {
     let (record, evidence) = reviewed_after(bare, &[step("stop")], lost);
     assert!(record["finish_reason"].is_null(), "{record}");
     assert_eq!(evidence["verdict"], "HALT", "{evidence}");
+    // The log of an attempt before a retry was archived; its lost append says nothing here.
+    let before =
+        json!([{"event":"live_log_error"},{"event":"review_transport_retry","from":"a","to":"a"}]);
+    let (record, evidence) = reviewed_after(bare, &[step("stop")], before);
+    assert_eq!(record["finish_reason"], "stop", "{record}");
+    assert_eq!(evidence["verdict"], "PASS", "{evidence}");
 }
 
 /// A row that agrees with the client stays the named source.

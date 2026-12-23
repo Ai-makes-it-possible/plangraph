@@ -69,6 +69,17 @@ fn empty_and_zero_finding_answers_have_no_vote() {
         "**LOW** src/lib.rs:3 - no issues found in this file",
         "Example:\n\n    LOW src/lib.rs:3 - indented example - ignore",
         "Example:\n\n\tLOW src/lib.rs:3 - indented example - ignore",
+        "Example:\n\n    - LOW src/lib.rs:3 - example only",
+        "## Example\n    1. LOW src/lib.rs:3 - example only",
+        "```\ncode\n```\n    LOW src/lib.rs:3 - example only",
+        "- note\n\n        LOW src/lib.rs:3 - example inside a list item",
+        "LOW src/lib.rs:3 - No actionable findings.",
+        "LOW src/lib.rs:3 - No issues were found.",
+        "LOW src/lib.rs:3 - Nothing to report here",
+        "LOW src/lib.rs:3 - None identified - nothing to do",
+        "LOW src/lib.rs:3 - No significant correctness problems in this diff",
+        "LOW src/lib.rs:3 - LGTM",
+        "HIGH src/lib.rs:3 - No findings.",
     ] {
         assert_eq!(
             outcome(&record(), &answer(body, "ACCEPT")),
@@ -81,6 +92,10 @@ fn empty_and_zero_finding_answers_have_no_vote() {
         "- notes\n    - LOW src/lib.rs:3 - the nested note - fix",
         "LOW src/lib.rs:3 - nothing closes the file - close it",
         "LOW src/lib.rs:3 - none of the callers check it - check",
+        "LOW src/lib.rs:3 - No test covers the error path - add one",
+        "LOW src/lib.rs:3 - No issue is raised when the file is missing - raise one",
+        "- first\n\n    - LOW src/lib.rs:3 - a nested item after a gap - fix",
+        "The list follows:\n    LOW src/lib.rs:3 - a continued paragraph - fix",
     ] {
         assert_eq!(
             outcome(&record(), &answer(body, "ACCEPT")),
@@ -110,6 +125,70 @@ fn a_blocking_finding_asks_for_changes_and_is_named() {
         assert!(
             reason.contains("HIGH src/lib.rs:3 the lock is never released"),
             "{reason}"
+        );
+    }
+}
+
+/// The verdict reads the same lines as the finding list, so no dropped line can ask for changes.
+#[test]
+fn a_dropped_line_asks_for_no_change() {
+    for dropped in [
+        "HIGH src/lib.rs:3 - No findings.",
+        "HIGH src/lib.rs - none",
+        "Example:\n\n    HIGH src/lib.rs:3 - example only",
+    ] {
+        let body = format!("{dropped}\n{LOW}");
+        assert_eq!(
+            outcome(&record(), &answer(&body, "ACCEPT")),
+            "pass",
+            "{body}"
+        );
+    }
+    // An indented line that continues a paragraph is the seat's own word.
+    let body = format!("Blocking:\n    HIGH src/lib.rs:3 - the lock stays held - drop it\n{LOW}");
+    assert_eq!(outcome(&record(), &answer(&body, "ACCEPT")), "fix");
+}
+
+/// An admitted seat whose log lost an append, or that cites nothing, failed its review.
+#[test]
+fn an_unusable_admitted_answer_fails_the_review() {
+    use pg_worker_core::run::record::Status;
+    let state = tempfile::tempdir().unwrap();
+    for (run, finding, events, why) in [
+        (
+            "run-cut",
+            LOW,
+            json!([{"event":"live_log_error"}]),
+            Some("live_log_incomplete"),
+        ),
+        (
+            "run-empty",
+            "HIGH src/lib.rs:3 - No findings.",
+            json!([]),
+            Some("no_validated_finding"),
+        ),
+        ("run-good", LOW, json!([]), None),
+    ] {
+        let mut seat = record();
+        seat["events"] = events;
+        seat["completion"] = json!({"review_binding":{}});
+        seat["chosen_leg"] = json!({"id":"fixture-claude","harness":"claude"});
+        let mut saved = crate::runs::create(state.path(), run, "fixture", seat, Status::Running)
+            .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+        let log = saved.path().with_file_name("live.log");
+        let frame = json!({"type":"result","is_error":false,"result":answer(finding, "PASS")});
+        std::fs::write(&log, format!("{frame}\n")).unwrap();
+        saved.set("live_log", json!(log));
+        reject_unusable(state.path(), &mut saved, Status::Completed);
+        assert_eq!(
+            saved.get("review_result"),
+            why.map(|why| json!(why)).as_ref(),
+            "{run}"
+        );
+        assert_eq!(
+            saved.get("completion") == Some(&Value::Null),
+            why.is_some(),
+            "{run}"
         );
     }
 }
@@ -217,33 +296,67 @@ fn keeper_families_follow_the_names() {
 /// A record or a sealed result that cannot be read decides nothing and keeps the marker.
 #[test]
 fn a_failed_read_keeps_the_marker_and_the_saved_decision() {
+    use pg_worker_core::run::record::Status;
     let state = tempfile::tempdir().unwrap();
     let keeper = Keeper {
         url: "http://127.0.0.1:1".into(),
         reviewer_tokens: state.path().into(),
     };
+    // A seat without findings that asks for changes: its sealed answer gives no vote.
+    let binding = json!({"base_sha":"b".repeat(40),"head_sha":head(),"diff_sha256":"c".repeat(64)});
     let mut seat = record();
-    seat["checked_review_result"] = json!({"attempt":1});
-    let saved = crate::runs::create(
+    for (key, value) in [
+        ("head_sha", json!(head())),
+        ("host", json!("owner")),
+        ("item_key", json!("example:ONE")),
+        ("review_binding", binding.clone()),
+        ("completion", json!({"review_binding":binding})),
+        ("checked_review_repository", json!("demo")),
+        ("checked_review_paths", json!(["src/lib.rs"])),
+    ] {
+        seat[key] = value;
+    }
+    seat["checked_review_result"] = Value::Null;
+    let mut saved = crate::runs::create(state.path(), RUN, "fixture", seat, Status::Completed)
+        .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    let terminal = saved.to_value();
+    crate::checked_run_result::publish(
         state.path(),
-        "run-seat",
-        "fixture",
-        seat,
-        pg_worker_core::run::record::Status::Completed,
-    )
-    .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
-    let dir = saved.path().parent().unwrap().to_owned();
-    std::fs::write(dir.join(DECISION), r#"{"ok":true}"#).unwrap();
-    let settle = || delivery::settle(state.path(), "run-seat", &keeper);
-    assert!(settle().is_err());
-    assert_eq!(
-        std::fs::read(dir.join(DECISION)).unwrap(),
-        br#"{"ok":true}"#
+        &mut saved,
+        &terminal,
+        Some(&answer("", "REQUEST_CHANGES")),
+        &Default::default(),
     );
-    assert!(!dir.join("seat-verdict-delivery.json").exists());
+    assert!(saved.to_value()[REFERENCE].is_object());
+    saved.save().unwrap();
+
+    let dir = saved.path().parent().unwrap().to_owned();
+    let (artifact, away) = (dir.join("checked-review-1.json"), dir.join("away"));
+    let marker = state.path().join(MARKERS).join(RUN);
+    std::fs::create_dir(marker.parent().unwrap()).unwrap();
+    std::fs::write(&marker, "").unwrap();
+    let sweep = || delivery::sweep(state.path(), &keeper, &mut Default::default());
+    std::fs::rename(&artifact, &away).unwrap();
+    sweep();
+    assert!(marker.exists());
+    assert!(!dir.join(DECISION).exists());
+    // With the sealed result back, the same marker settles.
+    std::fs::rename(&away, &artifact).unwrap();
+    sweep();
+    assert!(!marker.exists());
+    let decided = std::fs::read_to_string(dir.join(DECISION)).unwrap();
+    assert!(decided.contains("no_validated_finding"), "{decided}");
+
     // An unreadable record is not a missing one.
+    std::fs::write(&marker, "").unwrap();
     std::fs::write(dir.join("record.json"), "{").unwrap();
-    assert!(settle().is_err());
+    sweep();
+    assert!(marker.exists());
+    assert_eq!(
+        std::fs::read_to_string(dir.join(DECISION)).unwrap(),
+        decided
+    );
     std::fs::remove_file(dir.join("record.json")).unwrap();
-    assert_eq!(settle(), Ok(false), "a fresh marker waits for its record");
+    sweep();
+    assert!(marker.exists(), "a fresh marker waits for its record");
 }

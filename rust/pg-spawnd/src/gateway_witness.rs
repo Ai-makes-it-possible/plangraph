@@ -278,14 +278,7 @@ impl Attempt {
         };
         // The gateway may hold no contents of calls; the run's own last step then names the end.
         // A log that lost an append may end on an earlier step, so it names no reason.
-        let cut = record
-            .get("events")
-            .and_then(Value::as_array)
-            .is_some_and(|events| {
-                events
-                    .iter()
-                    .any(|event| event["event"] == "live_log_error")
-            });
+        let cut = crate::checked_run_result::log_lost_append(record.get("events"));
         let result = result.and_then(|served| {
             let step = crate::review_retry::admitted_stream(record)
                 .filter(|_| !cut)
