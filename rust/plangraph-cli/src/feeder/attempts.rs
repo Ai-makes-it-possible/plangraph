@@ -10,6 +10,8 @@ pub struct Fleet {
     pub host_recent: Vec<String>,
     pub host_ok_24h: usize,
     pub barren_families: BTreeMap<String, usize>,
+    /// Tokens of the attempts that ended within the last hour.
+    pub tokens_last_hour: u64,
 }
 
 fn unavailable(error: String) -> Fleet {
@@ -73,9 +75,21 @@ fn reduce(rows: &Value, host: &str, policy: &Policy, now: i64) -> Fleet {
             *barren += usize::from(*class != "ok");
         }
     }
+    let tokens_last_hour = rows
+        .iter()
+        .filter(|row| {
+            stamp(&row["ended_at"])
+                .is_some_and(|at| (now.saturating_sub(3599)..=now).contains(&at.timestamp()))
+        })
+        .map(|row| {
+            let count = |name: &str| row[name].as_u64().unwrap_or(0);
+            count("tokens_in").saturating_add(count("tokens_out"))
+        })
+        .fold(0, u64::saturating_add);
     Fleet {
         known: true,
         error: None,
+        tokens_last_hour,
         host_ok_24h: local.clone().filter(|row| row.2 == "ok").count(),
         host_recent: local
             .take(policy.barren_window_runs.min(50))
@@ -247,4 +261,34 @@ mod tests {
         facts.fleet.host_ok_24h = 1;
         assert!(refusals(&facts, &policy, None).is_empty());
     }
+}
+
+/// Tokens of attempts of every role that ended within the hour count against the budget.
+#[cfg(test)]
+#[test]
+fn the_tokens_of_the_last_hour_are_summed_and_refused_at_the_budget() {
+    let now = 1_800_000_000;
+    let ended = |age| {
+        chrono::DateTime::from_timestamp(now - age, 0)
+            .unwrap()
+            .to_rfc3339()
+    };
+    let rows = json!([
+        {"role":"implement","ended_at":ended(10),"tokens_in":600,"tokens_out":100},
+        {"role":"review","ended_at":ended(3599),"tokens_in":300,"tokens_out":null},
+        {"role":"implement","ended_at":ended(3600),"tokens_in":5000,"tokens_out":5000},
+        {"role":"implement","ended_at":null,"tokens_in":5000,"tokens_out":5000},
+    ]);
+    let policy = Policy {
+        token_budget_per_hour: Some(1000),
+        ..Policy::default()
+    };
+    let mut facts: super::HostFacts = serde_json::from_value(json!({
+        "host":"fixture","free_ram_bytes":8_000_000_000u64,"free_disk_bytes":20_000_000_000u64,
+        "observed_at":now,"now":now
+    }))
+    .unwrap();
+    facts.fleet = reduce(&rows, "fixture", &policy, now);
+    assert_eq!(facts.fleet.tokens_last_hour, 1000);
+    assert!(super::refusals(&facts, &policy, None).contains(&"token_budget:1000/1000".to_owned()));
 }

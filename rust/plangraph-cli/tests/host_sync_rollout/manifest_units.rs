@@ -162,7 +162,7 @@ fn release_installs_a_held_feeder_without_enabling_it() {
     assert_eq!(timer["skipped"], "owner_hold");
     let service =
         fs::read_to_string(fixture.home.join(".config/systemd/user/pg-feeder.service")).unwrap();
-    assert!(service.contains("feed --once --dry-run --record-shadow --live-facts"));
+    assert!(service.contains("feed --once --record-shadow --live-facts"));
     let commands = fs::read_to_string(fixture.home.join("commands")).unwrap();
     assert!(
         commands.contains("disable --now pg-feeder.timer\n"),

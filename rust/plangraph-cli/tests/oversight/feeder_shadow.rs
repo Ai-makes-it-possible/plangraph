@@ -75,7 +75,7 @@ fn feeder_shadow_exports_failed_ticks_and_missing_host_coverage() {
         "{inbox}"
     );
     assert!(
-        inbox.contains("live feeder placement during the dry-only hold"),
+        inbox.contains("live feeder writer without a permitted start on record"),
         "{inbox}"
     );
 }
@@ -173,4 +173,75 @@ fn feeder_shadow_alarm_clears_and_notifies_again() {
     assert_eq!(reopened["severity"], "URGENT");
     assert_eq!(reopened["reopened"], 1);
     assert!(reopened["ack"].is_null());
+}
+
+/// A running feeder unit that records nothing is its own finding, and a writer whose start is on
+/// this computer's record does not raise the live alarm.
+#[cfg(unix)]
+#[test]
+fn feeder_shadow_reports_a_silent_unit_and_knows_permitted_starts() {
+    use pg_worker_core::executable_test_support::write_private_executable;
+
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let state = home.join(".local/state/plangraph");
+    let feeder = state.join("feeder");
+    let run_dir = state.join("runs/run-fixture");
+    let config = home.join(".config/plangraph");
+    let bin = home.join("bin");
+    for dir in [&feeder, &run_dir, &config, &bin] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    let mut registry: Value = serde_json::from_str(include_str!(
+        "../../../../docs/schemas/examples/hosts.example.json"
+    ))
+    .unwrap();
+    registry["hosts"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|row| row["id"] == "code");
+    fs::write(config.join("hosts.json"), registry.to_string()).unwrap();
+    write_private_executable(
+        bin.join("systemctl"),
+        "#!/bin/sh\n[ \"$*\" = '--user is-active pg-feeder.timer' ] || exit 1\necho active",
+    );
+    let now = chrono::Utc::now().timestamp();
+    let record = |at| {
+        let row = json!([{"at":at,"host":"code","batches":[],"idle_slots":1,
+            "reason":"idle","refusals":[],"outcome":"refused","reason_code":"idle"}]);
+        fs::write(feeder.join("shadow.json"), row.to_string()).unwrap();
+    };
+    let run = || {
+        let output = oversight_command(home)
+            .env("PATH", &bin)
+            .env("PLANGRAPH_HOST_NAME", "code")
+            .args(["run", "--check", "feeder.shadow"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+    };
+    let open = || oversight(home, &["inbox", "--json", "--open"]);
+    let silent = "feeder unit runs but writes no shadow record";
+    record(now - 601);
+    run();
+    assert!(open().contains(silent), "{}", open());
+    record(now - 1);
+    for _ in 0..3 {
+        run();
+    }
+    assert!(!open().contains(silent), "{}", open());
+
+    let status = "/fixture/status-a/status.txt";
+    let active = json!({"run_id":"run-fixture","role":"implement","host":"code",
+        "started":now-60,"status":"running","push_ref":"refs/heads/lane/feeder-fixture",
+        "item_key":"demo:A","writer_status_path":status});
+    fs::write(run_dir.join("record.json"), active.to_string()).unwrap();
+    let start = json!({"at":now-60,"event":"start","status_path":status});
+    fs::write(feeder.join("starts.jsonl"), format!("{start}\n")).unwrap();
+    run();
+    let alarm = "without a permitted start on record";
+    assert!(!open().contains(alarm), "{}", open());
+    fs::remove_file(feeder.join("starts.jsonl")).unwrap();
+    run();
+    assert!(open().contains(alarm), "{}", open());
 }

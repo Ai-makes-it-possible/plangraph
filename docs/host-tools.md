@@ -160,7 +160,9 @@ family needs the test layout. The scratch walk keeps Git repositories,
 including nested ones. Selector scratch with a lease must pass the producer's
 lease checks. Every scheduled
 removal has a 24-hour minimum idle window, measured across the removal tree.
-The built-in project protections include `basic-analysis`.
+The built-in project protections include `basic-analysis`. The feeder reads the
+same built-in names and [never starts a writer](writer-feeder.md#what-is-taken-first)
+for them.
 
 ### Host deletion release
 
@@ -527,6 +529,11 @@ covers schedules, collection, acknowledgements and the failed-unit baseline.
 On workers, `plangraph oversight run --check feeder.notice` reads persisted feeder
 counters and warns when a current host and notice kind spans 24 hours. See the
 [feeder state and recovery rules](writer-feeder.md#scheduled-shadow-decisions).
+
+`plangraph oversight run --check feeder.shadow` also reads the start record
+`feeder/starts.jsonl`. A live feeder writer whose status file is on no start row
+is an urgent finding. A running `pg-feeder.timer` without a shadow record in the
+last ten minutes is a warning.
 
 On the keeper host, `plangraph oversight run --due` evaluates local spawner run
 records, native writer push refusals, failed jobs on open main-bound PR heads,

@@ -1,7 +1,7 @@
 use super::deadline::{
     deadlines, release_until, request_limit, source_deadline, work_deadline, Deadlines, DEADLINE,
 };
-use super::{backoff, receipts, *};
+use super::{backoff, live, receipts, *};
 use pg_worker_core::host_command::capture_until;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Seek, Write};
@@ -294,6 +294,8 @@ pub(super) struct Adapters<'a, T> {
     pub repo: PathBuf,
     pub state: PathBuf,
     pub host: String,
+    /// The limits and the record of real starts; `None` for mechanics without a setting.
+    pub gate: Option<live::Gate>,
 }
 
 /// One cleanup share for settlement, so the claim releases that follow keep their time.
@@ -364,6 +366,31 @@ impl<T: Transport> Launch for Adapters<'_, T> {
     fn reserve(&mut self, claims: &BTreeMap<String, u64>) -> Result<Vec<Value>, String> {
         let end = Some(batch_call_deadline());
         backoff::reserve(&self.keeper, &self.state, &self.host, claims, end)
+    }
+    fn start_hold(&mut self) -> Option<(String, bool)> {
+        self.gate.as_ref().and_then(live::Gate::hold)
+    }
+    fn record_start(&mut self, items: &[Task], status: &str) -> Result<(), (String, bool)> {
+        let written = self
+            .gate
+            .as_ref()
+            .map_or(Ok(()), |g| g.record_start(items, status));
+        if written.is_err() {
+            // No writer can have the reserved status file yet.
+            let _ = fs::remove_file(status);
+        }
+        written
+    }
+    fn record_result(&mut self, status: &str, answer: Result<&Value, &str>) {
+        if let Some(gate) = &self.gate {
+            gate.record_result(status, answer);
+        }
+    }
+    fn stand_down(&mut self, claims: &BTreeMap<String, u64>, reason: &str) {
+        // A held start is not a failed start of its items.
+        let held = ("capacity", backoff::redacted(reason));
+        let end = Some(settle_deadline(claims.len()));
+        backoff::abandon(&self.keeper, &self.state, claims, held, end);
     }
     fn abandon(&mut self, claims: &BTreeMap<String, u64>, reason: &str) {
         let failed = ("failure", backoff::redacted(reason));

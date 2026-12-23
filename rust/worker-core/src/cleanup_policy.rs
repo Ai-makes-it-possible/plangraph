@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-const DEFAULT_PROJECTS: &[&str] = &["basic-analysis", "basic_analysis"];
+pub const DEFAULT_PROJECTS: &[&str] = &["basic-analysis", "basic_analysis"];
 
 /// The default project name for protection regression fixtures.
 #[cfg(test)]

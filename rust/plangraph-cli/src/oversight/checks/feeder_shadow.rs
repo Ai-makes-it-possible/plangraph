@@ -9,13 +9,55 @@ use std::path::Path;
 pub(in crate::oversight) const ID: &str = "feeder.shadow";
 
 const LIVE_FEEDER: &str = "live-feeder";
+const NO_RECORD: &str = "no-record";
+/// The unit fires every two minutes; this long without a record means it writes none.
+const RECORD_STALE_SECONDS: i64 = 600;
 
-/// The live alarm can clear independently of coverage of dry decisions.
+/// Both alarms can clear independently of coverage of dry decisions.
 pub(in crate::oversight) fn known_absences(data: &Value) -> &'static [&'static str] {
-    if data["live_inventory_complete"] == true {
-        &[LIVE_FEEDER]
-    } else {
-        &[]
+    match (
+        data["live_inventory_complete"] == true,
+        data["unit_records"] == true,
+    ) {
+        (true, true) => &[LIVE_FEEDER, NO_RECORD],
+        (true, false) => &[LIVE_FEEDER],
+        (false, true) => &[NO_RECORD],
+        (false, false) => &[],
+    }
+}
+
+/// The status files of the writers this computer was permitted to start.
+fn permitted_starts(ctx: &Context<'_>) -> BTreeSet<String> {
+    let path = ctx.home.join(".local/state/plangraph/feeder/starts.jsonl");
+    let text = ctx
+        .probe
+        .read_file(&path)
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    String::from_utf8_lossy(&text)
+        .lines()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .filter(|row| row["event"] == "start")
+        .filter_map(|row| row["status_path"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// Whether the feeder unit records: true with a fresh record or a timer that is not running,
+/// false for a running timer without one, `None` when the timer cannot be read.
+fn unit_records(ctx: &Context<'_>, samples: &[Shadow]) -> Option<bool> {
+    let fresh = ctx.now.saturating_sub(RECORD_STALE_SECONDS)..=ctx.now;
+    if samples.iter().any(|row| fresh.contains(&row.at)) {
+        return Some(true);
+    }
+    let timer = ctx
+        .probe
+        .run("systemctl", &["--user", "is-active", "pg-feeder.timer"])
+        .ok()?;
+    match timer.stdout.trim() {
+        "active" => Some(false),
+        "inactive" | "failed" => Some(true),
+        _ => None,
     }
 }
 
@@ -41,7 +83,9 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         Ok((runs, coverage)) => (runs, coverage),
         Err(error) => (Vec::new(), Some(error)),
     };
-    let mut data = comparison(&samples, &runs, ctx.host, ctx.now);
+    let permitted = permitted_starts(ctx);
+    let mut data = comparison(&samples, &runs, &permitted, ctx.host, ctx.now);
+    let records = unit_records(ctx, &samples);
     let has_rows = |field: &str| data[field].as_array().is_some_and(|rows| !rows.is_empty());
     let live_inventory_complete = run_error.is_none() && !has_rows("unattributed_runs");
     let blind = sample_error
@@ -57,7 +101,14 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         signals.push(Signal::new(
             LIVE_FEEDER,
             Severity::Urgent,
-            "live feeder placement during the dry-only hold",
+            "live feeder writer without a permitted start on record",
+        ));
+    }
+    if records == Some(false) {
+        signals.push(Signal::new(
+            NO_RECORD,
+            Severity::Warn,
+            "feeder unit runs but writes no shadow record",
         ));
     }
     if blind.is_some() {
@@ -75,6 +126,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     }
     data["coverage_gap"] = json!(blind);
     data["live_inventory_complete"] = json!(live_inventory_complete);
+    data["unit_records"] = json!(records);
     for signal in &mut signals {
         signal.evidence = data.clone();
     }
@@ -98,7 +150,7 @@ fn placed_writer(row: &Value) -> bool {
         && row["origin_receipt"] != true
 }
 
-/// Compare recent starts and inspect every active writer during the hold.
+/// Compare recent starts and inspect every active writer.
 fn origin_in_scope(row: &Value, window: &std::ops::RangeInclusive<i64>) -> bool {
     placed_writer(row)
         && (row["status"]
@@ -114,6 +166,13 @@ fn started_in_window(row: &Value, window: &std::ops::RangeInclusive<i64>) -> boo
         .is_some_and(|at| window.contains(&(at as i64)))
 }
 
+/// The status file a writer record was launched with.
+fn status_path(row: &Value) -> Option<&str> {
+    row["card"]["writer_status_path"]
+        .as_str()
+        .or_else(|| row["writer_status_path"].as_str())
+}
+
 /// The feeder's reserved review artifact and lane together identify its launches.
 fn feeder_origin(row: &Value) -> Option<bool> {
     let lane = row["push_ref"]
@@ -123,15 +182,19 @@ fn feeder_origin(row: &Value) -> Option<bool> {
     if !lane.starts_with("refs/heads/lane/feeder-") {
         return Some(false);
     }
-    let status = row["card"]["writer_status_path"]
-        .as_str()
-        .or_else(|| row["writer_status_path"].as_str())?;
+    let status = status_path(row)?;
     let dir = Path::new(status).parent()?.file_name()?.to_str()?;
     dir.starts_with("status-").then_some(true)
 }
 
 /// Compare distinct batch placements by host and retain idle slots and stop reasons.
-fn comparison(samples: &[Shadow], runs: &[Value], host: &str, now: i64) -> Value {
+fn comparison(
+    samples: &[Shadow],
+    runs: &[Value],
+    permitted: &BTreeSet<String>,
+    host: &str,
+    now: i64,
+) -> Value {
     let window = now.saturating_sub(WINDOW_SECONDS)..=now;
     let recent: Vec<_> = samples
         .iter()
@@ -194,6 +257,7 @@ fn comparison(samples: &[Shadow], runs: &[Value], host: &str, now: i64) -> Value
             .map(|row| json!({"host":row.host,"at":row.at,"reason_code":row.reason_code,"reason":row.reason}))
             .collect::<Vec<_>>(),
         "live_feeder_runs": origins().filter(|row| feeder_origin(row) == Some(true))
+            .filter(|row| status_path(row).is_none_or(|path| !permitted.contains(path)))
             .map(|row| {
                 let mut items = item_keys(row);
                 if items.is_empty() { items = item_keys(&row["card"]); }
@@ -236,7 +300,7 @@ mod tests {
             json!({"started":2004,"role":"implement","dry_run":true,"item_key":"demo:DRY"}),
             json!({"started":2004,"role":"implement","status":"queued","item_key":"demo:QUEUE"}),
         ];
-        let row = comparison(&samples, &runs, "fixture-a", 2005);
+        let row = comparison(&samples, &runs, &BTreeSet::new(), "fixture-a", 2005);
         assert_eq!(row["matched"], 1);
         assert_eq!(
             row["shadow_only"],
@@ -262,7 +326,7 @@ mod tests {
         .unwrap();
         let runs = [json!({"started":2001,"host":"fixture-a","role":"implement",
                            "item_key":"demo:A"})];
-        let row = comparison(&samples, &runs, "fixture-a", 2005);
+        let row = comparison(&samples, &runs, &BTreeSet::new(), "fixture-a", 2005);
         assert_eq!(row["evaluated"], 0);
         assert_eq!(row["matched"], 0);
         assert_eq!(row["placed_only"], json!([]));

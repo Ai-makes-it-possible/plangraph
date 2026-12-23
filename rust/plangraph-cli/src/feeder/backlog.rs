@@ -57,6 +57,21 @@ pub(super) fn project(limit: usize, count: Result<usize, String>) -> Backlog {
     }
 }
 
+/// How the tick counts open pull requests; tests inject a count.
+pub(super) type OpenPulls = fn(&Path, &Env) -> Result<usize, String>;
+
+/// The open pull requests of the checkout's repository, read within the tick's budget.
+pub(super) fn open_pulls(repo: &Path, env: &Env) -> Result<usize, String> {
+    let mut command = Command::new("gh");
+    command.envs(env).current_dir(repo).args([
+        "pr", "list", "--state", "open", "--limit", "1000", "--json", "number",
+    ]);
+    output(command)?
+        .as_array()
+        .map(Vec::len)
+        .ok_or_else(|| "invalid open pull request list".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

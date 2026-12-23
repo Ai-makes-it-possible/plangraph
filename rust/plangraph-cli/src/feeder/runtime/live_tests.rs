@@ -191,6 +191,9 @@ mod proc_fixture {
                     )
                 },
                 landing_backlog: backlog::sample,
+                open_pulls: backlog::open_pulls,
+                setting: None,
+                policy_by_hand: false,
             };
             let ready = json!({"items":[{"key":"plangraph:X","title":"x","priority":5,
                 "created_at":"2026-01-01T00:00:00Z","state":"open","files":[]}]});

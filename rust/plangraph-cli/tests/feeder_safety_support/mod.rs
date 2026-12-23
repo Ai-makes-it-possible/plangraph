@@ -97,6 +97,8 @@ case "$verb" in
     whoami\?*) printf '{"name":"fixture","role":"worker"}' ;;
     claim\?*)
         printf '%s\n' "$data" >> "$HOME/claims"
+        if [ -f "$HOME/off-on-claim" ]; then : > "$HOME/.config/plangraph/feeder.off"; fi
+        if [ -f "$HOME/policy-on-claim" ]; then /bin/cp "$HOME/policy-on-claim" "$HOME/deploy/feeder/policy.toml"; fi
         case "$data" in
             '{"key":"plangraph:AAA-1"}') epoch=11 ;;
             '{"key":"plangraph:AAA-2"}') epoch=22 ;;
@@ -239,7 +241,7 @@ esac
         fs::write(self.at(name), body).unwrap();
     }
 
-    fn script(&self, name: &str, body: &str) {
+    pub fn script(&self, name: &str, body: &str) {
         write_private_executable(
             self.at(&format!("bin/{name}")),
             format!("#!/bin/sh\n{body}"),

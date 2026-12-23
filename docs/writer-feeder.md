@@ -1,7 +1,8 @@
 # Writer feeder
 
 The shipped `deploy/systemd/pg-feeder.service` and `.timer` run
-`plangraph feed --once` in dry-run mode every two minutes after host setup.
+`plangraph feed --once --record-shadow --live-facts` every two minutes after host setup. A tick
+starts writers only on a computer whose setting permits it ([live starts](#live-starts)).
 The CLI does not install these example units. For hosts approved for live
 operation, `KillMode=process` lets detached supervisors and writers outlive the
 oneshot tick. Launches disable cross-host overflow so admission and writer caps
@@ -23,7 +24,7 @@ Each row lists admission refusals in check order in `refusals`. A tick that
 starts a writer and then hits a capacity limit reports the final refusal list.
 Routine admission refusals exit 0 so the timer stays healthy; adapter/envelope/
 start errors before the first launch carry `error: true` and exit 2.
-A ready item needs a spec card with a nonempty write set. If any entry is blank or is not a string, the feeder reports the item as `no_spec` before claiming it.
+A ready item needs a specification, `docs/specs/<KEY>.md`, and a spec card with a nonempty write set. If any entry is blank or is not a string, the feeder reports the item as `no_spec` before claiming it.
 When the feeder checks another live claim for overlap, it checks both its recorded files and its spec write set.
 Write sets use repository-relative paths. The feeder collapses redundant slash and dot components, rejects parent components in specs, and treats invalid recorded paths as conflicting.
 Each batch consumes one slot and one run's RAM. The next batch avoids all files
@@ -358,8 +359,8 @@ Codex quota probe can clear unscoped 429 bookings captured before that call.
 
 ## Scheduled shadow decisions
 
-For shadow rollout, install the shipped feeder service with its timer and clear
-any earlier command override. The unit runs with `--dry-run --record-shadow`.
+Install the shipped feeder service with its timer and clear any earlier command override. The unit
+runs with `--record-shadow`; without a live setting each tick is dry.
 A dry tick evaluates capacity and work with the kill switch bypassed and marks
 its decision with `kill_switch_ignored` while the hold is present. It never claims
 or launches work. Hosts whose registry entry has explicit roles without
@@ -381,7 +382,51 @@ over 30 minutes resets the streak while preserving its total.
 
 The initial Keeper ready request uses the configured [tick work budget](feeder-decision-evidence.md#tick-deadline).
 
-The public CLI enforces the production dry-only hold. Live rollout requires a separate operator-approved release.
+## Live starts
+
+Only one computer may start writers. `live_host` in `deploy/feeder/policy.toml` names it: exactly
+one name, compared with the canonical name of this computer (`PLANGRAPH_HOST_NAME`, else `self` of
+the host registry, aliases resolved). Every other computer stays dry with `live.held_by`
+`not_the_live_host:<name>`, whatever its own setting says. Without a value, or with an empty one,
+no computer starts (`no_live_host`), and a list of names makes the policy invalid. A tick that is
+given `--policy` never starts (`policy_given_by_hand`). The named computer also needs a writer
+limit under `[max_writers]` for its canonical name, or the tick refuses it as `unknown_host`.
+
+On that computer, `~/.config/plangraph/feeder-live.toml` permits the starts:
+
+```toml
+live = true
+decision = "D-<number>"        # the decision row that permits the first real start
+starts_per_hour = 2
+writers = 2                    # at the same time, parked writers included
+projects = ["plangraph"]
+```
+
+The file is off by default. A missing, unreadable or invalid file, `live = false` or a missing
+decision number keep the tick dry, and so does a tick without `--live-facts`; the row says why in
+`live.held_by`. The kill switch `feeder.off` is stronger than the file. The switch, `live_host` and
+the file are read again before every claim and before every spawn, so a change stops the next
+start at once.
+
+Every start is written to `feeder/starts.jsonl` before the spawner is asked: items, computer,
+reason, decision, status file, estimated tokens and the CPU, memory and disk that were read. A
+second row holds the spawner's answer. A record that cannot be read stops all starts.
+
+## What is taken first
+
+Among the items of one project a started item goes before a new one. An item is started when it
+has a landed part, an open branch or pull request, or a note `Missing (...)`. Then pull request
+work, CI fixes and other work follow, by priority; among equal priorities `category: speed` goes
+first. With `open_pr_bound` set, more open pull requests than the bound, or a count that cannot be
+read, leave only started items.
+
+Never taken: items of `basic-analysis`, items of the owner or the operator, questions and
+decisions, items without a specification, and items of review tier high whose specification has
+an open question.
+
+`token_budget_per_hour` in the policy refuses a start once the attempts that ended in the last
+hour, or the starts written down in it, reach that number of tokens. It is unset until a person
+sets it.
 
 ## Windows task samples
 
