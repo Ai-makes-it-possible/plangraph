@@ -127,8 +127,8 @@ fn send(place: &Place, source: &Path, file: &str, sha256: &str) -> Result<(), St
     let listed = remote(
         route,
         &format!(
-            "chmod 700 -- {dir}; find {dir}/ -maxdepth 1 -type f -name '.keeper-schema-seq*.part' \
-             -mmin +1440 -printf '%f\\0' || true"
+            "[ -d {dir} ] && chmod 700 -- {dir}; find {dir}/ -maxdepth 1 -type f \
+             -name '.keeper-schema-seq*.part' -mmin +1440 -printf '%f\\0' || true"
         ),
     );
     let old: Vec<String> = found(&listed.unwrap_or_default())

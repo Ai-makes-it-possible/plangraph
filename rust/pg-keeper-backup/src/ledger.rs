@@ -89,11 +89,23 @@ pub(crate) fn count_cut_record(text: &mut String) -> Option<Option<String>> {
     let dump = records(&format!("{last}\n"))
         .next()
         .map(|record| record.file.to_owned());
-    if dump.is_none() && !is_copy_record(last) {
+    let whole = match (&dump, &last.split(' ').collect::<Vec<_>>()[..]) {
+        (Some(_), [_, seq, _, sha256, ..]) => has_values(seq, sha256),
+        _ => is_copy_record(last),
+    };
+    if !whole {
         return None;
     }
     text.push('\n');
     Some(dump)
+}
+
+/// Whether the `seq=` field of a record holds a number and its `sha256=` field a whole digest.
+fn has_values(seq: &str, sha256: &str) -> bool {
+    let number = seq.strip_prefix("seq=").map(str::parse::<u64>);
+    let digest = sha256.strip_prefix("sha256=");
+    matches!(number, Some(Ok(_)))
+        && digest.is_some_and(|d| d.len() == 64 && d.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 /// Whether `line` is a whole record of the copies of a dump.
@@ -103,8 +115,7 @@ fn is_copy_record(line: &str) -> bool {
         return false;
     };
     names::unix_secs(stamp).is_some()
-        && seq.starts_with("seq=")
-        && sha256.starts_with("sha256=")
+        && has_values(seq, sha256)
         && copied.starts_with("copied=")
         && failed.starts_with("failed=")
         && file
@@ -177,9 +188,10 @@ pub fn records(text: &str) -> impl Iterator<Item = Record<'_>> {
 
 /// The hosts that the copy lines of `file` name as holding it.
 pub fn holders<'a>(text: &'a str, file: &str) -> BTreeSet<&'a str> {
-    let end = format!(" file={file}\n");
+    let end = format!(" file={file}");
     text.split_inclusive('\n')
-        .filter(|line| line.ends_with(&end))
+        .filter_map(|line| line.strip_suffix('\n'))
+        .filter(|line| line.ends_with(&end) && is_copy_record(line))
         .filter_map(|line| line.split(' ').find_map(|f| f.strip_prefix("copied=")))
         .flat_map(|hosts| hosts.split(','))
         .collect()

@@ -224,3 +224,45 @@ fn a_copy_record_that_lacks_only_its_newline_is_not_sent_or_written_again() {
     let calls = fs::read_to_string(fleet.tmp.path().join("calls.log")).unwrap();
     assert_eq!(calls.matches("scp ").count(), 2, "{calls}");
 }
+
+#[test]
+fn a_file_where_the_copy_folder_should_be_is_refused_unchanged() {
+    let fleet = Fleet::new();
+    let folder = fleet.host("compact");
+    fs::write(&folder, "not a folder").unwrap();
+    let mode = || fs::metadata(&folder).unwrap().permissions().mode();
+    let before = mode();
+    let out = fleet.run_with(&UNIT, &[]);
+    assert!(out.status.success(), "{}", text(&out));
+    assert_eq!(mode(), before);
+    assert!(fleet.ledger().contains("failed=compact "));
+}
+
+#[test]
+fn a_copy_line_without_a_number_and_a_sha256_names_no_holder() {
+    // open, or ended by a later append
+    for end in ["", "\n"] {
+        let fleet = Fleet::new();
+        seed(&fleet.local, [old(1).as_str()], DUMP);
+        let (stamp, file) = (names::stamp(names::now_secs()), old(1));
+        let copies =
+            format!("{stamp} seq= sha256= copied=compact,workstation failed=- file={file}");
+        let lines = format!("{}\n{copies}{end}", tested(old(1)).line());
+        fs::write(fleet.local.join(ledger::LEDGER_NAME), lines).unwrap();
+        let out = fleet.run_with(&UNIT, &[("FAKE_DOCKER_FULL", "1")]);
+        assert!(!out.status.success(), "{}", text(&out));
+        assert_eq!(files(&fleet.host("compact")), [old(1)], "{}", text(&out));
+    }
+}
+
+#[test]
+fn a_cut_dump_line_without_a_sha256_is_no_record() {
+    let fleet = Fleet::new();
+    seed(&fleet.local, [old(1).as_str()], DUMP);
+    let entry = tested(old(1));
+    let line = entry.line().replace(&entry.sha256, "");
+    fs::write(fleet.local.join(ledger::LEDGER_NAME), line).unwrap();
+    let out = fleet.run_with(&UNIT, &[("FAKE_DOCKER_FULL", "1")]);
+    assert!(!out.status.success(), "{}", text(&out));
+    assert_eq!(files(&fleet.host("compact")), [old(1)], "{}", text(&out));
+}
