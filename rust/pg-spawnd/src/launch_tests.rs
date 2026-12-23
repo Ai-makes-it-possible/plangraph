@@ -220,6 +220,21 @@ fn refusal_redaction_truncation_and_empty_line() {
     }
 }
 
+/// A line of a key is no less secret under a header far above it.
+#[test]
+fn a_failure_line_is_redacted_as_part_of_the_whole_text() {
+    let (dir, _) = fixture();
+    // Built from pieces, so that no scanner finds a key in this source.
+    let header = ["-----BEGIN ", "PRIVATE", " KEY-----"].concat();
+    let body = format!("echo '{header}' >&2; echo 'synthetic body' >&2; exit 1");
+    let error = script(&dir, &body)
+        .request(&dir, &json!({}), Duration::from_secs(1))
+        .err()
+        .unwrap()
+        .into_error_data();
+    assert_eq!(error.message, "launch adapter failed (exit 1): [REDACTED]");
+}
+
 fn ok(result: Result<Value, crate::errors::ToolError>) -> Value {
     match result {
         Ok(value) => value,

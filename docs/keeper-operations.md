@@ -441,7 +441,8 @@ on a refusal means its PR could not be determined. A failed or over-budget
 generation exits 1 and reports `within_budget=false`. A completed `--full`
 diagnostic reports whether the same run would have fit 180 seconds. Python
 import and scan failures include the reason and traceback on stderr, with
-credential-shaped text redacted.
+credential-shaped text redacted. The captured log is redacted as one text before
+it is printed, so a line of a key stays redacted under a header above it.
 
 ## Scheduled Keeper merge close
 

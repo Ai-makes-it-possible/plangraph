@@ -98,17 +98,25 @@ pub fn signal_member(member: &Member, signal: i32) -> bool {
 }
 
 /// Kill every process of the session `session`, in whatever process group of it, and wait
-/// until none of them can run. A process that an uninterruptible call holds past `until` is
-/// left behind, and the answer is `false`. The caller keeps the leader unreaped, or knows a
-/// member, so that no new session can carry the same number meanwhile.
+/// until none of them can run. Nothing goes on past `until`, neither the wait nor a scan: a
+/// process that the scan did not reach by then, or that an uninterruptible call holds, is left
+/// behind, and the answer is `false`. The caller keeps the leader unreaped, or knows a member,
+/// so that no new session can carry the same number meanwhile.
 pub fn end_session(session: u32, until: Instant) -> io::Result<bool> {
-    loop {
+    while Instant::now() < until {
         let mut running = false;
+        let mut pids = Vec::new();
         for entry in fs::read_dir("/proc")? {
             let name = entry?.file_name();
-            let Some(pid) = name.to_str().and_then(|name| name.parse::<u32>().ok()) else {
-                continue;
-            };
+            pids.extend(name.to_str().and_then(|name| name.parse::<u32>().ok()));
+        }
+        // A member is younger than its leader: the numbers from the leader's on come first, so
+        // that a scan which the time cuts off has most likely seen every member.
+        pids.sort_unstable_by_key(|pid| (*pid < session, *pid));
+        for pid in pids {
+            if Instant::now() >= until {
+                return Ok(false);
+            }
             // A process that has gone meanwhile is no member any more.
             let Ok(text) = fs::read(format!("/proc/{pid}/stat")) else {
                 continue;
@@ -126,9 +134,38 @@ pub fn end_session(session: u32, until: Instant) -> io::Result<bool> {
             };
             signal_member(&member, libc::SIGKILL);
         }
-        if !running || Instant::now() >= until {
-            return Ok(!running);
+        if !running {
+            return Ok(true);
         }
         thread::sleep(Duration::from_millis(1));
+    }
+    Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{os::unix::process::CommandExt, process::Command};
+
+    /// A caller whose time is used up pays for no scan of the processes.
+    #[test]
+    fn a_used_up_time_ends_the_wait_before_the_processes_are_scanned() {
+        let mut command = Command::new("sleep");
+        command.arg("30");
+        // SAFETY: the child calls only setsid, a kernel operation, before exec.
+        unsafe {
+            command.pre_exec(|| {
+                libc::setsid();
+                Ok(())
+            });
+        }
+        let mut leader = command.spawn().unwrap();
+        let ended = end_session(leader.id(), Instant::now()).unwrap();
+        // A signal, had one been sent, has arrived by now.
+        thread::sleep(Duration::from_millis(100));
+        let alive = leader.try_wait().unwrap().is_none();
+        leader.kill().unwrap();
+        leader.wait().unwrap();
+        assert!(!ended && alive, "ended {ended}, alive {alive}");
     }
 }

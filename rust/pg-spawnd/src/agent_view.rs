@@ -316,15 +316,14 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
         carry(&mut data, &previous);
     }
     mark_stale(&mut data, now);
+    // Whatever is derived from a row or a host is derived first; the mask comes last.
+    let mut data = project_view(&data);
     super::agent_view_projection::mask_words(&mut data, &words);
     complete(&mut data);
     if seen.contains("--write") {
         fs::create_dir_all(home.join(".local/state/plangraph")).map_err(|e| e.to_string())?;
-        pg_worker_core::run::record_io::atomic_write_private(
-            &stored,
-            project_view(&data).to_string().as_bytes(),
-        )
-        .map_err(|e| e.to_string())?;
+        pg_worker_core::run::record_io::atomic_write_private(&stored, data.to_string().as_bytes())
+            .map_err(|e| e.to_string())?;
     }
     writeln!(
         out,

@@ -1,0 +1,1 @@
+A private project name no longer comes back into the stored agent inventory through the item key. Errors of the route and launch adapters, the refresh preview's log and the noisy-timer check are redacted as whole texts before a line is taken, so a line of a key stays secret under a header above it.

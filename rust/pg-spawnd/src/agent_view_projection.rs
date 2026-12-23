@@ -87,13 +87,20 @@ pub(super) fn mask_words(data: &mut Value, path: &Path) {
             host["host"] = json!(mask(name));
         }
         for row in host["agents"].as_array_mut().into_iter().flatten() {
-            for value in row
+            for (key, value) in row
                 .as_object_mut()
                 .into_iter()
-                .flat_map(|row| row.values_mut())
+                .flat_map(|row| row.iter_mut())
             {
                 if let Some(text) = value.as_str() {
-                    *value = json!(mask(text));
+                    let masked = match text.split_once(':') {
+                        // An item key begins with its project: a private one is masked there too.
+                        Some((project, rest)) if key == "item" && mask(project) != project => {
+                            mask(&format!("{}:{rest}", mask(project)))
+                        }
+                        _ => mask(text),
+                    };
+                    *value = json!(masked);
                 }
             }
         }

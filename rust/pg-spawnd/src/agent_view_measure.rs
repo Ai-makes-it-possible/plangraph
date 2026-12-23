@@ -207,6 +207,30 @@ mod tests {
         }
     }
 
+    /// The clean-up gets only what is left of the share, and here that is next to nothing.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn ending_the_measurement_does_not_outlast_its_share() {
+        let mut command = Command::new("sh");
+        command.args(["-c", "sleep 30 & sleep 30"]);
+        lead_session(&mut command);
+        let process = command.spawn().unwrap();
+        let session = process.id();
+        let measurement = Measurement {
+            lines: mpsc::channel().1,
+            process: Some(process),
+            read_until: Instant::now(),
+            until: Instant::now() + Duration::from_millis(5),
+        };
+        let start = Instant::now();
+        drop(measurement);
+        let took = start.elapsed();
+        // What the time did not allow is ended here.
+        let later = Instant::now() + Duration::from_secs(5);
+        pg_worker_core::run::group_member::end_session(session, later).unwrap();
+        assert!(took < Duration::from_millis(400), "{took:?}");
+    }
+
     /// Every section works from the one reading of the registry and of `/proc`.
     #[test]
     fn one_measurement_reads_the_registry_and_proc_once() {

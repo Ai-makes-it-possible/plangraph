@@ -1,6 +1,6 @@
 //! The configured other hosts: their collection over SSH and the rows kept for a silent one.
 use super::agent_view::{clock, read, stamp, why};
-use super::agent_view_journal::{last_line, lines, report};
+use super::agent_view_journal::{keep, report};
 use super::agent_view_projection::{
     config_broken, failed_sources, project, unavailable, HOST_CONFIG,
 };
@@ -18,7 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// How long the last lines of a failed program are waited for after it ended.
+/// How long the rest of a failed program's stderr is waited for after it ended.
 const STDERR_WAIT: Duration = Duration::from_millis(500);
 
 /// One shell word for the remote command line.
@@ -96,10 +96,14 @@ fn request(ssh: &str, config: &Value, timeout: Duration) -> io::Result<(Command,
     let path = Some(&config["env"]["PATH"])
         .filter(|path| !path.is_null())
         .map(|path| path.as_str().unwrap_or_default());
+    // The guest ends by itself at the time this collector waits, also while the step runner
+    // still reads the environment file.
     command
         .args(wsl_exec(distro, path)?)
+        .args(["/usr/bin/timeout", "--signal=KILL", &waits])
         .args(["pg-spawnd", "steps"]);
-    let mut argv = vec!["pg-spawnd", "agents-view", "--json", "--local"];
+    // The step is the program of the step runner itself, whatever PATH the environment file sets.
+    let mut argv = vec!["/proc/self/exe", "agents-view", "--json", "--local"];
     argv.extend(state.into_iter().flat_map(|state| ["--state", state]));
     let plan = json!({"cwd":src,"env_file":env_file,"host_env_defaults":path.is_some(),
         "steps":[{"argv":argv,"env":{"PLANGRAPH_AGENTS_TIMEOUT_S":waits}}]});
@@ -135,7 +139,7 @@ pub(super) fn remote(host: &str, config: &Value, timeout: Duration) -> Value {
             let _ = pipe.write_all(plan.as_bytes());
         });
     }
-    let stderr = lines(child.stderr.take().expect("piped stderr"));
+    let stderr = keep(child.stderr.take().expect("piped stderr"));
     let mut stdout = child.stdout.take().expect("piped stdout");
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
@@ -154,7 +158,7 @@ pub(super) fn remote(host: &str, config: &Value, timeout: Duration) -> Value {
                         _ => "invalid_response",
                     };
                     let wait = timeout.saturating_sub(start.elapsed()).min(STDERR_WAIT);
-                    report(host, &status.to_string(), &last_line(&stderr, wait));
+                    report(host, &status.to_string(), &stderr.text(wait));
                     return unavailable(host, reason);
                 }
                 return match rx.recv_timeout(timeout.saturating_sub(start.elapsed())) {

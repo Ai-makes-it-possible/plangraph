@@ -67,6 +67,28 @@ fn exit_0_with_repeating_warning_fires() {
     assert_eq!(signals[0].evidence["count"], 10);
 }
 
+/// A line of a key is no less secret under a header in an earlier message.
+#[test]
+fn repeated_lines_of_a_key_are_redacted_under_its_header() {
+    let unit = monitored("fixture.service", None);
+    let mut probe = FakeProbe::default();
+    // Built from pieces, so that no scanner finds a key in this source.
+    let header = ["-----BEGIN ", "PRIVATE", " KEY-----"].concat();
+    let rows = std::iter::once(header.as_str())
+        .chain(["synthetic body"; 12])
+        .map(|line| serde_json::json!({ "MESSAGE": line }).to_string())
+        .collect::<Vec<_>>()
+        .join("\n");
+    probe.commands.insert(
+        "journalctl --user -u fixture.service --since -60min -p warning --output=json --output-fields=MESSAGE --no-pager"
+            .into(),
+        (0, rows),
+    );
+    let snapshot = properties("Result=success\nExecMainStatus=0\nActiveState=inactive\n").unwrap();
+    let signals = noisy(&probe, &unit, &snapshot, 10).unwrap();
+    assert!(signals.is_empty(), "{}", signals[0].evidence);
+}
+
 #[test]
 fn baseline_unit_is_silent_until_new_one() {
     let accepted = std::collections::BTreeSet::from(["user/fixture.service".into()]);

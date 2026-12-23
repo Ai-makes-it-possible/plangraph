@@ -130,13 +130,20 @@ fn preview(options: &Options, ledger: Option<&Ledger>) -> Result<bool> {
     })();
     sys.set("stderr", &previous)?;
     let log = py.decode(&capture.method("getvalue", &[])?)?;
-    for line in log
-        .lines()
-        .filter(|line| !(line.contains("merge_index_refresh") && line.contains(" outcome=")))
-    {
-        eprintln!("{}", pg_worker_core::redact::redact(line));
+    for line in printed_lines(&log) {
+        eprintln!("{line}");
     }
     result
+}
+
+/// The captured log as it is printed again: redacted as one text, so that a line of a key stays
+/// secret under a header above it, and without the counter lines of the scan.
+fn printed_lines(log: &str) -> Vec<String> {
+    pg_worker_core::redact::redact(log)
+        .lines()
+        .filter(|line| !(line.contains("merge_index_refresh") && line.contains(" outcome=")))
+        .map(str::to_owned)
+        .collect()
 }
 
 struct Session<'py> {
@@ -370,5 +377,19 @@ impl<'py> Session<'py> {
             }
         }
         Ok(landings)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::printed_lines;
+
+    /// A line of a key is no less secret under a header far above it.
+    #[test]
+    fn the_printed_log_is_redacted_as_one_text() {
+        // Built from pieces, so that no scanner finds a key in this source.
+        let header = ["-----BEGIN ", "PRIVATE", " KEY-----"].concat();
+        let log = format!("start\n{header}\nsynthetic body\n");
+        assert_eq!(printed_lines(&log), ["start", "[REDACTED]"]);
     }
 }

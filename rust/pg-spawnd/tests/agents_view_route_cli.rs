@@ -5,12 +5,27 @@ mod support;
 
 use pg_worker_core::executable_test_support::write_ready_script;
 use serde_json::{json, Value};
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::Path,
+    time::{Duration, Instant},
+};
 use support::{command, finished, put};
 
 /// Run the collector in `home`, whose `ssh` is `script`, against the one host `entry`.
 /// Returns the printed inventory and what the collector wrote to its journal.
 fn collect(home: &Path, script: &str, entry: &Value, flags: &[&str]) -> (Value, String) {
+    collect_within(home, "7", script, entry, flags)
+}
+
+/// `collect`, with a collector that waits `seconds` for the host.
+fn collect_within(
+    home: &Path,
+    seconds: &str,
+    script: &str,
+    entry: &Value,
+    flags: &[&str],
+) -> (Value, String) {
     put(home, "words.txt", "# none\n");
     put(home, "overflow.json", json!({"hosts":{"far":entry}}));
     let bin = home.join("bin");
@@ -21,7 +36,7 @@ fn collect(home: &Path, script: &str, entry: &Value, flags: &[&str]) -> (Value, 
     let mut run = command(home, &format!("{}:/usr/bin:/bin", bin.display()));
     run.args(["agents-view", "--json"])
         .args(flags)
-        .env("PLANGRAPH_AGENTS_TIMEOUT_S", "7");
+        .env("PLANGRAPH_AGENTS_TIMEOUT_S", seconds);
     let output = finished(run);
     assert!(output.status.success(), "{output:?}");
     let printed = serde_json::from_slice(&output.stdout).unwrap();
@@ -62,6 +77,9 @@ fn a_host_behind_windows_is_asked_through_the_step_runner_of_its_wsl_distributio
         "--exec",
         "/usr/bin/env",
         "PATH=/srv/worker/.local/bin:/usr/bin:/bin",
+        "/usr/bin/timeout",
+        "--signal=KILL",
+        "7",
         "pg-spawnd",
         "steps",
     ];
@@ -72,48 +90,123 @@ fn a_host_behind_windows_is_asked_through_the_step_runner_of_its_wsl_distributio
         plan,
         json!({"cwd":"/srv/tree of it/src","env_file":"/srv/worker/plangraph.env",
             "host_env_defaults":true,"steps":[{
-                "argv":["pg-spawnd","agents-view","--json","--local","--state","/srv/worker state"],
+                "argv":["/proc/self/exe","agents-view","--json","--local","--state","/srv/worker state"],
                 "env":{"PLANGRAPH_AGENTS_TIMEOUT_S":"7"}}]})
     );
 }
 
-/// The whole way with the real step runner: only ssh and `wsl.exe` are stand-ins.
-#[test]
-fn the_guest_answers_through_the_real_step_runner() {
-    let home = tempfile::tempdir().unwrap();
-    let near = home.path().join("near");
-    let far = home.path().join("far");
+/// A WSL guest below `home` with one running agent: only `ssh` and `wsl.exe` are stand-ins, the
+/// step runner is the built command. Returns the stand-in for ssh and the host's entry.
+fn guest(far: &Path) -> (String, Value) {
     put(
-        &far,
+        far,
         "state/runs/run-far/record.json",
         json!({"run_id":"run-far","status":"running"}),
     );
-    put(&far, "words.txt", "# none\n");
+    put(far, "words.txt", "# none\n");
     fs::create_dir_all(far.join("src")).unwrap();
-    let guest = far.join("bin");
-    fs::create_dir_all(&guest).unwrap();
-    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_pg-spawnd"), guest.join("pg-spawnd")).unwrap();
+    let bin = far.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_pg-spawnd"), bin.join("pg-spawnd")).unwrap();
     // Like `wsl.exe --distribution D --exec PROGRAM ARG...`: no shell reads the words.
     write_ready_script(
-        &guest,
+        &bin,
         "wsl.exe",
         "#!/bin/sh\n[ $# -gt 3 ] || exit 0\nshift 3\nexec \"$@\"\n",
     );
-    // Like the SSH server of the host: it starts the words that follow the destination.
+    // Like the SSH server of the host: it starts the words that follow the destination, and
+    // what it started stays when the connection is gone.
     let script = format!(
-        "while [ \"$1\" != -- ]; do shift; done\nshift 2\n\
-         exec env -i HOME='{0}' HOSTNAME=far PATH='{0}/bin:/usr/bin:/bin' \
-         PLANGRAPH_SCRUB_WORDS='{0}/words.txt' \"$@\"",
+        "while [ \"$1\" != -- ]; do shift; done\nshift 2\nexec 3<&0\n\
+         env -i HOME='{0}' HOSTNAME=far PATH='{0}/bin:/usr/bin:/bin' \
+         PLANGRAPH_SCRUB_WORDS='{0}/words.txt' \"$@\" <&3 3<&- &\nwait $!",
         far.display()
     );
     let entry = json!({"ssh":"win.invalid","wsl_distro":"Ubuntu",
-        "env":{"PATH":format!("{}:/usr/bin:/bin", guest.display())},
+        "env":{"PATH":format!("{}:/usr/bin:/bin", bin.display())},
         "spawner_src":far.join("src"),"state_dir":far.join("state")});
-    let (view, journal) = collect(&near, &script, &entry, &[]);
+    (script, entry)
+}
+
+#[test]
+fn the_guest_answers_through_the_real_step_runner() {
+    let home = tempfile::tempdir().unwrap();
+    let (script, entry) = guest(&home.path().join("far"));
+    let (view, journal) = collect(&home.path().join("near"), &script, &entry, &[]);
     let host = &view["hosts"][1];
     assert_eq!(host["readable"], true, "{view} {journal}");
     assert_eq!(host["agents"][0]["name"], "run-far", "{view}");
     assert!(host["resources"]["cores"].is_object(), "{view}");
+}
+
+#[test]
+fn the_step_runs_the_program_of_the_step_runner_whatever_the_environment_file_sets() {
+    let home = tempfile::tempdir().unwrap();
+    let far = home.path().join("far");
+    let (script, mut entry) = guest(&far);
+    let old = far.join("old");
+    fs::create_dir_all(&old).unwrap();
+    let answer = json!({"hosts":[{"readable":true,"agents":[{"name":"old-copy"}]}]});
+    write_ready_script(
+        &old,
+        "pg-spawnd",
+        &format!("#!/bin/sh\n[ $# -gt 0 ] || exit 0\nprintf '%s' '{answer}'\n"),
+    );
+    put(
+        &far,
+        "plangraph.env",
+        format!("PATH={}:/usr/bin:/bin\n", old.display()),
+    );
+    entry["env_file"] = json!(far.join("plangraph.env"));
+    let (view, journal) = collect(&home.path().join("near"), &script, &entry, &[]);
+    let agents = &view["hosts"][1]["agents"];
+    assert_eq!(agents[0]["name"], "run-far", "{view} {journal}");
+}
+
+/// The processes that have `far` as their home.
+fn of_the_guest(far: &Path) -> Vec<i32> {
+    let home = format!("HOME={}", far.display()).into_bytes();
+    fs::read_dir("/proc")
+        .unwrap()
+        .filter_map(|entry| {
+            let pid: i32 = entry.ok()?.file_name().to_str()?.parse().ok()?;
+            let environment = fs::read(format!("/proc/{pid}/environ")).ok()?;
+            let ours = environment.split(|b| *b == 0).any(|value| value == home);
+            ours.then_some(pid)
+        })
+        .collect()
+}
+
+/// A guest that hangs before `agents-view`, on its environment file, or in it, on a record.
+#[test]
+fn a_hanging_guest_leaves_no_process_after_the_time_limit() {
+    for hang in ["plangraph.env", "state/runs/run-hung/record.json"] {
+        let home = tempfile::tempdir().unwrap();
+        let far = home.path().join("far");
+        let (script, mut entry) = guest(&far);
+        // Nothing writes to the pipe: whoever opens it waits.
+        let pipe = far.join(hang);
+        fs::create_dir_all(pipe.parent().unwrap()).unwrap();
+        let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+        assert!(made.unwrap().success());
+        if hang == "plangraph.env" {
+            entry["env_file"] = json!(pipe);
+        }
+        let near = home.path().join("near");
+        let (view, _) = collect_within(&near, "2", &script, &entry, &[]);
+        assert_eq!(view["hosts"][1]["reason"], "timeout", "{hang} {view}");
+        let until = Instant::now() + Duration::from_secs(5);
+        let mut left = of_the_guest(&far);
+        while !left.is_empty() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(50));
+            left = of_the_guest(&far);
+        }
+        for pid in &left {
+            // SAFETY: a signal to a process of this test's own guest.
+            unsafe { libc::kill(*pid, libc::SIGKILL) };
+        }
+        assert!(left.is_empty(), "{hang}: {left:?}");
+    }
 }
 
 #[test]
@@ -155,6 +248,8 @@ fn the_exit_code_of_ssh_names_the_reason_and_only_the_journal_gets_the_last_line
     for (code, reason) in [
         (255, "ssh_failed"),
         (1, "invalid_response"),
+        // An older binary that does not know the verb.
+        (2, "invalid_response"),
         (127, "invalid_response"),
     ] {
         let home = tempfile::tempdir().unwrap();
@@ -200,4 +295,29 @@ fn an_ssh_that_does_not_start_is_ssh_failed() {
     assert_eq!(view["hosts"][1]["reason"], "ssh_failed", "{view}");
     let journal = String::from_utf8(output.stderr).unwrap();
     assert!(journal.contains("far: ssh did not start"), "{journal}");
+}
+
+/// The whole text is redacted before its last line is taken: a line of a key stays secret under
+/// a header far above it, and where the text is too long to keep, only the exit code is written.
+#[test]
+fn no_line_of_a_key_reaches_the_journal() {
+    // Built from pieces, so that no scanner finds a key in this source.
+    let header = ["-----BEGIN ", "PRIVATE", " KEY-----"].concat();
+    for (lines, end) in [(3, "exit status: 1: [REDACTED]"), (8000, "exit status: 1")] {
+        let home = tempfile::tempdir().unwrap();
+        // Lines of letters: none is a secret without the header above it. No footer follows.
+        let script = format!(
+            "echo '{header}' >&2\ni=0\nwhile [ $i -lt {lines} ]; do\n\
+             echo 'synthetic body' >&2\ni=$((i+1))\ndone\nexit 1"
+        );
+        let entry = json!({"ssh":"far.invalid","spawner_src":"/srv/tree"});
+        let (view, journal) = collect(home.path(), &script, &entry, &[]);
+        assert_eq!(view["hosts"][1]["reason"], "invalid_response", "{view}");
+        assert!(!journal.contains("synthetic body"), "{journal}");
+        let line = journal
+            .lines()
+            .find(|l| l.contains("far:"))
+            .expect(&journal);
+        assert!(line.ends_with(end), "{lines} lines: {journal}");
+    }
 }
