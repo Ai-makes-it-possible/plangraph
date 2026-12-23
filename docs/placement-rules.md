@@ -432,3 +432,7 @@ An explicit fixture request with no assigned keys uses the same root to find
 the checkout interpreter. Only requests with assigned keys need a pinned tree.
 An invalid launch roster or unavailable trusted tree refuses the request
 before host selection or lane admission.
+
+A start reads the size of a Cargo target from the stored measurement of the disk
+hygiene pass and never walks the tree; see
+[Cargo target size](operations/spawner-disk-admission.md#cargo-target-size).
