@@ -27,6 +27,15 @@ impl GroupLiveness for FakeLiveness {
     fn process_alive(&self, pid: u32, start_time: u64) -> bool {
         self.alive.contains(&(pid, start_time))
     }
+
+    /// The fake knows every process: what is not alive is dead.
+    fn process_state(&self, pid: u32, start_time: u64) -> ProcessState {
+        if self.process_alive(pid, start_time) {
+            ProcessState::Alive
+        } else {
+            ProcessState::Dead
+        }
+    }
 }
 
 #[derive(Default)]

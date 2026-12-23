@@ -307,6 +307,15 @@ and the fixture pre-push hook through the shared Rust writer. The workspace
 guard checks literal and computed modes and direct file copies. Its exemptions
 identify existing production publishers and fixtures that copy data for reading.
 
+## Detached HEAD audit
+
+The installed `post-checkout` and `reference-transaction` stubs start the HEAD audit in its own
+session and exit without waiting for it or passing on its output. An external `timeout` ends the
+audit after one second, the installer replaces the earlier foreground stubs, and at most four
+audits that could not be ended run at once; later moves start none.
+`cargo test -p pg-hook --test prod_audit_detached` checks this, see
+[the test notes](TESTING.md#the-detached-head-audit-tests).
+
 ## Transcript credential watchdog
 
 Run `pg-hook secret-watchdog CONFIG_DIR TRANSCRIPT SESSION BYTE_OFFSET` from a

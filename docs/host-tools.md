@@ -126,6 +126,10 @@ When the configured target moves, hygiene also checks the original
 The timer checks each candidate's owning path against process references and
 rechecks protection under its lease immediately before removal. A live build
 protects its own target while unrelated idle candidates can be reclaimed.
+A pool slot's lease record names the holder's process id and, on Linux, its process namespace.
+A process id from another namespace, for example that of a sandboxed caller, says nothing here,
+so the slot's file lock decides for such a record: while the lock is held the slot stays leased,
+and once it is free the record is removed and hygiene treats the slot as idle.
 Discovery checks marked `preflight-cargo-*` targets beside the configured
 shared target and recognizable test directories under scratch. The selector's in-directory
 lease protects active affected-test runs.

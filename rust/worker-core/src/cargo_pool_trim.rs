@@ -308,7 +308,9 @@ mod artifact_walk {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn hygiene_slot_leased(slot: &Path, state: &Path) -> io::Result<bool> {
+/// Whether the lease record of pool `slot` still keeps it. `lock_held` says that the caller
+/// holds the lock of the slot, so no other holder does.
+pub(crate) fn hygiene_slot_leased(slot: &Path, state: &Path, lock_held: bool) -> io::Result<bool> {
     use crate::cargo_pool::{lease_file_path, stale_reason, SlotLeaseRecord};
     let bytes = match fs::read(lease_file_path(slot)?) {
         Ok(bytes) => bytes,
@@ -316,7 +318,12 @@ pub(crate) fn hygiene_slot_leased(slot: &Path, state: &Path) -> io::Result<bool>
         Err(error) => return Err(error),
     };
     let row = serde_json::from_slice::<SlotLeaseRecord>(&bytes).ok();
-    Ok(!stale_reason(row.as_ref(), Some(state)))
+    if stale_reason(row.as_ref(), Some(state)) {
+        return Ok(false);
+    }
+    // A holder in another process id namespace is alive only while it holds the lock.
+    let foreign = row.as_ref().is_some_and(SlotLeaseRecord::foreign);
+    Ok(!(foreign && (lock_held || crate::cargo_cache::try_exclusive_lease(slot)?.is_some())))
 }
 
 /// A size that cannot be measured is skipped and the run alarms: the totals it feeds are a lower

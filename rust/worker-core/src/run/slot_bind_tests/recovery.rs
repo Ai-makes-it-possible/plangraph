@@ -356,3 +356,63 @@ fn a_claim_of_another_owner_refuses_the_start_and_keeps_its_files() {
     );
     assert_eq!(launcher.calls.load(Ordering::SeqCst), 0);
 }
+
+/// A restart in another process id namespace reads every process id of the daemon as dead; the
+/// lock on the ticket the supervisor made is what keeps its queued run.
+#[cfg(target_os = "linux")]
+#[test]
+fn restart_keeps_a_queued_run_of_a_supervisor_whose_process_id_reads_dead() {
+    let d = tempfile::tempdir().unwrap();
+    let proc_root = tempfile::tempdir().unwrap();
+    let (s, _launcher) = supervisor(d.path(), 1);
+    s.start(spec(d.path(), 0, HOLD)).unwrap();
+    until(|| status(d.path(), 0) == "running");
+    s.start(spec(d.path(), 1, "true")).unwrap();
+    until(|| table(d.path()).queued.iter().any(|t| t.run_id == "run-1"));
+    let probe =
+        slots::LinuxLiveness::new(proc_root.path(), proc_root.path()).with_tickets(d.path());
+    assert_eq!(probe.process_state(DAEMON.0, DAEMON.1), ProcessState::Dead);
+    let release = || release_pre_exec(d.path(), &probe, &Proof(Started::No)).unwrap();
+
+    // The queued row of the slot table.
+    assert!(release().is_empty());
+    assert!(table(d.path()).queued.iter().any(|t| t.run_id == "run-1"));
+    // The run record alone, as in the window between the record and its row.
+    slots::with_table(d.path(), Duration::from_secs(2), |t| t.queued.clear()).unwrap();
+    assert!(release().is_empty());
+    assert_eq!(status(d.path(), 1), "queued");
+
+    std::fs::write(d.path().join("go"), "").unwrap();
+    until(|| status(d.path(), 1) == "completed");
+}
+
+/// Moving a row to the launched process needs no write of its ticket file, so neither a full
+/// disk nor a failed table save can leave the two naming different holders.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_row_follows_the_launched_process_without_a_ticket_write() {
+    use std::fs;
+    let d = tempfile::tempdir().unwrap();
+    let bind = SlotBind::new(bind_cfg(d.path()));
+    bind.claim_run("run-k").unwrap();
+    bind.hold("run-k").unwrap();
+    bind.pending("run-k", None).unwrap();
+    let reservation = bind.reserve("run-k").unwrap();
+    let ticket_file = d.path().join("runs/run-k/holder.json");
+    let before = fs::read(&ticket_file).unwrap();
+
+    let keyed = || {
+        let row = &table(d.path()).active[0];
+        (row.pid, row.start_time)
+    };
+    bind.launched("run-k", 4242, 9, None);
+    assert_eq!(keyed(), (4242, 9));
+    assert_eq!(fs::read(&ticket_file).unwrap(), before);
+    // Even a ticket file that nothing can be written over holds no row back.
+    fs::remove_file(&ticket_file).unwrap();
+    fs::create_dir(&ticket_file).unwrap();
+    bind.launched("run-k", 4343, 10, None);
+    assert_eq!(keyed(), (4343, 10));
+    drop(reservation);
+    assert!(table(d.path()).active.is_empty());
+}

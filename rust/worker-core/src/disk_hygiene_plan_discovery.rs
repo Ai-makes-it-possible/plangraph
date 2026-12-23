@@ -481,7 +481,7 @@ impl Layout<'_> {
             return Ok(Some("unrecognized"));
         }
         if item.cap.is_some() {
-            if crate::cargo_pool_trim::hygiene_slot_leased(&item.scope, state)? {
+            if crate::cargo_pool_trim::hygiene_slot_leased(&item.scope, state, item.lease_held)? {
                 return Ok(Some("leased"));
             }
             return crate::main_target::hygiene_artifact(item, end);
@@ -789,6 +789,8 @@ impl FinalProof {
         let uid = unsafe { libc::geteuid() };
         item.safe(uid)?;
         let lease = item.lease()?;
+        let mut item = item;
+        item.lease_held = lease.is_some();
         Ok(Self {
             item,
             uid,

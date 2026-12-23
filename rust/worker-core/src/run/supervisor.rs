@@ -124,9 +124,11 @@ impl Admission for Gate {
         }
     }
     fn precheck(&self, run_id: &str) -> Result<(), BindError> {
-        self.bind
-            .as_ref()
-            .map_or(Ok(()), |bind| bind.claim_run(run_id))
+        self.bind.as_ref().map_or(Ok(()), |bind| {
+            bind.claim_run(run_id)?;
+            // Before the queued record exists, so whoever reads it finds its holder.
+            bind.hold(run_id)
+        })
     }
     fn owner(&self) -> Option<Value> {
         self.bind.as_ref().map(|bind| bind.owner_value())
