@@ -1,1 +1,2 @@
 plangraph runner install writes a sudoers rule that visudo accepts: `:` and `=` in the one apt-get command are escaped. Before, the setup of every new CI computer stopped there.
+The pool of the merge queue admits a runner that GitHub lists with the system `unknown`, as it does for every registration made by `plangraph runner register`; the green canary job has shown that it is Linux. Before, no registered runner was ever admitted.
