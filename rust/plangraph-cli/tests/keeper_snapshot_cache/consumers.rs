@@ -85,7 +85,8 @@ pub(super) fn exercise(f: &mut Fixture) {
     });
     fs::write(
         &decisions,
-        format!("{TABLE}| D-1 | demo | Closes: demo:Q-TASK | operator | fixture |\n"),
+        // md_sync closes on a `Closes:` list only from a row decided by the router.
+        format!("{TABLE}| D-1 | demo | Closes: demo:Q-TASK | router | fixture |\n"),
     )
     .unwrap();
     git(&delivery, &["add", "decisions.md"]);

@@ -205,8 +205,11 @@ case!(
             Ok(result.is_err())
         });
         assert!(rejected);
+        // The reaper's own startup write can record itself first.
         assert!(
-            f.journal.records("snapshot_file_timing", files + 1)[files].contains("outcome=error")
+            f.journal.records("snapshot_file_timing", files + 1)[files..]
+                .iter()
+                .any(|row| row.contains("outcome=error"))
         );
         assert_eq!(
             f.server(|server| Ok(server.getattr("_native_snapshot_cache")?.as_ptr() as usize)),
@@ -267,7 +270,7 @@ case!(
             (serde_json::from_slice::<Value>(&f.pair().0).unwrap()["head"] == expected)
                 .then_some(())
         });
-        priority(f, 11);
+        priority(f, 7);
         f.server(|server| {
             server.getattr("snapshot_writer")?.call_method0("mark")?;
             server.call_method0("flush_snapshot").map(drop)

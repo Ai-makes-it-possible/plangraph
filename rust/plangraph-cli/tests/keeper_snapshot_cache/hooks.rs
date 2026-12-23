@@ -8,7 +8,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(super) const DEADLINE: Duration = Duration::from_secs(10);
+/// Longer than the daemon's follower wait, so a paused capture can outlive it.
+pub(super) const DEADLINE: Duration = Duration::from_secs(30);
 
 /// Observe when the configured reader closes its transaction before a cache wait.
 pub(super) fn watch_read_closures(py: Python<'_>, closed: Arc<AtomicUsize>) -> PyResult<()> {
@@ -292,7 +293,7 @@ impl Drop for Journal {
 /// Keep fixture traffic on loopback and bound stalls on both methods.
 pub(super) fn http_agent() -> ureq::Agent {
     ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(7)))
+        .timeout_global(Some(Duration::from_secs(25)))
         .http_status_as_error(false)
         .proxy(None)
         .build()

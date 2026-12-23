@@ -195,7 +195,13 @@ fn resolve<'py>(
     let conn = store.attr("conn")?;
     let anchor = py.module("plangraph.keeper.anchor")?;
     let (seq, hash) = Exception::call(&anchor.attr("_head")?, &[&conn], &[])?.decode_json()?;
-    let head = Head(seq, hash, super::deployment::mark(py, store)?);
+    // Keeps a lost reader session as Keeper's own exception, which answers 503.
+    let mark = super::deployment::mark(|sql| -> SnapshotResult<'py, String> {
+        let rows = Exception::call(&conn.attr("execute")?, &[&py.text(sql)?], &[])?;
+        let row = Exception::call(&rows.attr("fetchone")?, &[], &[])?;
+        Ok(py.decode(&row.method("__getitem__", &[&py.int(0)?])?)?)
+    })?;
+    let head = Head(seq, hash, mark);
     if cache.regressed(&head, costs.reader_start) {
         close()?;
         server.method("fail", &[&py.text("snapshot committed head regressed")?])?;
@@ -342,22 +348,25 @@ unsafe extern "C" fn write(original: Raw, args: Raw) -> Raw {
         let result = without_writer_lock(py, &server, || {
             Ok((|| -> SnapshotResult<'_, ()> {
                 let publication = server.attr("snapshot_publication")?;
-                let ticket = py.with(&publication.attr("lock")?, |_| {
-                    publication.method("reserve", &[])
-                })?;
-                loop {
-                    match committed(py, &server, None, None, &mut costs)? {
-                        Resolution::Ready(artifact) => {
-                            costs.bytes =
-                                cache::publish(py, &server, &publication, &ticket, &artifact)?;
-                            break Ok(());
+                // Ticket order is read order only while one writer at a time holds both.
+                let (ticket, artifact) = py.with(&publication.attr("capture")?, |_| {
+                    Ok((|| -> SnapshotResult<'_, _> {
+                        let ticket = py.with(&publication.attr("lock")?, |_| {
+                            publication.method("reserve", &[])
+                        })?;
+                        loop {
+                            match committed(py, &server, None, None, &mut costs)? {
+                                Resolution::Ready(artifact) => break Ok((ticket, artifact)),
+                                Resolution::Retry => continue,
+                                Resolution::Unavailable => {
+                                    break Err("snapshot generation unavailable".into())
+                                }
+                            }
                         }
-                        Resolution::Retry => continue,
-                        Resolution::Unavailable => {
-                            break Err("snapshot generation unavailable".into())
-                        }
-                    }
-                }
+                    })())
+                })??;
+                costs.bytes = cache::publish(py, &server, &publication, &ticket, &artifact)?;
+                Ok(())
             })())
         });
         costs.emit_file(matches!(result, Ok(Ok(()))));

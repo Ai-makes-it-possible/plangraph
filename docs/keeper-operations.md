@@ -293,9 +293,11 @@ the last 7 days.
 
 The installed Keeper serves one canonical capture per committed head and
 retains up to 64 derived views and 64 MiB of view bodies for that head.
-Concurrent readers share a build. HTTP followers wait up to 1.8 seconds and
-receive 503 on expiry. See the [snapshot staleness contract](keeper-snapshot-staleness.md)
-for file publication, idle inputs and render age.
+Concurrent readers share a build. HTTP followers wait up to 12 seconds for the
+build in flight and receive 503 on expiry. No client repeats that 503, so the
+wait ends below the CLI's 15 second request timeout. See the
+[snapshot staleness contract](keeper-snapshot-staleness.md) for file
+publication, idle inputs and render age.
 
 Each configured HTTP snapshot request emits `snapshot_serve_timing`. Each
 file attempt emits `snapshot_file_timing`. Both include `outcome`, `view`,

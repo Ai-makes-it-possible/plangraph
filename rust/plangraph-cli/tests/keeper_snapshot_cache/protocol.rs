@@ -230,7 +230,8 @@ case!(
             .iter()
             .find(|line| line.contains("outcome=unavailable"))
             .unwrap();
-        assert!(ms(timeout, "serve_ms") >= 1700 && ms(timeout, "hold_ms") == 0);
+        // The refusal comes after the full wait and before the CLI's 15 s request timeout.
+        assert!((11_900..15_000).contains(&ms(timeout, "serve_ms")) && ms(timeout, "hold_ms") == 0);
         assert!(!records.iter().any(|line| line.contains("private")));
         for (row, bytes) in records.iter().zip([
             cold.body.len(),

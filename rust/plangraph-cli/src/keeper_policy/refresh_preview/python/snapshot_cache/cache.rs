@@ -142,7 +142,9 @@ impl Flight {
     }
 }
 
-pub(super) const HTTP_WAIT: Duration = Duration::from_millis(1800);
+/// Below the CLI's 15 s request timeout. No client repeats a snapshot 503, so a follower
+/// waits for the build in flight instead of refusing while the client still listens.
+pub(super) const HTTP_WAIT: Duration = Duration::from_secs(12);
 
 pub(in crate::keeper_policy) struct Build<'a> {
     cache: &'a Cache,
@@ -331,13 +333,12 @@ pub(super) fn publish<'py>(
             let previous: Option<Head> = publication
                 .attr_or_none("_native_snapshot_head")?
                 .decode_json()?;
-            if previous
-                .as_ref()
-                .is_some_and(|head| head.0 > generation.head.0)
-                || previous.as_ref() == Some(&generation.head)
-                    && ticket.decode_json::<i64>()?
-                        <= publication.attr("latest")?.decode_json::<i64>()?
-            {
+            // At one event number the deployment rows can still differ; the ticket orders those.
+            let older =
+                ticket.decode_json::<i64>()? <= publication.attr("latest")?.decode_json::<i64>()?;
+            if previous.as_ref().is_some_and(|head| {
+                head.0 > generation.head.0 || head.0 == generation.head.0 && older
+            }) {
                 return Ok(0);
             }
             let intact = previous.as_ref() == Some(&generation.head)

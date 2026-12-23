@@ -35,7 +35,8 @@ retries verification once. A bad or missing signature fails verification.
 | tests | file after a write | call `server.flush_snapshot()` or poll `head_seq` |
 
 The daemon captures fleet, delivery observations, decision text, activity and
-`generated` once per committed head. Those values may age indefinitely on an idle
+`generated` once per cache generation: a new committed head starts one, and so does
+a changed deployment row. Those values may age indefinitely on an idle
 Keeper. md-sync reads its decision document independently. Archive uses the
 committed items. Render displays the capture timestamp and its existing stale
 indication after 15 minutes. Before deploying, rehearse md-sync, archive and

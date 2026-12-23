@@ -1,7 +1,164 @@
 //! Deployment rows in cached snapshots: freshness, parity with the fresh reader, old schema.
-use super::fixture::{run, Fixture};
+use super::{
+    fixture::{publish, run, Fixture},
+    hooks::Hook,
+};
 use plangraph_cli::keeper_deployment_schema::INSTALL;
+use postgres::{Client, NoTls};
+use pyo3::{prelude::*, types::PyCFunction};
 use serde_json::{json, Value};
+use std::{
+    sync::{
+        atomic::{AtomicBool, Ordering::Relaxed},
+        Arc,
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+case!(
+    /// Two overlapping updates whose transaction ids sum to the old ones start a new generation.
+    keeper_snapshot_cache_follows_updates_with_equal_id_sums,
+    |f| {
+        finished_task(f);
+        f.sql(INSTALL);
+        f.sql("INSERT INTO keeper_deployment (key,epoch,close_seq,disposition) VALUES ('demo:SECOND',0,1,'unknown')");
+        let [first, second, third, fourth] = &mut paired_writers(f);
+        let task_row = "UPDATE keeper_deployment SET disposition=";
+        let commit = |writer: &mut Client, sql: String| {
+            writer.batch_execute(&format!("{sql}; COMMIT")).unwrap();
+        };
+        commit(first, format!("{task_row}'pending' WHERE key='demo:TASK'"));
+        commit(
+            fourth,
+            format!("{task_row}'pending' WHERE key='demo:SECOND'"),
+        );
+        let old = same_as_fresh(f);
+        assert_eq!(task(&old)["deployment"]["disposition"], "pending");
+        commit(
+            second,
+            format!("{task_row}'deployed' WHERE key='demo:TASK'"),
+        );
+        commit(
+            third,
+            format!("{task_row}'deployed' WHERE key='demo:SECOND'"),
+        );
+        let new = same_as_fresh(f);
+        assert_eq!(task(&new)["effective_state"], "deployed");
+    }
+);
+
+case!(
+    /// A reader session lost at the deployment lookup stays a 503 and the next read succeeds.
+    keeper_snapshot_cache_reports_a_lost_deployment_read,
+    |f| {
+        finished_task(f);
+        f.sql(INSTALL);
+        let armed = Arc::new(AtomicBool::new(false));
+        Python::attach(|py| lose_session_at(py, "FROM keeper_deployment", Arc::clone(&armed)))
+            .unwrap();
+        armed.store(true, Relaxed);
+        let lost = f.get("snapshot", "reader");
+        assert!(!armed.load(Relaxed), "the lookup did not run");
+        assert_eq!(lost.status, 503, "{}", String::from_utf8_lossy(&lost.body));
+        assert_eq!(lost.json()["error"], "unavailable");
+        assert_eq!(f.get("snapshot", "reader").status, 200);
+    }
+);
+
+case!(
+    /// A delayed file writer neither replaces newer deployment rows nor drops its later read.
+    keeper_snapshot_cache_orders_writers_by_their_ticket,
+    |f| {
+        finished_task(f);
+        f.sql(INSTALL);
+        f.server(|server| server.call_method0("stop_reaper").map(drop));
+        let set = |f: &mut Fixture, value: &str| {
+            f.sql(&format!(
+                "UPDATE keeper_deployment SET disposition='{value}' WHERE key='demo:TASK'"
+            ));
+        };
+        let writer = |f: &Fixture| {
+            let server = f.server_ref();
+            thread::spawn(move || publish(&server).unwrap())
+        };
+
+        // Delayed between its read and its publication.
+        set(f, "pending");
+        let gate = f.probes.publishes.pause();
+        let delayed = writer(f);
+        gate.reached();
+        set(f, "deployed");
+        f.publish().unwrap();
+        let newer = f.pair();
+        drop(gate);
+        delayed.join().unwrap();
+        assert_eq!(f.pair(), newer, "an older ticket replaced newer rows");
+
+        // Delayed between its ticket and its read.
+        let reads = Arc::new(Hook::default());
+        f.server(|server| reads.install(server, "read_store"));
+        let gate = reads.pause();
+        let first = writer(f);
+        gate.reached();
+        let second = writer(f);
+        let end = Instant::now() + Duration::from_secs(2);
+        while !second.is_finished() && Instant::now() < end {
+            thread::sleep(Duration::from_millis(5));
+        }
+        set(f, "pending");
+        drop(gate);
+        first.join().unwrap();
+        second.join().unwrap();
+        let file: Value = serde_json::from_slice(&f.pair().0).unwrap();
+        assert_eq!(task(&file)["deployment"]["disposition"], "pending");
+        f.verify().unwrap();
+    }
+);
+
+/// Open four transactions whose ids pair up: first plus fourth equals second plus third.
+fn paired_writers(f: &Fixture) -> [Client; 4] {
+    let dsn = pg_worker_core::test_postgres::authorized_dsn().unwrap();
+    for _ in 0..100 {
+        let mut writers = [(); 4].map(|()| {
+            let mut writer = Client::connect(&dsn, NoTls).unwrap();
+            writer
+                .batch_execute(&format!("SET search_path TO {}; BEGIN", f.schema))
+                .unwrap();
+            writer
+        });
+        let ids = writers.each_mut().map(|writer| {
+            let row = writer.query_one("SELECT pg_current_xact_id()::text", &[]);
+            row.unwrap().get::<_, String>(0).parse::<u64>().unwrap()
+        });
+        if ids[0] + ids[3] == ids[1] + ids[2] {
+            return writers;
+        }
+    }
+    panic!("other sessions kept taking transaction ids");
+}
+
+/// Lose the database session at the next statement that contains `marker`.
+fn lose_session_at(py: Python<'_>, marker: &'static str, armed: Arc<AtomicBool>) -> PyResult<()> {
+    let class = py
+        .import("plangraph.keeper.db_pg")?
+        .getattr("PgConnection")?;
+    let execute = class.getattr("execute")?.unbind();
+    let probe = PyCFunction::new_closure(py, None, None, move |args, kwargs| {
+        let py = args.py();
+        if args.get_item(1)?.extract::<String>()?.contains(marker) && armed.swap(false, Relaxed) {
+            let lost = py
+                .import("plangraph.keeper.errors")?
+                .getattr("ConnectionLost")?;
+            return Err(PyErr::from_value(lost.call1(("statement",))?));
+        }
+        execute.bind(py).call(args, kwargs).map(Bound::unbind)
+    })?;
+    let method = py
+        .import("functools")?
+        .call_method1("partialmethod", (probe,))?;
+    class.setattr("execute", method)
+}
 
 case!(
     /// A Keeper whose program arrived before its migration serves and caches as before.

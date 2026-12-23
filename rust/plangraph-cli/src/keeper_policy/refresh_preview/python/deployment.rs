@@ -105,31 +105,29 @@ pub(super) fn select<'py, T: DeserializeOwned>(
         .map_err(|error| format!("invalid deployment projection: {error}"))
 }
 
+const INSTALLED: &str = "SELECT (to_regclass('keeper_current_deployment') IS NOT NULL)::text";
+
 /// Permit an additive rollout while the binary and native schema are installed separately.
 pub(in super::super) fn installed(py: &Python, store: &Object<'_>) -> Result<bool> {
-    select(
-        py,
-        store,
-        "SELECT (to_regclass('keeper_current_deployment') IS NOT NULL)::text",
-        &[],
-    )
+    select(py, store, INSTALLED, &[])
 }
 
 /// Identify the deployment rows a cached snapshot was built from; `None` before the migration.
-pub(super) fn mark(py: &Python, store: &Object<'_>) -> Result<Option<String>> {
-    if !installed(py, store)? {
+/// `value` runs one statement and returns its single text value with the caller's own errors.
+pub(super) fn mark<E>(
+    mut value: impl FnMut(&str) -> std::result::Result<String, E>,
+) -> std::result::Result<Option<String>, E> {
+    if value(INSTALLED)? != "true" {
         return Ok(None);
     }
-    // An insert or update gives its row a new xmin and a delete lowers the count. The audit
-    // table misses the edge triggers and direct updates.
-    select(
-        py,
-        store,
-        "SELECT to_jsonb(concat_ws(':',
-            (SELECT concat_ws(',', count(*), sum(xmin::text::bigint)) FROM keeper_deployment),
-            (SELECT concat_ws(',', count(*), sum(xmin::text::bigint)) FROM keeper_deployed_edges)
-        ))::text",
-        &[],
+    // Each committed row version has its own (ctid, xmin), so the hash sum moves with every
+    // insert, update and delete. The audit table misses the edge triggers and direct updates.
+    value(
+        "SELECT concat_ws(':',
+            (SELECT concat_ws(',', count(*), sum(hashtextextended(concat(ctid, xmin), 0)))
+             FROM keeper_deployment),
+            (SELECT concat_ws(',', count(*), sum(hashtextextended(concat(ctid, xmin), 0)))
+             FROM keeper_deployed_edges))",
     )
     .map(Some)
 }
