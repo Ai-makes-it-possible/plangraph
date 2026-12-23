@@ -13,6 +13,9 @@ mod base_policy;
 #[cfg(target_os = "linux")]
 #[path = "ci_workflow_rules/bindings.rs"]
 mod bindings;
+#[cfg(unix)]
+#[path = "ci_workflow_rules/condition.rs"]
+mod condition;
 #[cfg(target_os = "linux")]
 #[path = "ci_workflow_rules/docs_only.rs"]
 mod docs_only;
@@ -30,7 +33,7 @@ mod python_inputs;
 mod queue_reuse;
 #[path = "ci_workflow_rules/runner_routing.rs"]
 mod runner_routing;
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 #[path = "ci_workflow_rules/shared_helper.rs"]
 mod shared_helper;
 #[cfg(unix)]

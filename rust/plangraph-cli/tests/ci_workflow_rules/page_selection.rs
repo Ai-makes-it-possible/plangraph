@@ -1,6 +1,7 @@
 //! What a pull request selects for the planner page and the generated examples, and which jobs
 //! its run summary leaves to the merge queue.
 use super::bindings::{commit, git};
+use super::condition::holds;
 use super::{jobs, root, workflow, Regex, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -221,56 +222,6 @@ fn every_file_the_browser_tests_read_selects_the_browser_job() {
     }
 }
 
-/// Evaluate a job `if` of a run in progress: comparisons of select outputs and of job results,
-/// `!cancelled()`, `&&`, `||` and parentheses. `values` holds outputs by name and results as
-/// `<job>.result`; an output that is missing there is empty, a missing result is refused.
-pub(super) fn holds(expression: &str, values: &BTreeMap<String, String>) -> bool {
-    let comparison =
-        Regex::new(r"needs\.(?:select\.outputs\.([a-z-]+)|([a-z-]+\.result)) (==|!=) '([a-z]*)'")
-            .unwrap();
-    let inner = expression
-        .strip_prefix("${{")
-        .and_then(|text| text.strip_suffix("}}"))
-        .unwrap_or(expression)
-        .replace("!cancelled()", "1");
-    let mut text = comparison
-        .replace_all(&inner, |found: &regex::Captures| {
-            let value = match found.get(1) {
-                Some(output) => values.get(output.as_str()).map_or("", String::as_str),
-                None => &values
-                    .get(&found[2])
-                    .unwrap_or_else(|| panic!("no result {}: {expression}", &found[2]))[..],
-            };
-            u8::from((value == &found[4]) == (&found[3] == "==")).to_string()
-        })
-        .trim()
-        .replace(" || ", "||")
-        .replace(" && ", "&&");
-    // Every operand is read, so an empty one is refused also where the others decide.
-    let operand = |value: &str| match value {
-        "0" | "1" => value == "1",
-        _ => panic!("unread operand {value:?}: {expression}"),
-    };
-    let flat = |text: &str| {
-        text.split("||").fold(false, |any, all| {
-            any | all.split("&&").fold(true, |every, v| every & operand(v))
-        })
-    };
-    let group = Regex::new(r"\(([01&|]+)\)").unwrap();
-    while group.is_match(&text) {
-        text = group
-            .replace(&text, |found: &regex::Captures| {
-                u8::from(flat(&found[1])).to_string()
-            })
-            .into_owned();
-    }
-    assert!(
-        text.chars().all(|c| "01&|".contains(c)),
-        "unread condition: {expression}"
-    );
-    flat(&text)
-}
-
 /// The names of the suite jobs a full merge run starts that `outputs` leave out.
 fn left_to_the_queue(wf: &Value, outputs: &BTreeMap<String, String>) -> Vec<String> {
     let suites = [
@@ -310,27 +261,6 @@ fn left_to_the_queue(wf: &Value, outputs: &BTreeMap<String, String>) -> Vec<Stri
             })
         })
         .collect()
-}
-
-#[test]
-#[should_panic(expected = "no result helpers.result")]
-fn a_condition_over_a_job_that_does_not_exist_is_refused() {
-    let condition = "${{ !cancelled() && needs.helpers.result == 'success' }}";
-    holds(condition, &BTreeMap::new());
-}
-
-#[test]
-#[should_panic(expected = "unread condition")]
-fn a_condition_with_a_split_operator_is_refused() {
-    holds("${{ !cancelled() | | !cancelled() }}", &BTreeMap::new());
-}
-
-#[test]
-#[should_panic(expected = "unread operand")]
-fn a_condition_with_a_dangling_operator_is_refused() {
-    let succeeded = ("helper.result".to_owned(), "success".to_owned());
-    let condition = "${{ !cancelled() && (needs.helper.result == 'success' || ) }}";
-    holds(condition, &BTreeMap::from([succeeded]));
 }
 
 #[test]

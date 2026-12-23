@@ -1,5 +1,5 @@
 //! The Python shards wait for the job that builds their shared helper, and ci-gate judges what they did.
-use super::page_selection::holds;
+use super::condition::holds;
 use super::{jobs, json, step_named, workflow, Command, Value};
 use std::collections::BTreeMap;
 
