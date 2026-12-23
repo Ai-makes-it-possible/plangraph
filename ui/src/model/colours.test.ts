@@ -12,9 +12,14 @@ describe("T1: the colour of a project", () => {
   test("goes by the oldest item of each project", () => {
     expect(colours(...FIRST)).toEqual({ harbour: 0, tools: 1, orchard: 2 })
   })
-  test("is the key's order where the times are equal, and last without a time", () => {
+  test("is the name's order where the times are equal, and first without a time", () => {
     const same = "2030-01-01T00:00:00Z"
-    expect(colours(row("zoo", "A", null), row("bee", "A", same), row("ant", "A", same))).toEqual({ ant: 0, bee: 1, zoo: 2 })
+    expect(colours(row("zoo", "A", null), row("yak", "A", null), row("bee", "A", same), row("ant", "A", same))).toEqual({ yak: 0, zoo: 1, ant: 2, bee: 3 })
+  })
+  test("moves none when a dated project is added beside one without a time", () => {
+    const before = [row("zoo", "A", null), row("ant", "A", "2030-01-01T00:00:00Z")]
+    expect(colours(...before)).toEqual({ zoo: 0, ant: 1 })
+    expect(colours(...before, row("new", "A", "2030-02-01T00:00:00Z"))).toEqual({ zoo: 0, ant: 1, new: 2 })
   })
   test("stays when a later project is added", () => {
     expect(colours(row("new", "A", "2030-02-01T00:00:00Z"), ...FIRST)).toEqual({ harbour: 0, tools: 1, orchard: 2, new: 3 })
