@@ -1,7 +1,6 @@
 //! The Python shards wait for the job that builds their shared helper, and ci-gate judges what they did.
 use super::{jobs, json, step_named, workflow, Command, Value};
 use condition::holds;
-use std::collections::BTreeMap;
 
 #[path = "condition.rs"]
 pub(super) mod condition;
