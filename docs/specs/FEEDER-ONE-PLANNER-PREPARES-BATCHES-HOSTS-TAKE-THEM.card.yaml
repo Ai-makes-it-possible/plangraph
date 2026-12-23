@@ -4,6 +4,10 @@
     {
       "kind": "held_at_dispatch",
       "value": false
+    },
+    {
+      "kind": "item",
+      "key": "plangraph:PLAN-CLAIM-GATE"
     }
   ],
   "cards": {
@@ -18,7 +22,6 @@
         "rust/plangraph-cli/src/feeder/capacity.rs",
         "rust/plangraph-cli/src/feeder/receipts.rs",
         "rust/plangraph-cli/src/feeder/scope.rs",
-        "rust/plangraph-cli/src/feeder/selection/prerequisites.rs",
         "rust/plangraph-cli/src/feeder/runtime/command.rs",
         "rust/pg-spawnd/src/lane_guard.rs",
         "rust/pg-spawnd/src/native_batch_steps_actions.rs",
@@ -26,6 +29,7 @@
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests/feeder_backoff/journal.rs",
         "rust/plangraph-cli/tests/keeper_merge_refresh/deployment.rs",
+        "rust/plangraph-cli/tests/keeper_merge_refresh.rs",
         "rust/worker-core/src/test_postgres.rs",
         "src/plangraph/keeper/store_verbs.py",
         "src/plangraph/keeper/store.py",
@@ -34,6 +38,8 @@
         "src/plangraph/keeper/config.py",
         "src/plangraph/spawner/overflow.py",
         "docs/specs/PLAN-CLAIM-GATE.md",
+        "docs/specs/ORCH-CLAIM-HEARTBEAT-LIVE-ROSTER.md",
+        "rust/pg-spawnd/src/jobs.rs",
         "docs/specs/FEEDER-START-BACKOFF-PER-ITEM.md"
       ],
       "write_set": [
@@ -98,6 +104,11 @@
         "rust/pg-spawnd/tests/native_writer.rs",
         "rust/pg-spawnd/tests/native_writer_mcp.rs",
         "rust/pg-spawnd/src/native_batch_services.rs",
+        "rust/pg-spawnd/src/native_batch_steps.rs",
+        "rust/pg-spawnd/src/session/mod.rs",
+        "rust/pg-spawnd/src/cli.rs",
+        "rust/pg-spawnd/src/native_writer_commands.rs",
+        "rust/plangraph-cli/src/feeder/selection/prerequisites.rs",
         "rust/pg-spawnd/src/native_batch_services_tests.rs",
         "skills/batch-writer/SKILL.md",
         "skills/implement/SKILL.md",
@@ -128,7 +139,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "bash -e -o pipefail -c 'export PLANGRAPH_REQUIRE_TEST_PG=1; t() { cargo test --locked --manifest-path rust/Cargo.toml \"$@\"; }; t -p plangraph-cli --test batch_stock --test batch_planner; t -p plangraph-cli --test feeder --test feeder_alarm --test feeder_batches --test feeder_contracts --test feeder_dry_decision --test feeder_safety --test feeder_slots --test feeder_specs --test feeder_transport --test feeder_two_host_simulation; t -p plangraph-cli --lib feeder::; t -p pg-spawnd --test lane_admit --test native_writer --test native_writer_mcp; t -p pg-spawnd native_batch_services; t -p pg-spawnd lane_'",
+      "check_cmd": "bash -e -o pipefail -c 'export PLANGRAPH_REQUIRE_TEST_PG=1; test -n \"${PLANGRAPH_TEST_PG_DSN:-}\"; t() { cargo test --locked --manifest-path rust/Cargo.toml \"$@\"; }; cargo build --locked --manifest-path rust/Cargo.toml -p pg-spawnd; t -p plangraph-cli --test batch_stock --test batch_planner --test keeper_merge_refresh; t -p plangraph-cli --test feeder --test feeder_alarm --test feeder_batches --test feeder_contracts --test feeder_dry_decision --test feeder_safety --test feeder_slots --test feeder_specs --test feeder_transport --test feeder_two_host_simulation; t -p plangraph-cli --lib feeder::; t -p plangraph-cli --lib feeder_backoff; t -p pg-spawnd --test lane_admit --test native_writer --test native_writer_mcp; t -p pg-spawnd batch_services; t -p pg-spawnd batch_steps; t -p pg-spawnd lane_'",
       "heldout_check": null,
       "window_class": "256k",
       "risk_tags": [
