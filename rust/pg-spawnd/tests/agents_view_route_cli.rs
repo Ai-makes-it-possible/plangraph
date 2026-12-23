@@ -326,3 +326,33 @@ fn no_line_of_a_key_reaches_the_journal() {
         assert!(line.ends_with(end), "{lines} lines: {journal}");
     }
 }
+
+#[test]
+fn an_ssh_that_fails_fast_is_asked_once_more_and_one_that_is_slow_is_not() {
+    let answer = json!({"hosts":[{"readable":true,"agents":[],"resources":{}}]});
+    let second = format!("[ $(wc -l < calls) -lt 2 ] || {{ printf '%s' '{answer}'; exit 0; }}");
+    for (then, calls, reason) in [
+        (
+            format!("{second}\necho dropped >&2\nexit 255"),
+            2,
+            Value::Null,
+        ),
+        ("echo dropped >&2\nexit 255".into(), 2, json!("ssh_failed")),
+        // A computer that is away lets the connection time out: it is asked once.
+        ("sleep 4\nexit 255".into(), 1, json!("ssh_failed")),
+        ("exit 1".into(), 1, json!("invalid_response")),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let script = format!("cd '{}'\necho x >> calls\n{then}", home.path().display());
+        let entry = json!({"ssh":"far.invalid","spawner_src":"/srv/tree"});
+        let (view, journal) = collect(home.path(), &script, &entry, &[]);
+        assert_eq!(view["hosts"][1]["reason"], reason, "{then} {view}");
+        let made = fs::read_to_string(home.path().join("calls")).unwrap();
+        assert_eq!(made.lines().count(), calls, "{then}");
+        // One line for the host, also when only the first try failed.
+        let lines: Vec<_> = journal.lines().filter(|l| l.contains("far:")).collect();
+        assert_eq!(lines.len(), 1, "{then} {journal}");
+        let recovered = lines[0].contains("the second try answered");
+        assert_eq!(recovered, reason.is_null(), "{journal}");
+    }
+}

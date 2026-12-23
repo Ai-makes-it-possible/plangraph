@@ -13,6 +13,7 @@ mod agent_view_measure;
 mod agent_view_projection;
 mod agent_view_remote;
 mod agent_view_resources;
+mod agent_view_ssh;
 mod attempt_coverage;
 mod attempt_outcome;
 mod card_sandbox;

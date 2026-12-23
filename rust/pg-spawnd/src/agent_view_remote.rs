@@ -1,25 +1,22 @@
 //! The configured other hosts: their collection over SSH and the rows kept for a silent one.
 use super::agent_view::{clock, read, stamp, why};
-use super::agent_view_journal::{keep, report};
+use super::agent_view_journal::report;
 use super::agent_view_projection::{
     config_broken, failed_sources, project, unavailable, HOST_CONFIG,
 };
-use pg_worker_core::{
-    host_command::{self, wsl_exec},
-    hosts::HostRegistry,
-};
+use super::agent_view_ssh::ask;
+use pg_worker_core::hosts::HostRegistry;
 use serde_json::{json, Value};
 use std::{
-    io::{self, Read, Write},
+    io,
     path::Path,
-    process::{Command, Stdio},
     sync::mpsc,
     thread,
     time::{Duration, Instant},
 };
 
-/// How long the rest of a failed program's stderr is waited for after it ended.
-const STDERR_WAIT: Duration = Duration::from_millis(500);
+/// An ssh that fails this fast did not wait for a connection to time out: a second try is cheap.
+const FAST_FAILURE: Duration = Duration::from_secs(3);
 
 /// One shell word for the remote command line.
 pub(super) fn quote(s: &str) -> String {
@@ -57,7 +54,7 @@ pub(super) fn response(host: &str, bytes: &[u8]) -> Value {
         "resources":resources})
 }
 /// Date the answer of a host that gave rows or numbers by the time it arrived.
-fn dated(mut entry: Value) -> Value {
+pub(super) fn dated(mut entry: Value) -> Value {
     if entry["readable"] == true || entry["resources"].is_object() {
         if let Ok(arrived) = clock().and_then(stamp) {
             entry["last_contact_at"] = json!(arrived);
@@ -65,127 +62,35 @@ fn dated(mut entry: Value) -> Value {
     }
     entry
 }
-/// The command that asks one host for its inventory, and what it reads on stdin. A host behind
-/// a Windows SSH server (`wsl_distro`) has no POSIX shell there: as for the status probes,
-/// `wsl.exe --exec` starts the step runner of the guest, which takes the directory, the
-/// environment file and the arguments as a JSON plan. Any other host gets one shell line.
-fn request(ssh: &str, config: &Value, timeout: Duration) -> io::Result<(Command, Option<String>)> {
-    let Some(src) = config["spawner_src"].as_str() else {
-        return Err(io::Error::other("no spawner_src"));
-    };
-    let env_file = config["env_file"].as_str();
-    let state = config["state_dir"].as_str().filter(|s| !s.is_empty());
-    // The other host keeps its measurement within the time that this collector waits.
-    let waits = timeout.as_secs().to_string();
-    let mut command = host_command::ssh(ssh)?;
-    if config["wsl_distro"].is_null() {
-        let mut line = format!("cd {} && ", quote(src));
-        if let Some(env) = env_file {
-            line += &format!("set -a && . {} && set +a && ", quote(env));
-        }
-        line += &format!("PLANGRAPH_AGENTS_TIMEOUT_S={waits} ");
-        line += "pg-spawnd agents-view --json --local";
-        if let Some(state) = state {
-            line += &format!(" --state {}", quote(state));
-        }
-        command.arg(line);
-        return Ok((command, None));
-    }
-    // A value of the wrong type becomes the empty text, which the helper refuses.
-    let distro = config["wsl_distro"].as_str().unwrap_or_default();
-    let path = Some(&config["env"]["PATH"])
-        .filter(|path| !path.is_null())
-        .map(|path| path.as_str().unwrap_or_default());
-    // The guest ends by itself at the time this collector waits, also while the step runner
-    // still reads the environment file.
-    command
-        .args(wsl_exec(distro, path)?)
-        .args(["/usr/bin/timeout", "--signal=KILL", &waits])
-        .args(["pg-spawnd", "steps"]);
-    // The step is the program of the step runner itself, whatever PATH the environment file sets.
-    let mut argv = vec!["/proc/self/exe", "agents-view", "--json", "--local"];
-    argv.extend(state.into_iter().flat_map(|state| ["--state", state]));
-    let mut env = json!({"PLANGRAPH_AGENTS_TIMEOUT_S":waits});
-    // Set again after the environment file: the tools of the measurement are the entry's.
-    if let Some(path) = path {
-        env["PATH"] = json!(path);
-    }
-    let plan = json!({"cwd":src,"env_file":env_file,"host_env_defaults":path.is_some(),
-        "steps":[{"argv":argv,"env":env}]});
-    Ok((command, Some(plan.to_string())))
-}
-/// Ask one host for its local inventory over SSH, in the state directory configured for it.
+/// Ask one host for its local inventory over SSH, in the state directory configured for it. An
+/// ssh that fails at once is run a second time within what is left of the time limit; the
+/// journal gets one line: the last failure, or the first one when the second try did not fail.
 pub(super) fn remote(host: &str, config: &Value, timeout: Duration) -> Value {
     let Some(ssh) = config["ssh"].as_str().filter(|s| !s.is_empty()) else {
         return unavailable(host, "no_route");
     };
-    let (mut command, input) = match request(ssh, config, timeout) {
-        Ok(request) => request,
-        Err(error) => {
-            report(host, "no command for it", &error.to_string());
-            return unavailable(host, "invalid_response");
-        }
-    };
-    let stdin = match input {
-        Some(_) => Stdio::piped(),
-        None => Stdio::null(),
-    };
-    command.stdin(stdin).stdout(Stdio::piped());
-    let mut child = match command.stderr(Stdio::piped()).spawn() {
-        Ok(child) => child,
-        Err(error) => {
-            report(host, "ssh did not start", &error.to_string());
-            return unavailable(host, "ssh_failed");
-        }
-    };
-    if let (Some(plan), Some(mut pipe)) = (input, child.stdin.take()) {
-        // A host that stops reading must not outlast the time limit: write from a thread.
-        thread::spawn(move || {
-            let _ = pipe.write_all(plan.as_bytes());
-        });
-    }
-    let stderr = keep(child.stderr.take().expect("piped stderr"));
-    let mut stdout = child.stdout.take().expect("piped stdout");
-    let (tx, rx) = mpsc::channel();
-    thread::spawn(move || {
-        let mut bytes = vec![];
-        let result = stdout.read_to_end(&mut bytes);
-        let _ = tx.send((result, bytes));
-    });
     let start = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                if !status.success() {
-                    // 255 is the failure of ssh itself, other codes are the remote program's:
-                    // 124 and 137 are what `timeout` there gives for a program it ended.
-                    let reason = match status.code() {
-                        Some(255) => "ssh_failed",
-                        Some(124 | 137) => "timeout",
-                        _ => "invalid_response",
-                    };
-                    let wait = timeout.saturating_sub(start.elapsed()).min(STDERR_WAIT);
-                    report(host, &status.to_string(), &stderr.text(wait));
-                    return unavailable(host, reason);
-                }
-                return match rx.recv_timeout(timeout.saturating_sub(start.elapsed())) {
-                    Ok((Ok(_), bytes)) => dated(response(host, &bytes)),
-                    _ => unavailable(host, "timeout"),
-                };
-            }
-            Err(_) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return unavailable(host, "invalid_response");
-            }
-            _ if start.elapsed() >= timeout => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return unavailable(host, "timeout");
-            }
-            _ => thread::sleep(Duration::from_millis(5)),
+    let (mut answer, mut note) = ask(host, ssh, config, timeout);
+    let left = timeout.saturating_sub(start.elapsed());
+    // A guest counts its limit in whole seconds: less than one would be no limit.
+    if answer["reason"] == "ssh_failed"
+        && start.elapsed() < FAST_FAILURE
+        && left >= Duration::from_secs(1)
+    {
+        let first = note.take();
+        (answer, note) = ask(host, ssh, config, left);
+        if note.is_none() {
+            let second = match answer["reason"].as_str() {
+                None => "answered".to_owned(),
+                Some(reason) => format!("gave {reason}"),
+            };
+            note = first.map(|(event, text)| (format!("{event}, the second try {second}"), text));
         }
     }
+    if let Some((event, text)) = note {
+        report(host, &event, &text);
+    }
+    answer
 }
 /// Collect the hosts in parallel under one deadline.
 fn gather(
