@@ -78,16 +78,22 @@ pub fn part_name(file: &str) -> String {
     format!(".{file}.part")
 }
 
-/// Whether `name` is a temporary file of this program: exactly a [`part_name`] of a dump, or
-/// one with a number before `.part`, which an earlier head of this change wrote.
-pub fn is_part(name: &str) -> bool {
-    let rest = name.strip_prefix('.').and_then(|r| r.strip_suffix(".part"));
-    rest.is_some_and(|rest| {
-        let number = |n: &str| n.parse::<u32>().is_ok_and(|v| v.to_string() == n);
-        let numbered = rest.rsplit_once('.').filter(|(_, n)| number(n));
-        let file = numbered.map_or(rest, |(file, _)| file);
-        parse(file).and_then(|(seq, at)| Some(dump_name(seq, unix_secs(at)?) == file)) == Some(true)
-    })
+/// The `mktemp` template of the random part in the temporary name of a copy.
+pub const RANDOM: &str = "XXXXXXXXXX";
+
+/// The dump of a temporary file of this program: exactly a [`part_name`], or one with a token
+/// before `.part`, which is the random part of a copy or the number that an earlier head of
+/// this change wrote.
+pub fn part_of(name: &str) -> Option<&str> {
+    let rest = name.strip_prefix('.')?.strip_suffix(".part")?;
+    let token = |t: &str| {
+        t.parse::<u32>().is_ok_and(|v| v.to_string() == t)
+            || t.len() == RANDOM.len() && t.bytes().all(|b| b.is_ascii_alphanumeric())
+    };
+    let tokened = rest.rsplit_once('.').filter(|(_, t)| token(t));
+    let file = tokened.map_or(rest, |(file, _)| file);
+    let (seq, at) = parse(file)?;
+    (dump_name(seq, unix_secs(at)?) == file).then_some(file)
 }
 
 fn parse_stem(stem: &str) -> Option<(u64, &str)> {

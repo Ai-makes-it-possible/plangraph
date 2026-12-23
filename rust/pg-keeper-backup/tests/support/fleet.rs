@@ -58,6 +58,11 @@ impl Fleet {
     }
 
     pub fn run_with(&self, args: &[&str], env: &[(&str, &str)]) -> Output {
+        self.run_in(&self.local, args, env)
+    }
+
+    /// [`Fleet::run_with`] with another backup folder.
+    pub fn run_in(&self, dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
         let path = format!(
             "{}:{}",
             self.tmp.path().join("bin").display(),
@@ -66,7 +71,7 @@ impl Fleet {
         Command::new(env!("CARGO_BIN_EXE_pg-keeper-backup"))
             .args(args)
             .arg("--dir")
-            .arg(&self.local)
+            .arg(dir)
             .arg("--hosts")
             .arg(self.tmp.path().join("hosts.json"))
             .args(["--docker", env!("CARGO_BIN_EXE_fake-docker")])

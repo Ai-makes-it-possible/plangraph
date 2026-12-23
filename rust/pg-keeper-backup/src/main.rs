@@ -93,7 +93,7 @@ fn run() -> Result<String, String> {
             let registry = o
                 .copy
                 .then(|| o.hosts.unwrap_or_else(copy::default_registry));
-            let (now, to) = (names::now_secs(), registry.as_deref());
+            let (now, to) = (names::now_secs(), registry.as_deref().map(|r| (r, o.keep)));
             let entry = publish_dump(&pg, &dir, &o.schema, now, verify.as_ref(), to)?;
             // Copies come before any pruning, so that a pruning error never stops one.
             let copies = if let Some(registry) = registry.filter(|_| entry.verified == "yes") {

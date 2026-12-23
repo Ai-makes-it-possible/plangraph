@@ -116,32 +116,35 @@ fn scp_target(route: &str, path: &str) -> String {
     }
 }
 
-/// Put `source` on the host as `file`, through a temporary name. Temporary files that an
-/// interrupted run left there more than a day ago are removed first.
+/// Put `source` on the host as `file`, through a temporary name that only this transfer has:
+/// `mktemp` refuses one that exists. Temporary files that an interrupted run left there more
+/// than a day ago are removed first.
 fn send(place: &Place, source: &Path, file: &str, sha256: &str) -> Result<(), String> {
     let Place { route, dir } = place;
-    let old = remote(
+    let random = names::RANDOM;
+    let said = remote(
         route,
         &format!(
             "umask 077 && mkdir -p -- {dir} && chmod 700 -- {dir} && \
+             mktemp -- {dir}/.{file}.{random}.part && \
              {{ find {dir}/ -maxdepth 1 -type f -name '.keeper-schema-seq*.part' \
              -mmin +1440 -printf '%f\\0' || true; }}"
         ),
     )?;
-    let old: Vec<String> = found(&old)
-        .filter(|name| names::is_part(name))
+    let (part, old) = said.split_once('\n').ok_or("no temporary file there")?;
+    let old: Vec<String> = found(old)
+        .filter(|name| names::part_of(name).is_some())
         .map(|name| format!("{dir}/{name}"))
         .collect();
     if !old.is_empty() {
         // A leftover that stays is no reason to lose this run's copy.
         let _ = remote(route, &format!("rm -f -- {}", old.join(" ")));
     }
-    let part = format!("{dir}/{}", names::part_name(file));
     let sent = (|| {
         let mut scp = Command::new("scp");
         scp.args(["-q", "-B", "-o", "ConnectTimeout=5", "--"])
             .arg(source)
-            .arg(scp_target(route, &part));
+            .arg(scp_target(route, part));
         run(&mut scp, TRANSFER_LIMIT)?;
         let read = remote(
             route,

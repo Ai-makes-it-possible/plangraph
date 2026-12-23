@@ -6,6 +6,8 @@ mod fleet;
 use fleet::{dumps, files, seed, text, Fleet, UNIT};
 use pg_keeper_backup::{ledger, names, LOCK_NAME};
 use std::fs;
+use std::io::Write;
+use std::time::Duration;
 
 /// What the fake `pg_dump` writes.
 const DUMP: &str = "PGDMP seq=19200";
@@ -19,6 +21,23 @@ fn old(day: u64) -> String {
 fn recorded(fleet: &Fleet) -> Vec<String> {
     let text = fleet.ledger();
     ledger::records(&text).map(|r| r.file.to_owned()).collect()
+}
+
+#[test]
+fn a_second_run_waits_for_the_lock_and_then_goes_on() {
+    let fleet = Fleet::new();
+    fs::create_dir(&fleet.local).unwrap();
+    let held = pg_worker_core::lockfile::try_lock(&fleet.local.join(LOCK_NAME)).unwrap();
+    let out = std::thread::scope(|s| {
+        let run = s.spawn(|| fleet.run_with(&UNIT, &[]));
+        std::thread::sleep(Duration::from_secs(3));
+        assert!(!run.is_finished(), "the run did not wait");
+        drop(held);
+        run.join().unwrap()
+    });
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(!text(&out).contains("another backup run"), "{}", text(&out));
+    assert_eq!(dumps(&fleet.local).len(), 1);
 }
 
 #[test]
@@ -55,6 +74,46 @@ fn unrecorded_dumps_are_all_taken_oldest_first_and_temporary_files_go() {
 }
 
 #[test]
+fn a_tested_dump_that_the_released_run_never_named_gets_its_name() {
+    let fleet = Fleet::new();
+    let mut hash = ledger::Hashing::new(std::io::sink());
+    hash.write_all(DUMP.as_bytes()).unwrap();
+    let (sha256, size) = hash.finish().unwrap();
+    // The released run wrote the temporary file, then the ledger line, then the name. The
+    // second file is not the one that its line describes.
+    for (file, bytes) in [(old(1), DUMP), (old(2), "PGD")] {
+        seed(&fleet.local, [&*names::part_name(&file)], bytes);
+        let entry = ledger::Entry {
+            stamp: names::stamp(names::now_secs()),
+            seq: 19200,
+            size,
+            sha256: sha256.clone(),
+            file,
+            verified: "yes",
+        };
+        ledger::append(&fleet.local, &entry).unwrap();
+    }
+    let out = fleet.run_with(&UNIT, &[("FAKE_DOCKER_FULL", "1")]);
+    assert!(!out.status.success(), "{}", text(&out));
+    assert_eq!(dumps(&fleet.local), [old(1)]);
+    assert_eq!(fs::read_to_string(fleet.local.join(old(1))).unwrap(), DUMP);
+    assert!(!files(&fleet.local).iter().any(|n| n.ends_with(".part")));
+    assert_eq!(files(&fleet.host("compact")), [old(1)]);
+    assert_eq!(recorded(&fleet), [old(1), old(2)]);
+}
+
+#[test]
+fn temporary_files_stay_while_the_ledger_cannot_be_read() {
+    let fleet = Fleet::new();
+    let part = names::part_name(&old(1));
+    seed(&fleet.local, [&*part], DUMP);
+    fs::create_dir(fleet.local.join(ledger::LEDGER_NAME)).unwrap();
+    let out = fleet.run_with(&UNIT, &[]);
+    assert!(!out.status.success(), "{}", text(&out));
+    assert!(fleet.local.join(part).exists());
+}
+
+#[test]
 fn a_recorded_dump_is_copied_to_the_hosts_that_the_ledger_shows_without_it() {
     let fleet = Fleet::new();
     // tested and recorded, as by a run that stopped before any copy
@@ -74,8 +133,21 @@ fn a_recorded_dump_is_copied_to_the_hosts_that_the_ledger_shows_without_it() {
 }
 
 #[test]
-fn a_retry_in_the_same_minute_records_the_same_bytes_and_refuses_others() {
-    for args in [&["dump"][..], &UNIT[..]] {
+fn a_host_that_takes_a_missing_copy_is_pruned_though_the_new_dump_fails() {
+    let fleet = Fleet::new();
+    assert!(fleet.run_with(&["dump", "--verify"], &[]).status.success());
+    let host = fleet.host("compact");
+    let there: Vec<String> = (0..40).map(old).collect();
+    seed(&host, there.iter().map(String::as_str), DUMP);
+    let out = fleet.run_with(&UNIT, &[("FAKE_DOCKER_FULL", "1")]);
+    assert!(!out.status.success(), "{}", text(&out));
+    assert!(!host.join(&there[0]).exists());
+    assert!(host.join(&dumps(&fleet.local)[0]).exists());
+}
+
+#[test]
+fn a_retry_in_the_same_minute_records_the_same_bytes_once_and_refuses_others() {
+    for (args, result) in [(&["dump"][..], "skipped"), (&UNIT[..], "yes")] {
         for (bytes, same) in [(DUMP, true), ("other", false)] {
             let fleet = Fleet::new();
             let now = names::now_secs();
@@ -87,6 +159,19 @@ fn a_retry_in_the_same_minute_records_the_same_bytes_and_refuses_others() {
             assert_eq!(out.status.success(), same, "{}", text(&out));
             assert_eq!(fleet.local.join(ledger::LEDGER_NAME).exists(), same);
             assert!(same || text(&out).contains("already exists"));
+            if same {
+                let report = String::from_utf8_lossy(&out.stdout);
+                let file = report
+                    .split_whitespace()
+                    .find_map(|field| field.strip_prefix("file="))
+                    .unwrap();
+                let ledger = fleet.ledger();
+                let lines: Vec<_> = ledger::records(&ledger)
+                    .filter(|r| r.file == file)
+                    .map(|r| r.verified)
+                    .collect();
+                assert_eq!(lines, [result], "{ledger}");
+            }
         }
     }
 }

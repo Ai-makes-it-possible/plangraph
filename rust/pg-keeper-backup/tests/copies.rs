@@ -156,6 +156,45 @@ fn retention_on_a_host_counts_regular_files_only_and_leaves_other_names() {
 }
 
 #[test]
+fn two_transfers_of_one_dump_at_once_both_end_whole() {
+    let fleet = Fleet::new();
+    // a recorded dump without copies, and the same in a second backup folder
+    assert!(fleet.run_with(&["dump", "--verify"], &[]).status.success());
+    let made = dumps(&fleet.local);
+    let second = fleet.host("second");
+    for name in files(&fleet.local) {
+        let text = fs::read_to_string(fleet.local.join(&name)).unwrap();
+        seed(&second, [&*name], &text);
+    }
+    let meeting = fleet.host("meeting");
+    fs::create_dir(&meeting).unwrap();
+    // neither run can make a dump of its own, so only that dump travels
+    let env = [
+        ("FAKE_DOCKER_FULL", "1"),
+        ("FAKE_SCP_MEET", meeting.to_str().unwrap()),
+    ];
+    let outs = std::thread::scope(|s| {
+        let other = s.spawn(|| fleet.run_in(&second, &UNIT, &env));
+        [run(&fleet, &env), other.join().unwrap()]
+    });
+    for (dir, out) in [&fleet.local, &second].into_iter().zip(outs) {
+        let line = fs::read_to_string(dir.join("keeper-schema-ledger.txt")).unwrap();
+        assert!(
+            line.contains("copied=compact,workstation failed=- "),
+            "{}",
+            text(&out)
+        );
+    }
+    for host in COPIES {
+        assert_eq!(files(&fleet.host(host)), made);
+        assert_eq!(
+            fs::read(fleet.host(host).join(&made[0])).unwrap(),
+            fs::read(fleet.local.join(&made[0])).unwrap()
+        );
+    }
+}
+
+#[test]
 fn old_temporary_files_of_an_interrupted_copy_go_before_the_next_one() {
     let fleet = Fleet::new();
     let host = fleet.host("compact");
@@ -163,6 +202,7 @@ fn old_temporary_files_of_an_interrupted_copy_go_before_the_next_one() {
     let stale = format!(".{dump}.1.part");
     let fresh = format!(".{dump}.2.part");
     let released = format!(".{dump}.part");
+    let random = format!(".{dump}.a1B2c3D4e5.part");
     // old as well, and each only looks like a temporary file of a copy; the program never
     // writes a process id with a sign or a zero in front, and the last one is a single name
     // whose second line is that of the fresh file
@@ -175,10 +215,12 @@ fn old_temporary_files_of_an_interrupted_copy_go_before_the_next_one() {
         ".keeper-schema-seqX.dump.notes.part".to_owned(),
         format!(".keeper-schema-seq\n{fresh}"),
     ];
-    let all = [&stale, &released, &fresh].into_iter().chain(&others);
+    let all = [&stale, &released, &random, &fresh]
+        .into_iter()
+        .chain(&others);
     seed(&host, all.map(String::as_str), "left");
     let two_days_ago = SystemTime::now() - Duration::from_secs(2 * 86_400);
-    for name in others.iter().chain([&stale, &released]) {
+    for name in others.iter().chain([&stale, &released, &random]) {
         let file = fs::File::options()
             .write(true)
             .open(host.join(name))

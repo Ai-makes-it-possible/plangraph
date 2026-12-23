@@ -71,18 +71,19 @@ pub fn prune_dumps(dir: &Path, entry: &ledger::Entry, keep: usize) -> io::Result
 ///   the cap pruned, verified dumps untouched, and the run fails.
 ///
 /// A name is given by hard link, which refuses to overwrite. An archive of this minute that
-/// holds the same bytes and had no ledger line when the run began is recorded as it is.
+/// holds the same bytes and no earlier run had recorded is taken as it is, with one ledger
+/// line. `copies` is the hosts registry and the retention days for what earlier runs left.
 pub fn publish_dump(
     pg: &dyn Pg,
     dir: &Path,
     schema: &str,
     now: u64,
     verify: Option<&Verify>,
-    registry: Option<&Path>,
+    copies: Option<(&Path, usize)>,
 ) -> Result<ledger::Entry, String> {
     check_ident(schema)?;
     ensure_private_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let before = resume::left_over(pg, dir, schema, now, verify, registry)?;
+    let taken = resume::left_over(pg, dir, schema, now, verify, copies)?;
     let live = pg.live_state(schema)?;
     let seq = live.seq;
     let name = names::dump_name(seq, now);
@@ -110,7 +111,7 @@ pub fn publish_dump(
             schema,
             verify,
             live.tables,
-            before.as_deref(),
+            &taken,
         ),
         Err(error) => Err(error),
     };
@@ -142,7 +143,7 @@ fn publish(
     schema: &str,
     verify: Option<&Verify>,
     live_tables: usize,
-    before: Option<&str>,
+    taken: &[String],
 ) -> Result<Published, String> {
     fs::File::open(part)
         .and_then(|f| f.sync_all())
@@ -180,10 +181,14 @@ fn publish(
         file,
         verified,
     };
+    // Read now, so that a line this run has written already counts.
+    let unrecorded =
+        ledger::read(dir).is_ok_and(|text| ledger::records(&text).all(|r| r.file != entry.file));
+    let taken = taken.contains(&entry.file);
     if !target.exists() {
         fs::hard_link(part, &target).map_err(|e| format!("{}: {e}", target.display()))?;
     } else if verified == "no"
-        || before.is_none_or(|text| ledger::records(text).any(|r| r.file == entry.file))
+        || !(unrecorded || taken)
         || !resume::hashed(&target).is_ok_and(|(sha256, _)| sha256 == entry.sha256)
     {
         return Err(format!(
@@ -194,8 +199,10 @@ fn publish(
     fs::File::open(dir)
         .and_then(|d| d.sync_all())
         .map_err(|e| format!("{}: {e}", dir.display()))?;
-    ledger::append(dir, &entry)
-        .map_err(|e| format!("ledger: {e}; {} has no ledger line", entry.file))?;
+    if !taken {
+        ledger::append(dir, &entry)
+            .map_err(|e| format!("ledger: {e}; {} has no ledger line", entry.file))?;
+    }
     Ok((entry, failure))
 }
 

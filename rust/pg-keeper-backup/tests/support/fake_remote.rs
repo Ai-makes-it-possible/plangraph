@@ -1,7 +1,8 @@
 //! Stand-ins for `ssh` and `scp`: each "remote" host is a folder on this machine. `ssh` runs
 //! the command line here; `FAKE_SSH_AWAY` names a host that does not answer and
 //! `FAKE_SCP_BROKEN` one whose copies arrive cut short. `FAKE_SCP_THEN=block-ledger` puts a
-//! folder where the ledger was during a transfer.
+//! folder where the ledger was during a transfer. With `FAKE_SCP_MEET=FOLDER` two copies to one
+//! host both have their file open before either writes.
 
 use super::log_call;
 use std::io::Write;
@@ -26,6 +27,29 @@ fn then(folder: &Path) {
         if std::fs::remove_file(&ledger).is_ok() {
             std::fs::create_dir(&ledger).unwrap();
         }
+    }
+}
+
+fn meet(host: &str) {
+    let Ok(folder) = std::env::var("FAKE_SCP_MEET") else {
+        return;
+    };
+    let folder = Path::new(&folder);
+    std::fs::write(folder.join(format!("{host}.{}", std::process::id())), "").unwrap();
+    let here = || {
+        let all = std::fs::read_dir(folder).unwrap();
+        all.filter(|e| {
+            let name = e.as_ref().unwrap().file_name();
+            name.to_str().unwrap().starts_with(host)
+        })
+        .count()
+    };
+    // Bounded, so that a failing test ends.
+    for _ in 0..3_000 {
+        if here() >= 2 {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }
 
@@ -56,7 +80,10 @@ pub fn scp(args: &[String]) -> ! {
         .truncate(true)
         .mode(0o644)
         .open(path)
-        .and_then(|mut file| file.write_all(&bytes))
+        .and_then(|mut file| {
+            meet(host);
+            file.write_all(&bytes)
+        })
         .unwrap();
     then(Path::new(source).parent().unwrap());
     std::process::exit(0);

@@ -6,34 +6,46 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-/// Remove every temporary file. With `verify`, take each plain dump, oldest first: one without
-/// a ledger line is restore-tested and recorded (one that fails is named and stays), and every
-/// tested one gets the copies that `registry` names and the ledger does not show. Returns the
-/// ledger as it was before, `None` when it cannot be read.
+/// [`settle`] every temporary file. With `verify`, take each plain dump, oldest first: one
+/// without a ledger line is restore-tested and recorded (one that fails is named and stays),
+/// and every tested one gets the copies that the ledger does not show, from the registry and
+/// with the retention days of `copies`. Returns the dumps that this call named or recorded.
 pub(crate) fn left_over(
     pg: &dyn Pg,
     dir: &Path,
     schema: &str,
     now: u64,
     verify: Option<&Verify>,
-    registry: Option<&Path>,
-) -> Result<Option<String>, String> {
+    copies: Option<(&Path, usize)>,
+) -> Result<Vec<String>, String> {
     let at_dir = |e: io::Error| format!("{}: {e}", dir.display());
-    let mut dumps = Vec::new();
+    // Without the ledger nothing is known to be unrecorded or safe to delete.
+    let text = ledger::read(dir).inspect_err(|e| eprintln!("pg-keeper-backup: ledger: {e}"));
+    let text = text.ok();
+    let (mut dumps, mut taken) = (Vec::new(), Vec::new());
     for name in retention::files(dir).map_err(at_dir)? {
-        if names::is_part(&name) {
-            // A leftover that stays is no reason to lose this run's dump.
-            let _ = fs::remove_file(dir.join(name));
-        } else if let Some((seq, stamp)) = names::parse(&name) {
-            dumps.push((stamp.to_owned(), seq, name.clone()));
+        let file = match (names::part_of(&name), &text) {
+            (None, _) => name.as_str(),
+            (Some(file), Some(text)) => match settle(dir, &name, file, text) {
+                Ok(true) => {
+                    taken.push(file.to_owned());
+                    file
+                }
+                Ok(false) => continue,
+                Err(error) => {
+                    eprintln!("pg-keeper-backup: {name}: kept: {error}");
+                    continue;
+                }
+            },
+            (Some(_), None) => continue,
+        };
+        if let Some((seq, stamp)) = names::parse(file) {
+            dumps.push((stamp.to_owned(), seq, file.to_owned()));
         }
     }
     dumps.sort();
-    // Without the ledger nothing is known to be unrecorded.
-    let before = ledger::read(dir).inspect_err(|e| eprintln!("pg-keeper-backup: ledger: {e}"));
-    let before = before.ok();
-    let (Some(verify), Some(text)) = (verify, &before) else {
-        return Ok(before);
+    let (Some(verify), Some(text)) = (verify, &text) else {
+        return Ok(taken);
     };
     for (_, seq, file) in dumps {
         let record = ledger::records(text).filter(|r| r.file == file).last();
@@ -63,13 +75,35 @@ pub(crate) fn left_over(
         if unrecorded {
             ledger::append(dir, &entry)
                 .map_err(|e| format!("ledger: {e}; {} has no ledger line", entry.file))?;
+            taken.push(entry.file.clone());
         }
-        if let Some(registry) = registry {
-            copy::to_hosts(registry, dir, &entry)
+        if let Some((registry, days)) = copies {
+            let made = copy::to_hosts(registry, dir, &entry)
                 .map_err(|e| format!("ledger: {e}; copies not recorded"))?;
+            // At once: the copy of this run's own dump may need the room, or may fail.
+            copy::prune_hosts(&made, &entry.file, days);
         }
     }
-    Ok(before)
+    Ok(taken)
+}
+
+/// Delete the temporary file `part` of the dump `file`. One that the ledger shows as that
+/// tested dump, while no file has its name, is the only copy: the released program wrote the
+/// line before the name. It gets the name instead, and the result says so.
+fn settle(dir: &Path, part: &str, file: &str, text: &str) -> io::Result<bool> {
+    let (part, target) = (dir.join(part), dir.join(file));
+    let line = ledger::records(text).filter(|r| r.file == file).last();
+    let mut named = false;
+    if let Some(line) = line.filter(|r| r.verified == "yes" && !target.exists()) {
+        if hashed(&part)?.0 == line.sha256 {
+            fs::hard_link(&part, &target)?;
+            fs::File::open(dir)?.sync_all()?;
+            named = true;
+        }
+    }
+    // A leftover that stays is no reason to lose this run's dump.
+    let _ = fs::remove_file(part);
+    Ok(named)
 }
 
 /// The sha256 and size of a file that exists already.
