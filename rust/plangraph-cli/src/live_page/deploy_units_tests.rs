@@ -147,7 +147,8 @@ fn leaks(unit: &str) -> Vec<String> {
             };
             let portable = token.starts_with("%h")
                 || token.starts_with("$PLANGRAPH_")
-                || ["/bin/bash", "/usr/bin/python3"].contains(&token);
+                || token == "/bin/bash"
+                || token.strip_prefix("/usr/bin/") == Some("python3");
             if token.starts_with(['/', '%', '$']) && !portable {
                 found.push(format!("{key} {token}"));
             }
