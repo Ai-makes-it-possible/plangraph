@@ -1,4 +1,5 @@
 use super::{read_local_record_at, supervisors, valid_item, valid_run_id, Path, Value};
+use crate::native_writer_policy::may_hold_place;
 
 /// Iterate durable run record paths without materializing the run inventory.
 pub(crate) fn run_record_paths(state: &Path) -> impl Iterator<Item = std::path::PathBuf> {
@@ -40,24 +41,77 @@ pub(crate) fn reconcile_supervisors(state: &Path) {
 
 /// Read local records after settling abandoned supervisors for admission and ps.
 pub(crate) fn list_runs(state: &Path) -> Vec<Value> {
-    listed_runs(state, false, |path, raw| {
+    listed_runs(state, Listing::All, |path, raw| {
         Some(supervisors::refresh(state, path, raw))
     })
     .unwrap_or_default()
 }
 
-/// The records as admission counts them, read without finishing any: a run whose supervisor has
-/// exited is left out and stays on disk as it is.
-pub(crate) fn read_runs(state: &Path) -> Vec<Value> {
-    listed_runs(state, false, |path, raw| {
+/// The records that can hold a writer place, for the count of admission: their abandoned
+/// supervisors are settled, as `list_runs` settles them.
+pub(crate) fn list_open_runs(state: &Path) -> Vec<Value> {
+    listed_runs(state, Listing::Open, |path, raw| {
+        Some(supervisors::refresh(state, path, raw))
+    })
+    .unwrap_or_default()
+}
+
+/// The records that can hold a writer place as admission counts them, read without finishing
+/// any: a run whose supervisor has exited is left out and stays on disk as it is.
+pub(crate) fn read_open_runs(state: &Path) -> Vec<Value> {
+    listed_runs(state, Listing::Open, |path, raw| {
         (!supervisors::abandoned(path, &raw)).then_some(raw)
     })
     .unwrap_or_default()
 }
 
+/// Which records a listing gives, and whether one that cannot be judged refuses it.
+#[derive(Clone, Copy, PartialEq)]
+enum Listing {
+    All,
+    Checked,
+    Open,
+}
+
+/// The paths of the records that have to be read in full for a place count. Every record is
+/// read for its status and end alone, several files at once, so that ended runs cost little.
+fn open_only(paths: Vec<std::path::PathBuf>) -> Vec<std::path::PathBuf> {
+    let readers = std::thread::available_parallelism().map_or(1, usize::from);
+    let share = paths.len().div_ceil(readers.min(8)).max(1);
+    std::thread::scope(|scope| {
+        let parts: Vec<_> = paths
+            .chunks(share)
+            .map(|part| scope.spawn(|| part.iter().filter(|path| may_be_open(path))))
+            .collect();
+        parts
+            .into_iter()
+            .flat_map(|part| part.join().expect("a record reader"))
+            .cloned()
+            .collect()
+    })
+}
+
+/// Whether the record at `path` may hold a place. Where its two words cannot be read, the full
+/// read decides.
+fn may_be_open(path: &Path) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Head {
+        #[serde(default)]
+        status: Value,
+        #[serde(default)]
+        ended: Value,
+    }
+    let head = pg_spawnd::record_file::read_bytes(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Head>(&bytes).ok());
+    head.is_none_or(|head| {
+        may_hold_place(&serde_json::json!({"status":head.status,"ended":head.ended}))
+    })
+}
+
 /// Read ownership records for admission, refusing if any run cannot be judged.
 pub(crate) fn checked_runs(state: &Path) -> Result<Vec<Value>, String> {
-    listed_runs(state, true, |path, raw| {
+    listed_runs(state, Listing::Checked, |path, raw| {
         Some(supervisors::refresh(state, path, raw))
     })
 }
@@ -85,10 +139,11 @@ pub(crate) fn idle_for_restart(state: &Path) -> bool {
 /// Project the records that `settle` keeps, preserving read failures for ownership callers.
 fn listed_runs(
     state: &Path,
-    strict: bool,
+    listing: Listing,
     settle: impl Fn(&Path, Value) -> Option<Value>,
 ) -> Result<Vec<Value>, String> {
     use pg_spawnd::record_file::{read_json, ReadError};
+    let strict = listing == Listing::Checked;
     let mut paths: Vec<_> = if strict {
         ownership_paths(state)
             .map_err(|_| "runs directory")?
@@ -98,6 +153,9 @@ fn listed_runs(
         run_record_paths(state).collect()
     };
     paths.sort_unstable();
+    if listing == Listing::Open {
+        paths = open_only(paths);
+    }
     let mut runs = Vec::new();
     for path in paths {
         let directory = path.parent().expect("path names a run record");
@@ -144,3 +202,7 @@ fn listed_runs(
     });
     Ok(runs)
 }
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "records_inventory_tests.rs"]
+mod tests;

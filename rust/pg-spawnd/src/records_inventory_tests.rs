@@ -1,0 +1,70 @@
+//! The count of writer places over a state folder that holds thousands of ended runs.
+use super::super::{list_runs, read_open_runs};
+use crate::native_writer_policy::{decision, may_hold_place};
+use serde_json::{json, Value};
+use std::{
+    fs,
+    path::Path,
+    time::{Duration, Instant},
+};
+
+fn record(state: &Path, id: &str, fields: Value) {
+    let mut record = json!({"run_id":id,"run_kind":"native-codex","role":"implement","started":1.0,
+        "brief":"word \"quoted\" ".repeat(5_000)});
+    for (name, value) in fields.as_object().unwrap() {
+        record[name] = value.clone();
+    }
+    let folder = state.join("runs").join(id);
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("record.json"), record.to_string()).unwrap();
+}
+
+/// What the `capacity` rule of admission counts in `runs`, of 8 places.
+fn counted(runs: Vec<Value>) -> Value {
+    let request = json!({"profile":{},"card":{},"places":8,"runs":runs});
+    decision(&request, "capacity").unwrap()
+}
+
+#[test]
+fn the_count_over_thousands_of_ended_records_is_quick_and_equals_the_full_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path();
+    for number in 0..3_000 {
+        let status = ["completed", "failed", "running"][number % 3];
+        let id = format!("run-ended-{number}");
+        record(state, &id, json!({"status":status,"ended":2.0}));
+    }
+    record(state, "run-live-1", json!({"status":"running"}));
+    record(
+        state,
+        "run-live-2",
+        json!({"status":"running","role":"fix"}),
+    );
+    record(
+        state,
+        "run-live-3",
+        json!({"status":"waiting","ended":null}),
+    );
+    // Open, but no writer place.
+    record(
+        state,
+        "run-review",
+        json!({"status":"running","role":"review"}),
+    );
+    let released = json!({"status":"running","writer_place_released":true});
+    record(state, "run-released", released);
+    record(state, "run-queued", json!({"status":"queued"}));
+    fs::write(state.join("runs/run-queued/parent.delivered"), "").unwrap();
+
+    let start = Instant::now();
+    let open = read_open_runs(state);
+    let took = start.elapsed();
+    assert!(took < Duration::from_secs(2), "{took:?}");
+
+    let full = list_runs(state);
+    assert_eq!(full.len(), 3_006);
+    assert_eq!(counted(full.clone()), json!([3, 8]));
+    assert_eq!(counted(open.clone()), json!([3, 8]));
+    let same: Vec<_> = full.into_iter().filter(may_hold_place).collect();
+    assert_eq!(open, same);
+}

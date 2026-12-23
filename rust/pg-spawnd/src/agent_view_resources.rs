@@ -204,7 +204,7 @@ fn places(from: &Sources) -> Value {
     let used = listed
         .then(|| {
             let request = json!({"profile":profile.unwrap_or_else(|| json!({})),"card":{},
-                "places":allowed,"runs":crate::records::read_runs(&from.state)});
+                "places":allowed,"runs":crate::records::read_open_runs(&from.state)});
             policy::decision(&request, "capacity").ok()
         })
         .flatten()
