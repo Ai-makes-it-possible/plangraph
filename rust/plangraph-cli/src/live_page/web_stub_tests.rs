@@ -38,7 +38,7 @@ pub(super) const NPM: &str = r#"#!/bin/sh
 out=$npm_config_cache
 mkdir -p "$out"
 env > "$out/npm-env"
-nice > "$out/npm-nice"
+nice >> "$out/npm-nice"
 ls -A "$HOME" > "$out/npm-home-held"
 echo "$*" >> "$out/npm-calls"
 if test -f probe; then

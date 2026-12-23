@@ -125,7 +125,11 @@ fn npm_sees_no_token_and_runs_at_low_priority() {
     let held = site.record("npm-home-held");
     assert_eq!(held, "", "npm gets an empty home of its own");
     let nice = site.record("npm-nice");
-    assert!(nice.trim().parse::<i32>().unwrap() >= 15);
+    let steps: Vec<i32> = nice.lines().map(|line| line.parse().unwrap()).collect();
+    assert!(
+        steps.len() == 2 && steps.iter().all(|nice| *nice >= 15),
+        "{steps:?}"
+    );
 }
 
 #[test]

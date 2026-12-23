@@ -250,7 +250,8 @@ fn own_folders(bwrap: &Path, cache: &Path) -> Result<(PathBuf, PathBuf), Failure
     Ok((home, packages))
 }
 
-/// One npm step in the jail at build priority. The time limit ends the whole jail.
+/// One npm step in the jail at build priority, with nothing from the service but PATH and the
+/// commit. The time limit ends the whole jail.
 /// Its output can hold registry credentials, so it goes to a private file and into no message.
 fn run(
     cache: &Path,
