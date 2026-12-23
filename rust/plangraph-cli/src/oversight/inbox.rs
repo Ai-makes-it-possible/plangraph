@@ -9,6 +9,9 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+mod reading;
+pub(super) use reading::Reading;
+
 pub(super) const FLOOD_LIMIT: usize = 20;
 const REOPEN_SECONDS: i64 = 7 * 86_400;
 const UNACKED_SECONDS: i64 = 86_400;
@@ -23,44 +26,6 @@ pub(super) struct Inbox {
 pub(super) struct Changes {
     pub urgent: Vec<Finding>,
     pub dropped: usize,
-}
-
-pub(super) struct Reading<'a> {
-    pub host: &'a str,
-    pub check: &'a str,
-    pub probe: Option<&'a str>,
-    pub dedup: &'a str,
-    pub to: &'a [String],
-    pub now: i64,
-    pub period: i64,
-    pub clear_after: u32,
-}
-
-impl Reading<'_> {
-    /// Expand the reading's deduplication template using the signal subject as its reason.
-    fn key(&self, subject: &str) -> String {
-        // A reasonless event keeps the existing key without a trailing separator.
-        let template = if subject.is_empty() {
-            self.dedup
-                .strip_suffix(":<normalized reason>")
-                .or_else(|| self.dedup.strip_suffix(":<reason>"))
-                .unwrap_or(self.dedup)
-        } else {
-            self.dedup
-        };
-        template
-            .replace("<host>", self.host)
-            .replace("<check>", self.probe.unwrap_or(self.check))
-            .replace("<reason>", "<subject>")
-            .replace("<normalized reason>", "<subject>")
-            .replace("<subject>", subject)
-    }
-
-    fn applies_to(&self, finding: &Finding) -> bool {
-        finding.host == self.host
-            && finding.check == self.check
-            && finding.probe.as_deref() == self.probe
-    }
 }
 
 impl Inbox {
@@ -80,6 +45,21 @@ impl Inbox {
         signals: Vec<Signal>,
         complete: bool,
     ) -> Changes {
+        self.observe_with_known_absences(reading, signals, complete, &[])
+    }
+
+    /// Also allow individual independently observed conditions to clear on an incomplete pass.
+    pub(super) fn observe_with_known_absences(
+        &mut self,
+        reading: &Reading<'_>,
+        signals: Vec<Signal>,
+        complete: bool,
+        known_absent: &[&str],
+    ) -> Changes {
+        let observed_keys: Vec<_> = known_absent
+            .iter()
+            .map(|subject| reading.key(subject))
+            .collect();
         let mut changes = Changes::default();
         let mut active = BTreeSet::new();
         for signal in signals {
@@ -91,12 +71,13 @@ impl Inbox {
                 self.fire(reading, key, signal, &mut changes);
             }
         }
-        if !complete {
-            return changes;
-        }
         let now = timestamp(reading.now);
         for finding in self.findings.values_mut() {
-            if finding.is_open() && reading.applies_to(finding) && !active.contains(&finding.key) {
+            if finding.is_open()
+                && reading.applies_to(finding)
+                && !active.contains(&finding.key)
+                && (complete || observed_keys.contains(&finding.key))
+            {
                 finding.passes = finding.passes.saturating_add(1);
                 if finding.passes >= reading.clear_after {
                     finding.cleared_at = Some(now);
@@ -274,9 +255,39 @@ impl Store {
         Ok(inbox)
     }
 
+    /// Edit the inbox within its ordinary atomic write lock budget.
     pub fn edit<T>(&self, edit: impl FnOnce(&mut Inbox) -> Result<T, String>) -> Result<T, String> {
+        self.edit_with(atomic::lock, edit)
+    }
+
+    /// Give release observations a contention budget independent of other inbox writers.
+    pub(super) fn edit_for<T>(
+        &self,
+        wait: std::time::Duration,
+        edit: impl FnOnce(&mut Inbox) -> Result<T, String>,
+    ) -> Result<T, String> {
+        self.edit_with(
+            |path| {
+                atomic::lock_for(path, wait).map_err(|error| {
+                    if error.kind() == std::io::ErrorKind::WouldBlock {
+                        std::io::Error::other("inbox lock is held: contention deadline expired")
+                    } else {
+                        error
+                    }
+                })
+            },
+            edit,
+        )
+    }
+
+    /// Hold one lock across inbox read, edit and publication.
+    fn edit_with<T>(
+        &self,
+        lock: impl FnOnce(&Path) -> std::io::Result<fs::File>,
+        edit: impl FnOnce(&mut Inbox) -> Result<T, String>,
+    ) -> Result<T, String> {
         private_dirs(&self.root)?;
-        let _lock = atomic::lock(&self.root.join("inbox")).map_err(|e| e.to_string())?;
+        let _lock = lock(&self.root.join("inbox")).map_err(|e| e.to_string())?;
         let mut inbox = self.read()?;
         let before = inbox.findings.clone();
         let result = edit(&mut inbox)?;

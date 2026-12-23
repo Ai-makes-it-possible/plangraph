@@ -119,6 +119,8 @@ impl Host {
                     key.to_str(),
                     Some(
                         "PG_WRITER_PLAN_ITEMS"
+                            | pg_worker_core::writer_publish::WRITER_MODEL
+                            | pg_worker_core::writer_publish::WRITER_RUN_ID
                             | "PLANGRAPH_SCRUB_WORDS"
                             | super::session::LANGUAGE_BASE_ENV
                             | super::session::LANGUAGE_REFUSAL_ENV
@@ -219,6 +221,7 @@ impl Host {
                 ro,
             },
         );
+        pg_worker_core::priority::apply(&mut command, pg_worker_core::priority::Class::BUILD);
         host_command::output(&mut command, Duration::from_secs(120))
             .map_err(|_| "lab held-out gate failed".to_owned())?;
         Ok(())

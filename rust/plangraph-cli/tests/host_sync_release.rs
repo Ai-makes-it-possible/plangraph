@@ -7,9 +7,46 @@ mod refresh_main;
 #[path = "host_sync_release/restart_plan.rs"]
 mod restart_plan;
 
+/// Record the manifest field that an older release decoder refused before reaching Cargo.
+#[test]
+fn previous_installer_activates_next_manifest() {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct PreviousUnit {
+        name: String,
+        files: Vec<String>,
+        hosts: Vec<String>,
+        first_run: String,
+    }
+    let (old, next) = FUTURE_UNIT.split_once("config_files").unwrap();
+    let previous = toml::from_str::<PreviousUnit>(old).unwrap();
+    assert_eq!(previous.name, "fixture");
+    assert_eq!(previous.files, ["fixture.service"]);
+    assert_eq!(previous.hosts, ["all"]);
+    assert_eq!(previous.first_run, "fixture starts");
+    let error = toml::from_str::<PreviousUnit>(&format!("{old}config_files{next}"))
+        .err()
+        .expect("old decoder must reject");
+    assert!(error.to_string().contains("unknown field `config_files`"));
+    // The runner below uses the real candidate binary and artifact verification.
+    release_install_fixture(true);
+}
+
+const FUTURE_UNIT: &str = "name = 'fixture'\nfiles = ['fixture.service']\nhosts = ['all']\nfirst_run = 'fixture starts'\nconfig_files = ['fixture.json']\n";
+
 #[test]
 fn release_install_publishes_only_selected_artifact_records() {
-    let root = tempfile::tempdir().unwrap();
+    release_install_fixture(false);
+}
+
+/// Drive the direct install fixture with optional candidate CLI staging.
+fn release_install_fixture(candidate: bool) {
+    let root = if candidate {
+        fs::create_dir_all(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap()
+    } else {
+        tempfile::tempdir().unwrap()
+    };
     let home = root.path();
     let repo = home.join("repo");
     let tools = home.join("tools");
@@ -43,7 +80,26 @@ fn release_install_publishes_only_selected_artifact_records() {
     let before = git(&["rev-parse", "HEAD:rust"]);
     git(&["update-ref", "refs/remotes/origin/main", &base]);
     fs::write(repo.join("rust/test.rs"), "// after\n").unwrap();
-    git(&["add", "rust"]);
+    if candidate {
+        fs::create_dir(repo.join("rust/plangraph-cli")).unwrap();
+        fs::write(
+            repo.join("rust/plangraph-cli/Cargo.toml"),
+            "# candidate CLI fixture\n",
+        )
+        .unwrap();
+        fs::create_dir(repo.join("deploy/systemd")).unwrap();
+        fs::write(
+            repo.join("deploy/systemd/fixture.service"),
+            "[Unit]\nDescription=Candidate fixture\n",
+        )
+        .unwrap();
+        fs::write(
+            repo.join("deploy/manifest.toml"),
+            format!("[[unit]]\n{FUTURE_UNIT}"),
+        )
+        .unwrap();
+    }
+    git(&["add", "rust", "deploy"]);
     git(&[
         "-c",
         "user.name=Fixture",
@@ -59,6 +115,24 @@ fn release_install_publishes_only_selected_artifact_records() {
     fs::write(&stamp, before).unwrap();
     let cargo = tools.join("cargo");
     fs::create_dir_all(&tools).unwrap();
+    if candidate {
+        pg_worker_core::executable_test_support::write_executable(
+            tools.join("systemctl"),
+            r#"#!/bin/sh
+case "$2" in
+  enable) : > "$HOME/enabled" ;;
+  start) : > "$HOME/active" ;;
+  disable) rm -f "$HOME/enabled" ;;
+  stop) rm -f "$HOME/active" ;;
+  is-enabled)
+    if [ -e "$HOME/enabled" ]; then printf 'enabled\n'; else printf 'disabled\n'; exit 1; fi ;;
+  is-active)
+    if [ -e "$HOME/active" ]; then printf 'active\n'; else printf 'inactive\n'; exit 3; fi ;;
+esac
+exit 0
+"#,
+        );
+    }
     // Use small artifacts so the fleet readback's production deadline measures its own work.
     // The installed CLI wrapper still executes the real check-chain command below.
     pg_worker_core::executable_test_support::write_executable(
@@ -75,7 +149,11 @@ while [ "$#" -gt 0 ]; do
     shift
     artifact="$CARGO_TARGET_DIR/release/$1"
     if [ "$1" = plangraph ]; then
-      printf '#!/bin/sh\nexec "$FIXTURE_RELEASE_CLI" "$@"\n' > "$artifact"
+      if [ "$FIXTURE_CANDIDATE" = 1 ]; then
+        strip -o "$artifact" "$FIXTURE_RELEASE_CLI"
+      else
+        printf '#!/bin/sh\nexec "$FIXTURE_RELEASE_CLI" "$@"\n' > "$artifact"
+      fi
     else
       printf '#!/bin/sh\nexit 0\n# %s\n' "$1" > "$artifact"
     fi
@@ -123,10 +201,14 @@ done
         Command::new(env!("CARGO_BIN_EXE_host-sync"))
             .env_clear()
             .env("HOME", home)
+            .env("TMPDIR", home)
             .env("PATH", &path)
             .env("PLANGRAPH_CARGO_TARGET_DIR", &target)
             .env("CARGO_TARGET_DIR", &target)
             .env("FIXTURE_METADATA", &metadata)
+            .env("FIXTURE_CANDIDATE", if candidate { "1" } else { "0" })
+            .env("FIXTURE_RELEASE_CLI", env!("CARGO_BIN_EXE_plangraph"))
+            .env("PG_HOST_ROLES", "worker")
             .arg(mode)
             .arg(&repo)
             .args(options)
@@ -139,7 +221,8 @@ done
             .arg("host-sync")
             .env_clear()
             .env("HOME", home)
-            .env("PATH", "/usr/bin:/bin")
+            .env("PATH", &path)
+            .env("PG_HOST_ROLES", "worker")
             .arg("--check-release")
             .arg(&repo)
             .arg(head)
@@ -152,6 +235,9 @@ done
 
     let config = home.join(".config/plangraph");
     fs::create_dir_all(&config).unwrap();
+    if candidate {
+        fs::write(config.join("fixture.json"), "{}\n").unwrap();
+    }
     std::os::unix::fs::symlink(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src"),
         repo.join("src"),
@@ -216,6 +302,61 @@ done
         fs::read_to_string(&stamp).unwrap().trim(),
         git(&["rev-parse", "HEAD:rust"])
     );
+    if candidate {
+        assert!(String::from_utf8_lossy(&output.stdout).contains("RELEASE HANDOFF v1"));
+        assert!(home.join(".config/systemd/user/fixture.service").is_file());
+        let checked = run_mode("--check-release", &[&head]);
+        assert!(checked.status.success(), "{checked:?}");
+        let receipt: serde_json::Value = serde_json::from_slice(&checked.stdout).unwrap();
+        assert_eq!(receipt["head"], head);
+        assert_eq!(
+            receipt["units"]["fixture"]["fixture.service"]["installed"],
+            true
+        );
+        let artifacts = || {
+            Command::new(env!("CARGO_BIN_EXE_host-sync"))
+                .args(["--check-release"])
+                .arg(&repo)
+                .arg(&head)
+                .env_clear()
+                .env("HOME", home)
+                .env("PATH", &path)
+                .env("PLANGRAPH_RELEASE_ARTIFACT_RECEIPT", "1")
+                .output()
+                .unwrap()
+        };
+        assert!(artifacts().status.success());
+        fs::write(home.join(".config/systemd/user/fixture.service"), "drift\n").unwrap();
+        assert!(!run_mode("--check-release", &[&head]).status.success());
+        assert!(artifacts().status.success());
+        let installed = fs::read(bin.join("plangraph")).unwrap();
+        fs::write(bin.join("plangraph"), "altered").unwrap();
+        assert!(!artifacts().status.success());
+        fs::write(bin.join("plangraph"), installed).unwrap();
+        fs::write(
+            home.join(".config/systemd/user/fixture.service"),
+            "[Unit]\nDescription=Candidate fixture\n",
+        )
+        .unwrap();
+        fs::write(repo.join("readme.md"), "Documentation-only update\n").unwrap();
+        git(&["add", "readme.md"]);
+        git(&[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "commit",
+            "-qm",
+            "docs only",
+        ]);
+        let new_head = git(&["rev-parse", "HEAD"]);
+        let readback = run_mode("--check-release", &["--current"]);
+        assert!(readback.status.success(), "{readback:?}");
+        let receipt: serde_json::Value = serde_json::from_slice(&readback.stdout).unwrap();
+        assert_eq!(receipt["head"], new_head);
+        assert_eq!(receipt["activated_head"], head);
+        return;
+    }
     stale();
     assert!(String::from_utf8_lossy(&run(&[]).stdout).contains("SAME"));
     assert_projections();

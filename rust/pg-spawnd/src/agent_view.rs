@@ -1,287 +1,214 @@
 //! File-only local inventory and bounded SSH collection. Never starts agent runtimes.
-use super::agent_view_projection::{project, project_view, unavailable};
+use super::agent_view_liveness::{ended, life, Life, Roster, Source};
+use super::agent_view_projection::{complete, mark_stale, project, project_view};
+use super::agent_view_remote::{carry, configured_hosts, keep_hosts, local_run_hosts, Computer};
 use serde_json::{json, Value};
 use std::{
+    collections::{BTreeSet, HashSet},
     fs,
-    io::{Read, Write},
+    io::{self, Write},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
-    sync::mpsc,
-    thread,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
-fn read(path: &Path) -> std::io::Result<Value> {
+pub(super) fn read(path: &Path) -> io::Result<Value> {
     let value: Value = serde_json::from_slice(&fs::read(path)?)?;
     if !value.is_object() {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
             "expected object",
         ));
     }
     Ok(value)
 }
-fn children(path: &Path) -> Result<Vec<PathBuf>, String> {
-    match fs::read_dir(path) {
-        Ok(entries) => entries
-            .map(|e| e.map(|e| e.path()).map_err(|e| e.to_string()))
-            .collect(),
-        Err(e) => Err(e.to_string()),
+fn children(path: &Path) -> io::Result<Vec<PathBuf>> {
+    fs::read_dir(path)?
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect()
+}
+pub(super) fn why(error: &io::Error) -> &'static str {
+    match error.kind() {
+        io::ErrorKind::NotFound => "missing",
+        io::ErrorKind::PermissionDenied => "denied",
+        io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof => "invalid",
+        _ => "unreadable",
+    }
+}
+struct Inventory<'a> {
+    host: &'a str,
+    now: f64,
+    roster: Roster,
+    agents: Vec<Value>,
+    seen: HashSet<(Option<String>, Option<PathBuf>)>,
+    failed: BTreeSet<(&'static str, &'static str)>,
+    read: bool,
+}
+impl Inventory<'_> {
+    fn fail(&mut self, source: &'static str, error: &io::Error) {
+        self.failed.insert((source, why(error)));
+    }
+    fn list(&mut self, source: &'static str, path: &Path) -> Vec<PathBuf> {
+        match children(path) {
+            Ok(entries) => {
+                self.read = true;
+                entries
+            }
+            Err(error) => {
+                self.fail(source, &error);
+                vec![]
+            }
+        }
+    }
+    fn ingest(&mut self, source: &'static str, kind: Source, path: PathBuf, optional: bool) {
+        let record = match read(&path) {
+            Ok(record) => record,
+            // Empty/in-progress run and job directories are absent records, not failed sources.
+            Err(error) if optional && error.kind() == io::ErrorKind::NotFound => return,
+            Err(error) => return self.fail(source, &error),
+        };
+        // A mirror of another host's run is listed by the host that runs it.
+        if ended(&record) || pg_worker_core::run::review_signal::is_origin_copy(&record) {
+            return;
+        }
+        let job = path
+            .parent()
+            .and_then(Path::file_name)
+            .and_then(|name| name.to_str());
+        let life = life(kind, &record, job, &self.roster);
+        if life == Life::Dead {
+            return;
+        }
+        let ids: Vec<_> = ["run_id", "session_id", "sessionId"]
+            .into_iter()
+            .filter(|key| match kind {
+                Source::Session => *key != "sessionId",
+                Source::ClaudeJob => *key != "session_id",
+                _ => *key == "run_id",
+            })
+            .filter_map(|key| record[key].as_str())
+            .map(|id| (Some(id.to_owned()), None))
+            .collect();
+        let ids = if ids.is_empty() {
+            vec![(None, Some(path.clone()))]
+        } else {
+            ids
+        };
+        if ids.iter().any(|id| self.seen.contains(id)) {
+            return;
+        }
+        self.seen.extend(ids);
+        let runtime = match kind {
+            Source::Run | Source::Session => "spawner-run",
+            Source::ClaudeJob => "claude",
+            Source::Lane => "opencode",
+        };
+        let mut row = project(&record, self.host, Some(runtime), Some(self.now));
+        if row["name"].is_null() && matches!(kind, Source::ClaudeJob) {
+            row["name"] = json!(job);
+        }
+        row["state"] = json!(match (life, row["state"].as_str()) {
+            (Life::Alive, Some(state)) if state != "unknown" => state,
+            (Life::Alive, _) => "running",
+            _ => "unknown",
+        });
+        self.agents.push(row);
+    }
+    fn lanes(&mut self, home: &Path) {
+        let source = "opencode-lanes";
+        let config = match read(&home.join(".config/autoos/oc-l1.json")) {
+            Ok(config) => config,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return,
+            Err(error) => return self.fail(source, &error),
+        };
+        let lanes = config.get("lanes").unwrap_or(&config);
+        let lanes: Vec<_> = match lanes {
+            Value::Object(map) => map.values().collect(),
+            Value::Array(array) => array.iter().collect(),
+            _ => {
+                self.failed.insert((source, "invalid"));
+                return;
+            }
+        };
+        self.read = true;
+        for lane in lanes {
+            if !lane.is_object() {
+                self.failed.insert((source, "invalid"));
+                continue;
+            }
+            if let Some(file) = lane["state_file"].as_str() {
+                let path = file
+                    .strip_prefix("~/")
+                    .map(|file| home.join(file))
+                    .unwrap_or_else(|| file.into());
+                self.ingest(source, Source::Lane, path, false);
+            }
+        }
     }
 }
 fn local(home: &Path, state: &Path, host: &str, now: f64) -> Value {
-    let (mut agents, mut failures) = (vec![], 0);
-    let mut identities = std::collections::HashSet::new();
-    let mut ingest = |path: PathBuf, runtime: &str, optional: bool| match read(&path) {
-        Ok(source) => {
-            let row = project(&source, host, Some(runtime), Some(now));
-            let ended = source
-                .get("ended")
-                .is_some_and(|v| !v.is_null() && v != false && v != 0 && v != "");
-            if !source["stopped_ts"].is_null()
-                || ended
-                || [
-                    "done",
-                    "stopped",
-                    "completed",
-                    "failed",
-                    "cancelled",
-                    "exited",
-                ]
-                .contains(&row["state"].as_str().unwrap_or(""))
-            {
-                return;
-            }
-            let identity = source["run_id"]
-                .as_str()
-                .map(|id| (Some(id.to_owned()), None))
-                .unwrap_or_else(|| (None, Some(path.clone())));
-            if identities.insert(identity) {
-                agents.push(row);
-            }
-        }
-        // Empty/in-progress run and job directories are absent records, not failed sources.
-        // Configured state files remain required; all other read errors mean unknown.
-        Err(e) if optional && e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(_) => {
-            failures += 1;
-        }
+    let (roster, roster_error) = Roster::read(home);
+    let mut inventory = Inventory {
+        host,
+        now,
+        roster,
+        agents: vec![],
+        seen: HashSet::new(),
+        failed: BTreeSet::new(),
+        read: false,
     };
-    let mut source_errors = 0;
-    let mut list = |path: &Path| {
-        children(path).unwrap_or_else(|_| {
-            source_errors += 1;
-            vec![]
-        })
-    };
-    list(state);
-    for path in list(&state.join("runs")) {
+    if let Some(error) = roster_error {
+        inventory.fail("claude-roster", &error);
+    }
+    for path in inventory.list("runs", &state.join("runs")) {
         if fs::metadata(&path).is_ok_and(|m| !m.is_dir()) {
             continue;
         }
-        ingest(path.join("record.json"), "spawner-run", true);
+        inventory.ingest("runs", Source::Run, path.join("record.json"), true);
     }
-    for path in list(&state.join("sessions")) {
+    for path in inventory.list("sessions", &state.join("sessions")) {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         if name.ends_with(".json") && name != "_counters.json" && !name.ends_with(".ready.json") {
-            ingest(path, "spawner-run", false);
+            inventory.ingest("sessions", Source::Session, path, false);
         }
     }
-    for path in list(&home.join(".claude/jobs")) {
+    for path in inventory.list("claude-jobs", &home.join(".claude/jobs")) {
         if fs::metadata(&path).is_ok_and(|m| !m.is_dir()) {
             continue;
         }
-        ingest(path.join("state.json"), "claude", true);
+        inventory.ingest(
+            "claude-jobs",
+            Source::ClaudeJob,
+            path.join("state.json"),
+            true,
+        );
     }
-    let scan = || -> Result<(), String> {
-        let config = home.join(".config/autoos/oc-l1.json");
-        match read(&config) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(e) => return Err(e.to_string()),
-            Ok(config) => {
-                let lanes = config.get("lanes").unwrap_or(&config);
-                let lanes: Vec<_> = match lanes {
-                    Value::Object(m) => m.values().collect(),
-                    Value::Array(a) => a.iter().collect(),
-                    _ => return Err("bad lanes".into()),
-                };
-                for lane in lanes {
-                    if !lane.is_object() {
-                        source_errors += 1;
-                        continue;
-                    }
-                    if let Some(s) = lane["state_file"].as_str() {
-                        let path = s
-                            .strip_prefix("~/")
-                            .map(|s| home.join(s))
-                            .unwrap_or_else(|| s.into());
-                        ingest(path, "opencode", false);
-                    }
-                }
-            }
-        }
-        Ok(())
-    };
-    let mut scan = scan;
-    if scan().is_err() {
-        failures += 1;
-    }
-    if failures + source_errors > 0 {
-        json!({"host":host,"readable":false,"reason":"source_unreadable","agents":agents})
-    } else {
-        json!({"host":host,"readable":true,"reason":null,"agents":agents})
-    }
-}
-fn quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "'\\''"))
-}
-fn response(host: &str, bytes: &[u8]) -> Value {
-    let parsed = serde_json::from_slice::<Value>(bytes);
-    let Some(entry) = parsed.as_ref().ok().and_then(|v| v["hosts"].get(0)) else {
-        return unavailable(host, "invalid_response");
-    };
-    if !entry.is_object() {
-        return unavailable(host, "invalid_response");
-    }
-    if entry["readable"] != true {
-        return unavailable(host, "source_unreadable");
-    }
-    let Some(rows) = entry["agents"]
-        .as_array()
-        .filter(|r| r.iter().all(Value::is_object))
-    else {
-        return unavailable(host, "invalid_response");
-    };
-    json!({"host":host,"readable":true,"reason":null,
-        "agents":rows.iter().map(|r| project(r,host,None,None)).collect::<Vec<_>>()})
-}
-fn remote(host: &str, config: &Value, timeout: Duration) -> Value {
-    let Some(ssh) = config["ssh"].as_str().filter(|s| !s.is_empty()) else {
-        return unavailable(host, "no_route");
-    };
-    let Some(src) = config["spawner_src"].as_str() else {
-        return unavailable(host, "invalid_response");
-    };
-    let mut command = format!("cd {} && ", quote(src));
-    if let Some(env) = config["env_file"].as_str() {
-        command += &format!("set -a && . {} && set +a && ", quote(env));
-    }
-    command += "pg-spawnd agents-view --json --local";
-    let Ok(mut child) = Command::new("ssh")
-        .args([
-            "-o",
-            "BatchMode=yes",
-            "-o",
-            "ConnectTimeout=10",
-            "--",
-            ssh,
-            &command,
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-    else {
-        return unavailable(host, "invalid_response");
-    };
-    let mut stdout = child.stdout.take().expect("piped stdout");
-    let (tx, rx) = mpsc::channel();
-    thread::spawn(move || {
-        let mut bytes = vec![];
-        let result = stdout.read_to_end(&mut bytes);
-        let _ = tx.send((result, bytes));
-    });
-    let start = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                if !status.success() {
-                    return unavailable(host, "ssh_failed");
-                }
-                return match rx.recv_timeout(timeout.saturating_sub(start.elapsed())) {
-                    Ok((Ok(_), bytes)) => response(host, &bytes),
-                    _ => unavailable(host, "timeout"),
-                };
-            }
-            Err(_) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return unavailable(host, "invalid_response");
-            }
-            _ if start.elapsed() >= timeout => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return unavailable(host, "timeout");
-            }
-            _ => thread::sleep(Duration::from_millis(5)),
-        }
-    }
-}
-fn gather(
-    entries: &serde_json::Map<String, Value>,
-    timeout: Duration,
-    run: impl Fn(&str, &Value, Duration) -> Value + Send + Sync + 'static,
-) -> Vec<Value> {
-    gather_with(entries, timeout, run, Instant::now, |_, rx, remaining| {
-        rx.recv_timeout(remaining)
-    })
-}
-
-fn gather_with(
-    entries: &serde_json::Map<String, Value>,
-    timeout: Duration,
-    run: impl Fn(&str, &Value, Duration) -> Value + Send + Sync + 'static,
-    now: impl Fn() -> Instant,
-    mut receive: impl FnMut(
-        &str,
-        mpsc::Receiver<Value>,
-        Duration,
-    ) -> Result<Value, mpsc::RecvTimeoutError>,
-) -> Vec<Value> {
-    let run = std::sync::Arc::new(run);
-    let deadline = now() + timeout + Duration::from_millis(250);
-    let receivers: Vec<_> = entries
+    inventory.lanes(home);
+    let failed: Vec<_> = inventory
+        .failed
         .iter()
-        .map(|(host, cfg)| {
-            let (tx, rx) = mpsc::channel();
-            let (name, cfg, run) = (host.clone(), cfg.clone(), run.clone());
-            thread::spawn(move || {
-                let _ = tx.send(run(&name, &cfg, timeout));
-            });
-            (host, rx)
-        })
+        .map(|(source, reason)| json!({"source":source,"reason":reason}))
         .collect();
-    receivers
-        .into_iter()
-        .map(|(host, rx)| {
-            receive(host, rx, deadline.saturating_duration_since(now()))
-                .unwrap_or_else(|_| unavailable(host, "timeout"))
-        })
-        .collect()
+    json!({"host":host,"readable":inventory.read,
+        "reason":(!inventory.read).then_some("source_unreadable"),
+        "agents":inventory.agents,"failed_sources":failed,"collected_at":null,"stale":false})
 }
-fn configured_hosts(config: &Path) -> Vec<Value> {
-    hosts_with(config, remote)
-}
-/// The scheduled `--local` run cannot reach other hosts: it lists each configured host as
-/// unknown instead of dropping it from the stored inventory.
-fn local_run_hosts(config: &Path) -> Vec<Value> {
-    hosts_with(config, |host, _, _| unavailable(host, "not_collected"))
-}
-fn hosts_with(
-    config: &Path,
-    run: impl Fn(&str, &Value, Duration) -> Value + Send + Sync + 'static,
-) -> Vec<Value> {
-    match read(config) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![],
-        Err(_) => vec![unavailable("unknown", "source_unreadable")],
-        Ok(config) => match config["hosts"].as_object() {
-            Some(entries) => gather(entries, Duration::from_secs(20), run),
-            None => vec![unavailable("unknown", "config_unreadable")],
-        },
-    }
-}
+/// Resolve the explicit inventory vocabulary or the shared host default.
 fn scrub_words(home: &Path) -> PathBuf {
     std::env::var_os("PLANGRAPH_SCRUB_WORDS")
         .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".config/plangraph/scrub-words.txt"))
+        .or_else(|| pg_worker_core::writer_publish::default_scrub_words(Some(home)))
+        .expect("an explicit home determines the default word list")
+}
+pub(super) fn clock() -> Result<f64, String> {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs_f64())
+        .map_err(|e| e.to_string())
+}
+/// `seconds` since the epoch in the collector's timestamp shape, to the whole second.
+pub(super) fn stamp(seconds: f64) -> Result<String, String> {
+    let time = chrono::DateTime::from_timestamp(seconds as i64, 0);
+    let time = time.ok_or("system clock out of range")?;
+    Ok(time.format("%Y-%m-%dT%H:%M:%SZ").to_string())
 }
 /// Publication step: the stored inventory is projected and masked again with the *current*
 /// private-word list and the secret redactor, so an older file never bypasses either.
@@ -292,23 +219,43 @@ fn publish(home: &Path, words: &Path, out: &mut dyn Write) -> Result<(), String>
         return Err("stored inventory has no hosts array".into());
     }
     let mut view = project_view(&stored);
+    mark_stale(&mut view, clock()?);
     super::agent_view_projection::mask_words(&mut view, words);
+    complete(&mut view);
     writeln!(out, "{view}").map_err(|e| e.to_string())
 }
+/// `agents-view`: collect, mask and print or store the inventory, or publish the stored one.
 pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), String> {
     if args.first().is_some_and(|s| s == "--help" || s == "-h") {
         return writeln!(
             out,
-            "Usage: pg-spawnd agents-view [--json] [--write] [--local] | --publish"
+            "Usage: pg-spawnd agents-view [--json] [--write] [--local] [--state DIR] | --publish"
         )
         .map_err(|e| e.to_string());
     }
-    let mut seen = std::collections::HashSet::new();
-    for arg in &args {
-        if !["--json", "--write", "--local", "--publish"].contains(&arg.as_str())
+    let mut seen = HashSet::new();
+    let mut state_flag = None;
+    let mut measure_until = None;
+    let mut words = args.iter();
+    while let Some(arg) = words.next() {
+        if ![
+            "--json",
+            "--write",
+            "--local",
+            "--publish",
+            "--state",
+            "--measure",
+        ]
+        .contains(&arg.as_str())
             || !seen.insert(arg.as_str())
         {
             return Err("unknown or duplicate flag".into());
+        }
+        if arg == "--state" {
+            state_flag = Some(words.next().ok_or("missing --state value")?.as_str());
+        }
+        if arg == "--measure" {
+            measure_until = Some(words.next().ok_or("missing --measure value")?);
         }
     }
     if seen.contains("--publish") && args.len() > 1 {
@@ -321,71 +268,62 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
     if seen.contains("--publish") {
         return publish(&home, &scrub_words(&home), out);
     }
-    let state = crate::state::resolve_state(None, |key| std::env::var_os(key))?;
+    let state = crate::state::resolve_state(state_flag, |key| std::env::var_os(key))?;
+    if let Some(deadline) = measure_until {
+        return super::agent_view_measure::report(&home, &state, deadline, out);
+    }
     let host = std::env::var("HOSTNAME")
         .or_else(|_| fs::read_to_string("/etc/hostname").map(|s| s.trim().to_owned()))
         .or_else(|_| std::env::var("COMPUTERNAME"))
         .unwrap_or_else(|_| "unknown".into());
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|e| e.to_string())?
-        .as_secs_f64();
-    let mut hosts = vec![local(&home, &state, &host, now)];
+    let now = clock()?;
     let config = std::env::var_os("PLANGRAPH_OVERFLOW_HOSTS")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".config/plangraph/overflow-hosts.json"));
-    if !seen.contains("--local") {
-        hosts.extend(configured_hosts(&config));
-    } else if seen.contains("--write") {
-        hosts.extend(local_run_hosts(&config));
+    let me = Computer::read(&config, host);
+    // The measurement runs while the rows are collected, here and on the other hosts.
+    let measurement = super::agent_view_measure::start(&state);
+    let mut hosts = vec![local(&home, &state, &me.name, now)];
+    let listed = std::thread::scope(|scope| {
+        // Only a run that lists the configured hosts reads the configuration, once.
+        let others = scope.spawn(|| {
+            if !seen.contains("--local") {
+                Some(configured_hosts(&config, &me))
+            } else {
+                seen.contains("--write")
+                    .then(|| local_run_hosts(&config, &me))
+            }
+        });
+        hosts[0]["resources"] = measurement.finish();
+        hosts[0]["last_contact_at"] = json!(stamp(clock()?)?);
+        others
+            .join()
+            .map_err(|_| "host collection failed".to_owned())
+    })?;
+    let missing = matches!(listed, Some(None));
+    hosts.extend(listed.flatten().into_iter().flatten());
+    let started = stamp(now)?;
+    for entry in hosts.iter_mut().filter(|entry| entry["readable"] == true) {
+        entry["collected_at"] = json!(started);
     }
-    // ISO UTC without an additional clock dependency (milliseconds are unnecessary).
-    let secs = now as u64;
-    let days = secs / 86400;
-    let mut year = 1970;
-    let mut day = days;
-    let leap = |y| y % 4 == 0 && (y % 100 != 0 || y % 400 == 0);
-    while day >= if leap(year) { 366 } else { 365 } {
-        day -= if leap(year) { 366 } else { 365 };
-        year += 1;
+    let words = scrub_words(&home);
+    let stored = home.join(".local/state/plangraph/agents-view.json");
+    let mut data = json!({"generated_at":started,"hosts":hosts});
+    super::agent_view_projection::mask_words(&mut data, &words);
+    let previous = read(&stored).unwrap_or_default();
+    let broken_config = keep_hosts(&mut data, &previous, missing, &me);
+    if broken_config || !seen.contains("--local") {
+        carry(&mut data, &previous);
     }
-    let mut month = 1;
-    for length in [
-        31,
-        if leap(year) { 29 } else { 28 },
-        31,
-        30,
-        31,
-        30,
-        31,
-        31,
-        30,
-        31,
-        30,
-        31,
-    ] {
-        if day < length {
-            break;
-        }
-        day -= length;
-        month += 1;
-    }
-    let stamp = format!(
-        "{year:04}-{month:02}-{:02}T{:02}:{:02}:{:02}Z",
-        day + 1,
-        secs / 3600 % 24,
-        secs / 60 % 60,
-        secs % 60
-    );
-    let mut data = json!({"generated_at":stamp,"hosts":hosts});
-    super::agent_view_projection::mask_words(&mut data, &scrub_words(&home));
+    mark_stale(&mut data, now);
+    // Whatever is derived from a row or a host is derived first; the mask comes last.
+    let mut data = project_view(&data);
+    super::agent_view_projection::mask_words(&mut data, &words);
+    complete(&mut data);
     if seen.contains("--write") {
         fs::create_dir_all(home.join(".local/state/plangraph")).map_err(|e| e.to_string())?;
-        pg_worker_core::run::record_io::atomic_write_private(
-            &home.join(".local/state/plangraph/agents-view.json"),
-            project_view(&data).to_string().as_bytes(),
-        )
-        .map_err(|e| e.to_string())?;
+        pg_worker_core::run::record_io::atomic_write_private(&stored, data.to_string().as_bytes())
+            .map_err(|e| e.to_string())?;
     }
     writeln!(
         out,

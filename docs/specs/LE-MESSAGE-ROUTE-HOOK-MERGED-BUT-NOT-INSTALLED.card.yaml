@@ -1,0 +1,43 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-MESSAGE-ROUTE-HOOK-MERGED-BUT-NOT-INSTALLED": {
+      "outcome": "Install and verify the SendMessage route hook through host release management for sessions outside the checkout.",
+      "read_set": [
+        ".claude/settings.json",
+        "deploy/manifest.toml",
+        "rust/plangraph-cli/src/deploy_manifest/claude_hooks.rs",
+        "rust/plangraph-cli/src/host_sync_release/readback.rs",
+        "rust/plangraph-cli/src/atomic.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_restore.rs",
+        "tools/hooks/install_hooks.sh",
+        "docs/rust-hooks.md",
+        "docs/specs/LE-SENDMESSAGE-HOOKS-REGISTERED-ON-FLEET-HOSTS.md",
+        "rust/plangraph-cli/src/host_sync_release/rollout.rs",
+        "rust/plangraph-cli/src/host_sync_release/refresh_main.rs",
+        "rust/pg-hook/src/message_route.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/host_sync_release/claude_hooks.rs",
+        "rust/plangraph-cli/src/host_sync_release.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout/hooks.rs",
+        "deploy/systemd/README.md",
+        "changelog.d/release-message-route-settings.md"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/",
+        "src/plangraph/",
+        "tools/affected_tests.py",
+        "tools/preflight.py"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_rollout message_route",
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 26000
+    }
+  }
+}

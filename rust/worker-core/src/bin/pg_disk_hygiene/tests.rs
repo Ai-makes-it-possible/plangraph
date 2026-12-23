@@ -232,7 +232,10 @@ fn partial_progress_below_alarm_floor_enqueues_and_reports_end_sample() {
     assert_eq!(row["free_bytes"], 7);
     assert_eq!(row["freed_bytes"], 9);
     assert_eq!(row["alarm"], true);
-    assert_eq!(row["error"], "disk hygiene zero progress");
+    assert!(row["error"]
+        .as_str()
+        .unwrap()
+        .starts_with("disk hygiene zero progress on "));
     assert_eq!(row["devices"][0]["start_free_bytes"], 11);
     assert_eq!(row["devices"][1]["start_free_bytes"], 23);
     assert_eq!(row["devices"][1]["end_free_bytes"], 22);
@@ -280,7 +283,7 @@ fn partial_progress_below_alarm_floor_enqueues_and_reports_end_sample() {
     for (end, freed, dry, expected) in [
         ([20, 25], [0, 9], false, 0),
         ([20, 24], [0, 9], false, 1),
-        ([7, 22], [0, 0], true, 0),
+        ([7, 22], [0, 0], true, 1),
     ] {
         let control = tempfile::tempdir().unwrap();
         let (output, queued) =
@@ -296,7 +299,7 @@ fn partial_progress_below_alarm_floor_enqueues_and_reports_end_sample() {
 pub(super) mod support;
 
 #[test]
-fn hand_writer_root_is_sampled_empty_and_calm_cleanup_uses_six_hours() {
+fn empty_writer_root_has_no_candidates_and_the_pass_uses_a_day_of_idle_time() {
     let (tmp, repo, trees) = support::fixture();
     let home = tmp.path().canonicalize().unwrap();
     let writers = home.join("writers");
@@ -319,6 +322,7 @@ fn hand_writer_root_is_sampled_empty_and_calm_cleanup_uses_six_hours() {
     let run = || {
         super::execute_with(
             &args,
+            crate::release::ReleasePolicy::Unrestricted,
             &home,
             &home,
             &home.join("units"),
@@ -346,7 +350,7 @@ fn hand_writer_root_is_sampled_empty_and_calm_cleanup_uses_six_hours() {
         "{empty:?}"
     );
 
-    let [younger, older] = [6 * 60 - 2, 6 * 60 + 2].map(|minutes| {
+    let [younger, older] = [24 * 60 - 2, 24 * 60 + 2].map(|minutes| {
         let clone = writers.join(format!("writer-{minutes}"));
         support::git(
             &repo,
@@ -628,13 +632,9 @@ fn idle_sweep_removes_idle_targets_and_dead_shm_runs_keeping_busy_ones_and_caps_
         .unwrap();
     // A live Cargo build names the busy target in its environment.
     let held = nested("busy").into_os_string().into_encoded_bytes();
-    let rows = serde_json::json!({"version":1,"cwds":[],"open_paths":[],"cargo_targets":[held]});
-    let inventory = |_| {
-        let mut inventory: HygieneInventory =
-            serde_json::from_value(rows.clone()).map_err(io::Error::other)?;
-        inventory.unreadable_own_processes = 1;
-        Ok(inventory)
-    };
+    let rows = serde_json::json!({"version":1,"cwds":[],"open_paths":[],"cargo_targets":[held],
+        "unreadable_processes":{"17":"fixture"}});
+    let inventory = |_| HygieneInventory::decode(rows.to_string().as_bytes());
     let protection = |item: &Candidate, end| layout.protection(item, home, end);
     let checks = ReclaimChecks {
         inventory: &inventory,
@@ -760,6 +760,7 @@ fn discovers_all_mounted_build_pools() {
     let budget = Budget::new(start, &clock);
     let report = super::execute_with(
         &args,
+        crate::release::ReleasePolicy::Unrestricted,
         root,
         root,
         &root.join("units"),
@@ -801,23 +802,34 @@ fn discovers_all_mounted_build_pools() {
 fn finished_run_sweep_preserves_worktree_referenced_by_unit_alias() {
     let (temp, repo, trees) = support::fixture();
     let root = temp.path().canonicalize().unwrap();
-    let run = root.join("runs/run-unit");
-    let tree = run.join("worktree");
-    fs::create_dir_all(&run).unwrap();
-    support::git(
-        &repo,
-        &[
-            "worktree",
-            "add",
-            "-b",
-            "fixture-unit",
-            tree.to_str().unwrap(),
-        ],
-    );
     support::git(&repo, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
-    fs::write(run.join("record.json"), serde_json::json!({
-        "repo": repo, "checkout": tree, "status": "completed", "ended": 1, "run_kind": "native-codex"
-    }).to_string()).unwrap();
+    let checkout = |kind| {
+        let run = root.join(format!("runs/run-{kind}"));
+        let tree = run.join("worktree");
+        fs::create_dir_all(&run).unwrap();
+        support::git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                &format!("fixture-{kind}"),
+                tree.to_str().unwrap(),
+            ],
+        );
+        fs::write(run.join("record.json"), serde_json::json!({
+            "repo": repo, "checkout": tree, "status": "completed", "ended": 1, "run_kind": "native-codex"
+        }).to_string()).unwrap();
+        age_tree(&tree, SystemTime::now() - Duration::from_secs(25 * 3600));
+        (run, tree)
+    };
+    let (run, tree) = checkout("unit");
+    let (_, fresh) = checkout("fresh");
+    let (_, idle) = checkout("idle");
+    fs::File::open(fresh.join(".gitignore"))
+        .unwrap()
+        .set_modified(SystemTime::now())
+        .unwrap();
     let units = root.join("units");
     fs::create_dir(&units).unwrap();
     let alias = root.join("alias");
@@ -841,26 +853,60 @@ fn finished_run_sweep_preserves_worktree_referenced_by_unit_alias() {
         pins.display().to_string(),
         "--apply".into(),
     ];
-    let budget = Budget::new(Instant::now(), &Instant::now);
-    let report = super::execute_with(
-        &args,
-        &root,
-        &root,
-        &units,
-        vec![],
-        &[],
-        &budget,
-        Duration::ZERO,
-        |_| Ok(HygieneInventory::default()),
-        |_| {
-            Ok(pg_worker_core::disk_runtime::DiskSpace {
-                free: 90 << 30,
-                total: 100 << 30,
-            })
-        },
-        || Ok((vec![], vec![], None)),
-        Default::default(),
-    )
-    .unwrap();
-    assert!(tree.exists(), "{report:?}");
+    let run_pass = || {
+        super::execute_with(
+            &args,
+            crate::release::ReleasePolicy::Host(true),
+            &root,
+            &root,
+            &units,
+            vec![],
+            &[],
+            &Budget::new(Instant::now(), &Instant::now),
+            Duration::ZERO,
+            |_| Ok(HygieneInventory::default()),
+            |_| {
+                Ok(pg_worker_core::disk_runtime::DiskSpace {
+                    free: 90 << 30,
+                    total: 100 << 30,
+                })
+            },
+            || Ok((vec![], vec![], None)),
+            Default::default(),
+        )
+        .unwrap()
+    };
+
+    // The removal policy gives Git two seconds to name the owner. On a loaded host a pass then
+    // skips the checkout for this one reason, so both the preview and the sweep get two more passes.
+    let undecided = format!("{}: command timed out", idle.display());
+    let mut preview = run_pass();
+    for _ in 0..2 {
+        if !preview.summary.skipped.contains(&undecided) {
+            break;
+        }
+        // Without its record the next pass previews again.
+        fs::remove_file(root.join(crate::release::PREVIEW)).unwrap();
+        preview = run_pass();
+    }
+    assert!(preview.summary.dry_run && idle.is_dir(), "{preview:?}");
+    let (projected, _) = preview.summary.projected.preview();
+    let listed = |path: &Path| {
+        projected
+            .iter()
+            .any(|row| row["path"] == path.to_str().unwrap())
+    };
+    assert!(listed(&idle), "{preview:?}");
+    assert!(!listed(&fresh) && !listed(&tree), "{preview:?}");
+    let mut report = run_pass();
+    for _ in 0..2 {
+        if !report.summary.skipped.contains(&undecided) {
+            break;
+        }
+        report = run_pass();
+    }
+    assert!(
+        tree.exists() && fresh.exists() && !idle.exists(),
+        "{report:?}"
+    );
 }

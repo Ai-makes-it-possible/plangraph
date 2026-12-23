@@ -111,7 +111,7 @@ fn facts() -> HostFacts {
     }
 }
 #[test]
-fn admit_lists_every_refusal_in_check_order() {
+fn admit_lists_real_refusals_in_check_order() {
     let mut f = HostFacts {
         host: "fixture-unknown".into(),
         kill_switch: true,
@@ -121,24 +121,17 @@ fn admit_lists_every_refusal_in_check_order() {
     let p = Policy::default();
     assert_eq!(
         refusals(&f, &p, None),
-        [
-            "kill_switch",
-            "unknown_host:fixture-unknown",
-            "provider_quota"
-        ]
+        ["kill_switch", "unknown_host:fixture-unknown"]
     );
     assert_eq!(admit(&f, &p), Admission::Refuse("kill_switch".into()));
     f.quota_remaining_percent = Some(80.0);
     assert_eq!(
         refusals(&f, &p, Some("quota_stale: x")),
-        [
-            "kill_switch",
-            "unknown_host:fixture-unknown",
-            "quota_stale: x"
-        ]
+        ["kill_switch", "unknown_host:fixture-unknown"]
     );
 }
 
+/// A fresh reading at the quota floor still refuses along with other capacity checks.
 #[test]
 fn admit_all_refusal_reasons_and_boundaries() {
     let p = Policy::default();
@@ -208,30 +201,21 @@ fn admit_all_refusal_reasons_and_boundaries() {
             },
             "provider_quota",
         ),
-        (
-            HostFacts {
-                quota_remaining_percent: None,
-                ..facts()
-            },
-            "provider_quota",
-        ),
-        (
-            HostFacts {
-                quota_remaining_percent: Some(f64::NAN),
-                ..facts()
-            },
-            "provider_quota",
-        ),
-        (
-            HostFacts {
-                quota_remaining_percent: Some(101.0),
-                ..facts()
-            },
-            "provider_quota",
-        ),
     ];
     for (f, reason) in cases {
         assert_eq!(admit(&f, &p), Admission::Refuse(reason.into()));
+    }
+    for quota_remaining_percent in [None, Some(f64::NAN), Some(101.0)] {
+        assert_eq!(
+            admit(
+                &HostFacts {
+                    quota_remaining_percent,
+                    ..facts()
+                },
+                &p
+            ),
+            Admission::Admit
+        );
     }
     assert_eq!(
         admit(

@@ -5,9 +5,11 @@
       "outcome": "Admit WSL writers using effective Windows and WSL free memory and refuse new writers above the CPU pressure threshold.",
       "read_set": [
         "rust/worker-core/src/host_command.rs",
-        "rust/worker-core/src/host_probe.rs"
+        "rust/worker-core/src/host_probe.rs",
+        "deploy/systemd/README.md"
       ],
       "write_set": [
+        "docs/host-tools.md",
         "changelog.d/FEEDER-WSL-RAM-AND-CPU-PRESSURE.md",
         "deploy/feeder/policy.toml",
         "docs/writer-feeder.md",
@@ -16,9 +18,26 @@
         "rust/plangraph-cli/src/feeder/runtime.rs",
         "rust/plangraph-cli/src/feeder/runtime/live_tests.rs",
         "rust/plangraph-cli/src/feeder/windows_ram.rs",
-        "rust/plangraph-cli/tests/feeder.rs"
+        "rust/plangraph-cli/tests/feeder.rs",
+        "capabilities.toml",
+        "changelog.d/FEEDER-LIVE-ALL-HOSTS-4.md",
+        "rust/plangraph-cli/src/feeder/notices.rs",
+        "rust/plangraph-cli/src/feeder/runtime/command.rs",
+        "rust/plangraph-cli/src/oversight/checks.toml",
+        "rust/plangraph-cli/src/oversight/checks/feeder_notice.rs",
+        "rust/plangraph-cli/src/oversight/checks/feeder_schedule_tests.rs",
+        "rust/plangraph-cli/src/oversight/checks/mod.rs",
+        "rust/plangraph-cli/tests/feeder_dry_decision.rs",
+        "rust/plangraph-cli/tests/feeder_transport.rs",
+        "docs-map.d/bf3185396133e3443771ea4236f1f7156fc017d5fc9a1b8a47ed553ad272755e.map",
+        "docs-map.d/62f23770b4b2447ccde9ee28e84b31b134702244b13a770b4c565ae6f3c27b6f.map",
+        "docs/specs/FEEDER-WSL-RAM-AND-CPU-PRESSURE.md",
+        "docs/specs/FEEDER-WSL-RAM-AND-CPU-PRESSURE.card.yaml",
+        "docs/specs/FEEDER-WSL-RAM-AND-CPU-PRESSURE.tree.tsv",
+        "rust/plangraph-cli/tests/feeder_safety_support/mod.rs",
+        "changelog.d/FEEDER-LIVE-ALL-HOSTS-5.md"
       ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml --offline --locked -p plangraph-cli --lib feeder",
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml --offline --locked -p plangraph-cli --lib --test feeder_dry_decision --test feeder_transport -- configured_powershell_precedes_the_stock_executable on_wsl_the_windows_free_memory_less_its_floor_caps_the_sample an_unreadable_windows_side_uses_wsl_memory_and_says_why dry_tick_falls_back_to_wsl_memory_on_a_failed_probe live_tick_can_launch_after_the_windows_probe_fails readback_surfaces_the_live_windows_probe_and_principal_without_writes cpu_pressure_refuses_above_the_limit_and_admits_at_the_limit psi_text_gives_some_avg300_and_other_text_gives_none live_decision_reports_ram_budget_and_psi_pacing",
       "risk_tags": [
         "live-step"
       ],

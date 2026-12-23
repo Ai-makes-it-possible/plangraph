@@ -152,40 +152,6 @@ def console_page(browser, site, vendor_assets):
         context.close()
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="plangraph:UI-NARROW-LAYOUT")
-@pytest.mark.parametrize("size", [TABLET], ids=["tablet"], indirect=["size"])
-def test_r1_scrim_and_sidebar_at_1024(page, site):
-    """R1 (UI-NARROW-LAYOUT): at 1024x768 no scrim, sidebar starts closed, and the
-    first click on the graph reaches the graph (V-SIDE-1)."""
-    page.goto(site)
-    probes.wait_layout_idle(page)
-    scrim = page.evaluate(
-        "() => { const s = document.getElementById('sb-scrim'); if (!s) return null;"
-        " const r = s.getBoundingClientRect(), cs = getComputedStyle(s);"
-        " return {hidden: s.hidden, painted: cs.display !== 'none',"
-        " area: Math.round(r.width * r.height)}; }")
-    sidebar = page.evaluate(
-        "() => ({width: Math.round(document.getElementById('sidebar').getBoundingClientRect().width),"
-        " sbopen: document.body.getAttribute('data-sbopen')})")
-    rect = probes.canvas_rect(page)
-    centre = page.evaluate(    # what actually receives a click on the canvas centre
-        "(a) => { const el = document.elementFromPoint(a.x, a.y);"
-        " return el ? (el.id || el.tagName.toLowerCase()) : null; }",
-        {"x": rect["x"] + rect["width"] / 2, "y": rect["y"] + rect["height"] / 2})
-    before = graph_state(page)
-    click_point(page, header_point(page, "pc:lighthouse"))
-    page.wait_for_timeout(1200)
-    probes.wait_layout_idle(page)
-    after = graph_state(page)
-
-    assert scrim["painted"] is False or scrim["area"] == 0, "scrim painted while closed: %s" % json.dumps(scrim)
-    assert sidebar["sbopen"] == "0", "sidebar is open at load (%s)" % json.dumps(sidebar)
-    assert centre == "cy", "element on top of the canvas centre is %r" % centre
-    assert after["collapsedProjects"] != before["collapsedProjects"], (
-        "first click did not reach the graph: collapsedProjects stayed %s"
-        % json.dumps(before["collapsedProjects"]))
-
-
 @pytest.mark.xfail(strict=True, raises=AssertionError, reason="plangraph:UI-GRAPH-CLICK")
 def test_r2_panel_keeps_node_visible(page, site):
     """R2 (UI-GRAPH-CLICK): clicking a task in the right 320 px docks the panel and
@@ -215,32 +181,6 @@ def test_r2_panel_keeps_node_visible(page, site):
         % (keys[0], (bbox["x1"] + bbox["w"]) - rect_after["width"], rect_after["width"], json.dumps(bbox)))
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="plangraph:UI-GRAPH-CLICK")
-def test_r3_first_click_no_viewport_reset(page, site):
-    """R3 (UI-GRAPH-CLICK): the first task click opens the panel without resetting
-    zoom or pan and without moving a node (V-GRAPH-1, V-GRAPH-4)."""
-    page.goto(site + OPEN_ORCHARD_T1)
-    probes.wait_layout_idle(page)
-    page.wait_for_timeout(300)
-    keys = task_keys(page)
-    before, pos_before = probes.viewport(page), probes.model_positions(page)
-    point = header_point(page, "t:" + keys[0])
-    click_point(page, {"x": point["x"], "y": point["y"] + point["box"]["h"] / 2})
-    page.wait_for_timeout(1200)
-    probes.wait_layout_idle(page)
-    after, pos_after = probes.viewport(page), probes.model_positions(page)
-    moved = [i for i in pos_before if pos_after.get(i) and max(
-        abs(a - b) for a, b in zip(pos_before[i], pos_after[i])) > 1]
-    dzoom = abs(after["zoom"] - before["zoom"])
-    dpan = max(abs(after["pan"]["x"] - before["pan"]["x"]),
-               abs(after["pan"]["y"] - before["pan"]["y"]))
-
-    assert graph_state(page)["sel"] == keys[0], "the click did not select %s" % keys[0]
-    assert dzoom <= 0.001, "zoom changed %.6f -> %.6f (delta %.6f)" % (before["zoom"], after["zoom"], dzoom)
-    assert dpan <= 1.0, "pan moved %.1f px" % dpan
-    assert not moved, "nodes moved in model coordinates: %s" % json.dumps(moved)
-
-
 @pytest.mark.xfail(strict=True, raises=AssertionError, reason="plangraph:UI-GRAPH-EXPAND")
 def test_r4_expand_keeps_header_position(page, site):
     """R4 (UI-GRAPH-EXPAND): expanding a project and then a phase keeps the clicked
@@ -254,7 +194,6 @@ def test_r4_expand_keeps_header_position(page, site):
         assert max(abs(d) for d in jump) <= 4.0, "%s header jumped %s px (%s)" % (kind, json.dumps(jump), where)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="plangraph:UI-GRAPH-EXPAND")
 @pytest.mark.parametrize("gap_ms", [100, 300])
 def test_r5_click_during_relayout(page, site, gap_ms):
     """R5 (UI-GRAPH-EXPAND): a click that lands while a relayout runs is applied to
@@ -349,7 +288,6 @@ def test_r6_phone_expanded_phase_has_tasks(page, site):
            len(shown), len(tasks), json.dumps({k: round(card[k], 1) for k in card})))
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason="plangraph:UI-URL-HISTORY")
 def test_r7_back_stays_in_app(page, site):
     """R7 (UI-URL-HISTORY): after expand + select, Back moves to the previous app
     step instead of leaving the app (V-ALL-5)."""

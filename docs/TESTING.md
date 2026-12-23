@@ -14,6 +14,8 @@ the native runner owns its process scope and records its PID and start tick.
 plans, 1,500 otherwise). The runner kills the process group, waits for its live
 members to exit, then reaps the leader and records the result. Reconciliation
 verifies a killed runner's original PID is gone before releasing protection for its run directory.
+When the selected tests require a fleet helper build, the runner keeps the
+caller's Cargo wrapper ahead of a rustup bin directory already on PATH.
 
 The compatibility selector also uses the bounded checkout hash from
 `plangraph affected-tree-hash ROOT` before classifying a retry as flaky.
@@ -69,8 +71,8 @@ The selector's optional PostgreSQL pass needs both the server binaries and
 `psycopg` in the test interpreter to start a throwaway cluster. It reports a
 skip when either dependency is missing. An explicit `PLANGRAPH_TEST_PG_DSN`
 selects the authorized database and reports any missing dependency as a failure.
-Rust Keeper integration tests share the affected runner's disposable cluster
-setup. Each test holds its cluster until the fixture command exits.
+Rust Keeper integration tests share the affected runner's disposable cluster setup.
+Fixture commands keep the cluster alive and pass environment values and removals to children.
 
 For a train resolution, set `--base` to the start of the fix range and use
 `--local --files-only --run -n 2`. Run the push checks with
@@ -361,6 +363,8 @@ answer one real failure.
    resource from a private tempdir. Example: pg-spawnd/src/transport_unix.rs:221
    `concurrent_bind_cannot_replace_live_socket` pins an inode number that the
    filesystem reuses after remove and bind.
+   The Linux idle-target sweep fixture isolates its process so sibling tests
+   cannot recycle descriptors while it scans `/proc/self/fd`.
 7. A test that spawns a child process asserts the child's stderr in the failure
    message and has a deadline that scales with load. Example:
    pg-spawnd/tests/mimo_output_cap.rs:46 prints the child's stderr only after the
@@ -375,19 +379,15 @@ a CPU-bound process (`taskset`/`stress`), before the head leaves the writer.
 
 ## W22 measured evidence (local sandbox)
 
-For the representative two-file change `src/plangraph/live_follow.py` plus
-`tests/test_live_follow.py`, the selector chose that test and
-`tests/test_live_follow_token.py`: 97 passed. Graph construction took 1.223 s;
-serial pytest wall time was 0.455 s and two-worker pytest was 0.498 s (startup
-dominates this small selection). Selection plus parallel execution was 1.721 s,
-well below the 180 s target, but parallelism was not faster on this tiny case.
-Three consecutive two-worker isolation/keeper-door runs each passed all 18 tests:
-3.120 s, 3.118 s and 3.131 s wall time. Live PostgreSQL was not available; schema
-derivation was checked without a server. A broader `mimo_policy.py` selection
-exceeded a 120 s serial measurement budget; affected runs are not universally
-under three minutes. No full-suite timing was taken in the writer loop, so the
-eight-minute full-parallel target remains unverified (the supplied ~25-minute
-serial baseline is not a measurement from this sandbox).
+The live-page gate, export, alert, and setup fixtures run under `cargo test -p plangraph-cli --lib live_page` and `cargo test -p plangraph-cli --lib setup_render` from `rust/`.
+
+## Plan page viewport check
+
+Use `pg-page-check --page FILE [--browser PATH] [--width N --height N] [--no-sandbox] [--timeout-s N]` to check a rendered plan page using the vendored graph libraries built into the checker. The checker accepts both the public CDN addresses and the publisher’s versioned local script addresses. The command defaults to 1600×1000 and reports one line per fault. It uses a private loopback address and waits 60 seconds plus 15 seconds per project, unless `--timeout-s` supplies a different wall-clock limit. A timeout reports the last step reached. Use `--no-sandbox` on a host where Chromium cannot start with its sandbox enabled. Set `PLANGRAPH_BROWSER` or install the Playwright Chromium headless shell to select a browser.
+
+From `rust/`, run `cargo test -p pg-page-check -- --include-ignored` to render the generated snapshot and check 1600×1000, 1024×768, and 390×844. Set `PLANGRAPH_BROWSER_NO_SANDBOX=1` on a host that requires `--no-sandbox`. The check sends clicks and keys through Chromium's DevTools pipe. It exercises compact addresses, table and Activity controls, Back and Forward, visible dependency arrows, and a readable selection after reload.
+
+The checker embeds Cytoscape from `vendor/cytoscape.min.js` and elkjs from `tests/browser/assets/elk.bundled.js`.
 
 ## Opt-in bash_guard test placement
 
@@ -456,6 +456,26 @@ The same service also covers watchdog delivery and hand-run attempt fixtures.
 The `inbox_watermark` integration test uses `PLANGRAPH_TEST_PG_DSN` to start a
 keeper in a disposable schema. It verifies the public 503 response when either
 projection table is missing and checks that reads recover when the table returns.
+The Keeper PostgreSQL job runs both part-credit service tests in
+`keeper_events`. A missing service fails either test. The general Nextest
+`ci` profile leaves these two cases to the PostgreSQL job while keeping the
+part-credit dry run.
+The routed part-credit test requires both native binaries. It starts the
+split route against a disposable checkout and reads both item receipts from
+Keeper after restarting the delivery client. It checks each family's exact
+contributing runs. A family that requests changes can include passing runs
+from other applicable parts, and its receipt must include every dissenting run.
+The retry admission test passes a registry of separate disposable Git roots
+through the real attempt transition. It covers scoped enrollment, a changed
+repository, and the persisted hold when neither checkout is registered.
+The routed review fixtures validate their disposable host registries before
+starting the daemon. The Keeper fixture inherits the repository's patch ignore
+rule from its base commit. Checked split verdict fixtures supply the exact
+reviewed head and terminal serving metadata through the harness stream.
+The checked owner and routed Keeper fixtures create an owner-only socket
+directory within their temporary root. When startup fails, the connection
+wait reports the daemon's captured stderr. The fixtures also print it if a
+later assertion fails, including Keeper assertions after the daemon stops.
 
 ## Replay a Rust test failure
 
@@ -511,3 +531,30 @@ tests still qualify. The compatibility selector calls
 Rust fixtures in relocated test archives resolve checkout files using the
 runner's `CARGO_MANIFEST_DIR`. When Nextest supplies a binary path, the
 fixture uses it before searching the Cargo build directory.
+
+The native per-item credit fixture uses the shared PostgreSQL test runtime
+and requires either an authorized test DSN or local PostgreSQL binaries and
+psycopg. It discovers its service port from the daemon ready file.
+
+Fast-check fixtures copy the production commit gate from the test build's
+source so synthetic checkouts use the same `GATE_PATHS` table.
+
+## Run a selected test with the writer PostgreSQL fixture
+
+From the test checkout, keep the selected check and its required environment
+inside the wrapper. For example, the fixture rehearsal runs this scope.
+
+```sh
+plangraph host-sync --run-writer-test-postgres -- cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test inbox_watermark -- --nocapture
+```
+
+The wrapper reads the writer-owned mode-0600 assignment, probes the live
+database and test interpreter, and serializes selected tests on the host.
+It gives the connection to the selected process through its environment,
+scrubs connection values from captured output, and returns its exit status.
+Do not source the assignment into the writer's global environment. Ordinary
+affected runs continue to support their disposable clusters or explicit opt-in
+connections.
+
+The writer fixture regressions cover both bootstrap and service launch arguments,
+the private socket query, and readiness outcomes from the preflight command.

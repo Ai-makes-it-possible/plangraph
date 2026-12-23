@@ -28,13 +28,14 @@ fn dry_run_lists_every_batch_the_live_tick_starts_and_defers_overlapping_work() 
     let expected = ["plangraph:AAA-1", "plangraph:BBB-1", "plangraph:CCC-1"];
     for dry in [true, false] {
         let registry: Arc<Mutex<Registry>> = Arc::default();
+        let checkout = pg_worker_core::git_test_support::main_checkout();
         let row = tick(
             &ready(items.clone()),
             &[],
             &capacity,
             &policy(1),
             "rules",
-            "/repo",
+            checkout.path().to_str().unwrap(),
             "/reviews",
             dry,
             &mut Host::new(&registry, &items),
@@ -134,13 +135,14 @@ fn a_dropped_connector_reselects_the_batch_and_never_launches_a_disconnected_pai
     let p = policy(3);
     let mut f = facts("coding");
     f.free_ram_bytes = p.ram_per_run_bytes;
+    let checkout = pg_worker_core::git_test_support::main_checkout();
     let row = tick(
         &ready(items),
         &[],
         &f,
         &p,
         "rules",
-        "/repo",
+        checkout.path().to_str().unwrap(),
         "/reviews",
         false,
         &mut host,
@@ -165,6 +167,42 @@ fn no_attempt_begins_after_the_deadline() {
     let row = drive(&ready(items), &mut host, "coding", 1, false);
     assert_eq!(row["reason"], "tick_budget", "{row}");
     assert!(registry.lock().unwrap().epochs.is_empty());
+}
+
+/// An expired attempt cutoff leaves an in-flight batch intact.
+#[test]
+fn a_begun_batch_is_finished_after_the_deadline_passes_mid_batch() {
+    let items = vec![
+        item("AAA-1", 9, &["src/a.rs"]),
+        item("AAA-2", 8, &["src/b.rs"]),
+        item("BBB-1", 7, &["src/c.rs"]),
+    ];
+    let registry = Arc::default();
+    let mut host = Host::new(&registry, &items);
+    host.expire_after_first_claim = true;
+    let row = drive(&ready(items), &mut host, "coding", 3, false);
+    assert_eq!(row["stopped"], "tick_budget", "{row}");
+    assert_eq!(
+        registry.lock().unwrap().started,
+        [["plangraph:AAA-1", "plangraph:AAA-2"]]
+    );
+}
+
+/// A member blocked after claim cannot be sent to the spawner.
+#[test]
+fn live_admission_reselects_a_roster_parked_between_claim_and_launch() {
+    let items = vec![
+        item("AAA-1", 9, &["src/a.rs"]),
+        item("AAA-2", 8, &["src/b.rs"]),
+    ];
+    let registry = Arc::default();
+    let mut host = Host::new(&registry, &items);
+    host.park_after_claim = Some("plangraph:AAA-1".into());
+    let row = drive(&ready(items), &mut host, "coding", 3, false);
+    assert_eq!(row["parked"][0]["item_key"], "plangraph:AAA-1");
+    let registry = registry.lock().unwrap();
+    assert_eq!(registry.started, [vec!["plangraph:AAA-2"]]);
+    assert!(!registry.claimed.contains_key("plangraph:AAA-1"));
 }
 
 /// A release refusal leaves the original claim attached to its Keeper lease.
@@ -216,13 +254,14 @@ fn a_stopped_tick_keeps_the_refusals_of_its_stop() {
     let p = policy(1);
     let mut f = facts("dell");
     f.free_ram_bytes = p.ram_per_run_bytes;
+    let checkout = pg_worker_core::git_test_support::main_checkout();
     let row = tick(
         &ready(items),
         &[],
         &f,
         &p,
         "rules",
-        "/repo",
+        checkout.path().to_str().unwrap(),
         "/reviews",
         false,
         &mut host,

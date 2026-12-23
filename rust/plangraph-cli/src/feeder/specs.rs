@@ -1,4 +1,5 @@
 //! Spec admission: a feeder writer gets the write set of the item's spec card as its files.
+use pg_worker_core::run::record::{normalize_item_key, valid_item_key};
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -29,23 +30,28 @@ pub fn with_spec_write_sets(ready: &Value, repo: &Path) -> (Value, Vec<Value>) {
     (admitted, skipped)
 }
 
-/// The write set of the spec card of `key` (`project:KEY`); the card file is JSON, which YAML reads too.
+/// Read the write set of the YAML spec card for this qualified key.
 pub(super) fn write_set(repo: &Path, key: &str) -> Result<Option<Vec<String>>, String> {
-    let bare = key.rsplit(':').next().unwrap_or_default();
-    let safe = |b: u8| b.is_ascii_alphanumeric() || b == b'-' || b == b'_';
-    if bare.is_empty() || !bare.bytes().all(safe) {
+    if !valid_item_key(key) {
         return Err("no_spec: item key cannot name a spec card".into());
     }
+    let key = normalize_item_key(key);
+    let (_, bare) = key
+        .split_once(':')
+        .expect("validated key contains a project");
     let path = repo.join("docs/specs").join(format!("{bare}.card.yaml"));
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("no_spec: spec card unreadable: {e}")),
     };
-    let card: Value =
-        serde_json::from_str(&text).map_err(|e| format!("no_spec: spec card is not JSON: {e}"))?;
-    let entries = card["cards"][bare]["write_set"]
-        .as_array()
+    let card = pg_worker_core::test_postgres::parse_card(&text)
+        .map_err(|reason| format!("no_spec: {reason}"))?;
+    let entries = card
+        .as_mapping_get("cards")
+        .and_then(|cards| cards.as_mapping_get(bare))
+        .and_then(|item| item.as_mapping_get("write_set"))
+        .and_then(saphyr::Yaml::as_sequence)
         .filter(|files| !files.is_empty())
         .ok_or("no_spec: spec card names no write_set")?;
     entries

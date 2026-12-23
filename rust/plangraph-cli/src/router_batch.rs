@@ -89,21 +89,30 @@ fn token(value: &str) -> bool {
 /// Why `text` is no accepted review of `head`: every `HEAD:` line names that head, there is at
 /// least one, the last `VERDICT:` line is `ACCEPT` and a `FILES READ:` line names repository paths
 /// (a review of the diff alone is no seat, D-6652).
-fn review_refusal(text: &str, head: &str) -> Option<&'static str> {
-    let heads: Vec<&str> = text
-        .lines()
-        .filter_map(|l| l.trim().strip_prefix("HEAD:"))
-        .map(str::trim)
-        .collect();
-    if heads.is_empty() || heads.iter().any(|h| !h.eq_ignore_ascii_case(head)) {
+fn review_refusal(text: &str, head: &str, checked: bool) -> Option<&'static str> {
+    let heads_valid = if checked {
+        let mut heads = pg_worker_core::review_split::unquoted_lines(text)
+            .filter_map(|line| pg_worker_core::review_split::key_tail(line, "HEAD"));
+        heads.next().is_some_and(|value| {
+            pg_worker_core::review_split::normalize_head_tail(value).eq_ignore_ascii_case(head)
+        }) && heads.next().is_none()
+    } else {
+        let heads: Vec<_> = text
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("HEAD:"))
+            .map(str::trim)
+            .collect();
+        !heads.is_empty() && heads.iter().all(|value| value.eq_ignore_ascii_case(head))
+    };
+    if !heads_valid {
         return Some("review file is not for this head");
     }
     let verdict = text
         .lines()
         .rev()
-        .find_map(|l| l.trim().strip_prefix("VERDICT:"))
+        .find_map(|line| line.trim().strip_prefix("VERDICT:"))
         .map(str::trim);
-    if verdict != Some("ACCEPT") {
+    if verdict != Some("ACCEPT") && !(checked && verdict == Some("PASS")) {
         return Some("review file is not an ACCEPT");
     }
     (!pg_worker_core::review_split::has_files_read(text)).then_some("review file has no FILES READ")
@@ -120,6 +129,25 @@ fn review_refusal(text: &str, head: &str) -> Option<&'static str> {
 pub fn go_row(
     input: &GoInput,
     read: &dyn Fn(&str) -> Result<String, String>,
+    family: &dyn Fn(&str) -> String,
+) -> Result<String, String> {
+    go_row_with_evidence(
+        input,
+        &|seat, _| {
+            if seat.review_file.starts_with("run:") {
+                return Err("checked review references require verified evidence".into());
+            }
+            read(&seat.review_file).map(|answer| (answer, false))
+        },
+        family,
+    )
+}
+
+type ReviewEvidence = (String, bool);
+
+fn go_row_with_evidence(
+    input: &GoInput,
+    read: &dyn Fn(&Seat, &Part) -> Result<ReviewEvidence, String>,
     family: &dyn Fn(&str) -> String,
 ) -> Result<String, String> {
     if !decision_id(&input.decision)
@@ -175,9 +203,9 @@ pub fn go_row(
         }
         let mut seats = Vec::new();
         for seat in &part.seats {
-            let review = read(&seat.review_file)
+            let (review, checked) = read(seat, part)
                 .map_err(|e| format!("part {}: review file unreadable: {e}", part.name))?;
-            if let Some(why) = review_refusal(&review, &part.head) {
+            if let Some(why) = review_refusal(&review, &part.head, checked) {
                 return Err(format!("part {}: {why}", part.name));
             }
             seats.push(format!(
@@ -278,13 +306,11 @@ fn read<T: for<'de> Deserialize<'de>>(path: &str) -> Result<T, String> {
     serde_json::from_slice(&bytes).map_err(|e| format!("{path}: {e}"))
 }
 
-fn read_review(path: &str) -> Result<String, String> {
-    let meta = std::fs::metadata(path).map_err(|e| format!("{path}: {e}"))?;
-    if !meta.is_file() {
-        return Err(format!("{path}: not a file"));
-    }
-    std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))
-}
+#[path = "router_batch/evidence.rs"]
+mod evidence;
+use evidence::read_go_evidence;
+#[cfg(test)]
+use evidence::read_review;
 
 /// The keeper family of every family name the input uses, from the Python family table.
 fn keeper_family_table(
@@ -321,9 +347,13 @@ pub fn run(args: &[String]) -> i32 {
         "go-row" => read(input)
             .and_then(|i: GoInput| {
                 let table = keeper_family_table(&i)?;
-                go_row(&i, &read_review, &|name| {
-                    table.get(name).cloned().unwrap_or_else(|| name.to_owned())
-                })
+                let family =
+                    |name: &str| table.get(name).cloned().unwrap_or_else(|| name.to_owned());
+                go_row_with_evidence(
+                    &i,
+                    &|seat, part| read_go_evidence(seat, part, &i.project, &family),
+                    &family,
+                )
             })
             .map(|t| t + "\n"),
         "grant-rows" => read(input).and_then(|i: GrantInput| grant_rows(&i)),

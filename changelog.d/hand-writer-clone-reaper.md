@@ -8,3 +8,7 @@ The scheduled sweep reports unavailable evidence as a unit failure and preserves
 Clone-local skips leave the scheduled pass running, including local-path
 origins and unborn branches on older Git. Publication checks retain unpublished
 history held by any local ref or reflog.
+
+Hand-writer cleanup reports unreadable checkouts without stopping the sweep,
+verifies published default branches and nested checkouts, and writes a bounded
+journal summary alongside the complete private report.

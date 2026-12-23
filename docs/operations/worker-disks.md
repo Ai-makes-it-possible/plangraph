@@ -73,16 +73,21 @@ claims, run state and root paths. Inspect the dry run and record a real cleanup
 with freed bytes. Give the heartbeat collector the newest `disk-hygiene.json`
 report for that host and surface its `alarm` or failure.
 
-The hygiene report's `free_bytes` is the lowest final free-space sample. The
-`devices` rows name the sampled path as `root` and show start and end samples and reclaimed or projected bytes for
-each filesystem. The `kept` rows give the paths and reasons for retained caches.
-In apply mode, zero bytes reclaimed below a device's cleanup floor queues a
-Keeper routing alert and makes the run fail. Positive reclamation that leaves
-a device below its alarm floor queues an alert and allows the run to succeed
-if no other failure occurred. Each alert lists up to five kept paths with their
+The hygiene report's `free_bytes` is the lowest final free-space sample, with
+its mount in `free_bytes_mount`. Each device names the sampled `root` and the
+mount point, and reports start and end samples and reclaimed or projected bytes.
+A pseudo filesystem participates only when hygiene discovers an owned cleanup
+tree there. A tmpfs that holds the account's test scratch can therefore contribute
+a pressure reading. The first Linux invocation writes the deletion preview even
+when the service requests apply. Deletion also requires the per-host setting
+`PG_DISK_HYGIENE_DELETE=1`. The `kept` rows give the paths and reasons for retained caches.
+Zero bytes reclaimed below a device's cleanup floor queues a Keeper routing
+alert in both preview and apply. Pressure alone makes apply fail and lets a
+preview succeed. Positive reclamation that leaves a device below its alarm
+floor queues an alert and allows the run to succeed if no other failure occurred.
+Each alert names the affected mount and lists up to five kept paths with their
 reasons. The stall watchdog retries delivery from the private outbox until
-Keeper acknowledges the event ID. Dry runs publish the report without queuing
-pressure alerts.
+Keeper acknowledges the event ID.
 
 The timer records `started_at`, `time_to_first_removal`, and
 `first_removal_deadline_missed` alongside the device report. The first-removal
@@ -173,3 +178,45 @@ Enable the timer and run the 30-minute Cargo and pytest probe. Confirm Windows
 free physical memory stays above 12 GiB and the launcher admits the workstation
 on every probe. Inspect the guard's before and after samples, then retire the
 temporary timer on the orchestration host once the replacement is verified.
+
+### Ended run processes
+
+The Linux disk-hygiene unit first runs `pg-disk-hygiene --reap-ended-processes`.
+Set `PG_ENDED_RUN_PROCESS_ROOTS` to canonical hand-writer, review or brief
+directories, separated by colons, and set a positive
+`PG_ENDED_RUN_PROCESS_MIN_AGE_SECS` for orphaned anchors. A host with empty
+roots reports that the pass is disabled. The example age is one hour.
+Protected project paths are excluded from root enrollment and candidate
+selection, including reserved names and entries in `protected-projects.json`.
+
+Read the first scheduled tick with `journalctl --user -u pg-disk-hygiene.service`.
+The `ended-run-process-reap` JSON rows record mode and disposition, plus the PID,
+monotonic age in seconds, executable basename and proven run ID for each candidate.
+Review those rows before setting `PG_ENDED_RUN_PROCESS_APPLY=1` on the host.
+The process gate is independent of filesystem apply. An incomplete process pass
+is logged and the service continues with filesystem hygiene.
+The age is 0 when the start tick lies after the sampled uptime, which is rounded down to a tick.
+
+An ended local run requires a terminal record, departed writer identities and
+a verified process group. Live or resumable records, checkout ownership
+conflicts, interactive sessions and active watchers protect their groups.
+A session cgroup or an unverified supervising service can protect a process
+even when it has no controlling terminal and the run record is terminal.
+Apply holds the writer-supervisor lock and any existing writer-control lock
+through the final readback and sends signals through Linux pidfds. An unavailable
+supervisor lock defers the run. TERM gets a shared five-second grace period.
+A surviving member gets KILL only after the group and ownership are checked
+again. The pass has a 30-second budget.
+
+For one supervised tick, the operator may put boot-scoped legacy orphan
+evidence in the private service environment as `PG_ENDED_RUN_PROCESS_ORPHANS`.
+Each JSON array entry has `boot`, `pid`, `start_ticks` and, for `tail` pipelines,
+the exact canonical `outbox` path. Enroll only identities independently
+verified as unattended. Remove the enrollment after the tick. Record the
+installed release, effective unit, pre-tick PID identities, journal outcomes
+and post-tick readback in private rollout evidence. Record verified prior
+exits separately.
+
+The same pidfd signalling ends a session that the caller itself started: the
+agent inventory's measurement sends KILL to every process of its own session,
+in whatever process group of it, before the inventory is printed.

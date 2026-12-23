@@ -98,6 +98,11 @@ A refusal reports `disk_low` and measured GB and uses RAM's overflow
 or queue mechanism. Remote readiness uses `disk_floor_gb` (default 5) and
 optional `work_drives`; the receiving spawner also checks live disk before launching.
 
+The periodic hygiene report pairs its lowest free-space sample with the mount
+name. Routed hygiene pressure alerts include that mount when it is present in
+the stored event, so the operator can match the alert to the filesystem behind
+a build hold.
+
 Writers and fixers without a worker lease receive the admitted Cargo
 placement in `CARGO_TARGET_DIR`.
 Spawned builds also use host-configured cache variables. See the sccache
@@ -318,7 +323,7 @@ for `/` and `/tmp` before and after.
 A leased Cargo command samples the pool's busy slots at launch. Each gets the
 effective CPU count divided by the busy slots, with a floor of two for both
 `CARGO_BUILD_JOBS` and `RUST_TEST_THREADS`. Explicit environment values win.
-On Linux the build runs at niceness 10 or lower scheduling priority.
+The build runs at [build priority](run-priority.md): nice 15 and I/O best-effort level 7 on Linux.
 
 Native writer admission resolves on the receiving host. It looks up the local
 registry's `self` entry and reads that host's build drives from

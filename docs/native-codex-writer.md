@@ -1,6 +1,6 @@
 # Native Codex writer runs
 
-The native head gate builds and stages one checkout-matched `pg-policy` executable for its changelog/docs and new-code checks. Both validators receive the admitted range.
+The native head gate builds and stages one checkout-matched `pg-policy` executable for its changelog/docs and new-code checks. Both validators receive the admitted range. Head gate commands run at [build priority](operations/run-priority.md); the writer process and its turns run at agent priority.
 
 Native Codex writer cards use `run_kind: "native-codex"`, `repo` (an explicit absolute local
 repository path; missing or relative paths are refused before admission), and `base_ref` (a `refs/heads/...` or `refs/tags/...` ref that exists on `origin` or, for a lane head never pushed, in the host repository; a ref found in neither is refused by name before any worktree is made).
@@ -91,6 +91,10 @@ in those blocks. The run record names the line and problem before review starts.
 Once the batch is written, the worker runs the repository's seconds-fast gates,
 including formatting and Clippy for the changed crates, file size, code and docs
 policy, item trailers and private scrub.
+The launcher supplies the commit hook with the selected model and the same run
+ID across fresh, resumed and lab turns. Before pushing an accepted revision, the
+native worker checks the outgoing head with protected main policy while it holds
+the mutation guard.
 Pre-review Cargo lints use the writer's reserved target and the shared Rust
 build settings for incremental compilation, debug information and parallel jobs.
 Each Clippy invocation uses the 540-second Rust build limit so it can compile
@@ -101,6 +105,7 @@ The native language-gate wrapper runs the checkout's `pg-policy --fast-check`
 for the pinned range, so bootstrapping the policy needs no installed CI CLI.
 Fast-check replay tests run their fixture scripts through a fixture interpreter
 that answers the pytest availability probe itself, so the Rust tests need no pytest.
+Their fixture commits carry Writer trailers because the check runs the production commit gate.
 Previous-failure replay skips packages removed from the current checkout and
 continues with the remaining selectors.
 The writer records the exact candidate head and review basis before launching a review.
@@ -216,6 +221,10 @@ the files are `status.txt` and `slices.json`. With a separate status path and no
 slice path, the slice file uses the status path with a `.slices.json` extension.
 Review prompts quote both files as writer evidence and mark absent artifacts as
 missing.
+
+A feeder-owned writer can [report a structured block](feeder-decision-evidence.md#parked-work)
+from a clean admitted head. The supervisor records `blocked_no_diff` and ends
+the turn without retrying it. A reopened writer starts with a fresh outcome.
 
 When a writer turn reports DONE for its exact HEAD, the native host calls
 `plangraph slices define` with the status artifact, head and keys previously
@@ -447,11 +456,16 @@ before running tests for the batch diff.
 runs the same completed-head checks used by native writers. It emits a JSON
 diagnostic and can persist it with `--record FILE`. An optional `--words FILE`
 selects the private scrub vocabulary.
+Native writer turns use the same default vocabulary location as publication
+and the agent inventory, under `$XDG_CONFIG_HOME/plangraph` or
+`$HOME/.config/plangraph`.
 The gate refuses a script removed from the base or missing from a sparse checkout
 when that script is tracked in the checked revision.
 When the checkout supplies the policy crate, the head gate builds and stages
 its Cargo-reported executable under the gate's Cargo lease before running the
 language and Class-Search checks.
+Publication tests use a scratch target and disk-pressure state so a hold on
+the host does not affect the fixture build.
 The writer keeps a private target on the work drive across turns and resumes.
 Its Cargo commands use incremental compilation according to the host's Rust
 build settings. The pinned sccache 0.21.0 runs incremental compilations locally

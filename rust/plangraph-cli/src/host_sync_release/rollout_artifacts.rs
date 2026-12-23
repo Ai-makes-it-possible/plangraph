@@ -17,7 +17,18 @@ pub(super) struct BuildHost {
 pub(super) struct BuildRelease<'a> {
     pub(super) bin: &'a Path,
     pub(super) receipt: ReleaseReceipt,
-    _lock: File,
+    _lock: Option<File>,
+}
+
+impl<'a> BuildRelease<'a> {
+    /// Use an already verified set held in the activation's private staging directory.
+    pub(super) fn staged(bin: &'a Path, receipt: ReleaseReceipt) -> Self {
+        Self {
+            bin,
+            receipt,
+            _lock: None,
+        }
+    }
 }
 
 impl BuildHost {
@@ -64,7 +75,7 @@ impl BuildHost {
         Ok(Some(BuildRelease {
             bin: &self.bin_dir,
             receipt,
-            _lock: lock,
+            _lock: Some(lock),
         }))
     }
 }

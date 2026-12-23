@@ -9,4 +9,5 @@ EnvironmentFile=-%h/.config/plangraph/host-link.env
 EnvironmentFile=-%h/.config/plangraph/disk-hygiene.env
 EnvironmentFile=-%h/.config/plangraph/hand-writer-reaper.env
 EnvironmentFile=-%h/.config/plangraph/disk-hygiene-service.env
+ExecStartPre=-/usr/bin/timeout 35s %h/.local/bin/pg-disk-hygiene --reap-ended-processes
 ExecStart=%h/.local/bin/pg-disk-hygiene --repo ${PG_REPO} --root ${PG_WORKTREES} --pins ${PG_PINS} --apply

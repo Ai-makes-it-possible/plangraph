@@ -1,0 +1,15 @@
+[Unit]
+Description=Plangraph writer PostgreSQL test fixture
+ConditionPathExists=%h/.config/plangraph/writer-test-postgres.env
+
+[Service]
+Type=exec
+ExecStart=%h/.local/bin/plangraph host-sync --serve-writer-test-postgres
+Restart=on-failure
+RestartSec=5s
+KillMode=mixed
+KillSignal=SIGINT
+UMask=0077
+
+[Install]
+WantedBy=default.target

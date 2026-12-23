@@ -48,19 +48,18 @@ runs it at 1440x900, 1024x768 and 390x844 unless the line names a size.
 
 - Purpose: see the structure (projects, phases, tasks, dependencies) and find what blocks what.
 - Shows: projects as boxes, phases inside them, tasks inside phases; edges for dependencies; cross-project dependencies as stubs that
-  name the target; state colour; badges for operator-waiting, claimed and in-review. It opens on the collapsed project overview, fitted
-  to the screen.
+  name the target; state colour; badges for operator-waiting, claimed and in-review. Without a saved view, it opens and fits the project with the most unfinished items, with ties resolved by project name.
+  Its phases start closed unless it has a single phase. A shared selection opens and fits its own project. Items with an empty phase name appear under “No phase”.
 - Does: select (click a task), expand or collapse (click a project or phase header), pan, zoom, focus (from search, tree, Needs you,
   Activity or a details link), and deselect (Escape or a click on empty canvas).
 - Viewport rules (these define "no layout jumps"):
-  - The page fits the view automatically only once, on first display. After that, only the user (pan, zoom, "Fit" button) or a
-    focus action moves the viewport.
+  - The page fits the view automatically only once, on first display. Pan, zoom, Fit, focus and box toggles can then move the viewport.
   - [V-GRAPH-1] Selecting a task moves no node in model coordinates and does not change zoom.
   - [V-GRAPH-2] If the details panel covers the selected node, the view pans (animated, max 250 ms) so that the node is at least 24 px
     inside the visible canvas. Otherwise pan stays as it was.
-  - [V-GRAPH-3] Expanding or collapsing keeps the clicked header at the same screen position (within 4 px). If the expanded box does not
-    fit, the view then zooms out until it fits (not below 0.3), keeping the header in view.
-  - [V-GRAPH-4] Opening or closing the details panel and resizing the window never trigger a fit or a zoom reset.
+  - [V-GRAPH-3] Expanding a project or phase fits its final layout in the free canvas in one short animation. The fit accounts for the
+    phone details sheet. Collapsing keeps the closed header under the pointer (within 4 px).
+  - [V-GRAPH-4] Opening or closing the details panel and resizing the window never trigger a fit or a zoom reset. Selection highlighting keeps the graph's node positions fixed.
   - [V-GRAPH-5] A focus action expands what is needed, then centres the target at zoom >= 0.75, in one animation. Nothing else moves
     the viewport during that animation.
 - Input during layout:

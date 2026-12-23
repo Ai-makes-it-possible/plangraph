@@ -1,0 +1,67 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "WEB-NEXT-SHELL": {
+      "outcome": "Add `ui/`, the static React frame of the new plan interface at /next/.",
+      "read_set": [
+        "tools/new_code_allowlist.txt",
+        "tools/new_code_decisions_index.txt",
+        "rust/pg-policy/src/lib.rs"
+      ],
+      "write_set": [
+        "CONTRIBUTING.md",
+        "changelog.d/WEB-NEXT-SHELL.md",
+        "tools/new_code_allowlist.txt",
+        "tools/split/manifest.toml",
+        "ui/.gitignore",
+        "ui/.npmrc",
+        "ui/README.md",
+        "ui/components.json",
+        "ui/index.html",
+        "ui/package-lock.json",
+        "ui/package.json",
+        "ui/playwright.config.ts",
+        "ui/src/App.tsx",
+        "ui/src/components/ui/badge.tsx",
+        "ui/src/components/ui/button.tsx",
+        "ui/src/components/ui/table.tsx",
+        "ui/src/data/agents.ts",
+        "ui/src/data/check.ts",
+        "ui/src/data/data.test.ts",
+        "ui/src/data/load.ts",
+        "ui/src/data/plan.ts",
+        "ui/src/data/useData.ts",
+        "ui/src/index.css",
+        "ui/src/lib/format.test.ts",
+        "ui/src/lib/format.ts",
+        "ui/src/lib/route.test.ts",
+        "ui/src/lib/route.ts",
+        "ui/src/lib/useMedia.ts",
+        "ui/src/lib/useNow.ts",
+        "ui/src/main.tsx",
+        "ui/src/shell/Note.tsx",
+        "ui/src/shell/Search.tsx",
+        "ui/src/shell/Shell.tsx",
+        "ui/src/shell/Stamp.tsx",
+        "ui/src/vite-env.d.ts",
+        "ui/tests/shell.spec.ts",
+        "ui/tests/support/fixtures.ts",
+        "ui/tests/support/test.ts",
+        "ui/tsconfig.json",
+        "ui/vite.config.ts"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/",
+        "src/plangraph/web/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "npm --prefix ui ci --ignore-scripts && npm --prefix ui run check",
+      "window_class": "256k",
+      "risk_tags": [],
+      "estimate_tokens": 40000
+    }
+  }
+}

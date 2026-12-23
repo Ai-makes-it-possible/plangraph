@@ -1,0 +1,180 @@
+import { useEffect, useSyncExternalStore } from "react"
+
+export type ProjectRoute = {
+  page: "project"
+  project: string
+  /** Ids of the opened groups. */
+  open: string[]
+  phase: string | null
+  /** Id of the marked item within the project. */
+  item: string | null
+  /** The items of the phase are shown as a graph, not as a list. */
+  graph: boolean
+}
+
+export type Route =
+  | { page: "projects" }
+  | { page: "now" }
+  | { page: "pulls" }
+  /** The list of what waits for the owner, or one of them by its key. */
+  | { page: "questions"; key: string | null }
+  /** The old page's `#sel=<key>` address. */
+  | { page: "item"; key: string }
+  | ProjectRoute
+
+function decode(part: string) {
+  try {
+    return decodeURIComponent(part)
+  } catch {
+    return part
+  }
+}
+
+/** The old page's tabs that have a page of their own now; all others are under Projects. */
+const OLD_TABS: Record<string, "now" | "pulls"> = {
+  agents: "now",
+  hosts: "now",
+  pulls: "pulls",
+  "pull-requests": "pulls",
+  deployments: "pulls",
+}
+
+/** A value of an old address; a broken one counts as absent. */
+function oldValue(raw = "") {
+  try {
+    return decodeURIComponent(raw)
+  } catch {
+    return ""
+  }
+}
+
+/** A `sel` names an item where a project and an id stand in it. */
+const isKey = (key: string) => /^[^:]+:[^]*[^:\s]/.test(key)
+
+/** An address the old page wrote (its `page_store.js`): the item, else the project, else the tab's page. */
+function parseOld(text: string): Route {
+  const fields = new Map<string, string>()
+  for (const pair of text.split("&")) {
+    const at = pair.indexOf("=")
+    if (at <= 0) continue
+    const [name, value] = [pair.slice(0, at), pair.slice(at + 1)]
+    // A broken `sel` is no field at all, so that it hides no good one.
+    if (name !== "sel" || isKey(oldValue(value))) fields.set(name, value)
+  }
+  const key = oldValue(fields.get("sel"))
+  if (key) return { page: "item", key }
+  const tab = oldValue(fields.get("pg"))
+  // Which boxes were open says something only about the graph and the table.
+  const drawn = tab === "" || tab === "graph" || tab === "table"
+  const only = (name: string) => {
+    const values = (fields.get(name) ?? "").split(",").map(oldValue).filter(Boolean)
+    const projects = new Set(values.map((value) => value.split("|")[0]!))
+    return projects.size === 1 ? [...projects][0]! : ""
+  }
+  const project = oldValue(fields.get("fp")) || only("fpr") || (drawn && (only("op") || only("oph")))
+  if (project) return projectRoute(project)
+  return { page: Object.hasOwn(OLD_TABS, tab) ? OLD_TABS[tab]! : "projects" }
+}
+
+export function parseHash(hash: string): Route {
+  const text = hash.replace(/^#/, "")
+  if (!text.startsWith("/")) return parseOld(text)
+  const [path = "", query = ""] = text.replace(/^\//, "").split(/\?(.*)/s)
+  const [head, ...rest] = path.split("/")
+  if (head === "now") return { page: "now" }
+  if (head === "pulls") return { page: "pulls" }
+  const project = rest.join("/")
+  if (head === "questions") return { page: "questions", key: project ? decode(project) : null }
+  if (head !== "project" || !project) return { page: "projects" }
+  // Split before decoding, so that an encoded separator stays part of its value.
+  const params = new Map(
+    query
+      .split("&")
+      .filter(Boolean)
+      .map((pair) => {
+        const at = pair.indexOf("=")
+        return at < 0 ? [pair, ""] : [pair.slice(0, at), pair.slice(at + 1)]
+      }),
+  )
+  const value = (name: string) => {
+    const raw = params.get(name)
+    return raw ? decode(raw) : null
+  }
+  return {
+    page: "project",
+    project: decode(project),
+    open: (params.get("open") ?? "").split(",").filter(Boolean).map(decode),
+    // An empty phase is the name of the box of the unsorted.
+    phase: params.has("phase") ? decode(params.get("phase")!) : null,
+    item: value("item"),
+    graph: params.get("view") === "graph",
+  }
+}
+
+export function hrefOf(route: Route): string {
+  if (route.page === "projects") return "#/"
+  if (route.page === "now") return "#/now"
+  if (route.page === "pulls") return "#/pulls"
+  if (route.page === "item") return `#sel=${encodeURIComponent(route.key)}`
+  const e = encodeURIComponent
+  // A colon is part of every key and needs no escape here.
+  if (route.page === "questions") return route.key === null ? "#/questions" : `#/questions/${e(route.key).replace(/%3A/g, ":")}`
+  const query = [
+    route.open.length ? `open=${route.open.map(e).join(",")}` : "",
+    route.phase !== null ? `phase=${e(route.phase)}` : "",
+    route.item !== null ? `item=${e(route.item)}` : "",
+    route.graph ? "view=graph" : "",
+  ].filter(Boolean)
+  return `#/project/${e(route.project)}${query.length ? `?${query.join("&")}` : ""}`
+}
+
+export function projectRoute(project: string, over: Partial<ProjectRoute> = {}): ProjectRoute {
+  return { page: "project", project, open: [], phase: null, item: null, graph: false, ...over }
+}
+
+/** Adds a history entry, so that Back returns. */
+export function navigate(route: Route) {
+  const href = hrefOf(route)
+  if (href !== location.hash) location.hash = href
+}
+
+/** Changes the address without a history entry. */
+export function redirect(route: Route) {
+  history.replaceState(history.state, "", hrefOf(route))
+  dispatchEvent(new HashChangeEvent("hashchange"))
+}
+
+function subscribe(changed: () => void) {
+  addEventListener("hashchange", changed)
+  return () => removeEventListener("hashchange", changed)
+}
+
+/** Replaces an old page's address by its new form, without a history entry. */
+export function replaceOld(hash: string) {
+  const text = hash.replace(/^#/, "")
+  if (!text || text.startsWith("/")) return
+  const route = parseOld(text)
+  // An item's address becomes its project address once the plan says where the item stands.
+  if (route.page !== "item") redirect(route)
+}
+
+/** A query holding one of these is an address of the old page; `v` only with one of its values. */
+const OLD_QUERY = /(^|&)((sel|q|pg|gc|sb|so|cph|cpr|op|oph|ex|fp|fpr|fph|fst|fow|fop|fl|em|mm)=|v=(table|graph)(&|$)|[tna]_\w+=)/
+
+/** The old page also kept its fields in the query; they move behind the `#`, where fields there win. */
+export function moveOldQuery() {
+  const query = location.search.slice(1)
+  if (!OLD_QUERY.test(query)) return
+  // A new address says all there is; the old query beside it is dropped.
+  const hash = location.hash.startsWith("#/") ? location.hash : `#${[query, location.hash.slice(1)].filter(Boolean).join("&")}`
+  history.replaceState(history.state, "", `${location.pathname}${hash}`)
+  dispatchEvent(new HashChangeEvent("hashchange"))
+}
+
+export function useHash(): string {
+  const hash = useSyncExternalStore(subscribe, () => location.hash)
+  useEffect(moveOldQuery, [])
+  // Read anew: the step above may have changed the address since `hash` was read.
+  useEffect(() => replaceOld(location.hash), [hash])
+  return hash
+}

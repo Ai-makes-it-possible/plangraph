@@ -82,13 +82,21 @@ including changelog-only heads. Writer fast checks run both. Regular PRs run the
 Before setting up Rust, the selector compares the PR merge base to the PR head or the queue base to the group head.
 Rename detection is disabled so both names count. The shortcut requires shared file rules and the `rust-inputs.txt`
 registry at the base. The workflow reads the registry the Rust selector embeds. Rust tests that embed files,
-including spec cards read with `include_str!`, must register those inputs. Entries support literal paths, one `*`,
+including spec cards read with `include_str!`, must register those inputs. The tests of the plan
+page and its publisher read page files, graph libraries with their licences, the render examples and
+`docs/keeper-operations.md` this way, so a change to one of them selects Rust. Entries support literal paths, one `*`,
 or a literal prefix ending in `/**`. Entries prefixed with `worker ` use literal paths.
 
 The verdict uses the base's [prebuilt policy binary](ci-base-policy.md) when one can be trusted; else it builds `pg-policy` from the event base and calls `--docs-only-gate EVENT BASE HEAD NEEDS_JSON`.
 That command recomputes classification and checks the coordinates and always-on results. Older bases use their
 existing `plangraph ci gate` command. A failed build or verdict from a base with the new command fails the gate.
 PR commit trailers are checked in `new-code-lang` with a fallback in `ci-gate`.
+
+The tests of `plangraph pull-requests` embed `deploy/systemd/plangraph-pull-requests.service` and its `.timer`,
+so both units are registered inputs and a change to one of them selects Rust.
+
+The owner web tests read `deploy/keeper-proxy/nginx.conf`, its `docker-compose.yml` and
+`deploy/systemd/owner-web.toml.example`; these files are registered inputs too.
 
 ### Event-based suite selection
 
@@ -290,7 +298,8 @@ in a job that terminates the tree when its supervisor exits.
 Private records are written atomically through the worker-core record helper. A
 caller that manages its own state directory, such as the spawner daemon's RSS
 publisher, uses `atomic_write_private_in_existing_dir`. It gets a write error
-if its directory is absent.
+if its directory is absent. The record helper also bounds reads from regular
+files for [ended-run process cleanup](operations/worker-disks.md#ended-run-processes).
 
 The Rust CLI regression tests hold the real cleanup lease to exercise cache
 contention, probe exclusive ownership during policy staging, and verify that
@@ -541,7 +550,7 @@ including standalone crates nested under workspace members. A Python tool change
 can also select the Rust integration tests that reference it. Changes to
 `tools/merge_batch_plan.py` select Rust because the entry replay calls that tool.
 The selector also tracks the documentation and routing data checked by Rust
-integration tests.
+integration tests. The `ci` and `fast-checks` verbs and the train's entry-set build run at [build priority](operations/run-priority.md), except on a runner that GitHub hosts (`RUNNER_ENVIRONMENT=github-hosted`): it has no other work.
 
 Python CI callers use a configured CLI when one is supplied. Otherwise Cargo
 validates the CLI for the current checkout before serving policy requests. The

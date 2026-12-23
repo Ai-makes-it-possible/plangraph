@@ -46,6 +46,7 @@ pub fn reserve(state: &Path, run_id: &str, mut request: Request) -> io::Result<C
             refusals: Vec::new(),
             observations: BTreeMap::new(),
             cpu_closed_hosts: request.cpu_closed_hosts,
+            ranking: Vec::new(),
         });
     }
     request

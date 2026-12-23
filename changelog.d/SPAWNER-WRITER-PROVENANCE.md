@@ -1,0 +1,1 @@
+- Attribute managed writer commits to their launch model and run, and check the exact outgoing head with protected policy before publication. Deploy the updated spawner and CLI, then install managed Git hooks on hand-writer and driver checkouts.

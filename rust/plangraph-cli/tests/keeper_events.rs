@@ -3,6 +3,9 @@ use std::net::TcpListener;
 use std::process::Command;
 use std::time::Duration;
 
+#[path = "keeper_events/part_credit.rs"]
+mod part_credit;
+
 #[cfg(unix)]
 #[path = "keeper_events/close_local.rs"]
 mod close_local;

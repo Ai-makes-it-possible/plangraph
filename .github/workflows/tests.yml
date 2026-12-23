@@ -745,6 +745,7 @@ jobs:
           "$PLANGRAPH_CI_BIN" ci verify-tree-guard-receipt --base "$BASE_SHA" --head "$CANDIDATE_SHA" --receipt "$receipt"
           echo "receipt=$receipt" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
+        timeout-minutes: 3
         if: steps.tree-guards.outputs.receipt != ''
         with:
           name: tree-guard-receipt-${{ github.run_attempt }}
@@ -981,7 +982,7 @@ jobs:
               --test inbox_watermark \
               --test keeper_define_check --test keeper_priority_range --test host_link_bridge --test hand_run \
               --test inbox_watermark --test keeper_events --test keeper_storage_schema --test keeper_placement_report \
-              --test keeper_commit_map --test keeper_commit_remap \
+              --test keeper_commit_map --test keeper_commit_remap --test owner_web \
               --archive-file "$RUNNER_TEMP/postgres-fixtures.tar.zst"
       - uses: actions/upload-artifact@v4
         with:

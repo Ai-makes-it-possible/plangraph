@@ -124,7 +124,7 @@ pub(super) fn probe_command(command: &mut Command, timeout: Duration) -> Result<
 /// The cgroup v2 line prefix of /proc/<pid>/cgroup ("0", then two colons),
 /// spelled in parts so the public-repo scrub does not read it as an IPv6
 /// address.
-pub(crate) const CGROUP_V2_PREFIX: &str = concat!("0:", ":");
+pub const CGROUP_V2_PREFIX: &str = concat!("0:", ":");
 
 pub fn parse_cgroup_path(text: &str, unit: &str) -> Option<PathBuf> {
     text.lines()
@@ -132,13 +132,45 @@ pub fn parse_cgroup_path(text: &str, unit: &str) -> Option<PathBuf> {
         .find(|p| p.starts_with('/') && p.ends_with(&format!("/{unit}.scope")))
         .map(PathBuf::from)
 }
+/// Process identity and relationships read atomically from one Linux stat row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ProcStat {
+    pub pid: u32,
+    pub parent: u32,
+    pub group: u32,
+    pub session: u32,
+    pub tty: i32,
+    pub state: char,
+    pub start: u64,
+}
+
+impl ProcStat {
+    /// Zombies and dead tasks can no longer run user code.
+    pub(crate) fn exited(self) -> bool {
+        matches!(self.state, 'Z' | 'X')
+    }
+}
+
+/// Decode the identity and group fields without assuming a delimiter inside comm.
+pub(crate) fn parse_process_stat(text: &str) -> Option<ProcStat> {
+    let (name, fields) = text.rsplit_once(')')?;
+    let pid = name.split_once(" (")?.0.parse().ok()?;
+    let mut f = fields.split_whitespace();
+    Some(ProcStat {
+        pid,
+        state: f.next()?.chars().next()?,
+        parent: f.next()?.parse().ok()?,
+        group: f.next()?.parse().ok()?,
+        session: f.next()?.parse().ok()?,
+        tty: f.next()?.parse().ok()?,
+        start: crate::slots::liveness::linux::parse_start_time(text)?,
+    })
+}
+
+/// Return the existing state, group and start-tick tuple for run-group callers.
 pub fn parse_stat(text: &str) -> Option<(char, u32, u64)> {
-    let f: Vec<_> = text.rsplit_once(')')?.1.split_whitespace().collect();
-    Some((
-        f.first()?.chars().next()?,
-        f.get(2)?.parse().ok()?,
-        crate::slots::liveness::linux::parse_start_time(text)?,
-    ))
+    let stat = parse_process_stat(text)?;
+    Some((stat.state, stat.group, stat.start))
 }
 fn stat(root: &Path, pid: u32) -> Option<(char, u32, u64)> {
     parse_stat(&fs::read_to_string(root.join(pid.to_string()).join("stat")).ok()?)
@@ -184,6 +216,7 @@ pub fn launch(
     unsafe {
         cmd.pre_exec(|| super::oom::adjust(c"/proc/self/oom_score_adj"));
     }
+    crate::priority::apply(&mut cmd, limits.class);
     let mut child = spawn_retrying(|| cmd.spawn())?;
     let pid = child.id();
     let start_time = proc_start_time(&roots.proc, pid);
@@ -323,7 +356,7 @@ impl RunGroup for UnixGroup {
 
 /// Unlike slot liveness's current flat-scope assumption, stopping must include
 /// nested cgroups and must not mistake an unreadable subtree for emptiness.
-fn scope_members(dir: &Path) -> io::Result<Vec<u32>> {
+pub fn scope_members(dir: &Path) -> io::Result<Vec<u32>> {
     let text = match fs::read_to_string(dir.join("cgroup.procs")) {
         Ok(text) => text,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(vec![]),

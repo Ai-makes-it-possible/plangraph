@@ -1,0 +1,1 @@
+- Rerun newly failed units once before rolling back a host release, retain indeterminate results for read-only follow-up, and give host-sync inbox edits a ten-second lock budget. Deploy the updated host-sync CLI through the normal release rollout.

@@ -121,6 +121,8 @@ The command prints `deploy: unit@host, ...` for
 the GO-REQ (only passing targets) and one `blocker` line per refused target; `--blockers-out` writes a
 `pg define` file with a blocker item for each. When a train raises the keeper Postgres schema version (`schema_pg.py MIGRATIONS`), the line also carries `MIGRATION <version>` and `keeper deploy: plangraph keeper-restart CHECKOUT KEEPER_CONFIG MIGRATION_DSN_FILE, never a plain restart`, computed by the shared AST reader (`schema_pg.registry_version`) via `plangraph land-train keeper-schema`.
 
+Joined regression, replay and entry selector commands run at [build priority](operations/run-priority.md).
+
 The WSL cache guard system family also requires a root-owned, non-symlink
 executable without group or other write permission and a positive memory floor.
 Its service and timer names select the same read-only prerequisite check. The
@@ -256,7 +258,8 @@ parts, a remerge can use a first-parent commit of main as its second parent. Use
 a dropped part.
 
 Run a hand-started train resolver from its worktree with
-`pg-spawnd hand-run -- PROGRAM [ARGS ...]`. Export `CARGO_TARGET_DIR` with the
+`pg-spawnd hand-run --writer-model MODEL -- PROGRAM [ARGS ...]`. Install the
+managed Git hooks with `commit-msg --install-managed CHECKOUT`. Export `CARGO_TARGET_DIR` with the
 host's configured shared target before launching it. The launcher validates
 that setting before it starts the writer.
 
@@ -303,9 +306,13 @@ A cancelled or pending rerun leaves a preceding failed attempt in force.
 If an attempt failed before any job failed, replay records that attempt with
 an empty job list and checks earlier attempts for unresolved failures.
 
+The GraphQL read of the shared `gh` client (`ci_watch/github.rs`), which `plangraph pull-requests` uses, keeps an
+answer that carries `errors` although `gh` exits non-zero for it.
+
 For Windows replay set `PLANGRAPH_CI_WINDOWS_HOST` to a native Windows registry
 host with Plangraph and Rust installed. An unidentified failure refuses
 admission. Retry a suspected flake with `gh run rerun RUN_ID --failed`.
+A paged GitHub observation requires a JSON page, including an empty array when there are no rows.
 
 ## Close a landed train
 
@@ -508,6 +515,10 @@ whose files do not ship in a deployed unit or binary. When `PG_LANDING_HOSTS` or
 
 Binary install and readback retry briefly when a host command is still open
 for writing. Other startup errors retain their normal handling.
+The Linux process reader ships as a user binary in the host release.
+Landed deployment readback uses the verified binary receipt for installation
+status. Host-sync separately reports the live hygiene inventory protocol result
+in `process_reader_current`.
 The host command runner test holds the executable open in a separate
 process and releases it from the first retry callback. The deployment
 integration test starts the CLI with a busy executable for both install
@@ -622,6 +633,8 @@ later of exact-head acceptance and the latest required check completion.
 The same observation feeds the `pr.ready` oversight check.
 Use `--format count` to get a single JSON number for the feeder's landing
 backlog. The count excludes heads whose review evidence no longer qualifies.
+Serving families that are blank or use placeholder identities give no
+single-seat acceptance credit, including placeholders padded with whitespace.
 When ancestry cannot be resolved, the line report starts with `INCOMPLETE`
 and lists the heads it could classify. The count command returns an error
 until the projection is complete.
@@ -704,3 +717,6 @@ The Windows replay parser reads the candidate workflow's Windows Rust jobs in
 workflow order. It accepts literal Cargo test commands and rejects malformed
 arguments before the caller constructs a PowerShell invocation.
 The spawner command uses the worker-core parser for both Windows job layouts.
+
+When installing the writer PostgreSQL test fixture, the host deployment step
+passes the landed checkout to the installer for its Python client probe.

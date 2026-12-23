@@ -93,6 +93,7 @@ pub mod pathjail;
 pub mod placement_rule_bridge;
 pub mod placement_rule_store;
 pub mod placement_rules;
+pub mod priority;
 pub mod private_targets;
 pub mod probe;
 #[cfg(unix)]
@@ -161,6 +162,7 @@ pub mod workspace_launch;
 pub mod workspace_resolver;
 pub mod workspace_verify;
 pub mod worktree;
+pub mod writer_batch_input;
 pub mod writer_blob;
 mod writer_changelog;
 pub mod writer_cleanup;
@@ -169,6 +171,7 @@ pub mod writer_docs_map;
 mod writer_docs_map_snapshot;
 pub mod writer_families;
 pub mod writer_prompt;
+pub mod writer_publish;
 pub mod writer_result;
 pub mod writer_salvage;
 pub mod writer_sanitize;
@@ -209,3 +212,5 @@ pub mod orphan_keepalives;
 #[cfg(target_os = "linux")]
 #[path = "reaper/automatic.rs"]
 pub mod automatic_reap;
+#[cfg(target_os = "linux")]
+pub mod ended_run_processes;

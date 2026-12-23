@@ -8,6 +8,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 #[path = "host_sync_profile.rs"]
 pub(crate) mod host_profile;
+#[path = "host_sync_test_postgres.rs"]
+mod test_postgres;
 #[path = "host_sync_env.rs"]
 pub(crate) mod unit_env;
 
@@ -80,13 +82,28 @@ pub fn parse_args(args: &[OsString]) -> Result<Options, String> {
     Ok(options)
 }
 
-/// Identify read-only rollout invocations before the outer command logger runs.
-pub fn is_rollout_preview(args: &[OsString]) -> bool {
+/// Keep previews and candidate subprocesses out of the outer command journal.
+pub fn bypass_rollout_command_log(args: &[OsString]) -> bool {
     matches!(args, [verb, rest @ ..] if verb == "run" && rest.iter().any(|arg| arg == "--dry-run"))
+        || args
+            .first()
+            .is_some_and(|flag| flag == release::rollout_handoff::ARG)
 }
 
 /// Dispatch host setup, rollout, and release state operations.
 pub fn run_cli(args: &[OsString]) -> i32 {
+    if matches!(
+        args.first().and_then(|flag| flag.to_str()),
+        Some("--serve-writer-test-postgres" | "--run-writer-test-postgres")
+    ) {
+        return test_postgres::run(args);
+    }
+    if args
+        .first()
+        .is_some_and(|flag| flag == release::rollout_handoff::ARG)
+    {
+        return release::rollout_handoff::run(&args[1..]);
+    }
     if matches!(args.first(), Some(flag) if flag == "run" || flag == "--clear-bad") {
         return release::rollout::run(args);
     }
@@ -108,10 +125,6 @@ pub fn run_cli(args: &[OsString]) -> i32 {
     if matches!(args.first(), Some(flag) if flag == "--check-release") {
         return release::check(&args[1..]);
     }
-    #[cfg(target_os = "linux")]
-    if matches!(args.first(), Some(flag) if flag == "--promote-process-reader") {
-        return release::process_reader::run(&args[1..]);
-    }
     if matches!(args.first(), Some(flag) if flag == "--release-receipts") {
         return release::fleet::run(&args[1..]);
     }
@@ -131,7 +144,7 @@ pub fn run_cli(args: &[OsString]) -> i32 {
         Ok(options) => options,
         Err(error) => {
             eprintln!("{error}");
-            eprintln!("usage: host-sync [--data-dir PATH] [--bin-dir PATH] | --refresh-main REPO [--with-keeper-backup] | --install-release REPO | --check-release REPO HEAD|--current [--with-keeper-backup] | --clear-bad REPO FULL_HEAD --reason TEXT [CONFIG] | --release-receipts REGISTRY | --plan-release-restart REPO HEAD INVENTORY [--with-keeper-backup] | --apply-release-restart REPO HEAD INVENTORY [--with-keeper-backup] | --install-env FAMILY | --install-host-policy SOURCE | --check-protoc | --install-wsl-guard POLICY HOST [--dry-run]");
+            eprintln!("usage: host-sync [--data-dir PATH] [--bin-dir PATH] | --refresh-main REPO [--with-keeper-backup] | --install-release REPO | --check-release REPO HEAD|--current [--with-keeper-backup] | --clear-bad REPO FULL_HEAD --reason TEXT [CONFIG] | --release-receipts REGISTRY | --plan-release-restart REPO HEAD INVENTORY [--with-keeper-backup] | --apply-release-restart REPO HEAD INVENTORY [--with-keeper-backup] | --install-env FAMILY | --install-env writer-test-postgres [--project PATH] | --serve-writer-test-postgres | --run-writer-test-postgres -- COMMAND... | --install-host-policy SOURCE | --check-protoc | --install-wsl-guard POLICY HOST [--dry-run]");
             return 2;
         }
     };

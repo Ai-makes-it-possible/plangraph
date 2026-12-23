@@ -55,15 +55,11 @@ def checkout_findings(repo, *, default_branch=None):
 
 
 def alert_sender(command=None, runner=None):
-    """Use live_follow's configured keeper-alert command and final-argument contract."""
-    from plangraph.live_follow import Runner
-
     argv = shlex.split(command if command is not None else os.environ.get('PLANGRAPH_ALERT_CMD', ''))
     if not argv or not shutil.which(argv[0]):
         raise ValueError('PLANGRAPH_ALERT_CMD must name an available keeper alert handler')
-    runner = runner or Runner()
     def send(line):
-        rc, _ = runner.run([*argv, line])
+        rc = runner.run([*argv, line])[0] if runner else subprocess.run([os.getenv('PLANGRAPH_BIN') or shutil.which('plangraph') or Path.home() / '.local/bin/plangraph', 'live-page', 'alert', *argv, line], capture_output=True, timeout=60).returncode
         if rc:
             raise RuntimeError('keeper alert handler failed')
     return send

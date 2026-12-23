@@ -168,6 +168,12 @@ the candidate schema with the runtime role through `pg admin check-schema`.
 It requests the restart only after all checks and the migration succeed. A reload, migration
 or runtime schema-check failure leaves the existing keeper process running.
 
+A query that reads a field of an event's JSON text excludes rows with an escaped NUL
+before the cast, because PostgreSQL refuses such text as a whole. The order is fixed by
+a `CASE`, as in `feeder_backoff/attempt_filter.rs`; two conditions joined by `AND` do
+not fix it. The guard matches the text, so the writers of the matched fields refuse
+a backslash in them.
+
 ## Hash chain
 
 The keeper hashes canonical JSON (sorted keys, no whitespace, ASCII) over
