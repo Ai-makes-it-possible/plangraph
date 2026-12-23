@@ -1,27 +1,7 @@
 //! The Python shards wait for the job that builds their shared helper, and ci-gate judges what they did.
+use super::page_selection::holds;
 use super::{jobs, json, step_named, workflow, Command, Value};
-
-/// Whether a job condition made of `&&` terms holds for a run in progress with these values.
-fn holds(condition: &str, values: &[(&str, &str)]) -> bool {
-    let inner = condition
-        .strip_prefix("${{ ")
-        .and_then(|text| text.strip_suffix(" }}"))
-        .unwrap_or_else(|| panic!("no expression: {condition}"));
-    // Without a status function GitHub adds success(), and a skipped need then skips the job.
-    let mut terms = inner.split(" && ");
-    assert_eq!(terms.next(), Some("!cancelled()"), "{condition}");
-    let equal = |term: &str| {
-        let (name, wanted) = term.split_once(" == ").unwrap_or_else(|| panic!("{term}"));
-        let value = values.iter().find(|(key, _)| *key == name);
-        value.unwrap_or_else(|| panic!("no value: {name}")).1 == wanted.trim_matches('\'')
-    };
-    terms.all(|term| {
-        let group = term
-            .strip_prefix('(')
-            .and_then(|text| text.strip_suffix(')'));
-        group.unwrap_or(term).split(" || ").any(equal)
-    })
-}
+use std::collections::BTreeMap;
 
 const RESULTS: [&str; 4] = ["success", "skipped", "failure", "cancelled"];
 
@@ -40,21 +20,21 @@ fn python_shards_wait_for_the_helper_and_run_when_it_is_skipped() {
     ] {
         assert_eq!(jobs[job]["needs"], needs);
         let condition = jobs[job]["if"].as_str().unwrap();
-        let output = format!("needs.select.outputs.{job}");
+        // Without a status function GitHub adds success(), and a skipped helper then skips the job.
+        assert!(condition.starts_with("${{ !cancelled() && "), "{condition}");
         let check = |select: &str, selected: &str, helper: &str, fixtures: &str| {
             let wanted = select == "success"
                 && selected == "true"
                 && matches!(helper, "success" | "skipped")
                 && (fixtures == "success" || !waits_for_fixtures);
-            let runs = holds(
-                condition,
-                &[
-                    ("needs.select.result", select),
-                    (&output, selected),
-                    ("needs.helper.result", helper),
-                    ("needs.postgres-fixtures.result", fixtures),
-                ],
-            );
+            let values = [
+                ("select.result", select),
+                (job, selected),
+                ("helper.result", helper),
+                ("postgres-fixtures.result", fixtures),
+            ];
+            let values = values.map(|(name, value)| (name.to_owned(), value.to_owned()));
+            let runs = holds(condition, &BTreeMap::from(values));
             assert_eq!(
                 runs, wanted,
                 "{job}: select {select}, selected {selected:?}, helper {helper}, fixtures {fixtures}"

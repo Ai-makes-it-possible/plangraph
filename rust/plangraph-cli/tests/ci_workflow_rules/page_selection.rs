@@ -221,13 +221,26 @@ fn every_file_the_browser_tests_read_selects_the_browser_job() {
     }
 }
 
-/// Evaluate a job `if` made of comparisons of select outputs, `&&`, `||` and parentheses.
-fn holds(expression: &str, outputs: &BTreeMap<String, String>) -> bool {
-    let comparison = Regex::new(r"needs\.select\.outputs\.([a-z-]+) (==|!=) '([a-z]*)'").unwrap();
+/// Evaluate a job `if` of a run in progress: comparisons of select outputs and of job results,
+/// `!cancelled()`, `&&`, `||` and parentheses. `values` holds outputs by name and results as
+/// `<job>.result`; a result that is missing there is a success.
+pub(super) fn holds(expression: &str, values: &BTreeMap<String, String>) -> bool {
+    let comparison =
+        Regex::new(r"needs\.(?:select\.outputs\.([a-z-]+)|([a-z-]+\.result)) (==|!=) '([a-z]*)'")
+            .unwrap();
+    let inner = expression
+        .strip_prefix("${{")
+        .and_then(|text| text.strip_suffix("}}"))
+        .unwrap_or(expression)
+        .replace("!cancelled()", "1");
     let mut text = comparison
-        .replace_all(expression, |found: &regex::Captures| {
-            let value = outputs.get(&found[1]).map_or("", String::as_str);
-            u8::from((value == &found[3]) == (&found[2] == "==")).to_string()
+        .replace_all(&inner, |found: &regex::Captures| {
+            let (name, missing) = match found.get(1) {
+                Some(output) => (output.as_str(), ""),
+                None => (&found[2], "success"),
+            };
+            let value = values.get(name).map_or(missing, String::as_str);
+            u8::from((value == &found[4]) == (&found[3] == "==")).to_string()
         })
         .replace(' ', "");
     let flat = |text: &str| {
