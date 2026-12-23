@@ -90,14 +90,18 @@ function pieces(text: string): Piece[] {
   return found
 }
 
-/** The pieces without the sentences that say how one sees that it worked; those go to `into`. */
-function lift(found: Piece[], into: string[]): Piece[] {
+/**
+ * The pieces without what the box above the text says: the sentences about how one sees that it worked, which go
+ * to `into`, and a sentence that is nothing but the time.
+ */
+function lift(found: Piece[], into: string[], takes: string | null): Piece[] {
   return found.flatMap((piece): Piece[] => {
     if (!("text" in piece)) return [piece]
     const parts = piece.text.split(BETWEEN)
     let left = ""
     for (let i = 0; i < parts.length; i += 2) {
       const sentence = parts[i]!.replace(/\s+/g, " ").trim()
+      if (takes && (sentence === `It takes ${takes}.` || sentence === `This takes ${takes}.`)) continue
       if (WORKED.test(sentence) && SENTENCE.test(sentence)) into.push(sentence)
       else left += parts[i]! + (parts[i + 1] ?? "")
     }
@@ -144,17 +148,18 @@ export function readGuide(text: string): Guide {
   const guide = blocks.map((block): Block => ("steps" in block ? { start: block.start, steps: block.steps.map(done) } : { pieces: done(block.paragraph) }))
   // With several lists, a sentence outside them may be about one part only, so it stays where it stands.
   const oneTask = guide.filter((block) => "steps" in block).length <= 1
+  const outside = guide.flatMap((block) => ("steps" in block ? [] : block.pieces.flatMap((piece) => ("text" in piece ? piece.text : []))))
+  const takes = outside.map((each) => TAKES.exec(each)?.[1]).find(Boolean) ?? null
   const worked: string[] = []
   const left = guide.flatMap((block): Block[] => {
     if ("steps" in block || !oneTask) return [block]
-    const pieces = lift(block.pieces, worked)
+    const pieces = lift(block.pieces, worked, takes)
     return pieces.length ? [{ pieces }] : []
   })
-  const outside = guide.flatMap((block) => ("steps" in block ? [] : block.pieces.flatMap((piece) => ("text" in piece ? piece.text : []))))
   return {
     blocks: left,
     steps: guide.reduce((sum, block) => sum + ("steps" in block ? block.steps.length : 0), 0),
-    takes: outside.map((each) => TAKES.exec(each)?.[1]).find(Boolean) ?? null,
+    takes,
     worked,
   }
 }

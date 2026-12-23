@@ -60,6 +60,15 @@ describe("T1: a task read as a guide", () => {
     expect(shown(guide.blocks)).toEqual(left)
   })
 
+  test.each([
+    ["It takes about 3 minutes. Then rest.\n\n1. Open.", [["Then rest."], [1, ["Open."]]]],
+    ["It takes about 3 minutes and costs nothing.\n\n1. Open.", [["It takes about 3 minutes and costs nothing."], [1, ["Open."]]]],
+  ])("does not say a sentence that is nothing but the time a second time: %s", (text, left) => {
+    const guide = readGuide(text)
+    expect(guide.takes).toBe("about 3 minutes")
+    expect(shown(guide.blocks)).toEqual(left)
+  })
+
   test("leaves a sentence between two lists where it stands, because it is about one part", () => {
     const guide = readGuide("1. Open.\n\nIt worked when the lamp is green.\n\nB. The shed.\n1. Close.")
     expect(guide.worked).toEqual([])
