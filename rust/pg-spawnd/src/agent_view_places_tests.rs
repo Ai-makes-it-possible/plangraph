@@ -57,6 +57,8 @@ fn places_are_counted_after_their_limit_went_out() {
     assert_eq!(found, json!({"used":2,"allowed":5}));
 }
 
+// It starts a program of a POSIX system as the measuring process.
+#[cfg(unix)]
 #[test]
 fn a_count_that_does_not_end_leaves_the_limit_and_names_the_timeout() {
     // The production section, held where its limit is out and its count has not begun.
