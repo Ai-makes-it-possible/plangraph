@@ -62,6 +62,21 @@ fn percentage_thresholds_trigger_at_the_boundary_on_large_filesystems() {
 }
 
 #[test]
+fn a_filesystem_smaller_than_the_absolute_thresholds_alarms_at_half_its_size() {
+    let root = cache_fixture();
+    let total = 8_000_000_000;
+    assert_thresholds(
+        root.path(),
+        Thresholds::default().for_filesystem(total),
+        &[
+            (total * 85 / 100, false, false),
+            (total / 2, false, false),
+            (total / 2 - 1, true, true),
+        ],
+    );
+}
+
+#[test]
 fn absolute_threshold_boundaries_and_custom_configuration() {
     let root = cache_fixture();
     let alarm_floor = 5 * 1024 * 1024 * 1024;

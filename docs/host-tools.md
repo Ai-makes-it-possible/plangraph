@@ -30,6 +30,7 @@ pg-disk-hygiene --bin pg-process-cwds --release`, using the environment's shared
 `pg-disk-hygiene --repo PATH --root WORKTREES --pins PINS.json --dry-run`
 reports an alarm at 75% used or below 5 GiB available. At 80% used or below
 10 GB available, `--apply`
+(on a filesystem smaller than twice such a limit, below half its size)
 reclaims ignored `target/`, `rust/target/`, `node_modules/`, and nested
 `__pycache__/` / `.pytest_cache/` in registered clean worktrees
 idle over 24 hours. The timer can also remove clean linked worktrees from
