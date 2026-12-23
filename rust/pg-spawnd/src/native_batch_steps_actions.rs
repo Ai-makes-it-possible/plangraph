@@ -137,8 +137,14 @@ impl Actions {
     /// Apply the start floor; a refusal stays in the record that the step's end saves.
     fn require_disk(&mut self, sample: DiskSample) -> Result<(), String> {
         let admitted = sample.require(native_writer::DISK_FLOOR_GB);
+        let refused = |reason: &str| reason.starts_with("disk_low:");
         if let Err(reason) = &admitted {
             self.record["reason"] = json!(reason);
+        } else if self.record["reason"].as_str().is_some_and(refused) {
+            // An admitted retry leaves no refusal of an earlier try behind.
+            if let Some(record) = self.record.as_object_mut() {
+                record.remove("reason");
+            }
         }
         admitted
     }
@@ -747,6 +753,8 @@ mod tests {
             let saved: Value =
                 serde_json::from_slice(&fs::read(run.join("record.json")).unwrap()).unwrap();
             assert_eq!(saved["reason"], error);
+            actions.require_disk(DiskSample::fixture(64)).unwrap();
+            assert!(actions.record.get("reason").is_none());
         }
     }
 

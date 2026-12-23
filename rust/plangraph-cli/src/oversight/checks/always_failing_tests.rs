@@ -203,6 +203,8 @@ fn a_dry_run_counts_for_nothing_and_a_damaged_record_is_named() {
             "dry_run":true, "ended": NOW - hour * HOUR});
         std::fs::write(dir.join("record.json"), row.to_string()).unwrap();
     }
+    let dry = pass(home.path(), &mut Keeper::default(), Value::Null, NOW);
+    assert_eq!((dry.signals.len(), dry.blind), (0, None));
     let dir = root.join("run-damaged");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("record.json"), "{").unwrap();
@@ -394,4 +396,79 @@ fn a_clean_exit_that_reports_a_refusal_or_no_effect_is_a_failure() {
         cause(json!({"error":true,"reason":"x","dry_run":true})),
         None
     );
+}
+
+/// A review leg that ends without a verdict is no success of its route, whether another leg
+/// follows it or the run ends there.
+#[test]
+fn a_review_without_a_verdict_is_a_failure_of_its_leg() {
+    let tried = |legs: &[&str], status: &str| {
+        let home = host(&[]);
+        let root = home.path().join(".local/state/plangraph/runs");
+        let attempts: Vec<_> = legs
+            .iter()
+            .map(|leg| json!({"leg":{"id":leg}, "status":"completed"}))
+            .collect();
+        for hour in 0..=30 {
+            let dir = root.join(format!("run-{hour}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            let row = json!({"run_id": format!("{hour}"), "role":"review", "status":status,
+                "ended": NOW - hour * HOUR, "attempts": attempts});
+            std::fs::write(dir.join("record.json"), row.to_string()).unwrap();
+        }
+        let seen = pass(home.path(), &mut Keeper::default(), Value::Null, NOW);
+        let mut units: Vec<_> = seen
+            .signals
+            .iter()
+            .filter_map(|signal| signal.evidence["unit"].as_str())
+            .filter(|unit| unit.starts_with("route:"))
+            .map(str::to_owned)
+            .collect();
+        units.sort();
+        units
+    };
+    assert_eq!(tried(&["leg-a", "leg-b"], "completed"), ["route:leg-a"]);
+    assert_eq!(tried(&["leg-a"], "completed"), Vec::<String>::new());
+    assert_eq!(tried(&["leg-a"], "failed"), ["route:leg-a"]);
+}
+
+/// A cause whose runs all left the window is not counted as if they were still there.
+#[test]
+fn an_open_group_drops_its_count_when_its_cause_is_gone() {
+    let runs = |cause: &str, from: i64| -> Vec<Run> {
+        (0..=30)
+            .map(|hour| Run::failed("pg-x.service", from - hour * HOUR, cause))
+            .collect()
+    };
+    let open = advance(
+        Default::default(),
+        &runs("boom", NOW),
+        &Default::default(),
+        NOW,
+    );
+    let later = NOW + 40 * HOUR;
+    let groups = advance(open, &runs("bang", later), &Default::default(), later);
+    let old = groups.values().find(|group| group.cause == "boom").unwrap();
+    assert_eq!(old.count, 0);
+}
+
+/// The production reader takes records older than the day, so a unit that runs rarely is proven.
+#[test]
+fn a_record_from_before_the_window_proves_a_rare_streak() {
+    let runs = [40, 3, 2, 1, 0].map(|hour| (NOW - hour * HOUR, "refused"));
+    let home = host(&runs);
+    let seen = pass(home.path(), &mut Keeper::default(), Value::Null, NOW);
+    assert!(!seen.signals.is_empty());
+}
+
+#[test]
+fn two_causes_of_one_unit_get_two_groups() {
+    let runs: Vec<_> = (0..=30)
+        .map(|hour| {
+            let cause = ["boom", "bang"][hour as usize % 2];
+            Run::failed("pg-x.service", NOW - hour * HOUR, cause)
+        })
+        .collect();
+    let groups = advance(Default::default(), &runs, &Default::default(), NOW);
+    assert_eq!(groups.len(), 2);
 }

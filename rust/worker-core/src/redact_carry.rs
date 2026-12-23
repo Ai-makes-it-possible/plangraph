@@ -55,8 +55,8 @@ fn marks() -> &'static Marks {
         let compile = |pattern: String| Regex::new(&pattern).expect("carry pattern compiles");
         let assignment = format!(r"(?i)\b{CREDENTIAL_NAME}{ASSIGNS}");
         Marks {
-            begin: compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[^\S\n]*(?:\n|\z)".into()),
-            end: compile(r"(?m)-----END [A-Z ]*PRIVATE KEY-----[^\S\n]*$".into()),
+            begin: compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[^\S\r\n]*(?:\r\n|\n|\r|\z)".into()),
+            end: compile(r"(?m)-----END [A-Z ]*PRIVATE KEY-----[^\S\r\n]*(?:\r|$)".into()),
             quoted: compile(format!(
                 r"(?i)\b({CREDENTIAL_NAME}{ASSIGNS})(?:{}|{})",
                 first_line('"'),
@@ -67,28 +67,60 @@ fn marks() -> &'static Marks {
     })
 }
 
+/// Where the line that holds `at` starts.
+fn line_start(text: &str, at: usize) -> usize {
+    text[..at].rfind(['\n', '\r']).map_or(0, |end| end + 1)
+}
+
+/// The lines of `text` with their ends: LF, CR LF or a CR alone.
+fn lines(text: &str) -> Vec<&str> {
+    let bytes = text.as_bytes();
+    let mut lines = Vec::new();
+    let mut start = 0;
+    for (at, byte) in bytes.iter().enumerate() {
+        if *byte == b'\n' || (*byte == b'\r' && bytes.get(at + 1) != Some(&b'\n')) {
+            lines.push(&text[start..=at]);
+            start = at + 1;
+        }
+    }
+    if start < text.len() {
+        lines.push(&text[start..]);
+    }
+    lines
+}
+
 /// Whether only blanks precede `at` on its line.
 fn starts_line(text: &str, at: usize) -> bool {
-    let line = text[..at].rfind('\n').map_or(0, |end| end + 1);
-    text[line..at].trim().is_empty()
+    text[line_start(text, at)..at].trim().is_empty()
 }
 
 /// Whether the quote at `at` opens a string: an even number of the same quote precedes it on its
-/// line. In `echo 'password='` the quote after the name closes one.
+/// line. In `echo 'password='` the quote after the name closes one. What a finished string of
+/// the other quote holds does not count, and neither does an apostrophe in a word.
 fn opens(text: &str, at: usize, quote: u8) -> bool {
     let bytes = text.as_bytes();
-    let line = text[..at].rfind('\n').map_or(0, |end| end + 1);
-    let mut open = false;
     let mut escaped = false;
-    for index in line..at {
-        let apostrophe = quote == b'\''
+    let mut quotes = Vec::new();
+    for index in line_start(text, at)..at {
+        let apostrophe = bytes[index] == b'\''
             && index > 0
             && bytes[index - 1].is_ascii_alphanumeric()
             && bytes[index + 1].is_ascii_alphanumeric();
-        if bytes[index] == quote && !escaped && !apostrophe {
-            open = !open;
+        if matches!(bytes[index], b'"' | b'\'') && !escaped && !apostrophe {
+            quotes.push(bytes[index]);
         }
         escaped = !escaped && bytes[index] == b'\\';
+    }
+    let mut open = false;
+    let mut next = 0;
+    while next < quotes.len() {
+        if quotes[next] == quote {
+            open = !open;
+        } else if !open {
+            let closing = quotes[next + 1..].iter().position(|q| *q == quotes[next]);
+            next += closing.map_or(0, |found| found + 1);
+        }
+        next += 1;
     }
     !open
 }
@@ -101,22 +133,22 @@ struct Quoted {
     closed: bool,
 }
 
-/// The quoted credential values that run over several lines, outermost first.
-fn quoted_values(text: &str) -> impl Iterator<Item = Quoted> + '_ {
-    let mut from = 0;
+/// The quoted credential values from `from` on that run over several lines. A quote can be
+/// read as closing one value and as opening the next; both readings are reported.
+fn quoted_values(text: &str, from: usize) -> impl Iterator<Item = Quoted> + '_ {
+    let mut search = from;
     std::iter::from_fn(move || loop {
-        let found = marks().quoted.captures_at(text, from)?;
+        let found = marks().quoted.captures_at(text, search)?;
         let at = found.get(1)?.end();
         let quote = text.as_bytes()[at];
+        search = at + 1;
         let blank = text[at + 1..].starts_with(char::is_whitespace);
         if blank && !opens(text, at, quote) {
-            from = at + 1;
             continue;
         }
-        from = found.get(0)?.end();
         return Some(Quoted {
             at,
-            end: from,
+            end: found.get(0)?.end(),
             quote: char::from(quote),
             closed: found.get(2).or_else(|| found.get(3)).is_some(),
         });
@@ -127,10 +159,34 @@ fn quoted_values(text: &str) -> impl Iterator<Item = Quoted> + '_ {
 pub(crate) fn hide_quoted(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut done = 0;
-    for value in quoted_values(text) {
-        out.push_str(&text[done..value.at]);
-        out.push_str("[REDACTED]");
-        done = value.end;
+    for value in quoted_values(text, 0) {
+        if value.at >= done {
+            out.push_str(&text[done..value.at]);
+            out.push_str("[REDACTED]");
+        }
+        done = done.max(value.end);
+    }
+    out.push_str(&text[done..]);
+    out
+}
+
+/// Replace each private key block that a bare BEGIN line opens and an END line closes: a line
+/// that only mentions the END marker does not end it.
+pub(crate) fn hide_blocks(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut done = 0;
+    let mut from = 0;
+    while let Some(begin) = marks().begin.find_at(text, from) {
+        from = begin.end();
+        if !starts_line(text, begin.start()) {
+            continue;
+        }
+        if let Some(end) = footer(text, from, true, 0) {
+            out.push_str(&text[done..begin.start()]);
+            out.push_str("[REDACTED]");
+            done = text[..end].trim_end().len();
+            from = end;
+        }
     }
     out.push_str(&text[done..]);
     out
@@ -141,12 +197,13 @@ fn continued(line: &str) -> bool {
     line.ends_with(['\n', '\r']) && line.trim_end_matches(['\n', '\r']).ends_with('\\')
 }
 
-/// End of the first END line from `from` on that closes a block whose BEGIN line was `bare`.
-fn footer(text: &str, from: usize, bare: bool) -> Option<usize> {
+/// End of the first END line from `from` on that closes a block whose BEGIN line was `bare`
+/// and ends behind `after`.
+fn footer(text: &str, from: usize, bare: bool, after: usize) -> Option<usize> {
     marks()
         .end
         .find_iter(&text[from..])
-        .find(|end| !bare || starts_line(text, from + end.start()))
+        .find(|end| from + end.end() > after && (!bare || starts_line(text, from + end.start())))
         .map(|end| from + end.end())
 }
 
@@ -171,15 +228,26 @@ impl Carry {
         let Some(from) = self.close(&joined, held) else {
             return String::new();
         };
-        let shown = from.max(held);
-        match left_open(&joined[from..]) {
-            None => redact(&joined[shown..]),
+        let mut shown = from.max(held);
+        let mut out = String::new();
+        // A secret that began in kept text and ends in this part: `redact` sees only its end.
+        let straddling = complete(&joined, from)
+            .into_iter()
+            .filter(|(at, end)| *at < shown && *end > shown)
+            .map(|(_, end)| end)
+            .max();
+        if let Some(end) = straddling {
+            out.push_str("[REDACTED]");
+            shown = end;
+        }
+        match left_open(&joined, from) {
+            None => out + &redact(&joined[shown..]),
             Some((at, open)) => {
                 self.open = Some(open);
                 if matches!(open, Open::Continued) {
-                    return redact(&joined[shown..]);
+                    return out + &redact(&joined[shown..]);
                 }
-                redact(&joined[shown..shown.max(from + at)]) + "[REDACTED]"
+                out + &redact(&joined[shown..shown.max(at)]) + "[REDACTED]"
             }
         }
     }
@@ -189,7 +257,7 @@ impl Carry {
     fn close(&mut self, text: &str, held: usize) -> Option<usize> {
         let end = match self.open {
             None => 0,
-            Some(Open::Pem { bare }) => footer(text, 0, bare)?,
+            Some(Open::Pem { bare }) => footer(text, 0, bare, held)?,
             Some(Open::Quote(quote)) => {
                 let before = text[..held].bytes().rev().take_while(|byte| *byte == b'\\');
                 let mut escaped = before.count() % 2 == 1;
@@ -202,9 +270,9 @@ impl Carry {
             }
             Some(Open::Continued) => {
                 let mut seen = 0;
-                text.split_inclusive('\n').find(|line| {
+                lines(text).into_iter().find(|line| {
                     seen += line.len();
-                    line.ends_with('\n') && !continued(line)
+                    seen > held && line.ends_with(['\n', '\r']) && !continued(line)
                 })?;
                 seen - 1
             }
@@ -214,28 +282,63 @@ impl Carry {
     }
 }
 
-/// What `text` leaves unfinished at its end, and where that starts to be hidden. Of two open
-/// secrets the outer one, which starts first, counts.
-fn left_open(text: &str) -> Option<(usize, Open)> {
+/// Where each secret over several lines that `text` holds in full from `from` on starts and ends.
+fn complete(text: &str, from: usize) -> Vec<(usize, usize)> {
     let marks = marks();
-    let mut from = 0;
+    let mut found = Vec::new();
+    let mut next = 0;
+    while let Some(begin) = marks.begin.find_at(text, next) {
+        next = begin.end();
+        if let Some(end) = footer(text, next, starts_line(text, begin.start()), 0) {
+            found.push((begin.start(), end));
+            next = end;
+        }
+    }
+    // The quote that closed the carried value may open the next one.
+    let quoted = quoted_values(text, line_start(text, from.saturating_sub(1)))
+        .filter(|value| value.closed && value.at + 1 >= from);
+    found.extend(quoted.map(|value| (value.at, value.end)));
+    let mut offset = 0;
+    let mut run = None;
+    let mut named = false;
+    for line in lines(text) {
+        let start = offset;
+        offset += line.len();
+        if continued(line) {
+            run.get_or_insert(start);
+            named |= marks.assignment.is_match(line);
+        } else if let Some(first) = run.take() {
+            if std::mem::take(&mut named) {
+                found.push((first, offset));
+            }
+        }
+    }
+    found
+}
+
+/// What `text` leaves unfinished at its end from `from` on, and where that starts to be hidden.
+/// Of two open secrets the outer one, which starts first, counts.
+fn left_open(text: &str, from: usize) -> Option<(usize, Open)> {
+    let marks = marks();
+    let mut next = from;
     let mut pem = None;
-    while let Some(begin) = marks.begin.find_at(text, from) {
+    while let Some(begin) = marks.begin.find_at(text, next) {
         let bare = starts_line(text, begin.start());
-        match footer(text, begin.end(), bare) {
-            Some(end) => from = end,
+        match footer(text, begin.end(), bare, 0) {
+            Some(end) => next = end,
             None => {
                 pem = Some((begin.start(), Open::Pem { bare }));
                 break;
             }
         }
     }
-    let quoted = quoted_values(text)
-        .find(|value| !value.closed)
+    let quoted = quoted_values(text, line_start(text, from.saturating_sub(1)))
+        .find(|value| !value.closed && value.at + 1 >= from)
         .map(|value| (value.at, Open::Quote(value.quote)));
     let secret = pem.into_iter().chain(quoted).min_by_key(|(at, _)| *at);
     secret.or_else(|| {
-        text.split_inclusive('\n')
+        lines(&text[from..])
+            .into_iter()
             .rev()
             .take_while(|line| continued(line))
             .any(|line| marks.assignment.is_match(line))

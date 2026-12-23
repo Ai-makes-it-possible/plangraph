@@ -158,3 +158,43 @@ fn the_receipt_written_last_speaks_for_the_shared_directory() {
     file.set_modified(old).unwrap();
     assert!(observe(home.path()).unwrap().signals.is_empty());
 }
+
+#[test]
+fn a_program_that_only_the_older_receipt_lists_is_still_checked() {
+    let home = installed();
+    let state = home.path().join(".local/state/plangraph");
+    let current = std::fs::read_to_string(state.join("release-built-tree.json")).unwrap();
+    let mut other: Value = serde_json::from_str(&current).unwrap();
+    let backup = other["binaries"]["pg-spawnd"].clone();
+    other["binaries"] = json!({"pg-keeper-backup": backup});
+    let keeper = crate::host_sync::release::stamp_path(&state, true).with_extension("json");
+    std::fs::write(&keeper, other.to_string()).unwrap();
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    let file = std::fs::File::options().write(true).open(&keeper).unwrap();
+    file.set_modified(old).unwrap();
+    // A host that no longer has the program owes nothing for it.
+    assert!(observe(home.path()).unwrap().complete);
+    std::fs::write(
+        home.path().join(".local/bin/pg-keeper-backup"),
+        "an old one",
+    )
+    .unwrap();
+    let seen = observe(home.path()).unwrap();
+    assert_eq!(seen.signals.len(), 1);
+    assert_eq!(seen.signals[0].subject, "pg-keeper-backup");
+}
+
+/// A release install takes the lock without waiting, so none may be held during the request.
+#[test]
+fn the_remote_is_asked_while_no_install_lock_is_held() {
+    let home = installed();
+    let lock = home
+        .path()
+        .join(".local/state/plangraph/release-install.lock");
+    std::fs::write(&lock, "").unwrap();
+    let probe = format!("flock -n -x '{}' git-upload-pack", lock.display());
+    let repo = home.path().join("code/plangraph");
+    git(&repo, &["config", "remote.origin.uploadpack", &probe]);
+    let seen = observe(home.path()).unwrap();
+    assert!(seen.signals.is_empty() && seen.complete, "{:?}", seen.blind);
+}

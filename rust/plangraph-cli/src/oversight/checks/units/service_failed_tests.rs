@@ -113,7 +113,7 @@ fn probe() -> FakeProbe {
         (0, format!("{}\n", "0".repeat(32))),
     );
     probe.commands.insert(
-        format!("journalctl --user _SYSTEMD_INVOCATION_ID={id} + INVOCATION_ID={id} + USER_INVOCATION_ID={id} -n 30 --output=json --output-fields=MESSAGE,SYSLOG_IDENTIFIER --no-pager"),
+        format!("journalctl --user _SYSTEMD_INVOCATION_ID={id} + INVOCATION_ID={id} + USER_INVOCATION_ID={id} -n 30 --output=json --output-fields=MESSAGE,SYSLOG_IDENTIFIER --no-pager --all"),
         (0, "{\"MESSAGE\":\"merge-close: keeper request timed out\",\"SYSLOG_IDENTIFIER\":\"plangraph\"}\n{\"MESSAGE\":\"Failed to start.\",\"SYSLOG_IDENTIFIER\":\"systemd\"}\n".into()),
     );
     probe
@@ -314,4 +314,27 @@ fn every_manifest_owner_receives_the_unit_alarm() {
     for owner in owners {
         assert!(check.to.contains(owner), "{owner}");
     }
+}
+
+/// A key that the unit printed last, one row per line, is not its last words.
+#[test]
+fn a_key_in_the_last_rows_of_a_failed_unit_stays_hidden() {
+    let id = "0123456789abcdef0123456789abcdef";
+    let mut probe = probe();
+    let begin = ["-----", "BEGIN TEST PRIVATE", " KEY-----"].concat();
+    let journal: String = ["cannot sign with this key", &begin, "invented", "tail"]
+        .iter()
+        .map(|message| {
+            format!(
+                "{}\n",
+                json!({"MESSAGE":message, "SYSLOG_IDENTIFIER":"signer"})
+            )
+        })
+        .collect();
+    probe.commands.insert(
+        format!("journalctl --user _SYSTEMD_INVOCATION_ID={id} + INVOCATION_ID={id} + USER_INVOCATION_ID={id} -n 30 --output=json --output-fields=MESSAGE,SYSLOG_IDENTIFIER --no-pager --all"),
+        (0, journal),
+    );
+    let line = last_error(&probe, Scope::User, "pg-merge-close.service").unwrap();
+    assert_eq!(line, "[REDACTED]");
 }

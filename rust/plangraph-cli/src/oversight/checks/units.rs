@@ -272,6 +272,8 @@ pub(super) fn noisy(
             "--output=json",
             "--output-fields=MESSAGE,PRIORITY",
             "--no-pager",
+            // Without it a long message comes back as null.
+            "--all",
         ],
         &mut |row| {
             let row: Value = serde_json::from_str(row).map_err(std::io::Error::other)?;

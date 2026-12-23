@@ -176,3 +176,101 @@ fn a_marker_that_two_parts_share_is_recognized() {
         assert!(!open);
     }
 }
+
+#[test]
+fn a_quote_read_as_closing_also_opens_the_next_value() {
+    let name = ["pass", "word"].concat();
+    let lines = [
+        format!("echo \"set\nthe {name}=\"\n"),
+        "TOKEN=\"invented one\n".to_owned(),
+        "invented two\"\n".to_owned(),
+        "after\n".to_owned(),
+    ];
+    assert!(
+        !redact(&lines.concat()).contains("invented"),
+        "{}",
+        redact(&lines.concat())
+    );
+    // The first quote of the stream is read as an opening one; the next credential's quote ends
+    // that reading and starts its own.
+    let (out, open) = parts(&[lines[..1].concat(), lines[1].clone(), lines[2].clone()]);
+    assert!(!out.contains("invented"), "{out:?}");
+    assert!(!open, "{out:?}");
+}
+
+#[test]
+fn a_quote_in_a_finished_string_of_the_other_kind_does_not_count() {
+    let name = ["pass", "word"].concat();
+    let text = format!("echo \"a ' b\" {name}='\ninvented one\ninvented two'\nafter\n");
+    assert!(!redact(&text).contains("invented"), "{}", redact(&text));
+    let lines: Vec<_> = text.split_inclusive('\n').map(str::to_owned).collect();
+    let (out, _) = parts(&lines);
+    assert!(
+        !out.contains("invented") && out.ends_with("after\n"),
+        "{out:?}"
+    );
+    // Inside a string of the other kind, a quote after the name still closes its own.
+    let mention = format!("sh -c \"grep '{name}=' file\"\n");
+    let (out, open) = parts(&[mention, "after\n".to_owned()]);
+    assert!(!open && out.ends_with("after\n"), "{out:?}");
+}
+
+#[test]
+fn a_secret_that_starts_in_kept_text_and_ends_in_the_next_part_is_hidden() {
+    let name = ["pass", "word"].concat();
+    let key = key();
+    let block = format!("{}\nafter\n", key.join("\n"));
+    for cut in [
+        [block[..14].to_owned(), block[14..].to_owned()],
+        [
+            format!("{name}=\"invented one\r"),
+            "\ninvented two\"\nafter\n".to_owned(),
+        ],
+        [
+            format!("{name}=abc \\"),
+            "\ninvented next\nafter\n".to_owned(),
+        ],
+        [
+            format!("ok\n{name}=abc \\\r"),
+            "\ninvented next\nafter\n".to_owned(),
+        ],
+    ] {
+        let (out, open) = parts(&cut);
+        assert!(
+            !out.contains("invented") && out.ends_with("after\n"),
+            "{cut:?}: {out:?}"
+        );
+        assert!(!open);
+    }
+}
+
+#[test]
+fn a_mention_of_the_end_marker_inside_a_whole_block_does_not_end_it() {
+    let key = key();
+    let footer = key.last().unwrap();
+    let text = format!(
+        "{}\n{}\nerror: expected {footer}\n{}\n{footer}\nafter\n",
+        key[0], key[1], key[2]
+    );
+    assert_eq!(redact(&text), "[REDACTED]\nafter\n");
+    assert_eq!(parts(&[text]).0, "[REDACTED]\nafter\n");
+}
+
+#[test]
+fn a_stream_with_cr_line_ends_is_not_hidden_to_its_end() {
+    let name = ["pass", "word"].concat();
+    let key = key();
+    for secret in [
+        vec![format!("{name}=abc \\\r"), "invented next\r".to_owned()],
+        key.iter().map(|line| format!("{line}\r")).collect(),
+    ] {
+        let mut cut = secret;
+        cut.push("after\r".to_owned());
+        let (out, open) = parts(&cut);
+        assert!(
+            !out.contains("invented") && out.ends_with("after\r"),
+            "{out:?}"
+        );
+        assert!(!open);
+    }
+}

@@ -154,12 +154,20 @@ pub(super) fn spawner(ctx: &Context<'_>) -> (Vec<Run>, Option<String>, bool) {
             runs.push(run);
         };
         if let Some(attempts) = attempts {
-            for attempt in attempts {
+            let last = attempts.iter().rposition(|row| row["status"] != "skipped");
+            for (index, attempt) in attempts.iter().enumerate() {
                 let reason = attempt["skip_reason"].as_str();
                 let reason = reason.or_else(|| friction::recorded_reason(row));
-                if let (Some(leg), Some(cause)) =
-                    (attempt["leg"]["id"].as_str(), outcome(attempt, reason))
-                {
+                // A review without a verdict is stored as completed before the run is judged.
+                let unjudged = row["role"] == "review"
+                    && attempt["status"] == "completed"
+                    && (Some(index) != last || row["status"] != "completed");
+                let result = if unjudged {
+                    Some(Some("no_verdict: review did not return a verdict"))
+                } else {
+                    outcome(attempt, reason)
+                };
+                if let (Some(leg), Some(cause)) = (attempt["leg"]["id"].as_str(), result) {
                     route(leg, cause);
                 }
             }

@@ -22,7 +22,8 @@ fn state_dir(ctx: &Context<'_>) -> PathBuf {
 }
 
 /// The receipt of this host's last release install. Both profiles install into one directory,
-/// so the receipt that was written last speaks for it.
+/// so the receipt that was written last speaks for it; a program that only the other profile
+/// installs, and that is still there, is taken from the other receipt.
 fn receipt(ctx: &Context<'_>) -> Result<Option<ReleaseReceipt>, String> {
     let state = state_dir(ctx);
     let written = |keeper| {
@@ -31,11 +32,22 @@ fn receipt(ctx: &Context<'_>) -> Result<Option<ReleaseReceipt>, String> {
             .and_then(|meta| meta.modified())
             .ok()
     };
-    match ReleaseReceipt::read(&stamp_path(&state, written(true) > written(false))) {
+    let read = |keeper| match ReleaseReceipt::read(&stamp_path(&state, keeper)) {
         Ok(receipt) => Ok(Some(receipt)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(format!("release receipt unreadable: {error}")),
+    };
+    let last = written(true) > written(false);
+    let Some(mut receipt) = read(last)? else {
+        return Ok(None);
+    };
+    let installed = binary_dir(ctx.home);
+    for (name, artifact) in read(!last)?.into_iter().flat_map(|other| other.binaries) {
+        if !matches!(installed.join(&name).try_exists(), Ok(false)) {
+            receipt.binaries.entry(name).or_insert(artifact);
+        }
     }
+    Ok(Some(receipt))
 }
 
 /// Ask the remote for main: a tracking ref is only as new as the last fetch that worked.
@@ -65,6 +77,9 @@ fn warning(subject: &str, summary: &str, evidence: Value) -> Signal {
 /// Compare the receipt with main and each receipted program with the file that is installed.
 pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     let installed = binary_dir(ctx.home);
+    // Asked before the lock: a release install must not wait for the network.
+    let repo: &Path = &checkout(ctx);
+    let main = main_stamp(repo);
     // An install holds this lock while programs and receipt disagree.
     let _settled = match std::fs::File::open(state_dir(ctx).join("release-install.lock")) {
         Ok(lock) => {
@@ -86,8 +101,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         }
         return Err("no release receipt: the source of the installed pg-spawnd is unknown".into());
     };
-    let repo: &Path = &checkout(ctx);
-    let main = main_stamp(repo)?;
+    let main = main?;
     let mut signals = Vec::new();
     let other_inputs = |release: &str| release != main.digest;
     if receipt.rust_tree != main.rust_tree

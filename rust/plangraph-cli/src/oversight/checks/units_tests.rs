@@ -58,7 +58,7 @@ fn exit_0_with_repeating_warning_fires() {
         .collect::<Vec<_>>()
         .join("\n");
     probe.commands.insert(
-        "journalctl --user -u fixture.service --since -120min --output=json --output-fields=MESSAGE,PRIORITY --no-pager"
+        "journalctl --user -u fixture.service --since -120min --output=json --output-fields=MESSAGE,PRIORITY --no-pager --all"
             .into(),
         (0, rows),
     );

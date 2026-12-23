@@ -108,7 +108,7 @@ pub(super) fn advance(
             .filter(|run| run.at > now - DAY)
             .filter(|run| run.failed.as_deref().map(grouping).as_ref() == Some(&key))
             .count() as u64;
-        if group.ended.is_none() && window > 0 {
+        if group.ended.is_none() && rows.iter().any(|run| run.at > now - DAY) {
             group.count = window;
         }
     }

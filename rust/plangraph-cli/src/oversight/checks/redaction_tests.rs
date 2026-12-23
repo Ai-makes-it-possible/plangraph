@@ -34,7 +34,7 @@ fn warnings(journal: String) -> Vec<String> {
     let mut probe = FakeProbe::default();
     probe.commands.insert(
         "journalctl --user -u demo.service --since -120min --output=json \
-         --output-fields=MESSAGE,PRIORITY --no-pager"
+         --output-fields=MESSAGE,PRIORITY --no-pager --all"
             .into(),
         (0, journal),
     );
