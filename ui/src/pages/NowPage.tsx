@@ -1,4 +1,3 @@
-import { Hand } from "lucide-react"
 import { useMemo } from "react"
 import { Badge } from "@/components/ui/badge"
 import type { AgentsFile } from "@/data/agents"
@@ -13,6 +12,7 @@ import { indexItems } from "@/model/details"
 import { jumpTo } from "@/model/jump"
 import { hostCards, meters, type HostCard, type Meter, type Run } from "@/model/now"
 import { Note } from "@/shell/Note"
+import { OwnerMark } from "./OwnerMark"
 
 export function NowPage({ plan, agents, groups }: { plan: PlanFile | null; agents: Loaded<AgentsFile> | undefined; groups: GroupsFile }) {
   const now = useNow()
@@ -94,7 +94,12 @@ function Host({ card, age, contact, groups }: { card: HostCard; age: number | nu
       <header className="flex flex-col gap-1 px-3 py-2 not-last:border-b">
         <div className="flex items-center gap-2">
           <h2 className="min-w-0 flex-1 truncate text-base font-bold">{card.host}</h2>
-          {card.readable ? <Badge variant="outline">{plural(card.runs.length, "run")}</Badge> : <Badge variant="destructive">not read</Badge>}
+          {card.readable ? (
+            // With a source unread, the number is only of what was read.
+            <Badge variant="outline">{plural(card.runs.length, "run") + (card.failed.length ? " read" : "")}</Badge>
+          ) : (
+            <Badge variant="destructive">not read</Badge>
+          )}
         </div>
         {card.resources ? (
           <div data-testid="load" className="flex flex-col gap-1">
@@ -122,9 +127,11 @@ function Host({ card, age, contact, groups }: { card: HostCard; age: number | nu
         <p className="text-xs text-muted-foreground">
           {age !== null ? `Last data ${duration(age)} old` : card.readable ? "" : "Age of its last data unknown"}
         </p>
-        <p data-testid="last-contact" className="text-xs text-muted-foreground">
-          {contact === null ? "Last contact: not measured" : `Last contact ${duration(contact)} ago`}
-        </p>
+        {contact !== null && (
+          <p data-testid="last-contact" className="text-xs text-muted-foreground">
+            Last contact {duration(contact)} ago
+          </p>
+        )}
         {card.failed.map((f) => (
           <p key={f.source} className="text-xs text-warn [overflow-wrap:anywhere]">
             Not read: {f.source}. {f.reason}
@@ -138,7 +145,9 @@ function Host({ card, age, contact, groups }: { card: HostCard; age: number | nu
           ))}
         </ul>
       ) : (
-        card.readable && <p className="px-3 py-2 text-sm text-muted-foreground">No agent runs.</p>
+        card.readable && (
+          <p className="px-3 py-2 text-sm text-muted-foreground">{card.failed.length ? "No runs in what could be read." : "No runs in the spawner's records."}</p>
+        )
       )}
     </section>
   )
@@ -164,11 +173,6 @@ function RunRow({ run, groups }: { run: Run; groups: GroupsFile }) {
           <span className="truncate font-mono text-xs text-muted-foreground">
             {projectName(groups, run.item.project)} · {run.item.id}
           </span>
-          {waitsForOwner(run.item) && (
-            <span className="flex items-center gap-1 text-xs font-medium text-destructive">
-              <Hand className="size-3" aria-hidden /> waits for the owner
-            </span>
-          )}
           <span className="line-clamp-2 text-sm [overflow-wrap:anywhere]">{run.item.title}</span>
         </a>
       ) : (
@@ -176,6 +180,7 @@ function RunRow({ run, groups }: { run: Run; groups: GroupsFile }) {
           {run.itemText ? `Item ${run.itemText} (not in the plan)` : "No item named."}
         </p>
       )}
+      {run.item && waitsForOwner(run.item) && <OwnerMark itemKey={run.item.key} />}
     </li>
   )
 }

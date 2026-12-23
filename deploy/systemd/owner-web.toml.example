@@ -1,0 +1,15 @@
+# ~/.config/plangraph/owner-web.toml for pg-owner-web.service (docs/owner-web.md). Invented names.
+owner_login = "owner"
+origin = "https://plan.example.invalid"
+socket = "~/.local/state/plangraph/owner-web/owner-web.sock"
+# User id of the sidecar's nginx worker; 101 in the official nginx image.
+proxy_uid = 101
+keeper_url = "http://127.0.0.1:8787"
+# Token of the keeper principal owner-web (role worker, no projects), mode 0600.
+token_file = "~/.config/plangraph/owner-web.token"
+start_order = ["demo", "tools"]
+default_receiver = "router"
+
+# Keeper principal that takes the answers of a project.
+[receivers]
+demo = "demo-lead"

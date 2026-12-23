@@ -61,15 +61,25 @@ export const meters = (r: Resources, load: HostCard["load"] = { cpu: null, ram: 
   meter("Places", "places", r.places, false),
 ]
 
+/** Every reason `pg-spawnd agents-view` writes; each sentence says only what holds wherever its word is written. */
 const REASONS: Record<string, string> = {
   not_collected: "Its agents have not been collected.",
-  unreadable: "Its state could not be read.",
-  scrub_words_unavailable: "The list of words to hold back was missing, so nothing of it is published.",
+  source_unreadable: "No list of its agents was read.",
+  unreadable: "Its agents are not known in full; the exact reason is not given.",
+  invalid_response: "No usable answer from this computer was read.",
+  no_route: "No way to reach this computer is set up.",
+  ssh_failed: "Asking this computer for its agents failed.",
+  timeout: "Asking this computer for its agents gave no result in time.",
+  config_unreadable: "The configuration holds no usable list of computers.",
+  missing: "A file or folder of it was not found.",
+  denied: "Reading a file or folder of it is not allowed.",
+  invalid: "Something in it is not valid.",
+  scrub_words_unavailable: "The list of words to hold back could not be used, so nothing of it is published.",
 }
 const RUNTIMES: Record<string, string> = { claude: "Claude session", opencode: "OpenCode", "spawner-run": "Spawned run" }
 
 const words = (code: string) => code.replaceAll("_", " ")
-export const reasonWords = (code: string | null) => (code === null ? "No reason is given." : (REASONS[code] ?? words(code)))
+export const reasonWords = (code: string | null) => (code === null ? "No reason is given." : (REASONS[code] ?? `Reason: ${code}`))
 export const stateWords = (state: string) => {
   const text = words(state)
   return text.charAt(0).toUpperCase() + text.slice(1)
@@ -89,8 +99,8 @@ function run(agent: Agent, index: ItemIndex): Run {
 }
 
 /**
- * One card per host that the agent file or the fleet part of the plan names. Without a list of
- * agents the hosts of the fleet part still stand.
+ * One card per host that the agent file names; the fleet part of the plan then only gives their
+ * load, by id. Where no agent file names a host, the hosts of the fleet part stand.
  */
 export function hostCards(file: AgentsFile | null, fleet: HostSample[], index: ItemIndex): HostCard[] {
   const samples = new Map(fleet.map((s) => [s.host, s]))
@@ -103,11 +113,9 @@ export function hostCards(file: AgentsFile | null, fleet: HostSample[], index: I
       disk: size(s?.diskFreeBytes),
     }
   }
-  const known = new Set<string>()
   const cards: HostCard[] = (file?.hosts ?? []).map((h) => {
     // The id the file gives, else exactly the name; nothing is guessed.
     const id = h.hostId ?? h.host
-    known.add(id)
     const unread = h.agents === null
     return {
       host: h.host,
@@ -121,8 +129,8 @@ export function hostCards(file: AgentsFile | null, fleet: HostSample[], index: I
       runs: (h.agents ?? []).map((a) => run(a, index)).sort((a, b) => (a.ageS ?? Infinity) - (b.ageS ?? Infinity)),
     }
   })
-  for (const { host } of fleet) {
-    if (known.has(host)) continue
+  // The fleet part may still use older names, which would show one computer twice.
+  for (const { host } of cards.length ? [] : fleet) {
     const reason = file ? "No data about its agents." : "No list of agents."
     cards.push({ host, readable: false, reason, collectedAt: null, lastContactAt: null, failed: [], load: load(host), resources: null, runs: [] })
   }

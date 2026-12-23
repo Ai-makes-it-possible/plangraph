@@ -1,4 +1,4 @@
-import type { Evidence, Item } from "@/data/plan"
+import { REPOSITORY, type Evidence, type Item } from "@/data/plan"
 import { waitsForOwner } from "./counts"
 
 export interface ItemIndex {
@@ -44,7 +44,6 @@ export interface EvidenceRow {
   parts: { text: string; href?: string }[]
 }
 
-const REPOSITORY = /^[A-Za-z0-9][\w.-]*\/[A-Za-z0-9][\w.-]*$/
 const COMMIT = /^[0-9a-f]{7,40}$/i
 const short = (revision: string) => (COMMIT.test(revision) ? revision.slice(0, 7) : revision)
 

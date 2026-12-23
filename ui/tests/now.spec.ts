@@ -1,26 +1,45 @@
-import { item, plan } from "./support/fixtures.ts"
+import { item, plan, stamp } from "./support/fixtures.ts"
 import { expect, noSidewaysOverflow, test, touchTargets } from "./support/test.ts"
-
-const ago = (s: number) => new Date(Date.now() - s * 1000).toISOString()
 
 const items = [item("alpha", "BUILD-1", "claimed", "BUILD", [], { title: "Build the frame" })]
 
+// As `pg-spawnd agents-view --publish` writes hosts and their rows.
+const row = (host: string, over: Record<string, unknown>) => ({
+  host,
+  name: null,
+  runtime: null,
+  model: null,
+  state: null,
+  item: null,
+  age_s: null,
+  project: null,
+  collected_at: stamp(120),
+  stale: false,
+  ...over,
+})
+const host = (name: string, over: Record<string, unknown> = {}) => ({
+  host: name,
+  readable: true,
+  reason: null,
+  agents: [] as unknown[],
+  failed_sources: [] as unknown[],
+  collected_at: stamp(30),
+  stale: false,
+  ...over,
+})
 const agents = () => ({
-  generated_at: ago(60),
+  generated_at: stamp(60),
   hosts: [
-    {
-      host: "host-one",
-      readable: true,
-      reason: null,
-      collected_at: ago(120),
+    host("host-one", {
+      collected_at: stamp(120),
       failed_sources: [{ source: "sessions", reason: "unreadable" }],
       agents: [
-        { host: "host-one", name: "w1", runtime: "claude", model: "model-a", item: "alpha:BUILD-1", state: "working", age_s: 3700 },
-        { host: "host-one", name: "w2", runtime: "spawner-run", model: "model-with-a-very-long-name/that-goes-on-and-on-and-on", item: null, state: "blocked", age_s: 5 },
+        row("host-one", { name: "w1", runtime: "claude", model: "model-a", item: "alpha:BUILD-1", project: "alpha", state: "working", age_s: 3700.4 }),
+        row("host-one", { name: "w2", runtime: "spawner-run", model: "model-with-a-very-long-name/that-goes-on-and-on-and-on", state: "blocked", age_s: 5.2 }),
       ],
-    },
-    { host: "host-two", readable: false, reason: "not_collected", collected_at: ago(3 * 3600 + 60), agents: [] },
-    { host: "host-three", readable: true, collected_at: ago(30), agents: [] },
+    }),
+    host("host-two", { readable: false, reason: "not_collected", collected_at: stamp(3 * 3600 + 60), stale: true }),
+    host("host-three"),
   ],
 })
 
@@ -33,6 +52,7 @@ test("WEB-NEXT-NOW: one card per host with its runs, load and failed sources", a
   await expect(cards).toHaveCount(3)
   const one = cards.filter({ has: page.getByRole("heading", { name: "host-one" }) })
   await expect(one.getByTestId("run")).toHaveCount(2)
+  await expect(one.getByText("2 runs read", { exact: true })).toBeVisible()
   const run = one.getByTestId("run").filter({ hasText: "model-a" }).filter({ hasText: "BUILD-1" })
   await expect(run).toContainText("Claude session")
   await expect(run).toContainText("Build the frame")
@@ -42,17 +62,32 @@ test("WEB-NEXT-NOW: one card per host with its runs, load and failed sources", a
   await expect(one.getByTestId("load")).toContainText("12.0 GB")
   await expect(one.getByTestId("load")).toContainText("200.0 GB")
   await expect(one).toContainText("Not read: sessions")
+  // The publisher names no last contact, so the card says nothing about one.
+  await expect(one).toContainText("Last data 2 min old")
+  await expect(one).not.toContainText("Last contact")
   const two = cards.filter({ has: page.getByRole("heading", { name: "host-two" }) })
   await expect(two).toContainText("Its agents have not been collected.")
   await expect(two).toContainText("Last data 3 h 1 min old")
   await expect(two.getByTestId("load")).toContainText("not measured")
-  await expect(cards.filter({ hasText: "host-three" })).toContainText("No agent runs.")
+  await expect(cards.filter({ hasText: "host-three" })).toContainText("No runs in the spawner's records.")
+  await expect(cards.filter({ hasText: "host-three" }).getByText("0 runs", { exact: true })).toBeVisible()
   await noSidewaysOverflow(page)
   await touchTargets(page)
 
   await run.getByRole("link").click()
   await expect(page).toHaveURL(/#\/project\/alpha\?.*item=BUILD-1$/)
   await expect(page.getByTestId("details")).toContainText("Build the frame")
+})
+
+test("WEB-NEXT-NOW: a host with a source that was not read is not said to run nothing", async ({ app, page }) => {
+  const failed_sources = [{ source: "sessions", reason: "denied" }]
+  app.files = { "plan.json": plan(items), "agents.json": { generated_at: stamp(60), hosts: [host("host-one", { failed_sources })] } }
+  await app.open("#/now")
+  const card = page.getByTestId("host-card")
+  await expect(card).toContainText("Not read: sessions. Reading a file or folder of it is not allowed.")
+  await expect(card.getByText("0 runs read", { exact: true })).toBeVisible()
+  await expect(card).toContainText("No runs in what could be read.")
+  await expect(card).not.toContainText("No runs in the spawner's records.")
 })
 
 test("WEB-NEXT-NOW: an older list in the plan that cannot be read is named, not called absent", async ({ app, page }) => {
@@ -63,10 +98,10 @@ test("WEB-NEXT-NOW: an older list in the plan that cannot be read is named, not 
 })
 
 test("WEB-NEXT-NOW: without agents.json the plan's older view is shown, without either a sentence", async ({ app, page }) => {
-  const view = { generated_at: ago(60), hosts: [{ host: "host-old", readable: false, reason: "unreadable", agents: [] }] }
+  const view = { generated_at: stamp(60), hosts: [{ host: "host-old", readable: false, reason: "unreadable", agents: [] }] }
   app.files = { "plan.json": plan(items, { agents_view: view }) }
   await app.open("#/now")
-  await expect(page.getByTestId("host-card")).toContainText("Its state could not be read.")
+  await expect(page.getByTestId("host-card")).toContainText("Its agents are not known in full; the exact reason is not given.")
   await expect(page.getByTestId("host-card")).toContainText("Age of its last data unknown")
 
   app.files = { "plan.json": plan(items) }

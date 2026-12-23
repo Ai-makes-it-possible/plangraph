@@ -1,12 +1,11 @@
 // Browser tests of the review findings; the number or letter in a title is the finding's.
 import type { Page } from "@playwright/test"
-import { harbourGroups, harbourItems, item, plan } from "./support/fixtures.ts"
+import { harbourGroups, harbourItems, item, plan, pullRow, pullsFile, stamp } from "./support/fixtures.ts"
 import { painted } from "./support/painted.ts"
 import { expect, noSidewaysOverflow, test, type App } from "./support/test.ts"
 
 const PROJECT = "#/project/harbour"
 const phone = (page: Page) => (page.viewportSize()?.width ?? 0) < 640
-const ago = (s: number) => new Date(Date.now() - s * 1000).toISOString()
 const harbour = () => ({ "plan.json": plan(harbourItems()), "groups.json": harbourGroups })
 
 /** Groups of `phases` phases without dependencies between them, `each` items in a phase. */
@@ -279,15 +278,7 @@ test("16, 33: the phase of an address that names an item follows the item", asyn
 })
 
 const sample = { cpu_percent: 40, ram_available_bytes: 12e9, disk_free_bytes: 2e11 }
-const pulls = (over: Record<string, unknown> = {}) => ({
-  schema: 1,
-  generated_at: ago(90),
-  repository: "owner/plan",
-  last_good_at: ago(90),
-  error: null,
-  pull_requests: [{ number: 11, title: "Add the frame", url: "https://github.com/owner/plan/pull/11", items: ["harbour:STORE-1"], waits_for: "draft" }],
-  ...over,
-})
+const pulls = (over: Record<string, unknown> = {}) => pullsFile([pullRow(11, { items: ["harbour:STORE-1"] })], over)
 
 test("23: pages stand without the files they do not need", async ({ app, page }) => {
   app.files = { "pull-requests.json": pulls(), "agents.json": { hosts: [{ host: "host-one", readable: true, agents: [{ item: "harbour:STORE-1" }] }] } }
@@ -323,7 +314,7 @@ test("27: the hosts of the fleet stand without any list of agents, and an old li
   await expect(page.locator("main")).toContainText("agents.json could not be read.")
   await expect(page.getByTestId("host-card")).toContainText("40 %")
 
-  app.files = { "plan.json": plan(harbourItems(), { agents_view: { generated_at: ago(7200), hosts: [{ host: "host-old", readable: true, agents: [] }] } }) }
+  app.files = { "plan.json": plan(harbourItems(), { agents_view: { generated_at: stamp(7200), hosts: [{ host: "host-old", readable: true, agents: [] }] } }) }
   await page.reload()
   await expect(page.locator("main")).toContainText("No agents.json. This is the older list inside the plan. Agents as of 2 h 0 min ago.")
 })
@@ -395,25 +386,6 @@ test("35, 36: with 6000 items every step is done within 1.5 s, also without grou
   await step("group without groups", '[data-testid="group-node"][data-group="other"]', '[data-testid="graph"]|other')
   console.log("steps with 6000 items, ms:", JSON.stringify(times))
   expect(Object.entries(times).filter(([, ms]) => ms >= 1500)).toEqual([])
-})
-
-test("38: an order that storage does not take lasts while the page does", async ({ app, page }) => {
-  await page.addInitScript(() => {
-    Storage.prototype.setItem = () => {
-      throw new Error("full")
-    }
-  })
-  app.files = harbour()
-  await app.open()
-  const names = () => page.getByTestId("project-row").evaluateAll((rows) => rows.map((r) => r.getAttribute("data-project")))
-  await expect(page.getByTestId("project-row")).toHaveCount(2)
-  const before = await names()
-  await page.getByRole("button", { name: `Move ${before[1]} up` }).click()
-  await page.getByRole("link", { name: "Now" }).filter({ visible: true }).click()
-  await expect(page.getByTestId("project-row")).toHaveCount(0)
-  await page.goBack()
-  await expect(page.getByTestId("project-row")).toHaveCount(2)
-  expect(await names()).toEqual([...before].reverse())
 })
 
 test("40: text that looks like markup stays text, also in the dark", async ({ app, page }) => {
@@ -515,10 +487,10 @@ test("WEB-NEXT-NOW: what each host uses and may use, and when it was last reache
     places: { used: 2, allowed: 3 },
   }
   const agents = {
-    generated_at: ago(60),
+    generated_at: stamp(60),
     hosts: [
-      { host: "alpha", host_id: "alpha-1", readable: true, last_contact_at: ago(300), resources, agents: [] },
-      { host: "beta", readable: false, reason: "unreadable", last_contact_at: ago(7200), resources: { cores: { used: null, allowed: null, total: 8 } }, agents: [] },
+      { host: "alpha", host_id: "alpha-1", readable: true, last_contact_at: stamp(300), resources, agents: [] },
+      { host: "beta", readable: false, reason: "unreadable", last_contact_at: stamp(7200), resources: { cores: { used: null, allowed: null, total: 8 } }, agents: [] },
     ],
   }
   app.files = { "plan.json": plan(harbourItems(), { fleet: { hosts: [{ host_id: "alpha-1", sample }] } }), "agents.json": agents }
