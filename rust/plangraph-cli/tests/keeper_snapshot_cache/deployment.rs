@@ -1,19 +1,21 @@
 //! Deployment rows in cached snapshots: freshness, parity with the fresh reader, old schema.
 use super::{
     fixture::{publish, run, Fixture},
-    hooks::Hook,
+    hooks::{until, Hook},
 };
 use plangraph_cli::keeper_deployment_schema::INSTALL;
 use postgres::{Client, NoTls};
-use pyo3::{prelude::*, types::PyCFunction};
+use pyo3::{
+    prelude::*,
+    types::{PyCFunction, PyDict},
+};
 use serde_json::{json, Value};
 use std::{
     sync::{
-        atomic::{AtomicBool, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
         Arc,
     },
     thread,
-    time::{Duration, Instant},
 };
 
 case!(
@@ -67,6 +69,43 @@ case!(
 );
 
 case!(
+    /// A reader lost during a synchronous file write fails that write only; the next publishes.
+    keeper_snapshot_cache_retries_a_file_write_after_a_lost_reader,
+    |f| {
+        f.start(0.0);
+        f.seed(false);
+        f.sql("UPDATE items SET state='done' WHERE key='demo:TASK'");
+        f.sql(INSTALL);
+        let armed = Arc::new(AtomicBool::new(false));
+        Python::attach(|py| lose_session_at(py, "FROM keeper_deployment", Arc::clone(&armed)))
+            .unwrap();
+        f.sql("UPDATE keeper_deployment SET disposition='deployed' WHERE key='demo:TASK'");
+        armed.store(true, Relaxed);
+        // The reaper writes the file itself when its reap revision moves.
+        f.server(|server| server.getattr("store")?.setattr("_reap_revision", 1000));
+        let fatal = |f: &Fixture| {
+            f.server(|server| server.getattr("fatal_reason")?.extract::<Option<String>>())
+        };
+        // The startup file predates the items.
+        let published = |f: &Fixture| {
+            let file: Value = serde_json::from_slice(&f.pair().0).unwrap();
+            file["items"].as_array().unwrap().iter().any(|item| {
+                item["key"] == "demo:TASK" && item["deployment"]["disposition"] == "deployed"
+            })
+        };
+        until(|| (!armed.load(Relaxed) && (published(f) || fatal(f).is_some())).then_some(()));
+        assert_eq!(fatal(f), None, "a lost reader session shut Keeper down");
+        assert!(f
+            .journal
+            .text()
+            .contains("snapshot_file_timing outcome=error"));
+        f.verify().unwrap();
+        assert_eq!(f.get("snapshot", "reader").status, 200);
+        assert_eq!(f.stop(), Some(0));
+    }
+);
+
+case!(
     /// A delayed file writer neither replaces newer deployment rows nor drops its later read.
     keeper_snapshot_cache_orders_writers_by_their_ticket,
     |f| {
@@ -98,14 +137,14 @@ case!(
         // Delayed between its ticket and its read.
         let reads = Arc::new(Hook::default());
         f.server(|server| reads.install(server, "read_store"));
+        let arrivals = Arc::new(AtomicUsize::new(0));
+        f.server(|server| count_capture_arrivals(server, Arc::clone(&arrivals)));
         let gate = reads.pause();
         let first = writer(f);
         gate.reached();
         let second = writer(f);
-        let end = Instant::now() + Duration::from_secs(2);
-        while !second.is_finished() && Instant::now() < end {
-            thread::sleep(Duration::from_millis(5));
-        }
+        // Either it now waits for the capture lock, or nothing held it back and it has published.
+        until(|| (arrivals.load(Relaxed) == 2 || second.is_finished()).then_some(()));
         set(f, "pending");
         drop(gate);
         first.join().unwrap();
@@ -136,6 +175,29 @@ fn paired_writers(f: &Fixture) -> [Client; 4] {
         }
     }
     panic!("other sessions kept taking transaction ids");
+}
+
+/// Count every writer that reaches the publication's capture lock, then take the real lock.
+fn count_capture_arrivals(server: &Bound<'_, PyAny>, arrivals: Arc<AtomicUsize>) -> PyResult<()> {
+    let py = server.py();
+    let publication = server.getattr("snapshot_publication")?;
+    let lock = publication.getattr("capture")?.unbind();
+    let held = lock.clone_ref(py);
+    let enter = PyCFunction::new_closure(py, None, None, move |args, _| {
+        arrivals.fetch_add(1, Relaxed);
+        lock.bind(args.py()).call_method0("acquire").map(drop)
+    })?;
+    let exit = PyCFunction::new_closure(py, None, None, move |args, _| {
+        held.bind(args.py()).call_method0("release").map(drop)
+    })?;
+    let methods = PyDict::new(py);
+    methods.set_item("__enter__", enter)?;
+    methods.set_item("__exit__", exit)?;
+    let counted = py
+        .import("types")?
+        .getattr("SimpleNamespace")?
+        .call((), Some(&methods))?;
+    publication.setattr("capture", counted)
 }
 
 /// Lose the database session at the next statement that contains `marker`.

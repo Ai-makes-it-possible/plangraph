@@ -90,20 +90,23 @@ impl<'py> Exception<'py> {
         }
     }
 
-    /// Report an isolated session loss using the same diagnostic as committed reads.
-    pub(super) fn report_reader_loss(&self, handler: &Object<'py>) -> Result<bool> {
+    /// Tell a lost database session from every other failure.
+    pub(super) fn connection_lost(&self, py: &'py Python) -> Result<bool> {
         let Self::Python(_, value) = self else {
             return Ok(false);
         };
-        let py = handler.python;
         let lost = py
             .module("plangraph.keeper.errors")?
             .attr("ConnectionLost")?;
-        let reader_lost = py
-            .module("builtins")?
+        py.module("builtins")?
             .method("isinstance", &[value, &lost])?
-            .truth()?;
-        if reader_lost {
+            .truth()
+    }
+
+    /// Report an isolated session loss using the same diagnostic as committed reads.
+    pub(super) fn report_reader_loss(&self, handler: &Object<'py>) -> Result<bool> {
+        let reader_lost = self.connection_lost(handler.python)?;
+        if let (true, Self::Python(_, value)) = (reader_lost, self) {
             handler.method("_fail_line", &[value])?;
         }
         Ok(reader_lost)

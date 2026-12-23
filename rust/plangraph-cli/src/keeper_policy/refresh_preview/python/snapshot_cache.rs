@@ -355,12 +355,17 @@ unsafe extern "C" fn write(original: Raw, args: Raw) -> Raw {
                             publication.method("reserve", &[])
                         })?;
                         loop {
-                            match committed(py, &server, None, None, &mut costs)? {
-                                Resolution::Ready(artifact) => break Ok((ticket, artifact)),
-                                Resolution::Retry => continue,
-                                Resolution::Unavailable => {
+                            match committed(py, &server, None, None, &mut costs) {
+                                Ok(Resolution::Ready(artifact)) => break Ok((ticket, artifact)),
+                                Ok(Resolution::Retry) => continue,
+                                Ok(Resolution::Unavailable) => {
                                     break Err("snapshot generation unavailable".into())
                                 }
+                                // The reaper stops Keeper on ConnectionLost, which means the writer.
+                                Err(error) if error.connection_lost(py)? => {
+                                    break Err("snapshot reader session lost".into())
+                                }
+                                Err(error) => break Err(error),
                             }
                         }
                     })())

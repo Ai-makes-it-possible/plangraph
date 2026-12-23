@@ -306,7 +306,8 @@ The new records contain fixed labels and numeric fields. Skipped work
 contributes zero. The existing writer and request timings still attribute
 capture, encoding, signing and file replacement when those steps run.
 An isolated snapshot reader that loses its database session returns 503
-and records the usual request failure line.
+and records the usual request failure line. On a file write it fails only
+that attempt: Keeper stays up and the write is tried again.
 For the controller rollout retain at least 65 minutes and
 232 authenticated calls. Include misses, filtered calls, failures, timeouts
 and workstation fallbacks. Require all-request p95 below 2,000 ms and no
