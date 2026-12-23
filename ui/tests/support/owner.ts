@@ -46,8 +46,26 @@ function severalAllowed(item: Record<string, unknown>) {
   return found.length === 1 && found[0] === "Several answers: yes"
 }
 
+/** JSON with the names of every object in order, as the service sorts them before its digest. */
+const sorted = (value: unknown): string =>
+  Array.isArray(value)
+    ? `[${value.map(sorted).join(",")}]`
+    : value && typeof value === "object"
+      ? `{${Object.keys(value).sort().map((name) => `${JSON.stringify(name)}:${sorted((value as Record<string, unknown>)[name])}`).join(",")}}`
+      : (JSON.stringify(value) ?? "null")
+
+/** What the service keeps of the item an answer is given to: its epoch and the parts of its digest. */
+const given = (item: Record<string, unknown>) => sorted([item.epoch ?? 0, item.title ?? null, item.description ?? null, item.choices ?? null, severalAllowed(item)])
+
+/** The words the service stores for the chosen options. */
+function labelsOf(item: Record<string, unknown> | undefined, options: string[]) {
+  const offered = ((item?.choices ?? {}) as { options?: { id: string; label: string }[] }).options ?? []
+  return options.map((id) => offered.find((o) => o.id === id)?.label ?? (id === "done" ? "Done" : ""))
+}
+
 export interface StoredAnswer {
   options: string[]
+  labels: string[]
   text: string
   login: string
   at: string
@@ -62,8 +80,10 @@ export class Stub {
   login = LOGIN
   order: { order: string[]; login: string | null; at: string | null; seq: number } = { order: START_ORDER, login: null, at: null, seq: 0 }
   answers: Record<string, StoredAnswer> = {}
-  /** The digest of the question each answer was given to, by its number. */
+  /** What each answer was given to, by its number. */
   private asked = new Map<number, string>()
+  /** A service of before the words: it names no labels, and no `item_changed` on a 409. */
+  older = false
   /** The items as the keeper holds them now; an answer is checked against them. */
   items: FixtureItem[] = []
   /** Every write as it arrived. */
@@ -107,23 +127,34 @@ export class Stub {
     return this.order.seq
   }
   answerElsewhere(key: string, options: string[], text = "", over: Partial<StoredAnswer> = {}) {
-    const answer = { options, text, login: this.login, at: AT, seq: ++this.seq, to: "desk", delivery: "unconfirmed" as const, item_changed: false, ...over }
-    this.answers[key] = answer
     const item = this.items.find((i) => i.key === key)
-    if (item) this.asked.set(answer.seq, digestOf(item))
+    const answer = { options, labels: labelsOf(item, options), text, login: this.login, at: AT, seq: ++this.seq, to: "desk", delivery: "unconfirmed" as const, item_changed: false, ...over }
+    this.answers[key] = answer
+    if (item) this.asked.set(answer.seq, given(item))
     return answer
+  }
+
+  /** By the rule of the service: another epoch or digest, or no item any more. */
+  changed(key: string) {
+    const answer = this.answers[key]!
+    const item = this.items.find((i) => i.key === key)
+    const then = this.asked.get(answer.seq)
+    return answer.item_changed || !item || (then !== undefined && given(item) !== then)
+  }
+
+  /** The words of an answer as this service sends them; an older one has none. */
+  private words({ options, labels, text }: StoredAnswer) {
+    return this.older ? { options, text } : { options, labels, text }
   }
 
   private state(): Sent {
     // Another login than the owner's gets the same fields, all empty.
     if (!this.canWrite) return say("state_guest", { login: this.login })
     const { login, order } = this
-    // As the service says it: the item differs from the one the answer was given to.
     const answers = Object.fromEntries(
       Object.entries(this.answers).map(([key, answer]) => {
-        const item = this.items.find((i) => i.key === key)
-        const then = this.asked.get(answer.seq)
-        return [key, { ...answer, item_changed: answer.item_changed || (!!item && !!then && digestOf(item) !== then) }]
+        const { labels, ...rest } = answer
+        return [key, { ...rest, ...(!this.older && { labels }), item_changed: this.changed(key) }]
       }),
     )
     return say("state_saved", { login, answers, order, can_undo: this.previous !== null })
@@ -160,8 +191,10 @@ export class Stub {
     if (path === "answer") {
       const answer = this.answers[key]
       if (!answer) return say("conflict_none")
-      const { options, text, login, at, seq, to, delivery } = answer
-      return say("conflict_answer", { value: { options, text }, login, at, seq, to, delivery })
+      const { login, at, seq, to, delivery } = answer
+      const [status, body] = say("conflict_answer", { value: this.words(answer), login, at, seq, to, delivery, item_changed: this.changed(key) })
+      if (this.older) delete (body as Record<string, unknown>).item_changed
+      return [status, body]
     }
     const { order, login, at, seq } = this.order
     return seq ? say("conflict_order", { value: order, login, at, seq }) : say("conflict_none")
@@ -192,8 +225,7 @@ export class Stub {
     let result: Sent
     if (path === "answer") {
       const answer = this.answerElsewhere(key, body.options as string[], String(body.text), { login })
-      const value = { options: answer.options, text: answer.text }
-      result = say("saved_answer", { value, login, at: AT, seq: this.seq, to: answer.to })
+      result = say("saved_answer", { value: this.words(answer), login, at: AT, seq: this.seq, to: answer.to })
     } else {
       const next = path === "order" ? (body.order as string[]) : this.previous!
       this.saveElsewhere(next, login)

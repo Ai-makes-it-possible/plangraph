@@ -22,11 +22,17 @@ export interface Draft {
   unsure: boolean
   /** The description on the page when "Save" was pressed. */
   description: string
-  /** The description on the page when the draft was begun. */
-  begun: string
+  /** The description on the page when the draft was begun; null where that is not kept. */
+  begun: string | null
   /** The service has said that the question changed; kept until a save is confirmed or the draft is dropped. */
   /** `differed`: a change brought another description. `hadText`: one so replaced had text of its own. */
   changed: { differed: boolean; hadText: boolean } | null
+}
+
+/** How the question differs from the one the draft was begun with, by the service's word or the text on the page. */
+export function changeOf(draft: Draft | undefined, description: string): Draft["changed"] {
+  if (!draft || draft.begun === null || draft.begun === description) return draft?.changed ?? null
+  return { differed: true, hadText: !!draft.changed?.hadText || decisionParts(draft.begun).body !== "" }
 }
 
 export type AnswerStatus =
@@ -69,7 +75,7 @@ function readDraft(slot: string): Draft | null {
     request,
     unsure: value.unsure === true,
     description: String(value.description ?? ""),
-    begun: String(value.begun ?? ""),
+    begun: typeof value.begun === "string" ? value.begun : null,
     changed: isRaw(value.changed) ? { differed: value.changed.differed === true, hadText: value.changed.hadText === true } : null,
   }
 }
@@ -145,8 +151,8 @@ export function useAnswers(owner: Owner, learn: (key: string, question: Raw) => 
     // The draft may have changed, when its viewer left and came back meanwhile.
     if (held.current.drafts.get(own)?.request?.request_id !== request.request_id) return mark(now, null)
     if (outcome.kind === "saved") {
-      const { login, at, seq, to, delivery } = outcome
-      const answer = { options: request.options, text: request.text, login, at, seq, to, delivery, itemChanged: false }
+      const { login, at, seq, to, delivery, labels } = outcome
+      const answer = { options: request.options, labels, text: request.text, login, at, seq, to, delivery, itemChanged: false }
       service.note((state) => noteAnswer(state, key, answer))
       put(own, null)
       mark(now, null)
@@ -154,9 +160,9 @@ export function useAnswers(owner: Owner, learn: (key: string, question: Raw) => 
     } else if (outcome.kind === "conflict") {
       const held = outcome.inEffect
       if (held?.login && held.at && held.seq !== request.replaces) {
-        const { login, at, seq, to, delivery } = held
+        const { login, at, seq, to, delivery, itemChanged } = held
         const value = raw(held.value)
-        const newer = { options: strings(value.options), text: String(value.text ?? ""), login, at, seq, to, delivery, itemChanged: false }
+        const newer = { options: strings(value.options), labels: strings(value.labels), text: String(value.text ?? ""), login, at, seq, to, delivery, itemChanged }
         service.note((state) => noteAnswer(state, key, newer))
         put(own, { ...sent, unsure: false })
         return mark(now, { kind: "conflict", answer: newer })
@@ -166,7 +172,8 @@ export function useAnswers(owner: Owner, learn: (key: string, question: Raw) => 
     } else if (outcome.kind === "changed") {
       learn(key, outcome.question)
       service.note((state) => noteChanged(state, key))
-      void read()
+      // The reply shows that he may write; a read that fails now says nothing against it.
+      void read(true)
       const differs = (str(outcome.question.description) ?? "") !== sent.description
       // A later change adds to what earlier ones told and takes nothing away.
       const changed = {

@@ -8,6 +8,8 @@ export type Delivery = "confirmed" | "unconfirmed"
 
 export interface Answer {
   options: string[]
+  /** The words of the chosen options as the service stored them; none for an older answer or service. */
+  labels: string[]
   text: string
   login: string
   at: string
@@ -18,6 +20,10 @@ export interface Answer {
   /** The item changed after this answer was given. */
   itemChanged: boolean
 }
+
+/** What he answered, in the words stored with it; without them a choice is named by its id. */
+export const hisWords = ({ options, labels, text }: Pick<Answer, "options" | "labels" | "text">) =>
+  [options.map((id, i) => labels[i] || id).join(", "), text].filter(Boolean).join("; ")
 
 export interface Order {
   order: string[]
@@ -54,7 +60,7 @@ export function readState(value: unknown): OwnerState {
     const a = raw(entry)
     const [login, at, seq] = [str(a.login), str(a.at), num(a.seq)]
     if (!login || !at || seq === null) return []
-    const answer = { options: strings(a.options), text: typeof a.text === "string" ? a.text : "", login, at, seq }
+    const answer = { options: strings(a.options), labels: strings(a.labels), text: typeof a.text === "string" ? a.text : "", login, at, seq }
     return [[key, { ...answer, to: str(a.to), delivery: delivery(a.delivery), itemChanged: a.item_changed === true }]]
   })
   return {
@@ -131,10 +137,12 @@ export interface InEffect {
   seq: number
   to: string | null
   delivery: Delivery
+  /** For an answer: the item changed after it. False where the reply does not say. */
+  itemChanged: boolean
 }
 
 export type Outcome =
-  | { kind: "saved"; login: string; at: string; seq: number; to: string | null; delivery: Delivery }
+  | { kind: "saved"; login: string; at: string; seq: number; to: string | null; delivery: Delivery; labels: string[] }
   | { kind: "refused"; reason: string }
   /** Something else is in effect by now; the state says what. */
   | { kind: "conflict"; reason: string; inEffect?: InEffect }
@@ -162,7 +170,8 @@ const UNKNOWN: Outcome = { kind: "unknown" }
 function inEffect(reply: Record<string, unknown>): InEffect | undefined {
   const seq = num(reply.seq)
   if (seq === null) return undefined
-  return { value: reply.value, login: str(reply.login), at: str(reply.at), seq, to: str(reply.to), delivery: delivery(reply.delivery) }
+  const itemChanged = reply.item_changed === true
+  return { value: reply.value, login: str(reply.login), at: str(reply.at), seq, to: str(reply.to), delivery: delivery(reply.delivery), itemChanged }
 }
 
 async function once(path: string, body: string, get: Get, unsure: boolean, onShut?: () => void): Promise<Outcome> {
@@ -179,7 +188,8 @@ async function once(path: string, body: string, get: Get, unsure: boolean, onShu
   const reply = raw(await response.json().catch(() => null))
   if (response.ok && reply.saved === true) {
     const [login, at, seq] = [str(reply.login), str(reply.at), num(reply.seq)]
-    return login && at && seq !== null ? { kind: "saved", login, at, seq, to: str(reply.to), delivery: delivery(reply.delivery) } : UNKNOWN
+    const labels = strings(raw(reply.value).labels)
+    return login && at && seq !== null ? { kind: "saved", login, at, seq, to: str(reply.to), delivery: delivery(reply.delivery), labels } : UNKNOWN
   }
   // After an unknown outcome only the service, which says `saved`, can tell that nothing was saved.
   // A login that is not admitted any more is told nothing about the earlier attempt.

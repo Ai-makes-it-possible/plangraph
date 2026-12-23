@@ -44,8 +44,11 @@ export interface Owner {
   canWrite: boolean
   /** Typing is possible: the viewer is known and may write. */
   mayType: boolean
-  /** Reads anew; the state then held, or null when the read failed. */
-  read: () => Promise<OwnerState | null>
+  /**
+   * Reads anew; the state then held, or null when the read failed. `afterReply`: the service has just
+   * answered a write, so only a refusal of the login counts against saving.
+   */
+  read: (afterReply?: boolean) => Promise<OwnerState | null>
   /** Stops the reads by time while something is being edited, as long as saving is possible. */
   hold: (on: boolean) => void
   service: () => Service
@@ -74,13 +77,14 @@ export function useOwner(): Owner {
     [session],
   )
 
-  const read = useCallback(async () => {
+  const read = useCallback(async (afterReply = false) => {
     const mine = ++started.current
     const at = Date.now()
     const result = await loadOwnerState()
     // A read that started before the one already shown says nothing new.
     if (mine < applied.current) return result.ok ? session.state : null
     applied.current = mine
+    if (afterReply && !result.ok && result.reason !== "refused") return null
     if (result.ok) session.read(result.data)
     else if (result.reason === "refused") session.end(session.viewer.n)
     writable.current = result.ok && result.data.canWrite
