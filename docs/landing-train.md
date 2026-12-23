@@ -120,6 +120,8 @@ The command prints `deploy: unit@host, ...` for
 the GO-REQ (only passing targets) and one `blocker` line per refused target; `--blockers-out` writes a
 `pg define` file with a blocker item for each. When a train raises the keeper Postgres schema version (`schema_pg.py MIGRATIONS`), the line also carries `MIGRATION <version>` and `keeper deploy: plangraph keeper-restart CHECKOUT KEEPER_CONFIG MIGRATION_DSN_FILE, never a plain restart`, computed by the shared AST reader (`schema_pg.registry_version`) via `plangraph land-train keeper-schema`.
 
+Joined regression, replay and entry selector commands run at [build priority](operations/run-priority.md).
+
 The WSL cache guard system family also requires a root-owned, non-symlink
 executable without group or other write permission and a positive memory floor.
 Its service and timer names select the same read-only prerequisite check. The

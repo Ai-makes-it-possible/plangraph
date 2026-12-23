@@ -124,7 +124,7 @@ pub(super) fn probe_command(command: &mut Command, timeout: Duration) -> Result<
 /// The cgroup v2 line prefix of /proc/<pid>/cgroup ("0", then two colons),
 /// spelled in parts so the public-repo scrub does not read it as an IPv6
 /// address.
-pub(crate) const CGROUP_V2_PREFIX: &str = concat!("0:", ":");
+pub const CGROUP_V2_PREFIX: &str = concat!("0:", ":");
 
 pub fn parse_cgroup_path(text: &str, unit: &str) -> Option<PathBuf> {
     text.lines()
@@ -216,6 +216,7 @@ pub fn launch(
     unsafe {
         cmd.pre_exec(|| super::oom::adjust(c"/proc/self/oom_score_adj"));
     }
+    crate::priority::apply(&mut cmd, limits.class);
     let mut child = spawn_retrying(|| cmd.spawn())?;
     let pid = child.id();
     let start_time = proc_start_time(&roots.proc, pid);
@@ -355,7 +356,7 @@ impl RunGroup for UnixGroup {
 
 /// Unlike slot liveness's current flat-scope assumption, stopping must include
 /// nested cgroups and must not mistake an unreadable subtree for emptiness.
-fn scope_members(dir: &Path) -> io::Result<Vec<u32>> {
+pub fn scope_members(dir: &Path) -> io::Result<Vec<u32>> {
     let text = match fs::read_to_string(dir.join("cgroup.procs")) {
         Ok(text) => text,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(vec![]),

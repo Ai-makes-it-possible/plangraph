@@ -57,6 +57,8 @@ Site profiles can put project IDs and independent limits in
 `[project_writer_places]`. The default table is empty. Runs are matched from
 their checkout name or item-key project, and a listed project's writers use
 its own places. Review and research runs consume no native writer places.
+A writer place does not raise a run's priority: a placed run starts below the
+host's own work ([priority of fleet work](operations/run-priority.md)).
 
 If placement runs out of writer places, the capacity queue publishes
 `reason=no_writer_place` and `queue_position`. The supervisor rechecks admission

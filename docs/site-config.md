@@ -211,7 +211,7 @@ a trusted absolute executable outside the checkout. The gate runs in a separate
 jail against the checked head. `writer_home` identifies a dedicated Codex
 directory with the approved provider's credentials and settings. Configure the
 same profile on the dispatch and target hosts. The target refuses a lab request
-when its local profile is disabled.
+when its local profile is disabled. The held-out gate runs at [build priority](operations/run-priority.md).
 Lab turns receive the writer's Cargo settings, admitted item keys and scrub-word
 path through the jail's environment.
 The jail also passes `PG_WRITER_LANGUAGE_BASE`, the pinned comparison base for

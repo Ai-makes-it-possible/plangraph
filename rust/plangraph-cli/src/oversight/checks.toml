@@ -401,3 +401,12 @@ hosts = ["keeper", "worker", "wsl"]
 dedup = "feeder.shadow:<host>:<subject>"
 to = ["overseer"]
 limit = 2
+
+[[check]]
+id = "run.priority"
+signal = "processes of running runs above agent priority"
+algorithm = "threshold"
+period = 300
+hosts = ["all"]
+dedup = "run.priority:<host>:<subject>"
+to = ["overseer"]

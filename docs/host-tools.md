@@ -614,6 +614,9 @@ time. For long active waits it includes the waiting runs, lock holders and
 available local CPU, RAM and disk readings. Queue reads expire inactive
 records after seven days and preserve usable samples alongside unreadable rows.
 
+The `run.priority` oversight check lists processes of running runs above agent priority
+([run priority](operations/run-priority.md)).
+
 The scheduled oversight observer runs independently of the Keeper service
 check. Friction sources have independent deadlines and an unreadable source
 adds a blind report alongside the available evidence. A missing tracking
