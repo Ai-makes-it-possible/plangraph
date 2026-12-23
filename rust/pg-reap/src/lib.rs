@@ -217,6 +217,35 @@ pub fn classify_with_clean_age(
     }
 }
 
+/// The approval reason of a worktree whose work failed or was given up before it was merged.
+pub const ABANDONED_RULE: &str = "abandoned-clean-older-than-7d";
+
+/// The approved reaper's rules: the shared ones, and one more for a checkout whose work failed or
+/// was given up (`failed`) and is not merged. It goes only when nothing holds it, its commit is on
+/// a remote, it is clean and it is old enough.
+pub fn classify_reap_worktree(
+    w: &Worktree,
+    f: &Facts,
+    inventory: &[Worktree],
+    clean_old_enough: bool,
+) -> Classification {
+    if !f.failed || f.merged_into_main || live_protection(w, f, inventory).is_some() {
+        return classify_with_clean_age(w, f, inventory, clean_old_enough);
+    }
+    match (f.pushed, f.clean, clean_old_enough) {
+        (false, ..) => Classification::Protected {
+            reason: "unpushed-commits",
+        },
+        (_, false, _) => Classification::Protected { reason: "dirty" },
+        (.., false) => Classification::Protected {
+            reason: "idle-below-clean-threshold",
+        },
+        _ => Classification::Eligible {
+            rule: ABANDONED_RULE,
+        },
+    }
+}
+
 fn tsv(s: &str) -> String {
     s.replace('\\', "\\\\")
         .replace('\t', "\\t")

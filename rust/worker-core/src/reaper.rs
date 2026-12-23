@@ -2,12 +2,12 @@
 use crate::{
     disk_hygiene::git,
     merged_sweep::{self, Options},
-    reap_journal::{self, private_directory, Approval, Receipt, Row, RETENTION},
+    reap_journal::{self, private_directory, Approval, Receipt, Row},
     sweep_facts::{self, Protection, Pull},
 };
-use pg_reap::{Classification, Worktree};
+use pg_reap::{Worktree, ABANDONED_RULE};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
     fs, io,
     path::{Path, PathBuf},
@@ -15,6 +15,9 @@ use std::{
     rc::Rc,
     time::{Duration, SystemTime},
 };
+
+#[path = "reap_worktree_policy.rs"]
+mod policy;
 
 /// The approved plan contains only the JSON rows printed for eligible entries.
 pub fn run(options: &Options<'_>, approval: Option<(&str, &str)>) -> io::Result<String> {
@@ -145,6 +148,8 @@ fn run_using(
         private_directory(&quarantine)?;
     }
     let inventory = merged_sweep::inventory(&repo)?;
+    // Heads of open pull requests that origin did not serve in this run.
+    let mut unfetched = BTreeSet::new();
     let mut report = protected_storage(&roots, &inventory);
     for tree in &inventory {
         let path = Path::new(&tree.path);
@@ -159,29 +164,57 @@ fn run_using(
                 .map_or(path, |(_, r)| r.row.original.as_path());
             crate::cleanup_policy::Policy::load()?.check(original, Some(&repo))?;
             crate::sweep_runs::check_original(options.state, original)?;
-            let branch = tree.branch.as_deref().unwrap_or(&tree.head);
             reap_journal::directory(path)?;
             reap_journal::check_mounts(path)?;
             if !sweep_facts::clean_status(path)? {
                 return Err(io::Error::other("dirty"));
             }
-            if staged.is_none() && !old_enough(tree, SystemTime::now())? {
+            if staged.is_none() && !policy::old_enough(tree, SystemTime::now())? {
                 return Err(io::Error::other("idle-below-clean-threshold"));
             }
-            if approval.is_none() {
-                let (protection, pulls) = authority(options, branch)?;
-                check(options, tree, &inventory, original, &protection, &pulls)?;
-                return Ok(serde_json::to_string(&Row::new(
-                    &repo, path, original, tree,
-                )?)?);
+            let mut row = Row::new(&repo, path, original, tree)?;
+            // A quarantined row keeps the reason it was approved under.
+            match &staged {
+                Some((_, receipt)) => row.reason.clone_from(&receipt.row.reason),
+                None => {
+                    if let Some(reason) = policy::unmerged_reason(&repo, &tree.head)? {
+                        row.reason = reason.into();
+                    }
+                }
             }
-            let row = Row::new(&repo, path, original, tree)?;
+            let abandoned = row.reason == ABANDONED_RULE;
+            // A report offers no move that a bad archive ref would refuse.
+            let kept = |head: &str| match &staged {
+                Some(_) if abandoned => policy::verify_archive(&repo, head),
+                None if abandoned => policy::archived(&repo, head).map(drop),
+                _ => Ok(()),
+            };
+            if approval.is_none() {
+                policy::judge(
+                    &mut authority,
+                    options,
+                    tree,
+                    &inventory,
+                    original,
+                    &row.reason,
+                    &mut unfetched,
+                )?;
+                kept(&row.head)?;
+                return Ok(serde_json::to_string(&row)?);
+            }
             let approval = approval
                 .as_ref()
                 .filter(|plan| plan.rows.contains(&row))
                 .ok_or_else(|| io::Error::other("outside approved plan"))?;
-            let (protection, pulls) = authority(options, branch)?;
-            check(options, tree, &inventory, original, &protection, &pulls)?;
+            policy::judge(
+                &mut authority,
+                options,
+                tree,
+                &inventory,
+                original,
+                &row.reason,
+                &mut unfetched,
+            )?;
             let _legacy = legacy_attempt_lock(original)?;
             let _creation = crate::worktree::mutation_lock(&repo).map_err(io::Error::other)?;
             let fresh = merged_sweep::inventory(&repo)?;
@@ -191,12 +224,31 @@ fn run_using(
                 .ok_or_else(|| io::Error::other("worktree changed after approval"))?;
             crate::cleanup_policy::Policy::load()?.check(original, Some(&repo))?;
             crate::sweep_runs::check_original(options.state, original)?;
-            let (protection, pulls) = authority(options, branch)?;
-            check(options, current, &fresh, original, &protection, &pulls)?;
-            if let Some((slot, _)) = staged.as_ref() {
+            policy::judge(
+                &mut authority,
+                options,
+                current,
+                &fresh,
+                original,
+                &row.reason,
+                &mut unfetched,
+            )?;
+            if let Some((slot, receipt)) = staged.as_ref() {
+                // Deleting is its own decision: the approval that moved the checkout is spent.
+                if receipt.approval == approval.id {
+                    return Err(io::Error::other("deletion-needs-a-new-approval"));
+                }
                 reap_journal::verify_restore_objects(&repo, &row.head, None)?;
-                let (protection, pulls) = authority(options, branch)?;
-                check(options, current, &fresh, original, &protection, &pulls)?;
+                policy::judge(
+                    &mut authority,
+                    options,
+                    current,
+                    &fresh,
+                    original,
+                    &row.reason,
+                    &mut unfetched,
+                )?;
+                kept(&row.head)?;
                 merged_sweep::verify_checkout(current)?;
                 reap_journal::delete(options.state, slot, approval.id, &row, || {
                     crate::cleanup_policy::remove(
@@ -209,6 +261,9 @@ fn run_using(
                 })
             } else {
                 merged_sweep::verify_checkout(current)?;
+                if abandoned {
+                    policy::archive(&repo, &row.head)?;
+                }
                 reap_journal::stage(options.state, &quarantine, approval.id, &row, |dest| {
                     let dest = dest
                         .to_str()
@@ -321,59 +376,6 @@ fn protected_storage(roots: &[PathBuf], inventory: &[Worktree]) -> String {
         .unwrap();
     }
     report
-}
-
-fn check(
-    options: &Options<'_>,
-    tree: &Worktree,
-    inventory: &[Worktree],
-    original: &Path,
-    protection: &Protection,
-    pulls: &[Pull],
-) -> io::Result<()> {
-    let path = Path::new(&tree.path);
-    reap_journal::directory(path)?;
-    reap_journal::check_mounts(path)?;
-    let now = SystemTime::now();
-    let facts = sweep_facts::facts(options.repo, tree, protection, pulls, now)?;
-    if !facts.clean {
-        return Err(io::Error::other("dirty"));
-    }
-    if Path::new(&tree.path) != original {
-        let overlaps = |p: &Path| p.starts_with(original) || original.starts_with(p);
-        if !matches!(original.symlink_metadata(), Err(e) if e.kind() == io::ErrorKind::NotFound)
-            || protection.guards.protects(original)
-            || protection.claims.paths.iter().any(|p| overlaps(p))
-            || protection.units.iter().any(|p| overlaps(p))
-            || protection.unit_refs.iter().any(|r| overlaps(&r.path))
-            || protection.cwds.iter().any(|p| p.starts_with(original))
-        {
-            return Err(io::Error::other("original path is in use"));
-        }
-    }
-    match pg_reap::classify_with_clean_age(
-        tree,
-        &facts,
-        inventory,
-        original != Path::new(&tree.path) || old_enough(tree, now)?,
-    ) {
-        // Ownership no longer counts an ancestor run, but moving a checkout under one would
-        // leave a quarantine the broad deletion guard refuses until that run ends.
-        Classification::Eligible { .. }
-            if protection.guards.protects(original)
-                || original
-                    .canonicalize()
-                    .is_ok_and(|path| protection.guards.protects(&path)) =>
-        {
-            Err(io::Error::other("original path is in use"))
-        }
-        Classification::Eligible { .. } => Ok(()),
-        Classification::Protected { reason } => Err(io::Error::other(reason)),
-    }
-}
-
-fn old_enough(tree: &Worktree, now: SystemTime) -> io::Result<bool> {
-    Ok(sweep_facts::idle_minutes(tree, now)? > RETENTION.as_secs() / 60)
 }
 
 fn receipt(

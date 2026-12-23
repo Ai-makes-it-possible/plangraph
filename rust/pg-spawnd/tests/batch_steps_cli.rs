@@ -1,6 +1,8 @@
 #![cfg(target_os = "linux")]
 
 mod batch_steps_cli_fixture;
+#[path = "batch_steps_cli_fixture/work_root.rs"]
+mod work_root;
 
 use batch_steps_cli_fixture::{Fixture, BASE, ITEMS};
 use serde_json::json;

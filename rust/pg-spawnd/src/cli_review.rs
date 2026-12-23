@@ -386,6 +386,10 @@ pub(crate) fn finish(record: &mut RunRecord, status: Status, leg: &Value, card: 
 #[cfg(test)]
 #[path = "cli_review_isolation_tests.rs"]
 mod isolation_tests;
+
+#[cfg(test)]
+#[path = "cli_review_root_tests.rs"]
+mod root_tests;
 #[cfg(test)]
 #[path = "cli_review_tests.rs"]
 mod tests;

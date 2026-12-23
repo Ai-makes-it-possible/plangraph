@@ -86,7 +86,8 @@ case "$1 $2" in
       shift
     done
     safe="$(echo "$name" | tr / _)"
-    if [ "$state" = all ]; then
+    if [ "$state" = merged ]; then cat "$d/merged.json" 2>/dev/null || echo '[]'
+    elif [ "$state" = all ]; then
       echo read >> "$d/history-reads"
       out=""
       for f in "$d"/history-*.json; do
