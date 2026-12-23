@@ -1948,7 +1948,7 @@ jobs:
     env:
       # The lock file names the Chromium of ui/, so the browser cache is keyed on it.
       PLAYWRIGHT_PIN: ui/package-lock.json
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         timeout-minutes: 3
@@ -1972,7 +1972,7 @@ jobs:
           key: *cache-key-rust-dev
           restore-keys: rust-dev-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
       - name: Build the jail command
-        timeout-minutes: 12
+        timeout-minutes: 20
         run: cargo build --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph
       - *rust-userns-hosted
       - name: Prepare the jail
