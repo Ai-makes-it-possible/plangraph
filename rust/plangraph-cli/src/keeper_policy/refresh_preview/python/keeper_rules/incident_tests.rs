@@ -3,8 +3,9 @@ use super::super::batch::{invoke, method};
 use super::super::spec_prerequisites::kw_method;
 use super::fixture::{lost_call, Fixture};
 use super::{MethodDef, Raw};
-use crate::keeper_policy::refresh_preview::daemon::test_support::{
-    interpreter_for, interpreter_with,
+use crate::keeper_policy::refresh_preview::daemon::{
+    serve,
+    test_support::{interpreter_for, interpreter_with},
 };
 use crate::runner::download::sha256_bytes;
 use serde_json::{json, Value};
@@ -610,4 +611,43 @@ fn the_daemon_binds_the_rules_before_it_serves() {
     daemon.set("run", &run).unwrap();
     let settings = py.dict().unwrap();
     assert_eq!(py.run_daemon(&settings, &settings), Ok(0));
+}
+
+/// Start through the production entry point: a server started without the rules fails here.
+#[test]
+fn serve_starts_the_server_with_the_rules_bound() {
+    use std::{io::Write, os::unix::fs::OpenOptionsExt};
+    let Some(py) = interpreter_with(
+        module_path!(),
+        "serve_starts_the_server_with_the_rules_bound",
+        |child| {
+            child.env_remove("PG_DSN");
+            child.env_remove("PG_KEEPER_REQUIRE_DEPLOYMENT_SCHEMA");
+        },
+    ) else {
+        return;
+    };
+    let daemon = py.module("plangraph.keeper.daemon").unwrap();
+    let none = py.module("builtins").unwrap().attr("None").unwrap();
+    let run = py.scoped_callable(&BOUND, &none).unwrap();
+    daemon.set("run", &run).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let config = root.path().join("keeper.json");
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&config)
+        .and_then(|mut file| file.write_all(b"{}"))
+        .unwrap();
+    let python = crate::test_python::command();
+    let args: Vec<String> = [
+        ("--config", config.as_path()),
+        ("--cursor-state", &root.path().join("cursor")),
+        ("--python", Path::new(python.get_program())),
+    ]
+    .into_iter()
+    .flat_map(|(flag, path)| [flag.to_owned(), path.to_str().unwrap().to_owned()])
+    .collect();
+    assert_eq!(serve(&args), 0);
 }
