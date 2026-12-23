@@ -52,6 +52,29 @@ GitHub merge groups outside the docs-only path select the full suite with
 requires a fresh, full-workspace selection. Rust tests replay a real Git diff
 to verify those outputs. See the [queue CI spec](specs/CI-RUNS-ONCE-PER-TREE.md).
 
+### Test-loss notice
+
+For a pull request against `main`, `plangraph ci select` prints on stderr one line per
+Rust test that the merge base of the event's base and head commits has and the head lacks:
+
+```text
+TEST-DROP rust/demo/tests/suite.rs::module::name dropped by <full commit id>
+```
+
+The commit is the last one on the head's history that removed the test, which can be a
+merge of `main` or a conflict resolution. A test keeps its identity when Git pairs its file
+with a renamed one; a test of the same name in another file does not replace it. Kept and
+restored tests print nothing. The names come from the reader behind
+`pg-spawnd test-inventory`, so a test a macro generates is not seen. When history or a
+needed file cannot be read, or the checkout is shallow, or there is more than one merge
+base, the notice is the single line `TEST-DROP unavailable: <reason>`.
+
+The notice changes neither the selection, the workflow outputs nor the exit code.
+`plangraph ci reuse-full` prints it too, after it has accepted a proof, when
+`GITHUB_EVENT_NAME` is `pull_request` and `GITHUB_BASE_REF` is `main`, because the workflow
+then ends before `select`. A run whose reused proof the workflow rejects later can print
+the notice twice.
+
 ### Docs-only workflow selection
 
 A nonempty PR or merge-group diff confined to `.md`, `.tsv` and `.card.yaml` under `docs/specs/` and direct Markdown
@@ -470,6 +493,64 @@ the tracked Rust counterparts declared in `rust/pg-policy/python-port-inventory.
 and the corresponding Python files still present at HEAD. Where the overlap covers one
 capability in a larger module or test file, finish migrating its other callers
 before deletion.
+
+### Parity table for deleted Python tests
+
+A commit that deletes a Python test case adds one row per case to
+`docs/test-parity/<ITEM-KEY>.tsv`, in that same commit. The range gate refuses the case
+otherwise, and the refusal names the commit, the file, the test and the case. The
+`Test-Removal` trailer is still required. The rule runs inside the `New code is Rust`
+check and the native writer commit hook, and is active when the range base carries
+`rust/pg-policy/src/python_ports/test_removal.rs`, so it starts with the pull request
+after the one that brought it. From then on a branch whose older commit deletes a test
+without a row is refused once it merges `main`: put the row into that commit.
+
+The file is UTF-8 with LF line ends. Its first line is the header, with one tab between
+the names:
+
+```text
+python_path	python_test	python_case	rust_path	rust_test	rust_case	decision	reason
+```
+
+- `python_test` is the function, with its classes: `TestBox::test_method`.
+- `python_case` is `-` for a test without parameters. Otherwise it is the zero-based row
+  index of every `parametrize` decorator, in source order from top to bottom (module and
+  class marks first), joined with dots: `0.1`. The refusal prints it.
+- `rust_path`, `rust_test` and `rust_case` name a Rust file, a `#[test]` function in it
+  (with its inline modules, `tests::refuses`) and one `// parity-case: <label>` comment
+  inside that function, beside the row or statement that asserts the same decision.
+- `decision` and `reason` say what the old case decided and on what grounds.
+- A case that cannot happen any more takes `UNREACHABLE`, `-` and `-` in the three Rust
+  fields and says why in `decision` and `reason`.
+
+A row is refused when the Rust test or its marker is missing at the deleting commit or at
+the range tip, when it names a case the commit does not delete, when it appears twice and
+when it is gone at the tip. A row added by a later commit does not count. A renamed test
+file keeps its cases as long as pytest still collects it under the new name. A merge owns
+what its resolution drops; a deletion one side already made stays with that side's commit.
+
+The gate reads Python without running it. It can list case lists written as lists or
+tuples, joined with `+`, named once in the module or an imported test module, or built by
+one comprehension without a condition over such a list. A case list from anything else (a
+function call, `sorted`, `range`, a file), a parametrized fixture and a
+`pytest_generate_tests` hook cannot be listed: deleting such a test is refused, with or
+without a row. A passing row is a checked reference, not a proof: the reviewer compares
+the old and the new assertions.
+
+`docs/test-parity/history/` records the two ports that showed the gap. The gate does not
+read it, its rows carry no `parity-case` marker (`rust_case` is `-`), and `GAP` in
+`rust_path`, valid only there, marks an assertion the port weakened.
+
+| File | Pull request | Base | Head | Cases |
+| --- | --- | --- | --- | --- |
+| `pr-1606.tsv` | #1606, offline merge gate | `7b6d3fa19d0a9f9359b06af3a2fb0238df1aee18` | `e723db97f9223a4cf43ff2f8511efe3983117705` | 60 functions, 308 cases |
+| `pr-1604.tsv` | #1604, Keeper message wait | `d328aed20348854d64b6652bd334877fe68eace4` | `501c99a6e302b37b124bd34d2365b195731492c9` | 1 function, 2 cases |
+
+An audit of an earlier #1606 head reported 72 weaker and 24 dropped cases. Commit
+`0ce8387f5` inside the same pull request closed them, so the merged head has no `GAP`
+row; its 15 `UNREACHABLE` rows are inputs that the Rust types cannot express.
+#1604 weakened one assertion: its timing record is now counted on a poll that does not
+wait.
 
 ## Merge candidate checks before queueing
 

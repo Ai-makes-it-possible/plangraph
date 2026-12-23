@@ -1,0 +1,1 @@
+One function in the Bash guard judges whether a rule 3.55 grant can allow a push that skips the checks. No grant is accepted: branches of the merge queue have none, and no checkable form of a grant row exists for the retired train lanes.

@@ -13,6 +13,10 @@ const BLOCKED: &[&str] = &[
 /// Stable diagnostic used to identify a Python freeze refusal in writer runs.
 pub const PYTHON_FREEZE: &str = line_policy::PYTHON_FREEZE;
 pub use python_ports::report as report_python_ports;
+/// Parity refusals of a range, and of a writer's proposed commit while a merge may be staged.
+pub use python_ports::test_removal::{
+    check as check_test_removal, check_writer as check_writer_test_removal,
+};
 
 /// Anchor Git path queries at the repository root.
 pub fn enter_repository_root() -> Result<(), String> {
@@ -165,6 +169,13 @@ fn entries(text: &str) -> impl Iterator<Item = (usize, &str)> {
 /// Check the net source diff with the operator authority committed at its base.
 /// The caller runs from the repository root with resolved base and head commits.
 pub fn check(old: &str, head: &str) -> Result<Vec<String>, String> {
+    let mut errors = check_sources(old, head)?;
+    errors.extend(check_test_removal(Path::new("."), old, head)?);
+    Ok(errors)
+}
+
+/// The language rules of a range, without the parity tables.
+fn check_sources(old: &str, head: &str) -> Result<Vec<String>, String> {
     let text = blob(head, ALLOWLIST)?;
     let prior = blob(old, ALLOWLIST).unwrap_or_default();
     let mut counts = HashMap::<&str, usize>::new();
@@ -249,5 +260,7 @@ pub fn check_writer_commit(base: &str, proposed: &str) -> Result<Vec<String>, St
     if git(&["ls-tree", "--name-only", old, "--", ALLOWLIST])?.is_empty() {
         return Ok(Vec::new());
     }
-    check(old, proposed)
+    let mut errors = check_sources(old, proposed)?;
+    errors.extend(check_writer_test_removal(Path::new("."), old, proposed)?);
+    Ok(errors)
 }

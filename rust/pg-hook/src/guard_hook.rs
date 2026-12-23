@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use pg_hook::controller;
+use pg_hook::{controller, push_guard};
 
 const OUTPUT_LIMIT: u64 = 1024 * 1024;
 
@@ -123,7 +123,7 @@ fn incident(path: &std::path::Path, guard: &str, reason: &str) -> io::Result<boo
     Ok(true)
 }
 
-/// Apply the controller and process-wait rules, then replay the exact payload to the Bash guard.
+/// Apply the controller, process-wait and push rules, then replay the exact payload to the Bash guard.
 fn bash_input() -> Result<File, String> {
     let host = std::env::var_os(controller::TEST_HOST_ENV);
     let host = host
@@ -168,6 +168,9 @@ fn bash_input() -> Result<File, String> {
         });
     if let Some(reason) = refusal {
         return Err(reason.to_owned());
+    }
+    if let Some(reason) = push_guard::refusal(&payload) {
+        return Err(reason);
     }
     let capture = || -> io::Result<File> {
         let mut file = tempfile::tempfile()?;

@@ -1,0 +1,1 @@
+The Bash guard now refuses a `git push` that skips the checks (`--no-verify`, `-n`, a `core.hooksPath` override or `PREFLIGHT_SKIP=1`) of `main`, `codex/batch-*`, `review/*`, `land/*`, `batch/*`, `lane/*` or `train/*`, or whose destination the command does not spell out.

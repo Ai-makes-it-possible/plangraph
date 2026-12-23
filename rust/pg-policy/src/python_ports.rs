@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 mod references;
 use references::references;
+pub mod test_removal;
 
 const MARKER: &str = "rust/pg-policy/src/python_ports.rs";
 const INVENTORY: &str = "rust/pg-policy/python-port-inventory.tsv";

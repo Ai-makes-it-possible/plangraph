@@ -13,6 +13,8 @@ mod inventory;
 mod replay;
 #[path = "ci_select_entry/selection.rs"]
 mod selection;
+#[path = "ci_select_entry/test_loss.rs"]
+mod test_loss;
 #[path = "../../test_support/python.rs"]
 mod test_python;
 #[path = "ci_select_entry/tree_guards.rs"]

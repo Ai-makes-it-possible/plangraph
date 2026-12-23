@@ -1,0 +1,2 @@
+["guard-hook bash push guard"]
+documentation = "docs/rust-hooks.md#push-guard"

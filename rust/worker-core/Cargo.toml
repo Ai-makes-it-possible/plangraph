@@ -28,10 +28,12 @@ serde_json = "1"
 globset = "0.4"
 thiserror = "2"
 libc = "0.2"
+proc-macro2 = { version = "1", features = ["span-locations"] }
 rand = "0.9"
 regex = "1"
 saphyr = "0.3.4"
 shlex = "1"
+syn = { version = "2", features = ["full"] }
 sha2 = "0.10"
 tempfile = "3"
 toml = "0.8"

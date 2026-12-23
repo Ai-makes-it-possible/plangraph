@@ -20,6 +20,7 @@ mod preflight_disk;
 mod preflight_session;
 pub(crate) mod repository_guards;
 mod selection;
+mod test_loss;
 
 #[cfg(test)]
 mod input_tests;

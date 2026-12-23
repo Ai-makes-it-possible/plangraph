@@ -110,6 +110,7 @@ pub mod redact;
 mod redact_tokens;
 pub mod remote_steps;
 pub mod rust_build;
+pub mod rust_test_inventory;
 mod shared_target;
 pub mod sweep_facts;
 mod sweep_runs;

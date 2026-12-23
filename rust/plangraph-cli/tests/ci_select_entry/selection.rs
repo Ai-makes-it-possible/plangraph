@@ -169,76 +169,90 @@ fn ci_select_workflow_packages_exclude_nested_standalone_crates() {
     assert_eq!(outputs["rust-packages"], "parent");
 }
 
-/// Bind the real reuse command to a local merge and the workflow blob served by the API.
+/// A local PR merge with a fake forge that vouches for one completed dispatch of its head.
 #[cfg(unix)]
-#[test]
-fn ci_select_dispatch_reuses_only_the_exact_workflow_from_gh() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
-    let workflow = ".github/workflows/tests.yml";
-    let git = |args: &[&str]| {
-        let output = super::git_command(root).args(args).output().unwrap();
-        assert!(
-            output.status.success(),
-            "{args:?}: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        String::from_utf8(output.stdout).unwrap().trim().to_owned()
-    };
-    git(&["init", "-q"]);
-    write(root, workflow, "fixture workflow\n");
-    write(
-        root,
-        "deploy/ci-watch/matrix.toml",
-        "[hosted]\nrust = 'rust'\n",
-    );
-    git(&["add", "."]);
-    git(&["commit", "-qm", "base"]);
-    let base = git(&["rev-parse", "HEAD"]);
-    write(root, "src/part.txt", "fixture change\n");
-    git(&["add", "."]);
-    git(&["commit", "-qm", "part"]);
-    let head = git(&["rev-parse", "HEAD"]);
-    let tree = git(&["rev-parse", "HEAD^{tree}"]);
-    let merge = git(&[
-        "commit-tree",
-        &tree,
-        "-p",
-        &base,
-        "-p",
-        &head,
-        "-m",
-        "fixture",
-    ]);
-    git(&["checkout", "-q", "--detach", &merge]);
-    let blob = git(&["rev-parse", &format!("{base}:{workflow}")]);
+pub(super) struct Dispatch {
+    pub temp: tempfile::TempDir,
+    pub base: String,
+    pub head: String,
+    pub blob: String,
+    merge: String,
+}
 
-    let run = json!({"id": 31, "run_number": 5, "run_attempt": 2, "check_suite_id": 29,
-        "workflow_id": 4, "event": "workflow_dispatch", "head_sha": head, "path": workflow,
-        "status": "completed", "conclusion": "success", "repository": {"id": 2},
-        "head_repository": {"id": 2}, "actor": {"id": 3}, "triggering_actor": {"id": 3}});
-    for (file, value) in [
-        (
-            "workflow.json",
-            json!({"id": 4, "state": "active", "path": workflow}),
-        ),
-        (
-            "runs.json",
-            json!({"total_count": 1, "workflow_runs": [run]}),
-        ),
-        ("attempt.json", run),
-        (
-            "jobs.json",
-            json!({"total_count": 1, "jobs": [{"id": 41, "name": "rust",
-            "run_id": 31, "run_attempt": 2, "head_sha": head, "status": "completed", "conclusion": "success"}]}),
-        ),
-    ] {
-        write(root, file, &value.to_string());
-    }
-    std::fs::create_dir(root.join("bin")).unwrap();
-    pg_worker_core::executable_test_support::write_executable(
-        root.join("bin/gh"),
-        r#"#!/bin/sh
+#[cfg(unix)]
+impl Dispatch {
+    /// `base_files` are committed with the workflow; `change` edits the tree into the PR head.
+    pub(super) fn new(base_files: &[(&str, &str)], change: impl FnOnce(&Path)) -> Self {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let workflow = ".github/workflows/tests.yml";
+        let git = |args: &[&str]| {
+            let output = super::git_command(root).args(args).output().unwrap();
+            assert!(
+                output.status.success(),
+                "{args:?}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            String::from_utf8(output.stdout).unwrap().trim().to_owned()
+        };
+        git(&["init", "-q"]);
+        write(root, workflow, "fixture workflow\n");
+        write(
+            root,
+            "deploy/ci-watch/matrix.toml",
+            "[hosted]\nrust = 'rust'\n",
+        );
+        for (path, contents) in base_files {
+            write(root, path, contents);
+        }
+        git(&["add", "."]);
+        git(&["commit", "-qm", "base"]);
+        let base = git(&["rev-parse", "HEAD"]);
+        write(root, "src/part.txt", "fixture change\n");
+        change(root);
+        git(&["add", "-A"]);
+        git(&["commit", "-qm", "part"]);
+        let head = git(&["rev-parse", "HEAD"]);
+        let tree = git(&["rev-parse", "HEAD^{tree}"]);
+        let merge = git(&[
+            "commit-tree",
+            &tree,
+            "-p",
+            &base,
+            "-p",
+            &head,
+            "-m",
+            "fixture",
+        ]);
+        git(&["checkout", "-q", "--detach", &merge]);
+        let blob = git(&["rev-parse", &format!("{base}:{workflow}")]);
+
+        let run = json!({"id": 31, "run_number": 5, "run_attempt": 2, "check_suite_id": 29,
+            "workflow_id": 4, "event": "workflow_dispatch", "head_sha": head, "path": workflow,
+            "status": "completed", "conclusion": "success", "repository": {"id": 2},
+            "head_repository": {"id": 2}, "actor": {"id": 3}, "triggering_actor": {"id": 3}});
+        for (file, value) in [
+            (
+                "workflow.json",
+                json!({"id": 4, "state": "active", "path": workflow}),
+            ),
+            (
+                "runs.json",
+                json!({"total_count": 1, "workflow_runs": [run]}),
+            ),
+            ("attempt.json", run),
+            (
+                "jobs.json",
+                json!({"total_count": 1, "jobs": [{"id": 41, "name": "rust",
+                "run_id": 31, "run_attempt": 2, "head_sha": head, "status": "completed", "conclusion": "success"}]}),
+            ),
+        ] {
+            write(root, file, &value.to_string());
+        }
+        std::fs::create_dir(root.join("bin")).unwrap();
+        pg_worker_core::executable_test_support::write_executable(
+            root.join("bin/gh"),
+            r#"#!/bin/sh
 [ "$1" = api ] && [ "$2" = --hostname ] || exit 8
 case "$4" in
   repos/example/project/actions/workflows/tests.yml) cat workflow.json ;;
@@ -249,22 +263,37 @@ case "$4" in
   *) exit 9 ;;
 esac
 "#,
-    );
-    let path = std::env::join_paths(
-        std::iter::once(root.join("bin"))
-            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
-    )
-    .unwrap();
-    let reuse = |remote: &str| {
+        );
+        Dispatch {
+            temp,
+            base,
+            head,
+            blob,
+            merge,
+        }
+    }
+
+    /// Run `ci reuse-full` while the forge serves `remote` as the dispatched workflow blob.
+    pub(super) fn reuse(&self, remote: &str, env: &[(&str, &str)]) -> Output {
+        let root = self.temp.path();
+        let path = std::env::join_paths(
+            std::iter::once(root.join("bin"))
+                .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+        )
+        .unwrap();
         write(
             root,
             "blob.json",
-            &json!({"type": "file", "path": workflow, "sha": remote}).to_string(),
+            &json!({"type": "file", "path": ".github/workflows/tests.yml", "sha": remote})
+                .to_string(),
         );
         Command::new(env!("CARGO_BIN_EXE_plangraph"))
             .current_dir(root)
             .env("PATH", &path)
             .env("GH_TOKEN", "fixture")
+            .env_remove("GITHUB_EVENT_NAME")
+            .env_remove("GITHUB_BASE_REF")
+            .envs(env.iter().copied())
             .args([
                 "ci",
                 "reuse-full",
@@ -277,23 +306,31 @@ esac
                 "--run-id",
                 "30",
                 "--base",
-                &base,
+                &self.base,
                 "--head",
-                &head,
+                &self.head,
                 "--merge",
-                &merge,
+                &self.merge,
                 "--workflow-sha",
-                &base,
+                &self.base,
             ])
             .output()
             .unwrap()
-    };
-    let outputs = selection(reuse(&blob));
+    }
+}
+
+/// Bind the real reuse command to a local merge and the workflow blob served by the API.
+#[cfg(unix)]
+#[test]
+fn ci_select_dispatch_reuses_only_the_exact_workflow_from_gh() {
+    let fixture = Dispatch::new(&[], |_| {});
+    let blob = fixture.blob.clone();
+    let outputs = selection(fixture.reuse(&blob, &[]));
     assert_eq!(outputs["full"], "true");
     assert_eq!(outputs["tested"], "true");
     assert_eq!(outputs["evidence"], format!("31 attempt 2 workflow {blob}"));
     assert!(SUITES.iter().all(|suite| outputs[*suite] == "false"));
-    let refused = reuse(&"0".repeat(40));
+    let refused = fixture.reuse(&"0".repeat(40), &[]);
     assert_eq!(refused.status.code(), Some(1));
     assert!(refused.stdout.is_empty());
     assert!(String::from_utf8_lossy(&refused.stderr)

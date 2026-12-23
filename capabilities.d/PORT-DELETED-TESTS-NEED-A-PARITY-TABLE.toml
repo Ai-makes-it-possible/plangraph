@@ -1,0 +1,2 @@
+["pg-policy python test parity"]
+documentation = "docs/ci-gate.md#parity-table-for-deleted-python-tests"

@@ -1,0 +1,1 @@
+The commit gate refuses a deleted Python test case unless the deleting commit adds a parity row that names the Rust case standing for it or says why it is unreachable (`docs/test-parity/<ITEM-KEY>.tsv`, see `docs/ci-gate.md`).

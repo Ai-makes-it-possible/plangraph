@@ -255,6 +255,39 @@ for the worker. Both regular and lab writer launches supply the base and a
 writable refusal path. The worker records unresolved refusals and can resume
 the same writer session up to twice with the Rust port brief.
 
+## Push guard
+
+`guard-hook bash` reads every `git push` of a Bash tool call before the Python
+guard runs. It refuses a push that skips the checks of a protected branch and
+cites rule 3.55. Nothing in the command is run.
+
+These count as skipping the checks:
+
+- `--no-verify`, and `-n` or `--dry-run`, which are screened the same way;
+- an override of `core.hooksPath` through `-c`, `--config-env`, a `GIT_CONFIG_*`
+  assignment or `git config` in the same command;
+- a configured hooks directory without `pre-push` in a repository that has
+  `tools/hooks/pre-push`;
+- `PREFLIGHT_SKIP=1`, `git send-pack`, and an alias that expands to one of these.
+
+| Destination branch | A push that skips the checks |
+|---|---|
+| `main`, `codex/batch-*`, `review/*`, `land/*` | refused; open a pull request against `main` and use the merge queue |
+| `batch/*`, `lane/*`, `train/*` | refused; ask routing. No grant can be verified |
+| every other branch, and tags | unchanged |
+
+A push that skips the checks is also refused when its destination cannot be
+read from the command: a refspec held in a variable or substitution, `--all`,
+`--mirror`, a wildcard or `xargs`. A push without such a skip is unchanged.
+
+`pg_hook::push_guard::judge` is the one judgement of a destination. It accepts
+no grant: no committed form of a grant row is defined that it could check.
+
+The guard reads the words of the command. It does not see a push inside a script
+file, a command piped into a shell, or a push that another program starts. It
+works only where `guard-hook bash` is registered; see
+[fail-closed guards](guard-hooks.md).
+
 ## Pre-push tree isolation
 
 The pre-push hook checks whitespace from the merge base of `origin/main` to
