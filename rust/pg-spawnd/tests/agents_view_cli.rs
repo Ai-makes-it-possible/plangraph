@@ -99,3 +99,50 @@ fn the_schema_accepts_the_real_output_and_a_silent_host_keeps_its_data() {
         assert_eq!(hosts[1]["agents"][0]["stale"], true);
     }
 }
+
+#[test]
+fn a_written_inventory_is_named_in_one_line() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path();
+    put(
+        path,
+        "state/runs/run-one/record.json",
+        json!({"run_id":"run-one","status":"running"}),
+    );
+    fs::write(path.join("words.txt"), "# none\n").unwrap();
+    put(
+        path,
+        "overflow.json",
+        json!({"hosts":{"far":{"ssh":"far.invalid","spawner_src":"/x"}}}),
+    );
+    let run = |flags: &[&str]| {
+        // No ssh on the search path: the remote host cannot answer.
+        let output = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
+            .arg("agents-view")
+            .args(flags)
+            .env_clear()
+            .env("HOME", path)
+            .env("HOSTNAME", "here")
+            .env("PATH", path)
+            .env("PLANGRAPH_SPAWN_STATE", path.join("state"))
+            .env("PLANGRAPH_OVERFLOW_HOSTS", path.join("overflow.json"))
+            .env("PLANGRAPH_SCRUB_WORDS", path.join("words.txt"))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert_eq!(
+        run(&["--write"]),
+        "agents-view: hosts read 1 of 2, rows 1, failed sources: here claude-jobs, here sessions\n"
+    );
+    let stored = path.join(".local/state/plangraph/agents-view.json");
+    let stored: Value = serde_json::from_str(&fs::read_to_string(stored).unwrap()).unwrap();
+    assert_eq!(
+        stored["hosts"][0]["agents"][0]["name"], "run-one",
+        "{stored}"
+    );
+    // The whole inventory is still printed where it is asked for.
+    let printed: Value = serde_json::from_str(&run(&["--write", "--json"])).unwrap();
+    assert_eq!(printed["hosts"][0]["host"], "here", "{printed}");
+}

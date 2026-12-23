@@ -336,11 +336,39 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
         "{}",
         if seen.contains("--json") {
             data.to_string()
+        } else if seen.contains("--write") {
+            // The unit's journal: the inventory itself is in the file.
+            summary(&data)
         } else {
             serde_json::to_string_pretty(&data).map_err(|e| e.to_string())?
         }
     )
     .map_err(|e| e.to_string())
+}
+/// One line about an inventory: the hosts read, the rows and the failed sources by host.
+fn summary(data: &Value) -> String {
+    let hosts: Vec<_> = data["hosts"].as_array().into_iter().flatten().collect();
+    let read = hosts.iter().filter(|host| host["readable"] == true).count();
+    let rows: usize = hosts
+        .iter()
+        .filter_map(|host| host["agents"].as_array().map(Vec::len))
+        .sum();
+    let mut failed = Vec::new();
+    for host in &hosts {
+        let name = host["host"].as_str().unwrap_or("unknown");
+        for source in host["failed_sources"].as_array().into_iter().flatten() {
+            let source = source["source"].as_str().unwrap_or("unknown");
+            failed.push(format!("{name} {source}"));
+        }
+    }
+    let failed = match failed.is_empty() {
+        true => "none".to_owned(),
+        false => failed.join(", "),
+    };
+    format!(
+        "agents-view: hosts read {read} of {}, rows {rows}, failed sources: {failed}",
+        hosts.len()
+    )
 }
 #[cfg(test)]
 #[path = "agent_view_tests.rs"]
