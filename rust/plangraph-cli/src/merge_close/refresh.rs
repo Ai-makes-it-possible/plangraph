@@ -20,9 +20,9 @@ enum Lost {
 /// What the job already knows about a scan when it asks again.
 #[derive(Clone, Copy, Default)]
 struct Scanning {
-    /// A reply said that a scan runs, which explains a later request that timed out.
+    /// A reply said that a scan runs, which explains a later timeout outside a timer job.
     running: bool,
-    /// It named its generation, which also explains a lost connection.
+    /// It named its generation, which explains a later timeout or lost connection.
     named: bool,
 }
 
@@ -40,12 +40,12 @@ fn refresh_call(
     loop {
         match control.call("close_merged_auto", Some(json!({"refresh": action}))) {
             Err(error) if error == KEEPER_TIMEOUT || restart.is_some() && passing(&error) => {
-                refreshing |= restart.is_some_and(Restart::seen)
-                    || if error == KEEPER_TIMEOUT {
-                        scanning.running
-                    } else {
-                        scanning.named
-                    };
+                refreshing |= match restart {
+                    // A timer job skips a tick on evidence only, also after a timeout.
+                    Some(restart) => restart.seen() || scanning.named,
+                    // Other runs retry timeouts only, which a running scan explains.
+                    None => scanning.running,
+                };
                 let remaining = deadline.saturating_duration_since(Instant::now());
                 if backoff >= remaining {
                     return Err(if refreshing {

@@ -188,6 +188,7 @@ fn deployed_timers_defer_a_confirmed_restart_then_resume() {
     for (status, ids, requests) in [
         ("7", restarted.as_str(), "start"),
         ("running", FIRST, "start status"),
+        ("running 28", FIRST, "start status"),
     ] {
         let tick = run(root.path(), &reconcile, status, "ready", ids, "0");
         assert_eq!(tick.code(), Some(0), "{status}: {:?}", tick.output);
@@ -293,11 +294,14 @@ fn deployed_timers_keep_real_failures_visible() {
         assert_eq!(fs::read_to_string(&proposal).unwrap(), "last proposal");
     }
 
-    // A running reply without a generation explains no lost connection.
-    let tick = run(root.path(), &reconcile, "bare 7", "ready", same, "0");
-    assert_eq!(tick.code(), Some(1), "{:?}", tick.output);
-    assert_eq!(tick.requests, "start status");
-    assert!(tick.stderr().contains("curl_exit=7"), "{}", tick.stderr());
+    // A running reply without a generation explains no lost connection and no timeout.
+    for (status, reason) in [("bare 7", "curl_exit=7"), ("bare 28", "curl_exit=28")] {
+        let tick = run(root.path(), &reconcile, status, "ready", same, "0");
+        assert_eq!(tick.code(), Some(1), "{status}: {:?}", tick.output);
+        assert_eq!(tick.requests, "start status", "{status}");
+        assert!(tick.stderr().contains(reason), "{}", tick.stderr());
+        assert_eq!(fs::read_to_string(&proposal).unwrap(), "last proposal");
+    }
 
     // A command that somebody runs does not wait out a restart.
     let restarted = format!("{FIRST} {SECOND}");

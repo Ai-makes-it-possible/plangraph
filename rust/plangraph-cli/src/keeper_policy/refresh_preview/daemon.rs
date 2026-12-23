@@ -69,8 +69,8 @@ pub(in crate::keeper_policy) fn serve(args: &[String]) -> i32 {
             "load_config",
             &[&py.text(&settings.config.to_string_lossy())?],
         )?;
-        // The server answers requests before `ready`, so these are bound first.
-        py.bind_request_checks(&config)?;
+        // The server answers requests before `ready`, so the commit map is bound first.
+        py.bind_commit_aliases(&config)?;
         let ready = py.daemon_ready(&py.json(&settings)?)?;
         let result = py
             .module("plangraph.keeper.daemon")?
@@ -241,7 +241,6 @@ fn run_pass(
     if !seeded_from.is_empty() {
         response["seeded_from"] = json!(seeded_from);
     }
-    super::python::lane_close::annotate(&mut response);
     crate::merge_close::deploy_scan::classify(&mut response);
     if !request.apply {
         super::report::attach_dispositions(&session, &mut response)?;

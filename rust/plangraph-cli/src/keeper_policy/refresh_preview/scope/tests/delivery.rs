@@ -22,9 +22,6 @@ fn exercise<'py>(py: &'py Python, incident: Option<(&str, Incident)>, watched: b
     plain_landing(repo.path());
     if let Some((key, incident)) = incident {
         trailers::land_incident(repo.path(), key, incident);
-    } else {
-        // The frozen close below finds the proof for this lane only if the refresh computed it.
-        trailers::leftover_lane(repo.path());
     }
     let repos = json!({"demo": repo.path(), "peer": repo.path(), "plangraph": repo.path()});
     let mock = py.module("unittest.mock").unwrap().attr("Mock").unwrap();
@@ -258,12 +255,6 @@ fn exercise<'py>(py: &'py Python, incident: Option<(&str, Incident)>, watched: b
     );
     let report = pass(&items, true);
     assert_eq!(report["closed"][0]["key"], "demo:CODE", "{report}");
-    let mut named = report.clone();
-    crate::keeper_policy::refresh_preview::python::lane_close::annotate(&mut named);
-    assert_eq!(
-        named["closed"][0]["lanes"][0]["class"], "superseded",
-        "{named}"
-    );
     let code_proofs = report["closed"][0]["prs"].as_array().unwrap();
     assert_eq!(code_proofs.len(), 1);
     assert_eq!(code_proofs[0]["pr"], 3);

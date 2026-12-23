@@ -13,7 +13,6 @@ use std::time::{Duration, Instant};
 
 mod daemon;
 pub(crate) mod deploy_scan;
-mod lane_text;
 pub(crate) mod named;
 mod preflight;
 mod refresh;
@@ -261,7 +260,6 @@ fn page_text(text: &mut String, result: &Value) {
                 heads.join(","),
                 flagged(&row["flags"])
             );
-            lane_text::write(text, row);
         }
     }
     for row in rows("parts") {

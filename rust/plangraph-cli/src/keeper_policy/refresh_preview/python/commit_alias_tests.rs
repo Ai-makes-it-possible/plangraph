@@ -1,12 +1,63 @@
 //! Rehearse a history rewrite of a real repository and verify the old `commit+ci` row afterwards.
 use super::{Object, Python, Source};
-use crate::keeper_policy::{
-    lane_classification::tests::Repo, refresh_preview::daemon::test_support,
-};
+use crate::keeper_policy::refresh_preview::daemon::test_support;
+use pg_worker_core::git_test_support;
 use serde_json::{json, Value};
+use std::{fs, path::Path};
 
 fn interpreter(name: &str) -> Option<Python> {
     test_support::interpreter_for(module_path!(), name)
+}
+
+/// A repository whose commits carry increasing committer times.
+struct Repo {
+    root: tempfile::TempDir,
+    clock: std::cell::Cell<u64>,
+}
+
+impl Repo {
+    fn new() -> Self {
+        let repo = Self {
+            root: tempfile::tempdir().unwrap(),
+            clock: std::cell::Cell::new(1_700_000_000),
+        };
+        repo.git(&["init", "-qb", "main"]);
+        repo.write("base.txt", "base\n");
+        repo.commit("base");
+        repo
+    }
+
+    fn path(&self) -> &Path {
+        self.root.path()
+    }
+
+    fn git(&self, args: &[&str]) -> String {
+        let time = format!("{} +0000", self.clock.get());
+        let output = git_test_support::command(self.path())
+            .args(args)
+            .env("GIT_COMMITTER_DATE", &time)
+            .env("GIT_AUTHOR_DATE", &time)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?} {output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+
+    fn write(&self, name: &str, body: &str) {
+        fs::write(self.path().join(name), body).unwrap();
+    }
+
+    /// Commit everything one minute later than the previous commit and return its id.
+    fn commit(&self, message: &str) -> String {
+        self.clock.set(self.clock.get() + 60);
+        self.git(&["add", "-A"]);
+        self.git(&["commit", "--allow-empty", "-qm", message]);
+        self.git(&["rev-parse", "HEAD"])
+    }
+
+    fn main(&self) {
+        self.git(&["checkout", "-q", "main"]);
+    }
 }
 
 /// The commit ids of one history: the release floor, the item's commit and its merge.

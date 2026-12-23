@@ -470,9 +470,8 @@ for the restarted invocation. Verify that record before comparing scan counts.
 `pg-merge-close.service` calls `plangraph merge-close --keeper-scope` with the Keeper system credential.
 Its apply waits out a refresh of the merge index, see
 [scheduled close during a refresh](keeper/merged-close.md#scheduled-close-during-a-refresh).
-The close rules that the Keeper service installs are in
-[closing merged items](keeper/merged-close.md): lane classes, `Closes:` rows for
-decision-only items and commit ids after a history rewrite.
+After a history rewrite, see
+[commit ids after a history rewrite](keeper/merged-close.md#commit-ids-after-a-history-rewrite).
 It warms the range, selects candidates and prepares their Git evidence on a
 committed reader. The existing Store transaction borrows the writer connection
 for current-item, pinned-ref and review checks and writes. It reuses the merge

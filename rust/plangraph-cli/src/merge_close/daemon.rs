@@ -145,8 +145,6 @@ fn render(report: &Value, apply: bool) -> String {
         .filter_map(Value::as_str)
     {
         let _ = writeln!(lines, "closed\t{key}");
-        let lanes = &report["closed_lanes"][key];
-        super::lane_text::write(&mut lines, &json!({"key": key, "lanes": lanes}));
     }
     for row in report["parts"].as_array().into_iter().flatten() {
         part_text(&mut lines, row);
@@ -195,19 +193,6 @@ mod tests {
         assert_eq!(limit(false, 150), 250);
         assert_eq!(limit(false, 900), 1);
         assert_eq!(limit(true, 0), 1800);
-    }
-
-    /// A scheduled close names each lane of a closed item with the class the Keeper read.
-    #[test]
-    fn scheduled_apply_names_the_lanes_of_a_closed_item() {
-        let report = serde_json::json!({
-            "closed":["demo:A"], "merged_not_done":0,
-            "closed_lanes":{"demo:A":[{"ref":"lane/a","class":"superseded"}]},
-        });
-        assert_eq!(
-            super::render(&report, true),
-            "closed\tdemo:A\nlane\tdemo:A\tlane/a\tsuperseded\nmerged-not-done\t0\n"
-        );
     }
 
     /// The scheduled journal reports the scan budget alongside partial deliveries.

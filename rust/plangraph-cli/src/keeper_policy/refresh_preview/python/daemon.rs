@@ -17,14 +17,6 @@ impl Python {
         self.module("json")?.method("loads", &[&self.text(&data)?])
     }
 
-    /// Wrap the checks that requests run into. Each is installed once, and before the server
-    /// accepts its first request.
-    pub(in super::super) fn bind_request_checks(&self, config: &Object<'_>) -> Result<()> {
-        self.bind_lane_classification()?;
-        self.bind_decision_sync()?;
-        self.bind_commit_aliases(config)
-    }
-
     pub(in super::super) fn daemon_ready(&self, settings: &Object<'_>) -> Result<Object<'_>> {
         self.scoped_callable(&READY, settings)
     }
@@ -110,7 +102,7 @@ unsafe extern "C" fn ready(settings: Raw, args: Raw) -> Raw {
         let builtins = py.module("builtins")?;
         let none = builtins.attr("None")?;
         let config = builtins.method("getattr", &[&server, &py.text("config")?, &none])?;
-        py.bind_request_checks(&config)?;
+        py.bind_commit_aliases(&config)?;
         let raw = builtins.method("getattr", &[&config, &py.text("_data")?, &py.dict()?])?;
         py.bind_plain_merge_projects(&store, &raw.decode_json()?)?;
         super::super::release::install_gate(py, &store)?;
