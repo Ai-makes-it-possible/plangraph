@@ -107,7 +107,8 @@ fn hand_writer_keeps_configured_projects_nested_under_a_candidate() {
     fs::write(artifact_target.join("fixture-project"), "compiled binary").unwrap();
     let cleanup = fixture.cleanup(&|_, _| Ok(false));
     let mut report = Report::default();
-    cleanup.hand_writers(
+    cleanup.hand_writers_at(
+        aged(),
         &fixture.roots,
         Mode::ClonesAndTargets,
         &|_, _, _| Ok(closed()),

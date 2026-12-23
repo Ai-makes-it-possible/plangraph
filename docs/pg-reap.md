@@ -192,6 +192,22 @@ consumer that appears during verification keeps the quarantined worktree.
 
 ## Scheduled hand-writer cleanup
 
+The scheduled pass removes two things from a writer clone:
+
+- Build output: `target`, `rust/target`, `rust/worker/target` and every
+  `node_modules` folder that Git ignores as a whole. The clone needs no pull
+  request for this. It must be free of local changes and unpushed commits, no
+  process may work anywhere inside it, no Cargo cache of it may be locked and no
+  file in it may have changed for two hours. While the disk sampler holds builds
+  on the clone's device (`PG_DISK_HOLD_GIB`), 15 minutes are enough.
+- The clone itself: it additionally needs a finished pull request (below), no
+  ignored file beside build output and 48 hours without a change.
+
+A kept path is listed with its reason, for example `changed too recently`,
+`dirty checkout`, `unpushed commits`, `in use by a live process` or
+`Cargo target is leased`. The cache-only pass of `host-sync` takes Cargo targets
+of finished clones alone and follows the same two-hour and 15-minute ages.
+
 On each Linux host, set `PLANGRAPH_HAND_WRITER_ROOTS` to a colon-separated list
 of canonical absolute directories in the user configuration file
 `plangraph/hand-writer-reaper.env`. Each root contains the writer clones as
@@ -220,7 +236,8 @@ Set `PLANGRAPH_HAND_WRITER_APPLY=1` in the environment file to enable
 deletion on that host. Report-only mode leaves the proposed hand-writer paths
 in place.
 
-A feature branch requires a merged or closed PR without an open PR. A branch
+To remove a clone, or a cache in the `host-sync` pass, a feature branch requires
+a merged or closed PR without an open PR. A branch
 that matches the default branch advertised by its hosted origin can pass
 without a PR. Both routes require the site project policy, a clean checkout,
 published commits, and complete idle-process evidence. The default branch also
@@ -231,7 +248,8 @@ The site policy covers the configured root, protected project ancestors and
 nested directories. A regular file can share an exact configured project name.
 The reserved default substrings protect paths that contain them.
 
-The clean checkout check includes untracked and ignored files. An unreadable
+The clean checkout check includes untracked files, and, for a clone removal or
+the `host-sync` pass, ignored files. An unreadable
 status keeps the checkout with reason `status_unreadable` and the pass continues.
 The reaper reports nested Git checkouts and independently checks every one
 before removing an enclosing clone. An ignored nested checkout can pass after

@@ -231,6 +231,8 @@ They enable the early checks if the list is missing or unreadable.
 
 The `changelog-docs` job builds `pg-policy` from the checked-out revision and checks `merge-base(base, head)..head`. It validates committed `docs-map.d/` fragments at both ends, enforces the earlier date, and checks every matching rule independently. An undated legacy map enforces immediately. An updated shared Cargo manifest or lock uses the head rules. Added per-item area docs still satisfy their corresponding shared references. Merge queue checks validate the combined candidate.
 
+An edited `.rs` file owes no document when every added and removed line is blank, a declaration `mod x;` (with or without `pub`, `pub(crate)` or `pub(super)`) or a one-line `#[cfg(...)]` directly above such a declaration (D-7594). A removed declaration counts only when the module's file is removed or renamed in the same change. Anything else, such as `#[path]`, `#[macro_use]`, an inline module, a doc comment or `use`, is content. A new module file still needs its own mapping row.
+
 The [offline merge gate](offline-merge-gate.md) evaluates the release's CI floor
 and protected-path policy in process. Changes to `.docs-map` or `docs-map.d/`
 fail the protected-path check even when the required jobs are green.

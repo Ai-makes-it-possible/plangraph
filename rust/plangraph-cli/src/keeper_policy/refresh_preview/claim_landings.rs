@@ -57,6 +57,19 @@ impl Observation {
         }
     }
 
+    /// Return the item trailers only when the diff touches more than records and tests.
+    pub(super) fn code_names(&self) -> &[String] {
+        if self
+            .paths
+            .iter()
+            .any(|path| !is_spec_path(path) && !is_plan_changelog_or_test(path))
+        {
+            &self.names
+        } else {
+            &[]
+        }
+    }
+
     /// Annotate the displayed candidate with the full immutable path observation.
     fn annotate(&self, commit: &mut Value) {
         if commit["subject"].is_null() {
@@ -149,4 +162,64 @@ fn is_spec_path(path: &str) -> bool {
         || path
             .strip_prefix("docs-map.d/")
             .is_some_and(|name| name.ends_with(".map") && !name.contains('/'))
+}
+
+/// Recognize the specifications, plans, changelogs and tests that prove no plain-merge landing.
+fn is_plan_changelog_or_test(path: &str) -> bool {
+    let path = path.to_ascii_lowercase();
+    let (folders, name) = path.rsplit_once('/').unwrap_or(("", &path));
+    let (stem, extension) = name.rsplit_once('.').unwrap_or((name, ""));
+    let document = matches!(extension, "" | "md" | "rst" | "txt");
+    ["specs/", "spec/", "plan/", "docs/spec/", "docs/plan/"]
+        .iter()
+        .any(|folder| path.starts_with(folder))
+        || folders
+            .split('/')
+            .any(|folder| matches!(folder, "plans" | "test" | "tests"))
+        || document
+            && (stem == "changelog"
+                || stem == "plan"
+                || ["-plan", "_plan", ".plan"]
+                    .iter()
+                    .any(|end| stem.ends_with(end)))
+        || name.starts_with("test_")
+        || ["_test", "_tests", ".test", ".spec"]
+            .iter()
+            .any(|end| stem.ends_with(end))
+        || matches!(name, "tests.rs" | "conftest.py")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_plan_changelog_or_test;
+
+    /// Every kind of record or test is named, and ordinary delivery files are not.
+    #[test]
+    fn plan_changelog_and_test_paths() {
+        for path in [
+            "docs/plan/a.md",
+            "work/plans/a.yaml",
+            "PY-MIGRATION-PLAN.md",
+            "CHANGELOG.md",
+            "specs/a.md",
+            "tests/a.py",
+            "src/test_a.py",
+            "src/a_test.go",
+            "src/a/tests.rs",
+            "web/a.spec.ts",
+            "conftest.py",
+        ] {
+            assert!(is_plan_changelog_or_test(path), "{path}");
+        }
+        for path in [
+            "src/plan.py",
+            "src/spec/a.rs",
+            "rust/src/writer_changelog.rs",
+            "docs/PLAN-FORMAT.md",
+            "src/testing.py",
+            "docs/usage.md",
+        ] {
+            assert!(!is_plan_changelog_or_test(path), "{path}");
+        }
+    }
 }

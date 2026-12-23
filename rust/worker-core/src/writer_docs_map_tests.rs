@@ -291,3 +291,171 @@ fn test_workspace_manifests_never_map_to_single_crate_docs() {
         }
     }
 }
+
+/// Judge one change of `src/lib.rs` whose rule asks for `docs/a.md`, without that document.
+fn module_list_check(
+    base: &[(&str, &str)],
+    head: &[(&str, &str)],
+    removed: &[&str],
+) -> Result<(), String> {
+    let f = Fixture::new();
+    record(
+        &f,
+        &[(
+            ".docs-map",
+            "src/lib.rs -> docs/a.md\nsrc/*.rs -> docs/b.md\n",
+        )],
+    );
+    record(&f, &[("docs/a.md", "a"), ("docs/b.md", "b")]);
+    record(&f, base);
+    let base = git(&f.tree, &["rev-parse", "HEAD"]).unwrap();
+    for path in removed {
+        std::fs::remove_file(f.tree.join(path)).unwrap();
+    }
+    record(&f, head);
+    let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+    let result = docs_map::check_on(&f.tree, &base, "HEAD", today);
+    let report = crate::changelog_docs::check(&f.tree, &base, "HEAD", Some("2026-12-01")).unwrap();
+    let asked = |text: &str| text.contains("src/lib.rs");
+    assert_eq!(
+        result.as_ref().is_err_and(|error| asked(error)),
+        report.docs_errors.iter().any(|error| asked(error)),
+        "writer and range checks disagree: {result:?} {:?}",
+        report.docs_errors
+    );
+    result
+}
+
+/// The listed module list, one declaration long.
+const LIST: &str = "//! Parts.\npub mod old;\n";
+
+#[test]
+fn writer_docs_map_module_declarations_ask_for_no_document() {
+    for added in [
+        "mod new;",
+        "pub mod new;",
+        "pub(crate) mod new;",
+        "pub(super) mod new;",
+        "\nmod new;\n",
+        "#[cfg(test)]\nmod new;",
+        "#[cfg(all(unix, not(test)))]\n#[cfg(debug_assertions)]\npub mod new;",
+    ] {
+        let head = format!("//! Parts.\n{added}\npub mod old;\n");
+        let result = module_list_check(
+            &[("src/lib.rs", LIST), ("src/old.rs", "")],
+            &[("src/lib.rs", &head), ("docs/b.md", "new part")],
+            &[],
+        );
+        assert_eq!(result, Ok(()), "{added:?}");
+    }
+    // A new module beside a test-only one, as the change that was stopped in its merge run.
+    let base = "#[cfg(test)]\n#[path = \"support.rs\"]\nmod support;\n\npub mod a;\npub mod c;\n";
+    let head = base.replace(
+        "pub mod c;",
+        "pub mod b;\n#[cfg(target_os = \"linux\")]\nmod b2;\npub mod c;",
+    );
+    let result = module_list_check(
+        &[("src/lib.rs", base)],
+        &[
+            ("src/lib.rs", &head),
+            ("src/b.rs", "new"),
+            ("docs/b.md", "the new part"),
+        ],
+        &[],
+    );
+    assert_eq!(result, Ok(()));
+}
+
+#[test]
+fn writer_docs_map_module_list_content_still_asks_for_its_document() {
+    for added in [
+        "#[path = \"other.rs\"]\nmod new;",
+        "#[macro_use]\nmod new;",
+        "mod new {}",
+        "mod new {\n}",
+        "/// The new part.\nmod new;",
+        "// note\nmod new;",
+        "mod new;\nconst LIMIT: u8 = 1;",
+        "mod new;\nuse new::Part;",
+        "mod new;\npub use new::Part;",
+        "#[cfg(test)]\nfn helper() {}",
+        "#[cfg(test)] #[macro_use]\nmod new;",
+        "pub(in crate) mod new;",
+        "mod new; // why",
+    ] {
+        let head = format!("//! Parts.\n{added}\npub mod old;\n");
+        let error = module_list_check(
+            &[("src/lib.rs", LIST), ("src/old.rs", "")],
+            &[("src/lib.rs", &head), ("docs/b.md", "new part")],
+            &[],
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("src/lib.rs -> docs/a.md"),
+            "{added:?}: {error}"
+        );
+    }
+    // A cfg line taken from, or put above, something that is no declaration is content.
+    for (base, head) in [
+        ("#[cfg(test)]\nfn a() {}\n", "fn a() {}\n"),
+        ("fn a() {}\n", "#[cfg(test)]\nfn a() {}\n"),
+    ] {
+        let error = module_list_check(&[("src/lib.rs", base)], &[("src/lib.rs", head)], &[]);
+        assert!(error.unwrap_err().contains("src/lib.rs"), "{head:?}");
+    }
+}
+
+#[test]
+fn writer_docs_map_removed_module_declaration_needs_its_file_gone() {
+    let base: &[(&str, &str)] = &[("src/lib.rs", LIST), ("src/old.rs", "old part\n")];
+    let empty: &[(&str, &str)] = &[("src/lib.rs", "//! Parts.\n"), ("docs/b.md", "gone")];
+    let kept = module_list_check(base, empty, &[]).unwrap_err();
+    assert!(kept.contains("src/lib.rs -> docs/a.md"), "{kept}");
+    assert_eq!(module_list_check(base, empty, &["src/old.rs"]), Ok(()));
+    let renamed = [
+        ("src/lib.rs", "//! Parts.\npub mod new;\n"),
+        ("src/new.rs", "old part\n"),
+        ("docs/b.md", "renamed"),
+    ];
+    assert_eq!(module_list_check(base, &renamed, &["src/old.rs"]), Ok(()));
+    // The module of a plain file lives in the folder of that file's name.
+    let nested: &[(&str, &str)] = &[
+        ("src/lib.rs", LIST),
+        ("src/part.rs", "mod inner;\n"),
+        ("src/part/inner.rs", "x\n"),
+        ("src/inner.rs", "sibling\n"),
+    ];
+    let without: &[(&str, &str)] = &[("src/part.rs", ""), ("docs/a.md", "x")];
+    assert!(module_list_check(nested, without, &["src/inner.rs"])
+        .unwrap_err()
+        .contains("src/part.rs"));
+    assert_eq!(
+        module_list_check(nested, without, &["src/part/inner.rs"]),
+        Ok(())
+    );
+}
+
+#[test]
+fn writer_docs_map_module_line_does_not_map_the_new_file() {
+    let f = Fixture::new();
+    let fragment = docs_map::fragment_path("src/lib.rs");
+    record(
+        &f,
+        &[
+            ("docs-map.d/policy", "# enforce-after: 2026-11-08\n"),
+            ("docs-map.d/unmapped.json", "[]\n"),
+            (&fragment, "src/lib.rs -> docs/a.md\n"),
+            ("docs/a.md", "a"),
+            ("src/lib.rs", "//! Parts.\n"),
+        ],
+    );
+    let base = git(&f.tree, &["rev-parse", "HEAD"]).unwrap();
+    record(
+        &f,
+        &[("src/lib.rs", "//! Parts.\nmod new;\n"), ("src/new.rs", "")],
+    );
+    let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+    let error = docs_map::check_on(&f.tree, &base, "HEAD", today).unwrap_err();
+    assert!(error.contains("unmapped source: src/new.rs"), "{error}");
+    assert!(!error.contains("docs/a.md"), "{error}");
+}

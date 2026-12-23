@@ -306,7 +306,8 @@ If an attempt failed before any job failed, replay records that attempt with
 an empty job list and checks earlier attempts for unresolved failures.
 
 The GraphQL read of the shared `gh` client (`ci_watch/github.rs`), which `plangraph pull-requests` uses, keeps an
-answer that carries `errors` although `gh` exits non-zero for it.
+answer that carries `errors` although `gh` exits non-zero for it. `plangraph ci-watch` also uses that client to
+[cancel a merge run whose queue branch is gone](ci-watch.md#merge-runs-without-a-queue-branch).
 
 For Windows replay set `PLANGRAPH_CI_WINDOWS_HOST` to a native Windows registry
 host with Plangraph and Rust installed. An unidentified failure refuses

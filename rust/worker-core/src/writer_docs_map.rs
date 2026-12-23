@@ -1,5 +1,7 @@
 //! Documentation map matching for writer heads and CI ranges.
-use crate::changelog_docs::{diff, git, merge_base, resolve, text_lines, MissingDocs, Report};
+use crate::changelog_docs::{
+    diff, git, merge_base, path_list, resolve, text_lines, MissingDocs, Report,
+};
 use crate::writer_docs_coverage;
 pub use crate::writer_docs_coverage::render_unmapped;
 pub use crate::writer_docs_map_snapshot::fragment_path;
@@ -9,7 +11,7 @@ use crate::writer_docs_map_snapshot::{
 use chrono::{Datelike, Local, NaiveDate, Weekday};
 use regex::Regex;
 use std::{
-    collections::{BTreeSet, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     path::Path,
 };
 
@@ -221,7 +223,8 @@ pub(crate) fn check_on(
     if snapshot.present && snapshot.date.is_none_or(|day| today >= day) {
         let changed = diff(root, &base, &head, false)?;
         let added = diff(root, &base, &head, true)?;
-        for item in missing_docs(&snapshot.rules, &snapshot.rules, &changed, &added)? {
+        let missing = missing_docs(&snapshot.rules, &snapshot.rules, &changed, &added)?;
+        for item in without_module_lists(root, &base, &head, missing)? {
             errors.push(format!(
                 "{} -> {} (matches '{}')",
                 item.path,
@@ -283,7 +286,8 @@ pub(super) fn evaluate_range(
         .into_iter()
         .filter(|snapshot| snapshot.present)
         .any(|snapshot| snapshot.date.is_none_or(|day| today >= day));
-    for item in missing_docs(&rules, &head.rules, changed, added)? {
+    let missing = missing_docs(&rules, &head.rules, changed, added)?;
+    for item in without_module_lists(root, base_rev, head_rev, missing)? {
         let gap = MissingDocs {
             path: item.path.to_owned(),
             source: item.rule.source.clone(),
@@ -388,4 +392,166 @@ fn missing_docs<'a>(
     }
     missing.sort_by_key(|item| (item.path, &item.rule.source, &item.rule.docs));
     Ok(missing)
+}
+
+/// A Rust file whose diff only edits its module list owes no document (D-7594).
+fn without_module_lists<'a>(
+    root: &Path,
+    base: &str,
+    head: &str,
+    missing: Vec<MissingDoc<'a>>,
+) -> Result<Vec<MissingDoc<'a>>, String> {
+    let mut judged = BTreeMap::new();
+    let mut kept = Vec::new();
+    for item in missing {
+        let only_list = match judged.get(item.path) {
+            Some(answer) => *answer,
+            None => {
+                let answer = only_edits_module_list(root, base, head, item.path)?;
+                judged.insert(item.path, answer);
+                answer
+            }
+        };
+        if !only_list {
+            kept.push(item);
+        }
+    }
+    Ok(kept)
+}
+
+/// Whether every changed line of an edited Rust file is blank, a module declaration or its `cfg`.
+/// A declaration may be removed only together with the module's file.
+fn only_edits_module_list(root: &Path, base: &str, head: &str, path: &str) -> Result<bool, String> {
+    if !path.ends_with(".rs") {
+        return Ok(false);
+    }
+    let patch = git(
+        root,
+        &[
+            "--literal-pathspecs",
+            "diff",
+            "--unified=0",
+            "--no-renames",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            base,
+            head,
+            "--",
+            path,
+        ],
+    )?;
+    let hunk = Regex::new(r"^@@ -([0-9]+)(?:,[0-9]+)? \+([0-9]+)").expect("valid hunk pattern");
+    let declaration = Regex::new(
+        r"^(?:pub(?:\((?:crate|super)\))?\s+)?mod\s+(?:r#)?([A-Za-z_][A-Za-z0-9_]*)\s*;$",
+    )
+    .expect("valid declaration pattern");
+    // The next line of each side of the current hunk; `None` before the first hunk.
+    let mut at: Option<(usize, usize)> = None;
+    let mut files: [Option<String>; 2] = [None, None];
+    let mut removed_files = None;
+    for line in patch.lines() {
+        if let Some(found) = hunk.captures(line) {
+            let number = |group: usize| found[group].parse::<usize>().unwrap_or_default();
+            at = Some((number(1), number(2)));
+            continue;
+        }
+        let Some((old, new)) = at.as_mut() else {
+            // A created or deleted file is not an edit of a module list.
+            if line.starts_with("new file ") || line.starts_with("deleted file ") {
+                return Ok(false);
+            }
+            continue;
+        };
+        let (side, number, text) = if let Some(text) = line.strip_prefix('-') {
+            *old += 1;
+            (0, *old - 1, text.trim())
+        } else if let Some(text) = line.strip_prefix('+') {
+            *new += 1;
+            (1, *new - 1, text.trim())
+        } else {
+            continue;
+        };
+        if text.is_empty() {
+            continue;
+        }
+        if let Some(found) = declaration.captures(text) {
+            if side == 0 {
+                if removed_files.is_none() {
+                    let args = [
+                        "diff",
+                        "--name-only",
+                        "--no-renames",
+                        "--diff-filter=D",
+                        "-z",
+                    ];
+                    let list = git(root, &[&args[..], &[base, head, "--"]].concat())?;
+                    removed_files = Some(path_list(&list));
+                }
+                let gone = removed_files.as_deref().unwrap_or_default();
+                if !module_files(path, &found[1])
+                    .iter()
+                    .any(|file| gone.contains(file))
+                {
+                    return Ok(false);
+                }
+            }
+        } else if is_cfg(text) {
+            if files[side].is_none() {
+                let revision = [base, head][side];
+                files[side] = Some(git(
+                    root,
+                    &["cat-file", "blob", &format!("{revision}:{path}")],
+                )?);
+            }
+            let below = files[side]
+                .as_deref()
+                .unwrap_or_default()
+                .lines()
+                .skip(number)
+                .map(str::trim)
+                .find(|next| !is_cfg(next));
+            if !below.is_some_and(|next| declaration.is_match(next)) {
+                return Ok(false);
+            }
+        } else {
+            return Ok(false);
+        }
+    }
+    // No hunk at all is a mode or binary change, which stays content.
+    Ok(at.is_some())
+}
+
+/// Whether the line is exactly one `#[cfg(...)]` attribute.
+fn is_cfg(line: &str) -> bool {
+    let Some(rest) = line.strip_prefix("#[cfg(") else {
+        return false;
+    };
+    let mut depth = 1;
+    for (at, c) in rest.char_indices() {
+        depth += match c {
+            '(' => 1,
+            ')' => -1,
+            _ => 0,
+        };
+        if depth == 0 {
+            return &rest[at + 1..] == "]";
+        }
+    }
+    false
+}
+
+/// The files which `mod name;` in `path` can mean.
+fn module_files(path: &str, name: &str) -> [String; 2] {
+    let (folder, file) = path.rsplit_once('/').unwrap_or(("", path));
+    let stem = file.strip_suffix(".rs").unwrap_or(file);
+    let parent = folder.rsplit('/').next().unwrap_or_default();
+    let root = matches!(stem, "lib" | "main" | "mod")
+        || matches!(parent, "bin" | "tests" | "examples" | "benches");
+    let mut below = Path::new(folder).to_path_buf();
+    if !root {
+        below.push(stem);
+    }
+    [format!("{name}.rs"), format!("{name}/mod.rs")]
+        .map(|file| below.join(file).to_string_lossy().into_owned())
 }

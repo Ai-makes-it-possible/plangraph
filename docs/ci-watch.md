@@ -103,6 +103,23 @@ Adjust `WorkingDirectory` and `ExecStart` for the host, then install/enable them
 explicitly as user units. This change does not install units. `gh`, the built
 Rust CLI, and keeper credentials must be available to the user service.
 
+## Merge runs without a queue branch
+
+When the merge queue is rebuilt, GitHub deletes the old
+`gh-readonly-queue/main/pr-N-...` branch but the run started for it goes on and
+holds places for jobs. Each pass therefore reads the queued and running
+`merge_group` runs first. A run counts as gone when its branch no longer exists
+and no entry of the queue of `main` names its commit. Runs seen gone are read a
+second time 61 seconds later; a run gone both times is cancelled, and the pass
+prints one line with run, pull request and age. Accepted cancels are kept in
+`cancelled-queue-runs.json`, so a run is cancelled once; a refused or lost cancel
+is tried again by the next pass. A reading that fails, including a rate limit,
+changes nothing and prints `merge runs left alone: ...`. A red run whose branch
+still exists runs to its end. `--dry-run` only names the runs.
+
+With the five-minute timer a gone run is cancelled at most one interval and one
+minute after its branch was deleted.
+
 ## Main-freeze handler and batch failures
 
 `plangraph ci-watch --keeper --main-freeze` (the supplied `pg-ci-watch` service runs exactly this; without `--keeper` fix tasks stay local and are not defined or cancelled in the keeper) acts on the runs `plangraph main-state` names as blocking (docs/ci-parallel.md).

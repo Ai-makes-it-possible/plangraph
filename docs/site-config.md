@@ -143,6 +143,28 @@ item's `Plan-Item` trailer and a contributing commit carries that same item
 trailer and changes a delivery path. The flag defaults to false and is eligible
 only for peer projects. The usual deployment and seat checks still apply.
 
+For a project that merged without pull requests until a known point, add
+`"plain_merge_landing_until": "<full commit ID on main>"` beside the flag. A
+plain two-parent merge at or before that commit then also counts as the landing
+of an item when a commit below it names the item in its own `Plan-Item` trailer,
+is not reverted later on main and changes a file that is no specification, plan,
+changelog or test. The merge itself needs no trailer. A merge after the fixed
+commit needs a pull request as before. Only the missing pull request is replaced:
+reviews, live proof and every other requirement stay.
+
+These paths never make such a commit a proof:
+
+- specification: `docs/specs/`, `docs/spec/`, `specs/`, `spec/`
+- plan: `plan/`, `docs/plan/`, any `plans/` folder, and documents named `plan` or
+  ending in `-plan`, `_plan` or `.plan`
+- changelog: `changelog.d/`, documents named `changelog`, and `docs-map.d/*.map`
+- test: any `test/` or `tests/` folder, `test_*`, names ending in `_test`,
+  `_tests`, `.test` or `.spec`, `tests.rs` and `conftest.py`
+
+A value that is not the full ID of a commit on main leaves this part off. The
+refusal of an affected item then says
+`merged_pr_missing: plain_merge_landing_until is not a commit on main, so it is off`.
+
 ### Named close decisions
 
 During a `merge-close.off` hold, the named pass uses Keeper's configured
