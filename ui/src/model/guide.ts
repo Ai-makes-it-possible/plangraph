@@ -42,7 +42,8 @@ function dollarAt(lines: string[], from: number): { command: string; last: numbe
   if (!first) return null
   const command = [first[1]!.trimEnd()]
   let last = from
-  while (command.at(-1)!.endsWith("\\") && last + 1 < lines.length) command.push(lines[++last]!.trimEnd())
+  // Backslashes in pairs are escaped ones; only an odd one left over continues the line.
+  while (command.at(-1)!.match(/\\*$/)![0].length % 2 === 1 && last + 1 < lines.length) command.push(lines[++last]!.trimEnd())
   return { command: command.join("\n"), last }
 }
 
@@ -180,7 +181,7 @@ export function readGuide(text: string): Guide {
   /** Before the first list a sentence is about the whole task. */
   const intro = (at: number) => first < 0 || at < first
   const before = guide.flatMap((block, at) => ("pieces" in block && intro(at) ? block.pieces.flatMap((piece) => ("text" in piece ? piece.text : [])) : []))
-  const takes = before.map((each) => TAKES.exec(each)?.[1]).find(Boolean) ?? null
+  const takes = before.map((each) => TAKES.exec(each)?.[1]).find(Boolean)?.replace(/\s+/g, " ") ?? null
   // With several lists, how it worked outside them may be about one part only, so it stays where it stands.
   const oneTask = guide.filter((block) => "steps" in block).length <= 1
   const worked: string[] = []

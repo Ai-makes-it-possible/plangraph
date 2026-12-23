@@ -10,7 +10,8 @@ interface Props {
   planOnly?: boolean
 }
 
-const bare = (text: string) => text.toLowerCase().replace(/[\s.,;:!]+/g, " ").trim()
+/** The words alone: without case, punctuation, spaces and the quotation marks around them. */
+const bare = (text: string) => text.toLowerCase().replace(/[\s.,;:!]+/g, " ").replace(/^[ \p{Quotation_Mark}]+|[ \p{Quotation_Mark}]+$/gu, "")
 
 /** What was answered: what was saved on the page, and of what the plan holds only what says something else. */
 export function PastAnswer({ past, short = false, planOnly = false }: Props) {

@@ -98,6 +98,7 @@ describe("T1: a task read as a guide", () => {
     ["only the lines with a dollar of a fenced block that has some", "```\n$ gate status\nopen\n  $ gate \\\n    close\nclosed\n```", ["gate status", "gate \\\n    close"]],
     ["a dollar line with its continued lines", "$ gate \\\n  close\nThen wait.", ["gate \\\n  close"]],
     ["a line that begins with a dollar", "$ gate status", ["gate status"]],
+    ["a dollar line that ends with an escaped backslash, and no further one", "$ dir C:\\boats\\\\\nThen wait.", ["dir C:\\boats\\\\"]],
     ["only the first line after \"paste\"", "Paste this:\ngate open\ngate close\n\nThen wait.", ["gate open"]],
     ["the first line after \"run\", whatever it ends with", "Then run this:\n\ncd ..\nYou are one folder up.", ["cd .."]],
     ["the first line after \"paste\" and the lines with a dollar behind it", "Paste this:\ngate open\n$ gate close\ngate shut", ["gate open", "gate close"]],
@@ -138,6 +139,12 @@ describe("T1: a task read as a guide", () => {
     const guide = readGuide(text)
     expect(guide.takes).toBeNull()
     expect(JSON.stringify(shown(guide.blocks))).toContain("It takes about 3 minutes.")
+  })
+
+  test("says a time once that a line break cuts", () => {
+    const guide = readGuide("It takes about\n3 minutes.\n\n1. Open.")
+    expect(guide.takes).toBe("about 3 minutes")
+    expect(shown(guide.blocks)).toEqual([[1, ["Open."]]])
   })
 
   test("keeps a span that is no command as it was written", () => {
