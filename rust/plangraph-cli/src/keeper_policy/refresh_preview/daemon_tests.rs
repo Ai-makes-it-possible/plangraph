@@ -128,6 +128,89 @@ fn bootstrap_reexec_rejects_zero_selected_tests() {
     assert!(message.contains("test result: ok. 0 passed;"), "{message}");
 }
 
+/// Writes are refused while a release holds the quiet fence; reads stay live.
+#[test]
+fn keeper_quiet_guard_fences_active_and_new_mutations() {
+    use crate::host_sync::release::keeper_quiet;
+    let Some(py) = test_interpreter("keeper_quiet_guard_fences_active_and_new_mutations") else {
+        return;
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let builtins = py.module("builtins").unwrap();
+    let mock = py
+        .module("unittest.mock")
+        .unwrap()
+        .attr("MagicMock")
+        .unwrap();
+    let (handle, answer) = (mock.call(&[], &[]).unwrap(), mock.call(&[], &[]).unwrap());
+    let members = py.dict().unwrap();
+    for (name, value) in [("_handle", &handle), ("_json", &answer)] {
+        members
+            .method("__setitem__", &[&py.text(name).unwrap(), value])
+            .unwrap();
+    }
+    let api = py.module("plangraph.keeper.api").unwrap();
+    let bases = py
+        .arguments(&[&api.attr("KeeperHandler").unwrap()])
+        .unwrap();
+    let class = builtins
+        .method("type", &[&py.text("Fixture").unwrap(), &bases, &members])
+        .unwrap();
+    let namespace = py.module("types").unwrap().attr("SimpleNamespace").unwrap();
+    let none = builtins.attr("None").unwrap();
+    let connection = namespace.call(&[], &[("_raw", &none)]).unwrap();
+    let store = namespace.call(&[], &[("conn", &connection)]).unwrap();
+    let lock = py
+        .module("threading")
+        .unwrap()
+        .method("RLock", &[])
+        .unwrap();
+    let server = namespace
+        .call(
+            &[],
+            &[
+                ("RequestHandlerClass", &class),
+                ("lock", &lock),
+                ("store", &store),
+            ],
+        )
+        .unwrap();
+    crate::keeper_policy::refresh_preview::python::quiet::install(&py, &server, directory.path())
+        .unwrap();
+    assert_eq!(
+        keeper_quiet::marker(directory.path()).unwrap().pid,
+        std::process::id()
+    );
+
+    let request = |verb: &str| {
+        builtins
+            .attr("object")
+            .unwrap()
+            .method("__new__", &[&class])
+            .unwrap()
+            .method("_request", &[&py.text(verb).unwrap()])
+            .unwrap();
+    };
+    let calls = |mock: &Object<'_>| {
+        mock.attr("call_count")
+            .unwrap()
+            .decode_json::<u32>()
+            .unwrap()
+    };
+    request("POST");
+    assert_eq!((calls(&handle), calls(&answer)), (1, 0));
+    let fence = keeper_quiet::fence(directory.path(), std::time::Duration::ZERO)
+        .unwrap()
+        .unwrap();
+    request("POST");
+    assert_eq!((calls(&handle), calls(&answer)), (1, 1));
+    request("GET");
+    assert_eq!((calls(&handle), calls(&answer)), (2, 1));
+    drop(fence);
+    request("POST");
+    assert_eq!((calls(&handle), calls(&answer)), (3, 1));
+}
+
 /// Isolate the embedded interpreter from other libtest threads.
 fn test_interpreter(name: &str) -> Option<Python> {
     super::test_support::interpreter_for(module_path!(), name)

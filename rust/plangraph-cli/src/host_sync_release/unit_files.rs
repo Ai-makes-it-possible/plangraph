@@ -1,6 +1,11 @@
 //! Atomic publication and rollback of user unit definitions.
 
-use std::{fs, io, io::Write, path::Path};
+use std::{
+    collections::BTreeMap,
+    fs, io,
+    io::Write,
+    path::{Path, PathBuf},
+};
 
 /// Inspect a unit destination while accepting a checkout link as a replaceable entry.
 pub(super) fn unit_destination(path: &Path) -> io::Result<Option<fs::Metadata>> {
@@ -40,4 +45,38 @@ pub(super) fn restore_unit_link(path: &Path, link: &Path) -> io::Result<()> {
     std::os::unix::fs::symlink(link, &staged)?;
     fs::rename(staged, path)?;
     fs::File::open(parent)?.sync_all()
+}
+
+/// Whether `to` is already a regular file with the bytes and mode of `from`.
+pub(super) fn unchanged(from: &Path, to: &Path) -> bool {
+    fs::symlink_metadata(to)
+        .ok()
+        .zip(fs::symlink_metadata(from).ok())
+        .is_some_and(|(to_meta, from_meta)| {
+            to_meta.is_file() && to_meta.permissions() == from_meta.permissions()
+        })
+        && fs::read(to).ok() == fs::read(from).ok()
+}
+
+/// Stage a replacement if the destination differs or is a symlink.
+pub(super) fn queue_file(
+    bytes: Vec<u8>,
+    target: PathBuf,
+    writes: &mut BTreeMap<PathBuf, Vec<u8>>,
+) -> io::Result<()> {
+    let at_target = |error| io::Error::other(format!("{}: {error}", target.display()));
+    if unit_destination(&target)
+        .map_err(at_target)?
+        .is_some_and(|metadata| metadata.is_file())
+        && fs::read(&target).map_err(at_target)? == bytes
+    {
+        return Ok(());
+    }
+    if writes.insert(target.clone(), bytes).is_some() {
+        return Err(io::Error::other(format!(
+            "duplicate unit destination {}",
+            target.display()
+        )));
+    }
+    Ok(())
 }

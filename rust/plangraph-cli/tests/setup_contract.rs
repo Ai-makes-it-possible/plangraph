@@ -345,3 +345,37 @@ fn setup_oversight_enables_and_starts_installed_units() {
     assert_eq!(fs::read_to_string(log).unwrap(),
         "--user daemon-reload\n--user enable --now plangraph-oversight-check.timer\n--user start plangraph-oversight-check.service\n");
 }
+
+/// A unit this computer gave its own interpreter or environment is kept and named, not replaced.
+#[cfg(target_os = "linux")]
+#[test]
+fn setup_oversight_keeps_a_unit_with_lines_of_this_computer() {
+    use pg_worker_core::executable_test_support::write_private_executable;
+
+    let home = tempfile::tempdir().unwrap();
+    let bin = home.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    write_private_executable(bin.join("systemctl"), "#!/bin/sh\nexit 0\n");
+    let units = home.path().join(".config/systemd/user");
+    fs::create_dir_all(&units).unwrap();
+    let unit = units.join("plangraph-oversight-check.service");
+    let changed = "[Service]\nType=oneshot\nEnvironment=DB_NAME=sitevalue\nEnvironmentFile=/site/db.env\nExecStart=/site/venv/python -m plangraph.keeper.cli\n";
+    fs::write(&unit, changed).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        .args(["setup", "apply", "--component", "plangraph-oversight-check"])
+        .env("HOME", home.path())
+        .env("XDG_CONFIG_HOME", home.path().join(".config"))
+        .env("PATH", &bin)
+        .current_dir(home.path())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert_eq!(fs::read_to_string(&unit).unwrap(), changed);
+    let report = String::from_utf8_lossy(&output.stdout);
+    for name in ["Environment DB_NAME", "EnvironmentFile", "ExecStart"] {
+        assert!(report.contains(name), "{report}");
+    }
+    for value in ["sitevalue", "/site/"] {
+        assert!(!report.contains(value), "{report}");
+    }
+}

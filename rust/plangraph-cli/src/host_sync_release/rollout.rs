@@ -1,8 +1,8 @@
 //! Gate and activate the exact landed release on one host.
-use super::units;
 use super::{
     binary_dir, git, readback, rollout_artifacts::BuildRelease, stamp_path, state_path, InstallHost,
 };
+use super::{keeper_activation, units};
 use crate::{atomic, ci_watch::github::Gh, oversight};
 use pg_worker_core::redact;
 use std::{
@@ -14,13 +14,15 @@ use std::{
 #[path = "rollout_health.rs"]
 mod health_checks;
 #[path = "rollout_mirrors.rs"]
-mod mirrors;
+pub(super) mod mirrors;
 #[path = "rollout_restore.rs"]
 pub(super) mod restore;
 pub(super) use health_checks::UnitBaseline;
-use health_checks::{binary_health, health, retry, spawn_health};
+use health_checks::{binary_health, controller_probe, health, retry, spawn_health};
 #[path = "rollout_cli.rs"]
 mod cli;
+#[path = "rollout_keeper.rs"]
+mod keeper_step;
 #[path = "rollout_markers.rs"]
 mod markers;
 #[path = "rollout_preflight.rs"]
@@ -89,6 +91,10 @@ impl Cycle<'_> {
         ) {
             eprintln!("FAIL host-sync inbox: {error}");
         }
+        if cfg!(target_os = "linux") {
+            self.step = "running-units";
+            super::running_units::check(self.home, receipt)?;
+        }
         tree(receipt).map(Some)
     }
 
@@ -140,10 +146,13 @@ impl Cycle<'_> {
         let repo = &config.repo;
         self.step = "binary-health";
         binary_health(repo, bin, names)?;
+        self.step = "controller-cli";
+        let whoami = controller_probe(repo, bin, names, &config.whoami)?;
+        let spawn = controller_probe(repo, bin, names, &config.spawn)?;
         self.step = "keeper-whoami";
-        retry(self.step, || health(repo, &config.whoami))?;
+        retry(self.step, || health(repo, &whoami))?;
         self.step = "dry-run-spawn";
-        retry(self.step, || spawn_health(repo, &config.spawn))?;
+        retry(self.step, || spawn_health(repo, &spawn))?;
         self.step = "failed-units-after";
         let newly_failed = failed_before.newly_failed(repo, |unit| {
             config
@@ -198,6 +207,7 @@ impl Cycle<'_> {
             );
         } else {
             self.restore(&snapshot, error);
+            self.report_keeper(snapshot.base(), error);
         }
         Err(error.into())
     }
@@ -267,6 +277,9 @@ impl Cycle<'_> {
     /// Restore the previous installation and retire its local journal after success.
     fn restore(&self, snapshot: &restore::Snapshot, error: &str) {
         let restored = snapshot.restore(self.config, self.home);
+        if restored.is_ok() {
+            self.recover_keeper(snapshot.base());
+        }
         self.finding(
             "rollback",
             &match &restored {

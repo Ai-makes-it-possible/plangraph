@@ -3,9 +3,10 @@ use pg_worker_core::{host_command, redact};
 use std::{
     collections::BTreeSet,
     ffi::OsStr,
+    io::{Seek, Write},
     path::Path,
     process::{Command, Stdio},
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 /// Retry one failed probe after a short pause, returning only the second failure.
@@ -60,6 +61,7 @@ pub(super) fn binary_health(repo: &Path, bin: &Path, names: &[String]) -> Result
 fn binary_probe(repo: &Path, exe: &Path, isolated: &Path, name: &str) -> Result<(), String> {
     let probe = name.strip_suffix(".exe").unwrap_or(name);
     let (args, usage_exit) = match probe {
+        "plangraph" => return required_seats(repo, exe),
         "pg-spawnd" => {
             command(repo, exe.as_os_str(), &["health", "probe", "--json"])?;
             return Ok(());
@@ -91,6 +93,89 @@ fn binary_probe(repo: &Path, exe: &Path, isolated: &Path, name: &str) -> Result<
         ));
     }
     Ok(())
+}
+
+/// Prove the installed controller CLI carries the gate command that the landing path calls.
+fn required_seats(repo: &Path, exe: &Path) -> Result<(), String> {
+    const STEP: &str = "plangraph routing-policy required-seats";
+    let failed = |error: std::io::Error| format!("{STEP}: {error}");
+    let mut request = tempfile::tempfile().map_err(failed)?;
+    request
+        .write_all(b"{\"families\":[\"xiaomi\",\"gpt\"],\"writers\":[\"google\"]}\n")
+        .and_then(|()| request.rewind())
+        .map_err(failed)?;
+    let mut sources = vec![repo.join("src")];
+    if let Some(existing) = std::env::var_os("PYTHONPATH") {
+        sources.extend(std::env::split_paths(&existing));
+    }
+    let sources = std::env::join_paths(sources).map_err(|error| format!("{STEP}: {error}"))?;
+    let output = host_command::capture_with_stdin(
+        Command::new(exe)
+            .args(["routing-policy", "required-seats"])
+            .current_dir(repo)
+            .env("PYTHONPATH", sources)
+            .env("PYTHONDONTWRITEBYTECODE", "1")
+            .stdin(request),
+        Instant::now() + Duration::from_secs(30),
+    )
+    .map_err(failed)?;
+    if !output.status.success() {
+        return Err(format!(
+            "{STEP} exited {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let answer: Option<serde_json::Value> = serde_json::from_slice(&output.stdout).ok();
+    if answer != Some(serde_json::json!([0, 1])) {
+        return Err(format!("{STEP} did not answer [0,1]"));
+    }
+    Ok(())
+}
+
+/// Run a probe that names the controller CLI only with the verified installed executable.
+pub(super) fn controller_probe(
+    repo: &Path,
+    bin: &Path,
+    names: &[String],
+    argv: &[String],
+) -> Result<Vec<String>, String> {
+    let cli = crate::host_sync::release::executable("plangraph");
+    let program = Path::new(&argv[0]);
+    if !program
+        .file_name()
+        .is_some_and(|name| name == "plangraph" || name == cli.as_str())
+    {
+        return Ok(argv.to_vec());
+    }
+    if !names.contains(&cli) {
+        return Err("the release records no controller CLI for the configured probe".into());
+    }
+    let installed = bin.join(&cli);
+    let found = if program.components().count() > 1 {
+        repo.join(program)
+    } else {
+        crate::host_sync::resolve_on_path(&argv[0], std::env::var_os("PATH").as_deref())
+            .ok_or_else(|| {
+                format!(
+                    "{} is not on PATH, so the probe cannot run {}",
+                    argv[0],
+                    installed.display()
+                )
+            })?
+    };
+    let canonical = std::fs::canonicalize(&installed)
+        .map_err(|error| format!("{}: {error}", installed.display()))?;
+    if std::fs::canonicalize(&found).ok().as_ref() != Some(&canonical) {
+        return Err(format!(
+            "the probe would run {}, not the installed controller CLI {}",
+            found.display(),
+            installed.display()
+        ));
+    }
+    let mut argv = argv.to_vec();
+    argv[0] = installed.to_string_lossy().into_owned();
+    Ok(argv)
 }
 
 /// Dispatch a configured read-only health probe without a shell.

@@ -1,6 +1,10 @@
 //! Plan publication from one pinned manifest and the host's deployment roles.
 use super::rollout::restore::unit_dir;
-use super::{unit_files::unit_destination, unit_preconditions, ReleaseStamp};
+use super::{
+    unit_preconditions,
+    unit_site_lines::{queue_unit, SiteLines},
+    ReleaseStamp,
+};
 use crate::deploy_manifest::live::OWNER_HOLD;
 use crate::deploy_manifest::stamp::{committed_blob, UnitRecord, UnitRecords};
 use crate::deploy_manifest::systemd::enabled;
@@ -24,6 +28,8 @@ pub(super) struct Plan {
     pub(super) activate: Vec<ActivationTarget>,
     pub(super) disarm: BTreeMap<String, Disarm>,
     pub(super) retired: Vec<PathBuf>,
+    /// Hand-changed unit files: what moves into drop-ins and what stays as it is.
+    pub(super) site: SiteLines,
 }
 
 pub(super) struct ActivationTarget {
@@ -76,7 +82,7 @@ pub(super) fn prepare(
     explicit: &[String],
     sys: &dyn Sys,
 ) -> io::Result<Plan> {
-    prepare_with_receipt(repo, release, home, explicit, sys, None)
+    prepare_with_receipt(repo, release, home, explicit, sys, None, BTreeMap::new())
 }
 
 /// Build verification and installation plans from the same pinned unit policy.
@@ -87,6 +93,7 @@ pub(super) fn prepare_with_receipt(
     explicit: &[String],
     sys: &dyn Sys,
     already_activated: Option<&UnitRecords>,
+    kept: BTreeMap<String, String>,
 ) -> io::Result<Plan> {
     let body = committed_blob(repo, &release.head, MANIFEST_PATH)?
         .ok_or_else(|| io::Error::other(format!("{MANIFEST_PATH} is missing from the release")))?;
@@ -110,6 +117,11 @@ pub(super) fn prepare_with_receipt(
         activate: Vec::new(),
         disarm: BTreeMap::new(),
         retired: retired_files(&dir)?,
+        site: SiteLines {
+            kept,
+            explicit: explicit.iter().cloned().collect(),
+            ..SiteLines::default()
+        },
     };
     let mut destinations = BTreeSet::new();
     let mut managed = BTreeSet::new();
@@ -251,7 +263,17 @@ pub(super) fn prepare_with_receipt(
                 let bytes = sources
                     .remove(member.as_str())
                     .expect("selected unit source");
-                queue_file(bytes, dir.join(member), &mut plan.writes)?;
+                let source = format!("{source_dir}/{member}");
+                let outputs = (&mut plan.site, &mut plan.writes);
+                queue_unit(
+                    outputs,
+                    repo,
+                    release,
+                    home,
+                    &source,
+                    bytes,
+                    dir.join(member),
+                )?;
                 UnitRecord::installed(if skip.is_some() {
                     EXPLICIT_COPY
                 } else {
@@ -288,17 +310,17 @@ pub(super) fn prepare_with_receipt(
     for name in explicit {
         if !retired_unit(name) && !managed.contains(name.as_str()) && destinations.insert(name) {
             validate_name(name)?;
-            queue_file(
-                source_bytes(repo, release, &format!("deploy/systemd/{name}"))?,
-                dir.join(name),
-                &mut plan.writes,
-            )?;
+            let source = format!("deploy/systemd/{name}");
+            let bytes = source_bytes(repo, release, &source)?;
+            let outputs = (&mut plan.site, &mut plan.writes);
+            queue_unit(outputs, repo, release, home, &source, bytes, dir.join(name))?;
             plan.records
                 .entry(EXPLICIT_COPIES.into())
                 .or_default()
                 .insert(name.clone(), UnitRecord::installed(EXPLICIT_COPY));
         }
     }
+    plan.site.apply(&mut plan.records);
     Ok(plan)
 }
 
@@ -341,27 +363,4 @@ fn retired_files(dir: &Path) -> io::Result<Vec<PathBuf>> {
 fn source_bytes(repo: &Path, release: &ReleaseStamp, source: &str) -> io::Result<Vec<u8>> {
     committed_blob(repo, &release.head, source)?
         .ok_or_else(|| io::Error::other(format!("{source} is missing from the release")))
-}
-
-/// Stage a replacement if the destination differs or is a symlink.
-fn queue_file(
-    bytes: Vec<u8>,
-    target: PathBuf,
-    writes: &mut BTreeMap<PathBuf, Vec<u8>>,
-) -> io::Result<()> {
-    let at_target = |error| io::Error::other(format!("{}: {error}", target.display()));
-    if unit_destination(&target)
-        .map_err(at_target)?
-        .is_some_and(|metadata| metadata.is_file())
-        && fs::read(&target).map_err(at_target)? == bytes
-    {
-        return Ok(());
-    }
-    if writes.insert(target.clone(), bytes).is_some() {
-        return Err(io::Error::other(format!(
-            "duplicate unit destination {}",
-            target.display()
-        )));
-    }
-    Ok(())
 }

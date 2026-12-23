@@ -41,6 +41,21 @@ pub(super) fn readback_local(
     readback_with(repo, expected, home, keeper, scope, false)
 }
 
+/// A release that ships the controller CLI or the spawner must record that program.
+fn require_artifacts(repo: &Path, head: &str, receipt: &ReleaseReceipt) -> io::Result<()> {
+    for (package, program) in [("plangraph-cli", "plangraph"), ("pg-spawnd", "pg-spawnd")] {
+        let manifest = format!("rust/{package}/Cargo.toml");
+        if git(repo, &["ls-tree", "--name-only", head, "--", &manifest])? == manifest
+            && !receipt.binaries.contains_key(&super::executable(program))
+        {
+            return Err(io::Error::other(format!(
+                "release receipt lacks the artifact {program}"
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Verify the artifact envelope before selecting the decoder that owns the manifest.
 fn readback_with(
     repo: &Path,
@@ -75,6 +90,7 @@ fn readback_with(
         ));
     }
     let receipt = ReleaseReceipt::load(&stamp, &release)?;
+    require_artifacts(repo, head, &receipt)?;
     verify_installed(&binary_dir(home), &receipt)?;
     if handoff {
         if let Some(result) =
@@ -119,8 +135,13 @@ fn readback_with(
             }
         },
     )?;
+    let keeper_restart = super::keeper_activation::attempt(&state)
+        .ok()
+        .filter(|attempt| attempt.head == *head)
+        .map(|attempt| attempt.verified);
     Ok(serde_json::json!({
         "status": "current",
+        "keeper_restart_verified": keeper_restart,
         "schema": 1,
         "head": head,
         "build_head": receipt.build_head,

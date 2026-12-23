@@ -151,9 +151,19 @@ impl Cycle<'_> {
                 self.sha
             ),
         );
+        if config.restart_keeper.is_some() {
+            self.trace(
+                "PLAN keeper-restart",
+                "restart a Keeper on replaced code once, in a quiet moment, with a backup of the last hour",
+            );
+        }
         self.trace(
             "PLAN binary-health",
             format!("probe candidate binaries in {}", bin.display()),
+        );
+        self.trace(
+            "PLAN controller-cli",
+            "require routing-policy required-seats from the installed plangraph, also for probes that name it",
         );
         self.trace(
             "PLAN keeper-whoami",

@@ -1,0 +1,1 @@
+- A unit install keeps the lines a computer added to a unit: they move into `<unit>.d/50-host.conf`, or the file is left as it is and reported by the names of the changed settings. A scheduled oneshot that worked before and fails with its new file gets the old file back. `plangraph setup apply` keeps an oversight-check unit that has lines of this computer and names them.

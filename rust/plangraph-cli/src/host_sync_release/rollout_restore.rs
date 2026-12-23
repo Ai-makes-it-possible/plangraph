@@ -1,6 +1,7 @@
 //! Durable restore set for a host release cycle.
 #[cfg(unix)]
 use super::super::unit_files::restore_unit_link;
+use super::super::unit_files::unchanged;
 #[cfg(unix)]
 use super::super::unit_files::unit_destination;
 use super::super::units::{restore_activation, UndoActivation};
@@ -188,6 +189,11 @@ impl Snapshot {
             return Err("invalid host rollout restore journal".into());
         }
         Ok(Some(snapshot))
+    }
+
+    /// The revision the host ran before this transaction.
+    pub(super) fn base(&self) -> &str {
+        &self.base
     }
 
     /// The release revision described by this transaction.
@@ -401,6 +407,10 @@ pub(in crate::host_sync::release) fn unit_dir(home: &Path) -> PathBuf {
 
 /// Copy bytes and mode into a same-directory staging file, then replace the name.
 fn replace(from: &Path, to: &Path) -> Result<(), String> {
+    // An untouched file keeps its inode, so a running copy is not left on a deleted one.
+    if unchanged(from, to) {
+        return Ok(());
+    }
     atomic::copy(from, to).map_err(|e| e.to_string())
 }
 

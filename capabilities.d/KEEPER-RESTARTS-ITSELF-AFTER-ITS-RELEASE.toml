@@ -1,0 +1,2 @@
+["host-sync Keeper restart"]
+documentation = "docs/keeper-operations.md#keeper-restart-after-a-release"

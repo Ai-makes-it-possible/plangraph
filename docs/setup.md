@@ -77,6 +77,10 @@ release. Every half hour the Keeper service starts
 from the main checkout with `~/.local/share/plangraph/keeper.json` and publishes
 the digest in `~/.local/share/plangraph/oversight`. Host deployment installs
 the independent `pg-oversight.timer`, which runs the due checks every minute.
+A unit file with `Environment` or `EnvironmentFile` lines of its own, or an
+`ExecStart` with another program, is not replaced: setup names those settings
+without their values, keeps the file and exits 2. Move the lines into
+`<unit>.d/50-host.conf` and run setup again.
 
 The `pg define --check` compatibility entry uses the absolute native binary
 from `PLANGRAPH_KEEPER_PARSER` or the local installation, with a 30-second deadline.

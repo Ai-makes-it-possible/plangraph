@@ -335,6 +335,21 @@ impl Cycle<'_> {
                 candidate.as_ref(),
             )
         })?;
+        self.step = "keeper-restart";
+        let step = self.keeper_step(&snapshot, &base, |cycle, error| {
+            cycle.fail_install(
+                &snapshot,
+                &shared,
+                &mut gh,
+                error,
+                prior_good.as_deref(),
+                candidate.as_ref(),
+            )
+        });
+        let keeper_fence = match step {
+            super::keeper_step::Step::Publish(fence) => fence,
+            super::keeper_step::Step::End(result) => return result,
+        };
         self.step = "publish-receipt";
         // Clear the failed health cycle before the receipt commits this activation.
         let publish = markers::clear_pending(&shared, &self.sha)
@@ -354,6 +369,8 @@ impl Cycle<'_> {
             );
             return Err(error);
         }
+        // Writes wait until the receipt has committed the restarted release.
+        drop(keeper_fence);
         snapshot.finish()?;
         self.finish_cycle(&release)
     }

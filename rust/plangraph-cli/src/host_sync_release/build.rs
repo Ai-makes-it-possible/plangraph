@@ -3,7 +3,7 @@ use super::{executable, explicit_target, is_executable, plan::Binary};
 #[cfg(target_os = "linux")]
 #[path = "disk_admission.rs"]
 mod disk_admission;
-use crate::atomic;
+use crate::{atomic, deploy_manifest::stamp::sha256_file};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -126,6 +126,17 @@ pub(super) fn publish(
     destination: &Path,
     expected: Option<&str>,
 ) -> io::Result<String> {
+    // Replacing identical bytes would leave every running copy on a deleted file.
+    if fs::symlink_metadata(destination).is_ok_and(|meta| meta.is_file())
+        && is_executable(destination)
+    {
+        let digest = sha256_file(source).map_err(io::Error::other)?;
+        if expected.is_none_or(|expected| expected == digest)
+            && sha256_file(destination).is_ok_and(|installed| installed == digest)
+        {
+            return Ok(digest);
+        }
+    }
     let mut input = fs::File::open(source)?;
     let mut digest = Sha256::new();
     let mut installed_digest = String::new();

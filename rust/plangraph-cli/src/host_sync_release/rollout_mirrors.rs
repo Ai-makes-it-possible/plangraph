@@ -13,16 +13,21 @@ use std::{
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Checkout {
+pub(in crate::host_sync::release) struct Checkout {
     root: PathBuf,
     git: Option<PathBuf>,
 }
 
-pub(super) type Checkouts = BTreeMap<String, Checkout>;
+pub(in crate::host_sync::release) type Checkouts = BTreeMap<String, Checkout>;
 
 const MAIN: &str = "refs/remotes/origin/main";
 
 impl Checkout {
+    /// Whether this registered checkout is the given directory.
+    pub(in crate::host_sync::release) fn is_at(&self, root: &Path) -> bool {
+        self.root.canonicalize().is_ok_and(|path| path == root)
+    }
+
     /// Invoke the client that owns this checkout, including native Git from WSL.
     fn git(&self, args: &[&str]) -> Result<String, String> {
         let program = self
@@ -130,7 +135,10 @@ pub(super) fn verify(checkouts: &Checkouts, revision: &str) -> Result<(), String
 }
 
 /// Fast-forward clean main to the approved revision only if the mirror tracks that revision.
-fn advance(checkout: &Checkout, revision: &str) -> Result<u64, String> {
+pub(in crate::host_sync::release) fn advance(
+    checkout: &Checkout,
+    revision: &str,
+) -> Result<u64, String> {
     let git = |args: &[&str]| checkout.git(args);
     if !git(&["rev-parse", "--show-prefix"])?.is_empty() {
         return Err("configured path is inside a checkout".into());

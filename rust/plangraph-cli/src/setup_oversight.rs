@@ -48,6 +48,7 @@ fn configure(home: &Path, mode: Mode, rows: &mut Vec<String>) -> Result<(), Stri
         .find(|unit| unit.name == "pg-oversight" && unit.scope == Scope::User)
         .and_then(|unit| unit.installed_service_unit())
         .ok_or("pg-oversight service missing from deployment manifest")?;
+    let mut kept = false;
     for file in std::iter::once(&oversight_service).chain(&family.files) {
         let (_, source) = SOURCES
             .iter()
@@ -64,8 +65,23 @@ fn configure(home: &Path, mode: Mode, rows: &mut Vec<String>) -> Result<(), Stri
             content: (*source).into(),
             artifact: None,
         };
+        // Without the release history, a computer's own lines cannot be told apart safely.
+        let installed = std::fs::read_to_string(home.join(&entry.target)).unwrap_or_default();
+        let own = crate::host_sync::release::site_only(&installed, source);
+        if !installed.is_empty() && !own.is_empty() {
+            kept = true;
+            rows.push(format!(
+                "{COMPONENT} {} not installed: this computer changed {}; the file is kept",
+                entry.target,
+                own.join(", ")
+            ));
+            continue;
+        }
         let result = apply(home, &home.join(&entry.target), &entry, mode)?;
         rows.push(format!("{COMPONENT} {} {result}", entry.target));
+    }
+    if kept && mode == Mode::Apply {
+        return Err("kept units need their lines moved into a drop-in before setup".into());
     }
     let timer = family.installed_enable_unit()?;
     if mode == Mode::Check {

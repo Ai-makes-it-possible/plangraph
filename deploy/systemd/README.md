@@ -265,7 +265,9 @@ release stops the cycle. The controller copies binaries from a matching receipt.
 
 Only the exact main tip with green required checks can roll out. The canary
 publishes a shared receipt after health passes. Every follower's timer cycle
-checks that receipt for the same candidate revision before installing. Each failed binary, Keeper
+checks that receipt for the same candidate revision before installing. A
+`host-sync.json` without `canary` is refused with the name of the missing
+setting and nothing is installed. Each failed binary, Keeper
 whoami, or dry-run spawn probe gets one retry after a short pause. The installed
 `pg-spawnd` runs a read-only state-directory probe within the command timeout.
 Host sync counts a unit failure against rollout health when the unit was running,
@@ -309,6 +311,45 @@ the worker service environment. The profile rollout verifies active service
 processes after restarting units with stale values. Profile findings have
 their own oversight entry so a healthy binary activation can proceed while
 an operator investigates a missing drive or an environment mismatch.
+
+#### Controller CLI readback
+
+A release that ships the controller CLI is complete only when its receipt
+records `plangraph`. After the install the CLI must answer
+`plangraph routing-policy required-seats` for a fixed request. A `whoami` or
+`spawn` probe that names `plangraph` runs the installed file; when the name
+resolves to another copy the cycle fails with step `controller-cli` and rolls
+back. A release that ships the spawner also has to record `pg-spawnd`.
+`--check-release` lists the digest of every installed binary.
+
+#### Programs still running an old release
+
+Each cycle looks at the running user services. A service whose program this
+release replaced is restarted, except between minute 58 and minute 05. The
+Keeper, the feeder, any `pg-spawnd` service and any transient unit (a single
+run started with `systemd-run`) are never restarted this way. The
+`--apply-release-restart` command holds the Keeper too: it restarts only inside
+a rollout.
+Every service left on the old program is reported as `NOT LIVE <unit>` with
+the reason, and the cycle exits 1 until it is restarted. The release stays
+installed. A release that builds the same bytes for a program keeps the
+installed file, so its services are not reported. The Keeper can restart
+itself after a release: see
+[Keeper restart after a release](../../docs/keeper-operations.md#keeper-restart-after-a-release).
+
+#### Unit files changed on this computer
+
+Before a unit file is replaced, host sync compares it with the version this
+computer installed last. A file as a release shipped it is replaced. Added
+`Environment`, `EnvironmentFile`, `ExecStart`, `WorkingDirectory` and resource
+limit lines move into `<unit>.d/50-host.conf`, and the release file is
+installed. Any other change cannot be expressed in a drop-in: the file is left
+as it is, the output says `NOT INSTALLED <unit>`, and the receipt records
+`host_lines` with the names of the changed settings. Messages name settings and
+environment variables, never their values. When a oneshot with an active timer
+succeeded on its last run, host sync starts it once after replacing its file;
+if it now fails, the old file returns, the output says `ROLLED BACK <unit>` and
+the receipt records `check_failed`.
 
 #### Clearing a rollout marker
 

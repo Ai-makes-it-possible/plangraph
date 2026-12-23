@@ -305,3 +305,25 @@ fn timer_waits_for_exact_canary_receipt_on_each_follower() {
         assert!(fleet.join(format!("{}.{host}.good", fixture.tip)).is_file());
     }
 }
+
+/// A policy without a canary is refused with the setting to add, before anything changes.
+#[test]
+fn a_missing_canary_setting_is_refused_with_its_remedy() {
+    let fixture = Fixture::new();
+    fixture.checks(Some("success"));
+    let mut policy: Value = serde_json::from_slice(&fs::read(&fixture.config).unwrap()).unwrap();
+    policy.as_object_mut().unwrap().remove("canary");
+    fs::write(&fixture.config, policy.to_string()).unwrap();
+
+    let output = fixture.run();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("host-sync.json has no canary"), "{stderr}");
+    assert!(stderr.contains("set \"canary\""), "{stderr}");
+    assert_eq!(
+        Fixture::git_at(&fixture.repo, &["rev-parse", "HEAD"]),
+        fixture.base
+    );
+    assert!(!fixture.home.join(".local/bin/fixture-bin").exists());
+    assert!(!fixture.shared.join("example~fixture").exists());
+}

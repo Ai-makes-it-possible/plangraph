@@ -1,0 +1,1 @@
+- `plangraph host-sync run` restarts a running user service whose program the release replaced, and reports `NOT LIVE <unit>` with exit status 1 when it may not or cannot. The Keeper, the feeder, a spawner and a transient run are only reported. A program built with the same bytes keeps its installed file.

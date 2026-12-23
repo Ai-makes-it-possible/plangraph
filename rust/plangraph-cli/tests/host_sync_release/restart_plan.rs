@@ -162,6 +162,14 @@ fn apply(home: &Path, repo: &Path, head: &str, installed_at_ms: u64) {
     assert_eq!(results(&plan, "result"), ["keep", "restarted"]);
     assert_eq!(calls(), "--user restart -- pg-busy.service\n");
 
+    // The Keeper restarts only inside a rollout, which checks its schema, backup and writes.
+    fs::remove_file(&log).unwrap();
+    let keeper = [row(31, old, &[], Some("plangraph-keeper.service"))];
+    let (code, plan) = run("--apply-release-restart", &keeper);
+    assert_eq!(code, Some(0), "{plan}");
+    assert_eq!(results(&plan, "result"), ["hold_keeper_rollout_only"]);
+    assert_eq!(calls(), "");
+
     let (code, _) = run(
         "--apply-release-restart",
         &[row(40, old, &[], Some("--now"))],

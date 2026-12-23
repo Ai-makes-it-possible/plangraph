@@ -36,11 +36,11 @@ struct PlanRow {
 }
 
 /// Restarts one systemd user unit.
-trait Restarter {
+pub(super) trait Restarter {
     fn restart(&mut self, unit: &str) -> Result<(), String>;
 }
 
-struct SystemctlUser;
+pub(super) struct SystemctlUser;
 
 impl Restarter for SystemctlUser {
     fn restart(&mut self, unit: &str) -> Result<(), String> {
@@ -129,6 +129,9 @@ fn plan(
             )));
         }
         let action = match process.checkout.canonicalize() {
+            _ if process.unit.as_deref() == Some(super::running_units::KEEPER) => {
+                "hold_keeper_rollout_only"
+            }
             Err(_) => "hold_unknown_checkout",
             Ok(_) if !process.checkout.is_absolute() => "hold_unknown_checkout",
             Ok(checkout) if checkout != repo => "refuse_checkout",
@@ -181,6 +184,31 @@ fn apply(rows: &mut [PlanRow], restarter: &mut dyn Restarter) -> bool {
         });
     }
     clean
+}
+
+/// Restart the unit that owns one idle process, through the same step as a planned restart.
+pub(super) fn restart_unit(
+    pid: u32,
+    checkout: &Path,
+    unit: &str,
+    restarter: &mut dyn Restarter,
+) -> Result<(), String> {
+    let mut rows = [PlanRow {
+        process: Process {
+            pid,
+            checkout: checkout.into(),
+            started_at_ms: 0,
+            active_runs: Some(Vec::new()),
+            unit: Some(unit.into()),
+        },
+        action: "restart",
+        result: None,
+    }];
+    apply(&mut rows, restarter);
+    match rows[0].result.take() {
+        Some(result) if result == "restarted" => Ok(()),
+        result => Err(result.unwrap_or_else(|| "not restarted".into())),
+    }
 }
 
 fn command(args: &[OsString], verb: &str, restarter: Option<&mut dyn Restarter>) -> i32 {

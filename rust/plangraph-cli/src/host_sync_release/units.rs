@@ -1,8 +1,10 @@
 //! Publish manifest unit definitions and apply their enablement under the release lock.
 use super::rollout::restore::{unit_dir, Snapshot};
+use super::unit_check;
 use super::unit_files::write_unit;
 use super::unit_plan::{prepare_with_receipt, Plan, EXPLICIT_COPY};
 use super::unit_preconditions::{hold_state, MASKED};
+use super::unit_site_lines::held;
 use super::{InstallHost, ReleaseStamp};
 use crate::deploy_manifest::stamp::{UnitRecord, UnitRecords};
 use crate::deploy_manifest::systemd::{enabled, held_inactive};
@@ -44,23 +46,32 @@ pub(super) fn install(
     host: &InstallHost<'_>,
     mut snapshot: Option<&mut Snapshot>,
 ) -> io::Result<UnitRecords> {
+    let mut plan = plan;
     let reload = plan.reload();
-    let Plan {
-        writes,
-        mut records,
-        activate: targets,
-        disarm,
-        retired,
-    } = plan;
+    let writes = std::mem::take(&mut plan.writes);
+    let drop_ins = std::mem::take(&mut plan.site.drop_ins);
+    let mut records = std::mem::take(&mut plan.records);
+    let targets = std::mem::take(&mut plan.activate);
+    let disarm = std::mem::take(&mut plan.disarm);
+    let retired = std::mem::take(&mut plan.retired);
     let dir = unit_dir(host.home);
     let sys = host.systemd();
     remove_retired(sys, &retired)?;
+    for note in &plan.site.notes {
+        println!("{note}");
+    }
+    let watched = unit_check::watch(sys, &writes, &drop_ins)?;
     if !writes.is_empty() {
+        let paths: Vec<_> = writes.keys().chain(drop_ins.keys()).cloned().collect();
         if let Some(snapshot) = snapshot.as_deref_mut() {
-            snapshot.capture_unit_files(&writes.keys().cloned().collect::<Vec<_>>())?;
+            snapshot.capture_unit_files(&paths)?;
         }
         fs::create_dir_all(&dir)?;
-        for (path, bytes) in writes {
+        // Drop-ins first: a unit file is never live without this computer's lines.
+        for (path, bytes) in drop_ins.into_iter().chain(writes) {
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent)?;
+            }
             write_unit(&path, &bytes)
                 .map_err(|error| io::Error::other(format!("{}: {error}", path.display())))?;
         }
@@ -115,6 +126,16 @@ pub(super) fn install(
             }
         }
     }
+    for name in unit_check::verify(sys, watched)? {
+        plan.site.kept.insert(
+            name,
+            format!(
+                "{}: it ran before and failed with the new file",
+                unit_check::FAILED
+            ),
+        );
+    }
+    plan.site.apply(&mut records);
     Ok(records)
 }
 
@@ -135,20 +156,21 @@ pub(super) fn verify(
         })
         .map(|(name, _)| name.clone())
         .collect();
-    let Plan {
-        writes,
-        mut records,
-        activate,
-        disarm,
-        retired,
-    } = prepare_with_receipt(
+    let mut plan = prepare_with_receipt(
         repo,
         release,
         home,
         &explicit,
         &RealSys,
         receipted.then_some(installed),
+        // What an earlier install left to this computer stays there.
+        held(installed),
     )?;
+    let writes = std::mem::take(&mut plan.writes);
+    let mut records = std::mem::take(&mut plan.records);
+    let activate = std::mem::take(&mut plan.activate);
+    let disarm = std::mem::take(&mut plan.disarm);
+    let retired = std::mem::take(&mut plan.retired);
     if let Some(path) = retired.first() {
         return Err(io::Error::other(format!(
             "retired unit remains installed at {}",
@@ -190,6 +212,7 @@ pub(super) fn verify(
             }
         }
     }
+    plan.site.apply(&mut records);
     if *installed != records {
         return Err(io::Error::other(
             "release unit receipt differs from the host roles or holds",

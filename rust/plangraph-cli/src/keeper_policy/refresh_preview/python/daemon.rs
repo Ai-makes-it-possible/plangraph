@@ -116,6 +116,15 @@ unsafe extern "C" fn ready(settings: Raw, args: Raw) -> Raw {
         super::part_reconcile::install(py, &server, &raw)?;
         super::request_rss::install(py)?;
         let settings: Value = settings.decode_json()?;
+        if let Some(directory) = settings["cursor_state"]
+            .as_str()
+            .and_then(|path| std::path::Path::new(path).parent())
+        {
+            // Without the guard the release reports the missing capability and restarts nothing.
+            if let Err(error) = super::quiet::install(py, &server, directory) {
+                eprintln!("keeper: cannot publish the quiet guard: {error}");
+            }
+        }
         if let Some(path) = settings["ready_file"].as_str() {
             let (host, port): (String, u16) = server.attr("server_address")?.decode_json()?;
             let bytes =

@@ -7,12 +7,16 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Output},
 };
+#[path = "host_sync_rollout/controller_cli.rs"]
+mod controller_cli;
 #[path = "host_sync_rollout/false_alarm.rs"]
 mod false_alarm;
 #[path = "host_sync_rollout/first_cycle.rs"]
 mod first_cycle;
 #[path = "host_sync_rollout/hooks.rs"]
 mod hooks;
+#[path = "host_sync_rollout/keeper_restart.rs"]
+mod keeper_restart;
 #[path = "../../test_support/keeper_schema.rs"]
 mod keeper_schema_fixture;
 #[path = "host_sync_rollout/manifest_units.rs"]
@@ -25,6 +29,10 @@ mod recovery;
 mod review;
 #[path = "host_sync_rollout/review_units.rs"]
 mod review_units;
+#[path = "host_sync_rollout/running_units.rs"]
+mod running_units;
+#[path = "host_sync_rollout/site_lines.rs"]
+mod site_lines;
 #[path = "host_sync_rollout/snapshot_units.rs"]
 mod snapshot_units;
 #[path = "host_sync_rollout/timer_canary.rs"]
@@ -157,6 +165,14 @@ else
 fi
 "#,
         );
+        // Answers the family lookup of the installed controller CLI's gate command.
+        write_executable(
+            fixture.tools.join("family-python"),
+            r#"#!/bin/sh
+cat >/dev/null
+echo '{"canonical":{"xiaomi":"xiaomi","gpt":"openai","google":"google"},"registered":[]}'
+"#,
+        );
         fixture.configure("first", "first");
         fixture
     }
@@ -202,6 +218,7 @@ fi
             .env("CARGO_TARGET_DIR", self.home.join("target"))
             .env("PLANGRAPH_CARGO_TARGET_DIR", self.home.join("target"))
             .env("PATH", &self.tools)
+            .env("PG_SPAWND_PYTHON", self.tools.join("family-python"))
             .current_dir(self.temp.path())
             .args(args)
             .output()

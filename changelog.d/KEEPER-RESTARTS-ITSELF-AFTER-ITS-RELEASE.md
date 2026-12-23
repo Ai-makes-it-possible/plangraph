@@ -1,0 +1,3 @@
+- With `restart_keeper` set in `host-sync.json` (off by default), host sync restarts the Keeper once after a release that changed its program or Python package, in a quiet moment, and reads it back. A changed database form, a missing backup of the last hour or a busy Keeper holds the release; a failed readback rolls it back and writes one incident.
+- `plangraph host-sync --apply-release-restart` no longer restarts the Keeper; it reports `hold_keeper_rollout_only`.
+- The Keeper answers write requests with status 503 while such a restart runs.

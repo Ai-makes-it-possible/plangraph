@@ -17,6 +17,10 @@ mod build;
 mod claude_hooks;
 #[path = "host_sync_release/fleet.rs"]
 pub(crate) mod fleet;
+#[path = "host_sync_release/keeper_activation.rs"]
+mod keeper_activation;
+#[path = "host_sync_release/keeper_quiet.rs"]
+pub(crate) mod keeper_quiet;
 #[cfg(target_os = "linux")]
 #[path = "host_sync_release/process_reader.rs"]
 mod process_reader;
@@ -34,13 +38,18 @@ use readback::{readback, Readback};
 mod rollout_artifacts;
 #[path = "host_sync_release/rollout_handoff.rs"]
 pub(super) mod rollout_handoff;
+#[path = "host_sync_release/unit_check.rs"]
+mod unit_check;
 #[path = "host_sync_release/unit_files.rs"]
 mod unit_files;
 #[path = "host_sync_release/unit_plan.rs"]
 mod unit_plan;
 #[path = "host_sync_release/unit_preconditions.rs"]
 mod unit_preconditions;
+#[path = "host_sync_release/unit_site_lines.rs"]
+mod unit_site_lines;
 pub(crate) use unit_preconditions::entry_exists as hold_entry_exists;
+pub(crate) use unit_site_lines::site_only;
 #[path = "host_sync_release/units.rs"]
 mod units;
 use rollout_artifacts::BuildRelease;
@@ -50,6 +59,8 @@ pub(super) mod refresh_main;
 mod restart_plan;
 #[path = "host_sync_release/rollout.rs"]
 pub(super) mod rollout;
+#[path = "host_sync_release/running_units.rs"]
+mod running_units;
 pub(super) use restart_plan::{apply_run as apply_restart, run as plan_restart};
 
 pub(crate) use super::plan::cargo_path;

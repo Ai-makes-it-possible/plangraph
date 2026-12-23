@@ -590,3 +590,47 @@ on exact replay. Retryable delivery failures remain pending for their item.
 The native service also accepts `--ready-file PATH` and writes the bound host
 and port after its authenticated routes are installed. Bind port zero to
 let the operating system allocate a fixture port without a handoff race.
+
+## Keeper restart after a release
+
+The restart is off unless `host-sync.json` on the Keeper host has a
+`restart_keeper` object:
+
+```json
+"restart_keeper": {"incident_key": "plangraph:ITEM", "quiet_wait_secs": 30, "ready_wait_secs": 60}
+```
+
+Switch it on only after the release that brought it is installed and the Keeper
+has been restarted once by hand: the running Keeper has to publish its quiet
+guard. Older host-sync programs refuse the setting.
+
+With the switch on, `host-sync run` restarts `plangraph-keeper.service` before
+it publishes the release receipt, when the Keeper's program file or the
+`src/plangraph` package of its checkout changed. All of these must hold, or
+nothing is restarted, the previous release is put back and the cycle says why:
+
+- `BLOCKED schema`: `src/plangraph/keeper/schema.py` is unchanged, and the
+  migration the new code needs equals the one the live database reported when
+  the Keeper started.
+- `BLOCKED quiet capability`: the running Keeper published its guard.
+- `BLOCKED backup`: a `keeper-schema-seq*.dump` in
+  `~/.local/share/plangraph/backups` was written within the last hour. The
+  daily backup timer alone gives that for one hour a day.
+- `BLOCKED busy`: no write request or merge-close pass ran for the quiet wait.
+  This one is a quiet deferral; the next cycle tries again.
+- `BLOCKED checkout`: the Keeper's working directory is the rollout checkout or
+  a registered `checkout_mirrors` entry on `main`.
+- `BLOCKED attempt`: this release has not had its restart yet. There is one per
+  release.
+
+While the restart runs, the Keeper answers write requests with status 503; reads
+stay available. The readback requires a new service run without a systemd
+restart loop, a running program that is the installed file, and live `whoami`
+and `snapshot` answers. If it fails, the release is rolled back, the Keeper is
+restarted on the restored files and one incident is written to `incident_key`.
+The last attempt is in `keeper-restart.json` in the host-sync state directory,
+and `--check-release` shows `keeper_restart_verified` for its release. To allow
+another restart of the same release after checking the Keeper, remove that file.
+
+To change the database form, switch the restart off and use
+`plangraph keeper-restart`.
