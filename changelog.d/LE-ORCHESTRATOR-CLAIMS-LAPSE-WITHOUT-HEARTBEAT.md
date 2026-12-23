@@ -1,0 +1,1 @@
+- `plangraph claim-heartbeat --once` renews the claims of one Keeper principal that have a live run or writer session, every 45 minutes through `plangraph-claim-heartbeat@.timer`. Deploy step: write the profile file and enable one instance per orchestrator; no instance is enabled by default.

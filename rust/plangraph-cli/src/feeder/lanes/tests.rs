@@ -40,6 +40,7 @@ fn evidence<'a>(
         listed,
         roster,
         pid_alive,
+        state_fresh: STATE_FRESH,
     }
 }
 

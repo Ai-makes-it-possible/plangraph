@@ -1,0 +1,15 @@
+[Unit]
+Description=Renew the claims of orchestrator profile %i that have live work
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/code/plangraph
+EnvironmentFile=-%h/.config/plangraph/plangraph.env
+# The profile of one orchestrator: its PG_URL and PG_TOKEN_FILE.
+EnvironmentFile=%h/.config/plangraph/claim-heartbeat/%i.env
+ExecStart=%h/.local/bin/plangraph claim-heartbeat --once
+TimeoutStartSec=5min
+UMask=0077
+NoNewPrivileges=true

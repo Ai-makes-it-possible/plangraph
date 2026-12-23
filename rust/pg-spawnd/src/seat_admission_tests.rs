@@ -746,3 +746,34 @@ fn split_executor_admission_waits_for_a_contended_leg_lock() {
     assert!(message.starts_with("seat_queue_timeout:"), "{message}");
     assert!((ports.now() - 1002.0).abs() < 0.000_001);
 }
+
+/// A saved route older than the evidence limit says nothing about its legs today.
+#[test]
+fn a_route_older_than_six_hours_is_not_admitted() {
+    let state = tempfile::tempdir().unwrap();
+    let routed = |at: f64| json!({"legs": {HYDROGEN: 2}, "routed_at": at});
+    for at in [clock() - 21_660.0, clock() + 600.0] {
+        for id in [HYDROGEN, "opencode-go-deepseek-v4-flash"] {
+            match reserve_now(state.path(), &leg(id), &routed(at)) {
+                Err(error) => {
+                    assert!(is_queue_refusal(&error) && !is_rate_limited(&error));
+                    let message = error.into_error_data().message;
+                    assert!(message.starts_with("seat_evidence_stale:"), "{message}");
+                }
+                Ok(_) => panic!("{id} was admitted on a route from {at}"),
+            }
+        }
+    }
+    for at in [clock(), clock() + 30.0] {
+        assert!(ok(reserve_now(state.path(), &leg(HYDROGEN), &routed(at))).is_some());
+    }
+    // The route adapter's plans carry the time; other documents are passed on unchanged.
+    let stamped = ok(stamp_route(
+        plan(&[HYDROGEN], 1, 0.0).to_string(),
+        1_800_000_000.0,
+    ));
+    let stamped: Value = serde_json::from_str(&stamped).unwrap();
+    assert_eq!(stamped["seat_admission"]["routed_at"], 1_800_000_000.0);
+    let other = r#"{"first_leg":null, "legs":[]}"#;
+    assert_eq!(ok(stamp_route(other.into(), 1.0)), other);
+}

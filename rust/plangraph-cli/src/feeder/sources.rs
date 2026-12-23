@@ -68,7 +68,7 @@ pub(super) fn non_writer_host(home: &Path, name: &str, policy: &Policy) -> Resul
     }))
 }
 // Older run producers stored the identity only in the launch card.
-fn read_runs(data: &Value) -> Result<Vec<Run>, String> {
+pub(super) fn read_runs(data: &Value) -> Result<Vec<Run>, String> {
     let rows = data.get("runs").ok_or("ps missing runs")?;
     let mut runs: Vec<Run> =
         serde_json::from_value(rows.clone()).map_err(|_| "invalid runs JSON")?;
@@ -194,6 +194,7 @@ fn merge_hand_lanes(data: &mut Value, home: &Path, env: &Env) -> Result<(), Stri
             })
         },
         pid_alive: &lanes::pid_alive,
+        state_fresh: lanes::STATE_FRESH,
     });
     if let Some(expired) = roster_failure.into_inner() {
         return Err(expired.into());

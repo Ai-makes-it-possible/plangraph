@@ -276,6 +276,14 @@ pub fn assemble(raw: &Value) -> Evidence<Collection> {
         })).collect::<Vec<_>>() }))
         })(),
     );
+    if raw.get("pool_windows").is_some() || raw["source_errors"].get("pool_windows").is_some() {
+        out.optional(
+            "pool_use",
+            source
+                .read("pool_windows")
+                .and_then(|windows| derive::pool_use(now, reference(&keeper)?, windows)),
+        );
+    }
     for (name, reason) in [
         (
             "ordered_items",

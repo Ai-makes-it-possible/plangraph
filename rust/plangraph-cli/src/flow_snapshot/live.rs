@@ -285,6 +285,14 @@ fn read_keeper(
     put(readings, failures, "ready", read(READY));
 }
 
+/// Used and pace share of each codex pool window, from the quota history.
+fn pool_windows(env: &Env, root: &Path) -> Reading {
+    use crate::feeder::pool::{pool_use_samples, MAX_AGE_S};
+    let rows = crate::feeder::quota_export_history(env, root)?;
+    let now_ns = i128::from(Utc::now().timestamp_nanos_opt().unwrap_or_default());
+    Ok(json!(pool_use_samples(&rows, "codex", now_ns, MAX_AGE_S)))
+}
+
 pub(super) fn collect(env: &Env, started: u64) -> Value {
     let mut readings = Fields::new();
     let mut failures = Fields::new();
@@ -300,6 +308,12 @@ pub(super) fn collect(env: &Env, started: u64) -> Value {
         &mut failures,
         "usage",
         at_root(&|root| usage(env, root)),
+    );
+    put(
+        &mut readings,
+        &mut failures,
+        "pool_windows",
+        at_root(&|root| pool_windows(env, root)),
     );
     put(
         &mut readings,

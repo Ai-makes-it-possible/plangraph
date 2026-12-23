@@ -3,11 +3,13 @@
 mod adapters;
 mod batch_admission;
 pub use batch_admission::run as admit_batch;
+pub use claim_heartbeat::run as claim_heartbeat;
 mod attempts;
 pub use attempts::Fleet;
 mod backlog;
 mod backoff;
 mod capacity;
+mod claim_heartbeat;
 mod deadline;
 mod dry_decision;
 mod form;
@@ -16,6 +18,7 @@ mod lanes;
 pub(crate) mod notices;
 pub(crate) mod pool;
 pub(crate) mod quota;
+mod quota_publish;
 mod receipts;
 mod run;
 mod runtime;
@@ -30,6 +33,7 @@ pub(crate) use adapters::{quota_export_history, KEEPER_TIMEOUT, MERGE_INDEX_EXPI
 pub use adapters::{CallError, Env, SlowKeeper, Transport};
 pub(crate) use deadline::request_limit;
 pub use form::run as form_batches;
+use pg_worker_core::usage_evidence;
 pub use quota::run_status as quota_status;
 pub use run::Run;
 pub use runtime::{run, run_mechanical_tick};
@@ -168,8 +172,8 @@ pub fn refusals(f: &HostFacts, p: &Policy, quota_stale: Option<&str>) -> Vec<Str
         || !(0.0..100.0).contains(&p.quota_floor_percent)
         || !(0.0..=100.0).contains(&p.cpu_pressure_max_percent)
         || p.facts_max_age_seconds < 0
-        || p.quota_max_age_seconds < 0
-        || p.quota_facts_max_age_seconds < 0
+        || !(0..=usage_evidence::MAX_AGE_SECONDS).contains(&p.quota_max_age_seconds)
+        || !(0..=usage_evidence::MAX_AGE_SECONDS).contains(&p.quota_facts_max_age_seconds)
         || p.ram_per_run_bytes == 0
         || p.disk_floor_bytes == 0
         || p.estimate_tokens == 0

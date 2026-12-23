@@ -387,6 +387,9 @@ fn run() -> i32 {
     if args.first().is_some_and(|s| s == "feed") {
         return feeder::run(&home, &effective, &args[1..]);
     }
+    if args.first().is_some_and(|s| s == "claim-heartbeat") {
+        return feeder::claim_heartbeat(&home, &effective, &args[1..]);
+    }
     if args.first().is_some_and(|s| s == "quota") {
         return feeder::quota_status(&effective, &args[1..]);
     }

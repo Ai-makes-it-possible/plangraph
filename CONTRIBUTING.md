@@ -514,6 +514,10 @@ Search finds the catalogue by walking up from the working directory, or takes `-
 
 plangraph is the only home of the OmniRoute setup (D-7201): the model registry `catalog/ai-registry.json` and its renders, the appliers and GO gate in `deploy/omniroute/`, the client surfaces in `deploy/omniroute/clients/` and the registry tools in `tools/registry.py` and its siblings. The appliers need `AUTOOS_OMNIROUTE_URL` or `OMNIROUTE_PORT` (there is no default gateway port) and read endpoints of self-hosted models only from the git-ignored keys file. Tests: `pytest tests/omniroute tests/test_omniroute_home.py tests/test_skill_routing_registry_commands.py`. The checked-in files carry no host, address, account or key: probe evidence that names a site stays out of the repository.
 
+`tools/registry.py` no longer checks dated values or unknown keys of a provider limit: the Rust
+policy gate does ([catalog limits](docs/ci-gate.md#catalog-limits)). Every catalog limit needs
+`measured_at`.
+
 ## AutoOS references
 
 `python3 tools/autoos_refs_check.py --only opencode` scans the OpenCode config root alone for AutoOS paths in `instructions` entries and skill links.

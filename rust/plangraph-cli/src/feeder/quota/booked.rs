@@ -1,6 +1,7 @@
 //! Project active Codex limit events from the routing store.
 
 use crate::feeder::Env;
+use pg_worker_core::usage_evidence::MAX_AGE_SECONDS;
 use rusqlite::{Connection, OpenFlags};
 use std::{collections::BTreeMap, fs, io, path::Path, time::Duration};
 
@@ -49,6 +50,7 @@ pub(in crate::feeder) fn active_limits(home: &Path, env: &Env, now: i64) -> Resu
                 OR booking.leg_key = 'gpt-6.2-sol')
            AND booking.source IN ('provider-response', 'harness-stderr')
            AND booking.status IN (429, 402) AND booking.ts < ?1 + 1
+           AND booking.ts >= ?1 - ?3
            AND COALESCE(booking.reset_at, booking.ts + ?2) > ?1
            AND NOT EXISTS (
                SELECT 1 FROM codex AS serving
@@ -85,7 +87,7 @@ pub(in crate::feeder) fn active_limits(home: &Path, env: &Env, now: i64) -> Resu
          GROUP BY booking.account",
     ).map_err(|error| error.to_string())?;
     let rows = query
-        .query_map((now, RESETLESS_SECONDS), |row| {
+        .query_map((now, RESETLESS_SECONDS, MAX_AGE_SECONDS), |row| {
             Ok((row.get::<_, Option<String>>(0)?, row.get::<_, f64>(1)?))
         })
         .map_err(|error| error.to_string())?;

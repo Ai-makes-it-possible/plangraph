@@ -143,8 +143,19 @@
         "tpm": { "type": "integer", "minimum": 0 },
         "tpd": { "type": "integer", "minimum": 0 },
         "plan_available": { "type": "boolean" },
-        "source": { "type": "string" }
+        "source": { "type": "string" },
+        "measured_at": { "$ref": "#/$defs/measured_at" },
+        "probe": { "$ref": "#/$defs/limit_probe" }
       }
+    },
+    "measured_at": {
+      "type": "string",
+      "description": "When the value beside it was measured, in UTC. The policy gate (rust/pg-policy/src/catalog_limits.rs) requires it at every limit.",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+    },
+    "limit_probe": {
+      "description": "Where a limit measured more than six hours ago is read again. No automated probe re-measures the catalog limits.",
+      "enum": ["response-headers", "vendor-console", "vendor-document", "operator-decision"]
     },
     "provider_privacy": {
       "type": "object",
@@ -635,11 +646,17 @@
         },
         "free_concurrency": {
           "type": "object",
-          "description": "SPAWNFREE (S2) item 2: how many workers a free provider leg may serve at once on this host, keyed by the provider prefix of a free model id ('opencode/...' -> 'opencode'). A --free run at or above its cap waits for a slot instead of starting into a 429; tools/autoos-agent.py free_concurrency_cap defaults to 1 for an unlisted provider. Every leg is one shared account, so a cap below 1 would deadlock the queue.",
+          "description": "How many workers a free provider leg may serve at once on a host, keyed by the provider prefix of a free model id. An entry needs its measurement time and probe source.",
           "properties": { "$comment": { "$ref": "#/$defs/comment" } },
           "additionalProperties": {
-            "type": "integer",
-            "minimum": 1
+            "type": "object",
+            "required": ["limit", "measured_at", "probe"],
+            "additionalProperties": false,
+            "properties": {
+              "limit": { "type": "integer", "minimum": 1 },
+              "measured_at": { "$ref": "#/$defs/measured_at" },
+              "probe": { "$ref": "#/$defs/limit_probe" }
+            }
           }
         },
         "handoff_caps": {

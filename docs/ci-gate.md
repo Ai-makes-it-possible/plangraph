@@ -405,6 +405,13 @@ Audit of what a full run executes (no job was merged or re-wired; that needs a r
 | `ci-gate` | ci-gate | aggregates the jobs above | none |
 
 
+## Catalog limits
+
+The policy command also reads `catalog/ai-registry.json` of the checked head
+(`rust/pg-policy/src/catalog_limits.rs`). It fails on a provider or concurrency limit without
+`measured_at`, on a limit older than six hours without a known `probe` source, on an unknown key in
+a limit, and on a date in any catalog key or value outside the citation and date keys.
+
 ## Language policy comparison base
 
 The Rust language gate uses the first available base in this order.

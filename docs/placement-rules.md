@@ -65,6 +65,9 @@ If placement runs out of writer places, the capacity queue publishes
 for up to 24 hours and records the admitted run ID as `child_run_id`. Health
 reports flag live occupancy above the last recorded capacity.
 
+Review seat admission refuses a saved route plan whose limit evidence is older than six hours
+(`seat_evidence_stale`); see [evidence age](spawner-leg-state.md#evidence-age).
+
 ### Remote-first orchestration (D-5188, slice 1)
 
 An optional per-host `orchestration_only: true` in `hosts.json` (or the local

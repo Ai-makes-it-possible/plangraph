@@ -1,5 +1,7 @@
 #[path = "flow_watchdog_hosts/mod.rs"]
 mod hosts;
+#[path = "flow_watchdog_pool/mod.rs"]
+mod pool;
 #[path = "flow_watchdog_quiet/mod.rs"]
 mod quiet;
 #[path = "flow_watchdog_review/mod.rs"]
@@ -26,6 +28,8 @@ struct Snapshot {
     writer_activity: Option<writer::Activity>,
     #[serde(default)]
     review_leg_activity: Option<review::Activity>,
+    #[serde(default)]
+    pool_use: Option<pool::Block>,
     #[serde(default)]
     host_idle_capacity: pg_worker_core::host_idle::Snapshot,
     #[serde(default)]
@@ -195,6 +199,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Err(e) = &validated {
         eprintln!("FLOW-WATCHDOG: invalid snapshot: {e}");
     }
+    let pool_tick = pool::Tick::new(validated.as_ref().ok().and_then(|s| s.pool_use.as_ref()));
     let mut messages = match &validated {
         Ok(s) => {
             let mut messages = s.stuck.messages();
@@ -225,6 +230,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .as_ref()
                     .and_then(review::Activity::alert),
             );
+            alerts.extend(pool_tick.findings.iter().map(|finding| Alert {
+                active: finding.key.clone(),
+                message: finding.message.clone(),
+                recipient: None,
+            }));
             alerts
         }
         Err(_) => vec![Alert::from("invalid snapshot".to_owned())],
@@ -271,6 +281,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     && validated
                         .as_ref()
                         .map_or(true, |s| s.writer_activity.is_none()))
+                || pool_tick.retains(line)
                 || (line.starts_with("review-leg-unserved ")
                     && validated
                         .as_ref()
@@ -353,6 +364,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         atomic(&dir.join("active"), &active)?;
     }
+    pool::start(dir, &pool_tick.findings, &active, |event| {
+        deliver("PLANGRAPH_POOL_START", event).unwrap_or(false)
+    })?;
     // Routing advances independently of the oldest push retry. Persist each ack.
     for i in 0..queue.len() {
         if queue[i]["routing_done"] != true

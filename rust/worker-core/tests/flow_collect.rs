@@ -189,3 +189,33 @@ fn disk_read_failure_does_not_discard_git_ancestry() {
         "disk observation for vm: fixture disk unavailable"
     );
 }
+
+/// The pool block carries the window figures and the review backlog, and no account identity.
+#[test]
+fn pool_use_joins_quota_windows_to_the_waiting_reviews() {
+    let item = |key: &str, state: &str| {
+        serde_json::json!({"key":key,"state":state,"epoch":1,"depends_on":[],"owner":null,
+            "claimed_by":null,"lease_until":null,"updated_at":null})
+    };
+    let raw = serde_json::json!({"now":1_800_000_000_u64,
+        "keeper":{"items":[item("p:A","in_review"), item("p:B","in_review"), item("p:C","ready")],
+            "activity":[]},
+        "pool_windows":[{"pool":"codex","window":"weekly","used_pct":20.0,"pace_pct":60.0,
+            "reset_at":1_800_000_100_u64,"accounts":[{"account":"private-account"}]}]});
+    let snapshot = pg_worker_core::flow_collect::assemble(&raw)
+        .unwrap()
+        .snapshot;
+    assert_eq!(
+        snapshot["pool_use"],
+        serde_json::json!({"observed_at":1_800_000_000_u64,"waiting_reviews":2,
+            "windows":[{"pool":"codex","window":"weekly","used_pct":20.0,"pace_pct":60.0,
+                "reset_at":1_800_000_100_u64}]})
+    );
+    // An unreadable quota source is named and publishes no block.
+    let failed = serde_json::json!({"now":1, "source_errors":{"pool_windows":"unreadable"}});
+    let snapshot = pg_worker_core::flow_collect::assemble(&failed)
+        .unwrap()
+        .snapshot;
+    assert!(snapshot.get("pool_use").is_none());
+    assert!(snapshot["unavailable_inputs"]["pool_use"].is_string());
+}
