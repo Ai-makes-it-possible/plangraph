@@ -115,20 +115,29 @@ fn hand_writer_idle_output_of_a_local_origin_clone_stays() {
 
 #[test]
 fn hand_writer_idle_output_written_after_its_age_was_read_stays() {
-    let fixture = Fixture::new();
-    let (_, outputs) = built(&fixture, "open");
-    // The process scan follows the age scan, so this write is one the first look missed.
-    let build = |_: &Path, _| {
+    // A build may write into its output folder or anywhere else in the checkout.
+    for in_output in [true, false] {
+        let fixture = Fixture::new();
+        let (clone, outputs) = built(&fixture, "open");
+        fs::create_dir(clone.join("__pycache__")).unwrap();
+        // The process scan follows the age scan, so this write is one the first look missed.
+        let build = |_: &Path, _| {
+            let folders = if in_output {
+                outputs.to_vec()
+            } else {
+                vec![clone.join("__pycache__")]
+            };
+            for folder in folders {
+                let file = fs::File::create(folder.join("late"))?;
+                file.set_modified(SystemTime::now() + Duration::from_secs(3 * HOUR))?;
+            }
+            Ok(false)
+        };
+        let report = pass_after(&fixture, 3 * HOUR, &build);
         for output in &outputs {
-            let file = fs::File::create(output.join("late"))?;
-            file.set_modified(SystemTime::now() + Duration::from_secs(3 * HOUR))?;
+            assert!(output.exists(), "{in_output}: {report:?}");
+            kept(&report, output, "changed too recently");
         }
-        Ok(false)
-    };
-    let report = pass_after(&fixture, 3 * HOUR, &build);
-    for output in &outputs {
-        assert!(output.exists(), "{report:?}");
-        kept(&report, output, "changed too recently");
     }
 }
 

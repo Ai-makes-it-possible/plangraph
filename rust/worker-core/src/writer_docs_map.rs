@@ -490,11 +490,12 @@ fn only_edits_module_list(root: &Path, base: &str, head: &str, path: &str) -> Re
         if !matches!(code.get(number - 1), Some((true, _))) {
             return Ok(false);
         }
-        if text.is_empty() {
-            continue;
-        }
+        // A blank line inside brackets is content too.
         if !plain_position(code, number - 1) {
             return Ok(false);
+        }
+        if text.is_empty() {
+            continue;
         }
         if let Some(found) = declaration.captures(text) {
             if side == 0 {
@@ -578,21 +579,26 @@ fn code_lines(source: &str) -> Vec<(bool, String)> {
 
 /// Whether the line at `index` stands outside every bracket and follows no `path` attribute.
 fn plain_position(code: &[(bool, String)], index: usize) -> bool {
-    let before: String = code
+    let redirect = Regex::new(r"\bpath\s*=").expect("valid path attribute pattern");
+    let mut depth = 0_i64;
+    let mut item = String::new();
+    for c in code
         .iter()
         .take(index)
-        .flat_map(|(_, line)| [line.as_str(), "\n"])
-        .collect();
-    let depth = before.chars().fold(0_i64, |depth, c| match c {
-        '(' | '[' | '{' => depth + 1,
-        ')' | ']' | '}' => depth - 1,
-        _ => depth,
-    });
-    let item = before.rsplit([';', '{', '}']).next().unwrap_or_default();
-    depth == 0
-        && !item
-            .split(|c: char| !c.is_alphanumeric() && c != '_')
-            .any(|word| word == "path")
+        .flat_map(|(_, line)| line.chars().chain(['\n']))
+    {
+        item.push(c);
+        depth += match c {
+            '(' | '[' | '{' => 1,
+            ')' | ']' | '}' => -1,
+            _ => 0,
+        };
+        // An item ends outside every bracket; an attribute may itself hold braces.
+        if depth == 0 && matches!(c, ';' | '}') {
+            item.clear();
+        }
+    }
+    depth == 0 && !redirect.is_match(&item)
 }
 
 /// Whether the line is exactly one `#[cfg(...)]` attribute.

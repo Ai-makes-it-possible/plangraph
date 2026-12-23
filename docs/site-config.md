@@ -150,9 +150,9 @@ of an item when a commit below it names the item in its own `Plan-Item` trailer,
 is not reverted later on main and changes a file that is no specification, plan,
 changelog or test. The merge itself needs no trailer. After the fixed commit
 nothing changes: a plain merge there counts only under the rule above, with the
-trailer on the merge itself; otherwise the item needs a pull request. Only the
-missing pull request is replaced: reviews, live proof and every other
-requirement stay.
+trailer on the merge itself, or when its subject cites a decision that names the
+merge commit; otherwise the item needs a pull request. Only the missing pull
+request is replaced: reviews, live proof and every other requirement stay.
 
 These paths never make such a commit a proof:
 

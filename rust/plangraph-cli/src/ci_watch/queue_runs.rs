@@ -12,7 +12,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::Path,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// The queue branches of `main`, the only branch whose queue entries are read.
@@ -132,9 +132,12 @@ fn pass(
     wait: impl FnOnce(Duration),
     rows: &mut Vec<String>,
 ) -> Result<()> {
+    let started = Instant::now();
     let ledger = dir.join("cancelled-queue-runs.json");
+    // Checkouts may spell one GitHub repository with different letter case.
+    let key = repo.to_ascii_lowercase();
     let first = github::bounded(REQUESTS, || reading(gh, repo))?;
-    let sent = read::<Receipts>(&ledger)?.remove(repo).unwrap_or_default();
+    let sent = read::<Receipts>(&ledger)?.remove(&key).unwrap_or_default();
     if first.orphans.keys().all(|id| settled(&sent, *id, now)) {
         return Ok(());
     }
@@ -148,10 +151,10 @@ fn pass(
         Some(atomic::lock(&ledger).map_err(|e| e.to_string())?)
     };
     let mut receipts: Receipts = read(&ledger)?;
-    let mut sent = receipts.remove(repo).unwrap_or_default();
+    let mut sent = receipts.remove(&key).unwrap_or_default();
     sent.retain(|id, _| second.listed.contains(id));
     let mut keep = |sent: &Sent| {
-        receipts.insert(repo.to_owned(), sent.clone());
+        receipts.insert(key.clone(), sent.clone());
         save(&ledger, &receipts)
     };
     for (id, run) in &second.orphans {
@@ -172,7 +175,7 @@ fn pass(
             continue;
         }
         // Written first, so a lost reply or a killed pass is not sent again at once.
-        sent.insert(*id, Some(now));
+        sent.insert(*id, Some(now + started.elapsed().as_secs() as i64));
         keep(&sent)?;
         match github::bounded(REQUESTS, || gh.run_verb(*id, "cancel")) {
             Ok(()) => {

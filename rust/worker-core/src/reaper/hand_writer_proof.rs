@@ -396,7 +396,7 @@ impl<'a> CloneProof<'a> {
                     )?
                 };
                 // A build that wrote since the first look keeps what it wrote.
-                let newest = newest_change(cleanup, path)?;
+                let newest = newest_change(cleanup, self.clone)?;
                 require_age(cleanup, self.clone, target.is_some(), newest, self.pass.now)
             },
             report,

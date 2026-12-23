@@ -1,5 +1,5 @@
 //! Recorded GitHub answers for merge runs whose queue branch is gone.
-use super::{cancel_gone, AGAIN};
+use super::cancel_gone;
 use crate::ci_watch::github::{deadline, Github};
 use serde_json::{json, Value};
 use std::{collections::VecDeque, fs, path::Path, time::Duration};
@@ -259,12 +259,27 @@ fn queue_run_unanswered_cancel_waits_before_it_is_sent_again() {
     forge.ledger = Some(root.path().join("cancelled-queue-runs.json"));
     let (rows, _) = pass(&mut forge, root.path(), false);
     assert!(rows[0].starts_with("cancel of merge run 51273419333 failed"));
-    let soon = pass_at(&mut forge, "o/r", root.path(), false, NOW + AGAIN - 1);
+    let soon = pass_at(&mut forge, "o/r", root.path(), false, NOW + 599);
     assert_eq!(soon, (Vec::new(), Vec::new()));
     assert_eq!(forge.cancelled, [51273419333]);
     forge.lost = false;
-    pass_at(&mut forge, "o/r", root.path(), false, NOW + AGAIN);
+    // Ten minutes, with room for the time the first pass itself took.
+    pass_at(&mut forge, "o/r", root.path(), false, NOW + 610);
     assert_eq!(forge.cancelled, [51273419333; 2]);
+}
+
+#[test]
+fn queue_run_cancel_is_timed_when_it_is_sent() {
+    let root = tempfile::tempdir().unwrap();
+    let mut forge = Forge::new(&[gone(), gone()]);
+    forge.lost = true;
+    cancel_gone(&mut forge, "o/r", root.path(), false, NOW, |_| {
+        std::thread::sleep(Duration::from_millis(1100))
+    });
+    let ledger = fs::read_to_string(root.path().join("cancelled-queue-runs.json")).unwrap();
+    let receipts: Value = serde_json::from_str(&ledger).unwrap();
+    let sent = receipts["o/r"]["51273419333"].as_i64().unwrap();
+    assert!(sent > NOW, "{receipts}");
 }
 
 #[test]
@@ -278,6 +293,7 @@ fn queue_run_receipts_of_another_repository_are_kept() {
     pass_at(&mut second, "o/other", root.path(), false, NOW);
     assert_eq!(second.cancelled, [7]);
     let mut third = Forge::new(&[gone()]);
-    let again = pass_at(&mut third, "o/r", root.path(), false, NOW);
+    // The same repository, spelled with other letter case.
+    let again = pass_at(&mut third, "O/R", root.path(), false, NOW);
     assert_eq!(again, (Vec::new(), Vec::new()));
 }

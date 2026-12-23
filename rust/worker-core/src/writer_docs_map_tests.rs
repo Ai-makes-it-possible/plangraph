@@ -373,6 +373,11 @@ fn writer_docs_map_module_declarations_ask_for_no_document() {
     for (base, head) in [
         (base.to_owned(), format!("{base}mod new;\n")),
         ("#[cfg(test)]\nmod old;\n".into(), "mod old;\n".into()),
+        // A condition named `path` redirects nothing.
+        (
+            "#[cfg(path)]\nmod old;\n".into(),
+            "#[cfg(path)]\n#[cfg(unix)]\nmod old;\n".into(),
+        ),
     ] {
         let result = module_list_check(
             &[("src/lib.rs", &base)],
@@ -404,6 +409,17 @@ fn writer_docs_map_declaration_that_is_no_top_level_code_is_content() {
         ("/*!\n*/\n", "/*!\nmod new;\n*/\n", &[]),
         ("/* /* */\n*/\n", "/* /* */\nmod new;\n*/\n", &[]),
         ("mod outer {\n}\n", "mod outer {\nmod new;\n}\n", &[]),
+        ("mod outer {\n}\n", "mod outer {\n\n}\n", &[]),
+        (
+            "#[path = \"other.rs\"]\n#[doc = stringify!({})]\nmod old;\n",
+            "#[path = \"other.rs\"]\n#[doc = stringify!({})]\n#[cfg(unix)]\nmod old;\n",
+            &[],
+        ),
+        (
+            "#[cfg_attr(unix, path = \"other.rs\")]\nmod old;\n",
+            "#[cfg_attr(unix, path = \"other.rs\")]\n#[cfg(unix)]\nmod old;\n",
+            &[],
+        ),
         (
             "#[path = \"other.rs\"]\nmod old;\n",
             "#[path = \"other.rs\"]\nmod new;\n",

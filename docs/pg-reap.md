@@ -199,9 +199,9 @@ The scheduled pass removes two things from a writer clone:
   request for this. It must be free of local changes and unpushed commits, no
   process may work anywhere inside it, no Cargo cache of it may be locked and no
   file in it may have changed for two hours. While the disk sampler holds builds
-  on the clone's device (`PG_DISK_HOLD_GIB`), 15 minutes are enough. The age is
-  read again just before the removal. A clone whose origin is a local path keeps
-  its output.
+  on the clone's device (`PG_DISK_HOLD_GIB`), 15 minutes are enough. The age of
+  the whole clone is read again just before each removal. A clone whose origin is
+  a local path keeps its output.
 - The clone itself: it additionally needs a finished pull request (below), no
   ignored file beside build output and 48 hours without a change.
 
