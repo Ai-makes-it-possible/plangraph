@@ -417,7 +417,7 @@ test("a question is one row in the list; its text and its answers are only on it
   expect((await text.boundingBox())!.y).toBeLessThan((await page.getByRole("radio").first().boundingBox())!.y)
 })
 
-test("the list follows the saved order of the projects, also right after he changes it", async ({ app, page }) => {
+test("the list follows the saved order of the projects, also right after a change of it", async ({ app, page }) => {
   const titles = waiting(page).locator("a > span:first-child")
   const [colour, days, ladder] = ["Which colour should the harbour signs have?", "On which days may the crane run?", "Which ladder do we buy?"]
   const to = (name: RegExp) => page.getByRole("link", { name }).filter({ visible: true }).click()

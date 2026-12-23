@@ -40,11 +40,33 @@ describe("reading the state", () => {
         login: "alex",
         canUndo: true,
         order: { order: ["beta", "alpha"], login: "alex", at: "2030-01-02T09:00:00Z", seq: 5 },
+        unreadable: new Map(),
         answers: new Map([
           ["alpha:Q-1", { options: ["a"], labels: ["Red"], text: "", login: "alex", at: "2030-01-02T10:00:00Z", seq: 7, to: "desk", delivery: "confirmed", itemChanged: true }],
         ]),
       },
     })
+  })
+
+  test("what the service cannot read is listed by key, and whether an item changed may be left out", () => {
+    const { item_changed: _, ...unsaid } = wire.answers["alpha:Q-1"]
+    const state = readState({ ...wire, answers: { "alpha:Q-1": unsaid }, unreadable: [{ key: "alpha:Q-2", seq: 8 }, { key: 3 }], order: { ...wire.order, unreadable: true } })
+    expect(state.answers.get("alpha:Q-1")!.itemChanged).toBeNull()
+    expect(state.unreadable).toEqual(new Map([["alpha:Q-2", 8]]))
+    expect(state.order.unreadable).toBe(true)
+  })
+
+  test("of a held answer and one that cannot be read the higher number stays", () => {
+    const held = readState(wire)
+    const unreadable = readState({ ...wire, answers: {}, unreadable: [{ key: "alpha:Q-1", seq: 8 }] })
+    const taken = merge(held, unreadable)
+    expect([taken.answers.has("alpha:Q-1"), taken.unreadable.get("alpha:Q-1")]).toEqual([false, 8])
+    // A reading that is older than a confirmed save says nothing against it.
+    const saved = noteAnswer(taken, "alpha:Q-1", { ...held.answers.get("alpha:Q-1")!, seq: 9 })
+    expect([saved.answers.get("alpha:Q-1")!.seq, saved.unreadable.has("alpha:Q-1")]).toEqual([9, false])
+    const late = merge(saved, unreadable)
+    expect([late.answers.get("alpha:Q-1")!.seq, late.unreadable.has("alpha:Q-1")]).toEqual([9, false])
+    expect(noteAnswer(taken, "alpha:Q-1", held.answers.get("alpha:Q-1")!)).toBe(taken)
   })
 
   test("no saved order has the number 0 and no name", () => {
@@ -85,7 +107,7 @@ describe("the replies of the service", () => {
   const outcome = async (name: string) => saveOrder(request, { get: service(json(table[name]!.body, table[name]!.status)).get, pauseMs: 0 })
 
   test("each is read as what it says", async () => {
-    const states = ["state_empty", "state_guest", "state_saved"]
+    const states = ["state_empty", "state_guest", "state_saved", "state_unreadable"]
     const kinds: Record<string, string> = {
       saved_answer: "saved",
       saved_order: "saved",
@@ -93,6 +115,7 @@ describe("the replies of the service", () => {
       conflict_none: "conflict",
       conflict_answer: "conflict",
       conflict_order: "conflict",
+      conflict_unreadable: "conflict",
       used: "conflict",
       changed: "changed",
       bad_request: "refused",
@@ -177,7 +200,7 @@ describe("what ends an uncertainty, and what is held after a save", () => {
     expect(await saveAnswer(request, { get: service(json(body, 409)).get })).toEqual({
       kind: "conflict",
       reason: "another value is in effect",
-      inEffect: { value: body.value, login: "alex", at: "x", seq: 9, to: "desk", delivery: "confirmed", itemChanged: true },
+      inEffect: { value: body.value, login: "alex", at: "x", seq: 9, to: "desk", delivery: "confirmed", itemChanged: true, unreadable: false },
     })
     const none = { saved: false, reason: "another value is in effect", value: null, seq: 0 }
     expect(await saveAnswer(request, { get: service(json(none, 409)).get })).toMatchObject({ inEffect: { value: null, seq: 0 } })

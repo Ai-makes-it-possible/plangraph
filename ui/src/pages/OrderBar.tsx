@@ -35,7 +35,8 @@ export function OrderBar({ owner, edit, start }: { owner: Owner; edit: ReturnTyp
   const { state, failure, known, canWrite } = owner
   const { draft, status, busy } = edit
   const order = state?.order
-  const saved = !draft && order && order.seq > 0 && order.login && order.at ? savedUnder(order.login, order.at, state.login) : null
+  const read = !draft && order && order.seq > 0 && order.login && order.at ? savedUnder(order.login, order.at, state.login) : null
+  const saved = !draft && order?.unreadable ? "A saved order is there, but this page cannot read it yet." : read
   const reason = failure ? NO_EDIT[failure] : known && !canWrite ? "Only the owner can change the order." : null
   const unsendable = busy || !canWrite
   const why = reason && (

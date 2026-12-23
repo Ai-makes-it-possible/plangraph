@@ -72,7 +72,8 @@ export function useOrderEdit(owner: Owner) {
         update(n, { draft: { ...sent, unsure: false }, status: { kind: "conflict", order: newer }, busy: false })
       } else {
         const draft = { ...from, base: outcome.inEffect?.seq ?? from.base, request: null, unsure: false }
-        update(n, { draft, status: { kind: "refused", reason: outcome.reason }, busy: false })
+        const reason = outcome.inEffect?.unreadable ? "a saved order is there that this page cannot read; save again to replace it" : outcome.reason
+        update(n, { draft, status: { kind: "refused", reason }, busy: false })
       }
     } else if (outcome.kind === "refused") {
       update(n, { draft: { ...sent, unsure: false }, status: { kind: "refused", reason: outcome.reason }, busy: false })

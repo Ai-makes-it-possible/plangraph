@@ -9,3 +9,4 @@
 - **WEB-QUESTIONS-STAY-ANSWERABLE:** A saved choice is shown in the words it was saved with, never by a later label; a text that changed stays open until the next save, also after a reload.
 - **WEB-QUESTIONS-STAY-ANSWERABLE:** Every item with a saved answer stays reachable on the page Questions under "Answered" and from its details, also when it is done, cancelled, no longer the owner's or gone from the plan.
 - **WEB-QUESTIONS-STAY-ANSWERABLE:** "If you do not answer" stands whole in the list; a read that fails after a refused save no longer takes "Save answer" away.
+- **WEB-QUESTIONS-STAY-ANSWERABLE:** An answer or order the service cannot read is said to be there, and a change that could not be checked is said to be unchecked; a slower failed read no longer takes "Save answer" away.

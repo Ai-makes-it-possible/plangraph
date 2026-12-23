@@ -28,8 +28,8 @@ interface Props {
   items: Item[]
   groups: GroupsFile
   route: ProjectRoute
-  /** The saved answers by item key, once read. */
-  answers: ReadonlyMap<string, unknown> | undefined
+  /** The item keys an answer is saved for, once read. */
+  answers: ReadonlySet<string> | undefined
 }
 
 export function ProjectPage({ items, groups, route, answers }: Props) {

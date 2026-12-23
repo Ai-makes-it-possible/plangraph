@@ -45,13 +45,13 @@ service's own answer ends "Not confirmed yet". The browser keeps no order of its
 
 ## Questions
 
-`#/questions` lists what is asked of the owner: the items that are his (`waits_on_operator`, not done,
+`#/questions` lists what is asked of the owner: the items that are the owner's (`waits_on_operator`, not done,
 not cancelled) and have at least 2 options, those of hidden projects included. A decision record is
 never asked. First stand those with a deadline that is not over, the earliest first; then they follow
 the order of the projects, as the page Projects shows it, and inside a project the one that blocks the
 most; `#/questions/<key>` shows one. Once the saved answers have been read, the menu counts those
 without an answer. The owner's other items are folded as "Yours later", each with "Waits for …" or
-"Not asked yet", and carry no red mark; their page offers no option, only the field for his own words.
+"Not asked yet", and carry no red mark; their page offers no option, only the field for the owner's own words.
 A rule (kind `decision`, id `RULE-…`) is in force: it is listed nowhere and nothing waits for it.
 
 A question that lacks a reference, a line `Live:`, `choices.blocks`, a consequence or a recommendation
@@ -65,6 +65,11 @@ open, done or cancelled; a key the plan no longer holds is listed by the key. Th
 item link to its page as "your answer". A saved choice is shown in the words the service stored with
 the answer, never by the present label; an answer without stored words is shown by its option ids.
 "If you do not answer: …" stands whole in the list.
+
+An answer the service cannot read is said to be saved and unreadable, never replaced by an older one; so
+is a saved order. Where the service leaves out whether an item changed, the page says it could not check
+and takes the care of a changed one. A failed read of the state does not push aside what a read under
+way with it brings; a 401 or 403 counts whenever it comes.
 An answer carries a digest of the question it was given to. When the question has changed in the
 keeper meanwhile, nothing is stored and the page shows the present one until `plan.json` has it.
 

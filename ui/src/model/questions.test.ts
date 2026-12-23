@@ -339,7 +339,7 @@ describe("the order of the list", () => {
   })
 })
 
-describe("what he has answered", () => {
+describe("what the owner has answered", () => {
   const items = [
     item("OPEN", "open", ready),
     item("OTHERS", "open"),

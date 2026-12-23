@@ -2,9 +2,9 @@ import { ChevronDown, ChevronRight } from "lucide-react"
 import { useEffect, useState, type RefObject } from "react"
 import { Button } from "@/components/ui/button"
 import type { GroupsFile } from "@/data/groups"
-import { hisWords } from "@/data/owner"
+import { chosenWords, savedKeys } from "@/data/owner"
 import type { Owner } from "@/data/useOwner"
-import { CHANGED_SINCE, cut, plural } from "@/lib/format"
+import { changeNote, cut, plural, UNREADABLE } from "@/lib/format"
 import { hrefOf } from "@/lib/route"
 import { isClosed } from "@/model/counts"
 import { checked, projectOf, sections, unanswered, type Question } from "@/model/questions"
@@ -20,7 +20,7 @@ interface Props {
 }
 
 export function QuestionsPage({ questions, groups, owner, now, cameFrom }: Props) {
-  const { waiting, answered, later, gone } = sections(questions, owner.state?.answers)
+  const { waiting, answered, later, gone } = sections(questions, owner.state ? savedKeys(owner.state) : undefined)
   const [unfolded, setUnfolded] = useState(() => later.some((q) => q.item.key === cameFrom.current))
   useEffect(() => {
     if (cameFrom.current === null) return
@@ -31,7 +31,7 @@ export function QuestionsPage({ questions, groups, owner, now, cameFrom }: Props
     <ul aria-label={label} className="flex flex-col gap-2">
       {found.map((question) => {
         const answer = owner.state?.answers.get(question.item.key)
-        const settled = isClosed(question.item) || (answer && !answer.itemChanged)
+        const settled = isClosed(question.item) || owner.state?.unreadable.has(question.item.key) || answer?.itemChanged === false
         const otherwise = settled ? null : unanswered(question, answer ? null : owner.readAt)
         return <Row key={question.item.key} question={question} groups={groups} now={now} otherwise={otherwise?.short} line={line?.(question)} />
       })}
@@ -61,11 +61,15 @@ export function QuestionsPage({ questions, groups, owner, now, cameFrom }: Props
             "Answered",
             answered,
             (q) => {
-              const answer = owner.state!.answers.get(q.item.key)!
-              if (answer.itemChanged) return <span className="text-warn">{CHANGED_SINCE}</span>
+              const answer = owner.state!.answers.get(q.item.key)
+              const note = answer ? changeNote(answer.itemChanged) : UNREADABLE
+              if (!answer || note) return <span className="text-warn">{note}</span>
               return answer.to && (answer.delivery === "confirmed" ? `Taken by ${answer.to}` : `Not read by ${answer.to} yet`)
             },
-            gone.map((key) => <GoneRow key={key} itemKey={key} words={hisWords(owner.state!.answers.get(key)!)} />),
+            gone.map((key) => {
+              const answer = owner.state!.answers.get(key)
+              return <GoneRow key={key} itemKey={key} words={answer ? chosenWords(answer) : UNREADABLE} />
+            }),
           )}
         </section>
       )}

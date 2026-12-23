@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, type RefObject } from "react"
 import { noGroups, phaseKey, projectName, resolvePhase, type GroupsFile } from "@/data/groups"
 import type { Failure, Loaded } from "@/data/load"
 import type { Item, PlanFile } from "@/data/plan"
-import { hisWords } from "@/data/owner"
+import { chosenWords, savedKeys } from "@/data/owner"
+import { UNREADABLE } from "@/lib/format"
 import { useData, type Data } from "@/data/useData"
 import { useNewerQuestions } from "@/data/useNewerQuestions"
 import { useAnswers, type Answers } from "@/data/useAnswers"
@@ -96,14 +97,14 @@ export function App() {
   const searched = useMemo(() => plan?.items.filter((i) => !groups.projects.get(i.project)?.hidden) ?? NO_ITEMS, [plan, groups])
   const now = useNow(60_000, plan)
   const order = owner.state?.order ?? null
-  const saved = owner.state?.answers
+  const saved = useMemo(() => (owner.state ? savedKeys(owner.state) : undefined), [owner.state])
   const questions = useMemo(
     () => (plan && data.groups ? questionsOf(plan.items, now, projectOrder(plan.items, groups, order), saved) : null),
     [plan, data.groups, groups, order, saved, now],
   )
   const answers = useAnswers(owner, learn)
   // Until the saved answers have been read once, the number would count answered questions too.
-  const waiting = questions && owner.state?.canWrite ? sections(questions, owner.state.answers).waiting.length : null
+  const waiting = questions && owner.state?.canWrite ? sections(questions, saved).waiting.length : null
   /** The question that was open last, while the pages of the questions are. */
   const cameFrom = useRef<string | null>(null)
   useEffect(() => {
@@ -182,7 +183,7 @@ function Page({ route, data, plan, groups, owner, answers, questions, now, cameF
       {unread}
       <div className="min-h-0 flex-1 overflow-auto">
         {route.page === "project" ? (
-          <ProjectPage key={route.project} items={plan.items} groups={groups} route={route} answers={owner.state?.answers} />
+          <ProjectPage key={route.project} items={plan.items} groups={groups} route={route} answers={owner.state ? savedKeys(owner.state) : undefined} />
         ) : route.page === "questions" ? (
           route.key === null ? (
             <QuestionsPage questions={questions!} groups={groups} owner={owner} now={now} cameFrom={cameFrom} />
@@ -207,12 +208,13 @@ function OneQuestion({ itemKey, plan, questions, now, ...rest }: OneProps) {
   const item = index.byKey.get(itemKey)
   if (!item) {
     const answer = rest.owner.state?.answers.get(itemKey)
+    const said = answer ? `Your answer: ${chosenWords(answer)}` : rest.owner.state?.unreadable.has(itemKey) ? UNREADABLE : null
     return (
       <>
         <Note>There is no item {itemKey} in the plan.</Note>
-        {answer && (
+        {said && (
           <p data-testid="your-answer" className="px-3 py-2 text-sm [overflow-wrap:anywhere] sm:px-4">
-            Your answer: {hisWords(answer)}
+            {said}
           </p>
         )}
       </>

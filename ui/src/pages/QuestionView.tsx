@@ -45,10 +45,10 @@ export function QuestionView({ question, index, plan, groups, owner, answers, no
   const holds = isClosed(item) ? null : item.choices?.blocks
   const text = textParts(parts.body)
   const answer = owner.state?.answers.get(item.key)
-  // He reads it before he chooses; folded once it needs no answer, and where a change of it is to be shown.
-  const upfront = !!parts.body && waitsForOwner(item) && !(answer && !answer.itemChanged) && !changed?.differed
+  // It is read before a choice; folded once it needs no answer, and where a change of it is to be shown.
+  const upfront = !!parts.body && waitsForOwner(item) && answer?.itemChanged !== false && !changed?.differed
   // Nothing is saved against a text that was not open since it changed: until a save, it cannot be folded.
-  const unread = !!changed?.differed || (answerable(item) && !!answer?.itemChanged)
+  const unread = !!changed?.differed || (answerable(item) && !!answer && answer.itemChanged !== false)
   return (
     <article data-testid="question-view" className="mx-auto flex w-full max-w-2xl flex-col gap-5 px-3 py-4 sm:px-6 sm:py-8">
       <a href={hrefOf({ page: "questions", key: null })} className={`${LINK} flex min-h-10 items-center gap-1.5 self-start text-sm text-muted-foreground hover:underline`}>

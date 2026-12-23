@@ -1,4 +1,4 @@
-/** What the owner answered is always there and in the words he saw. */
+/** What the owner answered is always there and in the words that were shown. */
 import { readFileSync } from "node:fs"
 import type { Page } from "@playwright/test"
 import { plan, type FixtureItem } from "./support/fixtures.ts"
@@ -45,7 +45,7 @@ const reload = async (app: { files: Record<string, unknown> }, page: Page) => {
   await expect(page.getByTestId("question-view")).toBeVisible()
 }
 
-test("what he chose is shown in the words he saw, also when the option is renamed and renamed back", async ({ app, page }) => {
+test("what was chosen is shown in the words it had, also when the option is renamed and renamed back", async ({ app, page }) => {
   await open(app, page)
   await radio(page, "Green").click()
   await button(page, "Save answer").click()
@@ -62,7 +62,7 @@ test("what he chose is shown in the words he saw, also when the option is rename
   await expect(radio(page, "Green")).toBeChecked()
 })
 
-test("words that the page's older file does not have are still his, and no other option is marked as chosen", async ({ app, page }) => {
+test("words that the page's older file does not have are shown all the same, and no other option is marked as chosen", async ({ app, page }) => {
   relabel("Bright red")
   service.answerElsewhere(COLOUR, ["green"])
   await open(app, page)
@@ -97,7 +97,7 @@ test("with a service of before the words, saving and the 409 work and choices ar
   service.answerElsewhere(COLOUR, ["blue"])
   await words(page).fill("a dark one")
   await button(page, "Save answer").click()
-  await expect(status(page)).toContainText(": blue. Replace it with yours?")
+  await expect(status(page)).toContainText(": blue. We could not check whether the question changed since. Replace it with yours?")
   await button(page, "Replace it").click()
   await expect(yours(page)).toHaveText("Your answer: green; a dark one")
 })

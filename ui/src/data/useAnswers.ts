@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react"
 import { dropStored, readStored, storedKeys, writeStored } from "@/lib/useStored"
 import { decisionParts } from "@/model/decisionParts"
 import { isRaw, list, num, raw, str, strings, type Raw } from "./check"
-import { digest, noteAnswer, noteChanged, type Answer, type AnswerRequest } from "./owner"
+import { digest, noteAnswer, noteChanged, noteUnreadable, type Answer, type AnswerRequest } from "./owner"
 import type { Option } from "./plan"
 import type { Owner } from "./useOwner"
 import { keptUnder, partsOf, slotOf } from "./viewer"
@@ -159,6 +159,12 @@ export function useAnswers(owner: Owner, learn: (key: string, question: Raw) => 
       void read()
     } else if (outcome.kind === "conflict") {
       const held = outcome.inEffect
+      if (held?.unreadable) {
+        // The next "Save answer" names its number and so replaces it.
+        service.note((state) => noteUnreadable(state, key, held.seq))
+        put(own, { ...draft, base: held.seq, request: null, unsure: false })
+        return mark(now, null)
+      }
       if (held?.login && held.at && held.seq !== request.replaces) {
         const { login, at, seq, to, delivery, itemChanged } = held
         const value = raw(held.value)
@@ -172,7 +178,7 @@ export function useAnswers(owner: Owner, learn: (key: string, question: Raw) => 
     } else if (outcome.kind === "changed") {
       learn(key, outcome.question)
       service.note((state) => noteChanged(state, key))
-      // The reply shows that he may write; a read that fails now says nothing against it.
+      // The reply shows that this login may write; a read that fails now says nothing against it.
       void read(true)
       const differs = (str(outcome.question.description) ?? "") !== sent.description
       // A later change adds to what earlier ones told and takes nothing away.
@@ -211,7 +217,7 @@ export function useAnswers(owner: Owner, learn: (key: string, question: Raw) => 
       const own = slot(key)
       if (own === null) return
       const old = draftOf(key)
-      const base = old?.base ?? owner.state?.answers.get(key)?.seq ?? 0
+      const base = old?.base ?? owner.state?.answers.get(key)?.seq ?? owner.state?.unreadable.get(key) ?? 0
       put(own, { options, text, base, request: null, unsure: false, description: "", begun: old?.begun ?? description, changed: old?.changed ?? null })
       mark(live(key), null)
     },

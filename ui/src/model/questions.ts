@@ -101,11 +101,17 @@ export function describeQuestion(item: Item, index: ItemIndex, now: number): Que
   }
 }
 
+/** The item keys an answer is saved for. */
+interface Keys {
+  has(key: string): boolean
+  keys(): Iterable<string>
+}
+
 /**
- * What is the owner's, asked or not, and what he has answered, also in hidden projects: deadlines that are not over first, the
+ * What is the owner's, asked or not, and what the owner has answered, also in hidden projects: deadlines that are not over first, the
  * earliest first; then by project; inside one the most blocking, the highest priority behind it, the older, the key.
  */
-export function questionsOf(items: Item[], now: number, projects: readonly string[], answers?: ReadonlyMap<string, unknown>): Question[] {
+export function questionsOf(items: Item[], now: number, projects: readonly string[], answers?: Keys): Question[] {
   const index = indexItems(items)
   /** The deadline while it is not over; every other question comes after all of those. */
   const due = ({ item }: Question) => {
@@ -146,7 +152,7 @@ export function unanswered({ item, parts }: Question, readAt: number | null): { 
  * The parts of the page: asked, answered, and the owner's but not asked. Only `waiting` is counted in
  * the menu. Whatever has a saved answer is in `answered`, or in `gone` when the plan has no item for it.
  */
-export function sections(questions: Question[], answers: ReadonlyMap<string, unknown> | undefined) {
+export function sections(questions: Question[], answers: Keys | undefined) {
   const open = questions.filter((q) => !answers?.has(q.item.key))
   const listed = new Set(questions.map((q) => q.item.key))
   return {
