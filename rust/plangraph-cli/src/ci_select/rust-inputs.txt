@@ -55,6 +55,8 @@ deploy/systemd/pg-worktree-sweep.service
 deploy/systemd/pg-wsl-cache-guard.service
 deploy/systemd/pg-wsl-cache-guard.timer
 # The Rust probe test embeds the unit.
+deploy/systemd/plangraph-pull-requests.service
+deploy/systemd/plangraph-pull-requests.timer
 deploy/systemd/plangraph-review-probe.service
 deploy/systemd/plangraph-state-shadow@.service
 deploy/liveness/router.toml
@@ -241,3 +243,15 @@ tools/preflight_private_scrub.py
 deploy/omniroute/lib/invoke-go-gate.ps1
 deploy/omniroute/clients/*.jsonc
 deploy/omniroute/clients/models.md
+deploy/nginx/plan-page.conf.example
+deploy/systemd/plangraph-render.service.d/live-tree.conf.example
+deploy/systemd/render.env.example
+docs/keeper-operations.md
+src/plangraph/web/page_boot.js
+src/plangraph/web/page_graph_ext.js
+src/plangraph/web/page_store.js
+src/plangraph/web/page_template.html
+tests/browser/assets/elk.bundled.js
+vendor/cytoscape.min.js
+tests/browser/assets/LICENSE.md
+vendor/LICENSE.cytoscape

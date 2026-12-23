@@ -1,17 +1,14 @@
-# Drop-in example — documentation only; copy without the .example suffix to make it live.
-# mkdir -p ~/.config/systemd/user/plangraph-render.service.d
-# cp live-tree.conf.example ~/.config/systemd/user/plangraph-render.service.d/live-tree.conf
-# systemctl --user daemon-reload
+# Set the live checkout, output, repository, token file and state paths in
+# ~/.config/plangraph/render.env. The values below are fallbacks for names
+# absent from render.env. EnvironmentFile values win over Environment
+# assignments in user-unit drop-ins.
 #
-# Keep the render host's live tree out of render.env: an empty EnvironmentFile= clears the list inherited
-# from the base unit, then the Environment= lines below supply the same values. Paths are placeholders.
+# Remove the old EnvironmentFile= reset from any installed live-tree.conf so
+# systemd reads render.env, including its Keeper token and alert settings.
+# Reload the user units after editing a drop-in.
 [Service]
-EnvironmentFile=
 Environment=PLANGRAPH_LIVE_TREE=%h/plangraph-live
 Environment=PLANGRAPH_OUT=%h/plangraph-live/out
 Environment=PLANGRAPH_REPO=owner/name
 Environment=PLANGRAPH_GH_TOKEN_FILE=%h/.config/plangraph/gh-token.env
-# Gate state lives outside the web-served output directory; live_follow refuses a state file inside PLANGRAPH_OUT.
 Environment=PLANGRAPH_STATE=%h/.local/state/plangraph/live-follow.json
-# The gate code runs from an installed copy that is not the live checkout; install it from a reviewed commit.
-Environment=PLANGRAPH_TRUSTED_SRC=%h/.local/share/plangraph-trusted/src

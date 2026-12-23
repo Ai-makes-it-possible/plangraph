@@ -450,7 +450,7 @@ After merge, install the matching spawner and `pg-host-readiness` binaries on
 the three hosts and ensure noninteractive SSH can find them. Configure the
 registry on each host so `self` names that host. `host-sync --install-release`
 refreshes both projections and installs role-scoped user units during release
-activation. `host-sync --check-release` verifies and reports manifest unit
+activation. It installs the `plangraph` binary used by the live-page gate and publisher. `host-sync --check-release` reports manifest unit
 members and explicit unit copies. After a registry-only edit,
 run `python3 -m plangraph.fleet_sync genconfig write` to refresh them immediately.
 Host sync, Oversight, and the flow snapshot share the deploy role resolver.
@@ -587,6 +587,11 @@ draft, red, conflicting, or missing pull requests. An acceptance voided by
 policy is queued for native recheck on its owning worker. Without a local
 owner, the finding links to a durable review request for manual dispatch.
 A green PR remains pending while the forge computes mergeability.
+
+`plangraph pull-requests` reads acceptance receipts with the code of the `pr.ready` check. It also reads the approval
+files `approval-<sha>.txt` in the folder `reviews` of the common Git directory. An unreadable record does not end it.
+`oversight/timers.toml` lists `plangraph-pull-requests.timer`,
+so `timer.failed` and `timer.late` cover it.
 
 The legacy `alpha.intake` check reports writer heads that have waited 15 minutes outside alpha,
 merge conflicts immediately, and red joined checks. Malformed rows make the

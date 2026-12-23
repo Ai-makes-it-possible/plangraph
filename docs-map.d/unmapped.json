@@ -1262,7 +1262,6 @@
   "src/plangraph/inbox/routes.py",
   "src/plangraph/inbox/temporal_signal.py",
   "src/plangraph/kg_export.py",
-  "src/plangraph/live_follow.py",
   "src/plangraph/mcp_supervise/__init__.py",
   "src/plangraph/mcp_supervise/__main__.py",
   "src/plangraph/mcp_supervise/config.py",

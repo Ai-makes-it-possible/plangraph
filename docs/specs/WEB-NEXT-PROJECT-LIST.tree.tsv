@@ -1,0 +1,15 @@
+path	disposition	required	row IDs	label
+changelog.d/WEB-NEXT-PROJECT-LIST.md	write	yes	E1	new (1 lines)
+ui/src/App.tsx	write	yes	E1	changed (44 lines)
+ui/src/components/Progress.tsx	write	yes	E1	new (23 lines)
+ui/src/data/groups.test.ts	write	yes	E1	new (25 lines)
+ui/src/data/groups.ts	write	yes	E1	new (58 lines)
+ui/src/data/useData.ts	write	yes	E1	changed (31 lines)
+ui/src/lib/useStored.ts	write	yes	E1	new (23 lines)
+ui/src/model/counts.ts	write	yes	E1	new (29 lines)
+ui/src/model/projects.test.ts	write	yes	E1	new (64 lines)
+ui/src/model/projects.ts	write	yes	E1	new (51 lines)
+ui/src/pages/ProjectList.tsx	write	yes	E1	new (199 lines)
+ui/tests/projects.spec.ts	write	yes	E1	new (79 lines)
+ui/src/lib/route.ts	read	yes	E1	base reference
+ui/src/data/plan.ts	read	yes	E1	base reference

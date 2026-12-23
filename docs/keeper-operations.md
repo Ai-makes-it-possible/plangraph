@@ -52,6 +52,10 @@ ISO datetime (entries at or after it, UTC). The text is a pure function of the e
 `changelog since X | head #N | M entries`, `## YYYY-MM-DD` groups, `HH:MMZ #seq type key | title | detail` lines, a
 `totals:` line (`no changes` when empty). Freezing the result into CHANGELOG.md is a manual step.
 
+## Live page incident
+
+The installed `plangraph live-page follow` command records an incident on `plangraph:PH-UI-STABLE` when the render head stays behind main or a fetch or Git failure prevents a fresh comparison for more than 24 hours. `PLANGRAPH_ALARM_ITEM` can override the incident item. See the [live-page deployment](../deploy/README.md#live-page).
+
 ## Plan metadata audit (PG-AUDIT-META, D-1012/D-1013)
 
 `audit_meta(principal, project=None, stale_days=3)` (`store_audit_meta.py`; the pure logic, the text render and the
@@ -480,6 +484,10 @@ Throughput collection uses the same bounded forge association reader for
 first-parent commits on main. Its membership report keeps the merged PR's
 original head and landed commit separately. A single-parent landing requires
 a forge-proved single-commit PR to attribute that commit to the PR.
+
+`plangraph pull-requests [--json] [--out PATH]` lists every open pull request with the one reason it waits for, and
+`plangraph-pull-requests.timer` writes that list every two minutes. It changes no Keeper state; see the
+[spec](specs/WEB-DATA-PULL-REQUESTS-WAIT-REASON.md).
 
 Keeper counts a landing for an item when a contributing commit carries the item's
 own `Plan-Item` trailer and changes a path outside `docs/specs/`, `changelog.d/` and

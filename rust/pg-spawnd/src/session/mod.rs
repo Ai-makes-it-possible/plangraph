@@ -15,6 +15,7 @@ mod request;
 mod restart;
 mod resume_contract;
 pub use restart::cli as lifecycle_cli;
+pub use restart::lifecycle::row_is_live;
 pub mod round_cli;
 #[cfg(test)]
 mod round_cli_tests;
