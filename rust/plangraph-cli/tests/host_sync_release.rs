@@ -128,6 +128,19 @@ case "$2" in
     if [ -e "$HOME/enabled" ]; then printf 'enabled\n'; else printf 'disabled\n'; exit 1; fi ;;
   is-active)
     if [ -e "$HOME/active" ]; then printf 'active\n'; else printf 'inactive\n'; exit 3; fi ;;
+  show)
+    # Answer only what is asked, for the one unit of the fixture, in the precision asked for.
+    case " $* " in *" --timestamp=us+utc "*) fraction=.000000 ;; *) fraction= ;; esac
+    while [ "$1" != -p ]; do shift; done
+    asked=",$2,"
+    printf '%s\n' Id=fixture.service LoadState=loaded ActiveState=active UnitFileState=enabled \
+      Type=simple Result=success NeedDaemonReload=no \
+      "FragmentPath=$HOME/.config/systemd/user/fixture.service" \
+      "ExecStart={ path=$HOME/.local/bin/plangraph ; argv[]=plangraph serve ; }" \
+      "ExecMainStartTimestamp=Thu 2099-01-01 00:00:00$fraction UTC" |
+      while IFS= read -r line; do
+        case "$asked" in *",${line%%=*},"*) printf '%s\n' "$line" ;; esac
+      done ;;
 esac
 exit 0
 "#,
@@ -325,7 +338,15 @@ done
                 .output()
                 .unwrap()
         };
-        assert!(artifacts().status.success());
+        let fleet = artifacts();
+        assert!(fleet.status.success());
+        let fleet: serde_json::Value = serde_json::from_slice(&fleet.stdout).unwrap();
+        assert_eq!(
+            fleet["unit_health"]["fixture.service"],
+            serde_json::json!({"state": "ok", "on": true, "failed": false,
+                               "current": true, "run": "proven"})
+        );
+        assert!(receipt["unit_health"].is_null());
         fs::write(home.join(".config/systemd/user/fixture.service"), "drift\n").unwrap();
         assert!(!run_mode("--check-release", &[&head]).status.success());
         assert!(artifacts().status.success());

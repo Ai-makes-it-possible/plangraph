@@ -687,7 +687,7 @@ pub fn reconcile_with(
                 deployment_pending.push(row);
                 continue;
             }
-            "seats_missing" | "owner_hold" | "role_not_applicable" => continue,
+            "seats_missing" | "owner_hold" => continue,
             _ => "RESCOPE",
         };
         proposals.push(json!({"action": action, "item": row}));

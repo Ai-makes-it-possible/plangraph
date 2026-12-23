@@ -1,5 +1,6 @@
 //! Policy for verified evidence assembled by Keeper.
 
+mod deploy_pending;
 mod deploy_snapshot;
 mod lane_ancestry;
 mod local;
@@ -136,8 +137,20 @@ pub fn run(args: &[String]) -> i32 {
     }
     let input = io::stdin().lock();
     let result = match args.first().map(String::as_str).filter(|_| args.len() == 1) {
-        Some("required-deploy-hosts") => {
-            serde_json::from_reader::<_, HostScope>(input).map(|scope| json!(scope.required()))
+        Some("deploy-pending") => {
+            return match serde_json::from_reader::<_, deploy_pending::Request>(input)
+                .map_err(io::Error::other)
+                .and_then(deploy_pending::Request::missing)
+            {
+                Ok(missing) => {
+                    println!("{}", json!(missing));
+                    0
+                }
+                Err(error) => {
+                    eprintln!("keeper-policy deploy-pending: {error}");
+                    1
+                }
+            };
         }
         Some("host-sync-proof") => serde_json::from_reader::<_, Deployment>(input)
             .map(|deployment| json!(deployment.proof())),
@@ -203,7 +216,7 @@ pub fn run(args: &[String]) -> i32 {
             };
         }
         _ => {
-            eprintln!("usage: plangraph keeper-policy required-deploy-hosts|host-sync-proof|local-ref|local-check|refresh-merged-default-ref|order-merge-refresh-projects|close-scan-projects|batch-deploy-snapshot|deploy-part-hosts|batch-lane-ancestry|batch-refresh-observations|batch-merged-prs|merge-refresh|merge-scope");
+            eprintln!("usage: plangraph keeper-policy deploy-pending|host-sync-proof|local-ref|local-check|refresh-merged-default-ref|order-merge-refresh-projects|close-scan-projects|batch-deploy-snapshot|deploy-part-hosts|batch-lane-ancestry|batch-refresh-observations|batch-merged-prs|merge-refresh|merge-scope");
             return 2;
         }
     };

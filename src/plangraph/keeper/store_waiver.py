@@ -689,7 +689,7 @@ class WaiverMixin:
             if not self._deploy_scan_current(fresh, token):
                 raise Refused("conflict", "merged_on_default_changed")
             timing.check_io_deadline("merge close evidence")
-            if release and (code or pending != self._deploy_pending(pinned, changes, token)):
+            if release:
                 self._record_evidence(principal, fresh, "deploy", release, now,
                                       Result(True, "verified host-sync release receipts"))
                 if code and has_live_clause(fresh):
