@@ -11,3 +11,4 @@
 - **WEB-NEXT-GRAPH:** Finished phases and groups that an address opened stay open at the next search result or link inside the project, and opened finished phases move into view.
 - **WEB-NEXT-GRAPH:** The move to opened finished phases also goes sideways, follows only the reader's own click and is cancelled by any movement of the reader; groups that are no more leave the address.
 - **WEB-NEXT-GRAPH:** An item chosen in a finished phase comes into view also when its card is painted late; a row barely as wide as the view stands in its middle; only a focus that moves the view cancels the move; addresses keep the groups of their project only.
+- **WEB-NEXT-GRAPH:** A picture that arrives late no longer moves the view after the reader has moved it or gone Back, also for an opened group or a chosen item; the path line links no group without phases in the project.

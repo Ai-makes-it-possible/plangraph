@@ -307,3 +307,15 @@ test("G4: a group without a phase in this project is not written, by an item add
   await page.getByRole("option").first().click()
   await expect(page).toHaveURL(/harbour\?open=data,interface&phase=SCREENS&item=SCREEN-2$/)
 })
+
+test("G4: the group breadcrumb names only a group that has phases in the project", async ({ app, page }) => {
+  app.files["groups.json"] = {
+    ...groups,
+    groups: [...groups.groups, { id: "elsewhere", name: "Elsewhere", order: 9 }],
+    phases: [...groups.phases, { project: "harbour", phase: "GONE", group: "elsewhere" }],
+  }
+  await app.open(`${PROJECT}?phase=GONE`)
+  await expect(page.getByTestId("path")).toContainText("harbour")
+  await expect(page.getByTestId("path")).toContainText("GONE")
+  await expect(page.getByTestId("path").getByRole("link", { name: "Elsewhere" })).toHaveCount(0)
+})

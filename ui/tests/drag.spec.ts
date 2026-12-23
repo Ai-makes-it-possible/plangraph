@@ -71,14 +71,14 @@ function manyFinished() {
 }
 
 const fold = (page: Page) => page.getByTestId("finished-fold")
-/** Where the line of the finished phases lies on the screen, once the view is at rest. */
-async function place(page: Page, reached: () => Promise<unknown> = () => painted(page)) {
+/** Where the line of the finished phases, or another box, lies on the screen, once the view is at rest. */
+async function place(page: Page, reached: () => Promise<unknown> = () => painted(page), box = fold(page)) {
   await still(page, reached)
-  const { x, y } = (await fold(page).boundingBox())!
+  const { x, y } = (await box.boundingBox())!
   return { x: Math.round(x), y: Math.round(y) }
 }
 
-async function openGroup(app: App, page: Page) {
+async function load(app: App, page: Page, hash: string) {
   app.files = manyFinished()
   // The page's layouts wait while `holding` is set.
   await page.addInitScript(() => {
@@ -97,7 +97,12 @@ async function openGroup(app: App, page: Page) {
       },
     })
   })
-  await app.open("#/project/harbour?open=g")
+  await app.open(hash)
+  await painted(page)
+}
+
+async function openGroup(app: App, page: Page) {
+  await load(app, page, "#/project/harbour?open=g")
   return place(page)
 }
 
@@ -195,14 +200,14 @@ test("G4: a key that moves nothing keeps the move to the opened phases", async (
   expect((await place(page)).y).toBeLessThan(left.y - 50)
 })
 
+/** Chooses an item of a finished phase by the search. */
+async function search(page: Page) {
+  await page.getByRole("combobox").fill("f9 1 task")
+  await page.getByRole("option").first().click()
+}
+
 const CHOICES: [string, (page: Page) => Promise<unknown>][] = [
-  [
-    "the search",
-    async (page) => {
-      await page.getByRole("combobox").fill("f9 1 task")
-      await page.getByRole("option").first().click()
-    },
-  ],
+  ["the search", search],
   ["an address", (page) => page.evaluate(() => void (location.hash = "#/project/harbour?open=g&phase=F9&item=F9-1"))],
 ]
 
@@ -229,6 +234,35 @@ for (const [way, choose] of CHOICES) {
     expect(await place(page)).toEqual(left)
   })
 }
+
+test("G4: a drag while a closed group is laid out for a chosen item keeps the view", async ({ app, page }) => {
+  await load(app, page, "#/project/harbour")
+  const group = page.locator('.react-flow__node[data-id="g:g"]')
+  await place(page, () => painted(page), group)
+  await page.evaluate(() => (window as unknown as { hold(): void }).hold())
+  await search(page)
+  await pending(page)
+  await place(page, async () => {}, group)
+  await nudge(page)
+  const left = await place(page, async () => {}, group)
+  await release(page)
+  await expect(card(page, "F9")).toHaveCount(1)
+  expect(await place(page, () => painted(page), group)).toEqual(left)
+})
+
+test("G4: Back while a chosen card is laid out leaves the view to the reader", async ({ app, page }) => {
+  await held(app, page)
+  await fold(page).click()
+  await pending(page)
+  await search(page)
+  await expect(page).toHaveURL(/item=F9-1$/)
+  await page.goBack()
+  await expect(page).toHaveURL(/open=g&done=g$/)
+  const left = await place(page, async () => {})
+  await release(page)
+  await expect(fold(page)).toHaveAttribute("aria-expanded", "true")
+  expect(await place(page)).toEqual(left)
+})
 
 test("G4: an address and Back open the finished phases without moving the view", async ({ app, page }) => {
   const before = await openGroup(app, page)

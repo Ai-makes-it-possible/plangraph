@@ -41,7 +41,8 @@ function pathOf(route: Route, groups: GroupsFile, items: Item[]): Crumb[] {
   if (route.page === "project") {
     const { project, phase, item } = route
     path.push({ label: projectName(groups, project), project, route: projectRoute(project) })
-    const group = phase !== null ? (groups.phases.get(phaseKey(project, phase)) ?? OTHER) : route.open.length === 1 ? route.open[0]! : null
+    const stands = phase !== null ? (groups.phases.get(phaseKey(project, phase)) ?? OTHER) : route.open.length === 1 ? route.open[0]! : null
+    const group = stands === null ? null : (ofProject(projectRoute(project, { open: [stands] }), items, groups).open[0] ?? null)
     // What no group holds is one list: it has no phase of its own to name.
     if (group === OTHER) {
       path.push({ label: OTHER_NAME, route: projectRoute(project, { open: [OTHER] }) })
@@ -49,11 +50,11 @@ function pathOf(route: Route, groups: GroupsFile, items: Item[]): Crumb[] {
       const label = groups.groups.find((g) => g.id === group)?.name ?? OTHER_NAME
       path.push({ label, route: projectRoute(project, { open: [group] }) })
     }
-    if (phase !== null && group !== OTHER) {
+    if (phase !== null && stands !== OTHER) {
       const { title, full } = phaseTitle(groups, project, phase, items.find((i) => i.project === project && i.id === phase)?.title)
       const label = phaseLabel(phase)
       const names = title ? { label: title, key: label, tooltip: full ?? title } : { label }
-      path.push({ ...names, route: projectRoute(project, { open: [group!], phase }) })
+      path.push({ ...names, route: projectRoute(project, { open: group === null ? [] : [group], phase }) })
     }
     if (item !== null) path.push({ label: item })
   }
