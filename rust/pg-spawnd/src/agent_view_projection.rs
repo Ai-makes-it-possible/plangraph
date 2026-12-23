@@ -82,10 +82,7 @@ pub(super) fn mask_words(data: &mut Value, path: &Path) {
     // project part, and when it already holds a mask: no part of such a key is kept.
     let mask_item = |key: &str| {
         let project = key.split_once(':').map_or(key, |parts| parts.0);
-        if mask(key) != key
-            || mask(project) != project
-            || key.to_ascii_lowercase().contains("[redacted]")
-        {
+        if mask(key) != key || mask(project) != project || holds_mask(key) {
             "[redacted]".to_owned()
         } else {
             key.to_owned()
@@ -218,11 +215,17 @@ pub(super) fn project(
             .filter(|s| s.is_finite() && *s <= now)
             .map(|s| now - s));
     }
-    row["project"] = json!(row["item"]
-        .as_str()
-        .and_then(|item| item.split_once(':'))
-        .map(|(project, _)| project));
+    // A masked item says nothing about its project: what the row already says of it stays.
+    let item = row["item"].as_str();
+    if !item.is_some_and(holds_mask) {
+        let project = item.and_then(|item| item.split_once(':'));
+        row["project"] = json!(project.map(|parts| parts.0.to_owned()));
+    }
     row
+}
+/// Whether a text already holds the mask of the word list or of the redactor.
+fn holds_mask(text: &str) -> bool {
+    text.to_ascii_lowercase().contains("[redacted]")
 }
 /// The stored and published form of an inventory: known fields only, in their own shapes.
 pub(super) fn project_view(data: &Value) -> Value {
