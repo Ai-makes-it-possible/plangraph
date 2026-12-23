@@ -107,8 +107,8 @@ fn a_reply_that_names_another_host_is_not_read() {
     for name in ["builder", "local"] {
         let probe = probe(Some(&format!("RUNNER OK {name} 30s\n[]\n")));
         let second = run(&probe, run(&probe, Value::Null).data);
-        let reason = format!("cannot be read: the reply names {name}, not controller");
-        assert!(second.signals[0].summary.ends_with(&reason), "{name}");
+        let reason = "cannot be read: the reply from controller carries another host's label";
+        assert!(second.signals[0].summary.ends_with(reason), "{name}");
     }
     let mut known = probe(Some("RUNNER OK Vault 30s\n[]\n"));
     let path = std::path::Path::new("/fixture/.config/plangraph/hosts.json");
@@ -117,4 +117,34 @@ fn a_reply_that_names_another_host_is_not_read() {
     registry["hosts"][1]["aliases"] = json!(["vault"]);
     known.file(path, 2, 0, registry.to_string());
     assert_eq!(run(&known, Value::Null).data["controller"]["failures"], 0);
+}
+
+/// The reply is another host's text: the finding says what was wrong and quotes none of it.
+#[test]
+fn a_bad_reply_is_named_without_its_text() {
+    let secret = format!("sk-{}", "a1".repeat(20));
+    for (reply, what) in [
+        (
+            format!("RUNNER OK {secret} 30s\n[]\n"),
+            "carries another host's label",
+        ),
+        (
+            format!("RUNNER OK controller {secret}\n[]\n"),
+            "has no age number",
+        ),
+        (
+            format!("RUNNER OK controller 30s\n{secret}\n"),
+            "has invalid inbox rows",
+        ),
+        (format!("{secret}\n[]\n"), "has an invalid runner line"),
+        ("RUNNER OK 30s\n[]\n".to_owned(), "has no host label"),
+    ] {
+        let probe = probe(Some(&reply));
+        let second = run(&probe, run(&probe, Value::Null).data);
+        let summary = &second.signals[0].summary;
+        let reason = format!("the reply from controller {what}");
+        assert!(summary.ends_with(&reason), "{summary}");
+        let finding = format!("{summary} {}", second.signals[0].evidence);
+        assert!(!finding.contains(&secret), "{finding}");
+    }
 }

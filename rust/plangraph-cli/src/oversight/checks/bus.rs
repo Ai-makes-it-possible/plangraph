@@ -1,10 +1,11 @@
 use super::{sessions, Context, Observation};
 use crate::oversight::finding::{Severity, Signal};
 use crate::oversight::probe::Probe;
+use crate::oversight::send::spool_dir;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const PAGE_LIMIT: usize = 1000;
 const ASK_RETENTION_SECONDS: i64 = 7 * 24 * 60 * 60;
@@ -36,17 +37,7 @@ struct Ask {
 /// Check pending asks or spool backlog using the configured data source.
 pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     if ctx.check.id == "bus.spool" {
-        let path = ctx
-            .probe
-            .setting("FLEET_MSG_SPOOL")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                ctx.probe
-                    .setting("XDG_STATE_HOME")
-                    .map(PathBuf::from)
-                    .unwrap_or_else(|| ctx.home.join(".local/state"))
-                    .join("plangraph/fleet-msg")
-            });
+        let path = spool_dir(|name| ctx.probe.setting(name), ctx.home);
         let signals = spool(ctx.probe, &path, ctx.host, ctx.now, ctx.check.limit)?;
         return Ok(Observation {
             blind: None,

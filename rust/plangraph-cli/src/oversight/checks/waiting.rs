@@ -84,7 +84,8 @@ fn read(ctx: &Context<'_>, path: &str) -> Result<Value, String> {
     let body = ctx.probe.keeper_view(path, READ_LIMIT)?;
     let value: Value = serde_json::from_slice(&body).map_err(|_| "invalid keeper answer")?;
     match value["error"].as_str() {
-        Some(error) => Err(error.into()),
+        // The keeper's own text stays out of the findings and the run records.
+        Some(_) => Err("keeper answered with an error".into()),
         None => Ok(value),
     }
 }

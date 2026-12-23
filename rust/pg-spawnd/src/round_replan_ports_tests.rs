@@ -175,7 +175,8 @@ fn the_spawn_server_starts_the_replan_runner() {
 #[test]
 fn only_a_receipt_with_the_sent_id_and_a_numeric_sequence_is_an_acknowledgment() {
     let key = "ab".repeat(16);
-    assert!(is_receipt(&format!("sent {key} seq=7\n"), &key));
+    let is_receipt = |out: &str| receipt_id(out) == Some(key.as_str());
+    assert!(is_receipt(&format!("sent {key} seq=7\n")));
     for bad in [
         format!("sent {key} seq=None"),
         format!("sent {key} seq="),
@@ -185,7 +186,7 @@ fn only_a_receipt_with_the_sent_id_and_a_numeric_sequence_is_an_acknowledgment()
         format!("sent {key} seq=7 extra"),
         String::new(),
     ] {
-        assert!(!is_receipt(&bad, &key), "{bad}");
+        assert!(!is_receipt(&bad), "{bad}");
     }
 }
 

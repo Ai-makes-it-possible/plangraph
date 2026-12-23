@@ -10,6 +10,7 @@ mod probe;
 mod release;
 mod runner;
 mod schedule;
+mod send;
 
 #[cfg(test)]
 mod collect_tests;
@@ -33,7 +34,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) use checks::ready::observe as landing_waiting;
@@ -90,8 +91,12 @@ fn command(
                 home: home.into(),
                 probe: Arc::new(SystemProbe { env: env.clone() }),
             };
+            // Taken before the run waits for its lock: that wait counts against the unit too.
+            let end = Instant::now() + send::RUN_LIMIT;
             let report = run_checks(clock, Arc::new(runtime), &store, forced, CHECK_TIMEOUT)?;
-            deliver(&store, &report.urgent, collect::bus(home, &report.urgent))?;
+            let spool = send::spool_dir(|name| env.get(name).map(String::as_str), home);
+            let send = send::bus(home, spool, &report.urgent, end);
+            deliver(&store, &report.urgent, send)?;
             println!(
                 "OVERSIGHT checked={} blind={} dropped={}",
                 report.checked, report.blind, report.dropped
@@ -150,8 +155,9 @@ fn command(
                 .filter(|name| config::valid_id(name))
                 .cloned()
                 .or_else(|| {
-                    let registry = HostRegistry::load(&config_dir.join("hosts.json"));
-                    registry.ok().map(|registry| registry.self_host)
+                    let registry = HostRegistry::load(&config_dir.join("hosts.json")).ok()?;
+                    // The canonical id: `self` may be an alias that no runner line can carry.
+                    Some(registry.self_host().id.clone())
                 });
             println!("{}", runner_line(&store, clock, host, named.as_deref()));
             let remote = match role.get("--hosts").copied() {

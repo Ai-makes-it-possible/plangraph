@@ -66,10 +66,14 @@ inventories of the two managers run beside each other, as do the journal reads,
 each unit with its own limit of 8 seconds. An error that has gone out keeps its
 daily rhythm when a later journal read fails. The time of the last line is part
 of the finding's record: a unit that fails again after its finding closed starts
-fresh. A reminder counts as sent only once `fleet-msg` reports it `sent`, so a
-`queued` line or a failed or interrupted run sends it again and a line can arrive
-more than once. The keeper runner alarm follows the same rule. Every recipient has
-a time limit of its own, 8 seconds, less when many share the run's 40 seconds.
+fresh. A reminder counts as sent only once `fleet-msg` reports it `sent` with a
+sequence number, so a `queued` line or a failed or interrupted run sends it again
+and a line can arrive more than once. The keeper runner alarm follows the same
+rule. No send ends later than 75 seconds after the run started, inside the unit's
+90; each recipient gets at most 8 seconds and no more than its share of what is
+left. The run gives the client a spool of its own, under `oversight/` in the
+shared one, so that older queued messages do not delay a new line; a line that is
+only queued moves to the shared spool.
 
 On the keeper host `keeper.waiting` reports:
 
@@ -103,8 +107,9 @@ whose `env.PG_HOST_ROLES` names `keeper`, and alarms `attended-impl` and
 `routing` after two stale or unreadable samples, then daily. A keeper without a
 route counts as unreadable, and so does a reply whose runner line names another
 host than the asked one, by registry id or alias. A host names itself in that line
-by `PLANGRAPH_HOST_NAME`, else by the `self` entry of its `hosts.json`. The same
-rule holds for `--hosts all` and `collect`. The query names a role that receives nothing, so the
+by `PLANGRAPH_HOST_NAME` when that is a valid name, else by the canonical id of
+the `self` entry of its `hosts.json`, else by the label of its last run, or of the
+command when it has none. The same rule holds for `--hosts all` and `collect`. The query names a role that receives nothing, so the
 answer does not grow with the inboxes.
 
 The Keeper liveness check reads `GET /v1/health`. The endpoint publishes

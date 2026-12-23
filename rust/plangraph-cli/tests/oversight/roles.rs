@@ -141,8 +141,9 @@ fn the_runner_line_names_the_registry_self() {
     let home = tempfile::tempdir().unwrap();
     let config = home.path().join(".config/plangraph");
     fs::create_dir_all(&config).unwrap();
-    let registry = json!({"version":1,"self":"controller","hosts":[{
-        "id":"controller","aliases":[],"transport":"ssh","os":"linux","state_dir":"/fixture/state",
+    // `self` may be an alias, here one with a space, which no runner line can carry.
+    let registry = json!({"version":1,"self":"Controller Box","hosts":[{
+        "id":"controller","aliases":["controller box"],"transport":"ssh","os":"linux","state_dir":"/fixture/state",
         "env":{},"session_mb":1,"roles":["implement"],
         "caps":{"max_runs":1,"max_writers":1,"max_seats":1,"max_sessions":1,"mem_floor_mb":1},
         "warmup":{"warmup_s":1,"ramp_mb":{"implement":1}},"repos":{}

@@ -255,30 +255,42 @@ pub(super) fn run_checks(
     Ok(report)
 }
 
-/// Hand over the urgent lines of a run, then record the reminders that got through. A run that
-/// ends or cannot write before that record leaves them due: a line may go out twice, never not at
-/// all.
+/// Hand over the urgent lines of a run, one recipient after the other, and record each reminder
+/// as soon as its last recipient has it. A run that ends or cannot write before that record
+/// leaves it due: a line may go out twice, never not at all.
 pub(super) fn deliver(
     store: &Store,
     urgent: &[Finding],
-    send: impl FnMut(&str, &str) -> Result<(), String>,
+    mut send: impl FnMut(&str, &str) -> Result<(), String>,
 ) -> Result<(), String> {
-    let failures = notify_transitions(urgent, send);
-    for (id, reason) in &failures {
-        eprintln!("NOTIFY-FAILED {id} {reason}");
+    let recipients: BTreeSet<&String> = urgent.iter().flat_map(|line| &line.to).collect();
+    let mut failed = BTreeSet::new();
+    for role in recipients {
+        let own: Vec<_> = urgent
+            .iter()
+            .filter(|line| line.to.contains(role))
+            .map(|line| Finding {
+                to: vec![role.clone()],
+                ..line.clone()
+            })
+            .collect();
+        for (id, reason) in notify_transitions(&own, &mut send) {
+            eprintln!("NOTIFY-FAILED {id} {reason}");
+            failed.insert(id);
+        }
+        let handed: Vec<_> = urgent
+            .iter()
+            .filter(|line| line.unsent.is_some() && !failed.contains(&line.id))
+            .filter(|line| line.to.iter().max() == Some(role))
+            .collect();
+        if !handed.is_empty() {
+            store.edit(|inbox| {
+                handed.iter().for_each(|line| inbox.handed_over(line));
+                Ok(())
+            })?;
+        }
     }
-    let handed: Vec<_> = urgent
-        .iter()
-        .filter(|line| line.unsent.is_some())
-        .filter(|line| !failures.iter().any(|(id, _)| *id == line.id))
-        .collect();
-    if handed.is_empty() {
-        return Ok(());
-    }
-    store.edit(|inbox| {
-        handed.iter().for_each(|line| inbox.handed_over(line));
-        Ok(())
-    })
+    Ok(())
 }
 
 fn receive_results(

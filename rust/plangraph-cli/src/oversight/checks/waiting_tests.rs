@@ -157,7 +157,7 @@ fn an_unreadable_view_is_named() {
         Some("not read: alarms, questions")
     );
     let reads = &observation.data["not_checked"]["reads"];
-    assert_eq!(reads[0], "alarms: alarms unreadable");
+    assert_eq!(reads[0], "alarms: keeper answered with an error");
 }
 
 /// A stopped projector, a high burn index, idle gate work and a quiet lane are each reported.

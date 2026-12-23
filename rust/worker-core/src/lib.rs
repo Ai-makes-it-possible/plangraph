@@ -12,6 +12,7 @@ pub mod activity;
 pub mod admission;
 pub mod batch_steps;
 pub mod budget;
+pub mod bus_receipt;
 pub mod check;
 pub mod check_role;
 pub mod codex_start_window;
