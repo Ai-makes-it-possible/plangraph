@@ -60,7 +60,10 @@ fn every_exit_two_after_a_delete_names_cause_and_restore_in_the_first_error_line
         ("retry order", "os error"),
         ("probes", "probe reconciliation failed: probe record"),
     ] {
-        let f = finished(&["a"]);
+        let mut f = finished(&["a"]);
+        if failing == "retry order" {
+            f.state = f.root.path().join("line\nbreak");
+        }
         let tip = git(&f.work, &["rev-parse", "a"]);
         let mut extra: &[&str] = &[];
         match failing {
@@ -88,7 +91,7 @@ fn every_exit_two_after_a_delete_names_cause_and_restore_in_the_first_error_line
             .split_once(&facts)
             .and_then(|(_, rest)| rest.strip_suffix(GUIDE))
             .unwrap_or_else(|| panic!("{failing}: {err}"));
-        let rows = fs::read_to_string(record).unwrap();
+        let rows = fs::read_to_string(record.replace("\\n", "\n")).unwrap();
         assert!(rows.contains(&tip), "{failing}: {rows}");
         // No ready command: the guide says how each kind of ref comes back.
         assert!(!first.contains("push "), "{failing}: {err}");

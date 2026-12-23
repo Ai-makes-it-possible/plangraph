@@ -139,27 +139,37 @@ REMOTE REF SHA` repeats those checks and the site's protected names. `pg-worktre
 Each delete first pins the commit as `refs/plangraph/restore/<sha>` and syncs a row to
 `<state>/sweep/<ts>.tsv` (repo, `-`, ref, sha).
 
-The way back by hand, from the checkout the sweep ran in (`--repo`), where the pin lives.
+The way back by hand, from the checkout the sweep ran in (`--repo`), where the pin lives. Type each
+value in as it is; `IFS= read -r` keeps a name with a quote or a space one word. In this order: the
+App remote; the branch, for a lane ref without `lane/`; the commit, from the restore record; the path
+of that checkout; a new directory, for a lane ref:
+```sh
+IFS= read -r remote
+IFS= read -r name
+IFS= read -r sha
+IFS= read -r checkout
+IFS= read -r dir
+```
 
 A checkout that uses the legacy hook directly (`core.hooksPath tools/hooks`, as CONTRIBUTING.md sets
-it up) first installs the managed hooks with `commit-msg --install-managed '<checkout>'`. A plangraph
+it up) first installs the managed hooks with `commit-msg --install-managed "$checkout"`. A plangraph
 checkout is a managed repository: a lane, batch or spec push there needs the protected policy that
 only the managed `pre-push` prepares (`rust/pg-hook/src/pre_push.rs`), else it is refused.
 
 Both pushes carry an empty lease for the branch, so they create it or do nothing: a branch that
 somebody made again is not moved.
 - an ordinary branch:
-  `git push '--force-with-lease=refs/heads/<name>:' '<remote>' 'refs/plangraph/restore/<sha>:refs/heads/<name>'`;
+  `git push "--force-with-lease=refs/heads/$name:" "$remote" "refs/plangraph/restore/$sha:refs/heads/$name"`;
 - a `lane/*` ref: with a green receipt of exactly that head in the same push, else the pre-push hook
   refuses it. Make the receipt anew: the remote still holds the old receipt ref, and a ref it already
   has is no part of a push. That ref takes no empty lease, because it is there; `--atomic` keeps it
   when the branch is refused.
   ```sh
-  git worktree add --detach '<dir>' 'refs/plangraph/restore/<sha>'
-  (cd '<dir>' && plangraph fast-checks --owned-worktree)
-  receipt="$(plangraph fast-checks --receipt-ref 'refs/heads/lane/<name>')"
-  git push --atomic '--force-with-lease=refs/heads/lane/<name>:' '<remote>' \
-    'refs/plangraph/restore/<sha>:refs/heads/lane/<name>' "+refs/plangraph/receipts/<sha>:$receipt"
+  git worktree add --detach "$dir" "refs/plangraph/restore/$sha"
+  (cd "$dir" && plangraph fast-checks --owned-worktree)
+  receipt="$(plangraph fast-checks --receipt-ref "refs/heads/lane/$name")"
+  git push --atomic "--force-with-lease=refs/heads/lane/$name:" "$remote" \
+    "refs/plangraph/restore/$sha:refs/heads/lane/$name" "+refs/plangraph/receipts/$sha:$receipt"
   ```
 
 The delete push uses `--force-with-lease=<ref>:<sha>`. Outcomes: deleted and absent are done; moved
@@ -170,7 +180,7 @@ Settlement runs its own sweep while its holds still stand (that sweep keeps them
 before it deletes it. To delete
 them at once, run the sweep by hand after the settlement, with the settlement's `--state`:
 `plangraph lane-cleanup --repo DIR --state DIR --gh-repo OWNER/NAME --remote REMOTE --claims-reader CMD
---refs refs/heads/lane/NAME:SHA --apply`. Holds: `land` publishes a hold (`refs/heads/<ref>` and the epoch seconds) for every part's lane ref
+--refs "refs/heads/lane/$name:$sha" --apply`. Holds: `land` publishes a hold (`refs/heads/<ref>` and the epoch seconds) for every part's lane ref
 before the merge (`tools/merge_batch_plan.py::hold_lane_refs`, under a file lock), so no ref is eligible
 for the daily run before writer-stop can use its hosted ref. Settlement releases the holds after the
 lane cleanup ran with recorded writer-stop evidence (`release_lane_refs`); a hold that is never released

@@ -5,7 +5,7 @@
 mod lane_support;
 mod walk_support;
 use lane_support::{git, plangraph, tools, Fixture};
-use pg_worker_core::executable_test_support::write_executable_with_mode;
+use pg_worker_core::executable_test_support::{write_executable_with_mode, write_script};
 use pg_worker_core::fast_check_stamp::{self as stamp, Check};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -38,18 +38,22 @@ fn install_hook(f: &Fixture) {
 /// A push by hand, through the installed hook.
 fn push(f: &Fixture, args: &[&str]) -> (bool, String) {
     let binary = plangraph();
+    let path = format!(
+        "{}:{}:/usr/bin:/bin",
+        f.bin.display(),
+        binary.parent().unwrap().display()
+    );
+    push_with(f, &path, &[], args)
+}
+
+/// A push through the installed hook with exactly this `PATH` and these further variables.
+fn push_with(f: &Fixture, path: &str, envs: &[(&str, &str)], args: &[&str]) -> (bool, String) {
     let out = Command::new("git")
         .current_dir(&f.work)
         .env_clear()
         .env("HOME", f.root.path())
-        .env(
-            "PATH",
-            format!(
-                "{}:{}:/usr/bin:/bin",
-                f.bin.display(),
-                binary.parent().unwrap().display()
-            ),
-        )
+        .env("PATH", path)
+        .envs(envs.iter().copied())
         .env("FAKE_GH_DIR", &f.gh)
         .env("PYTHONDONTWRITEBYTECODE", "1")
         .arg("push")
@@ -154,4 +158,76 @@ fn a_deleted_ref_comes_back_by_hand_and_never_moves_one_made_again() {
     let (pushed, err) = push(&f, &[absent, "origin", &branch]);
     assert!(pushed, "{err}");
     assert_eq!(f.branches(), ["lane/demo", "main", "topic"]);
+}
+
+/// A commit the commit gate accepts, on the checked-out branch.
+fn work(f: &Fixture, file: &str) {
+    fs::write(f.work.join(file), "x\n").unwrap();
+    git(&f.work, &["add", "."]);
+    let writer = "Writer: claude-sonnet-5-6 session_fixture1";
+    git(&f.work, &["commit", "-q", "-m", file, "-m", writer]);
+}
+
+/// A changed branch, a new branch and a tag pass in every state of the host except one that has
+/// no `plangraph` at all, where the open pull request check of every normal push refuses. A push
+/// that deletes a branch is refused in every state.
+#[test]
+fn a_normal_push_passes_and_a_delete_is_refused_whatever_the_host_lacks() {
+    let f = Fixture::new();
+    git(&f.work, &["push", "-q", "origin", "main:refs/heads/work"]);
+    install_hook(&f);
+    // No App key, no key setting: this home has no plangraph configuration at all.
+    assert!(!f.root.path().join(".config/plangraph").exists());
+    let real = plangraph();
+    let current = format!("#!/bin/sh\nexec '{}' \"$@\"\n", real.display());
+    // An installed binary from before the gate answers the subcommand with its usage and exit 2.
+    let old = format!(
+        "#!/bin/sh\nif [ \"$1 $2\" = 'lane-cleanup delete-gate' ]; then echo usage >&2; exit 2; fi\nexec '{}' \"$@\"\n",
+        real.display()
+    );
+    let offline = "#!/bin/sh\necho 'no connection' >&2\nexit 1\n";
+    let dead = [
+        ("http_proxy", "http://127.0.0.1:9"),
+        ("https_proxy", "http://127.0.0.1:9"),
+    ];
+    let bare = f.work.parent().unwrap().join("fixture/origin.git");
+    for (case, installed, gh, envs) in [
+        ("no-network", Some(&current), Some(offline), &dead[..]),
+        ("no-app", Some(&current), None, &[][..]),
+        ("old-plangraph", Some(&old), None, &[][..]),
+        ("no-plangraph", None, None, &[][..]),
+    ] {
+        let bin = f.root.path().join(case);
+        fs::create_dir_all(&bin).unwrap();
+        if let Some(script) = installed {
+            write_script(&bin, "plangraph", script);
+        }
+        if let Some(script) = gh {
+            write_script(&bin, "gh", script);
+        }
+        let path = format!("{}:{}:/usr/bin:/bin", bin.display(), f.bin.display());
+        git(&f.work, &["checkout", "-q", "-B", "work", "origin/work"]);
+        work(&f, &format!("changed-{case}"));
+        let new = format!("new-{case}");
+        git(&f.work, &["checkout", "-q", "-B", &new, "main"]);
+        work(&f, &new);
+        let tag = format!("refs/tags/v-{case}");
+        git(&f.work, &["tag", &format!("v-{case}")]);
+        for reference in ["work", &new, &tag] {
+            let (pushed, err) = push_with(&f, &path, envs, &["origin", reference]);
+            assert_eq!(pushed, installed.is_some(), "{case} {reference}: {err}");
+            if !pushed {
+                let why = "plangraph is required for open PR checks";
+                assert!(err.contains(why), "{case} {reference}: {err}");
+            }
+        }
+        let held = git(&bare, &["rev-parse", "refs/heads/work"]);
+        let (pushed, err) = push_with(&f, &path, envs, &["origin", ":refs/heads/work"]);
+        assert!(!pushed, "{case}: {err}");
+        assert!(
+            err.contains("pre-push: refused delete of refs/heads/work"),
+            "{case}: {err}"
+        );
+        assert_eq!(git(&bare, &["rev-parse", "refs/heads/work"]), held);
+    }
 }
