@@ -299,7 +299,6 @@ fn queue_admission_binds_head_and_overdue_deployment() {
         !fleet.state("deploy-ledgers").exists(),
         "a preview wrote a ledger"
     );
-    assert!(!fleet.state("land-timeline.jsonl").exists());
 
     let (code, said) = fleet.admit(&["--apply"]);
     assert_eq!(code, Some(0), "{said}");
@@ -311,17 +310,6 @@ fn queue_admission_binds_head_and_overdue_deployment() {
     let sent = fleet.enqueued();
     assert!(sent.contains("expectedHeadOid:$head"), "{sent}");
     assert!(sent.contains(&format!("head={HEAD}")), "{sent}");
-    let timeline = fs::read_to_string(fleet.state("land-timeline.jsonl")).unwrap();
-    let stage: Value = serde_json::from_str(timeline.trim()).unwrap();
-    assert_eq!(
-        [
-            &stage["subject"],
-            &stage["head"],
-            &stage["stage"],
-            &stage["result"]
-        ],
-        ["pr-7", HEAD, "queue_admit", "queued"]
-    );
 }
 
 #[test]
@@ -362,7 +350,6 @@ fn a_queue_readback_without_the_entry_of_this_head_is_refused() {
     refused();
     fleet.entry(7, &"2".repeat(40));
     refused();
-    assert!(!fleet.state("land-timeline.jsonl").exists());
 }
 
 #[test]
@@ -527,54 +514,4 @@ fn a_preview_leaves_the_index_of_the_host_checkout_as_it_is() {
     let (code, said) = fleet.admit(&[]);
     assert_eq!(code, Some(0), "{said}");
     assert!(index() == before, "a preview wrote the Git index");
-}
-
-#[test]
-fn an_applying_run_records_a_queue_entry_that_has_no_row_without_queueing_again() {
-    let fleet = Fleet::new();
-    let timeline = fleet.state("land-timeline.jsonl");
-    let rows = || {
-        fs::read_to_string(&timeline)
-            .unwrap_or_default()
-            .lines()
-            .map(|line| serde_json::from_str::<Value>(line).unwrap())
-            .collect::<Vec<_>>()
-    };
-    fs::create_dir_all(&timeline).unwrap();
-    let (code, said) = fleet.admit(&["--apply"]);
-    assert_eq!(code, Some(0), "{said}");
-    assert!(said.contains("queue status not recorded"), "{said}");
-    fs::remove_dir(&timeline).unwrap();
-
-    let queued = json!({"data": {"repository": {"pullRequest": {
-        "id": "PR_1", "state": "OPEN", "isDraft": false, "headRefOid": HEAD,
-        "baseRefName": "main", "baseRef": {"target": {"oid": fleet.base}},
-        "mergeQueueEntry": {"id": "MQE_1", "position": 1}}}}});
-    fleet.answer("pull.json", queued.clone());
-    let (code, said) = fleet.admit(&[]);
-    assert_eq!(code, Some(0), "{said}");
-    assert!(!timeline.exists(), "a preview recorded a row");
-    for _ in 0..2 {
-        let (code, said) = fleet.admit(&["--apply"]);
-        assert_eq!(code, Some(0), "{said}");
-        assert!(said.contains("ALREADY-QUEUED PR #7"), "{said}");
-        assert!(!said.contains("not recorded"), "{said}");
-        let rows = rows();
-        assert_eq!(rows.len(), 1, "{rows:?}");
-        assert_eq!(
-            [&rows[0]["subject"], &rows[0]["head"], &rows[0]["result"]],
-            ["pr-7", HEAD, "found_queued"]
-        );
-    }
-    assert_eq!(fleet.enqueued().lines().count(), 1);
-
-    // The entry may also appear while the hosts are asked.
-    fs::remove_file(&timeline).unwrap();
-    fleet.pull("pull.json", HEAD, &fleet.base);
-    fleet.answer("next.json", queued);
-    let (code, said) = fleet.admit(&["--apply"]);
-    assert_eq!(code, Some(0), "{said}");
-    assert!(said.contains("ALREADY-QUEUED PR #7"), "{said}");
-    assert_eq!(rows().len(), 1);
-    assert_eq!(fleet.enqueued().lines().count(), 1);
 }

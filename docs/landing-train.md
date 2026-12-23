@@ -409,8 +409,7 @@ candidate (rule 3.52 (8), D-6535).
 batch or train (fast checks, push gate per stage, CI per job from the GitHub job list, review, GO request, merge, host sync):
 subject, head, host, start, end, result. `report --last N` prints, per train, the wall time from writer done to merge, the
 critical path (parallel jobs count once), idle time between stages and the bottleneck stage, then the stage with the most
-critical-path time over the last N trains. A subject with a `queue_admit` row is listed only once it also has a `merge` or
-`host_sync` row. The rows live in a JSON-lines ledger under the plangraph state directory; moving
+critical-path time over the last N trains. The rows live in a JSON-lines ledger under the plangraph state directory; moving
 them into a keeper table needs a keeper schema step that is not part of this change.
 
 ## Cutting a plain branch
@@ -708,13 +707,11 @@ cause. It needs the GitHub CLI `gh` with access to the repository.
 Without `--apply` it changes nothing on GitHub and writes nothing on any host: each
 host is asked with `plangraph deploy-status --json --no-record`, so a host whose release
 does not know that option is refused. With `--apply` it reads the pull request again after
-the hosts have answered, queues exactly that head, reports the queue position and appends a
-`queue_admit` row to the landing timeline. GitHub binds the request to the head only: the
-base is checked again just before it, and the queue then builds on whatever `main` holds.
-A pull request that is already queued at that head is reported as such; with `--apply`
-the missing `queue_admit` row is then appended, with the result `found_queued`, and nothing
-is queued again. If the enqueue request fails or the row could not be written, run the
-command again with `--apply`.
+the hosts have answered, queues exactly that head and reports the queue position. GitHub
+binds the request to the head only: the base is checked again just before it, and the queue
+then builds on whatever `main` holds. A pull request that is already queued at that head is
+reported as such. If the enqueue request fails, run the command again to read what GitHub
+holds.
 
 This command is the attended session's only way into the queue, and nothing calls it by
 itself. `--hosts` and `--deploy-ledgers` select another registry and ledger cache.

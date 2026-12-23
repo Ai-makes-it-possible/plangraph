@@ -129,21 +129,26 @@ fn retired(rows: &[Row<'_>]) -> BTreeSet<u64> {
 }
 
 /// Code spans of one cell: a run of backticks ends at the next run of the same length, and a
-/// run without a partner quotes the rest of the cell.
+/// run without a partner quotes the rest of the cell. Outside a span a backslash makes the
+/// backtick after it plain text; inside a span it does not.
 fn code_spans(cell: &str) -> Vec<Range<usize>> {
     static RUN: OnceLock<Regex> = OnceLock::new();
     let runs: Vec<_> = regex(&RUN, "`+").find_iter(cell).collect();
     let mut spans = Vec::new();
     let mut at = 0;
     while let Some(open) = runs.get(at) {
-        let Some(skip) = runs[at + 1..]
-            .iter()
-            .position(|run| run.len() == open.len())
-        else {
-            spans.push(open.start()..cell.len());
+        let before = &cell[..open.start()];
+        let start = open.start() + (before.len() - before.trim_end_matches('\\').len()) % 2;
+        let length = open.end() - start;
+        if length == 0 {
+            at += 1;
+            continue;
+        }
+        let Some(skip) = runs[at + 1..].iter().position(|run| run.len() == length) else {
+            spans.push(start..cell.len());
             break;
         };
-        spans.push(open.start()..runs[at + 1 + skip].end());
+        spans.push(start..runs[at + 1 + skip].end());
         at += skip + 2;
     }
     spans

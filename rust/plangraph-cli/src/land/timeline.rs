@@ -12,8 +12,7 @@ use std::path::Path;
 pub struct Stage {
     pub subject: String,
     pub head: String,
-    /// `fast_checks`, `push_gate:<stage>`, `ci:<job>`, `review`, `go_request`, `queue_admit`, `merge`,
-    /// `host_sync`.
+    /// `fast_checks`, `push_gate:<stage>`, `ci:<job>`, `review`, `go_request`, `merge`, `host_sync`.
     pub stage: String,
     pub host: String,
     pub start: i64,
@@ -25,11 +24,6 @@ impl Stage {
     pub fn secs(&self) -> i64 {
         (self.end - self.start).max(0)
     }
-}
-
-/// Where this user's stage rows live.
-pub fn ledger(home: &Path) -> std::path::PathBuf {
-    home.join(".local/state/plangraph/land-timeline.jsonl")
 }
 
 pub fn append(path: &Path, stage: &Stage) -> Result<(), String> {
@@ -128,13 +122,6 @@ pub fn report(stages: &[Stage], last_n: usize) -> Report {
     for s in stages {
         by.entry(s.subject.as_str()).or_default().push(s.clone());
     }
-    // A queued pull request is a finished one only once a later stage shows that it landed.
-    by.retain(|_, rows| {
-        !rows.iter().any(|s| s.stage == "queue_admit")
-            || rows
-                .iter()
-                .any(|s| matches!(s.stage.as_str(), "merge" | "host_sync"))
-    });
     let mut order: Vec<(&str, i64)> = by
         .iter()
         .map(|(k, v)| (*k, v.iter().map(|s| s.end).max().unwrap_or(0)))
@@ -192,7 +179,7 @@ pub fn render(r: &Report) -> Vec<String> {
 const USAGE: &str = "usage:\n  plangraph land-timeline record --subject S --head H --stage NAME --host HOST --start EPOCH --end EPOCH --result R\n  plangraph land-timeline report [--last N]\n  plangraph land-timeline report --experiment-end YYYY-MM-DD --facts FILE";
 
 pub fn run(home: &Path, args: &[String]) -> i32 {
-    let ledger = ledger(home);
+    let ledger = home.join(".local/state/plangraph/land-timeline.jsonl");
     let Some((cmd, rest)) = args.split_first() else {
         eprintln!("{USAGE}");
         return 2;

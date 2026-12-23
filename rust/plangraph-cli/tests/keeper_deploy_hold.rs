@@ -195,6 +195,9 @@ fn decision_hold_binds_exact_pair_and_never_proves_live() {
         format!("The form is \"Deploy-Hold: host={KEEPER} unit={UNIT}\""),
         format!("A `\"` mark, then \"Deploy-Hold: host={KEEPER} unit={UNIT};\" as the form."),
         format!("A `'` mark, then 'Deploy-Hold: host={KEEPER} unit={UNIT};' as the form."),
+        // Escaped backticks are plain text, so they open no code span.
+        format!("\\`\"\\` Deploy-Hold: host={KEEPER} unit={UNIT};\" is the form."),
+        format!("A \\` mark, then `Deploy-Hold: host={KEEPER} unit={UNIT};`."),
         format!("X-Deploy-Hold: host={KEEPER} unit={UNIT}"),
         format!("Deploy-Hold: host={KEEPER} unit={UNIT} until 2026-01-01"),
         format!("Deploy-Hold: host={KEEPER} unit={UNIT} until=soon"),
@@ -212,6 +215,11 @@ fn decision_hold_binds_exact_pair_and_never_proves_live() {
     assert!(held(&row(
         10,
         &format!("Keep `unit` off. Deploy-Hold: host={KEEPER} unit={UNIT}")
+    )));
+    // Inside a code span a backslash is code, so the next backtick still closes it.
+    assert!(held(&row(
+        10,
+        &format!("Keep `C:\\` off. Deploy-Hold: host={KEEPER} unit={UNIT}")
     )));
     // A row counts only under a decision table header with the same number of columns.
     let text = |text: String| matches!(read_text(&text, KEEPER, UNIT), Disposition::Held(_));

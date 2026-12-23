@@ -114,19 +114,3 @@ fn the_ledger_round_trips_and_a_missing_one_is_empty() {
     }
     assert_eq!(load(&path).unwrap(), fixture_train("t1", 0));
 }
-
-#[test]
-fn a_queued_pull_request_counts_as_a_train_only_once_it_landed() {
-    let mut stages = fixture_train("t1", 0);
-    stages.push(st("pr-7", "queue_admit", 100_000, 100_060));
-    let subjects = |stages: &[Stage]| {
-        report(stages, 1)
-            .trains
-            .into_iter()
-            .map(|train| train.subject)
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(subjects(&stages), ["t1"]);
-    stages.push(st("pr-7", "merge", 100_600, 100_660));
-    assert_eq!(subjects(&stages), ["pr-7"]);
-}

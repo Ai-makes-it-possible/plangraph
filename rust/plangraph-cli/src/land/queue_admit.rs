@@ -1,6 +1,6 @@
 //! `plangraph land-train queue-admit`: queue one reviewed pull request only while the deployment
 //! guard passes for the revision of main it would replace. It previews unless `--apply` is given.
-use super::{deploy_guard, git, timeline};
+use super::{deploy_guard, git};
 use crate::ci_watch::github;
 use pg_worker_core::{host_command, redact};
 use serde_json::Value;
@@ -107,47 +107,6 @@ impl Candidate {
         )
     }
 
-    fn subject(&self) -> String {
-        format!("pr-{}", self.pr)
-    }
-
-    /// Append the queue status to the landing stage ledger.
-    fn record(&self, home: &Path, started: i64, result: &str) -> Result<(), String> {
-        timeline::append(
-            &timeline::ledger(home),
-            &timeline::Stage {
-                subject: self.subject(),
-                head: self.head.clone(),
-                stage: "queue_admit".into(),
-                host: "github".into(),
-                start: started,
-                end: chrono::Utc::now().timestamp(),
-                result: result.into(),
-            },
-        )
-    }
-
-    /// Report an entry already in the queue. An applying run records it when this head has no row
-    /// yet, as after a run that stopped or could not write once GitHub had accepted.
-    fn found(&self, home: &Path, position: u64, apply: bool) -> Vec<String> {
-        let mut lines = vec![self.queued(position)];
-        if apply {
-            let recorded = timeline::load(&timeline::ledger(home)).and_then(|rows| {
-                let known = rows.iter().any(|row| {
-                    row.stage == "queue_admit"
-                        && row.head == self.head
-                        && row.subject == self.subject()
-                });
-                if known {
-                    return Ok(());
-                }
-                self.record(home, chrono::Utc::now().timestamp(), "found_queued")
-            });
-            lines.extend(recorded.err().map(not_recorded));
-        }
-        lines
-    }
-
     /// Queue exactly the reviewed head; GitHub refuses when the head moved.
     fn enqueue(&self, node: &str) -> Result<String, String> {
         let again = "the request may have reached GitHub; run queue-admit again to read the queue";
@@ -173,11 +132,6 @@ impl Candidate {
             self.pr, self.head
         ))
     }
-}
-
-/// The pull request is queued by now, so a failed record is reported, not refused.
-fn not_recorded(error: String) -> String {
-    format!("queue status not recorded: {error}")
 }
 
 fn parse(args: &[String]) -> Result<(BTreeMap<String, String>, bool), String> {
@@ -229,9 +183,8 @@ pub(super) fn run_cli(home: &Path, args: &[String]) -> Result<Vec<String>, Strin
         base: commit("base")?,
     };
     if let Pull::Queued(position) = candidate.read()? {
-        return Ok(candidate.found(home, position, apply));
+        return Ok(vec![candidate.queued(position)]);
     }
-    let started = chrono::Utc::now().timestamp();
     // A preview records nothing; an applied admission keeps the ledgers it was judged by.
     let mut lines = deploy_guard::admit(home, &repo, &candidate.base, &flags, apply)
         .map_err(|refusals| format!("queue admission refused:\n{refusals}"))?;
@@ -244,16 +197,8 @@ pub(super) fn run_cli(home: &Path, args: &[String]) -> Result<Vec<String>, Strin
     }
     // Asking the hosts takes time: the pull request and main are read again before the write.
     match candidate.read()? {
-        Pull::Queued(position) => lines.extend(candidate.found(home, position, apply)),
-        Pull::Ready(node) => {
-            lines.push(candidate.enqueue(&node)?);
-            lines.extend(
-                candidate
-                    .record(home, started, "queued")
-                    .err()
-                    .map(not_recorded),
-            );
-        }
+        Pull::Queued(position) => lines.push(candidate.queued(position)),
+        Pull::Ready(node) => lines.push(candidate.enqueue(&node)?),
     }
     Ok(lines)
 }
