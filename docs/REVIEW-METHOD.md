@@ -194,7 +194,9 @@ for this implementation.
 Counted split review requires one serving family outside the writer families on
 each exact manifest scope. A card with `required_review_pair: true` requires two.
 The join and the per-item Keeper credit apply the same count, recorded on the
-joined run as `required_review_pair`.
+joined run as `required_review_pair`. While a seat or spare can still vote, the
+join stays pending and no item gets positive credit; run the review again to
+collect it. A block is published at once.
 Different scopes may use different eligible reviewers from the
 [required review seat chain](routing.md#required-review-seat-chain).
 A witnessed negative verdict blocks approval even when a scope has enough passes. Guard

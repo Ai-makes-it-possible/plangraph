@@ -45,8 +45,7 @@ pub const REQUIRED_LEGS: [ReviewSeat; 5] = [
 /// Number of outside families an explicit pair card requests per scope.
 pub const REQUIRED_SEATS: usize = 2;
 
-/// Families each scope needs: one, or a pair when `required_review_pair` is true. Booking reads
-/// the card; the join, the credit publisher and landing read the flag recorded on the joined run.
+/// One family per scope, or a pair when the card or joined run sets `required_review_pair`.
 pub fn review_seat_count(card: &Value) -> usize {
     if card["required_review_pair"] == true {
         REQUIRED_SEATS
@@ -204,6 +203,17 @@ pub struct ReviewJoin {
     pub has_review: bool,
     /// The actual witnessed run assigned to each validated manifest index.
     pub delivered: BTreeMap<String, usize>,
+    pub pending: bool,
+}
+
+impl ReviewJoin {
+    /// Keep a pass pending while an assignment is open. A block stands at once.
+    pub fn hold_open(&mut self, open: bool) {
+        self.pending |= open;
+        if self.pending && self.verdict == SeatVerdict::Pass {
+            self.verdict = SeatVerdict::Pending;
+        }
+    }
 }
 
 /// Verify a joined transport receipt using the actual terminal review records.
@@ -362,18 +372,19 @@ pub fn evaluate_review_join<'a>(
         .collect();
     let (verdict, covered) = join_votes(manifest, head, count, votes, |_| true)?;
     let verdict = match verdict {
-        SeatVerdict::RequestChanges | SeatVerdict::Fail => verdict,
-        _ if guard_failed => SeatVerdict::Fail,
-        SeatVerdict::Pass if pending => SeatVerdict::Pending,
+        SeatVerdict::Pass | SeatVerdict::Pending if guard_failed => SeatVerdict::Fail,
         _ => verdict,
     };
-    Ok(ReviewJoin {
+    let mut join = ReviewJoin {
         verdict,
         covered,
         passing_families,
         has_review,
         delivered,
-    })
+        pending: false,
+    };
+    join.hold_open(pending);
+    Ok(join)
 }
 
 #[path = "review_part_receipt.rs"]

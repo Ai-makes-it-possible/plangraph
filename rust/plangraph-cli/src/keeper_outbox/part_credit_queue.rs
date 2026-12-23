@@ -17,9 +17,9 @@ impl Queue {
         let mut needed = Vec::new();
         for request in requests {
             let id = request.receipt_id();
-            let body = serde_json::to_value(request)?;
+            let body = serde_json::to_value(&request)?;
             if let Some(entry) = existing.get(&id) {
-                if entry.verb != VERB || entry.body != body {
+                if entry.verb != VERB || !stands(&entry.body, &request) {
                     return Err(io::Error::other(
                         "reconciliation identity already has different evidence",
                     ));
@@ -77,6 +77,19 @@ impl Queue {
     }
 }
 
+/// Whether the queued request remains the answer for its binding. A queued block holds the item,
+/// so later votes cannot replace it, and the same votes published under another coverage rule keep
+/// the identity and bytes already queued.
+fn stands(queued: &Value, next: &Request) -> bool {
+    serde_json::from_value::<Request>(queued.clone()).is_ok_and(|queued| {
+        queued == *next
+            || queued.negative()
+            || (queued.manifest_digest == next.manifest_digest
+                && queued.roster_digest == next.roster_digest
+                && queued.families == next.families)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -95,6 +108,42 @@ mod tests {
             membership_digest: "d".repeat(64),
             families: Vec::new(),
         }
+    }
+
+    /// A queued block and queued votes survive a later generation without failing its bundle.
+    #[test]
+    fn part_credit_queue_keeps_a_block_and_the_same_votes() {
+        use crate::keeper_outbox::part_credit::{Family, Verdict};
+        let family = |verdict, run: &str| Family {
+            family: "muse".into(),
+            verdict,
+            findings: Vec::new(),
+            findings_digest: "e".repeat(64),
+            delivery_id: "f".repeat(64),
+            source_run_ids: vec![run.into()],
+            source_proofs: Vec::new(),
+        };
+        let root = tempfile::tempdir().unwrap();
+        let queue = Queue::open_bound(&root.path().join("part"), "test").unwrap();
+        let mut block = request("demo:BLOCKED");
+        block.families = vec![family(Verdict::RequestChanges, "run-first")];
+        let mut pass = request("demo:PASSED");
+        pass.families = vec![family(Verdict::Pass, "run-first")];
+        let ids = queue
+            .enqueue_parts(vec![block.clone(), pass.clone()])
+            .unwrap();
+        block.families = vec![family(Verdict::Pass, "run-later")];
+        block.roster_digest = "1".repeat(64);
+        pass.membership_digest = "2".repeat(64);
+        assert_eq!(queue.enqueue_parts(vec![block, pass.clone()]).unwrap(), ids);
+        queue
+            .deliver_part(&ids[1], |entry| {
+                assert_eq!(entry.body["membership_digest"], "d".repeat(64));
+                Ok(json!({"id":entry.id,"result":"ok"}))
+            })
+            .unwrap();
+        pass.families = vec![family(Verdict::Pass, "run-other")];
+        assert!(queue.enqueue_parts(vec![pass]).is_err());
     }
 
     /// A pending refusal cannot block another item or change a settled reply on replay.

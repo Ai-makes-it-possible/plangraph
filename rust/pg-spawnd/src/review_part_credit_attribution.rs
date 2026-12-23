@@ -222,7 +222,7 @@ pub(super) fn requests_for(
     admission: &Admission,
     manifest: &ReviewManifest,
     votes: &[Vote],
-    required: usize,
+    (required, open): (usize, bool),
     manifest_digest: &str,
     membership_digest: &str,
     roster_digest: &str,
@@ -264,6 +264,10 @@ pub(super) fn requests_for(
             continue;
         }
         let negative = votes.iter().any(has_dissent);
+        if open && !negative {
+            holds.insert(binding.key.clone(), "review_pending");
+            continue;
+        }
         let mut by_family = BTreeMap::<&str, Vec<&Vote>>::new();
         let mut coverage = BTreeMap::<usize, BTreeSet<&str>>::new();
         for vote in votes.iter().filter(|vote| applicable.contains(&vote.index)) {

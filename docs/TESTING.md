@@ -473,7 +473,10 @@ The retry slot-retention test also checks that a retry on another provider
 without a review binding clears `review_read_only`. The routed part-credit
 fixture asks for its two families with `required_review_pair: true`, because
 one family is enough by default. `review_part_credit_families` runs the default
-and the pair booking through the daemon and the installed outbox with no Keeper.
+and the pair booking, a spare that outlives the primary, and a resumed hold
+through the daemon and the installed outbox. A local stand-in records each
+reconciliation request, and `rust/test_support/review_gateway.rs` witnesses the
+spare's gateway calls. It needs the built `plangraph` binary beside it.
 The routed review fixtures validate their disposable host registries before
 starting the daemon. The Keeper fixture inherits the repository's patch ignore
 rule from its base commit. Checked split verdict fixtures supply the exact

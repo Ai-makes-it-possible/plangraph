@@ -10,7 +10,6 @@ use crate::{
 };
 use pg_worker_core::{
     lockfile::try_lock,
-    review_split::digest,
     run::record::{new_job_id, new_run_id},
 };
 use serde::{Deserialize, Serialize};
@@ -26,6 +25,7 @@ const HEDGE_SECONDS: u64 = 25 * 60;
 const LAUNCH_FAILURE_LIMIT: usize = 3;
 #[path = "review_part_attempt.rs"]
 mod attempt;
+pub(crate) use attempt::{hold_open, refresh_seats};
 use attempt::{inspect, needs_attempt};
 #[path = "review_part_state.rs"]
 mod state_file;
@@ -78,18 +78,7 @@ pub(crate) fn run<L: Into<PreparedLaunch>>(
 ) -> Result<Value, ToolError> {
     let manifest = &scopes.plan.manifest;
     let manifest_digest = manifest.digest();
-    let key = digest(
-        &serde_json::to_vec(&json!([
-            "pinned-part-v2",
-            manifest_digest,
-            leg["id"],
-            args["card"],
-            args["prompt"],
-            args.get("review_of"),
-            dry
-        ]))
-        .expect("review dispatch identity serializes"),
-    );
+    let key = attempt::slot_key(&manifest_digest, &leg["id"], args, dry);
     let group = format!("seats-{}", &key[..32]);
     let directory = state.join("review-parts");
     let path = directory.join(format!("{key}.json"));

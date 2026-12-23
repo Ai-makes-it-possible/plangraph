@@ -1,9 +1,87 @@
-use super::{Attempt, HEDGE_SECONDS};
+use super::{Attempt, Saved, HEDGE_SECONDS};
 use crate::review_part_scope::ScopePlan;
 use crate::review_split::{seat_verdict, SeatVerdict};
-use pg_worker_core::review_split::ReviewLimits;
+use crate::{errors::ToolError, placement::Args};
+use pg_worker_core::{
+    lockfile::try_lock,
+    review_split::{digest, ReviewJoin, ReviewLimits, ReviewManifest, REQUIRED_LEGS},
+};
 use serde_json::{json, Value};
 use std::path::Path;
+
+/// Name the attempt state one family slot keeps for a manifest and request.
+pub(super) fn slot_key(manifest: &str, leg: &Value, args: &Args, dry: bool) -> String {
+    digest(
+        &serde_json::to_vec(&json!([
+            "pinned-part-v2",
+            manifest,
+            leg,
+            args["card"],
+            args["prompt"],
+            args.get("review_of"),
+            dry
+        ]))
+        .expect("review dispatch identity serializes"),
+    )
+}
+
+/// A saved run that has not ended, or whose owner cannot be asked, can still vote.
+fn open(state: &Path, id: &str) -> bool {
+    match crate::records::read_record(state, &json!(id)) {
+        Ok(record) => !crate::runs::terminal(&record),
+        // A reserved ID without a saved record never launched.
+        Err(_) => crate::records::read_local_record(state, id).is_ok(),
+    }
+}
+
+/// Leave the join open while any seat or spare of this review can still vote. Every family slot
+/// is read, so a seat that this pass's route or spare chain left out still counts.
+pub(crate) fn hold_open(
+    state: &Path,
+    args: &Args,
+    manifest: &ReviewManifest,
+    review: &mut ReviewJoin,
+) -> Result<(), ToolError> {
+    let directory = state.join("review-parts");
+    for leg in REQUIRED_LEGS {
+        let key = slot_key(&manifest.digest(), &json!(leg.id), args, false);
+        let path = directory.join(format!("{key}.json"));
+        if !path.exists() {
+            continue;
+        }
+        // A held slot lock means another call is dispatching this slot now.
+        let dispatching = !matches!(
+            try_lock(&directory.join(format!("{key}.lock"))),
+            Ok(Some(_))
+        );
+        let saved = Saved::load(&path, manifest.parts.len())?;
+        let mut attempts = saved.attempts.iter().flatten();
+        review.hold_open(dispatching || attempts.any(|attempt| open(state, &attempt.id)));
+    }
+    Ok(())
+}
+
+/// Refresh outstanding seats and keep each completed answer in the transport.
+pub(crate) fn refresh_seats(state: &Path, groups: &mut [Value]) {
+    for seat in groups
+        .iter_mut()
+        .filter_map(|group| group["seats"].as_array_mut())
+        .flatten()
+    {
+        if seat["status"]
+            .as_str()
+            .is_some_and(pg_worker_core::review_completion::live)
+        {
+            if let Some(record) = seat["run_id"]
+                .as_str()
+                .and_then(|id| crate::records::read_local_record(state, id).ok())
+            {
+                *seat = record;
+            }
+        }
+        crate::result_owner::hydrate_join(state, seat);
+    }
+}
 
 /// Reserve configured capacity without waiting. Pinned family slots default to one seat.
 pub(super) fn seat_policy(route: &Value, pinned_families: bool) -> Value {

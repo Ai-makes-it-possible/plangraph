@@ -9,7 +9,7 @@ use pg_worker_core::{
     review_split::{
         measure_review_patches_and_ownership, part_delivery_id, required_review_leg,
         review_seat_count, unquoted_lines, ReviewManifest, ReviewOwnership, ReviewPathOwnership,
-        ReviewPlan, ReviewReaderEdge,
+        ReviewPlan, ReviewReaderEdge, REQUIRED_SEATS,
     },
     run::record_io::{atomic_write_private, ensure_private_dir},
 };
@@ -160,24 +160,31 @@ pub(crate) fn publish(
     let roster = votes.iter().map(|row| json!({"family":row.family,"index":row.index+1,"run_id":row.run,
         "attempt_id":row.attempt,"record_digest":row.record_digest,"delivery_digest":row.delivery_digest}))
         .collect::<Vec<_>>();
-    let membership = json!({"version":1,"repository":admission.repository,"base":manifest.base,
+    let mut membership = json!({"version":1,"repository":admission.repository,"base":manifest.base,
         "head":manifest.head,"manifest_digest":manifest_digest,"paths":admission.membership,
         "integration":admission.integration,
         "bindings":admission.bindings});
     let roster_digest = hash(&roster)?;
+    let mut scope = vec![
+        json!(admission.repository),
+        json!(manifest.base),
+        json!(manifest.head),
+        json!(manifest_digest),
+        json!(roster_digest),
+    ];
+    let rule = (review_seat_count(group), group["review_pending"] == true);
+    // A final pair publication keeps the identity it had before the rule was recorded.
+    if rule != (REQUIRED_SEATS, false) {
+        membership["coverage"] = json!({"families":rule.0,"open":rule.1});
+        scope.push(membership["coverage"].clone());
+    }
     let membership_digest = hash(&membership)?;
-    let identity = hash(&json!([
-        admission.repository,
-        manifest.base,
-        manifest.head,
-        manifest_digest,
-        roster_digest
-    ]))?;
+    let identity = hash(&scope)?;
     let (requests, holds) = requests_for(
         &admission,
         &manifest,
         &votes,
-        review_seat_count(group),
+        rule,
         &manifest_digest,
         &membership_digest,
         &roster_digest,

@@ -26,13 +26,16 @@ pub(super) fn matches(proof: &Value, requests: &[Request]) -> io::Result<bool> {
     };
     let roster_digest = digest(&serde_json::to_vec(roster)?);
     let membership_digest = digest(&serde_json::to_vec(membership)?);
-    let identity = digest(&serde_json::to_vec(&json!([
-        membership["repository"],
-        manifest.base,
-        manifest.head,
-        manifest_digest,
-        roster_digest,
-    ]))?);
+    let mut scope = vec![
+        membership["repository"].clone(),
+        json!(manifest.base),
+        json!(manifest.head),
+        json!(manifest_digest),
+        json!(roster_digest),
+    ];
+    // The coverage rule, where the producer recorded one.
+    scope.extend(membership.get("coverage").cloned());
+    let identity = digest(&serde_json::to_vec(&scope)?);
     if proof["key"] != identity
         || membership["version"] != 1
         || membership["base"] != manifest.base

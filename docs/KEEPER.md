@@ -996,4 +996,7 @@ The live closure and approval paths still require the literal candidate head.
 Part-credit delivery preserves each item's independent receipt across retries.
 A request carries one row per serving family, from one up. The split supervisor
 holds an item until each of its scopes has the families the run booked: one, or
-two for `required_review_pair: true`.
+two for `required_review_pair: true`, and no seat or spare of the review can
+still vote. A publication that differs from the final two-family rule records it
+as `coverage` in its membership, which gives it its own history and proof files.
+The queue keeps an earlier block, and an earlier request with the same votes.

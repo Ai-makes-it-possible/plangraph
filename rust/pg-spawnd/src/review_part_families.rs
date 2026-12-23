@@ -2,6 +2,7 @@
 use crate::{
     errors::ToolError,
     placement::{parameter, Args},
+    review_part_executor::{hold_open, refresh_seats},
     review_part_scope::ScopePlan,
     review_split::SeatVerdict,
     runs::Runs,
@@ -148,14 +149,10 @@ pub(crate) fn dispatch(
         None
     } else {
         refresh_seats(state, &mut groups);
-        let review = evaluate_groups(
-            &scopes.plan.manifest,
-            &groups,
-            &prior_manifest,
-            &writers,
-            count,
-        )
-        .map_err(parameter)?;
+        let manifest = &scopes.plan.manifest;
+        let mut review = evaluate_groups(manifest, &groups, &prior_manifest, &writers, count)
+            .map_err(parameter)?;
+        hold_open(state, args, manifest, &mut review)?;
         Some(review)
     };
     let head = scopes.plan.manifest.head.clone();
@@ -207,6 +204,7 @@ pub(crate) fn dispatch(
         result["reason"] = Value::Null;
         return Ok(result);
     };
+    result["review_pending"] = json!(review.pending);
     let verdict = joined_verdict(&review);
     save_join_history(state, &mut result, &head, verdict)?;
     match credit {
@@ -304,28 +302,6 @@ fn fill_uncovered(
         }
     }
     Ok(refused)
-}
-
-/// Refresh outstanding seats and keep each completed answer in the transport.
-fn refresh_seats(state: &Path, groups: &mut [Value]) {
-    for seat in groups
-        .iter_mut()
-        .filter_map(|group| group["seats"].as_array_mut())
-        .flatten()
-    {
-        if seat["status"]
-            .as_str()
-            .is_some_and(pg_worker_core::review_completion::live)
-        {
-            if let Some(record) = seat["run_id"]
-                .as_str()
-                .and_then(|id| crate::records::read_local_record(state, id).ok())
-            {
-                *seat = record;
-            }
-        }
-        crate::result_owner::hydrate_join(state, seat);
-    }
 }
 
 /// Evaluate the same bound votes before each spare and before publishing the joined receipt.

@@ -185,7 +185,7 @@ fn scopes_keep_rescued_positive_and_exact_negative_independent() {
         &admission,
         &manifest,
         &votes,
-        2,
+        (2, false),
         "manifest",
         "membership",
         "roster",
@@ -213,7 +213,7 @@ fn scopes_keep_rescued_positive_and_exact_negative_independent() {
         &admission,
         &manifest,
         &votes,
-        2,
+        (2, false),
         "manifest",
         "membership",
         "roster",
@@ -234,7 +234,7 @@ fn scopes_keep_rescued_positive_and_exact_negative_independent() {
         &admission,
         &manifest,
         &votes,
-        2,
+        (2, false),
         "manifest",
         "membership",
         "roster",
@@ -250,7 +250,7 @@ fn scopes_keep_rescued_positive_and_exact_negative_independent() {
         &admission,
         &manifest,
         &votes,
-        2,
+        (2, false),
         "manifest",
         "membership",
         "roster",
@@ -262,7 +262,10 @@ fn scopes_keep_rescued_positive_and_exact_negative_independent() {
 }
 
 /// Publish one integration-bound item from the given family votes: index, family, answer.
-fn single_item(required: usize, rows: &[(usize, &str, &str)]) -> (Vec<Value>, Vec<&'static str>) {
+fn single_item(
+    rule: (usize, bool),
+    rows: &[(usize, &str, &str)],
+) -> (Vec<Value>, Vec<&'static str>) {
     let manifest = ReviewManifest {
         head: "b".repeat(40),
         base: "a".repeat(40),
@@ -331,7 +334,7 @@ fn single_item(required: usize, rows: &[(usize, &str, &str)]) -> (Vec<Value>, Ve
         &admission,
         &manifest,
         &votes,
-        required,
+        rule,
         "manifest",
         "membership",
         "roster",
@@ -344,20 +347,25 @@ fn single_item(required: usize, rows: &[(usize, &str, &str)]) -> (Vec<Value>, Ve
 #[test]
 fn recorded_seat_count_keeps_dissent_and_missing_scopes_held() {
     let one = [(0, "muse", ""), (1, "muse", "")];
-    assert_eq!(single_item(1, &one).0[0]["families"][0]["verdict"], "PASS");
-    assert_eq!(single_item(2, &one).1, ["insufficient_item_coverage"]);
+    let (single, pair) = ((1, false), (2, false));
     assert_eq!(
-        single_item(1, &one[..1]).1,
+        single_item(single, &one).0[0]["families"][0]["verdict"],
+        "PASS"
+    );
+    assert_eq!(single_item(pair, &one).1, ["insufficient_item_coverage"]);
+    assert_eq!(
+        single_item(single, &one[..1]).1,
         ["insufficient_item_coverage"],
         "a scope without a passing vote"
     );
     for severity in ["HIGH", "MED"] {
         let finding = format!("FINDING: {severity} a.rs:1 - dissent");
-        let (requests, _) = single_item(1, &[(0, "muse", &finding), (1, "muse", "")]);
-        assert_eq!(
-            requests[0]["families"][0]["verdict"], "REQUEST_CHANGES",
-            "{severity}"
-        );
+        // A block is published even while another seat can still vote.
+        for rule in [single, (1, true)] {
+            let (requests, _) = single_item(rule, &[(0, "muse", &finding), (1, "muse", "")]);
+            let verdict = &requests[0]["families"][0]["verdict"];
+            assert_eq!(verdict, "REQUEST_CHANGES", "{severity} {rule:?}");
+        }
     }
     let booked_pair = [
         (0, "muse", ""),
@@ -365,12 +373,14 @@ fn recorded_seat_count_keeps_dissent_and_missing_scopes_held() {
         (0, "deepseek", ""),
         (1, "deepseek", ""),
     ];
-    assert_eq!(single_item(1, &booked_pair), single_item(2, &booked_pair));
     assert_eq!(
-        single_item(1, &booked_pair).0[0]["families"]
-            .as_array()
-            .unwrap()
-            .len(),
-        2
+        single_item(single, &booked_pair),
+        single_item(pair, &booked_pair)
     );
+    let families = &single_item(single, &booked_pair).0[0]["families"];
+    assert_eq!(families.as_array().unwrap().len(), 2);
+    for required in [1, 2] {
+        let held = single_item((required, true), &booked_pair).1;
+        assert_eq!(held, ["review_pending"], "{required}");
+    }
 }
