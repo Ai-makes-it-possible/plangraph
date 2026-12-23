@@ -1,9 +1,18 @@
 {
   "project": "plangraph",
-  "prerequisites": [{"kind": "held_at_dispatch", "value": false}],
+  "prerequisites": [
+    {
+      "kind": "item",
+      "key": "plangraph:FLEET-ROLES-RESPAWN-AFTER-BOOT-OR-DAEMON-STOP"
+    },
+    {
+      "kind": "held_at_dispatch",
+      "value": false
+    }
+  ],
   "cards": {
     "PIPELINE-PRODUCTION-CHECK-EVERY-HOUR": {
-      "outcome": "Check every hour and after each release that feeder, spawner, balancing, run records and release sync work on every writer computer, and open one incident for a failure older than 60 minutes.",
+      "outcome": "Check every hour and after each release that feeder, spawner, balancing, run records, release sync and the build path work on every writer computer, open one incident for a failure older than 60 minutes, and close no build or pipeline change without a measured proof line.",
       "read_set": [
         "rust/plangraph-cli/src/oversight/mod.rs",
         "rust/plangraph-cli/src/oversight/collect.rs",
@@ -22,9 +31,12 @@
         "rust/pg-spawnd/src/adapter.rs",
         "rust/pg-spawnd/src/records_inventory.rs",
         "rust/plangraph-cli/src/host_sync_release/rollout.rs",
+        "rust/plangraph-cli/src/host_sync_release/readback.rs",
         "rust/plangraph-cli/src/host_sync_release/rollout_preflight.rs",
         "docs/feeder-decision-evidence.md",
-        "rust/plangraph-cli/src/host_sync_release/readback.rs"
+        "src/plangraph/keeper/store_waiver.py",
+        "rust/worker-core/src/compiler_cache.rs",
+        "rust/pg-spawnd/src/native_writer_cargo.rs"
       ],
       "write_set": [
         "rust/pg-spawnd/src/pipeline_smoke.rs",
@@ -51,7 +63,6 @@
         "rust/plangraph-cli/src/host_sync_release/sync_streak.rs",
         "rust/plangraph-cli/src/host_sync_release/rollout.rs",
         "rust/plangraph-cli/src/host_sync_release/rollout_cli.rs",
-        "rust/plangraph-cli/src/host_sync_release/rollout_preflight.rs",
         "rust/plangraph-cli/tests/host_sync_streak.rs",
         "docs-map.d/b8c25bcb1db3145232bfb999f4ac521bfa363d8762605b67838ffc9ef741a417.map",
         "docs-map.d/a001bfb41a3af7a82a902bd08e4d5ae4ce911ad1f5f15766da1bf2a7a159101f.map",
@@ -61,20 +72,50 @@
         "docs-map.d/7a4fadb498b40ce9dc4a33caa6dbda824bd8bfdd7aebd1a83b8827cf17039c1b.map",
         "docs-map.d/efbaa67df662e339ac6e72ffb5fab3cf0a06d79f8403f249f0cd8cf628ac189c.map",
         "docs-map.d/2c7671253d56c355dc79fe11fd8f2e6bb9a9f436d347b363089a5d14f08acf5a.map",
-        "changelog.d/PIPELINE-PRODUCTION-CHECK-EVERY-HOUR.md"
+        "changelog.d/PIPELINE-PRODUCTION-CHECK-EVERY-HOUR.md",
+        "rust/plangraph-cli/src/host_sync_release/rollout_preflight.rs",
+        "rust/pg-spawnd/src/build_proof.rs",
+        "docs-map.d/1a6a8818e68ffb98e6d50f50266772af971a32a7a3f3e53affe8116e917b16b2.map",
+        "rust/pg-spawnd/tests/build_proof.rs",
+        "docs-map.d/07621fbe6ed2ac079b67b2c1fdecd45c777d045c1c6ceee7a67e2509e793defd.map",
+        "rust/pg-spawnd/src/native_writer_env.rs",
+        "docs-map.d/c02eb70d937be04495c31985667ada0f70c787fa909c435f0fe3c0385f1682a1.map",
+        "rust/pg-spawnd/src/native_writer_host.rs",
+        "rust/worker-core/src/host_readiness_native.rs",
+        "rust/plangraph-cli/src/oversight/proof.rs",
+        "docs-map.d/d02868d95430ce627cae7a04c30c153d3ca3b59da3e032ec0a411f9cb6d6a9a5.map",
+        "rust/plangraph-cli/src/keeper_policy.rs",
+        "rust/plangraph-cli/src/keeper_policy/proof_pending.rs",
+        "docs-map.d/33ef845a533177875b036b6443d927b2e7f47a56a68c9e76f1c4c33a785c8b08.map",
+        "configuration/proof_paths.toml",
+        "src/plangraph/keeper/store_close.py",
+        "rust/plangraph-cli/tests/proof_lines.rs",
+        "docs-map.d/1fac491f6bc5b58c92f5b65ce4168190b24ef09d0cdae51f99ff7fc63ead48db.map",
+        "capabilities.d/PIPELINE-PRODUCTION-CHECK-EVERY-HOUR.toml"
       ],
       "exports": [
         "pg-spawnd pipeline-smoke --json",
         "plangraph oversight pipeline probe|show --json",
-        "plangraph oversight run --check pipeline.production"
+        "plangraph oversight run --check pipeline.production",
+        "pg-spawnd build-proof --json",
+        "plangraph oversight proof add|show",
+        "plangraph keeper-policy proof-pending"
       ],
-      "forbid_paths": ["src/", "tools/new_code_allowlist.txt"],
-      "smoke_checks": ["git diff --check"],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test pipeline_smoke && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test oversight_pipeline --test host_sync_streak --test deploy_manifest && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib placement_record && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib admission::decide",
+      "forbid_paths": [
+        "src/plangraph/spawner/",
+        "src/plangraph/planner/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test pipeline_smoke --test build_proof && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test oversight_pipeline --test host_sync_streak --test proof_lines --test deploy_manifest && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib placement_record && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib admission::decide",
       "heldout_check": null,
       "window_class": "256k",
-      "risk_tags": ["live-step"],
-      "estimate_tokens": 120000
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 200000
     }
   }
 }

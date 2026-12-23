@@ -1,0 +1,1 @@
+- Specify build telemetry and the hourly production check as one batch: every build writes a row, missing data counts as blind, the build path is proven by running it, and a build or pipeline change closes only with a measured proof line.
