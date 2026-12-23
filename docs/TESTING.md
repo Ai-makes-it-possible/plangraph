@@ -23,6 +23,8 @@ The hash records symlink targets as text and skips classification when the
 checkout identity cannot be established. For PostgreSQL selection, it calls the
 native source classifier with a deadline. When that helper is unavailable, only
 the explicit Keeper fixture paths are classified as PostgreSQL tests.
+The Rust Keeper targets that need the PostgreSQL fixtures, `keeper_decision_reads` among them, are
+listed by name in `.github/workflows/tests.yml`; `ci_merge_policy` checks that list.
 
 Affected PR CI runs the selector without the local flags. The local selection stops at 39 test files,
 except for a change under `src/plangraph/spawner/`, `planner/` or `routing_support/`, which selects every
