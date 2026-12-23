@@ -1,5 +1,6 @@
 //! Require independently served verdicts for every pinned manifest scope.
 use super::{ReviewManifest, SeatVerdict, CODEX_REVIEW_LEG};
+use crate::review_finding::with_findings;
 use crate::review_text::{completed_seat_verdict, record_answer, AnswerDecision};
 use crate::run::record::valid_run_id;
 use serde_json::Value;
@@ -131,10 +132,14 @@ pub fn joined_part_verdict<'a>(
     if families.len() != required.len() || families.is_empty() {
         return Err("invalid split review range or required families".into());
     }
-    join_votes(manifest, expected_head, families.len(), votes, |family| {
+    let (block, covered) = join_votes(manifest, expected_head, families.len(), votes, |family| {
         families.contains(family)
-    })
-    .map(|(verdict, _)| verdict)
+    })?;
+    Ok(block.unwrap_or(if covered.len() == manifest.parts.len() {
+        SeatVerdict::Pass
+    } else {
+        SeatVerdict::Pending
+    }))
 }
 
 /// Check the run and scope binding shared by votes and guard rejections.
@@ -148,14 +153,14 @@ fn scope_matches(manifest: &ReviewManifest, digest: &str, vote: &PartVote<'_>) -
             .is_some_and(|part| part.digest == vote.patch_digest)
 }
 
-/// Require enough distinct eligible families on every individual scope.
+/// Return any block and the scopes that enough distinct eligible families passed.
 fn join_votes<'a>(
     manifest: &ReviewManifest,
     expected_head: &str,
     required: usize,
     votes: impl IntoIterator<Item = PartVote<'a>>,
     eligible: impl Fn(&str) -> bool,
-) -> Result<(SeatVerdict, BTreeSet<usize>), String> {
+) -> Result<(Option<SeatVerdict>, BTreeSet<usize>), String> {
     if expected_head != manifest.head || manifest.parts.len() < 2 {
         return Err("invalid split review range or required families".into());
     }
@@ -166,11 +171,15 @@ fn join_votes<'a>(
         if !scope_matches(manifest, &digest, &vote)
             || !eligible(vote.family)
             || !runs.insert(vote.run)
-            || matrix
-                .insert((vote.family, vote.index), vote.verdict)
-                .is_some()
         {
             return Err("split review witness does not match a unique manifest slot".into());
+        }
+        // A family can hold several attempts at one scope. A block outlasts a pass.
+        let slot = matrix
+            .entry((vote.family, vote.index))
+            .or_insert(vote.verdict);
+        if *slot == SeatVerdict::Pass || vote.verdict == SeatVerdict::RequestChanges {
+            *slot = vote.verdict;
         }
     }
     let mut coverage = vec![0; manifest.parts.len()];
@@ -184,35 +193,26 @@ fn join_votes<'a>(
         .enumerate()
         .filter_map(|(index, count)| (count >= required).then_some(index))
         .collect();
-    let verdict = [SeatVerdict::RequestChanges, SeatVerdict::Fail]
+    let block = [SeatVerdict::RequestChanges, SeatVerdict::Fail]
         .into_iter()
-        .find(|outcome| matrix.values().any(|verdict| verdict == outcome))
-        .unwrap_or(if covered.len() == manifest.parts.len() {
-            SeatVerdict::Pass
-        } else {
-            SeatVerdict::Pending
-        });
-    Ok((verdict, covered))
+        .find(|outcome| matrix.values().any(|verdict| verdict == outcome));
+    Ok((block, covered))
 }
 
 /// Evaluated witness and coverage state shared by spare dispatch and receipt validation.
 pub struct ReviewJoin {
-    pub verdict: SeatVerdict,
+    /// A block, else pending while a seat can vote, else a covered pass. None: no review.
+    pub verdict: Option<SeatVerdict>,
     pub covered: BTreeSet<usize>,
     pub passing_families: BTreeSet<String>,
-    pub has_review: bool,
     /// The actual witnessed run assigned to each validated manifest index.
     pub delivered: BTreeMap<String, usize>,
-    pub pending: bool,
 }
 
 impl ReviewJoin {
-    /// Keep a pass pending while an assignment is open. A block stands at once.
-    pub fn hold_open(&mut self, open: bool) {
-        self.pending |= open;
-        if self.pending && self.verdict == SeatVerdict::Pass {
-            self.verdict = SeatVerdict::Pending;
-        }
+    /// Name the result as receipts record it.
+    pub fn answer(&self) -> &'static str {
+        self.verdict.map_or("NOREVIEW", SeatVerdict::as_str)
     }
 }
 
@@ -248,7 +248,9 @@ pub fn validate_review_join_with_families(
         &group["reuse_manifest"],
         review_seat_count(group),
     )?;
-    Ok((join.verdict, join.passing_families))
+    // Every answer but PASS withholds approval, so a join without a review reads as pending.
+    let verdict = join.verdict.unwrap_or(SeatVerdict::Pending);
+    Ok((verdict, join.passing_families))
 }
 
 /// Evaluate current and reused seats against the same manifest for dispatch and landing.
@@ -279,9 +281,7 @@ pub fn evaluate_review_join<'a>(
     let mut pending = false;
     let mut guard_failed = false;
     for record in records {
-        pending |= record["status"]
-            .as_str()
-            .is_some_and(crate::review_completion::live);
+        pending |= crate::review_completion::outstanding([record]);
         if record["role"] != "review" {
             continue;
         }
@@ -289,6 +289,7 @@ pub fn evaluate_review_join<'a>(
         let Some(decision) = completed_seat_verdict(record, &text) else {
             continue;
         };
+        let decision = with_findings(decision, &text);
         let verdict = decision.verdict();
         if decision == AnswerDecision::GuardFailure {
             let scope = PartVote::from_record(record, "", verdict)
@@ -365,26 +366,21 @@ pub fn evaluate_review_join<'a>(
         }
         votes.push(vote);
     }
-    let has_review = pending || guard_failed || !votes.is_empty();
     let delivered = votes
         .iter()
         .map(|vote| (vote.run.to_owned(), vote.index))
         .collect();
-    let (verdict, covered) = join_votes(manifest, head, count, votes, |_| true)?;
-    let verdict = match verdict {
-        SeatVerdict::Pass | SeatVerdict::Pending if guard_failed => SeatVerdict::Fail,
-        _ => verdict,
-    };
-    let mut join = ReviewJoin {
+    let (block, covered) = join_votes(manifest, head, count, votes, |_| true)?;
+    let verdict = block
+        .or(guard_failed.then_some(SeatVerdict::Fail))
+        .or(pending.then_some(SeatVerdict::Pending))
+        .or((covered.len() == manifest.parts.len()).then_some(SeatVerdict::Pass));
+    Ok(ReviewJoin {
         verdict,
         covered,
         passing_families,
-        has_review,
         delivered,
-        pending: false,
-    };
-    join.hold_open(pending);
-    Ok(join)
+    })
 }
 
 #[path = "review_part_receipt.rs"]

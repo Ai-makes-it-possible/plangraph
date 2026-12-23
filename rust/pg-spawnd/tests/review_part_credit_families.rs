@@ -15,7 +15,10 @@ mod review_registry;
 mod test_python;
 
 use fixture::{Review, ITEMS, PRIMARY, SPARE};
-use pg_worker_core::run::record_io::{atomic_write_private, create_private_dir};
+use pg_worker_core::{
+    review_split::{validate_review_join, SeatVerdict},
+    run::record_io::{atomic_write_private, create_private_dir},
+};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{fs, path::Path};
@@ -101,12 +104,22 @@ fn primary_passes_beside_a_running_spare() -> Review {
 
 /// Once the spare has ended, the next pass credits each item, and a further one adds nothing.
 fn credits_once(mut review: Review) {
+    credits_once_keeping(&mut review);
+}
+
+fn credits_once_keeping(review: &mut Review) {
     review.wait_ended(SPARE);
     let joined = review.dispatch(false, 60);
     assert_eq!(joined["verdict"], "PASS", "{joined}");
     assert!(joined["part_credit_gap"].is_null(), "{joined}");
     let items = [ITEMS[0].0, ITEMS[1].0];
     assert_eq!(passed_items(&review.requests()), items, "{joined}");
+    let listed = joined["seats"].as_array().unwrap();
+    let leg = pg_worker_core::review_text::review_leg;
+    assert!(
+        listed.iter().any(|seat| leg(seat)["id"] == SPARE),
+        "{joined}"
+    );
     let again = review.dispatch(false, 60);
     assert!(again["part_credit_gap"].is_null(), "{again}");
     assert_eq!(review.requests().len(), items.len(), "{again}");
@@ -116,7 +129,19 @@ fn credits_once(mut review: Review) {
 fn credit_follows_a_spare_that_passes() {
     let review = primary_passes_beside_a_running_spare();
     review.release(SPARE, "pass");
-    credits_once(review);
+    review.wait_ended(SPARE);
+    let requests = {
+        let mut review = review;
+        credits_once_keeping(&mut review);
+        review.requests()
+    };
+    let mut families = requests
+        .iter()
+        .flat_map(|request| request["families"].as_array().unwrap());
+    assert!(
+        families.any(|row| row["family"] == "deepseek"),
+        "{requests:?}"
+    );
 }
 
 #[test]
@@ -233,4 +258,71 @@ fn a_stored_two_family_hold_resumes_into_one_credit() {
     assert!(again["part_credit_gap"].is_null(), "{again}");
     assert_eq!(review.requests().len(), items.len(), "{again}");
     assert!(unchanged(&old), "the stored hold changed");
+}
+
+/// The answer `plangraph review` would check.
+fn checked(joined: &Value) -> SeatVerdict {
+    let head = joined["manifest"]["head"].as_str().unwrap();
+    validate_review_join(joined, head, &["openai".into(), "gpt-5".into()]).unwrap()
+}
+
+#[test]
+fn a_running_spare_the_route_left_out_stays_listed_and_pending() {
+    let mut review = Review::start();
+    review.dispatch(false, 2);
+    review.drop_spare_from_route();
+    review.release(PRIMARY, "pass");
+    let joined = review.dispatch(false, 60);
+    assert!(!review.running(SPARE).is_empty(), "{joined}");
+    assert_eq!(joined["verdict"], "PENDING", "{joined}");
+    assert_eq!(checked(&joined), SeatVerdict::Pending, "{joined}");
+    assert!(review.requests().is_empty(), "{joined}");
+}
+
+#[test]
+fn a_finding_of_a_spare_the_route_left_out_blocks() {
+    let mut review = Review::start();
+    review.dispatch(false, 2);
+    review.drop_spare_from_route();
+    review.release(PRIMARY, "pass");
+    review.release(SPARE, "finding");
+    review.wait_ended(PRIMARY);
+    review.wait_ended(SPARE);
+    let joined = review.dispatch(false, 60);
+    assert_eq!(joined["verdict"], "REQUEST_CHANGES", "{joined}");
+    assert_eq!(checked(&joined), SeatVerdict::RequestChanges, "{joined}");
+    assert!(
+        !passed_items(&review.requests()).contains(&ITEMS[0].0),
+        "{joined}"
+    );
+}
+
+#[test]
+fn a_running_spare_is_a_review_even_when_the_route_has_no_verdict() {
+    let mut review = Review::start();
+    review.dispatch(false, 2);
+    review.drop_spare_from_route();
+    review.release(PRIMARY, "fail");
+    let joined = review.dispatch(false, 60);
+    assert!(!review.running(SPARE).is_empty(), "{joined}");
+    assert_eq!(joined["verdict"], "PENDING", "{joined}");
+}
+
+#[test]
+fn a_slot_another_dispatcher_is_admitting_stays_pending() {
+    let mut review = Review::start();
+    review.dispatch(false, 2);
+    // The host admits four seats, so queued spares start once the primaries free theirs.
+    review.release(PRIMARY, "pass");
+    review.release(SPARE, "fail");
+    review.wait_ended(PRIMARY);
+    review.wait_ended(SPARE);
+    let admitting = review.admit_spare_elsewhere();
+    let joined = review.dispatch(false, 60);
+    assert_eq!(joined["verdict"], "PENDING", "{joined}");
+    assert!(review.requests().is_empty(), "{joined}");
+    drop(admitting);
+    let joined = review.dispatch(false, 60);
+    assert_eq!(joined["verdict"], "PASS", "{joined}");
+    assert_eq!(passed_items(&review.requests()), [ITEMS[0].0, ITEMS[1].0]);
 }

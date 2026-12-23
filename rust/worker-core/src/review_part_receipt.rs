@@ -1,4 +1,5 @@
 use super::{validate_review_join, PartVote, ReviewManifest, SeatVerdict};
+use crate::review_finding::with_findings;
 use crate::review_split::{self, ReviewPart, CODEX_REVIEW_MODEL};
 use crate::review_text::{classify_answer, completed_seat_verdict, record_answer, AnswerDecision};
 use serde::Deserialize;
@@ -8,7 +9,7 @@ use serde_json::Value;
 pub fn compact_receipt(group: &Value) -> Value {
     let seats: Vec<_> = group["seats"].as_array().into_iter().flatten().map(|seat| {
         let text = record_answer(seat).unwrap_or_default();
-        let answer_verdict = match classify_answer(seat, &text) {
+        let answer_verdict = match classify_answer(seat, &text).map(|decision| with_findings(decision, &text)) {
             Some(AnswerDecision::Review(verdict)) => verdict.as_str(),
             // Preserve the original apparent pass so the stored guard still explains the FAIL.
             Some(AnswerDecision::GuardFailure) => "PASS",
@@ -218,7 +219,8 @@ pub fn reusable_part_receipts(current: &ReviewManifest, prior: &Value) -> Vec<Va
             continue;
         }
         let text = record_answer(record).unwrap_or_default();
-        if completed_seat_verdict(record, &text) != Some(AnswerDecision::Review(SeatVerdict::Pass))
+        if completed_seat_verdict(record, &text).map(|decision| with_findings(decision, &text))
+            != Some(AnswerDecision::Review(SeatVerdict::Pass))
         {
             continue;
         }

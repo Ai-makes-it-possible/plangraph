@@ -1,6 +1,9 @@
 //! Attribute witnessed findings to measured item scopes.
 use super::*;
-use pg_worker_core::{review_split::ReviewPart, review_text::finding_head};
+use pg_worker_core::{
+    review_finding::{blocking_finding, finding_payload},
+    review_split::ReviewPart,
+};
 
 /// Enumerate every named possible owner of a measured change.
 pub(super) fn owners(ownership: &ReviewPathOwnership) -> Vec<&str> {
@@ -84,42 +87,6 @@ fn affected<'a>(admission: &'a Admission, index: usize, part: &ReviewPart) -> BT
     result
 }
 
-/// Normalize the severity header without stripping punctuation from its actual payload.
-fn finding_payload(line: &str) -> Option<(&str, &str, bool)> {
-    let (severity, payload) = finding_head(line)?;
-    if !matches!(severity, "HIGH" | "MED" | "LOW") {
-        return None;
-    }
-    let before = &line[..line.len() - payload.len() - severity.len()];
-    let payload = payload.strip_prefix(':').unwrap_or(payload);
-    let payload = [
-        ("**", "**"),
-        ("__", "__"),
-        ("*", "*"),
-        ("_", "_"),
-        ("[", "]"),
-    ]
-    .into_iter()
-    .find(|(open, _)| before.ends_with(open))
-    .and_then(|(_, close)| payload.strip_prefix(close))
-    .unwrap_or(payload);
-    let payload = payload.strip_prefix(':').unwrap_or(payload).trim_start();
-    Some((severity, payload, before.contains("FINDING:")))
-}
-
-/// Recognize a path by its structure rather than ordinary prose punctuation.
-fn path_like(path: &str) -> bool {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    path.contains('/')
-        || name.rsplit_once('.').is_some_and(|(stem, extension)| {
-            !stem.is_empty()
-                && !extension.is_empty()
-                && extension
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
-        })
-}
-
 /// Read an actual path/line citation. Ambiguous multiword prose needs a markup or scope cue.
 fn finding(line: &str, is_scoped_path: impl Fn(&str) -> bool) -> Option<Finding> {
     let (severity, payload, explicit) = finding_payload(line)?;
@@ -150,19 +117,6 @@ fn finding(line: &str, is_scoped_path: impl Fn(&str) -> bool) -> Option<Finding>
         })
 }
 
-/// Recognize malformed finding lines without treating ordinary severity prose as dissent.
-fn malformed_blocking(line: &str) -> bool {
-    let Some(("HIGH" | "MED", payload, explicit)) = finding_payload(line) else {
-        return false;
-    };
-    explicit
-        || payload.starts_with('`')
-        || payload
-            .split_whitespace()
-            .next()
-            .is_some_and(|word| path_like(word.split(':').next().unwrap_or(word)))
-}
-
 /// Keep unresolvable dissent as a hold for its candidates and never derive a guessed negative.
 pub(super) fn attribution(
     admission: &Admission,
@@ -180,7 +134,7 @@ pub(super) fn attribution(
                 || admission.membership.contains_key(path)
                 || reader_edges(admission, index, path).next().is_some()
         }) else {
-            if malformed_blocking(line) {
+            if blocking_finding(line) {
                 blocking = true;
                 holds.extend(
                     affected(admission, index, part)
@@ -277,9 +231,10 @@ pub(super) fn requests_for(
                 coverage.entry(vote.index).or_default().insert(&vote.family);
             }
         }
-        if by_family.len() < required
-            || (!negative
-                && !applicable.iter().all(|index| {
+        // The minimum of families guards a PASS only: a block from any one of them goes out.
+        if !negative
+            && (by_family.len() < required
+                || !applicable.iter().all(|index| {
                     coverage
                         .get(index)
                         .is_some_and(|families| families.len() >= required)

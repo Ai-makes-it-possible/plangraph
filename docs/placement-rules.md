@@ -1,5 +1,8 @@
 # Placement rule loader (R8B A)
 
+The review modules of the same crate, `review_finding` among them, are described in
+[the review method](REVIEW-METHOD.md).
+
 ## Python spawn overflow (HOST-RUN-CAPS slice 2)
 
 Default CLI/MCP admission and SSH target selection use the registry role RAM

@@ -23,7 +23,7 @@ fn typed_findings_share_decoration_rules_and_ignore_severity_prose() {
         "HIGH priority note: see src/lib.rs:8 here",
     ] {
         assert!(finding(line, |_| false).is_none(), "{line}");
-        assert!(!malformed_blocking(line), "{line}");
+        assert!(!blocking_finding(line), "{line}");
     }
     for path in ["_build/x.rs", "a dir/lib.rs", "*literal.rs"] {
         let line = format!("FINDING: **HIGH:** {path}:8 - retains the literal path");
@@ -367,6 +367,10 @@ fn recorded_seat_count_keeps_dissent_and_missing_scopes_held() {
             assert_eq!(verdict, "REQUEST_CHANGES", "{severity} {rule:?}");
         }
     }
+    // The family minimum counts for a PASS only: one family's block goes out.
+    let dissent = [(0, "muse", "FINDING: HIGH a.rs:1 - dissent")];
+    let (requests, _) = single_item(pair, &dissent);
+    assert_eq!(requests[0]["families"][0]["verdict"], "REQUEST_CHANGES");
     let booked_pair = [
         (0, "muse", ""),
         (1, "muse", ""),

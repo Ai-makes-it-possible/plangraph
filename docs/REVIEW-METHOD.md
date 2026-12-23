@@ -194,9 +194,15 @@ for this implementation.
 Counted split review requires one serving family outside the writer families on
 each exact manifest scope. A card with `required_review_pair: true` requires two.
 The join and the per-item Keeper credit apply the same count, recorded on the
-joined run as `required_review_pair`. While a seat or spare can still vote, the
-join stays pending and no item gets positive credit; run the review again to
-collect it. A block is published at once.
+joined run as `required_review_pair`. The supervisor returns one list of seats:
+the present route's and every saved attempt of the review, with one open entry
+for a slot another call is admitting. One function reads that list: a HIGH or
+MED finding of any ended seat blocks; otherwise the join is `PENDING` while a
+seat can still vote, `PASS` when every scope is covered, and `NOREVIEW` if not.
+While a seat can vote no item gets positive credit; run the review again to
+collect it. A block is published at once, also from one family of a pair. The
+answer carries `join_protocol` 2; `plangraph review` refuses an older
+supervisor, which left open seats out of its answer.
 Different scopes may use different eligible reviewers from the
 [required review seat chain](routing.md#required-review-seat-chain).
 A witnessed negative verdict blocks approval even when a scope has enough passes. Guard

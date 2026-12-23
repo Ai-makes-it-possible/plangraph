@@ -119,6 +119,9 @@ pub fn preview_limits(policy: &Value) -> ReviewLimits {
     limits
 }
 
+/// Version of the joined answer. Version 2 lists every saved seat and slot of the review.
+pub const REVIEW_JOIN_PROTOCOL: u64 = 2;
+
 /// The split supervisor's typed policy refusal or an ordinary dispatch failure.
 #[derive(Debug)]
 pub enum ReviewPartsError {
@@ -168,7 +171,15 @@ pub fn dispatch_review_parts_typed(
         "role":"review", "verbose":true, "card":card, "prompt":prompt,
         "writer_families":writers, "wait_seconds":wait_seconds, "dry_run":dry
     });
-    dispatch(&args)
+    let response = dispatch(&args)?;
+    let spoken = response["join_protocol"].as_u64().unwrap_or(1);
+    if !dry && spoken < REVIEW_JOIN_PROTOCOL {
+        return Err(ReviewPartsError::Command(format!(
+            "split review supervisor speaks join protocol {spoken}, which hides open seats; \
+             protocol {REVIEW_JOIN_PROTOCOL} is required: restart pg-spawnd from this release"
+        )));
+    }
+    Ok(response)
 }
 
 /// Preview the supervisor route, or return no preview when no supervisor is listening.

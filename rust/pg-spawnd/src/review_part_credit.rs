@@ -140,7 +140,9 @@ pub(crate) fn publish(
     let manifest: ReviewManifest = serde_json::from_value(group["manifest"].clone())
         .map_err(|_| "invalid part review manifest")?;
     let manifest_digest = manifest.digest();
-    if group["manifest_digest"] != manifest_digest || group["verdict"] == "NOREVIEW" {
+    // A partly covered review credits its covered items. One without any vote publishes nothing.
+    let voiceless = delivered.is_empty() && group["verdict"] == "NOREVIEW";
+    if group["manifest_digest"] != manifest_digest || voiceless {
         return Err("split review did not deliver a bound verdict".into());
     }
     let seats = group["seats"]
@@ -172,7 +174,10 @@ pub(crate) fn publish(
         json!(manifest_digest),
         json!(roster_digest),
     ];
-    let rule = (review_seat_count(group), group["review_pending"] == true);
+    let rule = (
+        review_seat_count(group),
+        pg_worker_core::review_completion::outstanding(seats),
+    );
     // A final pair publication keeps the identity it had before the rule was recorded.
     if rule != (REQUIRED_SEATS, false) {
         membership["coverage"] = json!({"families":rule.0,"open":rule.1});

@@ -11,6 +11,13 @@ pub fn live(status: &str) -> bool {
     matches!(status, "queued" | "running")
 }
 
+/// Whether any listed review seat runs, is being admitted or can still vote.
+pub fn outstanding<'a>(seats: impl IntoIterator<Item = &'a serde_json::Value>) -> bool {
+    seats
+        .into_iter()
+        .any(|seat| seat["status"].as_str().is_some_and(live))
+}
+
 pub fn start(args: impl IntoIterator<Item = impl AsRef<OsStr>>) -> io::Result<()> {
     let mut command = Command::new(std::env::current_exe()?);
     command

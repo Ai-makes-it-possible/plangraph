@@ -1,10 +1,13 @@
 use super::{Attempt, Saved, HEDGE_SECONDS};
 use crate::review_part_scope::ScopePlan;
 use crate::review_split::{seat_verdict, SeatVerdict};
-use crate::{errors::ToolError, placement::Args};
+use crate::{
+    errors::ToolError,
+    placement::{parameter, Args},
+};
 use pg_worker_core::{
     lockfile::try_lock,
-    review_split::{digest, ReviewJoin, ReviewLimits, ReviewManifest, REQUIRED_LEGS},
+    review_split::{digest, ReviewLimits, ReviewManifest, REQUIRED_LEGS},
 };
 use serde_json::{json, Value};
 use std::path::Path;
@@ -25,38 +28,58 @@ pub(super) fn slot_key(manifest: &str, leg: &Value, args: &Args, dry: bool) -> S
     )
 }
 
-/// A saved run that has not ended, or whose owner cannot be asked, can still vote.
-fn open(state: &Path, id: &str) -> bool {
-    match crate::records::read_record(state, &json!(id)) {
-        Ok(record) => !crate::runs::terminal(&record),
-        // A reserved ID without a saved record never launched.
-        Err(_) => crate::records::read_local_record(state, id).is_ok(),
-    }
+/// The record one reserved attempt currently gives, if it ever launched.
+fn listed(state: &Path, id: &str) -> Option<Value> {
+    let mut record = match crate::records::read_record(state, &json!(id)) {
+        Ok(record) => record,
+        // An owner that cannot be asked leaves its seat able to vote.
+        Err(_) => {
+            let mut record = crate::records::read_local_record(state, id).ok()?;
+            record["status"] = json!("running");
+            record
+        }
+    };
+    crate::result_owner::hydrate_join(state, &mut record);
+    Some(record)
 }
 
-/// Leave the join open while any seat or spare of this review can still vote. Every family slot
-/// is read, so a seat that this pass's route or spare chain left out still counts.
-pub(crate) fn hold_open(
+/// Complete the route's seats with every saved attempt of this review, in whichever family slot it
+/// sits, and with one open entry for each slot another call is admitting.
+pub(crate) fn list_saved(
     state: &Path,
     args: &Args,
     manifest: &ReviewManifest,
-    review: &mut ReviewJoin,
+    seats: &mut Vec<Value>,
 ) -> Result<(), ToolError> {
     let directory = state.join("review-parts");
     for leg in REQUIRED_LEGS {
         let key = slot_key(&manifest.digest(), &json!(leg.id), args, false);
-        let path = directory.join(format!("{key}.json"));
-        if !path.exists() {
-            continue;
+        // The attempt file is read only under the lock: an admission saves it after locking.
+        let saved = match try_lock(&directory.join(format!("{key}.lock")))
+            .map_err(|_| parameter("review part lock unavailable"))?
+        {
+            Some(_lock) => {
+                Saved::load(&directory.join(format!("{key}.json")), manifest.parts.len())?
+            }
+            None => {
+                seats.push(json!({"status":"queued","admitting":leg.id}));
+                continue;
+            }
+        };
+        for record in saved
+            .attempts
+            .iter()
+            .flatten()
+            .filter_map(|attempt| listed(state, &attempt.id))
+        {
+            match seats
+                .iter_mut()
+                .find(|seat| seat["run_id"] == record["run_id"])
+            {
+                Some(seat) => *seat = record,
+                None => seats.push(record),
+            }
         }
-        // A held slot lock means another call is dispatching this slot now.
-        let dispatching = !matches!(
-            try_lock(&directory.join(format!("{key}.lock"))),
-            Ok(Some(_))
-        );
-        let saved = Saved::load(&path, manifest.parts.len())?;
-        let mut attempts = saved.attempts.iter().flatten();
-        review.hold_open(dispatching || attempts.any(|attempt| open(state, &attempt.id)));
     }
     Ok(())
 }

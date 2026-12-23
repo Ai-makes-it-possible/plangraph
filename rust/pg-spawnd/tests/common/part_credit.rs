@@ -285,15 +285,67 @@ impl Review {
     pub(crate) fn wait_ended(&self, leg: &str) {
         let deadline = Instant::now() + Duration::from_secs(60);
         while !self.running(leg).is_empty() {
-            assert!(Instant::now() < deadline, "{leg} seats did not end");
+            assert!(
+                Instant::now() < deadline,
+                "{leg} seats did not end: {:?}",
+                self.records(leg)
+            );
             thread::sleep(Duration::from_millis(50));
         }
     }
 
+    /// Cancel every seat of one family that has not ended, and prove that each was cancelled.
     pub(crate) fn stop(&mut self, leg: &str) {
-        for run_id in self.running(leg) {
+        let targets = self.running(leg);
+        assert!(!targets.is_empty(), "no {leg} seat to stop");
+        for run_id in &targets {
             self.tool("plangraph_agent_cancel", json!({"run_id":run_id}));
         }
+        self.wait_ended(leg);
+        for record in self.records(leg) {
+            if targets.iter().any(|id| record["run_id"] == id.as_str()) {
+                assert_eq!(record["status"], "cancelled", "{record}");
+            }
+        }
+    }
+
+    /// Let the next pass route the primary family only.
+    pub(crate) fn drop_spare_from_route(&self) {
+        let route = self.path().join("route");
+        let script = fs::read_to_string(&route).unwrap();
+        let (head, plan) = script.split_once("printf '%s' '").unwrap();
+        let mut plan: Value = serde_json::from_str(plan.trim_end().trim_end_matches('\'')).unwrap();
+        plan["legs"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|leg| leg["id"] == PRIMARY);
+        write_private_executable(&route, format!("{head}printf '%s' '{plan}'\n"));
+    }
+
+    /// Put the spare slot where another dispatcher has it before its first save: locked, with no
+    /// attempt file.
+    pub(crate) fn admit_spare_elsewhere(&self) -> pg_worker_core::lockfile::LockGuard {
+        let parts = self.path().join("state/review-parts");
+        let spares: Vec<_> = self
+            .records(SPARE)
+            .iter()
+            .filter_map(|record| record["run_id"].as_str().map(str::to_owned))
+            .collect();
+        let slot = fs::read_dir(&parts)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| {
+                let name = path.file_name().unwrap().to_string_lossy();
+                name.len() == 69
+                    && fs::read_to_string(path)
+                        .is_ok_and(|text| spares.iter().any(|id| text.contains(id.as_str())))
+            })
+            .expect("the spare slot's attempt file");
+        fs::remove_file(&slot).unwrap();
+        pg_worker_core::lockfile::try_lock(&slot.with_extension("lock"))
+            .ok()
+            .flatten()
+            .expect("an idle slot lock")
     }
 
     /// Every reconciliation the Keeper has received.
@@ -316,12 +368,14 @@ impl Review {
 }
 
 impl Drop for Review {
-    /// End every gated seat before its daemon goes away.
+    /// End every gated seat before its daemon goes away. A failed write must not abort the binary.
     fn drop(&mut self) {
         for leg in [PRIMARY, SPARE] {
-            if !self.path().join(format!("{}.go", family(leg))).exists() {
-                self.release(leg, "fail");
+            let gate = self.path().join(format!("{}.go", family(leg)));
+            if !gate.exists() {
+                let _ = fs::write(gate, "fail");
             }
         }
+        thread::sleep(Duration::from_millis(200));
     }
 }

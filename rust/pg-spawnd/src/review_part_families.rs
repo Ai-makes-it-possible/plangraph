@@ -2,7 +2,7 @@
 use crate::{
     errors::ToolError,
     placement::{parameter, Args},
-    review_part_executor::{hold_open, refresh_seats},
+    review_part_executor::{list_saved, refresh_seats},
     review_part_scope::ScopePlan,
     review_split::SeatVerdict,
     runs::Runs,
@@ -145,16 +145,10 @@ pub(crate) fn dispatch(
     } else {
         Vec::new()
     };
-    let verdict = if dry {
-        None
-    } else {
+    if !dry {
         refresh_seats(state, &mut groups);
-        let manifest = &scopes.plan.manifest;
-        let mut review = evaluate_groups(manifest, &groups, &prior_manifest, &writers, count)
-            .map_err(parameter)?;
-        hold_open(state, args, manifest, &mut review)?;
-        Some(review)
-    };
+    }
+    let pinned = scopes.plan.manifest.clone();
     let head = scopes.plan.manifest.head.clone();
     drop(scopes);
     let manifest = groups[0]["manifest"].take();
@@ -178,8 +172,25 @@ pub(crate) fn dispatch(
             reused.append(&mut witnesses);
         }
     }
+    let verdict = if dry {
+        None
+    } else {
+        list_saved(state, args, &pinned, &mut seats)?;
+        let review = evaluate_review_join(
+            &pinned,
+            &pinned.head,
+            &writers,
+            &seats,
+            &reused,
+            &prior_manifest,
+            count,
+        )
+        .map_err(parameter)?;
+        Some(review)
+    };
     let mut result = json!({
         "seat_group": groups[0]["seat_group"],
+        "join_protocol": pg_worker_core::review_split::REVIEW_JOIN_PROTOCOL,
         "required_review_pair":args["card"]["required_review_pair"] == true,
         "manifest_digest":groups[0]["manifest_digest"],
         "receipt_run_id":seats.iter().find(|seat| seat["review_group"]["name"] == "integration").map(|seat| &seat["run_id"]),
@@ -204,8 +215,7 @@ pub(crate) fn dispatch(
         result["reason"] = Value::Null;
         return Ok(result);
     };
-    result["review_pending"] = json!(review.pending);
-    let verdict = joined_verdict(&review);
+    let verdict = review.answer();
     save_join_history(state, &mut result, &head, verdict)?;
     match credit {
         Some(Ok(Some(admission))) => {
@@ -273,7 +283,7 @@ fn fill_uncovered(
             .map_err(parameter)?;
         if matches!(
             review.verdict,
-            SeatVerdict::Fail | SeatVerdict::RequestChanges
+            Some(SeatVerdict::Fail | SeatVerdict::RequestChanges)
         ) {
             break;
         }
@@ -327,15 +337,6 @@ fn evaluate_groups(
         prior,
         count,
     )
-}
-
-/// Distinguish an all-NOREVIEW result from an incomplete review with usable evidence.
-fn joined_verdict(review: &ReviewJoin) -> &'static str {
-    if review.has_review {
-        review.verdict.as_str()
-    } else {
-        "NOREVIEW"
-    }
 }
 
 /// Persist the final status of the joined review before publishing any approval.

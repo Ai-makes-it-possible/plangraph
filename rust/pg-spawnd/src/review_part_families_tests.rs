@@ -130,7 +130,7 @@ fn review_part_spare_coverage_requires_a_terminal_pass() {
     ];
     let review = evaluate_groups(&scopes().plan.manifest, &groups, &Value::Null, &[], 2).unwrap();
     assert!(review.covered.is_empty());
-    assert_eq!(joined_verdict(&review), "PENDING");
+    assert_eq!(review.answer(), "PENDING");
 }
 
 /// S8. A missing-scope FAIL leaves the scope eligible for a witnessed spare.
@@ -163,7 +163,7 @@ fn review_part_s8_spare_covers_a_scope_after_infrastructure_failure() {
     .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
     assert!(launched);
     let review = evaluate_groups(&scopes.plan.manifest, &groups, &Value::Null, &[], 2).unwrap();
-    assert_eq!(joined_verdict(&review), "PASS");
+    assert_eq!(review.answer(), "PASS");
 }
 
 /// A spare refusal leaves the first two groups available to the next family.
@@ -206,7 +206,7 @@ fn review_part_spare_refusal_advances_without_dropping_primary_groups() {
     assert_eq!(groups.len(), 3);
     let review = evaluate_groups(&scopes.plan.manifest, &groups, &Value::Null, &[], 2).unwrap();
     assert_eq!(review.covered, [0, 1].into());
-    assert_eq!(joined_verdict(&review), "PASS");
+    assert_eq!(review.answer(), "PASS");
 }
 
 /// S6. Recovery retains brace-leading negative answers through dispatch and history.
@@ -386,7 +386,7 @@ fn claude_written_split_uses_admitted_sol_before_the_other_families() {
         1,
     )
     .unwrap();
-    assert_eq!(joined_verdict(&join), "PASS");
+    assert_eq!(join.answer(), "PASS");
     assert_eq!(join.passing_families, ["muse".into()].into());
 }
 
@@ -399,12 +399,13 @@ fn review_part_s7_no_verdict_differs_from_partial_coverage() {
     no_verdict["stdout_tail"] = "Findings without a verdict".into();
     for (seats, expected) in [
         (vec![no_verdict.clone()], "NOREVIEW"),
-        (vec![no_verdict, pass], "PENDING"),
+        // Nothing outstanding and a scope uncovered: the decided result is no review.
+        (vec![no_verdict, pass], "NOREVIEW"),
     ] {
         for summary in [Value::Null, json!("PASS"), json!("NOREVIEW")] {
             let groups = [json!({"verdict":summary,"seats":seats})];
             let review = evaluate_groups(&manifest, &groups, &Value::Null, &[], 2).unwrap();
-            assert_eq!(joined_verdict(&review), expected, "summary {summary}");
+            assert_eq!(review.answer(), expected, "summary {summary}");
             assert!(review.covered.is_empty());
         }
     }

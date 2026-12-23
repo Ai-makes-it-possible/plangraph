@@ -19,10 +19,13 @@ impl Queue {
             let id = request.receipt_id();
             let body = serde_json::to_value(&request)?;
             if let Some(entry) = existing.get(&id) {
-                if entry.verb != VERB || !stands(&entry.body, &request) {
-                    return Err(io::Error::other(
-                        "reconciliation identity already has different evidence",
-                    ));
+                if entry.verb != VERB || !same_content(&entry.body, &request) {
+                    return Err(io::Error::other(format!(
+                        "reconciliation identity already has different evidence: {id} queued {} \
+                         and now offered {}",
+                        evidence(&entry.body),
+                        evidence(&body)
+                    )));
                 }
             } else {
                 needed.push(Entry {
@@ -77,17 +80,32 @@ impl Queue {
     }
 }
 
-/// Whether the queued request remains the answer for its binding. A queued block holds the item,
-/// so later votes cannot replace it, and the same votes published under another coverage rule keep
-/// the identity and bytes already queued.
-fn stands(queued: &Value, next: &Request) -> bool {
+/// The same findings and source runs keep the queued request and its receipt, also when a later
+/// coverage rule or another item's vote gave the publication other membership and roster digests.
+fn same_content(queued: &Value, next: &Request) -> bool {
     serde_json::from_value::<Request>(queued.clone()).is_ok_and(|queued| {
-        queued == *next
-            || queued.negative()
-            || (queued.manifest_digest == next.manifest_digest
-                && queued.roster_digest == next.roster_digest
-                && queued.families == next.families)
+        queued.manifest_digest == next.manifest_digest && queued.families == next.families
     })
+}
+
+/// Name one side of a conflict by its manifest, findings and source runs.
+fn evidence(body: &Value) -> String {
+    let families: Vec<_> = body["families"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|row| {
+            format!(
+                "{} {} findings {} runs {}",
+                row["family"], row["verdict"], row["findings_digest"], row["source_run_ids"]
+            )
+        })
+        .collect();
+    format!(
+        "[manifest {}; {}]",
+        body["manifest_digest"],
+        families.join("; ")
+    )
 }
 
 #[cfg(test)]
@@ -110,15 +128,15 @@ mod tests {
         }
     }
 
-    /// A queued block and queued votes survive a later generation without failing its bundle.
+    /// The same content keeps its receipt; other findings or source runs are a named conflict.
     #[test]
-    fn part_credit_queue_keeps_a_block_and_the_same_votes() {
+    fn part_credit_queue_refuses_other_evidence_under_a_settled_identity() {
         use crate::keeper_outbox::part_credit::{Family, Verdict};
-        let family = |verdict, run: &str| Family {
+        let family = |run: &str, digest: &str| Family {
             family: "muse".into(),
-            verdict,
+            verdict: Verdict::RequestChanges,
             findings: Vec::new(),
-            findings_digest: "e".repeat(64),
+            findings_digest: digest.repeat(64),
             delivery_id: "f".repeat(64),
             source_run_ids: vec![run.into()],
             source_proofs: Vec::new(),
@@ -126,24 +144,31 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let queue = Queue::open_bound(&root.path().join("part"), "test").unwrap();
         let mut block = request("demo:BLOCKED");
-        block.families = vec![family(Verdict::RequestChanges, "run-first")];
-        let mut pass = request("demo:PASSED");
-        pass.families = vec![family(Verdict::Pass, "run-first")];
-        let ids = queue
-            .enqueue_parts(vec![block.clone(), pass.clone()])
-            .unwrap();
-        block.families = vec![family(Verdict::Pass, "run-later")];
-        block.roster_digest = "1".repeat(64);
-        pass.membership_digest = "2".repeat(64);
-        assert_eq!(queue.enqueue_parts(vec![block, pass.clone()]).unwrap(), ids);
-        queue
-            .deliver_part(&ids[1], |entry| {
-                assert_eq!(entry.body["membership_digest"], "d".repeat(64));
-                Ok(json!({"id":entry.id,"result":"ok"}))
-            })
-            .unwrap();
-        pass.families = vec![family(Verdict::Pass, "run-other")];
-        assert!(queue.enqueue_parts(vec![pass]).is_err());
+        block.families = vec![family("run-first", "e")];
+        let ids = queue.enqueue_parts(vec![block.clone()]).unwrap();
+        let receipt = json!({"id":ids[0],"result":"ok","reply":{"key":"demo:BLOCKED"}});
+        let settle = |_: &Entry| Ok(receipt.clone());
+        assert_eq!(queue.deliver_part(&ids[0], settle).unwrap(), receipt);
+
+        let mut same = block.clone();
+        same.roster_digest = "1".repeat(64);
+        same.membership_digest = "2".repeat(64);
+        assert_eq!(queue.enqueue_parts(vec![same]).unwrap(), ids);
+        let again = queue.deliver_part(&ids[0], |_| panic!("settled item redelivered"));
+        assert_eq!(again.unwrap(), receipt);
+
+        for other in [family("run-later", "e"), family("run-first", "9")] {
+            let mut changed = block.clone();
+            changed.families = vec![other.clone()];
+            let error = queue.enqueue_parts(vec![changed]).unwrap_err().to_string();
+            for named in [
+                "run-first",
+                &other.source_run_ids[0],
+                &other.findings_digest,
+            ] {
+                assert!(error.contains(named), "{named}: {error}");
+            }
+        }
     }
 
     /// A pending refusal cannot block another item or change a settled reply on replay.

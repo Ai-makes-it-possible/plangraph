@@ -59,14 +59,18 @@ impl Keeper {
                     continue;
                 };
                 stream.set_nonblocking(false).unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(2)))
+                    .unwrap();
                 let mut reader = BufReader::new(&mut stream);
-                let (mut first, mut length) = (String::new(), 0);
+                let (mut first, mut length, mut authorized) = (String::new(), 0, false);
                 reader.read_line(&mut first).unwrap();
                 loop {
                     let mut header = String::new();
                     if reader.read_line(&mut header).unwrap() == 0 || header == "\r\n" {
                         break;
                     }
+                    authorized |= header.trim_end().ends_with("Bearer fixture");
                     if let Some((name, value)) = header.split_once(':') {
                         if name.eq_ignore_ascii_case("content-length") {
                             length = value.trim().parse().unwrap();
@@ -76,7 +80,8 @@ impl Keeper {
                 let mut body = vec![0; length];
                 reader.read_exact(&mut body).unwrap();
                 drop(reader);
-                let (status, reply) = if first.contains("/v1/part_review_reconcile ") {
+                let posted = first.starts_with("POST /v1/part_review_reconcile ");
+                let (status, reply) = if posted && authorized {
                     let request: Value = serde_json::from_slice(&body).unwrap();
                     let reply = receipt(&request);
                     log.lock().unwrap().push(request);

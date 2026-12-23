@@ -25,8 +25,8 @@ const HEDGE_SECONDS: u64 = 25 * 60;
 const LAUNCH_FAILURE_LIMIT: usize = 3;
 #[path = "review_part_attempt.rs"]
 mod attempt;
-pub(crate) use attempt::{hold_open, refresh_seats};
 use attempt::{inspect, needs_attempt};
+pub(crate) use attempt::{list_saved, refresh_seats};
 #[path = "review_part_state.rs"]
 mod state_file;
 use state_file::Saved;

@@ -51,7 +51,6 @@ pub(super) fn matches(proof: &Value, requests: &[Request]) -> io::Result<bool> {
     }
     let prior: Option<ReviewManifest> = serde_json::from_value(proof["reuse_manifest"].clone())?;
     let mut sources = BTreeMap::new();
-    let mut slots = std::collections::BTreeSet::new();
     for (row, result) in roster.iter().zip(results) {
         let Some(index) = row["index"]
             .as_u64()
@@ -121,7 +120,6 @@ pub(super) fn matches(proof: &Value, requests: &[Request]) -> io::Result<bool> {
                 Some("PASS" | "REQUEST_CHANGES" | "FAIL")
             )
             || result["head"].as_str() != referenced_head.as_deref()
-            || !slots.insert((row["family"].as_str(), index))
             || result["version"] != 1
             || result["run_id"] != run
             || result["attempt"] != row["attempt_id"]
