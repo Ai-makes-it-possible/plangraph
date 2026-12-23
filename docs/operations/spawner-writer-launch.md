@@ -24,6 +24,16 @@ the writer families recorded across the full review range. Both commands
 forward the part roster to the spawner. The caller
 can supply `--state DIR` and `--parent-session NAME`.
 
+## Writer clone hooks
+
+Every writer clone runs Git hooks. `plangraph spawn-writer` sets the
+`core.hooksPath` of the clone it is launched from to the absolute `tools/hooks`
+of the host's pinned main checkout (`hosts.json`, `repos.plangraph.root`), so an
+edit of `tools/hooks` in the clone does not change its checks. The native writer
+installs the managed hooks below, which also count. `plangraph land-train push`,
+`plangraph land-train alpha` and the native review push refuse a clone with
+neither and print the command that repairs it.
+
 ## Managed Git hooks
 
 The native launcher installs managed hooks into the writer worktree's Git

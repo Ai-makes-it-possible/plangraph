@@ -95,27 +95,8 @@ pub(super) fn install(root: &Path) -> Result<i32> {
         &hooks.join(".managed-version"),
         writer_publish::MANAGED_HOOK_VERSION.as_bytes(),
     )?;
-    for args in [
-        vec![
-            OsStr::new("config"),
-            OsStr::new("extensions.worktreeConfig"),
-            OsStr::new("true"),
-        ],
-        vec![
-            OsStr::new("config"),
-            OsStr::new("--worktree"),
-            OsStr::new("core.hooksPath"),
-            hooks.as_os_str(),
-        ],
-    ] {
-        if !writer_publish::publication_git(&root)
-            .args(args)
-            .status()?
-            .success()
-        {
-            return Err(super::WORKTREE_CONFIG_ERROR.into());
-        }
-    }
+    pg_worker_core::writer_hooks::set_hooks_path(&root, hooks)
+        .map_err(|error| format!("{}: {error}", super::WORKTREE_CONFIG_ERROR))?;
     println!("Git managed hooks installed: {}", temp.keep().display());
     Ok(0)
 }

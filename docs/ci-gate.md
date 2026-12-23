@@ -52,6 +52,20 @@ GitHub merge groups outside the docs-only path select the full suite with
 requires a fresh, full-workspace selection. Rust tests replay a real Git diff
 to verify those outputs. See the [queue CI spec](specs/CI-RUNS-ONCE-PER-TREE.md).
 
+### Writer gates
+
+`plangraph ci writer-gates --base REV [--head SHA]` is the one list of done gates
+of a writer head: the public scrub with the host's private word list, `cargo fmt
+--check` and `clippy --all-targets -- -D warnings` for the changed crates and
+their dependents, and the repository guards, which hold the selection tests of
+changed Rust inputs. `tools/hooks/pre-push` runs it on the pushed head, and the
+native writer's head gate runs it before a writer reports done. It refuses a
+checkout with uncommitted or untracked Rust work, and it fails closed when the
+word list is missing or unreadable. A head that `origin/main` already
+holds has nothing to gate. `--worktree DIR` gates another checkout of this
+repository, as the hook does for the pushed head. A failure names the gate, and the output
+above it names the rule and path.
+
 ### Docs-only workflow selection
 
 A nonempty PR or merge-group diff confined to `.md`, `.tsv` and `.card.yaml` under `docs/specs/` and direct Markdown

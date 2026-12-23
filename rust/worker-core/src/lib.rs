@@ -120,6 +120,7 @@ pub mod unit_refs;
 pub mod work_copies;
 pub mod work_disks;
 pub mod worker_host;
+pub mod writer_hooks;
 /// Minimum body length redacted for the `gh[pousr]_` token family.
 pub const GITHUB_TOKEN_BODY_FLOOR: usize =
     match redact_tokens::github_token_body_floor(redact_tokens::SPECS) {

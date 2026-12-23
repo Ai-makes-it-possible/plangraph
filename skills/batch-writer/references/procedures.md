@@ -6,6 +6,9 @@ Apply `cargo fmt` and run the seconds-fast checks and changed tests. Build and t
 the touched crates (`-p <crate>`) using the inherited Cargo target. Never set
 `CARGO_TARGET_DIR` or `--target-dir`.
 
+Before you report done, commit and run `plangraph ci writer-gates --base origin/main`
+(see the [writer gates](../../../docs/ci-gate.md#writer-gates)).
+
 For a fails-at-base note, quote the replay command, full base SHA, failing pytest node IDs
 and the scrubbed fast-check output. Use a `Fails-at-Base: <base-sha> <pytest-node-id>`
 trailer for each claimed failure unless the Run values say otherwise.

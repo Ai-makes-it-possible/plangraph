@@ -106,7 +106,7 @@ pub(crate) fn cargo_args(guard: &[&'static str]) -> Vec<&'static str> {
 }
 
 /// Run every PR guard in its owning package and report all failures.
-pub(super) fn run(root: &Path, argv: &[String]) -> Result<(), String> {
+pub(crate) fn run(root: &Path, argv: &[String]) -> Result<(), String> {
     let args = Args::parse(argv, &[], &["base", "head"])?;
     let early = if argv.is_empty() {
         false

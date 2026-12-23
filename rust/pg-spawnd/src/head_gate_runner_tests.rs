@@ -140,3 +140,71 @@ fi
         assert!(!Path::new(paths[0]).exists());
     }
 }
+
+/// A head that tracks the done-gate entry is checked by it, and cannot shed it.
+#[test]
+fn writer_gates_entry_runs_on_a_head_that_tracks_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let repo = root.join("repo");
+    let entry = repo.join("rust/plangraph-cli/src/writer_gates.rs");
+    fs::create_dir_all(entry.parent().unwrap()).unwrap();
+    fs::write(&entry, []).unwrap();
+    let fixture_git = |args: &[&str]| {
+        assert!(pg_worker_core::git_test_support::command(&repo)
+            .args(args)
+            .status()
+            .unwrap()
+            .success());
+    };
+    for args in [
+        &["init", "-q"][..],
+        &["add", "."],
+        &["commit", "-qm", "base"],
+    ] {
+        fixture_git(args);
+    }
+    let base = git(&repo, &["rev-parse", "HEAD"]).unwrap();
+    let cli = root.join("plangraph-fixture");
+    write_ready_executable(
+        &cli,
+        b"#!/bin/sh\necho \"$*\" >> \"$FIXTURE/calls\"\n[ \"$FAIL\" = false ] || { echo 'writer gate clippy: rust/x.rs:1'; exit 1; }\n",
+    );
+    let check = |head: &str, fail: bool| {
+        run_with(
+            &Gate {
+                cwd: &repo,
+                base: &base,
+                head,
+                keys: &[],
+                words: None,
+            },
+            |program| {
+                if program == "git" {
+                    return pg_worker_core::git_test_support::command(&repo);
+                }
+                assert_eq!(program, "plangraph");
+                let mut command = Command::new(&cli);
+                command.env("FIXTURE", root).env("FAIL", fail.to_string());
+                command
+            },
+            |_| Ok(None),
+        )
+    };
+    let (_, checks) = check(&base, false).unwrap();
+    assert_eq!(checks[0].label, "writer-gates");
+    assert_eq!(
+        fs::read_to_string(root.join("calls")).unwrap(),
+        format!("ci writer-gates --base {base} --head {base}\n")
+    );
+    let refusal = check(&base, true).unwrap_err();
+    assert!(refusal.contains("rust/x.rs:1"), "{refusal}");
+    fs::remove_file(&entry).unwrap();
+    fixture_git(&["commit", "-qam", "drop the gates"]);
+    let head = git(&repo, &["rev-parse", "HEAD"]).unwrap();
+    let refusal = check(&head, false).unwrap_err();
+    assert!(
+        refusal.contains("writer_gates.rs: required gate"),
+        "{refusal}"
+    );
+}

@@ -124,6 +124,32 @@ fn affected_cargo_steps(
     steps
 }
 
+/// fmt and clippy, test targets included, over the changed crates and their dependents.
+pub(crate) fn lint_commands(root: &Path, paths: &[String]) -> Result<Vec<Vec<String>>> {
+    let rust: Vec<String> = paths
+        .iter()
+        .filter(|path| path.starts_with("rust/") || *path == "rust-toolchain.toml")
+        .cloned()
+        .collect();
+    if rust.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut selected = packages(root, &rust, false, false)?;
+    if selected.is_empty() {
+        // A path no crate owns lints every crate, as the push preflight does.
+        selected = packages(root, &rust, true, true)?;
+    }
+    let (standalone, members): (Vec<_>, Vec<_>) =
+        selected.into_iter().partition(|package| package.standalone);
+    let names: Vec<_> = members.into_iter().map(|package| package.name).collect();
+    let mut steps = cargo_steps("rust", "rust/Cargo.toml", &names, &[]);
+    for package in standalone {
+        let names = std::slice::from_ref(&package.name);
+        steps.extend(cargo_steps(&package.name, &package.manifest, names, &[]));
+    }
+    Ok(steps.into_iter().map(|step| step.args).collect())
+}
+
 /// Print affected Cargo argv for hosted CI, which owns its execution environment.
 pub(super) fn print_rust_test_plan(root: &Path, paths: &[String]) -> Result<()> {
     let packages = packages(root, paths, true, false)?;

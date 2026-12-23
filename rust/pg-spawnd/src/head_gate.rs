@@ -6,6 +6,7 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     process::Command,
+    time::{Duration, Instant},
 };
 
 /// The inputs pinned by the writer's run record.
@@ -16,6 +17,9 @@ pub struct Gate<'a> {
     pub keys: &'a [String],
     pub words: Option<&'a Path>,
 }
+
+/// The done gates of a writer head, listed once by the checkout that tracks them.
+const WRITER_GATES: &str = "rust/plangraph-cli/src/writer_gates.rs";
 
 #[cfg(all(test, unix))]
 #[path = "head_gate_runner_tests.rs"]
@@ -157,19 +161,25 @@ pub fn run_with(
     let tracked = |revision: &str| {
         let mut args = vec!["ls-tree", "-r", "--name-only", revision, "--"];
         args.extend(gate_paths.iter().map(String::as_str));
+        args.push(WRITER_GATES);
         git(gate.cwd, &args)
     };
     let base_gates = tracked(gate.base)?;
     let head_gates = tracked(gate.head)?;
+    let listed = |gates: &str, relative: &str| gates.lines().any(|path| path == relative);
+    let writer_gates = listed(&head_gates, WRITER_GATES);
+    if (writer_gates && !gate.cwd.join(WRITER_GATES).is_file())
+        || (!writer_gates && listed(&base_gates, WRITER_GATES))
+    {
+        return Err(format!("{WRITER_GATES}: required gate script is missing"));
+    }
     let mut runner = CheckRunner::new(gate.cwd);
     for ((name, args), relative) in gates.into_iter().zip(gate_paths) {
         let path = gate.cwd.join(&relative);
-        let at_head = head_gates.lines().any(|gate| gate == relative);
+        let at_head = listed(&head_gates, &relative);
         // Foreign repositories may supply none of these gates. Once a gate is
         // tracked, its absence on the checked head or in a sparse checkout is a refusal.
-        if (at_head && !path.is_file())
-            || (!at_head && base_gates.lines().any(|gate| gate == relative))
-        {
+        if (at_head && !path.is_file()) || (!at_head && listed(&base_gates, &relative)) {
             return Err(format!("{relative}: required gate script is missing"));
         }
         if !path.is_file() {
@@ -178,6 +188,7 @@ pub fn run_with(
         let language = name == "check_new_code_lang.py";
         let docs = name == "check_changelog_docs.py";
         if language
+            && !writer_gates
             && gate.cwd.join("rust/Cargo.toml").is_file()
             && !git(
                 gate.cwd,
@@ -220,6 +231,25 @@ pub fn run_with(
             || command("cargo"),
             &prepare_policy,
             None,
+        )?;
+    }
+    if writer_gates {
+        let mut child = command("plangraph");
+        child
+            .current_dir(gate.cwd)
+            .args(range(&["ci", "writer-gates"]));
+        if let Some(words) = gate.words {
+            child.env("PLANGRAPH_SCRUB_WORDS", words);
+        }
+        let _lease = prepare_policy(&mut child)?;
+        runner.run_step(
+            "writer-gates",
+            &mut child,
+            Policy::None,
+            || command("cargo"),
+            &prepare_policy,
+            // Clippy and the guards build; the two-minute default is for scripts.
+            Some(Instant::now() + Duration::from_secs(1800)),
         )?;
     }
     if git(gate.cwd, &["rev-parse", "HEAD"])? != gate.head {

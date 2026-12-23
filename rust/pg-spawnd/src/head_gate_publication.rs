@@ -54,6 +54,18 @@ pub(crate) fn install_publication_fixture(repo: &Path, tools: &Path) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, bytes).unwrap();
     }
+    // A managed writer gets its hook pair at prepare; these stand-ins accept every push.
+    let hooks = tools.join("managed-hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    let version = pg_worker_core::writer_publish::MANAGED_HOOK_VERSION;
+    for hook in ["commit-msg", "pre-push"] {
+        write_ready_executable(
+            hooks.join(hook),
+            format!("#!/bin/sh\n# {version}\nexit 0\n"),
+        );
+    }
+    std::fs::write(hooks.join(".managed-version"), version).unwrap();
+    pg_worker_core::writer_hooks::set_hooks_path(repo, &hooks).unwrap();
     let policy = tools.join("policy");
     write_ready_executable(&policy, b"#!/bin/sh\nexit 0\n");
     let artifact = serde_json::json!({
@@ -82,6 +94,10 @@ impl Host {
             pg_worker_core::disk_runtime::pre_push_cargo(&self.cwd, &pin)
                 .map_err(|error| format!("cargo push preflight: {error}"))?;
         }
+        pg_worker_core::writer_hooks::require(
+            &self.cwd,
+            &pg_worker_core::writer_hooks::host_registry(),
+        )?;
         self.check_publication(head)?;
         pg_worker_core::fast_check_stamp::push_with_receipt(&self.cwd, head, target, |args| {
             let mut command = self.command("git");

@@ -255,6 +255,14 @@ for the worker. Both regular and lab writer launches supply the base and a
 writable refusal path. The worker records unresolved refusals and can resume
 the same writer session up to twice with the Rust port brief.
 
+## Pre-push writer gates
+
+On a branch push whose head tracks the [writer gates](ci-gate.md#writer-gates)
+entry, the hook runs `plangraph ci writer-gates` in the pushed-head worktree
+after preflight. Lane pushes stay with their fast-checks receipt. The managed
+hook installer and `plangraph spawn-writer` set `core.hooksPath` through one
+function.
+
 ## Pre-push tree isolation
 
 The pre-push hook checks whitespace from the merge base of `origin/main` to

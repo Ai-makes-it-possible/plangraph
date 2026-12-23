@@ -75,6 +75,7 @@ fn hook(root: &Path, heads: &[&str], preflight: bool) -> Output {
         bin.path(),
         "plangraph",
         r#"#!/bin/sh
+if [ "$1 $2" = 'ci writer-gates' ]; then echo "$*"; exit 0; fi
 [ "$#" -eq 5 ] && [ "$1" = pre-push-open-pr ] || exit 2
 PG_PUSH_REF="$2" PG_PUSH_OLD="$3" PG_PUSH_BASE="$4" PG_PUSH_HEAD="$5" \
     exec "$PG_PUSH_FIXTURE" --ignored --exact invoke_linked_open_pr_check --nocapture
@@ -146,10 +147,6 @@ fn push_other_branch_ignores_checkout_only_oversize_file() {
     fs::write(fixture_path(root, "notes.txt"), "dirty\n".repeat(1001)).unwrap();
     let output = hook(root, &[&head], false);
     assert!(output.status.success(), "{output:?}");
-    assert!(
-        String::from_utf8_lossy(&output.stderr).contains("check-changelog-docs: ok"),
-        "{output:?}"
-    );
 }
 
 #[test]
@@ -219,6 +216,12 @@ fn push_preflight_runs_at_pushed_head_and_removes_temporary_worktree() {
     assert!(output.status.success(), "{output:?}");
     assert!(
         String::from_utf8_lossy(&output.stdout).contains("pushed preflight ran"),
+        "{output:?}"
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("ci writer-gates --worktree ")
+            && stdout.contains(&format!(" --head {head}")),
         "{output:?}"
     );
     assert_eq!(git(root, &["worktree", "list", "--porcelain"]), before);

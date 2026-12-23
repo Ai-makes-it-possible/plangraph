@@ -26,6 +26,7 @@ fn spawn_writer_preserves_the_writer_card_and_leg() {
         fs::write(&card, original.to_string()).unwrap();
         let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
         command
+            .current_dir(dir.path())
             .env("PG_SPAWND_PYTHON", &receiver)
             .env("FIXTURE_ARGV", &log)
             .args(["spawn-writer", "--card"])

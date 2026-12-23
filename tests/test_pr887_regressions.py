@@ -201,7 +201,6 @@ def test_missing_preflight_refuses_only_main(tmp_path, monkeypatch, capsys, ref,
                         lambda head, remote_ref='', remote_sha='', *, open_prs=True: 0)
     monkeypatch.setitem(scope, 'base_commit', lambda remote_sha, local_sha: 'base')
     monkeypatch.setitem(scope, 'main_baselines', lambda local_sha: [])
-    monkeypatch.setitem(scope, 'changelog_docs_warn', lambda base, head: None)
     monkeypatch.setitem(scope, 'git', lambda *a: SimpleNamespace(returncode=0, stdout=b''))
     assert hook['push_main']() == expected
     assert ('tools/preflight.py missing: push refused' in capsys.readouterr().err) == bool(expected)

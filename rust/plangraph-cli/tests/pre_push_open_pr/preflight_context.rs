@@ -119,3 +119,62 @@ exec "$FIXTURE_PYTHON" "$@"
         }
     }
 }
+
+/// The hook hands the pushed head to the one done-gate entry and refuses what it refuses.
+#[test]
+fn test_hook_runs_the_writer_done_gates_on_the_pushed_head() {
+    let f = Fixture::new();
+    let repo = f.dir.path();
+    git(repo, &["checkout", "--detach", &f.base]);
+    for path in [
+        "tools/preflight.py",
+        "rust/plangraph-cli/src/writer_gates.rs",
+    ] {
+        std::fs::create_dir_all(repo.join(path).parent().unwrap()).unwrap();
+        std::fs::write(repo.join(path), "").unwrap();
+    }
+    git(repo, &["add", "tools", "rust"]);
+    git(
+        repo,
+        &[
+            "commit",
+            "-qm",
+            "Fixture gates\n\nGate-Edit: D-7247\nWriter: codex/gpt-test",
+        ],
+    );
+    let head = git(repo, &["rev-parse", "HEAD"]);
+    let cli = repo.join("bin/plangraph");
+    std::fs::remove_file(&cli).unwrap();
+    pg_worker_core::executable_test_support::write_executable(
+        &cli,
+        format!(
+            "#!/bin/sh\nif [ \"$1 $2\" = 'ci writer-gates' ]; then echo \"$*\" > \"$FIXTURE_LOG\"; exit \"$FIXTURE_GATES\"; fi\nexec '{}' \"$@\"\n",
+            env!("CARGO_BIN_EXE_plangraph")
+        ),
+    );
+    let log = repo.join("gates.log");
+    for (code, expected) in [("0", 0), ("9", 1)] {
+        let output = run_hook_with_remote(
+            &f,
+            "refs/heads/topic",
+            &head,
+            &"0".repeat(40),
+            &[
+                ("FIXTURE_LOG", log.to_str().unwrap()),
+                ("FIXTURE_GATES", code),
+            ],
+        );
+        assert_eq!(
+            output.status.code(),
+            Some(expected),
+            "{}",
+            diagnostics(&output)
+        );
+        let call = std::fs::read_to_string(&log).unwrap();
+        assert!(call.starts_with("ci writer-gates --worktree "), "{call}");
+        assert!(
+            call.ends_with(&format!(" --base {} --head {head}\n", f.base)),
+            "{call}"
+        );
+    }
+}

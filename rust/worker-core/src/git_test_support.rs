@@ -1,6 +1,6 @@
 //! Git fixture isolation shared by unit tests and feature-gated integration tests.
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 
@@ -111,6 +111,56 @@ pub fn main_checkout() -> tempfile::TempDir {
         assert!(command(repo.path()).args(args).status().unwrap().success());
     }
     repo
+}
+
+/// A host registry pinning one checkout's hooks, and a plangraph clone without hooks.
+pub struct WriterClone {
+    pub clone: PathBuf,
+    pub hooks: PathBuf,
+    pub registry: PathBuf,
+    /// The `XDG_CONFIG_HOME` under which the registry is this host's.
+    pub config_home: PathBuf,
+}
+
+/// Build the writer-hooks fixture; the pinned pre-push records each run beside itself.
+pub fn writer_clone(root: &Path) -> WriterClone {
+    let root = root.canonicalize().unwrap();
+    let pinned = root.join("pinned");
+    let clone = root.join("clone");
+    let config_home = root.join("config");
+    std::fs::create_dir_all(pinned.join("tools/hooks")).unwrap();
+    crate::executable_test_support::write_ready_executable(
+        pinned.join("tools/hooks/pre-push"),
+        b"#!/bin/sh\necho ran >> \"$0.ran\"\n",
+    );
+    for path in ["tools/hooks/pre-push", "rust/pg-spawnd/Cargo.toml"] {
+        std::fs::create_dir_all(clone.join(path).parent().unwrap()).unwrap();
+        std::fs::write(clone.join(path), "").unwrap();
+    }
+    for args in [
+        &["init", "-q", "-b", "main"][..],
+        &["add", "."],
+        &["commit", "-qm", "base"],
+    ] {
+        assert!(command(&clone).args(args).status().unwrap().success());
+    }
+    let registry = config_home.join("plangraph/hosts.json");
+    std::fs::create_dir_all(registry.parent().unwrap()).unwrap();
+    let hosts = serde_json::json!({
+        "version":1, "self":"a", "hosts":[{"id":"a","aliases":[],"transport":"local","os":"linux",
+        "state_dir":root.join("state"),
+        "caps":{"max_runs":1,"max_writers":1,"max_seats":1,"max_sessions":1,"mem_floor_mb":1},
+        "warmup":{"warmup_s":1,"ramp_mb":{}},"session_mb":1,"roles":["implement"],
+        "repos":{"plangraph":{"root":pinned,"worktrees_root":root.join("trees"),
+        "remote":"git@example.invalid:fixture/plangraph.git","import_roots":[],"cache_env":{}}}}]
+    });
+    std::fs::write(&registry, hosts.to_string()).unwrap();
+    WriterClone {
+        clone,
+        hooks: pinned.join("tools/hooks"),
+        registry,
+        config_home,
+    }
 }
 
 #[cfg(test)]

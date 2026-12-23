@@ -251,3 +251,30 @@ fn host_push_reclaims_cargo_after_the_other_build_releases_its_lease() {
     assert!(!artifact.exists());
     assert_eq!(git_in(&origin, &["rev-parse", pushed_ref]), head);
 }
+
+/// The review push refuses a worktree that lost its hooks before anything reaches the remote.
+#[test]
+fn native_push_refuses_a_worktree_without_writer_hooks() {
+    if super::super::isolate_publication_fixture() {
+        return;
+    }
+    let directory = tempfile::tempdir().unwrap();
+    let mut host = local_base_fixture(directory.path());
+    host.run_id = "run-localbase".into();
+    host.prepare().unwrap();
+    super::super::publication_fixture(&host.cwd, &directory.path().join("policy-tools"));
+    git_in(
+        &host.cwd,
+        &["config", "--worktree", "--unset", "core.hooksPath"],
+    );
+    let head = host.git(&["rev-parse", "HEAD"]).unwrap();
+    let refusal = host
+        .publish_head(&head, "refs/heads/lane/local-result")
+        .unwrap_err();
+    assert!(refusal.starts_with("writer hooks"), "{refusal}");
+    assert!(git_in(
+        &directory.path().join("origin.git"),
+        &["for-each-ref", "refs/heads/lane/", "refs/notes/"]
+    )
+    .is_empty());
+}
