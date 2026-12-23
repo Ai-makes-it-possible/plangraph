@@ -170,6 +170,11 @@ fn staged_candidate_refuses_bad_plan_before_activation() {
 
 /// Offer a minimal future release with a real candidate CLI and a manifest extension.
 fn candidate_cli(fixture: &mut Fixture) {
+    candidate_cli_with_hook(fixture, "plangraph");
+}
+
+/// The same release with its registered Claude hook run from the program `hook_bin`.
+pub(super) fn candidate_cli_with_hook(fixture: &mut Fixture, hook_bin: &str) {
     super::manifest_units::write_systemctl(fixture);
     let roles = fixture.home.join(".config/plangraph/host-roles");
     fs::create_dir_all(roles.parent().unwrap()).unwrap();
@@ -194,11 +199,16 @@ first_run = "fixture starts"
     ]}]}}).to_string()).unwrap();
     let manifest = fixture.repo.join("deploy/manifest.toml");
     let contents = fs::read_to_string(&manifest).unwrap();
-    fs::write(&manifest, format!("{contents}\n[[binary]]\npackage = \"plangraph-cli\"\nbin = \"plangraph\"\nhosts = [\"all\"]\nfirst_run = \"fixture starts\"\ninstall_paths = [{{ path = \"~/{}\", hosts = [\"all\"] }}]\n", super::hooks::PATH)).unwrap();
+    fs::write(&manifest, format!("{contents}\n[[binary]]\npackage = \"plangraph-cli\"\nbin = \"{hook_bin}\"\nhosts = [\"all\"]\nfirst_run = \"fixture starts\"\ninstall_paths = [{{ path = \"~/{}\", hosts = [\"all\"] }}]\n", super::hooks::PATH)).unwrap();
+    fs::write(
+        fixture.repo.join("rust/Cargo.toml"),
+        "[workspace]\nmembers = [\"plangraph-cli\"]\n",
+    )
+    .unwrap();
     fs::create_dir(fixture.repo.join("rust/plangraph-cli")).unwrap();
     fs::write(
         fixture.repo.join("rust/plangraph-cli/Cargo.toml"),
-        "# candidate schema fixture\n",
+        "[package]\nname = \"plangraph-cli\"\n[package.metadata.plangraph]\nhost-binaries = [\"plangraph\"]\n",
     )
     .unwrap();
     Fixture::git_at(&fixture.repo, &["add", "rust", "deploy", ".claude"]);
