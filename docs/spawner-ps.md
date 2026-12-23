@@ -70,6 +70,10 @@ Before a configured RSS replacement, the daemon checks local ownership records
 with admission closed. Any unsettled or unreadable record defers the restart.
 The check reads the saved records without reconciling or rewriting them.
 
+PS and writer admission reconcile the records they list: a run whose supervisor
+has exited is ended on disk. The agent inventory only reads them for its writer
+places. It leaves such a run out of the count and its record as it is.
+
 ### B16 bundle replay
 
 Replay an extracted bundle with the daemon from the release under test.
