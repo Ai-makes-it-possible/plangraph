@@ -579,26 +579,40 @@ fn code_lines(source: &str) -> Vec<(bool, String)> {
 
 /// Whether the line at `index` stands outside every bracket and follows no `path` attribute.
 fn plain_position(code: &[(bool, String)], index: usize) -> bool {
-    let redirect = Regex::new(r"\bpath\s*=").expect("valid path attribute pattern");
-    let mut depth = 0_i64;
+    // One entry per open bracket: whether it belongs to the syntax of an attribute's name.
+    let mut open = Vec::new();
     let mut item = String::new();
+    let mut redirected = false;
     for c in code
         .iter()
         .take(index)
         .flat_map(|(_, line)| line.chars().chain(['\n']))
     {
+        let before = item.trim_end();
+        match c {
+            '[' => open.push(before.ends_with('#') || before.ends_with("#!")),
+            '(' => open.push(before.ends_with("cfg_attr")),
+            '{' => open.push(false),
+            ')' | ']' | '}' => drop(open.pop()),
+            '=' if open.iter().all(|&attribute| attribute) => redirected |= names_path(before),
+            _ => {}
+        }
         item.push(c);
-        depth += match c {
-            '(' | '[' | '{' => 1,
-            ')' | ']' | '}' => -1,
-            _ => 0,
-        };
         // An item ends outside every bracket; an attribute may itself hold braces.
-        if depth == 0 && matches!(c, ';' | '}') {
+        if open.is_empty() && matches!(c, ';' | '}') {
             item.clear();
+            redirected = false;
         }
     }
-    depth == 0 && !redirect.is_match(&item)
+    open.is_empty() && !redirected
+}
+
+/// Whether the text ends in the attribute name `path`: `#[path` or `cfg_attr(.., path`.
+fn names_path(before: &str) -> bool {
+    before.strip_suffix("path").is_some_and(|rest| {
+        let rest = rest.strip_suffix("r#").unwrap_or(rest).trim_end();
+        rest.ends_with('[') || rest.ends_with(',')
+    })
 }
 
 /// Whether the line is exactly one `#[cfg(...)]` attribute.

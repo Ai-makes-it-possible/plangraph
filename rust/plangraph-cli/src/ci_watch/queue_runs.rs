@@ -29,6 +29,20 @@ type Sent = BTreeMap<u64, Option<i64>>;
 /// The cancels of every repository that shares the state folder.
 type Receipts = BTreeMap<String, Sent>;
 
+/// Read the receipts, joining stored spellings of one repository's name: an accepted cancel wins,
+/// else the later send.
+fn stored(ledger: &Path) -> Result<Receipts> {
+    let mut joined = Receipts::new();
+    for (repo, sent) in read::<Receipts>(ledger)? {
+        let into = joined.entry(repo.to_ascii_lowercase()).or_default();
+        for (id, at) in sent {
+            let held = into.entry(id).or_insert(at);
+            *held = held.zip(at).map(|(a, b)| a.max(b));
+        }
+    }
+    Ok(joined)
+}
+
 /// Whether this run needs no request now: its cancel was accepted, or sent too recently to repeat.
 fn settled(sent: &Sent, id: u64, now: i64) -> bool {
     sent.get(&id)
@@ -137,7 +151,7 @@ fn pass(
     // Checkouts may spell one GitHub repository with different letter case.
     let key = repo.to_ascii_lowercase();
     let first = github::bounded(REQUESTS, || reading(gh, repo))?;
-    let sent = read::<Receipts>(&ledger)?.remove(&key).unwrap_or_default();
+    let sent = stored(&ledger)?.remove(&key).unwrap_or_default();
     if first.orphans.keys().all(|id| settled(&sent, *id, now)) {
         return Ok(());
     }
@@ -150,7 +164,7 @@ fn pass(
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         Some(atomic::lock(&ledger).map_err(|e| e.to_string())?)
     };
-    let mut receipts: Receipts = read(&ledger)?;
+    let mut receipts = stored(&ledger)?;
     let mut sent = receipts.remove(&key).unwrap_or_default();
     sent.retain(|id, _| second.listed.contains(id));
     let mut keep = |sent: &Sent| {

@@ -283,6 +283,29 @@ fn queue_run_cancel_is_timed_when_it_is_sent() {
 }
 
 #[test]
+fn queue_run_receipts_stored_under_another_letter_case_still_count() {
+    // As an earlier version wrote them, alone and beside the lower-case name.
+    for stored in [
+        r#"{"O/R":{"51273419333":null}}"#,
+        r#"{"O/R":{"51273419333":null},"o/r":{"51273419333":1}}"#,
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("cancelled-queue-runs.json"), stored).unwrap();
+        let mut forge = Forge::new(&[gone()]);
+        let quiet = pass_at(&mut forge, "O/R", root.path(), false, NOW);
+        assert_eq!(quiet, (Vec::new(), Vec::new()), "{stored}");
+
+        // A second orphan makes the pass read the receipts again before it cancels.
+        let mut two = gone();
+        two.runs.push(run("in_progress", "merge_group", BRANCH));
+        two.runs[1]["id"] = json!(7);
+        let mut forge = Forge::new(&[two.clone(), two]);
+        pass_at(&mut forge, "O/R", root.path(), false, NOW);
+        assert_eq!(forge.cancelled, [7], "{stored}");
+    }
+}
+
+#[test]
 fn queue_run_receipts_of_another_repository_are_kept() {
     let root = tempfile::tempdir().unwrap();
     let mut forge = Forge::new(&[gone(), gone()]);

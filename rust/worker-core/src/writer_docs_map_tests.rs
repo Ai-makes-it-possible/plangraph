@@ -373,6 +373,11 @@ fn writer_docs_map_module_declarations_ask_for_no_document() {
     for (base, head) in [
         (base.to_owned(), format!("{base}mod new;\n")),
         ("#[cfg(test)]\nmod old;\n".into(), "mod old;\n".into()),
+        // `path =` among another attribute's arguments redirects nothing.
+        (
+            "#[doc = stringify!({ let path = 1; })]\nmod old;\n".into(),
+            "#[doc = stringify!({ let path = 1; })]\n#[cfg(unix)]\nmod old;\n".into(),
+        ),
         // A condition named `path` redirects nothing.
         (
             "#[cfg(path)]\nmod old;\n".into(),
