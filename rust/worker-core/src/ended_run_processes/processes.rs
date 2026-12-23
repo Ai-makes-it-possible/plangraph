@@ -237,9 +237,14 @@ fn read_stat(dir: &Path, pid: u32) -> io::Result<Option<ProcStat>> {
             .filter(|stat| stat.pid == pid)
             .map(Some)
             .ok_or_else(|| io::Error::other("invalid process stat")),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) if vanished(&error) => Ok(None),
         Err(error) => Err(error),
     }
+}
+
+/// A process that ends before the open gives ENOENT; one that ends before the read gives ESRCH.
+pub(super) fn vanished(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::NotFound || error.raw_os_error() == Some(libc::ESRCH)
 }
 
 /// Require a bounded read before interpreting an argument or environment vector.

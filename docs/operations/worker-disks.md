@@ -196,7 +196,8 @@ Read the first scheduled tick with `journalctl --user -u pg-disk-hygiene.service
 The `ended-run-process-reap` JSON rows record mode and disposition, plus the PID,
 monotonic age in seconds, executable basename and proven run ID for each candidate.
 Review those rows before setting `PG_ENDED_RUN_PROCESS_APPLY=1` on the host.
-The process gate is independent of filesystem apply. An incomplete process pass
+The process gate is independent of filesystem apply. A process that ends while the pass reads it counts as gone and does not stop the pass.
+An incomplete process pass
 is logged and the service continues with filesystem hygiene.
 The age is 0 when the start tick lies after the sampled uptime, which is rounded down to a tick.
 

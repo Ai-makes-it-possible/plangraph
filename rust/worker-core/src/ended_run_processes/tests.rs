@@ -393,3 +393,21 @@ fn enrolled_search_preserves_live_run_veto() {
     runs[0].terminal = false;
     assert!(ownership::select(&policy, &snapshot, &runs, 30).is_err());
 }
+
+/// A process that ends between the open and the read of its stat file counts as gone.
+#[test]
+fn a_process_that_ends_during_the_read_has_vanished() {
+    use std::io::Read;
+    let mut child = std::process::Command::new("sleep")
+        .arg("60")
+        .spawn()
+        .unwrap();
+    let mut stat = std::fs::File::open(format!("/proc/{}/stat", child.id())).unwrap();
+    child.kill().unwrap();
+    child.wait().unwrap();
+    let error = stat.read_to_end(&mut Vec::new()).unwrap_err();
+    assert!(processes::vanished(&error), "{error:?}");
+    assert!(!processes::vanished(&io::Error::from_raw_os_error(
+        libc::EACCES
+    )));
+}
