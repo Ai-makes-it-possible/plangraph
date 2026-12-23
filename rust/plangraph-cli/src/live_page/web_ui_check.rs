@@ -3,10 +3,12 @@
 //!
 //! `install` copies HEAD into the work folder and runs `npm ci` from the lock file, `browser`
 //! downloads the Chromium of the interface's own Playwright, and `test` runs the type check,
-//! the unit tests, the build and the browser tests without a network.
+//! the unit tests, the build and the browser tests without a network. A test command counts
+//! only with a report of its own that names a test which ran.
 
 use super::jail::{self, Extra, Failure, Jail};
 use pg_worker_core::{git::git, priority, user_database};
+use serde_json::Value;
 use std::{
     env,
     ffi::OsString,
@@ -23,6 +25,33 @@ const PROBE_LIMIT: Duration = Duration::from_secs(60);
 const BROWSER_READS: [&str; 3] = ["/etc/fonts", "/etc/ld.so.cache", "/etc/alternatives"];
 /// The command line of the interface's own Playwright.
 const PLAYWRIGHT: &str = "node_modules/@playwright/test/cli.js";
+/// No report of the interface's tests comes near this size.
+const REPORT_LIMIT: u64 = 64 << 20;
+
+/// The test commands whose reports are read.
+#[derive(Clone, Copy, PartialEq)]
+enum Tests {
+    Unit,
+    Browser,
+}
+
+impl Tests {
+    /// What the output calls them.
+    fn name(self) -> &'static str {
+        match self {
+            Tests::Unit => "unit tests",
+            Tests::Browser => "browser tests",
+        }
+    }
+
+    /// Where the report of the runner counts the tests that ran; skipped ones are elsewhere.
+    fn counts(self) -> &'static [&'static str] {
+        match self {
+            Tests::Unit => &["/numPassedTests", "/numFailedTests"],
+            Tests::Browser => &["/stats/expected", "/stats/unexpected", "/stats/flaky"],
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) enum Step {
@@ -188,7 +217,7 @@ pub(super) fn check(request: &Request, place: &Place) -> Result<(), String> {
                 let node = Path::new("node");
                 in_jail(&jail, true, node, &[PLAYWRIGHT, "install", "chromium"])?;
             }
-            Step::Test => tests(&jail, request.shard)?,
+            Step::Test => tests(&mut jail, &work, request.shard)?,
         }
     }
     Ok(())
@@ -219,18 +248,74 @@ fn extra(step: Step, tree: &Path, browsers: &Path) -> Extra {
 }
 
 /// Everything `npm run check` runs; the slices after the first run browser tests only.
-fn tests(jail: &Jail, shard: Option<(u32, u32)>) -> Result<(), String> {
+fn tests(jail: &mut Jail, work: &Path, shard: Option<(u32, u32)>) -> Result<(), String> {
     if shard.is_none_or(|(one, _)| one == 1) {
-        for args in [&["run", "typecheck"][..], &["test"], &["run", "build"]] {
-            npm(jail, false, args)?;
-        }
+        npm(jail, false, &["run", "typecheck"])?;
+        counted(jail, work, Tests::Unit, None)?;
+        npm(jail, false, &["run", "build"])?;
     }
     let slice = shard.map(|(one, all)| format!("--shard={one}/{all}"));
-    let mut args = vec!["run", "test:browser"];
-    if let Some(slice) = &slice {
-        args.extend(["--", slice]);
+    counted(jail, work, Tests::Browser, slice.as_deref())
+}
+
+/// Run one test command and demand its report of a test that ran. The report's folder is new,
+/// so nothing but this command can have written it.
+fn counted(jail: &mut Jail, work: &Path, tests: Tests, slice: Option<&str>) -> Result<(), String> {
+    let folder = tempfile::Builder::new()
+        .prefix("report.")
+        .tempdir_in(work)
+        .map_err(|error| format!("no folder for a report ({})", error.kind()))?;
+    let file = folder.path().join("report.json");
+    let output = format!(
+        "--outputFile={}",
+        file.to_str().ok_or("PLANGRAPH_UI_WORK is not UTF-8")?
+    );
+    let mut args = match tests {
+        Tests::Unit => vec![
+            "test",
+            "--",
+            "--reporter=default",
+            "--reporter=json",
+            &output,
+        ],
+        Tests::Browser => vec!["run", "test:browser", "--", "--reporter=list,json"],
+    };
+    args.extend(slice);
+    jail.extra.writable.push(folder.path().to_path_buf());
+    if tests == Tests::Browser {
+        let name = "PLAYWRIGHT_JSON_OUTPUT_FILE";
+        jail.extra.env.push((name, file.clone().into()));
     }
-    npm(jail, false, &args)
+    npm(jail, false, &args)?;
+    jail.extra.writable.pop();
+    let count = ran(&file, tests).map_err(|reason| format!("{}: {reason}", tests.name()))?;
+    eprintln!("ui-check: {count} {} ran", tests.name());
+    Ok(())
+}
+
+/// The number of tests that ran by a report. The command's code wrote it, so only a plain
+/// file of a bounded size is read.
+fn ran(file: &Path, tests: Tests) -> Result<u64, String> {
+    let unreadable = |why: &str| format!("the report cannot be read ({why})");
+    let meta = fs::symlink_metadata(file).map_err(|error| match error.kind() {
+        io::ErrorKind::NotFound => "no report: the command wrote none".to_owned(),
+        kind => unreadable(&kind.to_string()),
+    })?;
+    if !meta.is_file() || meta.len() > REPORT_LIMIT {
+        return Err(unreadable("not a file of a usable size"));
+    }
+    let text = fs::read(file).map_err(|error| unreadable(&error.kind().to_string()))?;
+    let report: Value = serde_json::from_slice(&text).map_err(|_| unreadable("not JSON"))?;
+    let mut count = 0u64;
+    for at in tests.counts() {
+        let part = report.pointer(at).and_then(Value::as_u64);
+        let part = part.ok_or_else(|| unreadable(&format!("no number at {at}")))?;
+        count = count.saturating_add(part);
+    }
+    if count == 0 {
+        return Err("no test ran".into());
+    }
+    Ok(count)
 }
 
 /// One npm command in the jail.
