@@ -307,10 +307,11 @@ plangraph keeper-restart --revert-close --apply --go DECISION PR REPOSITORY HEAD
 
 The preconditions are those of the deployment migration: protected GO with
 `MIGRATION 31`, quiesced Keeper, merge-close hold, verified backup and a
-separate DDL DSN. A second run reports `already_installed`. A rollback uses a
-verified dump of the same event number that the backup directory and its ledger
-already hold, and makes one otherwise. The service is started again even when
-the receipt cannot be written. `--rollback` in
+separate DDL DSN. A second run reports `already_installed`. A rollback makes its
+own verified dump; when the directory already has one of the same event number
+for this minute, it waits for the next minute. The service is started again even
+when the receipt cannot be written, and after a failed start it is stopped
+before the receipt is written. `--rollback` in
 place of `--apply` restores the preceding predicate and triggers and removes
 the ledger row. It refuses, naming the keys, while a reverted key has no later
 close or cancellation, because the old predicate would lock that open item

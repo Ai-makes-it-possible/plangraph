@@ -19,9 +19,13 @@ pub fn run(args: &[String]) -> i32 {
                 eprintln!("keeper-restart: {error}");
                 1
             },
-            |report| {
-                let _ = writeln!(std::io::stdout(), "{report}");
-                0
+            |report| match writeln!(std::io::stdout(), "{report}") {
+                // A rehearsal is only its report; a change that was made stands without one.
+                Err(error) if args.iter().any(|arg| arg == "--dry-run") => {
+                    eprintln!("keeper-restart: cannot write the report: {error}");
+                    1
+                }
+                _ => 0,
             },
         );
     }

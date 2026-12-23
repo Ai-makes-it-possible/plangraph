@@ -3,7 +3,7 @@ use super::*;
 
 impl Fixture {
     /// Commit decision rows where the daemon reads them from.
-    fn record(&self, rows: &str) {
+    pub(super) fn record(&self, rows: &str) {
         let decisions = self.source.join("DECISIONS.md");
         let mut text = fs::read_to_string(&decisions).unwrap();
         text.push_str(rows);
@@ -71,8 +71,39 @@ fn old_commits_do_not_close_a_reverted_item_again() {
     let report = fixture.automatic_close();
     assert_eq!(fixture.state(key), "open", "{report}");
     thread::sleep(Duration::from_millis(1100));
-    merge_work(&fixture.source, 2);
+    merge_work(&fixture.source, 2, "demo:MERGED");
     let report = fixture.automatic_close();
     assert_eq!(fixture.state(key), "done", "{report}");
     fixture.assert_verified();
+}
+
+#[test]
+fn a_rehomed_item_is_not_closed_again_by_its_old_landing() {
+    let Some(mut fixture) = Fixture::new() else {
+        return;
+    };
+    // A second project on the same repository, where a trailer without a project counts too.
+    let mirror = fixture.keeper.root.path().join("mirror");
+    let repo = json!({"path":mirror,"ref":"origin/main"});
+    fixture.keeper.stop();
+    fixture.keeper.configure(json!({
+        "repos":{"demo":&repo,"decisions":&repo,"other":&repo},
+        "ci":{"demo":"none","other":"none"}
+    }));
+    fixture.keeper.start();
+    fixture.keeper.define(json!([
+        {"project":"demo","id":"BARE","title":"Bare trailer","review_tier":"none","evidence_kinds":["decision","commit"],"done_criteria":"Change is delivered","note":NOTE},
+        {"project":"demo","id":"BARE-GOAL","title":"Finish","kind":"goal","depends_on":["BARE"]}
+    ]));
+    merge_work(&fixture.source, 2, "BARE");
+    let report = fixture.automatic_close();
+    assert_eq!(fixture.state("demo:BARE"), "done", "{report}");
+    fixture.reverted("demo:BARE");
+    fixture.keeper.post(
+        "/v1/rehome",
+        json!({"key":"demo:BARE","new_project":"other"}),
+    );
+    let report = fixture.automatic_close();
+    assert_eq!(fixture.state("demo:BARE"), "open", "{report}");
+    assert!(report.to_string().contains("close_reverted"), "{report}");
 }

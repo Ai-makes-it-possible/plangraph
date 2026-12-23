@@ -104,25 +104,23 @@ fn held(
     }
     let receipt = migrate()?;
     // The schema has changed, so the service starts before anything else can go wrong.
-    let startup = checked(
+    let started = checked(
         Command::new("systemctl").args(["--user", "start", SERVICE]),
         "start Keeper after native migration",
     )
-    .and_then(|()| plangraph_cli::keeper_deploy::verify_migration_startup());
-    // A full or closed standard output loses the receipt, never the command.
+    .and_then(|()| plangraph_cli::keeper_deploy::verify_migration_startup())
+    .map_err(|reason| {
+        match checked(
+            Command::new("systemctl").args(["--user", "stop", SERVICE]),
+            "keep Keeper quiesced after failed migration startup",
+        ) {
+            Ok(()) => format!("{reason}; Keeper remains offline for protected recovery"),
+            Err(stop) => format!("{reason}; {stop}; Keeper may still be running"),
+        }
+    });
+    // Written last: a blocked or full standard output delays or loses the receipt, nothing else.
     let _ = writeln!(std::io::stdout(), "{receipt}");
-    if let Err(reason) = startup {
-        return Err(
-            match checked(
-                Command::new("systemctl").args(["--user", "stop", SERVICE]),
-                "keep Keeper quiesced after failed migration startup",
-            ) {
-                Ok(()) => format!("{reason}; Keeper remains offline for protected recovery"),
-                Err(stop) => format!("{reason}; {stop}; Keeper may still be running"),
-            },
-        );
-    }
-    Ok(())
+    started
 }
 
 /// Use the nominated checkout's frozen Keeper modules without changing shared deployment settings.

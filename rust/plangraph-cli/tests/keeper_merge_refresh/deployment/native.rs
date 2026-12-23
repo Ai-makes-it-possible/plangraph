@@ -152,11 +152,13 @@ impl Keeper {
             .arg(self.root.path().join("cursor.json"))
             .arg("--python")
             .arg(test_python::command().get_program());
+        // Health answers before the native routes are installed; this file appears after them.
+        let ready = self.root.path().join("ready");
+        let _ = fs::remove_file(&ready);
+        command.arg("--ready-file").arg(&ready);
         self.spawn(command);
-        // Health answers before the native routes are installed.
         let deadline = Instant::now() + Duration::from_secs(30);
-        let token = Some(self.router.as_str());
-        while self.request("POST", "/v1/revert_close", token, json!({})).0 == 404 {
+        while !ready.exists() {
             assert!(Instant::now() < deadline, "no native routes");
             thread::sleep(Duration::from_millis(30));
         }

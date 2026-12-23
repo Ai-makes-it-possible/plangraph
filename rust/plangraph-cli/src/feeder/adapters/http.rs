@@ -88,11 +88,16 @@ fn http_error_body(
     diagnostic: String,
 ) -> Result<Value, String> {
     let code = body["error"].as_str().unwrap_or("");
-    // Keeper answers a missing migration before it writes anything.
+    // Keeper answers these two before it writes anything.
     let unwritten = (300..500).contains(&status)
         || (route == "revert_close"
             && status == 503
-            && body["msg"] == "close reversal migration required");
+            && matches!(
+                body["msg"].as_str(),
+                Some(
+                    "close reversal migration required" | "the decisions file does not hold still"
+                )
+            ));
     if matches!(route, "land" | "revert_close") && unwritten && !code.is_empty() {
         if let Some(message) = body["msg"].as_str().filter(|msg| !msg.trim().is_empty()) {
             let message = scrubbed_message(message);
@@ -188,14 +193,19 @@ mod http_response_tests {
 
     /// Only a reply that cannot say whether the write happened leaves the outcome open.
     #[test]
-    fn a_missing_reversal_migration_is_a_refusal_and_a_lost_commit_is_not() {
+    fn a_refusal_before_the_reversal_write_is_one_and_a_lost_commit_is_not() {
         let answer = |msg: &str| {
             let raw = format!("{{\"error\":\"unavailable\",\"msg\":\"{msg}\"}}\n503");
             http_response(raw.as_bytes(), "revert_close").unwrap_err()
         };
-        let refused = answer("close reversal migration required");
-        assert!(refused.starts_with("item_refused:unavailable"), "{refused}");
-        assert!(refused.contains("close reversal migration required"));
+        for msg in [
+            "close reversal migration required",
+            "the decisions file does not hold still",
+        ] {
+            let refused = answer(msg);
+            assert!(refused.starts_with("item_refused:unavailable"), "{refused}");
+            assert!(refused.contains(msg), "{refused}");
+        }
         let lost = answer("keeper database lost at commit; outcome unknown");
         assert!(!lost.starts_with("item_refused:"), "{lost}");
     }

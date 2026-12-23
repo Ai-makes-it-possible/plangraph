@@ -164,11 +164,11 @@ unsafe extern "C" fn frozen_fact(payload: Raw, args: Raw) -> Raw {
             builtins.attr("None")?
         };
         let identity = py.arguments(&[&name, &key, &project, &head, &cited])?;
-        // The reversal the lock check just read; a fact made under another one is made anew.
-        let seq = super::revert_close::reversal_seq(&py.decode(&key)?);
+        // A fact judged under another reversal or other decisions is made anew.
+        let stamp = super::revert_close::fact_stamp(py, &view, &py.decode(&key)?)?;
         if state.method("__contains__", &[&identity])?.truth()? {
             let stored = state.method("__getitem__", &[&identity])?;
-            if stored.tuple_at(0)?.decode_json::<i64>()? == seq {
+            if py.decode(&stored.tuple_at(0)?)? == stamp {
                 return stored.tuple_at(1).map(Some);
             }
         } else if state.method("get", &[&py.text("writing")?])?.truth()? {
@@ -180,7 +180,7 @@ unsafe extern "C" fn frozen_fact(payload: Raw, args: Raw) -> Raw {
         }
         let fact = original.forward_preserving_error(&args, || Ok(()))?;
         if let Some(fact) = &fact {
-            let stored = py.arguments(&[&py.int(seq as libc::c_long)?, fact])?;
+            let stored = py.arguments(&[&py.text(&stamp)?, fact])?;
             state.method("__setitem__", &[&identity, &stored])?;
         }
         Ok(fact)

@@ -124,7 +124,69 @@ fn a_decision_takes_an_item_back_once_and_a_new_close_locks_the_key_again() {
         "{second}"
     );
     assert!(second["close_seq"].as_i64() > first["close_seq"].as_i64());
+
+    // A later reversal does not make the first decision usable again.
+    fixture.close_by_review();
+    let written = fixture.rows_written();
+    assert_eq!(fixture.reverted(key), taken("done"));
+    assert_eq!(fixture.rows_written(), written);
     fixture.assert_verified();
+}
+
+#[test]
+fn a_rehomed_item_keeps_the_decisions_that_took_it_back() {
+    let Some(mut fixture) = Fixture::new() else {
+        return;
+    };
+    fixture.close_by_answer();
+    fixture.reverted("demo:ASK");
+    fixture.keeper.post(
+        "/v1/rehome",
+        json!({"key":"demo:ASK","new_project":"other"}),
+    );
+    fixture.close_by_answer();
+    let seq = fixture.scalar("SELECT seq FROM events WHERE type='close_reverted'");
+    let written = fixture.rows_written();
+    let list = fixture.keeper.root.path().join("list.tsv");
+    fs::write(&list, "demo:ASK\tD-44\tonly the spec landed\n").unwrap();
+    let output = fixture.cli(
+        "router",
+        &["revert-close", "--from", list.to_str().unwrap()],
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    assert!(
+        stdout.contains(&format!(
+            "already taken back by D-44 (event {seq}); state done"
+        )),
+        "{stdout}"
+    );
+    assert_eq!(fixture.rows_written(), written);
+    assert_eq!(fixture.state("demo:ASK"), "done");
+}
+
+#[test]
+fn a_reversal_stored_in_another_spelling_is_still_that_decision() {
+    let Some(mut fixture) = Fixture::new() else {
+        return;
+    };
+    fixture.close_by_answer();
+    // As stored for a request written `D-0044` before decision ids were put in one spelling.
+    fixture
+        .keeper
+        .db
+        .execute(
+            "INSERT INTO events(seq,ts,actor,role,model,key,type,payload,prev_hash,hash)
+             SELECT (SELECT MAX(seq)+1 FROM events),ts,actor,role,model,key,'close_reverted',
+             '{\"decision_id\":\"D-0044\",\"epoch\":1}',prev_hash,hash||'x'
+             FROM events WHERE key='demo:ASK' ORDER BY seq DESC LIMIT 1",
+            &[],
+        )
+        .unwrap();
+    let written = fixture.rows_written();
+    let reply = fixture.reverted("demo:ASK");
+    assert_eq!(reply["already"], true, "{reply}");
+    assert_eq!(fixture.rows_written(), written);
+    assert_eq!(fixture.state("demo:ASK"), "done");
 }
 
 #[test]

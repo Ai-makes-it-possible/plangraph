@@ -66,7 +66,7 @@ impl Fixture {
         .unwrap();
         git(&source, &["add", "."]);
         git(&source, &["commit", "-qm", "base"]);
-        let delivery = merge_work(&source, 1);
+        let delivery = merge_work(&source, 1, "demo:MERGED");
         git(
             keeper.root.path(),
             &[
@@ -284,15 +284,17 @@ impl Fixture {
             .env("HOME", root)
             .env("XDG_STATE_HOME", root.join("state"))
             .env("PLANGRAPH_SITE_CONFIG", site)
+            // curl takes the lowercase name before the other.
             .env("NO_PROXY", "*")
+            .env("no_proxy", "*")
             .stdin(Stdio::null())
             .output()
             .unwrap()
     }
 }
 
-/// Land one trailered branch on the source's main and return its head.
-fn merge_work(source: &std::path::Path, pr: u8) -> String {
+/// Land one branch trailered `item` on the source's main and return its head.
+fn merge_work(source: &std::path::Path, pr: u8, item: &str) -> String {
     git(source, &["checkout", "-qb", "delivery"]);
     fs::write(source.join(format!("runtime{pr}.rs")), "fixture runtime\n").unwrap();
     git(source, &["add", "."]);
@@ -303,7 +305,7 @@ fn merge_work(source: &std::path::Path, pr: u8) -> String {
             "-qm",
             "runtime change",
             "-m",
-            "Plan-Item: demo:MERGED",
+            &format!("Plan-Item: {item}"),
         ],
     );
     let head = git(source, &["rev-parse", "HEAD"]);

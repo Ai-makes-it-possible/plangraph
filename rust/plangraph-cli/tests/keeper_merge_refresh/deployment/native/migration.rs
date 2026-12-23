@@ -100,17 +100,54 @@ fn close_reversal_migration_goes_up_and_down_around_a_reverted_item() {
     succeeded(protected.restart(DEPLOYMENT, "D-42", false));
     assert!(succeeded(protected.restart(DOWN, "D-45", false)).contains("not_installed"));
     refused(protected.restart(UP, "D-42", false), "MIGRATION 31");
-    let run = |backups: &str, form, fail_start| {
-        protected
-            .command(backups, form, "D-45", fail_start)
-            .output()
-            .unwrap()
-    };
-    // A failed start right after the migration: the rollback takes the dump that is there.
-    let failed = run("reversal", UP, true);
-    assert!(!failed.status.success(), "{failed:?}");
-    assert!(String::from_utf8_lossy(&failed.stdout).contains("\"installed\""));
-    assert!(succeeded(run("reversal", DOWN, false)).contains("rolled_back"));
+    // After a failed start the Keeper is stopped before the receipt is written.
+    let receipt = protected.keeper.root.path().join("receipt");
+    let failed = protected
+        .command("reversal", UP, "D-45", true)
+        .env("KEEPER_FIXTURE_RECEIPT", &receipt)
+        .stdout(fs::File::create(&receipt).unwrap())
+        .status()
+        .unwrap();
+    assert!(!failed.success(), "{failed}");
+    assert!(fs::read_to_string(&receipt)
+        .unwrap()
+        .contains("\"installed\""));
+    let stopped = protected.keeper.root.path().join("stop-attempted");
+    assert_eq!(fs::read_to_string(stopped).unwrap().trim(), "0");
+
+    // A decision added without an event: the dump of the apply cannot restore it, so the
+    // rollback makes its own, although one of the same event number is there.
+    protected
+        .keeper
+        .db
+        .execute(
+            "INSERT INTO decisions(id,ts,actor,kind,text,closes,waives) VALUES
+             ('D-77','2026-01-01T00:00:00Z','fixture','operator','added since','[]','[]')",
+            &[],
+        )
+        .unwrap();
+    let down = protected
+        .command("reversal", DOWN, "D-45", false)
+        .output()
+        .unwrap();
+    assert!(succeeded(down).contains("rolled_back"));
+    let archive = protected.keeper.root.path().join("reversal");
+    let ledger = fs::read_to_string(archive.join("keeper-schema-ledger.txt")).unwrap();
+    let kept: Vec<_> = ledger
+        .lines()
+        .map(|line| {
+            let (_, dump) = line.split_once(" file=").unwrap();
+            let mut restore = super::Command::new("pg_restore");
+            protected.keeper.python_env(&mut restore);
+            let output = restore
+                .args(["--data-only", "--table=decisions", "--file=-"])
+                .arg(archive.join(dump))
+                .output()
+                .unwrap();
+            succeeded(output).contains("D-77")
+        })
+        .collect();
+    assert_eq!(kept, [false, true], "{ledger}");
 
     // A receipt that cannot be written still leaves the service started.
     let started = protected.keeper.root.path().join("start-attempted");

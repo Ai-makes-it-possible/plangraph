@@ -630,14 +630,19 @@ plangraph keeper --as router revert-close --from reverts.tsv   # KEY<TAB>D-NNN<T
 
 The list sends one request per line, prints `KEY<TAB>reverted`, `already taken
 back`, `refused` or `unknown` with the detail, continues after a refusal and exits
-1 for a `refused` or `unknown` line. A line that is not three non-empty fields is
-`refused` with its line number. `unknown` means no answer about the outcome
+1 for a `refused` or `unknown` line. A line that is neither empty nor three
+non-empty fields is `refused` with its line number. `unknown` means no answer about the outcome
 arrived (no reply, or a server error that cannot say whether the write happened);
 running the list again is safe.
 
 One decision takes an item back at most once. Running it again answers `already
 taken back by D-NNN (event N)` and writes nothing, even when the item has been
-closed again since. To revert that later close, record a new decision row.
+closed or rehomed since. To revert that later close, record a new decision row.
+
+The decisions are read before the writer lock. When the configured file or its
+fetched `origin/main` copy has changed by the time the lock is held, they are
+read again, at most three times; then the request is refused `unavailable` and
+writes nothing. A push that nothing has fetched yet is not seen.
 
 The route needs migration 31
 (`plangraph keeper-restart --revert-close --apply ...`, with a `MIGRATION 31` GO);

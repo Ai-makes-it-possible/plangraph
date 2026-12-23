@@ -1,6 +1,7 @@
 //! Take a false close back: the route, its transaction, and the lock, replay and automatic
 //! close rules that a `close_reverted` event changes.
 mod rules;
+mod source;
 
 use super::{
     batch::{invoke, method},
@@ -9,14 +10,18 @@ use super::{
     transaction::{call, write},
     MethodDef, Object, Python, Raw, Result,
 };
-use rules::decision_rows;
-pub(super) use rules::reversal_seq;
+pub(super) use rules::fact_stamp;
 use serde_json::{json, Value};
+use source::{decision_rows, Kept};
 
 const VERB: &str = "revert_close";
 const REASON_MAX: usize = 500;
-const EARLIER: &str = "SELECT COALESCE((SELECT seq FROM events WHERE key=? AND
-    type='close_reverted' AND payload::jsonb->>'decision_id'=? ORDER BY seq LIMIT 1), 0)::text";
+/// How often a decisions source that changed before the writer lock is read again.
+const READ_AGAIN: usize = 3;
+/// Every reversal of the item as `[seq, decision_id]`, oldest first.
+const REVERSALS: &str = "SELECT COALESCE(jsonb_agg(jsonb_build_array(seq,
+    payload::jsonb->>'decision_id') ORDER BY seq), '[]'::jsonb)::text FROM events WHERE
+    type='close_reverted' AND key IN (SELECT jsonb_array_elements_text(?::jsonb))";
 const CLOSE_SEQ: &str = "SELECT COALESCE(MAX(seq),0)::text FROM events WHERE key=? AND
     (type IN ('review_passed','closed_on_decision','answered') OR
      (type IN ('state_set','legacy_state_set') AND payload::jsonb->>'state'='done'))";
@@ -53,6 +58,15 @@ unsafe extern "C" fn route(data: Raw, args: Raw) -> Raw {
     })
 }
 
+/// `D-NNN` in one spelling, so that a stored `D-0044` is the `D-44` asked for.
+fn canonical(id: &str) -> Option<String> {
+    let number = id.strip_prefix("D-")?;
+    if !number.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    Some(format!("D-{}", number.parse::<u64>().ok()?))
+}
+
 struct Request {
     key: String,
     reason: String,
@@ -79,24 +93,27 @@ fn request(py: &Python, body: &Object<'_>) -> Result<Option<Request>> {
     if reason.chars().any(char::is_control) {
         return invalid("reason must not hold control characters");
     }
-    let number = input["decision_id"]
-        .as_str()
-        .and_then(|id| id.strip_prefix("D-"))
-        .filter(|number| number.bytes().all(|byte| byte.is_ascii_digit()));
-    let Some(number) = number.and_then(|number| number.parse::<u64>().ok()) else {
+    let Some(decision) = input["decision_id"].as_str().and_then(canonical) else {
         return invalid("decision_id must look like D-NNN");
     };
     Ok(Some(Request {
         key: key.into(),
         reason: reason.into(),
-        decision: format!("D-{number}"),
+        decision,
     }))
 }
 
-/// The event by which this decision already took the item back, 0 without one.
-fn earlier(py: &Python, store: &Object<'_>, request: &Request) -> Result<i64> {
-    let key = py.text(&request.key)?;
-    select(py, store, EARLIER, &[&key, &py.text(&request.decision)?])
+/// The event by which this decision already took the item back, under its present or a former
+/// key, 0 without one.
+fn earlier<'py>(py: &'py Python, store: &Object<'py>, request: &Request) -> Result<Option<i64>> {
+    let Some(held) = rules::held_keys(py, store, &py.text(&request.key)?)? else {
+        return Ok(None);
+    };
+    let reversals: Vec<(i64, Option<String>)> = select(py, store, REVERSALS, &[&held])?;
+    let same =
+        |id: &Option<String>| id.as_deref().and_then(canonical).as_ref() == Some(&request.decision);
+    let found = reversals.iter().find(|(_, id)| same(id));
+    Ok(Some(found.map_or(0, |(seq, _)| *seq)))
 }
 
 /// One decision takes an item back once: answer for event `seq` and write nothing.
@@ -119,18 +136,9 @@ fn already<'py>(
 
 /// Return the highest decision number on file once `id` is known to be recorded, both from one
 /// read of the document.
-fn recorded_floor<'py>(
-    py: &'py Python,
-    store: &Object<'py>,
-    item: &Object<'py>,
-    now: &Object<'py>,
-    id: &str,
-) -> Result<Option<u64>> {
-    let Some(decisions) = call(store, "_decisions_adapter", &[item, now])? else {
-        return Ok(None);
-    };
+fn recorded_floor(py: &Python, decisions: &Object<'_>, id: &str) -> Result<Option<u64>> {
     let refuse = |message: &str| refused(py, "evidence_unverified", message).map(|_| None);
-    let Some(rows) = decision_rows(py, &decisions)? else {
+    let Some(rows) = decision_rows(py, decisions)? else {
         return refuse("the decisions file is unreadable");
     };
     let ids: Vec<String> = py
@@ -180,7 +188,9 @@ unsafe extern "C" fn revert(payload: Raw, args: Raw) -> Raw {
         )? {
             return refused(py, "unavailable", "close reversal migration required");
         }
-        let seq = earlier(py, &store, &request)?;
+        let Some(seq) = earlier(py, &store, &request)? else {
+            return Ok(None);
+        };
         if seq > 0 {
             return already(py, &store, &request, seq);
         }
@@ -196,12 +206,30 @@ unsafe extern "C" fn revert(payload: Raw, args: Raw) -> Raw {
                 &format!("{} is {state}, not done", request.key),
             );
         }
-        let Some(floor) = recorded_floor(py, &store, &item, &now, &request.decision)? else {
+        let Some(decisions) = call(&store, "_decisions_adapter", &[&item, &now])? else {
             return Ok(None);
         };
-        write(py, &store, || {
-            apply(py, &store, &principal, &request, &model["epoch"], floor)
-        })
+        let none = py.module("builtins")?.attr("None")?;
+        for _ in 0..=READ_AGAIN {
+            let floor = Kept::read(py, &decisions, || {
+                recorded_floor(py, &decisions, &request.decision)
+            })?;
+            let Some(number) = floor.value else {
+                return Ok(None);
+            };
+            let reply = write(py, &store, || {
+                // Python `None` writes nothing and sends the read round again.
+                if !floor.holds(py, &decisions)? {
+                    return py.module("builtins")?.attr("None").map(Some);
+                }
+                apply(py, &store, &principal, &request, &model["epoch"], number)
+            })?;
+            match reply {
+                Some(reply) if reply.value == none.value => {}
+                reply => return Ok(reply),
+            }
+        }
+        refused(py, "unavailable", "the decisions file does not hold still")
     })
 }
 
@@ -215,7 +243,9 @@ fn apply<'py>(
     floor: u64,
 ) -> Result<Option<Object<'py>>> {
     // Another run of the same list may have written this reversal since the first look.
-    let seq = earlier(py, store, request)?;
+    let Some(seq) = earlier(py, store, request)? else {
+        return Ok(None);
+    };
     if seq > 0 {
         return already(py, store, request, seq);
     }

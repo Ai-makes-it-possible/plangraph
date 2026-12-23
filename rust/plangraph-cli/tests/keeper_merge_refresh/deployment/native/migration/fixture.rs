@@ -3,6 +3,7 @@ use super::super::{fs, json, Command, Keeper, Path, PathBuf, PermissionsExt, Val
 use pg_worker_core::executable_test_support::{write_executable, write_executable_with_mode};
 use postgres::config::Host;
 use std::{
+    cell::Cell,
     ops::{Deref, DerefMut},
     process::Output,
 };
@@ -30,13 +31,11 @@ impl DerefMut for Login {
 impl Drop for Login {
     fn drop(&mut self) {
         self.keeper.stop();
-        self.keeper
-            .db
-            .batch_execute(&format!(
-                "DROP SCHEMA IF EXISTS {} CASCADE; DROP ROLE IF EXISTS {}",
-                self.keeper.schema, self.role
-            ))
-            .unwrap();
+        // `Keeper::drop` uses this session next and reports a lost one; a second panic would abort.
+        let _ = self.keeper.db.batch_execute(&format!(
+            "DROP SCHEMA IF EXISTS {} CASCADE; DROP ROLE IF EXISTS {}",
+            self.keeper.schema, self.role
+        ));
     }
 }
 
@@ -105,7 +104,7 @@ case "$*" in
     touch "$KEEPER_FIXTURE_START_LOG"
     [ "${KEEPER_FIXTURE_FAIL_START:-0}" = 0 ] ;;
   *' stop '*)
-    touch "$KEEPER_FIXTURE_STOP_LOG"
+    wc -c < "${KEEPER_FIXTURE_RECEIPT:-/dev/null}" > "$KEEPER_FIXTURE_STOP_LOG"
     [ "${KEEPER_FIXTURE_FAIL_START:-0}" = 0 ] ;;
   *) exit 3 ;;
 esac
@@ -126,7 +125,7 @@ set -eu
 mkdir -p "$8"
 seq=$(psql -XAtq -v ON_ERROR_STOP=1 -c "SELECT COALESCE(MAX(seq),0) FROM $4.events")
 # As the installed tool: one dump of an event number per minute, never overwritten.
-file="keeper-schema-seq$seq-20000101T0000Z.dump"
+file="keeper-schema-seq$seq-$KEEPER_FIXTURE_STAMP.dump"
 if [ -e "$8/$file" ]; then
   echo "a dump of seq $seq already exists for this minute" >&2
   exit 1
@@ -135,7 +134,7 @@ pg_dump --format=custom --schema="$4" --file="$8/$file"
 pg_restore --list "$8/$file" > "$8/contents"
 size=$(wc -c < "$8/$file" | tr -d ' ')
 sha=$(sha256sum "$8/$file" | cut -d' ' -f1)
-line="20000101T0000Z seq=$seq size=$size sha256=$sha verified=yes file=$file"
+line="$KEEPER_FIXTURE_STAMP seq=$seq size=$size sha256=$sha verified=yes file=$file"
 printf '%s\n' "$line" | tee -a "$8/keeper-schema-ledger.txt"
 "#,
     );
@@ -150,6 +149,8 @@ pub(super) struct Protected {
     tools: PathBuf,
     dsn_file: PathBuf,
     head: String,
+    /// Each command runs in a minute of its own.
+    minute: Cell<u32>,
 }
 
 impl Protected {
@@ -233,6 +234,7 @@ impl Protected {
             head,
             keeper,
             runtime_dsn,
+            minute: Cell::new(0),
         })
     }
 
@@ -267,8 +269,13 @@ impl Protected {
             std::iter::once(self.tools.clone()).chain(std::env::split_paths(path)),
         )
         .unwrap();
+        self.minute.set(self.minute.get() + 1);
         command
             .env("PATH", path)
+            .env(
+                "KEEPER_FIXTURE_STAMP",
+                format!("20000101T{:04}Z", self.minute.get()),
+            )
             .env("PG_DSN", &self.runtime_dsn)
             .env(
                 "KEEPER_FIXTURE_STOP_LOG",

@@ -256,12 +256,7 @@ fn run(
         let seq = before
             .as_u64()
             .ok_or("invalid Keeper event high-water mark")?;
-        // The backup tool refuses a second dump of one event number within a minute, so a
-        // rollback right after its migration takes the dump that is there.
-        let output = match down.and_then(|_| backup::verified(destination, seq)) {
-            Some(line) => line,
-            None => backup::dump(&py, &admin, &schema, destination)?,
-        };
+        let output = backup::dump(&py, &admin, &schema, destination, rollback)?;
         if !output.lines().any(|line| {
             line.contains("verified=yes")
                 && line

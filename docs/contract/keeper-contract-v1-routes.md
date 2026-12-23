@@ -431,8 +431,8 @@ the close, and sets the item to `open` at the next epoch with no claim, lease,
 worker or review round. The reply is `{key, state: "open", epoch, close_seq,
 decision_id, already: false}`.
 
-One decision takes an item back at most once. A later request with the same key
-and decision answers `{key, state, already: true, decision_id, seq, msg}`,
+One decision takes an item back at most once. A later request for the same item,
+under its present or a former key, with the same decision answers `{key, state, already: true, decision_id, seq, msg}`,
 whatever the state of the item is then, and writes nothing: `state` is the
 item's state now, `seq` the sequence number of the earlier `close_reverted`
 event and `msg` reads `already taken back by D-NNN (event N)`. A second reversal
@@ -440,4 +440,5 @@ needs a new decision row.
 
 An item that is not `done` is refused `bad_state` with its state, an unknown key
 `not_found`, and a Keeper without migration 31 `unavailable` (`close reversal
-migration required`).
+migration required`). A decisions source that keeps changing before the write is
+`unavailable` too (`the decisions file does not hold still`).

@@ -24,7 +24,8 @@ Let a router take a done item back to open under the same key, with an audited r
 - Native migration 31 (`rust/plangraph-cli/src/keeper_revert_schema.rs`) replaces `pgk_locked`, lets the locked key accept `close_reverted` while its row is done and is applied or rolled back by `plangraph keeper-restart --revert-close`. Rollback is refused while a reverted key has no later close or cancellation. There is no separate recovery role.
 - Readiness, waves and counts read the item row, so dependants block without new code.
 - The automatic close counts a landing only when it is newer than the reversal, or when a standing GO row with a decision number above `decision_floor` binds its pull request and full head, by the rule that binds a GO to a named merge. A router `close_merged` is unchanged.
-- One decision takes an item back at most once.
+- One decision takes an item back at most once, also after a rehome: its earlier reversals and the automatic close read the present and every former key.
+- A read of the decisions is used only while the configured file and its fetched `origin/main` blob are unchanged.
 
 ## Call paths
 

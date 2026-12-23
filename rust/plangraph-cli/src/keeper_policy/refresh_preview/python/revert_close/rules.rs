@@ -6,16 +6,19 @@ use super::super::{
     transaction::call,
     MethodDef, Object, Python, Raw, Result,
 };
+use super::source::{decision_rows, identity, Kept};
 use serde_json::{json, Value};
 use std::{cell::RefCell, collections::HashMap};
 
 const MARKER: &str = "_native_close_revert";
-/// The newest reversal of a key, `current` while no closing event is newer than it.
+/// The newest reversal of the item whose keys both parameters hold, `current` while no closing
+/// event of them is newer than it.
 const LATEST: &str = "SELECT COALESCE((SELECT jsonb_build_object('seq', r.seq, 'ts', r.ts,
     'payload', r.payload::jsonb, 'current', r.seq > COALESCE((SELECT MAX(seq) FROM events
-    WHERE key=r.key AND type IN ('review_passed','closed_on_decision','answered')), 0))
-    FROM events r WHERE r.key=? AND r.type='close_reverted' ORDER BY r.seq DESC LIMIT 1),
-    'null'::jsonb)::text";
+    WHERE key IN (SELECT jsonb_array_elements_text(?::jsonb))
+    AND type IN ('review_passed','closed_on_decision','answered')), 0))
+    FROM events r WHERE r.key IN (SELECT jsonb_array_elements_text(?::jsonb))
+    AND r.type='close_reverted' ORDER BY r.seq DESC LIMIT 1), 'null'::jsonb)::text";
 static UNLOCKED: MethodDef = method(c"native_revert_unlocked", unlocked);
 static PROOFS: MethodDef = method(c"native_revert_proofs", proofs);
 static FOLD: MethodDef = keywords(c"native_revert_fold", fold);
@@ -26,16 +29,36 @@ static SCOPE: MethodDef = method(c"native_revert_page", page);
 struct Page {
     /// The reversal the lock check last read for each key.
     reversals: HashMap<String, Value>,
-    /// Standing GO statements by decision number, read at most once.
-    grants: Option<Vec<(u64, String)>>,
+    /// Standing GO statements by decision number, used while the decisions are unchanged.
+    grants: Option<Kept<Vec<(u64, String)>>>,
 }
 
 thread_local!(static PAGE: RefCell<Option<Page>> = const { RefCell::new(None) });
 
-/// The sequence number of the reversal this page read for `key`, 0 without one.
-pub(in super::super) fn reversal_seq(key: &str) -> i64 {
-    PAGE.with_borrow(|page| page.as_ref()?.reversals.get(key)?["seq"].as_i64())
-        .unwrap_or(0)
+/// What a prepared fact of `key` was judged under besides Git: the reversal this page read and,
+/// with one, the decisions as they are now.
+pub(in super::super) fn fact_stamp(py: &Python, store: &Object<'_>, key: &str) -> Result<String> {
+    let seq = PAGE.with_borrow(|page| page.as_ref()?.reversals.get(key)?["seq"].as_i64());
+    let Some(seq) = seq else {
+        return Ok(String::new());
+    };
+    let decisions = store.method("_adapter", &[&py.text("decisions")?])?;
+    Ok(format!("{seq} {:?}", identity(py, &decisions)?))
+}
+
+/// The keys the item of `key` has had, as one JSON array: a rehome leaves its events on the
+/// former key.
+pub(super) fn held_keys<'py>(
+    py: &'py Python,
+    store: &Object<'py>,
+    key: &Object<'py>,
+) -> Result<Option<Object<'py>>> {
+    let Some(former) = call(store, "alias_sources", &[key])? else {
+        return Ok(None);
+    };
+    let mut keys: Vec<String> = former.decode_json()?;
+    keys.push(py.decode(key)?);
+    py.text(&json!(keys).to_string()).map(Some)
 }
 
 /// Run `work` with its own page, so nothing read for it outlives it.
@@ -95,7 +118,10 @@ unsafe extern "C" fn unlocked(original: Raw, args: Raw) -> Raw {
         let store = args.tuple_at(0)?;
         let item = args.tuple_at(1)?;
         let key = get(py, &item, "key")?;
-        let latest: Value = select(py, &store, LATEST, &[&key])?;
+        let Some(held) = held_keys(py, &store, &key)? else {
+            return Ok(None);
+        };
+        let latest: Value = select(py, &store, LATEST, &[&held, &held])?;
         saw(&py.decode(&key)?, &latest);
         if latest["current"] == true && py.decode(&get(py, &item, "state")?)? != "cancelled" {
             return py.module("builtins")?.attr("None").map(Some);
@@ -232,30 +258,34 @@ fn bindings(
     Ok(Some(bound))
 }
 
-/// The standing GO statements of the page, read on the first use.
+/// The standing GO statements: those the page holds while the decisions are unchanged, else
+/// read again.
 fn grants(py: &Python, store: &Object<'_>) -> Result<Vec<(u64, String)>> {
-    if let Some(known) = PAGE.with_borrow(|page| page.as_ref()?.grants.clone()) {
-        return Ok(known);
-    }
-    let read = read_grants(py, store)?;
-    PAGE.with_borrow_mut(|page| {
-        if let Some(page) = page {
-            page.grants = Some(read.clone());
-        }
-    });
-    Ok(read)
-}
-
-/// An unreadable decisions file grants nothing.
-fn read_grants(py: &Python, store: &Object<'_>) -> Result<Vec<(u64, String)>> {
     let decisions = store.method("_adapter", &[&py.text("decisions")?])?;
     if !decisions.attr_or_none("_rows_strict")?.truth()? {
         return Ok(Vec::new());
     }
+    if let Some(kept) = PAGE.with_borrow(|page| page.as_ref()?.grants.clone()) {
+        if kept.holds(py, &decisions)? {
+            return Ok(kept.value);
+        }
+    }
+    let read = Kept::read(py, &decisions, || read_grants(py, &decisions))?;
+    let value = read.value.clone();
+    PAGE.with_borrow_mut(|page| {
+        if let Some(page) = page {
+            page.grants = Some(read);
+        }
+    });
+    Ok(value)
+}
+
+/// An unreadable decisions file grants nothing.
+fn read_grants(py: &Python, decisions: &Object<'_>) -> Result<Vec<(u64, String)>> {
     // The snapshot serves each row's text from the one read of the rows.
     let snapshot = decisions.method("snapshot", &[])?;
     py.with(&snapshot, |_| {
-        let Some(rows) = decision_rows(py, &decisions)? else {
+        let Some(rows) = decision_rows(py, decisions)? else {
             return Ok(Vec::new());
         };
         let retired = py
@@ -280,24 +310,6 @@ fn read_grants(py: &Python, store: &Object<'_>) -> Result<Vec<(u64, String)>> {
             }
         }
         Ok(grants)
-    })
-}
-
-/// The rows of the decisions document from one read of at most 10 seconds, `None` when it is
-/// unreadable.
-pub(super) fn decision_rows<'py>(
-    py: &'py Python,
-    decisions: &Object<'py>,
-) -> Result<Option<Object<'py>>> {
-    let timing = py.module("plangraph.keeper.timing")?;
-    let seconds = timing.method("io_timeout", &[&py.int(10)?])?;
-    let budget = timing.method("io_budget", &[&seconds])?;
-    py.with(&budget, |_| {
-        let rows = call(decisions, "_rows_strict", &[])?;
-        if rows.is_none() {
-            py.clear_exception();
-        }
-        Ok(rows)
     })
 }
 

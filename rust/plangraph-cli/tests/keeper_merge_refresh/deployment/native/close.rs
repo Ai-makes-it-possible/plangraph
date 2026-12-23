@@ -110,21 +110,31 @@ fn verified_merge_closes_without_live_deploy_proof() {
         .unwrap();
     fs::write(&dsn_file, dsn.as_encoded_bytes()).unwrap();
     fs::set_permissions(&dsn_file, fs::Permissions::from_mode(0o600)).unwrap();
-    let mut rehearsal = Command::new(env!("CARGO_BIN_EXE_plangraph"));
-    keeper.python_env(&mut rehearsal);
-    let output = rehearsal
-        .args([
-            "keeper-restart",
-            "--deployment-state",
-            "--dry-run",
-            "--close-keys",
-        ])
-        .arg(keys)
-        .arg(checkout)
-        .arg(&keeper.config)
-        .arg(dsn_file)
-        .output()
+    let rehearsal = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
+        keeper.python_env(&mut command);
+        command
+            .args([
+                "keeper-restart",
+                "--deployment-state",
+                "--dry-run",
+                "--close-keys",
+            ])
+            .arg(&keys)
+            .arg(&checkout)
+            .arg(&keeper.config)
+            .arg(&dsn_file);
+        command
+    };
+    // A report that cannot be delivered is a failed rehearsal.
+    let full = fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
         .unwrap();
+    let lost = rehearsal().stdout(full).output().unwrap();
+    assert_eq!(lost.status.code(), Some(1), "{lost:?}");
+    assert!(String::from_utf8_lossy(&lost.stderr).contains("cannot write the report"));
+    let output = rehearsal().output().unwrap();
     assert!(
         output.status.success(),
         "{}",
