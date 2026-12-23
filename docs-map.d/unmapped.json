@@ -668,7 +668,6 @@
   "rust/plangraph-cli/src/landing.rs",
   "rust/plangraph-cli/src/landing_ci.rs",
   "rust/plangraph-cli/src/landing_hosts.rs",
-  "rust/plangraph-cli/src/landing_report.rs",
   "rust/plangraph-cli/src/lane_alert.rs",
   "rust/plangraph-cli/src/paths.rs",
   "rust/plangraph-cli/src/route_shadow/groups.rs",

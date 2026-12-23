@@ -287,7 +287,7 @@ mod messages_wait {
 #[test]
 fn keeper_messages_wait_releases_lock_and_rereads_without_notify() {
     if let Some(_py) =
-        test_interpreter("keeper_messages_wait_releases_lock_and_rereads_without_notify")
+        test_interpreter(module_path!(), "keeper_messages_wait_releases_lock_and_rereads_without_notify")
     {
         messages_wait::exercise(true);
     }
@@ -296,7 +296,7 @@ fn keeper_messages_wait_releases_lock_and_rereads_without_notify() {
 /// A ready poll emits one timing record attributed to the authenticated router.
 #[test]
 fn keeper_messages_wait_emits_one_attributed_timing_record() {
-    if let Some(_py) = test_interpreter("keeper_messages_wait_emits_one_attributed_timing_record") {
+    if let Some(_py) = test_interpreter(module_path!(), "keeper_messages_wait_emits_one_attributed_timing_record") {
         messages_wait::exercise(false);
     }
 }

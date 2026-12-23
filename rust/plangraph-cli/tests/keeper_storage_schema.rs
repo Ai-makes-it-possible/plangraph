@@ -6,6 +6,7 @@ mod attempt_filter;
 mod examples_inputs;
 #[path = "../../test_support/keeper_postgres.rs"]
 mod keeper_postgres;
+mod keeper_snapshot_cache;
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
