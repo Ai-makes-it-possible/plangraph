@@ -213,6 +213,8 @@ tests/fixtures/writer_docs_map.json
 tests/hooks/parity_payloads.json
 examples/batch/demo-batch.yaml
 examples/batch/demo-source.md
+# the examples proof in plangraph-cli keeper_storage_schema breaks this plan in its copy.
+examples/plans/orchard.yaml
 tools/apply_batch.py
 tools/apply_batch_atomic.py
 tools/apply_batch_transport.py
