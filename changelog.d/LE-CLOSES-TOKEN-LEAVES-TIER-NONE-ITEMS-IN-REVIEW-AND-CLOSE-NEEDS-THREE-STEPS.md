@@ -1,0 +1,1 @@
+- A `Closes:` row now closes a decision-only item in one `md-sync` pass. When the Keeper cannot close it, the item stays in review and the sync log names the missing part.

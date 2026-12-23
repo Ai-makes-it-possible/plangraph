@@ -1,7 +1,9 @@
 //! Policy for verified evidence assembled by Keeper.
 
+mod decision_sync;
 mod deploy_snapshot;
 mod lane_ancestry;
+mod lane_classification;
 mod local;
 mod merge_refresh;
 mod merge_scope;

@@ -95,6 +95,9 @@ unsafe extern "C" fn ready(settings: Raw, args: Raw) -> Raw {
     invoke(settings, args, |py, settings, args| {
         let server = args.tuple_at(0)?;
         py.bind_delivery_gate()?;
+        py.bind_lane_classification()?;
+        py.bind_decision_sync()?;
+        py.bind_commit_aliases(&server)?;
         let store = server.attr("store")?;
         py.bind_spec_prerequisites(&store)?;
         let builtins = py.module("builtins")?;

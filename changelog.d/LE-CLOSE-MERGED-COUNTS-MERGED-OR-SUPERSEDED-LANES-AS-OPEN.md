@@ -1,0 +1,1 @@
+- The Keeper no longer refuses to close a merged item for a branch whose work the default branch already holds. The close reply and `plangraph merge-close` name each lane with its class. A branch with real unmerged work, or one that cannot be read, still refuses the close.

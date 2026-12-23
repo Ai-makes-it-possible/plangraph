@@ -1,7 +1,11 @@
 //! Call the native refresh and transactional close through the authenticated Keeper endpoint.
 use super::{deployment_text, part_text, Env, SlowKeeper, Transport};
 use serde_json::{json, Value};
-use std::{collections::BTreeMap, fmt::Write as _};
+use std::{
+    collections::BTreeMap,
+    fmt::Write as _,
+    time::{Duration, Instant},
+};
 
 /// Send a scoped request, or explicitly rebuild the full index and seed its cursors.
 pub(super) fn run(env: &Env, args: &[String]) -> i32 {
@@ -37,9 +41,30 @@ pub(super) fn run(env: &Env, args: &[String]) -> i32 {
     };
     let request =
         json!({"refresh": {"full": full, "apply": apply, "since": since, "require_seats": seats}});
+    let begun = Instant::now();
+    // The timer's apply waits for a refresh a restart started; a full rebuild and a preview do not.
+    if apply && !full {
+        let control = SlowKeeper {
+            env,
+            max_time_secs: 10,
+        };
+        let waited = super::refresh_wait(env, super::SCHEDULED_REFRESH_WAIT)
+            .and_then(|limit| super::preflight::wait(&control, limit));
+        match waited {
+            Ok(None) => {}
+            Ok(Some(secs)) => {
+                println!("refresh_pending\t{secs}\tdisposition=skipped-refresh");
+                return 0;
+            }
+            Err(error) => {
+                eprintln!("merge-close: {error}");
+                return 1;
+            }
+        }
+    }
     let keeper = SlowKeeper {
         env,
-        max_time_secs: if full { 1800 } else { 360 },
+        max_time_secs: close_limit(full, begun.elapsed()),
     };
     let report = keeper.call("close_merged_auto", Some(request));
     match report {
@@ -59,6 +84,19 @@ pub(super) fn run(env: &Env, args: &[String]) -> i32 {
             1
         }
     }
+}
+
+/// The request's time limit. A wait for a refresh comes out of the pass budget, so the request
+/// ends before the unit's start timeout does.
+fn close_limit(full: bool, waited: Duration) -> u32 {
+    if full {
+        return 1800;
+    }
+    // Never zero: curl reads that as no limit at all.
+    super::PASS_BUDGET
+        .saturating_sub(waited)
+        .as_secs()
+        .clamp(1, 360) as u32
 }
 
 /// Render the completed scan and its close results for the scheduled journal.
@@ -119,6 +157,18 @@ fn usage() -> i32 {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    /// The unit stops after 420 s, so a long wait must shorten the request that follows it.
+    #[test]
+    fn a_wait_comes_out_of_the_request_limit() {
+        let limit = |full, waited| super::close_limit(full, Duration::from_secs(waited));
+        assert_eq!(limit(false, 0), 360);
+        assert_eq!(limit(false, 150), 250);
+        assert_eq!(limit(false, 900), 1);
+        assert_eq!(limit(true, 0), 1800);
+    }
+
     /// The scheduled journal reports the scan budget alongside partial deliveries.
     #[test]
     fn scheduled_apply_reports_partial_deliveries() {

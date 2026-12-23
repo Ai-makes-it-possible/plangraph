@@ -4,12 +4,15 @@ mod batch;
 #[cfg(test)]
 pub(super) mod budget_test;
 pub(super) mod claim;
+mod commit_alias;
 mod daemon;
+mod decision_sync;
 mod delivery;
 pub(super) mod feeder_backoff;
 mod frozen_apply;
 #[cfg(test)]
 pub(super) mod frozen_apply_tests;
+pub(super) mod lane_close;
 pub(super) mod named_close;
 mod part_reconcile;
 mod reconcile;

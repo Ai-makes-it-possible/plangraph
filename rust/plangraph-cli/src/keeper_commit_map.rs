@@ -138,6 +138,19 @@ impl Aliases {
         }
     }
 
+    /// The recorded object names that a rewrite turned into `new`.
+    pub(crate) fn originals<'a>(&'a self, new: &'a str) -> impl Iterator<Item = &'a str> {
+        self.resolved
+            .iter()
+            .filter(move |(old, target)| target.as_deref() == Some(new) && old.as_str() != new)
+            .map(|(old, _)| old.as_str())
+    }
+
+    /// Whether a rewrite record names this object on either side.
+    pub(crate) fn mentions(&self, sha: &str) -> bool {
+        self.resolved.contains_key(sha) || self.originals(sha).next().is_some()
+    }
+
     /// Load one project's map when the caller selects a Keeper schema.
     pub fn configured(project: &str) -> Result<Self, String> {
         if std::env::var_os("PG_SCHEMA").is_none() {

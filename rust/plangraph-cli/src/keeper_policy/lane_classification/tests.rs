@@ -1,0 +1,206 @@
+//! Classify lane heads of real Git histories. Unmerged work comes first: a false close is the harm.
+use super::*;
+use pg_worker_core::git_test_support;
+use std::{fs, path::Path};
+
+const ITEM: &str = "demo:ITEM";
+
+/// A repository whose commits carry increasing committer times.
+pub(in crate::keeper_policy) struct Repo {
+    pub(in crate::keeper_policy) root: tempfile::TempDir,
+    clock: std::cell::Cell<u64>,
+}
+
+impl Repo {
+    pub(in crate::keeper_policy) fn new() -> Self {
+        let repo = Self {
+            root: tempfile::tempdir().unwrap(),
+            clock: std::cell::Cell::new(1_700_000_000),
+        };
+        repo.git(&["init", "-qb", "main"]);
+        repo.write("base.txt", "base\n");
+        repo.write("shared.txt", "v1\n");
+        repo.commit("base");
+        repo
+    }
+
+    pub(in crate::keeper_policy) fn path(&self) -> &Path {
+        self.root.path()
+    }
+
+    pub(in crate::keeper_policy) fn git(&self, args: &[&str]) -> String {
+        let time = format!("{} +0000", self.clock.get());
+        let output = git_test_support::command(self.path())
+            .args(args)
+            .env("GIT_COMMITTER_DATE", &time)
+            .env("GIT_AUTHOR_DATE", &time)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?} {output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    }
+
+    pub(in crate::keeper_policy) fn write(&self, name: &str, body: &str) {
+        fs::write(self.path().join(name), body).unwrap();
+    }
+
+    /// Commit everything one minute later than the previous commit and return its id.
+    pub(in crate::keeper_policy) fn commit(&self, message: &str) -> String {
+        self.clock.set(self.clock.get() + 60);
+        self.git(&["add", "-A"]);
+        self.git(&["commit", "--allow-empty", "-qm", message]);
+        self.git(&["rev-parse", "HEAD"])
+    }
+
+    /// Start a lane at the current main commit.
+    pub(in crate::keeper_policy) fn lane(&self, name: &str) {
+        self.git(&["checkout", "-qb", name, "main"]);
+    }
+
+    pub(in crate::keeper_policy) fn main(&self) {
+        self.git(&["checkout", "-q", "main"]);
+    }
+
+    fn class(&self, lane: &str) -> Class {
+        let default = self.git(&["rev-parse", "main"]);
+        let tip = self.git(&["rev-parse", lane]);
+        classify(self.path(), &default, &tip, ITEM, true)
+    }
+}
+
+/// One lane file that main never received keeps the whole lane open, next to an identical one.
+#[test]
+fn real_unmerged_work_stays_open() {
+    let repo = Repo::new();
+    repo.lane("lane/item");
+    repo.write("shared.txt", "v2\n");
+    repo.write("work.txt", "only on the lane\n");
+    repo.commit("work");
+    repo.main();
+    repo.write("shared.txt", "v2\n");
+    repo.commit("half\n\nPlan-Item: demo:ITEM");
+    assert_eq!(repo.class("lane/item"), Class::Unmerged);
+}
+
+/// An older main commit of the same item never replaces newer lane work.
+#[test]
+fn newer_lane_work_is_not_superseded_by_an_older_item_commit() {
+    let repo = Repo::new();
+    repo.git(&["branch", "start"]);
+    repo.write("shared.txt", "first delivery\n");
+    repo.commit("first\n\nPlan-Item: demo:ITEM");
+    repo.git(&["checkout", "-qb", "lane/item", "start"]);
+    repo.write("shared.txt", "second delivery, not landed\n");
+    repo.commit("second");
+    assert_eq!(repo.class("lane/item"), Class::Unmerged);
+}
+
+/// A later change by another item, by nobody, or by a revert is no replacement.
+#[test]
+fn later_commits_of_others_and_reverts_do_not_supersede() {
+    for message in [
+        "other\n\nPlan-Item: demo:OTHER",
+        "untagged",
+        "Revert \"first\"\n\nPlan-Item: demo:ITEM",
+        "part\n\nPlan-Item-Part: demo:ITEM",
+    ] {
+        let repo = Repo::new();
+        repo.lane("lane/item");
+        repo.write("shared.txt", "lane\n");
+        repo.commit("work");
+        repo.main();
+        repo.write("shared.txt", "main\n");
+        repo.commit(message);
+        assert_eq!(repo.class("lane/item"), Class::Unmerged, "{message}");
+    }
+}
+
+/// The item's replacement undone by an untagged commit is open again.
+#[test]
+fn an_unattributed_reversal_after_the_replacement_stays_open() {
+    let repo = Repo::new();
+    repo.lane("lane/item");
+    repo.write("shared.txt", "lane\n");
+    repo.commit("work");
+    repo.main();
+    repo.write("shared.txt", "final\n");
+    repo.commit("replace\n\nPlan-Item: demo:ITEM");
+    repo.write("shared.txt", "v1\n");
+    repo.commit("back to the old text");
+    assert_eq!(repo.class("lane/item"), Class::Unmerged);
+}
+
+/// An ancestor is merged; a squash with the same bytes, modes and removals is identical.
+#[test]
+fn ancestor_and_byte_identical_lanes_are_finished() {
+    let repo = Repo::new();
+    repo.git(&["branch", "lane/old"]);
+    repo.lane("lane/item");
+    repo.write("shared.txt", "v2\n");
+    fs::remove_file(repo.path().join("base.txt")).unwrap();
+    repo.write("renamed.txt", "base\n");
+    repo.commit("work");
+    repo.main();
+    repo.write("shared.txt", "v2\n");
+    fs::remove_file(repo.path().join("base.txt")).unwrap();
+    repo.write("renamed.txt", "base\n");
+    repo.commit("squash without a trailer");
+    repo.write("elsewhere.txt", "later\n");
+    repo.commit("unrelated");
+    assert_eq!(repo.class("lane/old"), Class::Merged);
+    assert_eq!(repo.class("lane/item"), Class::Identical);
+}
+
+/// A later commit of the same item replaces an earlier revision, deletions included.
+#[test]
+fn a_later_commit_of_the_same_item_supersedes_an_earlier_revision() {
+    let repo = Repo::new();
+    repo.lane("lane/item");
+    repo.write("shared.txt", "draft\n");
+    repo.write("base.txt", "draft too\n");
+    repo.commit("draft");
+    repo.main();
+    repo.lane("lane/item-final");
+    repo.write("shared.txt", "final\n");
+    fs::remove_file(repo.path().join("base.txt")).unwrap();
+    repo.commit("final\n\nPlan-Item: demo:ITEM");
+    repo.main();
+    repo.git(&[
+        "merge",
+        "-q",
+        "--no-ff",
+        "lane/item-final",
+        "-m",
+        "Merge pull request",
+    ]);
+    assert_eq!(repo.class("lane/item"), Class::SameItem);
+    assert_eq!(repo.class("lane/item-final"), Class::Merged);
+}
+
+/// A head that is not in the repository, or content that may not be read, is unknown.
+#[test]
+fn a_missing_head_or_a_frozen_read_without_proof_is_unknown() {
+    let repo = Repo::new();
+    repo.lane("lane/item");
+    repo.write("work.txt", "work\n");
+    let tip = repo.commit("work");
+    repo.main();
+    let default = repo.git(&["rev-parse", "main"]);
+    let absent = "1".repeat(40);
+    assert_eq!(
+        classify(repo.path(), &default, &absent, ITEM, true),
+        Class::Unknown
+    );
+    assert_eq!(
+        classify(repo.path(), &default, &tip, ITEM, false),
+        Class::Unknown
+    );
+    assert_eq!(
+        classify(repo.path(), &default, &tip, ITEM, true),
+        Class::Unmerged
+    );
+    assert_eq!(
+        classify(repo.path(), &default, &tip, ITEM, false),
+        Class::Unmerged
+    );
+}

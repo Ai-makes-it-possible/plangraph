@@ -241,6 +241,7 @@ fn run_pass(
     if !seeded_from.is_empty() {
         response["seeded_from"] = json!(seeded_from);
     }
+    super::python::lane_close::annotate(&mut response);
     crate::merge_close::deploy_scan::classify(&mut response);
     if !request.apply {
         super::report::attach_dispositions(&session, &mut response)?;
