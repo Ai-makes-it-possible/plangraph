@@ -313,6 +313,10 @@ whose own or explicitly named repository failed retain the per-project refusal.
 The `deploy_snapshot_ms` counter measures repository deployment history and
 diff work. The `merge_refresh_release_snapshot` record reports the duration
 of the fleet receipt read and coverage indexing, including unavailable hosts.
+When one train part adds a binary entry point and another edits it, the
+snapshot combines their `Deploy:` hosts under the same binary target.
+The compatibility close path sends each part's changed paths and declared
+hosts to `plangraph keeper-policy deploy-part-hosts` and uses the same scope.
 
 Keeper parses GO rows with the installed Rust `plangraph` binary at
 `~/.local/bin/plangraph`. Service deployments can set `PG_KEEPER_POLICY_BIN`
@@ -576,6 +580,32 @@ Check for a `closed` row or a nonzero exit with the Keeper's refresh failure
 reason. If the scan is healthy but no item qualifies, the report lists the
 remaining dispositions. Compare the installed unit's `ExecStart` with the
 scoped service definition above when the controller still invokes `--scheduled`.
+
+### Named merge close and deployment duties
+
+A named close with a recorded grant evaluates each exact key on the pinned
+default branch. Review, checks and per-item delivery evidence still apply.
+Preview the approved list using `plangraph merge-close --dry-run --key PROJECT:ITEM
+--decision D-NNNN`. Repeat `--key` for each approved key. Use `--apply` with the
+same grant and key list after the overseer approves the report and verifies the
+reaper dependency requirements.
+
+`plangraph merge-close --undeployed --json` returns known outstanding
+`project`, `key`, `host` and `unit` pairs visible to the authenticated caller.
+Use `--project`, `--host` and `--unit` to narrow the report. The response includes
+a distinct item count, a pair count and a holds list. Historical unknowns and
+work classified as nothing to deploy are absent from the outstanding pairs.
+
+The native Keeper reads the preceding schema during deployment rollout. The
+deployment-duty endpoint becomes available once the protected migration
+installs its projection. A follow-up pull request will require the migrated
+schema in the Keeper unit after the live migration.
+
+On Unix, `plangraph keeper --as ROLE show KEY` displays a completed item's
+deployment disposition. The same launcher uses explicit deployed edges in
+offline ready, blocked, critical, alerts and digest reads. For local administration,
+`plangraph keeper-policy client --config FILE admin export DIR` and the
+corresponding `admin import` preserve deployed edges in YAML.
 
 ## Feeder start budget
 

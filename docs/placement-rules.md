@@ -1,5 +1,8 @@
 # Placement rule loader (R8B A)
 
+The same crate also holds `ci_base_policy`, the policy program that CI takes from the
+base commit; see [the prebuilt policy binary](ci-base-policy.md).
+
 ## Python spawn overflow (HOST-RUN-CAPS slice 2)
 
 Default CLI/MCP admission and SSH target selection use the registry role RAM
@@ -434,3 +437,13 @@ An explicit fixture request with no assigned keys uses the same root to find
 the checkout interpreter. Only requests with assigned keys need a pinned tree.
 An invalid launch roster or unavailable trusted tree refuses the request
 before host selection or lane admission.
+
+A start reads the size of a Cargo target from the stored measurement of the disk
+hygiene pass and never walks the tree; see
+[Cargo target size](operations/spawner-disk-admission.md#cargo-target-size).
+
+## Home folders
+
+The worker library's `user_database` module reads home folders from the host's user
+database: a named user's for the shared Cargo cache path, and the publisher's own
+account's for the jail of its interface build.

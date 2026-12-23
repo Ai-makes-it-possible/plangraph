@@ -26,8 +26,9 @@ const short = (page: Page, key: string) => row(page, key).getByTestId("otherwise
 test("every row says shortly what happens without an answer", async ({ app, page }) => {
   await app.open("#/questions")
   await expect(short(page, COLOUR)).toHaveText("Taken after 2020-01-01: Blue")
-  await expect(short(page, "harbour:Q-DAYS")).toHaveText("If you do not answer: it waits")
-  await page.getByRole("button", { name: /^Not ready to answer/ }).click()
+  await expect(short(page, "harbour:Q-DAYS")).toHaveText("If you do not answer: the tides decide.")
+  await page.getByRole("button", { name: /^Yours later/ }).click()
+  await expect(row(page, "orchard:Q-OLD")).toBeVisible()
   await expect(short(page, "orchard:Q-STALE")).toHaveText("If you do not answer: Blue")
   await expect(row(page, "harbour:T-KEY")).toBeVisible()
   await expect(short(page, "harbour:T-KEY")).toHaveCount(0)
@@ -41,7 +42,7 @@ test("the question says it above the options, and no more once it is answered", 
   await expect(sentence).toHaveText("No answer came by 2020-01-01, so this was taken: Blue. You can still change it.")
   const above = (await sentence.boundingBox())!
   expect(above.y).toBeLessThan((await page.getByRole("radio").first().boundingBox())!.y)
-  await expect(page.getByText("recommended")).toHaveCount(1)
+  await expect(page.getByTestId("mark")).toHaveText(["taken without an answer"])
   await noSidewaysOverflow(page)
   await page.getByRole("radio", { name: /^Green/ }).click()
   await page.getByRole("button", { name: "Save answer" }).click()
@@ -72,6 +73,7 @@ test("what was taken is said only after a read of the answers that was made afte
   await page.evaluate(() => dispatchEvent(new Event("focus")))
   await expect(short(page, COLOUR)).toHaveText("Taken after 2030-01-05: Blue")
   await row(page, COLOUR).getByRole("link").click()
+  await expect(page.getByTestId("question-view")).toBeVisible()
   await expect(sentence).toHaveText("No answer came by 2030-01-05, so this was taken: Blue. You can still change it.")
 })
 
@@ -90,5 +92,5 @@ test("a clock 40 seconds fast does not say too early what was taken", async ({ a
 
 test("the reason for no default stands there too", async ({ app, page }) => {
   await app.open("#/questions/harbour:Q-DAYS")
-  await expect(page.getByTestId("otherwise")).toHaveText("Without your answer this waits: the tides decide.")
+  await expect(page.getByTestId("otherwise")).toHaveText("Without your answer: the tides decide.")
 })

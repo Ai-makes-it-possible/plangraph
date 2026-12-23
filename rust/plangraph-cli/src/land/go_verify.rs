@@ -329,8 +329,9 @@ fn verify_with_approval(e: &Evidence, pins: &Pins, mode: ApprovalMode) -> Vec<Re
         out.push(no(
             "migration_missing",
             format!(
-                "keeper schema rises {} -> {}: the GO for this head needs `MIGRATION {}`, and the deploy is `plangraph keeper-restart`, not a plain restart",
-                schema.base, schema.head, schema.head
+                "keeper schema rises {} -> {}: the GO for this head needs `MIGRATION {}`, and the deploy is `{}`, never a plain restart",
+                schema.base, schema.head, schema.head,
+                super::keeper_schema::restart_command(schema.head)
             ),
         ));
     }
