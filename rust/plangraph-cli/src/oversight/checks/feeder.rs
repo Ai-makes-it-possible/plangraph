@@ -160,16 +160,17 @@ fn result(signals: Vec<Signal>, cursor: Cursor, complete: bool) -> Result<Observ
 }
 
 fn read_events(ctx: &Context<'_>, path: &Path, cursor: &mut Cursor) -> Result<Vec<Value>, String> {
-    let Some(current) = ctx.probe.file_chunk(path, cursor.identity, cursor.offset)? else {
+    let chunk = |path: &Path| {
+        let read = ctx.probe.file_chunk(path, cursor.identity, cursor.offset);
+        read.map_err(|error| error.to_string())
+    };
+    let Some(current) = chunk(path)? else {
         return Ok(vec![]);
     };
     let mut rows = Vec::new();
     if cursor.identity.is_some_and(|id| id != current.meta.id) {
         let rotated = path.with_file_name("events.jsonl.1");
-        if let Some(old) = ctx
-            .probe
-            .file_chunk(&rotated, cursor.identity, cursor.offset)?
-        {
+        if let Some(old) = chunk(&rotated)? {
             if Some(old.meta.id) == cursor.identity {
                 let mut old_offset = cursor.offset;
                 read_rows(

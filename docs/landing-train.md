@@ -126,6 +126,8 @@ Postgres schema, the GO carries `MIGRATION <version>` and the matching
 `keeper-restart --deployment-state --apply`. The schema reader checks the
 pinned legacy registry and the native migration source.
 
+Joined regression, replay and entry selector commands run at [build priority](operations/run-priority.md).
+
 The WSL cache guard system family also requires a root-owned, non-symlink
 executable without group or other write permission and a positive memory floor.
 Its service and timer names select the same read-only prerequisite check. The
@@ -308,6 +310,9 @@ including timeouts, so replay uses Cargo's package and target identity.
 A cancelled or pending rerun leaves a preceding failed attempt in force.
 If an attempt failed before any job failed, replay records that attempt with
 an empty job list and checks earlier attempts for unresolved failures.
+
+The GraphQL read of the shared `gh` client (`ci_watch/github.rs`), which `plangraph pull-requests` uses, keeps an
+answer that carries `errors` although `gh` exits non-zero for it.
 
 For Windows replay set `PLANGRAPH_CI_WINDOWS_HOST` to a native Windows registry
 host with Plangraph and Rust installed. An unidentified failure refuses

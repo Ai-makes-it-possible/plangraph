@@ -12,6 +12,11 @@ path takes the shared request lock briefly for each read on the writer's connect
 With request timing enabled and valid clock samples, a completed authenticated poll
 emits one `request_timing` record with `verb=messages` and the authenticated principal.
 
+## Owner answers and project order
+
+The owner's saves from the web page are keeper messages of the principal `owner-web`. Read them with
+`plangraph owner answers` and `plangraph owner order`; see [owner web](owner-web.md).
+
 ## Registered deployment hosts
 
 Keeper resolves `Deploy-Hosts:` against the host-sync roster. If the line
@@ -51,6 +56,10 @@ without a gap leaves no event). Decision ids carry the DECISION cell of their ro
 ISO datetime (entries at or after it, UTC). The text is a pure function of the events: header
 `changelog since X | head #N | M entries`, `## YYYY-MM-DD` groups, `HH:MMZ #seq type key | title | detail` lines, a
 `totals:` line (`no changes` when empty). Freezing the result into CHANGELOG.md is a manual step.
+
+## Live page incident
+
+The installed `plangraph live-page follow` command records an incident on `plangraph:PH-UI-STABLE` when the render head stays behind main or a fetch or Git failure prevents a fresh comparison for more than 24 hours. `PLANGRAPH_ALARM_ITEM` can override the incident item. See the [live-page deployment](../deploy/README.md#live-page).
 
 ## Plan metadata audit (PG-AUDIT-META, D-1012/D-1013)
 
@@ -132,6 +141,8 @@ writes. The client saves a fresh invocation ID and one file per write before sen
 `PG_OUTBOX` to the run's original JSONL path to use the adjacent `.d` directory and import
 its entries in order. With no override, the client uses its local state directory and a queue
 bound to the run credential.
+
+The `plangraph` verbs that build or test (`fast-checks`, `ci`, `affected-test-run`, `test-vacuity`) lower themselves to [build priority](operations/run-priority.md); keeper verbs keep the caller's.
 
 `pg replay` resumes the same queue with the original run credential. The keeper authenticates
 before reading request bodies. A verified revoked run credential only permits exact receipt
@@ -485,6 +496,10 @@ first-parent commits on main. Its membership report keeps the merged PR's
 original head and landed commit separately. A single-parent landing requires
 a forge-proved single-commit PR to attribute that commit to the PR.
 
+`plangraph pull-requests [--json] [--out PATH]` lists every open pull request with the one reason it waits for, and
+`plangraph-pull-requests.timer` writes that list every two minutes. It changes no Keeper state; see the
+[spec](specs/WEB-DATA-PULL-REQUESTS-WAIT-REASON.md).
+
 Keeper counts a landing for an item when a contributing commit carries the item's
 own `Plan-Item` trailer and changes a path outside `docs/specs/`, `changelog.d/` and
 the direct `.map` files in `docs-map.d/`. A deletion qualifies. In a merged PR,
@@ -591,6 +606,58 @@ deployment disposition. The same launcher uses explicit deployed edges in
 offline ready, blocked, critical, alerts and digest reads. For local administration,
 `plangraph keeper-policy client --config FILE admin export DIR` and the
 corresponding `admin import` preserve deployed edges in YAML.
+
+## Feeder start budget
+
+`serve-merge-refresh` also serves `/v1/feeder_backoff`, the shared count of
+feeder starts per item. Its records are Keeper journal events of the frozen
+`apply_revoked` ledger type, keyed to the item and tagged in the payload as
+`kind` `feeder_reserved`, `feeder_dispatched`, `feeder_settled`, `feeder_stopped`
+or `feeder_released`. The count therefore holds across hosts, restarts, released
+claims and item epochs. It needs no schema change, and the offline `admin verify`
+command accepts the records. A journal event whose type is itself `feeder_*` is
+an unreleased form: a request that would read it is refused and names the type.
+
+- An item gets at most two starts in any rolling hour. An attempt settled as
+  `capacity` uses no start.
+- Failed starts in a row delay the next one by 10, 30 and 90 minutes, measured
+  from the recorded outcome. The third stops the item and appends one
+  `incident_appended` event to it, also when the item is done or cancelled by
+  then. A success resets the streak.
+- A changed item definition (title, description, done criteria, dependencies or
+  card) or a new revision of its spec packet on the project's main ref opens a new
+  streak. The starts of the last hour still count.
+- A reservation without a recorded outcome holds the item as
+  `feeder_attempt_unresolved`.
+- The spec packets are read by their three file names. Each project repository's
+  ref is resolved to one commit, every file is read from that commit with
+  `git cat-file --batch-check`, and all of a request's reads share one deadline of
+  5 seconds. A reservation records the digest with its commit; only the digest is
+  compared, so a moved ref with the same files releases nothing.
+- A read of the projection holds the items of a repository that gave no answer as
+  `feeder_spec_unavailable` (held, spec not readable), shows their history under
+  the last packet a reservation read, and answers the other projects. A `reserve`,
+  `release` of a stop or `settle` that needs that repository fails.
+
+`GET /v1/feeder_backoff?fmt=json&project=plangraph` is read-only. It returns the
+limits and, per unfinished item with history, the count, streak, stop identity,
+next eligible time and unresolved attempts.
+
+`POST /v1/feeder_backoff` takes `op` `reserve`, `dispatch`, `settle` or
+`release`. `reserve` and `dispatch` come from the `l1` or `worker` principal that
+holds the claims, and `dispatch` names every member of the reservation. `settle`
+comes from the principal that reserved the attempt, also after its claim is gone.
+`success` needs a dispatch. An `abandoned` settlement may be `capacity` or
+`failure`: the feeder decides from its stored state, and without a stored state it
+is `capacity`. `reserve` and `dispatch` refuse control characters and backslashes
+in `attempt`, `host` and `status`.
+`release` comes from the router. It names `key`, a decision `reference` and
+either the current `stop`, or an unresolved `attempt` with `proof` that it started
+nothing and an item that is no longer claimed:
+
+```json
+{"op":"release","key":"plangraph:EXAMPLE","stop":"<stop from the read>","reference":"D-1"}
+```
 
 ## Split-review receipt read-back
 

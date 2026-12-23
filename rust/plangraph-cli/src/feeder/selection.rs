@@ -1,6 +1,9 @@
 use super::*;
 use std::collections::BTreeSet;
 
+mod prerequisites;
+pub(super) use prerequisites::Prerequisites;
+
 /// Current keeper folds unknown create fields into `note` as `name: JSON/value`.
 /// Decode only explicit metadata labels; never infer scope or PRs from prose.
 pub fn decode_task(v: &Value) -> Result<Task, String> {
@@ -93,6 +96,16 @@ pub fn prepare_ready(ready: &Value) -> Result<(Value, Vec<Value>), String> {
             }
         });
     Ok((prepared, skipped))
+}
+
+/// Reject blocked work using the same snapshot for every candidate in this pass.
+pub(super) fn prepare_prerequisites(
+    ready: &mut Value,
+    snapshot: &Value,
+    project: &str,
+) -> Result<Vec<Value>, String> {
+    validate_ready(ready)?;
+    Ok(Prerequisites::read(snapshot)?.filter(ready, project))
 }
 /// Resolve the same item family for batching and fleet attempt history.
 pub(super) fn family(key: &str) -> String {

@@ -1,0 +1,2 @@
+- **PG-PROJECT-PRIORITY:** The owner orders the projects in the project list: "Change order" opens an edit mode with a handle and "Up" and "Down", and "Save", "Cancel" and "Undo" store the order through the service at `/next/api` under his login. "Saved" appears only once the service has confirmed it; a newer order is shown before he can replace it. The browser no longer keeps an order of its own.
+- **PG-PROJECT-PRIORITY:** The router and spawn skills name `plangraph owner order` as the source of the project order.

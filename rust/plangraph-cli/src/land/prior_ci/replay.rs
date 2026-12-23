@@ -310,6 +310,7 @@ fn execute(
         };
         crate::fast_checks::replay::scrub_test_env(&mut command);
         command.current_dir(cwd);
+        pg_worker_core::priority::apply(&mut command, pg_worker_core::priority::Class::BUILD);
         let output = capture(&mut command, BUDGET).map_err(|error| error.to_string())?;
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);

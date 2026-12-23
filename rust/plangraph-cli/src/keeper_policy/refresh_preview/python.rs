@@ -8,6 +8,7 @@ mod daemon;
 mod delivery;
 pub(super) mod deployment;
 mod deployment_graph;
+pub(super) mod feeder_backoff;
 mod frozen_apply;
 #[cfg(test)]
 pub(super) mod frozen_apply_tests;

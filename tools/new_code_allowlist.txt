@@ -6,7 +6,7 @@ tests/test_spawner_run_worktree.py | RUN-WORKTREE regression coverage (D-5062), 
 tests/test_*.py | Regression tests for existing Python modules
 tools/check_new_code_lang.py | D-4691 gate script, thin
 tests/**/test_*.py | Regression tests at any depth (D-4691: tests allowed)
-src/plangraph/web/*.js | browser UI glue (D-4808, D-4811)
+src/plangraph/web/*.js | browser UI glue (D-4808, D-4811, D-7473)
 configuration/opencode/plugins/**/*.mjs | OpenCode plugin byte copy from AutoOS (interim, D-4844)
 tools/hooks/context_compaction.py | interim carry of the AutoOS context guard (D-5673), retired by SU-HOOK-CTXGUARD
 tests/**/_*.py | test-only helper modules imported by tests/**/test_*.py (D-4821, D-4870)
@@ -54,3 +54,8 @@ tools/autoos_gateway_key.py | OMNIROUTE-HOME move of existing AutoOS code (b778a
 tools/keys_file.py | OMNIROUTE-HOME move of existing AutoOS code (b778a652), operator 2026-12-10 (D-7201)
 tools/registry_loader.py | OMNIROUTE-HOME move of existing AutoOS code (b778a652), operator 2026-12-10 (D-7201)
 tests/omniroute/_apply_node_sandbox.sh | OMNIROUTE-HOME test helper for the existing apply.sh node path (146bcb1e), operator 2026-12-10 (D-7201)
+ui/src/**/*.ts | new web interface in TypeScript and React (D-7467)
+ui/src/**/*.tsx | new web interface in TypeScript and React (D-7467)
+ui/tests/**/*.ts | new web interface in TypeScript and React (D-7467)
+ui/vite.config.ts | new web interface in TypeScript and React (D-7467)
+ui/playwright.config.ts | new web interface in TypeScript and React (D-7467)

@@ -23,19 +23,25 @@ impl Deadlines {
 pub(super) fn deadlines() -> Option<Deadlines> {
     DEADLINES.get()
 }
+/// Bound pre-admission Keeper reads and the start of each batch by the same policy instant.
 pub(super) fn work_deadline() -> Option<Instant> {
     deadlines().map(|d| d.work)
 }
+/// Bound other discovery and bookkeeping by the service safety window.
+pub(super) fn source_deadline() -> Option<Instant> {
+    deadlines().map(|d| d.hard)
+}
 #[derive(Debug)]
-pub(super) struct WorkExpired;
-impl From<WorkExpired> for String {
-    fn from(_: WorkExpired) -> Self {
+pub(super) struct SourceExpired;
+impl From<SourceExpired> for String {
+    fn from(_: SourceExpired) -> Self {
         DEADLINE.into()
     }
 }
-pub(super) fn check_work() -> Result<(), WorkExpired> {
-    if work_deadline().is_some_and(|end| Instant::now() >= end) {
-        Err(WorkExpired)
+/// Reject incomplete discovery once its safety window expires.
+pub(super) fn check_source() -> Result<(), SourceExpired> {
+    if source_deadline().is_some_and(|end| Instant::now() >= end) {
+        Err(SourceExpired)
     } else {
         Ok(())
     }

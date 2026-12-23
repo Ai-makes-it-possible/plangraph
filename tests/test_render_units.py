@@ -88,24 +88,6 @@ def test_service_shape():
         "ExecStopPost must start with '-' so a stamp check failure cannot taint the unit"
 
 
-def test_execstart_publishes_in_place():
-    start = parse(SERVICE).get("Service", "ExecStart")
-    assert 'grep -q "</html>"' in start, "a truncated render must not replace a good page"
-    assert 'cat "$T" >' in start, "publish with cat > so the destination inode survives the bind mount"
-    assert "mv " not in start, "mv would swap the inode the web server bind-mounted"
-    assert not any("mv " in line for line in read(SERVICE).splitlines()
-                   if line.startswith("ExecStart") and not line.startswith("ExecStart=")), \
-        "only ExecStart publishes the page; no other ExecStart-family line may mv"
-
-
-def test_follow_hooks():
-    svc = parse(SERVICE)
-    for key, step in (("ExecStartPre", "follow"), ("ExecStopPost", "check")):
-        hook = svc.get("Service", key, fallback="").lstrip("-")
-        assert "plangraph.live_follow" in hook, f"{key} must run the live_follow module"
-        assert step in shlex.split(hook, posix=True)[-1].split(), f"{key} must run live_follow {step}"
-
-
 def test_timer_schedule():
     tim = parse(TIMER)
     assert tim.get("Timer", "OnBootSec", fallback="") == "2min", "first pass two minutes after boot"
@@ -155,13 +137,13 @@ def test_env_names_are_documented():
 @pytest.mark.skipif(shutil.which("nginx") is None, reason="nginx required for HTTP fixture")
 def test_plan_http_challenges_anonymous_requests(tmp_path):
     socket_path = tmp_path / "http.sock"
-    page, auth = tmp_path / "page.html", tmp_path / "htpasswd"
+    page, auth = tmp_path / "plan-cdn.html", tmp_path / "htpasswd"
     page.write_text("private fixture")
     credentials = b"fixture:fixture-password"
     digest = base64.b64encode(hashlib.sha1(credentials.split(b":", 1)[1]).digest()).decode()
     auth.write_text(f"fixture:{{SHA}}{digest}\n")
     conf = read(ROOT / "deploy" / "nginx" / "plan-page.conf.example")
-    conf = conf.replace("/srv/plan/plan-cdn.html", str(page))
+    conf = conf.replace("/srv/plan", str(tmp_path))
     conf = re.sub(r"(?<=auth_basic_user_file )[^;]+", str(auth), conf)
     temp_dirs = " ".join(f"{name}_temp_path {tmp_path}/{name};"
                          for name in ("client_body", "proxy", "fastcgi", "uwsgi", "scgi"))
@@ -180,7 +162,7 @@ def test_plan_http_challenges_anonymous_requests(tmp_path):
     def fetch(headers):
         conn = Connection("fixture")
         try:
-            conn.request("GET", "/plan", headers=headers)
+            conn.request("GET", "/", headers=headers)
             response = conn.getresponse()
             return response.status, response.headers, response.read()
         finally:

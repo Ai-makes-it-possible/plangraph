@@ -1,5 +1,8 @@
 # Rust host tools: disk hygiene
 
+See the [feeder placement report](feeder-decision-evidence.md#placement-report)
+and [attended shadow comparison](operations/oversight-inbox.md#feeder-shadow).
+
 The disk hygiene integration tests use temporary cleanup roots, a fixture process
 reader, and bounded subprocesses. The Cargo fixture signals readiness after
 naming its process leader and opening its build output. The fixture reader uses
@@ -447,7 +450,7 @@ After merge, install the matching spawner and `pg-host-readiness` binaries on
 the three hosts and ensure noninteractive SSH can find them. Configure the
 registry on each host so `self` names that host. `host-sync --install-release`
 refreshes both projections and installs role-scoped user units during release
-activation. `host-sync --check-release` verifies and reports manifest unit
+activation. It installs the `plangraph` binary used by the live-page gate and publisher. `host-sync --check-release` reports manifest unit
 members and explicit unit copies. After a registry-only edit,
 run `python3 -m plangraph.fleet_sync genconfig write` to refresh them immediately.
 Host sync, Oversight, and the flow snapshot share the deploy role resolver.
@@ -585,6 +588,11 @@ policy is queued for native recheck on its owning worker. Without a local
 owner, the finding links to a durable review request for manual dispatch.
 A green PR remains pending while the forge computes mergeability.
 
+`plangraph pull-requests` reads acceptance receipts with the code of the `pr.ready` check. It also reads the approval
+files `approval-<sha>.txt` in the folder `reviews` of the common Git directory. An unreadable record does not end it.
+`oversight/timers.toml` lists `plangraph-pull-requests.timer`,
+so `timer.failed` and `timer.late` cover it.
+
 The legacy `alpha.intake` check reports writer heads that have waited 15 minutes outside alpha,
 merge conflicts immediately, and red joined checks. Malformed rows make the
 observation incomplete while valid rows still produce findings. The feeder check reports writer places
@@ -605,6 +613,9 @@ finished wait exceeds ten minutes, or the last hour's wait time exceeds build
 time. For long active waits it includes the waiting runs, lock holders and
 available local CPU, RAM and disk readings. Queue reads expire inactive
 records after seven days and preserve usable samples alongside unreadable rows.
+
+The `run.priority` oversight check lists processes of running runs above agent priority
+([run priority](operations/run-priority.md)).
 
 The scheduled oversight observer runs independently of the Keeper service
 check. Friction sources have independent deadlines and an unreadable source
@@ -709,6 +720,12 @@ the drive policies, and the configured writer cap. An eligible build drive
 also supplies the default Cargo target. Host sync preserves other assignments
 and verifies the environment of any active service it restarts.
 
+Worktree drive admission reads `PLANGRAPH_WORKTREE_MOUNTS`,
+`PLANGRAPH_WORKTREE_DRIVE_POLICY`, `PLANGRAPH_WORKTREE_MOUNT_SELECTION` and
+`PLANGRAPH_DISK_MIN_FREE_PERCENT`. The agent inventory's unit and an SSH
+session do not carry them. A collector with none of them reads these names, and
+no other, from `systemctl --user show-environment`.
+
 `plangraph host-profile drift PROFILE` checks the generated files, active
 services, and drive floors. A missing WSL mount finding names its logon task.
 Host sync records these findings in the oversight inbox so each distinct drift
@@ -743,6 +760,9 @@ contention. A timeout leaves the previous findings intact and reports the inbox
 error alongside the original release outcome.
 
 See the [host release runbook](../deploy/systemd/README.md#host-release-binaries).
+
+On Unix, the released `plangraph` binary includes `plangraph owner serve`, built with `hyper`,
+`hyper-util` and `http-body-util`; see [owner web](owner-web.md).
 
 ## Writer PostgreSQL test readiness
 

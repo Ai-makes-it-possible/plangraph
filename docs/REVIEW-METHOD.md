@@ -4,7 +4,7 @@ A seat without a parseable verdict supplies no approval. Transport resets get
 three bounded retries before recovery tries an unattempted admitted leg.
 Recovery defers MiMo Pro until the other eligible legs have been tried,
 including when the route lists MiMo Pro before those legs. A review with no
-valid answers reports `NOREVIEW`.
+valid answers reports `NOREVIEW`. Review seats start at [agent priority](operations/run-priority.md).
 
 Review policy lives in `plangraph.settings`, never in the keeper database.
 Defaults: `mode = "batch"`, seats `{standard: 1, high: 2}`,
@@ -222,6 +222,9 @@ Review each pull request to main before it enters the GitHub merge queue. Re-rev
 only the diff from the last reviewed head to the new head. A stored pass counts for
 unchanged reviewed blobs, including after a main-only merge or a `.docs-map` union.
 Follow the [landing rules](../AGENTS.md#branches-and-landing) for review coverage.
+
+`plangraph pull-requests` reads the same stored records to tell whether a pull request waits for a review or for an
+open finding; its [spec](specs/WEB-DATA-PULL-REQUESTS-WAIT-REASON.md) holds the rules of both.
 
 ### Legacy train review receipts
 

@@ -59,6 +59,7 @@ unverified host.
 | pg-throughput-ready.service + .timer | Read live Keeper readiness every minute for the [throughput report](../../docs/throughput-telemetry.md) | keeper host |
 | pg-five-numbers.service + .timer | Publish the [weekly landing metrics](../../docs/weekly-five-numbers.md) to telemetry and the evidence directory on Mondays | keeper host |
 | pg-lane-cleanup.service + .timer | daily `plangraph lane-cleanup --apply` (delete merged, in-main-by-patch and recorded-superseded `lane/*` heads) and `close-probes`; needs `lane-cleanup.env` (`PG_GH_REPO`, `PG_LANE_STATE`, `PG_LANE_DELETE_REMOTE`) and the land App remote; see [lane lifetime](../../docs/lane-lifetime.md) | land host |
+| pg-owner-web.service | `plangraph owner serve`, the owner's write path of the web page. Not activated yet; see [owner web](../../docs/owner-web.md). Needs `~/.config/plangraph/owner-web.toml` (template `owner-web.toml.example`). | keeper host |
 | plangraph-keeper.service | Persistent daemon launched by `plangraph keeper-policy serve-merge-refresh`. Set `PG_KEEPER_PYTHON` for a matching virtualenv. The [Keeper deployment smoke](keeper-deploy.md) checks the new invocation's startup record. | keeper host |
 | pg-keeper-backup.service + .timer | daily keeper schema dump (newest 14 verified kept, ledger, restore test); see [keeper backup](../../docs/keeper-backup.md); needs `~/.config/plangraph/keeper-backup.env` (mode 0600, template `keeper-backup.env.example`) | keeper host |
 | plangraph-projector.service | continuous projector run loop (30 s poll): attempts reach the keeper | keeper host |
@@ -66,6 +67,8 @@ unverified host.
 | plangraph-projector-reconcile.timer | nightly timer (03:30) starting the reconcile service | keeper host |
 | plangraph-oversight-check.service + .timer | Keeper digest and `projector_alarms` every 30 min, after host oversight | keeper host |
 | pg-oversight.service + .timer | Host findings and inbox heartbeat every minute | hosts with the timer installed |
+| plangraph-agents-view.service + .timer | every 5 min the running agents of this host and, over SSH (`overflow-hosts.json`), of the other hosts, into `~/.local/state/plangraph/agents-view.json`; a silent host keeps its last rows marked with `collected_at` and `stale`. The unit restricts socket families, not addresses | keeper host |
+| plangraph-pull-requests.service + .timer | every 2 min `plangraph pull-requests` writes `$PLANGRAPH_OUT/pull-requests.json`: every open pull request with the one reason it waits for; reads `render.env`, whose read-only token needs pull request, commit status, check and merge queue read access | keeper host |
 | plangraph-quota-alarms.service + .timer | quota 50/75/90 % alarms from the gateway quota_snapshots to routing every 15 min (read-only; require `QUOTA_SNAPSHOT_DB` in `~/.config/plangraph/quota-alarms.env` to a read-only mount or copy of the gateway sqlite so no docker group is needed; the service fails if this setting is missing; `systemctl --user enable --now plangraph-quota-alarms.timer` on the gateway host after copying both files) | gateway host |
 | plangraph-review-probe.service + .timer | probe every routed review leg in catalog rank order with a tiny OK prompt every 15 min (31 min maximum per run), booking down legs that fail and emitting a one-time `missing_manage_key` alert via `pg-spawnd check-manage-key` | spawner host |
 | plangraph-render.service | one tick: follow the gated head, render the static page, check the stamp | render host |
@@ -73,7 +76,7 @@ unverified host.
 | pg-wsl-cache-guard.service + .timer | sample Windows free physical memory every three minutes and reclaim WSL page cache below the configured floor | WSL worker, system units |
 | render.env.example | environment template for plangraph-render.service (paths, not secrets) | render host |
 | plangraph-render.service.d/kg.conf.example | drop-in example: knowledge-graph sidecar endpoints | render host |
-| plangraph-render.service.d/live-tree.conf.example | drop-in example: override the live tree location | render host |
+| plangraph-render.service.d/live-tree.conf.example | drop-in example with the live tree path set in `render.env` | render host |
 
 ## 2. Install (keeper host)
 
@@ -371,7 +374,7 @@ form in the settings so host sync can resolve the path without executing the hoo
 After fast-forwarding the main checkout, run `host-sync --install-release REPO`
 with the host's shared `CARGO_TARGET_DIR` in the environment. If activation
 fails while refreshing the registry projections, the release install log
-includes the [registry field diagnostic](../../docs/fleet-sync.md).
+includes the [registry field diagnostic](../../docs/fleet-sync.md). The local release build runs at [build priority](../../docs/operations/run-priority.md).
 On the first
 rollout, build the entry point with
 `cargo build --manifest-path REPO/rust/Cargo.toml --release -p plangraph-cli --bin host-sync`.
@@ -518,26 +521,19 @@ See [Keeper deployment](keeper-deploy.md) for the guarded restart, registry,
 smoke checks, and recovery when the candidate Keeper is unavailable. The smoke
 success message goes to stderr so the train receives the invocation ID on stdout.
 
-## Switching a feeder from shadow to live
+## Feeder dry-only hold
 
-Scheduled ticks run `plangraph feed --once --dry-run --record-shadow --live-facts` to
-record placement decisions. Use the shadow report to review placements and host coverage.
-After a healthy readback and rollout approval, add this user service drop-in
-to switch the existing timer to live ticks.
+Scheduled ticks run `plangraph feed --once --dry-run --record-shadow --live-facts`.
+Check the effective `ExecStart` with `systemctl --user cat pg-feeder.service`.
+Remove any override that replaces it with a launching invocation and reload the
+user manager with `systemctl --user daemon-reload`. The public command rejects
+launching invocations with `production_dry_only` before it records a tick.
+Enabling live launch requires a separate approved release.
 
-```ini
-[Service]
-ExecStart=
-ExecStart=%h/.local/bin/plangraph feed --once --live-facts
-```
-
-Run `systemctl --user daemon-reload` to apply the drop-in for the next tick.
 While `feeder.off` is present, host sync installs the dry-run feeder files and
 keeps the timer stopped and disabled. The release receipt and deployment scan
-report `owner_hold` after the timer is inactive and disabled. To restore
-scheduled shadow decisions, remove the drop-in and reload the user manager.
-If the hold is present, scheduled ticks resume after the owner lifts it and
-host sync enables and starts the timer.
+report `owner_hold` after the timer is inactive and disabled. When the owner
+lifts the switch, host sync can enable scheduled dry observations.
 
 Keep both merge-close timers inactive and the merge-close marker present while
 rehearsing or installing the additive Keeper deployment schema. See the

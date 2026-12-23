@@ -1,8 +1,14 @@
 #![cfg(target_os = "linux")]
 
+#[path = "feeder_safety/deadline.rs"]
+mod deadline;
 mod feeder_safety_support;
+#[path = "feeder_safety/placement.rs"]
+mod placement;
 
-use feeder_safety_support::{Feeder, CONFIG, FIXED_FACTS, JOURNAL, MARKER, RECEIPT, STATE};
+use feeder_safety_support::{
+    mechanical_args, tick_row, Feeder, CONFIG, FIXED_FACTS, JOURNAL, MARKER, RECEIPT, STATE,
+};
 use serde_json::{json, Value};
 use std::fs;
 use std::io::ErrorKind;
@@ -10,6 +16,69 @@ use std::os::unix::fs::symlink;
 use std::process::Command;
 
 const REVIEWS: &str = ".local/share/plangraph/handoffs/plan-order/reviews";
+
+/// Placement reporting reads the normal journal and counts the actual execution host.
+#[test]
+fn placement_report_reads_the_existing_feeder_journal() {
+    let feeder = Feeder::new("fixture-local");
+    let start = json!({"decision":"spawned","run":{"run_id":"run-fixture","placement_host":"fixture-winner"},
+        "placement":{"winner":"fixture-winner","candidates":{"fixture-winner":{"rank":1}}}});
+    let event =
+        json!({"at":chrono::Utc::now().to_rfc3339(),"host":"fixture-local","started":[start]});
+    let bytes = format!("{{torn\n{event}\n{{}}\n");
+    feeder.write(JOURNAL, &bytes);
+    let output = feeder
+        .command()
+        .args(["feed", "placement-report", "--hours", "24"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let row = tick_row(&output);
+    assert_eq!(row["hosts"]["fixture-winner"]["count"], 1);
+    assert_eq!(row["skipped_lines"], 2);
+    assert_eq!(
+        row["hosts"]["fixture-winner"]["starts"][0]["placement"],
+        start["placement"]
+    );
+    assert_eq!(fs::read_to_string(feeder.at(JOURNAL)).unwrap(), bytes);
+    assert!(!feeder.at("claims").exists());
+}
+
+/// A scheduled source failure gets an unavailable observation, and production cannot launch.
+#[test]
+fn a_scheduled_policy_failure_is_recorded_without_mutation() {
+    let feeder = Feeder::new("fixture-writer");
+    feeder.write(MARKER, "");
+    feeder.write("malformed.toml", "[");
+    let (exit, row) = feeder.feed(
+        "",
+        &[
+            "--dry-run",
+            "--record-shadow",
+            "--live-facts",
+            "--policy",
+            "malformed.toml",
+        ],
+    );
+    assert_eq!(exit, 2, "{row}");
+    let saved = feeder.at(STATE).join("shadow.json");
+    let shadow: Value = serde_json::from_slice(&fs::read(&saved).unwrap()).unwrap();
+    assert_eq!(shadow[0]["outcome"], "unavailable");
+    assert_eq!(shadow[0]["reason_code"], "policy_invalid");
+
+    fs::remove_file(feeder.at(MARKER)).unwrap();
+    let out = feeder.feed_command().arg("--live-facts").output().unwrap();
+    let row = tick_row(&out);
+    assert!(!out.status.success(), "{row}");
+    assert_eq!(row["reason"], "production_dry_only");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&fs::read(saved).unwrap()).unwrap(),
+        shadow
+    );
+    for file in ["claims", "releases", "spawns", REVIEWS] {
+        assert!(!feeder.at(file).exists(), "{file}");
+    }
+}
 
 /// The installed shadow path evaluates the hold without modifying writer state.
 #[test]
@@ -54,24 +123,27 @@ fn assert_policy_error_host(env_host: Option<&str>, registry: Option<&str>, expe
         fs::create_dir_all(home.path().join(CONFIG)).unwrap();
         fs::write(home.path().join(CONFIG).join("hosts.json"), registry).unwrap();
     }
-    let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
+    let mut command = Command::new(std::env::current_exe().unwrap());
     command
         .env_clear()
         .env("HOME", home.path())
-        .current_dir(home.path())
-        .args(["feed", "--once", "--policy", "missing.toml"]);
+        .current_dir(home.path());
+    mechanical_args(&mut command, &["--once", "--policy", "missing.toml"]);
     if let Some(host) = env_host {
         command.env("PLANGRAPH_HOST_NAME", host);
     }
     let output = command.output().unwrap();
     assert_eq!(output.status.code(), Some(2), "{output:?}");
-    let row: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let row = tick_row(&output);
     assert_eq!(row["decision"], "refused", "{row}");
     assert_eq!(row["error"], true, "{row}");
     assert_eq!(row["reason"], "policy unreadable", "{row}");
     assert_eq!(row["finding"], "no_progress", "{row}");
     assert_eq!(row["host"], expected, "{row}");
-    assert_eq!(fs::read(home.path().join(JOURNAL)).unwrap(), output.stdout);
+    assert_eq!(
+        fs::read_to_string(home.path().join(JOURNAL)).unwrap(),
+        format!("{row}\n")
+    );
 }
 
 #[test]
@@ -107,12 +179,11 @@ fn blank_env_host_uses_registry_self_for_fixed_and_live_facts() {
         );
         feeder.write("ready.json", r#"{"items":[]}"#);
         let output = feeder
-            .feed_command()
+            .mechanical_command(options)
             .env("PLANGRAPH_HOST_NAME", " \t ")
-            .args(options)
             .output()
             .unwrap();
-        let row: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let row = tick_row(&output);
         assert!(output.status.success(), "{options:?}: {row}");
         assert_eq!(row["decision"], "idle", "{row}");
         assert_eq!(row["host"], "fixture-registry", "{row}");
@@ -129,12 +200,11 @@ fn blank_fact_host_is_recorded_as_unknown() {
     facts["host"] = json!(" \t ");
     feeder.write("facts.json", facts.to_string());
     let output = feeder
-        .feed_command()
+        .mechanical_command(FIXED_FACTS)
         .env_remove("PLANGRAPH_HOST_NAME")
-        .args(FIXED_FACTS)
         .output()
         .unwrap();
-    let row: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let row = tick_row(&output);
     assert_eq!(row["host"], "unknown", "{row}");
     assert_eq!(feeder.rows(JOURNAL), [row]);
 }

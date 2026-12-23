@@ -121,12 +121,58 @@ pub(super) fn observe_in_repository(
 ) -> Result<(Vec<Waiting>, Option<String>), String> {
     let mut gh = Gh { repo: slug.into() };
     let pulls = gh.pages("pulls?state=open&per_page=100", None)?;
-    let mut receipts = receipts(&home.join(".local/state/plangraph/runs"), slug, &pulls)?;
-    for pull in &pulls {
+    let (receipts, uncounted) = accepted_receipts(
+        home,
+        slug,
+        &pulls,
+        accept_dir,
+        single,
+        &mut |_, _, error| Err(error),
+    )?;
+    let frozen = crate::land::delivery::heads(repo)?;
+    project(
+        repo,
+        slug,
+        &mut gh,
+        pulls,
+        Projection {
+            receipts,
+            uncounted: &uncounted,
+            frozen: &frozen,
+        },
+        now,
+    )
+}
+
+/// Told of a receipt that cannot be used: its file, the head it names when that is readable, and
+/// why. An error stops the reading.
+pub(crate) type Broken<'a> = dyn FnMut(&Path, Option<&str>, String) -> Result<(), String> + 'a;
+
+/// Exact-head ACCEPT receipts, and those among their heads that the accept gate no longer counts.
+fn accepted_receipts(
+    home: &Path,
+    slug: &str,
+    pulls: &[Value],
+    accept_dir: Option<&Path>,
+    single: Option<&str>,
+    broken: &mut Broken<'_>,
+) -> Result<(BTreeMap<String, Receipt>, BTreeSet<String>), String> {
+    let mut receipts = receipts(
+        &home.join(".local/state/plangraph/runs"),
+        slug,
+        pulls,
+        broken,
+    )?;
+    for pull in pulls {
         if train_pr(pull, slug) {
             let head = pull_head(pull)?;
-            if let Some(at) = crate::land::delta::accepted_at(home, head)? {
-                add_receipt(&mut receipts, head, at, &[]);
+            match crate::land::delta::accepted_at(home, head) {
+                Ok(Some(at)) => add_receipt(&mut receipts, head, at, &[]),
+                Ok(None) => {}
+                Err(error) => {
+                    let train = home.join(".local/state/plangraph/landing/delta-acceptance");
+                    broken(&train.join(head), Some(head), error)?;
+                }
             }
         }
     }
@@ -142,19 +188,23 @@ pub(super) fn observe_in_repository(
         })
         .transpose()?
         .unwrap_or_default();
-    let frozen = crate::land::delivery::heads(repo)?;
-    project(
-        repo,
-        slug,
-        &mut gh,
-        pulls,
-        Projection {
-            receipts,
-            uncounted: &uncounted,
-            frozen: &frozen,
-        },
-        now,
-    )
+    Ok((receipts, uncounted))
+}
+
+/// The heads whose review is accepted and still counts.
+pub(crate) fn accepted_heads(
+    home: &Path,
+    slug: &str,
+    pulls: &[Value],
+    accept_dir: Option<&Path>,
+    single: Option<&str>,
+    broken: &mut Broken<'_>,
+) -> Result<BTreeSet<String>, String> {
+    let (receipts, uncounted) = accepted_receipts(home, slug, pulls, accept_dir, single, broken)?;
+    Ok(receipts
+        .into_keys()
+        .filter(|head| !uncounted.contains(head))
+        .collect())
 }
 
 /// Ask Git for just the conflict paths of the two observed commits, without touching the checkout.
@@ -243,7 +293,12 @@ fn train_pr(pr: &Value, slug: &str) -> bool {
 }
 
 /// Load exact native ACCEPT receipts scoped by a visible PR or the originating checkout's origin.
-fn receipts(root: &Path, slug: &str, pulls: &[Value]) -> Result<BTreeMap<String, Receipt>, String> {
+fn receipts(
+    root: &Path,
+    slug: &str,
+    pulls: &[Value],
+    broken: &mut Broken<'_>,
+) -> Result<BTreeMap<String, Receipt>, String> {
     if !root.is_dir() {
         return Err("acceptance record directory unavailable".into());
     }
@@ -251,8 +306,14 @@ fn receipts(root: &Path, slug: &str, pulls: &[Value]) -> Result<BTreeMap<String,
     let mut repos = BTreeMap::<PathBuf, bool>::new();
     let mut accepted = BTreeMap::new();
     for dir in entries(root, true)? {
-        let Some(row) = read_json::<Value>(&dir.join("record.json"))? else {
-            continue;
+        let path = dir.join("record.json");
+        let row = match read_json::<Value>(&path) {
+            Ok(Some(row)) => row,
+            Ok(None) => continue,
+            Err(error) => {
+                broken(&path, None, error)?;
+                continue;
+            }
         };
         for review in row["reviews"].as_array().into_iter().flatten() {
             let receipt = &review["head_acceptance"];
@@ -280,10 +341,12 @@ fn receipts(root: &Path, slug: &str, pulls: &[Value]) -> Result<BTreeMap<String,
             {
                 continue;
             }
-            let at = receipt["accepted_at"]
-                .as_f64()
-                .ok_or("acceptance receipt missing timestamp")? as i64;
-            add_receipt(&mut accepted, head, at, runs);
+            let Some(at) = receipt["accepted_at"].as_f64() else {
+                let error = "acceptance receipt missing timestamp".into();
+                broken(&path, Some(head), error)?;
+                continue;
+            };
+            add_receipt(&mut accepted, head, at as i64, runs);
             if let Some(owner) = reseat::Owner::from_record(&row, head) {
                 accepted.get_mut(head).expect("receipt inserted").recheck = Some(owner);
             }
