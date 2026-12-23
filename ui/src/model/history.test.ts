@@ -42,6 +42,17 @@ describe("T1: the history of what was the owner's", () => {
     ])
   })
 
+  test("lists no rule, whatever else holds for it", () => {
+    const rules = readPlan({
+      items: [
+        row("RULE-2", "open", { kind: "decision", answer: { text: "yes" } }),
+        row("RULE-3", "done", { ...owner, kind: "decision", answer: { text: "no" } }),
+        row("RULE-4", "open", { kind: "decision" }),
+      ],
+    }).items
+    expect(historyOf(rules, new Map([["harbour:RULE-4", saved()]]), new Map([["harbour:RULE-2", 3]]))).toEqual([])
+  })
+
   test("keeps the answer and the note as the plan holds them, and says of a task that it is one", () => {
     const past = new Map(historyOf(items(), answers, new Map()).map((each) => [each.key.split(":")[1], each]))
     expect([past.get("CHAT")!.answer, past.get("CHAT")!.decision, past.get("CHAT")!.note]).toEqual(["the green one", "D-7", null])

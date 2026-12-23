@@ -167,7 +167,7 @@ export function sections(questions: Question[], answers: Keys | undefined) {
     gone: [...(answers?.keys() ?? [])].filter((key) => !listed.has(key)),
     waiting: waits.filter((q) => !unguided(q)),
     unguided: waits.filter(unguided),
-    answered: questions.filter((q) => answers?.has(q.item.key)),
+    answered: questions.filter((q) => answers?.has(q.item.key) && !isRule(q.item)),
     later: open.filter((q) => !waitsForOwner(q.item)),
   }
 }

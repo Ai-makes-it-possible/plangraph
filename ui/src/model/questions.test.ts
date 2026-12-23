@@ -372,6 +372,13 @@ describe("what the owner has answered", () => {
     expect([...found.waiting, ...found.later]).toEqual([])
   })
 
+  test("is no rule, whatever is saved for it", () => {
+    const rules = [item("RULE-1", "open", { kind: "decision" })]
+    const saved = new Map([["alpha:RULE-1", {}]])
+    const found = sections(questionsOf(read(rules), NOW, [], saved), saved)
+    expect([found.answered, found.gone, found.waiting, found.unguided, found.later]).toEqual([[], [], [], [], []])
+  })
+
   test("a done item is not said to block anything", () => {
     const done = questionsOf(read(items), NOW, [], answers).find((q) => q.item.id === "DONE")!
     expect(done.blocked).toEqual([])

@@ -83,3 +83,28 @@ test("the history is narrowed by project, time and words, and a row opens the qu
   await expect(page.getByRole("searchbox", { name: "Search" })).toHaveValue("sheds")
   await expect(rowOf(page, "harbour:Q-COLOUR").getByRole("link")).toBeFocused()
 })
+
+test("an answer saved on the page is the answer; the plan's stands beside it only when it says something else", async ({ app, page }) => {
+  const done = (key: string, answer: string, note: string) => item("harbour", key, "done", null, [], { ...owner, kind: "question", title: key, choices, done_at: ago(1), answer: { text: answer, decision_id: "D-9" }, note })
+  const file = [done("SAME", "green.", "Green"), done("OTHER", "blue after all", "asked twice")]
+  app.files = { "plan.json": plan(file), "groups.json": { schema: 1, groups: [] } }
+  const service = new Stub()
+  service.items = file
+  const green = { options: ["green"], labels: ["Green"], text: "", login: "alex", at: ago(2), seq: 3, to: "desk", delivery: "confirmed" as const, item_changed: false }
+  service.answers = { "harbour:SAME": green, "harbour:OTHER": { ...green, seq: 4 } }
+  await service.attach(page)
+  await app.open("#/questions/history")
+  await expect(rowOf(page, "harbour:SAME")).toContainText("Your answer: Green")
+  await expect(rowOf(page, "harbour:SAME")).not.toContainText(/The plan holds|Answer:|Note of the item/)
+  await expect(rowOf(page, "harbour:OTHER")).toContainText("Your answer: Green")
+  await expect(rowOf(page, "harbour:OTHER")).toContainText("The plan holds: blue after all (D-9)")
+  await expect(rowOf(page, "harbour:OTHER")).toContainText("Note of the item: asked twice")
+  await expect(rowOf(page, "harbour:OTHER")).not.toContainText("Answer: blue")
+  const view = page.getByTestId("question-view")
+  await rowOf(page, "harbour:OTHER").getByRole("link").click()
+  await expect(view).toContainText("The plan holds: blue after all (D-9)")
+  await expect(view).not.toContainText("Answer: blue")
+  await app.open("#/questions/harbour:SAME")
+  await expect(view).toContainText("Your answer: Green")
+  await expect(view).not.toContainText(/The plan holds|Answer: green|Note of the item/)
+})

@@ -10,20 +10,25 @@ interface Props {
   planOnly?: boolean
 }
 
-/** What was answered, as far as the page and the plan hold it. */
+const bare = (text: string) => text.toLowerCase().replace(/[\s.,;:!]+/g, " ").trim()
+
+/** What was answered: what was saved on the page, and of what the plan holds only what says something else. */
 export function PastAnswer({ past, short = false, planOnly = false }: Props) {
   const { saved, unreadable, answer, decision, note } = past
+  const mine = saved ? chosenWords(saved) : null
+  const other = (text: string | null) => (text && (mine === null || bare(text) !== bare(mine)) ? text : null)
+  const [held, noted] = [other(answer), other(note)]
   return (
     <span className="flex flex-col gap-1 text-sm [overflow-wrap:anywhere]">
-      {saved && !planOnly && <span>Your answer: {chosenWords(saved)}</span>}
+      {mine !== null && !planOnly && <span>Your answer: {mine}</span>}
       {unreadable && !planOnly && <span>{UNREADABLE}</span>}
-      {answer && (
+      {held && (
         <span className={short ? "line-clamp-3" : "whitespace-pre-wrap"}>
-          Answer: {answer}
+          {saved || unreadable ? "The plan holds" : "Answer"}: {held}
           {decision && ` (${decision})`}
         </span>
       )}
-      {note && <span className={short ? "line-clamp-3" : "whitespace-pre-wrap"}>Note of the item: {note}</span>}
+      {noted && <span className={short ? "line-clamp-3" : "whitespace-pre-wrap"}>Note of the item: {noted}</span>}
       {!saved && !unreadable && !answer && !note && <span className="text-muted-foreground">The plan does not hold what was answered.</span>}
     </span>
   )

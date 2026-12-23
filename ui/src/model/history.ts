@@ -27,7 +27,7 @@ export interface Past {
 
 /** Closed and marked as the owner's, or answered in the chat and no longer asked. */
 const isPast = (item: Item) =>
-  (isClosed(item) && !isRule(item) && (item.operator || item.kind === "question" || item.kind === "operator_task")) || (item.answer !== null && !isOwners(item))
+  (isClosed(item) && (item.operator || item.kind === "question" || item.kind === "operator_task")) || (item.answer !== null && !isOwners(item))
 
 function when(item: Item | null, saved: Answer | null): Past["when"] {
   if (saved) return { label: "Answered", at: saved.at }
@@ -61,7 +61,10 @@ export function historyOf(items: Item[], answers: Map<string, Answer> | undefine
   const saved = new Set([...(answers?.keys() ?? []), ...unreadable.keys()])
   const byKey = new Map(items.map((item) => [item.key, item]))
   const keys = new Set([...items.filter(isPast).map((item) => item.key), ...saved])
+  // A rule is in force: the page lists it nowhere, whatever else holds for it.
+  const rules = new Set(items.filter(isRule).map((item) => item.key))
   return [...keys]
+    .filter((key) => !rules.has(key))
     .map((key) => entry(key, byKey.get(key) ?? null, answers?.get(key) ?? null, unreadable.has(key)))
     .map((past) => ({ past, at: instant(past.when?.at ?? null) || 0 }))
     .sort((a, b) => b.at - a.at || a.past.key.localeCompare(b.past.key))
