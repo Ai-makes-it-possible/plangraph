@@ -1,0 +1,98 @@
+use super::*;
+use pg_worker_core::{
+    cargo_build_target::{MountProbe, BUILD_MOUNTS},
+    disk_runtime::DiskSpace,
+    work_disks::WORKTREE_MOUNTS,
+    writer_start::{next_start, Intent},
+};
+use serde_json::json;
+use std::{ffi::OsString, fs};
+
+const GB: u64 = 1_000_000_000;
+
+/// Mounted drives of 1000 GB each; only the one whose name ends in `-small` has 65 GB free.
+struct Mounts(Vec<PathBuf>);
+
+impl MountProbe for Mounts {
+    fn mount_points(&self) -> io::Result<Vec<PathBuf>> {
+        Ok(self.0.clone())
+    }
+    fn identity(&self, path: &Path) -> io::Result<(u64, u64)> {
+        let index = self.0.iter().position(|own| own == path);
+        Ok((index.map_or(0, |index| index as u64 + 1), 1))
+    }
+    fn writable(&self, _: &Path, _: bool) -> bool {
+        true
+    }
+    fn sample(&self, path: &Path) -> io::Result<DiskSpace> {
+        Ok(room(path))
+    }
+}
+
+/// The free and total size of a fixture drive.
+fn room(path: &Path) -> DiskSpace {
+    let small = path.to_string_lossy().contains("-small");
+    DiskSpace {
+        free: if small { 65 * GB } else { 500 * GB },
+        total: 1000 * GB,
+    }
+}
+
+/// Beside one unbuilt writer the first drive of the order has no room: the starting run takes
+/// its work directory and its build drive on the second.
+#[test]
+fn a_native_start_takes_the_second_drive_when_the_first_has_too_little_room() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let drives = [root.join("a-small"), root.join("b-large")];
+    for drive in &drives {
+        fs::create_dir(drive).unwrap();
+    }
+    let state = root.join("state");
+    let record = |id: &str, fields: Value| {
+        let mut row = json!({"run_id":id,"role":"implement","status":"running","host":"fixture",
+            "cargo_build":{"mount":drives[0]}});
+        for (key, value) in fields.as_object().unwrap() {
+            row[key] = value.clone();
+        }
+        let run = state.join("runs").join(id);
+        fs::create_dir_all(&run).unwrap();
+        fs::write(run.join("record.json"), row.to_string()).unwrap();
+        row
+    };
+    let own = record("run-own", json!({}));
+    let list: OsString = std::env::join_paths(&drives).unwrap();
+    let lookup = |key: &str| match key {
+        WORKTREE_MOUNTS | BUILD_MOUNTS => Some(list.clone()),
+        "PLANGRAPH_WORKTREE_DRIVE_POLICY" | "PLANGRAPH_BUILD_DRIVE_POLICY" => {
+            Some(OsString::from("ordered:8:8"))
+        }
+        _ => None,
+    };
+    let start = || {
+        start_drives_with(
+            &state,
+            &own,
+            None,
+            root.join("default"),
+            |unbuilt, pin, host| {
+                let probe = Mounts(drives.to_vec());
+                let sample = |path: &Path| Ok(room(path));
+                next_start(&lookup, unbuilt, pin, host, Intent::Take, sample, &probe)
+            },
+        )
+        .unwrap()
+    };
+    let (work, build) = start();
+    assert!(work.starts_with(&drives[0]), "{}", work.display());
+    assert_eq!(build.mount.as_ref(), Some(&drives[0]));
+    // A finished first check and another computer's run add nothing.
+    record("run-checked", json!({"first_check_ended":true}));
+    record("run-elsewhere", json!({"overflow_remote":true}));
+    assert!(start().0.starts_with(&drives[0]));
+    record("run-unbuilt", json!({}));
+    let (work, build) = start();
+    assert!(work.starts_with(&drives[1]), "{}", work.display());
+    assert!(work.ends_with("run-own"));
+    assert_eq!(build.mount.as_ref(), Some(&drives[1]));
+}

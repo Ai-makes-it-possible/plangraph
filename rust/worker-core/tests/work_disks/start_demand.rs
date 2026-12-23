@@ -1,7 +1,8 @@
 /// The free space a drive must have for new work; sizes below are decimal GB.
 mod start_demand {
     use pg_worker_core::disk_runtime::DiskSpace;
-    use pg_worker_core::work_disks::{placement_disk_with_policy, worktree_disk_with_policy};
+    use pg_worker_core::work_disks::{start_demand, worktree_disk_with_policy, WORKTREE_MOUNTS};
+    use pg_worker_core::writer_start::{next_work_drive, Intent};
     use std::{ffi::OsStr, io, path::Path};
 
     const GB: u64 = 1_000_000_000;
@@ -18,15 +19,15 @@ mod start_demand {
 
     /// The refusal of a start on that drive beside `unbuilt` writers, `None` when it is taken.
     fn refusal(total: u64, free: u64, unbuilt: usize, percent: Option<&str>) -> Option<String> {
-        placement_disk_with_policy(
-            Some(OsStr::new("/work-a")),
-            percent.map(OsStr::new),
-            None,
-            |_| unbuilt,
-            drive(total, free),
-        )
-        .err()
-        .map(|error| error.to_string())
+        let lookup = |key: &str| match key {
+            WORKTREE_MOUNTS => Some("/work-a".into()),
+            "PLANGRAPH_DISK_MIN_FREE_PERCENT" => percent.map(Into::into),
+            _ => None,
+        };
+        let unbuilt = vec![None; unbuilt];
+        next_work_drive(&lookup, &unbuilt, Intent::Ask, drive(total, free))
+            .err()
+            .map(|error| error.to_string())
     }
 
     #[test]
@@ -69,5 +70,24 @@ mod start_demand {
         assert!(admit(70).is_ok());
         let low = admit(55).unwrap_err().to_string();
         assert!(low.contains("55 GB free, 60 GB asked"), "{low}");
+    }
+
+    /// Neither the start demand nor the floor of running builds jumps with the drive's size.
+    #[test]
+    fn a_slightly_larger_drive_is_never_asked_for_much_more() {
+        let asked = |total| start_demand(total * GB, 3, 15);
+        assert_eq!(asked(410) - asked(390), 3 * GB);
+        assert_eq!(refusal(390, 59, 3, None), None);
+        assert_eq!(refusal(410, 62, 3, None), None);
+        assert!(refusal(410, 61, 3, None).is_some());
+        // The floor of running builds is 10 percent, at most 60 GB, on every size.
+        for (total, floor) in [(390, 39), (410, 41), (500, 50), (600, 60), (1800, 60)] {
+            let admit = |free| {
+                let mounts = Some(OsStr::new("/work-a"));
+                worktree_disk_with_policy(mounts, None, None, drive(total, free))
+            };
+            assert!(admit(floor).is_ok(), "{total}");
+            assert!(admit(floor - 1).is_err(), "{total}");
+        }
     }
 }

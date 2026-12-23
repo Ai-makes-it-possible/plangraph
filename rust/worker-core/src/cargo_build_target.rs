@@ -29,6 +29,7 @@ mod probe;
 #[path = "cargo_build_profile.rs"]
 mod profile;
 pub(crate) use probe::BuildMountProbe;
+pub(crate) use profile::start_build;
 pub use profile::{has_configured_mounts, preview, resolve, resolve_native};
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]

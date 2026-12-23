@@ -184,18 +184,17 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
         // No disk is selected for a card that is refused: the terminal record names the sandbox.
         return refuse_card(record, &record_path, reason);
     }
-    let id = record["run_id"]
+    record["run_id"]
         .as_str()
         .filter(|id| valid_run_id(id))
         .ok_or("invalid run id")?;
     let default = directory.join("worktree");
-    let admission = (|| {
-        let cwd = pg_worker_core::work_disks::worktree_disk()
-            .map_err(|error| error.to_string())?
-            .map_or_else(|| default.clone(), |(root, _)| root.join(id));
-        let placement = cargo_admission(request.get("cargo_build"), false, &record)?;
-        Ok::<_, String>((cwd, placement))
-    })();
+    let state = record_path
+        .ancestors()
+        .nth(3)
+        .ok_or("record_path has no state root")?;
+    let pin = request.get("cargo_build");
+    let admission = super::start_drives::start_drives(state, &record, pin, default.clone());
     let (cwd, placement) = match admission {
         Ok(admission) => admission,
         Err(reason) => {

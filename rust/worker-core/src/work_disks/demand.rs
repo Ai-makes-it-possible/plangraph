@@ -8,23 +8,18 @@ pub const FLOOR_BYTES: u64 = 40_000_000_000;
 pub const START_BYTES: u64 = 20_000_000_000;
 /// Room for each writer that already runs on the drive and has not built yet.
 pub const UNBUILT_WRITER_BYTES: u64 = 20_000_000_000;
-/// Below this size a share of the drive is the upper bound of the demand.
-pub const SMALL_DRIVE_BYTES: u64 = 400_000_000_000;
-/// The share that bounds a start on a small drive, and the disk alarm's high-water mark.
+/// The share of a drive that bounds the demand of a start, and the disk alarm's high-water mark.
 pub const HIGH_WATER_FREE_PERCENT: u8 = 15;
 
 /// The free bytes a drive of `total` bytes needs before it takes a start beside `unbuilt_writers`.
-/// A drive smaller than [`SMALL_DRIVE_BYTES`] is never asked for more than `percent` of itself.
+/// No drive is asked for more than `percent` of itself, so the demand grows with the drive's size
+/// without a step.
 pub fn start_demand(total: u64, unbuilt_writers: usize, percent: u8) -> u64 {
     let writers = u64::try_from(unbuilt_writers).unwrap_or(u64::MAX);
     let demand = UNBUILT_WRITER_BYTES
         .saturating_mul(writers)
         .saturating_add(FLOOR_BYTES + START_BYTES);
-    if total < SMALL_DRIVE_BYTES {
-        demand.min(DiskSpace { free: 0, total }.required_free(0, percent))
-    } else {
-        demand
-    }
+    demand.min(DiskSpace { free: 0, total }.required_free(0, percent))
 }
 
 /// The free share a mount list keeps beside the byte floor of each drive.
@@ -60,9 +55,10 @@ impl FreeShare {
     /// The part of a refusal that says how full a drive is, and what was asked where the
     /// demand is a byte count rather than the share itself.
     pub(crate) fn shortage(self, space: DiskSpace, floor: u64) -> String {
+        let asked = self.required_free(space, floor);
         match self {
-            Self::Unset(_) if space.total >= SMALL_DRIVE_BYTES => {
-                gigabytes(space.free, self.required_free(space, floor))
+            Self::Unset(percent) if asked != space.required_free(floor, percent) => {
+                gigabytes(space.free, asked)
             }
             _ => format!("{} of {} bytes free", space.free, space.total),
         }

@@ -1,7 +1,7 @@
 use super::adapters::{output, spawner_listing, Env, Keeper, Transport};
 use super::deadline::{check_source, source_deadline};
 use super::lanes;
-use super::start_disk::free_disk_for_start;
+use super::start_disk::{disk_limit, drives_here};
 use super::*;
 use std::collections::BTreeSet;
 use std::fs;
@@ -292,9 +292,9 @@ pub(super) fn facts(
     read_quota: LocalQuota,
 ) -> Result<TickFacts, String> {
     check_source()?;
-    let disk = free_disk_for_start(env, &f.host, runs, p, f.free_disk_bytes);
+    let drives = drives_here(env, &f.host, runs, p);
     check_source()?;
-    f.free_disk_bytes = disk?;
+    f.free_disk_bytes = disk_limit(f.free_disk_bytes, drives)?;
     let center = env
         .get("PLANGRAPH_QUOTA_FACTS")
         .filter(|path| !path.is_empty())

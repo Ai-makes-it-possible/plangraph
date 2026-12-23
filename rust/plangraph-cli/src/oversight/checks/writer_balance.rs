@@ -31,6 +31,9 @@ pub(super) fn observe(
     let registry = HostRegistry::load(&registry).map_err(|error| error.to_string())?;
     let mut samples = Vec::new();
     let mut invalid = 0;
+    // One computer may still report under a former name too. Its newest record is chosen first,
+    // and only that one says whether it is ready.
+    let mut newest = BTreeMap::new();
     for path in entries(host_ready, false)? {
         if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
             continue;
@@ -60,8 +63,17 @@ pub(super) fn observe(
         else {
             continue;
         };
+        let other = |named: &str| host_id(named) != host;
+        if row["host"].as_str().is_some_and(other) {
+            continue;
+        }
+        if newest.get(&host).is_none_or(|(seen, _, _)| at > *seen) {
+            newest.insert(host, (at, row, entry));
+        }
+    }
+    for (host, (at, row, entry)) in newest {
         if row["ok"] != true
-            || row["host"].as_str().map(host_id).as_ref() != Some(&host)
+            || !row["host"].is_string()
             || !(0..=READY_MAX_AGE).contains(&now.saturating_sub(at))
         {
             continue;
@@ -101,9 +113,6 @@ pub(super) fn observe(
             });
         }
     }
-    // One computer may still report under a former name too: its newest reading counts.
-    samples.sort_by(|a, b| a.host.cmp(&b.host).then(b.at.cmp(&a.at)));
-    samples.dedup_by(|later, newest| later.host == newest.host);
     let Some(loaded) = samples
         .iter()
         .filter(|row| row.writers >= row.places)
@@ -111,8 +120,10 @@ pub(super) fn observe(
     else {
         return Ok((BTreeMap::new(), invalid));
     };
+    let stored = prior.as_object().into_iter().flatten();
+    let prior = super::current_idle_rows(stored.map(|(host, row)| (host.clone(), row.clone())));
     Ok((samples.iter().filter(|row| row.live_runs == 0 && row.writers == 0).map(|row| {
-        let old = &prior[&row.host];
+        let old = prior.get(&row.host).unwrap_or(&Value::Null);
         let since = old["at"].as_i64()
             .filter(|at| (0..=READY_MAX_AGE).contains(&row.at.saturating_sub(*at)))
             .and_then(|_| old["since"].as_i64())
@@ -218,5 +229,19 @@ mod tests {
         assert_eq!(invalid, 0);
         assert_eq!(observed["dell-build"]["free"], 3, "{observed:?}");
         assert_eq!(observed["dell-build"]["loaded_host"], "ws-build");
+        let prior = json!({"dell":{"since":1_000,"at":1_950}});
+        let (observed, _) = observe(root, root, &ready, &BTreeMap::new(), &prior, 2_000).unwrap();
+        assert_eq!(observed["dell-build"]["since"], 1_000, "{observed:?}");
+        // The newer record under the id says the computer is not ready; the older one
+        // under the former name does not answer for it.
+        let later = chrono::DateTime::from_timestamp(2_010, 0)
+            .unwrap()
+            .to_rfc3339();
+        let row = json!({"host":"dell-build","ok":false,"checked_at":later,
+            "live_runs":0,"live_native_writers":[]});
+        fs::write(ready.join("dell-build.json"), row.to_string()).unwrap();
+        let (observed, _) =
+            observe(root, root, &ready, &BTreeMap::new(), &Value::Null, 2_010).unwrap();
+        assert!(observed.is_empty(), "{observed:?}");
     }
 }

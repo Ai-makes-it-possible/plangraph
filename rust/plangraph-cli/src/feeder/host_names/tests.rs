@@ -64,3 +64,18 @@ fn a_registry_alias_of_a_former_id_leads_to_the_current_name() {
         .insert("box.example".into(), "workstation".into());
     assert_eq!(canonical_host("box.example", &policy), "ws-build");
 }
+
+#[test]
+fn the_entry_under_the_name_that_came_in_wins_then_the_current_name_then_the_smallest() {
+    let limits = |text: &str| -> Policy { toml::from_str(text).unwrap() };
+    let exact = limits("[max_writers]\ndell = 5\n\"dell.example\" = 1\n");
+    assert_eq!(writer_limit("dell.example", &exact), Some(1));
+    assert_eq!(writer_limit("dell", &exact), Some(5));
+    let current = limits("[max_writers]\ncoding = 4\ncoding-vm = 2\n");
+    assert_eq!(writer_limit("coding", &current), Some(4));
+    assert_eq!(writer_limit("coding-vm", &current), Some(2));
+    assert_eq!(writer_limit("coding.example", &current), Some(2));
+    let former = limits("[max_writers]\nworkstation = 4\nws = 2\n");
+    assert_eq!(writer_limit("ws-build", &former), Some(2));
+    assert_eq!(writer_limit("workstation", &former), Some(4));
+}

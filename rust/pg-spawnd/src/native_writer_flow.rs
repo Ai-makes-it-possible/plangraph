@@ -5,6 +5,7 @@ use super::{
     round_stop, stage, timing, verify_round_head, Driver, FAST_CHECK_FIXES, NO_COMMIT_RESUMES,
     PUSH_FIXES, REVIEW_DEFERRED, REVIEW_TRIES, STOPPED,
 };
+use pg_worker_core::writer_start;
 use serde_json::{json, Value};
 use std::{io::Read, path::Path};
 #[path = "native_writer_report.rs"]
@@ -110,6 +111,7 @@ fn run_checked_head(
             record["fast_checks"]["output"].as_str().unwrap_or_default()
         ));
     }
+    writer_start::keep_first_check(record);
     record["fast_checks"] = json!({"head":head, "status":"running"});
     driver.save(record).map_err(|e| (6, e))?;
     let started = stage::now();
@@ -126,6 +128,7 @@ fn run_checked_head(
         None => json!({"head":head, "status":"passed"}),
         Some(failure) => json!({"head":head, "status":"failed", "output":failure}),
     };
+    writer_start::keep_first_check(record);
     if failure.is_none()
         && record["review_base"]["head"] == head
         && record["review_base"]["upstream_floor"].is_string()

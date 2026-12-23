@@ -1,7 +1,7 @@
 //! Raise sustained feeder probe notices from the local feeder state.
 
 use super::{Context, Observation, Severity, Signal};
-use crate::feeder::notices::{History, FILE};
+use crate::feeder::notices::{parse, FILE};
 use serde_json::json;
 
 pub(super) const ID: &str = "feeder.notice";
@@ -17,11 +17,9 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
             blind: None,
         });
     };
-    let history: History =
-        serde_json::from_slice(&bytes).map_err(|_| "invalid feeder notice history")?;
+    let history = parse(&bytes).map_err(|_| "invalid feeder notice history")?;
     let mut signals = Vec::new();
     for (host, kinds) in &history {
-        let host = crate::feeder::host_id(host);
         for (kind, notice) in kinds {
             if notice.overdue(ctx.now) {
                 let subject = format!("{host}:{kind}");

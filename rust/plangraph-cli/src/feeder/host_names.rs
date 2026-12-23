@@ -1,5 +1,6 @@
 //! The one name of each computer: its id in the host registry.
 use super::Policy;
+use std::collections::{btree_map::Entry, BTreeMap};
 
 /// Former names a computer may still call itself by, each with the registry id it is now.
 pub const FORMER_HOST_NAMES: [(&str, &str); 4] = [
@@ -18,6 +19,27 @@ pub fn host_id(name: &str) -> String {
         .iter()
         .find(|(former, _)| *former == label)
         .map_or(name, |(_, id)| (*id).to_owned())
+}
+
+/// A stored record's map by computer, under the current names: every reader of what was
+/// written by computer maps it through here. Where one computer has entries under more than
+/// one name, `join` folds each other one into the entry under its current name.
+pub fn by_current_name<V>(
+    stored: impl IntoIterator<Item = (String, V)>,
+    join: impl Fn(&mut V, V),
+) -> BTreeMap<String, V> {
+    let mut rows: Vec<_> = stored.into_iter().collect();
+    rows.sort_by_key(|(name, _)| host_id(name) != *name);
+    let mut current = BTreeMap::new();
+    for (name, value) in rows {
+        match current.entry(host_id(&name)) {
+            Entry::Vacant(entry) => {
+                entry.insert(value);
+            }
+            Entry::Occupied(mut entry) => join(entry.get_mut(), value),
+        }
+    }
+    current
 }
 
 /// Registry aliases, former names and short DNS names share one identity for policy and counting.

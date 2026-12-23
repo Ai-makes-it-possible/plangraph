@@ -890,6 +890,8 @@ impl Driver for Host {
 }
 #[path = "native_writer_commands.rs"]
 mod commands;
+#[path = "native_start_drives.rs"]
+mod start_drives;
 pub(crate) use commands::{execute, resume, resume_saved};
 #[cfg(target_os = "linux")]
 #[path = "native_batch_steps.rs"]

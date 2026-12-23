@@ -19,6 +19,7 @@ use pg_worker_core::{
         Write,
     },
     run::record::valid_run_id,
+    writer_start,
 };
 use serde_json::{json, Value};
 use std::{
@@ -313,11 +314,19 @@ impl StepActions for Actions {
         {
             return Err("native review basis differs from the active batch".into());
         }
-        self.host.fast_checks(head)?;
+        if let Err(failure) = self.host.fast_checks(head) {
+            // A check that ran and failed has ended too: the writer is no longer unbuilt.
+            if native_writer::check_ran(&failure) {
+                self.record["first_check_ended"] = json!(true);
+                self.host.save(&self.record)?;
+            }
+            return Err(failure);
+        }
         let stamp = self.stamp(head, None)?;
         self.record["review_base"] = json!(basis);
         self.record["final_head"] = json!(head);
         self.record["fast_checks"] = json!({"head":head,"status":"passed","review_base":basis});
+        writer_start::keep_first_check(&mut self.record);
         self.host.save(&self.record)?;
         Ok(FastChecks { stamp })
     }
@@ -432,6 +441,10 @@ impl StepActions for Actions {
 #[cfg(test)]
 #[path = "head_gate_batch_push_tests.rs"]
 mod publication_tests;
+
+#[cfg(test)]
+#[path = "native_batch_steps_marker_tests.rs"]
+mod marker_tests;
 
 #[cfg(test)]
 mod tests {

@@ -129,6 +129,24 @@ fn feeder_error_cursor_drains_rotated_file_with_a_torn_row() {
         .is_empty());
 }
 
+/// A cursor stored under a former name is cleared by the computer's event under its id.
+#[test]
+fn a_stored_idle_row_under_a_former_name_is_cleared_under_the_id() {
+    let mut probe = FakeProbe::default();
+    let now = 100_000;
+    let at = chrono::DateTime::from_timestamp(now, 0)
+        .unwrap()
+        .to_rfc3339();
+    let event = serde_json::json!({"host":"dell-build","at":at,"decision":"idle",
+        "capacity":{"new_writers_allowed":0}});
+    probe.file(EVENTS, 7, now, format!("{event}\n"));
+    let prior = serde_json::json!({"offset":0,"streak":0,"idle_places":{
+        "dell":{"at":now - 10,"since":now - 1_000,"ready":true,"free":2,"host":"dell"}}});
+    let result = check("feeder.error", &probe, now, prior);
+    assert!(result.signals.is_empty(), "{:?}", result.signals);
+    assert_eq!(result.data["idle_places"], serde_json::json!({}));
+}
+
 /// Idle places a computer records under its former name extend the span of its id.
 #[test]
 fn idle_places_of_a_former_host_name_belong_to_the_current_computer() {

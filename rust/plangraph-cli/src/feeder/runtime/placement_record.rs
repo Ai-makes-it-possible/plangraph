@@ -1,6 +1,6 @@
 //! Feeder readback of the existing native spawner placement decision.
 use super::{Env, Policy, Run};
-use crate::feeder::host_id;
+use crate::feeder::{by_current_name, host_id};
 use pg_worker_core::{
     admission::{self, Request},
     host_probe::CpuHeadroom,
@@ -192,9 +192,10 @@ fn report(input: impl BufRead, now: i64, hours: u32) -> Result<Value, String> {
         for start in starts {
             let (id, host) = start_identity(start, &row).expect("validated journal start");
             if seen.insert(id.to_owned()) {
+                let placement = start.get("placement").unwrap_or(&row["placement"]);
                 hosts.entry(host_id(host)).or_default().push(json!({
                     "at":at,"run_id":id,
-                    "placement":start.get("placement").unwrap_or(&row["placement"])
+                    "placement":current_placement(placement)
                 }));
             }
         }
@@ -204,6 +205,21 @@ fn report(input: impl BufRead, now: i64, hours: u32) -> Result<Value, String> {
         .map(|(host, starts)| (host, json!({"count":starts.len(),"starts":starts})))
         .collect();
     Ok(json!({"from":from,"through":now,"hosts":hosts,"skipped_lines":skipped_lines}))
+}
+
+/// A journalled placement with its winner and candidates under the computers' current names.
+fn current_placement(stored: &Value) -> Value {
+    let mut placement = stored.clone();
+    if let Some(winner) = stored["winner"].as_str() {
+        placement["winner"] = json!(host_id(winner));
+    }
+    if let Some(candidates) = stored["candidates"].as_object() {
+        let rows = candidates
+            .iter()
+            .map(|(name, row)| (name.clone(), row.clone()));
+        placement["candidates"] = json!(by_current_name(rows, |_, _| {}));
+    }
+    placement
 }
 
 /// Validate the parts of a journal line needed to count starts.

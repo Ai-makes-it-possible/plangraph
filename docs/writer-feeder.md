@@ -344,18 +344,27 @@ names:
 
 A former name, also as the first DNS label of a longer one, is read as its id, so
 the decision, the placement candidates and the shadow record carry the id when a
-computer still calls itself by the former name. A policy file keyed by former
-names still limits that computer. The oversight checks `feeder.stuck`,
-`feeder.shadow` and `feeder.notice`, the writer balance and the placement report
-read old records the same way. A name in neither list stays itself and refuses as
-`unknown_host:<name>` unless the policy lists it.
+computer still calls itself by the former name. A name in neither list stays
+itself and refuses as `unknown_host:<name>` unless the policy lists it.
+
+A policy file may still key `[max_writers]` by former or long names. The entry
+under exactly the name the computer came in with counts, then the entry under its
+id, then an entry under another of its names; of several of those, the smallest.
+
+Stored records are mapped to the ids when they are read: the winner and the
+candidates of a journalled placement, the idle places the oversight cursor holds
+and the feeder's notice streaks, so a span or a streak goes on across the change
+of name. The oversight checks `feeder.stuck`, `feeder.shadow` and `feeder.notice`
+read old records the same way. The writer balance first takes the newest
+readiness record of each computer, under whichever name, and then judges whether
+that record is ready.
 
 ## Free disk for a new start
 
-A work drive takes a new start when at least 40 GB stays free after it. The start
-takes 20 GB, and each writer that already runs on that drive and has not built yet
-takes 20 GB more: the drive needs 60 GB free, plus 20 GB for each such writer. A
-drive smaller than 400 GB is never asked for more than 15 percent of its size.
+A work drive or build drive takes a new start when at least 40 GB stays free
+after it. The start takes 20 GB, and each writer that already runs on that drive
+and has not built yet takes 20 GB more: the drive needs 60 GB free, plus 20 GB
+for each such writer. No drive is asked for more than 15 percent of its size.
 `work_disks/demand.rs` holds these numbers. A refusal names the drive, its free GB
 and the GB asked for:
 
@@ -363,14 +372,22 @@ and the GB asked for:
 disk_low: no work mount meets 5 GiB and 10% free (/mnt/work-a: work drive is above the high-water mark: 55 GB free, 60 GB asked for a new start)
 ```
 
-A writer has built once its build checks have passed or failed. A run that names
-no build drive counts on every drive of its computer, and a run without check
-results counts as not built. The feeder has the run list and counts these writers;
-a starter without one asks for the demand with none.
+`writer_start.rs` answers whether one more writer may start, and on which drives:
+of each drive list, the drive its order takes among those that meet the demand.
+The feeder asks before every start of a tick, counting the starts the tick has
+already made or, on a trial tick, would make. The native writer and the native
+batch ask the same function when they take their work drive and build drive, and
+refuse when no drive meets the demand. The feeder passes them no path. A resumed
+run stays on its drives.
+
+A writer has built once its first build check has passed or failed. A check that
+runs again does not make it unbuilt, and a check that found the pool busy or the
+build host refusing has not ended. A run that names no build drive counts on
+every drive of its computer, and a run without check results counts as not built.
 
 `PLANGRAPH_DISK_MIN_FREE_PERCENT` is a second limit on a mount list without a host
 profile. A set value counts as it stands. Unset, the drive keeps 10 percent free,
-and never more than 60 GB. Profile floors apply as before. The disk alarm at
+and never more than 60 GB, on a drive of any size. Profile floors apply as before. The disk alarm at
 85 percent used raises its notice and stops no start.
 
 ## Batch roster admission

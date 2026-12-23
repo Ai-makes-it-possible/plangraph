@@ -181,6 +181,11 @@ pub(crate) fn infra_cause(failure: &str) -> Option<&'static str> {
     }
     INFRA_MARKERS.iter().copied().find(|m| failure.contains(m))
 }
+/// Whether a failed check still ran over the change: no stop, busy pool or refusal of the build
+/// infrastructure.
+pub(crate) fn check_ran(failure: &str) -> bool {
+    failure != STOPPED && !failure.starts_with(FAST_CHECKS_BUSY) && infra_cause(failure).is_none()
+}
 /// Fast checks on `head`, rerun on the same head with backoff while they fail only on an
 /// infrastructure refusal; no writer turn runs in between.
 fn fast_checks_through_infra(

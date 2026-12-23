@@ -1,7 +1,9 @@
 //! Run inventory consumed by the writer feeder.
 use super::null_default;
+use pg_worker_core::writer_start;
 use serde::Deserialize;
 use serde_json::Value;
+use std::path::PathBuf;
 
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct Run {
@@ -33,6 +35,9 @@ pub struct Run {
     /// The result of the run's build checks; a finished one has passed or failed.
     #[serde(default)]
     pub fast_checks: Value,
+    /// Set once the run's first check has ended; a later check that runs does not undo it.
+    #[serde(default)]
+    pub first_check_ended: Value,
     /// The run's build placement, which names its work drive.
     #[serde(default)]
     pub cargo_build: Value,
@@ -65,22 +70,25 @@ impl Run {
     pub fn writer(&self) -> bool {
         !self.diagnostic() && self.active() && self.role != "review" && self.role != "research"
     }
-    /// Whether this writer's build still has to take room on the drive at `mount`. A run that
-    /// names no drive is counted on every drive.
-    pub fn build_to_come(&self, mount: &std::path::Path) -> bool {
-        let built = matches!(
-            self.fast_checks["status"].as_str(),
-            Some("passed" | "failed")
-        );
-        let drive = self.cargo_build["mount"].as_str();
-        self.writer() && !built && drive.is_none_or(|own| std::path::Path::new(own) == mount)
+    /// What this run adds to a drive's demand: see [`writer_start::build_to_come`].
+    pub fn build_to_come(&self) -> Option<Option<PathBuf>> {
+        if !self.writer() {
+            return None;
+        }
+        writer_start::build_to_come(
+            &self.role,
+            &self.status,
+            &self.fast_checks,
+            &self.first_check_ended,
+            &self.cargo_build,
+        )
     }
 }
 
-/// A writer's build is to come until its checks pass or fail, on its own drive when it names one.
+/// A writer's build is to come until its first check has ended, on its own drive when it names
+/// one.
 #[test]
-fn a_build_is_to_come_on_the_writers_drive_until_its_checks_finish() {
-    let drive = std::path::Path::new("/work-a");
+fn a_build_is_to_come_on_the_writers_drive_until_its_first_check_has_ended() {
     let run = |fields: Value| {
         let mut row = serde_json::json!({"role":"implement", "status":"running"});
         row.as_object_mut()
@@ -88,14 +96,19 @@ fn a_build_is_to_come_on_the_writers_drive_until_its_checks_finish() {
             .extend(fields.as_object().unwrap().clone());
         serde_json::from_value::<Run>(row).unwrap()
     };
-    assert!(run(serde_json::json!({})).build_to_come(drive));
+    assert_eq!(run(serde_json::json!({})).build_to_come(), Some(None));
     let building = serde_json::json!({"fast_checks":{"status":"running"},
         "cargo_build":{"mount":"/work-a"}});
-    assert!(run(building.clone()).build_to_come(drive));
-    assert!(!run(building).build_to_come(std::path::Path::new("/work-b")));
+    let drive = Some(Some(PathBuf::from("/work-a")));
+    assert_eq!(run(building).build_to_come(), drive);
     for status in ["passed", "failed"] {
         let done = serde_json::json!({"fast_checks":{"status":status}});
-        assert!(!run(done).build_to_come(drive), "{status}");
+        assert_eq!(run(done).build_to_come(), None, "{status}");
     }
-    assert!(!run(serde_json::json!({"role":"review"})).build_to_come(drive));
+    let retry = serde_json::json!({"fast_checks":{"status":"running"}, "first_check_ended":true});
+    assert_eq!(run(retry).build_to_come(), None);
+    assert_eq!(
+        run(serde_json::json!({"role":"review"})).build_to_come(),
+        None
+    );
 }

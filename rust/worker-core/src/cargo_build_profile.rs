@@ -62,6 +62,36 @@ pub fn resolve_native(pin: Option<&Placement>, resume: bool, host: &str) -> io::
     )
 }
 
+/// The build drive of a writer that is about to start, on a `probe` whose samples refuse a
+/// drive without room for it. Taking keeps the pinned drive while it has room and else admits
+/// afresh; asking takes no round-robin turn and answers `None` on a host that lists no drive.
+pub(crate) fn start_build(
+    lookup: &dyn Fn(&str) -> Option<OsString>,
+    pin: Option<&Placement>,
+    host: &str,
+    take: bool,
+    probe: &impl MountProbe,
+) -> io::Result<Option<Placement>> {
+    let config = BuildConfig::local_with(lookup);
+    let percent = lookup(FREE_PERCENT);
+    if !take {
+        // A question does not fail on a host profile it cannot read: it has no build drive to
+        // judge then, and the start that takes one reads the profile again and refuses.
+        return config
+            .ok()
+            .filter(|config| config.mounts.is_some())
+            .map(|config| config.resolve_with(None, true, percent.as_deref(), probe))
+            .transpose();
+    }
+    let config = config?;
+    let has_room = |pin: &&Placement| {
+        let mount = pin.mount.as_deref();
+        mount.is_none_or(|mount| probe.sample(mount).is_ok())
+    };
+    let pin = pin.filter(has_room);
+    resolve_native_with(&config, pin, false, host, percent.as_deref(), probe).map(Some)
+}
+
 /// Apply native admission to the receiving host's mount readings.
 fn resolve_native_with(
     config: &BuildConfig,

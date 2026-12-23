@@ -48,12 +48,42 @@ impl Notice {
     }
 }
 
+impl Notice {
+    /// Fold the counter the same computer kept under another name into this one. The later
+    /// observation says whether a streak runs, and an earlier streak it continues gives its start.
+    fn join(&mut self, other: Notice) {
+        let mine = std::mem::take(self);
+        let (mut later, earlier) = if mine.last_seen >= other.last_seen {
+            (mine, other)
+        } else {
+            (other, mine)
+        };
+        if let (Some(since), Some(before)) = (later.since, earlier.since) {
+            if since.saturating_sub(earlier.last_seen) <= MAX_GAP {
+                later.since = Some(since.min(before));
+            }
+        }
+        later.count = later.count.saturating_add(earlier.count);
+        *self = later;
+    }
+}
+
 pub(crate) type History = BTreeMap<String, BTreeMap<String, Notice>>;
+
+/// A stored history under the computers' current names, with the streaks of one computer joined.
+pub(crate) fn parse(bytes: &[u8]) -> serde_json::Result<History> {
+    let stored: History = serde_json::from_slice(bytes)?;
+    Ok(super::by_current_name(stored, |kinds, others| {
+        for (kind, notice) in others {
+            kinds.entry(kind).or_default().join(notice);
+        }
+    }))
+}
 
 /// Read a single atomic snapshot, accepting the first tick on a new installation.
 fn read(path: &Path) -> io::Result<History> {
     match fs::read(path) {
-        Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+        Ok(bytes) => Ok(parse(&bytes)?),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(History::new()),
         Err(error) => Err(error),
     }
@@ -66,7 +96,7 @@ pub(super) fn observe(state: &Path, row: &mut Value, now: i64, persist: bool) ->
         return Ok(());
     };
     let kinds: BTreeSet<&str> = kinds.iter().filter_map(Value::as_str).collect();
-    let host = row["host"].as_str().unwrap_or("unknown");
+    let host = super::host_id(row["host"].as_str().unwrap_or("unknown"));
     let path = state.join(FILE);
     let _lock = if persist {
         fs::create_dir_all(state)?;
@@ -75,7 +105,7 @@ pub(super) fn observe(state: &Path, row: &mut Value, now: i64, persist: bool) ->
         None
     };
     let mut history = read(&path)?;
-    let entries = history.entry(host.to_owned()).or_default();
+    let entries = history.entry(host).or_default();
     if persist {
         for (kind, entry) in entries.iter_mut() {
             if now >= entry.last_seen && !kinds.contains(kind.as_str()) {

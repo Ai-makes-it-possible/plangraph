@@ -30,6 +30,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     } else {
         serde_json::from_value(ctx.prior.clone()).map_err(|_| "invalid feeder cursor")?
     };
+    cursor.idle_places = super::alpha::current_idle_rows(std::mem::take(&mut cursor.idle_places));
     let id = ctx.check.id.as_str();
     if id == "hold.unowned" {
         return result(holds(ctx)?, cursor, true);

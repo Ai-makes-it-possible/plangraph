@@ -32,7 +32,7 @@ pub(crate) use adapters::{quota_export_history, KEEPER_TIMEOUT, MERGE_INDEX_EXPI
 pub use adapters::{CallError, Env, SlowKeeper, Transport};
 pub(crate) use deadline::request_limit;
 pub use form::run as form_batches;
-pub use host_names::{canonical_host, host_id, same_host};
+pub use host_names::{by_current_name, canonical_host, host_id, same_host};
 pub use quota::run_status as quota_status;
 pub use run::Run;
 pub use runtime::{run, run_mechanical_tick};
@@ -40,7 +40,7 @@ pub use selection::{decode_task, pick, pick_batch, prepare_ready, validate_ready
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 pub use specs::with_spec_write_sets;
-pub use start_disk::{free_disk_for_start, writers_to_build};
+pub use start_disk::{builds_to_come, next_drives};
 use std::collections::BTreeMap;
 pub use workflow::{tick, ClaimError, SpawnError};
 
@@ -243,9 +243,9 @@ pub fn refusals(f: &HostFacts, p: &Policy, quota_stale: Option<&str>) -> Vec<Str
     reasons
 }
 
-/// The writer cap the policy lists for `host`: its full name first (private policies name
-/// full hosts; public defaults use short aliases), then its canonical identity, then the
-/// first DNS label. `None` for a host the policy does not list.
+/// The writer cap the policy lists for `host`: the entry under exactly the name that came in,
+/// else the entry of its canonical identity, else an entry under a former name or an alias (the
+/// smallest of several), else the first DNS label. `None` for a host the policy does not list.
 pub fn writer_limit(host: &str, p: &Policy) -> Option<usize> {
     let canonical = canonical_host(host, p);
     p.max_writers
@@ -253,9 +253,11 @@ pub fn writer_limit(host: &str, p: &Policy) -> Option<usize> {
         .or_else(|| p.max_writers.get(&canonical))
         // A policy file on a computer may still key it by a former name.
         .or_else(|| {
-            let mut limits = p.max_writers.iter();
-            let own = limits.find(|(name, _)| canonical_host(name, p) == canonical);
-            own.map(|(_, limit)| limit)
+            p.max_writers
+                .iter()
+                .filter(|(name, _)| canonical_host(name, p) == canonical)
+                .map(|(_, limit)| limit)
+                .min()
         })
         .or_else(|| {
             p.max_writers
@@ -299,6 +301,15 @@ pub fn card(item: &Task, repo: &str, review_dir: &str, policy: &Policy) -> Value
 pub trait Launch {
     fn time_left(&self) -> bool {
         true
+    }
+    /// Whether the drives take one more writer beside `runs`, asked before every start: the
+    /// build drive it would use, or the refusal. The default has no drives to ask.
+    fn may_start(
+        &mut self,
+        _runs: &[Run],
+        _policy: &Policy,
+    ) -> Result<Option<std::path::PathBuf>, String> {
+        Ok(None)
     }
     fn claim(&mut self, key: &str) -> Result<u64, ClaimError>;
     fn start(

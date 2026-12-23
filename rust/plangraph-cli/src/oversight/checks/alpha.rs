@@ -1,5 +1,6 @@
 //! Findings for writer intake and capacity left unused despite ready work.
 use super::{Context, Observation};
+use crate::feeder::by_current_name;
 use crate::land::git;
 use crate::oversight::{
     finding::{Severity, Signal},
@@ -151,6 +152,38 @@ fn head_alarm(row: &Value, now: i64) -> Option<Signal> {
     let mut signal = Signal::new(writer, Severity::Warn, &reason);
     signal.evidence = row.clone();
     Some(signal)
+}
+
+/// Stored idle rows under the computers' current names. Of two rows for one computer the newer
+/// sample stays, and keeps the start of an older span that it continues.
+pub(super) fn current_idle_rows(
+    stored: impl IntoIterator<Item = (String, Value)>,
+) -> BTreeMap<String, Value> {
+    let at = |row: &Value| row["at"].as_i64().unwrap_or(i64::MIN);
+    let mut rows = by_current_name(stored, |row, mut older| {
+        if at(&older) > at(row) {
+            std::mem::swap(row, &mut older);
+        }
+        let fresh = if row["loaded_host"].is_string() {
+            600
+        } else {
+            300
+        };
+        if let (Some(since), Some(before)) = (row["since"].as_i64(), older["since"].as_i64()) {
+            if at(row).saturating_sub(at(&older)) <= fresh {
+                row["since"] = json!(since.min(before));
+            }
+        }
+    });
+    for (host, row) in &mut rows {
+        if row["host"].is_string() {
+            row["host"] = json!(host);
+        }
+        if let Some(loaded) = row["loaded_host"].as_str().map(crate::feeder::host_id) {
+            row["loaded_host"] = json!(loaded);
+        }
+    }
+    rows
 }
 
 /// Use only a fresh capacity sample and raise a finding once idle capacity persists.

@@ -18,10 +18,9 @@ pub(crate) use demand::FreeShare;
 pub use demand::{start_demand, HIGH_WATER_FREE_PERCENT};
 use placement::runtime_disk;
 pub use placement::{
-    below_high_water, checkout_tempdir, placement_disk_with_policy, repository_directory,
-    repository_directory_with_probe,
+    below_high_water, checkout_tempdir, repository_directory, repository_directory_with_probe,
 };
-use reading::drive_rules;
+pub(crate) use placement::{placement_space, resolve_worktree};
 pub use reading::{manager_drive_variables, next_writer_drive, DriveReading, DRIVE_VARIABLES};
 #[cfg(windows)]
 mod windows;
@@ -38,7 +37,7 @@ pub(crate) fn ordered_rule(key: &str) -> Selection {
 
 impl Selection {
     /// The rule an order preference names; without one the drive with most free space wins.
-    fn of_order(value: Option<String>) -> Self {
+    pub(crate) fn of_order(value: Option<String>) -> Self {
         match value.as_deref() {
             Some("ordered") => Self::Ordered,
             Some("pinned") => Self::Pinned,
@@ -289,7 +288,7 @@ pub fn worktree_disk_with_rule(
     rule: Selection,
     sample: impl Fn(&Path) -> io::Result<DiskSpace>,
 ) -> io::Result<Option<(PathBuf, DiskSpace)>> {
-    resolve_worktree(configured, percent, None, rule, sample)
+    resolve_worktree(configured, percent, None, rule, false, sample)
 }
 
 /// Apply generated per-drive floors and selection to the live mount probe.
@@ -299,30 +298,8 @@ pub fn worktree_disk_with_policy(
     policy: Option<&OsStr>,
     sample: impl Fn(&Path) -> io::Result<DiskSpace>,
 ) -> io::Result<Option<(PathBuf, DiskSpace)>> {
-    resolve_worktree(configured, percent, policy, Selection::MostFree, sample)
-}
-
-/// Resolve a generated drive policy or an older mount list through the same selector.
-fn resolve_worktree(
-    configured: Option<&OsStr>,
-    percent: Option<&OsStr>,
-    policy: Option<&OsStr>,
-    rule: Selection,
-    sample: impl Fn(&Path) -> io::Result<DiskSpace>,
-) -> io::Result<Option<(PathBuf, DiskSpace)>> {
-    let Some(mounts) = configured_list(configured) else {
-        if policy.is_some() {
-            return Err(io::Error::other(
-                "disk_low: generated worktree policy has no mount list",
-            ));
-        }
-        return Ok(None);
-    };
-    let candidates: Vec<_> = mounts.iter().map(PathBuf::as_path).collect();
-    let (percent, policy) = drive_rules(mounts.len(), percent, policy, rule)?;
-    let (mount, space) =
-        select_with_policy(&candidates, percent, policy.as_ref(), "worktree", sample)?;
-    Ok(Some((worktree_root(mount), space)))
+    let rule = Selection::MostFree;
+    resolve_worktree(configured, percent, policy, rule, false, sample)
 }
 
 /// The kind of Git checkout stored under a project's host work directory.

@@ -289,11 +289,19 @@ pub fn tick(
     let mut rows = Vec::new();
     let mut parked = Vec::new();
     let stop = loop {
-        let reasons = refusals(&sim_facts, policy, None);
+        let mut reasons = refusals(&sim_facts, policy, None);
         let batch = pick_batch(&ready, &sim_runs, policy);
         let Some(seed) = batch.first() else {
             break json!({"decision":"idle","reason":"no_eligible_item","refusals":reasons});
         };
+        // The drives are asked before every start, with the writers this tick already started.
+        let mut build_mount = None;
+        if reasons.is_empty() {
+            match launch.may_start(&sim_runs, policy) {
+                Ok(mount) => build_mount = mount,
+                Err(refusal) => reasons.push(refusal),
+            }
+        }
         if let Some(reason) = reasons.first() {
             let mut row = json!({"decision":"refused","item_key":seed.key,"reason":reason,"refusals":reasons});
             if dry {
@@ -423,6 +431,8 @@ pub fn tick(
             files: items.into_iter().flat_map(|item| item.files).collect(),
             status: "running".into(),
             role: "implement".into(),
+            host: facts.host.clone(),
+            cargo_build: build_mount.map_or(Value::Null, |mount| json!({"mount":mount})),
             ..Run::default()
         });
     };

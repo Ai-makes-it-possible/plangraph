@@ -72,10 +72,19 @@ fn a_report_reads_a_former_host_name_as_the_current_computer() {
     let input = [("dell", "run-a"), ("dell-build", "run-b")]
         .map(|(host, run)| {
             json!({"at":at,"dry_run":false,
-                "started":[{"decision":"spawned","run":{"run_id":run,"host":host}}]})
+                "started":[{"decision":"spawned","run":{"run_id":run,"host":host},
+                    "placement":{"winner":host,
+                        "candidates":{"dell":{"rank":2},"workstation":{"rank":1}}}}]})
             .to_string()
         })
         .join("\n");
     let report = report(std::io::Cursor::new(input), 100_000, 1).unwrap();
     assert_eq!(report["hosts"]["dell-build"]["count"], 2, "{report}");
+    for start in report["hosts"]["dell-build"]["starts"].as_array().unwrap() {
+        assert_eq!(start["placement"]["winner"], "dell-build", "{start}");
+        assert_eq!(
+            start["placement"]["candidates"],
+            json!({"dell-build":{"rank":2},"ws-build":{"rank":1}})
+        );
+    }
 }
