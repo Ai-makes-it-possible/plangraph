@@ -106,10 +106,6 @@ fn send(request: &Request, paths: &Paths, host: &Host, prompt: String) -> Result
         Some(next_seq(&paths.state).map_err(|e| io_text(&e, &paths.state.join("session-seq")))?)
     };
     let mut argv = args.raw.clone();
-    // The ready marker lives here and its pair was checked here.
-    if let Some(at) = argv.iter().position(|arg| arg == "--ready-marker") {
-        argv.drain(at..(at + 2).min(argv.len()));
-    }
     argv.extend(["--host".into(), host.name().into()]);
     if let Some(restart) = request.restart.as_ref() {
         argv.extend([

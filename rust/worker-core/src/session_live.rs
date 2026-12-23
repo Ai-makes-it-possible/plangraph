@@ -1,5 +1,6 @@
-//! What the restart lifecycle and `resume-digest` both decide about sessions: whether a
-//! session row is live, and which launch record of a role is the newest.
+//! Whether a session row is live, as `resume-digest` asks it (the restart lifecycle of
+//! `pg-spawnd` applies the same rule in its own `row_is_live`), and which launch record of a
+//! role is the newest, for `resume-digest` and `pg-spawnd` alike.
 
 use serde_json::Value;
 
@@ -19,11 +20,7 @@ pub fn row_is_live(row: &Value, workers: &Value, start_of: &dyn Fn(i64) -> Optio
 }
 
 /// Verify a session's process identity against the daemon roster or its interactive row.
-pub fn worker_is_live(
-    row: &Value,
-    workers: &Value,
-    start_of: &dyn Fn(i64) -> Option<String>,
-) -> bool {
+fn worker_is_live(row: &Value, workers: &Value, start_of: &dyn Fn(i64) -> Option<String>) -> bool {
     let by_id = row["id"].as_str().and_then(|id| workers.get(id));
     let worker = by_id.or_else(|| {
         let sid = row["sessionId"].as_str()?;

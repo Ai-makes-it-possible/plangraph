@@ -41,8 +41,7 @@ impl Arguments {
                 _ => {
                     let key = arg.strip_prefix("--").filter(|key| {
                         METADATA.contains(key)
-                            || ["mcp", "parent", "ctx-guard", "session", "ready-marker"]
-                                .contains(key)
+                            || ["mcp", "parent", "ctx-guard", "session"].contains(key)
                     });
                     match (key, iter.peek()) {
                         (Some(key), Some(_)) => {
@@ -89,7 +88,7 @@ impl Arguments {
 
 pub(super) const USAGE: &str = r#"fleet-launch — the standard background Claude launch, plus a launch spec for the recycle watchdog (P1.1).
 
-    fleet-launch <role> <cwd> <model> <effort> <prompt-file> [--mcp <cfg>] [--handoff <path>] [--parent <role>] [--oom-protect] [--ctx-guard N,M] [--respawn] [--ready-marker <sha256>] [--dry-run]
+    fleet-launch <role> <cwd> <model> <effort> <prompt-file> [--mcp <cfg>] [--handoff <path>] [--parent <role>] [--oom-protect] [--ctx-guard N,M] [--respawn] [--dry-run]
 
 Runs `claude --bg` in <cwd> with the fixed fleet flags (strict MCP config, remote-control name, bypassPermissions,
 terse style, lean profile ops/fleet-settings.json, unused tools disallowed; AskUserQuestion only for the router) and
@@ -115,7 +114,6 @@ so the default compact window lives in user settings env; the launch value is on
 Session names end in a per-host counter (operator 2026-10-31): <role> build-L1 launches as build-L1-0412 and the next
 launch or recycle as build-L1-0413 (state file session-seq). The launch record stays keyed by the role: name=<role>
 (what the fleet hooks and the inbox use), session_name/seq = the current counter name.
-With --respawn, --ready-marker starts from the pair of the ready marker with that hash, or not at all.
 Records ~/.local/state/routing/launch/<name>.json (name, cwd, model, effort, mcp, prompt_file, handoff, parent, children, ts,
 session_id) so bin/ctx-watchdog can relaunch the session from its handoff. --respawn (used by the watchdog) refreshes
 ts + session_id (and the model/effort of this launch) and keeps prompt_file/handoff/children. --parent <name> names the session's parent (stored as "parent", null if absent; the child's session name is also appended to <state>/launch/children/<parent>.txt; --respawn keeps the old one unless

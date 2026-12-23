@@ -1,5 +1,5 @@
-//! What `resume-digest` needs to know about the predecessor of a role: where its records are,
-//! when its card was written and whether it still runs on this computer.
+//! What `resume-digest` needs to know about the predecessor of a role: where its records and
+//! handoff are, when its card was written and whether it still runs on this computer.
 
 use chrono::NaiveDateTime;
 use pg_worker_core::{host_command, session_live};
@@ -46,19 +46,30 @@ impl Places {
     }
 }
 
+/// The handoff the role's newest launch record names, ordered as the restart orders them.
+pub(super) fn handoff_of(routing: &Path, home: &Path, role: &str) -> Option<PathBuf> {
+    let record = session_live::newest_launch_record(
+        &routing.join("launch").join(format!("{role}.json")),
+        &|path| serde_json::from_slice::<Value>(&fs::read(path).ok()?).ok(),
+    )?;
+    let handoff = record["handoff"].as_str().filter(|h| !h.is_empty())?;
+    Some(match handoff.strip_prefix("~/") {
+        Some(rest) => home.join(rest),
+        None => Path::new(record["cwd"].as_str().unwrap_or(".")).join(handoff),
+    })
+}
+
+/// `handoff` without the mark of a ready snapshot.
+pub(super) fn original_of(handoff: &Path) -> PathBuf {
+    let stem = handoff.file_stem().unwrap_or_default().to_string_lossy();
+    let stem = stem.strip_suffix(".ready-snapshot").unwrap_or(&stem);
+    handoff.with_file_name(format!("{stem}.md"))
+}
+
 /// The time in a card's header line, when it has the fixed form.
 pub(super) fn card_stamp(text: &str) -> Option<NaiveDateTime> {
     let found = HEADER.captures(text.lines().next()?.trim_end())?;
     NaiveDateTime::parse_from_str(&found["ts"], "%Y-%m-%dT%H:%MZ").ok()
-}
-
-/// Control characters and secret-shaped text removed.
-pub(super) fn scrub(text: &str) -> String {
-    let flat: String = text
-        .chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
-        .collect();
-    pg_worker_core::redact::redact(&flat)
 }
 
 /// The worker map of a daemon roster; None when the text is not a roster. A computer without

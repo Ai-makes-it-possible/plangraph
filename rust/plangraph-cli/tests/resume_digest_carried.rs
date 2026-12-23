@@ -274,14 +274,13 @@ fn the_digest_waits_for_a_predecessor_that_is_still_running() {
         &json!([{"name": "review-0001", "sessionId": "old", "status": "idle", "pid": std::process::id()}])
             .to_string(),
     );
-    // Running at the first look; a message arrives at the second, which a digest only takes
-    // when it saw the first one as running and looked again. Then the session is gone.
+    // Running at the first look. A message arrives at the second, which finds the session gone,
+    // so only a digest that reads after the session has stopped carries it.
     home.program(
         "bin/claude",
         &format!(
-            "#!/bin/sh\nif [ -f '{twice}' ]; then echo '[]'; exit 0; fi\nif [ -f '{seen}' ]; then : > '{twice}'; /bin/cat '{row}' >> '{transcript}'; else : > '{seen}'; fi\n/bin/cat '{running}'\n",
+            "#!/bin/sh\nif [ -f '{seen}' ]; then /bin/cat '{row}' >> '{transcript}'; echo '[]'; exit 0; fi\n: > '{seen}'\n/bin/cat '{running}'\n",
             seen = home.path("seen").display(),
-            twice = home.path("twice").display(),
             row = row.display(),
             transcript = home.path("claude/projects/work/old.jsonl").display(),
             running = running.display(),

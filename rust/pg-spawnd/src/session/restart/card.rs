@@ -1,12 +1,9 @@
-use super::handoff_paths;
+use super::{handoff_paths, lifecycle::sha256_of};
 use crate::session::{
-    arguments::Arguments,
-    paths::{read_text, resolve, Paths},
-    role_of, Request,
+    paths::{read_text, resolve, var, Paths},
+    policy, role_of, Request,
 };
 use chrono::NaiveDateTime;
-pub(super) use pg_worker_core::ready_pair::guard_dir;
-use pg_worker_core::ready_pair::{commits_to_pair, named, verify, write_late_notes, Marker};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -23,21 +20,7 @@ pub(super) fn newest(request: &Request, paths: &Paths) -> Result<Option<Card>, S
     let args = &request.args;
     let cwd = Path::new(&args.cwd);
     let absolute = |s: &str| absolute(cwd, &paths.home, s);
-    // The successor step names the marker it checked: its pair alone, or nothing.
-    if let Some(sha) = args.option("ready-marker") {
-        let marker = Marker::find(&guard_dir(&paths.home), sha).ok_or_else(|| {
-            format!(
-                "ready pair of {} refused: no ready marker has the hash {sha}",
-                args.role
-            )
-        })?;
-        return pair_card(&marker, args).map(Some);
-    }
-    let marker = ready_marker(&request.spec, paths);
-    let ready = marker
-        .as_ref()
-        .map(|marker| marker.doc.clone())
-        .unwrap_or_default();
+    let ready = ready_marker(&request.spec, paths);
     let mut candidates = BTreeMap::new();
     let mut directories = BTreeSet::from([cwd.join("status")]);
     let mut referenced_card = None;
@@ -100,20 +83,10 @@ pub(super) fn newest(request: &Request, paths: &Paths) -> Result<Option<Card>, S
             if !belongs(&args.role, &path, session) {
                 return None;
             }
-            let date = stamp_of(stamp);
+            let date = NaiveDateTime::parse_from_str(stamp, "%Y-%m-%dT%H:%MZ").ok();
             Some((date, info.modified().ok(), path, handoff, text))
         })
         .max_by(|a, b| (&a.0, &a.1, &a.2).cmp(&(&b.0, &b.1, &b.2)));
-    // A marker that commits to a pair decides for its own card: the restart starts from the
-    // pair as it was at ready, or not at all.
-    if let Some(marker) = marker.as_ref().filter(|m| commits_to_pair(&m.doc)) {
-        let current = selected
-            .as_ref()
-            .map(|(date, _, path, ..)| (*date, path.as_path()));
-        if decides(&marker.doc, current) {
-            return pair_card(marker, args).map(Some);
-        }
-    }
     let Some((_, _, path, associated, text)) = selected else {
         return match referenced_card {
             Some(path) => Err(format!(
@@ -141,22 +114,28 @@ pub(super) fn newest(request: &Request, paths: &Paths) -> Result<Option<Card>, S
         .or_else(|| associated.filter(|p| p.is_file()))
         .filter(|p| p.is_file())
         .ok_or_else(|| format!("card {} has no readable handoff", path.display()))?;
-    Ok(Some(Card { path, handoff }))
-}
-
-/// The restart from the verified pair of `marker`, with what changed since noted beside it.
-fn pair_card(marker: &Marker, args: &Arguments) -> Result<Card, String> {
-    let pair =
-        verify(&marker.doc).map_err(|why| format!("ready pair of {} refused: {why}", args.role))?;
-    if !args.dry {
-        if let Err(error) = write_late_notes(marker, &pair) {
-            eprintln!("fleet-launch: warning: late notes not written: {error}");
+    // A ready marker with a snapshot pair names the pair as it was at ready: a later edit of
+    // the original handoff or card must not change what the restart starts from. The pair
+    // counts only while its bytes still match the hashes recorded at ready.
+    let marked = |key: &str| ready[key].as_str().filter(|s| !s.is_empty()).map(absolute);
+    if let (Some(card), Some(handoff_snapshot)) =
+        (marked("card_snapshot"), marked("handoff_snapshot"))
+    {
+        let matches = |file: &Path, key: &str| {
+            ready[key]
+                .as_str()
+                .is_some_and(|want| sha256_of(file).as_deref() == Some(want))
+        };
+        let selected = marked("card").as_ref() == Some(&path) || card == path;
+        if selected && matches(&handoff_snapshot, "handoff_sha256") && matches(&card, "card_sha256")
+        {
+            return Ok(Some(Card {
+                path: card,
+                handoff: handoff_snapshot,
+            }));
         }
     }
-    Ok(Card {
-        path: resolve(pair.card.as_deref().unwrap_or(&pair.handoff)),
-        handoff: resolve(&pair.handoff),
-    })
+    Ok(Some(Card { path, handoff }))
 }
 
 fn card_header(card: &str) -> Option<(&str, &str)> {
@@ -187,36 +166,24 @@ pub(super) fn absolute(cwd: &Path, home: &Path, path: &str) -> PathBuf {
     resolve(&path)
 }
 
-/// Whether the marker speaks for the restart although `current` is the newest card found: it
-/// is about that card, or its own card is gone and none that is left is newer.
-fn decides(marker: &Value, current: Option<(Option<NaiveDateTime>, &Path)>) -> bool {
-    let Some((date, path)) = current else {
-        return true;
-    };
-    let card = named(marker, "card").map(|card| resolve(&card));
-    let snapshot = named(marker, "card_snapshot").map(|card| resolve(&card));
-    if [&card, &snapshot]
-        .into_iter()
-        .any(|p| p.as_deref() == Some(path))
-    {
-        return true;
-    }
-    if card.is_some_and(|card| card.is_file()) {
-        return false;
-    }
-    let taken = snapshot
-        .and_then(|card| read_text(&card).ok())
-        .and_then(|text| stamp_of(card_header(&text)?.1));
-    taken.is_none_or(|taken| date.is_none_or(|date| date <= taken))
-}
-
-fn stamp_of(stamp: &str) -> Option<NaiveDateTime> {
-    NaiveDateTime::parse_from_str(stamp, "%Y-%m-%dT%H:%MZ").ok()
-}
-
-fn ready_marker(spec: &Value, paths: &Paths) -> Option<Marker> {
-    let session = spec["session_id"]
+fn ready_marker(spec: &Value, paths: &Paths) -> Value {
+    let Some(session) = spec["session_id"]
         .as_str()
-        .filter(|s| s.len() == 36 && s.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))?;
-    Marker::read(&guard_dir(&paths.home).join(format!("{session}.ready.json"))).ok()
+        .filter(|s| s.len() == 36 && s.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
+    else {
+        return Value::Null;
+    };
+    policy::load(&guard_dir(&paths.home).join(format!("{session}.ready.json"))).unwrap_or_default()
+}
+
+/// The context guard's state directory: ready markers and attended leases live here.
+pub(super) fn guard_dir(home: &Path) -> PathBuf {
+    var("AUTOOS_CTX_STATE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            var("XDG_STATE_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home.join(".local/state"))
+                .join("autoos/ctx-guard")
+        })
 }

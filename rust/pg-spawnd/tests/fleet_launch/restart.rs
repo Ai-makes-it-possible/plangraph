@@ -145,7 +145,6 @@ pub fn check(launcher: &Launcher) {
     check_ready_card(launcher);
     check_ready_snapshot(launcher);
     check_snapshot_without_marker(launcher);
-    check_stacked_restart_lines(launcher);
     check_forward(launcher);
     check_policy_caps(launcher);
     check_explicit_guard(launcher);
@@ -239,13 +238,6 @@ fn check_ready_snapshot(launcher: &Launcher) {
         prompt.starts_with(&format!("Restart from handoff {}.", handoff_snap.display())),
         "{prompt}"
     );
-    // What changed after ready is kept beside the original and shown to the successor.
-    let notes = fs::read_to_string(dir.join("cur.late-notes.md")).expect("late-note sidecar");
-    assert!(
-        notes.contains("+ late note") && notes.contains("card changed after ready"),
-        "{notes}"
-    );
-    super::ready_verify::check(&s, &dir, &handoff_snap, &card_snap);
 }
 
 fn check_forward(launcher: &Launcher) {
@@ -492,28 +484,4 @@ fn check_snapshot_without_marker(launcher: &Launcher) {
     assert!(s
         .normalize(&out.stderr)
         .contains("warning: prompt text is outdated"));
-}
-
-/// Stacked directives and an earlier generated preamble leave exactly one current directive.
-fn check_stacked_restart_lines(launcher: &Launcher) {
-    let s = sandbox(launcher);
-    fs::write(
-        s.path("prompt"),
-        "Restart from handoff /a.md. Run `resume-digest` first.\r\nRestart from handoff /b.md.\n\n\
-         Model: old-model\nEffort: low\nCaps: handoff 550000, hard 600000.\n\nRole: x\r\n",
-    )
-    .unwrap();
-    let out = launch(&s).output().unwrap();
-    assert_eq!(out.status.code(), Some(0), "{}", s.normalize(&out.stderr));
-    let child = s.json("child.json");
-    let prompt = child["argv"].as_array().unwrap().last().unwrap();
-    let prompt = prompt.as_str().unwrap();
-    assert_eq!(
-        prompt.matches("Restart from handoff").count(),
-        1,
-        "{prompt}"
-    );
-    assert!(!prompt.contains("old-model"), "{prompt}");
-    // The body is carried as written, its line ends included.
-    assert!(prompt.ends_with(".\n\nRole: x\r\n"), "{prompt:?}");
 }

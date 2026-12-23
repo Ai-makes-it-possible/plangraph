@@ -4,8 +4,6 @@ Description=Plangraph router context watchdog
 [Service]
 Type=oneshot
 Environment="PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin"
-# The watchdog appends `session-lifecycle ready-verify --marker FILE --json` before a launch.
-Environment="PLANGRAPH_READY_VERIFY_BIN=%h/.local/bin/pg-spawnd"
 ExecCondition=/bin/sh -c 'd="$${PLANGRAPH_SPAWN_STATE:-$${XDG_STATE_HOME:-%h/.local/state}/plangraph}"; p="$$d/quota-pause"; test -d "$$d" && test -r "$$d" && test -x "$$d" && test ! -e "$$p" && test ! -L "$$p" || { echo "ctx-watchdog: quota pause; relaunch skipped"; exit 1; }'
 ExecStartPre=-%h/.local/bin/pg-spawnd session-lifecycle watch-stalled --watchdog @ROUTER_DIR@/router/bin/ctx-watchdog
 ExecStart=@ROUTER_DIR@/router/bin/ctx-watchdog --apply

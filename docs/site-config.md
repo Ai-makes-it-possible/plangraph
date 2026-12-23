@@ -155,9 +155,9 @@ role holds with lease state (`EXPIRED`), `LAPSED` claims the card lists that the
 does not, the project's ready list, open operator tasks for `routing`, and per tree the
 branch, ahead/behind `--base`, dirty count and commits since `--since`. `--job` adds the
 watcher outcomes of `plangraph resume-digest JOB`.
-It also shows what the predecessor changed after `ready` and the messages sent to it that the
-successor must see. These come from the fleet launch records (`ROUTING_STATE_DIR`), not from the
-site configuration ([session lifecycle](SESSION-LIFECYCLE.md#messages-the-successor-must-see)).
+It also shows the messages sent to the predecessor that the successor must see. They are found
+through the fleet launch records (`ROUTING_STATE_DIR`), not through the site configuration
+([session lifecycle](SESSION-LIFECYCLE.md#messages-the-successor-must-see)).
 Each Git tree shows the tracked Python line counts for the committed tip and
 the previous UTC day's closing revision when available.
 

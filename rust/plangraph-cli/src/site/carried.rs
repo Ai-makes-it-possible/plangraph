@@ -5,8 +5,7 @@
 //! is only read. See `docs/SESSION-LIFECYCLE.md`.
 
 use super::{
-    late_notes::{handoff_of, original_of},
-    predecessor::{card_stamp, session_running, Places},
+    predecessor::{card_stamp, handoff_of, original_of, session_running, Places},
     resume::role_of,
 };
 use chrono::{DateTime, Utc};

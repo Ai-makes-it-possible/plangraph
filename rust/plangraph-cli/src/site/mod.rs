@@ -8,7 +8,6 @@ pub mod config;
 pub mod host_profile;
 pub mod host_run;
 pub mod keeper_as;
-pub mod late_notes;
 mod predecessor;
 pub mod resume;
 pub mod resume_git;
@@ -334,11 +333,6 @@ fn resume_cli(home: &Path, cfg: &SiteConfig, args: &[String]) -> Result<i32, Str
         lines.push("== Waits".into());
         lines.extend(crate::watchers::digest(job).map_err(|e| e.to_string())?);
     }
-    let places = predecessor::Places::from_env(home);
-    // Late notes quote another session's text: they raise no flag.
-    let quoted = lines.len();
-    lines.extend(late_notes::section(&places.routing, home, &a.role));
-    let quoted = quoted..lines.len();
     lines.push("== Oversight".into());
     match crate::oversight::open_inbox(home, now.timestamp()) {
         Ok(findings) => lines.extend(findings),
@@ -348,17 +342,13 @@ fn resume_cli(home: &Path, cfg: &SiteConfig, args: &[String]) -> Result<i32, Str
         println!("{line}");
     }
     // Last, after the page lines: the message texts are quoted in full and raise no flag.
+    let places = predecessor::Places::from_env(home);
     for line in carried::section(&places, &a.role, a.job.as_deref()) {
         println!("{line}");
     }
     let flags = ["STALE", "EXPIRED", "LAPSED"]
         .iter()
-        .filter(|f| {
-            lines
-                .iter()
-                .enumerate()
-                .any(|(at, l)| !quoted.contains(&at) && l.contains(*f))
-        })
+        .filter(|f| lines.iter().any(|l| l.contains(*f)))
         .collect::<Vec<_>>();
     record(
         home,
