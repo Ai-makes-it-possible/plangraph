@@ -31,10 +31,10 @@ export function dependenciesOf(item: Item, index: ItemIndex): Dependency[] {
   return [...new Set(item.dependsOn)].filter((key) => key !== item.key).map((key) => ({ key, item: index.byKey.get(key) }))
 }
 
-/** What keeps an unfinished item from being done: other items, and the owner. */
+/** What keeps an unfinished item from being done: other items that are not closed, and the owner. */
 export function waitsFor(item: Item, index: ItemIndex): { on: Dependency[]; owner: boolean } {
   if (isClosed(item)) return { on: [], owner: false }
-  return { on: dependenciesOf(item, index).filter((d) => d.item?.state !== "done" && !(d.item && isRule(d.item))), owner: waitsOnOwner(item) }
+  return { on: dependenciesOf(item, index).filter((d) => !d.item || !(isClosed(d.item) || isRule(d.item))), owner: waitsOnOwner(item) }
 }
 
 export interface EvidenceRow {
