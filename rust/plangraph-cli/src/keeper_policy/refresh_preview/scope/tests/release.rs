@@ -1,4 +1,5 @@
 //! Exercise the release hooks through Keeper's existing automatic close transaction.
+mod floor;
 mod page;
 
 use super::{json, Object, Python};
@@ -279,6 +280,7 @@ pub(super) fn exercise_host_sync_close<'py>(py: &'py Python) {
     assert_eq!(claims(&record), 1);
     waiver.set("host_sync_deploy_ref", &before).unwrap();
     page::exercise(py, &store, &principal).unwrap();
+    floor::exercise(py, &principal).unwrap();
 }
 
 /// Drive the legacy HTTP write with a verified receipt already stored in the item's epoch.

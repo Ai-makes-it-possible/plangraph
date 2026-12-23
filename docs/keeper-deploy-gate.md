@@ -14,6 +14,10 @@ registry. The registry is `PG_LANDING_HOSTS`. Roles are read as deployment
 reads them: `PG_HOST_ROLES`, the `host-roles` file and the registry entry for the
 local host, the registry entry for the others.
 
+A part's trailers count for the program that its own package builds from the
+file the part added. Where only a folder or file name is known and it can mean
+several programs, each of them also owes the release roster.
+
 `deploy/manifest.toml` at the pinned default tip then narrows the pairs:
 
 - A retired unit, a `not_deployed` entry, and a unit the manifest does not name
@@ -30,7 +34,8 @@ units never count. With no host to require, the answer is `(hosts unnamed)`.
 
 A pair is proven by a verified `deploy` row of the item's present epoch,
 recorded at or after its latest landing as the live check counts it (a head that
-a GO named for the item is one of its landings; a oneshot service needs its
+a GO named for the item is one of its landings; the automatic close dates the
+landing from its accepted proofs for both checks; a oneshot service needs its
 timer's row), or by that host's release receipt when it holds the item's
 landings and:
 

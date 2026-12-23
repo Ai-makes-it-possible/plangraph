@@ -288,12 +288,7 @@ impl Request {
         let manifest = sources::manifest(repo, head, GIT_LIMIT)?;
         let programs = sources::programs(&self.changes, repo, head, GIT_LIMIT)?;
         let targets = sources::built(&self.targets, &programs);
-        // A part declares hosts under its folder or file name; proofs carry the installed one.
-        for (target, hosts) in std::mem::take(&mut self.parts) {
-            for name in sources::built([&target], &programs) {
-                self.parts.entry(name).or_default().extend(hosts.clone());
-            }
-        }
+        let parts = std::mem::take(&mut self.parts);
         let proven = rows::proven(&self.rows);
         let mut gate = Gate {
             proven: BTreeSet::new(),
@@ -305,6 +300,21 @@ impl Request {
             .into_iter()
             .map(|(host, unit)| (gate.id(&host), unit))
             .collect();
+        // A part declares hosts under its file, folder or file name; proofs carry the installed one.
+        for (key, mut hosts) in parts {
+            let names = sources::built([&key], &programs);
+            // A name that can mean several programs narrows none of them.
+            if names.len() > 1 {
+                hosts.extend(gate.every_host());
+            }
+            for name in names {
+                gate.request
+                    .parts
+                    .entry(name)
+                    .or_default()
+                    .extend(hosts.clone());
+            }
+        }
         let mut missing = BTreeSet::new();
         for target in &targets {
             let place = place(gate.manifest.as_ref(), target, gate.request.own_repo);

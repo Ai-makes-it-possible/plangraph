@@ -77,6 +77,16 @@ impl Fixture {
                  [[bin]]\nname = \"declared\"\npath = \"src/declared.rs\"\n\
                  [[bin]]\nname = \"dotted\"\npath = \"./src/main.rs\"\n",
             ),
+            (
+                "alpha",
+                "[package]\nname = \"alpha\"\n\
+                 [[bin]]\nname = \"alpha-agent\"\npath = \"src/bin/agent.rs\"\n",
+            ),
+            (
+                "beta",
+                "[package]\nname = \"beta\"\n\
+                 [[bin]]\nname = \"beta-agent\"\npath = \"src/bin/agent.rs\"\n",
+            ),
         ] {
             let directory = repo.join("rust").join(package);
             std::fs::create_dir_all(&directory).unwrap();
@@ -378,4 +388,32 @@ fn a_parts_declared_host_holds_a_renamed_program_until_it_has_its_row() {
     rows.push(("fixture-outside", program));
     prove(&mut request, &rows);
     assert_eq!(fixture.missing(&request), Vec::<String>::new());
+}
+
+#[test]
+fn two_packages_with_one_file_name_keep_their_own_part_hosts() {
+    let fixture = Fixture::new();
+    let mut request = fixture.request(&["bin:agent"]);
+    request["changes"] = json!([
+        ["A", "rust/alpha/src/bin/agent.rs"],
+        ["A", "rust/beta/src/bin/agent.rs"]
+    ]);
+    request["parts"] = json!({
+        "rust/alpha/src/bin/agent.rs": ["fixture-outside"],
+        "rust/beta/src/bin/agent.rs": [],
+    });
+    let roster = |unit| [BUILD, KEEPER, WSL].map(|host| format!("{host}:{unit}"));
+    let mut expected = vec!["fixture-outside:bin:alpha-agent".to_owned()];
+    expected.extend(roster("bin:beta-agent"));
+    expected.sort();
+    assert_eq!(fixture.missing(&request), expected);
+    // A name both packages share ties the declared host to neither, so the roster counts too.
+    request["parts"] = json!({"bin:agent": ["fixture-outside"]});
+    let mut expected = Vec::new();
+    for unit in ["bin:alpha-agent", "bin:beta-agent"] {
+        expected.extend(roster(unit));
+        expected.push(format!("fixture-outside:{unit}"));
+    }
+    expected.sort();
+    assert_eq!(fixture.missing(&request), expected);
 }

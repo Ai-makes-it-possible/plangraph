@@ -86,6 +86,9 @@ pub(super) fn programs(
         let cargo = blob(repo, head, &format!("rust/{package}/Cargo.toml"), limit)?
             .and_then(|bytes| toml::from_str::<Cargo>(std::str::from_utf8(&bytes).ok()?).ok());
         let Some(cargo) = cargo else {
+            // With no Cargo.toml to name it, a part's hosts stay with the file's own name.
+            let target = format!("bin:{}", stem.unwrap_or(package));
+            programs.entry(path.to_owned()).or_default().insert(target);
             continue;
         };
         let discovered = cargo.package.as_ref().and_then(|package| package.autobins) != Some(false);
@@ -100,10 +103,13 @@ pub(super) fn programs(
             Some(bin) => bin.name.or(default),
             None => default.filter(|_| discovered),
         };
-        programs
-            .entry(format!("bin:{}", stem.unwrap_or(package)))
-            .or_default()
-            .extend(program.map(|program| format!("bin:{program}")));
+        // A target goes by folder or file name, a part may name the one file.
+        for key in [format!("bin:{}", stem.unwrap_or(package)), path.to_owned()] {
+            programs
+                .entry(key)
+                .or_default()
+                .extend(program.as_ref().map(|program| format!("bin:{program}")));
+        }
     }
     Ok(programs)
 }

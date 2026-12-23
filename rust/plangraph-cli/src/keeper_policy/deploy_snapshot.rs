@@ -345,20 +345,17 @@ fn part_hosts(
         regex::Regex::new(r"^deploy/systemd/([^/]+\.(?:service|timer|socket|path))$").unwrap()
     });
     static BIN: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r"^rust/([^/]+)/src/(?:main\.rs|bin/([^/]+)\.rs)$").unwrap()
+        regex::Regex::new(r"^rust/[^/]+/src/(?:main\.rs|bin/[^/]+\.rs)$").unwrap()
     });
     let mut per_unit = BTreeMap::<_, BTreeSet<_>>::new();
     for (merge, (part, paths)) in parts {
         let targets: BTreeSet<_> = paths
             .iter()
             .filter_map(|(status, path)| {
-                UNIT.captures(path).map(|m| m[1].to_owned()).or_else(|| {
-                    if *status != 'A' {
-                        return None;
-                    }
-                    let m = BIN.captures(path)?;
-                    Some(format!("bin:{}", m.get(2).or_else(|| m.get(1))?.as_str()))
-                })
+                // A program is its package's to name, so an added entry point keeps its path.
+                UNIT.captures(path)
+                    .map(|m| m[1].to_owned())
+                    .or_else(|| (*status == 'A' && BIN.is_match(path)).then(|| path.clone()))
             })
             .collect();
         if targets.is_empty() {

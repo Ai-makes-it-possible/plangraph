@@ -23,6 +23,15 @@ use super::super::{
 const CLASSES: &str = "_native_landing_classes";
 const DIFF_UNAVAILABLE: &str = "landing_diff_unavailable";
 static PROOFS: MethodDef = method(c"native_delivery_proofs", delivery_proofs);
+static FLOOR: MethodDef = MethodDef {
+    name: c"native_landing_floor".as_ptr(),
+    call: super::MethodCall {
+        keywords: landing_floor,
+    },
+    flags: 0x0001 | 0x0002, // METH_VARARGS | METH_KEYWORDS
+    doc: std::ptr::null(),
+};
+const PROOF_FLOOR: &str = "_proof_floor";
 
 impl Python {
     /// Bind the same evidence filter to the writer and its committed read views.
@@ -36,6 +45,12 @@ impl Python {
             (class.owned(), "_merged_auto_proofs", &PROOFS),
             (class.owned(), "_merged_go_proof", &manual::GO),
             (class, "_merged_work_commits", &manual::WORK),
+            (
+                self.module("plangraph.keeper.store_review")?
+                    .attr("ReviewMixin")?,
+                "_landing_floor",
+                &FLOOR,
+            ),
             (
                 self.module("plangraph.keeper.store_close")?
                     .attr("CloseMixin")?,
@@ -100,6 +115,30 @@ impl Python {
         )?;
         Ok(())
     }
+}
+
+/// Hold the automatic close's pair gate to the floor its live check read from accepted proofs.
+unsafe extern "C" fn landing_floor(original: Raw, args: Raw, kwargs: Raw) -> Raw {
+    invoke(original, args, |py, original, args| {
+        let item = args.tuple_at(1)?;
+        let pin = py.text(PROOF_FLOOR)?;
+        let from_proofs = !kwargs.is_null() && {
+            unsafe { (py.0.incref)(kwargs) };
+            py.object(kwargs, "landing floor keywords")?
+                .method("__contains__", &[&py.text("proofs")?])?
+                .truth()?
+        };
+        if !from_proofs && item.method("__contains__", &[&pin])?.truth()? {
+            return item.method("__getitem__", &[&pin]).map(Some);
+        }
+        let Some(floor) = original.forward_keywords(&args, kwargs)? else {
+            return Ok(None);
+        };
+        if from_proofs {
+            item.method("__setitem__", &[&pin, &floor])?;
+        }
+        Ok(Some(floor))
+    })
 }
 
 /// Exclude spec landings before the existing deployment, seat and transaction gates run.
