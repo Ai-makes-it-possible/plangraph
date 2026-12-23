@@ -1,0 +1,185 @@
+//! What no job of any workflow may do with a self-hosted runner, whatever its approved placement says.
+use super::*;
+
+/// Lower-case text in `runs-on` that can resolve to a pool or per-runner label.
+const POOL_SOURCES: [&str; 5] = [
+    "queue-linux-runner",
+    "plangraph-queue-",
+    "plangraph-linux-",
+    "outputs.runner-label",
+    "vars.ci_queue_",
+];
+const MERGE_GROUP: &str = "github.event_name == 'merge_group'";
+
+/// Check every job of one parsed workflow: what can reach a runner first, then the approved placements.
+pub(super) fn check_jobs(relative: &str, workflow: &Value) -> Result<(), String> {
+    let hosted = Regex::new(r"^(?:ubuntu|windows|macos)-(?:latest|[0-9.]+)$").unwrap();
+    for (id, job) in jobs(workflow) {
+        if let Some(reason) = violation(workflow, job) {
+            return Err(format!("{reason} at {relative}/{id}"));
+        }
+        if !allowed_runner(relative, id, &job["runs-on"], &hosted) {
+            return Err(format!("invalid workflow runner at {relative}/{id}"));
+        }
+    }
+    Ok(())
+}
+
+/// Name why a job may let outside pull request code onto a self-hosted runner, if it may.
+/// Indirect routes (a matrix, a renamed output) are left to the exact placements of `allowed_runner`.
+pub(super) fn violation(workflow: &Value, job: &Value) -> Option<&'static str> {
+    let events: Vec<&str> = match &workflow["on"] {
+        Value::String(event) => vec![event],
+        Value::Array(events) => events.iter().filter_map(Value::as_str).collect(),
+        Value::Object(events) => events.keys().map(String::as_str).collect(),
+        _ => vec![],
+    };
+    // A reusable workflow runs under its caller's event, so it counts as either pull request event.
+    let target = events
+        .iter()
+        .any(|e| ["pull_request_target", "workflow_call"].contains(e));
+    let outside = target || events.is_empty() || events.contains(&"pull_request");
+    let condition = expression(job["if"].as_str().unwrap_or_default());
+    let merge_only =
+        split_top(condition, "||").len() == 1 && split_top(condition, "&&").contains(&MERGE_GROUP);
+    let pool = |e: &str| {
+        let e = e.to_ascii_lowercase();
+        POOL_SOURCES.iter().any(|source| e.contains(source))
+    };
+    let variable = Regex::new(r"(?i)vars\.\w*(label|pool|runner)").unwrap();
+    let variable = |e: &str| variable.is_match(e);
+    for text in strings(&job["runs-on"]) {
+        let text = expression(text);
+        if text.to_ascii_lowercase().contains("self-hosted") {
+            return Some("plain self-hosted label");
+        }
+        // The fork guard is true under `pull_request_target`, so there it guards nothing.
+        if variable(text) && (target || !only_behind(text, FORK_GUARD, &variable)) {
+            return Some("self-hosted label variable without the fork guard");
+        }
+        if outside && !merge_only && !only_behind(text, MERGE_GROUP, &pool) {
+            return Some("pool label reachable from a pull request");
+        }
+    }
+    None
+}
+
+/// Every string in a scalar, list or group form of `runs-on`.
+fn strings(value: &Value) -> Vec<&str> {
+    match value {
+        Value::String(text) => vec![text],
+        Value::Array(items) => items.iter().flat_map(strings).collect(),
+        Value::Object(items) => items.values().flat_map(strings).collect(),
+        _ => vec![],
+    }
+}
+
+/// Drop the `${{ }}` wrapper of a workflow expression.
+fn expression(text: &str) -> &str {
+    let text = text.trim();
+    text.strip_prefix("${{")
+        .and_then(|t| t.strip_suffix("}}"))
+        .map_or(text, str::trim)
+}
+
+/// Whether every way `expr` can yield a `sought` value passes the `guard` conjunct; unknown shapes do not.
+fn only_behind(expr: &str, guard: &str, sought: &dyn Fn(&str) -> bool) -> bool {
+    if !sought(expr) {
+        return true;
+    }
+    let any = split_top(expr, "||");
+    if any.len() > 1 {
+        return any.iter().all(|e| only_behind(e, guard, sought));
+    }
+    let all = split_top(expr, "&&");
+    if all.contains(&guard) {
+        return true;
+    }
+    if all.len() > 1 {
+        return all.iter().all(|e| only_behind(e, guard, sought));
+    }
+    expr.strip_prefix('(')
+        .and_then(|e| e.strip_suffix(')'))
+        .is_some_and(|inner| only_behind(inner.trim(), guard, sought))
+}
+
+/// Split an expression at `operator` outside parentheses and string literals.
+fn split_top<'a>(expr: &'a str, operator: &str) -> Vec<&'a str> {
+    let (mut depth, mut quoted, mut start, mut parts) = (0_i32, false, 0, vec![]);
+    for (at, c) in expr.char_indices() {
+        match c {
+            '\'' => quoted = !quoted,
+            '(' if !quoted => depth += 1,
+            ')' if !quoted => depth -= 1,
+            _ if !quoted && depth == 0 && at >= start && expr[at..].starts_with(operator) => {
+                parts.push(expr[start..at].trim());
+                start = at + operator.len();
+            }
+            _ => {}
+        }
+    }
+    parts.push(expr[start..].trim());
+    parts
+}
+
+/// The committed workflows pass; each planted route from a pull request to a runner is refused.
+#[test]
+fn pool_runners_are_unreachable_from_outside_pull_requests() {
+    assert_eq!(check_workflow_runner_labels(&root()), Ok(()));
+    let tests = workflow();
+    let plant = |job: &str, runs_on: Value| {
+        let mut copy = tests.clone();
+        copy["jobs"][job]["runs-on"] = runs_on;
+        check_jobs(TESTS, &copy)
+    };
+    let refused = |result: Result<(), String>, reason: &str, job: &str| {
+        let error = result.unwrap_err();
+        assert!(error.starts_with(reason) && error.ends_with(job), "{error}");
+    };
+    let pool = "pool label reachable from a pull request";
+    let unmerged = SPIKE_RUNNER.replacen(&format!("{MERGE_GROUP} && "), "", 1);
+    assert_ne!(unmerged, SPIKE_RUNNER);
+    refused(plant("rust-spike", json!(unmerged)), pool, "/rust-spike");
+    for runs_on in [
+        json!("plangraph-linux-tower"),
+        json!(["Plangraph-Queue-test"]),
+        json!({"labels": "plangraph-linux-ws"}),
+        json!("${{ needs.select.outputs.queue-linux-runner }}"),
+        json!(format!(
+            "${{{{ {MERGE_GROUP} && 'ubuntu-24.04' || 'plangraph-linux-dell' }}}}"
+        )),
+    ] {
+        refused(plant("rust-lint", runs_on), pool, "/rust-lint");
+    }
+
+    let legacy = tests["jobs"]["rust-lint"]["runs-on"].as_str().unwrap();
+    let unguarded = legacy.replace(&format!(" && {FORK_GUARD}"), "");
+    assert_ne!(unguarded, legacy);
+    let fork = "self-hosted label variable without the fork guard";
+    refused(plant("rust-lint", json!(unguarded)), fork, "/rust-lint");
+    for runs_on in [json!("self-hosted"), json!(["Self-Hosted", "linux"])] {
+        refused(
+            plant("rust-lint", runs_on),
+            "plain self-hosted label",
+            "/rust-lint",
+        );
+    }
+
+    // The fork guard is true under `pull_request_target`, so it proves nothing there.
+    let mut target = tests.clone();
+    target["on"]["pull_request_target"] = Value::Null;
+    refused(check_jobs(TESTS, &target), fork, "");
+    let mut canary = load(SUPPORT);
+    canary["on"]["pull_request"] = Value::Null;
+    refused(check_jobs(SUPPORT, &canary), pool, "/runner-canary");
+
+    let mut queued = tests["jobs"]["rust-lint"].clone();
+    queued["runs-on"] = json!("plangraph-queue-test");
+    assert_eq!(violation(&tests, &queued), Some(pool));
+    queued["if"] = json!(format!(
+        "{MERGE_GROUP} && needs.select.outputs.rust == 'true'"
+    ));
+    assert_eq!(violation(&tests, &queued), None);
+    queued["if"] = json!(format!("{MERGE_GROUP} || always()"));
+    assert_eq!(violation(&tests, &queued), Some(pool));
+}
