@@ -7,3 +7,22 @@ rust/plangraph-cli/tests/feeder_safety.rs	write	-	feed entry fixture	changed
 rust/plangraph-cli/tests/oversight.rs	write	-	attended comparison fixture	changed
 skills/plangraph-oversight/SKILL.md	write	-	attended comparison and effective-unit readback	changed
 changelog.d/FEEDER-DRY-RUN-SHADOW-CHECKED-BY-OVERSIGHT-followup.md	write	-	Document implementation effect	new
+rust/plangraph-cli/src/feeder/runtime/command.rs	write	-	Keep production dry and publish terminal shadow evidence	new
+rust/plangraph-cli/src/oversight/mod.rs	write	-	Expose optional coverage and include it in the attended inbox	changed
+rust/plangraph-cli/src/oversight/checks.toml	write	-	Give the shadow conditions distinct inbox keys	changed
+rust/plangraph-cli/src/oversight/runner.rs	write	-	Publish evidence from the existing checkpoint	changed
+rust/plangraph-cli/src/oversight/inbox.rs	write	-	Allow a condition to clear when its own source is complete	changed
+rust/plangraph-cli/src/oversight/inbox/reading.rs	write	-	Define independent inbox signal keys	new
+rust/plangraph-cli/src/oversight/collect_tests.rs	write	-	Exercise healthy remote evidence and stale coverage	changed
+rust/plangraph-cli/tests/oversight/feeder_shadow.rs	write	-	Exercise successive alarming, healthy and recurring passes	new
+rust/plangraph-cli/tests/feeder_safety_support/mod.rs	write	-	Exercise command behavior in the fixture transport	changed
+rust/plangraph-cli/tests/feeder_transport.rs	write	-	Cover strict JSON handling under scheduled dry mode	changed
+deploy/systemd/README.md	write	-	Document effective dry-only service arguments	changed
+docs/writer-feeder.md	write	-	Document scheduled shadow and production hold	changed
+docs/host-tools.md	write	-	Point readers to the attended shadow comparison	changed
+docs/operations/oversight-inbox.md	write	-	Explain coverage evidence and finding clears	changed
+docs/feeder-decision-evidence.md	write	-	Document the scheduled projection	new
+capabilities.toml	write	-	Register the coverage export	changed
+docs-map.d/245e12fee756106860ddfa8e393bbbb40dfc3e3c871ea6c429d5b718f2d4c0a1.map	write	-	Map the new source to its operator documentation	new
+docs-map.d/824ac2577243d184f78b30bc57a21462cb689b36e4aa7ac831b08aa44426dbbb.map	write	-	Map the new source to its operator documentation	new
+rust/plangraph-cli/src/feeder/mod.rs	write	-	Export production feed and the test-only mechanical entry	changed

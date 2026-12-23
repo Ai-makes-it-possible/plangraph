@@ -6,6 +6,7 @@ pub(super) mod budget_test;
 pub(super) mod claim;
 mod daemon;
 mod delivery;
+pub(super) mod feeder_backoff;
 mod frozen_apply;
 #[cfg(test)]
 pub(super) mod frozen_apply_tests;

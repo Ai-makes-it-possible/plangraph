@@ -1,5 +1,5 @@
 //! One read of the Keeper's ended attempts for feeder admission.
-use super::{same_host, selection::family, Policy, Transport};
+use super::{deadline::DEADLINE, same_host, selection::family, Policy, Transport};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -20,10 +20,17 @@ fn unavailable(error: String) -> Fleet {
     }
 }
 
-pub(super) fn read(keeper: &dyn Transport, host: &str, policy: &Policy, now: i64) -> Fleet {
+/// Let the tick report its deadline while retaining other failures as unavailable history.
+pub(super) fn read(
+    keeper: &dyn Transport,
+    host: &str,
+    policy: &Policy,
+    now: i64,
+) -> Result<Fleet, String> {
     match keeper.call("attempts?fmt=json&since=1d", None) {
-        Ok(rows) => reduce(&rows, host, policy, now),
-        Err(error) => unavailable(error),
+        Ok(rows) => Ok(reduce(&rows, host, policy, now)),
+        Err(error) if error == DEADLINE => Err(error),
+        Err(error) => Ok(unavailable(error)),
     }
 }
 
@@ -223,7 +230,7 @@ mod tests {
             }
         }
         let p = policy();
-        let fleet = read(&Offline, HOST, &p, 1000);
+        let fleet = read(&Offline, HOST, &p, 1000).unwrap();
         assert_eq!(refusals(&facts(fleet), &p, None), ["attempts_unavailable"]);
     }
     /// A host with no recent success waits for its first writer before admitting another.

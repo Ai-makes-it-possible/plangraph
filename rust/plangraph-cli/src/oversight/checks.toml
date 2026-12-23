@@ -397,10 +397,10 @@ id = "feeder.shadow"
 signal = "30-minute comparison of shadow batches and actual writer placements"
 algorithm = "threshold"
 period = 120
-hosts = ["worker"]
-dedup = "feeder.shadow:<host>"
+hosts = ["keeper", "worker", "wsl"]
+dedup = "feeder.shadow:<host>:<subject>"
 to = ["overseer"]
-limit = 1
+limit = 2
 
 [[check]]
 id = "run.priority"

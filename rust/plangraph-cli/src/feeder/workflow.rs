@@ -287,6 +287,7 @@ pub fn tick(
         sim_facts.kill_switch = false;
     }
     let mut rows = Vec::new();
+    let mut parked = Vec::new();
     let stop = loop {
         let reasons = refusals(&sim_facts, policy, None);
         let batch = pick_batch(&ready, &sim_runs, policy);
@@ -326,20 +327,60 @@ pub fn tick(
             if held.is_empty() {
                 continue;
             }
+            let claims = held
+                .iter()
+                .map(|(item, epoch)| (item.key.clone(), *epoch))
+                .collect();
+            // Members with a missing prerequisite or no start left are dropped; the rest is reserved.
+            let checked = launch
+                .parked(&claims)
+                .map_err(|e| format!("prerequisite check failed: {e}"))
+                .and_then(|blocked| {
+                    if !blocked.is_empty() {
+                        return Ok((blocked, true));
+                    }
+                    launch
+                        .reserve(&claims)
+                        .map(|rows| (rows, false))
+                        .map_err(|e| format!("start budget unavailable: {e}"))
+                });
+            match checked {
+                Ok((blocked, _)) if blocked.is_empty() => (),
+                Ok((blocked, prerequisite)) => {
+                    let retained = release_held(&held, launch, &mut skipped);
+                    ready["items"]
+                        .as_array_mut()
+                        .expect("validated items")
+                        .retain(|item| {
+                            !blocked.iter().any(|park| park["item_key"] == item["key"])
+                                && !retained
+                                    .iter()
+                                    .any(|(key, _)| item["key"].as_str() == Some(key))
+                        });
+                    if prerequisite {
+                        parked.extend(blocked);
+                    } else {
+                        skipped.extend(blocked);
+                    }
+                    continue;
+                }
+                Err(error) => {
+                    let failures = release_held(&held, launch, &mut skipped);
+                    let reason = with_failures(error, &failures);
+                    break json!({"decision":"refused","item_key":seed.key,"reason":reason,"error":true});
+                }
+            }
             let items: Vec<Task> = held.iter().map(|(task, _)| task.clone()).collect();
             let status = match launch.allocate_status(&status_path(&items, held[0].1, reviews)) {
                 Ok(status) => status,
                 Err(e) => {
+                    launch.abandon(&claims, &format!("status file unavailable: {e}"));
                     let failures = release_held(&held, launch, &mut skipped);
                     let reason = with_failures(format!("status file unavailable: {e}"), &failures);
                     break json!({"decision":"refused","item_key":items[0].key,"reason":reason,"error":true});
                 }
             };
             let card = batch_card(&items, repo, reviews, &status, policy);
-            let claims = held
-                .iter()
-                .map(|(item, epoch)| (item.key.clone(), *epoch))
-                .collect();
             match launch.start_with_ownership(&card, &batch_brief(&items, rules, &status), &claims)
             {
                 Ok(run) => (items, decided(run)),
@@ -403,5 +444,8 @@ pub fn tick(
     };
     result["refusals"] = reasons;
     result["skipped"] = json!(skipped);
+    if !parked.is_empty() {
+        result["parked"] = json!(parked);
+    }
     result
 }

@@ -2,27 +2,48 @@
   "project": "plangraph",
   "cards": {
     "LE-WRITERS-START-ON-ITEMS-BLOCKED-ON-OWNER-OR-EARLIER-WORK": {
-      "outcome": "Admit writers only when dependencies and owner inputs are satisfied, and park a verified blocked no-diff writer reply without opening another round.",
+      "outcome": "Refuse unresolved dependencies and owner inputs at admission, and record verified blocked no-diff replies without opening another round.",
       "read_set": [
-        "rust/plangraph-cli/src/feeder/adapters.rs",
-        "rust/pg-spawnd/src/native_writer_host.rs",
         "src/plangraph/keeper/store_worker.py",
         "src/plangraph/keeper/store_card_updates.py",
-        "src/plangraph/keeper/api_routes.py"
+        "src/plangraph/keeper/api_routes.py",
+        "src/plangraph/keeper/store_worker_helpers.py",
+        "src/plangraph/keeper/store_exec.py",
+        "src/plangraph/keeper/store_card_values.py",
+        "src/plangraph/keeper/snapshot_filter.py",
+        "rust/plangraph-cli/src/feeder/adapters/http.rs",
+        "rust/pg-spawnd/src/native_writer_host_sandbox_tests.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/feeder/selection.rs",
         "rust/plangraph-cli/src/feeder/batch_admission.rs",
         "rust/plangraph-cli/src/feeder/workflow.rs",
-        "rust/plangraph-cli/src/feeder/receipts.rs",
         "rust/plangraph-cli/src/feeder/runtime.rs",
         "rust/pg-spawnd/src/native_writer_flow.rs",
         "rust/pg-spawnd/src/native_writer_idle_tests.rs",
         "rust/plangraph-cli/src/feeder/runtime/live_tests.rs",
         "rust/plangraph-cli/src/feeder/form.rs",
         "changelog.d/LE-WRITERS-START-ON-ITEMS-BLOCKED-ON-OWNER-OR-EARLIER-WORK.md",
-        "rust/plangraph-cli/src/feeder/adapters/http.rs",
-        "rust/pg-spawnd/src/native_writer.rs"
+        "rust/pg-spawnd/src/native_writer.rs",
+        "rust/plangraph-cli/src/feeder/selection/prerequisites.rs",
+        "rust/plangraph-cli/src/feeder/adapters.rs",
+        "rust/plangraph-cli/src/feeder/sources.rs",
+        "rust/pg-spawnd/src/native_writer_commands.rs",
+        "rust/pg-spawnd/src/native_writer_host.rs",
+        "rust/pg-spawnd/src/native_writer_test_driver.rs",
+        "rust/pg-spawnd/src/native_writer_blocked.rs",
+        "rust/pg-spawnd/src/native_writer_blocked_tests.rs",
+        "rust/plangraph-cli/tests/feeder_batches.rs",
+        "rust/plangraph-cli/tests/feeder_slots.rs",
+        "rust/plangraph-cli/tests/feeder_support/mod.rs",
+        "docs/feeder-decision-evidence.md",
+        "docs/native-codex-writer.md",
+        "docs-map.d/a66bb93ec526906caed658d8ca6e90cff2f4f7270b37d40eb7adbb435d628f4c.map",
+        "docs-map.d/363d4814091b3da2537a1cbeac98bf870130da568a6efd6715c717b06954e993.map",
+        "docs-map.d/fa40b8baff7dace7bb957167dff58f3cd30b446f4efc5388e2047e13339db611.map",
+        "rust/plangraph-cli/src/feeder/receipts.rs",
+        "rust/plangraph-cli/tests/feeder_safety_support/mod.rs",
+        "rust/plangraph-cli/src/feeder/mod.rs"
       ],
       "exports": [],
       "forbid_paths": [
@@ -33,7 +54,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib feeder && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd blocked_no_diff",
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- prerequisite blocked_outcome_keeps_lease_without_holding_local_scope && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_batches spawn_batch_admission_checks_size_and_fix_round_reason && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd blocked_",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [
