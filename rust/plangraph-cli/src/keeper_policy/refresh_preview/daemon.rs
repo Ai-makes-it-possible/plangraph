@@ -3,6 +3,8 @@ use super::{installation, repos, scope, Ledger, Object, Options, Python, Result,
 #[path = "daemon_pages.rs"]
 mod daemon_pages;
 use daemon_pages::{publish_snapshot, Pages};
+mod admission;
+use admission::{failed, lock_pass, refreshing, Request};
 pub(super) mod named;
 #[cfg(test)]
 mod named_tests;
@@ -11,7 +13,6 @@ pub(super) mod test_support;
 #[cfg(test)]
 #[path = "daemon_tests.rs"]
 pub(super) mod tests;
-use pg_worker_core::{lockfile, run::record_io};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -27,17 +28,6 @@ pub(super) struct Settings {
     cursor_state: PathBuf,
     #[serde(default)]
     ready_file: Option<PathBuf>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Request {
-    apply: bool,
-    require_seats: Option<bool>,
-    #[serde(default)]
-    full: bool,
-    #[serde(default)]
-    since: BTreeMap<String, String>,
 }
 
 /// Start the installed Keeper daemon with the regular config, locks, and authentication.
@@ -81,6 +71,8 @@ pub(in crate::keeper_policy) fn serve(args: &[String]) -> i32 {
             &[&py.text(&settings.config.to_string_lossy())?],
         )?;
         super::deployment::verify_startup(&py, &settings.config)?;
+        // The server answers requests before `ready`, so the commit map is bound first.
+        py.bind_commit_aliases(&config)?;
         let ready = py.daemon_ready(&py.json(&settings)?)?;
         let result = py
             .module("plangraph.keeper.daemon")?
@@ -133,10 +125,13 @@ pub(super) fn control<'py>(
     let manager = py
         .module("plangraph.keeper.timing")?
         .method("outside_request_lock", &[&lock])?;
-    let result = py.with(&manager, |_| run_pass(py, server, &settings, request));
+    let mut apply_started = false;
+    let result = py.with(&manager, |_| {
+        run_pass(py, server, &settings, request, &mut apply_started)
+    });
     py.json(&match result {
         Ok(report) => report,
-        Err(error) => json!({"scan": "failed", "within_budget": false, "reason": pg_worker_core::redact::redact(&error)}),
+        Err(error) => failed(&error, apply_started),
     })
 }
 
@@ -145,6 +140,7 @@ fn run_pass(
     server: &Object<'_>,
     settings: &Settings,
     mut request: Request,
+    apply_started: &mut bool,
 ) -> Result<Value> {
     let mut options = options(settings, request.full);
     let _run = if request.apply {
@@ -152,6 +148,11 @@ fn run_pass(
     } else {
         None
     };
+    if request.apply && request.scheduled {
+        if let Some(pending) = refreshing(py, server)? {
+            return Ok(pending);
+        }
+    }
     let ledger = Ledger::read(&settings.cursor_state)?;
     options.cursors = std::mem::take(&mut request.since);
     options.bootstrap = !options.full && options.cursors.is_empty();
@@ -193,10 +194,9 @@ fn run_pass(
     if let Some(scope) = &mut scope {
         scope.retain_ready(&session)?;
     }
-    let mut apply_attempted = false;
-    let report = pages(&session, scope.as_ref(), &request, &mut apply_attempted);
+    let report = pages(&session, scope.as_ref(), &request, apply_started);
     // Individual transactions can commit before a later page or cursor settlement fails.
-    if apply_attempted {
+    if *apply_started {
         if let Err(error) = publish_snapshot(&session) {
             eprintln!("keeper: merge close snapshot publication failed: {error}");
         }
@@ -248,22 +248,6 @@ fn run_pass(
         super::report::attach_dispositions(&session, &mut response)?;
     }
     Ok(response)
-}
-
-fn lock_pass(path: &Path) -> Result<lockfile::LockGuard> {
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    record_io::ensure_private_dir(parent)
-        .map_err(|error| format!("create cursor directory: {error}"))?;
-    let name = path
-        .file_name()
-        .ok_or("invalid cursor path")?
-        .to_string_lossy();
-    lockfile::try_lock(&parent.join(format!("{name}.pass.lock")))
-        .map_err(|error| format!("lock merge close pass: {error}"))?
-        .ok_or_else(|| "merge close pass already running".into())
 }
 
 /// Select applying and preview pages from the frozen merge index.
