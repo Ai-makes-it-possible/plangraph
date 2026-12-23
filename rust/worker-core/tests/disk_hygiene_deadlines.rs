@@ -86,27 +86,19 @@ fn a_refused_last_step_keeps_the_fast_worktree_as_run_budget() {
     assert!(report.budget_exhausted && report.actions.is_empty());
 }
 
-#[test]
-fn a_finished_run_probe_ends_at_the_pass_deadline() {
+/// Sweep one finished run whose Git call matching `slow` hangs, with `seconds` left of the
+/// pass. The checkout is kept as `run_budget`.
+fn kept_on_a_timed_out_probe(slow: &str, seconds: u64, old: bool) {
     let tools = tempfile::tempdir().unwrap();
-    if !support::isolated_test(|child| {
-        support::slow_git(child, tools.path(), "*/run-a/worktree *status*", "sleep 60")
-    }) {
+    if !support::isolated_test(|child| support::slow_git(child, tools.path(), slow, "sleep 60")) {
         return;
     }
     let (tmp, repo, _) = support::fixture();
     let root = tmp.path().canonicalize().unwrap();
-    let run = root.join("runs/run-a");
-    let tree = run.join("worktree");
-    fs::create_dir_all(&run).unwrap();
-    let at = tree.to_str().unwrap();
-    support::git(&repo, &["worktree", "add", "-qb", "run-a", at]);
-    let record = serde_json::json!({
-        "repo": repo, "checkout": tree, "status": "completed", "ended": 1,
-        "run_kind": "native-codex"
-    });
-    fs::write(run.join("record.json"), record.to_string()).unwrap();
-    age(&tree);
+    let tree = support::finished_run(&repo, &root);
+    if old {
+        age(&tree);
+    }
     let pins = root.join("pins.json");
     fs::write(&pins, "[]").unwrap();
     let began = Instant::now();
@@ -114,16 +106,76 @@ fn a_finished_run_probe_ends_at_the_pass_deadline() {
         &root,
         &pins,
         SystemTime::now(),
-        began + Duration::from_secs(5),
+        began + Duration::from_secs(seconds),
         true,
         |_| Ok(HygieneInventory::default()),
         &[],
         |_| Ok(false),
+        &|| true,
     )
     .unwrap();
-    assert!(began.elapsed() < Duration::from_secs(15), "{report:?}");
+    assert!(began.elapsed() < Duration::from_secs(40), "{report:?}");
     assert!(tree.exists(), "{report:?}");
     let kept = format!("{}: run_budget", tree.display());
     assert!(report.skipped.contains(&kept), "{report:?}");
     assert!(report.budget_exhausted);
+}
+
+#[test]
+fn a_finished_run_probe_ends_at_the_pass_deadline() {
+    kept_on_a_timed_out_probe("*/run-a/worktree *status*", 5, true);
+}
+
+#[test]
+fn a_timed_out_merge_check_keeps_a_young_checkout_as_run_budget() {
+    kept_on_a_timed_out_probe("*merge-base*", 5, false);
+}
+
+/// The call runs into its own 30 s limit while the pass has time left.
+#[test]
+fn a_timed_out_merge_check_never_counts_an_old_checkout_as_not_merged() {
+    kept_on_a_timed_out_probe("*merge-base*", 120, true);
+}
+
+#[test]
+fn the_hard_stop_ends_a_scheduled_run_whose_removal_never_returns() {
+    let tools = tempfile::tempdir().unwrap();
+    let (tmp, repo, trees) = support::fixture();
+    let home = tmp.path().canonicalize().unwrap();
+    let state = home.join("state");
+    let tree = support::finished_run(&repo, &state);
+    age(&tree);
+    let pins = home.join("pins.json");
+    fs::write(&pins, "[]").unwrap();
+    let preview = state.join("disk-hygiene-delete-preview.json");
+    fs::write(preview, r#"{"paths":[],"would_free_bytes":0}"#).unwrap();
+    // The shell's process becomes the run, as the one a unit manager starts.
+    let mut command = support::hygiene_command("/bin/sh", &home);
+    command.args(["-c", "SYSTEMD_EXEC_PID=$$ exec \"$0\" \"$@\""]);
+    command.arg(env!("CARGO_BIN_EXE_pg-disk-hygiene"));
+    command.arg("--repo").arg(&repo).arg("--root").arg(&trees);
+    command.arg("--pins").arg(&pins).arg("--state").arg(&state);
+    command
+        .arg("--tmp-root")
+        .arg(home.join("scratch"))
+        .arg("--apply");
+    support::slow_git(&mut command, tools.path(), "*worktree remove*", "sleep 60");
+    command.env("PG_DISK_HYGIENE_DELETE", "1");
+    command.env("PG_HYGIENE_TEST_PASS_SECS", "6");
+    let began = Instant::now();
+    let output = support::capture(&mut command);
+    assert!(began.elapsed() < Duration::from_secs(25));
+    assert!(output.status.success(), "{output:?}");
+    let printed = String::from_utf8(output.stdout).unwrap();
+    let row: serde_json::Value = serde_json::from_str(printed.lines().last().unwrap()).unwrap();
+    assert_eq!(row["hard_stop"], true, "{printed}");
+    assert_eq!(row["budget_exhausted"], true);
+    assert_eq!(row["stage"], "finished_runs", "{printed}");
+    assert!(row["freed_bytes"].is_u64());
+    let journal = fs::read_to_string(state.join("disk-hygiene.ndjson")).unwrap();
+    let last: serde_json::Value = serde_json::from_str(journal.lines().last().unwrap()).unwrap();
+    assert_eq!(last, row);
+    // The report file is left to complete passes.
+    assert!(!state.join("disk-hygiene.json").exists());
+    assert!(tree.exists());
 }

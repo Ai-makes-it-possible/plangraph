@@ -7,6 +7,7 @@ use options::Options;
 use pg_worker_core::{
     cargo_build_target::{BuildRoot, Sample},
     disk_hygiene::{self, Candidate, Guards, HygieneInventory, ReclaimChecks},
+    hygiene_watchdog as watchdog,
 };
 
 #[allow(clippy::too_many_arguments)]
@@ -121,6 +122,7 @@ pub(super) fn execute_with(
     let tick = (budget.clock)();
     let initial = inventory(budget.start + budget.rank_for);
     let inventory_seconds = (budget.clock)().duration_since(tick).as_secs_f64();
+    watchdog::stage("discovery");
     let mut candidates = layout.discover_with_build_mounts(
         &mut report,
         budget,
@@ -196,6 +198,7 @@ pub(super) fn execute_with(
         inventory: &inventory,
         space: &free,
     };
+    watchdog::stage("reclaim");
     let usable = disk_hygiene::reclaim_with_final_protection(
         &mut report,
         candidates,
@@ -211,6 +214,7 @@ pub(super) fn execute_with(
     report.sample_devices(free);
     let end = budget.start + budget.pass_for;
     if usable.get() {
+        watchdog::stage("maintenance");
         for root in &roots {
             use std::os::unix::fs::MetadataExt;
             let id = root.metadata()?.dev();
@@ -250,12 +254,14 @@ pub(super) fn execute_with(
             report.summary.actions.extend(maintenance.actions);
             report.summary.skipped.extend(maintenance.skipped);
             report.budget_exhausted |= maintenance.budget_exhausted;
+            watchdog::freed(maintenance.freed_bytes);
             if maintenance.freed_bytes > 0 {
                 report.sample_devices(free);
             }
         }
     }
     if usable.get() && (budget.clock)() < end {
+        watchdog::stage("finished_runs");
         let (maintenance, freed) = disk_hygiene::sweep_finished_runs_with_units(
             state,
             &pins,
@@ -272,6 +278,7 @@ pub(super) fn execute_with(
                 }
                 .pin_protects(tree))
             },
+            &|| budget.before_unlink(end),
         )?;
         if maintenance.freed_bytes != 0 {
             for (id, bytes) in freed {
@@ -290,6 +297,7 @@ pub(super) fn execute_with(
     }
     if usable.get() && (budget.clock)() < end {
         use std::os::unix::fs::MetadataExt as _;
+        watchdog::stage("work_copies");
         let mut removed = false;
         let copies = pg_worker_core::work_copies::reap_disposable(
             Some(state),
@@ -299,8 +307,10 @@ pub(super) fn execute_with(
                 Ok(disk_hygiene::idle_tree(tree, cutoff, end)?
                     && copies::guard(end, budget.clock, &pins, state, inventory)(tree)?)
             },
+            &|| budget.before_unlink(end),
             |path, bytes| {
                 removed = true;
+                watchdog::freed(bytes);
                 let device = path.parent().and_then(|parent| parent.metadata().ok());
                 if let Some(row) = device.and_then(|meta| report.devices.get_mut(&meta.dev())) {
                     row.freed_bytes = row.freed_bytes.saturating_add(bytes);
@@ -334,6 +344,7 @@ pub(super) fn execute_with(
         }
         report.process_reader = Some(fault);
     }
+    watchdog::stage("diagnostics");
     let diagnostic_start = (budget.clock)();
     if diagnostic_start < end {
         shared.extend(mounted.into_iter().map(|row| row.primary));

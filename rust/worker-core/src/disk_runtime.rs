@@ -30,7 +30,7 @@ pub fn write_hygiene_report(state: &Path, report: &serde_json::Value) -> io::Res
 
 /// Append one row on its own line. A full journal first takes its one old name, so no row of
 /// another writer is rewritten away; readers read both files.
-fn append_journal(state: &Path, row: &[u8]) -> io::Result<()> {
+pub(crate) fn append_journal(state: &Path, row: &[u8]) -> io::Result<()> {
     let journal = state.join("disk-hygiene.ndjson");
     // One rotation at a time. A writer that finds the disk state lease held only appends.
     let lease = crate::cargo_cache::try_exclusive_lease(&state.join("disk-watermarks.json"))?;

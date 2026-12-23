@@ -49,6 +49,7 @@ pub fn reap_disposable(
     end: Instant,
     apply: bool,
     can_remove: impl Fn(&Path) -> io::Result<bool>,
+    unlink: &dyn Fn() -> bool,
     mut reclaimed: impl FnMut(&Path, u64),
 ) -> io::Result<Report> {
     let empty = || Report {
@@ -59,6 +60,9 @@ pub fn reap_disposable(
         return Ok(empty());
     };
     let host = local_host()?;
+    if apply {
+        record_removals(&mut registry, &host)?;
+    }
     let roots: Vec<_> = work_disks::configured_roots()
         .filter_map(|root| root.canonicalize().ok())
         .map(|root| git_worktree_path(&root))
@@ -69,7 +73,7 @@ pub fn reap_disposable(
     let rows = registry.local_copies(&host)?;
     let remove = |row: &WorkCopy| {
         let bytes = registry.reap_ended(&host, &row.path, |fresh| {
-            remove_disposable(fresh, &roots, state, end, &can_remove)?;
+            remove_disposable(fresh, &roots, state, end, &can_remove, unlink)?;
             Ok(fresh.size_bytes)
         })?;
         reclaimed(&row.path, bytes);
@@ -87,6 +91,28 @@ pub fn reap_disposable(
         ));
     }
     Ok(report)
+}
+
+/// An ended checkout that is gone while the directory that held it still stands: its removal
+/// was done and not recorded. A drive that is not mounted has no such directory.
+fn removal_unrecorded(row: &WorkCopy) -> bool {
+    row.present
+        && matches!(row.state, CopyState::Ended | CopyState::Merged)
+        && row
+            .path
+            .symlink_metadata()
+            .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+        && row.path.parent().is_some_and(Path::is_dir)
+}
+
+/// Record the removals that a process stopped between the delete and its commit left out.
+fn record_removals(registry: &mut Registry, host: &str) -> io::Result<()> {
+    for row in registry.local_copies(host)? {
+        if removal_unrecorded(&row) {
+            registry.removed(host, &row.path, || Ok(()))?;
+        }
+    }
+    Ok(())
 }
 
 /// Report planned removals or execute them through the locked registry operation.
@@ -289,10 +315,14 @@ fn source_retains_refs(repo: &Path, clone: &Path, base: &str) -> io::Result<bool
 }
 
 /// Remove a clone owned by this operation; a stage deadline bounds its last read.
-pub(super) fn delete_clone(path: &Path, end: Option<Instant>) -> io::Result<()> {
+pub(super) fn delete_clone(
+    path: &Path,
+    end: Option<Instant>,
+    unlink: &dyn Fn() -> bool,
+) -> io::Result<()> {
     #[cfg(windows)]
     super::windows_acl::restore_managed_cache_acl_until(path, end)?;
-    cleanup_policy::last_step(end, || true, || fs::remove_dir_all(path))
+    cleanup_policy::last_step(end, unlink, || fs::remove_dir_all(path))
 }
 
 /// Recheck the locked registry row, then apply the journaled cleanup.
@@ -302,6 +332,7 @@ fn remove_disposable(
     state: Option<&Path>,
     end: Instant,
     can_remove: impl FnOnce(&Path) -> io::Result<bool>,
+    unlink: &dyn Fn() -> bool,
 ) -> io::Result<()> {
     verify_disposable_until(row, roots, Some(end))?;
     check_removal_evidence(&row.path, end, can_remove)?;
@@ -316,7 +347,7 @@ fn remove_disposable(
             if Instant::now() >= end {
                 return Err(io::Error::other("cleanup budget protects checkout"));
             }
-            delete_clone(&row.path, Some(end))
+            delete_clone(&row.path, Some(end), unlink)
         },
     )
 }

@@ -463,6 +463,7 @@ pub fn reclaim_with_final_protection(
                     ));
                     if apply {
                         device.freed_bytes = device.freed_bytes.saturating_add(bytes);
+                        crate::hygiene_watchdog::freed(bytes);
                         let sample = (checks.space)(&device.root).map_err(|error| {
                             report
                                 .summary

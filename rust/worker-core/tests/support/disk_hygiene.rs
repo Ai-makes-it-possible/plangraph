@@ -74,6 +74,24 @@ pub fn slow_git(child: &mut Command, tools: &Path, slow: &str, delay: &str) {
     child.env("PATH", std::env::join_paths(dirs).unwrap());
 }
 
+/// A finished native run whose checkout is a worktree of `repo` under `state`.
+#[allow(dead_code)]
+pub fn finished_run(repo: &Path, state: &Path) -> std::path::PathBuf {
+    let run = state.join("runs/run-a");
+    let tree = run.join("worktree");
+    fs::create_dir_all(&run).unwrap();
+    git(
+        repo,
+        &["worktree", "add", "-qb", "run-a", tree.to_str().unwrap()],
+    );
+    let record = serde_json::json!({
+        "repo": repo, "checkout": tree, "status": "completed", "ended": 1,
+        "run_kind": "native-codex"
+    });
+    fs::write(run.join("record.json"), record.to_string()).unwrap();
+    tree
+}
+
 /// Run in-process cleanup probes with private config and journals, as well as private checkouts.
 #[allow(dead_code)]
 pub fn isolated_test(configure: impl FnOnce(&mut Command)) -> bool {

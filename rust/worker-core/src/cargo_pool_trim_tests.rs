@@ -436,3 +436,27 @@ fn every_probe_of_a_removal_is_done_before_its_last_step() {
     assert!(removal.is_err());
     assert_eq!(fs::read(&target).unwrap(), b"kept");
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_unlink_after_a_permission_repair_asks_the_deadline_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let locked = root.join("target/locked");
+    fs::create_dir_all(&locked).unwrap();
+    fs::write(locked.join("kept"), "kept").unwrap();
+    let mut read_only = fs::metadata(&locked).unwrap().permissions();
+    read_only.set_readonly(true);
+    fs::set_permissions(&locked, read_only).unwrap();
+    let end = Instant::now() + Duration::from_millis(500);
+    // The first unlink starts on time and the deadline passes while it runs.
+    let last = || {
+        std::thread::sleep(Duration::from_millis(700));
+        true
+    };
+    let journal = (None, Some(root.as_path()), "fixture");
+    let target = root.join("target");
+    let removal = remove_guarded_until(&root, &target, true, journal, Some(end), |_| true, last);
+    assert_eq!(removal.unwrap_err().kind(), io::ErrorKind::TimedOut);
+    assert!(locked.join("kept").exists());
+}

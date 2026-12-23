@@ -249,3 +249,43 @@ fn a_slow_scheduled_maintenance_read_keeps_the_tree_as_run_budget() {
     assert!(report.budget_exhausted);
     assert_eq!(report.time_to_first_removal, None, "{report:?}");
 }
+
+/// A finished run whose old worktree is the only tree the pass can remove.
+fn ended_run(repo: &Path, trees: &Path) -> PathBuf {
+    let tree = support::finished_run(repo, &trees.parent().unwrap().join("state"));
+    age_tree(&tree, SystemTime::now() - Duration::from_secs(25 * 3600));
+    tree
+}
+
+#[test]
+fn a_finished_run_removal_is_the_timed_first_removal() {
+    let Some(pass) = scheduled("never", "true", 30, ended_run) else {
+        return;
+    };
+    let report = &pass.report;
+    assert!(!pass.tree.exists(), "{report:?}");
+    assert!(report.time_to_first_removal.is_some(), "{report:?}");
+}
+
+#[test]
+fn a_timed_out_worktree_list_keeps_the_repository_and_the_pass_goes_on() {
+    let Some(pass) = scheduled("*/main worktree list*", "sleep 60", 12, idle_target) else {
+        return;
+    };
+    let report = &pass.report;
+    assert!(pass.tree.exists(), "{report:?}");
+    assert_eq!(reason(report, &pass.repo), Some("run_budget"), "{report:?}");
+    assert!(report.budget_exhausted);
+}
+
+#[test]
+fn a_timed_out_ignored_cache_list_keeps_its_tree_as_run_budget() {
+    let slow = "*/trees/dirty ls-files --others --ignored*";
+    let Some(pass) = scheduled(slow, "sleep 60", 12, idle_target) else {
+        return;
+    };
+    let report = &pass.report;
+    let dirty = pass.repo.parent().unwrap().join("trees/dirty");
+    assert_eq!(reason(report, &dirty), Some("run_budget"), "{report:?}");
+    assert!(report.budget_exhausted);
+}

@@ -144,8 +144,7 @@ pub(crate) fn output_file_before<T>(
 
 /// Run one command within the supplied deadline and preserve its exit status.
 pub fn capture(command: &mut Command, timeout: Duration) -> io::Result<Output> {
-    isolate_git(command);
-    capture_with_environment_until(command, Instant::now() + timeout)
+    capture_before(command, timeout, None)
 }
 
 /// [`capture`] with an absolute cutoff, `work`: what is left of it is worked out directly

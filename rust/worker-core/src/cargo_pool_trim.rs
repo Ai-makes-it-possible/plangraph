@@ -38,6 +38,8 @@ fn remove_path(
                 }
                 // Read-only directories (a test fixture's) keep their entries: open them, retry.
                 grant_write(path)?;
+                // The repair takes its own time: ask again before the second unlink.
+                cleanup_policy::in_time(end)?;
                 fs::remove_dir_all(path)
             })
         } else {

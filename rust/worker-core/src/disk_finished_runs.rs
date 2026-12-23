@@ -37,9 +37,18 @@ pub fn sweep_finished_runs_in(
     inventory: impl Fn(Instant) -> io::Result<HygieneInventory>,
     managed: &[PathBuf],
 ) -> io::Result<(Report, BTreeMap<u64, u64>)> {
-    sweep_finished_runs_with_units(state, pins, now, end, apply, inventory, managed, |_| {
-        Ok(false)
-    })
+    let free = |_: &Path| Ok(false);
+    sweep_finished_runs_with_units(
+        state,
+        pins,
+        now,
+        end,
+        apply,
+        inventory,
+        managed,
+        free,
+        &|| true,
+    )
 }
 
 /// Sweep terminal run checkouts after rechecking unit references and checkout ownership.
@@ -53,6 +62,7 @@ pub fn sweep_finished_runs_with_units(
     inventory: impl Fn(Instant) -> io::Result<HygieneInventory>,
     managed: &[PathBuf],
     referenced_by_unit: impl Fn(&Path) -> io::Result<bool>,
+    unlink: &dyn Fn() -> bool,
 ) -> io::Result<(Report, BTreeMap<u64, u64>)> {
     let mut freed = BTreeMap::<u64, u64>::new();
     let mut report = Report {
@@ -148,13 +158,19 @@ pub fn sweep_finished_runs_with_units(
                     !tree.is_main && tree.protection.is_none() && Path::new(&tree.path) == worktree
                 })
                 .ok_or_else(|| io::Error::other("linked worktree unavailable or locked"))?;
-            let merged_tip = ended
+            let published = ended
                 && (registration.branch.is_some()
                     || (row["final_head"] == registration.head
                         && row["base_sha"]
                             .as_str()
-                            .is_some_and(|base| base != registration.head)))
-                && require_merged_main(&repo, &registration.head, end).is_ok();
+                            .is_some_and(|base| base != registration.head)));
+            let merged_tip = published
+                && match require_merged_main(&repo, &registration.head, end) {
+                    Ok(()) => true,
+                    // A check that ran out of time says nothing about the merge.
+                    Err(error) if error.kind() == io::ErrorKind::TimedOut => return Err(error),
+                    Err(_) => false,
+                };
             let bypass_idle = finished || merged_tip;
             if !bypass_idle && !old_enough {
                 return Ok(None);
@@ -196,19 +212,16 @@ pub fn sweep_finished_runs_with_units(
                             }
                             merged_sweep::verify_checkout_by(&registration, Some(end))?;
                             let remove = ["worktree", "remove", "--", &registration.path];
-                            cleanup_policy::last_step(
-                                Some(end),
-                                || true,
-                                || {
-                                    crate::git::git(&repo, &remove)
-                                        .map(drop)
-                                        .map_err(io::Error::other)
-                                },
-                            )
+                            cleanup_policy::last_step(Some(end), unlink, || {
+                                crate::git::git(&repo, &remove)
+                                    .map(drop)
+                                    .map_err(io::Error::other)
+                            })
                         },
                     )
                 };
                 if let Some(registry) = &mut registry {
+                    work_copies::ending(&mut registry.connection, &registry.host, &worktree)?;
                     work_copies::remove_registered(
                         &mut registry.connection,
                         &registry.host,
@@ -228,6 +241,9 @@ pub fn sweep_finished_runs_with_units(
                     if apply { "removed" } else { "would-remove" },
                     worktree.display()
                 ));
+                if apply {
+                    crate::hygiene_watchdog::freed(bytes);
+                }
                 if apply {
                     report.freed_bytes = report.freed_bytes.saturating_add(bytes);
                     let total = freed.entry(device).or_default();

@@ -133,9 +133,8 @@ pub fn append_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 /// Append `row` in one write that starts on a line of its own. A write that ends short is an
-/// error and leaves what it wrote, closed by a line break: other programs append here, so
-/// nothing is cut off. Where even that byte does not fit, the volume is full, the next writer's
-/// row does not fit either, and the piece stays open.
+/// error and leaves what it wrote, followed by a line break where that byte still fits: nothing
+/// is cut off. The next row written after this call returned stands on its own line.
 pub fn append_private_whole(path: &Path, row: &[u8]) -> io::Result<()> {
     let mut file = open_append(path, true)?;
     let mut last = *b"\n";

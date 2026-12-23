@@ -5,7 +5,10 @@ use std::{io, path::PathBuf};
 #[cfg(all(windows, target_arch = "x86_64"))]
 fn can_remove(path: &std::path::Path, deadline: std::time::Instant) -> io::Result<bool> {
     let busy = pg_worker_core::orphan_keepalives::checkout_in_use(path, deadline)?;
-    Ok(!busy && std::time::Instant::now() < deadline)
+    if std::time::Instant::now() >= deadline {
+        return Err(io::ErrorKind::TimedOut.into());
+    }
+    Ok(!busy)
 }
 
 /// Keep checkouts when this target cannot observe Windows process parameters.
@@ -58,6 +61,7 @@ pub(super) fn run() -> io::Result<()> {
         deadline,
         apply,
         |path| can_remove(path, deadline),
+        &|| true,
         |_, _| {},
     ) {
         Ok(summary) => report.summary = summary,
@@ -114,4 +118,13 @@ fn alpha_regression_windows_hygiene_validates_the_requested_state() {
     for args in [&["--unknown"][..], &["--state"], &["--apply", "--dry-run"]] {
         assert!(parse(args).is_err(), "{args:?}");
     }
+}
+
+/// An inventory that runs out of time is told apart from a busy checkout.
+#[cfg(all(test, windows, target_arch = "x86_64"))]
+#[test]
+fn windows_hygiene_names_an_expired_process_inventory() {
+    let checkout = tempfile::tempdir().unwrap();
+    let expired = can_remove(checkout.path(), std::time::Instant::now());
+    assert_eq!(expired.unwrap_err().kind(), io::ErrorKind::TimedOut);
 }

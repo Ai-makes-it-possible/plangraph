@@ -173,8 +173,9 @@ stale healthy reports. A row that would take `disk-hygiene.ndjson` past 50 MB
 first renames it to `disk-hygiene.ndjson.1`, replacing the previous one; read
 both files. A row goes out in one write that starts on a line of its own.
 Nothing is cut from the journal: a row that ends short stays as a broken line,
-closed at once by a line break where that byte still fits, and whoever reads the
-journal skips and counts such a line. The command prints, and so the unit
+followed by a line break where that byte still fits, and whoever reads the
+journal skips and counts such a line. The next row written after that stands on
+its own line. The command prints, and so the unit
 journals, one JSON line: `started_at`, `dry_run`, the counts `actions`,
 `skipped` and `kept`, `freed_bytes`, `would_free_bytes`, `error` and `report`,
 the path of `disk-hygiene.json`. Read the paths and reasons from that file.
@@ -185,7 +186,18 @@ last and checked at removal. Each repository identity read has the 30 s Git
 limit of the cleaner and ends by the deadline of its stage, 180 s, 240 s or
 900 s. Every probe before a removal ends by that deadline too. The last step
 asks it again, notes the first removal and removes. A read that runs out of time
-is `run_budget` in every stage, maintenance included. `--state DIR` overrides the
+is `run_budget` in every stage, maintenance included.
+
+What no limit of a call ends, one hard stop ends. The run that the unit manager
+starts itself (`SYSTEMD_EXEC_PID`) and that applies removals starts a watchdog
+with its pass deadline; a preview or a run by hand does not. 30 s after the
+deadline it writes one row to the journal and stdout, with
+`budget_exhausted: true`, `hard_stop: true`, the `stage` it stopped in and the
+freed bytes counted so far, a lower bound. `disk-hygiene.json` keeps the last
+complete report. It then exits 0. The unit's control
+group (`KillMode=control-group`, the default) ends the Git children, and locks
+end with the process. The next run continues a half removed build output and
+records an ended work copy whose directory is already gone. `--state DIR` overrides the
 destination. An unwritable
 state directory is a hard error. `--apply --dry-run` is refused.
 The report lists active remote receipts and local runs with no checkout in

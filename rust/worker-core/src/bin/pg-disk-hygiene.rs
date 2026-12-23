@@ -2,7 +2,7 @@
 use pg_worker_core::{
     cargo_build_target,
     disk_hygiene::{Budget, HygieneReport},
-    disk_runtime, sweep_facts, work_disks,
+    disk_runtime, hygiene_watchdog, sweep_facts, work_disks,
 };
 #[cfg(target_os = "linux")]
 use std::{
@@ -103,7 +103,9 @@ fn run() -> io::Result<()> {
     if env::args().skip(1).eq(["--sample-pressure".to_owned()]) {
         return pressure::tick();
     }
-    let budget = Budget::new(Instant::now(), &Instant::now);
+    let mut budget = Budget::new(Instant::now(), &Instant::now);
+    let (pass_for, grace) = hygiene_watchdog::times(budget.pass_for);
+    budget.pass_for = pass_for;
     let started = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(io::Error::other)?;
@@ -115,19 +117,27 @@ fn run() -> io::Result<()> {
         .map(|a| PathBuf::from(&a[1]))
         .or_else(|| pg_worker_core::cleanup_policy::site_state().ok())
         .ok_or_else(|| io::Error::other("HOME or --state required to write report"))?;
+    let apply = args.iter().any(|arg| arg == "--apply")
+        && release::ReleasePolicy::configured()
+            .permits_delete(&state)
+            .unwrap_or(false);
+    // Only the unit's own applying run is stopped from outside: no preview, no run by hand.
+    if apply && hygiene_watchdog::started_by_unit() {
+        let end = budget.start + budget.pass_for;
+        hygiene_watchdog::watch(state.clone(), started, end, grace);
+    }
     let mut report = execute(&args, &state, &budget, started).unwrap_or_else(|error| {
-        let apply = args.iter().any(|arg| arg == "--apply")
-            && release::ReleasePolicy::configured()
-                .permits_delete(&state)
-                .unwrap_or(false);
         let mut report = HygieneReport::new(started, !apply);
         report.summary.alarm = true;
         report.summary.error = Some(error.to_string());
         report
     });
+    hygiene_watchdog::stage("transient_units");
     transient_units::cleanup(&mut report.summary, budget.start + budget.pass_for);
+    hygiene_watchdog::stage("report");
     let (bytes, queued) =
         report.persist(&state, pg_worker_core::host_link::disk_hygiene_alert_host);
+    hygiene_watchdog::reported();
     if let Err(error) = &queued {
         eprintln!("ALERT disk hygiene enqueue failed: {error}");
     }
