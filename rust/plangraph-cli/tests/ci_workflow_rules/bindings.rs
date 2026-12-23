@@ -45,6 +45,16 @@ pub(super) fn runner(base: &str, temp: &Path) -> Context {
         (base_sha.into(), base),
         ("github.token".into(), "fixture-token"),
         ("runner.temp".into(), temp.to_str().unwrap()),
+        ("runner.os".into(), "Linux"),
+        ("hashFiles('rust-toolchain.toml')".into(), "toolchain-hash"),
+        (
+            "hashFiles('rust/Cargo.lock', 'rust/Cargo.toml')".into(),
+            "lock-hash",
+        ),
+        (
+            "hashFiles('rust/worker/Cargo.lock', 'rust/worker/Cargo.toml', 'rust/worker-core/Cargo.toml', 'rust/pg-spawnd/Cargo.toml', 'rust/Cargo.lock', 'rust/Cargo.toml')".into(),
+            "worker-hash",
+        ),
     ])
 }
 

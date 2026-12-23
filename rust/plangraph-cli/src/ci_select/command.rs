@@ -7,7 +7,9 @@ use std::{env, fs};
 use pg_worker_core::git::{git, git_bytes};
 use serde_json::Value;
 
-use super::{affected, args::Args, dispatch, entry, evidence, facts, gate, guards, selection};
+use super::{
+    affected, args::Args, dispatch, entry, evidence, facts, gate, guards, merge_only, selection,
+};
 
 /// Append a GitHub Actions output or environment record.
 pub(super) fn append(variable: &str, data: &str) -> Result<(), String> {
@@ -107,6 +109,8 @@ fn select(root: &Path, argv: &[String]) -> Result<(), String> {
             "tree",
             "land-creator-id",
             "repo-id",
+            "caches",
+            "cache-keys",
         ],
     )?;
     let resolved = dispatch::comparison_base(root, &args);
@@ -127,7 +131,11 @@ fn select(root: &Path, argv: &[String]) -> Result<(), String> {
     if !output.is_empty() && env::var_os("GITHUB_OUTPUT").is_some_and(|path| !path.is_empty()) {
         append("GITHUB_OUTPUT", output)?;
     }
-    print!("{}", report?);
+    let report = report?;
+    if args.get("event") == "pull_request" && !args.has("json") {
+        merge_only::summarize(&report)?;
+    }
+    print!("{report}");
     Ok(())
 }
 
@@ -159,6 +167,10 @@ fn selection_report(root: &Path, args: &Args<'_>, base: &str) -> Result<String, 
     let mut selected = changed.as_deref().map_or([true; 7], selection::select);
     if affected {
         selected = selection::budget(changed.as_deref(), selected);
+        if args.get("event") == "pull_request" {
+            let changed = changed.as_deref().unwrap_or_default();
+            selected[5] = changed.iter().any(|path| selection::page_input(path));
+        }
     }
     let statuses: Vec<Value> = fs::read(args.get("statuses"))
         .ok()
@@ -175,7 +187,8 @@ fn selection_report(root: &Path, args: &Args<'_>, base: &str) -> Result<String, 
         let queued = (args.get("head-ref") == "main")
             .then(|| args.id("repo-id"))
             .transpose()?
-            .and_then(|repository| evidence::merge_group(&recorded_runs(), head, repository));
+            .and_then(|repository| evidence::merge_group(&recorded_runs(), head, repository))
+            .filter(|_| main_is_cached(args));
         let landed = evidence::landing(&statuses, args.get("tree"), args.id("land-creator-id")?);
         proof = queued.or(landed).or_else(|| {
             (!args.map.contains_key("full")
@@ -219,6 +232,18 @@ fn selection_report(root: &Path, args: &Args<'_>, base: &str) -> Result<String, 
         report.push_str(&format!("tree-guard-mode={guard_mode}\n"));
     }
     Ok(report)
+}
+
+/// Whether main holds every current cache key; the log names what is missing.
+fn main_is_cached(args: &Args<'_>) -> bool {
+    let listing = fs::read(args.get("caches")).unwrap_or_default();
+    match evidence::uncached(&listing, args.get("cache-keys")) {
+        None => true,
+        Some(why) => {
+            eprintln!("::notice::The passed merge-group run skips no suite: {why}");
+            false
+        }
+    }
 }
 
 /// Derive the coverage mode from the event and the caller's options.

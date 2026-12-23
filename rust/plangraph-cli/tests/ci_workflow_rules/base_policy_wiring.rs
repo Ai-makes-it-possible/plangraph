@@ -177,6 +177,9 @@ fn the_head_build_after_the_shared_base_build_compiles_the_head() {
     assert_eq!(String::from_utf8_lossy(&out.stdout), "head", "{out:?}");
     let pins = fs::read_to_string(run.dir.path().join("pins")).unwrap();
     assert_eq!(pins, "base-pin\nhead-pin\n");
+    // With the base binary handed to the selection step, it asks for no Windows legs.
+    let outputs = fs::read_to_string(run.dir.path().join("temp/output")).unwrap();
+    assert!(!outputs.contains("windows-required"), "{outputs}");
     let handed = run.exported.trim().strip_prefix("CI_BASE_POLICY=").unwrap();
     assert_eq!(Command::new(handed).output().unwrap().stdout, b"base");
     // Both builds used one folder, which now holds the head's binary.

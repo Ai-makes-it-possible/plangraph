@@ -204,6 +204,12 @@ jobs:
           PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_ACTION: ${{ github.event.action }}
+          # The current Rust cache keys; the restore and save steps of the Rust jobs alias these lines.
+          CACHE_KEY_RUST_DEV: &cache-key-rust-dev rust-dev-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
+          CACHE_KEY_RUST_WORKER_DEV: &cache-key-rust-worker-dev rust-worker-dev-${{ runner.os }}-${{ hashFiles('rust/worker/Cargo.lock', 'rust/worker/Cargo.toml', 'rust/worker-core/Cargo.toml', 'rust/pg-spawnd/Cargo.toml', 'rust/Cargo.lock', 'rust/Cargo.toml') }}
+          CACHE_KEY_RUST: &cache-key-rust rust-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
+          CACHE_KEY_RUST_LINT: &cache-key-rust-lint rust-lint-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
+          CACHE_KEY_RUST_CROSS: &cache-key-rust-cross rust-cross-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
         run: |
           # A historical Python gate still needs the legacy Windows legs.
           if [ -z "${CI_BASE_POLICY:-}" ] && [ "${{ github.event_name }}" != workflow_dispatch ] &&
@@ -245,6 +251,11 @@ jobs:
             # A commit the merge queue already passed starts no suites (D-7478).
             if gh api "repos/$GITHUB_REPOSITORY/actions/workflows/tests.yml/runs?head_sha=$HEAD_SHA&event=merge_group&per_page=100" > "$RUNNER_TEMP/merge-group-runs.json"; then
               extra+=(--runs "$RUNNER_TEMP/merge-group-runs.json" --repo-id "$GITHUB_REPOSITORY_ID")
+            fi
+            # Only a push run saves caches that merge runs can read, so it is skipped only when main holds every key.
+            extra+=(--cache-keys "$CACHE_KEY_RUST_DEV $CACHE_KEY_RUST_WORKER_DEV $CACHE_KEY_RUST $CACHE_KEY_RUST_LINT $CACHE_KEY_RUST_CROSS")
+            if gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?ref=refs/heads/main&per_page=100" > "$RUNNER_TEMP/main-caches.json"; then
+              extra+=(--caches "$RUNNER_TEMP/main-caches.json")
             fi
           fi
           if [ "${{ github.event_name }}" = merge_group ]; then
@@ -429,7 +440,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             rust/target
-          key: rust-dev-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
+          key: *cache-key-rust-dev
           restore-keys: rust-dev-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
       - name: Require MIGRATION on a keeper schema rise
         if: ${{ github.event_name == 'pull_request' && needs.select.outputs.full == 'true' }}
@@ -570,7 +581,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             rust/target
-          key: rust-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
+          key: *cache-key-rust
           restore-keys: rust-${{ runner.os }}-
       - name: Build Rust CLIs for Python integration tests
         uses: ./.github/actions/bounded-step
@@ -746,7 +757,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             rust/target
-          key: rust-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
+          key: *cache-key-rust
           prune: ${{ github.workspace }}/rust/target/debug/incremental
       - name: pytest (affected_tests.py run)
         timeout-minutes: 25
@@ -1145,7 +1156,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             rust/target
-          key: rust-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
+          key: *cache-key-rust
           prune: ${{ github.workspace }}/rust/target/debug/incremental
       - name: pytest (affected_tests.py run, contract suite + keeper storage tests on Postgres)
         timeout-minutes: 30
@@ -1246,7 +1257,7 @@ jobs:
             rust/target
           # The dev profile lives in rust/Cargo.toml: a profile change must not reuse a target directory built with the old one.
           # A changed lock file restores the newest cache of the same toolchain: only changed dependencies rebuild.
-          key: rust-dev-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
+          key: *cache-key-rust-dev
           restore-keys: rust-dev-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
@@ -1361,7 +1372,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             rust/target
-          key: rust-dev-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
+          key: *cache-key-rust-dev
           prune: ${{ github.workspace }}/rust/target/debug/incremental
 
   # fmt and clippy of the Linux workspace: a job of its own, so the test archive does not wait for them.
@@ -1393,7 +1404,7 @@ jobs:
             rust/target
           # The dev profile lives in rust/Cargo.toml: a profile change must not reuse a target directory built with the old one.
           # A changed lock file restores the newest cache of the same toolchain: only changed dependencies rebuild.
-          key: rust-lint-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
+          key: *cache-key-rust-lint
           restore-keys: rust-lint-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
       - name: cargo fmt --check
         run: cargo fmt --check
@@ -1411,7 +1422,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             rust/target
-          key: rust-lint-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
+          key: *cache-key-rust-lint
           prune: ${{ github.workspace }}/rust/target/debug/incremental
 
   # The Windows cross check and the doc tests of the Linux workspace, beside the archive job.
@@ -1443,7 +1454,7 @@ jobs:
             rust/target
           # The dev profile lives in rust/Cargo.toml: a profile change must not reuse a target directory built with the old one.
           # A changed lock file restores the newest cache of the same toolchain: only changed dependencies rebuild.
-          key: rust-cross-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
+          key: *cache-key-rust-cross
           restore-keys: rust-cross-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
       - name: cargo check (windows-gnu)
         if: needs.select.outputs.rust-packages == '' || contains(format(' {0} ', needs.select.outputs.rust-packages), ' pg-spawnd ') || contains(format(' {0} ', needs.select.outputs.rust-packages), ' pg-worker-core ')
@@ -1467,7 +1478,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             rust/target
-          key: rust-cross-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
+          key: *cache-key-rust-cross
           prune: ${{ github.workspace }}/rust/target/debug/incremental
 
   # The archive of the job rust in three slices of the whole test list; each slice is a required leg of ci-gate.
@@ -1752,7 +1763,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             rust/worker/target
-          key: rust-worker-dev-${{ runner.os }}-${{ hashFiles('rust/worker/Cargo.lock', 'rust/worker/Cargo.toml', 'rust/worker-core/Cargo.toml', 'rust/pg-spawnd/Cargo.toml', 'rust/Cargo.lock', 'rust/Cargo.toml') }}
+          key: *cache-key-rust-worker-dev
           restore-keys: rust-worker-dev-${{ runner.os }}-
       - uses: ./.github/actions/setup-temporal
       - name: cargo fmt --check
@@ -1797,7 +1808,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             rust/worker/target
-          key: rust-worker-dev-${{ runner.os }}-${{ hashFiles('rust/worker/Cargo.lock', 'rust/worker/Cargo.toml', 'rust/worker-core/Cargo.toml', 'rust/pg-spawnd/Cargo.toml', 'rust/Cargo.lock', 'rust/Cargo.toml') }}
+          key: *cache-key-rust-worker-dev
           prune: ${{ github.workspace }}/rust/worker/target/debug/incremental
 
   # The admission-policy guard tests of the worker crate (nested cargo checks), beside the job rust-worker.

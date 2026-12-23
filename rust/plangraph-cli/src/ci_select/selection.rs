@@ -11,6 +11,30 @@ use crate::deploy_manifest::scan::UNIT_EXTENSIONS;
 const PYTHON: [&str; 4] = ["src/", "tests/", "tools/", "vendor/"];
 static SKILL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^skills/(?:.+\.md|[^/]+/evals/evals\.json)\z").unwrap());
+/// Whether the path is a source or a test of the planner page that the browser job drives.
+pub(super) fn page_input(path: &str) -> bool {
+    [
+        "src/plangraph/web/",
+        "tests/browser/",
+        "vendor/",
+        "rust/plangraph-cli/src/live_page",
+    ]
+    .iter()
+    .any(|prefix| path.starts_with(prefix))
+        || path == "src/plangraph/render.py"
+}
+
+/// Whether `tools/split/build_examples.py` can read the path while it writes `examples/`.
+pub(super) fn example_input(path: &str) -> bool {
+    ["examples/", "src/plangraph/"]
+        .iter()
+        .any(|prefix| path.starts_with(prefix))
+        || matches!(
+            path,
+            "tools/split/build_examples.py" | "configuration/opencode/providers.json"
+        )
+}
+
 /// Normalize path separators and redundant leading relative markers.
 fn normalize(path: &str) -> String {
     let path = path.replace('\\', "/");
@@ -71,13 +95,7 @@ pub(super) fn select(paths: &[String]) -> [bool; 7] {
 
     let mut chosen = [false; 7];
     for p in paths {
-        chosen[5] |= ["src/plangraph/web/", "tests/browser/", "vendor/"]
-            .iter()
-            .any(|prefix| p.starts_with(prefix))
-            || matches!(
-                p.as_str(),
-                "tests/conftest.py" | "pyproject.toml" | "src/plangraph/render.py"
-            );
+        chosen[5] |= page_input(&p) || matches!(p.as_str(), "tests/conftest.py" | "pyproject.toml");
         chosen[2] |= rust_input(&p);
         chosen[3] |= worker_input(&p);
         if SKILL.is_match(&p) {

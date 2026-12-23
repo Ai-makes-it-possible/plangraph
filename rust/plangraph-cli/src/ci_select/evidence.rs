@@ -77,6 +77,28 @@ pub(super) fn merge_group(runs: &Value, head: &str, repository: u64) -> Option<S
     ))
 }
 
+/// Why main's caches do not cover the space-separated `keys`, or `None` when it holds each one.
+/// `listing` is the pages of the cache listing, one JSON document after another; one that does not
+/// parse leaves no key held.
+pub(super) fn uncached(listing: &[u8], keys: &str) -> Option<String> {
+    let pages: Vec<Value> = serde_json::Deserializer::from_slice(listing)
+        .into_iter()
+        .collect::<Result<_, _>>()
+        .unwrap_or_default();
+    let held = |key: &str| {
+        pages
+            .iter()
+            .filter_map(|page| page["actions_caches"].as_array())
+            .flatten()
+            .any(|cache| cache["ref"] == "refs/heads/main" && cache["key"] == key)
+    };
+    if keys.split_whitespace().next().is_none() {
+        return Some("no cache key was given".into());
+    }
+    let missing: Vec<&str> = keys.split_whitespace().filter(|key| !held(key)).collect();
+    (!missing.is_empty()).then(|| format!("main has no cache for {}", missing.join(" ")))
+}
+
 /// Reuse the latest earlier full gate receipt only if its attempt still has that conclusion.
 pub(super) fn duplicate<'a>(
     statuses: &'a [Value],

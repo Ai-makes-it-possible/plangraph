@@ -16,6 +16,9 @@ mod bindings;
 #[cfg(target_os = "linux")]
 #[path = "ci_workflow_rules/docs_only.rs"]
 mod docs_only;
+#[cfg(target_os = "linux")]
+#[path = "ci_workflow_rules/page_selection.rs"]
+mod page_selection;
 #[path = "ci_workflow_rules/pull_request.rs"]
 mod pull_request;
 #[path = "ci_workflow_rules/pytest_selection.rs"]

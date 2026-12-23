@@ -96,7 +96,7 @@ fn bash(cwd: &Path, bin: &Path, script: &str, env: &[(&str, &str)]) -> std::proc
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
     let mut command = Command::new("bash");
     command
-        .args(["-c", script])
+        .args(["-ec", script])
         .current_dir(cwd)
         .env_clear()
         .env("PATH", path);

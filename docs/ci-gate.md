@@ -29,10 +29,28 @@ The normal affected tier also runs `scrub`, `file-size`, `new-code-lang` and
 bases whose Python gate requires them. Unknown paths and shared CI inputs
 can select every suite. In the affected tier, edits to documentation select
 none of the suites unless they touch a registered Rust input such as
-`docs/flow-watchdog.md`. Changes confined to `.github/workflows/` select
+`docs/flow-watchdog.md` or an input of the examples generator. Changes confined to `.github/workflows/` select
 `pytest` and `rust`. An explicit `--full` selects every suite even with an
 event such as `workflow_dispatch`. The ordinary draft `lane/*` admission run
 skips `select`.
+
+### Planner page and generated examples
+
+A change under `src/plangraph/web/`, `tests/browser/`, `vendor/` or
+`rust/plangraph-cli/src/live_page`, or of `src/plangraph/render.py`, selects the
+browser job in the pull request.
+
+A change of a file the examples generator can read (`examples/`,
+`src/plangraph/`, `tools/split/build_examples.py` and
+`configuration/opencode/providers.json`) adds
+`test_generated_files_are_up_to_date` to the repository guards. The guard step
+uses the database in `PLANGRAPH_TEST_PG_DSN` or starts one from the runner's
+PostgreSQL server tools, and fails when it has neither. A unit test checks the
+list against the files the generator reads, where those tools exist.
+
+The run summary of a pull request names every suite job that a merge run starts
+and this run left out, one line each:
+`runs only in the merge queue: <job>`.
 
 ### PR repository guards
 
@@ -98,7 +116,7 @@ checks the installed contents.
 The `pg-policy` repository-configuration tests also read `.mcp.json` and
 `skills/batch-writer/references/procedures.md`, so the selector tracks both files.
 
-Skill text (`skills/**/*.md` and `skills/<name>/evals/evals.json`) selects only `pytest`, whose affected run picks the skill tests; the skills that Rust embeds keep their Rust jobs, and a skill eval file beside any non-text path runs the full suite. A push to `main` of a commit whose newest `merge_group` run of this workflow in this repository (same head SHA: the queue moves `main` to the tested commit) completed successfully reports `tested=true`, starts no suites, and `ci-gate` names that run in its summary; without such a run, or on an API error, the selection is unchanged (D-7478). A push to `main` of a merge commit whose first-parent diff (renames split into delete and add) is only skill text and Markdown that no Rust, worker, unit or CI check reads runs the fast jobs only and reports `tested=true` with evidence `text-only merge`; any other path runs the affected selection (D-7122).
+Skill text (`skills/**/*.md` and `skills/<name>/evals/evals.json`) selects only `pytest`, whose affected run picks the skill tests; the skills that Rust embeds keep their Rust jobs, and a skill eval file beside any non-text path runs the full suite. A push to `main` of a commit whose newest `merge_group` run of this workflow in this repository (same head SHA: the queue moves `main` to the tested commit) completed successfully reports `tested=true`, starts no suites when `main` also holds the current Rust caches (`docs/ci-base-policy.md`, Limits), and `ci-gate` names that run in its summary; without such a run or cache, or on an API error, the selection is unchanged (D-7478). A push to `main` of a merge commit whose first-parent diff (renames split into delete and add) is only skill text and Markdown that no Rust, worker, unit or CI check reads runs the fast jobs only and reports `tested=true` with evidence `text-only merge`; any other path runs the affected selection (D-7122).
 
 Changes to `.mcp.json` or the batch-writer procedures select Rust CI. The `pg-policy` configuration tests read both files.
 

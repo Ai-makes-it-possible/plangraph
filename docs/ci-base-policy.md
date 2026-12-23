@@ -52,7 +52,8 @@ older than the base outputs, so the step touches every tracked file first.
 
 ## A push that skips the suites
 
-A push to `main` of a commit whose merge-group run passed starts no suites. `ci-gate` prints a line
+A push to `main` of a commit whose merge-group run passed starts no suites when `main` also holds the
+current Rust caches (see Limits). `ci-gate` prints a line
 naming that run after its verdict. The line comes from the workflow itself, so it appears from the
 first such push, whatever the base binary can do.
 
@@ -61,3 +62,12 @@ first such push, whatever the base binary can do.
 Push runs on `main` share one concurrency group: a push run waits for the previous one, and a
 waiting run is replaced by a newer push. A base without a finished publisher job is a miss and is
 compiled. The publisher is an optional job of the red-main matrix.
+
+Only push runs on `main` save the build caches that other runs can read; a merge group's caches are
+visible to no other ref. A passed push therefore skips only when `main` lists a cache under each
+current key of `rust-dev`, `rust-worker-dev`, `rust`, `rust-lint` and `rust-cross`, as the selection
+step computes them. With one missing, or a list the run cannot read, the suites run and the step's
+log names the missing keys. A push saves only the caches of the suites it selects, so a key stays
+missing until a push selects its suite. Self-hosted Linux runners save no `rust-dev`,
+`rust-worker-dev`, `rust-lint` or `rust-cross` cache, so their pushes keep running suites. The
+check does not cover the `rust-worker-guard`, pip, browser or apt caches.
