@@ -1,6 +1,6 @@
 //! Turn failed jobs into bounded, platform-specific replay commands.
 
-use super::Receipt;
+use super::{Platform, Red, Replayed};
 use crate::ci_watch::{github::Github, logs, train_reds};
 use crate::fast_checks::red::{cargo_target, RustFailures};
 use pg_worker_core::host_command::capture;
@@ -10,8 +10,8 @@ use std::{collections::BTreeSet, path::Path, process::Command, sync::LazyLock, t
 
 const BUDGET: Duration = Duration::from_secs(900);
 
-#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-enum Check {
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub(super) enum Check {
     Pytest(String),
     Rust(String),
     Cargo(Vec<String>),
@@ -30,13 +30,12 @@ fn log_line(line: &str) -> &str {
 }
 
 /// Get the failed steps when the general job log exceeded the CI Watch size limit.
-fn failed_log(gh: &mut impl Github, receipt: &Receipt, job: u64) -> String {
+fn failed_log(gh: &mut impl Github, red: &Red, job: u64) -> String {
     let log = gh.log(job).unwrap_or_default();
     if !log.is_empty() && !log.contains("[log truncated") {
         return log;
     }
-    gh.failed_log(receipt.run, receipt.attempt, job)
-        .unwrap_or_default()
+    gh.failed_log(red.run, red.attempt, job).unwrap_or_default()
 }
 
 /// Collect exact nextest, libtest and pytest selectors from one job.
@@ -135,19 +134,39 @@ fn valid_cargo(args: &[String]) -> bool {
         })
 }
 
-/// Run known checks for each red job. An unsupported failure leaves the prior run blocked.
+/// Replay every open red on this host and, for Windows jobs, on a native Windows host.
 pub(super) fn run(
     gh: &mut impl Github,
-    receipt: &Receipt,
-    jobs: &[Value],
+    head: &str,
+    open: &[(Red, Vec<Value>)],
     checkout: &Path,
     python: &dyn Fn() -> Command,
-) -> Result<(), String> {
+) -> Result<Vec<Replayed>, String> {
+    run_with(gh, open, checkout, &mut |platform, checks| match platform {
+        Platform::Linux if !cfg!(target_os = "linux") => {
+            Err("prior CI: Linux checks require a Linux work host".into())
+        }
+        Platform::Linux => execute(checkout, checks, python),
+        Platform::Windows => route_windows(checkout, head, checks, python),
+    })
+}
+
+/// Run known checks for each red job of every open attempt, each distinct check once. Every
+/// platform's set must pass; an unsupported failure leaves the branch blocked.
+pub(super) fn run_with(
+    gh: &mut impl Github,
+    open: &[(Red, Vec<Value>)],
+    checkout: &Path,
+    runner: &mut dyn FnMut(Platform, BTreeSet<Check>) -> Result<(), String>,
+) -> Result<Vec<Replayed>, String> {
     let mut linux = BTreeSet::new();
     let mut windows = BTreeSet::new();
-    for job in jobs {
+    for (red, job) in open
+        .iter()
+        .flat_map(|(red, jobs)| jobs.iter().map(move |job| (red, job)))
+    {
         let name = job["name"].as_str().ok_or("missing failed job name")?;
-        if name == "ci-gate" && jobs.len() > 1 && gate_failed_on_dependencies(job) {
+        if name == "ci-gate" && red.jobs.len() > 1 && gate_failed_on_dependencies(job) {
             continue;
         }
         let id = job["id"].as_u64().ok_or("missing failed job ID")?;
@@ -156,14 +175,14 @@ pub(super) fn run(
             "Rust pg-worker-core tests on Windows" => Some("rust-windows-core"),
             _ => None,
         };
-        let log = failed_log(gh, receipt, id);
+        let log = failed_log(gh, red, id);
         let mut selected = named(&log);
         if let Some(key) = windows_key.filter(|_| selected.is_empty()) {
             let source = super::git::out(
                 checkout,
                 &[
                     "show",
-                    &format!("{}:.github/workflows/tests.yml", receipt.failed_head),
+                    &format!("{}:.github/workflows/tests.yml", red.failed_head),
                 ],
             )
             .map_err(|_| "prior CI: pinned Windows workflow object is unavailable")?;
@@ -173,7 +192,7 @@ pub(super) fn run(
         if selected.is_empty() {
             return Err(format!(
                 "prior CI: run {} job {id} ({}) has no exact replay; for suspected flakes use gh run rerun {} --failed",
-                receipt.run, logs::scrub(name), receipt.run
+                red.run, logs::scrub(name), red.run
             ));
         }
         if windows_key.is_some() {
@@ -182,16 +201,19 @@ pub(super) fn run(
             linux.extend(selected);
         }
     }
-    if !linux.is_empty() {
-        if !cfg!(target_os = "linux") {
-            return Err("prior CI: Linux checks require a Linux work host".into());
+    let mut replayed = Vec::new();
+    for (platform, checks) in [(Platform::Linux, linux), (Platform::Windows, windows)] {
+        if checks.is_empty() {
+            continue;
         }
-        execute(checkout, linux, python)?;
+        runner(platform, checks.clone())?;
+        replayed.extend(checks.into_iter().map(|check| Replayed {
+            platform,
+            check,
+            passed: true,
+        }));
     }
-    if !windows.is_empty() {
-        return route_windows(checkout, &receipt.head, windows, python);
-    }
-    Ok(())
+    Ok(replayed)
 }
 
 /// The aggregate Gate step follows red dependencies. Independent gate failures require proof.
@@ -346,28 +368,6 @@ pub(super) fn assert_libtest_replay() {
     );
 }
 
-/// One affected-worker Cargo hint must replay all failures, including the timed-out case.
-#[cfg(test)]
-#[test]
-fn affected_worker_replays_every_failed_case_from_one_target() {
-    let log = concat!(
-        "worker test timed out after 333.125s: process_crash-123abc::tests::slow (deadline 333s)\n",
-        "test tests::slow ... FAILED\n",
-        "test tests::red ... FAILED\n",
-        "test tests::green ... ok\n",
-        "test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out\n",
-        "error: test failed, to rerun pass `-p pg-worker --test process_crash`\n",
-        "error: 1 target failed:\n    `-p pg-worker --test process_crash`\n",
-    );
-    assert_eq!(
-        named(log),
-        BTreeSet::from([
-            Check::Rust("pg-worker::process_crash tests::red".into()),
-            Check::Rust("pg-worker::process_crash tests::slow".into()),
-        ])
-    );
-}
-
 /// Keep the Windows job bound to its failed step even if other job steps passed.
 #[cfg(test)]
 pub(super) fn assert_windows_step() {
@@ -383,12 +383,6 @@ pub(super) fn assert_windows_step() {
     );
 }
 
-/// Truncated nextest logs include the forge job and step prefix.
-#[test]
-fn nextest_replay_parses_failed_step_log_prefix() {
-    let log = "Rust worker\tNextest\t2026-12-15T11:08:00Z \x1b[31mFAIL\x1b[0m [  0.012s] pg-worker::lease worker::holds_lease\n";
-    assert_eq!(
-        named(log),
-        BTreeSet::from([Check::Rust("pg-worker::lease worker::holds_lease".into())])
-    );
-}
+#[cfg(test)]
+#[path = "replay_tests.rs"]
+mod tests;

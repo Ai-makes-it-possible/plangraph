@@ -313,16 +313,28 @@ Actions attempt and job IDs.
 
 ## Replay earlier CI failures
 
-Before updating a train or an open PR whose previous Tests attempt failed, run
+Before updating a train or an open PR with a failed Tests job that no later
+successful attempt ran and passed, run
 `plangraph land-train replay-prior-ci --repo . --branch BRANCH --head SHA`.
-The receipt binds the candidate SHA, branch, attempt and failed job IDs to the
-exact Rust and pytest cases replayed in a disposable checkout. The push hook
-and train publication check the receipt against the latest forge evidence.
+Every such job stays open, not only those of the newest red attempt. A later
+successful attempt, such as a failed-job rerun or an affected-only run, closes
+an older failed job only when it lists a job of the same name as successful; a
+skipped or absent job stays open. The proof is the job name: it does not show
+which tests an affected-only job selected.
+
+One run of the command replays all open jobs, each distinct check once, in a
+disposable checkout. The Linux checks and the Windows jobs must all pass on the
+same head. The receipt binds the candidate SHA, the branch and every open run,
+attempt and failed job ID, and records each replayed check with its platform
+and result. It is refused when the Tests history changes during the replay, and
+receipts in the earlier form no longer count. Reading the history blocks when
+the reported run count differs from the rows read or a run ID repeats. The push
+hook and train publication check the receipt against the latest forge evidence.
 The affected worker runner groups all failed cases from each Cargo target,
 including timeouts, so replay uses Cargo's package and target identity.
 A cancelled or pending rerun leaves a preceding failed attempt in force.
-If an attempt failed before any job failed, replay records that attempt with
-an empty job list and checks earlier attempts for unresolved failures.
+An attempt that failed before any job did is recorded with an empty job list
+when no job is open and no later attempt succeeded.
 
 The GraphQL read of the shared `gh` client (`ci_watch/github.rs`), which `plangraph pull-requests` uses, keeps an
 answer that carries `errors` although `gh` exits non-zero for it.

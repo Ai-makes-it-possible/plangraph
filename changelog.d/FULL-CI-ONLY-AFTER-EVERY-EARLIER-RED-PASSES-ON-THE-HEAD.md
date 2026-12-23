@@ -1,0 +1,1 @@
+- **FULL-CI-ONLY-AFTER-EVERY-EARLIER-RED-PASSES-ON-THE-HEAD:** A failed Tests job of a branch, not only one of the newest red attempt, must now pass on the candidate head until a later successful attempt has run and passed that job; `replay-prior-ci` replays all of them together and its receipt records each check and result. Receipts in the earlier form no longer count.
