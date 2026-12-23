@@ -276,6 +276,10 @@ pub fn assemble(raw: &Value) -> Evidence<Collection> {
         })).collect::<Vec<_>>() }))
         })(),
     );
+    // The watched legs go with their observations, so a leg without one is still counted.
+    if let Ok(keys) = source.read::<Vec<String>>("leg_keys") {
+        out.extend(json!({ "leg_keys": keys }));
+    }
     for (name, reason) in [
         (
             "ordered_items",

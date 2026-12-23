@@ -765,6 +765,13 @@ block replacement. The daemon verifies its user service manager, saves the decis
 instances continue serving and report the reason. On the first enabled host, read back a
 healthy new instance and compare it with the persisted restart decision before enabling another host.
 
+### Host load counters
+
+`pg-spawnd host-load` prints one reading of this computer's load counters as JSON. The
+`host.load` oversight check takes such a reading from every work host of the registry each
+five minutes. What it reads and when it warns is in
+[Why a computer is loaded](operations/oversight-inbox.md#why-a-computer-is-loaded).
+
 ### Host work root
 
 `plangraph work-root --project PROJECT --kind runs|clones|trains|review` prints

@@ -130,6 +130,16 @@ to = ["orchestrator", "overseer"]
 clear_after = 1
 
 [[check]]
+id = "host.load"
+signal = "task creation rate, CPU by program group and restarting units of every work host"
+algorithm = "threshold"
+period = 300
+hosts = ["keeper"]
+dedup = "host.load:<host>:<subject>"
+to = ["orchestrator", "overseer"]
+clear_after = 1
+
+[[check]]
 id = "feeder.refusal"
 signal = "non-routine feeder refusals"
 algorithm = "threshold"

@@ -103,6 +103,8 @@ snapshot and always serializes the field, including error plans. Without a
 snapshot, plans and route previews explicitly report
 `{host: null, reason: "placement_not_evaluated", free_mb: null}`; `route()` never
 performs readiness/health probing or reads local memory/swap for placement.
+Placement does not read the [host load counters](host-tools.md#host-load-counters); they only
+feed the `host.load` oversight check.
 
 ### Linux workers reached through Windows SSH (D-6967)
 
