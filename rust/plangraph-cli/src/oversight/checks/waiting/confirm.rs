@@ -79,13 +79,15 @@ pub(super) fn judge(
     gaps.items = first
         .iter()
         .chain(&second)
-        .filter(|key| !matches!(views.get(*key), Some(Ok(_))))
-        .cloned()
+        .filter_map(|key| {
+            let why = match views.get(key) {
+                Some(Ok(_)) => return None,
+                Some(Err(why)) => why.as_str(),
+                None => "read panicked",
+            };
+            Some((key.clone(), why.to_owned()))
+        })
         .collect();
-    if let Some(key) = gaps.items.first() {
-        let why = views.get(key).and_then(|view| view.as_ref().err());
-        gaps.why = why.map_or("read panicked", String::as_str).to_owned();
-    }
     (found, gaps)
 }
 

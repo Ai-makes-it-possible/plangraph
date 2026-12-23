@@ -2,17 +2,29 @@ use super::config::valid_id;
 use super::finding::{one_line, Finding, Severity, Signal};
 use super::inbox::{read_json, write_json, Reading, Store};
 use pg_worker_core::host_command::{output, output_before, ssh, wsl_exec};
-use pg_worker_core::hosts::{HostEntry, HostRegistry};
+use pg_worker_core::hosts::{same_name, HostEntry, HostRegistry};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
 const REMOTE_TIMEOUT: Duration = Duration::from_secs(8);
+/// All sends of a run together: the unit allows 90 s and the checks take up to 30 s of them.
+const SEND_LIMIT: Duration = Duration::from_secs(40);
 
 pub(super) struct Target {
     pub id: String,
+    pub aliases: Vec<String>,
     pub route: Option<String>,
     pub wsl: Option<(String, Option<String>)>,
+}
+
+impl Target {
+    /// Whether a host that calls itself `name` is this one.
+    fn answers_to(&self, name: &str) -> bool {
+        let mut names = std::iter::once(&self.id).chain(&self.aliases);
+        names.any(|known| same_name(known, name))
+    }
 }
 
 pub(super) struct RemoteInbox {
@@ -36,6 +48,7 @@ pub(super) fn targets(config_dir: &Path) -> Result<Vec<Target>, String> {
 pub(super) fn target(host: &HostEntry) -> Target {
     Target {
         id: host.id.clone(),
+        aliases: host.aliases.clone(),
         route: host.ssh_route(),
         wsl: host
             .wsl_distro
@@ -66,7 +79,7 @@ pub(super) fn collect(
             .join("collect")
             .join(role)
             .join(format!("{}.json", target.id));
-        let result = fetch(target, role).and_then(|text| parse_remote(&text, &target.id, role));
+        let result = fetch(target, role).and_then(|text| parse_remote(&text, target, role));
         let (report, reason) = match result {
             Ok(report) => {
                 if write_json(&cached, &report.findings).is_err() {
@@ -181,9 +194,7 @@ pub(super) fn fresh_target<'a>(
     }
     let mut matched = None;
     for target in targets {
-        if let Ok(report) =
-            fetch(target, role).and_then(|text| parse_remote(&text, &target.id, role))
-        {
+        if let Ok(report) = fetch(target, role).and_then(|text| parse_remote(&text, target, role)) {
             if report.findings.iter().any(|row| row.id == id) && matched.replace(target).is_some() {
                 return Err("finding ID appears in more than one remote inbox".into());
             }
@@ -239,14 +250,18 @@ pub(super) fn remote_ack(
 }
 
 /// Verify a remote runner summary and its role-scoped findings.
-pub(super) fn parse_remote(text: &str, host: &str, role: &str) -> Result<RemoteInbox, String> {
+pub(super) fn parse_remote(text: &str, target: &Target, role: &str) -> Result<RemoteInbox, String> {
     let (line, body) = text
         .split_once('\n')
         .ok_or("remote inbox lacks a runner line")?;
     let fields = line.split_whitespace().collect::<Vec<_>>();
-    let ["RUNNER", state @ ("OK" | "STALE"), _, age] = fields.as_slice() else {
+    let ["RUNNER", state @ ("OK" | "STALE"), name, age] = fields.as_slice() else {
         return Err("remote inbox has an invalid runner line".into());
     };
+    let host = &target.id;
+    if !target.answers_to(name) {
+        return Err(format!("the reply names {name}, not {host}"));
+    }
     if *age != "unknown"
         && age
             .strip_suffix('s')
@@ -304,16 +319,41 @@ pub(super) fn notify_transitions(
     failures
 }
 
-/// Publish an urgent finding through the local fleet bus client.
-pub(super) fn push(
-    home: &Path,
-    role: &str,
-    message: &str,
-    deadline: Instant,
-) -> Result<(), String> {
+/// One recipient's time when `recipients` share what the unit leaves for sending.
+pub(super) fn recipient_limit(recipients: usize) -> Duration {
+    let share = SEND_LIMIT / u32::try_from(recipients.max(1)).unwrap_or(u32::MAX);
+    share.min(REMOTE_TIMEOUT)
+}
+
+/// The sender of one run's urgent lines: every recipient has a time limit of its own, so that a
+/// slow one takes none of another's.
+pub(super) fn bus<'a>(
+    home: &'a Path,
+    urgent: &[Finding],
+) -> impl FnMut(&str, &str) -> Result<(), String> + 'a {
+    let recipients: BTreeSet<_> = urgent.iter().flat_map(|finding| &finding.to).collect();
+    let limit = recipient_limit(recipients.len());
+    let mut used = BTreeMap::<String, Duration>::new();
+    move |role, message| {
+        let used = used.entry(role.to_owned()).or_default();
+        let began = Instant::now();
+        let result = push(home, role, message, began + limit.saturating_sub(*used));
+        *used += began.elapsed();
+        result
+    }
+}
+
+/// Publish an urgent finding through the local fleet bus client. It exits 0 for a line it only
+/// queued ("queued <id> (will retry)"), which has not been delivered.
+fn push(home: &Path, role: &str, message: &str, deadline: Instant) -> Result<(), String> {
     let mut command = Command::new(home.join(".local/bin/fleet-msg"));
     command.args(["send", role, message]);
-    output_before(&mut command, REMOTE_TIMEOUT, Some(deadline))
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+    let reply =
+        output_before(&mut command, REMOTE_TIMEOUT, Some(deadline)).map_err(|e| e.to_string())?;
+    let reply = String::from_utf8_lossy(&reply);
+    if reply.lines().any(|line| line.starts_with("sent ")) {
+        Ok(())
+    } else {
+        Err(format!("fleet-msg did not send: {}", one_line(&reply, 80)))
+    }
 }

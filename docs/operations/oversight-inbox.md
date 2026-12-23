@@ -66,9 +66,10 @@ inventories of the two managers run beside each other, as do the journal reads,
 each unit with its own limit of 8 seconds. An error that has gone out keeps its
 daily rhythm when a later journal read fails. The time of the last line is part
 of the finding's record: a unit that fails again after its finding closed starts
-fresh. A reminder counts as sent only once the notification was handed over, so a
-failed or interrupted run sends it again and a line can arrive twice. The keeper
-runner alarm follows the same rule.
+fresh. A reminder counts as sent only once `fleet-msg` reports it `sent`, so a
+`queued` line or a failed or interrupted run sends it again and a line can arrive
+more than once. The keeper runner alarm follows the same rule. Every recipient has
+a time limit of its own, 8 seconds, less when many share the run's 40 seconds.
 
 On the keeper host `keeper.waiting` reports:
 
@@ -87,10 +88,10 @@ Cancelled items are ignored. Each keeper read has its own limit of 8 seconds and
 runs beside the others; a read that fails leaves the findings of the other reads
 in the inbox. Each git command of the lane scan has a limit of 3 seconds inside a
 scan of 12; a lane that runs into it is `not checked` and the scan goes on. The
-finding line holds 150 characters. When the full account is longer, it counts the
-items not checked, the failed reads and the unchecked lanes, items first with
-their first name, then adds whole names while there is room and the rest as `+N`.
-The run's record in `runs.jsonl` holds every name under `not_checked`. Alarms and overdue questions enter the inbox before item and lane findings. An open step, gate or goal item or lane item is called idle only when
+finding line holds counts only: the items not checked, the reads that failed by
+their fixed names and the lanes skipped. It names no item or lane, so nothing in
+it is cut or redacted. The run's record in `runs.jsonl` and a `NOT-CHECKED` journal
+line hold every item and lane with its own reason under `not_checked`. Alarms and overdue questions enter the inbox before item and lane findings. An open step, gate or goal item or lane item is called idle only when
 the Keeper's view of the item shows no event in that time. An item whose view is
 not read, or carries no readable `last_activity`, and every such item while the
 open questions cannot be read, is `not checked`. A stored
@@ -100,7 +101,10 @@ A runner that no longer starts cannot report itself. `oversight.keeper-runner`
 runs on the worker and WSL hosts, reads the heartbeat of every registry host
 whose `env.PG_HOST_ROLES` names `keeper`, and alarms `attended-impl` and
 `routing` after two stale or unreadable samples, then daily. A keeper without a
-route counts as unreadable. The query names a role that receives nothing, so the
+route counts as unreadable, and so does a reply whose runner line names another
+host than the asked one, by registry id or alias. A host names itself in that line
+by `PLANGRAPH_HOST_NAME`, else by the `self` entry of its `hosts.json`. The same
+rule holds for `--hosts all` and `collect`. The query names a role that receives nothing, so the
 answer does not grow with the inboxes.
 
 The Keeper liveness check reads `GET /v1/health`. The endpoint publishes

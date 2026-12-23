@@ -42,7 +42,7 @@ fn check_error_becomes_blind_finding_and_exit_0() {
     assert_eq!(row.severity, Severity::Warn);
     assert_eq!(row.evidence["reason"], "signal unreadable");
     assert_eq!(
-        runner_line(&store, &clock, "fixture"),
+        runner_line(&store, &clock, "fixture", None),
         "RUNNER OK fixture 0s"
     );
 }
@@ -54,7 +54,7 @@ fn stale_heartbeat_prints_runner_stale_on_empty_inbox() {
     let clock = FakeClock(10_000);
     assert!(store.read().unwrap().list("overseer", 10_000).is_empty());
     assert_eq!(
-        runner_line(&store, &clock, "fixture"),
+        runner_line(&store, &clock, "fixture", None),
         "RUNNER STALE fixture unknown"
     );
 }
@@ -106,12 +106,12 @@ fn stale_finding_checks_prior_heartbeat_then_clears_after_recovery() {
 
     let clock = FakeClock(10_481);
     assert_eq!(
-        runner_line(&store, &clock, "fixture"),
+        runner_line(&store, &clock, "fixture", None),
         "RUNNER STALE fixture 181s"
     );
     assert_eq!(run(clock.0, Some("oversight.stale")).checked, 1);
     assert_eq!(
-        runner_line(&store, &clock, "fixture"),
+        runner_line(&store, &clock, "fixture", None),
         "RUNNER OK fixture 0s"
     );
     let stale = read(clock.0);

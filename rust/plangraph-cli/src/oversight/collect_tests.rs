@@ -1,4 +1,4 @@
-use super::collect::{collect, notify_transitions, Target};
+use super::collect::{bus, collect, notify_transitions, recipient_limit, Target};
 use super::finding::{Severity, Signal};
 use super::inbox::{Reading, Store};
 
@@ -8,6 +8,7 @@ fn unreachable_host_is_a_finding() {
     let store = Store::new(dir.path());
     let targets = [Target {
         id: "fixture".into(),
+        aliases: Vec::new(),
         route: Some("fixture".into()),
         wsl: None,
     }];
@@ -92,11 +93,13 @@ fn cached_remote_finding_retains_the_host_for_acknowledgement() {
     let targets = [
         Target {
             id: "fixture".into(),
+            aliases: Vec::new(),
             route: Some("fixture".into()),
             wsl: None,
         },
         Target {
             id: "broken".into(),
+            aliases: Vec::new(),
             route: None,
             wsl: None,
         },
@@ -120,6 +123,7 @@ fn one_cache_failure_does_not_abort_collection() {
     let store = Store::new(dir.path());
     let target = |id: &str| Target {
         id: id.into(),
+        aliases: Vec::new(),
         route: None,
         wsl: None,
     };
@@ -157,7 +161,7 @@ fn one_cache_failure_does_not_abort_collection() {
         &rows[1].findings[0].id,
         |target, _| {
             if target.id == "broken-write" {
-                Ok(format!("RUNNER OK fixture 0s\n{body}"))
+                Ok(format!("RUNNER OK broken-write 0s\n{body}"))
             } else {
                 Err("offline".into())
             }
@@ -173,6 +177,7 @@ fn one_cache_failure_does_not_abort_collection() {
 fn oversight_hops_through_the_configured_wsl_guest() {
     let target = Target {
         id: "fixture-guest".into(),
+        aliases: Vec::new(),
         route: Some("fixture-hop".into()),
         wsl: Some((
             "FixtureDistro".into(),
@@ -198,4 +203,30 @@ fn oversight_hops_through_the_configured_wsl_guest() {
         ]),
         "{argv:?}"
     );
+}
+
+/// A queued line is not delivered, and a recipient that hangs takes no time from the others.
+#[cfg(unix)]
+#[test]
+fn each_recipient_has_its_own_time_and_a_queued_line_is_not_sent() {
+    use pg_worker_core::executable_test_support::write_private_executable;
+
+    let home = tempfile::tempdir().unwrap();
+    let bin = home.path().join(".local/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    write_private_executable(
+        bin.join("fleet-msg"),
+        "#!/bin/sh\ncase \"$2\" in\nslow) exec sleep 30 ;;\naway) echo 'queued 1f (will retry)' ;;\n\
+         *) echo 'sent 1f seq=7' ;;\nesac\n",
+    );
+    let store = Store::new(&home.path().join("state"));
+    let mut urgent = fire(&store, 1, Severity::Urgent);
+    urgent[0].to = ["slow", "away", "quick"].map(str::to_owned).to_vec();
+    let mut send = bus(home.path(), &urgent);
+    assert!(send("slow", "line").is_err());
+    let queued = send("away", "line").unwrap_err();
+    assert!(queued.contains("queued 1f"), "{queued}");
+    assert_eq!(send("quick", "line"), Ok(()));
+    assert_eq!(recipient_limit(3), std::time::Duration::from_secs(8));
+    assert_eq!(recipient_limit(10), std::time::Duration::from_secs(4));
 }

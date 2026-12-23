@@ -26,13 +26,14 @@ use clock::{Clock, SystemClock};
 use config::{Config, BUILTIN};
 use finding::Finding;
 use inbox::Store;
+use pg_worker_core::hosts::HostRegistry;
 use probe::SystemProbe;
 use runner::{deliver, run_checks, runner_line, Runtime};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) use checks::ready::observe as landing_waiting;
@@ -90,10 +91,7 @@ fn command(
                 probe: Arc::new(SystemProbe { env: env.clone() }),
             };
             let report = run_checks(clock, Arc::new(runtime), &store, forced, CHECK_TIMEOUT)?;
-            let push_deadline = Instant::now() + Duration::from_secs(8);
-            deliver(&store, &report.urgent, |role, message| {
-                collect::push(home, role, message, push_deadline)
-            })?;
+            deliver(&store, &report.urgent, collect::bus(home, &report.urgent))?;
             println!(
                 "OVERSIGHT checked={} blind={} dropped={}",
                 report.checked, report.blind, report.dropped
@@ -146,7 +144,16 @@ fn command(
                 &["--json", "--open", "--actionable"],
             )?;
             let target = role.get("--role").copied().unwrap_or("overseer");
-            println!("{}", runner_line(&store, clock, host));
+            // Who answers: a caller on another host takes no reply that names a different one.
+            let named = env
+                .get("PLANGRAPH_HOST_NAME")
+                .filter(|name| config::valid_id(name))
+                .cloned()
+                .or_else(|| {
+                    let registry = HostRegistry::load(&config_dir.join("hosts.json"));
+                    registry.ok().map(|registry| registry.self_host)
+                });
+            println!("{}", runner_line(&store, clock, host, named.as_deref()));
             let remote = match role.get("--hosts").copied() {
                 Some("all") => collect::collect(
                     &store,
@@ -242,7 +249,7 @@ fn command(
 /// Open overseer findings for the role-based resume digest.
 pub(crate) fn open_inbox(home: &Path, now: i64) -> Result<Vec<String>, String> {
     let store = Store::new(&home.join(".local/state/plangraph/oversight"));
-    let mut lines = vec![runner_line(&store, &SystemClock, "local")];
+    let mut lines = vec![runner_line(&store, &SystemClock, "local", None)];
     lines.extend(
         store
             .read()?

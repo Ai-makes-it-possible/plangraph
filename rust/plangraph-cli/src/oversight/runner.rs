@@ -160,6 +160,7 @@ pub(super) fn run_checks(
                         report.shadow = Some(observation.data.clone());
                     }
                     if let Some(names) = observation.data.get("not_checked") {
+                        eprintln!("NOT-CHECKED {id} {names}");
                         report.not_checked.insert(id.clone(), names.clone());
                     }
                     let mut dropped = 0;
@@ -330,11 +331,18 @@ fn append_report(store: &Store, report: &RunReport) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-pub(super) fn runner_line(store: &Store, clock: &dyn Clock, fallback_host: &str) -> String {
+/// The runner line of this host: `named` when it has an identity, else the last run's label.
+pub(super) fn runner_line(
+    store: &Store,
+    clock: &dyn Clock,
+    fallback_host: &str,
+    named: Option<&str>,
+) -> String {
     let heartbeat: Option<Heartbeat> = read_json(&store.root.join("heartbeat.json")).ok().flatten();
-    let host = heartbeat
+    let label = heartbeat
         .as_ref()
         .map_or(fallback_host, |heartbeat| heartbeat.host.as_str());
+    let host = named.unwrap_or(label);
     match heartbeat.as_ref().and_then(|heartbeat| heartbeat.at) {
         Some(at) => {
             let age = clock.now().saturating_sub(at.timestamp());

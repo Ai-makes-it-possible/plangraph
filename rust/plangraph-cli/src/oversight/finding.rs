@@ -56,6 +56,14 @@ pub(super) struct Told {
 
 const REMIND_SECONDS: i64 = 86_400;
 
+impl Told {
+    /// Whether this receipt is newer than `kept`: a later line, or the full one of the same
+    /// second. Runs that overlap record theirs in either order.
+    pub(super) fn newer_than(self, kept: Option<Told>) -> bool {
+        kept.is_none_or(|kept| (self.at, !self.partial) > (kept.at, !kept.partial))
+    }
+}
+
 impl Signal {
     pub(super) fn new(subject: &str, severity: Severity, summary: &str) -> Self {
         Self {

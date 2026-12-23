@@ -1,8 +1,12 @@
 //! The time limits of the waiting check and what it says when a read does not answer.
 use super::*;
+use crate::oversight::clock::FakeClock;
+use crate::oversight::inbox::Store;
 use crate::oversight::probe::{CommandOutput, Disk, FileRead, Metadata};
+use crate::oversight::runner::{run_checks, Runtime};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::{Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 /// Every keeper read is given the check's limit, item views included.
@@ -63,14 +67,14 @@ fn slow_lanes_are_named_and_hide_no_later_lane() {
         .collect();
     assert_eq!(subjects, ["lane_idle:lane:d", "lane_idle:lane:e"]);
     let blind = observation.blind.unwrap();
-    assert_eq!(blind, "3 lanes not checked: a, b, c");
+    assert_eq!(blind, "3 lanes skipped");
     let limits = probe.limits.lock().unwrap();
     let limit = |asked: &str| limits.iter().find(|(query, _)| query == asked).unwrap().1;
     assert_eq!(limit(&queries[0]), Duration::from_secs(3));
     assert!(limit(&queries[4]) <= Duration::from_secs(2), "{limits:?}");
 }
 
-/// Long lane names still fit the finding line; the run's log record holds all of them.
+/// The finding line only counts the lanes; the run's log record holds every name.
 #[test]
 fn many_unchecked_lanes_are_counted_and_the_log_holds_every_name() {
     let mut probe = FakeProbe::default();
@@ -83,8 +87,7 @@ fn many_unchecked_lanes_are_counted_and_the_log_holds_every_name() {
     }
     let observation = run(&probe);
     let blind = observation.blind.unwrap();
-    assert_eq!(blind, format!("10 lanes not checked: {} +9", names[0]));
-    assert!(blind.chars().count() <= 150);
+    assert_eq!(blind, "10 lanes skipped");
     let logged = observation.data["not_checked"]["lanes"].as_array().unwrap();
     assert_eq!(logged.len(), 10);
     for (name, row) in names.iter().zip(logged) {
@@ -93,14 +96,14 @@ fn many_unchecked_lanes_are_counted_and_the_log_holds_every_name() {
     }
 }
 
-/// A failed read, unchecked lanes and unread items share the one line: every count first, then
-/// whole names only, the rest as "+N"; the run's log record holds them all.
+/// Long keys and lane names through the runner's own cut and secret filter: the line holds
+/// counts only and the record every name.
 #[test]
-fn several_gaps_share_the_line_without_losing_a_count() {
+fn the_line_the_runner_publishes_counts_and_the_record_names() {
     let mut probe = FakeProbe::default();
     quiet(&mut probe);
     probe.http.remove(QUESTIONS);
-    let keys = [1, 2, 3].map(|n| format!("plangraph:ITEM-NUMBER-{n}"));
+    let keys = [1, 2, 3].map(|n| format!("plangraph:A{n}-{}", "X1-".repeat(40)));
     let mut items: Vec<_> = keys
         .iter()
         .map(|key| json!({"key":key,"state":"open","updated_at":ago(90_000)}))
@@ -115,25 +118,64 @@ fn several_gaps_share_the_line_without_losing_a_count() {
             .to_string()
             .into_bytes(),
     );
-    let lanes = ["a".repeat(40), "b".repeat(40)];
+    let lanes = ["a1".repeat(20), "b2".repeat(20)];
     for query in lanes_ahead(&mut probe, &lanes) {
         probe.commands.insert(query, (1, String::new()));
     }
-    let observation = run(&probe);
-    let line = format!(
-        "3 items not checked: {} +2; 1 read failed: questions; 2 lanes not checked: {} +1",
-        keys[0], lanes[0]
-    );
-    assert_eq!(observation.blind, Some(line));
-    assert!(observation.blind.unwrap().chars().count() <= 150);
-    let log = &observation.data["not_checked"];
-    assert_eq!(log["items"], json!(keys));
-    assert_eq!(log["why"], "open questions not read");
+    let state = tempfile::tempdir().unwrap();
+    let runtime = Runtime {
+        env: Default::default(),
+        home: "/fixture".into(),
+        host: "fixture".into(),
+        roles: BTreeSet::from(["keeper".to_owned()]),
+        config: config::Config::parse(config::BUILTIN).unwrap(),
+        probe: Arc::new(probe),
+    };
+    run_checks(
+        &FakeClock(NOW),
+        Arc::new(runtime),
+        &Store::new(state.path()),
+        Some(ID),
+        Duration::from_secs(30),
+    )
+    .unwrap();
+    let log = std::fs::read_to_string(state.path().join("runs.jsonl")).unwrap();
+    let record: Value = serde_json::from_str(log.trim()).unwrap();
     assert_eq!(
-        log["reads"],
-        json!(["questions: HTTP request has no fixture"])
+        record["errors"][ID],
+        "3 items not checked; not read: questions; 2 lanes skipped"
     );
-    assert_eq!(log["lanes"].as_array().unwrap().len(), 2);
+    let logged = &record["not_checked"][ID];
+    let unread = keys.map(|key| format!("{key} (open questions not read)"));
+    assert_eq!(logged["items"], json!(unread));
+    let skipped = lanes.map(|lane| format!("{lane} (git rev-list did not succeed)"));
+    assert_eq!(logged["lanes"], json!(skipped));
+}
+
+/// Each unread item keeps its own reason in the record.
+#[test]
+fn every_unread_item_keeps_its_own_reason() {
+    let mut probe = FakeProbe::default();
+    quiet(&mut probe);
+    let items =
+        ["p:DARK", "p:MUTE"].map(|key| json!({"key":key,"state":"open","updated_at":ago(90_000)}));
+    let gate = json!({"key":"p:GATE","kind":"gate","state":"open","updated_at":ago(10),
+        "depends_on":["p:DARK","p:MUTE"]});
+    probe.http.insert(
+        SNAPSHOT.into(),
+        json!({"items":[items[0], items[1], gate],"activity":[]})
+            .to_string()
+            .into_bytes(),
+    );
+    probe.http.insert(view("p:MUTE"), b"{}".to_vec());
+    let observation = run(&probe);
+    assert_eq!(
+        observation.data["not_checked"]["items"],
+        json!([
+            "p:DARK (HTTP request has no fixture)",
+            "p:MUTE (no readable last_activity)"
+        ])
+    );
 }
 
 /// An item read is not started once the check has no time left for it.
@@ -161,8 +203,8 @@ fn no_item_is_read_after_the_last_start() {
     let scan = || Ok((Vec::new(), Vec::new()));
     let (found, gaps) = confirm::judge(&ctx, snapshot, &Ok(Vec::new()), scan, began);
     assert!(found.is_empty());
-    let line = "1 item not checked (not read in time): p:GATE";
-    assert_eq!(gaps.line().as_deref(), Some(line));
+    let unread = ("p:GATE".to_owned(), "not read in time".to_owned());
+    assert_eq!(gaps.items, [unread]);
     assert!(probe.limits.lock().unwrap().is_empty());
 }
 
@@ -187,9 +229,10 @@ fn an_unconfirmed_lane_of_a_finished_item_is_not_reported() {
     probe.http.remove(QUESTIONS);
     let observation = run(&probe);
     assert!(observation.signals.is_empty());
-    let blind = observation.blind.unwrap();
-    let unread = "not checked (open questions not read): p:OVER";
-    assert!(blind.contains(unread), "{blind}");
+    let line = "1 item not checked; not read: questions";
+    assert_eq!(observation.blind.as_deref(), Some(line));
+    let items = &observation.data["not_checked"]["items"];
+    assert_eq!(*items, json!(["p:OVER (open questions not read)"]));
 }
 
 /// The item view is asked while an unrelated read and the lane scan still run.

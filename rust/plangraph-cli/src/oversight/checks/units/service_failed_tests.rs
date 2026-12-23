@@ -218,6 +218,22 @@ fn a_cause_read_by_a_killed_run_still_goes_out() {
     assert_eq!(sent(&store, probe(), 1900), NONE);
 }
 
+/// Two runs overlap and record their lines in the wrong order: the older receipt of the partial
+/// line does not replace the newer one of the full line, also within one second.
+#[test]
+fn an_older_receipt_does_not_replace_a_newer_one() {
+    for newer_at in [1300, 1000] {
+        let state = tempfile::tempdir().unwrap();
+        let store = Store::new(state.path());
+        let older = checked(&store, unread(), 1000).unwrap();
+        let newer = checked(&store, probe(), newer_at).unwrap();
+        for report in [newer, older] {
+            deliver(&store, &report.urgent, |_, _| Ok(())).unwrap();
+        }
+        assert_eq!(sent(&store, probe(), 1600), NONE, "{newer_at}");
+    }
+}
+
 /// The journal read gets what the invocation lookup left of the unit's 8 seconds.
 #[test]
 fn the_journal_read_gets_what_the_invocation_lookup_left() {

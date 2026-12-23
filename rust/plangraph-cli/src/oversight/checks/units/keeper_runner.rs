@@ -75,11 +75,12 @@ fn keepers(ctx: &Context<'_>) -> Result<Vec<HostEntry>, String> {
 }
 
 /// Why the runner on `host` cannot be called alive, or `None` for a fresh heartbeat.
-fn fault(ctx: &Context<'_>, host: &HostEntry) -> Option<&'static str> {
+fn fault(ctx: &Context<'_>, host: &HostEntry) -> Option<String> {
     const UNREADABLE: &str = "its heartbeat cannot be read";
     // A keeper the registry gives no route is as silent as one that does not answer.
-    let Ok(mut command) = collect::remote_command(&collect::target(host)) else {
-        return Some(UNREADABLE);
+    let target = collect::target(host);
+    let Ok(mut command) = collect::remote_command(&target) else {
+        return Some(UNREADABLE.into());
     };
     command.args(["inbox", "--role", ROLE, "--json"]);
     let program = command.get_program().to_string_lossy().into_owned();
@@ -88,16 +89,16 @@ fn fault(ctx: &Context<'_>, host: &HostEntry) -> Option<&'static str> {
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();
     let args: Vec<_> = args.iter().map(String::as_str).collect();
-    let report = ctx
-        .probe
-        .run(&program, &args)
-        .ok()
-        .filter(|output| output.code == Some(0))
-        .and_then(|output| collect::parse_remote(&output.stdout, &host.id, ROLE).ok());
-    match report {
-        None => Some(UNREADABLE),
-        Some(report) if report.line.starts_with("RUNNER STALE") => Some("its heartbeat is stale"),
-        Some(_) => None,
+    let output = ctx.probe.run(&program, &args);
+    let Some(output) = output.ok().filter(|output| output.code == Some(0)) else {
+        return Some(UNREADABLE.into());
+    };
+    match collect::parse_remote(&output.stdout, &target, ROLE) {
+        Err(error) => Some(format!("{UNREADABLE}: {error}")),
+        Ok(report) if report.line.starts_with("RUNNER STALE") => {
+            Some("its heartbeat is stale".into())
+        }
+        Ok(_) => None,
     }
 }
 

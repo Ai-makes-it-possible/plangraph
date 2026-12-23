@@ -133,3 +133,28 @@ fn due_checks_refuse_a_malformed_or_invalid_role_registry() {
         );
     }
 }
+
+/// The reply names the registry's own entry, not the shell's host name, so that a reader can
+/// tell which host answered.
+#[test]
+fn the_runner_line_names_the_registry_self() {
+    let home = tempfile::tempdir().unwrap();
+    let config = home.path().join(".config/plangraph");
+    fs::create_dir_all(&config).unwrap();
+    let registry = json!({"version":1,"self":"controller","hosts":[{
+        "id":"controller","aliases":[],"transport":"ssh","os":"linux","state_dir":"/fixture/state",
+        "env":{},"session_mb":1,"roles":["implement"],
+        "caps":{"max_runs":1,"max_writers":1,"max_seats":1,"max_sessions":1,"mem_floor_mb":1},
+        "warmup":{"warmup_s":1,"ramp_mb":{"implement":1}},"repos":{}
+    }]});
+    fs::write(config.join("hosts.json"), registry.to_string()).unwrap();
+    let line = || oversight(home.path(), &["inbox", "--role", "overseer"]);
+    assert!(line().starts_with("RUNNER STALE controller unknown"));
+    let run = oversight_command(home.path())
+        .env("HOSTNAME", "box")
+        .args(["run", "--check", "oversight.stale"])
+        .output()
+        .unwrap();
+    assert!(run.status.success(), "{run:?}");
+    assert!(line().starts_with("RUNNER OK controller "), "{}", line());
+}

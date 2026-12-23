@@ -100,3 +100,21 @@ fn the_watch_runs_off_the_keeper_and_reaches_the_attended_session() {
     assert_eq!(check.to, ["attended-impl", "routing"]);
     assert_eq!(check.limit, 2);
 }
+
+/// A reply that names another host, or none the registry knows, is not this keeper's heartbeat.
+#[test]
+fn a_reply_that_names_another_host_is_not_read() {
+    for name in ["builder", "local"] {
+        let probe = probe(Some(&format!("RUNNER OK {name} 30s\n[]\n")));
+        let second = run(&probe, run(&probe, Value::Null).data);
+        let reason = format!("cannot be read: the reply names {name}, not controller");
+        assert!(second.signals[0].summary.ends_with(&reason), "{name}");
+    }
+    let mut known = probe(Some("RUNNER OK Vault 30s\n[]\n"));
+    let path = std::path::Path::new("/fixture/.config/plangraph/hosts.json");
+    let bytes = known.read_file(path).unwrap().unwrap();
+    let mut registry: Value = serde_json::from_slice(&bytes).unwrap();
+    registry["hosts"][1]["aliases"] = json!(["vault"]);
+    known.file(path, 2, 0, registry.to_string());
+    assert_eq!(run(&known, Value::Null).data["controller"]["failures"], 0);
+}

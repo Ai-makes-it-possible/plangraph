@@ -152,9 +152,12 @@ fn an_unreadable_view_is_named() {
     );
     let observation = run(&probe);
     assert!(!observation.complete);
-    let blind = observation.blind.unwrap();
-    assert!(blind.contains("alarms unreadable"), "{blind}");
-    assert!(blind.contains("questions:"), "{blind}");
+    assert_eq!(
+        observation.blind.as_deref(),
+        Some("not read: alarms, questions")
+    );
+    let reads = &observation.data["not_checked"]["reads"];
+    assert_eq!(reads[0], "alarms: alarms unreadable");
 }
 
 /// A stopped projector, a high burn index, idle gate work and a quiet lane are each reported.
@@ -260,9 +263,10 @@ fn an_item_is_called_idle_only_when_the_keeper_confirms_it() {
         subjects(&observation),
         BTreeSet::from(["critical_idle:p:STILL".into(), "lane_idle:lane:left".into()])
     );
-    let blind = observation.blind.unwrap();
-    assert!(blind.starts_with("1 item not checked ("), "{blind}");
-    assert!(blind.contains("): p:DARK; 1 lane"), "{blind}");
+    let line = "1 item not checked; 1 lane skipped";
+    assert_eq!(observation.blind.as_deref(), Some(line));
+    let items = &observation.data["not_checked"]["items"];
+    assert_eq!(items[0], "p:DARK (HTTP request has no fixture)");
     // Without the questions no item is idle; a lane that names no item needs none.
     probe.http.remove(QUESTIONS);
     let observation = run(&probe);
@@ -270,9 +274,12 @@ fn an_item_is_called_idle_only_when_the_keeper_confirms_it() {
         subjects(&observation),
         BTreeSet::from(["lane_idle:lane:left".into()])
     );
-    let blind = observation.blind.unwrap();
-    let unread = "3 items not checked (open questions not read): p:DARK, p:RAN, p:STILL";
-    assert!(blind.contains(unread), "{blind}");
+    let line = "3 items not checked; not read: questions; 1 lane skipped";
+    assert_eq!(observation.blind.as_deref(), Some(line));
+    let items = &observation.data["not_checked"]["items"];
+    let unread =
+        ["p:DARK", "p:RAN", "p:STILL"].map(|key| format!("{key} (open questions not read)"));
+    assert_eq!(*items, json!(unread));
 }
 
 /// An answer without a readable newest event counts as not read.
@@ -287,9 +294,10 @@ fn an_item_view_without_a_time_is_not_read() {
             .insert(view("p:GATE"), body.to_string().into_bytes());
         let observation = run(&probe);
         assert!(observation.signals.is_empty(), "{body}");
+        assert_eq!(observation.blind.as_deref(), Some("1 item not checked"));
         assert_eq!(
-            observation.blind.as_deref(),
-            Some("1 item not checked (no readable last_activity): p:GATE")
+            observation.data["not_checked"]["items"],
+            json!(["p:GATE (no readable last_activity)"])
         );
     }
 }
