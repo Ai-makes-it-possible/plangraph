@@ -1,9 +1,7 @@
 use super::collect::{collect, notify_transitions, Target};
-use super::finding::{Remind, Severity, Signal};
+use super::finding::{Severity, Signal};
 use super::inbox::{Reading, Store};
 use super::runner::deliver;
-use super::send::bus;
-use std::time::{Duration, Instant};
 
 #[test]
 fn unreachable_host_is_a_finding() {
@@ -26,7 +24,7 @@ fn unreachable_host_is_a_finding() {
     assert_eq!(row.severity, Severity::Urgent);
 }
 
-fn fire(store: &Store, now: i64, severity: Severity) -> Vec<super::finding::Finding> {
+pub(super) fn fire(store: &Store, now: i64, severity: Severity) -> Vec<super::finding::Finding> {
     store
         .edit(|inbox| {
             let reading = Reading {
@@ -60,13 +58,13 @@ fn push_only_on_transition() {
         (3, Severity::Urgent),
     ] {
         let urgent = fire(&store, time, severity);
-        let failures = notify_transitions(&urgent, |role, message| {
+        let unrecorded = deliver(&store, &urgent, |role, message| {
             assert_eq!(role, "overseer");
             assert!(message.starts_with("URGENT F-"));
             sends += 1;
             Ok(())
         });
-        assert!(failures.is_empty());
+        assert!(unrecorded.is_empty());
     }
     assert_eq!(sends, 1);
 }
@@ -208,104 +206,25 @@ fn oversight_hops_through_the_configured_wsl_guest() {
     );
 }
 
-/// A line without a numeric receipt is not delivered, a recipient that hangs takes no time from
-/// the others, and with nothing left of the run nothing is sent.
-#[cfg(unix)]
+/// The own host is left out of the remote hosts by its canonical id, also when `self` is an alias.
 #[test]
-fn each_recipient_has_its_own_time_and_only_a_receipt_counts() {
-    use pg_worker_core::executable_test_support::write_private_executable;
-
-    let home = tempfile::tempdir().unwrap();
-    let bin = home.path().join(".local/bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    write_private_executable(
-        bin.join("fleet-msg"),
-        "#!/bin/sh\ncase \"$2\" in\nslow) exec sleep 30 ;;\naway) echo 'queued 1f (will retry)' ;;\n\
-         bare) echo 'sent 1f seq=None' ;;\n*) echo 'sent 1f seq=7' ;;\nesac\n",
-    );
-    let store = Store::new(&home.path().join("state"));
-    let mut urgent = fire(&store, 1, Severity::Urgent);
-    urgent[0].to = ["slow", "away", "bare", "quick"]
-        .map(str::to_owned)
-        .to_vec();
-    let spool = home.path().join("spool");
-    let end = Instant::now() + Duration::from_secs(75);
-    let mut send = bus(home.path(), spool.clone(), &urgent, end);
-    assert!(send("slow", "line").is_err());
-    assert!(send("away", "line").unwrap_err().contains("queued"));
-    assert!(send("bare", "line").unwrap_err().contains("queued"));
-    assert_eq!(send("quick", "line"), Ok(()));
-    let mut late = bus(home.path(), spool, &urgent, Instant::now());
-    assert!(late("quick", "line").unwrap_err().contains("no time left"));
-}
-
-/// The client drains its spool before it takes a new message: an old one to a stalled recipient
-/// in the shared spool keeps no other line out, and a line only queued still reaches that spool.
-#[cfg(unix)]
-#[test]
-fn an_old_message_to_a_stalled_recipient_holds_back_no_other() {
-    use pg_worker_core::executable_test_support::write_private_executable;
-
-    let home = tempfile::tempdir().unwrap();
-    let bin = home.path().join(".local/bin");
-    let shared = home.path().join("spool");
-    std::fs::create_dir_all(&bin).unwrap();
-    std::fs::create_dir_all(&shared).unwrap();
-    std::fs::write(shared.join("old.json"), r#"{"to":"a-stalled"}"#).unwrap();
-    let script = format!(
-        "#!/bin/sh\nspool=\"${{FLEET_MSG_SPOOL:-{shared}}}\"\n\
-         if grep -qs a-stalled \"$spool\"/*.json; then exec sleep 30; fi\n\
-         if [ \"$2\" = a-stalled ]; then echo '{{\"to\":\"a-stalled\"}}' > \"$spool/new.json\"; exec sleep 30; fi\n\
-         echo \"$2\" >> {home}/taken\necho 'sent 1f seq=7'\n",
-        shared = shared.display(),
-        home = home.path().display()
-    );
-    write_private_executable(bin.join("fleet-msg"), &script);
-    let store = Store::new(&home.path().join("state"));
-    let mut urgent = fire(&store, 1, Severity::Urgent);
-    urgent[0].to = ["a-stalled", "b-healthy"].map(str::to_owned).to_vec();
-    let end = Instant::now() + Duration::from_secs(6);
-    let send = bus(home.path(), shared.clone(), &urgent, end);
-    deliver(&store, &urgent, send).unwrap();
-    let taken = std::fs::read_to_string(home.path().join("taken")).unwrap();
-    assert_eq!(taken, "b-healthy\n");
-    assert!(shared.join("old.json").exists() && shared.join("new.json").exists());
-    assert!(!shared.join("oversight/new.json").exists());
-}
-
-/// Each reminder is recorded as soon as its recipient has it, not when the last send is over.
-#[test]
-fn a_receipt_is_stored_before_the_next_recipient_is_tried() {
+fn a_self_alias_is_no_remote_target() {
     let dir = tempfile::tempdir().unwrap();
-    let store = Store::new(dir.path());
-    let urgent = store
-        .edit(|inbox| {
-            let mut urgent = Vec::new();
-            for role in ["a-first", "b-second"] {
-                let mut signal = Signal::new(role, Severity::Urgent, "failed");
-                signal.remind = Some(Remind::Full);
-                let reading = Reading {
-                    host: "fixture",
-                    check: role,
-                    probe: None,
-                    dedup: "<check>",
-                    to: &[role.to_owned()],
-                    now: 1,
-                    period: 300,
-                    clear_after: 3,
-                };
-                urgent.extend(inbox.observe(&reading, vec![signal]).urgent);
-            }
-            Ok(urgent)
+    let host = |id: &str, aliases: &[&str]| {
+        serde_json::json!({
+            "id":id,"aliases":aliases,"transport":"ssh","os":"linux","state_dir":"/fixture/state",
+            "env":{},"session_mb":1,"roles":["implement"],
+            "caps":{"max_runs":1,"max_writers":1,"max_seats":1,"max_sessions":1,"mem_floor_mb":1},
+            "warmup":{"warmup_s":1,"ramp_mb":{"implement":1}},"repos":{}
         })
-        .unwrap();
-    let mut seen = Vec::new();
-    deliver(&store, &urgent, |role, _| {
-        let inbox = store.read().unwrap();
-        seen.push((role.to_owned(), inbox.list("a-first", 1)[0].told.is_some()));
-        Ok(())
-    })
-    .unwrap();
-    let order = [("a-first", false), ("b-second", true)];
-    assert_eq!(seen, order.map(|(role, told)| (role.to_owned(), told)));
+    };
+    let registry = serde_json::json!({"version":1,"self":"Own Box",
+        "hosts":[host("own",&["own box"]),host("other",&[])]});
+    std::fs::write(dir.path().join("hosts.json"), registry.to_string()).unwrap();
+    let ids: Vec<_> = super::collect::targets(dir.path())
+        .unwrap()
+        .into_iter()
+        .map(|target| target.id)
+        .collect();
+    assert_eq!(ids, ["other"]);
 }

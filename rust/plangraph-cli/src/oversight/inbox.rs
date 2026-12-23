@@ -183,15 +183,18 @@ impl Inbox {
         self.findings.insert(finding.id.clone(), finding);
     }
 
-    /// Record a reminder line as handed over, unless its finding closed or opened anew since or
-    /// keeps a newer one.
+    /// Record a line as handed over, unless its finding closed or opened anew since. A newer
+    /// reminder time than the line's own is kept.
     pub fn handed_over(&mut self, line: &Finding) {
-        let same = |f: &&mut Finding| {
-            let newer = line.unsent.is_some_and(|sent| sent.newer_than(f.told));
-            f.is_open() && f.opened_at == line.opened_at && newer
-        };
+        let same = |f: &&mut Finding| f.is_open() && f.opened_at == line.opened_at;
         if let Some(finding) = self.findings.get_mut(&line.id).filter(same) {
-            finding.told = line.unsent;
+            finding.owed = false;
+            if line
+                .unsent
+                .is_some_and(|sent| sent.newer_than(finding.told))
+            {
+                finding.told = line.unsent;
+            }
             finding.touch();
         }
     }

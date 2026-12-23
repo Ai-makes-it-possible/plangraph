@@ -133,6 +133,9 @@ pub(super) struct Finding {
     /// Kept in the finding's own record, so that it cannot outlast or fall behind the finding.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) told: Option<Told>,
+    /// An urgent line went out that no run has recorded as handed over.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) owed: bool,
     /// What `told` becomes once the line of this pass has been handed over.
     #[serde(skip)]
     pub(super) unsent: Option<Told>,
@@ -178,13 +181,14 @@ impl Finding {
             revision: 1,
             probe: None,
             told: None,
+            owed: false,
             unsent: None,
         }
     }
 
     /// Whether this pass sends an urgent line: new urgency, a reopening, or a due reminder.
-    /// `opened` says that the finding is new or reopened. A reminder stays due until its line
-    /// has been handed over: this only notes in `unsent` what to record then.
+    /// `opened` says that the finding is new or reopened. A line stays due until it has been
+    /// handed over: this only notes in `owed` and `unsent` what to record then.
     pub(super) fn pushes(
         &mut self,
         previous: Severity,
@@ -201,8 +205,10 @@ impl Finding {
             && self.told.is_none_or(|told| {
                 now.saturating_sub(told.at) >= REMIND_SECONDS || told.partial && !partial
             });
-        let again = opened || previous != Severity::Urgent || due;
+        let owed = self.owed && self.ack.is_none();
+        let again = opened || previous != Severity::Urgent || due || owed;
         let push = self.severity == Severity::Urgent && again;
+        self.owed |= push;
         self.unsent = (push && remind.is_some()).then(|| Told {
             at: now,
             partial: partial && self.told.is_none_or(|told| told.partial),

@@ -142,12 +142,7 @@ pub(super) fn run_checks(
         urgent: Vec::new(),
     };
     let default_blind = Check::meta_blind();
-    let blind = runtime
-        .config
-        .check
-        .iter()
-        .find(|row| row.id == "oversight.blind")
-        .unwrap_or(&default_blind);
+    let blind = blind_check(&runtime.config, &default_blind);
     let checkpoints = store.edit(|inbox| {
         let mut checkpoints = Vec::new();
         for (id, (check, path, mut prior, started)) in pending {
@@ -255,16 +250,17 @@ pub(super) fn run_checks(
     Ok(report)
 }
 
-/// Hand over the urgent lines of a run, one recipient after the other, and record each reminder
-/// as soon as its last recipient has it. A run that ends or cannot write before that record
-/// leaves it due: a line may go out twice, never not at all.
+/// Hand over the urgent lines of a run, one recipient after the other, and record each line as
+/// soon as its last recipient has it. A run that ends or cannot write before that record leaves
+/// it due: a line may go out twice, never not at all. The return is the writes that failed.
 pub(super) fn deliver(
     store: &Store,
     urgent: &[Finding],
     mut send: impl FnMut(&str, &str) -> Result<(), String>,
-) -> Result<(), String> {
+) -> Vec<String> {
     let recipients: BTreeSet<&String> = urgent.iter().flat_map(|line| &line.to).collect();
     let mut failed = BTreeSet::new();
+    let mut unrecorded = Vec::new();
     for role in recipients {
         let own: Vec<_> = urgent
             .iter()
@@ -280,17 +276,49 @@ pub(super) fn deliver(
         }
         let handed: Vec<_> = urgent
             .iter()
-            .filter(|line| line.unsent.is_some() && !failed.contains(&line.id))
+            .filter(|line| !failed.contains(&line.id))
             .filter(|line| line.to.iter().max() == Some(role))
             .collect();
-        if !handed.is_empty() {
-            store.edit(|inbox| {
-                handed.iter().for_each(|line| inbox.handed_over(line));
-                Ok(())
-            })?;
+        if handed.is_empty() {
+            continue;
+        }
+        let written = store.edit(|inbox| {
+            handed.iter().for_each(|line| inbox.handed_over(line));
+            Ok(())
+        });
+        if let Err(error) = written {
+            unrecorded.push(format!("{role}: {error}"));
         }
     }
-    Ok(())
+    unrecorded
+}
+
+/// File the receipts a delivery could not write as a finding of the run; one without any clears it.
+pub(super) fn record_unrecorded(
+    store: &Store,
+    runtime: &Runtime,
+    now: i64,
+    unrecorded: &[String],
+) -> Result<(), String> {
+    let default = Check::meta_blind();
+    let blind = blind_check(&runtime.config, &default);
+    let signals = unrecorded.first().map(|first| {
+        let count = unrecorded.len();
+        let text = format!("oversight delivery: {count} receipt writes failed, {first}");
+        Signal::new("delivery", Severity::Warn, &one_line(&text, 150))
+    });
+    store.edit(|inbox| {
+        let period = RUNNER_PERIOD;
+        let reading = reading(&runtime.host, blind, Some("delivery"), now, period);
+        inbox.observe(&reading, signals.into_iter().collect());
+        Ok(())
+    })
+}
+
+/// The check that evaluator and delivery failures are filed under.
+fn blind_check<'a>(config: &'a Config, default: &'a Check) -> &'a Check {
+    let found = config.check.iter().find(|row| row.id == "oversight.blind");
+    found.unwrap_or(default)
 }
 
 fn receive_results(

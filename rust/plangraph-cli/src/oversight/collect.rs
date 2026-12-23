@@ -33,10 +33,11 @@ pub(super) struct RemoteInbox {
 pub(super) fn targets(config_dir: &Path) -> Result<Vec<Target>, String> {
     let inventory = HostRegistry::load(&config_dir.join("hosts.json"))
         .map_err(|e| format!("cannot read host inventory: {e}"))?;
+    let own = &inventory.self_host().id;
     Ok(inventory
         .hosts
         .iter()
-        .filter(|host| host.id != inventory.self_host && !host.inventory_only())
+        .filter(|host| host.id != *own && !host.inventory_only())
         .map(target)
         .collect())
 }

@@ -29,7 +29,7 @@ use finding::Finding;
 use inbox::Store;
 use pg_worker_core::hosts::HostRegistry;
 use probe::SystemProbe;
-use runner::{deliver, run_checks, runner_line, Runtime};
+use runner::{record_unrecorded, run_checks, runner_line, Runtime};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -93,10 +93,12 @@ fn command(
             };
             // Taken before the run waits for its lock: that wait counts against the unit too.
             let end = Instant::now() + send::RUN_LIMIT;
-            let report = run_checks(clock, Arc::new(runtime), &store, forced, CHECK_TIMEOUT)?;
+            let runtime = Arc::new(runtime);
+            let report = run_checks(clock, Arc::clone(&runtime), &store, forced, CHECK_TIMEOUT)?;
             let spool = send::spool_dir(|name| env.get(name).map(String::as_str), home);
-            let send = send::bus(home, spool, &report.urgent, end);
-            deliver(&store, &report.urgent, send)?;
+            if let Some(failed) = send::delivery(&store, home, &spool, &report.urgent, end)? {
+                record_unrecorded(&store, &runtime, clock.now(), &failed)?;
+            }
             println!(
                 "OVERSIGHT checked={} blind={} dropped={}",
                 report.checked, report.blind, report.dropped

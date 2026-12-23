@@ -148,3 +148,19 @@ fn a_bad_reply_is_named_without_its_text() {
         assert!(!finding.contains(&secret), "{finding}");
     }
 }
+
+/// The own host is left out by its canonical id, also when `self` is an alias.
+#[test]
+fn a_self_alias_is_not_watched() {
+    let mut probe = probe(None);
+    let path = std::path::Path::new("/fixture/.config/plangraph/hosts.json");
+    let bytes = probe.read_file(path).unwrap().unwrap();
+    let mut registry: Value = serde_json::from_slice(&bytes).unwrap();
+    registry["self"] = json!("Builder Box");
+    registry["hosts"][0]["aliases"] = json!(["builder box"]);
+    registry["hosts"][0]["env"]["PG_HOST_ROLES"] = json!("keeper");
+    probe.file(path, 2, 0, registry.to_string());
+    let watched = run(&probe, Value::Null).data;
+    let hosts: Vec<_> = watched.as_object().unwrap().keys().collect();
+    assert_eq!(hosts, ["controller"]);
+}

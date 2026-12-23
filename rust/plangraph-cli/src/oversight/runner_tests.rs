@@ -160,11 +160,11 @@ fn oversight_unit_faults_reach_routing_and_attended_session() {
     };
     let report = run(10_000);
     let mut deliveries = Vec::new();
-    let failures = super::collect::notify_transitions(&report.urgent, |role, line| {
+    let unrecorded = super::runner::deliver(&store, &report.urgent, |role, line| {
         deliveries.push((role.to_owned(), line.to_owned()));
         Ok(())
     });
-    assert!(failures.is_empty());
+    assert!(unrecorded.is_empty());
     for role in ["attended-impl", "routing"] {
         let inbox = store.read().unwrap();
         assert_eq!(inbox.list(role, 10_000).len(), 2);

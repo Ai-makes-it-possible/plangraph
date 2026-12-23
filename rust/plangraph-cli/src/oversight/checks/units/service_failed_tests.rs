@@ -44,14 +44,14 @@ fn checked(store: &Store, probe: FakeProbe, now: i64) -> Result<RunReport, Strin
 fn given(store: &Store, probe: FakeProbe, now: i64, answer: Result<(), String>) -> Vec<String> {
     let report = checked(store, probe, now).unwrap();
     let mut lines = Vec::new();
-    deliver(store, &report.urgent, |_, message| {
+    let unrecorded = deliver(store, &report.urgent, |_, message| {
         let summary = message.splitn(4, ' ').nth(3).unwrap();
         if summary.starts_with("pg-merge-close") {
             lines.push(summary.to_owned());
         }
         answer.clone()
-    })
-    .unwrap();
+    });
+    assert!(unrecorded.is_empty());
     lines
 }
 
@@ -228,7 +228,7 @@ fn an_older_receipt_does_not_replace_a_newer_one() {
         let older = checked(&store, unread(), 1000).unwrap();
         let newer = checked(&store, probe(), newer_at).unwrap();
         for report in [newer, older] {
-            deliver(&store, &report.urgent, |_, _| Ok(())).unwrap();
+            assert!(deliver(&store, &report.urgent, |_, _| Ok(())).is_empty());
         }
         assert_eq!(sent(&store, probe(), 1600), NONE, "{newer_at}");
     }

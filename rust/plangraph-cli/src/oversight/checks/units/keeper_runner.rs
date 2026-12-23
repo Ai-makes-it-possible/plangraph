@@ -62,10 +62,11 @@ fn keepers(ctx: &Context<'_>) -> Result<Vec<HostEntry>, String> {
     let text = String::from_utf8(bytes).map_err(|_| "host registry is not UTF-8")?;
     let registry =
         HostRegistry::from_json_str(&text).map_err(|error| format!("host registry: {error}"))?;
+    let own = registry.self_host().id.clone();
     let keepers: Vec<_> = registry
         .hosts
         .into_iter()
-        .filter(|host| host.id != registry.self_host)
+        .filter(|host| host.id != own)
         .filter(|host| registry_host_roles(host).is_ok_and(|roles| roles.contains("keeper")))
         .collect();
     if keepers.is_empty() {
