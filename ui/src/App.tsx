@@ -10,6 +10,7 @@ import { navigate, parseHash, projectRoute, redirect, useHash, type Route } from
 import { useNow } from "@/lib/useNow"
 import { indexItems } from "@/model/details"
 import { jumpTo } from "@/model/jump"
+import { projectOrder } from "@/model/order"
 import { describeQuestion, questionsOf, sections, type Question } from "@/model/questions"
 import { OTHER, OTHER_NAME, phaseLabel, phaseTitle, placeOf, plainTitle } from "@/model/tree"
 import { NowPage } from "@/pages/NowPage"
@@ -93,7 +94,11 @@ export function App() {
   // Hidden projects are not searched.
   const searched = useMemo(() => plan?.items.filter((i) => !groups.projects.get(i.project)?.hidden) ?? NO_ITEMS, [plan, groups])
   const now = useNow(60_000, plan)
-  const questions = useMemo(() => (plan && data.groups ? questionsOf(plan.items, now) : null), [plan, data.groups, now])
+  const order = owner.state?.order ?? null
+  const questions = useMemo(
+    () => (plan && data.groups ? questionsOf(plan.items, now, projectOrder(plan.items, groups, order)) : null),
+    [plan, data.groups, groups, order, now],
+  )
   const answers = useAnswers(owner, learn)
   // Until the saved answers have been read once, the number would count answered questions too.
   const waiting = questions && owner.state?.canWrite ? sections(questions, owner.state.answers).waiting.length : null

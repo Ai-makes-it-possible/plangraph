@@ -24,8 +24,6 @@ export interface Question {
 /** The same rule as in the service, so that no form is shown whose answer it would refuse. */
 export const answerable = (item: Item) => isOwners(item) && item.kind !== "decision" && ["open", "claimed", "in_review"].includes(item.state)
 
-/** A deadline this near puts a question first. */
-const SOON_DAYS = 7
 /** Followed to what stands behind them, but no work of their own. */
 const UNCOUNTED = new Set(["gate", "goal"])
 
@@ -102,22 +100,25 @@ export function describeQuestion(item: Item, index: ItemIndex, now: number): Que
   }
 }
 
-/** What is the owner's, asked or not, also in hidden projects: near deadlines first, then the most blocking, then the highest priority behind it, the older, the key. */
-export function questionsOf(items: Item[], now: number): Question[] {
+/**
+ * What is the owner's, asked or not, also in hidden projects: deadlines that are not over first, the
+ * earliest first; then by project; inside one the most blocking, the highest priority behind it, the older, the key.
+ */
+export function questionsOf(items: Item[], now: number, projects: readonly string[]): Question[] {
   const index = indexItems(items)
-  const dayOf = (time: number) => new Date(time).toISOString().slice(0, 10)
-  const [today, last] = [dayOf(now), dayOf(now + SOON_DAYS * 86_400_000)]
-  /** The deadline where it is near; every other question comes after those days. */
-  const near = ({ item }: Question) => {
+  /** The deadline while it is not over; every other question comes after all of those. */
+  const due = ({ item }: Question) => {
     const by = item.choices?.deadline
-    return by && by >= today && by <= last ? by : "9999-99-99"
+    return by && !isOver(by, now) ? by : "9999-99-99"
   }
+  const place = new Map(projects.map((name, i) => [name, i]))
+  const rank = ({ item }: Question) => place.get(item.project) ?? place.size
   const top = (q: Question) => q.blocked[0]?.priority ?? 0
   const asked = (q: Question) => instant(q.item.createdAt) || Number.MAX_SAFE_INTEGER
   return items
     .filter(isOwners)
     .map((item) => describeQuestion(item, index, now))
-    .sort((a, b) => near(a).localeCompare(near(b)) || b.blocked.length - a.blocked.length || top(b) - top(a) || asked(a) - asked(b) || a.item.key.localeCompare(b.item.key))
+    .sort((a, b) => due(a).localeCompare(due(b)) || rank(a) - rank(b) || b.blocked.length - a.blocked.length || top(b) - top(a) || asked(a) - asked(b) || a.item.key.localeCompare(b.item.key))
 }
 
 /** A day is over once it has passed in UTC. */

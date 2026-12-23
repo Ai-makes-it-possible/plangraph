@@ -50,7 +50,7 @@ describe("T6: what waits for the owner", () => {
   ] as const)("%s operator %s options %i %s %s depends %s", (kind, operator, options, state, id, depends, red, map, asked, later) => {
     const under = row(id, state, { kind, waits_on_operator: operator, choices: choices(options), depends_on: DEPENDS[depends].map((d) => `alpha:${d}`) })
     const items = readPlan({ items: [under, ...OTHERS] }).items
-    const found = sections(questionsOf(items, NOW), new Map())
+    const found = sections(questionsOf(items, NOW, []), new Map())
     expect([
       projectRows(items, groups).find((p) => p.name === "alpha")!.needs,
       buildTree(items, "alpha", groups).groups.reduce((sum, g) => sum + g.counts.needs, 0),
@@ -61,7 +61,7 @@ describe("T6: what waits for the owner", () => {
 
   test("an item with a saved answer stands under the answered ones, asked or not", () => {
     const items = readPlan({ items: [row("Q", "open", { waits_on_operator: true })] }).items
-    const found = sections(questionsOf(items, NOW), new Map([["alpha:Q", {}]]))
+    const found = sections(questionsOf(items, NOW, []), new Map([["alpha:Q", {}]]))
     expect([found.waiting.length, found.later.length, found.answered.map((q) => q.item.id)]).toEqual([0, 0, ["Q"]])
   })
 })

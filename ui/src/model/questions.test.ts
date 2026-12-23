@@ -1,7 +1,9 @@
 import { describe, expect, test } from "vitest"
 import type { Answer } from "@/data/owner"
+import { readGroups } from "@/data/groups"
 import { readPlan } from "@/data/plan"
 import { cut } from "@/lib/format"
+import { projectOrder } from "./order"
 import { answerable, checked, marks, questionsOf, sections, unanswered } from "./questions"
 
 const NOW = Date.parse("2030-01-10T12:00:00Z")
@@ -25,7 +27,7 @@ const item = (id: string, state: string, extra: Record<string, unknown> = {}, de
 })
 
 const read = (items: object[]) => readPlan({ items }).items
-const list = (items: object[]) => questionsOf(read(items), NOW)
+const list = (items: object[]) => questionsOf(read(items), NOW, [])
 const keys = (items: object[]) => list(items).map((q) => q.item.id)
 
 describe("T1: the questions", () => {
@@ -305,23 +307,35 @@ describe("a cut", () => {
   })
 })
 
-describe("the order with near deadlines", () => {
-  const due = (id: string, deadline: string | null) => item(id, "open", { ...ready, choices: { ...choices, deadline } })
+describe("the order of the list", () => {
+  const due = (id: string, deadline: string | null, project: string) => item(id, "open", { ...ready, choices: { ...choices, deadline } }, [], project)
+  const items = read([
+    due("A-NONE", null, "alpha"),
+    due("A-FAR", "2030-06-01", "alpha"),
+    due("B-NONE", null, "beta"),
+    due("B-TODAY", "2030-01-10", "beta"),
+    due("D-NONE", null, "delta"),
+    due("G-NONE", null, "gamma"),
+    due("G-OVER", "2030-01-09", "gamma"),
+    due("G-SAME", "2030-06-01", "gamma"),
+    due("Q-NONE", null, "quiet"),
+    item("x1", "open", { depends_on: ["gamma:G-OVER"] }, [], "gamma"),
+  ])
+  const groups = readGroups({
+    schema: 1,
+    groups: [],
+    projects: [{ project: "gamma", order: 1 }, { project: "beta", order: 2 }, { project: "quiet", order: 3, hidden: true }],
+  })
+  const order = (names: string[], seq: number) => ({ order: names, login: "alex", at: "2030-01-02T10:00:00Z", seq })
 
-  test("a deadline within 7 days comes first, the nearest first; all others as before", () => {
-    // NOW is 2030-01-10.
-    const order = keys([
-      due("NONE", null),
-      due("IN-8", "2030-01-18"),
-      due("IN-7", "2030-01-17"),
-      due("OVER", "2030-01-09"),
-      due("TODAY", "2030-01-10"),
-      due("IN-2-SMALL", "2030-01-12"),
-      due("IN-2-BIG", "2030-01-12"),
-      item("x1", "open", {}, ["IN-2-BIG"]),
-      item("x2", "open", {}, ["NONE"]),
-      item("x3", "open", {}, ["NONE"]),
-    ])
-    expect(order).toEqual(["TODAY", "IN-2-BIG", "IN-2-SMALL", "IN-7", "NONE", "IN-8", "OVER"])
+  // NOW is 2030-01-10.
+  test.each([
+    // Deadlines that are not over, then gamma (the one that blocks first), beta, the hidden one, and the rest by open items.
+    ["no saved order", null, ["B-TODAY", "G-SAME", "A-FAR", "G-OVER", "G-NONE", "B-NONE", "Q-NONE", "A-NONE", "D-NONE"]],
+    ["only the start value", order(["delta", "alpha"], 0), ["B-TODAY", "G-SAME", "A-FAR", "G-OVER", "G-NONE", "B-NONE", "Q-NONE", "A-NONE", "D-NONE"]],
+    // What it does not name, beta and quiet, follows by name.
+    ["a saved order", order(["delta", "alpha", "gamma"], 4), ["B-TODAY", "A-FAR", "G-SAME", "D-NONE", "A-NONE", "G-OVER", "G-NONE", "B-NONE", "Q-NONE"]],
+  ])("%s", (_, saved, expected) => {
+    expect(questionsOf(items, NOW, projectOrder(items, groups, saved)).map((q) => q.item.id)).toEqual(expected)
   })
 })

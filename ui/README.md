@@ -47,12 +47,12 @@ service's own answer ends "Not confirmed yet". The browser keeps no order of its
 
 `#/questions` lists what is asked of the owner: the items that are his (`waits_on_operator`, not done,
 not cancelled) and have at least 2 options, those of hidden projects included. A decision record is
-never asked. First stand those with a deadline today or in the next 7 days, the nearest first, then the
-one that blocks the most; `#/questions/<key>` shows one. Once the saved answers have been read, the
-menu counts those without an answer. The owner's other items are folded as "Yours later", each with
-"Waits for …" or "Not asked yet", and carry no red mark; their page offers no option, only the field
-for his own words. A rule (kind `decision`, id `RULE-…`) is in force: it is listed nowhere and nothing
-waits for it.
+never asked. First stand those with a deadline that is not over, the earliest first; then they follow
+the order of the projects, as the page Projects shows it, and inside a project the one that blocks the
+most; `#/questions/<key>` shows one. Once the saved answers have been read, the menu counts those
+without an answer. The owner's other items are folded as "Yours later", each with "Waits for …" or
+"Not asked yet", and carry no red mark; their page offers no option, only the field for his own words.
+A rule (kind `decision`, id `RULE-…`) is in force: it is listed nowhere and nothing waits for it.
 
 A question that lacks a reference, a line `Live:`, `choices.blocks`, a consequence or a recommendation
 is asked all the same and says so in one line. The age of a check is shown, in the warning colour from

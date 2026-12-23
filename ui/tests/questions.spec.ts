@@ -397,3 +397,43 @@ test("an address of no item says so", async ({ app, page }) => {
   await app.open("#/questions/harbour:GONE")
   await expect(page.getByText("There is no item harbour:GONE in the plan.")).toBeVisible()
 })
+
+test("a question is one row in the list; its text and its answers are only on its own page, the text above them", async ({ app, page }) => {
+  service.answerElsewhere("harbour:Q-DAYS", ["mon"])
+  await app.open("#/questions")
+  await page.getByRole("button", { name: /^Yours later/ }).click()
+  const rows = page.getByTestId("question")
+  await expect(rows).toHaveCount(5)
+  const keys = await rows.evaluateAll((all) => all.map((row) => row.getAttribute("data-key")))
+  expect(new Set(keys).size).toBe(keys.length)
+  await expect(page.getByText("The old signs are faded.")).toHaveCount(0)
+  await expect(page.locator("main").getByRole("radio")).toHaveCount(0)
+  await expect(page.locator("main").getByRole("checkbox")).toHaveCount(0)
+  await expect(page.locator("main").getByRole("textbox")).toHaveCount(0)
+
+  await waiting(page).filter({ hasText: "Which colour" }).getByRole("link").click()
+  const text = page.getByTestId("question-text")
+  await expect(text).toContainText("The old signs are faded.")
+  expect((await text.boundingBox())!.y).toBeLessThan((await page.getByRole("radio").first().boundingBox())!.y)
+})
+
+test("the list follows the saved order of the projects, also right after he changes it", async ({ app, page }) => {
+  const titles = waiting(page).locator("a > span:first-child")
+  const [colour, days, ladder] = ["Which colour should the harbour signs have?", "On which days may the crane run?", "Which ladder do we buy?"]
+  const to = (name: RegExp) => page.getByRole("link", { name }).filter({ visible: true }).click()
+  await app.open("#/questions")
+  await expect(titles).toHaveText([colour, days, ladder])
+
+  await to(/^Projects/)
+  await page.getByRole("button", { name: "Change order", exact: true }).click()
+  await page.getByRole("button", { name: "Move orchard up", exact: true }).click()
+  await page.getByRole("button", { name: "Save", exact: true }).click()
+  await expect(page.getByRole("button", { name: "Change order", exact: true })).toBeVisible()
+  await to(/^Questions/)
+  await expect(titles).toHaveText([ladder, colour, days])
+
+  // An order saved elsewhere reaches the open list with the next read.
+  service.saveElsewhere(["harbour", "orchard"])
+  await page.evaluate(() => dispatchEvent(new Event("focus")))
+  await expect(titles).toHaveText([colour, days, ladder])
+})
