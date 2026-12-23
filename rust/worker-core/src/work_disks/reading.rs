@@ -1,10 +1,10 @@
 //! The work drive the next writer would get, read without reserving it.
 use super::{
-    configured_list, select_with_policy, DiskSpace, Selection, MIN_FREE_BYTES, WORKTREE_MOUNTS,
-    WORKTREE_SELECTION,
+    configured_list, select_with_policy, DiskSpace, FreeShare, Selection, MIN_FREE_BYTES,
+    WORKTREE_MOUNTS, WORKTREE_SELECTION,
 };
 use crate::host_profile::{
-    drive_policy::{minimum_percent, DrivePolicy},
+    drive_policy::{free_share, DrivePolicy},
     WORKTREE_POLICY,
 };
 use std::{
@@ -70,18 +70,18 @@ impl DiskSpace {
     }
 }
 
-/// The free percentage and the drive policy, generated or legacy, of a list of `count` mounts.
+/// The free share and the drive policy, generated or legacy, of a list of `count` mounts.
 pub(super) fn drive_rules(
     count: usize,
     percent: Option<&OsStr>,
     policy: Option<&OsStr>,
     rule: Selection,
-) -> io::Result<(u8, Option<DrivePolicy>)> {
+) -> io::Result<(FreeShare, Option<DrivePolicy>)> {
     let policy = policy
         .map(|value| DrivePolicy::parse(value, count))
         .transpose()?;
-    let percent = minimum_percent(percent, policy.is_some())?;
-    Ok((percent, policy.or_else(|| DrivePolicy::legacy(rule))))
+    let share = free_share(percent, policy.is_some())?;
+    Ok((share, policy.or_else(|| DrivePolicy::legacy(rule))))
 }
 
 /// One work drive and the free bytes that admission keeps back on it.
@@ -118,7 +118,7 @@ pub fn next_writer_drive(
         return Ok(None);
     };
     let rule = Selection::of_order(selection.and_then(|v| v.into_string().ok()));
-    let (percent, policy) = drive_rules(mounts.len(), percent.as_deref(), policy.as_deref(), rule)?;
+    let (share, policy) = drive_rules(mounts.len(), percent.as_deref(), policy.as_deref(), rule)?;
     let policy = policy.map(DrivePolicy::preview);
     let candidates: Vec<_> = mounts.iter().map(|mount| mount.as_path()).collect();
     let floor = |mount: &Path| {
@@ -129,7 +129,7 @@ pub fn next_writer_drive(
             .map_or(MIN_FREE_BYTES, |(policy, i)| policy.floor(i))
     };
     let mut seen = Vec::new();
-    let selected = select_with_policy(&candidates, percent, policy.as_ref(), "worktree", |mount| {
+    let selected = select_with_policy(&candidates, share, policy.as_ref(), "worktree", |mount| {
         let space = sample(mount)?;
         seen.push((mount.to_path_buf(), space));
         Ok(space)
@@ -139,11 +139,11 @@ pub fn next_writer_drive(
         // A mounted drive below its floor still says how full it is.
         Err(refusal) => seen
             .into_iter()
-            .find(|(mount, space)| space.total > 0 && !space.meets_floor(floor(mount), percent))
+            .find(|(mount, space)| space.total > 0 && !share.admits(*space, floor(mount)))
             .ok_or(refusal)?,
     };
     Ok(Some(DriveReading {
         space,
-        required_free: space.required_free(floor(&mount), percent),
+        required_free: share.required_free(space, floor(&mount)),
     }))
 }

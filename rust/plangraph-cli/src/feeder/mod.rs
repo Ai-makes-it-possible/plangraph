@@ -11,6 +11,7 @@ mod capacity;
 mod deadline;
 mod dry_decision;
 mod form;
+mod host_names;
 mod kill_switch;
 mod lanes;
 pub(crate) mod notices;
@@ -24,12 +25,14 @@ mod selection;
 pub(crate) mod shadow;
 mod sources;
 mod specs;
+mod start_disk;
 mod windows_ram;
 mod workflow;
 pub(crate) use adapters::{quota_export_history, KEEPER_TIMEOUT, MERGE_INDEX_EXPIRED};
 pub use adapters::{CallError, Env, SlowKeeper, Transport};
 pub(crate) use deadline::request_limit;
 pub use form::run as form_batches;
+pub use host_names::{canonical_host, host_id, same_host};
 pub use quota::run_status as quota_status;
 pub use run::Run;
 pub use runtime::{run, run_mechanical_tick};
@@ -37,6 +40,7 @@ pub use selection::{decode_task, pick, pick_batch, prepare_ready, validate_ready
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 pub use specs::with_spec_write_sets;
+pub use start_disk::{free_disk_for_start, writers_to_build};
 use std::collections::BTreeMap;
 pub use workflow::{tick, ClaimError, SpawnError};
 
@@ -93,7 +97,12 @@ pub struct Policy {
 impl Default for Policy {
     fn default() -> Self {
         Self {
-            max_writers: BTreeMap::from([("coding".into(), 3), ("dell".into(), 5)]),
+            max_writers: BTreeMap::from([
+                ("coding-vm".into(), 3),
+                ("dell-build".into(), 5),
+                ("ws-build".into(), 8),
+                ("tower-1".into(), 2),
+            ]),
             host_aliases: BTreeMap::new(),
             quota_max_age_seconds: 10_800,
             quota_facts_max_age_seconds: 900,
@@ -242,6 +251,12 @@ pub fn writer_limit(host: &str, p: &Policy) -> Option<usize> {
     p.max_writers
         .get(host)
         .or_else(|| p.max_writers.get(&canonical))
+        // A policy file on a computer may still key it by a former name.
+        .or_else(|| {
+            let mut limits = p.max_writers.iter();
+            let own = limits.find(|(name, _)| canonical_host(name, p) == canonical);
+            own.map(|(_, limit)| limit)
+        })
         .or_else(|| {
             p.max_writers
                 .get(canonical.split('.').next().unwrap_or(&canonical))
@@ -278,21 +293,6 @@ const WRITER_LEG: &str = "native-codex";
 pub fn card(item: &Task, repo: &str, review_dir: &str, policy: &Policy) -> Value {
     json!({"run_kind":WRITER_LEG, "repo":repo,
         "item_key":item.key, "review_dir":review_dir, "estimate_tokens":policy.estimate_tokens, "files":item.files})
-}
-
-/// Registry aliases and short DNS names share one identity for policy and counting.
-pub fn canonical_host(host: &str, p: &Policy) -> String {
-    let host = host.trim_end_matches('.').to_ascii_lowercase();
-    p.host_aliases
-        .iter()
-        .find(|(alias, _)| alias.eq_ignore_ascii_case(&host))
-        .map(|(_, id)| id.trim_end_matches('.').to_ascii_lowercase())
-        .unwrap_or(host)
-}
-pub fn same_host(a: &str, b: &str, p: &Policy) -> bool {
-    let a = canonical_host(a, p);
-    let b = canonical_host(b, p);
-    !a.is_empty() && !b.is_empty() && (a == b || a.split('.').next() == b.split('.').next())
 }
 
 /// HTTP claim result carries its epoch through compensation; no priority writes.

@@ -1,0 +1,66 @@
+use super::super::{writer_limit, Policy};
+use super::*;
+
+const LIMITS: [(&str, usize); 4] = [
+    ("coding-vm", 3),
+    ("dell-build", 5),
+    ("ws-build", 8),
+    ("tower-1", 2),
+];
+const FORMER: [(&str, &str); 4] = [
+    ("coding", "coding-vm"),
+    ("dell", "dell-build"),
+    ("workstation", "ws-build"),
+    ("ws", "ws-build"),
+];
+
+/// The committed deploy policy and the built-in one name the same four computers.
+fn policies() -> [Policy; 2] {
+    let deployed = include_str!("../../../../../deploy/feeder/policy.toml");
+    [Policy::default(), toml::from_str(deployed).unwrap()]
+}
+
+#[test]
+fn each_name_and_former_name_finds_its_limit() {
+    for policy in policies() {
+        assert_eq!(policy.max_writers.len(), LIMITS.len());
+        for (id, limit) in LIMITS {
+            assert_eq!(writer_limit(id, &policy), Some(limit), "{id}");
+        }
+        for (former, id) in FORMER {
+            assert_eq!(canonical_host(former, &policy), id);
+            assert_eq!(canonical_host(&former.to_uppercase(), &policy), id);
+            assert_eq!(writer_limit(former, &policy), writer_limit(id, &policy));
+            assert!(same_host(former, id, &policy), "{former}");
+        }
+        assert_eq!(writer_limit("dell.example", &policy), Some(5));
+    }
+}
+
+#[test]
+fn a_name_in_neither_list_has_no_limit_and_stays_itself() {
+    for policy in policies() {
+        for name in ["delta", "dell-build-2", "tower-9.example"] {
+            assert_eq!(host_id(name), name);
+            assert_eq!(canonical_host(name, &policy), name);
+            assert_eq!(writer_limit(name, &policy), None, "{name}");
+        }
+    }
+}
+
+#[test]
+fn a_policy_file_keyed_by_former_names_still_limits_the_computer() {
+    let policy: Policy = toml::from_str("[max_writers]\ndell = 4\nworkstation = 7\n").unwrap();
+    assert_eq!(writer_limit("dell-build", &policy), Some(4));
+    assert_eq!(writer_limit("ws-build", &policy), Some(7));
+    assert_eq!(writer_limit("coding-vm", &policy), None);
+}
+
+#[test]
+fn a_registry_alias_of_a_former_id_leads_to_the_current_name() {
+    let mut policy = Policy::default();
+    policy
+        .host_aliases
+        .insert("box.example".into(), "workstation".into());
+    assert_eq!(canonical_host("box.example", &policy), "ws-build");
+}

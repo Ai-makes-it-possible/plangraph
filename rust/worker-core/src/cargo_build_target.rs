@@ -3,7 +3,7 @@ pub use crate::cargo_target_links::native_directory;
 use crate::{
     disk_runtime::DiskSpace,
     host_profile::{
-        drive_policy::{minimum_percent, DrivePolicy},
+        drive_policy::{free_share, DrivePolicy},
         Selection,
     },
     work_disks as disks,
@@ -261,10 +261,7 @@ fn resolve_with_policy(
                     .as_ref()
                     .and_then(|paths| paths.iter().position(|path| path == mount))
                     .ok_or_else(|| pin.lost_mount())?;
-                if !probe
-                    .sample(mount)?
-                    .meets_floor(policy.floor(i), minimum_percent(percent, true)?)
-                {
+                if !free_share(percent, true)?.admits(probe.sample(mount)?, policy.floor(i)) {
                     return Err(io::Error::new(
                         io::ErrorKind::StorageFull,
                         format!(
@@ -274,7 +271,8 @@ fn resolve_with_policy(
                     ));
                 }
             } else {
-                disks::select_with(&[mount], minimum_percent(percent, false)?, |path| {
+                let share = free_share(percent, false)?;
+                disks::select_with_policy(&[mount], share, None, "worktree", |path| {
                     probe.sample(path)
                 })?;
             }
@@ -286,7 +284,7 @@ fn resolve_with_policy(
         validate_legacy_links(&primary, probe)?;
         return Ok(Placement::legacy(primary));
     };
-    let percent = minimum_percent(percent, policy.is_some())?;
+    let share = free_share(percent, policy.is_some())?;
     let policy = policy.or_else(|| DrivePolicy::legacy(rule));
     let points = probe.mount_points();
     let paths: Vec<_> = paths.iter().map(PathBuf::as_path).collect();
@@ -294,7 +292,7 @@ fn resolve_with_policy(
     let mut skipped = Vec::new();
     let mut identities = HashMap::new();
     let (mount, space) =
-        disks::select_with_policy(&paths, percent, policy.as_ref(), "build", |mount| {
+        disks::select_with_policy(&paths, share, policy.as_ref(), "build", |mount| {
             let result = verify(mount, &points, probe, true)
                 .map_err(io::Error::other)
                 .and_then(|identity| {
@@ -315,7 +313,7 @@ fn resolve_with_policy(
                     let floor = policy
                         .as_ref()
                         .map_or(disks::MIN_FREE_BYTES, |policy| policy.floor(samples.len()));
-                    sample.eligible = Some(space.meets_floor(floor, percent));
+                    sample.eligible = Some(share.admits(*space, floor));
                 }
                 Err(error) => sample.reason = Some(error.to_string()),
             }

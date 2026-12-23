@@ -151,6 +151,7 @@ fn a_placement_skips_hot_drives_in_order_and_refuses_an_all_hot_host() {
             Some(&mounts),
             None,
             Some(OsStr::new("ordered:8:8")),
+            |_| 0,
             |drive| {
                 Ok(DiskSpace {
                     free: (if drive.ends_with("preferred") {

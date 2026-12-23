@@ -1,4 +1,5 @@
 //! Detect an unused worker while another worker is at its writer limit.
+use crate::feeder::host_id;
 use crate::oversight::inbox::{entries, read_json};
 use pg_worker_core::{host_profile::HostProfile, hosts::HostRegistry};
 use serde_json::{json, Value};
@@ -34,10 +35,11 @@ pub(super) fn observe(
         if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
             continue;
         }
-        let Some(host) = path.file_stem().and_then(|name| name.to_str()) else {
+        let Some(name) = path.file_stem().and_then(|name| name.to_str()) else {
             continue;
         };
-        let Some(entry) = registry.hosts.iter().find(|row| row.id == host) else {
+        let host = host_id(name);
+        let Some(entry) = registry.hosts.iter().find(|row| host_id(&row.id) == host) else {
             continue;
         };
         if entry.orchestration_only || !(entry.remote_placement || entry.id == registry.self_host) {
@@ -59,7 +61,7 @@ pub(super) fn observe(
             continue;
         };
         if row["ok"] != true
-            || row["host"] != host
+            || row["host"].as_str().map(host_id).as_ref() != Some(&host)
             || !(0..=READY_MAX_AGE).contains(&now.saturating_sub(at))
         {
             continue;
@@ -72,7 +74,7 @@ pub(super) fn observe(
         ) else {
             continue;
         };
-        let profile = HostProfile::path_in(repo, host);
+        let profile = HostProfile::path_in(repo, &host);
         let places = match profile
             .try_exists()
             .map_err(|error| error.to_string())
@@ -91,7 +93,7 @@ pub(super) fn observe(
         };
         if let Some(places) = places.or(entry.writer_places).filter(|places| *places > 0) {
             samples.push(Sample {
-                host: host.to_owned(),
+                host,
                 at,
                 live_runs,
                 writers,
@@ -99,6 +101,9 @@ pub(super) fn observe(
             });
         }
     }
+    // One computer may still report under a former name too: its newest reading counts.
+    samples.sort_by(|a, b| a.host.cmp(&b.host).then(b.at.cmp(&a.at)));
+    samples.dedup_by(|later, newest| later.host == newest.host);
     let Some(loaded) = samples
         .iter()
         .filter(|row| row.writers >= row.places)
@@ -181,5 +186,37 @@ mod tests {
         let (observed, invalid) = observe(&config, root, &ready, &starts, &prior, now).unwrap();
         assert!(observed.is_empty());
         assert_eq!(invalid, 1);
+    }
+
+    /// Readiness written under a former name belongs to the registry's computer.
+    #[test]
+    fn a_former_host_name_in_a_readiness_record_is_the_current_computer() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let os = if cfg!(windows) { "windows" } else { "linux" };
+        let rows = ["dell-build", "ws-build"].map(|host| json!({
+            "id":host, "aliases":[], "transport":"local", "remote_placement":true,
+            "os":os, "state_dir":root, "writer_places":3,
+            "caps":{"max_runs":3,"max_writers":3,"max_seats":3,"max_sessions":3,"mem_floor_mb":1},
+            "warmup":{"warmup_s":1,"ramp_mb":{"implement":1,"session":1}},
+            "session_mb":1, "roles":["implement"], "repos":{}
+        }));
+        let hosts = json!({"self":"dell-build","version":1,"hosts":rows});
+        fs::write(root.join("hosts.json"), hosts.to_string()).unwrap();
+        let ready = root.join("ready");
+        fs::create_dir(&ready).unwrap();
+        let at = chrono::DateTime::from_timestamp(2_000, 0)
+            .unwrap()
+            .to_rfc3339();
+        for (former, writers) in [("dell", vec![]), ("workstation", vec!["a", "b", "c"])] {
+            let row = json!({"host":former,"ok":true,"checked_at":at,
+                "live_runs":writers.len(),"live_native_writers":writers});
+            fs::write(ready.join(format!("{former}.json")), row.to_string()).unwrap();
+        }
+        let (observed, invalid) =
+            observe(root, root, &ready, &BTreeMap::new(), &Value::Null, 2_000).unwrap();
+        assert_eq!(invalid, 0);
+        assert_eq!(observed["dell-build"]["free"], 3, "{observed:?}");
+        assert_eq!(observed["dell-build"]["loaded_host"], "ws-build");
     }
 }

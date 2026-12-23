@@ -21,6 +21,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         serde_json::from_slice(&bytes).map_err(|_| "invalid feeder notice history")?;
     let mut signals = Vec::new();
     for (host, kinds) in &history {
+        let host = crate::feeder::host_id(host);
         for (kind, notice) in kinds {
             if notice.overdue(ctx.now) {
                 let subject = format!("{host}:{kind}");

@@ -727,6 +727,11 @@ Worktree drive admission reads `PLANGRAPH_WORKTREE_MOUNTS`,
 session do not carry them. A collector with none of them reads these names, and
 no other, from `systemctl --user show-environment`.
 
+A new start has its own demand in free bytes, and an unset percentage asks for no
+more than 60 GB: [free disk for a new start](writer-feeder.md#free-disk-for-a-new-start).
+The oversight checks of the feeder and of writer places read a former computer
+name as its registry id ([computer names](writer-feeder.md#one-name-per-computer)).
+
 `plangraph host-profile drift PROFILE` checks the generated files, active
 services, and drive floors. A missing WSL mount finding names its logon task.
 Host sync records these findings in the oversight inbox so each distinct drift

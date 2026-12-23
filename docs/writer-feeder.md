@@ -135,15 +135,16 @@ the HTTP API authenticates the principal from that token. The feeder never mints
 tokens and never prints their contents. HTTP headers travel to curl on stdin.
 
 `--policy PATH` defaults to `deploy/feeder/policy.toml`. Defaults are 3 writers on
-the `coding` host alias, 5 on `dell`, 8 on `workstation`, 4 GB available RAM per additional run, a 10 GB disk floor,
+`coding-vm`, 5 on `dell-build`, 8 on `ws-build`, 2 on `tower-1`,
+4 GB available RAM per additional run, a 10 GB disk floor,
 and provider quota strictly above 10%. Byte units are decimal. Existing writers
 started before the sample are already reflected in free RAM. Reserve one run's
 estimate for the next launch, plus a full estimate for each local writer whose
 start is at/after the sample (or unknown). This prevents repeated two-minute ticks
 from reusing a pre-launch measurement to over-admit.
 Unknown hosts refuse. The facts host must be the spawner's configured host name.
-Policy lookup tries that full name, then its first DNS label, so fully qualified
-coding host names use the public `coding` alias. Keep private full-name overrides
+Policy lookup tries that full name, then the computer's id, then the first DNS
+label ([computer names](#one-name-per-computer)). Keep private full-name overrides
 in a local policy file. Counting uses the same case-insensitive DNS/alias identity
 as admission. Registry IDs/aliases from `~/.config/plangraph/hosts.json` and optional
 policy `[host_aliases]` mappings resolve host names; explicit policy aliases win.
@@ -186,8 +187,8 @@ RAM per writer, `slots_by_ram`, `new_writers_allowed`, `load_paced`, `writer_lim
 (null for a host the policy does not list), disk and quota. It also records both
 RAM views and the Windows reading's source on WSL.
 
-The policy lists the hosts that run writers under `[max_writers]` (`coding`, `dell`,
-`workstation`). A host it does not list refuses as `unknown_host:<name>` under both
+The policy lists the hosts that run writers under `[max_writers]` (`coding-vm`,
+`dell-build`, `ws-build`, `tower-1`). A host it does not list refuses as `unknown_host:<name>` under both
 `--live-facts` and `--facts`; the live budget never writes a limit for it. Under
 `--facts` the configured cap is the limit.
 
@@ -198,7 +199,7 @@ host measurements through your host facts collector at least every two minutes
 
 ```json
 {
-  "host": "dell",
+  "host": "dell-build",
   "free_ram_bytes": 12000000000,
   "free_disk_bytes": 30000000000,
   "quota_remaining_percent": 75.0,
@@ -328,6 +329,49 @@ disabled or set `feeder.off`. The host must show positive evidence of one of two
 output, such as `enabled`, `enabled-runtime`, `active` or `activating`, does not count;
 `systemctl --user disable --now pg-feeder.timer` reaches the state), or
 `~/.config/plangraph/feeder.off` exists.
+
+## One name per computer
+
+A computer is known by its id in the host registry: `coding-vm`, `dell-build`,
+`ws-build` or `tower-1`. `feeder/host_names.rs` holds the only table of former
+names:
+
+| former name | id |
+|---|---|
+| `coding` | `coding-vm` |
+| `dell` | `dell-build` |
+| `workstation`, `ws` | `ws-build` |
+
+A former name, also as the first DNS label of a longer one, is read as its id, so
+the decision, the placement candidates and the shadow record carry the id when a
+computer still calls itself by the former name. A policy file keyed by former
+names still limits that computer. The oversight checks `feeder.stuck`,
+`feeder.shadow` and `feeder.notice`, the writer balance and the placement report
+read old records the same way. A name in neither list stays itself and refuses as
+`unknown_host:<name>` unless the policy lists it.
+
+## Free disk for a new start
+
+A work drive takes a new start when at least 40 GB stays free after it. The start
+takes 20 GB, and each writer that already runs on that drive and has not built yet
+takes 20 GB more: the drive needs 60 GB free, plus 20 GB for each such writer. A
+drive smaller than 400 GB is never asked for more than 15 percent of its size.
+`work_disks/demand.rs` holds these numbers. A refusal names the drive, its free GB
+and the GB asked for:
+
+```text
+disk_low: no work mount meets 5 GiB and 10% free (/mnt/work-a: work drive is above the high-water mark: 55 GB free, 60 GB asked for a new start)
+```
+
+A writer has built once its build checks have passed or failed. A run that names
+no build drive counts on every drive of its computer, and a run without check
+results counts as not built. The feeder has the run list and counts these writers;
+a starter without one asks for the demand with none.
+
+`PLANGRAPH_DISK_MIN_FREE_PERCENT` is a second limit on a mount list without a host
+profile. A set value counts as it stands. Unset, the drive keeps 10 percent free,
+and never more than 60 GB. Profile floors apply as before. The disk alarm at
+85 percent used raises its notice and stops no start.
 
 ## Batch roster admission
 

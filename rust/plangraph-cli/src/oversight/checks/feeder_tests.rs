@@ -128,3 +128,21 @@ fn feeder_error_cursor_drains_rotated_file_with_a_torn_row() {
         .signals
         .is_empty());
 }
+
+/// Idle places a computer records under its former name extend the span of its id.
+#[test]
+fn idle_places_of_a_former_host_name_belong_to_the_current_computer() {
+    let row = |host, at| {
+        serde_json::json!({"host":host,"at":at,"decision":"refused",
+            "capacity":{"new_writers_allowed":2}})
+    };
+    let mut cursor = super::feeder::Cursor::default();
+    super::feeder::observe_idle_places(&mut cursor, &row("dell", "2026-01-01T00:00:00Z"));
+    super::feeder::observe_idle_places(&mut cursor, &row("dell-build", "2026-01-01T00:04:00Z"));
+    assert_eq!(cursor.idle_places.len(), 1);
+    let span = &cursor.idle_places["dell-build"];
+    assert_eq!(
+        span["at"].as_i64().unwrap() - span["since"].as_i64().unwrap(),
+        240
+    );
+}

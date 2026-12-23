@@ -72,7 +72,7 @@ Each host measures itself, so the numbers of another host are what that host's o
 |---|---|---|
 | `cores` | one-minute load | CPUs times `HostProfile::placement_cpu_threshold`, the cutoff of the check dispatcher |
 | `memory_gb` | total minus available | total minus the registry's `caps.mem_floor_mb` |
-| `disk_gb` (the work drive of the next writer) | total minus free | total minus what writer admission keeps free there: the drive's byte floor and free percentage, at least the 5 GiB start floor |
+| `disk_gb` (the work drive of the next writer) | total minus free | total minus what writer admission keeps free there: the drive's byte floor and free percentage (unset and without a profile: at most 60 GB), at least the 5 GiB start floor |
 | `places` | fleet writer places counted by `native-writer-policy capacity` | the limit of `native-writer-policy places` on the profile of `host-profile` |
 
 - Places are the fleet places. Writers of a project listed in `project_writer_places` count against that project's own limit and are not shown.

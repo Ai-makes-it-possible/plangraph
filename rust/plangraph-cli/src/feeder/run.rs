@@ -30,6 +30,12 @@ pub struct Run {
     /// The writer supervisor's current reason for parking the run.
     #[serde(default)]
     pub capacity_wait: Value,
+    /// The result of the run's build checks; a finished one has passed or failed.
+    #[serde(default)]
+    pub fast_checks: Value,
+    /// The run's build placement, which names its work drive.
+    #[serde(default)]
+    pub cargo_build: Value,
 }
 
 /// A legacy run with a null place marker still holds its writer place.
@@ -59,4 +65,37 @@ impl Run {
     pub fn writer(&self) -> bool {
         !self.diagnostic() && self.active() && self.role != "review" && self.role != "research"
     }
+    /// Whether this writer's build still has to take room on the drive at `mount`. A run that
+    /// names no drive is counted on every drive.
+    pub fn build_to_come(&self, mount: &std::path::Path) -> bool {
+        let built = matches!(
+            self.fast_checks["status"].as_str(),
+            Some("passed" | "failed")
+        );
+        let drive = self.cargo_build["mount"].as_str();
+        self.writer() && !built && drive.is_none_or(|own| std::path::Path::new(own) == mount)
+    }
+}
+
+/// A writer's build is to come until its checks pass or fail, on its own drive when it names one.
+#[test]
+fn a_build_is_to_come_on_the_writers_drive_until_its_checks_finish() {
+    let drive = std::path::Path::new("/work-a");
+    let run = |fields: Value| {
+        let mut row = serde_json::json!({"role":"implement", "status":"running"});
+        row.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        serde_json::from_value::<Run>(row).unwrap()
+    };
+    assert!(run(serde_json::json!({})).build_to_come(drive));
+    let building = serde_json::json!({"fast_checks":{"status":"running"},
+        "cargo_build":{"mount":"/work-a"}});
+    assert!(run(building.clone()).build_to_come(drive));
+    assert!(!run(building).build_to_come(std::path::Path::new("/work-b")));
+    for status in ["passed", "failed"] {
+        let done = serde_json::json!({"fast_checks":{"status":status}});
+        assert!(!run(done).build_to_come(drive), "{status}");
+    }
+    assert!(!run(serde_json::json!({"role":"review"})).build_to_come(drive));
 }

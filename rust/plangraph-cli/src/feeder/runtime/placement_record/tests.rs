@@ -62,3 +62,20 @@ fn feeder_placement_records_rank_refusals_and_counts() {
     assert_eq!(report["hosts"]["free"]["count"], 1);
     assert_eq!(report["hosts"]["free"]["starts"][0]["placement"], record);
 }
+
+/// Starts that a computer recorded under its former name count under its id.
+#[test]
+fn a_report_reads_a_former_host_name_as_the_current_computer() {
+    let at = chrono::DateTime::from_timestamp(100_000, 0)
+        .unwrap()
+        .to_rfc3339();
+    let input = [("dell", "run-a"), ("dell-build", "run-b")]
+        .map(|(host, run)| {
+            json!({"at":at,"dry_run":false,
+                "started":[{"decision":"spawned","run":{"run_id":run,"host":host}}]})
+            .to_string()
+        })
+        .join("\n");
+    let report = report(std::io::Cursor::new(input), 100_000, 1).unwrap();
+    assert_eq!(report["hosts"]["dell-build"]["count"], 2, "{report}");
+}

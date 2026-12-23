@@ -1,10 +1,9 @@
 use super::adapters::{output, spawner_listing, Env, Keeper, Transport};
 use super::deadline::{check_source, source_deadline};
 use super::lanes;
+use super::start_disk::free_disk_for_start;
 use super::*;
-use pg_worker_core::work_disks;
 use std::collections::BTreeSet;
-use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 pub(super) fn read_json(path: &Path) -> Result<Value, String> {
@@ -293,21 +292,9 @@ pub(super) fn facts(
     read_quota: LocalQuota,
 ) -> Result<TickFacts, String> {
     check_source()?;
-    let mounts = work_disks::placement_disk_with_policy(
-        env.get(work_disks::WORKTREE_MOUNTS).map(OsStr::new),
-        env.get("PLANGRAPH_DISK_MIN_FREE_PERCENT").map(OsStr::new),
-        env.get(pg_worker_core::host_profile::WORKTREE_POLICY)
-            .map(OsStr::new),
-        |mount| {
-            work_disks::mounted_space_before(
-                mount,
-                source_deadline(),
-                env.get("PATH").map(OsStr::new),
-            )
-        },
-    );
+    let disk = free_disk_for_start(env, &f.host, runs, p, f.free_disk_bytes);
     check_source()?;
-    f.free_disk_bytes = disk_limit(f.free_disk_bytes, mounts)?;
+    f.free_disk_bytes = disk?;
     let center = env
         .get("PLANGRAPH_QUOTA_FACTS")
         .filter(|path| !path.is_empty())
@@ -377,14 +364,6 @@ fn finish_facts(
             Ok(FactsOutcome::QuotaStale { reason, facts })
         }
     }
-}
-
-fn disk_limit(
-    reported: u64,
-    work_disk: std::io::Result<Option<(PathBuf, pg_worker_core::disk_runtime::DiskSpace)>>,
-) -> Result<u64, String> {
-    let disk = work_disk.map_err(|error| error.to_string())?;
-    Ok(disk.map_or(reported, |(_, space)| reported.min(space.free)))
 }
 
 #[cfg(test)]

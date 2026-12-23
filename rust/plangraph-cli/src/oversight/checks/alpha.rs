@@ -45,7 +45,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         };
         if let (Some(host), Some(start)) = (record["host"].as_str(), record["started"].as_f64()) {
             let start = start as i64;
-            let latest = starts.entry(host.to_owned()).or_default();
+            let latest = starts.entry(crate::feeder::host_id(host)).or_default();
             *latest = (*latest).max(start);
         }
         let intake = &record["alpha"];

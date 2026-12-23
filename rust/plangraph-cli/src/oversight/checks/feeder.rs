@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 #[derive(Default, Deserialize, Serialize)]
-struct Cursor {
+pub(super) struct Cursor {
     identity: Option<(u64, u64)>,
     offset: u64,
     streak: i64,
@@ -20,7 +20,7 @@ struct Cursor {
     reason_streaks: BTreeMap<String, i64>,
     watching_since: Option<i64>,
     #[serde(default)]
-    idle_places: BTreeMap<String, Value>,
+    pub(super) idle_places: BTreeMap<String, Value>,
 }
 
 /// Observe the selected feeder check from the stored event cursor.
@@ -113,7 +113,7 @@ fn silence(ctx: &Context<'_>, mut cursor: Cursor) -> Result<Observation, String>
 }
 
 /// Accumulate consecutive feeder samples with free slots and remaining eligible work.
-fn observe_idle_places(cursor: &mut Cursor, row: &Value) {
+pub(super) fn observe_idle_places(cursor: &mut Cursor, row: &Value) {
     let (Some(host), Some(at), Some(slots)) = (
         row["host"].as_str(),
         row["at"]
@@ -123,6 +123,7 @@ fn observe_idle_places(cursor: &mut Cursor, row: &Value) {
     ) else {
         return;
     };
+    let host = crate::feeder::host_id(host);
     let at = at.timestamp();
     let free = slots.saturating_sub(row["slots"].as_u64().unwrap_or(0));
     let ready = row["decision"] == "refused"
@@ -130,12 +131,12 @@ fn observe_idle_places(cursor: &mut Cursor, row: &Value) {
             .as_str()
             .is_some_and(|reason| reason != "no_eligible_item");
     if free == 0 || !ready {
-        cursor.idle_places.remove(host);
+        cursor.idle_places.remove(&host);
         return;
     }
     let since = cursor
         .idle_places
-        .get(host)
+        .get(&host)
         .filter(|prior| {
             prior["at"]
                 .as_i64()
@@ -144,7 +145,7 @@ fn observe_idle_places(cursor: &mut Cursor, row: &Value) {
         .and_then(|prior| prior["since"].as_i64())
         .unwrap_or(at);
     cursor.idle_places.insert(
-        host.to_owned(),
+        host.clone(),
         json!({"at":at,"since":since,"ready":ready,"free":free,"host":host}),
     );
 }

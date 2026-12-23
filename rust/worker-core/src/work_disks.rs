@@ -10,9 +10,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod demand;
 mod inventory;
 mod placement;
 mod reading;
+pub(crate) use demand::FreeShare;
+pub use demand::{start_demand, HIGH_WATER_FREE_PERCENT};
 use placement::runtime_disk;
 pub use placement::{
     below_high_water, checkout_tempdir, placement_disk_with_policy, repository_directory,
@@ -49,17 +52,19 @@ pub fn select_with<'a>(
     min_free_percent: u8,
     sample: impl FnMut(&Path) -> io::Result<DiskSpace>,
 ) -> io::Result<(&'a Path, DiskSpace)> {
-    select_with_policy(mounts, min_free_percent, None, "worktree", sample)
+    let share = FreeShare::Set(min_free_percent);
+    select_with_policy(mounts, share, None, "worktree", sample)
 }
 
 /// Filter and select mount readings using the generated policy, or the legacy floor.
 pub(crate) fn select_with_policy<'a>(
     mounts: &[&'a Path],
-    min_free_percent: u8,
+    share: FreeShare,
     policy: Option<&DrivePolicy>,
     role: &str,
     mut sample: impl FnMut(&Path) -> io::Result<DiskSpace>,
 ) -> io::Result<(&'a Path, DiskSpace)> {
+    let min_free_percent = share.percent();
     if min_free_percent >= 100 || (min_free_percent == 0 && policy.is_none()) {
         return Err(io::Error::other(
             "disk_low: free percentage must be in 1..=99",
@@ -71,7 +76,7 @@ pub(crate) fn select_with_policy<'a>(
     for (i, &mount) in mounts.iter().enumerate() {
         let floor = policy.map_or(MIN_FREE_BYTES, |policy| policy.floor(i));
         match sample(mount) {
-            Ok(space) if space.meets_floor(floor, min_free_percent) => {
+            Ok(space) if share.admits(space, floor) => {
                 if policy.is_some_and(DrivePolicy::stops_at_first_eligible) {
                     return Ok((mount, space));
                 }
@@ -80,12 +85,8 @@ pub(crate) fn select_with_policy<'a>(
             }
             Ok(space) => {
                 below_floor = true;
-                failures.push(format!(
-                    "{}: {} of {} bytes free",
-                    mount.display(),
-                    space.free,
-                    space.total
-                ));
+                let shortage = share.shortage(space, floor);
+                failures.push(format!("{}: {shortage}", mount.display()));
             }
             Err(error) => failures.push(format!("{}: {error}", mount.display())),
         }

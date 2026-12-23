@@ -1,5 +1,6 @@
 //! Compare the local feeder's last 30 minutes of shadow batches with real writer runs.
 use super::{Context, Observation};
+use crate::feeder::host_id;
 use crate::feeder::shadow::{item_keys, Outcome, Shadow, WINDOW_SECONDS};
 use crate::oversight::finding::{Severity, Signal};
 use serde_json::{json, Value};
@@ -149,7 +150,7 @@ fn comparison(samples: &[Shadow], runs: &[Value], host: &str, now: i64) -> Value
         proposals.extend(
             row.batches
                 .iter()
-                .map(|keys| (row.host.as_str(), keys.clone())),
+                .map(|keys| (host_id(&row.host), keys.clone())),
         );
     }
     not_compared.retain(|pair| !shadow.contains(pair));
@@ -168,10 +169,10 @@ fn comparison(samples: &[Shadow], runs: &[Value], host: &str, now: i64) -> Value
                 .as_str()
                 .or_else(|| row["host"].as_str())
                 .unwrap_or(host);
-            (!keys.is_empty()).then_some((placement, keys))
+            (!keys.is_empty()).then_some((host_id(placement), keys))
         })
         .collect();
-    let placements = |pairs: Vec<&(&str, Vec<String>)>| {
+    let placements = |pairs: Vec<&(String, Vec<String>)>| {
         pairs
             .into_iter()
             .map(|(host, keys)| json!({"host":host,"items":keys}))
@@ -181,7 +182,7 @@ fn comparison(samples: &[Shadow], runs: &[Value], host: &str, now: i64) -> Value
         .iter()
         .filter(|row| row.idle_slots > 0 || row.batches.is_empty())
         .map(|row| {
-            json!({"at":row.at,"host":row.host,"slots":row.idle_slots,
+            json!({"at":row.at,"host":host_id(&row.host),"slots":row.idle_slots,
                          "reason":row.reason,"refusals":row.refusals})
         })
         .collect();
@@ -191,13 +192,13 @@ fn comparison(samples: &[Shadow], runs: &[Value], host: &str, now: i64) -> Value
         "latest_at": recent.iter().map(|row| row.at).max(),
         "evaluated": recent.iter().filter(|row| evaluated(row)).count(),
         "failed_ticks": recent.iter().filter(|row| row.outcome == Outcome::Unavailable)
-            .map(|row| json!({"host":row.host,"at":row.at,"reason_code":row.reason_code,"reason":row.reason}))
+            .map(|row| json!({"host":host_id(&row.host),"at":row.at,"reason_code":row.reason_code,"reason":row.reason}))
             .collect::<Vec<_>>(),
         "live_feeder_runs": origins().filter(|row| feeder_origin(row) == Some(true))
             .map(|row| {
                 let mut items = item_keys(row);
                 if items.is_empty() { items = item_keys(&row["card"]); }
-                json!({"run_id":row["run_id"],"items":items,"host":row["host"]})
+                json!({"run_id":row["run_id"],"items":items,"host":row["host"].as_str().map(host_id)})
             })
             .collect::<Vec<_>>(),
         "unattributed_runs": origins().filter(|row| feeder_origin(row).is_none())
@@ -268,5 +269,24 @@ mod tests {
         assert_eq!(row["placed_only"], json!([]));
         assert_eq!(row["shadow_only"], json!([]));
         assert_eq!(row["not_compared"], 1);
+    }
+
+    /// A record of a computer that calls itself by a former name is read under its id.
+    #[test]
+    fn a_former_host_name_in_a_record_is_the_current_computer() {
+        let samples: Vec<Shadow> = serde_json::from_value(json!([
+            {"at":2000,"host":"dell","outcome":"proposed","batches":[["demo:A"]],
+             "idle_slots":1,"reason":"ram","refusals":["ram"]}
+        ]))
+        .unwrap();
+        let runs = [
+            json!({"started":2001,"host":"dell-build","role":"implement",
+                           "item_key":"demo:A"}),
+        ];
+        let row = comparison(&samples, &runs, "dell", 2005);
+        assert_eq!(row["matched"], 1);
+        assert_eq!(row["shadow_only"], json!([]));
+        assert_eq!(row["placed_only"], json!([]));
+        assert_eq!(row["idle"][0]["host"], "dell-build");
     }
 }

@@ -187,27 +187,6 @@ fn feeder_reads_work_disk_settings_from_its_environment_file() {
 }
 
 #[test]
-fn feeder_disk_limit_uses_the_tighter_sample_and_propagates_a_mount_refusal() {
-    use pg_worker_core::disk_runtime::DiskSpace;
-    assert_eq!(disk_limit(100, Ok(None)).unwrap(), 100);
-    let sample = || {
-        Ok(Some((
-            PathBuf::from("fixture"),
-            DiskSpace {
-                free: 80,
-                total: 200,
-            },
-        )))
-    };
-    assert_eq!(disk_limit(100, sample()).unwrap(), 80);
-    assert_eq!(disk_limit(50, sample()).unwrap(), 50);
-    let reason = "disk_low: no eligible work mount";
-    assert_eq!(
-        disk_limit(100, Err(std::io::Error::other(reason))).unwrap_err(),
-        reason
-    );
-}
-#[test]
 fn card_identity_and_unknown_scope_only_consume_their_host_slot() {
     let data = json!({"runs":[
         {"run_id":"legacy","host":"coding","role":"implement","status":"running",

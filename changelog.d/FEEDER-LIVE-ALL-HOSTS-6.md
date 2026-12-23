@@ -1,0 +1,1 @@
+A work drive takes a new writer when 40 GB stays free after it, so a large drive is no longer refused at 85 percent used. The feeder knows each computer by its registry id and reads former names as that id.

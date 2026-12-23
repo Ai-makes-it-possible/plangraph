@@ -1,5 +1,6 @@
 //! Feeder readback of the existing native spawner placement decision.
 use super::{Env, Policy, Run};
+use crate::feeder::host_id;
 use pg_worker_core::{
     admission::{self, Request},
     host_probe::CpuHeadroom,
@@ -53,14 +54,15 @@ pub(super) fn read(
     });
     if let Some(roster) = roster {
         for host in roster {
-            if record["candidates"].get(&host.id).is_none() {
+            let id = host_id(&host.id);
+            if record["candidates"].get(&id).is_none() {
                 let ready = reading(
                     &home
                         .join(".local/state/plangraph/host-ready")
                         .join(format!("{}.json", host.id)),
                 )
                 .filter(|row| {
-                    row["host"] == host.id
+                    row["host"].as_str().map(host_id).as_ref() == Some(&id)
                         && row["checked_at"]
                             .as_str()
                             .and_then(|raw| chrono::DateTime::parse_from_rfc3339(raw).ok())
@@ -75,7 +77,7 @@ pub(super) fn read(
                 let sample = series.as_ref().and_then(|rows| {
                     rows.iter()
                         .filter(|row| {
-                            row.host == host.id
+                            host_id(&row.host) == id
                                 && row.reachable
                                 && (now.saturating_sub(120)..=now).contains(&(row.ts as i64))
                         })
@@ -84,7 +86,7 @@ pub(super) fn read(
                 let load = sample
                     .and_then(|row| CpuHeadroom::new(row.cpu_load, row.cores as u64, None))
                     .map(|cpu| cpu.load_per_core);
-                record["candidates"][host.id.as_str()] = json!({
+                record["candidates"][id.as_str()] = json!({
                     "load_per_core":load,
                     "free_memory_mb":ready.as_ref().and_then(|row| row["mem_available_mb"].as_u64())
                         .or_else(|| sample.and_then(|row| row.mem_avail_mb)),
@@ -133,14 +135,14 @@ fn evaluate(
             .map(|cpu| cpu.load_per_core);
         let refusal = choice.refusals.iter().find(|item| item.host == host.host).map(|item| &item.reason);
         let rank = choice.ranking.iter().position(|id| id == &host.host).map(|index| index + 1);
-        (&host.host, json!({
+        (host_id(&host.host), json!({
             "at":host.ts,"load_per_core":load,"free_memory_mb":host.mem_available_mb,
             "build_free_bytes":host.cargo_free_bytes,"running_writers":runs.map(|runs| occupancy(runs, &host.host, policy)),
             "rank":rank,"refusal":refusal
         }))
     }).collect();
     Ok(
-        json!({"winner":choice.host,"evaluated":true,"reason":choice.reason,"candidates":candidates}),
+        json!({"winner":choice.host.as_deref().map(host_id),"evaluated":true,"reason":choice.reason,"candidates":candidates}),
     )
 }
 
@@ -190,7 +192,7 @@ fn report(input: impl BufRead, now: i64, hours: u32) -> Result<Value, String> {
         for start in starts {
             let (id, host) = start_identity(start, &row).expect("validated journal start");
             if seen.insert(id.to_owned()) {
-                hosts.entry(host.into()).or_default().push(json!({
+                hosts.entry(host_id(host)).or_default().push(json!({
                     "at":at,"run_id":id,
                     "placement":start.get("placement").unwrap_or(&row["placement"])
                 }));

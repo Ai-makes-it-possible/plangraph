@@ -1,5 +1,6 @@
 //! Drive selection shared by profile environment generation and live admission.
 use super::{home_form, Drive, Selection};
+use crate::work_disks::FreeShare;
 use std::{
     ffi::OsStr,
     fs, io,
@@ -192,8 +193,8 @@ fn read_drive_cursor(path: &Path) -> io::Result<u64> {
     }
 }
 
-/// Resolve an explicit safety floor, or use the legacy default only for unprofiled mounts.
-pub(crate) fn minimum_percent(percent: Option<&OsStr>, profiled: bool) -> io::Result<u8> {
+/// Resolve an explicit safety floor, or use the default only for unprofiled mounts.
+pub(crate) fn free_share(percent: Option<&OsStr>, profiled: bool) -> io::Result<FreeShare> {
     match percent {
         Some(value) => value
             .to_str()
@@ -205,9 +206,10 @@ pub(crate) fn minimum_percent(percent: Option<&OsStr>, profiled: bool) -> io::Re
                         "disk_low: free percentage must be in 1..=99",
                     ));
                 }
-                Ok(value)
+                Ok(FreeShare::Set(value))
             }),
-        None => Ok(if profiled { 0 } else { 10 }),
+        None if profiled => Ok(FreeShare::Set(0)),
+        None => Ok(FreeShare::Unset(10)),
     }
 }
 

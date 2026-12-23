@@ -68,9 +68,16 @@ fn the_limit_is_the_floor_and_the_free_share_of_the_admission_drive() {
     assert_eq!(disk["allowed"], allowed(space, kept));
     assert!(disk["used"].as_f64().unwrap() > disk["allowed"].as_f64().unwrap());
 
-    // A drive list without a policy keeps the 10 percent that admission keeps.
+    // A drive list without a policy or a set percentage keeps what admission keeps: 60 GB,
+    // and no more than 10 percent of a drive below 400 GB.
     let (disk, _) = disk_and_admission(home.path(), &search, std::slice::from_ref(&mounts));
-    let kept = (space.total.div_ceil(10)).max(5 << 30);
+    let small = space.total < 400_000_000_000;
+    let share = if small {
+        space.total.div_ceil(10)
+    } else {
+        u64::MAX
+    };
+    let kept = share.clamp(5 << 30, 60_000_000_000);
     assert_eq!(disk["allowed"], allowed(space, kept));
 
     // The writer starts with 5 GiB free, however low the floor of the drive is.

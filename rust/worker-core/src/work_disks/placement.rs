@@ -1,6 +1,7 @@
 //! High-water admission on host-profile work drives.
 
 use super::{
+    demand::{gigabytes, start_demand, HIGH_WATER_FREE_PERCENT},
     mounted_space, prepare_project_root, resolve_worktree, worktree_disk_with_policy, CheckoutKind,
     DiskSpace, Selection, DRIVE_VARIABLES,
 };
@@ -11,29 +12,33 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub const HIGH_WATER_FREE_PERCENT: u8 = 15;
-
-/// Determine whether a filesystem has reached the placement high-water mark.
+/// Determine whether a filesystem is below the high-water mark that the disk alarm watches.
 pub fn below_high_water(space: DiskSpace) -> bool {
     space.meets_floor(0, HIGH_WATER_FREE_PERCENT)
 }
 
-/// Apply the high-water mark before the profile selects an eligible drive.
+/// Select a drive for new work: apply the start demand, with the writers that `unbuilt` counts
+/// on each mount, before the profile selects an eligible drive.
 pub fn placement_disk_with_policy(
     configured: Option<&OsStr>,
     percent: Option<&OsStr>,
     policy: Option<&OsStr>,
+    unbuilt: impl Fn(&Path) -> usize,
     sample: impl Fn(&Path) -> io::Result<DiskSpace>,
 ) -> io::Result<Option<(PathBuf, DiskSpace)>> {
     worktree_disk_with_policy(configured, percent, policy, |mount| {
-        placement_space(sample(mount)?)
+        placement_space(sample(mount)?, unbuilt(mount))
     })
 }
 
-/// Reject a sample above the placement high-water mark.
-pub(super) fn placement_space(space: DiskSpace) -> io::Result<DiskSpace> {
-    if !below_high_water(space) {
-        return Err(io::Error::other("work drive is above the high-water mark"));
+/// Reject a sample with less free space than a start asks for.
+fn placement_space(space: DiskSpace, unbuilt_writers: usize) -> io::Result<DiskSpace> {
+    let asked = start_demand(space.total, unbuilt_writers, HIGH_WATER_FREE_PERCENT);
+    if space.total == 0 || space.free < asked {
+        return Err(io::Error::other(format!(
+            "work drive is above the high-water mark: {} for a new start",
+            gigabytes(space.free, asked)
+        )));
     }
     Ok(space)
 }
@@ -82,7 +87,7 @@ pub(super) fn runtime_disk(
         |mount| {
             let space = probe(mount)?;
             if for_spawn {
-                placement_space(space)
+                placement_space(space, 0)
             } else {
                 Ok(space)
             }
