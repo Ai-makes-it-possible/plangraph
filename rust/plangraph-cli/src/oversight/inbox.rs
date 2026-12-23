@@ -13,6 +13,8 @@ pub(super) const FLOOD_LIMIT: usize = 20;
 const REOPEN_SECONDS: i64 = 7 * 86_400;
 const UNACKED_SECONDS: i64 = 86_400;
 
+mod handover;
+
 #[derive(Default)]
 pub(super) struct Inbox {
     findings: BTreeMap<String, Finding>,
@@ -98,7 +100,9 @@ impl Inbox {
         for finding in self.findings.values_mut() {
             if finding.is_open() && reading.applies_to(finding) && !active.contains(&finding.key) {
                 finding.passes = finding.passes.saturating_add(1);
-                if finding.passes >= reading.clear_after {
+                if finding.awaits_receipt(reading.now) {
+                    finding.say_recovered();
+                } else if finding.passes >= reading.clear_after {
                     finding.cleared_at = Some(now);
                     finding.state = State::Cleared;
                 }
@@ -181,22 +185,6 @@ impl Inbox {
             changes.urgent.push(finding.clone());
         }
         self.findings.insert(finding.id.clone(), finding);
-    }
-
-    /// Record a line as handed over, unless its finding closed or opened anew since. A newer
-    /// reminder time than the line's own is kept.
-    pub fn handed_over(&mut self, line: &Finding) {
-        let same = |f: &&mut Finding| f.is_open() && f.opened_at == line.opened_at;
-        if let Some(finding) = self.findings.get_mut(&line.id).filter(same) {
-            finding.owed = false;
-            if line
-                .unsent
-                .is_some_and(|sent| sent.newer_than(finding.told))
-            {
-                finding.told = line.unsent;
-            }
-            finding.touch();
-        }
     }
 
     pub fn list(&self, role: &str, now: i64) -> Vec<&Finding> {

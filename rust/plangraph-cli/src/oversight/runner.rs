@@ -1,6 +1,5 @@
 use super::checks::{self, Context, Observation};
 use super::clock::{timestamp, Clock};
-use super::collect::notify_transitions;
 use super::config::{Check, Config, RUNNER_PERIOD};
 use super::finding::{one_line, Finding, Severity, Signal};
 use super::inbox::{private_dirs, read_json, write_json, Reading, Store};
@@ -15,6 +14,9 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
+
+mod delivery;
+pub(super) use delivery::{deliver, record_unrecorded};
 
 #[derive(Default, Deserialize, Serialize)]
 struct CheckState {
@@ -223,7 +225,7 @@ pub(super) fn run_checks(
         } else {
             Vec::new()
         };
-        inbox.observe(
+        let flood = inbox.observe(
             &Reading {
                 host: &runtime.host,
                 check: "oversight.flood",
@@ -236,6 +238,11 @@ pub(super) fn run_checks(
             },
             dropped,
         );
+        report.urgent.extend(flood.urgent);
+        // Due from here on, in the same write as the findings; then what earlier runs left due.
+        inbox.owe(&report.urgent);
+        let left = inbox.still_owed(&runtime.host, &report.urgent);
+        report.urgent.extend(left);
         Ok(checkpoints)
     })?;
     for (path, state) in checkpoints {
@@ -248,71 +255,6 @@ pub(super) fn run_checks(
     heartbeat.runner_version = env!("CARGO_PKG_VERSION").into();
     write_json(&heartbeat_path, &heartbeat)?;
     Ok(report)
-}
-
-/// Hand over the urgent lines of a run, one recipient after the other, and record each line as
-/// soon as its last recipient has it. A run that ends or cannot write before that record leaves
-/// it due: a line may go out twice, never not at all. The return is the writes that failed.
-pub(super) fn deliver(
-    store: &Store,
-    urgent: &[Finding],
-    mut send: impl FnMut(&str, &str) -> Result<(), String>,
-) -> Vec<String> {
-    let recipients: BTreeSet<&String> = urgent.iter().flat_map(|line| &line.to).collect();
-    let mut failed = BTreeSet::new();
-    let mut unrecorded = Vec::new();
-    for role in recipients {
-        let own: Vec<_> = urgent
-            .iter()
-            .filter(|line| line.to.contains(role))
-            .map(|line| Finding {
-                to: vec![role.clone()],
-                ..line.clone()
-            })
-            .collect();
-        for (id, reason) in notify_transitions(&own, &mut send) {
-            eprintln!("NOTIFY-FAILED {id} {reason}");
-            failed.insert(id);
-        }
-        let handed: Vec<_> = urgent
-            .iter()
-            .filter(|line| !failed.contains(&line.id))
-            .filter(|line| line.to.iter().max() == Some(role))
-            .collect();
-        if handed.is_empty() {
-            continue;
-        }
-        let written = store.edit(|inbox| {
-            handed.iter().for_each(|line| inbox.handed_over(line));
-            Ok(())
-        });
-        if let Err(error) = written {
-            unrecorded.push(format!("{role}: {error}"));
-        }
-    }
-    unrecorded
-}
-
-/// File the receipts a delivery could not write as a finding of the run; one without any clears it.
-pub(super) fn record_unrecorded(
-    store: &Store,
-    runtime: &Runtime,
-    now: i64,
-    unrecorded: &[String],
-) -> Result<(), String> {
-    let default = Check::meta_blind();
-    let blind = blind_check(&runtime.config, &default);
-    let signals = unrecorded.first().map(|first| {
-        let count = unrecorded.len();
-        let text = format!("oversight delivery: {count} receipt writes failed, {first}");
-        Signal::new("delivery", Severity::Warn, &one_line(&text, 150))
-    });
-    store.edit(|inbox| {
-        let period = RUNNER_PERIOD;
-        let reading = reading(&runtime.host, blind, Some("delivery"), now, period);
-        inbox.observe(&reading, signals.into_iter().collect());
-        Ok(())
-    })
 }
 
 /// The check that evaluator and delivery failures are filed under.

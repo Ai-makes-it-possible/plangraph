@@ -76,16 +76,6 @@ fn old_spool_file_fires() {
     assert_eq!(rows[0].evidence["oldest_seconds"], 301);
 }
 
-/// An entry a killed oversight run left in its staging folder is part of the backlog.
-#[test]
-fn a_staged_message_counts_as_backlog() {
-    let mut fake = FakeProbe::default();
-    let staged = "/fixture/queue/oversight/left.json";
-    fake.file(staged, 3, 1300, "{\"created\":1000}");
-    let rows = spool(&fake, Path::new("/fixture/queue"), "fixture", 1301, 300).unwrap();
-    assert_eq!(rows[0].evidence["overdue"], 1);
-}
-
 /// A partly written file cannot hide an older queued message.
 #[test]
 fn malformed_spool_entry_keeps_other_overdue_messages_visible() {

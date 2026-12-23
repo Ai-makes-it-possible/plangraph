@@ -1,12 +1,11 @@
 //! Handing urgent lines to the fleet bus within the time the run has left.
 use super::collect::REMOTE_TIMEOUT;
 use super::finding::Finding;
-use super::inbox::{entries, private_dirs, read_json, Store};
+use super::inbox::{private_dirs, Store};
 use super::runner::deliver;
 use crate::atomic;
 use pg_worker_core::bus_receipt::receipt_id;
 use pg_worker_core::host_command::output_before;
-use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -15,7 +14,7 @@ use std::time::{Duration, Instant};
 /// No send of a run ends later than this after its start; the unit stops it after 90 s.
 pub(super) const RUN_LIMIT: Duration = Duration::from_secs(75);
 /// The folder, inside the spool, where the client writes the one line of a send.
-pub(super) const STAGING: &str = "oversight";
+const STAGING: &str = "oversight";
 
 /// The fleet-msg client's spool: its setting, else its place under the state folder.
 pub(super) fn spool_dir<'a>(setting: impl Fn(&str) -> Option<&'a str>, home: &Path) -> PathBuf {
@@ -30,8 +29,7 @@ pub(super) fn spool_dir<'a>(setting: impl Fn(&str) -> Option<&'a str>, home: &Pa
     )
 }
 
-/// Deliver the urgent lines of one run, then drain the shared spool. The delivery has a lock of
-/// its own, so that two runs never send at the same time: a run that finds it taken sends
+/// Deliver the urgent lines of one run. The delivery has a lock of its own, so that two runs never send at the same time: a run that finds it taken sends
 /// nothing, leaves every line due and returns `None`. Else the receipts it could not write.
 pub(super) fn delivery(
     store: &Store,
@@ -46,11 +44,9 @@ pub(super) fn delivery(
         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => return Ok(None),
         Err(error) => return Err(error.to_string()),
     };
-    // What an earlier run left behind, before any client of this one can drain it.
-    give_back(&spool.join(STAGING), spool);
-    let unrecorded = deliver(store, urgent, bus(home, spool, urgent, end));
-    drain(home, spool, end);
-    Ok(Some(unrecorded))
+    // What an earlier run left behind, before any client of this one can send it.
+    clear(&spool.join(STAGING));
+    Ok(Some(deliver(store, urgent, bus(home, spool, urgent, end))))
 }
 
 /// The sender of one run's urgent lines. No send ends after `end`: a recipient gets at most
@@ -97,7 +93,8 @@ fn client(
 }
 
 /// Send only this line. The client drains its spool before it takes a new message, so it gets
-/// the staging folder; what it could only queue there moves to the shared spool.
+/// the staging folder; a copy it leaves there is deleted, as the line stays due without a
+/// receipt.
 fn push(
     home: &Path,
     spool: &Path,
@@ -109,7 +106,7 @@ fn push(
     let staging = spool.join(STAGING);
     private_dirs(&staging)?;
     let reply = client(home, &staging, &["send", role, message], limit, end);
-    give_back(&staging, spool);
+    clear(&staging);
     let reply = reply?;
     if receipt_id(&reply).is_some() {
         Ok(())
@@ -120,56 +117,20 @@ fn push(
     }
 }
 
-/// One pass over the shared spool with the time that is left. The client drains only when it
-/// sends, so each queued message is sent again under its own id, which the receiver drops when
-/// it already has it, and only a receipt for that id removes it. A recipient that gives none is
-/// not tried again in this pass.
-fn drain(home: &Path, spool: &Path, end: Instant) {
-    let staging = spool.join(STAGING);
-    let mut unreached = BTreeSet::new();
-    let mut queued = entries(spool, false).unwrap_or_default();
-    queued.sort();
-    for path in queued {
-        if Instant::now() >= end {
-            break;
-        }
-        let Some(name) = path.file_name().filter(|_| is_message(&path)) else {
-            continue;
-        };
-        let Ok(Some(entry)) = read_json::<Value>(&path) else {
-            continue;
-        };
-        let [Some(id), Some(to), Some(text)] =
-            ["msg_id", "to", "text"].map(|field| entry[field].as_str())
-        else {
-            continue;
-        };
-        if unreached.contains(to) || private_dirs(&staging).is_err() {
-            continue;
-        }
-        let args = ["send", "--msg-id", id, "--", to, text];
-        let reply = client(home, &staging, &args, REMOTE_TIMEOUT, end);
-        // The client's own copy of a message that stays queued: the shared one keeps its age.
-        let _ = std::fs::remove_file(staging.join(name));
-        if reply.is_ok_and(|reply| receipt_id(&reply) == Some(id)) {
-            let _ = std::fs::remove_file(&path);
+/// Delete what stands in the staging folder: the client's copies of lines that are still due.
+/// Nothing of it reaches the shared spool.
+fn clear(staging: &Path) {
+    let Ok(rows) = std::fs::read_dir(staging) else {
+        return;
+    };
+    for row in rows.flatten() {
+        let path = row.path();
+        // A copy that stays is sent once more by the next client, which is no loss.
+        let _ = if row.file_type().is_ok_and(|kind| kind.is_dir()) {
+            std::fs::remove_dir_all(&path)
         } else {
-            unreached.insert(to.to_owned());
-        }
-    }
-}
-
-fn is_message(path: &Path) -> bool {
-    path.extension().is_some_and(|ext| ext == "json")
-}
-
-/// Move the queued messages of the staging folder into the shared spool; one that does not move
-/// now is tried again at the next delivery.
-fn give_back(staging: &Path, shared: &Path) {
-    for path in entries(staging, false).unwrap_or_default() {
-        if let Some(name) = path.file_name().filter(|_| is_message(&path)) {
-            let _ = std::fs::rename(&path, shared.join(name));
-        }
+            std::fs::remove_file(&path)
+        };
     }
 }
 

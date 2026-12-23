@@ -179,7 +179,7 @@ fn a_self_alias_lists_each_finding_once() {
     fs::write(config.join("hosts.json"), registry.to_string()).unwrap();
     // An SSH that reaches this same host.
     let own = format!(
-        "#!/bin/sh\nexec {} oversight inbox --role overseer --json\n",
+        "#!/bin/sh\nexec \"{}\" oversight inbox --role overseer --json\n",
         env!("CARGO_BIN_EXE_plangraph")
     );
     write_private_executable(home.path().join("ssh"), &own);
@@ -194,4 +194,6 @@ fn a_self_alias_lists_each_finding_once() {
     let output = String::from_utf8(output.stdout).unwrap();
     let listed = output.matches(" feeder.error count=").count();
     assert_eq!(listed, 1, "{output}");
+    let runners = output.lines().filter(|line| line.starts_with("RUNNER "));
+    assert_eq!(runners.count(), 1, "{output}");
 }

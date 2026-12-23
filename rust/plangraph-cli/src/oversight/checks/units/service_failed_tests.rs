@@ -46,7 +46,7 @@ fn given(store: &Store, probe: FakeProbe, now: i64, answer: Result<(), String>) 
     let mut lines = Vec::new();
     let unrecorded = deliver(store, &report.urgent, |_, message| {
         let summary = message.splitn(4, ' ').nth(3).unwrap();
-        if summary.starts_with("pg-merge-close") {
+        if summary.contains("pg-merge-close") {
             lines.push(summary.to_owned());
         }
         answer.clone()
@@ -232,6 +232,43 @@ fn an_older_receipt_does_not_replace_a_newer_one() {
         }
         assert_eq!(sent(&store, probe(), 1600), NONE, "{newer_at}");
     }
+}
+
+/// Whether the stored merge-close finding has closed.
+fn closed(store: &Store) -> bool {
+    let inbox = store.read().unwrap();
+    let mut rows = inbox.list("attended-impl", 100_000).into_iter();
+    let row = rows.find(|row| row.summary.contains("pg-merge-close"));
+    !row.unwrap().is_open()
+}
+
+/// A run killed before the send: the alert still goes out although the unit has recovered, says
+/// so, goes out once, and the finding closes after that.
+#[test]
+fn an_alert_without_a_receipt_outlives_the_recovery() {
+    let state = tempfile::tempdir().unwrap();
+    let store = Store::new(state.path());
+    checked(&store, probe(), 1000).unwrap();
+    let late = format!("recovered: {READ}");
+    assert_eq!(sent(&store, recovered(), 1300), [late]);
+    assert_eq!(sent(&store, recovered(), 1600), NONE);
+    assert_eq!(sent(&store, recovered(), 1900), NONE);
+    assert!(closed(&store));
+}
+
+/// Healthy samples hold a finding without a receipt for a day at most.
+#[test]
+fn a_recovered_alert_is_held_for_a_day_at_most() {
+    let state = tempfile::tempdir().unwrap();
+    let store = Store::new(state.path());
+    checked(&store, probe(), 1000).unwrap();
+    let down = || Err("bus unavailable".to_owned());
+    for now in [1300, 1600, 1900, 2200] {
+        given(&store, recovered(), now, down());
+        assert!(!closed(&store), "{now}");
+    }
+    given(&store, recovered(), 1000 + 86_400, down());
+    assert!(closed(&store));
 }
 
 /// The journal read gets what the invocation lookup left of the unit's 8 seconds.
