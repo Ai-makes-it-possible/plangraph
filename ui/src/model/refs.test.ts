@@ -7,9 +7,10 @@ describe("the lines under Decision parts:", () => {
   const parts = (...lines: string[]) => decisionParts(["The question.", "", "Decision parts:", ...lines].join("\n"))
 
   test("each form is read and the block is not part of the text", () => {
-    expect(parts("Ref: item:alpha:A", "Ref: #3", "No default: it is a matter of taste.", "Several answers: yes", "Live: read 2030-01-02T10:00:00.5+01:00 the gate log")).toEqual({
+    expect(parts("Ref: item:alpha:A", "Ref: #3", "Recommended: green", "No default: it is a matter of taste.", "Several answers: yes", "Live: read 2030-01-02T10:00:00.5+01:00 the gate log")).toEqual({
       body: "The question.",
       refs: ["item:alpha:A", "#3"],
+      recommended: "green",
       noDefault: "it is a matter of taste.",
       several: true,
       live: { read: true, at: "2030-01-02T10:00:00.5+01:00", source: "the gate log" },
@@ -18,7 +19,7 @@ describe("the lines under Decision parts:", () => {
   })
 
   test("a doubled, unknown or broken line counts as missing", () => {
-    const empty = { body: "The question.", refs: [], noDefault: null, several: false, live: null }
+    const empty = { body: "The question.", refs: [], recommended: null, noDefault: null, several: false, live: null }
     expect(parts("Live: no", "Live: no")).toEqual(empty)
     expect(parts("No default: a", "No default: b", "Several answers: yes", "Several answers: yes")).toEqual(empty)
     expect(parts("No default:", "Several answers: no", "Live: maybe", "Colour: red", "Ref:")).toEqual(empty)
@@ -28,13 +29,14 @@ describe("the lines under Decision parts:", () => {
   })
 
   test("without the heading all is text", () => {
-    expect(decisionParts("Ref: #3\nLive: no")).toEqual({ body: "Ref: #3\nLive: no", refs: [], noDefault: null, several: false, live: null })
+    expect(decisionParts("Ref: #3\nLive: no")).toEqual({ body: "Ref: #3\nLive: no", refs: [], recommended: null, noDefault: null, several: false, live: null })
   })
 
   test("the block ends at the first blank line, and what follows is text", () => {
     expect(parts("Live: no", "  ", "Ref: #3", "Several answers: yes")).toEqual({
       body: "The question.\n\nRef: #3\nSeveral answers: yes",
       refs: [],
+      recommended: null,
       noDefault: null,
       several: false,
       live: { read: false },
@@ -45,6 +47,7 @@ describe("the lines under Decision parts:", () => {
     expect(parts("Ref: #3", "Live: no", "", "More text.", "", "Decision parts:", "No default: a")).toEqual({
       body: "The question.\n\nMore text.",
       refs: [],
+      recommended: null,
       noDefault: null,
       several: false,
       live: null,

@@ -13,6 +13,7 @@ mod guards;
 mod host_facts;
 mod inputs;
 mod merge_gate;
+mod merge_only;
 mod policy_key;
 mod preflight;
 mod preflight_cargo;

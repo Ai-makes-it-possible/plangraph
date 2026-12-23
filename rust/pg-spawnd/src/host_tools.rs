@@ -1,16 +1,19 @@
 //! Local host maintenance commands.
 use pg_worker_core::cargo_build_target;
-use pg_worker_core::{cargo_cache, disk_hygiene::Report, disk_runtime};
+use pg_worker_core::{
+    cargo_cache, cargo_size, cargo_size::Reading, cleanup_policy, disk_hygiene::Report,
+    disk_runtime,
+};
 use std::{
     fs,
     io::{self, Write},
     path::Path,
     process::Command,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const WSL_GUARD_USAGE: &str = "Usage: pg-spawnd host wsl-cache-guard [--min-free-mb N]";
-const HOST_USAGE: &str = "Usage: pg-spawnd host <work-disk|build-target|startup-writability|post-run-cargo|wsl-cache-guard|check-spawn-host>";
+const HOST_USAGE: &str = "Usage: pg-spawnd host <work-disk|build-target|startup-writability|post-run-cargo|cargo-size|wsl-cache-guard|check-spawn-host>";
 
 pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String> {
     let args: Vec<_> = args.iter().map(String::as_str).collect();
@@ -54,6 +57,14 @@ pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String
             let report = post_run_cargo().map_err(|e| e.to_string())?;
             serde_json::to_string(&report).map_err(|error| error.to_string())?
         }
+        ["cargo-size", target] => match cargo_size_bytes(Path::new(target)) {
+            Ok(line) => line,
+            // The launcher reads a refusal here and leaves stderr to the start's log.
+            Err(reason) => {
+                writeln!(out, "{reason}").map_err(|error| error.to_string())?;
+                return Err(reason);
+            }
+        },
         ["wsl-cache-guard", "--help" | "-h"] => WSL_GUARD_USAGE.into(),
         ["wsl-cache-guard"] => wsl_guard(pg_worker_core::wsl::CACHE_GUARD_FLOOR_MB)?,
         ["wsl-cache-guard", "--min-free-mb", value] => {
@@ -68,6 +79,35 @@ pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String
         _ => return Err(HOST_USAGE.into()),
     };
     writeln!(out, "{line}").map_err(|error| error.to_string())
+}
+
+/// The bytes spawn admission counts for `target`; a refusal starts with `disk_low:`. A target
+/// without a recent measurement counts nothing: its start is decided by the disk floor.
+fn cargo_size_bytes(target: &Path) -> Result<String, String> {
+    let refused = |error: io::Error| format!("disk_low: {error}");
+    let state = cleanup_policy::site_state().map_err(refused)?;
+    let started = Instant::now();
+    let reading = cargo_size::size(&state, target, cargo_size::LIMIT).map_err(refused)?;
+    let shown = target.display();
+    let bytes = match reading {
+        Reading::Absent => 0,
+        Reading::Walked(bytes) => {
+            let took = started.elapsed().as_secs_f64();
+            eprintln!("disk check: size walk under the trim lease took {took:.1} s for {shown}");
+            bytes
+        }
+        Reading::Stored { bytes, age } => {
+            eprintln!("disk check: size reading from a stored measurement {age} s old for {shown}");
+            bytes
+        }
+        Reading::Unmeasured => {
+            eprintln!(
+                "disk check: cargo target size of {shown} is unmeasured; the disk floor decides"
+            );
+            0
+        }
+    };
+    Ok(bytes.to_string())
 }
 
 fn startup_writability(state: Option<&str>) -> String {

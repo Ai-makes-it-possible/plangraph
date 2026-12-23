@@ -8,7 +8,9 @@ export interface DecisionParts {
   /** The description without the lines of the block. */
   body: string
   refs: string[]
-  /** Why there is no default. */
+  /** The option that is recommended, by its id as written. */
+  recommended: string | null
+  /** What happens or waits without an answer, where there is no default. */
   noDefault: string | null
   /** Several answers may be chosen. */
   several: boolean
@@ -49,6 +51,7 @@ export function decisionParts(description: string): DecisionParts {
   return {
     body: lines.filter((_, at) => !taken.has(at)).join("\n").trim(),
     refs: [...new Set(block.flatMap((line) => /^Ref:\s*(\S.*)$/.exec(line)?.[1] ?? []))],
+    recommended: /^Recommended:\s*(\S.*)$/.exec(only("Recommended:") ?? "")?.[1] ?? null,
     noDefault: /^No default:\s*(\S.*)$/.exec(only("No default:") ?? "")?.[1] ?? null,
     several: only("Several answers:") === "Several answers: yes",
     live: live === null ? null : readLive(live),

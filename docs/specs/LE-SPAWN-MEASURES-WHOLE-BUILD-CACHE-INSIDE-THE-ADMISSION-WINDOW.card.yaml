@@ -1,0 +1,56 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-SPAWN-MEASURES-WHOLE-BUILD-CACHE-INSIDE-THE-ADMISSION-WINDOW": {
+      "outcome": "Spawn admission answers the Cargo target size from a stored measurement without a walk, so a slow cache never ends a start with base_admission_timeout.",
+      "read_set": [
+        "src/plangraph/spawner/host_ready.py",
+        "src/plangraph/spawner/base_fresh.py",
+        "src/plangraph/spawner/seat_spawn.py",
+        "rust/worker-core/src/cargo_cache.rs",
+        "rust/worker-core/src/cargo_pool.rs",
+        "rust/worker-core/src/cargo_build_target.rs",
+        "rust/pg-spawnd/src/host_tools.rs"
+      ],
+      "write_set": [
+        "rust/worker-core/src/cargo_size.rs",
+        "rust/worker-core/src/cargo_size_tests.rs",
+        "rust/worker-core/src/lib.rs",
+        "rust/worker-core/src/disk_watermark.rs",
+        "rust/worker-core/src/cleanup_policy.rs",
+        "rust/worker-core/src/worktree_disk_tests.rs",
+        "rust/worker-core/src/worktree_disk_cap_tests.rs",
+        "rust/pg-spawnd/src/host_tools.rs",
+        "rust/pg-spawnd/tests/host_tools.rs",
+        "src/plangraph/spawner/host_ready.py",
+        "tests/test_spawner_overflow_caps.py",
+        "tests/test_preflight_policy_prebuild.py",
+        "docs/operations/spawner-disk-admission.md",
+        "docs/SPAWNER.md",
+        "docs/host-tools.md",
+        "capabilities.toml",
+        "docs-map.d",
+        "changelog.d/LE-SPAWN-MEASURES-WHOLE-BUILD-CACHE-INSIDE-THE-ADMISSION-WINDOW.md"
+      ],
+      "exports": [
+        "cargo_size::size",
+        "cargo_size::publish",
+        "pg-spawnd host cargo-size"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt",
+        "rust/worker-core/src/disk_hygiene.rs"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib cargo_size",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 80000
+    }
+  }
+}

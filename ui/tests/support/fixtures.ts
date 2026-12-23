@@ -40,13 +40,19 @@ export function plan(items: FixtureItem[] = defaultItems(), extra: Record<string
   return { generated: new Date().toISOString(), head_seq: 41, items, fleet: { hosts: [] }, ...extra }
 }
 
+/** What makes an item of the owner one that waits for him. */
+export const asked = {
+  waits_on_operator: true,
+  choices: { options: [{ id: "yes", label: "Yes", consequence: "It is done." }, { id: "no", label: "No", consequence: "It stays." }] },
+}
+
 export function defaultItems(): FixtureItem[] {
   return [
     item("alpha", "SCREEN-1", "done", "SCREENS"),
     item("alpha", "SCREEN-2", "open", "SCREENS", ["SCREEN-1", "LOCK-1"], { priority: 8 }),
     item("alpha", "LOCK-1", "in_review", "LOCKS", ["STORE-1"]),
     item("alpha", "STORE-1", "done", "STORE"),
-    item("alpha", "STORE-2", "open", null, ["STORE-1"], { waits_on_operator: true }),
+    item("alpha", "STORE-2", "open", null, ["STORE-1"], asked),
     item("field-notes", "NOTE-1", "open", "NOTES", ["alpha:STORE-1"]),
     item("paper-trail", "PAPER-1", "done", "PAPER"),
   ]
@@ -61,7 +67,7 @@ export function harbourItems(): FixtureItem[] {
     item(p, "INDEX-1", "open", "INDEX", ["STORE-1"]),
     item(p, "INDEX-2", "claimed", "INDEX", ["INDEX-1"]),
     item(p, "CACHE-1", "open", "CACHE"),
-    item(p, "SCREEN-1", "open", "SCREENS", ["STORE-1", "INDEX-1"], { priority: 8, waits_on_operator: true }),
+    item(p, "SCREEN-1", "open", "SCREENS", ["STORE-1", "INDEX-1"], { priority: 8, ...asked }),
     item(p, "SCREEN-2", "open", "SCREENS", ["SCREEN-1"]),
     item(p, "THEME-1", "done", "THEME"),
     item(p, "PHONE-1", "in_review", "PHONE", ["SCREEN-1", "THEME-1"]),
