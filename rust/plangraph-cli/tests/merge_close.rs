@@ -568,3 +568,6 @@ fn hourly_reconcile_unit_invokes_only_the_dry_run() {
     assert!(timer.contains("OnCalendar=hourly"));
     assert!(timer.contains("Unit=pg-reconcile-merged.service"));
 }
+
+#[path = "merge_close_support/undeployed.rs"]
+mod undeployed;

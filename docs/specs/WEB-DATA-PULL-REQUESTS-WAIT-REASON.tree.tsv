@@ -1,0 +1,21 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/pull_requests.rs	write	yes	E1	new file; command, reasons, atomic output
+rust/plangraph-cli/src/pull_requests_tests.rs	write	yes	E1 E2	new file; one test per code, order, failures
+rust/plangraph-cli/src/main.rs	write	yes	E1	changed; verb and usage
+rust/plangraph-cli/src/lib.rs	write	yes	E1	changed; module declaration
+rust/plangraph-cli/src/ci_watch/github.rs	write	yes	E1	changed; GraphQL read and shared time limit on the one client
+rust/plangraph-cli/src/oversight/checks/ready.rs	write	yes	E1	changed; accepted heads for both callers
+rust/plangraph-cli/src/oversight/mod.rs	write	yes	E1	changed; visibility
+rust/plangraph-cli/src/review.rs	write	yes	E1	changed; visibility
+rust/plangraph-cli/src/review_gate.rs	write	yes	E1	changed; approval lookup for both callers
+rust/plangraph-cli/src/review_part_report.rs	write	yes	E1	changed; visibility of the finding parser
+rust/plangraph-cli/src/wait_ci_rollup.rs	write	yes	E1	changed; visibility of the failed conclusions
+rust/plangraph-cli/src/oversight/timers.toml	write	yes	E2	changed; timer watch
+rust/plangraph-cli/src/ci_select/rust-inputs.txt	write	yes	E2	changed; unit files read by a test
+deploy/systemd/plangraph-pull-requests.service	write	yes	E2	new file
+deploy/systemd/plangraph-pull-requests.timer	write	yes	E2	new file
+deploy/manifest.toml	write	yes	E2	changed; unit entry
+deploy/systemd/README.md	write	yes	E2	changed; unit row
+changelog.d/WEB-DATA-PULL-REQUESTS-WAIT-REASON.md	write	yes	E1 E2	new; behaviour and install step
+deploy/systemd/render.env.example	read	yes	E2	environment the unit reads
+rust/plangraph-cli/src/land/accept.rs	read	yes	E1	which ACCEPT still counts

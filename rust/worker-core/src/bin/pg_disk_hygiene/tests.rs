@@ -877,7 +877,18 @@ fn finished_run_sweep_preserves_worktree_referenced_by_unit_alias() {
         .unwrap()
     };
 
-    let preview = run_pass();
+    // The removal policy gives Git two seconds to name the owner. On a loaded host a pass then
+    // skips the checkout for this one reason, so both the preview and the sweep get two more passes.
+    let undecided = format!("{}: command timed out", idle.display());
+    let mut preview = run_pass();
+    for _ in 0..2 {
+        if !preview.summary.skipped.contains(&undecided) {
+            break;
+        }
+        // Without its record the next pass previews again.
+        fs::remove_file(root.join(crate::release::PREVIEW)).unwrap();
+        preview = run_pass();
+    }
     assert!(preview.summary.dry_run && idle.is_dir(), "{preview:?}");
     let (projected, _) = preview.summary.projected.preview();
     let listed = |path: &Path| {
@@ -887,7 +898,13 @@ fn finished_run_sweep_preserves_worktree_referenced_by_unit_alias() {
     };
     assert!(listed(&idle), "{preview:?}");
     assert!(!listed(&fresh) && !listed(&tree), "{preview:?}");
-    let report = run_pass();
+    let mut report = run_pass();
+    for _ in 0..2 {
+        if !report.summary.skipped.contains(&undecided) {
+            break;
+        }
+        report = run_pass();
+    }
     assert!(
         tree.exists() && fresh.exists() && !idle.exists(),
         "{report:?}"

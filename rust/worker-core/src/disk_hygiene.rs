@@ -334,13 +334,25 @@ impl Thresholds {
         bytes.for_filesystem(total)
     }
 
-    /// Trigger at the absolute thresholds or when 75%/80% of the filesystem is used.
+    /// Trigger at the absolute thresholds or when 75%/80% of the filesystem is used. An absolute
+    /// threshold counts up to half of the filesystem, so a small one that is empty is no alarm.
     pub fn for_filesystem(self, total: u64) -> Self {
         let free_threshold = |percent| (u128::from(total) * percent / 100 + 1) as u64;
         Self {
-            alarm_free_bytes: self.alarm_free_bytes.max(free_threshold(25)),
-            cleanup_free_bytes: self.cleanup_free_bytes.max(free_threshold(20)),
+            alarm_free_bytes: self.alarm_free_bytes.min(total / 2).max(free_threshold(25)),
+            cleanup_free_bytes: self
+                .cleanup_free_bytes
+                .min(total / 2)
+                .max(free_threshold(20)),
         }
+    }
+
+    /// Keep cleaning a held filesystem up to the mark at which admission starts builds again.
+    /// A filesystem that can never reach the mark is cleaned to half of its size.
+    pub fn held_until(mut self, resume: u64, total: u64) -> Self {
+        let mark = if resume < total { resume } else { total / 2 };
+        self.cleanup_free_bytes = self.cleanup_free_bytes.max(mark);
+        self
     }
 }
 /// The limit of one Git read of the cleaner.

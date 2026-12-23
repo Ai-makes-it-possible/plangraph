@@ -1,5 +1,5 @@
 use super::*;
-use std::fmt;
+use std::{fmt, path::Path};
 #[derive(Debug)]
 pub enum ClaimError {
     Refused(String),
@@ -226,8 +226,37 @@ fn batch_brief(items: &[Task], rules: &str, status: &str) -> String {
         "push":false,
         "review_cmd":"the native worker starts the review of another family on the exact head",
         "review_wait_seconds":1800, "round_cap":8, "trailers":trailers}});
-    format!("PLANGRAPH-BATCH-INPUT-V1\n{input}")
+    format!("{}{input}", pg_worker_core::writer_batch_input::PREFIX)
 }
+/// Keep eligible work in order and record fixture refusals before forming a batch.
+fn filter_postgres(items: &mut Vec<Value>, skipped: &mut Vec<Value>, repo: &Path, host: &str) {
+    use pg_worker_core::test_postgres::{local_status, Requirements, Status, UNAVAILABLE};
+    if items.is_empty() {
+        return;
+    }
+    let specs = Requirements::new(repo);
+    let mut fixture = None;
+    items.retain(|item| {
+        let key = item["key"].as_str().expect("validated key");
+        let (required, project) = match &specs {
+            Ok(specs) => (specs.required(key), specs.repo()),
+            Err(error) => (Err(*error), repo),
+        };
+        let reason = match required {
+            Ok(true) => {
+                let status = *fixture.get_or_insert_with(|| local_status(project));
+                (status != Status::Present)
+                    .then(|| format!("{UNAVAILABLE}: {host}: {}", status.label()))
+            }
+            Ok(false) => None,
+            Err(error) => Some(format!("invalid fixture requirement: {error}")),
+        };
+        let Some(reason) = reason else { return true };
+        skipped.push(json!({"item_key":key,"reason":reason}));
+        false
+    });
+}
+
 /// One bounded tick. Refused claims are decisions about that item, not a reason
 /// to starve the rest of the order. Infrastructure/start failures stop the tick.
 #[allow(clippy::too_many_arguments)]
@@ -246,12 +275,19 @@ pub fn tick(
         Ok(v) => v,
         Err(e) => return json!({"decision":"refused","reason":e,"error":true,"refusals":[]}),
     };
+    filter_postgres(
+        ready["items"].as_array_mut().expect("validated items"),
+        &mut skipped,
+        Path::new(repo),
+        &facts.host,
+    );
     let mut sim_runs = runs.to_vec();
     let mut sim_facts = facts.clone();
     if dry {
         sim_facts.kill_switch = false;
     }
     let mut rows = Vec::new();
+    let mut parked = Vec::new();
     let stop = loop {
         let reasons = refusals(&sim_facts, policy, None);
         let batch = pick_batch(&ready, &sim_runs, policy);
@@ -291,20 +327,60 @@ pub fn tick(
             if held.is_empty() {
                 continue;
             }
+            let claims = held
+                .iter()
+                .map(|(item, epoch)| (item.key.clone(), *epoch))
+                .collect();
+            // Members with a missing prerequisite or no start left are dropped; the rest is reserved.
+            let checked = launch
+                .parked(&claims)
+                .map_err(|e| format!("prerequisite check failed: {e}"))
+                .and_then(|blocked| {
+                    if !blocked.is_empty() {
+                        return Ok((blocked, true));
+                    }
+                    launch
+                        .reserve(&claims)
+                        .map(|rows| (rows, false))
+                        .map_err(|e| format!("start budget unavailable: {e}"))
+                });
+            match checked {
+                Ok((blocked, _)) if blocked.is_empty() => (),
+                Ok((blocked, prerequisite)) => {
+                    let retained = release_held(&held, launch, &mut skipped);
+                    ready["items"]
+                        .as_array_mut()
+                        .expect("validated items")
+                        .retain(|item| {
+                            !blocked.iter().any(|park| park["item_key"] == item["key"])
+                                && !retained
+                                    .iter()
+                                    .any(|(key, _)| item["key"].as_str() == Some(key))
+                        });
+                    if prerequisite {
+                        parked.extend(blocked);
+                    } else {
+                        skipped.extend(blocked);
+                    }
+                    continue;
+                }
+                Err(error) => {
+                    let failures = release_held(&held, launch, &mut skipped);
+                    let reason = with_failures(error, &failures);
+                    break json!({"decision":"refused","item_key":seed.key,"reason":reason,"error":true});
+                }
+            }
             let items: Vec<Task> = held.iter().map(|(task, _)| task.clone()).collect();
             let status = match launch.allocate_status(&status_path(&items, held[0].1, reviews)) {
                 Ok(status) => status,
                 Err(e) => {
+                    launch.abandon(&claims, &format!("status file unavailable: {e}"));
                     let failures = release_held(&held, launch, &mut skipped);
                     let reason = with_failures(format!("status file unavailable: {e}"), &failures);
                     break json!({"decision":"refused","item_key":items[0].key,"reason":reason,"error":true});
                 }
             };
             let card = batch_card(&items, repo, reviews, &status, policy);
-            let claims = held
-                .iter()
-                .map(|(item, epoch)| (item.key.clone(), *epoch))
-                .collect();
             match launch.start_with_ownership(&card, &batch_brief(&items, rules, &status), &claims)
             {
                 Ok(run) => (items, decided(run)),
@@ -368,5 +444,8 @@ pub fn tick(
     };
     result["refusals"] = reasons;
     result["skipped"] = json!(skipped);
+    if !parked.is_empty() {
+        result["parked"] = json!(parked);
+    }
     result
 }

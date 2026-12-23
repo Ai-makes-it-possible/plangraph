@@ -36,20 +36,36 @@ pub(super) fn run(home: &Path, mode: Mode) -> (i32, Vec<String>) {
 
 /// Stage the units before asking systemd to load them and enable the Keeper timer.
 fn configure(home: &Path, mode: Mode, rows: &mut Vec<String>) -> Result<(), String> {
+    configure_units(home, mode, rows, COMPONENT, &SOURCES, Some("pg-oversight"))
+}
+
+/// Stage a deployment manifest's user unit family and activate its timer.
+pub(super) fn configure_units(
+    home: &Path,
+    mode: Mode,
+    rows: &mut Vec<String>,
+    component: &str,
+    sources: &[(&str, &str)],
+    dependency: Option<&str>,
+) -> Result<(), String> {
     let manifest = Manifest::parse(include_str!("../../../deploy/manifest.toml"))?;
     let family = manifest
         .unit
         .iter()
-        .find(|unit| unit.name == COMPONENT && unit.scope == Scope::User)
+        .find(|unit| unit.name == component && unit.scope == Scope::User)
         .ok_or("user unit family missing from deployment manifest")?;
-    let oversight_service = manifest
-        .unit
-        .iter()
-        .find(|unit| unit.name == "pg-oversight" && unit.scope == Scope::User)
-        .and_then(|unit| unit.installed_service_unit())
-        .ok_or("pg-oversight service missing from deployment manifest")?;
-    for file in std::iter::once(&oversight_service).chain(&family.files) {
-        let (_, source) = SOURCES
+    let extra = dependency
+        .map(|dependency| {
+            manifest
+                .unit
+                .iter()
+                .find(|unit| unit.name == dependency && unit.scope == Scope::User)
+                .and_then(|unit| unit.installed_service_unit())
+                .ok_or("dependency service missing from deployment manifest")
+        })
+        .transpose()?;
+    for file in extra.iter().chain(&family.files) {
+        let (_, source) = sources
             .iter()
             .find(|(name, _)| name == file)
             .ok_or("unit source missing")?;
@@ -58,19 +74,19 @@ fn configure(home: &Path, mode: Mode, rows: &mut Vec<String>) -> Result<(), Stri
             platforms: Vec::new(),
             architectures: Vec::new(),
             explicit: true,
-            component: COMPONENT.into(),
+            component: component.into(),
             target,
             format: "text".into(),
             content: (*source).into(),
             artifact: None,
         };
         let result = apply(home, &home.join(&entry.target), &entry, mode)?;
-        rows.push(format!("{COMPONENT} {} {result}", entry.target));
+        rows.push(format!("{component} {} {result}", entry.target));
     }
     let timer = family.installed_enable_unit()?;
     if mode == Mode::Check {
         if !systemctl(&["is-enabled", "--quiet", timer])? {
-            rows.push(format!("{COMPONENT} {timer} drift"));
+            rows.push(format!("{component} {timer} drift"));
         }
     } else if mode == Mode::Apply {
         let service = family

@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 use std::{cell::Cell, collections::BTreeMap};
 
 pub(in super::super) const AUTHORITY: &str = "_native_named_close_authority";
+pub(in super::super) const POLICY: &str = "_native_named_merge_only";
 
 pub(in super::super) struct NamedPage<'a> {
     pub key: &'a str,
@@ -20,6 +21,9 @@ impl NamedPage<'_> {
         let rows = py.module("builtins")?.method("list", &[])?;
         let unchanged = &row.decode_json::<Value>()? == self.expected;
         self.changed.set(!unchanged);
+        if unchanged && self.decision.is_some() {
+            view.set(POLICY, &py.text(self.key)?)?;
+        }
         if unchanged {
             rows.method("append", &[&row])?;
         }

@@ -4,6 +4,15 @@
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
+#[cfg(unix)]
+#[path = "feeder_transport/backoff.rs"]
+mod feeder_backoff;
+#[cfg(unix)]
+#[allow(dead_code)]
+mod feeder_safety_support;
+#[cfg(target_os = "linux")]
+use feeder_safety_support::checkout;
+
 use plangraph_cli::feeder::*;
 use serde_json::{json, Value};
 use std::io::Write;
@@ -85,7 +94,7 @@ fn feeder_unit_keeps_asynchronous_children_after_oneshot_exit() {
     assert!(unit.contains("feed --once"));
 }
 
-/// The scheduled shadow and its approved live cutover name their distinct commands.
+/// The scheduled shadow and rollout guide enforce the same dry-only command rule.
 #[test]
 fn scheduled_shadow_has_a_documented_live_cutover() {
     let service = include_str!("../../../deploy/systemd/pg-feeder.service");
@@ -99,11 +108,11 @@ fn scheduled_shadow_has_a_documented_live_cutover() {
     assert!(service
         .lines()
         .any(|line| line == "After=network-online.target"));
-    assert!(guide.contains("## Switching a feeder from shadow to live"));
-    assert!(
-        guide.contains("ExecStart=\nExecStart=%h/.local/bin/plangraph feed --once --live-facts")
-    );
-    assert!(guide.contains("After a healthy readback and rollout approval"));
+    assert!(guide.contains("## Feeder dry-only hold"));
+    assert!(guide.contains("plangraph feed --once --dry-run --record-shadow --live-facts"));
+    assert!(guide.contains("production_dry_only"));
+    assert!(guide.contains("Enabling live launch requires a separate approved release."));
+    assert!(!guide.contains("ExecStart=%h/.local/bin/plangraph feed --once --live-facts"));
 }
 
 #[test]
@@ -166,23 +175,16 @@ fn unit_timeout_leaves_room_after_the_tick_deadline() {
 fn readback_surfaces_the_live_windows_probe_and_principal_without_writes() {
     use pg_worker_core::executable_test_support::write_private_executable;
     use std::{fs, process::Command};
-    let d = tempfile::tempdir().unwrap();
+    let d = checkout::checkout_with_cards(&[("AAA-1", "src/a.rs")]);
     let at = |name: &str| d.path().join(name);
     let state = at(".local/state/plangraph/feeder");
-    for dir in ["bin", "docs/specs", ".config/plangraph"] {
-        fs::create_dir_all(at(dir)).unwrap();
-    }
+    fs::create_dir_all(at(".config/plangraph")).unwrap();
     fs::create_dir_all(&state).unwrap();
     fs::write(at(".config/plangraph/feeder.off"), "").unwrap();
     fs::write(at("token"), "fixture-token").unwrap();
     fs::write(at("rules.md"), "fixture rules").unwrap();
     fs::write(at("policy.toml"),
         "ram_per_run_bytes = 1\nram_floor_bytes = 0\nwindows_ram_floor_bytes = 0\ndisk_floor_bytes = 1\ncpu_pressure_max_percent = 100").unwrap();
-    fs::write(
-        at("docs/specs/AAA-1.card.yaml"),
-        r#"{"cards":{"AAA-1":{"write_set":["src/a.rs"]}}}"#,
-    )
-    .unwrap();
     let script = |name: &str, body: &str| {
         write_private_executable(at(&format!("bin/{name}")), format!("#!/bin/sh\n{body}"));
     };
@@ -191,7 +193,13 @@ fn readback_surfaces_the_live_windows_probe_and_principal_without_writes() {
         r#"
 case "$*" in
   *ready*) printf '{"items":[{"key":"plangraph:AAA-1","state":"open"}]}' ;;
+  *snapshot*) printf '{"items":[{"key":"plangraph:AAA-1","state":"open"}]}' ;;
   *attempts*) printf '[]' ;;
+  *feeder_backoff*)
+    case "$*" in
+      *--data*) printf 'unexpected keeper write' >> "$HOME/unexpected"; exit 1 ;;
+      *) printf '{"limits":{},"items":{}}' ;;
+    esac ;;
   *whoami*) printf '{"name":"fixture","role":"%s"}' "$FIXTURE_ROLE" ;;
   *) printf 'unexpected keeper request' >> "$HOME/unexpected"; exit 1 ;;
 esac
@@ -278,7 +286,8 @@ esac
                 "would_spawn"
             } else {
                 "refused"
-            }
+            },
+            "{row}"
         );
         let reasons = row["refusals"].as_array().unwrap();
         assert_eq!(

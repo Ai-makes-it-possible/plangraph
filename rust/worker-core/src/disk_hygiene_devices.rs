@@ -146,7 +146,7 @@ impl Layout<'_> {
             };
             let mut limits = limits.for_filesystem(space.total);
             if let Some(resume) = held_floors.get(&id) {
-                limits.cleanup_free_bytes = limits.cleanup_free_bytes.max(*resume);
+                limits = limits.held_until(*resume, space.total);
             }
             let mut device = Device::new(id, root, Some(space.free), limits);
             if let Some(row) = mount {

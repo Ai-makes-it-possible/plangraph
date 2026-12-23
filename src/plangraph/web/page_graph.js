@@ -118,7 +118,7 @@
         var pKeys = ph.keys || [];
         var phMatch = !filtering || pKeys.some(function (k) { return matches(vm.items.get(k)); });
         if (matchMode === "hide" && filtering && !phMatch) return;
-        var phLabel = ph.name + " ▾ " + ph.total + " task" + (ph.total === 1 ? "" : "s") + " · " + ph.done + " done";
+        var phLabel = (ph.name || "No phase") + " ▾ " + ph.total + " task" + (ph.total === 1 ? "" : "s") + " · " + ph.done + " done";
 
         if (isPhCol) {
           putNode({
@@ -157,7 +157,7 @@
           if (it.kind === "gate") cls.push("gate-node");
           if (it.kind === "goal") cls.push("goal-node");
           if (it.operator) cls.push("operator-node");
-          if (it.wait) cls.push("wait-" + it.wait);   // D-677
+          if (it.wait) cls.push("wait-" + it.wait);
           if (it.critical) cls.push("critical-node");
           if (it.display) cls.push("state-" + it.display);
           if (filtering && !m) cls.push("dim");

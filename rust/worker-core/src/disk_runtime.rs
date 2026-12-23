@@ -84,9 +84,7 @@ pub struct DiskSpace {
 
 impl DiskSpace {
     pub fn meets_floor(self, min_bytes: u64, min_percent: u8) -> bool {
-        self.total > 0
-            && self.free >= min_bytes
-            && u128::from(self.free) * 100 >= u128::from(self.total) * u128::from(min_percent)
+        self.total > 0 && self.free >= self.required_free(min_bytes, min_percent)
     }
 }
 

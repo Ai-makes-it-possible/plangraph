@@ -15,6 +15,7 @@ mod daemon;
 pub(crate) mod deploy_scan;
 pub(crate) mod named;
 mod refresh;
+pub mod undeployed;
 
 use refresh::refresh_index;
 
@@ -519,6 +520,11 @@ pub fn run_once(env: &Env, project: Option<&str>) -> Result<Outcome, String> {
 /// `merge-close [--count | --repos | --deploy-status] [--project NAME]`.
 /// The flags only report counts, repositories, or unproven deployments.
 pub fn run(env: &Env, args: &[String]) -> i32 {
+    if let [first, rest @ ..] = args {
+        if first == "--undeployed" {
+            return undeployed::run(env, rest);
+        }
+    }
     if args
         .iter()
         .any(|arg| matches!(arg.as_str(), "--key" | "--apply" | "--decision"))
@@ -607,7 +613,7 @@ pub fn run(env: &Env, args: &[String]) -> i32 {
 
 fn usage() -> i32 {
     eprintln!(
-        "usage: plangraph merge-close [--count | --repos | --deploy-status] [--project NAME] | merge-close --scheduled --state PATH [--continue] [--project NAME] | merge-close (--dry-run | --apply) --key KEY [--key KEY] [--decision D-NNNN]"
+        "usage: plangraph merge-close [--count | --repos | --deploy-status] [--project NAME] | merge-close --scheduled --state PATH [--continue] [--project NAME] | merge-close (--dry-run | --apply) --key KEY [--key KEY] [--decision D-NNNN] | merge-close --undeployed --json [--project NAME] [--host NAME] [--unit NAME]"
     );
     2
 }

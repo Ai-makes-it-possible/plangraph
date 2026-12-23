@@ -171,9 +171,7 @@ Hygiene resolves `PLANGRAPH_CARGO_TARGET_DIR` with the same home expansion and
 absolute-path rules as `host_ready.shared_cargo_target`, defaulting to
 `~/.cache/plangraph/cargo-target`; it also checks `~/.cache/pg-target-po`.
 Its alarm triggers at 75% used or under 5 GiB free. Cleanup starts at 80% used
-or under 10 GB (decimal) free.
-On a filesystem below 64 GB neither built-in byte figure counts for more than a
-tenth of its size.
+or under 10 GB (decimal) free. On a filesystem smaller than twice such a limit, the limit is half its size. A held filesystem is cleaned up to the resume mark of admission, or to half its size when it is not larger than that mark; the higher of the ordinary cleaning limit and this mark counts. On a filesystem below 64 GB neither built-in byte figure counts for more than a tenth of its size.
 `pg-disk-hygiene` checks ignored `target` and `node_modules` roots and nested
 `__pycache__` and `.pytest_cache` directories in eligible idle worktrees.
 Tracked cache files and protection records
@@ -326,7 +324,7 @@ for `/` and `/tmp` before and after.
 A leased Cargo command samples the pool's busy slots at launch. Each gets the
 effective CPU count divided by the busy slots, with a floor of two for both
 `CARGO_BUILD_JOBS` and `RUST_TEST_THREADS`. Explicit environment values win.
-On Linux the build runs at niceness 10 or lower scheduling priority.
+The build runs at [build priority](run-priority.md): nice 15 and I/O best-effort level 7 on Linux.
 
 Native writer admission resolves on the receiving host. It looks up the local
 registry's `self` entry and reads that host's build drives from
