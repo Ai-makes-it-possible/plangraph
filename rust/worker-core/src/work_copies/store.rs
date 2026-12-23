@@ -168,7 +168,12 @@ impl Registry {
         lock(&mut tx, host)?;
         let mut row = get(&mut tx, host, path)?
             .filter(|row| row.present && matches!(row.state, CopyState::Ended | CopyState::Merged))
-            .ok_or_else(|| io::Error::other("checkout is no longer eligible for cleanup"))?;
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "checkout is no longer eligible for cleanup",
+                )
+            })?;
         let result = operation(&row)?;
         row.present = false;
         row.size_bytes = 0;

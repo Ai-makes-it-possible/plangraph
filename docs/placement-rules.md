@@ -448,6 +448,9 @@ See [lane lifetime](lane-lifetime.md).
 A start reads the size of a Cargo target from the stored measurement of the disk
 hygiene pass and never walks the tree; see
 [Cargo target size](operations/spawner-disk-admission.md#cargo-target-size).
+A hard stop (`hygiene_watchdog` in `pg-worker-core`) ends a hygiene pass that its systemd unit
+started with deletion enabled and that runs past its time. The stored report then stays that of
+the last complete pass, unless the stop came while this pass was already writing its own.
 
 ## Home folders
 

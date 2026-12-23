@@ -49,6 +49,7 @@ pub fn reap_disposable(
     end: Instant,
     apply: bool,
     can_remove: impl Fn(&Path) -> io::Result<bool>,
+    unlink: &dyn Fn() -> bool,
     mut reclaimed: impl FnMut(&Path, u64),
 ) -> io::Result<Report> {
     let empty = || Report {
@@ -59,6 +60,9 @@ pub fn reap_disposable(
         return Ok(empty());
     };
     let host = local_host()?;
+    if apply {
+        record_removals(&mut registry, &host)?;
+    }
     let roots: Vec<_> = work_disks::configured_roots()
         .filter_map(|root| root.canonicalize().ok())
         .map(|root| git_worktree_path(&root))
@@ -69,7 +73,7 @@ pub fn reap_disposable(
     let rows = registry.local_copies(&host)?;
     let remove = |row: &WorkCopy| {
         let bytes = registry.reap_ended(&host, &row.path, |fresh| {
-            remove_disposable(fresh, &roots, state, end, &can_remove)?;
+            remove_disposable(fresh, &roots, state, end, &can_remove, unlink)?;
             Ok(fresh.size_bytes)
         })?;
         reclaimed(&row.path, bytes);
@@ -87,6 +91,42 @@ pub fn reap_disposable(
         ));
     }
     Ok(report)
+}
+
+/// An ended checkout that is gone while the directory that held it still stands: its removal
+/// was done and not recorded. A drive that is not mounted has no such directory.
+fn removal_unrecorded(row: &WorkCopy) -> bool {
+    row.present
+        && matches!(row.state, CopyState::Ended | CopyState::Merged)
+        && row
+            .path
+            .symlink_metadata()
+            .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+        && row.path.parent().is_some_and(Path::is_dir)
+}
+
+/// Record the removals that a process stopped between the delete and its commit left out.
+fn record_removals(registry: &mut Registry, host: &str) -> io::Result<()> {
+    for row in registry.local_copies(host)? {
+        if removal_unrecorded(&row) {
+            // Asked again under the lock: a new checkout can stand at the path by now.
+            let recorded = registry.reap_ended(host, &row.path, |fresh| {
+                let gone = removal_unrecorded(fresh);
+                gone.then_some(()).ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::NotFound, "a checkout stands there again")
+                })
+            });
+            match recorded {
+                // The row changed before the lock: its new holder keeps it.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => eprintln!(
+                    "work-copy removal of {} not recorded: {error}",
+                    row.path.display()
+                ),
+                other => other?,
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Report planned removals or execute them through the locked registry operation.
@@ -111,7 +151,7 @@ fn reap_candidates(
                 .push("work-copy reaper budget exhausted".into());
             break;
         }
-        let result = verify_disposable(row, roots).and_then(|()| {
+        let result = verify_disposable_until(row, roots, Some(end)).and_then(|()| {
             if let Some(remove) = &mut remove {
                 let bytes = remove(row)?;
                 report.freed_bytes = report.freed_bytes.saturating_add(bytes);
@@ -136,16 +176,24 @@ fn reap_candidates(
                     bytes,
                 ));
             }
-            Err(error) => report
-                .skipped
-                .push(format!("{}: {error}", row.path.display())),
+            Err(error) => report.skip_failed(&row.path, "", &error),
         }
     }
     report
 }
 
-/// Require a terminal managed clone with no unique commits or working changes.
+/// [`verify_disposable_until`] outside a stage.
+#[cfg(test)]
 fn verify_disposable(row: &WorkCopy, roots: &[PathBuf]) -> io::Result<()> {
+    verify_disposable_until(row, roots, None)
+}
+
+/// Require a terminal managed clone with no unique commits or working changes.
+fn verify_disposable_until(
+    row: &WorkCopy,
+    roots: &[PathBuf],
+    end: Option<Instant>,
+) -> io::Result<()> {
     if row.state == CopyState::Live {
         return Err(io::Error::other("checkout is still live"));
     }
@@ -173,7 +221,7 @@ fn verify_disposable(row: &WorkCopy, roots: &[PathBuf]) -> io::Result<()> {
     if git_worktree_path(&repo.canonicalize()?) == canonical {
         return Err(io::Error::other("checkout is the source repository"));
     }
-    cleanup_policy::Policy::load()?.check(path, Some(repo))?;
+    cleanup_policy::Policy::load()?.check_until(path, Some(repo), end)?;
     #[cfg(target_os = "linux")]
     crate::reap_journal::check_mounts(path)?;
     match row.creation_head.as_deref() {
@@ -280,11 +328,15 @@ fn source_retains_refs(repo: &Path, clone: &Path, base: &str) -> io::Result<bool
     .is_ok_and(|commits| commits.is_empty()))
 }
 
-/// Remove a clone owned by this operation.
-pub(super) fn delete_clone(path: &Path) -> io::Result<()> {
+/// Remove a clone owned by this operation; a stage deadline bounds its last read.
+pub(super) fn delete_clone(
+    path: &Path,
+    end: Option<Instant>,
+    unlink: &dyn Fn() -> bool,
+) -> io::Result<()> {
     #[cfg(windows)]
-    super::restore_managed_cache_acl(path)?;
-    fs::remove_dir_all(path)
+    super::windows_acl::restore_managed_cache_acl_until(path, end)?;
+    cleanup_policy::last_step(end, unlink, || fs::remove_dir_all(path))
 }
 
 /// Recheck the locked registry row, then apply the journaled cleanup.
@@ -294,20 +346,22 @@ fn remove_disposable(
     state: Option<&Path>,
     end: Instant,
     can_remove: impl FnOnce(&Path) -> io::Result<bool>,
+    unlink: &dyn Fn() -> bool,
 ) -> io::Result<()> {
-    verify_disposable(row, roots)?;
+    verify_disposable_until(row, roots, Some(end))?;
     check_removal_evidence(&row.path, end, can_remove)?;
-    cleanup_policy::remove(
+    cleanup_policy::remove_until(
         &row.path,
         row.repository.as_deref(),
         state,
         "ended-disposable-work-copy",
+        Some(end),
         || {
-            verify_disposable(row, roots)?;
+            verify_disposable_until(row, roots, Some(end))?;
             if Instant::now() >= end {
                 return Err(io::Error::other("cleanup budget protects checkout"));
             }
-            delete_clone(&row.path)
+            delete_clone(&row.path, Some(end), unlink)
         },
     )
 }

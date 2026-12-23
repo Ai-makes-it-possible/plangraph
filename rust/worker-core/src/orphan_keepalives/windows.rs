@@ -202,7 +202,8 @@ pub fn checkout_in_use(path: &Path, end: Instant) -> io::Result<bool> {
     let mut incomplete = false;
     for pid in processes(|entry| (entry.th32ProcessID != 0).then_some(entry.th32ProcessID))? {
         if Instant::now() >= end {
-            return Err(io::Error::other(
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
                 "Windows process inventory exceeded its deadline",
             ));
         }
