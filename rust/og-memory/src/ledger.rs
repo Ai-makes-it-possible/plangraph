@@ -14,6 +14,10 @@ pub(super) fn reason(error: &Error) -> Error {
         Error::InvalidScope => Error::InvalidScope,
         Error::Unknown => Error::Unknown,
         Error::Unverified => Error::Unverified,
+        Error::UnflaggedCopy { slug, cause } => Error::UnflaggedCopy {
+            slug: slug.clone(),
+            cause: Box::new(reason(cause)),
+        },
         Error::PartialPublication { commit, cause } => Error::PartialPublication {
             commit: commit.clone(),
             cause: Box::new(reason(cause)),
@@ -46,6 +50,10 @@ mod tests {
             Error::InvalidScope,
             Error::PartialPublication {
                 commit: "opaque-record-commit".into(),
+                cause: Box::new(Error::Conflict),
+            },
+            Error::UnflaggedCopy {
+                slug: "a-rev-abcdefgh".into(),
                 cause: Box::new(Error::Conflict),
             },
         ] {

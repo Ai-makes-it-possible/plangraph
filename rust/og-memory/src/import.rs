@@ -2,7 +2,7 @@
 //! writer (`Memory::remember`). Every input ends verified, duplicate or
 //! retained-blocked with a reason; originals are only read, never changed.
 use crate::{
-    io::{replaced, Memory, Snapshot, Transport},
+    io::{refuse_old_rows, replaced, Error, Memory, Snapshot, Transport},
     memory_file, validate, Capabilities, Envelope, Refusal, Source,
 };
 use serde::Serialize;
@@ -210,9 +210,9 @@ fn held(snapshot: &Snapshot, e: &Envelope) -> Option<Held> {
             return Some(Held::Conflicting);
         }
     }
-    // A row without an actor has no writer to wait for.
+    // No writer will finish an old row (version 0), so nobody waits for it.
     at_slug()
-        .any(|f| f.unfinished() && !f.envelope.actor.is_empty() && f.envelope.actor != e.actor)
+        .any(|f| f.unfinished() && f.envelope.version != 0 && f.envelope.actor != e.actor)
         .then_some(Held::Waiting)
 }
 
@@ -254,6 +254,10 @@ pub fn apply<T: Transport>(
                 return left(&file, &e, why);
             }
             if dry_run {
+                if let Err(refusal) = refuse_old_rows(snapshot, &e) {
+                    let reason = format!("{:?}", Error::Refused(refusal));
+                    return Entry::of(&file, &e, Status::Blocked).with_reason(reason);
+                }
                 return Entry {
                     supersedes: replaced(snapshot, &e).is_some(),
                     ..Entry::of(&file, &e, Status::WouldWrite)

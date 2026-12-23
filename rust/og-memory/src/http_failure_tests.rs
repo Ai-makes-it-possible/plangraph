@@ -7,6 +7,7 @@ use crate::{
 };
 use serde_json::{json, Value};
 use std::{
+    collections::BTreeMap,
     io::Write,
     net::{TcpListener, TcpStream},
     os::unix::fs::OpenOptionsExt,
@@ -28,6 +29,8 @@ type Change = Box<dyn FnOnce(&mut Graph) + Send>;
 struct Graph {
     records: Vec<Value>,
     states: Vec<Value>,
+    /// The records at each published commit, for a historical snapshot.
+    past: BTreeMap<String, Vec<Value>>,
     commit: u32,
     answer: Option<(&'static str, u16, &'static str)>,
     skip: usize,
@@ -49,6 +52,7 @@ impl Graph {
         table.retain(|r| (&r["slug"], &r["kind"]) != (&row["slug"], &row["kind"]));
         table.push(row);
         self.commit += 1;
+        self.past.insert(self.head(), self.records.clone());
     }
     fn reply(&mut self, headers: &str, request: &Value) -> (u16, String) {
         let query = request["query"].as_str().unwrap();
@@ -75,10 +79,13 @@ impl Graph {
             return (200, json!({"graph_commit_id": head}).to_string());
         }
         if query.contains("memoryRecall") {
-            let rows = if query.contains("memoryRecallRecords") {
-                &self.records
+            let rows = if !query.contains("memoryRecallRecords") {
+                self.states.clone()
+            } else if request["snapshot"] == json!(head) {
+                self.records.clone()
             } else {
-                &self.states
+                let at = request["snapshot"].as_str().unwrap();
+                self.past.get(at).cloned().unwrap_or_default()
             };
             return (
                 200,

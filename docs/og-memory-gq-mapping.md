@@ -68,12 +68,15 @@ return every other fact. Every write still sees it with its owner and content:
 an import by another actor is `AwaitingUnfinishedRecord`, looked at again on
 every scan without using a retry, and other content at its key first keeps it
 as history, as for a saved fact. A row without state that also lacks a nullable
-V1 column is unfinished too; it has no version any write accepts, so a write at
-its kind and slug is refused and the row is never replaced. An identical remember finishes
+V1 column is unfinished too. Such a row is read and never written over: a write
+whose record or revision copy would land on it ends with
+`Refused(UnsupportedVersion)` before anything is written, a dry run included. No
+import waits for its writer. An identical remember finishes
 it. If that insert answers `commit: null` and the record reads back unchanged,
 the state is written with the commit it was read at as `graph_commit_id`,
-`created_at` and `graph_manifest_version` 0 and `record_unchanged: true`. A state
-that already holds a receipt for the unchanged record keeps it (a restore).
+`created_at` and `graph_manifest_version` 0 and `record_unchanged: true`. A receipt
+that the state already holds is kept only when the record read at the commit it
+names is the same (a restore).
 A state without a record, a duplicate row or an unreadable saved record still
 fails the whole project read. One HTTP answer is bounded at 64 MiB, the bound of
 the outage copy.
@@ -97,7 +100,9 @@ state is flagged superseded. Every step reads back; an interrupted run repeats
 without duplicates. Each of these writes carries the graph commit of the reading
 it was decided on, the owner check of an import included; after a write or a
 412 the decision starts again from a fresh reading, at most three times on 412,
-then `Conflict`. The state half of one publication is not replayed. Recall
+then `Conflict`. The state half of one publication is not replayed. A revision
+copy is flagged before anything else is decided; a call that cannot flag it fails
+with `UnflaggedCopy`, the copy's slug and the cause. Recall
 returns current facts; `--history true` adds the
 superseded ones. Code: `rust/og-memory/src/supersede.rs`.
 ## Claude auto-memory import and scan

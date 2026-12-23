@@ -96,10 +96,11 @@ fn transport_without_supersede_refuses_the_update_and_keeps_the_current_fact() {
     let mut m = Memory::new(NoSupersede(MockTransport::default()));
     m.remember(&e.project, &e, &c).unwrap();
     let next = second_version(&e);
-    assert_eq!(
-        m.remember(&next.project, &next, &c),
-        Err(Error::Unavailable)
-    );
+    let unflagged = Error::UnflaggedCopy {
+        slug: super::revision_slug(&e),
+        cause: Box::new(Error::Unavailable),
+    };
+    assert_eq!(m.remember(&next.project, &next, &c), Err(unflagged));
     let recall = m.recall("global").unwrap();
     assert!(recall.saved.iter().any(|f| f.content == e.content));
     assert!(recall.saved.iter().all(|f| f.content != next.content));

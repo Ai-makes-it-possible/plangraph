@@ -71,7 +71,7 @@ impl Http {
                 self.note("write-record", "commit-null");
                 return Err(Error::Unknown);
             }
-            let kept = self.stored_receipt(e, expected)?;
+            let kept = self.stored_receipt(e, &params, expected)?;
             (
                 expected,
                 kept.unwrap_or_else(|| unchanged_receipt(expected)),
@@ -108,21 +108,31 @@ impl Http {
                 .all(|(key, value)| matches[0].get(key) == Some(value)))
     }
 
-    /// The publication receipt this record's state already holds; it is kept.
-    fn stored_receipt(&self, e: &Envelope, commit: &str) -> Result<Option<String>, Error> {
+    /// The receipt this record's state already holds, kept only when the record
+    /// at the commit it names is exactly this one, not an earlier version.
+    fn stored_receipt(
+        &self,
+        e: &Envelope,
+        params: &Value,
+        commit: &str,
+    ) -> Result<Option<String>, Error> {
         let states = self.post_snapshot("verify-record", recall::STATES, &e.project, commit)?;
-        self.pinned_rows("verify-record", &states, commit)?
+        let Some(state) = self
+            .pinned_rows("verify-record", &states, commit)?
             .iter()
             .find(|s| s["project"] == e.project && s["kind"] == e.kind && s["slug"] == e.slug)
-            .map(|state| {
-                recall::stored_state(state)
-                    .map(|(receipt, _)| receipt)
-                    .map_err(|why| {
-                        self.note("verify-record", why);
-                        Error::Unverified
-                    })
-            })
-            .transpose()
+        else {
+            return Ok(None);
+        };
+        let (receipt, _) = recall::stored_state(state).map_err(|why| {
+            self.note("verify-record", why);
+            Error::Unverified
+        })?;
+        let published: Value = serde_json::from_str(&receipt).map_err(|_| Error::Unverified)?;
+        let published = published["graph_commit_id"]
+            .as_str()
+            .ok_or(Error::Unverified)?;
+        Ok(self.record_is(e, params, published)?.then_some(receipt))
     }
 
     /// Write the record's saved state at the commit it was verified at, and read it back.
