@@ -113,11 +113,14 @@ export function useView({ sceneKey, open, nodes, selected, address, readable, fl
       const turned = same.filter((n) => boxes.some((m) => m.id === n.id && (m.type !== n.type || m.data.unfolded !== n.data.unfolded)))
       const closed = turned.filter((n) => n.type === "area")
       const seenNow = (n: CanvasNode) => onScreen(n.rect, from, size)
-      const anchor = turned.find((n) => n.id === due?.fold) ?? turned.find(seenNow) ?? closed[0] ?? same.find(seenNow) ?? same[0]
+      const chosen = same.find((n) => n.id === latest.current.selected && seenNow(n))
+      const anchor = turned.find((n) => n.id === due?.fold) ?? chosen ?? turned.find(seenNow) ?? closed[0] ?? same.find(seenNow) ?? same[0]
       if (!anchor) return whole(boxes, size)
       const now = boxes.find((n) => n.id === anchor.id)!
       const view = { zoom: from.zoom, x: from.x + (anchor.rect.x - now.rect.x) * from.zoom, y: from.y + (anchor.rect.y - now.rect.y) * from.zoom }
-      if (!due) return view
+      /** `to`, or all of the picture where nothing of it would be seen there. */
+      const filled = (to: View) => (boxes.some((n) => onScreen(n.rect, to, size)) ? to : whole(boxes, size))
+      if (!due) return filled(view)
       const line = boxes.find((n) => n.id === due.fold)
       if (line?.data.unfolded) {
         const area = areaOf(boxes, line)
@@ -126,13 +129,13 @@ export function useView({ sceneKey, open, nodes, selected, address, readable, fl
       }
       const added = (n: CanvasNode) => !was.nodes.some((m) => m.id === n.id && m.type === n.type)
       const area = line ? undefined : lastOpened(boxes.filter((n) => n.type === "area" && added(n)))
-      if (area) return opening(boxes, area, size)
       // While the panel of the chosen card still takes its place, the selection brings it into view.
       const card = line || revealing.current ? undefined : boxes.find((n) => n.id === latest.current.selected && added(n))
+      // A card chosen later goes before an opening that it is no part of.
+      if (area && (!card || inside(card.rect, area.rect))) return opening(boxes, area, size)
       if (card) return revealIn(view, card.rect, areaOf(boxes, card), size)
       // What was closed is brought back where the reader was far inside it.
-      const seen = closed.includes(anchor) ? reveal(view, now.rect, size) : view
-      return boxes.some((n) => onScreen(n.rect, seen, size)) ? seen : whole(boxes, size)
+      return filled(closed.includes(anchor) ? reveal(view, now.rect, size) : view)
     },
     [floor, whole, opening, current],
   )
