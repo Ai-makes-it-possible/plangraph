@@ -1,2 +1,2 @@
-- **WEB-QUESTIONS-TASKS-WITH-GUIDES:** A task that waits for nothing stands in the list of the page Questions and counts in the menu; "Questions" and "Tasks" are two filters of that list.
-- **WEB-QUESTIONS-TASKS-WITH-GUIDES:** A task reads as a guide with numbered steps, a copy button at each command, its time and how one sees that it worked; a task without steps says that it has no guide yet.
+- **WEB-QUESTIONS-TASKS-WITH-GUIDES:** A task with a guide that waits for nothing stands in the list of the page Questions and counts in the menu; "Questions" and "Tasks" are two filters of that list.
+- **WEB-QUESTIONS-TASKS-WITH-GUIDES:** A task reads as a guide with numbered steps, a copy button at each command, its time and how one sees that it worked; a task without steps stands in a closed group of its own and says that it has no guide yet.

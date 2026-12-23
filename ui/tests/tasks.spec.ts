@@ -1,5 +1,5 @@
 /** Tasks on the page Questions: what can be done now, with its guide. */
-import type { Page } from "@playwright/test"
+import type { Locator, Page } from "@playwright/test"
 import { item, plan } from "./support/fixtures.ts"
 import { Stub } from "./support/owner.ts"
 import { expect, noSidewaysOverflow, test, touchTargets } from "./support/test.ts"
@@ -51,23 +51,43 @@ const rows = (page: Page) => page.getByRole("list", { name: "Waiting for your an
 const keys = (page: Page) => rows(page).evaluateAll((all) => all.map((row) => row.getAttribute("data-key")).sort())
 const show = (page: Page, name: string) => page.getByRole("group", { name: "Show" }).getByRole("button", { name: new RegExp(`^${name}`) })
 const badge = (page: Page) => page.getByTestId("question-count").filter({ visible: true })
+const unguided = (page: Page) => page.getByRole("button", { name: /^Tasks without a guide yet/ })
+const bare = (page: Page) => page.getByRole("list", { name: "Tasks without a guide yet" }).getByTestId("question")
 
 test("questions and tasks are two filters of one list, and the menu counts what can be done now", async ({ app, page }) => {
   await app.open("#/questions")
-  await expect(badge(page)).toHaveText("3")
-  await expect(page.getByTestId("waiting-count")).toHaveText("1 question and 2 tasks wait for you")
-  await expect(page.getByRole("group", { name: "Show" }).getByRole("button")).toHaveText(["All 3", "Questions 1", "Tasks 2"])
-  expect(await keys(page)).toEqual(["harbour:T-BARE", "harbour:T-GUIDE", "orchard:Q-PICK"])
-  await expect(rows(page).filter({ hasText: "Fit the new gate key" }).getByTestId("no-guide")).toHaveText(NO_GUIDE)
-  await expect(rows(page).filter({ hasText: "Set the tide clock" }).getByTestId("no-guide")).toHaveCount(0)
+  await expect(badge(page)).toHaveText("2")
+  await expect(page.getByTestId("waiting-count")).toHaveText("1 question and 1 task wait for you")
+  await expect(page.getByTestId("unguided-count")).toHaveText("1 more task has no guide yet")
+  await expect(page.getByRole("group", { name: "Show" }).getByRole("button")).toHaveText(["All 2", "Questions 1", "Tasks 1"])
+  await expect(page.getByRole("group", { name: "Project" }).getByRole("button")).toHaveText([/^harbour\s*1$/, /^orchard\s*1$/])
+  expect(await keys(page)).toEqual(["harbour:T-GUIDE", "orchard:Q-PICK"])
+  await expect(page.getByTestId("no-guide")).toHaveCount(0)
+  await expect(unguided(page)).toHaveAttribute("aria-expanded", "false")
+  const top = async (of: Locator) => (await of.boundingBox())!.y
+  const list = page.getByRole("list", { name: "Waiting for your answer" })
+  expect(await top(unguided(page))).toBeGreaterThan(await top(list))
+  expect(await top(page.getByRole("button", { name: /^Yours later/ }))).toBeGreaterThan(await top(unguided(page)))
+  await unguided(page).press("Enter")
+  await expect(bare(page)).toHaveCount(1)
+  await expect(bare(page).getByTestId("no-guide")).toHaveText(NO_GUIDE)
 
   await show(page, "Tasks").click()
   await expect(show(page, "Tasks")).toHaveAttribute("aria-pressed", "true")
-  expect(await keys(page)).toEqual(["harbour:T-BARE", "harbour:T-GUIDE"])
-  await expect(badge(page)).toHaveText("3")
+  expect(await keys(page)).toEqual(["harbour:T-GUIDE"])
+  await expect(bare(page)).toHaveCount(1)
+  await expect(badge(page)).toHaveText("2")
   await show(page, "Questions").press("Enter")
   expect(await keys(page)).toEqual(["orchard:Q-PICK"])
+  await expect(unguided(page)).toHaveCount(0)
   await show(page, "All").click()
+  const orchard = page.getByRole("group", { name: "Project" }).getByRole("button", { name: /^orchard/ })
+  await orchard.click()
+  await expect(unguided(page)).toHaveCount(0)
+  await orchard.click()
+  await bare(page).getByRole("link").click()
+  await page.getByRole("link", { name: "All questions" }).click()
+  await expect(bare(page).getByRole("link")).toBeFocused()
 
   await page.getByRole("button", { name: /^Yours later/ }).click()
   const later = page.getByRole("list", { name: "Yours later" }).getByTestId("question")
@@ -115,8 +135,35 @@ test("a task without a guide says so and still takes words", async ({ app, page 
   await app.open("#/questions/harbour:T-BARE")
   await expect(page.getByTestId("no-guide")).toHaveText(NO_GUIDE)
   await expect(page.getByTestId("unsaid")).toHaveCount(0)
+  await expect(badge(page)).toHaveText("2")
   await page.getByLabel("In your own words").fill("done on Monday")
   await page.getByRole("button", { name: "Save answer" }).click()
   await expect(page.getByTestId("your-answer")).toHaveText("Your answer: done on Monday")
   await expect(badge(page)).toHaveText("2")
+  await app.open("#/questions")
+  await expect(unguided(page)).toHaveCount(0)
+  await expect(page.getByTestId("unguided-count")).toHaveCount(0)
+  await expect(page.getByRole("list", { name: "Answered" }).getByTestId("question")).toHaveCount(1)
+})
+
+test("with only tasks without a guide nothing waits, and no box stands where nothing is left for it", async ({ app, page }) => {
+  const file = [
+    item("harbour", "T-BARE", "open", "OPS", [], { ...task, title: "Fit the new gate key" }),
+    item("harbour", "T-STEPS", "claimed", "OPS", ["PAINT"], { ...task, title: "Hang the sign", description: "1. Hang it. It worked when it holds.\n2. Step back." }),
+    item("harbour", "PAINT", "open", "OPS", [], { title: "Paint the sign" }),
+    item("harbour", "T-DONE", "done", "OPS", [], { ...task, operator: true, title: "Fit the lamp", description: "Fit the lamp. It worked when the lamp is lit." }),
+  ]
+  app.files = { "plan.json": plan(file), "groups.json": { schema: 1, groups: [] } }
+  service.items = structuredClone(file)
+  await app.open("#/questions")
+  await expect(page.getByText("Nothing waits for your answer. 1 task has no guide yet.")).toBeVisible()
+  await expect(badge(page)).toHaveText("0")
+  await app.open("#/questions/harbour:T-STEPS")
+  // The text is folded; the sentence stands in it and nowhere else.
+  await expect(page.getByText("It worked when it holds.")).toHaveCount(1)
+  await expect(page.getByTestId("guide-summary")).toHaveCount(0)
+  // A closed task still says the sentence that was taken out of its text.
+  await app.open("#/questions/harbour:T-DONE")
+  await expect(page.getByTestId("guide-summary")).toHaveText("It worked when the lamp is lit.")
+  await expect(page.getByTestId("question-text")).toHaveText("Fit the lamp.")
 })

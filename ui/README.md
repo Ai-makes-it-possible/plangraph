@@ -66,8 +66,9 @@ item link to its page as "your answer". A saved choice is shown in the words the
 the answer, never by the present label; an answer without stored words is shown by its option ids.
 "If you do not answer: …" stands whole in the list.
 
-The page Questions lists what can be answered or done now: questions with options and tasks that wait
-for nothing, filtered as "All", "Questions" or "Tasks" and by project. A task's text reads as a guide:
+The page Questions lists what can be answered or done now: questions with options and tasks with a
+guide that wait for nothing, filtered as "All", "Questions" or "Tasks" and by project. Tasks without a
+guide stand in a closed group below. A task's text reads as a guide:
 numbered steps, a copy button at every command, how long it takes and how one sees that it worked,
 where the text says so (`src/model/guide.ts`). "History" (`#/questions/history`) lists what was
 answered, done or cancelled, and says where the plan does not hold the answer. Every project has one

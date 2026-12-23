@@ -155,15 +155,18 @@ export function unanswered({ item, parts }: Question, readAt: number | null): { 
 }
 
 /**
- * The parts of the page: asked, answered, and the owner's but not asked. Only `waiting` is counted in
- * the menu. Whatever has a saved answer is in `answered`, or in `gone` when the plan has no item for it.
+ * The parts of the page: asked, tasks that wait but have no guide, answered, and the owner's but not asked.
+ * Only `waiting` is counted in the menu. Whatever has a saved answer is in `answered`, or in `gone` when the plan has no item for it.
  */
 export function sections(questions: Question[], answers: Keys | undefined) {
   const open = questions.filter((q) => !answers?.has(q.item.key))
   const listed = new Set(questions.map((q) => q.item.key))
+  const waits = open.filter((q) => waitsForOwner(q.item))
+  const unguided = (q: Question) => q.guide?.steps === 0
   return {
     gone: [...(answers?.keys() ?? [])].filter((key) => !listed.has(key)),
-    waiting: open.filter((q) => waitsForOwner(q.item)),
+    waiting: waits.filter((q) => !unguided(q)),
+    unguided: waits.filter(unguided),
     answered: questions.filter((q) => answers?.has(q.item.key)),
     later: open.filter((q) => !waitsForOwner(q.item)),
   }

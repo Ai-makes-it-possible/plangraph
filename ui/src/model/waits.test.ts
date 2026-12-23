@@ -56,7 +56,7 @@ describe("T6: what waits for the owner", () => {
     ["decision", true, 2, "open", "D-REC", "none", 0, 0, false, NOT],
     ["decision", true, 0, "open", "D-REC", "open", 0, 0, false, DEP],
   ] as const)("%s operator %s options %i %s %s depends %s", (kind, operator, options, state, id, depends, red, map, asked, later) => {
-    const under = row(id, state, { kind, waits_on_operator: operator, choices: choices(options), depends_on: DEPENDS[depends].map((d) => `alpha:${d}`) })
+    const under = row(id, state, { description: "1. Do it.", kind, waits_on_operator: operator, choices: choices(options), depends_on: DEPENDS[depends].map((d) => `alpha:${d}`) })
     const items = readPlan({ items: [under, ...OTHERS] }).items
     const found = sections(questionsOf(items, NOW, []), new Map())
     expect([
@@ -70,7 +70,13 @@ describe("T6: what waits for the owner", () => {
   test("an item that waits for a task is a task, whatever its kind", () => {
     const items = readPlan({ items: [row("LANE", "open", { waits_on_operator: true, wait: "task" }), row("ASK", "open", { waits_on_operator: true, wait: "answer" })] }).items
     const found = sections(questionsOf(items, NOW, []), new Map())
-    expect([found.waiting.map((q) => q.item.id), found.later.map((q) => q.item.id)]).toEqual([["LANE"], ["ASK"]])
+    expect([found.unguided.map((q) => q.item.id), found.later.map((q) => q.item.id)]).toEqual([["LANE"], ["ASK"]])
+  })
+
+  test("a task without a guide still waits on the map, and stands apart in Questions", () => {
+    const items = readPlan({ items: [row("T", "open", { kind: "operator_task", waits_on_operator: true })] }).items
+    const found = sections(questionsOf(items, NOW, []), new Map())
+    expect([projectRows(items, groups)[0]!.needs, found.waiting.length, found.unguided.map((q) => q.item.id)]).toEqual([1, 0, ["T"]])
   })
 
   test("an item with a saved answer stands under the answered ones, asked or not", () => {

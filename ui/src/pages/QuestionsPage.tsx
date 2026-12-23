@@ -50,16 +50,16 @@ interface Props {
 
 export function QuestionsPage({ questions, groups, owner, now, cameFrom, view: [view, setView] }: Props) {
   const all = sections(questions, owner.state ? savedKeys(owner.state) : undefined)
-  const listed = [...[...all.waiting, ...all.answered, ...all.later].map((q) => q.item.project), ...all.gone.map(projectIn)]
+  const listed = [...[...all.waiting, ...all.unguided, ...all.answered, ...all.later].map((q) => q.item.project), ...all.gone.map(projectIn)]
   const counts = new Map(listed.map((name) => [name, all.waiting.filter((q) => q.item.project === name && shows(view.show, q)).length]))
   const project = view.project !== null && counts.has(view.project) ? view.project : null
   const of = (name: string) => project === null || project === name
   const narrowed = (found: Question[]) => found.filter((q) => of(q.item.project) && shows(view.show, q))
   const inProject = all.waiting.filter((q) => of(q.item.project))
-  const [waiting, answered, later] = [narrowed(all.waiting), narrowed(all.answered), narrowed(all.later)]
+  const [waiting, unguided, answered, later] = [narrowed(all.waiting), narrowed(all.unguided), narrowed(all.answered), narrowed(all.later)]
+  const bare = all.unguided.length
   // What the plan no longer holds cannot be told to be a question or a task.
   const gone = view.show === "all" ? all.gone.filter((key) => of(projectIn(key))) : []
-  const [unfolded, setUnfolded] = useState(() => later.some((q) => q.item.key === cameFrom.current))
   useEffect(() => {
     if (cameFrom.current === null) return
     document.querySelector<HTMLElement>(`[data-testid="question"][data-key="${CSS.escape(cameFrom.current)}"] a`)?.focus()
@@ -85,10 +85,16 @@ export function QuestionsPage({ questions, groups, owner, now, cameFrom, view: [
           <Parts history={false} />
         </div>
         {!all.waiting.length ? (
-          <p className="mt-1 text-sm text-muted-foreground">Nothing waits for your answer.</p>
+          <p className="mt-1 text-sm text-muted-foreground">Nothing waits for your answer.{bare > 0 && ` ${plural(bare, "task has", "tasks have")} no guide yet.`}</p>
         ) : owner.state?.canWrite ? (
-          <p data-testid="waiting-count" className="mt-1 text-sm text-muted-foreground">
-            {waitingWords(all.waiting)}
+          <p className="mt-1 text-sm text-muted-foreground">
+            <span data-testid="waiting-count">{waitingWords(all.waiting)}</span>
+            {bare > 0 && (
+              <>
+                {" · "}
+                <span data-testid="unguided-count">{plural(bare, "more task has", "more tasks have")} no guide yet</span>
+              </>
+            )}
           </p>
         ) : (
           <p className="mt-1 text-sm text-muted-foreground">It is not known which questions are answered.</p>
@@ -122,22 +128,39 @@ export function QuestionsPage({ questions, groups, owner, now, cameFrom, view: [
           )}
         </section>
       )}
-      {later.length > 0 && (
-        <section className="flex flex-col gap-2">
-          <Button variant="ghost" className="h-10 gap-2 self-start" aria-expanded={unfolded} onClick={() => setUnfolded(!unfolded)}>
-            {unfolded ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />}
-            Yours later ({later.length})
-          </Button>
-          {unfolded && (
-            <ul aria-label="Yours later" className="flex flex-col gap-2">
-              {later.map((question) => (
-                <LaterRow key={question.item.key} question={question} groups={groups} />
-              ))}
-            </ul>
-          )}
-        </section>
-      )}
+      <Folded name="Tasks without a guide yet" found={unguided} cameFrom={cameFrom}>
+        {list("Tasks without a guide yet", unguided)}
+      </Folded>
+      <Folded name="Yours later" found={later} cameFrom={cameFrom}>
+        <ul aria-label="Yours later" className="flex flex-col gap-2">
+          {later.map((question) => (
+            <LaterRow key={question.item.key} question={question} groups={groups} />
+          ))}
+        </ul>
+      </Folded>
     </div>
+  )
+}
+
+interface FoldedProps {
+  name: string
+  found: Question[]
+  cameFrom: RefObject<string | null>
+  children: React.ReactNode
+}
+
+/** A closed line with its number; it stands open on the way back from one of its rows. */
+function Folded({ name, found, cameFrom, children }: FoldedProps) {
+  const [open, setOpen] = useState(() => found.some((q) => q.item.key === cameFrom.current))
+  if (!found.length) return null
+  return (
+    <section className="flex flex-col gap-2">
+      <Button variant="ghost" className="h-10 gap-2 self-start" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {open ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />}
+        {name} ({found.length})
+      </Button>
+      {open && children}
+    </section>
   )
 }
 
