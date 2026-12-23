@@ -61,6 +61,9 @@ run in parallel and merge automatically when the queue's required checks are gre
   requires no re-review of unchanged code.
 - Drop a red pull request from the queue and fix it on its own branch before requeueing.
   Keep fixes off shared branches.
+- A change declares a new capability in its own file `capabilities.d/<ITEM>.toml`
+  (`capabilities.d/README.md`). Add nothing to `capabilities.toml`: two pull requests
+  that both append to it always conflict.
 - When merging `main`, the writer resolves a `.docs-map` conflict by taking the union of
   both sides. Each line is an independent mapping. GitHub's hosted merge ignores the union
   attribute (PR #1456 reported `CONFLICTING` when a local merge was clean). Resolve the
