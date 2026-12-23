@@ -5,6 +5,7 @@ mod batch;
 pub(super) mod budget_test;
 pub(super) mod claim;
 mod daemon;
+mod decision_reads;
 mod delivery;
 mod frozen_apply;
 #[cfg(test)]

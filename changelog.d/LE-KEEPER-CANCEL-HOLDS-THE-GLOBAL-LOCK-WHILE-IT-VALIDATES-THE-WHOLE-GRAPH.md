@@ -1,0 +1,1 @@
+The Keeper daemon reads the decisions once per write request, before its request lock, and checks the remote head again before the commit, so a batch no longer fetches the decisions repository for every op while it holds the lock.
