@@ -79,7 +79,7 @@ fi
 body=$(
 case "$verb" in
     ready\?*) /bin/cat "$HOME/ready.json" ;;
-    attempts\?*) printf '[]' ;;
+    attempts\?*) if [ -f "$HOME/attempts.json" ]; then /bin/cat "$HOME/attempts.json"; else printf '[]'; fi ;;
     snapshot\?*)
         if [ -f "$HOME/snapshot.json" ]; then
             /bin/cat "$HOME/snapshot.json"
@@ -169,6 +169,7 @@ case "$verb" in
                     case "$data" in
                         *'"op":"dispatch"'*)
                             [ "$reserved" = "$roster" ] || reject 'not the reservation'
+                            if [ -f "$HOME/on-dispatch" ]; then . "$HOME/on-dispatch"; fi
                             digest=${data#*'"status":"'}
                             [ "$digest" != "$data" ] || reject 'no status digest'
                             digest=${digest%%'"'*}
@@ -208,6 +209,7 @@ case "$*" in
             case "$arg" in @*) /bin/cp "${arg#@}" "$HOME/card-at-spawn" ;; esac
         done
         printf 'spawn\n' >> "$HOME/spawns"
+        if [ -f "$HOME/on-spawn" ]; then . "$HOME/on-spawn"; fi
         printf '%s\n' "$FIXTURE_RECEIPT"
         exit 2 ;;
     *fetch_snapshot_rows*)

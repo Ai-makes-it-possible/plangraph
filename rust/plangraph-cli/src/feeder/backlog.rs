@@ -1,8 +1,12 @@
 //! A bounded read of the landing owner's acceptance projection.
-use super::adapters::{output, Env};
+use super::adapters::{output, output_within, Env};
 use serde::Serialize;
 use std::path::Path;
 use std::process::Command;
+use std::time::Duration;
+
+/// A stalled forge must leave the tick the time to take the started items.
+const OPEN_PULLS_CAP: Duration = Duration::from_secs(10);
 
 #[derive(Debug, Default, Serialize)]
 pub(super) struct Backlog {
@@ -60,13 +64,13 @@ pub(super) fn project(limit: usize, count: Result<usize, String>) -> Backlog {
 /// How the tick counts open pull requests; tests inject a count.
 pub(super) type OpenPulls = fn(&Path, &Env) -> Result<usize, String>;
 
-/// The open pull requests of the checkout's repository, read within the tick's budget.
+/// The open pull requests of the checkout's repository, read under their own cap.
 pub(super) fn open_pulls(repo: &Path, env: &Env) -> Result<usize, String> {
     let mut command = Command::new("gh");
     command.envs(env).current_dir(repo).args([
         "pr", "list", "--state", "open", "--limit", "1000", "--json", "number",
     ]);
-    output(command)?
+    output_within(command, OPEN_PULLS_CAP)?
         .as_array()
         .map(Vec::len)
         .ok_or_else(|| "invalid open pull request list".into())

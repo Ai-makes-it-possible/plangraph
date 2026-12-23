@@ -54,8 +54,15 @@ pub trait Launch {
     fn record_start(&mut self, _items: &[Task], _status: &str) -> Result<(), (String, bool)> {
         Ok(())
     }
-    /// Write down what the spawner answered for the start with this status file.
-    fn record_result(&mut self, _status: &str, _answer: Result<&Value, &str>) {}
+    /// Why a claimed start may no longer happen, read again after the spawner was to be asked.
+    fn revoked(&mut self) -> Option<(String, bool)> {
+        None
+    }
+    /// Write down what the spawner answered for the start with this status file; returns why the
+    /// answer could not be written.
+    fn record_result(&mut self, _status: &str, _answer: Result<&Value, &str>) -> Option<String> {
+        None
+    }
     /// Give back the reservation of a start that a limit or the switch stopped.
     fn stand_down(&mut self, claims: &BTreeMap<String, u64>, reason: &str) {
         self.abandon(claims, reason);

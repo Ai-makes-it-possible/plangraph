@@ -43,6 +43,11 @@ fn claim_batch(
 ) -> Result<Vec<(Task, u64)>, SpawnError> {
     let mut claimed: Vec<(Task, u64)> = Vec::new();
     for item in batch {
+        // The switch and the limits are read again before each claim; the tick states the reason.
+        if launch.start_hold().is_some() {
+            release_held(&claimed, launch, dropped);
+            return Ok(Vec::new());
+        }
         match launch.claim(&item.key) {
             Ok(epoch) => claimed.push((item.clone(), epoch)),
             Err(ClaimError::Refused(reason)) => {
@@ -275,7 +280,12 @@ pub fn tick(
                 }
             };
             if let Err((reason, fault)) = launch.record_start(&items, &status) {
-                launch.stand_down(&claims, &reason);
+                // A local fault after the reservation is a failed start; a hold gives it back.
+                if fault {
+                    launch.abandon(&claims, &reason);
+                } else {
+                    launch.stand_down(&claims, &reason);
+                }
                 let failures = release_held(&held, launch, &mut skipped);
                 let error = fault || !failures.is_empty();
                 let reason = with_failures(reason, &failures);
@@ -285,15 +295,27 @@ pub fn tick(
             let brief = batch_brief(&items, rules, &status);
             let answer = launch.start_with_ownership(&card, &brief, &claims);
             let written = answer.as_ref().map_err(|(error, _)| error.as_str());
-            launch.record_result(&status, written);
+            let unwritten = launch.record_result(&status, written);
             match answer {
-                Ok(run) => (items, decided(run)),
+                Ok(run) => {
+                    let mut row = decided(run);
+                    if let Some(error) = unwritten {
+                        row["start_record_error"] = json!(error);
+                    }
+                    (items, row)
+                }
                 Err((e, true)) => {
                     let reason = format!("spawn outcome uncertain; claims retained: {e}");
                     break json!({"decision":"refused","item_key":items[0].key,"reason":reason,"error":true});
                 }
                 Err((e, false)) => {
                     let failures = release_held(&held, launch, &mut skipped);
+                    // A hold that stopped the spawn is reported as that hold.
+                    if let Some((reason, fault)) = launch.revoked() {
+                        let error = fault || !failures.is_empty();
+                        let reason = with_failures(reason, &failures);
+                        break json!({"decision":"refused","item_key":items[0].key,"reason":reason,"refusals":[reason],"error":error});
+                    }
                     let reason = if failures.is_empty() {
                         format!("spawn failed; claim released: {e}")
                     } else {

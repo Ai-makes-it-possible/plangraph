@@ -1,7 +1,7 @@
 //! One read of the Keeper's ended attempts for feeder admission.
 use super::{deadline::DEADLINE, same_host, selection::family, Policy, Transport};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, Default)]
 pub struct Fleet {
@@ -12,6 +12,8 @@ pub struct Fleet {
     pub barren_families: BTreeMap<String, usize>,
     /// Tokens of the attempts that ended within the last hour.
     pub tokens_last_hour: u64,
+    /// Run ids of ended attempts that report their tokens; their start estimate no longer counts.
+    pub reported_runs: BTreeSet<String>,
 }
 
 fn unavailable(error: String) -> Fleet {
@@ -29,7 +31,8 @@ pub(super) fn read(
     policy: &Policy,
     now: i64,
 ) -> Result<Fleet, String> {
-    match keeper.call("attempts?fmt=json&since=1d", None) {
+    // The Keeper selects by start time, so the window reaches past the longest running attempt.
+    match keeper.call("attempts?fmt=json&since=7d", None) {
         Ok(rows) => Ok(reduce(&rows, host, policy, now)),
         Err(error) if error == DEADLINE => Err(error),
         Err(error) => Ok(unavailable(error)),
@@ -86,10 +89,17 @@ fn reduce(rows: &Value, host: &str, policy: &Policy, now: i64) -> Fleet {
             count("tokens_in").saturating_add(count("tokens_out"))
         })
         .fold(0, u64::saturating_add);
+    let reported_runs = rows
+        .iter()
+        .filter(|row| stamp(&row["ended_at"]).is_some())
+        .filter(|row| row["tokens_in"].is_u64() || row["tokens_out"].is_u64())
+        .filter_map(|row| row["attempt_id"].as_str().map(str::to_owned))
+        .collect();
     Fleet {
         known: true,
         error: None,
         tokens_last_hour,
+        reported_runs,
         host_ok_24h: local.clone().filter(|row| row.2 == "ok").count(),
         host_recent: local
             .take(policy.barren_window_runs.min(50))
@@ -238,7 +248,7 @@ mod tests {
         struct Offline;
         impl Transport for Offline {
             fn call(&self, verb: &str, body: Option<Value>) -> Result<Value, String> {
-                assert_eq!(verb, "attempts?fmt=json&since=1d");
+                assert_eq!(verb, "attempts?fmt=json&since=7d");
                 assert!(body.is_none());
                 Err("offline".into())
             }

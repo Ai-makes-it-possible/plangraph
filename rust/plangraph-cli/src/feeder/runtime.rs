@@ -130,9 +130,10 @@ fn decide(
         check_source()?;
     }
     // A start counts its estimate until its attempt ends and reports what it used.
-    if let Some(rows) = live::records(state) {
-        let booked = live::estimated_tokens(&rows, now);
-        facts.fleet.tokens_last_hour = facts.fleet.tokens_last_hour.max(booked);
+    let starts = live::records(state);
+    if let Some(rows) = &starts {
+        let booked = live::outstanding_tokens(rows, now, &facts.fleet.reported_runs);
+        facts.fleet.tokens_last_hour = facts.fleet.tokens_last_hour.saturating_add(booked);
     }
     // Every ready item reports its budget, a family-paused one included.
     let keys: Vec<String> = ready["items"]
@@ -252,6 +253,9 @@ fn decide(
     if let Some(Err(error)) = &budget {
         reasons.push(format!("feeder_backoff_unavailable: {error}"));
     }
+    // A dry decision states the hourly start limit a real one would meet.
+    let limit = o.setting.as_ref().zip(starts.as_ref());
+    reasons.extend(limit.and_then(|(setting, rows)| setting.used_up(rows, now)));
     check_source()?;
     let backlog = (o.landing_backlog)(&o.repo, env, policy.landing_backlog_max);
     if let Some(reason) = &backlog.refusal {
@@ -346,6 +350,14 @@ fn decide(
             computer: facts.host.clone(),
             estimate_tokens: policy.estimate_tokens,
             resources,
+            env: env.clone(),
+            names: policy.clone(),
+            listed: running.iter().map(|run| run.run_id.clone()).collect(),
+            writers: running
+                .iter()
+                .filter(|run| run.writer() && same_host(&run.host, &facts.host, &policy))
+                .count()
+                .into(),
         });
     let row = tick(
         ready,

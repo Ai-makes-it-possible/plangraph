@@ -5,6 +5,10 @@ mod deadline;
 mod feeder_safety_support;
 #[path = "feeder_safety/live.rs"]
 mod live;
+#[path = "feeder_safety/live_guard.rs"]
+mod live_guard;
+#[path = "feeder_safety/live_host.rs"]
+mod live_host;
 #[path = "feeder_safety/placement.rs"]
 mod placement;
 

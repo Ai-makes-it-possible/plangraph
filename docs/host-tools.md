@@ -532,8 +532,9 @@ counters and warns when a current host and notice kind spans 24 hours. See the
 
 `plangraph oversight run --check feeder.shadow` also reads the start record
 `feeder/starts.jsonl`. A live feeder writer whose status file is on no start row
-is an urgent finding. A running `pg-feeder.timer` without a shadow record in the
-last ten minutes is a warning.
+is an urgent finding. A `pg-feeder.timer` active for ten minutes without a shadow
+record in the last ten is a warning. An unreadable start record or timer state
+makes the pass incomplete.
 
 On the keeper host, `plangraph oversight run --due` evaluates local spawner run
 records, native writer push refusals, failed jobs on open main-bound PR heads,

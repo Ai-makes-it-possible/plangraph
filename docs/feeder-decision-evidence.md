@@ -73,8 +73,9 @@ When the read reaches the work cutoff of the tick, the decision and the recorded
 observation carry `tick_deadline` instead.
 
 A live tick reads the kill switch, `live_host`, the live setting and the start
-record again before each claim and each spawn, and writes the start to
-`feeder/starts.jsonl` before the spawner is asked. It claims, reserves one start
+record again before each claim, writes the start to `feeder/starts.jsonl` before
+the spawner is asked, and reads the switch, the host, the setting and the writer
+places once more after the dispatch grant. It claims, reserves one start
 of every batch member, and takes a single dispatch grant before the spawner runs. A refused reservation releases the claims
 before any spawn or model call. The reservation is saved in the state directory as
 `attempt-<id>.json` until the Keeper confirms its settlement; without that record

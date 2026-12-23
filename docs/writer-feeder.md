@@ -405,28 +405,35 @@ projects = ["plangraph"]
 The file is off by default. A missing, unreadable or invalid file, `live = false` or a missing
 decision number keep the tick dry, and so does a tick without `--live-facts`; the row says why in
 `live.held_by`. The kill switch `feeder.off` is stronger than the file. The switch, `live_host` and
-the file are read again before every claim and before every spawn, so a change stops the next
-start at once.
+the file are read again before every claim, and once more right before the spawner process runs,
+after the Keeper's dispatch grant. That last check also counts the writer sessions of this computer
+that started since the tick began, against `writers`. A start stopped there gives its claims and
+its reserved start back.
 
 Every start is written to `feeder/starts.jsonl` before the spawner is asked: items, computer,
 reason, decision, status file, estimated tokens and the CPU, memory and disk that were read. A
-second row holds the spawner's answer. A record that cannot be read stops all starts.
+second row holds the spawner's answer. A record that cannot be read stops all starts. A start that
+cannot be written is not launched and counts as a failed start of its items; an answer that cannot
+be written appears in the tick row as `start_record_error`. A dry or readback decision on a
+computer with a usable setting also refuses once `starts_per_hour` is used up.
 
 ## What is taken first
 
 Among the items of one project a started item goes before a new one. An item is started when it
-has a landed part, an open branch or pull request, or a note `Missing (...)`. Then pull request
+has a landed part, a pull request, a branch named for exactly that item (`lane/<id>` or
+`lane/feeder-<id>`), or a note `Missing (...)`. Then pull request
 work, CI fixes and other work follow, by priority; among equal priorities `category: speed` goes
 first. With `open_pr_bound` set, more open pull requests than the bound, or a count that cannot be
-read, leave only started items.
+read, leave only started items. The count has ten seconds, so a stalled `gh` leaves the tick the
+time to take them.
 
 Never taken: items of `basic-analysis`, items of the owner or the operator, questions and
 decisions, items without a specification, and items of review tier high whose specification has
-an open question.
+an open question (a section headed `Open questions`, `Open points` or `Questions`).
 
-`token_budget_per_hour` in the policy refuses a start once the attempts that ended in the last
-hour, or the starts written down in it, reach that number of tokens. It is unset until a person
-sets it.
+`token_budget_per_hour` in the policy refuses a start once the tokens of the attempts that ended
+in the last hour, plus the estimates of the last hour's starts that have not reported their own,
+reach that number. It is unset until a person sets it.
 
 ## Windows task samples
 

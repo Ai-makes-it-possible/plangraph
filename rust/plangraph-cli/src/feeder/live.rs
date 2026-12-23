@@ -4,10 +4,12 @@
 //! The kill switch `feeder.off` is read before both and wins over them.
 
 use super::capacity::Cpu;
-use super::{canonical_host, same_host, HostFacts, Policy, Run, Task};
+use super::{canonical_host, lanes, same_host, Env, HostFacts, Policy, Run, Task};
 use pg_worker_core::host_launch::feeder_off;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::cell::Cell;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 const SETTING: &str = ".config/plangraph/feeder-live.toml";
@@ -49,6 +51,13 @@ impl Setting {
             return Err("no_decision");
         }
         Ok(setting)
+    }
+
+    /// Why the starts of the last hour leave no further one.
+    pub(super) fn used_up(&self, rows: &[Value], now: i64) -> Option<String> {
+        let used = starts_last_hour(rows, now);
+        let limit = self.starts_per_hour;
+        (used >= limit).then(|| format!("starts_per_hour:{used}/{limit}"))
     }
 
     /// Lower the writer limit of `host` to what the setting still allows. A parked writer keeps
@@ -123,19 +132,32 @@ pub(crate) fn records(state: &Path) -> Option<Vec<Value>> {
         .collect()
 }
 
-/// Starts written down in the hour before `now`.
-pub(super) fn starts_last_hour(rows: &[Value], now: i64) -> usize {
+/// The start rows of the hour before `now`.
+fn last_hour(rows: &[Value], now: i64) -> impl Iterator<Item = &Value> {
     rows.iter()
         .filter(|row| row["event"] == "start")
-        .filter(|row| row["at"].as_i64().is_some_and(|at| now - at < HOUR))
-        .count()
+        .filter(move |row| {
+            row["at"]
+                .as_i64()
+                .is_some_and(|at| now.saturating_sub(at) < HOUR)
+        })
 }
 
-/// The estimated tokens of the starts written down in the hour before `now`.
-pub(super) fn estimated_tokens(rows: &[Value], now: i64) -> u64 {
-    rows.iter()
-        .filter(|row| row["event"] == "start")
-        .filter(|row| row["at"].as_i64().is_some_and(|at| now - at < HOUR))
+/// Starts written down in the hour before `now`.
+pub(super) fn starts_last_hour(rows: &[Value], now: i64) -> usize {
+    last_hour(rows, now).count()
+}
+
+/// The estimated tokens of the last hour's starts whose run has not reported its own.
+pub(super) fn outstanding_tokens(rows: &[Value], now: i64, reported: &BTreeSet<String>) -> u64 {
+    let has_reported = |start: &Value| {
+        rows.iter()
+            .filter(|row| row["event"] == "result" && row["status_path"] == start["status_path"])
+            .filter_map(|row| row["run_id"].as_str())
+            .any(|run| reported.contains(run))
+    };
+    last_hour(rows, now)
+        .filter(|start| !has_reported(start))
         .filter_map(|row| row["estimate_tokens"].as_u64())
         .fold(0, u64::saturating_add)
 }
@@ -175,11 +197,35 @@ pub(super) struct Gate {
     pub(super) estimate_tokens: u64,
     /// The free CPU, memory and disk read for this tick.
     pub(super) resources: Value,
+    pub(super) env: Env,
+    /// Host aliases, to match the writer sessions of this computer.
+    pub(super) names: Policy,
+    /// Run ids of the tick's inventory; a writer session outside it is new since then.
+    pub(super) listed: BTreeSet<String>,
+    /// Writers of this computer in that inventory, parked ones included, and those started since.
+    pub(super) writers: Cell<usize>,
 }
 
 impl Gate {
-    /// Why no further writer may start now, and whether that is a fault of this computer.
-    pub(super) fn hold(&self) -> Option<(String, bool)> {
+    /// Writer sessions of this computer that were started after the tick's inventory.
+    fn new_sessions(&self) -> usize {
+        let roster = || lanes::claude_roster(&self.env).ok().flatten();
+        lanes::live_lane_runs(&lanes::Evidence {
+            sessions: &lanes::sessions_dir(&self.home, &self.env),
+            jobs: &lanes::jobs_dir(&self.home, &self.env),
+            now: std::time::SystemTime::now(),
+            listed: &self.listed,
+            roster: &roster,
+            pid_alive: &lanes::pid_alive,
+        })
+        .iter()
+        .filter_map(|row| row["host"].as_str())
+        .filter(|host| same_host(host, &self.computer, &self.names))
+        .count()
+    }
+
+    /// The switch, the live host and the setting, as they are now.
+    fn switched_off(&self) -> Option<(String, bool)> {
         if feeder_off(&self.home) {
             return Some(("kill_switch".into(), false));
         }
@@ -187,18 +233,31 @@ impl Gate {
             return Some((held, false));
         }
         match Setting::read(&self.home) {
-            Ok(current) if current == self.setting => {}
-            Ok(_) => return Some(("setting_changed".into(), false)),
-            Err(reason) => return Some((reason.into(), false)),
+            Ok(current) if current == self.setting => None,
+            Ok(_) => Some(("setting_changed".into(), false)),
+            Err(reason) => Some((reason.into(), false)),
+        }
+    }
+
+    /// Why a claimed start may no longer happen, read right before the spawner process runs: a
+    /// hold, or a writer place that a session started since the tick began has taken.
+    pub(super) fn revoked(&self) -> Option<(String, bool)> {
+        self.switched_off().or_else(|| {
+            let taken = self.writers.get().saturating_add(self.new_sessions());
+            (taken >= self.setting.writers).then(|| ("max_writers".into(), false))
+        })
+    }
+
+    /// Why no further writer may start now, and whether that is a fault of this computer.
+    pub(super) fn hold(&self) -> Option<(String, bool)> {
+        if let Some(held) = self.switched_off() {
+            return Some(held);
         }
         let Some(rows) = records(&self.state) else {
             return Some(("start_record_unreadable".into(), true));
         };
-        let (used, limit) = (
-            starts_last_hour(&rows, (self.now)()),
-            self.setting.starts_per_hour,
-        );
-        (used >= limit).then(|| (format!("starts_per_hour:{used}/{limit}"), false))
+        let used_up = self.setting.used_up(&rows, (self.now)());
+        used_up.map(|reason| (reason, false))
     }
 
     /// Write the start down before the spawner is asked; a start that cannot be written does not
@@ -225,19 +284,25 @@ impl Gate {
         append(&self.state, row).map_err(|error| (error, true))
     }
 
-    /// Write down what the spawner answered for the start with this status file.
-    pub(super) fn record_result(&self, status: &str, answer: Result<&Value, &str>) {
+    /// Write down what the spawner answered for the start with this status file; returns why the
+    /// answer could not be written.
+    pub(super) fn record_result(
+        &self,
+        status: &str,
+        answer: Result<&Value, &str>,
+    ) -> Option<String> {
         let mut row = json!({"at":(self.now)(),"event":"result","status_path":status});
         match answer {
             Ok(run) => {
+                self.writers.set(self.writers.get().saturating_add(1));
                 row["run_id"] = run["run_id"].clone();
                 row["status"] = run["status"].clone();
             }
             Err(error) => row["error"] = json!(super::backoff::redacted(error)),
         }
-        if let Err(error) = append(&self.state, row) {
-            eprintln!("cannot record the feeder start result: {error}");
-        }
+        let error = append(&self.state, row).err()?;
+        eprintln!("cannot record the feeder start result: {error}");
+        Some(error)
     }
 }
 

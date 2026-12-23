@@ -20,8 +20,27 @@ pub(in crate::feeder) fn started(item: &Task) -> bool {
     };
     note.contains("Merged part:")
         || note.contains("Missing (")
-        || ["commits", "lanes", "prs"].into_iter().any(work)
+        || ["commits", "prs"].into_iter().any(work)
+        || named_lane(item)
         || class(item) == 0
+}
+
+/// Whether an open branch is named for exactly this item. The Keeper lists branches that only
+/// contain its key, so a branch of `X-10` shows on `X-1` too.
+fn named_lane(item: &Task) -> bool {
+    let bare = item.key.rsplit(':').next().unwrap_or_default();
+    let bare = bare.to_ascii_lowercase();
+    item.fields
+        .get("context")
+        .and_then(|context| context["work_exists"]["lanes"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .any(|branch| {
+            let name = branch.rsplit('/').next().unwrap_or_default();
+            let name = name.to_ascii_lowercase();
+            name == bare || name.strip_prefix("feeder-") == Some(bare.as_str())
+        })
 }
 
 /// Speed work goes before other work of the same priority.
@@ -132,7 +151,7 @@ mod tests {
             json!({"key":"one:NEW-1"}),
             json!({"key":"two:NEW-1"}),
             json!({"key":"one:LANDED-1","note":"Merged part: one PR #1 at abc"}),
-            json!({"key":"one:BRANCH-1","context":{"work_exists":{"lanes":["lane/x"]}}}),
+            json!({"key":"one:BRANCH-1","context":{"work_exists":{"lanes":["lane/branch-1"]}}}),
             json!({"key":"two:PR-1","pr":7}),
         ]
         .into_iter()
@@ -178,6 +197,26 @@ mod tests {
         ] {
             assert_eq!(never_taken(&item(row.clone())), None, "{row}");
         }
+    }
+}
+
+/// A branch of `X-10` is listed on `X-1` too and does not start it.
+#[cfg(test)]
+#[test]
+fn only_a_branch_named_for_the_item_starts_it() {
+    let item = |branch: &str| {
+        let work = json!({"work_exists":{"lanes":[branch]}});
+        decode_task(&json!({"key":"one:AAA-1","context":work})).unwrap()
+    };
+    for branch in [
+        "lane/aaa-10",
+        "lane/feeder-aaa-10",
+        "codex/batch-aaa-1-more",
+    ] {
+        assert!(!started(&item(branch)), "{branch}");
+    }
+    for branch in ["lane/AAA-1", "origin/lane/feeder-aaa-1"] {
+        assert!(started(&item(branch)), "{branch}");
     }
 }
 

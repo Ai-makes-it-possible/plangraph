@@ -240,7 +240,7 @@ pub(super) fn failed(
 }
 
 /// Parse the systemd trigger time for a timer.
-fn trigger(value: &str) -> Result<Option<i64>, String> {
+pub(super) fn trigger(value: &str) -> Result<Option<i64>, String> {
     match value {
         "" | "n/a" | "0" => Ok(None),
         _ => {

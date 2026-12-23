@@ -201,11 +201,24 @@ fn feeder_shadow_reports_a_silent_unit_and_knows_permitted_starts() {
         .unwrap()
         .retain(|row| row["id"] == "code");
     fs::write(config.join("hosts.json"), registry.to_string()).unwrap();
+    let shown = home.join("timer");
     write_private_executable(
         bin.join("systemctl"),
-        "#!/bin/sh\n[ \"$*\" = '--user is-active pg-feeder.timer' ] || exit 1\necho active",
+        format!(
+            "#!/bin/sh\n[ \"$1 $2 $3\" = '--user show pg-feeder.timer' ] || exit 1\n/bin/cat '{}'",
+            shown.display()
+        ),
     );
     let now = chrono::Utc::now().timestamp();
+    let timer_since = |at: i64| {
+        let at = chrono::DateTime::from_timestamp(at, 0).unwrap();
+        let at = at.format("%a %Y-%m-%d %H:%M:%S UTC");
+        fs::write(
+            &shown,
+            format!("ActiveState=active\nActiveEnterTimestamp={at}\n"),
+        )
+        .unwrap();
+    };
     let record = |at| {
         let row = json!([{"at":at,"host":"code","batches":[],"idle_slots":1,
             "reason":"idle","refusals":[],"outcome":"refused","reason_code":"idle"}]);
@@ -223,8 +236,18 @@ fn feeder_shadow_reports_a_silent_unit_and_knows_permitted_starts() {
     let open = || oversight(home, &["inbox", "--json", "--open"]);
     let silent = "feeder unit runs but writes no shadow record";
     record(now - 601);
+    timer_since(now);
+    run();
+    assert!(!open().contains(silent), "just started: {}", open());
+    timer_since(now - 3600);
     run();
     assert!(open().contains(silent), "{}", open());
+    fs::remove_file(&shown).unwrap();
+    for _ in 0..3 {
+        run();
+    }
+    assert!(open().contains(silent), "unread timer: {}", open());
+    timer_since(now - 3600);
     record(now - 1);
     for _ in 0..3 {
         run();
@@ -242,6 +265,10 @@ fn feeder_shadow_reports_a_silent_unit_and_knows_permitted_starts() {
     let alarm = "without a permitted start on record";
     assert!(!open().contains(alarm), "{}", open());
     fs::remove_file(feeder.join("starts.jsonl")).unwrap();
+    fs::create_dir(feeder.join("starts.jsonl")).unwrap();
+    run();
+    assert!(!open().contains(alarm), "unread record: {}", open());
+    fs::remove_dir(feeder.join("starts.jsonl")).unwrap();
     run();
     assert!(open().contains(alarm), "{}", open());
 }

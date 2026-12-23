@@ -50,9 +50,13 @@ The all-host view reads latest comparison evidence for local and remote
 scheduled hosts even when the inbox has no findings. Missing or stale
 comparisons are shown for each scheduled host. A live feeder-origin writer whose
 status file is not on a start row of `feeder/starts.jsonl` raises an urgent
-finding even if it started before the comparison window. A running
-`pg-feeder.timer` without a shadow record in the last ten minutes is its own
-finding, for example after a local override drops `--record-shadow`.
+finding even if it started before the comparison window. A
+`pg-feeder.timer` that has been active for ten minutes without a shadow record in
+the last ten is its own finding, for example after a local override drops
+`--record-shadow`. While the timer's state cannot be read, or it has only just
+started, that finding neither opens nor clears. A start record that cannot be
+read is a coverage gap and raises no live feeder alarm. A launch that the
+spawner still holds in its queue is not compared.
 The coverage gap, placement disagreement, live feeder alarm and missing record
 have independent keys so each can clear on its own evidence. A healthy comparison
 does not open a finding. For machine collection on one host, use

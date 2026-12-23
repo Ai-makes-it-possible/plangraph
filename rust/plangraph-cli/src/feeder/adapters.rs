@@ -81,9 +81,14 @@ pub(super) fn quota_snapshot_history(env: &Env, repo: &Path) -> Result<Value, St
 
 /// Publish history under an export-specific cap. The pool keeps its caller's deadline.
 pub(crate) fn quota_export_history(env: &Env, repo: &Path) -> Result<Value, String> {
-    let cap = Instant::now() + Duration::from_secs(20);
+    output_within(snapshot_rows(env, repo, "all"), Duration::from_secs(20))
+}
+
+/// Read an adapter reply under its own cap, inside the caller's deadline.
+pub(super) fn output_within(mut cmd: Command, cap: Duration) -> Result<Value, String> {
+    let cap = Instant::now() + cap;
     let deadline = source_deadline().map_or(cap, |end| end.min(cap));
-    output_before(&mut snapshot_rows(env, repo, "all"), Some(deadline))
+    output_before(&mut cmd, Some(deadline))
 }
 
 /// Construct the existing read-only quota adapter for the requested projection.
@@ -381,10 +386,11 @@ impl<T: Transport> Launch for Adapters<'_, T> {
         }
         written
     }
-    fn record_result(&mut self, status: &str, answer: Result<&Value, &str>) {
-        if let Some(gate) = &self.gate {
-            gate.record_result(status, answer);
-        }
+    fn revoked(&mut self) -> Option<(String, bool)> {
+        self.gate.as_ref().and_then(live::Gate::revoked)
+    }
+    fn record_result(&mut self, status: &str, answer: Result<&Value, &str>) -> Option<String> {
+        self.gate.as_ref()?.record_result(status, answer)
     }
     fn stand_down(&mut self, claims: &BTreeMap<String, u64>, reason: &str) {
         // A held start is not a failed start of its items.
@@ -601,6 +607,10 @@ impl<T: Transport> Adapters<'_, T> {
         .arg(prompt_path)
         .args(["--wait", "0"]);
         pg_worker_core::priority::apply(&mut cmd, pg_worker_core::priority::Class::AGENT);
+        // The dispatch grant above can take long: a hold set meanwhile still stops the start.
+        if let Some((reason, _)) = self.gate.as_ref().and_then(live::Gate::revoked) {
+            return Err(io::Error::other(receipts::NotSent(reason)));
+        }
         let window = deadlines().map(|d| (d.launch, d.launch));
         let receipt = capture_until(cmd.stdin(Stdio::null()), window, spawner_ran, true, |out| {
             receipts::parse_launch(&out.stdout, out.status.code())

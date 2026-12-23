@@ -4,14 +4,14 @@ use super::feeder_safety_support::{tick_row, Feeder, MARKER, STATE};
 use serde_json::{json, Value};
 use std::fs;
 
-const SETTING: &str = ".config/plangraph/feeder-live.toml";
+pub(super) const SETTING: &str = ".config/plangraph/feeder-live.toml";
 const SPAWNED: &str = r#"{"run_id":"run-live","status":"running"}"#;
-const ON: &str = "live = true\ndecision = \"D-7711\"\nstarts_per_hour = 4\nwriters = 2\nprojects = [\"plangraph\"]\n";
+pub(super) const ON: &str = "live = true\ndecision = \"D-7711\"\nstarts_per_hour = 4\nwriters = 2\nprojects = [\"plangraph\"]\n";
 /// The policy of the checkout the unit runs in; a tick takes it without `--policy`.
-const POLICY: &str = "deploy/feeder/policy.toml";
+pub(super) const POLICY: &str = "deploy/feeder/policy.toml";
 
 /// A computer whose checkout names `live_host` in its policy; `None` leaves the value out.
-fn computer(host: &'static str, live_host: Option<&str>) -> Feeder {
+pub(super) fn computer(host: &'static str, live_host: Option<&str>) -> Feeder {
     let feeder = Feeder::new(host);
     let policy = fs::read_to_string(feeder.at("policy.toml")).unwrap();
     let named = live_host.map_or_else(String::new, |value| format!("live_host = {value}\n"));
@@ -26,7 +26,7 @@ pub(super) fn live_computer() -> Feeder {
 }
 
 /// Run the installed public command the way the shipped unit does.
-fn scheduled(feeder: &Feeder) -> (i32, Value) {
+pub(super) fn scheduled(feeder: &Feeder) -> (i32, Value) {
     let output = feeder
         .command()
         .args(["feed", "--once", "--house-rules", "rules.md"])
@@ -38,7 +38,7 @@ fn scheduled(feeder: &Feeder) -> (i32, Value) {
     (output.status.code().unwrap(), tick_row(&output))
 }
 
-fn starts(feeder: &Feeder) -> Vec<Value> {
+pub(super) fn starts(feeder: &Feeder) -> Vec<Value> {
     let name = format!("{STATE}/starts.jsonl");
     if !feeder.at(&name).exists() {
         return Vec::new();
@@ -47,7 +47,7 @@ fn starts(feeder: &Feeder) -> Vec<Value> {
 }
 
 /// A tick that may not start evaluates and records, and changes nothing.
-fn assert_stays_dry(feeder: &Feeder, held_by: &str) {
+pub(super) fn assert_stays_dry(feeder: &Feeder, held_by: &str) {
     let (exit, row) = scheduled(feeder);
     assert_eq!(exit, 0, "{row}");
     assert_eq!(row["dry_run"], true, "{row}");
@@ -221,7 +221,8 @@ fn the_switch_stops_a_start_that_is_already_claimed() {
     assert_eq!(exit, 0, "{row}");
     assert_eq!(row["reason"], "kill_switch", "{row}");
     assert!(!feeder.at("spawns").exists());
-    assert_eq!(feeder.rows("releases").len(), 2);
+    assert_eq!(feeder.rows("claims").len(), 1, "no claim after the switch");
+    assert_eq!(feeder.rows("releases").len(), 1);
     assert!(starts(&feeder).is_empty());
 }
 
@@ -244,13 +245,15 @@ fn a_started_item_goes_before_a_new_one() {
     );
 }
 
-/// Above ten open pull requests, or without a count, only started items are taken.
+/// Above ten open pull requests, or without a count, only started items are taken. A stalled
+/// count leaves the tick the time to take them.
 #[test]
 fn many_open_pull_requests_leave_only_started_items() {
     for (gh, only_started) in [
         ("printf '[0,0,0,0,0,0,0,0,0,0]'", false),
         ("printf '[0,0,0,0,0,0,0,0,0,0,0]'", true),
         ("exit 1", true),
+        ("/bin/sleep 25; printf '[]'", true),
     ] {
         let feeder = live_computer();
         feeder.write("ready.json", PARTLY_LANDED);
@@ -260,6 +263,21 @@ fn many_open_pull_requests_leave_only_started_items() {
         let (_, row) = scheduled(&feeder);
         let taken = &row["would_start"][0]["card"];
         assert_eq!(taken["item_key"], "plangraph:AAA-2", "{gh}: {row}");
+        let members: Vec<&Value> = row["would_start"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|start| match start["card"]["item_keys"].as_array() {
+                Some(keys) => keys.iter().collect(),
+                None => vec![&start["card"]["item_key"]],
+            })
+            .collect();
+        let expected: &[&str] = if only_started {
+            &["plangraph:AAA-2"]
+        } else {
+            &["plangraph:AAA-2", "plangraph:AAA-1"]
+        };
+        assert_eq!(members, expected, "{gh}: {row}");
         let dropped = row["skipped"].as_array().unwrap().iter().any(|skip| {
             skip["item_key"] == "plangraph:AAA-1"
                 && skip["reason"]
@@ -304,92 +322,4 @@ fn a_decision_names_the_category_and_takes_speed_work_first() {
     assert_eq!(row["decision"], "spawned", "{row}");
     assert_eq!(row["item_key"], "plangraph:AAA-2", "{row}");
     assert_eq!(row["category"], "speed", "{row}");
-}
-
-/// Only the computer the repository policy names may start, whatever its own setting says.
-#[test]
-fn only_the_live_host_starts() {
-    let shipped: toml::Value =
-        toml::from_str(include_str!("../../../../deploy/feeder/policy.toml")).unwrap();
-    assert_eq!(shipped["live_host"].as_str(), Some("tower-1"));
-
-    let feeder = computer("tower-1", Some("\"tower-1\""));
-    feeder.write(SETTING, ON);
-    let (_, row) = scheduled(&feeder);
-    assert_eq!(row["decision"], "spawned", "{row}");
-    assert_eq!(starts(&feeder)[0]["computer"], "tower-1");
-
-    for host in ["dell-build", "ws-build"] {
-        let feeder = computer(host, Some("\"tower-1\""));
-        assert_stays_dry(&feeder, "not_the_live_host:tower-1");
-        feeder.write(SETTING, ON);
-        assert_stays_dry(&feeder, "not_the_live_host:tower-1");
-    }
-}
-
-/// The name is compared in its canonical form, so an alias of the host registry counts.
-#[test]
-fn an_alias_of_the_live_host_is_the_live_host() {
-    let feeder = computer("coding", Some("\"tower-1\""));
-    feeder.write(SETTING, ON);
-    feeder.write(
-        ".config/plangraph/hosts.json",
-        json!({"self":"coding","hosts":[{"id":"coding","aliases":["tower-1"]}]}).to_string(),
-    );
-    let (_, row) = scheduled(&feeder);
-    assert_eq!(row["live"]["held_by"], Value::Null, "{row}");
-    assert_eq!(row["decision"], "spawned", "{row}");
-}
-
-/// Without a name no computer starts, and a list of names is no policy.
-#[test]
-fn without_one_live_host_every_computer_stays_dry() {
-    for live_host in [None, Some("\"\""), Some("\" \"")] {
-        let feeder = computer("tower-1", live_host);
-        feeder.write(SETTING, ON);
-        assert_stays_dry(&feeder, "no_live_host");
-    }
-    let feeder = computer("tower-1", Some("[\"tower-1\", \"dell-build\"]"));
-    feeder.write(SETTING, ON);
-    let (exit, row) = scheduled(&feeder);
-    assert_eq!(exit, 2, "{row}");
-    assert_eq!(row["reason"], "invalid policy", "{row}");
-    assert_eq!(row["live"]["held_by"], "invalid_policy", "{row}");
-    assert!(!feeder.at("claims").exists() && !feeder.at("spawns").exists());
-}
-
-/// A policy handed to the command never makes a computer live, not even the shipped path.
-#[test]
-fn a_policy_given_by_hand_never_starts() {
-    let feeder = live_computer();
-    feeder.write(SETTING, ON);
-    for policy in ["policy.toml", POLICY] {
-        let output = feeder
-            .feed_command()
-            .args(["--policy", policy, "--record-shadow", "--live-facts"])
-            .output()
-            .unwrap();
-        let row = tick_row(&output);
-        assert_eq!(row["dry_run"], true, "{policy}: {row}");
-        assert_eq!(row["live"]["held_by"], "policy_given_by_hand", "{row}");
-        assert!(!feeder.at("claims").exists() && !feeder.at("spawns").exists());
-    }
-}
-
-/// The name is read again before the spawn, so taking it away stops a claimed start.
-#[test]
-fn a_live_host_taken_away_stops_a_claimed_start() {
-    let feeder = live_computer();
-    feeder.write(SETTING, ON);
-    let policy = fs::read_to_string(feeder.at("policy.toml")).unwrap();
-    feeder.write(
-        "policy-on-claim",
-        format!("live_host = \"tower-1\"\n{policy}"),
-    );
-    let (exit, row) = scheduled(&feeder);
-    assert_eq!(exit, 0, "{row}");
-    assert_eq!(row["reason"], "not_the_live_host:tower-1", "{row}");
-    assert!(!feeder.at("spawns").exists());
-    assert_eq!(feeder.rows("releases").len(), 2);
-    assert!(starts(&feeder).is_empty());
 }

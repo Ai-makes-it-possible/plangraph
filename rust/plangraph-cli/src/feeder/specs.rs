@@ -39,7 +39,7 @@ fn admission(repo: &Path, item: &Value) -> Result<Vec<String>, String> {
     Ok(files)
 }
 
-/// Whether an `Open questions` or `Open points` section says anything but none.
+/// Whether an `Open questions`, `Open points` or `Questions` section says anything but none.
 fn has_open_question(spec: &str) -> bool {
     let mut first_line_due = false;
     spec.lines().any(|line| {
@@ -48,7 +48,9 @@ fn has_open_question(spec: &str) -> bool {
                 .trim_start_matches('#')
                 .trim_start()
                 .to_ascii_lowercase();
-            first_line_due = title.starts_with("open question") || title.starts_with("open point");
+            first_line_due = ["open question", "open point", "question"]
+                .iter()
+                .any(|heading| title.starts_with(heading));
             return false;
         }
         let text = line
@@ -125,6 +127,11 @@ fn a_missing_text_and_an_open_tier_high_question_hold_an_item() {
             true,
         ),
         ("### Open questions\nShould it retry?\n", true),
+        (
+            "## Questions\n\nProposals for the owner to confirm.\n",
+            true,
+        ),
+        ("## Questions\n\nNone.\n", false),
     ] {
         std::fs::write(specs.join("A.md"), text).unwrap();
         assert!(admit("standard").is_ok(), "{text}");

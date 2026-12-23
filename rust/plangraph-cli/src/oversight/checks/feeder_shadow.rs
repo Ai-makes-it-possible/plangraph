@@ -27,36 +27,40 @@ pub(in crate::oversight) fn known_absences(data: &Value) -> &'static [&'static s
 }
 
 /// The status files of the writers this computer was permitted to start.
-fn permitted_starts(ctx: &Context<'_>) -> BTreeSet<String> {
+fn permitted_starts(ctx: &Context<'_>) -> Result<BTreeSet<String>, String> {
     let path = ctx.home.join(".local/state/plangraph/feeder/starts.jsonl");
-    let text = ctx
-        .probe
-        .read_file(&path)
-        .ok()
-        .flatten()
-        .unwrap_or_default();
-    String::from_utf8_lossy(&text)
+    let text = ctx.probe.read_file(&path)?.unwrap_or_default();
+    Ok(String::from_utf8_lossy(&text)
         .lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
         .filter(|row| row["event"] == "start")
         .filter_map(|row| row["status_path"].as_str().map(str::to_owned))
-        .collect()
+        .collect())
 }
 
 /// Whether the feeder unit records: true with a fresh record or a timer that is not running,
-/// false for a running timer without one, `None` when the timer cannot be read.
+/// false for a timer that has run long enough without one, `None` when neither is shown.
 fn unit_records(ctx: &Context<'_>, samples: &[Shadow]) -> Option<bool> {
     let fresh = ctx.now.saturating_sub(RECORD_STALE_SECONDS)..=ctx.now;
     if samples.iter().any(|row| fresh.contains(&row.at)) {
         return Some(true);
     }
+    let fields = "--property=ActiveState,ActiveEnterTimestamp";
     let timer = ctx
         .probe
-        .run("systemctl", &["--user", "is-active", "pg-feeder.timer"])
+        .run("systemctl", &["--user", "show", "pg-feeder.timer", fields])
         .ok()?;
-    match timer.stdout.trim() {
-        "active" => Some(false),
+    let value = |name: &str| {
+        let mut lines = timer.stdout.lines();
+        lines.find_map(|line| line.strip_prefix(name)?.strip_prefix('='))
+    };
+    match value("ActiveState")? {
         "inactive" | "failed" => Some(true),
+        // A timer that has only just started has not had the time to write.
+        "active" => {
+            let since = super::units::trigger(value("ActiveEnterTimestamp")?).ok()??;
+            (ctx.now.saturating_sub(since) >= RECORD_STALE_SECONDS).then_some(false)
+        }
         _ => None,
     }
 }
@@ -83,13 +87,20 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         Ok((runs, coverage)) => (runs, coverage),
         Err(error) => (Vec::new(), Some(error)),
     };
-    let permitted = permitted_starts(ctx);
+    let (permitted, record_error) = match permitted_starts(ctx) {
+        Ok(permitted) => (permitted, None),
+        Err(error) => (BTreeSet::new(), Some(error)),
+    };
     let mut data = comparison(&samples, &runs, &permitted, ctx.host, ctx.now);
     let records = unit_records(ctx, &samples);
     let has_rows = |field: &str| data[field].as_array().is_some_and(|rows| !rows.is_empty());
-    let live_inventory_complete = run_error.is_none() && !has_rows("unattributed_runs");
+    let live_inventory_complete =
+        run_error.is_none() && record_error.is_none() && !has_rows("unattributed_runs");
+    // Without the start record no writer can be told from a permitted one.
+    let unpermitted = record_error.is_none() && has_rows("live_feeder_runs");
     let blind = sample_error
         .or(run_error)
+        .or(record_error)
         .or_else(|| {
             (data["evaluated"] == 0)
                 .then(|| "no evaluated feeder shadow tick in the last 30 minutes".into())
@@ -97,7 +108,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         .or_else(|| has_rows("failed_ticks").then(|| "scheduled feeder shadow failed".into()))
         .or_else(|| has_rows("unattributed_runs").then(|| "writer origin is unattributed".into()));
     let mut signals = Vec::new();
-    if has_rows("live_feeder_runs") {
+    if unpermitted {
         signals.push(Signal::new(
             LIVE_FEEDER,
             Severity::Urgent,
@@ -133,7 +144,8 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     Ok(Observation {
         signals,
         data,
-        complete: blind.is_none(),
+        // An unknown recording state must not count toward clearing its finding.
+        complete: blind.is_none() && records.is_some(),
         blind,
     })
 }
@@ -146,6 +158,15 @@ fn placed_writer(row: &Value) -> bool {
             row["status"].as_str(),
             Some("dry_run" | "refused" | "queued" | "planned" | "skipped")
         )
+        && row["overflow_remote"] != true
+        && row["origin_receipt"] != true
+}
+
+/// A launch the spawner holds in its queue: not placed yet, and not a missed proposal either.
+fn waiting_writer(row: &Value) -> bool {
+    row["role"] == "implement"
+        && row["dry_run"] != true
+        && matches!(row["status"].as_str(), Some("queued" | "planned"))
         && row["overflow_remote"] != true
         && row["origin_receipt"] != true
 }
@@ -221,19 +242,29 @@ fn comparison(
         runs.iter()
             .filter(|row| placed_writer(row) && started_in_window(row, &window))
     };
-    let placements_seen: BTreeSet<_> = real()
-        .filter_map(|row| {
-            let mut keys = item_keys(row);
-            if keys.is_empty() {
-                keys = item_keys(&row["card"]);
-            }
-            let placement = row["placement_host"]
-                .as_str()
-                .or_else(|| row["host"].as_str())
-                .unwrap_or(host);
-            (!keys.is_empty()).then_some((placement, keys))
-        })
+    let pair = |row| {
+        let row: &Value = row;
+        let mut keys = item_keys(row);
+        if keys.is_empty() {
+            keys = item_keys(&row["card"]);
+        }
+        let placement = row["placement_host"]
+            .as_str()
+            .or_else(|| row["host"].as_str())
+            .unwrap_or(host);
+        (!keys.is_empty()).then_some((placement, keys))
+    };
+    let placements_seen: BTreeSet<_> = real().filter_map(pair).collect();
+    let waiting: BTreeSet<_> = runs
+        .iter()
+        .filter(|row| waiting_writer(row))
+        .filter_map(pair)
         .collect();
+    for queued in waiting.difference(&placements_seen) {
+        if shadow.remove(queued) {
+            not_compared.insert(queued.clone());
+        }
+    }
     let placements = |pairs: Vec<&(&str, Vec<String>)>| {
         pairs
             .into_iter()
@@ -283,7 +314,7 @@ mod tests {
     #[test]
     fn reports_host_mismatches_and_idle_slots_within_the_window() {
         let samples: Vec<Shadow> = serde_json::from_value(json!([
-            {"at":2000,"host":"fixture-a","outcome":"proposed","batches":[["demo:A","demo:B"],["demo:C"]],
+            {"at":2000,"host":"fixture-a","outcome":"proposed","batches":[["demo:A","demo:B"],["demo:C"],["demo:QUEUE"]],
              "idle_slots":1,"reason":"ram","refusals":["ram"]},
             {"at":100,"host":"fixture-a","outcome":"proposed","batches":[["demo:OLD"]],
              "idle_slots":0,"reason":"eligible","refusals":[]}
@@ -309,6 +340,10 @@ mod tests {
         assert_eq!(
             row["placed_only"],
             json!([{"host":"fixture-b","items":["demo:A","demo:B"]}])
+        );
+        assert_eq!(
+            row["not_compared"], 1,
+            "a queued launch is not a missed proposal"
         );
         assert_eq!(row["idle"][0]["slots"], 1);
         assert_eq!(row["idle"][0]["reason"], "ram");
