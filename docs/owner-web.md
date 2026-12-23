@@ -19,8 +19,8 @@ Way of a request: browser, login proxy (login and second factor), mutual TLS sid
 
 | Request below `/next/api/` | Body | Success |
 | --- | --- | --- |
-| `GET state` | | `{can_write, login, answers: {key: {options, text, login, at, seq, to, delivery, item_changed}}, order: {order, login, at, seq}, can_undo}` |
-| `POST answer` | `{request_id, key, options, text, replaces, shown}` | `{saved: true, value: {options, text}, login, at, seq, to, delivery}` |
+| `GET state` | | `{can_write, login, answers: {key: {options, labels, text, login, at, seq, to, delivery, item_changed}}, order: {order, login, at, seq}, can_undo}` |
+| `POST answer` | `{request_id, key, options, text, replaces, shown}` | `{saved: true, value: {options, labels, text}, login, at, seq, to, delivery}` |
 | `POST order` | `{request_id, order, replaces}` | `{saved: true, value: [project], …}` |
 | `POST undo` | `{request_id, replaces}` | as for the order |
 
@@ -38,7 +38,7 @@ An order without a saved one has `seq` 0, `login` and `at` null and the configur
 | --- | --- | --- |
 | 400, 408, 413, 422 | `{saved: false, reason}` | The request or the item does not take this write. |
 | 401, 403, 404, 405 | `{saved: false, reason}` | Not allowed. |
-| 409 | `{saved: false, reason, value, login, at, seq, to, delivery}` | Another value is in effect; the fields show it. With none in effect `value` is null and `seq` 0. |
+| 409 | `{saved: false, reason, value, login, at, seq, to, delivery}` | Another value is in effect; the fields show it. With none in effect `value` is null and `seq` 0. For an answer it also says `item_changed`. |
 | 409 | `{saved: false, reason: "request_id was used for something else"}` | |
 | 409 | `{saved: false, changed: true, reason, question: {title, description, choices}}` | The question differs from `shown`; show this one and ask again. Nothing was written. |
 | 502 | `{saved: false, reason}` | The keeper refused. |
@@ -50,10 +50,13 @@ Rows of the keeper table `messages`, bodies of version 1.
 
 | Kind | `trace_id` | `key` | `to` | Body |
 | --- | --- | --- | --- | --- |
-| answer | `owner-answer` | item key | receiver of the project | `v, kind, login, at, source, options, text, replaces, epoch, question_sha256` |
+| answer | `owner-answer` | item key | receiver of the project | `v, kind, login, at, source, options, labels, text, replaces, epoch, question_sha256` |
 | order | `owner-order` | empty | `owner-log` | `v, kind, login, at, source, order, replaces, previous`, and `undo_of` for an undo |
 
-A row counts only when `posted_by` and `from` are both `owner-web` and the body has exactly these fields. It
+A row counts only when `posted_by` and `from` are both `owner-web` and the body has exactly these fields;
+`labels`, the words of the chosen options as the item had them when the answer was saved, is left out when
+nothing is chosen. A `plangraph` binary built before that field does not count a row that has it: give the
+receiving sessions the new binary no later than the service. It
 takes effect only when `replaces` is the number of the row in effect before it, so a late or second write
 changes nothing. The service keeps no state of its own.
 
@@ -61,7 +64,7 @@ A text holds at most 2000 characters and the whole body at most 4096 bytes as th
 letter outside ASCII takes 6 or 12). A longer text is refused with the number of characters too many.
 
 `item_changed` is true when the item's `epoch`, title, description, choices or whether it allows several
-answers differ from what the answer was given for.
+answers differ from what the answer was given for, and when the item is not there.
 
 ## Read commands
 
@@ -73,6 +76,7 @@ plangraph owner answers --take SEQ [--json]
 plangraph owner order [--json]
 ```
 
+Each chosen option is printed with its stored words (`chosen <id>: <label>`, in JSON `labels`).
 `--take` prints the answer with `item_changed` and then acknowledges it; the keeper accepts that only from
 the addressee. `delivery` is `confirmed` once the addressee has acknowledged the message, by `owner answers --take` or by
 `fleet-msg ack`; it means nothing else. When `item_changed` is true,
