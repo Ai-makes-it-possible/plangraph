@@ -76,8 +76,9 @@ in `PLANGRAPH_UI_BROWSERS`, else `~/.cache/plangraph/ui-browsers`; Playwright
 removes other builds there, so give it a folder of its own.
 
 The unit and browser test commands each write a report to a new folder. A test
-step is red when a report is missing or unreadable or counts no test that ran;
-skipped tests do not count. Without Linux's bubblewrap there is no check: on
+step is red when a report is missing or unreadable or counts no test that ran, or
+when the browser report is not of the slice that was asked for. Skipped tests do
+not count. Without Linux's bubblewrap there is no check: on
 Windows the command says so and ends with 1.
 
 The first pull request with this job is judged by a base gate that does not know

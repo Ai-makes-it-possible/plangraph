@@ -23,15 +23,20 @@ for arg; do
     case $arg in --outputFile=*) test -s unit.json && cp unit.json "${arg#--outputFile=}" ;; esac
 done
 case "$*" in *test:browser*)
-    test -s browser.json && cp browser.json "$PLAYWRIGHT_JSON_OUTPUT_FILE"
-    test -s link && ln -s "$PWD/unit.json" "$PLAYWRIGHT_JSON_OUTPUT_FILE" ;;
+    shard=null
+    for arg; do
+        case $arg in --shard=*) at=${arg#--shard=} shard="{\"current\":${at%/*},\"total\":${at#*/}}" ;; esac
+    done
+    test -s browser.json && sed "s|@SHARD@|$shard|" browser.json > "$PLAYWRIGHT_JSON_OUTPUT_FILE"
+    test -s link && ln -s "$PWD/linked.json" "$PLAYWRIGHT_JSON_OUTPUT_FILE" ;;
 esac
 exit 0
 "#;
 
 /// The reports of a unit and a browser run that ran tests, as vitest and Playwright write them.
 const UNIT: &str = r#"{"numPassedTests":3,"numFailedTests":0,"numPendingTests":1}"#;
-const SOME: &str = r#"{"stats":{"expected":2,"skipped":1,"unexpected":0,"flaky":0}}"#;
+const SOME: &str =
+    r#"{"config":{"shard":@SHARD@},"stats":{"expected":2,"skipped":1,"unexpected":0,"flaky":0}}"#;
 
 struct Site {
     root: tempfile::TempDir,
@@ -175,8 +180,8 @@ fn a_test_command_that_ends_well_without_a_counted_test_is_red() {
     }
     let none = r#"{"numPassedTests":0,"numFailedTests":0,"numPendingTests":0}"#;
     let skipped = r#"{"numPassedTests":0,"numFailedTests":0,"numPendingTests":7}"#;
-    let idle = r#"{"stats":{"expected":0,"skipped":0,"unexpected":0,"flaky":0}}"#;
-    let left = r#"{"stats":{"expected":0,"skipped":9,"unexpected":0,"flaky":0}}"#;
+    let idle = r#"{"config":{"shard":@SHARD@},"stats":{"expected":0,"skipped":0,"unexpected":0,"flaky":0}}"#;
+    let left = r#"{"config":{"shard":@SHARD@},"stats":{"expected":0,"skipped":9,"unexpected":0,"flaky":0}}"#;
     for (file, report, slice, expected) in [
         ("ui/unit.json", "", "1/2", "unit tests: no report"),
         ("ui/unit.json", none, "1/2", "unit tests: no test ran"),
@@ -211,11 +216,38 @@ fn a_test_command_that_ends_well_without_a_counted_test_is_red() {
 }
 
 #[test]
+fn a_browser_report_counts_only_for_the_slice_that_was_asked() {
+    if !jail_starts() {
+        return;
+    }
+    for shard in [
+        r#""shard":{"current":1,"total":2}"#,
+        r#""shard":{"current":2,"total":3}"#,
+        r#""shard":null"#,
+        r#""workers":1"#,
+    ] {
+        let stats = r#""stats":{"expected":2,"skipped":0,"unexpected":0,"flaky":0}"#;
+        let report = format!(r#"{{"config":{{{shard}}},{stats}}}"#);
+        let site = Site::new(&[("ui/browser.json", &report)]);
+        assert_eq!(site.check(&["install"]), Ok(()));
+        let reason = site.check(&["test", "--shard", "2/2"]).unwrap_err();
+        let expected = "browser tests: the report is not of slice 2/2";
+        assert_eq!(reason, expected, "{report}");
+    }
+}
+
+#[test]
 fn a_report_counts_only_as_a_file_that_this_run_wrote() {
     if !jail_starts() {
         return;
     }
-    let linked = Site::new(&[("ui/browser.json", ""), ("ui/link", "yes")]);
+    // The link leads to a report that would count, so only the refusal of links makes it red.
+    let valid = SOME.replace("@SHARD@", r#"{"current":2,"total":2}"#);
+    let linked = Site::new(&[
+        ("ui/browser.json", ""),
+        ("ui/linked.json", &valid),
+        ("ui/link", "yes"),
+    ]);
     assert_eq!(linked.check(&["install"]), Ok(()));
     let reason = linked.check(&["test", "--shard", "2/2"]).unwrap_err();
     assert!(

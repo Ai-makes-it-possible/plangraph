@@ -4,7 +4,7 @@
 //! `install` copies HEAD into the work folder and runs `npm ci` from the lock file, `browser`
 //! downloads the Chromium of the interface's own Playwright, and `test` runs the type check,
 //! the unit tests, the build and the browser tests without a network. A test command counts
-//! only with a report of its own that names a test which ran.
+//! only with a report of its own that names a test which ran, of the asked slice.
 
 use super::jail::{self, Extra, Failure, Jail};
 use pg_worker_core::{git::git, priority, user_database};
@@ -254,13 +254,17 @@ fn tests(jail: &mut Jail, work: &Path, shard: Option<(u32, u32)>) -> Result<(), 
         counted(jail, work, Tests::Unit, None)?;
         npm(jail, false, &["run", "build"])?;
     }
-    let slice = shard.map(|(one, all)| format!("--shard={one}/{all}"));
-    counted(jail, work, Tests::Browser, slice.as_deref())
+    counted(jail, work, Tests::Browser, shard)
 }
 
-/// Run one test command and demand its report of a test that ran. The report's folder is new,
-/// so nothing but this command can have written it.
-fn counted(jail: &mut Jail, work: &Path, tests: Tests, slice: Option<&str>) -> Result<(), String> {
+/// Run one test command and demand its report of a test that ran, and of the asked slice of the
+/// browser tests. The report's folder is new, so nothing but this command can have written it.
+fn counted(
+    jail: &mut Jail,
+    work: &Path,
+    tests: Tests,
+    slice: Option<(u32, u32)>,
+) -> Result<(), String> {
     let folder = tempfile::Builder::new()
         .prefix("report.")
         .tempdir_in(work)
@@ -280,7 +284,8 @@ fn counted(jail: &mut Jail, work: &Path, tests: Tests, slice: Option<&str>) -> R
         ],
         Tests::Browser => vec!["run", "test:browser", "--", "--reporter=list,json"],
     };
-    args.extend(slice);
+    let asked = slice.map(|(one, all)| format!("--shard={one}/{all}"));
+    args.extend(asked.as_deref());
     jail.extra.writable.push(folder.path().to_path_buf());
     if tests == Tests::Browser {
         let name = "PLAYWRIGHT_JSON_OUTPUT_FILE";
@@ -288,14 +293,14 @@ fn counted(jail: &mut Jail, work: &Path, tests: Tests, slice: Option<&str>) -> R
     }
     npm(jail, false, &args)?;
     jail.extra.writable.pop();
-    let count = ran(&file, tests).map_err(|reason| format!("{}: {reason}", tests.name()))?;
+    let count = ran(&file, tests, slice).map_err(|reason| format!("{}: {reason}", tests.name()))?;
     eprintln!("ui-check: {count} {} ran", tests.name());
     Ok(())
 }
 
-/// The number of tests that ran by a report. The command's code wrote it, so only a plain
-/// file of a bounded size is read.
-fn ran(file: &Path, tests: Tests) -> Result<u64, String> {
+/// The number of tests that ran by a report, which names the slice if one was asked. The
+/// command's code wrote it, so only a plain file of a bounded size is read.
+fn ran(file: &Path, tests: Tests, slice: Option<(u32, u32)>) -> Result<u64, String> {
     let unreadable = |why: &str| format!("the report cannot be read ({why})");
     let meta = fs::symlink_metadata(file).map_err(|error| match error.kind() {
         io::ErrorKind::NotFound => "no report: the command wrote none".to_owned(),
@@ -311,6 +316,12 @@ fn ran(file: &Path, tests: Tests) -> Result<u64, String> {
         let part = report.pointer(at).and_then(Value::as_u64);
         let part = part.ok_or_else(|| unreadable(&format!("no number at {at}")))?;
         count = count.saturating_add(part);
+    }
+    if let Some((one, all)) = slice {
+        let named = &report["config"]["shard"];
+        if named["current"] != one || named["total"] != all {
+            return Err(format!("the report is not of slice {one}/{all}"));
+        }
     }
     if count == 0 {
         return Err("no test ran".into());
