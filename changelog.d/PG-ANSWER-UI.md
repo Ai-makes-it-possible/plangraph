@@ -1,1 +1,2 @@
 - **PG-ANSWER-UI:** `plangraph owner serve` lets the owner save answers and the project order from the web page as keeper messages of the principal `owner-web` under his login name; `plangraph owner answers` and `plangraph owner order` read them ([docs](docs/owner-web.md)). Installing it is a separate step.
+- **PG-ANSWER-UI:** A saved answer keeps the words of the chosen options as they were when it was saved; the page's service and `plangraph owner answers` give them. Give the sessions that run that command this build no later than the service ([docs](docs/owner-web.md)).

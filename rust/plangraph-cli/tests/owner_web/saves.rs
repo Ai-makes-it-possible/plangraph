@@ -140,7 +140,10 @@ fn unknown_outcome_is_resolved() {
             (409, &json!(false), &json!(2)),
             "{body}"
         );
-        assert_eq!(body["value"], json!({"options": ["b"], "text": ""}));
+        assert_eq!(
+            body["value"],
+            json!({"options": ["b"], "labels": ["B"], "text": ""})
+        );
         assert_eq!(body["login"], "owner");
     }
     assert_eq!(
@@ -249,6 +252,7 @@ fn answer_is_saved_only_after_read_back() {
         ("login", json!("owner")),
         ("source", json!("web")),
         ("options", json!(["a"])),
+        ("labels", json!(["A"])),
         ("text", json!("why")),
         ("replaces", json!(0)),
         ("epoch", json!(1)),
@@ -261,7 +265,7 @@ fn answer_is_saved_only_after_read_back() {
         body["at"].as_str().unwrap().len(),
         "2026-01-02T03:04:05Z".len()
     );
-    let expected = json!({"saved": true, "value": {"options": ["a"], "text": "why"},
+    let expected = json!({"saved": true, "value": {"options": ["a"], "labels": ["A"], "text": "why"},
         "login": "owner", "at": body["at"], "seq": 1, "to": "demo-lead",
         "delivery": "unconfirmed"});
     assert_eq!(saved, expected);

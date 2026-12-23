@@ -65,6 +65,33 @@ fn the_page_tests_play_back_what_the_service_sends() {
     take("undone", &undo(11, 2));
     web.keeper().fault = Some(Fault::DropAfterStore);
     take("unknown", &order(12, &["demo"], 3));
-    let table: Value = serde_json::from_str(TABLE).unwrap();
+    let mut table: Value = serde_json::from_str(TABLE).unwrap();
+    // The last entry is no reply; the next test reads it.
+    table.as_object_mut().unwrap().remove("item_changed");
     assert_eq!(Value::Object(seen), table);
+}
+
+#[test]
+fn item_changed_follows_the_cases_that_the_page_stub_follows() {
+    let table: Value = serde_json::from_str(TABLE).unwrap();
+    let item = &table["item_changed"]["item"];
+    for case in table["item_changed"]["cases"].as_array().unwrap() {
+        let web = Web::new();
+        web.keeper().items.insert("demo:ASK".into(), item.clone());
+        assert_eq!(web.answer(1, "demo:ASK", &["a"], "", 0).0, 200);
+        {
+            let mut keeper = web.keeper();
+            match case["change"].as_object() {
+                Some(fields) => {
+                    let held = keeper.items.get_mut("demo:ASK").unwrap();
+                    for (name, value) in fields {
+                        held[name] = value.clone();
+                    }
+                }
+                None => keeper.items.clear(),
+            }
+        }
+        let said = &web.state()["answers"]["demo:ASK"]["item_changed"];
+        assert_eq!(said, &case["item_changed"], "{}", case["case"]);
+    }
 }

@@ -175,8 +175,14 @@ fn answer_text(answer: &serde_json::Value) -> String {
         .flatten()
         .map(printable)
         .collect();
+    // One line per chosen option with stored words.
+    let ids = answer["options"].as_array().into_iter().flatten();
+    let chosen: String = ids
+        .zip(answer["labels"].as_array().into_iter().flatten())
+        .map(|(id, words)| format!("  chosen {}: {}\n", printable(id), printable(words)))
+        .collect();
     let mut text = format!(
-        "#{} {} by {} at {} to {} ({})\n  options: {}\n  text: {}\n  epoch {}, question {}\n",
+        "#{} {} by {} at {} to {} ({})\n  options: {}\n{chosen}  text: {}\n  epoch {}, question {}\n",
         answer["seq"],
         printable(&answer["key"]),
         printable(&answer["login"]),

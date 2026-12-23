@@ -1,12 +1,12 @@
 {
   "state_empty": {"status": 200, "body": {"can_write": true, "login": "owner", "answers": {}, "order": {"order": ["demo", "tools"], "login": null, "at": null, "seq": 0}, "can_undo": false}},
   "state_guest": {"status": 200, "body": {"can_write": false, "login": "visitor", "answers": {}, "order": {"order": [], "login": null, "at": null, "seq": 0}, "can_undo": false}},
-  "state_saved": {"status": 200, "body": {"can_write": true, "login": "owner", "answers": {"demo:ASK": {"options": ["a"], "text": "", "login": "owner", "at": "<at>", "seq": 1, "to": "demo-lead", "delivery": "unconfirmed", "item_changed": false}}, "order": {"order": ["tools", "demo"], "login": "owner", "at": "<at>", "seq": 2}, "can_undo": true}},
-  "saved_answer": {"status": 200, "body": {"saved": true, "value": {"options": ["a"], "text": ""}, "login": "owner", "at": "<at>", "seq": 1, "to": "demo-lead", "delivery": "unconfirmed"}},
+  "state_saved": {"status": 200, "body": {"can_write": true, "login": "owner", "answers": {"demo:ASK": {"options": ["a"], "labels": ["A"], "text": "", "login": "owner", "at": "<at>", "seq": 1, "to": "demo-lead", "delivery": "unconfirmed", "item_changed": false}}, "order": {"order": ["tools", "demo"], "login": "owner", "at": "<at>", "seq": 2}, "can_undo": true}},
+  "saved_answer": {"status": 200, "body": {"saved": true, "value": {"options": ["a"], "labels": ["A"], "text": ""}, "login": "owner", "at": "<at>", "seq": 1, "to": "demo-lead", "delivery": "unconfirmed"}},
   "saved_order": {"status": 200, "body": {"saved": true, "value": ["tools", "demo"], "login": "owner", "at": "<at>", "seq": 2, "to": "owner-log", "delivery": "unconfirmed"}},
   "undone": {"status": 200, "body": {"saved": true, "value": ["demo", "tools"], "login": "owner", "at": "<at>", "seq": 3, "to": "owner-log", "delivery": "unconfirmed"}},
   "conflict_none": {"status": 409, "body": {"saved": false, "reason": "another value is in effect", "value": null, "seq": 0}},
-  "conflict_answer": {"status": 409, "body": {"saved": false, "reason": "another value is in effect", "value": {"options": ["a"], "text": ""}, "login": "owner", "at": "<at>", "seq": 1, "to": "demo-lead", "delivery": "unconfirmed"}},
+  "conflict_answer": {"status": 409, "body": {"saved": false, "reason": "another value is in effect", "item_changed": false, "value": {"options": ["a"], "labels": ["A"], "text": ""}, "login": "owner", "at": "<at>", "seq": 1, "to": "demo-lead", "delivery": "unconfirmed"}},
   "conflict_order": {"status": 409, "body": {"saved": false, "reason": "another value is in effect", "value": ["tools", "demo"], "login": "owner", "at": "<at>", "seq": 2, "to": "owner-log", "delivery": "unconfirmed"}},
   "used": {"status": 409, "body": {"saved": false, "reason": "request_id was used for something else"}},
   "changed": {"status": 409, "body": {"saved": false, "changed": true, "reason": "the question has changed", "question": {"title": null, "description": null, "choices": {"options": [{"id": "a", "label": "A"}, {"id": "b", "label": "B"}]}}}},
@@ -15,5 +15,20 @@
   "refused_item": {"status": 422, "body": {"saved": false, "reason": "the item has no such option"}},
   "nothing_to_undo": {"status": 422, "body": {"saved": false, "reason": "there is no saved order to undo"}},
   "keeper_refused": {"status": 502, "body": {"saved": false, "reason": "forbidden: no"}},
-  "unknown": {"status": 504, "body": {"saved": false, "unknown": true}}
+  "unknown": {"status": 504, "body": {"saved": false, "unknown": true}},
+  "item_changed": {"item": {"key": "demo:ASK", "kind": "question", "state": "open", "waits_on_operator": true, "epoch": 1, "title": "Which?", "description": "Why: pick one", "choices": {"default": "a", "blocks": "the sign", "options": [{"id": "a", "label": "A"}, {"id": "b", "label": "B"}]}},
+   "cases": [
+    {"case": "nothing", "change": {}, "item_changed": false},
+    {"case": "the state", "change": {"state": "done"}, "item_changed": false},
+    {"case": "who it waits for", "change": {"waits_on_operator": false}, "item_changed": false},
+    {"case": "a priority", "change": {"priority": 3}, "item_changed": false},
+    {"case": "the title", "change": {"title": "Which one?"}, "item_changed": true},
+    {"case": "the description", "change": {"description": "Why: pick the other"}, "item_changed": true},
+    {"case": "the label of an option", "change": {"choices": {"default": "a", "blocks": "the sign", "options": [{"id": "a", "label": "Z"}, {"id": "b", "label": "B"}]}}, "item_changed": true},
+    {"case": "what it holds up, which is no part of what the page showed as the question", "change": {"choices": {"default": "a", "blocks": "the road", "options": [{"id": "a", "label": "A"}, {"id": "b", "label": "B"}]}}, "item_changed": true},
+    {"case": "a reference among the choices", "change": {"choices": {"default": "a", "blocks": "the sign", "refs": ["D-1"], "options": [{"id": "a", "label": "A"}, {"id": "b", "label": "B"}]}}, "item_changed": true},
+    {"case": "several answers", "change": {"choices": {"default": "a", "blocks": "the sign", "multiple": true, "options": [{"id": "a", "label": "A"}, {"id": "b", "label": "B"}]}}, "item_changed": true},
+    {"case": "the epoch", "change": {"epoch": 2}, "item_changed": true},
+    {"case": "the item is gone", "change": null, "item_changed": true}
+  ]}
 }

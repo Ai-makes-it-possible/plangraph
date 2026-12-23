@@ -69,6 +69,10 @@ pub(super) trait Body: Serialize + DeserializeOwned + PartialEq {
     fn text(&self) -> &str {
         ""
     }
+    /// The item's `epoch` and question digest when this was saved; an order is about no item.
+    fn asked(&self) -> Option<(i64, String)> {
+        None
+    }
 }
 
 #[derive(Serialize, Deserialize, PartialEq)]
@@ -80,6 +84,9 @@ pub(super) struct AnswerBody {
     at: String,
     source: String,
     options: Vec<String>,
+    /// The words of `options` as the item had them; absent with none chosen and in older rows.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    labels: Vec<String>,
     text: String,
     replaces: i64,
     epoch: i64,
@@ -97,13 +104,16 @@ impl Body for AnswerBody {
         self.replaces
     }
     fn value(&self) -> Value {
-        json!({"options": self.options, "text": self.text})
+        json!({"options": self.options, "labels": self.labels, "text": self.text})
     }
     fn saved_by(&self) -> (&str, &str) {
         (&self.login, &self.at)
     }
     fn text(&self) -> &str {
         &self.text
+    }
+    fn asked(&self) -> Option<(i64, String)> {
+        Some((self.epoch, self.question_sha256.clone()))
     }
 }
 
@@ -318,6 +328,22 @@ fn check_open(item: &Value) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// The words of the chosen options of an item that `check_choice` admits them for.
+fn words(item: &Value, options: &[String]) -> Vec<String> {
+    let offered = item["choices"]["options"].as_array();
+    options
+        .iter()
+        .map(|id| {
+            let mut offered = offered.into_iter().flatten();
+            match offered.find(|option| option["id"] == id.as_str()) {
+                Some(option) => option["label"].as_str().unwrap_or_default().into(),
+                // Only `done` of a task without options is admitted unoffered.
+                None => "Done".into(),
+            }
+        })
+        .collect()
+}
+
 /// E5: which answer an item takes.
 fn check_choice(item: &Value, options: &[String], text: &str) -> Result<(), &'static str> {
     if options.iter().collect::<BTreeSet<_>>().len() != options.len() {
@@ -425,16 +451,6 @@ fn shown<B: Body>(row: &Row<B>) -> Value {
         "delivery": row.delivery})
 }
 
-/// 409 with the value in effect.
-fn conflict<B: Body>(current: Option<Row<B>>) -> Reply {
-    let mut body = current
-        .as_ref()
-        .map_or_else(|| json!({"value": null, "seq": 0}), shown);
-    body["saved"] = json!(false);
-    body["reason"] = json!("another value is in effect");
-    Reply(409, body)
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AnswerRequest {
@@ -529,6 +545,25 @@ impl Session<'_> {
         Ok(now(named) == now(stored))
     }
 
+    /// 409 with the value in effect, for an answer also whether its item changed since.
+    fn conflict<B: Body>(&self, current: Option<Row<B>>) -> Reply {
+        let mut body = current
+            .as_ref()
+            .map_or_else(|| json!({"value": null, "seq": 0}), shown);
+        body["saved"] = json!(false);
+        body["reason"] = json!("another value is in effect");
+        let asked = current
+            .as_ref()
+            .and_then(|row| Some((&row.key, row.body.asked()?)));
+        // Left out when the keeper cannot say.
+        if let Some((key, then)) = asked {
+            if let Ok(items) = self.items() {
+                body["item_changed"] = json!(items.get(key) != Some(&then));
+            }
+        }
+        Reply(409, body)
+    }
+
     /// `saved: true` only for the row that is in effect.
     fn judge<B: Body>(&self, row: Row<B>) -> Result<Reply, Reply> {
         match self.current::<B>(&row.key)? {
@@ -537,7 +572,7 @@ impl Session<'_> {
                 saved["saved"] = json!(true);
                 Ok(Reply(200, saved))
             }
-            current => Err(conflict(current)),
+            current => Err(self.conflict(current)),
         }
     }
 
@@ -569,7 +604,7 @@ impl Session<'_> {
     ) -> Result<(B, Value), Reply> {
         let current = self.current::<B>(write.key)?;
         if current.as_ref().map_or(0, |row| row.seq) != write.replaces {
-            return Err(conflict(current));
+            return Err(self.conflict(current));
         }
         let body = build(current)?;
         let sent = serde_json::to_value(&body).expect("a message body is JSON");
@@ -651,10 +686,11 @@ impl Session<'_> {
         let answers: Map<String, Value> = answers
             .into_iter()
             .map(|(key, row)| {
-                let then = (row.body.epoch, row.body.question_sha256.clone());
-                let answer = json!({"options": row.body.options, "text": row.body.text,
-                    "login": row.body.login, "at": row.body.at, "seq": row.seq, "to": row.to,
-                    "delivery": row.delivery, "item_changed": items.get(&key) != Some(&then)});
+                let changed = items.get(&key) != row.body.asked().as_ref();
+                let answer = json!({"options": row.body.options, "labels": row.body.labels,
+                    "text": row.body.text, "login": row.body.login, "at": row.body.at,
+                    "seq": row.seq, "to": row.to, "delivery": row.delivery,
+                    "item_changed": changed});
                 (key, answer)
             })
             .collect();
@@ -716,6 +752,7 @@ impl Session<'_> {
                 at: now(),
                 source: "web".into(),
                 options: request.options.clone(),
+                labels: words(&item, &request.options),
                 text: request.text.clone(),
                 replaces: request.replaces,
                 epoch,
@@ -801,9 +838,10 @@ pub(super) fn answers(keeper: &Keeper, key: Option<&str>) -> Result<Vec<Value>, 
         .into_iter()
         .map(|row| {
             let body = row.body;
-            json!({"seq": row.seq, "key": row.key, "options": body.options, "text": body.text,
-                "login": body.login, "at": body.at, "to": row.to, "delivery": row.delivery,
-                "epoch": body.epoch, "question_sha256": body.question_sha256})
+            json!({"seq": row.seq, "key": row.key, "options": body.options,
+                "labels": body.labels, "text": body.text, "login": body.login, "at": body.at,
+                "to": row.to, "delivery": row.delivery, "epoch": body.epoch,
+                "question_sha256": body.question_sha256})
         })
         .collect())
 }
