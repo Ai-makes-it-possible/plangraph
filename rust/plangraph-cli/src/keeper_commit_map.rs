@@ -138,6 +138,19 @@ impl Aliases {
         }
     }
 
+    /// Whether no rewrite is recorded.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.resolved.is_empty()
+    }
+
+    /// The recorded object names that a rewrite turned into `new`.
+    pub(crate) fn originals<'a>(&'a self, new: &'a str) -> impl Iterator<Item = &'a str> {
+        self.resolved
+            .iter()
+            .filter(move |(old, target)| target.as_deref() == Some(new) && old.as_str() != new)
+            .map(|(old, _)| old.as_str())
+    }
+
     /// Load one project's map when the caller selects a Keeper schema.
     pub fn configured(project: &str) -> Result<Self, String> {
         if std::env::var_os("PG_SCHEMA").is_none() {
