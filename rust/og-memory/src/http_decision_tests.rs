@@ -2,6 +2,9 @@
 //! the write restarts the decision, on every write path.
 use super::*;
 
+#[path = "http_resume_tests.rs"]
+mod resume;
+
 /// `actor` publishes `file`; without `finished` its state write is missing.
 fn publishes(actor: &'static str, file: (String, Vec<u8>), finished: bool) -> Change {
     Box::new(move |graph| {
@@ -36,8 +39,8 @@ fn publishes(actor: &'static str, file: (String, Vec<u8>), finished: bool) -> Ch
 /// The other writer changes the kind: the feedback record becomes history.
 fn reclassifies(file: (String, Vec<u8>)) -> Change {
     Box::new(move |graph| {
-        let state = graph.states.iter().find(|s| s["kind"] == "Rule").unwrap();
-        let mut state = state.clone();
+        let original = |s: &&Value| s["kind"] == "Rule" && s["slug"] == "a";
+        let mut state = graph.states.iter().find(original).unwrap().clone();
         state["superseded"] = json!(true);
         graph.put(false, state);
         publishes("scanner@a", file, true)(graph);

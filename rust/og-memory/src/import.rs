@@ -210,9 +210,11 @@ fn held(snapshot: &Snapshot, e: &Envelope) -> Option<Held> {
             return Some(Held::Conflicting);
         }
     }
-    // No writer will finish an old row (version 0), so nobody waits for it.
+    // A record without an actor is our own, and no writer will finish an old row
+    // (version 0): nobody waits for either.
+    let others = |actor: &str| !actor.is_empty() && actor != e.actor;
     at_slug()
-        .any(|f| f.unfinished() && f.envelope.version != 0 && f.envelope.actor != e.actor)
+        .any(|f| f.unfinished() && f.envelope.version != 0 && others(&f.envelope.actor))
         .then_some(Held::Waiting)
 }
 

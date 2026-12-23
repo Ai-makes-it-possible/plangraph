@@ -82,6 +82,24 @@ pub(super) fn history(current: &Saved, next: &Envelope) -> Envelope {
     target
 }
 
+/// A revision copy of this key that stands unflagged, left by a run that stopped
+/// before its flag. Its slug follows from its own content, so one reading shows it.
+pub(super) fn left_copy(snapshot: &Snapshot, e: &Envelope) -> Option<Envelope> {
+    snapshot
+        .facts
+        .iter()
+        .map(|f| &f.envelope)
+        .find(|copy| {
+            if copy.project != e.project || copy.slug == e.slug || !copy.slug.contains("-rev-") {
+                return false;
+            }
+            let mut original = (*copy).clone();
+            original.slug = e.slug.clone();
+            revision_slug(&original) == copy.slug && stands(snapshot, copy)
+        })
+        .cloned()
+}
+
 /// Whether recall shows exactly `e` as current.
 pub(super) fn stands(snapshot: &Snapshot, e: &Envelope) -> bool {
     find(snapshot, e).is_some_and(|f| !f.superseded && !f.unfinished())
@@ -99,15 +117,15 @@ pub(super) enum Kept {
 
 impl<T: Transport> Memory<T> {
     /// At most one write towards `target` being flagged history before `next`,
-    /// decided on `before`. A revision copy that may stand unflagged is left in
-    /// `copy`.
+    /// decided on `before`. What the next step has to flag is left in `due`: a
+    /// revision copy that may stand unflagged, or a record just finished for it.
     pub(super) fn keep(
         &mut self,
         before: &Snapshot,
         target: Envelope,
         next: &Envelope,
         caps: &Capabilities,
-        copy: &mut Option<Envelope>,
+        due: &mut Option<Envelope>,
     ) -> Result<Kept, Error> {
         let stood = stands(before, &target);
         let step = self.step(before, &target, caps);
@@ -118,10 +136,27 @@ impl<T: Transport> Memory<T> {
             _ => true,
         };
         // Only a revision copy has another slug than the fact it makes room for.
-        if left && target.slug != next.slug {
-            *copy = Some(target);
+        let copy_left = left && target.slug != next.slug;
+        if copy_left || matches!(step, Ok(Kept::Record)) {
+            *due = Some(target);
         }
         step
+    }
+
+    /// Before the record of `e` is written over, a receipt from an earlier release
+    /// has to name its own content. `true` after that write.
+    pub(super) fn bind_over(&mut self, before: &Snapshot, e: &Envelope) -> Result<bool, Error> {
+        let Some(over) = before.facts.iter().find(|f| {
+            !f.unfinished()
+                && f.envelope.project == e.project
+                && f.envelope.kind == e.kind
+                && f.envelope.slug == e.slug
+                && f.envelope.content != e.content
+        }) else {
+            return Ok(false);
+        };
+        self.forget_failure();
+        self.transport.bind_receipt(over, &before.graph_commit)
     }
 
     fn step(

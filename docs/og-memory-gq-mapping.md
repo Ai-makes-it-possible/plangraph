@@ -28,7 +28,8 @@ Capture the exact successful `commit` object as the publication receipt;
 The one exception is an identical insert, under "Unfinished writes" below.
 ## Conditional saved-state follow-up
 After publication, read back at the publication commit and verify the exact
-MemoryRecord. Serialize that publication receipt losslessly into `$receiptJson`;
+MemoryRecord. Serialize that publication receipt losslessly into `$receiptJson`,
+adding `fact_version` and `content_hash` of the record it published;
 bind the validated per-fact superseded flag (false for a newly saved fact),
 never derive it from Decision.status or Supersedes. Then dispatch:
 ```gq
@@ -62,10 +63,12 @@ Legacy hub-edge replacement is outside this mapping, not an assumed atomic
 side effect. Recall must join companions by all three key fields and reject
 incomplete/unreconciled pairs rather than returning legacy projections as V1.
 ## Unfinished writes and failure reasons
-A record without its `MemorySavedState` is an unfinished write (the state write
-got a 412 or its answer was lost). Recall and the outage copy do not show it and
+A record without its `MemorySavedState`, or whose stored receipt names another
+`fact_version` or `content_hash`, is an unfinished write (the state write got a
+412 or its answer was lost). A receipt of an earlier release names neither and
+counts; a remember adds both before it writes other content over that record. Recall and the outage copy do not show it and
 return every other fact. Every write still sees it with its owner and content:
-an import by another actor is `AwaitingUnfinishedRecord`, looked at again on
+an import by another actor than its non-empty one is `AwaitingUnfinishedRecord`, looked at again on
 every scan without using a retry, and other content at its key first keeps it
 as history, as for a saved fact. A row without state that also lacks a nullable
 V1 column is unfinished too. Such a row is read and never written over: a write
@@ -102,7 +105,9 @@ it was decided on, the owner check of an import included; after a write or a
 412 the decision starts again from a fresh reading, at most three times on 412,
 then `Conflict`. The state half of one publication is not replayed. A revision
 copy is flagged before anything else is decided; a call that cannot flag it fails
-with `UnflaggedCopy`, the copy's slug and the cause. Recall
+with `UnflaggedCopy`, the copy's slug and the cause. A copy that a stopped run
+left unflagged shows by its computed slug and is flagged before a remember
+follows the original. Recall
 returns current facts; `--history true` adds the
 superseded ones. Code: `rust/og-memory/src/supersede.rs`.
 ## Claude auto-memory import and scan

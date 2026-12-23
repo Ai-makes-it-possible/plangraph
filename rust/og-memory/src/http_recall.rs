@@ -88,6 +88,12 @@ impl Transport for Http {
         }
         self.supersede(fact, expected)
     }
+    fn bind_receipt(&mut self, fact: &Saved, expected: &str) -> Result<bool, Error> {
+        if let Some(policy) = &self.writer {
+            policy.guard(&fact.envelope)?;
+        }
+        self.bind(fact, expected)
+    }
 }
 impl Http {
     pub(super) fn read_at(&self, project: &str, commit: &str) -> Result<Snapshot, Error> {
@@ -202,6 +208,27 @@ fn old_row(row: &Value, identity: (&str, &str, &str)) -> Result<Saved, String> {
     })
 }
 
+/// Whether `receipt` names the content it was published for.
+pub(super) fn is_bound(receipt: &str) -> bool {
+    serde_json::from_str::<Value>(receipt).is_ok_and(|v| !v["content_hash"].is_null())
+}
+
+/// `receipt` naming the version and content hash of `e`.
+pub(super) fn bind_to(receipt: &str, e: &Envelope) -> String {
+    let mut value: Value = serde_json::from_str(receipt).unwrap_or_default();
+    value["fact_version"] = json!(e.version);
+    value["content_hash"] = json!(crate::memory_file::content_hash(e.content.as_bytes()));
+    value.to_string()
+}
+
+/// Whether the receipt under this key is this record's. A receipt of an earlier
+/// release names no content and still counts.
+fn belongs(receipt: &str, e: &Envelope) -> bool {
+    !is_bound(receipt)
+        || serde_json::from_str::<Value>(&bind_to(receipt, e)).ok()
+            == serde_json::from_str::<Value>(receipt).ok()
+}
+
 /// Reconstruct verified envelopes shared by the HTTP reader and the local copy.
 /// The error names what is wrong with the stored rows, never their values.
 pub(crate) fn decode(
@@ -258,10 +285,11 @@ pub(crate) fn decode(
         }
         // A record without its state is an unfinished write: it is returned without
         // a receipt, so it is not saved and writers still see it.
-        let (receipt, superseded) = match state {
-            Some(state) => stored_state(state)?,
-            None => (String::new(), false),
-        };
+        let stored = state.map(stored_state).transpose()?;
+        // The receipt of other content leaves the record as unfinished as none does.
+        let (receipt, superseded) = stored
+            .filter(|(receipt, _)| belongs(receipt, &envelope))
+            .unwrap_or_default();
         facts.push(Saved {
             envelope,
             receipt: Receipt(receipt),

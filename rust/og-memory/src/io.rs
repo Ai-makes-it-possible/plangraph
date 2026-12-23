@@ -16,7 +16,7 @@ use ledger::{BLOCKED_LIMIT, INVALID_SCOPE};
 pub use mock_transport::MockTransport;
 use readback::matching;
 pub use supersede::revision_slug;
-use supersede::{history, stands, Kept};
+use supersede::{history, left_copy, stands, Kept};
 pub(crate) use supersede::{refuse_old_rows, replaced};
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
@@ -84,6 +84,12 @@ pub trait Transport {
     fn mark_superseded(&mut self, fact: &Saved, if_graph_commit: &str) -> Result<(), Error> {
         let _ = (fact, if_graph_commit);
         Err(Error::Unavailable)
+    }
+    /// Make a receipt stored by an earlier release name its fact's version and
+    /// content, so that a write over the record cannot take it along. Same
+    /// precondition as `commit`; `false` when there was nothing to do.
+    fn bind_receipt(&mut self, _fact: &Saved, _if_graph_commit: &str) -> Result<bool, Error> {
+        Ok(false)
     }
 }
 /// `saved` holds only current facts; `superseded` holds earlier versions for history.
@@ -249,14 +255,15 @@ impl<T: Transport> Memory<T> {
         caps: &Capabilities,
         held: fn(&Snapshot, &Envelope) -> Option<H>,
     ) -> Result<Result<(Receipt, bool), H>, Error> {
-        let mut copy = None;
-        let result = self.decide(validated, caps, held, &mut copy);
-        result.map_err(|cause| match copy {
-            Some(copy) => Error::UnflaggedCopy {
+        let mut unflagged = None;
+        let result = self.decide(validated, caps, held, &mut unflagged);
+        result.map_err(|cause| match unflagged {
+            // Under another slug than the fact's own, it is a revision copy.
+            Some(copy) if copy.slug != validated.envelope().slug => Error::UnflaggedCopy {
                 slug: copy.slug,
                 cause: Box::new(cause),
             },
-            None => cause,
+            _ => cause,
         })
     }
 
@@ -268,14 +275,14 @@ impl<T: Transport> Memory<T> {
         validated: &Validated,
         caps: &Capabilities,
         held: fn(&Snapshot, &Envelope) -> Option<H>,
-        copy: &mut Option<Envelope>,
+        unflagged: &mut Option<Envelope>,
     ) -> Result<Result<(Receipt, bool), H>, Error> {
         let e = validated.envelope();
         let (mut conflicts, mut superseded) = (0, false);
         while conflicts < 3 {
             let before = self.transport.read(&e.project)?;
-            // A copy that stands unflagged is flagged before anything is decided anew.
-            let mut due = copy.take().filter(|c| stands(&before, c));
+            // What this call still has to flag comes before anything is decided anew.
+            let mut due = unflagged.take().filter(|c| stands(&before, c));
             let mut replacing = false;
             if due.is_none() {
                 if let Some(why) = held(&before, e) {
@@ -287,11 +294,12 @@ impl<T: Transport> Memory<T> {
                     return Ok(Ok((r, superseded)));
                 }
                 refuse_old_rows(&before, e).map_err(Error::Refused)?;
-                due = replaced(&before, e).map(|current| history(&current, e));
+                due = left_copy(&before, e)
+                    .or_else(|| replaced(&before, e).map(|current| history(&current, e)));
                 replacing = due.is_some();
             }
             if let Some(target) = due {
-                match self.keep(&before, target, e, caps, copy) {
+                match self.keep(&before, target, e, caps, unflagged) {
                     Ok(Kept::Done) => {}
                     Ok(Kept::Record) => continue,
                     Ok(Kept::Flag) => {
@@ -304,6 +312,15 @@ impl<T: Transport> Memory<T> {
                     }
                     Err(error) => return Err(error),
                 }
+            }
+            match self.bind_over(&before, e) {
+                Ok(false) => {}
+                Ok(true) => continue,
+                Err(Error::Conflict) => {
+                    conflicts += 1;
+                    continue;
+                }
+                Err(error) => return Err(error),
             }
             match self.write(validated, &before.graph_commit) {
                 Ok(r) => return Ok(Ok((r, superseded || replacing))),

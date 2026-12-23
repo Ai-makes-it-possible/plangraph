@@ -203,10 +203,11 @@ fn publish(updated: bool, fault: &str) -> Result<Receipt, Error> {
                         .unwrap()
                         .contains("insert MemorySavedState"));
                     state = request["params"].clone();
-                    assert_eq!(
-                        state["receiptJson"],
-                        commit("publication")["commit"].to_string()
-                    );
+                    let mut stored = commit("publication")["commit"].clone();
+                    stored["fact_version"] = json!(1);
+                    let content = record["content"].as_str().unwrap().as_bytes();
+                    stored["content_hash"] = json!(crate::memory_file::content_hash(content));
+                    assert_eq!(state["receiptJson"], stored.to_string());
                     assert_eq!(state["superseded"], false);
                     commit("followup")
                 }
