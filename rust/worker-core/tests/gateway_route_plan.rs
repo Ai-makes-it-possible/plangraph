@@ -265,8 +265,62 @@ fn launch_program_is_refused_by_the_file_it_resolves_to() {
         check("alias").unwrap_err().code,
         Some(GATEWAY_TRANSPORT_DISABLED)
     );
-    assert_eq!(
-        check("client").unwrap(),
-        Some(dir.path().join("client").canonicalize().unwrap())
-    );
+    assert_eq!(check("client").unwrap(), Some(dir.path().join("client")));
+}
+
+/// Every name on the way to the target is judged, not only the first and the last.
+#[cfg(unix)]
+#[test]
+fn launch_program_is_refused_by_any_name_in_its_link_chain() {
+    use pg_worker_core::executable_test_support::write_executable;
+    use std::os::unix::fs::symlink;
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("lib")).unwrap();
+    write_executable(dir.path().join("entry"), "#!/bin/sh\n");
+    symlink(dir.path().join("entry"), dir.path().join("lib/muse")).unwrap();
+    symlink("lib/muse", dir.path().join("alias")).unwrap();
+    for program in ["alias", "./alias"] {
+        let refusal =
+            checked_launch_program(program.as_ref(), dir.path(), Some(dir.path().as_os_str()));
+        assert_eq!(
+            refusal.unwrap_err().code,
+            Some(GATEWAY_TRANSPORT_DISABLED),
+            "{program}"
+        );
+    }
+}
+
+/// A multi-call program picks its tool from the name it was started by.
+#[cfg(unix)]
+#[test]
+fn launch_program_keeps_the_name_it_was_found_by() {
+    use pg_worker_core::executable_test_support::write_executable;
+
+    let dir = tempfile::tempdir().unwrap();
+    write_executable(dir.path().join("proxy"), "#!/bin/sh\n");
+    std::os::unix::fs::symlink("proxy", dir.path().join("tool")).unwrap();
+    for program in ["tool", "./tool"] {
+        let found =
+            checked_launch_program(program.as_ref(), dir.path(), Some(dir.path().as_os_str()));
+        assert_eq!(found.unwrap(), Some(dir.path().join("tool")), "{program}");
+    }
+}
+
+/// A directory or a file without execute permission is not a program, however it is named.
+#[cfg(unix)]
+#[test]
+fn launch_program_ignores_an_explicit_path_that_cannot_run() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("folder")).unwrap();
+    std::fs::write(dir.path().join("plain"), "data").unwrap();
+    let absolute = dir.path().join("plain");
+    for program in [
+        "./folder".as_ref(),
+        "./plain".as_ref(),
+        absolute.as_os_str(),
+    ] {
+        let found = checked_launch_program(program, dir.path(), None);
+        assert_eq!(found.unwrap(), None, "{program:?}");
+    }
 }

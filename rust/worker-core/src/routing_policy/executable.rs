@@ -1,6 +1,8 @@
 //! Resolve and check the file the launcher will execute.
 
 use super::{CandidateSkip, LegTransportFacts};
+#[cfg(unix)]
+use crate::env_check::can_execute;
 use std::{
     ffi::OsStr,
     path::{Path, PathBuf},
@@ -12,26 +14,33 @@ pub fn checked_launch_program(
     cwd: &Path,
     search_path: Option<&OsStr>,
 ) -> Result<Option<PathBuf>, CandidateSkip> {
-    let skip = |name| LegTransportFacts::new("", "", name, None, "", &[]).permanent_skip();
-    if let Some(refusal) = Path::new(program)
-        .file_name()
-        .and_then(OsStr::to_str)
-        .and_then(skip)
-        .or_else(|| program.to_str().and_then(skip))
-    {
+    let skip = |name: &str| LegTransportFacts::new("", "", name, None, "", &[]).permanent_skip();
+    let check = |path: &Path| {
+        let name = path.file_name().and_then(OsStr::to_str);
+        name.and_then(skip).map_or(Ok(()), Err)
+    };
+    check(Path::new(program))?;
+    if let Some(refusal) = program.to_str().and_then(skip) {
         return Err(refusal);
     }
-    let resolved =
-        launch_executable(program, cwd, search_path).and_then(|path| path.canonicalize().ok());
-    match resolved
-        .as_deref()
-        .and_then(Path::file_name)
-        .and_then(OsStr::to_str)
-        .and_then(skip)
-    {
-        Some(refusal) => Err(refusal),
-        None => Ok(resolved),
+    let Some(found) = launch_executable(program, cwd, search_path) else {
+        return Ok(None);
+    };
+    // A retired entry point may be a link in the middle of the chain, so each name is judged.
+    let mut link = found.clone();
+    for _ in 0..40 {
+        check(&link)?;
+        let Ok(target) = std::fs::read_link(&link) else {
+            break;
+        };
+        link = link.with_file_name(target);
     }
+    let Ok(target) = found.canonicalize() else {
+        return Ok(None);
+    };
+    check(&target)?;
+    // The found path keeps the name by which a multi-call program selects its tool.
+    Ok(std::path::absolute(found).ok())
 }
 
 /// Check the executable returned by a renderer without constructing a child process.
@@ -47,19 +56,15 @@ pub fn executable_transport_skip(
 fn launch_executable(program: &OsStr, cwd: &Path, search_path: Option<&OsStr>) -> Option<PathBuf> {
     use std::os::unix::ffi::OsStrExt;
     if program.as_bytes().contains(&b'/') {
-        return Some(cwd.join(program));
+        return Some(cwd.join(program)).filter(|file| can_execute(file));
     }
     let search_path = match search_path {
         Some(path) => path,
         None => default_exec_path()?,
     };
-    std::env::split_paths(search_path).find_map(|dir| {
-        let file = cwd.join(dir).join(program);
-        let name = std::ffi::CString::new(file.as_os_str().as_bytes()).ok()?;
-        // SAFETY: name is terminated and readable for the duration of this call.
-        let accessible = unsafe { libc::access(name.as_ptr(), libc::X_OK) } == 0;
-        (accessible && file.is_file()).then_some(file)
-    })
+    std::env::split_paths(search_path)
+        .map(|dir| cwd.join(dir).join(program))
+        .find(|file| can_execute(file))
 }
 
 #[cfg(unix)]

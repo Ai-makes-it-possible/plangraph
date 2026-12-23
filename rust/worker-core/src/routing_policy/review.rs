@@ -128,7 +128,7 @@ impl ReviewRequest {
             .native
             .as_ref()
             .filter(|native| native.smart_first)
-            .and_then(|native| self.smart(native))
+            .and_then(|native| self.smart(native, &writers))
         {
             return Ok(selection);
         }
@@ -167,7 +167,7 @@ impl ReviewRequest {
                         && !selected_families.contains(&families[index])
                 })
                 .collect::<Vec<_>>();
-            coverage.extend(self.coverage(&added, &self.writer_labels(), Some(&families)));
+            coverage.extend(self.coverage(&added, &writers, Some(&families)));
             seats.extend(added);
         }
         Ok(Selection {
@@ -180,9 +180,9 @@ impl ReviewRequest {
     }
 
     /// Select the configured smart primary, or keep the complete weak pair when the primary is unavailable.
-    fn smart(&self, native: &NativePolicy) -> Option<Selection> {
+    fn smart(&self, native: &NativePolicy, writers: &[String]) -> Option<Selection> {
         let by_id = leg_index(self.legs.iter().map(|(id, _)| id.as_str()));
-        let primary = if self.writers.iter().any(|writer| writer == "anthropic") {
+        let primary = if writers.iter().any(|writer| writer == "anthropic") {
             by_id
                 .get(native.preferred_anthropic_writer.as_str())
                 .copied()
@@ -227,7 +227,7 @@ impl ReviewRequest {
                 .chain(smart)
                 .chain(self.legs.iter().map(|(id, _)| by_id[id.as_str()])),
         );
-        let coverage = self.coverage(&seats, &self.writer_labels(), None);
+        let coverage = self.coverage(&seats, writers, None);
         Some(Selection {
             order,
             seats,
@@ -235,16 +235,6 @@ impl ReviewRequest {
             open_parts: vec![],
             policy: Some(policy),
         })
-    }
-
-    /// Retain the writer labels on the smart policy's coverage evidence.
-    fn writer_labels(&self) -> Vec<String> {
-        self.writers
-            .iter()
-            .cloned()
-            .collect::<BTreeSet<_>>()
-            .into_iter()
-            .collect()
     }
 
     /// Report which writer parts each chosen seat covers.

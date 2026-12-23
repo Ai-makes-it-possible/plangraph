@@ -88,7 +88,10 @@ impl LegTransportFacts {
 
     /// Recognize the retired transports by executable or resolved provider identity.
     fn retired_transport(&self) -> Option<&'static str> {
-        let executable = self.executable.rsplit(['/', '\\']).next()?;
+        let name = self.executable.rsplit(['/', '\\']).next()?;
+        // A drive-relative Windows path (`C:muse.exe`) names the same file.
+        let executable = name.split_once(':').filter(|(drive, _)| drive.len() == 1);
+        let executable = executable.map_or(name, |(_, file)| file);
         // Resolved facts can describe a Windows launch even on a non-Windows planner.
         if self.harness == "muse"
             || crate::env_check::cli_names("muse", true, None)
@@ -271,6 +274,14 @@ mod tests {
             })
             .to_vec();
         installed.push(LegTransportFacts::new(
+            "drive-relative",
+            "generic",
+            "C:muse.exe",
+            None,
+            "spark",
+            REVIEW,
+        ));
+        installed.push(LegTransportFacts::new(
             "other",
             "generic",
             r"C:\fixture\muse.cmd.backup",
@@ -292,7 +303,7 @@ mod tests {
             assert_eq!(skip.code, Some("gateway_transport_disabled"));
             assert_eq!(result.require_binding(row).unwrap_err(), *skip);
         }
-        assert_eq!(result.skipped.len(), launchers.len());
+        assert_eq!(result.skipped.len(), launchers.len() + 1);
     }
 
     /// A resolved provider and the equivalent model prefix identify the same launch.

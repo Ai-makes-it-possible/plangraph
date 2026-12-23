@@ -169,6 +169,24 @@ fn on_path(path: &OsStr, names: &[String]) -> bool {
     find_on_path(path, names).is_some()
 }
 
+/// True for a regular file this process may execute (`X_OK` on Unix).
+pub fn can_execute(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::{ffi::CString, os::unix::ffi::OsStrExt};
+        CString::new(path.as_os_str().as_bytes())
+            // SAFETY: the name is terminated and readable for the duration of this call.
+            .is_ok_and(|path| unsafe { libc::access(path.as_ptr(), libc::X_OK) == 0 })
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
 #[cfg(unix)]
 pub(crate) fn is_executable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;

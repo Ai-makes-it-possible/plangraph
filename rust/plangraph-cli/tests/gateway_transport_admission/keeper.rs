@@ -49,6 +49,10 @@ fn phase_assembly_defers_later_overlaps_and_preserves_candidate_evidence() {
         routing_policy("phase-startable", &plan),
         json!(["fixture:A"])
     );
+    input["cards"] = json!([unavailable, denied, invalid]);
+    let idle = routing_policy("phase-plan", &input);
+    assert_eq!(idle["blocked"], json!([]));
+    assert_eq!(idle["ready"], false);
     input["leg_count"] = json!(0);
     let blocked = routing_policy("phase-plan", &input);
     assert_eq!(blocked["ready"], false);

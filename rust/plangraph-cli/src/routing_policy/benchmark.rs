@@ -43,7 +43,7 @@ impl Request {
         };
         let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
             .map_err(storage_error)?;
-        let mut rows = self.load(&conn)?;
+        let mut rows = self.snapshot(&conn)?;
         for (model, harness) in &self.legs {
             if !model.contains('/') && !rows.contains_key(model) {
                 if let Some(row) = rows.get(&format!("{harness}/{model}")).cloned() {
@@ -52,6 +52,12 @@ impl Request {
             }
         }
         Ok(rows)
+    }
+
+    /// Read the index and the cells from one committed catalog state.
+    fn snapshot(&self, conn: &Connection) -> Result<BTreeMap<String, Row>, String> {
+        let transaction = conn.unchecked_transaction().map_err(storage_error)?;
+        self.load(&transaction)
     }
 
     /// Prefer the installed view and retain the historical table aliases for older catalogs.
@@ -186,4 +192,84 @@ fn query(conn: &Connection, sql: &str) -> Result<Vec<Row>, String> {
 /// Keep database failures separate from missing coverage for individual models.
 fn storage_error(error: impl std::fmt::Display) -> String {
     format!("cannot read benchmark database: {error}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rusqlite::ffi;
+    use std::ffi::{c_char, c_int, c_uint, c_void, CStr};
+
+    /// Commit a catalog refresh just before the reader starts on the preferred cells.
+    unsafe extern "C" fn refresh_before_cells(
+        _: c_uint,
+        writer: *mut c_void,
+        _: *mut c_void,
+        sql: *mut c_void,
+    ) -> c_int {
+        // SAFETY: SQLite passes the statement text, and the context is the test's writer slot.
+        let (sql, writer) = unsafe {
+            (
+                CStr::from_ptr(sql.cast::<c_char>()),
+                &mut *writer.cast::<Option<Connection>>(),
+            )
+        };
+        if sql
+            .to_bytes()
+            .starts_with(b"SELECT * FROM catalog_benchmark_rows")
+        {
+            if let Some(writer) = writer.take() {
+                writer
+                    .execute_batch(
+                        "BEGIN; UPDATE catalog_benchmarks SET coding_index=90;
+                         UPDATE cells SET score=65; COMMIT;",
+                    )
+                    .unwrap();
+            }
+        }
+        0
+    }
+
+    #[test]
+    fn a_refresh_during_the_read_cannot_mix_index_and_cells() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("catalog.db");
+        let writer = Connection::open(&path).unwrap();
+        writer
+            .execute_batch(
+                "PRAGMA journal_mode=WAL;
+                 CREATE TABLE catalog_benchmarks(model_id TEXT, coding_index REAL);
+                 INSERT INTO catalog_benchmarks VALUES ('codex/fixture', 80);
+                 CREATE TABLE cells(model_id TEXT, effort TEXT, harness TEXT, score REAL);
+                 INSERT INTO cells VALUES ('codex/fixture', 'high', 'codex', 40);
+                 CREATE VIEW catalog_benchmark_rows AS SELECT * FROM cells;",
+            )
+            .unwrap();
+        let reader = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let mut pending = Some(writer);
+        // SAFETY: the reader and the writer slot both outlive every traced statement.
+        unsafe {
+            ffi::sqlite3_trace_v2(
+                reader.handle(),
+                ffi::SQLITE_TRACE_STMT as c_uint,
+                Some(refresh_before_cells),
+                std::ptr::from_mut(&mut pending).cast(),
+            );
+        }
+        let request = Request {
+            path: String::new(),
+            columns: vec![("catalog_benchmarks".into(), BTreeMap::new())],
+            legs: Vec::new(),
+        };
+        let row = request
+            .snapshot(&reader)
+            .unwrap()
+            .remove("codex/fixture")
+            .unwrap();
+        assert!(pending.is_none(), "the refresh did not run");
+        assert_eq!(
+            (&row["coding_index"], &row["aa_intelligence"]),
+            (&json!(80.0), &json!(40.0))
+        );
+    }
 }
