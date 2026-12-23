@@ -119,7 +119,7 @@ fn run_cycle(args: &[OsString]) -> i32 {
                     "configuration",
                     &error,
                 ) {
-                    eprintln!("FAIL host-sync inbox: {error}");
+                    super::inbox_missed("configuration", &error);
                 }
             }
             return 1;

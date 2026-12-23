@@ -325,6 +325,11 @@ resolves to another copy the cycle fails with step `controller-cli` and rolls
 back. A release that ships the spawner also has to record `pg-spawnd`.
 `--check-release` lists the digest of every installed binary.
 
+When the running CLI predates these checks, the new one makes them during
+activation, for the probes of the default `host-sync.json`. A configured
+interpreter that does not run is refused with step `interpreter` before anything
+changes, and the release is not marked bad.
+
 #### Clearing a rollout marker
 
 Run `plangraph host-sync --clear-bad REPO FULL_HEAD --reason "Verified probe recovery"`

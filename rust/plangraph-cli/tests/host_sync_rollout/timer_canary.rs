@@ -340,6 +340,15 @@ fn a_busy_inbox_during_the_canary_refusal_reports_a_wait() {
     assert!(!stderr.contains("FAIL host-sync inbox"), "{stderr}");
     assert_eq!(super::review::open_findings(&fixture), before);
     assert!(!fixture.shared.join("example~fixture").exists());
+
+    // A policy that cannot be read is refused on its own path, with the same wait.
+    fs::write(&fixture.config, "{").unwrap();
+    let unread = fixture.run();
+    assert_eq!(unread.status.code(), Some(1), "{unread:?}");
+    let stderr = String::from_utf8_lossy(&unread.stderr);
+    assert!(stderr.contains("FAIL host-sync configuration"), "{stderr}");
+    assert!(stderr.contains("WAIT host-sync inbox: busy"), "{stderr}");
+    assert!(!stderr.contains("FAIL host-sync inbox"), "{stderr}");
 }
 
 /// A policy without a canary is refused with the setting to add, before anything changes.

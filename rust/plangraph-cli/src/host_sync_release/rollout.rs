@@ -294,13 +294,17 @@ impl Cycle<'_> {
         if let Err(error) =
             oversight::release_failure(self.home, &self.config.host, &self.sha, step, &error)
         {
-            // A refused policy recurs each cycle, so a busy inbox only delays its finding.
-            if step == "configuration" && error.ends_with("contention deadline expired") {
-                eprintln!("WAIT host-sync inbox: busy");
-            } else {
-                eprintln!("FAIL host-sync inbox: {error}");
-            }
+            inbox_missed(step, &error);
         }
+    }
+}
+
+/// A refused policy recurs each cycle, so a busy inbox only delays its finding.
+fn inbox_missed(step: &str, error: &str) {
+    if step == "configuration" && error.ends_with("contention deadline expired") {
+        eprintln!("WAIT host-sync inbox: busy ({error})");
+    } else {
+        eprintln!("FAIL host-sync inbox: {error}");
     }
 }
 
@@ -344,17 +348,32 @@ pub(super) fn legacy_receipt(
     xdg_config: Option<&Path>,
     sha: &str,
 ) -> bool {
-    let Ok(config) = File::open(cli::policy_path(home, xdg_config))
-        .and_then(|file| serde_json::from_reader::<_, Config>(file).map_err(io::Error::other))
-    else {
-        return false;
-    };
-    let Ok(repo) = repo.canonicalize() else {
-        return false;
-    };
-    config.validate().is_ok()
-        && config.repo.canonicalize().is_ok_and(|path| path == repo)
-        && recovery_receipt(&receipt_path(&config.shared_dir(), sha, &config.host), sha)
+    local_policy(repo, home, xdg_config).is_some_and(|config| {
+        recovery_receipt(&receipt_path(&config.shared_dir(), sha, &config.host), sha)
+    })
+}
+
+/// The valid policy at the default location, when it names this checkout.
+fn local_policy(repo: &Path, home: &Path, xdg_config: Option<&Path>) -> Option<Config> {
+    let file = File::open(cli::policy_path(home, xdg_config)).ok()?;
+    let config: Config = serde_json::from_reader(file).ok()?;
+    let repo = repo.canonicalize().ok()?;
+    let here = config.repo.canonicalize().is_ok_and(|path| path == repo);
+    (here && config.validate().is_ok()).then_some(config)
+}
+
+/// Run the controller CLI checks for a parent that cannot: the gate command, and the probes
+/// of the default policy.
+pub(super) fn handoff_health(repo: &Path, home: &Path, names: &[String]) -> Result<(), String> {
+    let bin = binary_dir(home);
+    binary_health(repo, &bin, &[super::executable("plangraph")])?;
+    let xdg_config = super::super::Env::from_process().xdg_config_home;
+    if let Some(config) = local_policy(repo, home, xdg_config.as_deref()) {
+        for argv in [&config.whoami, &config.spawn] {
+            controller_probe(repo, &bin, names, argv)?;
+        }
+    }
+    Ok(())
 }
 
 /// Confirm publication when the shared receipt is readable and matches the journal's revision.

@@ -1,12 +1,17 @@
 use super::*;
 use pg_worker_core::executable_test_support::write_executable;
 
+#[path = "controller_handoff.rs"]
+mod handoff;
+
 /// A controller CLI that answers the gate command exactly as the installed one does.
 pub(super) const GATE_CLI: &str = r#"#!/bin/sh
 case "$*" in
   "routing-policy required-seats")
+    [ "$#" = 2 ] || exit 7
     read -r request || exit 7
     [ "$request" = '{"families":["xiaomi","gpt"],"writers":["google"]}' ] || exit 7
+    read -r extra && exit 7
     echo '[0,1]' ;;
   --version|whoami) echo controller ;;
   *) exit 9 ;;
@@ -263,6 +268,38 @@ fn controller_cli_missing_from_receipt_refuses_readback() {
     assert!(
         String::from_utf8_lossy(&checked.stderr).contains("lacks the artifact plangraph"),
         "{checked:?}"
+    );
+}
+
+/// A missing interpreter is this host's fault: nothing changes and the release is not judged.
+#[test]
+fn a_missing_interpreter_is_refused_before_activation() {
+    let fixture = Fixture::new();
+    fixture.checks(Some("success"));
+    let fleet = fixture.shared.join("example~fixture");
+    fs::create_dir_all(&fleet).unwrap();
+    fs::write(
+        fleet.join(format!("{}.first.good", fixture.base)),
+        &fixture.base,
+    )
+    .unwrap();
+    for _ in 0..2 {
+        let output = fixture
+            .process(&["host-sync", "run", fixture.config.to_str().unwrap()])
+            .env("PG_SPAWND_PYTHON", fixture.tools.join("absent-python"))
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("interpreter: configured interpreter"),
+            "{output:?}"
+        );
+    }
+    assert!(!fleet.join(format!("{}.bad", fixture.tip)).exists());
+    assert!(!fixture.home.join(".local/bin/fixture-bin").exists());
+    assert_eq!(
+        Fixture::git_at(&fixture.repo, &["rev-parse", "HEAD"]),
+        fixture.base
     );
 }
 

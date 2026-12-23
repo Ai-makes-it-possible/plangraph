@@ -1,5 +1,5 @@
 //! Versioned subprocess boundary for candidate-owned activation and verification.
-use super::super::rollout::{restore::Snapshot, unit_owner, UnitBaseline};
+use super::super::rollout::{handoff_health, restore::Snapshot, unit_owner, UnitBaseline};
 use super::super::{
     claude_hooks, executable, readback, state_path, unit_plan, verify_installed, BuildRelease,
     InstallHost, Readback, ReleaseReceipt, ReleaseStamp,
@@ -52,6 +52,9 @@ pub(super) enum Operation {
         host: String,
         carryover: Option<BTreeMap<String, String>>,
         profile: bool,
+        /// A parent that omits this predates the controller CLI checks.
+        #[serde(default)]
+        parent_health: bool,
     },
     Verify(Readback),
     Owner {
@@ -203,6 +206,7 @@ fn respond(input: &Path, output: &Path) -> io::Result<()> {
             host,
             carryover,
             profile,
+            parent_health,
         } => {
             let state = state_path(&request.home);
             if snapshot.canonicalize()? != state.join("rollout-restore.json").canonicalize()?
@@ -229,6 +233,10 @@ fn respond(input: &Path, output: &Path) -> io::Result<()> {
                 carryover.as_ref(),
                 *profile,
             )?;
+            if carryover.is_some() && !parent_health {
+                handoff_health(&request.repo, &request.home, &observed.binaries)
+                    .map_err(io::Error::other)?;
+            }
             serde_json::to_value(observed)?
         }
         Operation::Verify(scope) => readback::readback_local(

@@ -1,5 +1,5 @@
 //! Read-only rollout health probes.
-use pg_worker_core::{host_command, redact};
+use pg_worker_core::{host_command, redact, writer_families::python_command};
 use std::{
     collections::BTreeSet,
     ffi::OsStr,
@@ -42,6 +42,13 @@ fn capture(repo: &Path, command: &mut Command) -> Result<String, String> {
         ));
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+/// Refuse a missing interpreter as a host fault, before anything changes or a release is judged.
+pub(super) fn interpreter(repo: &Path) -> Result<(), String> {
+    capture(repo, python_command(None).arg("--version"))
+        .map(drop)
+        .map_err(|error| format!("configured interpreter: {error}"))
 }
 
 /// Exercise each installed executable at its harmless CLI entry point.
