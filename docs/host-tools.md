@@ -628,6 +628,32 @@ records after seven days and preserve usable samples alongside unreadable rows.
 The `run.priority` oversight check lists processes of running runs above agent priority
 ([run priority](operations/run-priority.md)).
 
+### Items in review
+
+The `item.review` oversight check reads the items in review every ten minutes on
+the keeper host, whichever way they entered that state. The head of an item is the
+newest commit that the evidence of its current epoch records, else the
+`Closes <key>@<sha>` that its note names. An imported decision that moves an item into review
+records no commit evidence, so the Keeper keeps its `Closes` line in the note
+(`Legacy move (epoch N): ...`); items imported before that hook lack it. For a lane with a head and a review tier
+other than `none`, the check starts `plangraph review` once per head, in its own
+user unit, in the first registered checkout of the project or its track that holds
+the commit. A start marker under `~/.local/state/plangraph/item-review/` keeps a
+killed pass from starting it twice. It starts at most six reviews in one pass.
+
+A lane goes back to open when it has no head, or when it has been in review for 30
+minutes without a running or finished review for its head. The 30 minutes start again after a
+started or observed review, and an item waiting for a start slot is not overdue in that pass. An
+orphaned run and a
+review that names no item do not count. The `review_return` Keeper verb (roles
+router and system) refuses when the item's update time, head or verdicts changed
+since the check read it. Else it writes `Back to open (epoch N): <reason>` into
+the note and releases the claim as an ordinary release does. The check raises one
+urgent finding to the attended implementer, also when the answer to the return was
+lost. One pass returns at most ten items. Questions, operator tasks and goals are
+left alone. When run records cannot be read, the check starts and returns nothing
+and reports that it is blind.
+
 The scheduled oversight observer runs independently of the Keeper service
 check. Friction sources have independent deadlines and an unreadable source
 adds a blind report alongside the available evidence. A missing tracking

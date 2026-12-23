@@ -1,0 +1,1 @@
+An item that enters review gets a review run for its head by itself. Without one for 30 minutes, or without a commit to review, it goes back to open with the reason in its note, and the attended session gets one finding.
