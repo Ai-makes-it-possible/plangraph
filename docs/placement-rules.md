@@ -447,3 +447,9 @@ hygiene pass and never walks the tree; see
 The worker library's `user_database` module reads home folders from the host's user
 database: a named user's for the shared Cargo cache path, and the publisher's own
 account's for the jail of its interface build.
+
+## Readiness of the spawner service
+
+The worker library's `readiness_receipt` module is the one reading of a `pg-spawnd ready`
+answer. The watchdog and the release switch of host sync use it: an incomplete answer
+counts as no answer.
