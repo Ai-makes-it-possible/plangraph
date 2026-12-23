@@ -52,8 +52,10 @@ test("all four wait, near deadlines first, and each row says what is so", async 
   await expect(row(page, "Q-LIGHT").getByTestId("otherwise")).toHaveText(`If you do not answer by ${inDays(3)}: Keep the old lamps`)
   await expect(row(page, "Q-LIGHT").getByTestId("checked")).toHaveText("Not checked in the running system.")
 
-  const fence = (await row(page, "Q-FENCE").getByTestId("otherwise").innerText()).replace("If you do not answer: ", "")
-  await cutOf(fence, FENCE_HAPPENS)
+  // What happens without an answer stands whole, on every size.
+  const fence = row(page, "Q-FENCE").getByTestId("otherwise")
+  await expect(fence).toHaveText(`If you do not answer: ${FENCE_HAPPENS}`)
+  expect(await fence.evaluate((line) => line.scrollHeight - line.clientHeight)).toBeLessThanOrEqual(0)
   await expect(row(page, "Q-FENCE").getByTestId("checked")).toHaveText("Checked 1 hour ago: the fence walk")
   await expect(row(page, "Q-FENCE").getByTestId("checked")).not.toHaveClass(/text-warn/)
 

@@ -1,0 +1,1 @@
+- **A merge run without its queue branch is cancelled**: `plangraph ci-watch` cancels a queued or running merge run of main whose `gh-readonly-queue` branch and queue entry are both gone on two readings a minute apart; a dry run only names it (docs/ci-watch.md).

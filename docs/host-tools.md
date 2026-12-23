@@ -226,7 +226,9 @@ Dry runs report eligible paths. Actual filesystem removals write to
 for unassigned shared caches), `rule`, `time`, and `event`. A
 `removal-started` row is written before the operation, followed by
 `removed` or `removal-failed`. A start row without a result marks an
-interrupted or unconfirmed removal.
+interrupted or unconfirmed removal. A removal also first drops the stored
+[Cargo target size](operations/spawner-disk-admission.md#cargo-target-size) of
+every directory holding the path.
 
 The disk hygiene timer checks terminal native worktrees in run state and on
 configured worktree mounts. A clean checkout registered to its recorded
@@ -813,3 +815,9 @@ For provisioning from another directory, pass `--project PATH` to
 `host-sync --install-env writer-test-postgres`. Deployment passes the selected
 checkout so provisioning can use its test interpreter. An explicit `PG_BIN`
 must identify a complete PostgreSQL 16 tool directory.
+
+## Branch cleanup credentials
+
+`plangraph lane-cleanup --apply` signs the land App's token itself, so a host needs no separate
+GitHub tool for it: the site config's `land_app.issuer` and the App's private key file (mode 0600,
+`land_app.key_file`). The dry run needs neither. Setup and refusals: [lane lifetime](lane-lifetime.md#the-land-app-token).

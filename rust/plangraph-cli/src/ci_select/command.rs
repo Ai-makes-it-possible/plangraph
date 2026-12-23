@@ -7,7 +7,9 @@ use std::{env, fs};
 use pg_worker_core::git::{git, git_bytes};
 use serde_json::Value;
 
-use super::{affected, args::Args, dispatch, entry, evidence, facts, gate, guards, selection};
+use super::{
+    affected, args::Args, dispatch, entry, evidence, facts, gate, guards, merge_only, selection,
+};
 
 /// Append a GitHub Actions output or environment record.
 pub(super) fn append(variable: &str, data: &str) -> Result<(), String> {
@@ -106,6 +108,9 @@ fn select(root: &Path, argv: &[String]) -> Result<(), String> {
             "runs",
             "tree",
             "land-creator-id",
+            "repo-id",
+            "caches",
+            "cache-keys",
         ],
     )?;
     let resolved = dispatch::comparison_base(root, &args);
@@ -126,7 +131,11 @@ fn select(root: &Path, argv: &[String]) -> Result<(), String> {
     if !output.is_empty() && env::var_os("GITHUB_OUTPUT").is_some_and(|path| !path.is_empty()) {
         append("GITHUB_OUTPUT", output)?;
     }
-    print!("{}", report?);
+    let report = report?;
+    if args.get("event") == "pull_request" && !args.has("json") {
+        merge_only::summarize(&report)?;
+    }
+    print!("{report}");
     Ok(())
 }
 
@@ -158,14 +167,32 @@ fn selection_report(root: &Path, args: &Args<'_>, base: &str) -> Result<String, 
     let mut selected = changed.as_deref().map_or([true; 7], selection::select);
     if affected {
         selected = selection::budget(changed.as_deref(), selected);
+        if args.get("event") == "pull_request" {
+            let changed = changed.as_deref().unwrap_or_default();
+            selected[1] = changed.iter().any(|path| selection::example_input(path));
+            selected[5] = changed.iter().any(|path| selection::page_input(path));
+        }
     }
     let statuses: Vec<Value> = fs::read(args.get("statuses"))
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
+    let recorded_runs = || {
+        fs::read(args.get("runs"))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or(Value::Null)
+    };
     let mut proof = None;
     if args.get("event") == "push" {
-        proof = evidence::landing(&statuses, args.get("tree"), args.id("land-creator-id")?)
+        let queued = (args.get("head-ref") == "main")
+            .then(|| args.id("repo-id"))
+            .transpose()?
+            .and_then(|repository| evidence::merge_group(&recorded_runs(), head, repository));
+        let landed = evidence::landing(&statuses, args.get("tree"), args.id("land-creator-id")?);
+        proof = queued
+            .or(landed)
+            .filter(|_| main_is_cached(args))
             .or_else(|| {
                 (!args.map.contains_key("full")
                     && env::var("GITHUB_SHA").is_ok_and(|sha| text_merge(root, &sha)))
@@ -173,13 +200,9 @@ fn selection_report(root: &Path, args: &Args<'_>, base: &str) -> Result<String, 
             });
     }
     let duplicate = if candidate && args.get("event") == "pull_request" {
-        let runs = fs::read(args.get("runs"))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or(Value::Null);
         evidence::duplicate(
             &statuses,
-            &runs,
+            &recorded_runs(),
             head,
             args.get("merge"),
             args.id("pr-number")?,
@@ -212,6 +235,18 @@ fn selection_report(root: &Path, args: &Args<'_>, base: &str) -> Result<String, 
         report.push_str(&format!("tree-guard-mode={guard_mode}\n"));
     }
     Ok(report)
+}
+
+/// Whether main holds every current cache key; the log names what is missing.
+fn main_is_cached(args: &Args<'_>) -> bool {
+    let listing = fs::read(args.get("caches")).unwrap_or_default();
+    match evidence::uncached(&listing, args.get("cache-keys")) {
+        None => true,
+        Some(why) => {
+            eprintln!("::notice::The passed run skips no suite: {why}");
+            false
+        }
+    }
 }
 
 /// Derive the coverage mode from the event and the caller's options.
@@ -309,7 +344,7 @@ fn landing_fixture_executable(args: &[String]) -> Result<(), String> {
 /// Dispatch CI workflow commands and preserve their pass or fail exit status.
 pub(super) fn run(argv: &[String]) -> i32 {
     let Some((command, args)) = argv.split_first() else {
-        eprintln!("usage: plangraph ci select|gate|repository-guards|ci-full|reuse-full|run-affected-rust|entry-set|part-cost");
+        eprintln!("usage: plangraph ci select|gate|repository-guards|writer-gates|ci-full|reuse-full|run-affected-rust|entry-set|part-cost");
         return 1;
     };
     let root = Path::new(".");
@@ -322,6 +357,7 @@ pub(super) fn run(argv: &[String]) -> i32 {
             guards::command(root, command, args)
         }
         "repository-guards" => super::repository_guards::run(root, args),
+        "writer-gates" => crate::writer_gates::run(root, args),
         "ci-full" => ci_full(args),
         "reuse-full" => reuse_full(root, args),
         "part-cost" => facts::record_cost(args),

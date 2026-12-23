@@ -1,0 +1,42 @@
+path	disposition	required	row IDs	label
+catalog/ai-registry.json	write	yes	E1	S1: models.claude-sonnet-5-6, -opus-5-6, -fable-5-2, -haiku-5-5 (changed)
+rust/worker-core/src/session_models.rs	write	yes	E1	S1: the admission rule (new)
+rust/worker-core/src/session_models_tests.rs	write	yes	E1	S1: rule tests (new)
+rust/worker-core/src/lib.rs	write	yes	E1	S1: module registration (changed)
+rust/pg-spawnd/src/session/request.rs	write	yes	E1	S1: launch (changed)
+rust/pg-spawnd/tests/fleet_launch/refusals.rs	write	yes	E1	S1: check (changed)
+rust/pg-spawnd/tests/fleet_launch/restart.rs	write	yes	E1	S1: admitted model names (changed)
+rust/pg-spawnd/tests/fleet_launch_parity.rs	write	yes	E1 X4	S1: list and dispatch the refusal case (changed)
+rust/plangraph-cli/src/session_config.rs	write	yes	E2	S2: session-config (new)
+rust/plangraph-cli/src/lib.rs	write	yes	E2	S2: module registration (changed)
+rust/plangraph-cli/src/main.rs	write	yes	E2	S2: verb dispatch and usage (changed)
+rust/plangraph-cli/tests/session_config.rs	write	yes	E2 X5 X6 X7 X12	S2: plangraph session-config (new)
+src/plangraph/spawner/sessions_config.py	write	yes	E2	S2: _load_config, _check_config (one added line, the rest deleted) (changed)
+docs/spawner-sessions.md	write	yes	E2	S2: model admission and setup (changed)
+setup/manifest.toml	write	yes	E3	S3: component session-models (changed)
+rust/plangraph-cli/src/setup.rs	write	yes	E3	S3: run_selected, apply (changed)
+rust/plangraph-cli/src/setup_sessions.rs	write	yes	E3	S3: check and apply of the list (new)
+rust/plangraph-cli/tests/setup_sessions.rs	write	yes	E3 X9 X10 X11	S3: plangraph setup check and apply (new)
+docs-map.d/e1585b1c5b7f2b362d58e4210ef4e0cf3bf0ddb710a580bfe16d73426738e019.map	write	yes	E1	S1: docs-map entry of worker-core/src/session_models.rs (new)
+docs-map.d/8fe0ac6b8f525eb583edd4421962186305ab054a9865fb24fa5509773b2f2682.map	write	yes	E1	S1: docs-map entry of worker-core/src/session_models_tests.rs (new)
+docs-map.d/6127d5bf264d282c236e9a70be3216632c0ceb8c0b5f4b7c2e833e0cf1d1d3c0.map	write	yes	E2	S2: docs-map entry of plangraph-cli/src/session_config.rs (new)
+docs-map.d/13cb6f8bd647f1cf79ac4a16046870a6a3b017187f3a2b8ef83244b569e21b8d.map	write	yes	E2	S2: docs-map entry of plangraph-cli/tests/session_config.rs (new)
+docs-map.d/c94bf0bda485c36da905cd5f1c311a9a2e8b8d7b6e27088ca9d5b3b939dd2a56.map	write	yes	E3	S3: docs-map entry of plangraph-cli/src/setup_sessions.rs (new)
+docs-map.d/58ab8233aae7d7fb321d4be0ad8f25483dae12094c9678dd55dd00ff7065885f.map	write	yes	E3	S3: docs-map entry of plangraph-cli/tests/setup_sessions.rs (new)
+changelog.d/SESSIONS-MODEL-LIST-FROM-ROUTE-TABLE.md	write	yes	E1	S1: entry line (new)
+src/plangraph/spawner/session_tools.py	read	yes	E1 E2 E3	read
+src/plangraph/spawner/sessions.py	read	yes	E1 E2 E3	read
+src/plangraph/spawner/sessions_config.py	read	yes	E1 E2 E3	read
+src/plangraph/retired_models.py	read	yes	E1 E2 E3	read
+rust/pg-spawnd/src/session/request.rs	read	yes	E1 E2 E3	read
+rust/pg-spawnd/src/session/arguments.rs	read	yes	E1 E2 E3	read
+rust/pg-policy/src/line_policy.rs	read	yes	E1 E2 E3	read
+rust/pg-policy/src/line_policy/port_invocation.rs	read	yes	E1 E2 E3	read
+rust/plangraph-cli/src/setup.rs	read	yes	E1 E2 E3	read
+rust/plangraph-cli/src/atomic.rs	read	yes	E1 E2 E3	read
+catalog/ai-registry.json	read	yes	E1 E2 E3	read
+catalog/ai-registry.schema.json	read	yes	E1 E2 E3	read
+tests/sessions_support.py	read	yes	E1 E2 E3	read
+src/plangraph/spawner/mcp.py	read	yes	E1 E2 E3	read
+rust/pg-spawnd/tests/fleet_launch/restart.rs	read	yes	E1 E2 E3	read
+rust/pg-spawnd/tests/fleet_launch_parity.rs	read	yes	E1 E2 E3	read

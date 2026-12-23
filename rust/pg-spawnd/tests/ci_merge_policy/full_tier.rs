@@ -328,11 +328,12 @@ fn postgres_archive_limits_shards_to_integration_and_lifecycle_tests() {
         "--test keeper_priority_range",
         "--test host_link_bridge",
         "--test hand_run",
+        "--test keeper_decision_reads",
     ] {
         assert!(command.contains(argument), "{argument}: {command}");
     }
     assert_eq!(fields["pytest-postgres/needs/1"], "postgres-fixtures");
-    assert_eq!(fields["postgres-fixtures/if"], fields["pytest-postgres/if"]);
+    assert!(fields["pytest-postgres/if"].contains(&fields["postgres-fixtures/if"]));
     for (step, shard, seconds, package) in [
         ("Keeper", "0", "705", "plangraph-cli"),
         ("Spawner", "1", "585", "pg-spawnd"),

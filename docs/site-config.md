@@ -66,6 +66,15 @@ dirs = [
   { path = "~/.local/share/plangraph/handoffs", depth = 3 },
 ]
 allow = ["uv", "uvx", "gitleaks", "shellcheck", "protoc"]   # third-party tools by file name
+
+[lane_cleanup]                                        # plangraph lane-cleanup
+protected_branches = ["release/**"]                   # kept besides the built-in names
+max_deletes = 50
+
+[land_app]                                            # plangraph lane-cleanup --apply
+issuer = "123456"                                     # the App id or client id that signs
+key_file = "~/.config/plangraph/land-app.pem"         # mode 0600
+# installation_id is looked up when unset; api_url is derived from the delete remote
 ```
 
 ## Commands that read it
@@ -77,6 +86,7 @@ allow = ["uv", "uvx", "gitleaks", "shellcheck", "protoc"]   # third-party tools 
 | `plangraph keeper --as ROLE ARGS...` | `paths.checkout`, `keeper.*` | one `pgk-<role>.sh` wrapper per principal |
 | `plangraph resume-digest --role ROLE [--card F] [--tree D]... [--since T] [--job D]` | `paths.keeper_snapshot`, `resume.*` | Keeper, Git and open oversight findings |
 | `plangraph doctor site [--limit N]` | `paths.checkout`, `site_check.*` | nothing: the gate that keeps site directories script-free |
+| `plangraph lane-cleanup` ([branch lifetime](lane-lifetime.md)) | `lane_cleanup.*`, `land_app.*` | hand deletion of finished branches |
 
 Each invocation owns a distinct remote worktree, bundle and temporary Git ref.
 Use `--run-key KEY` to label the worktree. Use `--full-output` to retain the complete command output, including
@@ -149,6 +159,32 @@ main chain can then supply landing evidence when the merge itself carries the
 item's `Plan-Item` trailer and a contributing commit carries that same item
 trailer and changes a delivery path. The flag defaults to false and is eligible
 only for peer projects. The usual deployment and seat checks still apply.
+
+For a project that merged without pull requests until a known point, add
+`"plain_merge_landing_until": "<full commit ID on main>"` beside the flag. A
+plain two-parent merge at or before that commit then also counts as the landing
+of an item when a commit below it names the item in its own `Plan-Item` trailer,
+is not reverted later on main and changes a file that is no specification, plan,
+changelog or test. The merge itself needs no trailer. After the fixed commit
+nothing changes: a plain merge there counts only under the rule above, with the
+trailer on the merge itself, or when its subject cites a decision that names the
+merge commit; otherwise the item needs a pull request. Only the missing pull
+request is replaced: reviews, live proof and every other requirement stay.
+
+These paths never make such a commit a proof:
+
+- specification: `docs/specs/`, `docs/spec/`, `specs/`, `spec/`
+- plan: `plan/`, `docs/plan/`, any `plans/` folder, and documents named `plan` or
+  ending in `-plan`, `_plan` or `.plan`
+- changelog: `changelog.d/`, documents named `changelog`, and `docs-map.d/*.map`
+- test: any `test/`, `tests/`, `__tests__/` or `__snapshots__/` folder, test data
+  in `fixtures/`, `__fixtures__/`, `testdata/`, `test_data/`, `test-data/`,
+  `test_fixtures/` or `test-fixtures/`, `test_*`, names ending in `_test`,
+  `_tests`, `_test_support`, `.test` or `.spec`, `tests.rs` and `conftest.py`
+
+A value that is not the full ID of a commit on main leaves this part off. The
+refusal of an affected item then says
+`merged_pr_missing: plain_merge_landing_until is not a commit on main, so it is off`.
 
 ### Named close decisions
 

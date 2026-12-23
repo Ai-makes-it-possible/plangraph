@@ -21,7 +21,7 @@ test.afterEach(() => {
 })
 
 const waiting = (page: Page) => page.getByRole("list", { name: "Waiting for your answer" }).getByTestId("question")
-const answered = (page: Page) => page.getByRole("list", { name: "Answered, not closed yet" }).getByTestId("question")
+const answered = (page: Page) => page.getByRole("list", { name: "Answered" }).getByTestId("question")
 const count = (page: Page) => page.getByTestId("question-count").filter({ visible: true })
 const status = (page: Page) => page.getByTestId("answer-status")
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true })
@@ -417,7 +417,7 @@ test("a question is one row in the list; its text and its answers are only on it
   expect((await text.boundingBox())!.y).toBeLessThan((await page.getByRole("radio").first().boundingBox())!.y)
 })
 
-test("the list follows the saved order of the projects, also right after he changes it", async ({ app, page }) => {
+test("the list follows the saved order of the projects, also right after a change of it", async ({ app, page }) => {
   const titles = waiting(page).locator("a > span:first-child")
   const [colour, days, ladder] = ["Which colour should the harbour signs have?", "On which days may the crane run?", "Which ladder do we buy?"]
   const to = (name: RegExp) => page.getByRole("link", { name }).filter({ visible: true }).click()

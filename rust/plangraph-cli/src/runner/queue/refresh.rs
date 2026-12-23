@@ -228,9 +228,11 @@ fn matches(proof: &Proof, runners: &BTreeMap<u64, Value>) -> bool {
     runners.get(&proof.runner).is_some_and(|r| {
         r["name"] == proof.label
             && r["ephemeral"] != true
-            && r["os"]
-                .as_str()
-                .is_some_and(|os| os.eq_ignore_ascii_case("linux"))
+            // GitHub derives `os` from the default labels. A registration without them reads
+            // `unknown`; the canary job has shown there that the listener runs on Linux.
+            && r["os"].as_str().is_some_and(|os| {
+                os.eq_ignore_ascii_case("linux") || os.eq_ignore_ascii_case("unknown")
+            })
             && has_label(r, &proof.label)
             && runners
                 .values()

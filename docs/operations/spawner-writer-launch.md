@@ -25,6 +25,19 @@ the writer families recorded across the full review range. Both commands
 forward the part roster to the spawner. The caller
 can supply `--state DIR` and `--parent-session NAME`.
 
+## Writer clone hooks
+
+Every writer launch installs the [managed Git hooks](#managed-git-hooks) for the
+worktree it starts in. Git copies that setting into worktrees added from it
+later; worktrees that exist already keep their own. `plangraph spawn-writer`, which also serves an attended writer in a
+clone that exists, builds `commit-msg` from the host's pinned main checkout
+(`hosts.json`, `repos.plangraph.root`) and installs them into the worktree it is
+launched from. The native writer installs them into its worktree with the same
+function from its host repository. `plangraph land-train push`, `plangraph land-train alpha` and
+the native review push refuse a worktree that runs neither the managed hooks nor
+the pinned checkout's runnable `tools/hooks`, and print the command that
+installs them. A launch or push from a directory where Git fails is refused.
+
 ## Managed Git hooks
 
 The native launcher installs managed hooks into the writer worktree's Git

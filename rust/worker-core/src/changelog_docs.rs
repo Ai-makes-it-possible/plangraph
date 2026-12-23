@@ -103,7 +103,46 @@ pub(crate) fn merge_base(root: &Path, base: &str, head: &str) -> Result<String, 
     git(root, &["merge-base", base, head]).map(|sha| sha.trim().to_owned())
 }
 
-/// Check changelog and docs obligations across the committed merge-base-to-head range.
+/// The commit the merge queue would judge: `head` merged into a `base` that left the branch point.
+fn merged_head(root: &Path, base: &str, head: &str) -> Result<String, String> {
+    let run = |args: &[&str]| {
+        let mut command = git_command(root);
+        for role in ["AUTHOR", "COMMITTER"] {
+            command.env(format!("GIT_{role}_NAME"), "pg-policy");
+            command.env(format!("GIT_{role}_EMAIL"), "pg-policy@example.invalid");
+        }
+        command
+            .arg("--no-replace-objects")
+            .args(args)
+            .output()
+            .map_err(|error| format!("git {} failed: {error}", args[0]))
+    };
+    let flags = ["--write-tree", "--name-only", "--no-messages"];
+    let merge = run(&["merge-tree", flags[0], flags[1], flags[2], base, head])?;
+    let text = String::from_utf8_lossy(&merge.stdout);
+    let mut lines = text.lines();
+    let tree = lines.next().unwrap_or_default();
+    if merge.status.code() == Some(1) {
+        let paths = lines.collect::<Vec<_>>().join(", ");
+        let named = if paths.is_empty() {
+            ", Git names no file".to_owned()
+        } else {
+            format!(" in: {paths}")
+        };
+        return Err(format!("merge conflict between base and head{named}"));
+    }
+    // A commit, not the bare tree, because the policy history checks walk from it.
+    let commit = run(&["commit-tree", tree, "-p", base, "-p", head, "-m", "merge"])?;
+    for output in [&merge, &commit] {
+        if !output.status.success() {
+            let error = String::from_utf8_lossy(&output.stderr);
+            return Err(format!("merging base and head failed: {}", error.trim()));
+        }
+    }
+    Ok(String::from_utf8_lossy(&commit.stdout).trim().to_owned())
+}
+
+/// Check the changelog across merge-base to head, and the documents across base to its merge.
 pub fn check(root: &Path, base: &str, head: &str, today: Option<&str>) -> Result<Report, String> {
     let today = match today {
         Some(day) => writer_docs_map::iso_date(day.trim())
@@ -131,15 +170,15 @@ pub fn check(root: &Path, base: &str, head: &str, today: Option<&str>) -> Result
         ..Report::default()
     };
     writer_changelog::evaluate(root, &common, &head_sha, &changed, &added, &mut report)?;
-    writer_docs_map::evaluate_range(
-        root,
-        &common,
-        &head_sha,
-        today,
-        &changed,
-        &added,
-        &mut report,
-    )?;
+    let (from, to, changed, added) = if common == base_sha {
+        (common, head_sha, changed, added)
+    } else {
+        let merged = merged_head(root, &base_sha, &head_sha)?;
+        let changed = diff(root, &base_sha, &merged, false)?;
+        let added = diff(root, &base_sha, &merged, true)?;
+        (base_sha, merged, changed, added)
+    };
+    writer_docs_map::evaluate_range(root, &from, &to, today, &changed, &added, &mut report)?;
     Ok(report)
 }
 

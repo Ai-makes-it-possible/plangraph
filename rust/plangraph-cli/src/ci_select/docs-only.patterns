@@ -1,2 +1,2 @@
-^(docs/specs/.*\.(md|tsv|card\.yaml)|changelog\.d/[^/]+\.md)$
+^(docs/specs/.*\.(md|tsv|card\.yaml)|changelog\.d/[^/]+\.md|tools/new_code_decisions_index\.txt)$
 ^changelog\.d/README\.md$

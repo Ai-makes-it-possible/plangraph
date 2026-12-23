@@ -1,0 +1,1 @@
+- Specifications for the hourly pipeline production check, the disk-hygiene scan time limit, the second busy-executable retry in the deploy host check, writer compaction at its cap and the session model list from the route table. No deploy needed.

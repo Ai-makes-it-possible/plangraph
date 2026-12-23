@@ -276,10 +276,10 @@ with TemporaryDirectory() as tmp:
 #[path = "lane_support/mod.rs"]
 mod lane_support;
 
-/// The settlement cleanup (`cleanup_landed`, the keeper settle's cleanup step) against a real hooked fixture remote: the hook refuses a remote that is not
+/// The settlement cleanup (`cleanup_landed`, the keeper settle's cleanup step) against a real hooked fixture remote: the delete door refuses a remote that is not
 /// the App's, the step fails, and the retry sends the same frozen ref and SHA and deletes it.
 #[test]
-fn settle_retries_a_real_hook_refusal_with_the_same_frozen_sha() {
+fn settle_retries_a_real_door_refusal_with_the_same_frozen_sha() {
     let f = lane_support::Fixture::new();
     let sha = f.lane("lane/landed", "main", "m.txt", "m\n");
     f.main_ff("lane/landed");
@@ -348,7 +348,8 @@ print(json.dumps([outcome, calls]))
     };
     let (first, refusal) = step("deferred");
     assert!(
-        refusal.contains("pre-push: refused delete of refs/heads/lane/landed"),
+        refusal.contains("branch refs/heads/lane/landed")
+            && refusal.contains("delete refused: the remote is not marked"),
         "{refusal}"
     );
     assert_eq!(f.heads(), ["landed"], "a refused delete leaves the ref");
