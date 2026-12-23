@@ -31,9 +31,10 @@ Build `pg-disk-hygiene` with `cd rust && cargo build -p pg-worker-core --bin
 pg-disk-hygiene --bin pg-process-cwds --release`, using the environment's shared `CARGO_TARGET_DIR`.
 
 `pg-disk-hygiene --repo PATH --root WORKTREES --pins PINS.json --dry-run`
-reports an alarm at 75% used or below 5 GiB available (each absolute limit counts up to
-half of the size of the filesystem). At 80% used or below
-10 GB available, `--apply`
+reports an alarm at 75% used or below 5 GiB available. At 80% used or below
+10 GB available (each absolute limit counts up to half of the size of the
+filesystem, and on a filesystem below 64 GB neither of the two built-in byte
+figures counts for more than a tenth of it), `--apply`
 reclaims ignored `target/`, `rust/target/`, `node_modules/`, and nested
 `__pycache__/` / `.pytest_cache/` in registered clean worktrees
 idle over 24 hours. The timer can also remove clean linked worktrees from
@@ -178,7 +179,37 @@ pressure alerts for the affected mounts.
 Every invocation with a usable state destination replaces
 `~/.local/state/plangraph/disk-hygiene.json` and appends `disk-hygiene.ndjson`.
 Collection failures write `alarm:true` and `error` and exit nonzero, replacing
-stale healthy reports. `--state DIR` overrides the destination. An unwritable
+stale healthy reports. A row that would take `disk-hygiene.ndjson` past 50 MB
+first renames it to `disk-hygiene.ndjson.1`, replacing the previous one; read
+both files. A row goes out in one write that starts on a line of its own.
+Nothing is cut from the journal: a row that ends short stays as a broken line,
+followed by a line break where that byte still fits, and whoever reads the
+journal skips and counts such a line. The next row written after that stands on
+its own line. The command prints, and so the unit
+journals, one JSON line: `started_at`, `dry_run`, the counts `actions`,
+`skipped` and `kept`, `freed_bytes`, `would_free_bytes`, `error` and `report`,
+the path of `disk-hygiene.json`. Read the paths and reasons from that file.
+A pass ranks candidates until 180 s, starts its first removal before 240 s and
+ends by 900 s. A check that meets its deadline keeps that one candidate as
+`run_budget`; candidates whose turn comes after the ranking deadline are ranked
+last and checked at removal. Each repository identity read has the 30 s Git
+limit of the cleaner and ends by the deadline of its stage, 180 s, 240 s or
+900 s. Every probe before a removal ends by that deadline too. The last step
+asks it again, notes the first removal and removes. A read that runs out of time
+is `run_budget` in every stage, maintenance included.
+
+What no limit of a call ends, one hard stop ends. The run that the unit manager
+starts itself (`SYSTEMD_EXEC_PID`) and that applies removals starts a watchdog
+with its pass deadline; a preview or a run by hand does not. 30 s after the
+deadline it writes one row to the journal and stdout, with
+`budget_exhausted: true`, `hard_stop: true`, the `stage` it stopped in and the
+freed bytes counted so far, a lower bound. `disk-hygiene.json` keeps the last
+complete report. Only one of the pass and the stop writes a row; a row that
+cannot be written within another 30 s is given up. It then exits 0. The unit's control
+group (`KillMode=control-group`, the default) ends the Git children, and locks
+end with the process. The next run continues a half removed build output and
+records an ended work copy whose directory is already gone. `--state DIR` overrides the
+destination. An unwritable
 state directory is a hard error. `--apply --dry-run` is refused.
 The report lists active remote receipts and local runs with no checkout in
 `skipped`. A pathless local run still protects its own run directory.
@@ -269,6 +300,8 @@ outside the default state directory.
 Threshold options are `--alarm-free-bytes` (default `5368709120`, 5 GiB) and
 `--cleanup-free-bytes` (default `10000000000`, 10 GB). Use
 `--shared-target-cap-bytes` to override the configured cap for one invocation.
+On a filesystem below 64 GB the default of an option that is not given counts for
+at most a tenth of its size; a given value stands, also when it equals the default.
 These options take byte counts. Alarm must be positive and no larger than
 cleanup. JSON reports `free_bytes`, never a usage percentage.
 Rule 7.1 requires at least 5 GiB free to start any writer/run on every host and

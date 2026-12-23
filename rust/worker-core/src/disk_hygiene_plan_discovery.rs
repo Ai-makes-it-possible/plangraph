@@ -3,13 +3,14 @@ use super::*;
 use crate::{
     affected_scratch,
     cargo_cache::ExclusiveLease,
-    cargo_pool_trim::{remove_guarded_if, stamp},
+    cargo_pool_trim::{remove_guarded_until, stamp},
     disk_hygiene::Device,
     idle_targets,
 };
 use std::{os::unix::fs::MetadataExt, time::SystemTime};
 #[path = "disk_hygiene_devices.rs"]
 mod devices;
+pub use devices::StatedThresholds;
 #[path = "disk_hygiene_shm.rs"]
 mod shm;
 #[path = "disk_hygiene_plan_site_roots.rs"]
@@ -91,7 +92,7 @@ impl Layout<'_> {
         &self,
         report: &mut HygieneReport,
         budget: &Budget<'_>,
-        thresholds: crate::disk_hygiene::Thresholds,
+        thresholds: impl Into<StatedThresholds>,
         sample: impl Fn(&Path) -> io::Result<crate::disk_runtime::DiskSpace>,
         initial: Option<&super::super::HygieneInventory>,
     ) -> io::Result<Vec<Candidate>> {
@@ -114,7 +115,7 @@ impl Layout<'_> {
         &self,
         report: &mut HygieneReport,
         budget: &Budget<'_>,
-        thresholds: crate::disk_hygiene::Thresholds,
+        thresholds: impl Into<StatedThresholds>,
         sample: impl Fn(&Path) -> io::Result<crate::disk_runtime::DiskSpace>,
         initial: Option<&super::super::HygieneInventory>,
         build_inventory: (
@@ -160,15 +161,30 @@ impl Layout<'_> {
             now,
         );
         sweep.extend(0..found.len());
-        let protected_repo = policy.protects_repo(self.repo)?;
+        // Listed first: the identity read may use up what is left of the stage.
+        let trees = match super::super::fast_worktrees::registered(self.repo, end) {
+            Err(error) if error.kind() == io::ErrorKind::TimedOut => {
+                report.keep_boundary(self.repo.to_path_buf(), "run_budget");
+                report.budget_exhausted = true;
+                Vec::new()
+            }
+            listed => listed?,
+        };
+        // A read that runs out of time keeps this repository's trees; the pass goes on.
+        let repo_kept = match policy.protects_repo_until(self.repo, Some(end)) {
+            Ok(protected) => protected.then_some("protected_project"),
+            Err(error) if error.kind() == io::ErrorKind::TimedOut => {
+                report.budget_exhausted = true;
+                Some("run_budget")
+            }
+            Err(error) => return Err(error),
+        };
         // SAFETY: geteuid has no preconditions.
         let uid = unsafe { libc::geteuid() };
-        for (tree, locked, detached) in super::super::fast_worktrees::registered(
-            self.repo,
-            end.saturating_duration_since(clock()),
-        )? {
+        for (tree, locked, detached) in trees {
+            // The limits come first, also for a repository that is kept whole.
             if !permit() {
-                report.keep_boundary(tree, "discovery_budget");
+                report.keep_boundary(tree, repo_kept.unwrap_or("discovery_budget"));
                 break;
             }
             let main = tree == self.repo;
@@ -182,8 +198,9 @@ impl Layout<'_> {
             if let Some(meta) = tree.metadata().ok().filter(|meta| meta.uid() == uid) {
                 owned_worktree_devices.insert(meta.dev());
             }
-            if protected_repo || policy.protects_path(&tree) {
-                report.keep_boundary(tree, "protected_project");
+            let named = || policy.protects_path(&tree).then_some("protected_project");
+            if let Some(reason) = repo_kept.or_else(named) {
+                report.keep_boundary(tree, reason);
                 continue;
             }
             let target = tree.join("rust/target");
@@ -201,10 +218,15 @@ impl Layout<'_> {
                 }
             }
             if !main && !locked && !(detached && tree.to_string_lossy().ends_with("-fast")) {
-                let room = end.saturating_duration_since(clock());
-                let Ok(listing) = super::super::fast_worktrees::ignored_caches(&tree, room) else {
-                    report.keep_boundary(tree, "probe_unavailable");
-                    continue;
+                let listing = match super::super::fast_worktrees::ignored_caches(&tree, end) {
+                    Ok(listing) => listing,
+                    Err(error) => {
+                        let late = error.kind() == io::ErrorKind::TimedOut;
+                        report.budget_exhausted |= late;
+                        let reasons = ["probe_unavailable", "run_budget"];
+                        report.keep_boundary(tree, reasons[usize::from(late)]);
+                        continue;
+                    }
                 };
                 for target in listing {
                     if !permit() {
@@ -430,7 +452,7 @@ impl Layout<'_> {
             &writer_roots,
             state,
             report,
-            thresholds,
+            thresholds.into(),
             sample,
         );
         sweep_idle(&mut found, &sweep, &report.devices, now);
@@ -767,9 +789,9 @@ pub(super) fn rank_slices(
         }
     }
     rows.sort_by(|(a, ra), (b, rb)| {
-        rb.walk
-            .bytes
-            .cmp(&ra.walk.bytes)
+        ra.late
+            .cmp(&rb.late)
+            .then_with(|| rb.walk.bytes.cmp(&ra.walk.bytes))
             .then_with(|| a.path.cmp(&b.path))
     });
 }
@@ -822,6 +844,7 @@ impl FinalProof {
         &self,
         apply: bool,
         state: Option<&Path>,
+        end: Option<Instant>,
         allowed: impl FnOnce() -> io::Result<bool>,
         before_unlink: impl FnOnce() -> bool,
     ) -> io::Result<Option<u64>> {
@@ -842,7 +865,7 @@ impl FinalProof {
                 .and_then(|name| name.to_str())
                 .ok_or_else(|| io::Error::other("invalid run target name"))?;
             let policy = crate::cleanup_policy::Policy::load()?;
-            recorded = crate::sweep_runs::target_run_ownership(state, id, None, &policy)?;
+            recorded = crate::sweep_runs::target_run_ownership(state, id, end, &policy)?;
             if recorded.active || recorded.protected {
                 return Ok(None);
             }
@@ -850,18 +873,19 @@ impl FinalProof {
         } else {
             repo
         };
-        let removed = remove_guarded_if(
+        let removed = remove_guarded_until(
             &self.item.boundary,
             &self.item.path,
             apply,
             (repo, state, "disk-hygiene"),
+            end,
             |path| {
                 authorized = allowed();
                 matches!(authorized, Ok(true))
                     && fs::symlink_metadata(path).ok().map(|meta| stamp(&meta))
                         == self.walk.root_stamp()
-                    && (!apply || before_unlink())
             },
+            before_unlink,
         )?;
         authorized?;
         Ok(removed.then_some(self.walk.credit))

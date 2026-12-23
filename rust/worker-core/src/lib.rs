@@ -75,6 +75,8 @@ pub mod host_projection;
 pub mod host_projection_cli;
 pub mod host_readiness;
 pub mod hosts;
+#[cfg(any(target_os = "linux", windows))]
+pub mod hygiene_watchdog;
 pub mod idle_targets;
 pub mod janitor;
 pub mod lab_profile;
