@@ -12,6 +12,8 @@ pub(crate) mod refresh_preview;
 #[cfg(unix)]
 #[doc(hidden)]
 pub use refresh_preview::deployment::selected_snapshot;
+#[cfg(unix)]
+pub(crate) mod signal_sender;
 
 use serde::Deserialize;
 use serde_json::{json, Value};

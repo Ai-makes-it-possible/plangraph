@@ -1,41 +1,68 @@
 # OVERSIGHT-CHECK-RUNS-FROM-MAIN-AND-ALARMS-THE-ATTENDED-SESSION
 
-plan_source: supplied keeper digest for plangraph:OVERSIGHT-CHECK-RUNS-FROM-MAIN-AND-ALARMS-THE-ATTENDED-SESSION
-base commit: 24894d0b703f28880f85df0e8e0f944a12cf1bdf
-card SHA-256: 062cfe811ce0eef993863546cca68f660867614b5b743fda128ce2afbd93b591
-tree SHA-256: 491617f203ebcb2c24b153e511bffe17c9c93be0bf10ebe5d03271139a22e9c8
-evidence_after_deploy: Attach enabled/active timer and last-run journal, the installed ExecStart and digest, plus both inbox deliveries from an induced test finding.
+- plan_source. Item text for `plangraph:OVERSIGHT-CHECK-RUNS-FROM-MAIN-AND-ALARMS-THE-ATTENDED-SESSION` in writer brief fs1-1124, SHA-256 d0de250c4485bcdaae039adf6364c2c32bc8e77d14ccc53180b2581bdfce0f16.
+- base commit. f8321a75122029dd7e6daf3793fbce4662d71e07
+- card SHA-256. 10180321043909356fc145a4a996340e1846f590bcdce5b76149dbe78f862263
+- tree SHA-256. ac9bb43e90d542475de4e06572bc44d41d58df4baffd9684ac69e9a7f322460e
+- evidence_after_deploy. Journal of pg-oversight.service with a keeper.waiting pass, the host-sync receipt that removed the old unit, one delivered units.service-failed line and the keeper runner heartbeat read by a worker.
 
 ## Objective
 
-Run the half-hour Keeper digest from the installed Rust release and deliver findings and timer-health failures to the attended session and routing.
+Run the keeper oversight checks from the installed release in pg-oversight and send their alarms and every failed plangraph unit to the attended session. The Python unit is retired.
 
 ## Decision sources
 
-`deploy/systemd/plangraph-oversight-check.service:8` still uses Python and a fixed checkout even though `deploy/manifest.toml:275` registers the unit. The 30-minute timer is already tracked. D-7207 requires porting the active digest writer. The independent Rust replacement for the old idle watcher is `oversight/checks/units/oversight.rs::oversight_health` under `pg-oversight`; the `oversight.unit` check is already routed to both required roles. Use that second watcher and the existing role-scoped deploy-manifest installer, with the host's configured Keeper database and repository registry.
+`rust/plangraph-cli/src/main.rs` already maps `oversight-check` to `oversight run --due`, which `deploy/systemd/pg-oversight.service` runs each minute. D-7207 freezes Python. The writer brief chooses: build the missing checks in Rust, then retire the unit. No unit writes the digest files now. Their reader `src/plangraph/keeper/cli_oversight.py::read_digest` serves the hand-run `oversight-audit`, so an audit needs a hand run of the Python `oversight-check --no-alarms --out-dir DIR` first (`docs/setup.md`).
 
 ## State and ownership
 
-Connect only to PostgreSQL and reject any other configured backend using the precedence in `src/plangraph/keeper/db.py::select_backend`. Use `dsn` from the selected config then `PG_DSN`, and `pg_schema` from config then `PG_SCHEMA` then `db_pg.py::derive_schema` (prefix `k_` plus the first 20 hex characters of SHA-1 over the resolved `db` path encoded as UTF-8). Validate the config file mode and shape as in `config.py::load_config`. Resolve a relative `db` against the config directory (`config.py::Config._resolve`). Match the schema validation in `db_pg.py::check_schema`, set `search_path` to the single quoted Keeper schema, and require its installed schema version using `db_pg.py::open_pg` as the contract. The unit does not initialize or migrate data. Keep DSN values in config or environment and out of argv and logs.
-
-The installed command owns digest and alarm writes. Preserve the sorted ASCII JSON/hash contract, atomic digest pair and legacy files from `cli_oversight.py::write_digest`. Use one PostgreSQL transaction for `projector_alarms` reconciliation, with the same per-schema advisory transaction lock as `db_pg.py::PgConnection._control` uses for `BEGIN IMMEDIATE`. Preserve open row IDs and raise ages, refresh changed details and retain failed or skipped rule alarms. For an ordinary pass write urgent inbox findings under Reading check ID `keeper.digest` with `probe = None`, subject `<rule>/<kind>/<item-key>` using the finding's `key` field (also for non-item findings), and dedup `<check>:<host>:<subject>`. Set period to 1,800 seconds, `clear_after = 1` and recipients `attended-impl` and `routing`. Commit new transitions to the `Store` before calling `oversight/collect.rs::notify_transitions` and `collect::push` as in `oversight/mod.rs::command`. An incomplete pass can publish positive signals with `observe_with_coverage(..., false)` and preserves absent inbox findings until the next complete pass. `--no-alarms` writes the digest only. A retry reconciles identical findings after a partial publish. Failures are visible to the independent `oversight.unit` check.
+`rust/plangraph-cli/src/oversight/inbox.rs::Inbox` owns findings. `keeper.waiting` reads the keeper and the local lane refs and writes nothing. The reminder time of a `units.service-failed` or `oversight.keeper-runner` line is part of its finding. Retired unit files are listed in `rust/plangraph-cli/src/deploy_manifest/retired.rs`.
 
 ## Call paths
 
-The service invokes the installed `plangraph oversight keeper-digest --config PATH --out-dir DIR` from any working directory, supplying the same Keeper config and digest output locations as the existing unit. The native digest accepts optional `--no-alarms`. The audit form is `plangraph oversight keeper-digest --config PATH --out-dir DIR --audit --router-log FILE --cursor FILE` and leaves the digest and alarms untouched. For the legacy `keeper oversight-check` and `keeper oversight-audit` parser, delete the old function body and use a single forwarding call using the existing `subprocess` import. Build argv in that call from `session.config_path` (already resolves CLI `--config` or `PG_CONFIG` in `cli_verbs.py::Session.__init__`), parsed `out_dir`, `no_alarms`, `audit`, `router_log` and `cursor`. Return the subprocess exit status, preserve inherited environment and streams, and supply only the config path in argv. If the session has no path, omit `--config` and return the native refusal for missing configuration. The native parser also accepts `PG_CONFIG` as the fallback. Port R1 through R8, preserve the original audit output and cursor advance order, and retain file compatibility. Install the Keeper unit family through `plangraph land-train deploy-host --op install --unit plangraph-oversight-check.service --repo CHECKOUT --rev SHA` (`rust/plangraph-cli/src/land/deploy_host.rs::Step::install`). This installer enables the manifest's timer. Verify the first service invocation and use the existing rollout restore path on failure.
+- E1. `keeper.waiting` (keeper, 30 min): alarms, open questions, snapshot, projector watermark, burn index and `origin/lane/` refs. An item is called idle only when its own keeper view confirms it. It ports the rules R3 to R8 of `keeper/oversight.py` and `keeper/oversight_operator.py` that the keeper does not raise itself.
+- E2. `units.service-failed` (all hosts, 5 min): timers, services and sockets of `deploy/manifest.toml` against `systemctl --failed`, one urgent line with the error of the failed invocation, at the start and daily.
+- E3. `oversight.unit` watches the pg-oversight timer and service on the host itself.
+- E4. `oversight.keeper-runner` (worker and WSL hosts, 5 min): the keeper runner heartbeat, so that a runner that no longer starts is reported from another host.
+- E5. `plangraph setup apply --component pg-oversight`.
 
 ## Reuse
 
-Use the existing PostgreSQL client and scoped transaction pattern in `rust/plangraph-cli/src/keeper_commit_map/storage.rs::connect` and `::prepare`. Keep Keeper configuration, search-path and advisory-write semantics from `src/plangraph/keeper/config.py`, `db.py` and `db_pg.py`. Reuse the `oversight::inbox` store and `collect::notify_transitions`/`collect::push`, bounded host commands and deploy manifest unit selection. Port the parity cases before deleting their Python versions. The existing `oversight.unit` watcher reads timer enablement and service failure independently.
+`oversight/checks/units/manager.rs::failed_in_scope`, `oversight/collect.rs::remote_command` and `parse_remote`, `probe.rs::Probe`.
 
 ## Tests
 
-`keeper_digest_uses_installed_command_from_unrelated_directory` checks the manifest unit and exercises both native and legacy argv with a relative `db` config field, explicit `--config` and `PG_CONFIG`. `keeper_digest_uses_only_the_configured_postgres_schema` drives an isolated PostgreSQL cluster with an explicit config schema, environment fallback, and the derived-name case. Assert config DSN precedence, no reads from a decoy schema on `search_path`, and refusal on retired backend, missing schema or old migration. `keeper_digest_preserves_pair_and_audit_contract` verifies exact bytes, digest and cursor retry. `keeper_digest_keeps_unobserved_alarms_and_routes_new_findings` verifies stable alarm rows, transaction rollback, coverage and recovery, `--no-alarms` and one `keeper.digest` urgent transition per subject in both recipient views. `keeper_digest_timer_health_reaches_both_roles_while_digest_is_down` verifies the independent `oversight.unit` path on a disabled timer and failed service. Carry the R1-R8 and audit case matrices into Rust.
+- X1. E1, changed. cargo target lib::oversight::checks::waiting::tests::waiting_work_is_reported_and_proven_steps_are_quiet. Asserts B1's observable result.
+- X2. E1, changed. cargo target lib::oversight::checks::waiting::tests::scheduled_rules_of_the_retired_check_are_kept. Asserts B1's observable result.
+- X3. E1, changed. cargo target lib::oversight::checks::waiting::tests::an_unreadable_view_is_named. Asserts B2's observable result.
+- X4. E2, changed. cargo target lib::oversight::checks::units::service_failed::tests::a_failed_manifest_unit_alarms_at_the_start_and_once_a_day. Asserts B3's observable result.
+- X5. E3, changed. cargo target lib::oversight::runner_tests::oversight_unit_faults_reach_routing_and_attended_session. Asserts B4's observable result.
+- X6. E4, changed. cargo target lib::oversight::checks::units::keeper_runner::tests::a_dead_keeper_runner_is_reported_from_another_host. Asserts B5's observable result.
+- X7. E4, changed. cargo target lib::oversight::checks::units::keeper_runner::tests::the_watch_runs_off_the_keeper_and_reaches_the_attended_session. Asserts B5's observable result.
+- X8. E5, changed. cargo target setup_contract::setup_oversight_enables_and_starts_installed_units. Asserts B6's observable result.
+- X9. E1, changed. cargo target lib::oversight::checks::waiting::tests::an_item_is_called_idle_only_when_the_keeper_confirms_it. Asserts B1's observable result.
+- X10. E2, changed. cargo target lib::oversight::checks::units::service_failed::tests::an_unread_cause_does_not_use_up_the_reminder. Asserts B3's observable result.
+- X11. E4, changed. cargo target lib::oversight::checks::units::keeper_runner::tests::a_keeper_without_a_route_is_reported. Asserts B5's observable result.
+- X12. E1, changed. cargo target lib::oversight::checks::waiting::tests::limits::a_slow_source_does_not_delay_the_item_views. Asserts B2's observable result.
+- X13. E1, changed. cargo target lib::oversight::checks::waiting::tests::an_item_view_without_a_time_is_not_read. Asserts B2's observable result.
+- X14. E1, changed. cargo target lib::oversight::checks::waiting::tests::a_stored_watermark_alarm_is_dropped_only_by_a_fresh_reading. Asserts B1's observable result.
+- X15. E2, changed. cargo target lib::oversight::checks::units::service_failed::tests::a_delivered_cause_keeps_its_daily_rhythm. Asserts B3's observable result.
+- X16. E2, changed. cargo target lib::oversight::checks::units::service_failed::tests::slow_reads_stay_inside_the_runner_deadline_and_cost_no_other_unit. Asserts B3's observable result.
+- X17. E2, changed. cargo target deploy_manifest::a_missing_checkout_fails_a_unit_that_an_installed_package_would_satisfy. Asserts B3's observable result.
 
 ## Non-goals
 
-Changing the operational landing and writer checks, Keeper oversight write grants or the audit's router-row rules.
+Deleting the Python oversight modules, the hand-run `oversight-check` and `oversight-audit` verbs and their tests. Tests of the retired unit files are deleted with the units.
 
 ## Acceptance
 
-Run `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test oversight_keeper_digest`. On the authorized Keeper host, verify the installed timer shows its next half-hour run and starts after reboot. Run it once from the installed release, then demonstrate a controlled disabled/failed unit fixture reaching both inboxes while the digest is down.
+The card check passes. On the keeper host the old timer is gone, pg-oversight.service exits 0 and a failed manifest unit reaches the attended-impl inbox with systemd's result word and exit status or signal number, never a line the unit printed.
+
+| ID | Entry point | Observable result | Evidence |
+| --- | --- | --- | --- |
+| B1 | E1 | Waiting, stale and idle work is reported and proven work is quiet. | X1 X2 X9 X14 |
+| B2 | E1 | An unreadable view is named and the other findings stay. | X3 X12 X13 |
+| B3 | E2 | A failed manifest unit alarms at the start and once a day. | X4 X10 X15 X16 X17 |
+| B4 | E3 | A fault of the oversight unit reaches routing and the attended session. | X5 |
+| B5 | E4 | A stale or unreadable keeper heartbeat alarms attended-impl and routing from another host. | X6 X7 X11 |
+| B6 | E5 | Setup installs, enables and starts the oversight units. | X8 |

@@ -1,5 +1,5 @@
 //! Call the native refresh and transactional close through the authenticated Keeper endpoint.
-use super::{deployment_text, part_text, Env, SlowKeeper, Transport};
+use super::{busy, deployment_text, part_text, Env, SlowKeeper, Transport};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, fmt::Write as _};
 
@@ -41,18 +41,27 @@ pub(super) fn run(env: &Env, args: &[String]) -> i32 {
         env,
         max_time_secs: if full { 1800 } else { 360 },
     };
-    let report = keeper.call("close_merged_auto", Some(request));
+    let counter = busy::counter(env);
+    let report = busy::retry(env, || {
+        let report = keeper.call("close_merged_auto", Some(request.clone()))?;
+        match report["scan"].as_str() {
+            Some("ready") => Ok(report),
+            Some("running") => Err(super::REFRESH_STILL_RUNNING.into()),
+            Some("failed") if report["reason"] == super::PASS_RUNNING => {
+                Err(super::PASS_RUNNING.into())
+            }
+            _ => Err(super::refresh::refresh_error("keeper-scope", &report)),
+        }
+    });
     match report {
-        Ok(report) if report["scan"] == "ready" => {
+        Ok(report) => {
+            busy::ran(counter.as_deref());
             print!("{}", render(&report, apply));
             0
         }
-        Ok(report) => {
-            eprintln!(
-                "merge-close: {}",
-                super::refresh::refresh_error("keeper-scope", &report)
-            );
-            1
+        // A timed-out apply may have committed pages, so only a pass that never started is skipped.
+        Err(error) if busy::running(&error) => {
+            busy::skip("merge-close", counter.as_deref(), &error)
         }
         Err(error) => {
             eprintln!("merge-close: {error}");

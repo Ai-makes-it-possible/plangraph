@@ -83,6 +83,21 @@ impl Options {
         })
     }
 
+    /// Continue from the durable cursors; a first pass without a seed or a recorded
+    /// cursor bootstraps from Keeper evidence instead of refusing.
+    pub(super) fn seed(
+        &mut self,
+        since: BTreeMap<String, String>,
+        ledger: &super::Ledger,
+    ) -> super::Result<()> {
+        self.cursors = since;
+        self.bootstrap = !self.full && self.cursors.is_empty();
+        if !self.full && (!self.bootstrap || !ledger.repositories().is_empty()) {
+            self.resume_cursor(ledger)?;
+        }
+        Ok(())
+    }
+
     /// Keep the recorded base for an existing repository, even when a caller supplies a seed.
     pub(super) fn resume_cursor(&mut self, ledger: &super::Ledger) -> super::Result<()> {
         for (project, cursor) in ledger.repositories() {
@@ -103,5 +118,22 @@ impl Options {
             );
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The scheduled unit's first pass has no cursor state file and no `--since`.
+    #[test]
+    fn a_first_pass_without_cursor_state_bootstraps() {
+        let root = tempfile::tempdir().unwrap();
+        let ledger = super::super::Ledger::read(&root.path().join("cursors.json")).unwrap();
+        let args = ["--dry-run", "--project", "p", "--store", "keeper.json"];
+        let mut options = Options::parse(&args.map(str::to_owned)).unwrap();
+        options.seed(BTreeMap::new(), &ledger).unwrap();
+        assert!(options.bootstrap);
+        assert!(options.cursors.is_empty());
     }
 }

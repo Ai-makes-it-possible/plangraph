@@ -8,6 +8,7 @@ mod processes;
 #[cfg(test)]
 mod tests;
 
+use crate::disk_runtime::vanished;
 use crate::{
     cleanup_policy, host_link, lockfile,
     run::{group_member::Member, record_io},
@@ -190,10 +191,7 @@ fn apply<B: Backend>(
         }
         let pin = match backend.pin(plan.member) {
             Ok(pin) => pin,
-            Err(error)
-                if error.kind() == io::ErrorKind::NotFound
-                    || error.raw_os_error() == Some(libc::ESRCH) =>
-            {
+            Err(error) if vanished(&error) => {
                 plan.event.emit(output, "already-exited", None);
                 continue;
             }

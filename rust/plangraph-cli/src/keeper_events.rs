@@ -14,6 +14,9 @@ pub struct Page {
     pub more: bool,
 }
 
+/// The limit of a keeper read that asks for no shorter one.
+pub(crate) const CLIENT_LIMIT: Duration = Duration::from_secs(20);
+
 pub(crate) struct Client {
     url: String,
     token: String,
@@ -36,7 +39,7 @@ impl Client {
         let agent = ureq::Agent::config_builder()
             .proxy(None)
             .max_redirects(0)
-            .timeout_global(Some(Duration::from_secs(20)))
+            .timeout_global(Some(CLIENT_LIMIT))
             .build()
             .into();
         Ok(Self {
@@ -47,7 +50,19 @@ impl Client {
     }
 
     pub(crate) fn get<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T, String> {
+        self.get_within(path, CLIENT_LIMIT)
+    }
+
+    /// Read with a shorter limit than the client's own.
+    pub(crate) fn get_within<T: serde::de::DeserializeOwned>(
+        &self,
+        path: &str,
+        limit: Duration,
+    ) -> Result<T, String> {
         self.request(path)
+            .config()
+            .timeout_global(Some(limit))
+            .build()
             .call()
             .map_err(request_error)?
             .body_mut()

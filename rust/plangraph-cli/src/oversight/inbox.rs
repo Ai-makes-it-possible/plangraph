@@ -1,6 +1,6 @@
 use super::clock::timestamp;
 use super::config::valid_id;
-use super::finding::{Ack, Finding, Severity, Signal, State};
+use super::finding::{Ack, Finding, Signal, State};
 use crate::atomic;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -138,7 +138,7 @@ impl Inbox {
                 finding.severity = finding.severity.raise();
             }
             finding.touch();
-            if finding.severity == Severity::Urgent && (reopened || previous != Severity::Urgent) {
+            if finding.pushes(previous, reopened, signal.remind, reading.now) {
                 changes.urgent.push(finding.clone());
             }
             return;
@@ -148,6 +148,7 @@ impl Inbox {
             return;
         }
         self.new_findings += 1;
+        let remind = signal.remind;
         let mut finding = Finding::new(
             reading.check,
             key,
@@ -157,10 +158,26 @@ impl Inbox {
             signal,
         );
         finding.probe = reading.probe.map(str::to_owned);
-        if finding.severity == Severity::Urgent {
+        if finding.pushes(finding.severity, true, remind, reading.now) {
             changes.urgent.push(finding.clone());
         }
         self.findings.insert(finding.id.clone(), finding);
+    }
+
+    /// Record a line as handed over, unless its finding closed or opened anew since. A newer
+    /// reminder time than the line's own is kept.
+    pub fn handed_over(&mut self, line: &Finding) {
+        let same = |f: &&mut Finding| f.is_open() && f.opened_at == line.opened_at;
+        if let Some(finding) = self.findings.get_mut(&line.id).filter(same) {
+            finding.owed = false;
+            if line
+                .unsent
+                .is_some_and(|sent| sent.newer_than(finding.told))
+            {
+                finding.told = line.unsent;
+            }
+            finding.touch();
+        }
     }
 
     pub fn list(&self, role: &str, now: i64) -> Vec<&Finding> {

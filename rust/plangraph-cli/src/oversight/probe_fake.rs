@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 use std::ffi::c_long;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::Duration;
 
 #[derive(Default)]
 pub(super) struct FakeProbe {
@@ -13,9 +15,20 @@ pub(super) struct FakeProbe {
     pub disk: Option<Disk>,
     #[cfg(target_os = "linux")]
     pub io: BTreeMap<u32, c_long>,
+    pub http: BTreeMap<String, Vec<u8>>,
+    /// Commands that answer only after this long.
+    pub slow: BTreeMap<String, Duration>,
+    /// Each command and keeper view asked for, with the time limit it was given.
+    pub limits: Mutex<Vec<(String, Duration)>>,
+    /// A directory put in place once a command runs, so that no file can be written there.
+    pub obstruct: Option<PathBuf>,
 }
 
 impl FakeProbe {
+    fn limit(&self, asked: &str, limit: Duration) {
+        self.limits.lock().unwrap().push((asked.into(), limit));
+    }
+
     pub fn file(&mut self, path: impl Into<PathBuf>, inode: u64, at: i64, data: impl AsRef<[u8]>) {
         let bytes = data.as_ref().to_vec();
         let meta = Metadata {
@@ -65,8 +78,23 @@ impl Probe for FakeProbe {
             .collect())
     }
 
-    fn run(&self, program: &str, args: &[&str]) -> Result<CommandOutput, String> {
+    fn run_within(
+        &self,
+        program: &str,
+        args: &[&str],
+        limit: Duration,
+    ) -> Result<CommandOutput, String> {
         let query = format!("{program} {}", args.join(" "));
+        self.limit(&query, limit);
+        if let Some(path) = &self.obstruct {
+            std::fs::create_dir_all(path).map_err(|e| e.to_string())?;
+        }
+        if let Some(delay) = self.slow.get(&query) {
+            std::thread::sleep((*delay).min(limit));
+            if *delay > limit {
+                return Err(format!("{program}: timed out"));
+            }
+        }
         let (code, stdout) = self.commands.get(&query).ok_or("command has no fixture")?;
         Ok(CommandOutput {
             code: Some(*code),
@@ -83,7 +111,13 @@ impl Probe for FakeProbe {
         self.io.get(&pid).copied()
     }
 
-    fn http_get(&self, _: &str, _: bool) -> Result<Vec<u8>, String> {
-        Err("HTTP request has no fixture".into())
+    fn keeper_view(&self, path: &str, limit: Duration) -> Result<Vec<u8>, String> {
+        self.limit(path, limit);
+        self.http_get(path, true)
+    }
+
+    fn http_get(&self, path: &str, _: bool) -> Result<Vec<u8>, String> {
+        let body = self.http.get(path).cloned();
+        body.ok_or_else(|| "HTTP request has no fixture".into())
     }
 }

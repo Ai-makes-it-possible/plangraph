@@ -40,8 +40,21 @@ struct Request {
     since: BTreeMap<String, String>,
 }
 
+/// Run the daemon until it stops, with the sender of a signal recorded ahead of its handlers.
+fn run_daemon(
+    py: &Python,
+    config: &Object<'_>,
+    ready: &Object<'_>,
+) -> std::result::Result<i32, String> {
+    let daemon = py.module("plangraph.keeper.daemon")?;
+    py.record_senders_after(&daemon, "_install_signals")?;
+    let result = daemon.attr("run")?.call(&[config], &[("ready", ready)])?;
+    result.decode_json::<i32>()
+}
+
 /// Start the installed Keeper daemon with the regular config, locks, and authentication.
 pub(in crate::keeper_policy) fn serve(args: &[String]) -> i32 {
+    crate::keeper_policy::signal_sender::record_senders();
     let result = (|| {
         let mut settings = BTreeMap::new();
         let (pairs, remainder) = args.as_chunks::<2>();
@@ -82,12 +95,7 @@ pub(in crate::keeper_policy) fn serve(args: &[String]) -> i32 {
         )?;
         super::deployment::verify_startup(&py, &settings.config)?;
         let ready = py.daemon_ready(&py.json(&settings)?)?;
-        let result = py
-            .module("plangraph.keeper.daemon")?
-            .attr("run")?
-            .call(&[&config], &[("ready", &ready)])?
-            .decode_json::<i32>();
-        result
+        run_daemon(&py, &config, &ready)
     })();
     result.unwrap_or_else(|error| {
         eprintln!("keeper-policy serve-merge-refresh: {error}");
@@ -153,11 +161,7 @@ fn run_pass(
         None
     };
     let ledger = Ledger::read(&settings.cursor_state)?;
-    options.cursors = std::mem::take(&mut request.since);
-    options.bootstrap = !options.full && options.cursors.is_empty();
-    if !options.full && (!options.bootstrap || !ledger.repositories().is_empty()) {
-        options.resume_cursor(&ledger)?;
-    }
+    options.seed(std::mem::take(&mut request.since), &ledger)?;
     let scratch;
     let session = if request.apply {
         Session::with_server(py, server)?
@@ -263,7 +267,7 @@ fn lock_pass(path: &Path) -> Result<lockfile::LockGuard> {
         .to_string_lossy();
     lockfile::try_lock(&parent.join(format!("{name}.pass.lock")))
         .map_err(|error| format!("lock merge close pass: {error}"))?
-        .ok_or_else(|| "merge close pass already running".into())
+        .ok_or_else(|| crate::merge_close::PASS_RUNNING.into())
 }
 
 /// Select applying and preview pages from the frozen merge index.
