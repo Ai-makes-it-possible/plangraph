@@ -37,8 +37,8 @@ mod unix {
     const LOCAL: &str = "_keeper";
     const RESTORE: &str = "_restore-test";
     const REGISTRY: &str = "_copy-hosts";
-    /// The finding subject of the restore alarm; open findings are kept under it.
-    const RESTORE_FINDING: &str = "restore";
+    /// The finding subject of the restore alarm; no host id holds a `:`.
+    const RESTORE_FINDING: &str = "restore:";
 
     #[derive(Clone, Deserialize, Serialize)]
     struct Seen {
@@ -72,10 +72,11 @@ mod unix {
     }
 
     /// The age of the newest dump file in the backup folder of this host that the ledger
-    /// does not show as untested.
+    /// does not show as untested. A folder without a fresh name says so even when the ledger
+    /// cannot be read.
     fn local(ctx: &Context<'_>, dir: &Path) -> Reading {
-        let text = ledger_text(ctx, dir)?;
-        let untested = ledger::untested(&text);
+        let text = ledger_text(ctx, dir);
+        let untested = ledger::untested(text.as_deref().unwrap_or_default());
         let mut newest = None;
         for path in ctx.probe.list_dir(dir)? {
             let name = path.file_name().and_then(|name| name.to_str());
@@ -86,7 +87,14 @@ mod unix {
                 newest = newest.max(Some(at));
             }
         }
-        Ok(stale(newest, ctx.now, ctx.check.limit))
+        let found = stale(newest, ctx.now, ctx.check.limit);
+        match text {
+            Ok(_) => Ok(found),
+            // Without the ledger a fresh name proves nothing, but a missing one does.
+            Err(error) => found
+                .map(|alarm| Some(format!("{alarm}; ledger not readable: {error}")))
+                .ok_or(error),
+        }
     }
 
     /// Whether the ledger of this host records a passed restore test lately.

@@ -86,7 +86,7 @@ impl World {
         let name = names::dump_name(19200, (NOW - age) as u64);
         self.probe
             .commands
-            .insert(listing(host), (0, format!("notes.txt\n{name}\n")));
+            .insert(listing(host), (0, format!("notes.txt\0{name}\0")));
     }
 
     fn answer(&mut self, host: &str, code: i32) {
@@ -202,7 +202,7 @@ fn a_missing_folder_alarms_at_once_and_so_does_one_without_a_verified_dump() {
         &format!("{old} seq=19200 size=4 sha256=0 verified=yes file={gone}\n"),
     );
     let seen = world.check(Value::Null, NOW);
-    assert_eq!(subjects(&seen), ["_keeper", "restore", "compact"]);
+    assert_eq!(subjects(&seen), ["_keeper", "restore:", "compact"]);
 }
 
 #[test]
@@ -266,6 +266,16 @@ fn a_ledger_that_cannot_be_read_for_a_moment_is_not_an_empty_one() {
     let next = world.check(first.data, NOW + HOUR);
     assert!(subjects(&next).is_empty(), "{:?}", next.signals);
     assert_eq!(next.data["_restore-test"]["read_at"], NOW);
+    // a folder without a fresh name needs no ledger to say so
+    world.local(27 * HOUR);
+    let stale = world.check(next.data, NOW + HOUR);
+    assert_eq!(subjects(&stale), ["_keeper"]);
+    let said = &stale.signals[0].summary;
+    assert!(
+        said.contains("28h old; ledger not readable"),
+        "{:?}",
+        stale.signals
+    );
 }
 
 #[test]
@@ -275,10 +285,10 @@ fn an_unreadable_ledger_keeps_its_alarm_and_lets_a_recovered_host_clear() {
     world.remote("compact", 30 * HOUR);
     world.file(LEDGER, "");
     let first = world.check(Value::Null, NOW);
-    assert_eq!(subjects(&first), ["restore", "compact"]);
+    assert_eq!(subjects(&first), ["restore:", "compact"]);
     world.probe.reads_fail = true;
     world.remote("compact", HOUR);
     let next = world.check(first.data, NOW + HOUR);
-    assert_eq!(subjects(&next), ["restore"]);
+    assert_eq!(subjects(&next), ["restore:"]);
     assert!(next.complete);
 }

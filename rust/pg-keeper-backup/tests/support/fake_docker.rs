@@ -87,6 +87,7 @@ fn main() {
                 _ => decision_copy(&[SECOND_DECISION, FIRST_DECISION]),
             }
         }
+        "pg_dump" if std::env::var("FAKE_DOCKER_FULL").is_ok() => fail("No space left on device"),
         "pg_dump" => print!(
             "PGDMP seq={}",
             std::env::var("FAKE_DOCKER_SEQ").unwrap_or_else(|_| "19200".into())

@@ -67,17 +67,22 @@ pub fn place(host: &HostEntry) -> Result<Place, String> {
 /// that cannot be read. `dir` is a path [`place`] accepted.
 pub fn list_command(dir: &str) -> String {
     format!(
-        "d={dir}; if [ -d \"$d\" ]; then find \"$d/\" -maxdepth 1 -type f -printf '%f\\n' || exit 4; \
+        "d={dir}; if [ -d \"$d\" ]; then find \"$d/\" -maxdepth 1 -type f -printf '%f\\0' || exit 4; \
          else p=$d; while p=${{p%/*}}; [ -n \"$p\" ] && [ ! -e \"$p\" ]; do :; done; p=${{p:-/}}; \
          [ -d \"$p\" ] && [ -x \"$p\" ] && [ ! -e \"$d\" ] && exit {MISSING}; exit 4; fi"
     )
+}
+
+/// The names that `find -printf '%f\0'` wrote; a name may hold a line break.
+fn found(stdout: &str) -> impl Iterator<Item = &str> {
+    stdout.split_terminator('\0')
 }
 
 /// The files that the result of [`list_command`] shows: none for a missing folder, and
 /// `None` for a folder or host that could not be read.
 pub fn listed(code: Option<i32>, stdout: &str) -> Option<Vec<String>> {
     match code {
-        Some(0) => Some(stdout.lines().map(str::to_owned).collect()),
+        Some(0) => Some(found(stdout).map(str::to_owned).collect()),
         Some(MISSING) => Some(Vec::new()),
         _ => None,
     }
@@ -120,12 +125,11 @@ fn send(place: &Place, source: &Path, file: &str, sha256: &str) -> Result<(), St
         &format!(
             "umask 077 && mkdir -p -- {dir} && chmod 700 -- {dir} && \
              {{ find {dir}/ -maxdepth 1 -type f -name '.keeper-schema-seq*.part' \
-             -mmin +1440 -printf '%f\\n' || true; }}"
+             -mmin +1440 -printf '%f\\0' || true; }}"
         ),
     )?;
-    let old: Vec<String> = old
-        .lines()
-        .filter(|name| names::is_part(name))
+    let old: Vec<String> = found(&old)
+        .filter(|name| names::part_of(name).is_some())
         .map(|name| format!("{dir}/{name}"))
         .collect();
     if !old.is_empty() {
@@ -160,8 +164,7 @@ fn send(place: &Place, source: &Path, file: &str, sha256: &str) -> Result<(), St
 /// Apply [`retention::doomed`] on the host; `new` is the copy just verified there.
 fn prune(place: &Place, new: &str, days: usize) -> Result<(), String> {
     let Place { route, dir } = place;
-    let listed: Vec<String> = remote(route, &list_command(dir))?
-        .lines()
+    let listed: Vec<String> = found(&remote(route, &list_command(dir))?)
         .map(str::to_owned)
         .collect();
     let old: Vec<String> = retention::doomed(&listed, days)

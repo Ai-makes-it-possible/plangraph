@@ -59,22 +59,33 @@ pub fn parse_any(name: &str) -> Option<(u64, &str)> {
     parse_stem(stem.strip_suffix(SKIPPED).unwrap_or(stem))
 }
 
-/// Whether `name` is the complete name of an archive that a run publishes.
-pub fn is_archive(name: &str) -> bool {
-    parse_any(name.strip_suffix(UNVERIFIED).unwrap_or(name)).is_some()
+/// Whether `name` is a full name that a run records with the result `verified`, so that a
+/// name cut off in the ledger never counts. Earlier releases gave a dump without a restore
+/// test a plain name.
+pub fn is_record(verified: &str, name: &str) -> bool {
+    match verified {
+        "yes" => parse(name).is_some(),
+        "skipped" => parse_any(name).is_some(),
+        "no" => name
+            .strip_suffix(UNVERIFIED)
+            .is_some_and(|stem| parse(stem).is_some()),
+        _ => false,
+    }
 }
 
-/// The temporary name under which process `pid` copies the dump `file` to another host.
+/// The temporary name under which process `pid` writes or copies the dump `file`.
 pub fn part_name(file: &str, pid: u32) -> String {
     format!(".{file}.{pid}.part")
 }
 
-/// Whether `name` is exactly a [`part_name`].
-pub fn is_part(name: &str) -> bool {
-    name.strip_prefix('.')
-        .and_then(|rest| rest.strip_suffix(".part"))
-        .and_then(|rest| rest.rsplit_once('.'))
-        .is_some_and(|(file, pid)| parse(file).is_some() && pid.parse::<u32>().is_ok())
+/// The dump name and process id of a temporary name, only when the program writes exactly
+/// this text again for the parsed parts.
+pub fn part_of(name: &str) -> Option<(String, u32)> {
+    let rest = name.strip_prefix('.')?.strip_suffix(".part")?;
+    let (file, pid) = rest.rsplit_once('.')?;
+    let (seq, stamp) = parse(file)?;
+    let (file, pid) = (dump_name(seq, unix_secs(stamp)?), pid.parse().ok()?);
+    (part_name(&file, pid) == name).then_some((file, pid))
 }
 
 fn parse_stem(stem: &str) -> Option<(u64, &str)> {

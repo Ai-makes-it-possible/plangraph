@@ -127,7 +127,12 @@ fn retention_on_a_host_counts_regular_files_only_and_leaves_other_names() {
     let fleet = Fleet::new();
     let host = fleet.host("compact");
     let old = old_dumps(120);
-    let others = ["notes.txt", "by-hand.dump", ".keeper-old.part"];
+    // the last is one name whose second line looks like a newer dump
+    let broken = format!(
+        "junk\n{}",
+        names::dump_name(19200, 1_700_000_000 + 150 * 86_400)
+    );
+    let others = ["notes.txt", "by-hand.dump", ".keeper-old.part", &broken];
     seed(&host, old.iter().map(String::as_str).chain(others), "old");
     // newer than every file, and neither is a dump
     let folder = names::dump_name(19200, 1_700_000_000 + 130 * 86_400);
@@ -157,12 +162,17 @@ fn old_temporary_files_of_an_interrupted_copy_go_before_the_next_one() {
     let dump = names::dump_name(19200, 1_700_000_000);
     let stale = format!(".{dump}.1.part");
     let fresh = format!(".{dump}.2.part");
-    // old as well, and each only looks like a temporary file of a copy
+    // old as well, and each only looks like a temporary file of a copy; the program never
+    // writes a process id with a sign or a zero in front, and the last one is a single name
+    // whose second line is that of the fresh file
     let others = [
         ".other.part".to_owned(),
         format!(".{dump}.old.part"),
+        format!(".{dump}.+3.part"),
+        format!(".{dump}.007.part"),
         ".keeper-schema-seq1-by-hand.dump.1.part".to_owned(),
         ".keeper-schema-seqX.dump.notes.part".to_owned(),
+        format!(".keeper-schema-seq\n{fresh}"),
     ];
     let all = [&stale, &fresh].into_iter().chain(&others);
     seed(&host, all.map(String::as_str), "left");

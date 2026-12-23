@@ -59,9 +59,22 @@ fn only_a_whole_line_with_one_record_counts_as_a_passed_restore_test() {
         let line = format!("{}\n", &whole[..cut]);
         assert!(times(&line).is_empty(), "{line}");
     }
-    for complete in [names::skipped(&name), format!("{name}.unverified")] {
-        let line = format!("{}\n", whole.replace(&name, &complete));
-        assert_eq!(times(&line), [at(8)], "{line}");
+    // the file name has to be one that the result can have
+    let (skipped, failed) = (names::skipped(&name), format!("{name}.unverified"));
+    for (verified, file, counts) in [
+        ("yes", &name, 1),
+        ("yes", &skipped, 0),
+        ("yes", &failed, 0),
+        ("skipped", &skipped, 1),
+        // an earlier release gave a dump without the test a plain name
+        ("skipped", &name, 1),
+        ("skipped", &failed, 0),
+        ("no", &failed, 1),
+        ("no", &name, 0),
+        ("ye", &name, 0),
+    ] {
+        let line = format!("{}\n", record(9, verified).replace(&name, file));
+        assert_eq!(ledger::records(&line).count(), counts, "{line}");
     }
 }
 
@@ -71,7 +84,14 @@ fn the_last_record_of_a_file_says_whether_it_was_tested() {
     let line = |verified: &str, file: &str| {
         format!("20261101T2000Z seq=1 size=4 sha256=0 verified={verified} file={file}\n")
     };
-    let text = [line("skipped", &a), line("skipped", &b), line("yes", &b)].concat();
+    // the last line lost the `.unverified` of its name and says nothing about `a`
+    let text = [
+        line("skipped", &a),
+        line("skipped", &b),
+        line("yes", &b),
+        line("no", &a),
+    ]
+    .concat();
     assert_eq!(
         ledger::untested(&text).into_iter().collect::<Vec<_>>(),
         [a.as_str()]

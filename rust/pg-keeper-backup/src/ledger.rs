@@ -112,7 +112,8 @@ pub struct Record<'a> {
     pub file: &'a str,
 }
 
-/// The dump records: whole lines that hold exactly one, up to a complete archive name.
+/// The dump records: whole lines that hold exactly one, with a full file name that their
+/// result can have.
 pub fn records(text: &str) -> impl Iterator<Item = Record<'_>> {
     text.split_inclusive('\n').filter_map(|line| {
         let fields: Vec<_> = line.strip_suffix('\n')?.split(' ').collect();
@@ -121,12 +122,13 @@ pub fn records(text: &str) -> impl Iterator<Item = Record<'_>> {
         };
         let keyed =
             seq.starts_with("seq=") && size.starts_with("size=") && sha256.starts_with("sha256=");
+        let verified = verified.strip_prefix("verified=")?;
         Some(Record {
             at: names::unix_secs(stamp).filter(|_| keyed)?,
-            verified: verified.strip_prefix("verified=")?,
+            verified,
             file: file
                 .strip_prefix("file=")
-                .filter(|f| names::is_archive(f))?,
+                .filter(|f| names::is_record(verified, f))?,
         })
     })
 }

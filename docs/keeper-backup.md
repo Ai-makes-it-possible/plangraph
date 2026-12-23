@@ -7,11 +7,13 @@ Install and run on the keeper host only; nothing here touches the live keeper be
 
 `pg-keeper-backup dump --verify --dir ~/.local/share/plangraph/backups`:
 
+With `--verify` a run first finishes what a stopped run left for the current sequence. The newest `.dump` file of that sequence that has no whole ledger record, or still has the `.part` file of a process that is gone, is restore-tested, recorded and copied, and the run ends with it instead of dumping again; if it fails the test, the run dumps as usual. The `.part` files of processes that are gone are removed.
+
 1. reads `max(seq)` of `keeper.events` and the table count of the schema (`information_schema.tables`, `BASE TABLE`) in one `SELECT`; with `--verify` that count is what the archive listing and the restored scratch database must match, so a schema that grows needs no flag (`--tables N` stays an explicit override);
-2. runs `pg_dump -Fc -n keeper` in `docker run postgres:17`, streaming it into `.keeper-schema-seq<SEQ>-<YYYYMMDDTHHMMZ>.dump.part` (created `0600`, never world-readable) and fsyncs it;
+2. runs `pg_dump -Fc -n keeper` in `docker run postgres:17`, streaming it into `.keeper-schema-seq<SEQ>-<YYYYMMDDTHHMMZ>.dump.<pid>.part` (created `0600`, never world-readable) and fsyncs it;
 3. with `--verify`, runs the restore test on that `.part` file **before it has any retention-eligible name**;
 4. publishes the `.part` file by hard link, which refuses to overwrite: as `keeper-schema-seq<SEQ>-<stamp>.dump` when it passed, as `keeper-schema-seq<SEQ>-<stamp>.skipped.dump` when no restore test was asked, as `<name>.dump.unverified` when it failed. Only the first name counts as a backup: retention, copies and the alarm ignore the other two. A failed run exits non-zero and prunes **no verified dump**; only the newest 3 `.unverified` files are kept, for diagnosis;
-5. appends one line `<stamp> seq=<n> size=<bytes> sha256=<hex> verified=<yes|no|skipped> file=<name>` to `keeper-schema-ledger.txt` (mode `0600`; the ledger keeps its history when a dump is pruned). It first ends a line that an interrupted run left open, and readers take only whole lines with exactly one record. A line that cannot be written ends the command with an error; a retry in the same minute records that archive and goes on with it, if it holds the same bytes or passes the restore test;
+5. appends one line `<stamp> seq=<n> size=<bytes> sha256=<hex> verified=<yes|no|skipped> file=<name>` to `keeper-schema-ledger.txt` (mode `0600`; the ledger keeps its history when a dump is pruned). It first ends a line that an interrupted run left open, and readers take only whole lines with exactly one record, whose file name is one that its result can have. A line that cannot be written or synced ends the command with an error and leaves the `.part` file, so that the next run records that archive again;
 6. after a passed restore test and with `--copy`, [copies the dump](#copies-on-other-hosts) to the other hosts;
 7. after a passed restore test, applies [retention](#retention), first in the backup folder and then on each host that got this run's copy; a run without `--verify` removes no dump.
 
@@ -19,7 +21,7 @@ A failed or empty dump leaves no file and no ledger line.
 
 ## Retention
 
-One rule serves the backup folder and every copy host: the newest dump of each of the newest `--keep` days (default 14) stays, and the newest dump of each of the newest 8 weeks (Monday to Sunday, UTC) stays. Days and weeks count the dumps that exist, so a gap in the runs removes nothing early. Only names that fully match the dump pattern are ever deleted, so `.skipped.dump` files stay until someone removes them. Dumps made before that name existed keep their plain names; one whose last ledger record says `verified=skipped` neither counts nor goes, here and in the alarm.
+One rule serves the backup folder and every copy host: the newest dump of each of the newest `--keep` days (default 14) stays, and the newest dump of each of the newest 8 weeks (Monday to Sunday, UTC) stays. Days and weeks count the dumps that exist, so a gap in the runs removes nothing early. Only names that fully match the dump pattern are ever deleted, so `.skipped.dump` files stay until someone removes them. Dumps made before that name existed keep their plain names; one whose last ledger record says `verified=skipped` neither counts nor goes in the backup folder and in its alarm.
 
 ## Copies on other hosts
 
@@ -45,7 +47,7 @@ The oversight check `keeper.backup` runs on the keeper host every 30 minutes (`p
 - the hosts registry names no copy host;
 - the backup folder, the ledger, the registry or a copy host could not be read for more than 26 hours.
 
-On every host it counts regular files under a plain dump name, apart from those the keeper host's ledger shows as untested. Each of these places is judged by itself: one that is read gets its result and may clear its own alarm, one that is not read keeps what it last said.
+On every host it counts regular files under a plain dump name; on the keeper host, not those its ledger shows as untested. A ledger that cannot be read does not hide that the backup folder holds no fresh dump. Each of these places is judged by itself: one that is read gets its result and may clear its own alarm, one that is not read keeps what it last said.
 
 ## Restore test
 
