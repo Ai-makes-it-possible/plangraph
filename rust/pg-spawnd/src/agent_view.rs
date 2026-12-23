@@ -1,5 +1,6 @@
 //! File-only local inventory and bounded SSH collection. Never starts agent runtimes.
-use super::agent_view_liveness::{ended, life, Life, Roster, Source};
+use super::agent_view_journal::summary;
+use super::agent_view_liveness::{ended, life, Found, Life, Roster, Source};
 use super::agent_view_projection::{complete, mark_stale, project, project_view};
 use super::agent_view_remote::{carry, configured_hosts, keep_hosts, local_run_hosts, Computer};
 use serde_json::{json, Value};
@@ -41,6 +42,8 @@ struct Inventory<'a> {
     seen: HashSet<(Option<String>, Option<PathBuf>)>,
     /// The row of each session id that a record other than a job lists.
     sessions: HashMap<String, usize>,
+    /// The session ids that a record other than a job proves over.
+    over: HashSet<String>,
     failed: BTreeSet<(&'static str, &'static str)>,
     read: bool,
 }
@@ -60,31 +63,58 @@ impl Inventory<'_> {
             }
         }
     }
-    fn ingest(&mut self, source: &'static str, kind: Source, path: PathBuf, optional: bool) {
+    /// The record in `path`; `None` where there is none to judge.
+    fn find(
+        &mut self,
+        source: &'static str,
+        kind: Source,
+        path: PathBuf,
+        optional: bool,
+    ) -> Option<Found> {
         let record = match read(&path) {
             Ok(record) => record,
             // Empty/in-progress run and job directories are absent records, not failed sources.
-            Err(error) if optional && error.kind() == io::ErrorKind::NotFound => return,
-            Err(error) => return self.fail(source, &error),
+            Err(error) if optional && error.kind() == io::ErrorKind::NotFound => return None,
+            Err(error) => {
+                self.fail(source, &error);
+                return None;
+            }
         };
         // A mirror of another host's run is listed by the host that runs it.
         if pg_worker_core::run::review_signal::is_origin_copy(&record) {
-            return;
+            return None;
         }
-        let job = path
-            .parent()
-            .and_then(Path::file_name)
-            .and_then(|name| name.to_str());
-        let life = life(kind, &record, job, &self.roster);
+        let life = life(kind, &record, folder(&path), &self.roster);
+        Some(Found {
+            kind,
+            path,
+            record,
+            life,
+        })
+    }
+    /// Give the record its row, unless its session has one. The records other than jobs come in
+    /// the order of their proof (`Life`), so the first of one session is the one that counts.
+    fn enter(&mut self, found: Found) {
+        let Found {
+            kind,
+            path,
+            record,
+            life,
+        } = found;
+        let job = folder(&path);
+        let own = matches!(kind, Source::ClaudeJob);
+        let key = if own { "sessionId" } else { "session_id" };
+        let session = record[key].as_str();
         if life == Life::Dead {
+            // A session that is proven over outweighs a record that proves nothing.
+            self.over.extend(session.filter(|_| !own).map(String::from));
             return;
         }
-        let ids: Vec<_> = ["run_id", "session_id", "sessionId"]
+        if life == Life::Unknown && !own && session.is_some_and(|id| self.over.contains(id)) {
+            return;
+        }
+        let ids: Vec<_> = ["run_id", key]
             .into_iter()
-            .filter(|key| match kind {
-                Source::ClaudeJob => *key != "session_id",
-                _ => *key != "sessionId",
-            })
             .filter_map(|key| record[key].as_str())
             .map(|id| (Some(id.to_owned()), None))
             .collect();
@@ -109,22 +139,21 @@ impl Inventory<'_> {
             (Life::Alive, _) => "running",
             _ => "unknown",
         });
-        let session = |key: &str| record[key].as_str();
         if ids.iter().any(|id| self.seen.contains(id)) {
             // One session is one row: the job's own state wins over a record's word.
-            let listed = session("sessionId").and_then(|id| self.sessions.get(id));
-            if let (Source::ClaudeJob, Some(&at)) = (kind, listed) {
+            let listed = session.and_then(|id| self.sessions.get(id));
+            if let (true, Some(&at)) = (own, listed) {
                 self.agents[at]["state"] = row["state"].take();
             }
             return;
         }
         self.seen.extend(ids);
-        if let Some(id) = session("session_id") {
+        if let (false, Some(id)) = (own, session) {
             self.sessions.insert(id.to_owned(), self.agents.len());
         }
         self.agents.push(row);
     }
-    fn lanes(&mut self, home: &Path) {
+    fn lanes(&mut self, home: &Path, records: &mut Vec<Found>) {
         let source = "opencode-lanes";
         let config = match read(&home.join(".config/autoos/oc-l1.json")) {
             Ok(config) => config,
@@ -151,10 +180,14 @@ impl Inventory<'_> {
                     .strip_prefix("~/")
                     .map(|file| home.join(file))
                     .unwrap_or_else(|| file.into());
-                self.ingest(source, Source::Lane, path, false);
+                records.extend(self.find(source, Source::Lane, path, false));
             }
         }
     }
+}
+/// The name of the folder that holds `path`: for a job, its id.
+fn folder(path: &Path) -> Option<&str> {
+    path.parent()?.file_name()?.to_str()
 }
 fn local(home: &Path, state: &Path, host: &str, now: f64) -> Value {
     let (roster, roster_error) = Roster::read(home);
@@ -165,36 +198,42 @@ fn local(home: &Path, state: &Path, host: &str, now: f64) -> Value {
         agents: vec![],
         seen: HashSet::new(),
         sessions: HashMap::new(),
+        over: HashSet::new(),
         failed: BTreeSet::new(),
         read: false,
     };
     if let Some(error) = roster_error {
         inventory.fail("claude-roster", &error);
     }
+    // All records are read before any gets a row, so that of several records of one session
+    // the proven one counts, whatever the order of reading.
+    let mut records = Vec::new();
     for path in inventory.list("runs", &state.join("runs")) {
         if fs::metadata(&path).is_ok_and(|m| !m.is_dir()) {
             continue;
         }
-        inventory.ingest("runs", Source::Run, path.join("record.json"), true);
+        records.extend(inventory.find("runs", Source::Run, path.join("record.json"), true));
     }
     for path in inventory.list("sessions", &state.join("sessions")) {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         if name.ends_with(".json") && name != "_counters.json" && !name.ends_with(".ready.json") {
-            inventory.ingest("sessions", Source::Session, path, false);
+            records.extend(inventory.find("sessions", Source::Session, path, false));
         }
+    }
+    inventory.lanes(home, &mut records);
+    records.sort_by_key(|found| found.life);
+    for found in records {
+        inventory.enter(found);
     }
     for path in inventory.list("claude-jobs", &home.join(".claude/jobs")) {
         if fs::metadata(&path).is_ok_and(|m| !m.is_dir()) {
             continue;
         }
-        inventory.ingest(
-            "claude-jobs",
-            Source::ClaudeJob,
-            path.join("state.json"),
-            true,
-        );
+        let path = path.join("state.json");
+        if let Some(job) = inventory.find("claude-jobs", Source::ClaudeJob, path, true) {
+            inventory.enter(job);
+        }
     }
-    inventory.lanes(home);
     let failed: Vec<_> = inventory
         .failed
         .iter()
@@ -355,36 +394,6 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
         }
     )
     .map_err(|e| e.to_string())
-}
-/// One line about an inventory: the hosts read, the rows and the failed sources by host.
-fn summary(data: &Value) -> String {
-    let hosts: Vec<_> = data["hosts"].as_array().into_iter().flatten().collect();
-    let read = hosts.iter().filter(|host| host["readable"] == true).count();
-    let rows: usize = hosts
-        .iter()
-        .filter_map(|host| host["agents"].as_array().map(Vec::len))
-        .sum();
-    let mut failed = Vec::new();
-    for host in &hosts {
-        let name = host["host"].as_str().unwrap_or("unknown");
-        for source in host["failed_sources"].as_array().into_iter().flatten() {
-            let source = source["source"].as_str().unwrap_or("unknown");
-            failed.push(format!("{name} {source}"));
-        }
-    }
-    let failed = match failed.is_empty() {
-        true => "none".to_owned(),
-        false => failed.join(", "),
-    };
-    let line = format!(
-        "agents-view: hosts read {read} of {}, rows {rows}, failed sources: {failed}",
-        hosts.len()
-    );
-    // A name from a configuration may hold anything; the journal gets one line.
-    line.replace(
-        |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'),
-        "?",
-    )
 }
 #[cfg(test)]
 #[path = "agent_view_tests.rs"]

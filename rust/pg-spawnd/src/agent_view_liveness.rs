@@ -4,9 +4,13 @@ use pg_worker_core::{
     slots::{GroupLiveness, GroupState, ProcessState},
 };
 use serde_json::Value;
-use std::{fs, io, path::Path};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Declared in the order in which the records of one session outweigh each other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Life {
     Alive,
     Dead,
@@ -19,6 +23,14 @@ pub(super) enum Source {
     Session,
     ClaudeJob,
     Lane,
+}
+
+/// One record that was read, with what its processes prove about it.
+pub(super) struct Found {
+    pub(super) kind: Source,
+    pub(super) path: PathBuf,
+    pub(super) record: Value,
+    pub(super) life: Life,
 }
 
 /// The record itself says that it is over.

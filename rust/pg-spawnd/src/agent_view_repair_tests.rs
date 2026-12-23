@@ -324,3 +324,71 @@ fn a_session_of_the_fleet_launcher_is_one_row_with_the_state_of_its_job() {
     assert_eq!(states(&data), pairs(&rows), "{data}");
     cleanup(&home);
 }
+
+/// Runs are read before session records, so each order of proof is tried.
+#[cfg(target_os = "linux")]
+#[test]
+fn of_the_records_of_one_session_the_proven_one_is_listed() {
+    let home = fixture();
+    empty_sources(&home);
+    let own = std::process::id();
+    let start = pg_worker_core::run::group_unix::proc_start_time(Path::new("/proc"), own).unwrap();
+    let proc = json!({"pid":own,"start_time":start});
+    let proven = json!({"pid":own,"procStart":start.to_string()});
+    let mut workers = serde_json::Map::new();
+    for (id, run, worker) in [
+        // The run that is read first proves nothing; the session record is live.
+        ("later", json!({"status":"running"}), Some(proven.clone())),
+        // The run is live; the session record's worker has no start time.
+        (
+            "first",
+            json!({"status":"running","proc":proc}),
+            Some(json!({"pid":own})),
+        ),
+        // The run proves nothing; the session record has no worker, so it is over.
+        ("over", json!({"status":"running"}), None),
+    ] {
+        let session = format!("s-{id}");
+        let mut run = run;
+        run["run_id"] = json!(format!("run-{id}"));
+        run["session_id"] = json!(session);
+        run["name"] = json!(format!("run {id}"));
+        put(&home, &format!("state/runs/run-{id}/record.json"), run);
+        put(
+            &home,
+            &format!("state/sessions/{id}.json"),
+            json!({"state":"running","session_id":session,"name":format!("session {id}")}),
+        );
+        if let Some(mut worker) = worker {
+            worker["sessionId"] = json!(session);
+            workers.insert(id.to_owned(), worker);
+        }
+    }
+    // A record that is over does not silence a job that lives.
+    put(
+        &home,
+        "state/runs/run-exited/record.json",
+        json!({"run_id":"run-exited","status":"completed","session_id":"s-exited"}),
+    );
+    put(
+        &home,
+        ".claude/jobs/exited/state.json",
+        json!({"state":"done","sessionId":"s-exited","name":"job exited"}),
+    );
+    let mut worker = proven;
+    worker["sessionId"] = json!("s-exited");
+    workers.insert("exited".to_owned(), worker);
+    put(
+        &home,
+        ".claude/daemon/roster.json",
+        json!({"workers":workers}),
+    );
+    let data = local(&home, &home.join("state"), "local", 0.0);
+    let rows = [
+        ("job exited", "waiting"),
+        ("run first", "running"),
+        ("session later", "running"),
+    ];
+    assert_eq!(states(&data), pairs(&rows), "{data}");
+    cleanup(&home);
+}
