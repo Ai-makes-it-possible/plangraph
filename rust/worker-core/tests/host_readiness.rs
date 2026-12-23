@@ -440,3 +440,22 @@ fn readiness_reports_worktree_admission_refusal() {
         "{report}"
     );
 }
+
+#[test]
+fn a_record_with_drive_drift_is_refused() {
+    use pg_worker_core::host_readiness::{Record, SandboxStatus, WRITER_SANDBOX};
+    let mut record = Record {
+        host: "worker".into(),
+        sandbox: WRITER_SANDBOX.into(),
+        checked_at: 100,
+        errors: vec![],
+        profile_drift: vec![],
+        sandbox_status: SandboxStatus::from_probe(Ok(())),
+    };
+    assert_eq!(record.refusal("worker", WRITER_SANDBOX, 100), None);
+    record.profile_drift = vec!["drive missing".into()];
+    assert_eq!(
+        record.refusal("worker", WRITER_SANDBOX, 100).as_deref(),
+        Some("readiness drive drift")
+    );
+}

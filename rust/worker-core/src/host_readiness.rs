@@ -172,6 +172,8 @@ impl Record {
             return Some(reason);
         } else if !self.errors.is_empty() {
             "readiness check failed"
+        } else if !self.profile_drift.is_empty() {
+            "readiness drive drift"
         } else {
             return None;
         };

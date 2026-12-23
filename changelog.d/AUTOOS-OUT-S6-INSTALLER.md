@@ -1,0 +1,1 @@
+Add `plangraph host-setup plan|check|apply` with its check-first step contract, log and saved values, and the steps priority, packages, workdisk, trim (daily fstrim in WSL) and linger; placement now refuses a readiness record that carries drive drift.

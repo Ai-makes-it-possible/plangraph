@@ -1,13 +1,13 @@
 //! Linux CI host setup and protected repository runner placement.
 mod check;
 mod config;
-pub(crate) mod download;
+pub mod download;
 mod observe;
 mod plan;
 mod queue;
 #[cfg(target_os = "linux")]
 mod repository;
-mod steps;
+pub mod steps;
 mod template;
 
 use std::path::{Path, PathBuf};

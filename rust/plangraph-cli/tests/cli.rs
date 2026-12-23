@@ -413,3 +413,32 @@ fn env_check_names_a_failing_preflight_and_keeps_the_plain_form() {
     assert_eq!(plain.status.code(), Some(0));
     assert!(String::from_utf8_lossy(&plain.stdout).starts_with("environment checked"));
 }
+
+/// Only refusals that happen before the host is read: a test must never set up this computer.
+#[cfg(unix)]
+#[test]
+fn host_setup_validates_invocation() {
+    let root = tempfile::tempdir().unwrap();
+    for args in [
+        &["host-setup"][..],
+        &["host-setup", "install", "--host", "h1"],
+        &["host-setup", "plan"],
+        &["host-setup", "plan", "--host"],
+        &[
+            "host-setup",
+            "plan",
+            "--host",
+            "h1",
+            "--only",
+            "no-such-step",
+        ],
+        &["host-setup", "plan", "--host", "h1", "--no-such-flag"],
+        &["host-setup", "apply", "--host", "h1"],
+    ] {
+        let output = cli(root.path(), args);
+        assert_eq!(output.status.code(), Some(2), "{args:?}");
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(text.starts_with("host-setup: "), "{args:?} {text}");
+    }
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
+}
