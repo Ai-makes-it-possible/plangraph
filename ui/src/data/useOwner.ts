@@ -44,8 +44,11 @@ export interface Owner {
   canWrite: boolean
   /** Typing is possible: the viewer is known and may write. */
   mayType: boolean
-  /** Reads anew; the state then held, or null when the read failed. */
-  read: () => Promise<OwnerState | null>
+  /**
+   * Reads anew; the state then held, or null when the read failed. `afterReply`: the service has just
+   * answered a write, so only a refusal of the login counts against saving.
+   */
+  read: (afterReply?: boolean) => Promise<OwnerState | null>
   /** Stops the reads by time while something is being edited, as long as saving is possible. */
   hold: (on: boolean) => void
   service: () => Service
@@ -61,6 +64,8 @@ export function useOwner(): Owner {
   const [view, setView] = useState<View>({ viewer: session.viewer, state: null, failure: null, known: false, readAt: null })
   const started = useRef(0)
   const applied = useRef(0)
+  /** How many readings have been answered with a state. */
+  const answered = useRef(0)
   const paused = useRef(false)
   const writable = useRef(false)
   // Kept in the tab, so that an undo without a known outcome is the same one after a reload.
@@ -74,15 +79,25 @@ export function useOwner(): Owner {
     [session],
   )
 
-  const read = useCallback(async () => {
+  const read = useCallback(async (afterReply = false) => {
     const mine = ++started.current
+    const before = answered.current
     const at = Date.now()
     const result = await loadOwnerState()
+    const refused = !result.ok && result.reason === "refused"
+    // A refused login counts whenever its reply comes, and no reading then under way is taken after it.
+    if (refused) applied.current = ++started.current
     // A read that started before the one already shown says nothing new.
-    if (mine < applied.current) return result.ok ? session.state : null
-    applied.current = mine
+    else if (mine < applied.current) return result.ok ? session.state : null
+    else if (result.ok) {
+      applied.current = mine
+      answered.current++
+    } else if (afterReply || answered.current !== before) {
+      // Any other failure says nothing against a reply that came while this one was under way.
+      return null
+    }
     if (result.ok) session.read(result.data)
-    else if (result.reason === "refused") session.end(session.viewer.n)
+    else if (refused) session.end(session.viewer.n)
     writable.current = result.ok && result.data.canWrite
     show({ failure: result.ok ? null : result.reason, known: true, ...(result.ok && { readAt: at }) })
     return result.ok ? session.state : null

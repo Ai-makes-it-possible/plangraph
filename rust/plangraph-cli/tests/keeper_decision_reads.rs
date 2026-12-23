@@ -303,7 +303,7 @@ fn a_database_lost_during_the_roll_back_of_a_moved_head_is_not_run_again() {
         .keeper
         .admin
         .query(
-            "SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' \
+            "SELECT pg_terminate_backend(pid, 3000) FROM pg_locks WHERE locktype = 'advisory' \
              AND granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database()) \
              AND objsubid = 2 AND classid = 7366401 AND objid = hashtext(current_schema())::oid",
             &[],

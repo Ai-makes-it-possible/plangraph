@@ -1,7 +1,13 @@
 //! Repository guard commands shared by CI and local fast checks.
 use super::{args::Args, selection};
-use pg_worker_core::gate_path_tables::read_gate_paths;
-use std::{path::Path, process::Command};
+use pg_worker_core::{
+    gate_path_tables::read_gate_paths, host_command, writer_publish::GATE_COMMAND_LIMIT,
+};
+use std::{
+    path::Path,
+    process::{Command, Stdio},
+    time::Instant,
+};
 
 const REPOSITORY_GUARDS: &[&[&str]] = &[
     &[
@@ -106,7 +112,7 @@ pub(crate) fn cargo_args(guard: &[&'static str]) -> Vec<&'static str> {
 }
 
 /// Run every PR guard in its owning package and report all failures.
-pub(super) fn run(root: &Path, argv: &[String]) -> Result<(), String> {
+pub(crate) fn run(root: &Path, argv: &[String]) -> Result<(), String> {
     let args = Args::parse(argv, &[], &["base", "head"])?;
     let early = if argv.is_empty() {
         false
@@ -132,8 +138,9 @@ fn repository_guards_with(cargo: &Path, early: bool) -> Result<(), String> {
         let guard = args.last().expect("repository guard name");
         println!("repository guard: {guard}");
         let mut command = Command::new(cargo);
-        command.args(cargo_args(argv));
-        if let Err(error) = run_guard(&mut command, verb == &"test") {
+        command.args(cargo_args(argv)).stdin(Stdio::null());
+        let deadline = Instant::now() + GATE_COMMAND_LIMIT;
+        if let Err(error) = run_guard(&mut command, verb == &"test", deadline) {
             failures.push(format!("{guard}: {error}"));
         }
     }
@@ -150,11 +157,10 @@ fn repository_guards_with(cargo: &Path, early: bool) -> Result<(), String> {
 }
 
 /// Require a passing libtest count in addition to a successful Cargo test exit.
-fn run_guard(command: &mut Command, test: bool) -> Result<(), String> {
+fn run_guard(command: &mut Command, test: bool, deadline: Instant) -> Result<(), String> {
     let status = if test {
-        let output = command
-            .args(["--", "--color", "never"])
-            .output()
+        command.args(["--", "--color", "never"]);
+        let output = host_command::capture_with_environment_until(command, deadline)
             .map_err(|error| error.to_string())?;
         let stdout = String::from_utf8_lossy(&output.stdout);
         print!("{stdout}");
@@ -171,7 +177,7 @@ fn run_guard(command: &mut Command, test: bool) -> Result<(), String> {
         }
         output.status
     } else {
-        command.status().map_err(|error| error.to_string())?
+        host_command::stream_until(command, deadline).map_err(|error| error.to_string())?
     };
     status
         .success()

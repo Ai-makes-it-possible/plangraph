@@ -13,9 +13,11 @@ export interface Counts {
 /** A rule is in force: nothing is asked, and nothing waits for it. */
 export const isRule = (item: Item) => item.kind === "decision" && item.id.startsWith("RULE-")
 
+export const isClosed = (item: Item) => item.state === "done" || item.state === "cancelled"
+
 /** Marked as the owner's and unfinished, and no rule. */
 export const isOwners = (item: Item) =>
-  item.waitsOnOperator && item.state !== "done" && item.state !== "cancelled" && !isRule(item)
+  item.waitsOnOperator && !isClosed(item) && !isRule(item)
 
 /** Something is asked of the owner: there are options to choose from. A decision record takes no answer in the service. */
 export const waitsForOwner = (item: Item) => isOwners(item) && item.kind !== "decision" && (item.choices?.options.length ?? 0) >= 2
