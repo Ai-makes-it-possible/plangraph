@@ -102,7 +102,8 @@ TEST-DROP rust/demo/tests/suite.rs::module::name dropped by <full commit id>
 
 The commit is the last one on the head's history that removed the test, which can be a
 merge of `main` or a conflict resolution. A merge whose first parent still held the test is
-named itself, even when another side had removed it earlier. A test keeps its identity when
+named itself, even when another side had removed it earlier. So is a merge that leaves out
+the test a parent had restored after its removal. A test keeps its identity when
 Git pairs its file with a renamed one. A test of the same name in another file, or at a path
 that file was renamed away from, does not replace it; the path it had at the merge base still
 counts. Kept and restored tests print nothing. Paths are read literally, and the line escapes

@@ -38,6 +38,7 @@ fn select(root: &Path, args: &[&str]) -> BTreeMap<String, String> {
     let output = Command::new(env!("CARGO_BIN_EXE_plangraph"))
         .current_dir(root)
         .env_remove("GITHUB_SHA")
+        .env_remove("GITHUB_STEP_SUMMARY")
         .env("GITHUB_OUTPUT", &output_path)
         .args(["ci", "select"])
         .args(args)

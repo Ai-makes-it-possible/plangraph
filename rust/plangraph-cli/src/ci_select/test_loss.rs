@@ -135,9 +135,24 @@ impl Repository<'_> {
         Ok(false)
     }
 
+    /// Whether the history of `commit` inside the range holds `ancestor`.
+    fn descends(&self, commit: &str, ancestor: &str) -> bool {
+        let (mut queue, mut seen) = (vec![commit], BTreeSet::new());
+        while let Some(next) = queue.pop() {
+            if next == ancestor {
+                return true;
+            }
+            if seen.insert(next) {
+                let parents = self.parents.get(next).into_iter().flatten();
+                queue.extend(parents.map(String::as_str));
+            }
+        }
+        false
+    }
+
     /// The last commit on the head's lineage where the test went from present to absent.
-    /// `commit` lacks the test. It removed it when its first parent holds it; otherwise a
-    /// parent that lost it earlier is asked first.
+    /// `commit` lacks the test. It removed it when its first parent holds it, or when another
+    /// parent restored it after an earlier removal; otherwise that removal stands.
     fn dropped_by(
         &self,
         commit: &str,
@@ -148,20 +163,25 @@ impl Repository<'_> {
             return Ok(None);
         }
         let parents = self.parents.get(commit).cloned().unwrap_or_default();
-        let mut held = false;
+        let (mut holders, mut lacking) = (Vec::new(), Vec::new());
         for (side, parent) in parents.iter().enumerate() {
             if self.present(parent, test)? {
-                held = true;
                 if side == 0 {
-                    break;
+                    return Ok(Some(commit.to_owned()));
                 }
+                holders.push(parent);
             } else if self.parents.contains_key(parent) {
-                if let Some(found) = self.dropped_by(parent, test, seen)? {
-                    return Ok(Some(found));
-                }
+                lacking.push(parent);
             }
         }
-        Ok(held.then(|| commit.to_owned()))
+        for parent in lacking {
+            if let Some(found) = self.dropped_by(parent, test, seen)? {
+                // A side that holds the test and descends from that removal restored it.
+                let restored = holders.iter().any(|side| self.descends(side, &found));
+                return Ok(Some(if restored { commit.to_owned() } else { found }));
+            }
+        }
+        Ok((!holders.is_empty()).then(|| commit.to_owned()))
     }
 }
 

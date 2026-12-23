@@ -61,6 +61,7 @@ fn select_to(
     let output = Command::new(env!("CARGO_BIN_EXE_plangraph"))
         .current_dir(root)
         .env_remove("GITHUB_SHA")
+        .env_remove("GITHUB_STEP_SUMMARY")
         .env("GITHUB_OUTPUT", &file)
         .args(["ci", "select", "--event", "pull_request", "--labels", "[]"])
         .args(["--base-ref", base_ref, "--head-ref", "part"])
@@ -170,6 +171,45 @@ fn select_names_the_merge_that_drops_a_first_parent_test() {
     );
     let merge = git(root, &["rev-parse", "HEAD"]);
     assert_eq!(notices(root, &base, &merge), [line(SUITE, "early", &merge)]);
+}
+
+/// A merge that leaves out a side's restoration is named, not the earlier removal.
+#[test]
+fn select_names_the_merge_that_drops_a_restoration() {
+    let temp = repo();
+    let root = temp.path();
+    let base = git(root, &["rev-parse", "main"]);
+    write(root, SUITE, &tests(&["keep"]));
+    commit(root, "delete");
+    git(root, &["checkout", "-qb", "side"]);
+    write(root, SUITE, &tests(&["keep", "early"]));
+    commit(root, "restore on a side branch");
+    git(root, &["checkout", "-q", "part"]);
+    write(root, "src/part.txt", "part\n");
+    commit(root, "part goes on");
+    git(root, &["merge", "-q", "--no-ff", "--no-commit", "side"]);
+    write(root, SUITE, &tests(&["keep"]));
+    let merge = commit(root, "take the side without its restoration");
+    assert_eq!(notices(root, &base, &merge), [line(SUITE, "early", &merge)]);
+}
+
+/// A test the head has at its merge-base path under its name is there, whatever file a rename
+/// carried the old content to.
+#[test]
+fn select_keeps_a_test_back_at_its_merge_base_path() {
+    let temp = repo();
+    let root = temp.path();
+    let base = git(root, &["rev-parse", "main"]);
+    let moved = "rust/demo/tests/moved.rs";
+    git(root, &["mv", SUITE, moved]);
+    commit(root, "rename");
+    // The old path comes back as it was, or as a new suite that holds one of the names.
+    for back in [&["keep", "early"][..], &["early", "fresh"][..]] {
+        write(root, SUITE, &tests(back));
+        write(root, moved, &tests(&["keep"]));
+        let head = commit(root, "the name is back at its path");
+        assert!(notices(root, &base, &head).is_empty(), "{back:?}");
+    }
 }
 
 /// A path a renamed file has left does not stand for that file any more.
