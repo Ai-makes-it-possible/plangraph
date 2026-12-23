@@ -57,6 +57,8 @@ Site profiles can put project IDs and independent limits in
 `[project_writer_places]`. The default table is empty. Runs are matched from
 their checkout name or item-key project, and a listed project's writers use
 its own places. Review and research runs consume no native writer places.
+A writer place does not raise a run's priority: a placed run starts below the
+host's own work ([priority of fleet work](operations/run-priority.md)).
 
 If placement runs out of writer places, the capacity queue publishes
 `reason=no_writer_place` and `queue_position`. The supervisor rechecks admission
@@ -436,3 +438,9 @@ before host selection or lane admission.
 A start reads the size of a Cargo target from the stored measurement of the disk
 hygiene pass and never walks the tree; see
 [Cargo target size](operations/spawner-disk-admission.md#cargo-target-size).
+
+## Home folders
+
+The worker library's `user_database` module reads home folders from the host's user
+database: a named user's for the shared Cargo cache path, and the publisher's own
+account's for the jail of its interface build.

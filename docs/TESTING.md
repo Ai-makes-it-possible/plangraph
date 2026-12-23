@@ -374,6 +374,10 @@ answer one real failure.
 Check a new or changed test by running it alone three times and then once next to
 a CPU-bound process (`taskset`/`stress`), before the head leaves the writer.
 
+`rust/test_support/jail.rs` asks whether a bubblewrap jail starts on this host:
+where none does, a test that needs one prints why and ends, and in a job that sets
+`RUST_ARCHIVE_ROOT` it fails instead.
+
 ## W22 measured evidence (local sandbox)
 
 The live-page gate, export, alert, and setup fixtures run under `cargo test -p plangraph-cli --lib live_page` and `cargo test -p plangraph-cli --lib setup_render` from `rust/`.

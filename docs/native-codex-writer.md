@@ -1,6 +1,6 @@
 # Native Codex writer runs
 
-The native head gate builds and stages one checkout-matched `pg-policy` executable for its changelog/docs and new-code checks. Both validators receive the admitted range.
+The native head gate builds and stages one checkout-matched `pg-policy` executable for its changelog/docs and new-code checks. Both validators receive the admitted range. Head gate commands run at [build priority](operations/run-priority.md); the writer process and its turns run at agent priority.
 
 Native Codex writer cards use `run_kind: "native-codex"`, `repo` (an explicit absolute local
 repository path; missing or relative paths are refused before admission), and `base_ref` (a `refs/heads/...` or `refs/tags/...` ref that exists on `origin` or, for a lane head never pushed, in the host repository; a ref found in neither is refused by name before any worktree is made).

@@ -1,5 +1,9 @@
 # Disk admission and Cargo cache limits
 
+`rust/worker-core/src/user_database.rs` reads home folders from the host's user
+database, for a `~user` in a Cargo cache path and for the account whose home the
+web build's jail must not hold.
+
 ## Build mounts
 
 A measured shortage on an eligible build drive returns `StorageFull`,
@@ -351,7 +355,7 @@ for `/` and `/tmp` before and after.
 A leased Cargo command samples the pool's busy slots at launch. Each gets the
 effective CPU count divided by the busy slots, with a floor of two for both
 `CARGO_BUILD_JOBS` and `RUST_TEST_THREADS`. Explicit environment values win.
-On Linux the build runs at niceness 10 or lower scheduling priority.
+The build runs at [build priority](run-priority.md): nice 15 and I/O best-effort level 7 on Linux.
 
 Native writer admission resolves on the receiving host. It looks up the local
 registry's `self` entry and reads that host's build drives from
