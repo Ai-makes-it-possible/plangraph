@@ -17,7 +17,13 @@ pub(in crate::feeder) struct Limits {
 /// Native cards have no combo. An account-scoped limit excludes only that account.
 /// Harness limits are written to every Codex alias for the same credential scope.
 /// Direct provider responses without an account only apply to the native model.
-pub(in crate::feeder) fn active_limits(home: &Path, env: &Env, now: i64) -> Result<Limits, String> {
+/// A booking older than `max_age` seconds, never more than six hours, is unknown.
+pub(in crate::feeder) fn active_limits(
+    home: &Path,
+    env: &Env,
+    now: i64,
+    max_age: i64,
+) -> Result<Limits, String> {
     let state_home = env
         .get("XDG_STATE_HOME")
         .map_or_else(|| home.join(".local/state"), Into::into);
@@ -87,9 +93,10 @@ pub(in crate::feeder) fn active_limits(home: &Path, env: &Env, now: i64) -> Resu
          GROUP BY booking.account",
     ).map_err(|error| error.to_string())?;
     let rows = query
-        .query_map((now, RESETLESS_SECONDS, MAX_AGE_SECONDS), |row| {
-            Ok((row.get::<_, Option<String>>(0)?, row.get::<_, f64>(1)?))
-        })
+        .query_map(
+            (now, RESETLESS_SECONDS, max_age.min(MAX_AGE_SECONDS)),
+            |row| Ok((row.get::<_, Option<String>>(0)?, row.get::<_, f64>(1)?)),
+        )
         .map_err(|error| error.to_string())?;
     let mut limits = Limits::default();
     for row in rows {
@@ -101,4 +108,35 @@ pub(in crate::feeder) fn active_limits(home: &Path, env: &Env, now: i64) -> Resu
         }
     }
     Ok(limits)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_booking_older_than_the_hosts_limit_is_unknown() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join(".local/state/plangraph");
+        fs::create_dir_all(&dir).unwrap();
+        let now = 1_800_000_000_i64;
+        Connection::open(dir.join("leg-state.sqlite"))
+            .unwrap()
+            .execute_batch(&format!(
+                "CREATE TABLE leg_events (id INTEGER PRIMARY KEY, leg_key, account, combo,
+                   status, reset_at, ts, caller, source);
+                 INSERT INTO leg_events (leg_key, status, reset_at, ts, source)
+                   VALUES ('gpt-6.2-sol', 429, {}, {}, 'provider-response');",
+                now + 86_400,
+                now - 4 * 3_600
+            ))
+            .unwrap();
+        let until = |max_age| {
+            active_limits(home.path(), &Env::default(), now, max_age)
+                .unwrap()
+                .native_until
+        };
+        assert_eq!(until(10_800), None);
+        assert_eq!(until(21_600), Some((now + 86_400) as f64));
+    }
 }

@@ -27,13 +27,8 @@ struct Payload {
 #[derive(Deserialize)]
 struct RateLimits {
     limit_id: Option<Value>,
-    primary: Option<Primary>,
-}
-#[derive(Deserialize)]
-struct Primary {
-    used_percent: Option<Value>,
-    window_minutes: Option<Value>,
-    resets_at: Option<Value>,
+    /// Any type: a newest event with an unusable window must still rank as the newest.
+    primary: Option<Value>,
 }
 
 /// The allowed numbers of one event; `None` marks a value that was absent or of another type.
@@ -117,16 +112,11 @@ impl Newest {
             return;
         };
         let primary = limits.primary.as_ref();
+        let field = |name| primary.and_then(|p| p.get(name));
         let reading = Reading {
-            used: primary
-                .and_then(|p| p.used_percent.as_ref())
-                .and_then(Value::as_f64),
-            minutes: primary
-                .and_then(|p| p.window_minutes.as_ref())
-                .and_then(Value::as_u64),
-            resets: primary
-                .and_then(|p| p.resets_at.as_ref())
-                .and_then(Value::as_i64),
+            used: field("used_percent").and_then(Value::as_f64),
+            minutes: field("window_minutes").and_then(Value::as_u64),
+            resets: field("resets_at").and_then(Value::as_i64),
         };
         match self.event {
             Some((newest, _)) if at < newest => {}
@@ -213,10 +203,7 @@ fn read_session(path: &Path, newest: &mut Newest, end: Instant) -> Result<(), &'
 }
 
 /// The newest Codex observation by event time across the session files below `sessions`.
-pub(in crate::feeder) fn scan(
-    sessions: &Path,
-    now: DateTime<Utc>,
-) -> Result<Observation, &'static str> {
+pub(in crate::feeder) fn scan(sessions: &Path) -> Result<Observation, &'static str> {
     let end = Instant::now() + SCAN_BUDGET;
     let mut files = Vec::new();
     // The directory itself may be a link to another disk; links inside it are skipped.
@@ -237,7 +224,8 @@ pub(in crate::feeder) fn scan(
         }
         read_session(&path, &mut newest, end)?;
     }
-    newest.finish(now)
+    // Read after the scan: a writer may append while the files are read.
+    newest.finish(Utc::now())
 }
 
 /// An opaque account binding the deployment owner supplies.
@@ -267,7 +255,7 @@ pub(super) fn run(env: &Env, args: &[String]) -> i32 {
     let home = env.get("HOME").or_else(|| env.get("USERPROFILE"));
     let found = home
         .ok_or("no_session_source")
-        .and_then(|home| scan(&Path::new(home).join(".codex/sessions"), Utc::now()));
+        .and_then(|home| scan(&Path::new(home).join(".codex/sessions")));
     let rows: Vec<Value> = match &found {
         Ok(observation) => vec![observation.row(account)],
         Err(reason) => {
@@ -280,17 +268,12 @@ pub(super) fn run(env: &Env, args: &[String]) -> i32 {
     }
     println!("{}", json!({ "rows": rows }));
     if write {
-        let Some(out) = out else {
-            eprintln!("native quota: the write switch needs --out FILE");
+        let (Some(out), Some(_)) = (out, account) else {
+            eprintln!("native quota: the write switch needs --account ALIAS and --out FILE");
             return 2;
         };
         // Always this tick's result, so delivery can never reuse an earlier one.
-        let bound = if account.is_some() {
-            rows.as_slice()
-        } else {
-            &[]
-        };
-        let bytes = json!({ "rows": bound }).to_string();
+        let bytes = json!({ "rows": rows }).to_string();
         if pg_worker_core::run::record_io::atomic_write_private_in_existing_dir(
             &out,
             bytes.as_bytes(),
@@ -300,7 +283,7 @@ pub(super) fn run(env: &Env, args: &[String]) -> i32 {
             eprintln!("native quota: cannot write the artifact");
             return 1;
         }
-        return i32::from(bound.is_empty());
+        return i32::from(rows.is_empty());
     }
     if out.is_some() {
         eprintln!("native quota: report only, {WRITE_SWITCH} is not 1");

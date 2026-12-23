@@ -364,9 +364,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         atomic(&dir.join("active"), &active)?;
     }
-    pool::start(dir, &pool_tick.findings, &active, |event| {
-        deliver("PLANGRAPH_POOL_START", event).unwrap_or(false)
-    })?;
     // Routing advances independently of the oldest push retry. Persist each ack.
     for i in 0..queue.len() {
         if queue[i]["routing_done"] != true
@@ -438,6 +435,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             atomic(&queue_path, &serde_json::to_string(&queue)?)?;
         }
     }
+    // Last, so a slow start program holds up no alert delivery.
+    pool::start(dir, &pool_tick.findings, &active, pool::offer)?;
     validated.map(|_| ())
 }
 

@@ -194,11 +194,15 @@ fn native_quota_x2_reports_unusable_sessions() {
     let conflict = good.clone() + &event("2026-01-01T10:00:00Z", "codex", "26");
     let future = event("2999-01-01T00:00:00Z", "codex", "25");
     let undated = good.clone() + &event("SECRET-TIME", "codex", "25");
+    let wrong_type = good.clone()
+        + r#"{"timestamp":"2026-01-01T11:00:00Z","payload":{"rate_limits":{"limit_id":"codex","primary":"SECRET"}}}"#
+        + "\n";
     for (text, reason) in [
         (None, "no_session_source"),
         (Some(""), "no_codex_observation"),
         (Some("{\"rate_limits\" SECRET\n"), "malformed_record"),
         (Some(newest_bad.as_str()), "invalid_reading"),
+        (Some(wrong_type.as_str()), "invalid_reading"),
         (Some(conflict.as_str()), "ambiguous_observation"),
         (Some(future.as_str()), "future_observation"),
         (Some(undated.as_str()), "invalid_timestamp"),
@@ -297,6 +301,11 @@ fn native_quota_x4_gates_writes_and_preserves_publication() {
     );
     let doc: serde_json::Value = serde_json::from_slice(&std::fs::read(&out).unwrap()).unwrap();
     assert_eq!(doc["rows"], serde_json::json!([]));
+    // Without an account binding the switched-on run refuses and leaves the artifact as it was.
+    let earlier = std::fs::read(&artifact).unwrap();
+    let unbound = quota_in(dir, true, &["native-observe", "--out", &path(&artifact)]);
+    assert!(!unbound.status.success(), "{}", streams(&unbound));
+    assert_eq!(std::fs::read(&artifact).unwrap(), earlier);
     // A failed scan leaves no earlier row behind for delivery.
     std::fs::remove_dir_all(dir.join(".codex")).unwrap();
     assert!(!observe(true).status.success());
@@ -327,10 +336,12 @@ fn quota_export_and_push_publish_the_store_and_the_switched_on_native_rows() {
     )
     .unwrap();
     let worker = dir.join("worker");
+    let sent = dir.join("ssh.args");
     pg_worker_core::executable_test_support::write_private_executable(
         dir.join("ssh"),
         format!(
-            "#!/bin/sh\nfor last; do :; done\nHOME='{}' exec sh -c \"$last\"\n",
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nfor last; do :; done\nHOME='{}' exec sh -c \"$last\"\n",
+            sent.display(),
             worker.display()
         ),
     );
@@ -371,6 +382,8 @@ fn quota_export_and_push_publish_the_store_and_the_switched_on_native_rows() {
     assert!(report.contains("report only"), "{report}");
     assert_eq!(accounts(&export), ["db"]);
     publish(true, "--push", "worker-a");
+    let sent = std::fs::read_to_string(&sent).unwrap();
+    assert!(sent.lines().any(|arg| arg == "worker-a"), "{sent}");
     assert_eq!(
         accounts(&worker.join(".config/plangraph/quota-facts.json")),
         ["db", "a"]

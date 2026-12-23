@@ -646,11 +646,11 @@
         },
         "free_concurrency": {
           "type": "object",
-          "description": "How many workers a free provider leg may serve at once on a host, keyed by the provider prefix of a free model id. An entry needs its measurement time and probe source.",
+          "description": "How many workers a free provider leg may serve at once on a host, keyed by the provider prefix of a free model id. An entry needs its measurement time, and a probe source once that time is more than six hours old.",
           "properties": { "$comment": { "$ref": "#/$defs/comment" } },
           "additionalProperties": {
             "type": "object",
-            "required": ["limit", "measured_at", "probe"],
+            "required": ["limit", "measured_at"],
             "additionalProperties": false,
             "properties": {
               "limit": { "type": "integer", "minimum": 1 },

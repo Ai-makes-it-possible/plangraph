@@ -29,15 +29,16 @@ fn keeper(renewals: mpsc::Sender<Value>) -> String {
                 json!({"name":"plan-order","role":"l1"})
             } else if request.contains("/v1/snapshot") {
                 let claim = |key: &str| {
-                    json!({"key":key,"state":"claimed","claimed_by":"plan-order","epoch":4,
-                        "lease_until":"2999-01-01T00:00:00Z"})
+                    json!({"key":key,"project":"plangraph","state":"claimed",
+                        "claimed_by":"plan-order","epoch":4,"lease_until":"2999-01-01T00:00:00Z"})
                 };
                 json!({"items":[claim("plangraph:LIVE"), claim("plangraph:DEAD")]})
             } else {
                 renewals
                     .send(serde_json::from_slice(&body).unwrap())
                     .unwrap();
-                json!({"results":[{"key":"plangraph:LIVE","epoch":4}]})
+                json!({"results":[{"key":"plangraph:LIVE","epoch":4,
+                    "lease_until":"2999-01-01T00:00:00Z"}]})
             }
             .to_string();
             write!(
@@ -65,8 +66,11 @@ fn claim_heartbeat_command_renews_the_item_of_a_live_writer_session() {
         std::fs::write(sessions.join(format!("{name}.json")), record.to_string()).unwrap();
     }
     std::fs::write(home.join("token"), "fixture-token\n").unwrap();
+    let config = home.join("projects.toml");
+    std::fs::write(&config, "[projects]\nplangraph = \"example/plangraph\"\n").unwrap();
     let (renewals, received) = mpsc::channel();
-    let output = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
+    command
         .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap())
@@ -76,7 +80,14 @@ fn claim_heartbeat_command_renews_the_item_of_a_live_writer_session() {
         .env("PYTHONDONTWRITEBYTECODE", "1")
         .env("PG_URL", keeper(renewals))
         .env("PG_TOKEN_FILE", home.join("token"))
-        .args(["claim-heartbeat", "--once"])
+        .args(["claim-heartbeat", "--once"]);
+    // Without the project allowlist nothing is read and nothing is renewed.
+    let refused = command.output().unwrap();
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stdout).contains("[projects]"));
+    assert!(received.try_recv().is_err());
+    let output = command
+        .env("PLANGRAPH_CLAIM_HEARTBEAT_CONFIG", &config)
         .output()
         .unwrap();
     let report: Value = serde_json::from_slice(&output.stdout).unwrap_or_else(|_| {

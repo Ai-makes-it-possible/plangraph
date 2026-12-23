@@ -1,7 +1,7 @@
 //! `plangraph claim-heartbeat --once`: renew the claims of this Keeper principal that have a live
 //! run or a live writer session behind them. A claim without proof of life is left to lapse, and a
 //! lapsed claim is never taken again here.
-use super::adapters::{output, spawner_listing, Env, Keeper, Transport};
+use super::adapters::{output_within, spawner_listing, Env, Keeper, Transport};
 use super::lanes;
 use super::sources::read_runs;
 use super::Run;
@@ -16,6 +16,24 @@ use std::time::Duration;
 const CHUNK: usize = 200;
 /// A job state file that says `working` proves life only while it is this fresh.
 const STATE_PROOF: Duration = Duration::from_secs(45 * 60);
+/// The run listing may take this long before it counts as unavailable.
+const LISTING_CAP: Duration = Duration::from_secs(120);
+/// Names the TOML file whose `[projects]` table says which projects this profile renews.
+const CONFIG: &str = "PLANGRAPH_CLAIM_HEARTBEAT_CONFIG";
+
+/// The Keeper project slugs this profile renews.
+fn projects(env: &Env) -> Result<BTreeSet<String>, String> {
+    #[derive(serde::Deserialize)]
+    struct Config {
+        projects: BTreeMap<String, String>,
+    }
+    env.get(CONFIG)
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|text| toml::from_str::<Config>(&text).ok())
+        .filter(|config| !config.projects.is_empty())
+        .map(|config| config.projects.into_keys().collect())
+        .ok_or_else(|| format!("{CONFIG} must name a TOML file with a [projects] table"))
+}
 
 /// The runs that prove work, and the sources that could not be read completely.
 #[derive(Default)]
@@ -27,7 +45,8 @@ struct Proof {
 /// Add the runs of a spawner listing that are running or queued and not stale. A mirror of a
 /// remote run and a launcher registration without a process prove nothing.
 fn listed_runs(listing: Result<Value, String>, proof: &mut Proof) {
-    let Ok(Value::Array(mut rows)) = listing.map(|mut listing| listing["runs"].take()) else {
+    let Ok(Some(Value::Array(mut rows))) = listing.map(|listing| listing.get("runs").cloned())
+    else {
         proof.problems.push("spawner listing unavailable".into());
         return;
     };
@@ -62,10 +81,9 @@ fn hand_runs(home: &Path, env: &Env, proof: &mut Proof) {
         now: std::time::SystemTime::now(),
         listed: &BTreeSet::new(),
         roster: &|| {
-            lanes::claude_roster(env).unwrap_or_else(|_| {
-                roster_failed.set(true);
-                None
-            })
+            let roster = lanes::claude_roster(env).ok().flatten();
+            roster_failed.set(roster_failed.get() || roster.is_none());
+            roster
         },
         pid_alive: &lanes::pid_alive,
         state_fresh: STATE_PROOF,
@@ -82,12 +100,22 @@ struct Claim {
     lapsed: bool,
 }
 
-/// The claims the snapshot shows under this principal, in key order.
-fn held(snapshot: &Value, principal: &str, now: DateTime<Utc>) -> Option<Vec<Claim>> {
+/// The claims the snapshot shows under this principal in the configured projects, in key order.
+fn held(
+    snapshot: &Value,
+    principal: &str,
+    projects: &BTreeSet<String>,
+    now: DateTime<Utc>,
+) -> Option<Vec<Claim>> {
     let mut claims: Vec<Claim> = snapshot["items"]
         .as_array()?
         .iter()
         .filter(|item| item["state"] == "claimed" && item["claimed_by"] == principal)
+        .filter(|item| {
+            item["project"]
+                .as_str()
+                .is_some_and(|project| projects.contains(project))
+        })
         .filter_map(|item| {
             let lease = item["lease_until"]
                 .as_str()
@@ -103,14 +131,16 @@ fn held(snapshot: &Value, principal: &str, now: DateTime<Utc>) -> Option<Vec<Cla
     Some(claims)
 }
 
-/// The per-item results of one reply, only when it answers exactly the submitted keys.
+/// The per-item results of one reply, only when it answers exactly the submitted keys, each with a
+/// refusal or with the renewed lease of the submitted epoch.
 fn results<'a>(reply: &'a Value, chunk: &[&Claim]) -> Option<&'a Vec<Value>> {
     let rows = reply["results"].as_array()?;
     (rows.len() == chunk.len()
-        && rows
-            .iter()
-            .zip(chunk)
-            .all(|(row, claim)| row["key"] == claim.key.as_str()))
+        && rows.iter().zip(chunk).all(|(row, claim)| {
+            row["key"] == claim.key.as_str()
+                && (row["error"].is_string()
+                    || (row["epoch"] == claim.epoch && row["lease_until"].is_string()))
+        }))
     .then_some(rows)
 }
 
@@ -157,7 +187,12 @@ fn renew(
 }
 
 /// One renewal pass. The exit code is 1 when a source or a whole renewal call failed.
-fn tick(keeper: &impl Transport, proof: Proof, now: DateTime<Utc>) -> (Value, i32) {
+fn tick(
+    keeper: &impl Transport,
+    proof: Proof,
+    projects: &BTreeSet<String>,
+    now: DateTime<Utc>,
+) -> (Value, i32) {
     let mut problems = proof.problems;
     let complete = problems.is_empty();
     let mut report =
@@ -168,7 +203,7 @@ fn tick(keeper: &impl Transport, proof: Proof, now: DateTime<Utc>) -> (Value, i3
             .ok_or("whoami names no principal")?
             .to_owned();
         let snapshot = keeper.call("snapshot?fmt=json", None)?;
-        let claims = held(&snapshot, &name, now).ok_or("snapshot has no items")?;
+        let claims = held(&snapshot, &name, projects, now).ok_or("snapshot has no items")?;
         Ok((name, claims))
     });
     match read {
@@ -208,13 +243,23 @@ pub fn run(home: &Path, env: &Env, args: &[String]) -> i32 {
         eprintln!("usage: plangraph claim-heartbeat --once");
         return 2;
     }
+    let projects = match projects(env) {
+        Ok(projects) => projects,
+        Err(error) => {
+            println!("{}", json!({"items":[],"problems":[error]}));
+            return 1;
+        }
+    };
     let mut proof = Proof::default();
     match std::env::current_dir() {
-        Ok(repo) => listed_runs(output(spawner_listing(env, &repo)), &mut proof),
+        Ok(repo) => listed_runs(
+            output_within(spawner_listing(env, &repo), LISTING_CAP),
+            &mut proof,
+        ),
         Err(_) => proof.problems.push("spawner listing unavailable".into()),
     }
     hand_runs(home, env, &mut proof);
-    let (report, code) = tick(&Keeper { env }, proof, Utc::now());
+    let (report, code) = tick(&Keeper { env }, proof, &projects, Utc::now());
     println!("{report}");
     code
 }

@@ -8,6 +8,8 @@ struct Fake {
     refuse: &'static str,
     /// The renewal call with this index gets no reply.
     lose: Option<usize>,
+    /// Result rows that replace the computed ones.
+    answer: Option<Value>,
 }
 
 impl Fake {
@@ -17,6 +19,7 @@ impl Fake {
             sent: RefCell::default(),
             refuse: "",
             lose: None,
+            answer: None,
         }
     }
 }
@@ -43,11 +46,14 @@ impl Transport for Fake {
                 if self.lose == Some(call) {
                     return Err("keeper request timed out".into());
                 }
+                if let Some(rows) = &self.answer {
+                    return Ok(json!({ "results": rows }));
+                }
                 Ok(json!({"results":claims.iter().map(|(key, epoch)| {
                     if key == self.refuse {
                         json!({"key":key,"error":"stale_epoch","msg":"m"})
                     } else {
-                        json!({"key":key,"epoch":epoch})
+                        json!({"key":key,"epoch":epoch,"lease_until":LEASE})
                     }
                 }).collect::<Vec<_>>()}))
             }
@@ -63,7 +69,12 @@ fn now() -> DateTime<Utc> {
 }
 
 fn claim(key: &str, epoch: u64, owner: &str, lease: &str) -> Value {
-    json!({"key":key,"state":"claimed","claimed_by":owner,"epoch":epoch,"lease_until":lease})
+    json!({"key":key,"project":"fixture","state":"claimed","claimed_by":owner,"epoch":epoch,
+        "lease_until":lease})
+}
+
+fn allowed() -> BTreeSet<String> {
+    BTreeSet::from(["fixture".to_owned()])
 }
 
 fn run_row(id: &str, key: &str, status: &str) -> Value {
@@ -100,6 +111,9 @@ fn claim_heartbeat_renews_only_live_lanes_owned_by_the_profile() {
         .collect();
     items.push(claim("plangraph:foreign", 1, "someone-else", LEASE));
     items.push(json!({"key":"plangraph:open","state":"ready","epoch":1}));
+    let mut elsewhere = claim("plangraph:elsewhere", 1, "plan-order", LEASE);
+    elsewhere["project"] = json!("other-project");
+    items.push(elsewhere);
     let with = |mut row: Value, field: &str, value: Value| {
         row[field] = value;
         row
@@ -114,11 +128,12 @@ fn claim_heartbeat_renews_only_live_lanes_owned_by_the_profile() {
         with(run_row("r7", "plangraph:fleet", "running"), "run_kind", json!("fleet-session")),
         run_row("r8", "plangraph:lapsed", "running"),
         run_row("r9", "plangraph:foreign", "running"),
+        run_row("r10", "plangraph:elsewhere", "running"),
     ]});
     let mut proof = Proof::default();
     listed_runs(Ok(listing), &mut proof);
     let keeper = Fake::new(items);
-    let (report, code) = tick(&keeper, proof, now());
+    let (report, code) = tick(&keeper, proof, &allowed(), now());
     assert_eq!(code, 0, "{report}");
     let sent: Vec<String> = ["plangraph:batch", "plangraph:queued", "plangraph:run"]
         .map(str::to_owned)
@@ -161,7 +176,7 @@ fn claim_heartbeat_rechecks_epoch_on_retry_and_reports_partial_failure() {
     let mut keeper = Fake::new(items(1));
     keeper.refuse = "p:007";
     keeper.lose = Some(1);
-    let (report, code) = tick(&keeper, proof(), now());
+    let (report, code) = tick(&keeper, proof(), &allowed(), now());
     assert_eq!(code, 1);
     let sizes: Vec<usize> = keeper.sent.borrow().iter().map(Vec::len).collect();
     assert_eq!(sizes, [200, 200]);
@@ -174,7 +189,7 @@ fn claim_heartbeat_rechecks_epoch_on_retry_and_reports_partial_failure() {
     let mut again = items(2);
     again[0]["claimed_by"] = "replacement".into();
     let keeper = Fake::new(again);
-    let (_, code) = tick(&keeper, proof(), now());
+    let (_, code) = tick(&keeper, proof(), &allowed(), now());
     let sent = keeper.sent.borrow();
     assert_eq!(code, 0);
     assert_eq!(sent.iter().map(Vec::len).collect::<Vec<_>>(), [200, 200]);
@@ -183,7 +198,35 @@ fn claim_heartbeat_rechecks_epoch_on_retry_and_reports_partial_failure() {
     let mut failed = Proof::default();
     listed_runs(Err("adapter returned failure".into()), &mut failed);
     let keeper = Fake::new(vec![claim("p:1", 1, "plan-order", LEASE)]);
-    let (report, code) = tick(&keeper, failed, now());
+    let (report, code) = tick(&keeper, failed, &allowed(), now());
     assert_eq!((code, keeper.sent.borrow().len()), (1, 0));
     assert_eq!(outcomes(&report)["p:1"], "unproven");
+    // A listing that is not an object is as unusable as a failed one.
+    let mut failed = Proof::default();
+    listed_runs(Ok(json!([])), &mut failed);
+    assert_eq!(failed.problems, ["spawner listing unavailable"]);
+}
+
+/// A row that names neither a refusal nor the renewed lease leaves its whole chunk unknown.
+#[test]
+fn claim_heartbeat_never_reports_an_unusable_reply_as_renewed() {
+    for row in [
+        json!({"key":"p:A"}),
+        json!({"key":"p:A","epoch":1}),
+        json!({"key":"p:A","epoch":2,"lease_until":LEASE}),
+    ] {
+        let mut keeper = Fake::new(vec![claim("p:A", 1, "plan-order", LEASE)]);
+        keeper.answer = Some(json!([row]));
+        let mut proof = Proof::default();
+        listed_runs(
+            Ok(json!({"runs":[run_row("r", "p:A", "running")]})),
+            &mut proof,
+        );
+        let (report, code) = tick(&keeper, proof, &allowed(), now());
+        assert_eq!(
+            (code, outcomes(&report)["p:A"].as_str()),
+            (1, "unknown"),
+            "{report}"
+        );
+    }
 }

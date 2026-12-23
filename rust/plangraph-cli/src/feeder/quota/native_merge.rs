@@ -103,7 +103,8 @@ fn is_codex_of(row: &Value, account: &str) -> bool {
 
 /// Merge the contributions into the DB envelope. `limits` are the smallest and largest
 /// observation-age limits of the recipients; with them, a fresh native winner retires the
-/// account's other windows that every recipient already refuses as too old.
+/// account's other stored windows that every recipient already refuses as too old. Native rows are
+/// never retired.
 pub(in crate::feeder) fn compose(
     envelope: &Value,
     natives: &[(String, Value)],
@@ -116,6 +117,9 @@ pub(in crate::feeder) fn compose(
     ) else {
         return Err("invalid_envelope");
     };
+    if !base.iter().all(Value::is_object) {
+        return Err("invalid_envelope");
+    }
     let mut problems = Vec::new();
     let mut rows = base.clone();
     let mut added = Vec::new();
@@ -148,13 +152,14 @@ pub(in crate::feeder) fn compose(
     }
     if let Some((_, largest)) = limits {
         rows.retain(|held| {
-            !fresh.iter().any(|(account, keys)| {
-                is_codex_of(held, account)
-                    && window(held).is_some_and(|key| !keys.iter().any(|k| k == key))
-                    && observed(held)
-                        .and_then(stamp)
-                        .is_some_and(|at| now.saturating_sub(at) > largest)
-            })
+            added.contains(held)
+                || !fresh.iter().any(|(account, keys)| {
+                    is_codex_of(held, account)
+                        && window(held).is_some_and(|key| !keys.iter().any(|k| k == key))
+                        && observed(held)
+                            .and_then(stamp)
+                            .is_some_and(|at| now.saturating_sub(at) > largest)
+                })
         });
     }
     let mut envelope = envelope.clone();

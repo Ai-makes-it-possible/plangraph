@@ -244,6 +244,16 @@ fn native_quota_x3_round_trips_center_reader() {
         .map(|r| r["window_key"].as_str().unwrap())
         .collect();
     assert_eq!(windows, ["daily", "7d", "9d", "5h"]);
+    // Without the row whose time is unreadable, the lowest fresh sibling limits the account, and a
+    // reader with the shorter limit refuses the sibling that only the longer limit still accepts.
+    let mut readable = merged.envelope.clone();
+    readable["rows"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|row| row["window_key"] != "9d");
+    assert!(read(&readable, 10_800).is_err());
+    let rows = read(&readable, 21_600).unwrap();
+    assert_eq!(remaining(&rows, now, 21_600), Some(20.0));
     assert!(others.iter().all(|row| kept.contains(row)));
     assert!(kept.contains(&unparseable));
     // No native winner within the smallest limit keeps the stale rows and the refusal.
@@ -273,4 +283,18 @@ fn native_quota_x3_round_trips_center_reader() {
         assert_eq!(rows[0]["remaining_percentage"], expected, "{at}");
     }
     assert!(compose(&json!({"rows":[]}), &native(now - 60), limits, now).is_err());
+    assert!(compose(&base(vec![Value::Null]), &native(now - 60), limits, now).is_err());
+    // An older window that a second host contributed is no stored row and is never retired.
+    let mut hosts = native(now - 60);
+    let mut second = native(now - 30_000);
+    second[0].1["rows"][0]["window_key"] = json!("weekly");
+    hosts.extend(second);
+    let merged = compose(&base(vec![]), &hosts, limits, now).unwrap();
+    let windows: Vec<_> = merged.envelope["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["window_key"].as_str().unwrap())
+        .collect();
+    assert_eq!(windows, ["5h", "weekly"]);
 }

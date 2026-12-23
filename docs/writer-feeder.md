@@ -238,8 +238,8 @@ a larger one is `invalid_policy`. The tick refuses as `provider_quota` when ever
 account with fresh evidence is below the floor or booked. Explicit quota facts
 remain a fallback when no account has a fresh reading.
 
-An active Codex 429 or 402 booking made in the last six hours limits its own account or leg; an
-older booking is unknown, whatever reset it names. Combo-specific
+An active Codex 429 or 402 booking no older than `quota_max_age_seconds` (at most six hours)
+limits its own account or leg; an older booking is unknown, whatever reset it names. Combo-specific
 bookings apply to their combo. An active unscoped limit on the native writer leg
 stops that leg. Codex harness limits cover all the aliases written for the same
 credential scope. A real success or a verified quota reprobe can clear older
@@ -349,8 +349,9 @@ No row and a named reason (`no_session_source`, `no_codex_observation`, `malform
 `scan_incomplete`) come back, with exit status 1, when there is no usable newest event.
 
 Both commands are report-only until `PLANGRAPH_NATIVE_QUOTA_WRITE=1` is set on that host. With the
-switch, `--out FILE` receives this run's rows (an empty list after a failed scan or without an
-account), mode 0600. The center adds those files to its envelope:
+switch, `native-observe` needs `--account` and `--out FILE`, and the file receives this run's rows
+(an empty list after a failed scan), mode 0600; without both it writes nothing and exits 2. The
+center adds those files to its envelope:
 
 ```text
 plangraph quota native-merge --envelope DB.json --native ALIAS=FILE [--observation-limits SMALLEST:LARGEST] [--out FILE]
@@ -359,8 +360,8 @@ plangraph quota native-merge --envelope DB.json --native ALIAS=FILE [--observati
 A file with a foreign field, account or value contributes nothing. The newest row of an account
 and window wins over the stored one. With `--observation-limits` (the smallest and largest
 `quota_max_age_seconds` of the receiving workers, at most 21600), a native row no older than the
-smallest limit also drops the same account's other windows that are older than the largest one.
-Without it they stay, and the reader refuses that account. To roll a host back, unset its switch and
+smallest limit also drops the same account's other stored windows that are older than the largest
+one; native rows are never dropped. Without it they stay, and the reader refuses that account. To roll a host back, unset its switch and
 remove its `--native` input. Copying the files from the writer hosts to the center is not part of
 these commands.
 
@@ -375,7 +376,9 @@ age limit: an old observation arrives unchanged and the worker refuses it as `qu
 
 `pg-quota-facts@.timer` (one instance per worker) pushes every five minutes to the `HOST_LINK_SSH` destination of
 `host-links/WORKER.env`. Set `QUOTA_SNAPSHOT_DB` in `quota-alarms.env`, and extra arguments as
-`QUOTA_PUSH_ARGS`. Host sync installs the template and enables no instance; enable one when the
+`QUOTA_PUSH_ARGS`. The native rows are published only when one of those two files also sets
+`PLANGRAPH_NATIVE_QUOTA_WRITE=1`; without it the push reports them and sends the store rows alone.
+Host sync installs the template and enables no instance; enable one when the
 feeder leaves dry mode, after the site's earlier push timer is stopped.
 
 ## Batch roster admission

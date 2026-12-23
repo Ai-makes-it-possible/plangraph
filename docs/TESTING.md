@@ -374,6 +374,10 @@ answer one real failure.
 Check a new or changed test by running it alone three times and then once next to
 a CPU-bound process (`taskset`/`stress`), before the head leaves the writer.
 
+A spawner test that writes a seat policy by hand sets `routed_at` to the clock of
+the ports it admits with (the wall clock for `reserve_now`, the fake clock's value
+for injected ports); without it the seat is refused as stale.
+
 ## W22 measured evidence (local sandbox)
 
 The live-page gate, export, alert, and setup fixtures run under `cargo test -p plangraph-cli --lib live_page` and `cargo test -p plangraph-cli --lib setup_render` from `rust/`.

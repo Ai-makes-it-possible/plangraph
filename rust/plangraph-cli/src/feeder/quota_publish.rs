@@ -1,6 +1,6 @@
 //! Publish the center's quota envelope to a file or to a worker's feeder. The publisher applies no
 //! age limit: each receiving feeder judges the observations and the envelope with its own policy.
-use super::adapters::quota_snapshots;
+use super::adapters::quota_export_snapshots;
 use super::quota::{native_merge::Inputs, native_observation::WRITE_SWITCH, remaining};
 use super::Env;
 use pg_worker_core::host_command;
@@ -96,7 +96,7 @@ pub(super) fn run(env: &Env, verb: &str, args: &[String]) -> i32 {
     };
     let result = (|| {
         let repo = std::env::current_dir()?;
-        let rows = quota_snapshots(env, &repo).map_err(io::Error::other)?;
+        let rows = quota_export_snapshots(env, &repo).map_err(io::Error::other)?;
         let now = chrono::Utc::now().timestamp();
         let envelope = compose(env, rows, &inputs, now)?;
         let bytes = encode(&envelope, now)?;

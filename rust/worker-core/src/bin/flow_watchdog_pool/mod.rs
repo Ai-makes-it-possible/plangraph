@@ -1,13 +1,19 @@
 //! A quota pool that is used below its pace while reviews wait is one alert. With
 //! `PLANGRAPH_POOL_START` set, the same condition hands one pool-fill event to that program.
+use pg_worker_core::host_command;
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::io::{Seek, Write};
 use std::path::Path;
+use std::process::Command;
+use std::time::{Duration, Instant};
 
 /// A block older than this says nothing about the pool now.
 const MAX_AGE_S: u64 = 900;
 /// Used share below this part of the pace share leaves quota that will expire unused.
 const BELOW_PACE: f64 = 0.70;
+/// A start program that runs longer is stopped, so it cannot hold up the next tick.
+const START_LIMIT: Duration = Duration::from_secs(120);
 
 #[derive(Deserialize)]
 pub(super) struct Block {
@@ -22,9 +28,16 @@ struct Window {
     window: String,
     used_pct: Option<f64>,
     pace_pct: Option<f64>,
+    reset_at: Option<f64>,
 }
 
 impl Window {
+    /// Used and pace share, unknown once the window has reset.
+    fn reading(&self, now: u64) -> Option<(f64, f64)> {
+        let open = self.reset_at.is_none_or(|at| at > now as f64);
+        self.used_pct.zip(self.pace_pct).filter(|_| open)
+    }
+
     fn key(&self) -> String {
         format!("pool-use pool={:?} window={:?}", self.pool, self.window)
     }
@@ -70,15 +83,30 @@ impl Block {
         self.observed_at <= now && now - self.observed_at <= MAX_AGE_S
     }
 
-    /// The windows below their pace while reviews wait; unknown numbers are never low.
+    /// Every window that constrains the pool has a reading.
+    fn known(&self, pool: &str, now: u64) -> bool {
+        self.windows
+            .iter()
+            .filter(|w| w.pool == pool)
+            .all(|w| w.reading(now).is_some())
+    }
+
+    /// The windows below their pace while reviews wait. A pool with an unknown or used-up window
+    /// has no quota to fill.
     fn findings(&self, now: u64) -> Vec<Finding> {
         if !self.current(now) || self.waiting_reviews == 0 {
             return Vec::new();
         }
+        let used_up = |pool: &str| {
+            self.windows
+                .iter()
+                .any(|w| w.pool == pool && w.used_pct.is_some_and(|used| used >= 100.0))
+        };
         self.windows
             .iter()
+            .filter(|w| self.known(&w.pool, now) && !used_up(&w.pool))
             .filter_map(|w| {
-                let (used, pace) = (w.used_pct?, w.pace_pct?);
+                let (used, pace) = w.reading(now)?;
                 (used < BELOW_PACE * pace).then(|| Finding {
                     key: w.key(),
                     message: format!(
@@ -97,8 +125,28 @@ impl Block {
             || !self
                 .windows
                 .iter()
-                .any(|w| w.key() == line && w.used_pct.is_some() && w.pace_pct.is_some())
+                .any(|w| w.key() == line && self.known(&w.pool, now))
     }
+}
+
+/// Hand one event to the `PLANGRAPH_POOL_START` program; true when it accepts it in time.
+pub(super) fn offer(event: &str) -> bool {
+    let run = || -> Result<bool, Box<dyn std::error::Error>> {
+        let Ok(value) = std::env::var("PLANGRAPH_POOL_START") else {
+            return Ok(false);
+        };
+        let argv: Vec<String> = serde_json::from_str(&value)?;
+        let (program, args) = argv.split_first().ok_or("empty delivery argv")?;
+        let mut input = tempfile::tempfile()?;
+        input.write_all(event.as_bytes())?;
+        input.rewind()?;
+        let output = host_command::capture_with_stdin(
+            Command::new(program).args(args).stdin(input),
+            Instant::now() + START_LIMIT,
+        )?;
+        Ok(output.status.success())
+    };
+    run().unwrap_or(false)
 }
 
 /// Offer each active finding to the start program until it accepts it once. `active` holds the

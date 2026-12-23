@@ -17,7 +17,8 @@ fn plan(legs: &[&str], limit: usize, wait: f64) -> Value {
     json!({
         "first_leg": leg(legs[0]),
         "legs": legs.iter().map(|id| leg(id)).collect::<Vec<_>>(),
-        "seat_admission": {"legs": {HYDROGEN: limit}, "queue_wait_seconds": wait, "poll_seconds": 5.0},
+        "seat_admission": {"legs": {HYDROGEN: limit}, "queue_wait_seconds": wait, "poll_seconds": 5.0,
+            "routed_at": 1000.0},
     })
 }
 
@@ -196,7 +197,7 @@ fn the_agy_cli_selector_keeps_secondary_agy_legs_out_of_the_queue_fallback() {
     let routed = json!({"first_leg": leg(HYDROGEN), "legs": [
         leg(HYDROGEN), leg("agy-gemini-4-argon-medium"), leg("agy-gemini-4-argon-low"),
         sonnet, leg("opencode-go-deepseek-v4-flash")],
-        "seat_admission": {"legs": {HYDROGEN: 1}, "queue_wait_seconds": 0.0}});
+        "seat_admission": {"legs": {HYDROGEN: 1}, "queue_wait_seconds": 0.0, "routed_at": 1000.0}});
     let selected = crate::cli_review::select(&args, routed.to_string()).okay();
     let selected: Value = serde_json::from_str(&selected).unwrap();
     assert_eq!(selected["legs"], json!([leg(HYDROGEN), sonnet]));
@@ -350,7 +351,9 @@ fn a_route_with_no_leg_of_the_harness_left_while_queued_is_leg_limited() {
 #[test]
 fn a_split_larger_than_the_bound_never_holds_more_slots_than_the_leg_allows() {
     let state = tempfile::tempdir().unwrap();
-    let bound = plan(&[HYDROGEN], 2, 0.0);
+    let mut bound = plan(&[HYDROGEN], 2, 0.0);
+    // `Fixed` ports age the route against the wall clock.
+    bound["seat_admission"]["routed_at"] = json!(clock());
     // The whole review was admitted once: its token rides on the args and covers group 1.
     let (_, first) = ok(admit(
         state.path(),
@@ -526,7 +529,7 @@ fn a_retried_run_counts_on_the_leg_it_runs_on() {
         0
     );
     // A reserve-now for the leg is refused while the retried run holds the only slot.
-    let policy = json!({"legs": {HYDROGEN: 1}, "queue_wait_seconds": 900.0});
+    let policy = json!({"legs": {HYDROGEN: 1}, "queue_wait_seconds": 900.0, "routed_at": clock()});
     match reserve_now(state.path(), &leg(HYDROGEN), &policy) {
         Err(ToolError::Refused { message, .. }) => {
             assert!(message.starts_with("seat_queue_timeout:"), "{message}")
@@ -536,7 +539,7 @@ fn a_retried_run_counts_on_the_leg_it_runs_on() {
     assert!(reserve_now(
         state.path(),
         &leg(HYDROGEN),
-        &json!({"legs": {HYDROGEN: 2}})
+        &json!({"legs": {HYDROGEN: 2}, "routed_at": clock()})
     )
     .ok()
     .unwrap()
@@ -747,6 +750,36 @@ fn split_executor_admission_waits_for_a_contended_leg_lock() {
     assert!((ports.now() - 1002.0).abs() < 0.000_001);
 }
 
+/// Evidence that expires while the lock and the occupancy scan run takes no slot.
+#[test]
+fn evidence_that_expires_during_admission_takes_no_slot() {
+    struct Aging(std::cell::Cell<bool>);
+    impl Ports for Aging {
+        fn route(&mut self) -> Result<Value, ToolError> {
+            Ok(plan(&[HYDROGEN], 1, 0.0))
+        }
+        fn now(&self) -> f64 {
+            if self.0.replace(true) {
+                23_000.0
+            } else {
+                1000.0
+            }
+        }
+        fn sleep(&mut self, _: Duration) {}
+    }
+    let state = tempfile::tempdir().unwrap();
+    let error = admit(
+        state.path(),
+        plan(&[HYDROGEN], 1, 0.0),
+        &mut Aging(Default::default()),
+    )
+    .err()
+    .expect("expired evidence must not take a slot");
+    let message = error.into_error_data().message;
+    assert!(message.starts_with("seat_evidence_stale:"), "{message}");
+    ok(admit(state.path(), plan(&[HYDROGEN], 1, 0.0), &mut quiet()));
+}
+
 /// A saved route older than the evidence limit says nothing about its legs today.
 #[test]
 fn a_route_older_than_six_hours_is_not_admitted() {
@@ -767,6 +800,26 @@ fn a_route_older_than_six_hours_is_not_admitted() {
     for at in [clock(), clock() + 30.0] {
         assert!(ok(reserve_now(state.path(), &leg(HYDROGEN), &routed(at))).is_some());
     }
+    // A plan saved without a route time is unknown evidence, at admission and at the launch.
+    let mut saved = plan(&[HYDROGEN], 3, 0.0);
+    saved["seat_admission"]
+        .as_object_mut()
+        .unwrap()
+        .remove("routed_at");
+    for refused in [
+        reserve_now(state.path(), &leg(HYDROGEN), &saved["seat_admission"]).map(drop),
+        require_current(&saved, HYDROGEN, clock()),
+    ] {
+        match refused {
+            Err(error) => assert!(error
+                .into_error_data()
+                .message
+                .starts_with("seat_evidence_stale:")),
+            Ok(()) => panic!("a plan without a route time was accepted"),
+        }
+    }
+    saved["seat_admission"][UNROUTED] = json!(true);
+    ok(require_current(&saved, HYDROGEN, clock()));
     // The route adapter's plans carry the time; other documents are passed on unchanged.
     let stamped = ok(stamp_route(
         plan(&[HYDROGEN], 1, 0.0).to_string(),

@@ -29,15 +29,16 @@ outage do not repeat the alert.
 ## Pool use
 
 `plangraph flow-snapshot` publishes `pool_use`: `observed_at`, `waiting_reviews` (Keeper items in
-review) and one row per codex pool window with `pool`, `window`, `used_pct`, `pace_pct` and
+review that no live review run of the spawner listing holds) and one row per codex pool window with `pool`, `window`, `used_pct`, `pace_pct` and
 `reset_at`, read from the quota history that `plangraph quota pool` reads. It names no account.
-A window used below 70 % of its pace while reviews wait queues one `pool-use` alert. A block older
-than 900 seconds, a missing block or a window without both figures neither raises nor clears it.
+A window used below 70 % of its pace while reviews wait queues one `pool-use` alert. All windows of
+that pool need both figures and a reset time that has not passed, and none may be used up. A block
+older than 900 seconds, a missing block or a pool with an unknown window neither raises nor clears it.
 
 Starting runs is switched off unless `PLANGRAPH_POOL_START` names a program as a JSON argument
 list. The watchdog then writes one `pool-fill` event (pool, window, used and pace share, waiting
 reviews) to its standard input for each new condition, and offers it again on the next tick until
-the program exits 0. No program in this repository starts runs from that event yet. The quota
+the program exits 0. It runs after the alert deliveries and is stopped after 120 seconds. No program in this repository starts runs from that event yet. The quota
 history holds no native Codex session observations, so a fleet that writes natively has no codex
 figures there.
 

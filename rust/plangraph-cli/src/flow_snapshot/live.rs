@@ -315,6 +315,13 @@ pub(super) fn collect(env: &Env, started: u64) -> Value {
         "pool_windows",
         at_root(&|root| pool_windows(env, root)),
     );
+    let waiting = root.as_deref().map_err(Clone::clone).and_then(|root| {
+        let snapshot = readings
+            .get("keeper")
+            .ok_or("keeper snapshot unavailable")?;
+        crate::feeder::waiting_reviews(env, root, snapshot).map(|count| json!(count))
+    });
+    put(&mut readings, &mut failures, "waiting_reviews", waiting);
     put(
         &mut readings,
         &mut failures,

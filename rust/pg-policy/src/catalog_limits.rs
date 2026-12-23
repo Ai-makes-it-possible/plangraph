@@ -126,7 +126,7 @@ pub fn check(catalog: &Value, now: i64) -> Vec<String> {
             limit(&label, entry, &CONCURRENCY_KEYS, now, &mut errors);
         }
     }
-    let date = Regex::new("[0-9]{4}-[0-9]{2}-[0-9]{2}").expect("fixed pattern");
+    let date = Regex::new(r"\d{4}-\d{2}-\d{2}").expect("fixed pattern");
     dated(catalog, "", &date, &mut errors);
     errors
         .into_iter()

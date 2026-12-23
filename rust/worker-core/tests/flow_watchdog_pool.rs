@@ -97,6 +97,25 @@ fn a_pool_below_pace_with_waiting_reviews_alerts_once_and_starts_only_when_switc
 }
 
 #[test]
+fn a_pool_with_an_unknown_reset_or_used_up_window_raises_nothing() {
+    let weekly = json!({"pool":"codex","window":"weekly","used_pct":20.0,"pace_pct":60.0});
+    for other in [
+        json!({"pool":"codex","window":"5h","used_pct":null,"pace_pct":60.0}),
+        json!({"pool":"codex","window":"5h","used_pct":10.0,"pace_pct":60.0,"reset_at":now() - 1}),
+        json!({"pool":"codex","window":"5h","used_pct":100.0,"pace_pct":60.0}),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let block = json!({"observed_at":now(),"waiting_reviews":5,"windows":[weekly, other]});
+        tick(dir.path(), block, Some(true));
+        assert_eq!(
+            (alerts(dir.path()), events(dir.path()).len()),
+            (0, 0),
+            "{other}"
+        );
+    }
+}
+
+#[test]
 fn a_pool_on_pace_or_without_waiting_reviews_is_quiet() {
     for block in [pool(now(), json!(42.0), 5), pool(now(), json!(20.0), 0)] {
         let dir = tempfile::tempdir().unwrap();
