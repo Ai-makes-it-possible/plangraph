@@ -25,21 +25,21 @@ fn assert_gap(live: &Live, kind: &str) {
 
 #[test]
 fn a_tick_with_stale_quota_is_source_unavailable_and_still_decides() {
-    let mut live = Live::new("dell", "[max_writers]\ndell = 5\n");
+    let mut live = Live::new("fixture-worker", "[max_writers]\nfixture-worker = 5\n");
     live.options.local_quota = |_, _| Ok(json!([]));
     assert_gap(&live, "quota_stale");
 }
 
 #[test]
 fn a_tick_with_a_failed_windows_ram_probe_is_source_unavailable_and_still_decides() {
-    let mut live = Live::new("dell", "[max_writers]\ndell = 5\n");
+    let mut live = Live::new("fixture-worker", "[max_writers]\nfixture-worker = 5\n");
     live.env.insert("WSL_INTEROP".into(), "fixture".into());
     assert_gap(&live, "windows_ram_live_probe");
 }
 
 #[test]
 fn a_tick_with_an_unreadable_booking_store_is_source_unavailable_and_still_decides() {
-    let live = Live::new("dell", "[max_writers]\ndell = 5\n");
+    let live = Live::new("fixture-worker", "[max_writers]\nfixture-worker = 5\n");
     fs::create_dir_all(
         live.dir
             .path()
@@ -52,7 +52,7 @@ fn a_tick_with_an_unreadable_booking_store_is_source_unavailable_and_still_decid
 /// Only the typed kind marks a gap; neither a healthy tick nor message text does.
 #[test]
 fn a_notice_that_is_no_source_gap_stays_evaluated() {
-    let live = Live::new("dell", "[max_writers]\ndell = 5\n");
+    let live = Live::new("fixture-worker", "[max_writers]\nfixture-worker = 5\n");
     let mut row = live.decide();
     assert_eq!(row["notice_kinds"], json!([]), "{row}");
     assert_eq!(recorded(&live, &row).outcome, Outcome::Proposed);
