@@ -2,7 +2,7 @@ import { describe, expect, test } from "vitest"
 import { readGuide, type Block, type Piece } from "./guide"
 
 const lines = (...all: string[]) => all.join("\n")
-const said = (piece: Piece) => ("command" in piece ? `> ${piece.command}` : piece.text)
+const said = (piece: Piece) => ("command" in piece ? `> ${piece.command}` : "output" in piece ? `< ${piece.output}` : piece.text)
 /** Each block as its pieces; a list as its first number and the pieces of each step. */
 const shown = (blocks: Block[]) => blocks.map((block) => ("steps" in block ? [block.start, ...block.steps.map((step) => step.map(said))] : block.pieces.map(said)))
 const commands = (text: string) => readGuide(text).blocks.flatMap((block) => ("steps" in block ? block.steps.flat() : block.pieces)).flatMap((p) => ("command" in p ? p.command : []))
@@ -94,9 +94,13 @@ describe("T1: a task read as a guide", () => {
   })
 
   test.each([
-    ["a fenced block, one command per line", "Then:\n```sh\n# first\ngate open\ngate \\\n  close\n```\nDone.", ["gate open", "gate \\\n  close"]],
+    ["a fenced block as one command, exactly as it stands", "Then:\n```sh\n# first\n  gate open\n\ngate \\\n  close\n```\nDone.", ["# first\n  gate open\n\ngate \\\n  close"]],
+    ["only the lines with a dollar of a fenced block that has some", "```\n$ gate status\nopen\n  $ gate \\\n    close\nclosed\n```", ["gate status", "gate \\\n    close"]],
+    ["a dollar line with its continued lines", "$ gate \\\n  close\nThen wait.", ["gate \\\n  close"]],
     ["a line that begins with a dollar", "$ gate status", ["gate status"]],
-    ["several lines after \"paste\"", "Paste these:\ngate open\ngate close\n\nThen wait.", ["gate open", "gate close"]],
+    ["only the first line after \"paste\"", "Paste this:\ngate open\ngate close\n\nThen wait.", ["gate open"]],
+    ["the first line after \"run\", whatever it ends with", "Then run this:\n\ncd ..\nYou are one folder up.", ["cd .."]],
+    ["the first line after \"paste\" and the lines with a dollar behind it", "Paste this:\ngate open\n$ gate close\ngate shut", ["gate open", "gate close"]],
     ["spans between backticks", "Run `git pull`, then `plangraph owner order` and `Get-Service Pump`; or `./mend.sh now` or `gate --open`.", ["git pull", "plangraph owner order", "Get-Service Pump", "./mend.sh now", "gate --open"]],
   ])("finds %s", (_, text, found) => {
     expect(commands(text)).toEqual(found)
@@ -107,10 +111,33 @@ describe("T1: a task read as a guide", () => {
     "The folder `F:\\Boats\\Old Ones` is kept.",
     "The field is `not yet` set.",
     "Here is the reason:\nthe gate is old.",
-    "Paste your answer here:\nThe key must never be pasted.",
     "Run the numbers past the office: they know.",
   ])("takes no command from: %s", (text) => {
     expect(commands(text)).toEqual([])
+  })
+
+  test("shows what a fenced block says beside its commands, to be read and not copied", () => {
+    const guide = readGuide("1. Look:\n```\n$ gate status\nIt worked when `gate open` is named.\n```\n2. Close it.")
+    expect(shown(guide.blocks)).toEqual([[1, ["Look:", "> gate status", "< It worked when `gate open` is named."], ["Close it."]]])
+    expect(guide.worked).toEqual([])
+  })
+
+  test.each([
+    ["before the first of two lists", "It takes about 3 minutes.\n\n1. Open.\n\nB. The shed.\n1. Close.", "about 3 minutes", [["It takes about 3 minutes."]]],
+  ])("says the time once also with several lists, %s", (_, text, takes, gone) => {
+    const guide = readGuide(text)
+    expect(guide.takes).toBe(takes)
+    expect(JSON.stringify(shown(guide.blocks))).not.toContain(gone[0]![0])
+  })
+
+  test.each([
+    ["between two lists", "1. Open.\n\nIt takes about 3 minutes.\n\n1. Close."],
+    ["after the only list", "1. Open.\n2. Close.\n\nIt takes about 3 minutes."],
+    ["in a step", "1. It takes about 3 minutes."],
+  ])("leaves a time %s where it stands, and the box does not say it", (_, text) => {
+    const guide = readGuide(text)
+    expect(guide.takes).toBeNull()
+    expect(JSON.stringify(shown(guide.blocks))).toContain("It takes about 3 minutes.")
   })
 
   test("keeps a span that is no command as it was written", () => {

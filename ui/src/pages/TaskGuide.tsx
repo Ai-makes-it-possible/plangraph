@@ -41,6 +41,10 @@ function Pieces({ pieces }: { pieces: Piece[] }) {
       {pieces.map((piece, i) =>
         "command" in piece ? (
           <Command key={`${i} ${piece.command}`} command={piece.command} />
+        ) : "output" in piece ? (
+          <pre key={i} data-testid="output" className="px-2.5 font-mono text-xs whitespace-pre-wrap text-muted-foreground [overflow-wrap:anywhere]">
+            {piece.output}
+          </pre>
         ) : (
           <p key={i} className="text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">
             {piece.text}

@@ -167,3 +167,23 @@ test("with only tasks without a guide nothing waits, and no box stands where not
   await expect(page.getByTestId("guide-summary")).toHaveText("It worked when the lamp is lit.")
   await expect(page.getByTestId("question-text")).toHaveText("Fit the lamp.")
 })
+
+test("a fenced block is copied as it stands; with lines that begin with a dollar only those are commands", async ({ app, page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"])
+  const description = "1. Put in:\n```\n  first: 1\n\n    second: 2\n```\n2. Then look:\n```\n$ gate status\ngate is <b>open</b>\n```"
+  const file = [item("harbour", "T-FENCE", "open", "OPS", [], { ...task, title: "Set the gate", description })]
+  app.files = { "plan.json": plan(file), "groups.json": { schema: 1, groups: [] } }
+  service.items = structuredClone(file)
+  await app.open("#/questions/harbour:T-FENCE")
+  const commands = page.getByTestId("command")
+  await expect(commands).toHaveCount(2)
+  const clipboard = () => page.evaluate(() => navigator.clipboard.readText())
+  await commands.first().getByRole("button").click()
+  await expect.poll(clipboard).toBe("  first: 1\n\n    second: 2")
+  await commands.nth(1).getByRole("button").click()
+  await expect.poll(clipboard).toBe("gate status")
+  await expect(page.getByTestId("output")).toHaveText("gate is <b>open</b>")
+  await expect(page.locator("main b")).toHaveCount(0)
+  await noSidewaysOverflow(page)
+  await touchTargets(page)
+})
