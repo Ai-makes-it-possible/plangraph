@@ -2,6 +2,7 @@
 use super::site::{self, Values};
 use crate::{atomic, env, runner::steps};
 use pg_worker_core::host_command;
+use std::fs::Metadata;
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -79,6 +80,7 @@ impl Host for System {
 pub struct User {
     pub name: String,
     pub uid: u32,
+    pub gid: u32,
     pub home: String,
 }
 
@@ -88,8 +90,6 @@ pub struct Ctx<'a> {
     pub values: Values,
     pub(crate) wsl: bool,
     pub(crate) user: Option<User>,
-    /// `--work-device` as this run gave it; the saved source is in `values`.
-    pub(crate) given_device: Option<String>,
     pub(crate) image_gb: Option<u64>,
     pub(crate) out: &'a mut dyn Write,
     pub(crate) user_env: Option<Vec<String>>,
@@ -147,25 +147,17 @@ impl Ctx<'_> {
         };
         if self.user_env.is_none() {
             let file = format!("{}/.config/plangraph/plangraph.env", user.home);
-            let mut read = line.clone();
-            read.extend(["cat", "--", &file].map(String::from));
-            let read: Vec<&str> = read.iter().map(String::as_str).collect();
-            let text = self.answer(&read)?.unwrap_or_default();
-            // The empty path reads nothing; `load` adds its defaults to the file's values.
-            let mut values = env::load(Path::new(""), env::parse(&text)?)?;
-            let path = values
-                .remove("PATH")
-                .unwrap_or_else(|| "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin".into());
-            let home = &user.home;
-            values.insert(
-                "PATH".into(),
-                format!("{home}/.local/bin:{home}/.cargo/bin:{home}/.opencode/bin:{path}"),
-            );
-            values.insert("HOME".into(), home.clone());
-            values
-                .entry("XDG_RUNTIME_DIR".into())
-                .or_insert_with(|| format!("/run/user/{}", user.uid));
-            self.user_env = Some(values.iter().map(|(k, v)| format!("{k}={v}")).collect());
+            let text = match look(&self.path(&file), &file)? {
+                None => String::new(),
+                Some(_) => {
+                    let mut read = line.clone();
+                    read.extend(["cat", "--", &file].map(String::from));
+                    let read: Vec<&str> = read.iter().map(String::as_str).collect();
+                    self.answer(&read)?
+                        .ok_or_else(|| format!("{file} cannot be read"))?
+                }
+            };
+            self.user_env = Some(command_env(&user, &text)?);
         }
         line.push("env".into());
         line.extend(self.user_env.iter().flatten().cloned());
@@ -183,9 +175,14 @@ impl Ctx<'_> {
         self.change(&line.iter().map(String::as_str).collect::<Vec<_>>(), &[])
     }
 
-    /// Replace a root-owned file atomically with a fixed mode.
-    pub(crate) fn publish(&self, logical: &str, text: &str, mode: u32) -> Result<(), String> {
-        publish(&self.path(logical), text, mode)
+    /// Replace a root-owned file that every user may read.
+    pub(crate) fn publish(&self, logical: &str, text: &str) -> Result<(), String> {
+        publish(&self.path(logical), text)
+    }
+
+    /// Record what a change replaces, before the change is made.
+    pub(crate) fn undo(&mut self, step: &str, previous: &str) -> Result<(), String> {
+        log(self, step, "undo", previous)
     }
 
     /// Write the answers, so that an interrupted run keeps what it learned.
@@ -194,32 +191,54 @@ impl Ctx<'_> {
     }
 }
 
-pub(crate) fn publish(path: &Path, text: &str, mode: u32) -> Result<(), String> {
+/// What a user-scope command inherits: these names and no other.
+fn command_env(user: &User, file: &str) -> Result<Vec<String>, String> {
+    // The empty path reads nothing; `load` adds its defaults to the file's values.
+    let mut values = env::load(Path::new(""), env::parse(file)?)?;
+    let url = values.remove("PG_URL").unwrap_or_default();
+    let lower = url.to_ascii_lowercase();
+    if ["@", "password=", "token=", "user="]
+        .iter()
+        .any(|part| lower.contains(part))
+    {
+        return Err("PG_URL in the environment file holds a user or password".into());
+    }
+    let home = &user.home;
+    let system = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/bin".into();
+    let path = values.remove("PATH").unwrap_or(system);
+    let runtime = values
+        .remove("XDG_RUNTIME_DIR")
+        .unwrap_or_else(|| format!("/run/user/{}", user.uid));
+    Ok(vec![
+        format!("HOME={home}"),
+        format!("PATH={home}/.local/bin:{home}/.cargo/bin:{home}/.opencode/bin:{path}"),
+        format!("PG_URL={url}"),
+        format!("XDG_RUNTIME_DIR={runtime}"),
+    ])
+}
+
+/// Whether something is at `path`. Only "not found" means no; any other failure refuses.
+pub(crate) fn look(path: &Path, shown: &str) -> Result<Option<Metadata>, String> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) => Ok(Some(metadata)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("{shown}: {}", e.kind())),
+    }
+}
+
+pub(crate) fn publish(path: &Path, text: &str) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
     let write = || -> io::Result<()> {
         if let Some(parent) = path.parent() {
-            make_dir(parent)?;
+            std::fs::create_dir_all(parent)?;
         }
         atomic::regular(path)?;
         atomic::stage_replacement(path, |file| {
             file.write_all(text.as_bytes())?;
-            file.set_permissions(std::fs::Permissions::from_mode(mode))
+            file.set_permissions(std::fs::Permissions::from_mode(0o644))
         })
     };
     write().map_err(|error| format!("write {}: {error}", path.display()))
-}
-
-/// Create missing folders as 0755, whatever the caller's umask says.
-pub(crate) fn make_dir(path: &Path) -> io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    if path.is_dir() {
-        return Ok(());
-    }
-    if let Some(parent) = path.parent() {
-        make_dir(parent)?;
-    }
-    std::fs::create_dir(path)?;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
 }
 
 /// The fleet user's name, and its account when the computer has it.
@@ -234,38 +253,54 @@ pub(crate) fn target(ctx: &mut Ctx) -> Result<(String, Option<User>), String> {
     if name == "root" {
         return Err("the fleet user cannot be root".into());
     }
-    let entry = ctx.answer(&["getent", "passwd", &name]).unwrap_or(None);
-    let user = entry.and_then(|line| {
-        let fields: Vec<&str> = line.split(':').collect();
+    let found = ctx.capture(&["getent", "passwd", &name])?;
+    let entry = match found.status.code() {
+        Some(0) => String::from_utf8_lossy(&found.stdout).trim().to_string(),
+        Some(2) => return Ok((name, None)),
+        _ => return Err(format!("the account {name} cannot be looked up")),
+    };
+    let fields: Vec<&str> = entry.split(':').collect();
+    let user = (|| {
         Some(User {
             name: name.clone(),
             uid: fields.get(2)?.parse().ok()?,
+            gid: fields.get(3)?.parse().ok()?,
             home: fields.get(5)?.to_string(),
         })
-    });
+    })();
     Ok((name, user))
 }
 
 /// A host set up by hand names its work root; a second work disk must not appear beside it.
 pub(crate) fn refuse_hand_built(ctx: &mut Ctx) -> Result<(), String> {
     let env = format!("{}/.config/plangraph/plangraph.env", ctx.user()?.home);
-    match ctx.user_capture(&["test", "-e", &env])?.status.code() {
-        Some(1) => Ok(()),
-        Some(0) => Err("this host was set up by hand: give --work-root".into()),
-        _ => Err("cannot tell whether this host was set up by hand".into()),
+    match look(&ctx.path(&env), &env)? {
+        None => Ok(()),
+        Some(_) => Err("this host was set up by hand: give --work-root".into()),
     }
 }
 
-/// On bare Ubuntu another account in the `sudo` group makes the computer shared.
+/// On bare Ubuntu another administrator, by the `sudo` group as member or as primary group,
+/// makes the computer shared.
 pub(crate) fn others_administer(ctx: &mut Ctx) -> Result<bool, String> {
     let group = ctx
         .answer(&["getent", "group", "sudo"])?
         .ok_or("cannot read the sudo group")?;
+    let accounts = ctx
+        .answer(&["getent", "passwd"])?
+        .ok_or("cannot read the accounts")?;
+    let mut fields = group.split(':').skip(2);
+    let (gid, members) = (fields.next(), fields.next().unwrap_or(""));
+    let gid = gid.ok_or("the sudo group has no id")?;
+    let primary = accounts.lines().filter_map(|line| {
+        let fields: Vec<&str> = line.split(':').collect();
+        (fields.get(3) == Some(&gid)).then(|| fields[0])
+    });
     let own = ctx.host.invoker().unwrap_or_else(|| "root".into());
-    let members = group.rsplit(':').next().unwrap_or("");
     Ok(members
         .split(',')
-        .any(|m| !m.is_empty() && m != own && m != "root"))
+        .chain(primary)
+        .any(|name| !name.is_empty() && name != own && name != "root"))
 }
 
 /// One line for each step `apply` evaluates.
@@ -284,7 +319,7 @@ pub(crate) fn log(ctx: &mut Ctx, step: &str, word: &str, detail: &str) -> Result
     let text = format!("{time} {step} {word} {detail}\n");
     let write = || -> std::io::Result<()> {
         if let Some(parent) = path.parent() {
-            make_dir(parent)?;
+            std::fs::create_dir_all(parent)?;
         }
         let mut file = std::fs::OpenOptions::new()
             .append(true)

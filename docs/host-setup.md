@@ -12,7 +12,7 @@ The rest of the manual procedure stays in [the host-setup skill](../skills/host-
 plangraph host-setup plan|check|apply --host ID [--user NAME] [--class worker|restricted]
   [--site FILE] [--repo URL] [--work-root PATH] [--only STEP,...] [--json] [--yes]
   [--vendor-installers] [--shared] [--trusted-admins] [--firewall] [--image-gb N]
-  [--work-device DEVICE] [--memory-gb N] [--opened]
+  [--memory-gb N] [--opened]
 ```
 
 - `plan` lists every step with its state and undo text. `check` observes. Neither changes a
@@ -29,16 +29,24 @@ plangraph host-setup plan|check|apply --host ID [--user NAME] [--class worker|re
 ## Saved values and log
 
 A root `apply` writes `/etc/plangraph/host-setup.toml` (root-owned, 0644) before its first
-step: the answers and, in a `[site]` table, the site sheet. Later runs use them as defaults.
+step: the answers and, in a `[site]` table, the site sheet. Later runs use them as defaults,
+and an unchanged file is not written again. Only an absent file counts as none saved; one that
+cannot be read is refused.
 A yes/no flag stays saved; a run with `--shared` records `--trusted-admins` exactly as given.
 Another `--host` than the saved one is refused. A computer set up by hand has no saved values:
 when its fleet user already has `~/.config/plangraph/plangraph.env`, `apply` needs
 `--work-root`, so that no second work disk is made. On bare Ubuntu the computer counts as
-shared when the `sudo` group holds another account than the one that ran `sudo`.
+shared when another account than the one that ran `sudo` is in the `sudo` group, as a member
+or by its primary group.
 
 `apply` appends one line per evaluated step to `/var/log/plangraph/host-setup.log`:
-`<UTC time> <step> <ok|changed|wait|skip|fail> <detail>`. A failed step stops the run. One
-`apply` runs at a time.
+`<UTC time> <step> <ok|changed|wait|skip|fail> <detail>`. Before a change it appends a line
+`<UTC time> <step> undo <what was there>`. A failed step stops the run. One `apply` runs at a
+time. A report that cannot be written ends the run with exit 2.
+
+A command run as the fleet user gets `HOME`, `PATH`, `PG_URL` and `XDG_RUNTIME_DIR` and no
+other value of `~/.config/plangraph/plangraph.env`; a `PG_URL` that carries sign-in data is
+refused.
 
 The site sheet is TOML without secrets and unknown keys are refused: `keeper_url`,
 `controller_public_key`, `commit_name`, `commit_email`, `data_repo`, and optionally
@@ -50,27 +58,35 @@ The site sheet is TOML without secrets and unknown keys are refused: `keeper_url
 | --- | --- | --- |
 | `priority` | `umask 022` as first line of `~/.profile` and `~/.bashrc`; a drop-in for the fleet user's slice with `CPUWeight=20`, `IOWeight=20` and, on native Ubuntu, `MemoryHigh` from `--memory-gb` | remove the line and the drop-in, `systemctl daemon-reload` |
 | `packages` | gh jq ripgrep bubblewrap python3 python3-dev python3-venv unzip xz-utils openssh-client ufw | `apt-get remove` by hand |
-| `workdisk` | the work root is its own file system, mounted from its `fstab` row and owned by the fleet user | unmount and remove the row; image and data stay |
-| `trim` | WSL only: drop-ins that clear `ConditionVirtualization` of `fstrim.timer` (daily) and `fstrim.service` | remove the drop-ins, `systemctl daemon-reload` |
+| `workdisk` | a work root the fleet user can write to, with its `plangraph` folders | for an image: unmount and remove the row; image and data stay |
+| `trim` | WSL only: drop-ins that clear `ConditionVirtualization` of `fstrim.timer` (daily) and `fstrim.service`; done only with the daily schedule loaded | remove the drop-ins, `systemctl daemon-reload` |
 | `linger` | the fleet user's services run without a session | `loginctl disable-linger` |
 
 ## Work disk
 
-Without `--work-device` and without an existing `fstab` row, the step makes a sparse ext4
-image `/var/lib/plangraph-work.img` of `--image-gb`, or of the free space less 20 percent of
-the disk (under WSL the Windows drive `C:`). It stops below 40 GB. The image is formatted
-under a temporary name and published whole; its UUID is recorded in `<image>.uuid`. An
-existing file there is used only when it is a root-owned 0600 ext4 image with the recorded
-UUID, and is never written to otherwise.
+No device is ever formatted and no device is named to this command. The work root is one of
+two things:
 
-`--work-device` names a device or `UUID=...`. An ext4 device is used as it is. Any other
-content is formatted only after the owner types `yes format DEVICE` in a terminal; `--yes`
-does not stand for it. A mounted device, the root device, a device with partitions and a
-device that `fstab` mounts elsewhere are refused.
+- A file system that is mounted there already, or a folder that `--work-root` named. It is
+  used as it is: the fleet user must be able to write to it and it needs 20 GB free. The step
+  makes only the missing folders `plangraph/{worktrees,cache,cargo-target,sccache}`, as that
+  user. A folder that belongs to somebody else is named and refused.
+- Nothing: then the step makes the sparse ext4 image `/var/lib/plangraph-work.img` of
+  `--image-gb`, or of the free space less 20 percent of the disk (under WSL the Windows drive
+  `C:`), stops below 40 GB, adds its `fstab` row and mounts it. The image is formatted under a
+  temporary name and published whole.
 
-An existing `fstab` row is kept. What is mounted must be what the row names; anything else
-waits, and nothing is formatted or remounted. A mount without a row waits too, except under
-`/mnt/wsl/`, where the disk file of the guide's Windows task is accepted.
+The image's UUID is recorded in `<image>.uuid` and checked before every use, also when the
+image is mounted already; a missing or different UUID is refused. A file at the image's path
+is used only when it is a root-owned 0600 ext4 image with that UUID, and is never written to
+otherwise.
+
+Everything else waits or is refused and nothing is mounted or changed: an `fstab` row for the
+work root that names another source and is not mounted, another file system where the row
+puts the image, and a folder with files that `--work-root` did not name.
+
+`/etc/fstab` is read, changed and replaced under the lock that `plangraph runner install`
+takes too, keeping its owner and mode.
 
 ## Readiness
 

@@ -20,6 +20,7 @@ pub mod fast_checks;
 pub mod feeder;
 pub mod fleet_msg;
 pub mod flow_snapshot;
+pub mod fstab;
 pub mod gate_alert;
 pub mod handoff_form;
 pub mod host_link_bridge;

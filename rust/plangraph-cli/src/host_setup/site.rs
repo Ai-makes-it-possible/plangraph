@@ -1,5 +1,5 @@
 //! The site sheet, the saved answers and the patterns both must match. No secrets.
-use super::host;
+use super::host::{self, Ctx};
 use serde::{Deserialize, Serialize};
 use std::net::IpAddr;
 use std::os::unix::fs::PermissionsExt;
@@ -39,7 +39,6 @@ pub struct Values {
     pub firewall: bool,
     pub vendor_installers: bool,
     pub memory_gb: Option<u64>,
-    pub work_device: Option<String>,
     pub site: Option<Site>,
 }
 
@@ -61,10 +60,6 @@ impl Values {
         )?;
         check(self.repo.as_deref().is_none_or(https_url), "repo URL")?;
         check(plain_path(self.work_root()), "work root")?;
-        check(
-            self.work_device.as_deref().is_none_or(device_name),
-            "work device",
-        )?;
         self.site.as_ref().map_or(Ok(()), Site::validate)
     }
 }
@@ -82,12 +77,9 @@ impl Site {
             })
         };
         let url = self.keeper_url.strip_prefix("http://");
+        let url = url.or_else(|| self.keeper_url.strip_prefix("https://"));
         let checks = [
-            (
-                url.or_else(|| self.keeper_url.strip_prefix("https://"))
-                    .is_some_and(|rest| word(rest, "._~/:-[]")),
-                "keeper_url",
-            ),
+            (url.is_some_and(address), "keeper_url"),
             (
                 line(&self.controller_public_key)
                     && (self.controller_public_key.starts_with("ssh-")
@@ -127,11 +119,6 @@ impl Site {
     }
 }
 
-/// A device or `fstab` source that may be saved and put on a command line.
-pub(crate) fn device_name(source: &str) -> bool {
-    word(source, "=._/:+-")
-}
-
 fn word(text: &str, punctuation: &str) -> bool {
     !text.is_empty()
         && text
@@ -148,9 +135,29 @@ fn user_name(name: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_-".contains(c))
 }
 
+/// `host[:port][/path]`: a port is a number and nothing names a user.
+fn address(rest: &str) -> bool {
+    let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+    let (host, port, punctuation) = match authority.strip_prefix('[') {
+        Some(six) => match six.split_once(']') {
+            Some((host, port)) => (host, port, ":."),
+            None => return false,
+        },
+        None => {
+            let (host, port) = authority.split_at(authority.find(':').unwrap_or(authority.len()));
+            (host, port, ".-_")
+        }
+    };
+    let numbered = port.strip_prefix(':').is_some_and(|port| {
+        port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok_and(|n| n > 0)
+    });
+    word(host, punctuation)
+        && (port.is_empty() || numbered)
+        && (path.is_empty() || word(path, "._~/:-"))
+}
+
 fn https_url(url: &str) -> bool {
-    url.strip_prefix("https://")
-        .is_some_and(|rest| word(rest, "._~/:-"))
+    url.strip_prefix("https://").is_some_and(address)
 }
 
 /// An absolute path that fits one `fstab` field and names no other folder.
@@ -177,8 +184,6 @@ pub(crate) fn merge(saved: Values, given: Values) -> Values {
         firewall: saved.firewall || given.firewall,
         vendor_installers: saved.vendor_installers || given.vendor_installers,
         memory_gb: given.memory_gb.or(saved.memory_gb),
-        // A device named now is resolved to a stable source by the work disk step.
-        work_device: saved.work_device,
         site: given.site.or(saved.site),
     }
 }
@@ -192,35 +197,41 @@ pub(crate) fn read_sheet(path: &Path) -> Result<Site, String> {
     Ok(site)
 }
 
-/// The saved answers. An unreadable file is an error only when this run must honor it.
-pub(crate) fn saved(root: &Path, required: bool) -> Result<Option<Values>, String> {
+/// The saved answers. Only an absent file counts as none saved.
+pub(crate) fn saved(root: &Path) -> Result<Option<Values>, String> {
     match std::fs::read_to_string(root.join(SAVED)) {
         Ok(text) => toml::from_str(&text)
             .map(Some)
             .map_err(|_| format!("/{SAVED} is not valid")),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound || !required => Ok(None),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(format!("/{SAVED}: {}", e.kind())),
     }
 }
 
-/// Publish the answers and let every user reach them.
+/// Publish the answers and let every user reach them; an unchanged file is left as it is.
 pub(crate) fn save(root: &Path, values: &Values) -> Result<(), String> {
     let path = root.join(SAVED);
-    open_folder(root)?;
     let text = toml::to_string(values).map_err(|e| format!("saved values: {e}"))?;
-    host::publish(&path, &text, 0o644)
+    let mode = std::fs::metadata(&path).map(|found| found.permissions().mode() & 0o777);
+    if mode.is_ok_and(|mode| mode == 0o644)
+        && std::fs::read_to_string(&path).is_ok_and(|have| have == text)
+    {
+        return Ok(());
+    }
+    host::publish(&path, &text)
 }
 
 /// Another installer may have made `/etc/plangraph` 0700; add search permission only.
-pub(crate) fn open_folder(root: &Path) -> Result<(), String> {
-    let folder = root.join("etc/plangraph");
-    let open = || -> std::io::Result<()> {
-        host::make_dir(&folder)?;
-        let mode = std::fs::metadata(&folder)?.permissions().mode();
-        if mode & 0o001 == 0 {
-            std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode | 0o001))?;
-        }
-        Ok(())
-    };
-    open().map_err(|e| format!("/etc/plangraph: {e}"))
+pub(crate) fn open_folder(ctx: &mut Ctx) -> Result<(), String> {
+    const FOLDER: &str = "/etc/plangraph";
+    let folder = ctx.path(FOLDER);
+    let found = std::fs::create_dir_all(&folder).and_then(|()| std::fs::metadata(&folder));
+    let mode = found
+        .map_err(|e| format!("{FOLDER}: {e}"))?
+        .permissions()
+        .mode();
+    if mode & 0o001 == 0 {
+        ctx.change(&["chmod", "o+x", FOLDER], &[])?;
+    }
+    Ok(())
 }

@@ -323,7 +323,7 @@ pub fn execute(step: &Step) -> Result<(), String> {
             sha256,
             size,
         } => super::download::fetch(url, dest, sha256, *size),
-        Step::EnsureLine { path, line } => ensure_line(path, line),
+        Step::EnsureLine { path, line } => crate::fstab::ensure_line(path, line),
         Step::Remove(p) => match std::fs::metadata(p) {
             Ok(m) if m.is_dir() => {
                 std::fs::remove_dir_all(p).map_err(|e| format!("rm {}: {e}", p.display()))
@@ -332,26 +332,6 @@ pub fn execute(step: &Step) -> Result<(), String> {
             Err(_) => Ok(()),
         },
     }
-}
-
-fn ensure_line(path: &Path, line: &str) -> Result<(), String> {
-    use std::io::Write;
-    let have = std::fs::read_to_string(path).unwrap_or_default();
-    if have.lines().any(|l| l.trim() == line) {
-        return Ok(());
-    }
-    let mut f = std::fs::OpenOptions::new()
-        .append(true)
-        .create(true)
-        .open(path)
-        .map_err(|e| format!("open {}: {e}", path.display()))?;
-    let sep = if have.is_empty() || have.ends_with('\n') {
-        ""
-    } else {
-        "\n"
-    };
-    f.write_all(format!("{sep}{line}\n").as_bytes())
-        .map_err(|e| format!("write {}: {e}", path.display()))
 }
 
 fn write_file(path: &Path, content: &str, mode: u32) -> Result<(), String> {
@@ -391,6 +371,7 @@ fn symlink(target: &Path, link: &Path) -> Result<(), String> {
 mod tests {
     use super::super::config::sample;
     use super::*;
+    use crate::fstab::ensure_line;
 
     #[test]
     fn sudoers_is_validated_before_it_is_installed() {

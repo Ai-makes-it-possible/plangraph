@@ -14,7 +14,7 @@ use std::path::PathBuf;
 const USAGE: &str = "usage: plangraph host-setup plan|check|apply|card --host ID [--user NAME] \
 [--class worker|restricted] [--site FILE] [--repo URL] [--work-root PATH] [--only STEP,...] \
 [--json] [--yes] [--vendor-installers] [--shared] [--trusted-admins] [--firewall] [--image-gb N] \
-[--work-device DEVICE] [--memory-gb N] [--opened]";
+[--memory-gb N] [--opened]";
 
 /// What `check` observed.
 #[derive(Clone, Debug, PartialEq)]
@@ -108,7 +108,6 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--repo" => a.given.repo = Some(value()?),
             "--work-root" => a.given.work_root = Some(value()?.trim_end_matches('/').into()),
             "--only" => a.only = Some(value()?.split(',').map(String::from).collect()),
-            "--work-device" => a.given.work_device = Some(value()?),
             "--image-gb" => a.image_gb = Some(number(value()?)?),
             "--memory-gb" => a.given.memory_gb = Some(number(value()?)?),
             "--json" => a.json = true,
@@ -173,7 +172,7 @@ fn drive(
     }
 
     let root = host.root().to_path_buf();
-    let saved = site::saved(&root, apply)?;
+    let saved = site::saved(&root)?;
     if let Some(saved) = &saved {
         if saved.host != args.given.host {
             return Err(format!("this computer is saved as host {}", saved.host));
@@ -189,31 +188,25 @@ fn drive(
             Err(_) => path.clone(),
         })?);
     }
-    let given_device = given.work_device.take();
-    let mut values = site::merge(saved.unwrap_or_default(), given);
-    values
-        .work_root
-        .get_or_insert_with(|| site::WORK_ROOT.into());
+    let values = site::merge(saved.unwrap_or_default(), given);
     values.validate()?;
-    Values {
-        work_device: given_device.clone(),
-        ..values.clone()
-    }
-    .validate()?;
 
     if apply && host.uid() != 0 {
         if let Some(entry) = selected.iter().find(|e| e.root) {
             return Err(format!("step {} needs root", entry.id));
         }
     }
-    let wsl = std::fs::read_to_string(root.join("proc/sys/kernel/osrelease"))
-        .is_ok_and(|release| pg_worker_core::wsl::is_wsl(&release));
+    let release = root.join("proc/sys/kernel/osrelease");
+    let wsl = match std::fs::read_to_string(release) {
+        Ok(release) => pg_worker_core::wsl::is_wsl(&release),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(e) => return Err(format!("/proc/sys/kernel/osrelease: {}", e.kind())),
+    };
     let mut ctx = Ctx {
         host,
         values,
         wsl,
         user: None,
-        given_device,
         image_gb: args.image_gb,
         out,
         user_env: None,
@@ -232,12 +225,15 @@ fn drive(
         if !ctx.wsl && host::others_administer(&mut ctx)? {
             ctx.values.shared = true;
         }
-        site::open_folder(&root)?;
+        // Every folder this run makes, and every one its commands make, has its final mode.
+        // SAFETY: umask only sets the file creation mask of this process.
+        unsafe { libc::umask(0o022) };
+        site::open_folder(&mut ctx)?;
         _lock = Some(
             atomic::lock(&root.join(site::SAVED))
                 .map_err(|e| format!("another apply holds the lock or it is unusable: {e}"))?,
         );
-        if site::saved(&root, true)? != before {
+        if site::saved(&root)? != before {
             return Err("another apply changed the saved values; run again".into());
         }
         ctx.save()?;
@@ -314,15 +310,9 @@ fn report(
 ) -> Result<i32, String> {
     let mut codes = Vec::new();
     let mut rows = Vec::new();
-    let mut saved = ctx.values.clone();
     for entry in selected {
         let result = if verb == Verb::Apply {
             let result = bring(ctx, table, entry);
-            // A check can learn the saved device source from an existing row.
-            if ctx.values != saved {
-                ctx.save()?;
-                saved = ctx.values.clone();
-            }
             host::log(ctx, entry.id, result.word, &result.detail)?;
             result
         } else {
@@ -335,7 +325,7 @@ fn report(
                 String::new()
             };
             let text = format!("{} {} {}", entry.id, result.word, result.detail);
-            let _ = writeln!(ctx.out, "{}{undo}", text.trim_end());
+            print(ctx.out, &format!("{}{undo}", text.trim_end()))?;
         }
         rows.push(serde_json::json!({
             "step": entry.id,
@@ -350,7 +340,7 @@ fn report(
     }
     if json {
         let report = serde_json::json!({ "host": ctx.values.host, "steps": rows });
-        let _ = writeln!(ctx.out, "{report}");
+        print(ctx.out, &report.to_string())?;
     }
     Ok(match verb {
         Verb::Plan => 0,
@@ -359,4 +349,11 @@ fn report(
             .find(|code| codes.contains(code))
             .unwrap_or(0),
     })
+}
+
+/// A report that cannot be written is an error, never a silent success.
+fn print(out: &mut dyn Write, text: &str) -> Result<(), String> {
+    writeln!(out, "{text}")
+        .and_then(|()| out.flush())
+        .map_err(|e| format!("cannot write the report: {}", e.kind()))
 }

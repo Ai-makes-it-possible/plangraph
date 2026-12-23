@@ -1,7 +1,9 @@
-//! A recording fake host: it answers by program name over a temporary file root.
+//! A recording fake host: it answers by program name over a temporary file root and keeps
+//! the state a real host would keep.
 #![allow(dead_code)]
 mod disk;
 pub use disk::{disk, mode};
+
 use plangraph_cli::host_setup::{self, host::Download, Host};
 use plangraph_cli::runner::steps::Step;
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,15 +16,10 @@ pub const WORK: &str = "/mnt/plangraph-work";
 pub const SAVED: &str = "/etc/plangraph/host-setup.toml";
 pub const LOG: &str = "/var/log/plangraph/host-setup.log";
 pub const DROP_IN: &str = "/etc/systemd/system/user-1000.slice.d/50-plangraph.conf";
-
-#[derive(Default)]
-pub struct Device {
-    pub fstype: String,
-    pub uuid: String,
-    pub table: String,
-    /// One line per device and child: its mount point.
-    pub lines: Vec<String>,
-}
+pub const TIMER: &str = "/etc/systemd/system/fstrim.timer.d/50-plangraph-wsl.conf";
+pub const SERVICE: &str = "/etc/systemd/system/fstrim.service.d/50-plangraph-wsl.conf";
+/// The fleet user's id in this fake.
+pub const FLEET: u32 = 1000;
 
 pub struct Fake {
     pub dir: tempfile::TempDir,
@@ -31,23 +28,26 @@ pub struct Fake {
     pub raw: Vec<String>,
     pub changes: Vec<String>,
     pub fail: Vec<String>,
-    pub lines: Vec<String>,
     pub invoker: Option<String>,
     pub sudo_group: String,
+    pub accounts: Vec<String>,
     pub installed: BTreeSet<String>,
     pub linger: bool,
     pub loaded: BTreeMap<String, String>,
-    pub timer_on: bool,
+    pub timer_enabled: bool,
+    pub timer_active: bool,
+    /// A later drop-in or a runtime override that wins over ours.
+    pub cpu_weight: Option<String>,
+    pub calendar: Option<String>,
     pub mounts: BTreeMap<String, (String, String)>,
     pub loops: BTreeMap<String, String>,
     pub owners: BTreeMap<String, u32>,
-    pub devices: BTreeMap<String, Device>,
-    /// Answers of the next UUID reads; a read past the end returns nothing.
-    pub uuids: Vec<String>,
+    /// The UUID the next `mkfs` gives, and how often it can still be read.
+    pub uuid: String,
+    pub uuid_reads: usize,
     pub image_stat: String,
     pub image_type: String,
-    /// The udev cache has not seen the new file system yet.
-    pub stale_udev: bool,
+    pub free_gb: u64,
 }
 
 impl Fake {
@@ -59,26 +59,33 @@ impl Fake {
             raw: vec![],
             changes: vec![],
             fail: vec![],
-            lines: vec![],
             invoker: Some("owner".into()),
             sudo_group: "sudo:x:27:owner".into(),
+            accounts: vec![
+                "owner:x:999:999::/users/owner:/bin/bash".into(),
+                "fleet:x:1000:1000::/users/fleet:/bin/bash".into(),
+            ],
             installed: BTreeSet::new(),
             linger: false,
             loaded: BTreeMap::new(),
-            timer_on: false,
+            timer_enabled: false,
+            timer_active: false,
+            cpu_weight: None,
+            calendar: None,
             mounts: BTreeMap::new(),
             loops: BTreeMap::new(),
             owners: BTreeMap::new(),
-            devices: BTreeMap::new(),
-            uuids: vec!["1111-aaaa".into()],
+            uuid: "1111-aaaa".into(),
+            uuid_reads: usize::MAX,
             image_stat: "regular file:0:600".into(),
             image_type: "ext4".into(),
-            stale_udev: false,
+            free_gb: 100,
         };
         fake.write("/proc/sys/kernel/osrelease", "6.8.0-generic\n");
         fake.write("/etc/fstab", "# table\n");
-        std::fs::create_dir_all(fake.path("/var/lib")).unwrap();
-        std::fs::create_dir_all(fake.path("/users/fleet")).unwrap();
+        for folder in ["/var/lib", "/users/fleet", "/mnt"] {
+            std::fs::create_dir_all(fake.path(folder)).unwrap();
+        }
         fake
     }
 
@@ -104,7 +111,17 @@ impl Fake {
         std::fs::read_to_string(self.path(logical)).unwrap_or_default()
     }
 
-    /// Every file below the root with its text.
+    /// The real `chmod` below the fake root.
+    pub fn change_mode(&self, change: &str, logical: &str) {
+        let status = std::process::Command::new("chmod")
+            .arg(change)
+            .arg(self.path(logical))
+            .status()
+            .unwrap();
+        assert!(status.success(), "chmod {change} {logical}");
+    }
+
+    /// Every file below the root with its text. Not for a root that holds the sparse image.
     pub fn snapshot(&self) -> BTreeMap<PathBuf, String> {
         let mut found = BTreeMap::new();
         let mut folders = vec![self.dir.path().to_path_buf()];
@@ -126,6 +143,13 @@ impl Fake {
         self.calls.iter().filter(|c| c.contains(needle)).count()
     }
 
+    /// The log lines that report a step's result, without the undo lines.
+    pub fn results(&self) -> Vec<String> {
+        let log = self.read(LOG);
+        let lines = log.lines().filter(|l| l.split(' ').nth(2) != Some("undo"));
+        lines.map(String::from).collect()
+    }
+
     /// `host-setup VERB --host h1 --user fleet REST`, with `--yes` for apply.
     pub fn run(&mut self, verb: &str, rest: &[&str]) -> (i32, String) {
         let mut args = vec![verb, "--host", "h1", "--user", "fleet"];
@@ -140,12 +164,10 @@ impl Fake {
     }
 
     fn systemctl(&mut self, args: &[&str]) -> (i32, String) {
-        let timer = "/etc/systemd/system/fstrim.timer.d/50-plangraph-wsl.conf";
-        let service = "/etc/systemd/system/fstrim.service.d/50-plangraph-wsl.conf";
         let files = [
             ("user-1000.slice", DROP_IN),
-            ("fstrim.timer", timer),
-            ("fstrim.service", service),
+            ("fstrim.timer", TIMER),
+            ("fstrim.service", SERVICE),
         ];
         match args[0] {
             "daemon-reload" => {
@@ -153,10 +175,11 @@ impl Fake {
                     self.loaded.insert(unit.into(), self.read(file));
                 }
             }
-            "enable" => {}
-            "restart" => self.timer_on = true,
-            "is-enabled" => return (0, "enabled".into()),
-            "is-active" if self.timer_on => return (0, "active".into()),
+            "enable" => self.timer_enabled = true,
+            "restart" => self.timer_active = true,
+            "is-enabled" if self.timer_enabled => return (0, "enabled".into()),
+            "is-enabled" => return (1, "disabled".into()),
+            "is-active" if self.timer_active => return (0, "active".into()),
             "is-active" => return (3, "inactive".into()),
             "show" => {
                 let unit = args[1];
@@ -175,11 +198,20 @@ impl Fake {
                 let high = value("MemoryHigh").map_or("infinity".into(), |v| {
                     (v.trim_end_matches('G').parse::<u64>().unwrap() << 30).to_string()
                 });
+                let calendar = self.calendar.clone().unwrap_or_else(|| {
+                    let daily = loaded.contains("OnCalendar=daily");
+                    let day = if daily { "" } else { "Mon " };
+                    format!("{day}*-*-* 00:00:00")
+                });
                 return (
                     0,
                     format!(
-                        "CPUWeight={}\nIOWeight={}\nMemoryHigh={high}\nNeedDaemonReload={stale}\n",
-                        value("CPUWeight").unwrap_or("[not set]"),
+                        "CPUWeight={}\nIOWeight={}\nMemoryHigh={high}\nNeedDaemonReload={stale}\n\
+                         TimersCalendar={{ OnCalendar={calendar} ; next_elapse=n/a }}\n",
+                        self.cpu_weight
+                            .as_deref()
+                            .or(value("CPUWeight"))
+                            .unwrap_or("[not set]"),
                         value("IOWeight").unwrap_or("[not set]"),
                     ),
                 );
@@ -189,14 +221,20 @@ impl Fake {
         (0, String::new())
     }
 
-    fn answer(&mut self, argv: &[&str]) -> (i32, String) {
+    fn answer(&mut self, argv: &[&str], caller: u32) -> (i32, String) {
         let args = &argv[1..];
         let last = args.last().copied().unwrap_or("");
         match argv[0] {
             "id" => (0, "fleet".into()),
             "getent" if args[0] == "group" => (0, self.sudo_group.clone()),
-            "getent" if last == "fleet" => (0, "fleet:x:1000:1000::/users/fleet:/bin/bash".into()),
-            "getent" => (2, String::new()),
+            "getent" if args.len() == 1 => (0, self.accounts.join("\n")),
+            "getent" => {
+                let prefix = format!("{last}:");
+                match self.accounts.iter().find(|a| a.starts_with(&prefix)) {
+                    Some(line) => (0, line.clone()),
+                    None => (2, String::new()),
+                }
+            }
             "head" => match std::fs::read_to_string(self.path(last)) {
                 Ok(text) => (0, text.lines().next().unwrap_or("").into()),
                 Err(_) => (1, String::new()),
@@ -206,14 +244,16 @@ impl Fake {
                 Err(_) => (1, String::new()),
             },
             "readlink" => (0, last.into()),
-            "test" => {
-                let meta = std::fs::metadata(self.path(last));
-                let ok = meta.is_ok_and(|m| args[0] == "-e" || m.len() > 0);
-                (i32::from(!ok), String::new())
-            }
             "sed" => {
-                let text = self.read(last);
-                self.write(last, &format!("umask 022\n{text}"));
+                let status = std::process::Command::new("sed")
+                    .args(&args[..args.len() - 1])
+                    .arg(self.path(last))
+                    .status()
+                    .unwrap();
+                (status.code().unwrap(), String::new())
+            }
+            "chmod" => {
+                self.change_mode(args[0], last);
                 (0, String::new())
             }
             "cp" => {
@@ -223,14 +263,23 @@ impl Fake {
             }
             "mkdir" => {
                 for folder in args.iter().filter(|a| a.starts_with('/')) {
-                    self.owners.insert(folder.to_string(), 1000);
+                    if std::fs::create_dir(self.path(folder)).is_err() {
+                        return (1, String::new());
+                    }
+                    self.owners.insert(folder.to_string(), caller);
                 }
                 (0, String::new())
             }
-            "chown" => {
-                self.owners.insert(last.into(), 1000);
-                (0, String::new())
+            "test" => {
+                assert_eq!(args[0], "-w");
+                let owner = self.owners.get(last).copied().unwrap_or(0);
+                (i32::from(caller != 0 && owner != caller), String::new())
             }
+            "stat" if args[1] == "%u" => {
+                let owner = self.owners.get(last).copied().unwrap_or(0);
+                (i32::from(!self.path(last).exists()), owner.to_string())
+            }
+            "stat" => (0, self.image_stat.clone()),
             "dpkg-query" if self.installed.contains(last) => (0, "installed".into()),
             "dpkg-query" => (1, String::new()),
             "apt-get" => {
@@ -247,49 +296,7 @@ impl Fake {
             "loginctl" if self.linger => (0, "Linger=yes\n".into()),
             "loginctl" => (1, String::new()),
             "systemctl" => self.systemctl(args),
-            "findmnt" => match self.mounts.get(last) {
-                Some((source, _)) if args.contains(&"SOURCE") => (0, source.clone()),
-                Some((_, uuid)) => (0, uuid.clone()),
-                None => (1, String::new()),
-            },
-            "stat" if args[1] == "%d" => {
-                let own = if self.mounts.contains_key(args[2]) {
-                    2
-                } else {
-                    1
-                };
-                (0, format!("{own}\n1\n"))
-            }
-            "stat" if args[1] == "%F:%u:%a" => (0, self.image_stat.clone()),
-            "stat" => {
-                let found: Vec<_> = args[2..]
-                    .iter()
-                    .filter_map(|p| self.owners.get(*p))
-                    .map(|uid| format!("{uid}:directory"))
-                    .collect();
-                (i32::from(found.len() != args.len() - 2), found.join("\n"))
-            }
-            "losetup" => (0, self.loops.get(last).cloned().unwrap_or_default()),
-            "blkid" => self.blkid(args),
-            "lsblk" => match self.devices.get(last) {
-                Some(_) if args.contains(&"UUID") && self.stale_udev => (0, String::new()),
-                Some(d) if args.contains(&"UUID") => (0, d.uuid.clone()),
-                Some(d) => {
-                    let rows = d.lines.iter();
-                    let rows = rows.map(|m| format!("NAME=\"x\" MOUNTPOINT=\"{m}\"\n"));
-                    (0, rows.collect())
-                }
-                None => (32, String::new()),
-            },
-            "df" => (0, "1G-blocks Avail\n 500 400\n".into()),
-            "mkfs.ext4" => {
-                if let Some(device) = self.devices.get_mut(last) {
-                    device.fstype = "ext4".into();
-                }
-                (0, String::new())
-            }
-            "mount" => self.mount(last),
-            "udevadm" => (0, String::new()),
+            "findmnt" | "losetup" | "blkid" | "df" | "mkfs.ext4" | "mount" => self.disk(argv),
             other => panic!("unexpected program {other}"),
         }
     }
@@ -298,8 +305,10 @@ impl Fake {
         let mut argv: Vec<&str> = vec![program];
         argv.extend(args.iter().map(String::as_str));
         self.raw.push(argv.join(" "));
+        let mut caller = self.uid;
         if argv[0] == "runuser" {
             argv.drain(..4);
+            caller = FLEET;
         }
         if argv[0] == "env" {
             argv.remove(0);
@@ -312,7 +321,7 @@ impl Fake {
         if self.fail.iter().any(|f| line.contains(f.as_str())) {
             return (1, String::new());
         }
-        self.answer(&argv)
+        self.answer(&argv, caller)
     }
 }
 
@@ -339,7 +348,7 @@ impl Host for Fake {
             .ok_or(format!("{program} exited {code}"))
     }
     fn read_line(&mut self) -> Option<String> {
-        (!self.lines.is_empty()).then(|| self.lines.remove(0))
+        None
     }
     fn root(&self) -> &Path {
         self.dir.path()

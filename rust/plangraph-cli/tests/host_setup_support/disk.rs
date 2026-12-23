@@ -1,5 +1,6 @@
-//! Work disk fakes, helpers and the cases beyond the one the plan names.
+//! Work disk fakes and the cases beyond the one the plan names.
 use super::*;
+use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 
 pub fn mode(fake: &Fake, path: &str) -> u32 {
@@ -7,240 +8,249 @@ pub fn mode(fake: &Fake, path: &str) -> u32 {
     meta.permissions().mode() & 0o777
 }
 
-pub const DISK: [&str; 2] = ["--only", "workdisk"];
-
 pub fn disk(fake: &mut Fake, verb: &str, rest: &[&str]) -> (i32, String) {
-    fake.run(verb, &[&DISK[..], rest].concat())
-}
-
-pub fn device(fake: &mut Fake, fstype: &str, uuid: &str, mount: &str) {
-    let device = Device {
-        fstype: fstype.into(),
-        uuid: uuid.into(),
-        table: String::new(),
-        lines: vec![mount.into()],
-    };
-    fake.devices.insert("/dev/sdb".into(), device);
+    fake.run(verb, &[&["--only", "workdisk"][..], rest].concat())
 }
 
 impl Fake {
-    pub(super) fn mount(&mut self, target: &str) -> (i32, String) {
-        let table = self.read("/etc/fstab");
-        let row = table
-            .lines()
-            .map(|l| l.split_whitespace().collect::<Vec<_>>())
-            .find(|f| f.get(1) == Some(&target));
-        let Some(source) = row.map(|f| f[0].to_string()) else {
-            return (32, String::new());
+    /// What `mkfs` wrote at the start of an image: its UUID and the owner of its root.
+    fn superblock(&self, image: &str) -> Option<(String, u32)> {
+        let mut start = [0; 64];
+        let mut file = std::fs::File::open(self.path(image)).ok()?;
+        let length = file.read(&mut start).ok()?;
+        let text = String::from_utf8_lossy(&start[..length]).into_owned();
+        let mut lines = text.lines();
+        let uuid = lines.next()?.strip_prefix("uuid=")?.to_string();
+        let owner = lines.next()?.strip_prefix("owner=")?.parse().ok()?;
+        Some((uuid, owner))
+    }
+
+    /// Mount an image on a folder, as the kernel would after `mount TARGET`.
+    pub fn attach(&mut self, image: &str, target: &str) -> bool {
+        let Some((uuid, owner)) = self.superblock(image) else {
+            return false;
         };
-        if let Some(uuid) = source.strip_prefix("UUID=") {
-            let Some(device) = self.devices.iter().find(|(_, d)| d.uuid == uuid) else {
-                return (32, String::new());
-            };
-            let mounted = (device.0.clone(), uuid.to_string());
-            self.mounts.insert(target.into(), mounted);
-        } else {
-            self.loops.insert("/dev/loop0".into(), source);
-            self.mounts
-                .insert(target.into(), ("/dev/loop0".into(), "image".into()));
-        }
-        (0, String::new())
+        self.loops.insert("/dev/loop0".into(), image.into());
+        self.mounts
+            .insert(target.into(), ("/dev/loop0".into(), uuid));
+        self.owners.insert(target.into(), owner);
+        true
     }
 
-    pub(super) fn blkid(&mut self, args: &[&str]) -> (i32, String) {
-        let target = *args.last().unwrap();
-        if args[0] == "-U" {
-            return match self.devices.iter().find(|(_, d)| d.uuid == target) {
-                Some((name, _)) => (0, name.clone()),
-                None => (2, String::new()),
-            };
-        }
-        if args.contains(&"export") {
-            let d = &self.devices[target];
-            let mut text = String::new();
-            for (key, value) in [("TYPE", &d.fstype), ("UUID", &d.uuid), ("PTTYPE", &d.table)] {
-                if !value.is_empty() {
-                    text.push_str(&format!("{key}={value}\n"));
+    pub(super) fn disk(&mut self, argv: &[&str]) -> (i32, String) {
+        let args = &argv[1..];
+        let last = args.last().copied().unwrap_or("");
+        match argv[0] {
+            "findmnt" => match self.mounts.get(last) {
+                Some((source, _)) if args.contains(&"SOURCE") => (0, source.clone()),
+                Some((_, uuid)) if args.contains(&"UUID") => (0, uuid.clone()),
+                Some(_) => panic!("findmnt column {args:?}"),
+                None => (1, String::new()),
+            },
+            "losetup" => (0, self.loops.get(last).cloned().unwrap_or_default()),
+            "blkid" if args.contains(&"TYPE") => (0, self.image_type.clone()),
+            "blkid" => match self.superblock(last) {
+                Some((uuid, _)) if self.uuid_reads > 0 => {
+                    self.uuid_reads -= 1;
+                    (0, uuid)
                 }
+                _ => (2, String::new()),
+            },
+            "df" => {
+                let image = ["/var/lib", "/mnt/c"].contains(&last);
+                let free = if image { 400 } else { self.free_gb };
+                (0, format!("1G-blocks Avail\n 500 {free}\n"))
             }
-            return (if text.is_empty() { 2 } else { 0 }, text);
+            "mkfs.ext4" => {
+                let owner = args
+                    .iter()
+                    .find_map(|a| a.strip_prefix("root_owner="))
+                    .and_then(|pair| pair.split(':').next())
+                    .unwrap_or("0");
+                let mut file = std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(self.path(last))
+                    .unwrap();
+                write!(file, "uuid={}\nowner={owner}\n", self.uuid).unwrap();
+                (0, String::new())
+            }
+            "mount" => {
+                let table = self.read("/etc/fstab");
+                let row = table
+                    .lines()
+                    .map(|l| l.split_whitespace().collect::<Vec<_>>())
+                    .find(|f| f.get(1).is_some_and(|t| Path::new(t) == Path::new(last)));
+                let source = row.map(|f| f[0].to_string()).unwrap_or_default();
+                let mounted = self.attach(&source, last);
+                (if mounted { 0 } else { 32 }, String::new())
+            }
+            other => panic!("unexpected disk program {other}"),
         }
-        if args.contains(&"TYPE") {
-            return (0, self.image_type.clone());
-        }
-        if self.uuids.is_empty() {
-            return (2, String::new());
-        }
-        let uuid = self.uuids.remove(0);
-        if let Some(device) = self.devices.get_mut(target) {
-            device.uuid = uuid.clone();
-        }
-        (0, uuid)
     }
 }
 
-#[test]
-fn a_device_is_formatted_only_after_its_typed_phrase() {
-    let named = ["--work-device", "/dev/sdb"];
-    for typed in [None, Some("yes"), Some("yes format /dev/sdc")] {
-        let mut fake = Fake::new();
-        device(&mut fake, "ntfs", "", "");
-        fake.lines.extend(typed.map(String::from));
-        assert_eq!(disk(&mut fake, "apply", &named).0, 2);
-        assert_eq!(fake.count("mkfs"), 0);
-    }
-    for mount in ["/data", "/", "[SWAP]"] {
-        let mut fake = Fake::new();
-        device(&mut fake, "ext4", "u1", mount);
-        fake.lines.push("yes format /dev/sdb".into());
-        assert_eq!(disk(&mut fake, "apply", &named).0, 2);
-        assert_eq!(fake.count("mkfs") + fake.count("mount /"), 0);
-    }
-    let mut parts = Fake::new();
-    device(&mut parts, "", "", "");
-    parts
-        .devices
-        .get_mut("/dev/sdb")
-        .unwrap()
-        .lines
-        .push(String::new());
-    parts.lines.push("yes format /dev/sdb".into());
-    assert_eq!(disk(&mut parts, "apply", &named).0, 2);
-    assert_eq!(parts.count("mkfs"), 0);
+fn record() -> String {
+    format!("{IMAGE}.uuid")
+}
 
+fn row() -> String {
+    format!("{IMAGE} {WORK} ext4 loop,nofail 0 2\n")
+}
+
+/// A fake with the installer's image already made and unmounted again.
+fn with_image() -> Fake {
     let mut fake = Fake::new();
-    device(&mut fake, "", "", "");
-    fake.lines.push("yes format /dev/sdb".into());
-    let (code, out) = disk(&mut fake, "apply", &named);
+    let (code, out) = disk(&mut fake, "apply", &[]);
     assert_eq!(code, 0, "{out}");
-    assert_eq!(fake.count("mkfs.ext4 -q -F /dev/sdb"), 1);
-    let row = format!("UUID=1111-aaaa {WORK} ext4 nofail 0 2");
-    assert!(fake.read("/etc/fstab").contains(&row));
-    assert!(fake
-        .read(SAVED)
-        .contains("work_device = \"UUID=1111-aaaa\""));
-
-    // The UUID the step read is kept: a udev cache that lags behind the format changes nothing.
-    let mut stale = Fake::new();
-    device(&mut stale, "", "", "");
-    stale.stale_udev = true;
-    stale.lines.push("yes format /dev/sdb".into());
-    let (code, out) = disk(&mut stale, "apply", &named);
-    assert_eq!((code, stale.count("blkid -p -s UUID")), (0, 1), "{out}");
-
-    // A later run without the flag keeps the saved device and makes no image.
     fake.mounts.clear();
-    let (code, out) = disk(&mut fake, "apply", &[]);
-    assert_eq!(code, 0, "{out}");
-    assert!(!fake.path(IMAGE).exists());
-    assert_eq!(fake.count("mkfs"), 1);
+    fake.loops.clear();
+    fake.changes.clear();
+    fake
+}
 
-    // An ext4 device is used as it is.
-    let mut used = Fake::new();
-    device(&mut used, "ext4", "u2", "");
-    assert_eq!(disk(&mut used, "apply", &named).0, 0);
-    assert_eq!(used.count("mkfs"), 0);
+/// A folder that somebody already made, owned by `owner`.
+fn folder(fake: &mut Fake, path: &str, owner: u32) {
+    std::fs::create_dir_all(fake.path(path)).unwrap();
+    fake.owners.insert(path.into(), owner);
 }
 
 #[test]
-fn an_existing_disk_is_kept_and_another_one_is_never_replaced() {
-    // A hand-made row without saved values is accepted and its device source saved.
-    let mut fake = Fake::new();
-    device(&mut fake, "ext4", "u3", "");
-    fake.write("/etc/fstab", &format!("UUID=u3 {WORK} ext4 nofail 0 2\n"));
-    let (code, out) = disk(&mut fake, "apply", &[]);
-    assert_eq!(code, 0, "{out}");
-    assert!(fake.read(SAVED).contains("work_device = \"UUID=u3\""));
-    assert!(!fake.path(IMAGE).exists());
-    device(&mut fake, "ext4", "u4", "");
-    fake.mounts
-        .insert(WORK.into(), ("/dev/sdb".into(), "u4".into()));
-    assert_eq!(disk(&mut fake, "apply", &[]).0, 3);
-
-    // Another image on the work folder is not the installer's, whatever its options.
-    let mut fake = Fake::new();
-    let row = format!("{IMAGE} {WORK} ext4 loop,nofail,discard 0 2\n");
-    fake.write("/etc/fstab", &row);
-    fake.loops
-        .insert("/dev/loop7".into(), "/var/lib/other.img".into());
-    fake.mounts
-        .insert(WORK.into(), ("/dev/loop7".into(), "other".into()));
+fn the_recorded_uuid_is_checked_before_every_use() {
+    // Mounted already: another file system under the image's name is refused.
+    let mut fake = with_image();
+    assert!(fake.attach(IMAGE, WORK));
+    assert_eq!(disk(&mut fake, "check", &[]).0, 0);
+    fake.mounts.get_mut(WORK).unwrap().1 = "9999-ffff".into();
     let (code, out) = disk(&mut fake, "check", &[]);
-    assert_eq!(code, 3, "{out}");
-    assert_eq!(disk(&mut fake, "apply", &[]).0, 3);
-    assert!(fake.changes.is_empty());
-    assert_eq!(fake.read("/etc/fstab"), row);
-
-    // A mount without a row waits, except the guide's own disk under /mnt/wsl.
-    let mut fake = Fake::new();
-    fake.mounts
-        .insert(WORK.into(), ("/dev/sdd".into(), "d".into()));
-    assert_eq!(disk(&mut fake, "apply", &[]).0, 3);
-    assert!(fake.changes.is_empty());
-    let wsl = ["--work-root", "/mnt/wsl/work"];
-    fake.mounts
-        .insert("/mnt/wsl/work".into(), ("/dev/sdd".into(), "d".into()));
-    assert_eq!(disk(&mut fake, "check", &wsl).0, 0);
-    device(&mut fake, "ext4", "u5", "");
-    let named = [&wsl[..], &["--work-device", "/dev/sdb"]].concat();
-    assert_eq!(disk(&mut fake, "check", &named).0, 3);
-
-    // A row with another source than a named device fails.
-    let mut fake = Fake::new();
-    device(&mut fake, "", "", "");
-    fake.write("/etc/fstab", &format!("UUID=u9 {WORK} ext4 nofail 0 2\n"));
-    fake.lines.push("yes format /dev/sdb".into());
-    assert_eq!(
-        disk(&mut fake, "apply", &["--work-device", "/dev/sdb"]).0,
-        2
-    );
-    assert_eq!(fake.count("mkfs"), 0);
-
-    // A source that cannot be saved as it stands is still accepted on every run.
-    let mut fake = Fake::new();
-    fake.write(
-        "/etc/fstab",
-        &format!("LABEL=a\\040b {WORK} ext4 nofail 0 2\n"),
-    );
-    fake.mounts
-        .insert(WORK.into(), ("/dev/sdd".into(), "a\\040b".into()));
-    for folder in ["", "/plangraph", "/plangraph/worktrees", "/plangraph/cache"] {
-        fake.owners.insert(format!("{WORK}{folder}"), 1000);
-    }
-    for folder in ["/plangraph/cargo-target", "/plangraph/sccache"] {
-        fake.owners.insert(format!("{WORK}{folder}"), 1000);
-    }
-    assert_eq!(disk(&mut fake, "apply", &[]).0, 0);
-    assert_eq!(disk(&mut fake, "apply", &[]).0, 0);
-    assert!(!fake.read(SAVED).contains("work_device"));
-
-    // A hand-built host must name its work root before a second disk can be made.
-    let mut fake = Fake::new();
-    fake.write("/users/fleet/.config/plangraph/plangraph.env", "PG_URL=u\n");
+    assert_eq!(code, 2, "{out}");
     assert_eq!(disk(&mut fake, "apply", &[]).0, 2);
-    assert!(fake.changes.is_empty() && !fake.path(SAVED).exists());
-    assert_eq!(disk(&mut fake, "apply", &["--work-root", WORK]).0, 0);
+    assert!(fake.changes.is_empty());
+
+    // Unmounted: a missing record or another UUID keeps the image off the work root.
+    for spoil in [None, Some("9999-ffff\n")] {
+        let mut fake = with_image();
+        match spoil {
+            Some(text) => fake.write(&record(), text),
+            None => std::fs::remove_file(fake.path(&record())).unwrap(),
+        }
+        let (code, out) = disk(&mut fake, "apply", &[]);
+        assert_eq!(code, 2, "{out}");
+        assert!(fake.mounts.is_empty());
+        assert_eq!(fake.count("mkfs"), 1);
+    }
 }
 
 #[test]
 fn the_image_uuid_is_read_once_and_recorded_only_when_read() {
-    let record = format!("{IMAGE}.uuid");
     let mut fake = Fake::new();
+    fake.uuid_reads = 1;
     let (code, out) = disk(&mut fake, "apply", &[]);
     assert_eq!(code, 0, "{out}");
-    assert_eq!(fake.read(&record), "1111-aaaa\n");
+    assert_eq!(fake.read(&record()), "1111-aaaa\n");
     assert_eq!(fake.count("blkid -p -s UUID"), 1);
 
-    // An image with another file system than the recorded one is not mounted.
-    fake.mounts.clear();
-    fake.uuids = vec!["2222-bbbb".into()];
-    assert_eq!(disk(&mut fake, "apply", &[]).0, 2);
-    assert!(fake.mounts.is_empty());
-    assert_eq!(fake.read(&record), "1111-aaaa\n");
-
     let mut blind = Fake::new();
-    blind.uuids.clear();
+    blind.uuid_reads = 0;
     assert_eq!(disk(&mut blind, "apply", &[]).0, 2);
-    assert!(!blind.path(&record).exists() && !blind.path(IMAGE).exists());
+    assert!(!blind.path(&record()).exists() && !blind.path(IMAGE).exists());
     assert_eq!(blind.read("/etc/fstab"), "# table\n");
+}
+
+#[test]
+fn an_existing_file_system_is_checked_and_only_new_folders_are_made() {
+    let mut fake = Fake::new();
+    folder(&mut fake, WORK, FLEET);
+    fake.mounts
+        .insert(WORK.into(), ("/dev/sdd".into(), "d".into()));
+    folder(&mut fake, &format!("{WORK}/plangraph"), FLEET);
+    let (code, out) = disk(&mut fake, "apply", &[]);
+    assert_eq!(code, 0, "{out}");
+    let made = fake
+        .changes
+        .iter()
+        .find(|c| c.starts_with("mkdir"))
+        .unwrap();
+    assert!(!made.contains(&format!("{WORK}/plangraph ")), "{made}");
+    assert_eq!(fake.owners[&format!("{WORK}/plangraph/sccache")], FLEET);
+    assert_eq!(fake.count("mkfs") + fake.count("chown"), 0);
+    assert_eq!(fake.read("/etc/fstab"), "# table\n");
+    assert!(!fake.path(IMAGE).exists());
+
+    // A folder of somebody else is named and left as it is.
+    let theirs = format!("{WORK}/plangraph/cache");
+    fake.owners.insert(theirs.clone(), 0);
+    fake.changes.clear();
+    let (code, out) = disk(&mut fake, "apply", &[]);
+    assert_eq!(code, 2, "{out}");
+    assert!(out.contains(&theirs), "{out}");
+    assert!(fake.changes.is_empty());
+
+    for (owner, free) in [(0, 100), (FLEET, 19)] {
+        let mut fake = Fake::new();
+        folder(&mut fake, WORK, owner);
+        fake.free_gb = free;
+        let named = ["--work-root", WORK];
+        let (code, out) = disk(&mut fake, "apply", &named);
+        assert_eq!(code, 2, "{owner} {free} {out}");
+        assert!(fake.changes.is_empty());
+    }
+}
+
+#[test]
+fn a_named_folder_is_used_and_an_unnamed_full_one_is_refused() {
+    let mut fake = Fake::new();
+    folder(&mut fake, "/srv/work", FLEET);
+    let named = ["--work-root", "/srv/work"];
+    let (code, out) = disk(&mut fake, "apply", &named);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(fake.count("mkfs") + fake.count("mount /"), 0);
+    // The saved name keeps the folder in use on a later run.
+    assert_eq!(disk(&mut fake, "check", &[]).0, 0);
+
+    let mut full = Fake::new();
+    full.write(&format!("{WORK}/data"), "x");
+    let (code, out) = disk(&mut full, "apply", &[]);
+    assert_eq!(code, 2, "{out}");
+    assert!(full.changes.is_empty());
+
+    // Nothing is there under a named path: the image is made and mounted on it.
+    let mut fresh = Fake::new();
+    let (code, out) = disk(&mut fresh, "apply", &["--work-root", "/srv/new"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(fresh.mounts.contains_key("/srv/new"));
+}
+
+#[test]
+fn another_mount_and_another_row_are_left_alone() {
+    // Another image on the work folder is not the installer's, whatever its options.
+    let mut fake = Fake::new();
+    let row_text = format!("{IMAGE} {WORK} ext4 loop,nofail,discard 0 2\n");
+    fake.write("/etc/fstab", &row_text);
+    fake.loops
+        .insert("/dev/loop7".into(), "/var/lib/other.img".into());
+    fake.mounts
+        .insert(WORK.into(), ("/dev/loop7".into(), "other".into()));
+    assert_eq!(disk(&mut fake, "check", &[]).0, 3);
+    assert_eq!(disk(&mut fake, "apply", &[]).0, 3);
+    assert!(fake.changes.is_empty());
+    assert_eq!(fake.read("/etc/fstab"), row_text);
+
+    // A row with another source is never mounted by this command.
+    let mut fake = Fake::new();
+    fake.write("/etc/fstab", &format!("UUID=u9 {WORK} ext4 nofail 0 2\n"));
+    assert_eq!(disk(&mut fake, "apply", &[]).0, 3);
+    assert!(fake.changes.is_empty() && !fake.path(IMAGE).exists());
+
+    // A spelling of the same mount point is the same row.
+    let mut fake = with_image();
+    let spelled = row().replace(WORK, "/mnt//plangraph-work/");
+    fake.write("/etc/fstab", &spelled);
+    let (code, out) = disk(&mut fake, "apply", &[]);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(fake.read("/etc/fstab"), spelled);
+
+    assert_eq!(
+        disk(&mut fake, "apply", &["--work-device", "/dev/sdb"]).0,
+        2
+    );
 }

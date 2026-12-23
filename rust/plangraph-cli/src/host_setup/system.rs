@@ -1,6 +1,6 @@
-//! The system steps (low priority, packages, the daily trim, lingering) and `fstab` access.
+//! The system steps: low priority, packages, the daily trim and lingering.
+use super::host::look;
 use super::{Applied, Ctx, Entry, State};
-use crate::atomic;
 
 pub(super) const PRIORITY: Entry = Entry {
     id: "priority",
@@ -65,8 +65,22 @@ fn has(ctx: &mut Ctx, unit: &str, wanted: &[String], properties: &[&str]) -> Res
         .all(|want| shown.lines().any(|line| line == want)))
 }
 
-fn file_is(ctx: &Ctx, logical: &str, text: &str) -> bool {
-    std::fs::read_to_string(ctx.path(logical)).is_ok_and(|have| have == text)
+/// A root-owned file's text; `None` only when it is absent.
+fn text_of(ctx: &Ctx, logical: &str) -> Result<Option<String>, String> {
+    match look(&ctx.path(logical), logical)? {
+        None => Ok(None),
+        Some(_) => std::fs::read_to_string(ctx.path(logical))
+            .map(Some)
+            .map_err(|e| format!("{logical}: {}", e.kind())),
+    }
+}
+
+/// The settings a drop-in held, for the log line that lets an undo restore them.
+fn previous(ctx: &Ctx, logical: &str) -> Result<String, String> {
+    Ok(text_of(ctx, logical)?.map_or("was absent".into(), |old| {
+        let settings: Vec<&str> = old.lines().filter(|l| l.contains('=')).collect();
+        format!("was [{}]", settings.join(" "))
+    }))
 }
 
 fn profile_done(ctx: &mut Ctx, file: &str) -> Result<bool, String> {
@@ -92,12 +106,10 @@ fn priority_check(ctx: &mut Ctx) -> Result<State, String> {
         }
     }
     let (slice, text, high) = drop_in(ctx)?;
-    if !file_is(
-        ctx,
-        &format!("{SYSTEMD}/{slice}.d/50-plangraph.conf"),
-        &text,
-    ) {
-        return Ok(State::Missing);
+    match text_of(ctx, &format!("{SYSTEMD}/{slice}.d/50-plangraph.conf")) {
+        Err(reason) => return Ok(State::Refused(reason)),
+        Ok(have) if have.as_ref() != Some(&text) => return Ok(State::Missing),
+        Ok(_) => {}
     }
     let mut wanted: Vec<String> = ["CPUWeight=20", "IOWeight=20", "NeedDaemonReload=no"]
         .map(String::from)
@@ -117,47 +129,52 @@ fn priority_check(ctx: &mut Ctx) -> Result<State, String> {
 /// Root never writes below the fleet user's home: every profile change runs as that user.
 fn priority_apply(ctx: &mut Ctx) -> Result<Applied, String> {
     let home = ctx.user()?.home;
-    let mut changed = Vec::new();
+    let mut lacking = Vec::new();
     for name in PROFILES {
-        let file = format!("{home}/{name}");
-        if profile_done(ctx, &file)? {
-            continue;
+        if !profile_done(ctx, &format!("{home}/{name}"))? {
+            lacking.push(name);
         }
+    }
+    let (slice, text, _) = drop_in(ctx)?;
+    let path = format!("{SYSTEMD}/{slice}.d/50-plangraph.conf");
+    let before = previous(ctx, &path)?;
+    ctx.undo(
+        "priority",
+        &format!(
+            "no umask line first in [{}]; slice drop-in {before}",
+            lacking.join(" ")
+        ),
+    )?;
+    for name in &lacking {
+        let file = format!("{home}/{name}");
         let resolved = ctx.user_capture(&["readlink", "-f", "--", &file])?;
         let target = String::from_utf8_lossy(&resolved.stdout).trim().to_string();
         if !resolved.status.success() || target.is_empty() {
             return Err(format!("cannot resolve {name}"));
         }
-        if ctx.user_capture(&["test", "-s", &target])?.status.success() {
-            ctx.user_change(&["sed", "-i", &format!("1i {UMASK}"), &target])?;
-        } else {
-            ctx.publish(UMASK_FILE, &format!("{UMASK}\n"), 0o644)?;
+        let empty = look(&ctx.path(&target), &target)?.is_none_or(|found| found.len() == 0);
+        if empty {
+            ctx.publish(UMASK_FILE, &format!("{UMASK}\n"))?;
             ctx.user_change(&["cp", UMASK_FILE, &target])?;
+        } else {
+            ctx.user_change(&["sed", "-i", &format!("1i {UMASK}"), &target])?;
         }
-        changed.push(name);
     }
-    let (slice, text, _) = drop_in(ctx)?;
-    let path = format!("{SYSTEMD}/{slice}.d/50-plangraph.conf");
-    // The previous keys go to the log, so the undo can restore them.
-    let before = std::fs::read_to_string(ctx.path(&path)).map_or("was absent".into(), |old| {
-        let keys = old
-            .lines()
-            .filter(|l| l.starts_with("CPU") || l.starts_with("IO") || l.starts_with("Memory"));
-        format!("was [{}]", keys.collect::<Vec<_>>().join(" "))
-    });
-    ctx.publish(&path, &text, 0o644)?;
+    ctx.publish(&path, &text)?;
     ctx.change(&["systemctl", "daemon-reload"], &[])?;
-    Ok(Applied::Changed(format!(
-        "umask line added to [{}]; slice drop-in {before}",
-        changed.join(" ")
-    )))
+    Ok(Applied::Changed("umask line and slice weights set".into()))
 }
 
 fn missing_packages(ctx: &mut Ctx) -> Result<Vec<&'static str>, String> {
     let mut missing = Vec::new();
     for name in PACKAGE_NAMES {
-        let status = ctx.answer(&["dpkg-query", "-W", "-f=${db:Status-Status}", name])?;
-        if status.as_deref() != Some("installed") {
+        let output = ctx.capture(&["dpkg-query", "-W", "-f=${db:Status-Status}", name])?;
+        let installed = match output.status.code() {
+            Some(0) => String::from_utf8_lossy(&output.stdout).trim() == "installed",
+            Some(1) => false,
+            _ => return Err(format!("dpkg-query {name} failed")),
+        };
+        if !installed {
             missing.push(name);
         }
     }
@@ -174,6 +191,7 @@ fn packages_check(ctx: &mut Ctx) -> Result<State, String> {
 
 fn packages_apply(ctx: &mut Ctx) -> Result<Applied, String> {
     let missing = missing_packages(ctx)?;
+    ctx.undo("packages", &format!("not installed: {}", missing.join(" ")))?;
     let env = [("DEBIAN_FRONTEND", "noninteractive")];
     let apt = ["apt-get", "-o", "DPkg::Lock::Timeout=300"];
     ctx.change(&[&apt[..], &["update"]].concat(), &env)?;
@@ -203,11 +221,24 @@ fn trim_check(ctx: &mut Ctx) -> Result<State, String> {
     }
     for (unit, text) in trim_files() {
         let loaded = ["NeedDaemonReload=no".to_string()];
-        if !file_is(ctx, &trim_path(unit), &text)
-            || !has(ctx, unit, &loaded, &["NeedDaemonReload"])?
-        {
+        let have = match text_of(ctx, &trim_path(unit)) {
+            Ok(have) => have,
+            Err(reason) => return Ok(State::Refused(reason)),
+        };
+        if have.as_ref() != Some(&text) || !has(ctx, unit, &loaded, &["NeedDaemonReload"])? {
             return Ok(State::Missing);
         }
+    }
+    // Another drop-in can win over ours, so the loaded schedule is what counts.
+    let shown = ctx
+        .answer(&["systemctl", "show", "fstrim.timer", "-p", "TimersCalendar"])?
+        .ok_or("systemctl show failed")?;
+    let calendars: Vec<&str> = shown
+        .lines()
+        .filter(|line| line.starts_with("TimersCalendar="))
+        .collect();
+    if !matches!(calendars[..], [one] if one.contains("OnCalendar=*-*-* 00:00:00 ;")) {
+        return Ok(State::Missing);
     }
     for (question, wanted) in [("is-enabled", "enabled"), ("is-active", "active")] {
         let answer = ctx.answer(&["systemctl", question, "fstrim.timer"])?;
@@ -219,8 +250,25 @@ fn trim_check(ctx: &mut Ctx) -> Result<State, String> {
 }
 
 fn trim_apply(ctx: &mut Ctx) -> Result<Applied, String> {
+    let mut before = Vec::new();
+    for (unit, _) in trim_files() {
+        before.push(format!(
+            "{unit} drop-in {}",
+            previous(ctx, &trim_path(unit))?
+        ));
+    }
+    for (question, yes) in [("is-enabled", "enabled"), ("is-active", "active")] {
+        let answer = ctx.answer(&["systemctl", question, "fstrim.timer"])?;
+        let not = if answer.as_deref() == Some(yes) {
+            ""
+        } else {
+            "not "
+        };
+        before.push(format!("timer was {not}{yes}"));
+    }
+    ctx.undo("trim", &before.join("; "))?;
     for (unit, text) in trim_files() {
-        ctx.publish(&trim_path(unit), &text, 0o644)?;
+        ctx.publish(&trim_path(unit), &text)?;
     }
     ctx.change(&["systemctl", "daemon-reload"], &[])?;
     ctx.change(&["systemctl", "enable", "fstrim.timer"], &[])?;
@@ -240,60 +288,7 @@ fn linger_check(ctx: &mut Ctx) -> Result<State, String> {
 
 fn linger_apply(ctx: &mut Ctx) -> Result<Applied, String> {
     let user = ctx.user()?.name;
+    ctx.undo("linger", "lingering was off")?;
     ctx.change(&["loginctl", "enable-linger", &user], &[])?;
     Ok(Applied::Changed("lingering was off".into()))
-}
-
-/// One `fstab` row: what is mounted and where.
-pub(super) struct Row {
-    pub source: String,
-    pub target: String,
-}
-
-pub(super) fn table(ctx: &Ctx) -> Result<String, String> {
-    match std::fs::read_to_string(ctx.path("/etc/fstab")) {
-        Ok(text) => Ok(text),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
-        Err(e) => Err(format!("/etc/fstab: {}", e.kind())),
-    }
-}
-
-pub(super) fn rows(ctx: &Ctx) -> Result<Vec<Row>, String> {
-    Ok(table(ctx)?
-        .lines()
-        .filter(|line| !line.trim_start().starts_with('#'))
-        .filter_map(|line| {
-            let mut fields = line.split_whitespace();
-            let source = fields.next()?.to_string();
-            let target = fields.next()?.trim_end_matches('/').to_string();
-            Some(Row { source, target })
-        })
-        .collect())
-}
-
-/// The fstab row of the work root; two rows leave the mounted one open.
-pub(super) fn row(ctx: &Ctx) -> Result<Option<String>, String> {
-    let mut found: Vec<Row> = rows(ctx)?;
-    found.retain(|r| r.target == ctx.values.work_root());
-    if found.len() > 1 {
-        return Err("two fstab rows name the work root".into());
-    }
-    Ok(found.pop().map(|r| r.source))
-}
-
-/// Append one ext4 row, keeping a backup of the table.
-pub(super) fn add_row(ctx: &mut Ctx, source: &str, options: &str) -> Result<(), String> {
-    let path = ctx.path("/etc/fstab");
-    let mut text = table(ctx)?;
-    if !text.is_empty() {
-        atomic::backup(&path, text.as_bytes()).map_err(|e| format!("back up fstab: {e}"))?;
-        if !text.ends_with('\n') {
-            text.push('\n');
-        }
-    }
-    text.push_str(&format!(
-        "{source} {} ext4 {options} 0 2\n",
-        ctx.values.work_root()
-    ));
-    ctx.publish("/etc/fstab", &text, 0o644)
 }
