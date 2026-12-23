@@ -63,6 +63,13 @@ fn post_run_caps_inherited_target_only_when_host_builds_are_idle() {
             output.status.success() && stdout.contains("running 1 test"),
             "{stdout}\n{stderr}"
         );
+        // Only the hygiene pass stores sizes: the trim leaves none behind.
+        let stored =
+            crate::cargo_size::size(&root.join("state"), &target, crate::cargo_size::LIMIT);
+        assert!(
+            matches!(stored, Ok(crate::cargo_size::Reading::Unmeasured)),
+            "{stored:?}"
+        );
     }
 }
 

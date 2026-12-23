@@ -80,13 +80,15 @@ test("every choice is taken back, also one that reads the same; a change of the 
   await expect(status(page)).toHaveText(SENTENCE)
   await expect(radio(page, "Blue")).not.toBeChecked()
   await expect(words(page)).toHaveValue("a dark one")
-  await expect(full(page)).not.toHaveAttribute("open")
+  // The description is the same, so it stands open above the answers as before.
+  await expect(full(page)).toHaveCount(0)
+  await expect(page.getByTestId("question-text")).toBeVisible()
 })
 
 test("a change of the description alone opens the full description until the next save", async ({ app, page }) => {
   await open(app, page)
   await radio(page, "Blue").click()
-  await expect(full(page)).not.toHaveAttribute("open")
+  await expect(full(page)).toHaveCount(0)
   const item = colour(service.items)
   item.description = `The harbour board asks for dark colours.\n\n${item.description}`
   await button(page, "Save answer").click()
@@ -101,7 +103,9 @@ test("a change of the description alone opens the full description until the nex
   await button(page, "Save answer").click()
   await expect(status(page)).toContainText("Saved under your login")
   await expect(status(page)).not.toContainText(SENTENCE)
+  // Answered, so the text is folded.
   await expect(full(page)).not.toHaveAttribute("open")
+  await expect(page.getByTestId("question-text")).toHaveCount(0)
 })
 
 test("a removed description is said to be removed, also after a reload", async ({ app, page }) => {
@@ -244,4 +248,115 @@ test("the newer question stays until the plan file has the same text", async ({ 
   app.files["plan.json"] = plan(structuredClone(service.items), extra)
   await page.reload()
   await expect(page.getByRole("list", { name: "Waiting for your answer" })).toContainText("Which colour, after all?")
+})
+
+const CHANGED = "The question was changed after your answer."
+const yours = (page: Page) => page.getByTestId("your-answer")
+/** The keeper gives the option "green" another meaning under the same id. */
+function relabel() {
+  const item = colour(service.items)
+  ;(item.choices as Choices).options[1]!.label = "Bright red"
+  return item
+}
+
+test("a saved choice is not given the words its option has since: it is named by its id", async ({ app, page }) => {
+  service.answerElsewhere(COLOUR, ["green"])
+  relabel()
+  app.files["plan.json"] = plan(structuredClone(service.items), extra)
+  await open(app, page)
+  await expect(yours(page)).toHaveText("Your answer: green")
+  await expect(page.getByTestId("changed")).toHaveText(`${CHANGED} You can answer it again below.`)
+  await expect(page.locator("input:checked")).toHaveCount(0)
+  await page.getByRole("link", { name: "All questions" }).click()
+  await expect(page.getByRole("list", { name: "Answered, not closed yet" })).toContainText(CHANGED)
+})
+
+test("a closed question that changed after the answer offers no second answer", async ({ app, page }) => {
+  service.answerElsewhere(COLOUR, ["green"])
+  relabel().state = "done"
+  app.files["plan.json"] = plan(structuredClone(service.items), extra)
+  await open(app, page)
+  await expect(yours(page)).toHaveText("Your answer: green")
+  await expect(page.getByTestId("changed")).toHaveText(CHANGED)
+})
+
+test("after a save is refused for a change, the answer saved before is named by its id, also while the state cannot be read", async ({ app, page }) => {
+  await open(app, page)
+  await radio(page, "Green").click()
+  await button(page, "Save answer").click()
+  await expect(yours(page)).toHaveText("Your answer: Green")
+  relabel()
+  service.unread = 500
+  await words(page).fill("a dark one")
+  await button(page, "Save answer").click()
+  await expect(status(page)).toContainText(SENTENCE)
+  await expect(radio(page, "Bright red")).toBeVisible()
+  await expect(yours(page)).toHaveText("Your answer: green")
+  await expect(page.getByTestId("changed")).toContainText(CHANGED)
+})
+
+test("a newer answer that the question has changed since is named by its id", async ({ app, page }) => {
+  await open(app, page)
+  await words(page).fill("a dark one")
+  service.answerElsewhere(COLOUR, ["green"])
+  relabel()
+  await button(page, "Save answer").click()
+  await expect(status(page)).toContainText("A newer answer is saved.")
+  await page.evaluate(() => dispatchEvent(new Event("focus")))
+  await expect(status(page)).toContainText(`: green. ${CHANGED} Replace it with yours?`)
+  await expect(yours(page)).toHaveCount(0)
+})
+
+test("a second change of the text stands open too: it is not folded while the change is not saved", async ({ app, page }) => {
+  await open(app, page)
+  await words(page).fill("a dark one")
+  const item = colour(service.items)
+  const first = item.description
+  item.description = `The board asks for dark colours.\n\n${first}`
+  await button(page, "Save answer").click()
+  await expect(status(page)).toHaveText(SENTENCE)
+  await full(page).locator("summary").click()
+  await expect(full(page)).toHaveAttribute("open")
+  await full(page).locator("summary").press("Enter")
+  await expect(full(page)).toHaveAttribute("open")
+  item.description = `The board asks for light colours.\n\n${first}`
+  await button(page, "Save answer").click()
+  await expect(page.getByText("The board asks for light colours.")).toBeVisible()
+  await button(page, "Save answer").click()
+  await expect(status(page)).toContainText("Saved under your login")
+  // Saved against what was open: folded again, and it folds by hand.
+  await expect(full(page)).not.toHaveAttribute("open")
+  await full(page).locator("summary").click()
+  await expect(full(page)).toHaveAttribute("open")
+  await full(page).locator("summary").click()
+  await expect(full(page)).not.toHaveAttribute("open")
+})
+
+/** An item that is not asked, with a text of its own; it is folded. */
+const later = (items: FixtureItem[]) => items.find((i) => i.key === "harbour:T-KEY")!
+const KEY = "#/questions/harbour:T-KEY"
+
+test("a text that changed under a draft before a reload is open before it can be saved against", async ({ app, page }) => {
+  later(service.items).description = "Take the old key."
+  app.files["plan.json"] = plan(structuredClone(service.items), extra)
+  await app.open(KEY)
+  await words(page).fill("tomorrow")
+  await expect(full(page)).not.toHaveAttribute("open")
+  later(service.items).description = "Take both keys."
+  app.files["plan.json"] = plan(structuredClone(service.items), extra)
+  await page.reload()
+  await expect(words(page)).toHaveValue("tomorrow")
+  await expect(full(page)).toHaveAttribute("open")
+  await expect(page.getByText("Take both keys.")).toBeVisible()
+})
+
+test("an item that is not asked and changed after the answer has its text open", async ({ app, page }) => {
+  later(service.items).description = "Take the old key."
+  service.answerElsewhere("harbour:T-KEY", [], "tomorrow")
+  later(service.items).description = "Take both keys."
+  app.files["plan.json"] = plan(structuredClone(service.items), extra)
+  await app.open(KEY)
+  await expect(page.getByTestId("changed")).toContainText(CHANGED)
+  await expect(full(page)).toHaveAttribute("open")
+  await expect(page.getByText("Take both keys.")).toBeVisible()
 })

@@ -355,9 +355,14 @@ The timer verifies the primary checkout's tracking tip after the mirror work
 before reporting the whole cycle current.
 
 Host sync reads the candidate's `.claude/settings.json` and deploy manifest
-before moving main. It copies the hooks when the verified build-host receipt
-covers them all and builds them locally from the pinned candidate otherwise.
-It installs them at their manifest paths before advancing the checkout.
+before moving main. A candidate release builds the hook programs together with
+the release binaries before the rollout snapshot, or adds the ones a build-host
+receipt lacks in the same stage; activation only publishes, and a staged set
+without a registered hook program is refused. A release without a candidate CLI
+copies the hooks when the verified build-host receipt covers them all and builds
+them locally from the pinned candidate otherwise. Hooks are installed at their
+manifest paths before the checkout advances. The programs also land in
+`~/.local/bin` with the other release binaries for a release with a candidate.
 `--install-release` installs the hooks for the supplied checkout and applies
 `configuration/hosts/<self>.toml` when the registered local profile exists.
 `--check-release` checks that the hooks are executable.
@@ -534,6 +539,10 @@ While `feeder.off` is present, host sync installs the dry-run feeder files and
 keeps the timer stopped and disabled. The release receipt and deployment scan
 report `owner_hold` after the timer is inactive and disabled. When the owner
 lifts the switch, host sync can enable scheduled dry observations.
+
+Keep both merge-close timers inactive and the merge-close marker present while
+rehearsing or installing the additive Keeper deployment schema. See the
+[native deployment schema procedure](../../docs/keeper-postgres.md#native-deployment-schema).
 
 ## Writer PostgreSQL test fixture
 

@@ -87,6 +87,12 @@ export function merge(held: OwnerState | null, read: OwnerState): OwnerState {
   return { ...read, answers, order: older ? held.order : read.order, canUndo: older ? held.canUndo : read.canUndo }
 }
 
+/** The service has refused a save because the question changed: what is held was not given to the new one. */
+export function noteChanged(state: OwnerState, key: string): OwnerState {
+  const held = state.answers.get(key)
+  return held ? { ...state, answers: new Map(state.answers).set(key, { ...held, itemChanged: true }) } : state
+}
+
 /** A confirmed save replaces what is held only when its number is higher. */
 export const noteOrder = (state: OwnerState, order: Order): OwnerState => (order.seq > state.order.seq ? { ...state, order } : state)
 export const noteAnswer = (state: OwnerState, key: string, answer: Answer): OwnerState =>

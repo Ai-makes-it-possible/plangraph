@@ -62,6 +62,8 @@ export class Stub {
   login = LOGIN
   order: { order: string[]; login: string | null; at: string | null; seq: number } = { order: START_ORDER, login: null, at: null, seq: 0 }
   answers: Record<string, StoredAnswer> = {}
+  /** The digest of the question each answer was given to, by its number. */
+  private asked = new Map<number, string>()
   /** The items as the keeper holds them now; an answer is checked against them. */
   items: FixtureItem[] = []
   /** Every write as it arrived. */
@@ -107,13 +109,23 @@ export class Stub {
   answerElsewhere(key: string, options: string[], text = "", over: Partial<StoredAnswer> = {}) {
     const answer = { options, text, login: this.login, at: AT, seq: ++this.seq, to: "desk", delivery: "unconfirmed" as const, item_changed: false, ...over }
     this.answers[key] = answer
+    const item = this.items.find((i) => i.key === key)
+    if (item) this.asked.set(answer.seq, digestOf(item))
     return answer
   }
 
   private state(): Sent {
     // Another login than the owner's gets the same fields, all empty.
     if (!this.canWrite) return say("state_guest", { login: this.login })
-    const { login, answers, order } = this
+    const { login, order } = this
+    // As the service says it: the item differs from the one the answer was given to.
+    const answers = Object.fromEntries(
+      Object.entries(this.answers).map(([key, answer]) => {
+        const item = this.items.find((i) => i.key === key)
+        const then = this.asked.get(answer.seq)
+        return [key, { ...answer, item_changed: answer.item_changed || (!!item && !!then && digestOf(item) !== then) }]
+      }),
+    )
     return say("state_saved", { login, answers, order, can_undo: this.previous !== null })
   }
 
