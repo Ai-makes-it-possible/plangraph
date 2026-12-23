@@ -16,7 +16,8 @@ malformed journal lines and returns their count in `skipped_lines`.
 
 The site operator must publish the writer request at
 `placement-shadow/implement.json` under the spawner state directory. This
-repository ships the readers. Each host reading and its readiness check must
+repository ships the readers. They read the file with `run::record_file` (a regular
+file of at most 8 MiB, no link followed). Each host reading and its readiness check must
 be at most 120 seconds old, and neither timestamp can be in the future.
 The feeder and the spawner's route observation prepare the same request using
 the registered writer roster and completed native runs for learned demand.
