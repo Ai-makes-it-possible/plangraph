@@ -1,4 +1,5 @@
 import { readAgents, type AgentsFile } from "./agents"
+import { isClosed, isRule } from "@/model/counts"
 import { isRaw, list, need, num, raw, str, strings, type Raw } from "./check"
 
 export const STATES = ["open", "claimed", "in_review", "done", "cancelled"] as const
@@ -62,7 +63,14 @@ export interface Item {
   /** The parts that an answer is given to, as the file holds them. */
   shown: string[]
   wait: "answer" | "task" | null
+  /** The first item it depends on that the plan holds, is unfinished and is no rule. */
+  waitsOn: string | null
   claimedBy: string | null
+  /** Marked as work of the owner; the mark stays when the item is closed. */
+  operator: boolean
+  /** The answer that the item records, as it was given in the chat. */
+  answer: { text: string; decision: string | null } | null
+  note: string | null
   evidence: Evidence[]
   reviews: Review[]
   createdAt: string | null
@@ -168,6 +176,11 @@ function readEvidence(value: unknown): Evidence {
   }
 }
 
+function readAnswer(value: unknown): Item["answer"] {
+  const text = str(raw(value).text)?.trim()
+  return text ? { text, decision: str(raw(value).decision_id) } : null
+}
+
 function readItem(value: Raw): Item | null {
   const project = str(value.project)
   const key = str(value.key)
@@ -187,7 +200,11 @@ function readItem(value: Raw): Item | null {
     role: str(value.role),
     kind: str(value.kind),
     wait: value.wait === "answer" || value.wait === "task" ? value.wait : null,
+    waitsOn: null,
     claimedBy: str(value.claimed_by),
+    operator: value.operator === true,
+    answer: readAnswer(value.answer),
+    note: str(value.note)?.trim() || null,
     evidence: list(value.evidence).map(readEvidence),
     reviews: list(value.reviews)
       .map(raw)
@@ -205,6 +222,14 @@ export function readPlan(value: unknown): PlanFile {
   const file = need(value, "items")
   const entries = list(file.items)
   const items = entries.flatMap((entry) => (isRaw(entry) ? (readItem(entry) ?? []) : []))
+  const byKey = new Map(items.map((item) => [item.key, item]))
+  for (const item of items) {
+    item.waitsOn =
+      item.dependsOn.find((key) => {
+        const on = key === item.key ? undefined : byKey.get(key)
+        return on && !isClosed(on) && !isRule(on)
+      }) ?? null
+  }
   let agentsView: AgentsFile | null = null
   let agentsViewUnread = false
   // The older view is only a fallback: a broken one costs nothing but itself.

@@ -1,5 +1,5 @@
 import { useMemo } from "react"
-import type { GroupsFile } from "@/data/groups"
+import { projectName, type GroupsFile } from "@/data/groups"
 import type { Loaded } from "@/data/load"
 import type { Item } from "@/data/plan"
 import type { PullRequest, PullsFile } from "@/data/pulls"
@@ -10,6 +10,7 @@ import { indexItems, type ItemIndex } from "@/model/details"
 import { jumpTo } from "@/model/jump"
 import { groupPulls, reasonText, warningText } from "@/model/pulls"
 import { Note } from "@/shell/Note"
+import { ProjectMark } from "./ProjectMark"
 
 const LINK = "rounded-lg outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
 
@@ -104,9 +105,12 @@ function Row({ pull, index, groups, now }: { pull: PullRequest } & Context) {
                   <a
                     href={hrefOf(jumpTo(item, groups, { page: "pulls" }))}
                     title={item.title}
-                    className={`${LINK} flex min-h-10 items-center border px-2.5 text-xs hover:bg-muted/60`}
+                    className={`${LINK} flex min-h-10 items-center gap-1.5 border px-2.5 text-xs hover:bg-muted/60`}
                   >
-                    <span className="truncate font-mono">{item.id}</span>
+                    <ProjectMark project={item.project} />
+                    <span className="truncate">
+                      {projectName(groups, item.project)} · <span className="font-mono">{item.id}</span>
+                    </span>
                   </a>
                 ) : (
                   <span className="flex min-h-10 items-center rounded-lg border border-dashed px-2.5 text-xs [overflow-wrap:anywhere]">{key}</span>

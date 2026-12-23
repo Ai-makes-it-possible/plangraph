@@ -140,13 +140,16 @@ export function useAnswers(owner: Owner, learn: (key: string, question: Raw) => 
     put(slot(key)!, { ...draft, base: seq, request: null, unsure: false })
     mark(live(key), null)
   }
-  // What the last reading says of an item wins over an older conflict.
+  // A draft aims at the row that the last reading cannot read, and such a reading ends an older conflict. A
+  // request whose outcome is open, or that is under way, stays as it was sent.
   useEffect(() => {
     for (const [key, seq] of owner.state?.unreadable ?? []) {
       const draft = draftOf(key)
-      if (draft && held.current.statuses.get(live(key))?.kind === "conflict") replacesUnreadable(key, draft, seq)
+      if (!draft || draft.unsure || held.current.busy.has(live(key))) continue
+      const conflict = held.current.statuses.get(live(key))?.kind === "conflict"
+      if (conflict || (draft.request?.replaces ?? draft.base) !== seq) replacesUnreadable(key, draft, seq)
     }
-  }, [owner.state, kept.statuses])
+  }, [owner.state, kept.drafts, kept.statuses])
 
   const send = async (key: string, page?: Sent) => {
     const own = slot(key)
@@ -182,7 +185,8 @@ export function useAnswers(owner: Owner, learn: (key: string, question: Raw) => 
         const value = raw(held.value)
         const newer = { options: strings(value.options), labels: strings(value.labels), text: String(value.text ?? ""), login, at, seq, to, delivery, itemChanged }
         service.note((state) => noteAnswer(state, key, newer))
-        put(own, { ...sent, unsure: false })
+        // After a 409 only a press sends the draft again, also after a reload.
+        put(own, { ...sent, request: null, unsure: false })
         return mark(now, { kind: "conflict" })
       }
       put(own, { ...draft, base: held?.seq ?? draft.base, request: null, unsure: false })
