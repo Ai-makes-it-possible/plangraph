@@ -99,7 +99,7 @@ export function App() {
   const searched = useMemo(() => plan?.items.filter((i) => !groups.projects.get(i.project)?.hidden) ?? NO_ITEMS, [plan, groups])
   const now = useNow(60_000, plan)
   const colours = useMemo(() => projectColours(plan?.items ?? NO_ITEMS), [plan])
-  const view = useState<QuestionsView>({ project: null })
+  const view = useState<QuestionsView>({ project: null, show: "all" })
   const order = owner.state?.order ?? null
   const saved = useMemo(() => (owner.state ? savedKeys(owner.state) : undefined), [owner.state])
   const questions = useMemo(

@@ -6,15 +6,33 @@ import { chosenWords, savedKeys } from "@/data/owner"
 import type { Owner } from "@/data/useOwner"
 import { changeNote, cut, plural, UNREADABLE } from "@/lib/format"
 import { hrefOf } from "@/lib/route"
-import { isClosed } from "@/model/counts"
+import { isClosed, isTask } from "@/model/counts"
 import { checked, projectOf, sections, unanswered, type Question } from "@/model/questions"
 import { ProjectFilter } from "./ProjectFilter"
 import { ProjectMark, useColour } from "./ProjectMark"
 import { age, Checked, Deadline } from "./questionWords"
+import { NO_GUIDE } from "./TaskGuide"
 
 export interface QuestionsView {
   /** The one project that is shown; null for all. */
   project: string | null
+  show: "all" | "questions" | "tasks"
+}
+
+const SHOWS = [
+  ["all", "All"],
+  ["questions", "Questions"],
+  ["tasks", "Tasks"],
+] as const
+const shows = (show: QuestionsView["show"], question: Question) => show === "all" || isTask(question.item) === (show === "tasks")
+
+/** "2 questions wait for your answer", with the tasks named where there are some. */
+function waitingWords(waiting: Question[]) {
+  const tasks = waiting.filter((q) => isTask(q.item)).length
+  const questions = waiting.length - tasks
+  if (!tasks) return `${plural(questions, "question waits", "questions wait")} for your answer`
+  if (!questions) return `${plural(tasks, "task waits", "tasks wait")} for you`
+  return `${plural(questions, "question")} and ${plural(tasks, "task")} wait for you`
 }
 
 const projectIn = (key: string) => key.slice(0, key.indexOf(":"))
@@ -32,12 +50,14 @@ interface Props {
 export function QuestionsPage({ questions, groups, owner, now, cameFrom, view: [view, setView] }: Props) {
   const all = sections(questions, owner.state ? savedKeys(owner.state) : undefined)
   const listed = [...[...all.waiting, ...all.answered, ...all.later].map((q) => q.item.project), ...all.gone.map(projectIn)]
-  const counts = new Map(listed.map((name) => [name, all.waiting.filter((q) => q.item.project === name).length]))
+  const counts = new Map(listed.map((name) => [name, all.waiting.filter((q) => q.item.project === name && shows(view.show, q)).length]))
   const project = view.project !== null && counts.has(view.project) ? view.project : null
   const of = (name: string) => project === null || project === name
-  const narrowed = (found: Question[]) => found.filter((q) => of(q.item.project))
+  const narrowed = (found: Question[]) => found.filter((q) => of(q.item.project) && shows(view.show, q))
+  const inProject = all.waiting.filter((q) => of(q.item.project))
   const [waiting, answered, later] = [narrowed(all.waiting), narrowed(all.answered), narrowed(all.later)]
-  const gone = all.gone.filter((key) => of(projectIn(key)))
+  // What the plan no longer holds cannot be told to be a question or a task.
+  const gone = view.show === "all" ? all.gone.filter((key) => of(projectIn(key))) : []
   const [unfolded, setUnfolded] = useState(() => later.some((q) => q.item.key === cameFrom.current))
   useEffect(() => {
     if (cameFrom.current === null) return
@@ -64,12 +84,19 @@ export function QuestionsPage({ questions, groups, owner, now, cameFrom, view: [
           <p className="mt-1 text-sm text-muted-foreground">Nothing waits for your answer.</p>
         ) : owner.state?.canWrite ? (
           <p data-testid="waiting-count" className="mt-1 text-sm text-muted-foreground">
-            {plural(all.waiting.length, "question waits", "questions wait")} for your answer
+            {waitingWords(all.waiting)}
           </p>
         ) : (
           <p className="mt-1 text-sm text-muted-foreground">It is not known which questions are answered.</p>
         )}
       </header>
+      <div role="group" aria-label="Show" className="flex flex-wrap gap-2">
+        {SHOWS.map(([show, label]) => (
+          <Button key={show} variant={view.show === show ? "default" : "outline"} className="h-10" aria-pressed={view.show === show} onClick={() => setView({ ...view, show })}>
+            {label} <span className="tabular-nums">{inProject.filter((q) => shows(show, q)).length}</span>
+          </Button>
+        ))}
+      </div>
       <ProjectFilter counts={counts} groups={groups} chosen={project} choose={(chosen) => setView({ ...view, project: chosen })} />
       {list("Waiting for your answer", waiting)}
       {answered.length + gone.length > 0 && (
@@ -174,7 +201,7 @@ function Row({ question, groups, now, otherwise, line }: RowProps) {
         <span className="font-medium [overflow-wrap:anywhere]">{item.title || item.id}</span>
         <span className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
           <ProjectName project={item.project} name={projectOf(question, groups)} />
-          {item.wait === "task" && <span>a task for you</span>}
+          {isTask(item) && <span>a task for you</span>}
           {blocked.length > 0 && <span>Blocks {plural(blocked.length, "item")}</span>}
           <span>{age(item.createdAt, now)}</span>
           <Deadline day={item.choices?.deadline ?? null} now={now} />
@@ -183,6 +210,11 @@ function Row({ question, groups, now, otherwise, line }: RowProps) {
         {!blocked.length && !isClosed(item) && item.choices?.blocks && (
           <span data-testid="holds" className="text-sm [overflow-wrap:anywhere]">
             It holds up: {cut(item.choices.blocks)}
+          </span>
+        )}
+        {question.guide && !question.guide.steps && !isClosed(item) && (
+          <span data-testid="no-guide" className="text-sm">
+            {NO_GUIDE}
           </span>
         )}
         {otherwise && (

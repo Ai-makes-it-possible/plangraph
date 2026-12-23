@@ -1,9 +1,10 @@
 import { projectName, type GroupsFile } from "@/data/groups"
 import type { Item } from "@/data/plan"
 import { instant, plural, SKEW_S } from "@/lib/format"
-import { isClosed, isOwners, isRule, waitsForOwner } from "./counts"
+import { hasOptions, isClosed, isOwners, isRule, isTask, waitsForOwner } from "./counts"
 import { decisionParts, type DecisionParts, type Live } from "./decisionParts"
-import { dependenciesOf, indexItems, type ItemIndex } from "./details"
+import { indexItems, type ItemIndex } from "./details"
+import { readGuide, type Guide } from "./guide"
 import { namedRefs, parseRef, type Ref } from "./refs"
 
 /** An item as a question to the owner. */
@@ -19,6 +20,8 @@ export interface Question {
   unsaid: string[]
   /** Why it is not asked yet; null when it is asked or not the owner's. */
   later: string | null
+  /** The text of a task as a guide; null for a question. */
+  guide: Guide | null
 }
 
 /** The same rule as in the service, so that no form is shown whose answer it would refuse. */
@@ -80,8 +83,9 @@ function unsaidBy(item: Item, parts: DecisionParts, refs: Ref[], now: number): s
 }
 
 function laterReason(item: Item, index: ItemIndex): string {
-  const open = dependenciesOf(item, index).find((d) => d.item && !isClosed(d.item) && !isRule(d.item))?.item
-  return open ? `Waits for ${open.title || open.id}` : "Not asked yet"
+  const open = item.waitsOn === null ? undefined : index.byKey.get(item.waitsOn)
+  if (open) return `Waits for ${open.title || open.id}`
+  return isTask(item) && item.state === "in_review" ? "In review" : "Not asked yet"
 }
 
 export function describeQuestion(item: Item, index: ItemIndex, now: number): Question {
@@ -96,7 +100,9 @@ export function describeQuestion(item: Item, index: ItemIndex, now: number): Que
     blocked: blockedBy(item, index),
     refs,
     multiple: item.choices?.multiple ?? parts.several,
-    unsaid: waitsForOwner(item) ? unsaidBy(item, parts, refs, now) : [],
+    // What is only to be done has nothing to choose from that could lack a part.
+    unsaid: waitsForOwner(item) && hasOptions(item) ? unsaidBy(item, parts, refs, now) : [],
+    guide: isTask(item) ? readGuide(parts.body) : null,
     later: isOwners(item) && !waitsForOwner(item) ? laterReason(item, index) : null,
   }
 }

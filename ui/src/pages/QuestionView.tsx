@@ -15,6 +15,7 @@ import { AnswerForm } from "./AnswerForm"
 import { ProjectMark } from "./ProjectMark"
 import { age, Checked, Deadline } from "./questionWords"
 import { References } from "./References"
+import { GuideSummary, GuideText, NO_GUIDE } from "./TaskGuide"
 
 const IMPORTANT = 3
 const LINK = "rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
@@ -30,7 +31,7 @@ interface Props {
 }
 
 export function QuestionView({ question, index, plan, groups, owner, answers, now }: Props) {
-  const { item, parts, blocked, unsaid } = question
+  const { item, parts, blocked, unsaid, guide } = question
   const here = { page: "questions", key: item.key } as const
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => heading.current?.focus(), [])
@@ -44,7 +45,7 @@ export function QuestionView({ question, index, plan, groups, owner, answers, no
   const removed = !parts.body && !!changed?.hadText
   const check = checked(parts.live, now)
   const holds = isClosed(item) ? null : item.choices?.blocks
-  const text = textParts(parts.body)
+  const text = guide ? <GuideText guide={guide} /> : <Text parts={textParts(parts.body)} />
   const answer = owner.state?.answers.get(item.key)
   // It is read before a choice; folded once it needs no answer, and where a change of it is to be shown.
   const upfront = !!parts.body && waitsForOwner(item) && answer?.itemChanged !== false && !changed?.differed
@@ -96,9 +97,20 @@ export function QuestionView({ question, index, plan, groups, owner, answers, no
         </section>
       )}
 
+      {guide && !isClosed(item) && (
+        <>
+          <GuideSummary guide={guide} />
+          {!guide.steps && (
+            <p data-testid="no-guide" className="text-sm font-medium">
+              {NO_GUIDE}
+            </p>
+          )}
+        </>
+      )}
+
       {upfront && (
         <section data-testid="question-text" className="flex flex-col gap-2">
-          <Text parts={text} />
+          {text}
         </section>
       )}
 
@@ -115,7 +127,7 @@ export function QuestionView({ question, index, plan, groups, owner, answers, no
             Full description
           </summary>
           <div className="mt-2 flex flex-col gap-2">
-            {parts.body ? <Text parts={text} /> : <p className="text-sm">The description was removed.</p>}
+            {parts.body ? text : <p className="text-sm">The description was removed.</p>}
           </div>
         </details>
       )}
