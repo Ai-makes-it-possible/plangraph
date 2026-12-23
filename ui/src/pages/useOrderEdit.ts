@@ -52,12 +52,14 @@ export function useOrderEdit(owner: Owner) {
     return () => hold(false)
   }, [editing, hold])
 
-  // What the last reading says of the order wins over an older conflict.
+  // A draft aims at the order that the last reading cannot read, and such a reading ends an older conflict. A
+  // request whose outcome is open, or that is under way, stays as it was sent.
   const order = owner.state?.order
   useEffect(() => {
-    if (status?.kind !== "conflict" || !order?.unreadable) return
-    update(n, { draft: { ...draft!, base: order.seq, request: null, unsure: false }, status: null })
-  }, [order, status])
+    if (!order?.unreadable || !draft || draft.unsure || busy) return
+    if (status?.kind !== "conflict" && (draft.request?.replaces ?? draft.base) === order.seq) return
+    update(n, { draft: { ...draft, base: order.seq, request: null, unsure: false }, status: null })
+  }, [order, draft, status, busy])
 
   /** Changes the work of viewer `of`, and of no later one. */
   const update = (of: number, change: Partial<Work>) => setWork((old) => (old.n === of ? { ...old, ...change } : old))

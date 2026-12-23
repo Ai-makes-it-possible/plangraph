@@ -35,7 +35,7 @@ describe("T1: the questions", () => {
     const found = sections(list([
       item("Q", "open", ready),
       item("LANE", "claimed", { waits_on_operator: true, choices }),
-      item("TASK", "in_review", { waits_on_operator: true, choices, kind: "operator_task" }),
+      item("TASK", "in_review", { waits_on_operator: true, choices, kind: "operator_task", description: "1. Turn the key." }),
       item("BARE", "open", { waits_on_operator: true }),
       item("DONE", "done", ready),
       item("DROPPED", "cancelled", ready),
@@ -44,6 +44,21 @@ describe("T1: the questions", () => {
     ]), undefined)
     expect(found.waiting.map((q) => q.item.id).sort()).toEqual(["LANE", "Q", "TASK"])
     expect(found.later.map((q) => q.item.id).sort()).toEqual(["BARE", "RECORD"])
+  })
+
+  test("a task without steps that waits for nothing stands apart from what waits", () => {
+    const task = { waits_on_operator: true, kind: "operator_task" }
+    const found = sections(list([
+      item("GUIDED", "open", { ...task, description: "1. Turn the key." }),
+      item("BARE", "open", task),
+      item("PICK", "claimed", { ...task, choices, description: "Turn the key." }),
+      item("HELD", "open", task, ["OTHER"]),
+      item("SAID", "open", task),
+      item("Q", "open", ready),
+      item("OTHER", "open"),
+    ]), new Map([["alpha:SAID", {} as Answer]]))
+    const ids = (questions: ReturnType<typeof list>) => questions.map((q) => q.item.id).sort()
+    expect([ids(found.waiting), ids(found.unguided), ids(found.later), ids(found.answered)]).toEqual([["GUIDED", "Q"], ["BARE", "PICK"], ["HELD"], ["SAID"]])
   })
 
   test("blocked items count once, through gates and goals and around a circle, never past a closed one", () => {
@@ -355,6 +370,13 @@ describe("what the owner has answered", () => {
     expect(found.answered.map((q) => q.item.id).sort()).toEqual(["DONE", "DROPPED", "OPEN", "OTHERS"])
     expect(found.gone).toEqual(["alpha:GONE"])
     expect([...found.waiting, ...found.later]).toEqual([])
+  })
+
+  test("is no rule, whatever is saved for it", () => {
+    const rules = [item("RULE-1", "open", { kind: "decision" })]
+    const saved = new Map([["alpha:RULE-1", {}]])
+    const found = sections(questionsOf(read(rules), NOW, [], saved), saved)
+    expect([found.answered, found.gone, found.waiting, found.unguided, found.later]).toEqual([[], [], [], [], []])
   })
 
   test("a done item is not said to block anything", () => {
