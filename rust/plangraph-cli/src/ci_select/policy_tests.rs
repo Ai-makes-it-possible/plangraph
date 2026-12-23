@@ -55,6 +55,7 @@ fn ci_select_selection_golden() {
             path.as_str(),
             "deploy/omniroute/clients/models.md"
                 | "deploy/omniroute/README.md" // The central gateway cutover test reads this guide.
+                | "deploy/README.md" // The render file hygiene test reads this guide.
                 | "docs/specs/TRAIN-SELECTION-MODEL.tree.tsv"
                 | "AGENTS.md"
                 | "skills/fleet-handoff/SKILL.md"
