@@ -379,6 +379,43 @@ the commit SHA, trailer name and unknown key. Locally, point
 new-code policy also runs the membership check when an inventory is configured.
 `PLANGRAPH_KEEPER_KEYS` accepts a configured list with one full key per line.
 
+### Done-point proofs
+
+A commit with `Plan-Item: <key>` claims that every point of the item's done text holds. The pull
+request carries one file per such item, `done.d/<ID>.toml`, where `<ID>` is the key without the
+project:
+
+```toml
+item = "demo:EXAMPLE"
+
+[[point]]
+text = "By test: a bad head is refused"
+state = "proved"
+proof = "tests/check.rs::refuses_a_bad_head"
+
+[[point]]
+text = "Live: the first ten merges stay clean"
+state = "live"
+proof = "the open items after the next ten merges"
+```
+
+`pg-policy --done-proofs-draft KEY` prints the file with every point of the done text, word for
+word, marked `missing`. A point is one sentence or one part between semicolons, outside brackets
+and code spans. Each point is `proved` (the proof is `path::test_or_function`, which must exist in
+the head), `live` (the proof is the one fact to read after the rollout) or `missing`.
+
+`pg-policy --done-proofs BASE HEAD` refuses `Plan-Item` when the file is absent, a point has no
+entry or is `missing`, a named path or test does not exist, or an entry no longer matches the done
+text. The item then lands with `Plan-Item-Part`, which needs no file. The commit gate runs the
+same check through `--plan-item-trailers`, and so does the local new-code policy. Both review
+routes put the proof files of the range into the reviewer's question.
+
+The done text comes from the Keeper snapshot that `PLANGRAPH_KEEPER_SNAPSHOT` names, else from
+the published `~/.local/share/plangraph/plan.snapshot.json`; no network is used. An item that no
+snapshot holds gets a warning and no refusal, as does a run without a snapshot. Closed items are
+not checked. Only commits dated from 2026-12-25 UTC are checked (`REQUIRED_SINCE` in
+`rust/pg-policy/src/done_proofs.rs`).
+
 ## Job display names and redundancy audit
 
 Job ids in `tests.yml` stay fixed (`needs`, `tools/ci_select.py` outputs and `tools/dell_ci_jobs.py` use them). The `name:` of each job is what a pull request lists and what the check-run API reports; `ci-gate` keeps its name because branch protection uses that context. `tests/test_ci_job_names.py` fails when a job has no display name, two jobs share one, or `tools/merge_batch_land.py` (`JOB_DISPLAY`, `SHARD_DISPLAY`) disagrees with the workflow. Shard numbers in the names count from 1.

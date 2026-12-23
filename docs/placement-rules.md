@@ -80,6 +80,8 @@ placement reason identifies that check without reporting remote candidates
 for a checkout that stays on its owner.
 A native writer completing on a host with an active feeder timer requests an
 immediate feeder tick so queued work can refill the freed capacity.
+The review question of a native writer's head also carries the
+[done-point proof](ci-gate.md#done-point-proofs) files of its range.
 
 The overflow config's `local_min_available_mb` defaults to **4096** and
 `local_max_swap_used_pct` to **90**. Local fallback refuses below the minimum

@@ -11,12 +11,14 @@ mod frozen_apply;
 #[cfg(test)]
 pub(super) mod frozen_apply_tests;
 pub(super) mod named_close;
+pub(super) mod part_note;
 mod part_reconcile;
 mod reconcile;
 #[cfg(test)]
 pub(super) mod reconcile_tests;
 mod release;
 pub(super) mod request_rss;
+pub(super) mod review_return;
 mod spec_prerequisites;
 mod trace;
 

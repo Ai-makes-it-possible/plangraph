@@ -617,6 +617,21 @@ records after seven days and preserve usable samples alongside unreadable rows.
 The `run.priority` oversight check lists processes of running runs above agent priority
 ([run priority](operations/run-priority.md)).
 
+### Items in review
+
+The `item.review` oversight check reads the items in review every ten minutes on
+the keeper host, whichever way they entered that state. For a lane with a commit
+of its current epoch and a review tier other than `none`, it starts
+`plangraph review` once per head, in its own user unit, in the repository that
+`keeper.json` registers for the project. It starts at most six reviews in one
+pass. A lane goes back to open when it has no commit evidence, or when 30 minutes
+pass without a running or finished review for its head. The `review_return`
+Keeper verb (roles router and system) writes `Back to open: <reason>` into the
+note and releases the claim, and the check raises one finding to the attended
+implementer. One pass returns at most ten items. Questions, operator tasks and
+goals are left alone. When run records cannot be read, the check starts and
+returns nothing and reports that it is blind.
+
 The scheduled oversight observer runs independently of the Keeper service
 check. Friction sources have independent deadlines and an unreadable source
 adds a blind report alongside the available evidence. A missing tracking

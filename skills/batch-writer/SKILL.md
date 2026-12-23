@@ -50,7 +50,7 @@ section's pre-work reading without fetching keeper data.
    summary line it prints, not only the last. Leave out `--head`: with it the selector
    sees only commits, so staged, unstaged and new files are not checked.
 5. One commit per item. Put all trailers in one final paragraph exactly as given. Never push after a single item commit.
-   Use `Plan-Item` for each item key fixed and `Plan-Item-Part` to cite an item in preparatory or adjacent work.
+   Use `Plan-Item` for each item key fixed (its `done.d/<ID>.toml` names the proof of every done point: `pg-policy --done-proofs-draft <key>`) and `Plan-Item-Part` to cite an item in preparatory or adjacent work.
 6. If an item still fails after two attempts, discard its uncommitted edits with
    `git restore` and remove its new files. Write `SKIPPED <key> <reason>` and move on.
    Skip dependent items and continue the batch.

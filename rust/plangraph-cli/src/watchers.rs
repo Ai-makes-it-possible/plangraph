@@ -52,7 +52,7 @@ const MANAGER_VARS: [&str; 12] = [
 
 /// Names of the caller's environment a detached unit inherits: the whole login environment
 /// (PATH with ~/.local/bin, HOME, XDG and opencode config vars), minus what the manager sets.
-fn passthrough_names(vars: impl Iterator<Item = std::ffi::OsString>) -> Vec<String> {
+pub(crate) fn passthrough_names(vars: impl Iterator<Item = std::ffi::OsString>) -> Vec<String> {
     let mut names: Vec<String> = vars
         .filter_map(|name| name.into_string().ok())
         .filter(|name| {

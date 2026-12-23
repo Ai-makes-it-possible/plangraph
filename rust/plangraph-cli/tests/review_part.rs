@@ -486,3 +486,44 @@ fn review_part_passes_every_key_and_the_resolved_head() {
         assert!(rows.is_empty(), "{rows:?}");
     }
 }
+
+/// The reviewer's question carries the done-point proof files that the range changes.
+#[test]
+fn review_question_shows_the_done_point_proofs_of_the_range() {
+    let (tmp, work, _bare, base) = init_repo_with_origin();
+    small_item(&work, "gemini");
+    fs::create_dir(work.join("done.d")).unwrap();
+    let proofs = "item = \"demo:A\"\n[[point]]\ntext = \"the refusal names the point\"\n";
+    fs::write(work.join("done.d/A.toml"), proofs).unwrap();
+    git(&work, &["add", "done.d"]);
+    git(&work, &["commit", "-m", "proofs\n\nWriter: gemini fixture"]);
+    let state = tmp.path().join("state-1");
+    let log = tmp.path().join("spawner-1.jsonl");
+    let mock = write_mock_spawner(tmp.path(), &state, &log, "fenced_pass");
+    let seen = tmp.path().join("prompts");
+    let wrapper = tmp.path().join("keep-prompt.sh");
+    let script = format!(
+        "#!/bin/sh\nprevious=\nfor a in \"$@\"; do\n  [ \"$previous\" = --prompt-file ] && cat \"${{a#@}}\" >> '{}'\n  previous=$a\ndone\nexec '{}' \"$@\"\n",
+        seen.display(),
+        mock.display()
+    );
+    pg_worker_core::executable_test_support::write_executable(&wrapper, script);
+    let (out, _) = review(
+        tmp.path(),
+        &work,
+        &base,
+        "fenced_pass",
+        &keys(&["demo:A"]),
+        1,
+        (&[], Some(&wrapper)),
+    );
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    let prompt = fs::read_to_string(&seen).unwrap();
+    for part in [
+        "Done-point proofs",
+        "done.d/A.toml",
+        "the refusal names the point",
+    ] {
+        assert!(prompt.contains(part), "missing {part:?} in {prompt}");
+    }
+}

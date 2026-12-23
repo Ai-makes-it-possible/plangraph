@@ -1,0 +1,21 @@
+item = "plangraph:MERGE-CLOSE-DELIVERY-EVIDENCE-PER-ITEM"
+
+[[point]]
+text = "Rust tests, red first: a mixed PR with 6 spec-only keys and 7 code keys (the #1505 shape) closes only the 7"
+state = "proved"
+proof = "rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/delivery.rs::exercise_spec_only_landings"
+
+[[point]]
+text = "a merge-of-main commit inside the PR never counts as an item's code"
+state = "proved"
+proof = "rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/delivery.rs::exercise_spec_only_landings"
+
+[[point]]
+text = "a single-item code PR still closes"
+state = "proved"
+proof = "rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/delivery.rs::exercise_spec_only_landings"
+
+[[point]]
+text = "Live: after deploy and the timers' resume, no key closes without a non-spec file under its own Plan-Item commits"
+state = "live"
+proof = "the changed files of the commits of every key the close pass closes after the resume"

@@ -343,6 +343,9 @@ impl Host {
         let mut inventory = String::new();
         pg_spawnd::batch_writer_brief::include_required_tests(&mut inventory, &required_tests)?;
         prompt.push_str(&inventory);
+        prompt.push_str(&pg_worker_core::done_proofs::review_section(
+            &self.cwd, base, head,
+        )?);
         let messages = self.git(&[
             "log",
             "--reverse",

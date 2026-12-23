@@ -18,4 +18,7 @@ The full show response includes the persisted `note` field, including a recorded
 
 A commit that delivers an item uses `Plan-Item`. A preparatory contribution uses
 `Plan-Item-Part`. Keeper records a landed part in the item note and preserves the
-item's lifecycle state.
+item's lifecycle state. When the merge holds the item's
+[done-point proof file](ci-gate.md#done-point-proofs), the note also gets one line
+`Missing after PR #<n>: <point>` for each point that the file marks `missing`, so
+the open item names its rest.
