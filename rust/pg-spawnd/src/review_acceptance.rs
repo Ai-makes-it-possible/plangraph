@@ -127,6 +127,7 @@ fn terminal(record: &Value) -> Option<(&str, Terminal<'_>)> {
     let head = projected["head"]
         .as_str()
         .or_else(|| record["head_sha"].as_str())
+        .or_else(|| record["request"]["verdict_binding"]["head"].as_str())
         .filter(|head| valid_sha(head));
     Some((
         id,

@@ -24,6 +24,7 @@ mod errors;
 mod evidence;
 mod evidence_row;
 mod fleet_snapshot;
+mod gateway_finish;
 mod gateway_witness;
 mod gitconfig_guard;
 #[cfg(target_os = "linux")]
@@ -116,6 +117,7 @@ mod run_query_cli;
 mod runs;
 mod seat_admission;
 mod seat_fallback;
+mod seat_verdict_record;
 mod serve;
 mod serve_options;
 mod settings_web;

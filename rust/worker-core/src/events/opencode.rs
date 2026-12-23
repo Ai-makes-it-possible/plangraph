@@ -9,6 +9,30 @@ mod fixtures;
 #[cfg(test)]
 mod tests;
 
+/// The finish reason of the last step of a closed event log. A step that started after it,
+/// or a frame the log no longer holds whole, leaves no reason.
+pub fn last_step_reason(log: &str) -> Option<String> {
+    let mut reason = None;
+    for line in log.lines().map(str::trim) {
+        let frame = event_object(line.as_bytes());
+        match frame
+            .as_ref()
+            .map(|frame| (frame["type"].as_str(), &frame["part"]))
+        {
+            Some((Some("step_start"), part)) if part.is_object() => reason = None,
+            Some((Some("step_finish"), part)) if part.is_object() => {
+                reason = part["reason"].as_str().map(str::to_owned);
+            }
+            None if line.starts_with(r#"{"type":"step_"#) || line == WITHHELD => reason = None,
+            _ => {}
+        }
+    }
+    reason
+}
+
+/// What the live log holds in place of a line it could not keep.
+const WITHHELD: &str = "[autoos:overlong line withheld]";
+
 #[derive(Debug)]
 pub struct OpencodeParser {
     framer: Framer,

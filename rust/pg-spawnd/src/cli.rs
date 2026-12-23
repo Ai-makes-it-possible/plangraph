@@ -364,6 +364,9 @@ pub(crate) fn execute(
         writeln!(out, "{USAGE}").map_err(|e| e.to_string())?;
         return Ok(());
     }
+    if verb.as_deref() == Some("gateway-finish") && rest.is_empty() {
+        return crate::gateway_finish::execute(std::io::stdin().lock(), out);
+    }
     if verb.as_deref() == Some("review-effort-record") {
         match rest.as_slice() {
             [] => return crate::review_part_cli::effort_record(out, false),

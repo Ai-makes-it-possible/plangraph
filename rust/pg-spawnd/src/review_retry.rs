@@ -654,6 +654,7 @@ fn clear_terminal_review(record: &mut RunRecord) {
         "findings",
         "test_gaming",
         "finish_reason",
+        "finish_reason_source",
         "completion",
         "review_binding_error",
         "review_status",
@@ -675,7 +676,7 @@ fn clear_terminal_review(record: &mut RunRecord) {
 }
 
 mod witness;
-pub(crate) use witness::witness;
+pub(crate) use witness::{admitted_stream, witness};
 
 #[cfg(test)]
 #[path = "review_retry_tests.rs"]

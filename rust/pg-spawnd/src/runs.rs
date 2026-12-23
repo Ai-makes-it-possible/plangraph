@@ -333,6 +333,17 @@ impl Runs {
         crate::records::annotate_item(&mut base, &args["card"], &mut events);
         if role == "review" && !dry {
             crate::checked_run_result::admit(&mut base, &args["card"], &pre_isolate_cwd);
+            let repo = diff_repository(&args["card"]["diff_ref"], &pre_isolate_cwd);
+            let card = &args["card"];
+            if let Err(why) =
+                crate::seat_verdict_record::admit(state, run_id, &mut base, card, &repo)
+            {
+                base["events"] = json!(events);
+                base["reason"] = json!("seat_admission_refused");
+                base["error"] = json!(why);
+                base["exit_code"] = json!(2);
+                return Ok(create(state, run_id, host, base, Status::Refused)?.to_value());
+            }
         }
         if plan["effort"].is_object() {
             base["attempt_capture"] = json!(1);
@@ -729,6 +740,7 @@ pub(crate) fn finish_with_allowlist(
             "served_witness_reason",
             "served_model_mismatch",
             "finish_reason",
+            "finish_reason_source",
         ] {
             completion[key] = record.get(key).cloned().unwrap_or(Value::Null);
         }

@@ -1,5 +1,7 @@
 //! Bind an OpenCode attempt to the operator's gateway and read its response-side identity.
+use crate::gateway_finish::settle;
 use crate::launch::LaunchSpec;
+use pg_worker_core::events::opencode::last_step_reason;
 use pg_worker_core::run::record::RunRecord;
 use serde_json::{json, Map, Value};
 use std::{collections::BTreeSet, time::Duration};
@@ -202,6 +204,7 @@ fn tag_headers(block: &mut Map<String, Value>, tag: &str) -> Result<(), &'static
 }
 
 use rows::{finish_from_log, latest_tagged_row, normalized_model, served_model};
+pub(crate) use rows::{finish_reason as row_finish, succeeded};
 
 impl Attempt {
     /// Allow three bounded reads for transport hiccups and late terminal call-log rows.
@@ -273,8 +276,15 @@ impl Attempt {
             }
             _ => self.observe(),
         };
+        // The gateway may hold no contents of calls; the run's own last step then names the end.
+        let result = result.and_then(|served| {
+            let step =
+                crate::review_retry::admitted_stream(record).and_then(|log| last_step_reason(&log));
+            let finish = settle(served.finish.as_deref(), step.as_deref())?;
+            Ok((served, finish))
+        });
         match result {
-            Ok(served) => {
+            Ok((served, finish)) => {
                 record.set("served_model", json!(served.model));
                 record.set("served_family", leg["family"].clone());
                 record.set("witness_kind", json!(WITNESS_KIND));
@@ -283,7 +293,9 @@ impl Attempt {
                     json!("gateway call log (sessionTag) response-side model"),
                 );
                 record.set("served_model_mismatch", json!(false));
-                record.set("finish_reason", json!(served.finish));
+                let (reason, source) = finish.unzip();
+                record.set("finish_reason", json!(reason));
+                record.set("finish_reason_source", json!(source));
             }
             Err(reason) => {
                 record.set("served_model", json!("unwitnessed"));

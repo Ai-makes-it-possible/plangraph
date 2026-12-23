@@ -258,6 +258,19 @@ preserves any prior observation. A successful row for the bound session
 must establish the admitted model. When its latest row is a failed call,
 the attempt remains unwitnessed.
 
+A gateway that stores no contents of calls (D-4018) has no finish reason on its
+row. The `pg-spawnd` witness then takes the reason of the last whole step of the
+same run's event log, and records `finish_reason_source` as `client` (else
+`gateway`), also in `evidence.json`. Only `stop` or `end_turn` can pass. With no
+whole last step there is no finish reason. When the row and the step both name
+one and they differ, the whole witness is refused.
+
+`pg-spawnd gateway-finish` gives the same decision for a row and events sent as
+`{"tag":..,"row":..,"events":[..]}` on standard input. It prints `finish_reason`,
+`finish_reason_source` and, on a conflict, `refused`. The Python spawner does not
+call it yet: it still takes the reason from the row or from the stored response
+body, so a review it runs has none when the gateway stores neither.
+
 The gate counts at most 300 changed lines (`--max-fix-lines`) across the commits
 after the review and outside `--base`. For a two-parent merge, it counts changes
 relative to Git's automatic remerge, so a clean merge of main adds zero lines.

@@ -9,6 +9,9 @@ const JOB: &str = "job-aaaaaaaa";
 const MUSE: &str = "opencode-go/muse-ember-1.1-free";
 const SUBQ: &str = "opencode-go/subq-savant-1.4-free";
 
+#[path = "gateway_finish_record_tests.rs"]
+mod finish_record;
+
 /// Emulate the gateway response to this attempt's actual session-tag query.
 fn matched(url: &Url) -> Result<Value, &'static str> {
     Ok(matching_row(url, MUSE))

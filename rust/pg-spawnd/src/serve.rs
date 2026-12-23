@@ -125,6 +125,7 @@ fn prepare_supervisor(
     cfg.slot_bind = daemon_slot_binding(state, recovery.owns_reconciliation())?;
     let supervisor = Arc::new(Supervisor::new(cfg).map_err(|e| e.to_string())?);
     crate::round_replan_ports::start(state.into(), rss.clone());
+    crate::seat_verdict_record::start(state.into());
     Ok((recovery, supervisor, rss))
 }
 

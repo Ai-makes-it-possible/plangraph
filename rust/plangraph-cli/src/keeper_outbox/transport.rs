@@ -5,6 +5,9 @@ use std::io;
 use std::path::PathBuf;
 use std::time::Duration;
 
+#[path = "seat_verdict.rs"]
+mod seat_verdict;
+
 pub fn run(args: &[String]) -> i32 {
     match execute(args) {
         Ok(value) => {
@@ -23,6 +26,8 @@ fn execute(args: &[String]) -> io::Result<Value> {
         match command.as_str() {
             "part-credit" => return super::part_credit::execute(arguments),
             "part-credit-context" => return super::part_credit::context(arguments),
+            "seat-admit" => return seat_verdict::admit(arguments),
+            "seat-verdict" => return seat_verdict::deliver(arguments),
             _ => {}
         }
     }

@@ -155,3 +155,23 @@ fn receive_time_only() {
         assert_eq!(p.feed(raw.as_bytes(), 42)[0].ts_ms, 42);
     }
 }
+
+/// Only the run's last whole step names how the answer ended.
+#[test]
+fn last_step_reason_needs_a_whole_final_step() {
+    let stop = r#"{"type":"step_finish","part":{"reason":"stop"}}"#;
+    let start = r#"{"type":"step_start","part":{}}"#;
+    let calls = r#"{"type":"step_finish","part":{"reason":"tool-calls"}}"#;
+    let text = |lines: &[&str]| super::last_step_reason(&lines.join("\n"));
+    assert_eq!(
+        text(&[calls, start, stop, "stderr noise", "{"]),
+        Some("stop".into())
+    );
+    assert_eq!(text(&[stop, start]), None);
+    assert_eq!(text(&[stop, "[autoos:overlong line withheld]"]), None);
+    assert_eq!(
+        text(&[stop, r#"{"type":"step_finish","part":[REDACTED]}"#]),
+        None
+    );
+    assert_eq!(text(&[r#"{"type":"step_finish","part":{}}"#]), None);
+}

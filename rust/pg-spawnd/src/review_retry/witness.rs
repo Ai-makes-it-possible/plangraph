@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use std::path::Path;
 
 /// Read the closed log of an admitted attempt rather than reusing its diagnostic tail.
-fn admitted_stream(record: &RunRecord) -> Option<String> {
+pub(crate) fn admitted_stream(record: &RunRecord) -> Option<String> {
     let path = record.path().with_file_name("live.log");
     if record.get("live_log")?.as_str().map(Path::new) != Some(path.as_path()) {
         return None;

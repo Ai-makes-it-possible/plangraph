@@ -70,7 +70,9 @@ pub fn fields(record: &Value) -> Value {
     if record["role"] == "review" {
         out["review_activity"] = json!(active(record));
         if let Some(leg) = serving_leg(record).filter(|_| completed(&record["status"])) {
-            out["review_terminal"] = json!({"leg":leg, "head":record["head_sha"],
+            let admitted = &record["request"]["verdict_binding"]["head"];
+            let head = Some(&record["head_sha"]).filter(|head| !head.is_null());
+            out["review_terminal"] = json!({"leg":leg, "head":head.unwrap_or(admitted),
                 "keeper_bound": !record["request"]["verdict_binding"].is_null()
                     || !record["review_binding_error"].is_null()});
         }

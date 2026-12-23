@@ -1,0 +1,5 @@
+["plangraph keeper-outbox seat-admit"]
+documentation = "docs/operations/spawner-seat-verdicts.md#route-seat-verdicts"
+
+["plangraph keeper-outbox seat-verdict"]
+documentation = "docs/operations/spawner-seat-verdicts.md#route-seat-verdicts"

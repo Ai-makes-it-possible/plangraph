@@ -43,11 +43,15 @@ fn integer(value: &Value) -> Option<i64> {
     value.as_i64().or_else(|| value.as_str()?.parse().ok())
 }
 
+/// Whether a row is a successful call of this exact attempt.
+pub(crate) fn succeeded(row: &Value, tag: &str) -> bool {
+    row["sessionTag"] == tag
+        && integer(&row["status"]).is_some_and(|code| (200..300).contains(&code))
+}
+
 /// Recover model identity from successful rows for this exact attempt.
 pub(super) fn served_model(row: &Value, tag: &str) -> Option<String> {
-    if row["sessionTag"] != tag
-        || !integer(&row["status"]).is_some_and(|code| (200..300).contains(&code))
-    {
+    if !succeeded(row, tag) {
         return None;
     }
     normalized_model(
@@ -87,27 +91,13 @@ fn row_time(row: &Value) -> i64 {
 }
 
 /// Keep the provider's structured stop reason without persisting arbitrary response fields.
-fn finish_reason(row: &Value) -> Option<String> {
+pub(crate) fn finish_reason(row: &Value) -> Option<String> {
     ["finishReason", "finish_reason", "stop_reason"]
         .iter()
         .find_map(|key| {
             row[key]
                 .as_str()
-                .filter(|reason| {
-                    matches!(
-                        *reason,
-                        "stop"
-                            | "end_turn"
-                            | "length"
-                            | "max_tokens"
-                            | "tool-calls"
-                            | "tool_calls"
-                            | "content_filter"
-                            | "refusal"
-                            | "error"
-                            | "stop_sequence"
-                    )
-                })
+                .filter(|reason| crate::gateway_finish::known(reason))
                 .map(str::to_owned)
         })
 }

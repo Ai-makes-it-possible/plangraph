@@ -41,11 +41,11 @@ struct Binding {
 }
 
 #[derive(Clone, Serialize)]
-struct Finding {
-    severity: String,
-    path: String,
-    line: u64,
-    description: String,
+pub(crate) struct Finding {
+    pub(crate) severity: String,
+    pub(crate) path: String,
+    pub(crate) line: u64,
+    pub(crate) description: String,
 }
 
 struct Vote {
@@ -321,6 +321,7 @@ fn vote(
 
 #[path = "review_part_credit_attribution.rs"]
 mod attribution;
+pub(crate) use attribution::finding as cited_finding;
 use attribution::{attribution, is_integration, owners, requests_for};
 
 /// Hash a compact serialization of an ordered record.

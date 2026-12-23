@@ -191,6 +191,7 @@ pub(crate) fn write_review_artifacts_with_allowlist(
         "served_model",
         "requested_model",
         "finish_reason",
+        "finish_reason_source",
         "verdict",
         "test_gaming",
         "correlation_id",

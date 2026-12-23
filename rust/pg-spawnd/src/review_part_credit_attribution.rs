@@ -88,7 +88,7 @@ fn affected<'a>(admission: &'a Admission, index: usize, part: &ReviewPart) -> BT
 }
 
 /// Read an actual path/line citation. Ambiguous multiword prose needs a markup or scope cue.
-fn finding(line: &str, is_scoped_path: impl Fn(&str) -> bool) -> Option<Finding> {
+pub(crate) fn finding(line: &str, is_scoped_path: impl Fn(&str) -> bool) -> Option<Finding> {
     let (severity, payload, explicit) = finding_payload(line)?;
     let (path, line, description) = payload.match_indices(':').find_map(|(offset, _)| {
         let (number, description) = payload[offset + 1..].split_once(char::is_whitespace)?;
