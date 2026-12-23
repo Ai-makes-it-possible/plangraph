@@ -489,6 +489,7 @@ Rust integration tests hold the disposable cluster open until the fixture
 command exits. When `PLANGRAPH_TEST_PG_DSN` names an authorized database,
 missing Python dependencies are errors. Without that setting, tests can skip
 when the local PostgreSQL tools or `psycopg` are unavailable.
+Without nginx the plan page test of `live_page` prints a `SKIP nginx` line; on a GitHub-hosted runner it fails.
 The PostgreSQL shards select Keeper and Spawner integration tests from the
 archive and require the service DSN. The Spawner shard also selects the
 review-checkout lifecycle case and the worker-core work-copy regressions by

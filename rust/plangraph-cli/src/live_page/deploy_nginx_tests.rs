@@ -1,5 +1,7 @@
 use super::{plan_locations, PLAN_NGINX};
+use regex::{Captures, Regex};
 use std::{
+    ffi::OsStr,
     fs,
     io::{Read, Write},
     os::unix::net::UnixStream,
@@ -8,17 +10,21 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Why the test cannot run here, `None` where `program` starts. In CI it must run.
-fn missing(program: &str, ci: bool) -> Option<String> {
+/// The line to print where `program` is missing, `None` where it starts. GitHub's images carry
+/// nginx, so on a runner of theirs a missing one fails.
+fn missing(program: &str, runner: Option<&OsStr>) -> Option<String> {
     let error = Command::new(program).arg("-v").output().err()?;
     assert_eq!(
         error.kind(),
         std::io::ErrorKind::NotFound,
         "{program}: {error}"
     );
-    let reason = format!("{program} is not on PATH");
-    assert!(!ci, "{reason}, and CI must not skip this test");
-    Some(reason)
+    let line = format!("SKIP nginx test: {program} is not on PATH");
+    assert!(
+        runner != Some(OsStr::new("github-hosted")),
+        "{program} is not on PATH, and a GitHub-hosted runner must not skip this test"
+    );
+    Some(line)
 }
 
 /// One nginx process that runs the example from a scratch folder until it is dropped.
@@ -41,19 +47,26 @@ impl Nginx {
     /// Start the example in a server that is open to all, so each location must close itself.
     fn start(dir: &Path) -> Self {
         let root = dir.display();
-        let example = PLAN_NGINX
-            .replace("/srv/plan", &format!("{root}/plan"))
-            .replace("/etc/nginx/plan-page.htpasswd", &format!("{root}/htpasswd"));
+        // Quoted, because the scratch folder may have spaces in its path.
+        let shipped = Regex::new(r"(/srv/plan|/etc/nginx/plan-page\.htpasswd)([^\s;]*)").unwrap();
+        let example = shipped.replace_all(PLAN_NGINX, |path: &Captures| {
+            let own = if &path[1] == "/srv/plan" {
+                "plan"
+            } else {
+                "htpasswd"
+            };
+            format!("\"{root}/{own}{}\"", &path[2])
+        });
         let temp: String = ["client_body", "proxy", "fastcgi", "uwsgi", "scgi"]
-            .map(|name| format!("{name}_temp_path {root}/{name};\n"))
+            .map(|name| format!("{name}_temp_path \"{root}/{name}\";\n"))
             .concat();
         // Without a master process the kill in `drop` leaves no worker behind.
         fs::write(
             dir.join("nginx.conf"),
             format!(
-                "daemon off; master_process off; pid {root}/nginx.pid; error_log stderr;\n\
+                "daemon off; master_process off; pid \"{root}/nginx.pid\"; error_log stderr;\n\
                  events {{}}\nhttp {{\n{temp}access_log off;\nserver {{\n\
-                 listen unix:{root}/http.sock;\nsatisfy any; allow all;\n\
+                 listen \"unix:{root}/http.sock\";\nsatisfy any; allow all;\n\
                  location = {PROBE} {{ try_files /none @old; }}\n{example}\n}}\n}}\n"
             ),
         )
@@ -195,9 +208,9 @@ fn a_real_nginx_asks_for_the_login_in_every_location_of_the_example() {
         );
     }
     assert_eq!(listed.len(), CASES.len(), "a case without a location");
-    if let Some(reason) = missing("nginx", std::env::var_os("CI").is_some()) {
+    if let Some(line) = missing("nginx", std::env::var_os("RUNNER_ENVIRONMENT").as_deref()) {
         // Written past the capture of the test harness, so a passing run shows it.
-        writeln!(std::io::stderr(), "SKIPPED the nginx test: {reason}").unwrap();
+        writeln!(std::io::stderr(), "{line}").unwrap();
         return;
     }
     let dir = tempfile::tempdir().unwrap();
@@ -215,11 +228,15 @@ fn a_real_nginx_asks_for_the_login_in_every_location_of_the_example() {
     ask_every_location(&nginx, true);
 }
 
-/// Only a missing nginx outside CI is a reason to skip.
+/// GitHub's images carry nginx, so only there is a missing one a failure.
 #[test]
-fn a_missing_nginx_skips_outside_ci_and_fails_in_ci() {
+fn a_missing_nginx_fails_only_on_a_github_hosted_runner() {
     let absent = "plangraph-no-such-nginx";
-    assert!(missing(absent, false).unwrap().contains("not on PATH"));
-    assert!(std::panic::catch_unwind(|| missing(absent, true)).is_err());
-    assert_eq!(missing("true", true), None);
+    let on = |runner: &'static str| Some(OsStr::new(runner));
+    for runner in [None, on("self-hosted")] {
+        let line = missing(absent, runner).unwrap();
+        assert!(line.starts_with("SKIP nginx"), "{line}");
+    }
+    assert!(std::panic::catch_unwind(|| missing(absent, on("github-hosted"))).is_err());
+    assert_eq!(missing("true", on("github-hosted")), None);
 }

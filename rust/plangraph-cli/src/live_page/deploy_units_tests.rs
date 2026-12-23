@@ -24,25 +24,40 @@ const PATH_KEYS: [&str; 5] = [
     "ExecStopPost",
 ];
 
-/// Every `(section, key, value)` of a unit file, in file order.
-fn entries(unit: &str) -> Vec<(&str, &str, &str)> {
-    let mut section = "";
+/// The lines as systemd reads them: comment lines dropped, continued lines joined.
+fn lines(text: &str) -> Vec<String> {
     let mut found = Vec::new();
-    for line in unit.lines().map(str::trim) {
-        if line.starts_with('#') || line.starts_with(';') {
+    let mut open = String::new();
+    for line in text.lines().map(str::trim) {
+        if line.starts_with(['#', ';']) {
             continue;
         }
+        if let Some(head) = line.strip_suffix('\\') {
+            open = open + head + " ";
+        } else {
+            found.push(std::mem::take(&mut open) + line);
+        }
+    }
+    found.push(open);
+    found
+}
+
+/// Every `(section, key, value)` of a unit file, in file order.
+fn entries(unit: &str) -> Vec<(String, String, String)> {
+    let mut section = String::new();
+    let mut found = Vec::new();
+    for line in lines(unit) {
         if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
-            section = name;
+            section = name.into();
         } else if let Some((key, value)) = line.split_once('=') {
-            found.push((section, key.trim(), value.trim()));
+            found.push((section.clone(), key.trim().into(), value.trim().into()));
         }
     }
     found
 }
 
 /// All values of one key; systemd adds them up, so a count matters.
-fn values<'a>(unit: &'a str, section: &str, key: &str) -> Vec<&'a str> {
+fn values(unit: &str, section: &str, key: &str) -> Vec<String> {
     entries(unit)
         .into_iter()
         .filter(|entry| entry.0 == section && entry.1 == key)
@@ -53,7 +68,7 @@ fn values<'a>(unit: &'a str, section: &str, key: &str) -> Vec<&'a str> {
 #[test]
 fn the_render_service_is_a_oneshot_that_survives_a_failed_follow_and_check() {
     assert_eq!(values(SERVICE, "Service", "Type"), ["oneshot"]);
-    assert!(!SERVICE.lines().any(|line| line.trim() == "[Install]"));
+    assert!(!lines(SERVICE).iter().any(|line| line == "[Install]"));
     assert_eq!(values(SERVICE, "Service", "ExecStart").len(), 1);
     // ExecStartPost is skipped when ExecStart fails: the check hook must be ExecStopPost.
     assert_eq!(values(SERVICE, "Service", "ExecStartPost"), [""; 0]);
@@ -127,29 +142,48 @@ fn the_shipped_render_files_name_no_host_home_or_token() {
     }
 }
 
-#[test]
-fn the_render_units_use_only_portable_paths() {
-    for (name, unit) in UNITS {
-        for (_, key, value) in entries(unit) {
-            if !PATH_KEYS.contains(&key) {
-                continue;
-            }
-            let mut value = value.trim_start_matches('-');
-            if key == "Environment" {
-                value = value.split_once('=').map_or(value, |pair| pair.1);
-            }
-            for token in shlex::split(value).unwrap_or_else(|| panic!("{name}: {value}")) {
-                if token.starts_with(['/', '%', '$']) {
-                    assert!(
-                        token.starts_with("%h")
-                            || token.starts_with("$PLANGRAPH_")
-                            || ["/bin/bash", "/usr/bin/python3"].contains(&token.as_str()),
-                        "{name} {key} leaks {token}"
-                    );
-                }
+/// Every `key token` of a unit whose path only one host has.
+fn leaks(unit: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    for (_, key, value) in entries(unit) {
+        if !PATH_KEYS.contains(&key.as_str()) {
+            continue;
+        }
+        // `shlex` would end the line at a `#`, which systemd reads as part of the value.
+        let value = value.trim_start_matches('-').replace('#', "_");
+        for token in shlex::split(&value).unwrap_or_else(|| panic!("{key}: {value}")) {
+            // Every assignment of an `Environment=` list names its own value.
+            let token = match token.split_once('=') {
+                Some((_, assigned)) if key == "Environment" => assigned,
+                _ => &token,
+            };
+            let portable = token.starts_with("%h")
+                || token.starts_with("$PLANGRAPH_")
+                || ["/bin/bash", "/usr/bin/python3"].contains(&token);
+            if token.starts_with(['/', '%', '$']) && !portable {
+                found.push(format!("{key} {token}"));
             }
         }
     }
+    found
+}
+
+#[test]
+fn the_render_units_use_only_portable_paths() {
+    for (name, unit) in UNITS {
+        assert_eq!(leaks(unit), [""; 0], "{name}");
+    }
+}
+
+/// A backslash continues a line, and only a line that begins with `#` or `;` is a comment.
+#[test]
+fn a_unit_is_read_as_systemd_reads_it() {
+    let unit = "[Service]\nEnvironment=A=%h/a \\\n# skipped\n  B=/etc/leak PLANGRAPH_X=1\n\
+                ExecStart=%h/bin/x # /etc/after-hash\n";
+    let expected = ["Environment /etc/leak", "ExecStart /etc/after-hash"];
+    assert_eq!(leaks(unit), expected);
+    let environment = values(unit, "Service", "Environment");
+    assert!(environment.len() == 1 && environment[0].ends_with("PLANGRAPH_X=1"));
 }
 
 #[test]
@@ -162,10 +196,10 @@ fn every_variable_of_the_render_units_is_in_the_env_example() {
     let used = Regex::new(r"PLANGRAPH_[A-Z0-9_]+").unwrap();
     for (name, unit) in UNITS {
         for (_, key, value) in entries(unit) {
-            if !PATH_KEYS.contains(&key) {
+            if !PATH_KEYS.contains(&key.as_str()) {
                 continue;
             }
-            for found in used.find_iter(value) {
+            for found in used.find_iter(&value) {
                 let variable = found.as_str();
                 assert!(documented.contains(&variable), "{name} uses {variable}");
             }
@@ -176,12 +210,14 @@ fn every_variable_of_the_render_units_is_in_the_env_example() {
 /// The drop-in and the env example keep the gate state outside the web-served output.
 #[test]
 fn the_render_state_path_is_outside_the_output_folder() {
-    let drop_in: BTreeMap<_, _> = values(LIVE_TREE, "Service", "Environment")
-        .into_iter()
+    let assignments = values(LIVE_TREE, "Service", "Environment");
+    let example = lines(ENV_EXAMPLE);
+    let drop_in: BTreeMap<_, _> = assignments
+        .iter()
         .filter_map(|assignment| assignment.split_once('='))
         .collect();
-    let env: BTreeMap<_, _> = ENV_EXAMPLE
-        .lines()
+    let env: BTreeMap<_, _> = example
+        .iter()
         .filter_map(|line| line.split_once('='))
         .collect();
     for (name, set) in [

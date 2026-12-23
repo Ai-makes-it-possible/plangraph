@@ -218,12 +218,34 @@ impl Location {
     }
 }
 
-/// The configuration without its comment lines.
+/// A line without its comment: a `#` where a word would start, outside quotes.
+fn uncommented(line: &str) -> &str {
+    let (mut quote, mut escaped, mut starts) = (None, false, true);
+    for (at, c) in line.char_indices() {
+        if escaped || c == '\\' {
+            (escaped, starts) = (!escaped, false);
+            continue;
+        }
+        if let Some(open) = quote {
+            quote = (c != open).then_some(open);
+        } else if starts && c == '#' {
+            return &line[..at];
+        } else if starts && QUOTES.contains(&c) {
+            quote = Some(c);
+        }
+        starts = quote.is_none() && (c.is_whitespace() || ";{}".contains(c));
+    }
+    line
+}
+
+/// The configuration without comments, its words one space apart.
 fn nginx_code(config: &str) -> String {
     config
         .lines()
-        .filter(|line| !line.trim_start().starts_with('#'))
-        .map(|line| format!("{line}\n"))
+        .map(|line| {
+            let words: Vec<_> = uncommented(line).split_whitespace().collect();
+            words.join(" ") + "\n"
+        })
         .collect()
 }
 
@@ -280,8 +302,8 @@ fn login_faults(config: &str) -> Vec<String> {
         let names_it = line
             .split([' ', '\t', ';', '{', '}'])
             .any(|word| word.trim_matches(QUOTES) == "auth_basic");
-        if names_it && line.trim() != LOGIN {
-            faults.push(format!("not `{LOGIN}`: {}", line.trim()));
+        if names_it && line != LOGIN {
+            faults.push(format!("not `{LOGIN}`: {line}"));
         }
     }
     for (text, _) in statements(&code) {
@@ -343,6 +365,8 @@ fn the_login_check_refuses_every_way_round_the_login() {
         "allow all;",
         "allow 127.0.0.1;",
         "include open.conf;",
+        "satisfy any; # closed",
+        r#"add_header X-Note "a #b"; satisfy any;"#,
     ]
     .map(added)
     .into();
@@ -362,4 +386,13 @@ fn the_login_check_refuses_every_way_round_the_login() {
     for edit in edits {
         assert!(!login_faults(&edit).is_empty(), "accepted:\n{edit}");
     }
+}
+
+/// A trailing comment and wider spacing leave the login as it is.
+#[test]
+fn a_trailing_comment_or_wider_spacing_keeps_the_login() {
+    let edit = PLAN_NGINX
+        .replace(LOGIN, "auth_basic   \"plangraph\";  # the site's login")
+        .replace("satisfy all;", "satisfy  all; # never `auth_basic off;`");
+    assert_eq!(login_faults(&edit), Vec::<String>::new());
 }
