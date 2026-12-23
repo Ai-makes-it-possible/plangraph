@@ -12,6 +12,11 @@ path takes the shared request lock briefly for each read on the writer's connect
 With request timing enabled and valid clock samples, a completed authenticated poll
 emits one `request_timing` record with `verb=messages` and the authenticated principal.
 
+## Owner answers and project order
+
+The owner's saves from the web page are keeper messages of the principal `owner-web`. Read them with
+`plangraph owner answers` and `plangraph owner order`; see [owner web](owner-web.md).
+
 ## Registered deployment hosts
 
 Keeper resolves `Deploy-Hosts:` against the host-sync roster. If the line
@@ -51,6 +56,10 @@ without a gap leaves no event). Decision ids carry the DECISION cell of their ro
 ISO datetime (entries at or after it, UTC). The text is a pure function of the events: header
 `changelog since X | head #N | M entries`, `## YYYY-MM-DD` groups, `HH:MMZ #seq type key | title | detail` lines, a
 `totals:` line (`no changes` when empty). Freezing the result into CHANGELOG.md is a manual step.
+
+## Live page incident
+
+The installed `plangraph live-page follow` command records an incident on `plangraph:PH-UI-STABLE` when the render head stays behind main or a fetch or Git failure prevents a fresh comparison for more than 24 hours. `PLANGRAPH_ALARM_ITEM` can override the incident item. See the [live-page deployment](../deploy/README.md#live-page).
 
 ## Plan metadata audit (PG-AUDIT-META, D-1012/D-1013)
 

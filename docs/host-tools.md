@@ -447,7 +447,7 @@ After merge, install the matching spawner and `pg-host-readiness` binaries on
 the three hosts and ensure noninteractive SSH can find them. Configure the
 registry on each host so `self` names that host. `host-sync --install-release`
 refreshes both projections and installs role-scoped user units during release
-activation. `host-sync --check-release` verifies and reports manifest unit
+activation. It installs the `plangraph` binary used by the live-page gate and publisher. `host-sync --check-release` reports manifest unit
 members and explicit unit copies. After a registry-only edit,
 run `python3 -m plangraph.fleet_sync genconfig write` to refresh them immediately.
 Host sync, Oversight, and the flow snapshot share the deploy role resolver.
@@ -754,6 +754,9 @@ contention. A timeout leaves the previous findings intact and reports the inbox
 error alongside the original release outcome.
 
 See the [host release runbook](../deploy/systemd/README.md#host-release-binaries).
+
+On Unix, the released `plangraph` binary includes `plangraph owner serve`, built with `hyper`,
+`hyper-util` and `http-body-util`; see [owner web](owner-web.md).
 
 ## Writer PostgreSQL test readiness
 

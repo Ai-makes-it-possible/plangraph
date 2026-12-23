@@ -56,6 +56,11 @@ rules = ["ipv4", "ipv6", "email", "high-entropy", "token-shape", "hostname", "cr
 path = "tests/browser/assets/elk.bundled.js"
 rules = ["ipv4", "ipv6", "email", "high-entropy", "token-shape", "hostname", "credential-shape"]
 
+# npm integrity hashes of public registry packages (high-entropy by shape only).
+[[scrub.allow]]
+path = "ui/package-lock.json"
+rules = ["high-entropy"]
+
 # Tests that deliberately contain obviously fake credential strings (reviewed, synthetic).
 [[scrub.allow]]
 path = "src/plangraph/keeper/credential_guard.py"

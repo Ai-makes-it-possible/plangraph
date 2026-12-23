@@ -15,22 +15,6 @@
     return it.phase || it.track || "";
   }
 
-  /* Tracks of ONE project, in first-appearance (phase progression) order.
-   * Uses effective phase (phase || track) so phase-only snapshots work. */
-  function tracksOf(p) {
-    var seen = {}, out = [];
-    PP.state.items.forEach(function (it) {
-      if (it.project === p) {
-        var ph = effectivePhase(it);
-        if (ph && !seen[ph]) {
-          seen[ph] = true;
-          out.push(ph);
-        }
-      }
-    });
-    return out;
-  }
-
   /* Mirror the Projects-tab switches into the store's allow-lists (empty set =
    * no filter) so the graph, which reads ui.filters, hides what is off. */
   function pushFilters() {

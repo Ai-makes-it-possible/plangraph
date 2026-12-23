@@ -14,11 +14,13 @@ services:
     read_only: true
     tmpfs:
       - /var/cache/nginx
-      - /var/run
+      - /run                # holds /var/run too; a tmpfs on /var/run would hide /run/owner-web
       - /tmp
     volumes:
       - ./nginx.conf:/etc/nginx/nginx.conf:ro
       - ./tls:/etc/nginx/tls:ro         # from mint-certs.sh (operator step; git-ignored)
+      # The folder of the socket of pg-owner-web.service (PG-ANSWER-UI); start that service first.
+      - ${OWNER_WEB_SOCKET_DIR:-${HOME}/.local/state/plangraph/owner-web}:/run/owner-web:ro
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8789/healthz"]
       interval: 60s

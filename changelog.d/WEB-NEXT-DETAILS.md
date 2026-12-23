@@ -1,0 +1,1 @@
+- **WEB-NEXT-DETAILS:** An item has its own address and shows in the side panel: state in plain words, what it waits for, description, done criteria, dependencies in both directions, evidence links and reviews; the old `#sel=<key>` address opens it too.
