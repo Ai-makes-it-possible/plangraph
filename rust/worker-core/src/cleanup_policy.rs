@@ -2,10 +2,11 @@
 use crate::workspace_launch::git_worktree_path;
 use globset::{GlobBuilder, GlobMatcher};
 use std::{
+    cell::Cell,
     collections::BTreeSet,
     env, fs, io,
     path::{Path, PathBuf},
-    time::Duration,
+    time::Instant,
 };
 
 const DEFAULT_PROJECTS: &[&str] = &["basic-analysis", "basic_analysis"];
@@ -172,9 +173,13 @@ impl Policy {
             return Ok(false);
         }
         let run = |args: &[&str]| {
+            let shared = crate::disk_hygiene::GIT_LIMIT;
+            let left = PASS_END
+                .get()
+                .map_or(shared, |end| end.saturating_duration_since(Instant::now()));
             crate::host_command::capture(
                 crate::workspace_resolver::git_command(repo).args(args),
-                Duration::from_secs(2),
+                shared.min(left),
             )
         };
         let common = run(&["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
@@ -243,6 +248,25 @@ impl Policy {
             }
         }
         Ok(())
+    }
+}
+
+thread_local! {
+    /// The deadline of the cleanup pass on this thread.
+    static PASS_END: Cell<Option<Instant>> = const { Cell::new(None) };
+}
+
+/// Restores the previous bound of [`bound_reads`] when dropped.
+pub struct ReadBound(Option<Instant>);
+
+/// End this thread's repository identity reads by the deadline of its cleanup pass.
+pub fn bound_reads(end: Instant) -> ReadBound {
+    ReadBound(PASS_END.replace(Some(end)))
+}
+
+impl Drop for ReadBound {
+    fn drop(&mut self) {
+        PASS_END.set(self.0);
     }
 }
 

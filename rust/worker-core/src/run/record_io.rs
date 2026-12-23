@@ -1,7 +1,7 @@
 //! Private, same-directory atomic replacement and bounded Windows sharing retries.
 use std::{
     fs::{self, OpenOptions},
-    io::{self, Write},
+    io::{self, Seek, Write},
     path::Path,
     time::Duration,
 };
@@ -125,7 +125,36 @@ fn atomic_write_private_with_parent(
     result
 }
 
+/// Append `bytes` to an owner-only file and sync it.
 pub fn append_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut file = open_append(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+/// Append `bytes` in one write, or not at all: a write that ends short or does not reach the
+/// disk is cut off again, so the next writer starts on a whole line.
+pub fn append_private_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut file = open_append(path)?;
+    let written = file.write(bytes)?;
+    let kept = match written == bytes.len() {
+        true => file.sync_all(),
+        false => Err(io::Error::new(io::ErrorKind::WriteZero, "row ended short")),
+    };
+    if kept.is_err() {
+        let end = file.stream_position()?;
+        // Only while the file still ends with these bytes: a row appended after them stays.
+        if file.metadata()?.len() == end {
+            // The append handle cannot truncate on Windows.
+            let cut = OpenOptions::new().write(true).open(path)?;
+            cut.set_len(end - written as u64)?;
+        }
+    }
+    kept
+}
+
+/// Open an owner-only file for appending, creating it and its directory.
+fn open_append(path: &Path) -> io::Result<fs::File> {
     ensure_private_dir(
         path.parent()
             .filter(|p| !p.as_os_str().is_empty())
@@ -138,14 +167,13 @@ pub fn append_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let mut file = options.open(path)?;
+    let file = options.open(path)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         file.set_permissions(fs::Permissions::from_mode(0o600))?;
     }
-    file.write_all(bytes)?;
-    file.sync_all()
+    Ok(file)
 }
 pub fn read_retry(path: &Path) -> io::Result<String> {
     retry(

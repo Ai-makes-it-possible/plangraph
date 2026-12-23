@@ -5,7 +5,7 @@ use crate::{
 };
 use pg_worker_core::{
     disk_hygiene::Thresholds,
-    disk_runtime::disk_space,
+    disk_runtime::{disk_space, DiskSpace},
     lockfile,
     run::record_io::{atomic_write_private, ensure_private_dir},
 };
@@ -82,13 +82,16 @@ pub fn refresh(
 
 /// Measure room for the copy after reserving the disk floor and metadata space.
 fn available(directory: &Path, floor: Option<NonZeroU64>) -> Result<u64, CopyError> {
-    let space = disk_space(directory).map_err(|_| CopyError::Storage)?;
+    room(
+        disk_space(directory).map_err(|_| CopyError::Storage)?,
+        floor,
+    )
+}
+
+/// The bytes a copy may take on a filesystem of this size and free space.
+fn room(space: DiskSpace, floor: Option<NonZeroU64>) -> Result<u64, CopyError> {
     let floor = floor.map_or_else(
-        || {
-            Thresholds::default()
-                .for_filesystem(space.total)
-                .alarm_free_bytes
-        },
+        || Thresholds::built_in_for(space.total).alarm_free_bytes,
         NonZeroU64::get,
     );
     space

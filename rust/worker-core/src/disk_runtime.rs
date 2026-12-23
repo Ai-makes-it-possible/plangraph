@@ -29,8 +29,8 @@ pub fn write_hygiene_report(state: &Path, report: &serde_json::Value) -> io::Res
     Ok(bytes)
 }
 
-/// Append one row in one write. A full journal first takes its one old name, so no row of
-/// another writer is rewritten away; readers read both files.
+/// Append one row whole or not at all. A full journal first takes its one old name, so no row
+/// of another writer is rewritten away; readers read both files.
 fn append_journal(state: &Path, row: &[u8]) -> io::Result<()> {
     let journal = state.join("disk-hygiene.ndjson");
     // One rotation at a time. A writer that finds the disk state lease held only appends.
@@ -42,7 +42,7 @@ fn append_journal(state: &Path, row: &[u8]) -> io::Result<()> {
     if lease.is_some() && len > 0 && len + row.len() as u64 > 50_000_000 {
         fs::rename(&journal, state.join("disk-hygiene.ndjson.1"))?;
     }
-    record_io::append_private(&journal, row)
+    record_io::append_private_whole(&journal, row)
 }
 
 /// Whether the journal ends inside a row, as a write that failed half way leaves it.

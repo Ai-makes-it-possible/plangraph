@@ -5,6 +5,7 @@
 mod support;
 use pg_worker_core::{
     cargo_cache::try_exclusive_lease,
+    cleanup_policy::{bound_reads, remove, Policy},
     disk_hygiene::{
         reclaim_with_final_protection, Budget, Candidate, Device, HygieneInventory, HygieneReport,
         ReclaimChecks, StatedThresholds, Thresholds,
@@ -35,8 +36,8 @@ struct Pass {
     _tmp: tempfile::TempDir,
 }
 
-/// One candidate check, given its deadline and the clock it may move.
-type Check<'a> = dyn Fn(At, &str, Instant, &Cell<Instant>) -> io::Result<()> + 'a;
+/// One candidate check, given its deadline and the clock it may move: its refusal, if any.
+type Check<'a> = dyn Fn(At, &str, Instant, &Cell<Instant>) -> io::Result<Option<&'static str>> + 'a;
 
 /// Run one pass over idle directories, offered in this order, on a device below its floor.
 fn pass(dirs: &[(&str, usize)], check: &Check<'_>) -> Pass {
@@ -73,7 +74,7 @@ fn pass(dirs: &[(&str, usize)], check: &Check<'_>) -> Pass {
         if time.get() >= end {
             return Err(io::Error::from(io::ErrorKind::TimedOut));
         }
-        check(at, name, end, &time).map(|()| None)
+        check(at, name, end, &time)
     };
     let usable = reclaim_with_final_protection(
         &mut report,
@@ -101,7 +102,7 @@ fn failing(at: At, kind: io::ErrorKind) -> Pass {
         &[("slow", 65536), ("next", 4096)],
         &|now, name, end, time| {
             if now != at || name != "slow" {
-                return Ok(());
+                return Ok(None);
             }
             if kind == io::ErrorKind::TimedOut {
                 time.set(end);
@@ -143,20 +144,29 @@ fn another_check_error_still_stops_the_pass() {
 
 #[test]
 fn candidates_left_unchecked_by_the_ranking_deadline_are_tried_last() {
-    // "a-late" sorts first by path, and the ranking deadline passes before its turn.
-    let dirs = [("b-checked", 4096), ("c-slow", 4096), ("a-late", 65536)];
+    // The "a-" names sort first by path, and the ranking deadline passes before their turn.
+    let dirs = [
+        ("b-checked", 4096),
+        ("c-slow", 4096),
+        ("a-late", 65536),
+        ("a-denied", 65536),
+    ];
     let done = pass(&dirs, &|at, name, end, time| {
         if at == At::FirstCheck && name == "c-slow" {
             time.set(end);
             return Err(io::ErrorKind::TimedOut.into());
         }
-        Ok(())
+        Ok((at == At::Removal && name == "a-denied").then_some("busy"))
     });
     let actions = &done.report.summary.actions;
     assert_eq!(actions.len(), 2, "{:?}", done.report);
     assert!(actions[0].contains("b-checked"), "{actions:?}");
     assert!(actions[1].contains("a-late"), "{actions:?}");
-    assert_eq!(kept(&done.report), [(&done.paths[1], "run_budget")]);
+    let [slow, denied] = [&done.paths[1], &done.paths[3]];
+    assert!(denied.exists(), "{:?}", done.report);
+    let mut rows = kept(&done.report);
+    rows.sort();
+    assert_eq!(rows, [(denied, "busy"), (slow, "run_budget")]);
 }
 
 #[test]
@@ -165,7 +175,7 @@ fn checks_of_75_seconds_each_still_end_in_both_removals() {
         let answer = time.get() + Duration::from_secs(75);
         time.set(answer.min(end));
         match answer < end {
-            true => Ok(()),
+            true => Ok(None),
             false => Err(io::ErrorKind::TimedOut.into()),
         }
     });
@@ -233,6 +243,82 @@ fn a_row_cut_short_is_closed_before_the_next_and_a_held_lease_only_appends() {
     write();
     assert!(fs::read_to_string(&old).unwrap() == format!("{cut}\n"));
     assert_eq!(fs::read_to_string(&journal).unwrap(), next);
+}
+
+/// The disk that fills up mid-row is a file size limit here, in a process of its own.
+#[test]
+fn a_write_that_ends_short_leaves_the_journal_as_it_was() {
+    if !support::isolated_test(|_| ()) {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let journal = tmp.path().join("disk-hygiene.ndjson");
+    let old = row(100_000);
+    fs::write(&journal, &old).unwrap();
+    let mut limit = libc::rlimit {
+        rlim_cur: 0,
+        rlim_max: 0,
+    };
+    // SAFETY: both calls take valid arguments; ignoring SIGXFSZ turns it into a short write.
+    unsafe {
+        libc::signal(libc::SIGXFSZ, libc::SIG_IGN);
+        assert_eq!(libc::getrlimit(libc::RLIMIT_FSIZE, &mut limit), 0);
+    }
+    let short = libc::rlimit {
+        rlim_cur: old.len() as libc::rlim_t + 10,
+        ..limit
+    };
+    // SAFETY: the limit lives through the call.
+    assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_FSIZE, &short) }, 0);
+    let written = write_hygiene_report(tmp.path(), &json!({"ts": 1, "pad": "x".repeat(100)}));
+    // SAFETY: as above.
+    assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_FSIZE, &limit) }, 0);
+    assert!(written.is_err());
+    assert_eq!(fs::read_to_string(&journal).unwrap(), old);
+    let mut admission = fs::OpenOptions::new().append(true).open(&journal).unwrap();
+    admission.write_all(b"{\"alarm\":true}\n").unwrap();
+    let rows = fs::read_to_string(&journal).unwrap();
+    assert_eq!(rows, format!("{old}{{\"alarm\":true}}\n"));
+}
+
+/// Put a `git` first on the child's PATH that takes `seconds` to name a common directory.
+fn slow_git(child: &mut std::process::Command, tools: &std::path::Path, seconds: u32) {
+    let path = std::env::var_os("PATH").unwrap();
+    let real = std::env::split_paths(&path)
+        .map(|dir| dir.join("git"))
+        .find(|git| git.is_file())
+        .unwrap();
+    let script = format!(
+        "#!/bin/sh\ncase \"$*\" in *--git-common-dir*) sleep {seconds};; esac\n\
+         exec '{}' \"$@\"\n",
+        real.display()
+    );
+    pg_worker_core::executable_test_support::write_script(tools, "git", &script);
+    let dirs = std::iter::once(tools.to_path_buf()).chain(std::env::split_paths(&path));
+    child.env("PATH", std::env::join_paths(dirs).unwrap());
+}
+
+#[test]
+fn a_slow_repository_read_has_the_shared_limit_ends_with_the_pass_and_keeps_the_tree() {
+    let tools = tempfile::tempdir().unwrap();
+    if !support::isolated_test(|child| slow_git(child, tools.path(), 4)) {
+        return;
+    }
+    let (tmp, repo, trees) = support::fixture();
+    let policy = Policy::load().unwrap();
+    // Four seconds is a slow host, not a fault.
+    assert!(!policy.protects_repo(&repo).unwrap());
+    let target = trees.join("clean/target");
+    let reads = bound_reads(Instant::now() + Duration::from_secs(1));
+    let began = Instant::now();
+    let removal = remove(&target, Some(&repo), Some(tmp.path()), "fixture", || {
+        fs::remove_dir_all(&target)
+    });
+    assert_eq!(removal.unwrap_err().kind(), io::ErrorKind::TimedOut);
+    assert!(began.elapsed() < Duration::from_secs(3));
+    assert!(target.exists());
+    drop(reads);
+    assert!(!policy.protects_repo(&repo).unwrap());
 }
 
 #[test]

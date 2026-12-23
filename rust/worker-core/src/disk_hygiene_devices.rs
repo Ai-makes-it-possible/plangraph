@@ -36,15 +36,10 @@ impl StatedThresholds {
         }
     }
 
-    /// Resolve for one filesystem. Below 64 GB a built-in byte threshold is at most a tenth
-    /// of its size.
+    /// Resolve for one filesystem; an absent value is the built-in one of that filesystem.
     pub fn for_filesystem(self, total: u64) -> Thresholds {
-        let mut built_in = Thresholds::default();
-        if total < 64_000_000_000 {
-            built_in.alarm_free_bytes = built_in.alarm_free_bytes.min(total / 10);
-            built_in.cleanup_free_bytes = built_in.cleanup_free_bytes.min(total / 10);
-        }
-        self.or(built_in).for_filesystem(total)
+        self.or(Thresholds::built_in_for(total))
+            .for_filesystem(total)
     }
 }
 

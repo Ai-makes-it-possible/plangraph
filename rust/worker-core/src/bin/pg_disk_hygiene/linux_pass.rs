@@ -26,6 +26,7 @@ pub(super) fn execute_with(
     caches: impl FnOnce() -> io::Result<(Vec<PathBuf>, Vec<PathBuf>, Option<PathBuf>)>,
     build: (Vec<BuildRoot>, Vec<Sample>),
 ) -> io::Result<HygieneReport> {
+    let _reads = pg_worker_core::cleanup_policy::bound_reads(budget.start + budget.pass_for);
     let Options {
         repo,
         pins,

@@ -169,3 +169,15 @@ fn killed_pull_worker() {
     );
     panic!("snapshot pull exited before the fixture killed it");
 }
+
+/// A 20 GB volume with 5.2 GB free is above the host's alarm floor, so a copy has room.
+#[test]
+fn the_snapshot_reserve_is_the_host_alarm_floor() {
+    let space = DiskSpace {
+        free: 5_200_000_000,
+        total: 20_000_000_000,
+    };
+    assert_eq!(room(space, None).unwrap(), 199_999_999);
+    let stated = NonZeroU64::new(5_368_709_120);
+    assert!(matches!(room(space, stated), Err(CopyError::DiskFloor)));
+}

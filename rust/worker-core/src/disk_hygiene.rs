@@ -307,6 +307,17 @@ impl Thresholds {
         Ok(self)
     }
 
+    /// The floors of a filesystem where none is stated: below 64 GB a built-in byte figure is
+    /// at most a tenth of its size. The host pass and the graph copy both take theirs here.
+    pub fn built_in_for(total: u64) -> Self {
+        let mut bytes = Self::default();
+        if total < 64_000_000_000 {
+            bytes.alarm_free_bytes = bytes.alarm_free_bytes.min(total / 10);
+            bytes.cleanup_free_bytes = bytes.cleanup_free_bytes.min(total / 10);
+        }
+        bytes.for_filesystem(total)
+    }
+
     /// Trigger at the absolute thresholds or when 75%/80% of the filesystem is used.
     pub fn for_filesystem(self, total: u64) -> Self {
         let free_threshold = |percent| (u128::from(total) * percent / 100 + 1) as u64;
@@ -316,6 +327,9 @@ impl Thresholds {
         }
     }
 }
+/// The limit of one Git read of the cleaner.
+pub(crate) const GIT_LIMIT: Duration = Duration::from_secs(30);
+
 /// Probe Git without refreshing the index or its timestamps.
 pub fn git(repo: &Path, args: &[&str]) -> io::Result<String> {
     let bytes = host_command::output(
@@ -324,7 +338,7 @@ pub fn git(repo: &Path, args: &[&str]) -> io::Result<String> {
             .arg(repo)
             .args(["--no-optional-locks", "-c", "core.hooksPath=/dev/null"])
             .args(args),
-        Duration::from_secs(30),
+        GIT_LIMIT,
     )?;
     String::from_utf8(bytes).map_err(io::Error::other)
 }
