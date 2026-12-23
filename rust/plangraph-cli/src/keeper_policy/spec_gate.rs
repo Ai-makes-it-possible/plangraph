@@ -229,6 +229,19 @@ mod tests {
     }
 
     #[test]
+    fn an_open_that_outlasts_the_deadline_leaves_the_commit_and_tree_unread() {
+        use crate::spec::prerequisite_git::OPEN_STALL;
+        let whole = land(&PACKET);
+        OPEN_STALL.set(Duration::from_millis(400));
+        let deadline = Instant::now() + Duration::from_millis(200);
+        // No such commit: looking for it would answer that it is unavailable.
+        let found = read(whole.path(), &"0".repeat(40), "demo:A", deadline);
+        OPEN_STALL.set(Duration::ZERO);
+        let late = "spec tree inventory unavailable within read budget";
+        assert_eq!(found, Answer::Unknown(late.into()));
+    }
+
+    #[test]
     fn past_the_deadline_nothing_starts_and_no_answer_is_taken() {
         let thread = || std::thread::Builder::new();
         // An answer after the limit is not taken, and the caller does not wait for it.

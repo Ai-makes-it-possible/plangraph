@@ -10,6 +10,12 @@ use std::{
 const PREFIX: &str = "docs/specs/";
 const EXTENSIONS: [&str; 3] = ["md", "tree.tsv", "card.yaml"];
 
+#[cfg(test)]
+thread_local! {
+    /// How long a test holds the open up, as a slow disk would.
+    pub(crate) static OPEN_STALL: std::cell::Cell<std::time::Duration> = Default::default();
+}
+
 #[derive(Clone)]
 pub(crate) enum Policy {
     Absent,
@@ -65,6 +71,12 @@ impl Inventory {
             return Err("spec revision must be a full Git commit ID".into());
         }
         let repo = open(path)?;
+        #[cfg(test)]
+        std::thread::sleep(OPEN_STALL.get());
+        // A slow open leaves no time for the commit and its tree.
+        if Instant::now() >= deadline {
+            return Err("spec tree inventory unavailable within read budget".into());
+        }
         let id = object_id(rev)?;
         let paths = {
             let root = repo

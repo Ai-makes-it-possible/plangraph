@@ -9,7 +9,7 @@ use pyo3::{
 use std::{
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
-        Arc,
+        Arc, Mutex,
     },
     time::{Duration, Instant},
 };
@@ -66,23 +66,7 @@ fn a_slow_fetch_leaves_nothing_more_to_start() {
     with_fixture(&py, &namespace, |fixture| {
         let py = fixture.py();
         fixture.get_item("define")?.call1((vec!["READY"],))?;
-        // The gate's ten seconds are one second here; the claim keeps its thirty.
-        let timing = py.import("plangraph.keeper.timing")?;
-        let budget = timing.getattr("io_timeout")?.unbind();
-        let shorter = PyCFunction::new_closure(
-            py,
-            None,
-            None,
-            move |args: &Bound<'_, PyTuple>,
-                  _: Option<&Bound<'_, PyDict>>|
-                  -> PyResult<Py<PyAny>> {
-                if args.get_item(0)?.extract::<f64>()? == 10.0 {
-                    return Ok(1.0_f64.into_pyobject(args.py())?.into_any().unbind());
-                }
-                budget.call1(args.py(), args)
-            },
-        )?;
-        timing.setattr("io_timeout", shorter)?;
+        short_gate(py, 1.0)?;
         let git = fixture.get_item("store")?.getattr("ctx")?.get_item("git")?;
         let fetched = Arc::new(AtomicBool::new(false));
         let done = fetched.clone();
@@ -115,6 +99,71 @@ fn a_slow_fetch_leaves_nothing_more_to_start() {
         let noticed = "demo:READY unknown mode=notice \
                        main of the project's repository was not read in time";
         assert_eq!(records(fixture)?, [noticed]);
+        Ok(())
+    });
+}
+
+/// The gate's ten seconds are `seconds` in this scenario; the claim keeps its thirty.
+fn short_gate(py: Python<'_>, seconds: f64) -> PyResult<()> {
+    let timing = py.import("plangraph.keeper.timing")?;
+    let budget = timing.getattr("io_timeout")?.unbind();
+    let shorter = PyCFunction::new_closure(
+        py,
+        None,
+        None,
+        move |args: &Bound<'_, PyTuple>, _: Option<&Bound<'_, PyDict>>| -> PyResult<Py<PyAny>> {
+            if args.get_item(0)?.extract::<f64>()? == 10.0 {
+                return Ok(seconds.into_pyobject(args.py())?.into_any().unbind());
+            }
+            budget.call1(args.py(), args)
+        },
+    )?;
+    timing.setattr("io_timeout", shorter)
+}
+
+/// Getting the request lock free takes some of the gate's time, and Git gets only the rest.
+#[test]
+fn the_wait_for_a_free_lock_is_not_given_back_to_git() {
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "the_wait_for_a_free_lock_is_not_given_back_to_git",
+    ) else {
+        return;
+    };
+    let (_dir, namespace) = repository(&py);
+    run(&py, &namespace, VERBS);
+    let class = get(&py, &namespace, "store").attr("__class__").unwrap();
+    py.bind_spec_gate(&class, &get(&py, &namespace, "settings"))
+        .unwrap();
+    with_fixture(&py, &namespace, |fixture| {
+        let py = fixture.py();
+        fixture.get_item("define")?.call1((vec!["READY"],))?;
+        // Two seconds for the gate, of which freeing the lock takes more than one.
+        short_gate(py, 2.0)?;
+        let timing = py.import("plangraph.keeper.timing")?;
+        let left = timing.getattr("io_timeout")?.unbind();
+        let free = timing.getattr("outside_request_lock")?.unbind();
+        let slow = PyCFunction::new_closure(py, None, None, move |args, _| {
+            std::thread::sleep(Duration::from_millis(1200));
+            free.call1(args.py(), args).map(|lock| lock.into_any())
+        })?;
+        timing.setattr("outside_request_lock", slow)?;
+        // What a Git call started by the fetch may take at most.
+        let given = Arc::new(Mutex::new(Vec::new()));
+        let seen = given.clone();
+        let fetch = PyCFunction::new_closure(py, None, None, move |args, _| -> PyResult<bool> {
+            let limit = left.call1(args.py(), (100.0,))?.extract::<f64>(args.py())?;
+            seen.lock().unwrap().push(limit);
+            Ok(false)
+        })?;
+        let git = fixture.get_item("store")?.getattr("ctx")?.get_item("git")?;
+        git.setattr("_maybe_fetch", fetch)?;
+        assert_eq!(claim(fixture, "READY")?, Ok(1));
+        let given = given.lock().unwrap();
+        assert!(
+            matches!(given.as_slice(), [limit] if *limit <= 1.0),
+            "{given:?}"
+        );
         Ok(())
     });
 }

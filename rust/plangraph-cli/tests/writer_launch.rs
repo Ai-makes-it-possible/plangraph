@@ -180,6 +180,45 @@ fn a_hand_writer_asks_the_keeper_of_the_env_file_about_the_lane() {
     }
 }
 
+/// The address of the documented default is configured too once the env file names it: without a
+/// token file neither hand writer starts anything.
+#[test]
+fn a_hand_writer_with_a_keeper_address_and_no_token_file_starts_nothing() {
+    for (verb, extra) in [
+        (vec!["spawn-writer"], json!({"item_key":"demo:BARE"})),
+        (
+            vec!["launch", "writer"],
+            json!({"base_ref":"main", "item_keys":["demo:BARE"]}),
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        write_executable(at("spawner"), "#!/bin/sh\ntouch \"$FIXTURE_STARTED\"\n");
+        fs::create_dir(at("repo")).unwrap();
+        fs::write(at("prompt"), "Plan item: demo:BARE\n").unwrap();
+        fs::write(at("plangraph.env"), "PG_URL=http://127.0.0.1:8765\n").unwrap();
+        let mut card = json!({"repo":at("repo"), "run_kind":"native-codex"});
+        card.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        fs::write(at("card.json"), card.to_string()).unwrap();
+        let result = plangraph(dir.path())
+            .env("PG_SPAWND_PYTHON", at("spawner"))
+            .env("FIXTURE_STARTED", at("started"))
+            .args(&verb)
+            .arg("--card")
+            .arg(at("card.json"))
+            .arg("--prompt-file")
+            .arg(at("prompt"))
+            .output()
+            .unwrap();
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert_eq!(result.status.code(), Some(2), "{verb:?}: {error}");
+        assert!(error.contains("PG_TOKEN_FILE"), "{verb:?}: {error}");
+        assert!(!at("started").exists(), "{verb:?} started a writer");
+    }
+}
+
 /// Only a writer launch reads the env file: an unreadable one stops nothing else.
 #[test]
 fn only_a_writer_launch_needs_a_readable_env_file() {

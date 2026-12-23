@@ -242,10 +242,10 @@ esac
             env: &env,
             repo: dir.path().into(),
             state: dir.path().into(),
-            host: "dell".into(),
+            host: "fixture-host".into(),
         };
         let facts: HostFacts = serde_json::from_value(json!({
-            "host":"dell","free_ram_bytes":12000000000u64,"free_disk_bytes":20000000000u64,
+            "host":"fixture-host","free_ram_bytes":12000000000u64,"free_disk_bytes":20000000000u64,
             "quota_remaining_percent":80,"observed_at":1000,"now":1000
         }))
         .unwrap();
@@ -253,7 +253,10 @@ esac
             {"key":"plangraph:NOSPEC","state":"open","priority":9,"files":["src/a.rs"]},
             {"key":"plangraph:NEXT","state":"open","priority":1,"files":["src/b.rs"]}]});
         let repo = dir.path().to_string_lossy();
-        let policy = Policy::default();
+        let policy = Policy {
+            max_writers: [("fixture-host".to_owned(), 1)].into(),
+            ..Policy::default()
+        };
         let row = tick(
             &items,
             &[],

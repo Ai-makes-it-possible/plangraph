@@ -123,7 +123,7 @@ fn http_error_body(
     {
         return Err("keeper decisions unavailable".into());
     }
-    if matches!(code, "needs_spec" | "unknown") {
+    if status == 409 && route == "claim" && matches!(code, "needs_spec" | "unknown") {
         // The list of dropped items keeps what is missing, or why main could not be read.
         let message = scrubbed_message(body["msg"].as_str().unwrap_or(""));
         Err(format!("item_refused:{code}: {message}"))
@@ -195,6 +195,11 @@ mod http_response_tests {
                 http_response(raw.as_bytes(), "claim?fmt=json").unwrap_err(),
                 format!("item_refused:{code}: demo:A: docs/specs/A.md is not on main")
             );
+        }
+        for (raw, route) in [("404", "claim?fmt=json"), ("409", "release?fmt=json")] {
+            let raw = format!("{{\"error\":\"unknown\"}}\n{raw}");
+            let error = http_response(raw.as_bytes(), route).unwrap_err();
+            assert!(!error.starts_with("item_refused:"), "{error}");
         }
     }
 

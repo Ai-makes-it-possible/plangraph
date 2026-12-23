@@ -24,7 +24,7 @@ Part 1: no claim of an open lane passes for an item whose spec is not on main wi
 - The mode is `repos.<project>.spec_gate` of Keeper's config, `notice` or `refuse`, read at start. Absent and every other value mean `notice`; Keeper warns about another value.
 - A record is one `audit_log` row with action `spec_gate`: item key (which names the project), word as code, `mode=`, detail, actor and time. A noticed claim is recorded with its committed lease, a refused one before the refusal is raised.
 - Asked: a claim of an open item of kind `lane`. Not asked: a live claim, a claim through `plangraph spec claim`, every other kind, define and plan.
-- The gate has one deadline, made at its start: ten seconds from then, or the end of the claim's preflight budget when that is earlier. Fetching, pinning main, starting the reader, opening the repository, waiting and accepting the answer each ask it first. Past it nothing more is started and the packet is `unknown`; a reader the system refuses to start is `unknown` too. A claim past its own budget answers as its own time-out does: the lease is unchanged and no `spec_gate` row is written.
+- The gate has one deadline, made at its start: ten seconds from then, or the end of the claim's preflight budget when that is earlier. Fetching, pinning main, starting the reader, opening the repository, waiting and accepting the answer each ask it first. Past it nothing more is started and the packet is `unknown`; a reader the system refuses to start is `unknown` too. The time Git may take is counted once the request lock is free, and the reader asks again after opening the repository. A claim past its own budget answers as its own time-out does: the lease is unchanged and no `spec_gate` row is written.
 
 ## Call paths
 
@@ -67,6 +67,9 @@ The card loader and the tree inventory of the spec tools, Keeper's Git adapter a
 - X13. E1, changed. cargo target plangraph-cli::keeper_policy::spec_gate::tests::past_the_deadline_nothing_starts_and_no_answer_is_taken. Asserts B7's late answer not taken and a refused thread.
 - X14. E4, changed. cargo target plangraph-cli::feeder::runtime::tests::a_claim_refused_for_its_spec_leaves_the_next_lane_to_start. Asserts B8's two lanes.
 - X15. E5, changed. cargo target plangraph-cli::writer_launch::a_hand_writer_asks_the_keeper_of_the_env_file_about_the_lane. Asserts B9's refusal of a lane held elsewhere.
+- X16. E2, changed. cargo target plangraph-cli::keeper_policy::refresh_preview::python::claim::spec_gate::tests::budget::the_wait_for_a_free_lock_is_not_given_back_to_git. Asserts B7's Git time limit counted after the lock is free.
+- X17. E1, changed. cargo target plangraph-cli::keeper_policy::spec_gate::tests::an_open_that_outlasts_the_deadline_leaves_the_commit_and_tree_unread. Asserts B7's commit and tree left unread after a slow open.
+- X18. E5, changed. cargo target plangraph-cli::writer_launch::a_hand_writer_with_a_keeper_address_and_no_token_file_starts_nothing. Asserts B9's refusal of an address without a token file.
 
 | Check | Test file |
 | --- | --- |
@@ -76,7 +79,9 @@ The card loader and the tree inventory of the spec tools, Keeper's Git adapter a
 | X11 X12 | `rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate/tests/budget.rs` |
 | X13 | `rust/plangraph-cli/src/keeper_policy/spec_gate.rs` |
 | X14 | `rust/plangraph-cli/src/feeder/runtime/tests.rs` |
-| X15 | `rust/plangraph-cli/tests/writer_launch.rs` |
+| X15 X18 | `rust/plangraph-cli/tests/writer_launch.rs` |
+| X16 | `rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate/tests/budget.rs` |
+| X17 | `rust/plangraph-cli/src/keeper_policy/spec_gate.rs` |
 | X6 X9 | `rust/plangraph-cli/tests/spec_gate_cli.rs` |
 
 ## Non-goals
@@ -97,6 +102,6 @@ Not in this slice:
 | B4 | E2 E3 | A live claim, a claim for spec work and an item that is not a lane are not refused. | X5 X6 |
 | B5 | E2 E3 | Each claim without a packet leaves a record with key, word, mode, actor and time. One command prints numbers and keys per project, unknown apart, 24 hours by default. | X7 X8 X9 |
 | B6 | E2 | Defining and planning an item without a spec stays allowed. | X10 |
-| B7 | E1 E2 | Past the gate's one deadline nothing more is started and the packet is unreadable; a claim past its own budget answers as its time-out does, with the lease unchanged and no gate row. | X11 X12 X13 |
+| B7 | E1 E2 | Past the gate's one deadline nothing more is started and the packet is unreadable; a claim past its own budget answers as its time-out does, with the lease unchanged and no gate row. | X11 X12 X13 X16 X17 |
 | B8 | E4 | A claim refused for its spec drops that item, and the feeder starts the next lane. | X14 |
-| B9 | E5 | With the Keeper named only in the env file, a hand writer for a lane held on another host is refused. | X15 |
+| B9 | E5 | With the Keeper named only in the env file, a hand writer for a lane held on another host is refused, and an address without a token file starts nothing. | X15 X18 |

@@ -135,20 +135,21 @@ fn read_packet<'py>(
         .method("io_timeout", &[&py.json(&10.0)?])?
         .decode_json()?;
     let deadline = Instant::now() + Duration::from_secs_f64(left);
-    let over = || Instant::now() >= deadline;
     let unlocked = timing.method("outside_request_lock", &[])?;
-    // The adapter's Git calls take their time limits from this budget.
-    let budget = timing.method("io_budget", &[&py.json(&left)?])?;
     py.with(&unlocked, |_| {
+        // Taken with the lock free: the wait for it is not given back to the budget.
+        let rest = deadline.saturating_duration_since(Instant::now());
+        if rest.is_zero() {
+            return Ok(Answer::late());
+        }
+        // The adapter's Git calls take their time limits from this budget.
+        let budget = timing.method("io_budget", &[&py.json(&rest.as_secs_f64())?])?;
         py.with(&budget, |_| {
-            if over() {
-                return Ok(Answer::late());
-            }
             // A failed fetch is no failed read: main is pinned from what is here.
             if keeper(&git, "_maybe_fetch", &[&repo])?.is_none() {
                 py.clear_exception();
             }
-            if over() {
+            if Instant::now() >= deadline {
                 return Ok(Answer::late());
             }
             let Some(head) = keeper(&git, "ref_commit", &[&repo, &reference])? else {

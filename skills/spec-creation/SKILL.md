@@ -8,8 +8,8 @@ The planning rules (task contract, cards) are `skills/plangraph-planning/SKILL.m
 and 4; this skill is how a spec is made and checked.
 
 An item may be defined and planned before its spec lands. An ordinary claim of an open lane then
-asks whether the three files are on main and the card parses, and a claim without that proof is
-recorded (`notice`) or refused (`refuse`) as the project says. Claim an item to write or refresh its spec with `plangraph spec claim PROJECT:KEY`,
+asks whether the three files are on main and the card parses. A claim without that proof is
+recorded and then goes on (`notice`) or is refused (`refuse`), as the project says. Claim an item to write or refresh its spec with `plangraph spec claim PROJECT:KEY`,
 which the gate never refuses (the ordinary claim checks still apply;
 [the gate](../../docs/spec-tools.md#require-a-spec-on-main-before-a-claim)).
 

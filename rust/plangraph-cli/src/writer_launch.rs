@@ -51,7 +51,7 @@ fn launch(env: &BTreeMap<String, String>, args: &[String]) -> Result<i32, String
         .arg(card_argument)
         .arg("--prompt-file")
         .arg(absolute(prompt)?)
-        .envs(plangraph_cli::env::keeper_settings(env))
+        .envs(plangraph_cli::env::keeper_settings(env)?)
         .stdin(Stdio::null());
     for flag in ["--wait", "--leg"] {
         if let Some(value) = options.remove(flag) {

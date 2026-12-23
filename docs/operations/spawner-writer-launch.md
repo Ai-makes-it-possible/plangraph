@@ -16,8 +16,11 @@ An ambiguous remote acknowledgement keeps its original host and run receipt.
 
 `spawn-writer` and `launch writer` read the env file and hand its `PG_URL` and
 `PG_TOKEN_FILE` to the spawner, so the writer's lane guard asks the Keeper this
-host is configured with. The token file path is made absolute. `launch seat`
-reads no env file.
+host is configured with. The token file path is made absolute. A configured
+`PG_URL` without `PG_TOKEN_FILE` refuses the launch before anything starts, the
+built-in address included; without `PG_URL` nothing is handed on. `launch seat`
+reads no env file. A writer placed on another computer is asked there: worker
+readiness refuses a computer whose Keeper identity check fails.
 
 ## Launch a prepared plan-order part
 
