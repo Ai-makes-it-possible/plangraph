@@ -19,6 +19,16 @@ pub(super) fn read_record(path: &Path) -> Result<Value, String> {
         .map_err(|error| error.into_error_data().message.into_owned())
 }
 
+/// A new run's checkout: `<work root>/<project>/runs/<run id>`. Only a host that names no work
+/// drive keeps it in the run folder; a named drive that cannot take it refuses the run.
+pub(super) fn run_checkout(record: &Value, id: &str, directory: &Path) -> Result<PathBuf, String> {
+    let repo = Path::new(record["repo"].as_str().ok_or("repo missing")?);
+    let kind = pg_worker_core::work_disks::CheckoutKind::Runs;
+    let parent = pg_worker_core::work_disks::repository_directory(repo, kind)
+        .map_err(|error| error.to_string())?;
+    Ok(parent.map_or_else(|| directory.join("worktree"), |parent| parent.join(id)))
+}
+
 /// Use the receiver's build configuration for launch and saved-run admission.
 pub(super) fn cargo_admission(
     value: Option<&Value>,
@@ -190,9 +200,7 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
         .ok_or("invalid run id")?;
     let default = directory.join("worktree");
     let admission = (|| {
-        let cwd = pg_worker_core::work_disks::worktree_disk()
-            .map_err(|error| error.to_string())?
-            .map_or_else(|| default.clone(), |(root, _)| root.join(id));
+        let cwd = run_checkout(&record, id, directory)?;
         let placement = cargo_admission(request.get("cargo_build"), false, &record)?;
         Ok::<_, String>((cwd, placement))
     })();

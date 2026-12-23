@@ -1,0 +1,1 @@
+- The approved worktree reaper now also lists an abandoned or failed head that is not merged. It needs a closed pull request at that head or only failed or cancelled runs, the commit on a remote, a clean checkout idle for over seven days and no open pull request on top. Its approval row says `abandoned-clean-older-than-7d`, and `refs/archive/wt/<head>` keeps the commit.

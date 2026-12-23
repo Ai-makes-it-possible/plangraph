@@ -64,12 +64,13 @@ impl Fixture {
 d="$FAKE_GH_DIR"
 case "$1 $2" in
   "pr list")
-    shift 2; mode=all; name=""
+    shift 2; mode=all; name=""; state=open
     while [ $# -gt 0 ]; do
-      case "$1" in --head) mode=head; name="$2"; shift ;; --base) mode=base; name="$2"; shift ;; esac
+      case "$1" in --head) mode=head; name="$2"; shift ;; --base) mode=base; name="$2"; shift ;; --state) state="$2"; shift ;; esac
       shift
     done
-    if [ "$mode" = all ]; then cat "$d/pulls.json"; else
+    if [ "$state" = merged ]; then cat "$d/merged.json" 2>/dev/null || echo '[]'
+    elif [ "$mode" = all ]; then cat "$d/pulls.json"; else
       f="$d/$mode-$(echo "$name" | tr / _).json"
       if [ -f "$f" ]; then cat "$f"; else echo '[]'; fi
     fi ;;

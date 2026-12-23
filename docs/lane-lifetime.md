@@ -39,6 +39,25 @@ compares it with `--gh-host`/`--gh-repo` (default host `github.com`; `--gh-host 
 fixtures); the sweeper additionally requires the delete remote to be the repository of `origin`, whose
 `main` it judges containment by.
 
+## Merged work branches
+
+`plangraph lane-cleanup ... --merged-branches` also covers the branches outside `lane/*`. It is a
+dry run unless `--apply` is given. Such a branch is eligible only when both hold:
+
+- a merged pull request of that branch name has exactly the branch head, and
+- the head is in the `main` fetched in the same run (the `merged` or `in main` class above).
+
+A branch at the tip of `main` without a pull request, a branch that moved after its merge and a
+branch the answer of GitHub does not name all stay. `main`, `master`, `alpha`, `beta`, `gh-pages`,
+`release/*`, `gh-readonly-queue/*`, `live-*` and `plangraph-md-sync` names are never candidates, and
+the claim, checkout, hold, unbound-run, open pull request (head or base) and protected project
+rules of the lane sweep apply unchanged. `--apply` writes the same restore row, pins
+`refs/plangraph/restore/<sha>` and pushes with a lease.
+
+The push runs the installed pre-push hook. The hook of this repository lets a delete through only
+for `refs/heads/lane/*`, so here `--apply` reports these branches as `refused` and exits 3. Widening
+that gate is an operator decision; until then `pg-lane-cleanup.service` does not pass the flag.
+
 ## Replacement and probe records (producers)
 
 - `plangraph lane-cleanup record-replacement --batch-key K --old REF:SHA --new REF:SHA --gh-repo R`

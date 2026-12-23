@@ -4,6 +4,9 @@ mod backend;
 mod orphan;
 mod ownership;
 mod policy;
+#[cfg(test)]
+mod probe_tests;
+mod probes;
 mod processes;
 #[cfg(test)]
 mod tests;
@@ -127,7 +130,8 @@ fn pass(
             }
         }
     }
-    apply(policy, backend, end, output, plans)
+    apply(policy, backend, end, output, plans)?;
+    probes::retire(policy, backend, end, output)
 }
 
 /// Refresh full group protection after pinning, before either signal.
@@ -295,7 +299,7 @@ fn wait<B: Backend>(
 pub fn run(mut output: impl FnMut(Value)) -> io::Result<()> {
     let result: io::Result<()> = (|| {
         let end = Instant::now() + PASS;
-        let policy = Policy::load()?;
+        let mut policy = Policy::load()?;
         output(
             json!({"mode": if policy.apply { "apply" } else { "report" },
             "outcome": if policy.roots.is_empty() { "disabled" } else { "started" }}),
@@ -303,6 +307,10 @@ pub fn run(mut output: impl FnMut(Value)) -> io::Result<()> {
         if policy.roots.is_empty() {
             return Ok(());
         }
+        policy.probes = probes::folders(&std::env::temp_dir())
+            .into_iter()
+            .filter(|folder| !policy.protected(&folder.path))
+            .collect();
         let state = cleanup_policy::site_state()?;
         let _lock = if policy.apply {
             record_io::ensure_private_dir(&state)?;

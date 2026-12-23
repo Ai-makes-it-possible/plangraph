@@ -376,6 +376,8 @@ fn cli_reports_without_creating_quarantine_and_refuses_incomplete_approval() {
     }
 }
 
+#[path = "reaper/abandoned.rs"]
+mod abandoned;
 #[path = "reaper/evidence.rs"]
 mod evidence;
 

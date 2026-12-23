@@ -35,6 +35,20 @@ pub fn is_lane_ref(reference: &str) -> bool {
     })
 }
 
+/// A branch whose life ends with its merged pull request: never a lane (that has its own rules),
+/// a line of development or a name the merge queue, pages or cleanup reserve.
+pub fn is_work_branch(reference: &str) -> bool {
+    reference.strip_prefix("refs/heads/").is_some_and(|name| {
+        !matches!(
+            name,
+            "" | "main" | "master" | "alpha" | "beta" | "gh-pages" | "HEAD"
+        ) && !name
+            .split('/')
+            .any(|part| matches!(part, "lane" | "release" | "releases" | "gh-readonly-queue"))
+            && !crate::disk_hygiene::Guards::protected_name(Path::new(name))
+    })
+}
+
 pub fn valid_sha(sha: &str) -> bool {
     sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit())
 }
@@ -181,6 +195,39 @@ pub fn delete(
     if !is_lane_ref(reference) || !valid_sha(sha) {
         return Err(io::Error::other("not a lane ref or exact SHA"));
     }
+    delete_ref(repo, remote, reference, sha, record_file, "remote-lane-ref")
+}
+
+/// The same pinned, leased and recorded delete for a branch of merged work outside `lane/*`.
+/// The installed pre-push hook runs and decides, as for every push.
+pub fn delete_merged_branch(
+    repo: &Path,
+    remote: &str,
+    reference: &str,
+    sha: &str,
+    record_file: &Path,
+) -> io::Result<Outcome> {
+    if !is_work_branch(reference) || !valid_sha(sha) {
+        return Err(io::Error::other("not a work branch or exact SHA"));
+    }
+    delete_ref(
+        repo,
+        remote,
+        reference,
+        sha,
+        record_file,
+        "remote-merged-branch",
+    )
+}
+
+fn delete_ref(
+    repo: &Path,
+    remote: &str,
+    reference: &str,
+    sha: &str,
+    record_file: &Path,
+    rule: &str,
+) -> io::Result<Outcome> {
     let policy = crate::cleanup_policy::Policy::load()?;
     policy.check(Path::new(reference), Some(repo))?;
     if !run_git(repo, &["check-ref-format", reference], 30)?
@@ -208,12 +255,8 @@ pub fn delete(
     let record_file = record_file.canonicalize()?;
     let lease = format!("--force-with-lease={reference}:{sha}");
     let mut refused = None;
-    let removal = crate::cleanup_policy::remove(
-        Path::new(reference),
-        Some(repo),
-        None,
-        "remote-lane-ref",
-        || {
+    let removal =
+        crate::cleanup_policy::remove(Path::new(reference), Some(repo), None, rule, || {
             if crate::cleanup_policy::Policy::load()?.protects_remote(&destination) {
                 return Err(crate::cleanup_policy::protected());
             }
@@ -233,9 +276,8 @@ pub fn delete(
                     .trim()
                     .replace('\n', " "),
             );
-            Err(io::Error::other("Git refused lane deletion"))
-        },
-    );
+            Err(io::Error::other("Git refused the deletion"))
+        });
     if removal.is_ok() {
         return Ok(Outcome::Deleted);
     }

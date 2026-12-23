@@ -18,7 +18,11 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-const USAGE: &str = "usage:\n  plangraph lane-cleanup --repo DIR --state DIR --gh-repo OWNER/NAME [--gh-host HOST] [--remote NAME] [--claims-reader CMD] [--run-state DIR] [--refs REF:SHA,... | --close-probes] [--stale-days N] [--apply]\n  plangraph lane-cleanup record-replacement --repo DIR --state DIR --batch-key KEY --old REF:SHA --new REF:SHA --gh-repo OWNER/NAME [--gh-host HOST] [--remote NAME]\n  plangraph lane-cleanup record-probe --state DIR --gh-repo OWNER/NAME --pr N --head SHA --run-id ID\n  plangraph lane-cleanup close-probes --state DIR --gh-repo OWNER/NAME [--apply]\nHOST defaults to github.com; `local` names a local-path remote (offline fixtures only).\nexit: 0 done or kept, 3 a delete was refused (retry), 2 usage or evidence error";
+#[path = "merged_branches.rs"]
+mod merged_branches;
+use merged_branches::Merged;
+
+const USAGE: &str = "usage:\n  plangraph lane-cleanup --repo DIR --state DIR --gh-repo OWNER/NAME [--gh-host HOST] [--remote NAME] [--claims-reader CMD] [--run-state DIR] [--refs REF:SHA,... | --close-probes] [--merged-branches] [--stale-days N] [--apply]\n  plangraph lane-cleanup record-replacement --repo DIR --state DIR --batch-key KEY --old REF:SHA --new REF:SHA --gh-repo OWNER/NAME [--gh-host HOST] [--remote NAME]\n  plangraph lane-cleanup record-probe --state DIR --gh-repo OWNER/NAME --pr N --head SHA --run-id ID\n  plangraph lane-cleanup close-probes --state DIR --gh-repo OWNER/NAME [--apply]\nHOST defaults to github.com; `local` names a local-path remote (offline fixtures only).\nexit: 0 done or kept, 3 a delete was refused (retry), 2 usage or evidence error";
 
 /// Protection data older than this is read again before the next delete.
 const FRESH: Duration = Duration::from_secs(120);
@@ -35,6 +39,8 @@ struct Cfg {
     refs: Option<Vec<(String, String)>>,
     stale_days: u64,
     apply: bool,
+    /// Also retire the other branches of merged pull requests.
+    merged_branches: bool,
 }
 
 impl Cfg {
@@ -114,7 +120,7 @@ fn record_replacement(args: &[String]) -> Result<(), String> {
     }
     let gh_repo = flag(args, "--gh-repo").ok_or(USAGE)?;
     lane_repo::verify(&repo, &remote, &gh_host(args), &gh_repo)?;
-    refresh(&repo, &remote)?;
+    refresh(&repo, &remote, "lane/*")?;
     for (reference, sha) in [(&old_ref, &old_sha), (&new_ref, &new_sha)] {
         let now = lane_delete::remote_sha(&repo, &remote, reference).map_err(|e| e.to_string())?;
         if now.as_deref() != Some(sha.as_str()) {
@@ -139,9 +145,9 @@ pub(super) fn append(path: &Path, text: &str) -> io::Result<()> {
     file.sync_all()
 }
 
-fn refresh(repo: &Path, remote: &str) -> Result<(), String> {
+fn refresh(repo: &Path, remote: &str, scope: &str) -> Result<(), String> {
     let main = format!("+refs/heads/main:refs/remotes/{remote}/main");
-    let lanes = format!("+refs/heads/lane/*:refs/remotes/{remote}/lane/*");
+    let heads = format!("+refs/heads/{scope}:refs/remotes/{remote}/{scope}");
     let args = [
         "fetch",
         "--prune",
@@ -149,17 +155,17 @@ fn refresh(repo: &Path, remote: &str) -> Result<(), String> {
         "--quiet",
         remote,
         &main,
-        &lanes,
+        &heads,
     ];
     let o = run_git(repo, &args, 900).map_err(|e| e.to_string())?;
     if !o.status.success() {
-        return Err("fetch of fresh main and lane heads failed".into());
+        return Err("fetch of fresh main and branch heads failed".into());
     }
     Ok(())
 }
 
-fn remote_heads(repo: &Path, remote: &str) -> Result<Vec<(String, String)>, String> {
-    let text = out(repo, &["ls-remote", remote, "refs/heads/lane/*"])?;
+fn remote_heads(repo: &Path, remote: &str, scope: &str) -> Result<Vec<(String, String)>, String> {
+    let text = out(repo, &["ls-remote", remote, &format!("refs/heads/{scope}")])?;
     Ok(text
         .lines()
         .filter_map(|l| l.split_once('\t'))
@@ -202,6 +208,7 @@ fn config(args: &[String]) -> Result<Cfg, String> {
             .and_then(|d| d.parse().ok())
             .unwrap_or(3),
         apply: args.iter().any(|a| a == "--apply"),
+        merged_branches: args.iter().any(|a| a == "--merged-branches"),
     })
 }
 
@@ -263,12 +270,17 @@ fn sweep(args: &[String]) -> Result<i32, String> {
     } else {
         0
     };
-    refresh(&cfg.repo, &cfg.remote)?;
+    let scope = if cfg.merged_branches { "*" } else { "lane/*" };
+    refresh(&cfg.repo, &cfg.remote, scope)?;
     let main_ref = format!("refs/remotes/{}/main", cfg.remote);
     let main = out(&cfg.repo, &["rev-parse", "--verify", &main_ref])?
         .trim()
         .to_string();
-    let all = remote_heads(&cfg.repo, &cfg.remote)?;
+    let all = remote_heads(&cfg.repo, &cfg.remote, scope)?;
+    let merged = match cfg.merged_branches {
+        true => Some(Merged::read(&cfg.repo, &cfg.gh_target())?),
+        false => None,
+    };
     // A train scope is the exact frozen refs and SHAs; nothing else enters the deletion set.
     let heads: Vec<(String, String)> = match &cfg.refs {
         None => all.clone(),
@@ -288,6 +300,17 @@ fn sweep(args: &[String]) -> Result<i32, String> {
     let records = replacements(&cfg.state)?;
     let (mut tally, mut made) = (Tally::default(), None);
     for (reference, sha) in &heads {
+        let lane = lane_delete::is_lane_ref(reference);
+        let noun = if lane { "lane" } else { "branch" };
+        if let Some(why) = merged
+            .as_ref()
+            .filter(|_| !lane)
+            .and_then(|m| m.keeps(reference, sha))
+        {
+            println!("{noun} {reference} {sha} kept ({why})");
+            tally.protected += 1;
+            continue;
+        }
         let proof = classify(
             &cfg.repo,
             &main,
@@ -300,7 +323,7 @@ fn sweep(args: &[String]) -> Result<i32, String> {
         let class = match proof {
             Ok(class) => class,
             Err(why) => {
-                println!("lane {reference} {sha} unproven kept ({why})");
+                println!("{noun} {reference} {sha} unproven kept ({why})");
                 tally.protected += 1;
                 continue;
             }
@@ -309,7 +332,7 @@ fn sweep(args: &[String]) -> Result<i32, String> {
             tally.stale += 1;
         }
         if !class.deletable() {
-            println!("lane {reference} {sha} {} kept", class.label());
+            println!("{noun} {reference} {sha} {} kept", class.label());
             continue;
         }
         tally.eligible += 1;
@@ -334,7 +357,7 @@ fn sweep(args: &[String]) -> Result<i32, String> {
         };
         let label = class.label();
         if let Some(why) = blocked {
-            println!("lane {reference} {sha} {label} kept ({why})");
+            println!("{noun} {reference} {sha} {label} kept ({why})");
             tally.protected += 1;
             continue;
         }
@@ -342,47 +365,52 @@ fn sweep(args: &[String]) -> Result<i32, String> {
         match lane_delete::open_pr_use(&cfg.repo, Some(&target), reference) {
             Ok(None) => {}
             Ok(Some(why)) => {
-                println!("lane {reference} {sha} {label} kept ({why})");
+                println!("{noun} {reference} {sha} {label} kept ({why})");
                 tally.protected += 1;
                 continue;
             }
             Err(error) => {
                 println!(
-                    "lane {reference} {sha} {label} kept (open PR evidence unavailable: {error})"
+                    "{noun} {reference} {sha} {label} kept (open PR evidence unavailable: {error})"
                 );
                 tally.protected += 1;
                 continue;
             }
         }
         if !cfg.apply {
-            println!("lane {reference} {sha} {label} would-delete");
+            println!("{noun} {reference} {sha} {label} would-delete");
             continue;
         }
         let file = restore_file(&cfg, &mut made)?;
-        let result = lane_delete::delete(&cfg.repo, &cfg.remote, reference, sha, &file);
+        let door = if lane {
+            lane_delete::delete
+        } else {
+            lane_delete::delete_merged_branch
+        };
+        let result = door(&cfg.repo, &cfg.remote, reference, sha, &file);
         match result {
             Ok(Outcome::Deleted) => {
                 tally.deleted += 1;
                 println!(
-                    "lane {reference} {sha} {label} deleted restore={}",
+                    "{noun} {reference} {sha} {label} deleted restore={}",
                     file.display()
                 );
             }
             Ok(Outcome::Absent) => {
                 tally.absent += 1;
-                println!("lane {reference} {sha} {label} absent");
+                println!("{noun} {reference} {sha} {label} absent");
             }
             Ok(Outcome::Moved(now)) => {
                 tally.moved += 1;
-                println!("lane {reference} {sha} {label} moved-to {now} kept");
+                println!("{noun} {reference} {sha} {label} moved-to {now} kept");
             }
             Err(error) if error.to_string().starts_with("protected:") => {
                 tally.protected += 1;
-                println!("lane {reference} {sha} {label} kept ({error})");
+                println!("{noun} {reference} {sha} {label} kept ({error})");
             }
             Err(error) => {
                 tally.refused += 1;
-                println!("lane {reference} {sha} {label} refused ({error})");
+                println!("{noun} {reference} {sha} {label} refused ({error})");
             }
         }
     }

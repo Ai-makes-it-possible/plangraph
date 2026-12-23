@@ -4,7 +4,7 @@ use super::{
     processes::{self, Snapshot},
 };
 use crate::{
-    lockfile, reap_run_dirs,
+    cleanup_policy, lockfile, reap_run_dirs,
     run::{
         group_member::{Member, PinnedMember},
         record,
@@ -36,6 +36,8 @@ pub(super) trait Backend {
     fn exited(&self, pin: &Self::Pin) -> io::Result<bool>;
     /// Yield for at most the remaining grace time.
     fn pause(&self, time: Duration);
+    /// Remove one leftover probe folder and journal it.
+    fn remove_folder(&self, folder: &Path) -> io::Result<()>;
 }
 
 pub(super) struct Linux {
@@ -98,6 +100,23 @@ impl Backend for Linux {
     /// Yield during the shared grace window.
     fn pause(&self, time: Duration) {
         thread::sleep(time);
+    }
+
+    /// Refuse a link, a mount inside or a working process; the protected project check runs in
+    /// the journal.
+    fn remove_folder(&self, folder: &Path) -> io::Result<()> {
+        // Read every working folder again: this also sees a sandboxed process, whose other
+        // facts the inventory does not collect.
+        if fs::read_dir("/proc")?.flatten().any(|process| {
+            fs::read_link(process.path().join("cwd")).is_ok_and(|cwd| cwd.starts_with(folder))
+        }) {
+            return Err(io::Error::other("a process works in the folder"));
+        }
+        crate::reap_journal::directory(folder)?;
+        crate::reap_journal::check_mounts(folder)?;
+        cleanup_policy::remove(folder, None, Some(&self.state), "leg-probe-folder", || {
+            fs::remove_dir_all(folder)
+        })
     }
 }
 

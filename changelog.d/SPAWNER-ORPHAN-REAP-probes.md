@@ -1,0 +1,1 @@
+- The scheduled ended-run process pass now also stops processes that leg probes left behind, proven by their probe folder and start time and only once their launcher is gone, and removes old unused `plangraph-leg-probe-*` folders, one log row each. It reports by default and acts only with `PG_ENDED_RUN_PROCESS_APPLY=1`.

@@ -654,6 +654,10 @@ registered host ID in `PLANGRAPH_WORK_COPY_HOST` or `HOST_LINK_ID`. Use a
 local PostgreSQL socket or protected tunnel. Disk hygiene uses registry entries,
 Git publication and process inventory to decide which terminal copies it can
 reap. Native review clones record completion when their owner releases them.
+A review copy whose owner is gone also ends once its run record holds a finished
+`pass` or `fail` verdict for that exact checkout. The reaper records the end and
+removes the copy once the usual checks, the idle window among them, allow it. A
+review without a stored verdict keeps its copy.
 Hygiene checks both flat native run paths and project-specific run paths. A
 terminal run with a stale live registry row still needs the normal idle,
 ownership, publication and process checks. A clone with incomplete process
@@ -699,6 +703,15 @@ and prepares the checkout parent on the selected host work filesystem.
 repository's managed `trains` directory on hosts with a configured work root.
 `--outside DIRECTORY...` lists Git work copies outside the configured roots.
 It exits 1 when it finds a copy and 2 when the scan cannot complete.
+
+A new native writer or batch-steps run gets its checkout at
+`<work root>/<project>/runs/<run id>`, and an agy review copy goes under
+`<work root>/<project>/review/`. The project is the name of the repository's
+origin. A host that names work drives never falls back to the run folder or the
+temporary folder: when no drive can take the copy, the run is refused with
+`disk_low`. A new writer also skips a drive with less than 15 percent free. A
+host that names no work drive has no work root; there the writer checkout stays
+in the run folder and the review copy in the temporary folder.
 
 Host-run uses `plangraph work-root --attach REPO PATH REV` and
 `--detach REPO PATH` for temporary linked checkouts. The commands use the

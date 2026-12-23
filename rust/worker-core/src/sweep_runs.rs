@@ -156,6 +156,38 @@ pub(crate) fn paths(row: &Value) -> io::Result<Vec<PathBuf>> {
     }
     Ok(paths)
 }
+/// Whether runs used this checkout and every one of them ended failed or cancelled. An unreadable
+/// record is an error: it could name the checkout.
+pub(crate) fn gave_up(state: &Path, checkout: &Path) -> io::Result<bool> {
+    let records = match fs::read_dir(state.join("runs")) {
+        Ok(records) => records,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    };
+    let mut named = false;
+    for entry in records {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        let row = match read(&entry.path().join("record.json")) {
+            Ok(row) => row,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        let used = paths(&row)?;
+        if !used.iter().any(|path| path.starts_with(checkout)) {
+            continue;
+        }
+        if !finished(&row)? || !matches!(row["status"].as_str(), Some("failed" | "cancelled")) {
+            return Ok(false);
+        }
+        // Only a run of the checkout itself says that its work was given up.
+        named |= used.iter().any(|path| path == checkout);
+    }
+    Ok(named)
+}
+
 /// Native paths have a direct owning record; legacy attempt paths need explicit metadata.
 pub fn check(state: &Path, path: &Path) -> io::Result<()> {
     if state.as_os_str().is_empty() {
