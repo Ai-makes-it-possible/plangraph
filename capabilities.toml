@@ -145,9 +145,6 @@ documentation = "docs/spawner-ps.md#b16-bundle-replay"
 ["plangraph keeper-policy batch-deploy-snapshot"]
 documentation = "docs/keeper-operations.md#merge-refresh-readback"
 
-["plangraph keeper-policy deploy-part-hosts"]
-documentation = "docs/keeper-operations.md#merge-refresh-readback"
-
 ["plangraph keeper-policy batch-lane-ancestry"]
 documentation = "docs/keeper-operations.md#merge-refresh-readback"
 
