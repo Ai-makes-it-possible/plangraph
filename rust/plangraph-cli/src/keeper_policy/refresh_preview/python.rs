@@ -3,18 +3,21 @@
 mod batch;
 #[cfg(test)]
 pub(super) mod budget_test;
-mod claim;
+pub(super) mod claim;
 mod daemon;
 mod delivery;
 pub(super) mod feeder_backoff;
 mod frozen_apply;
 #[cfg(test)]
 pub(super) mod frozen_apply_tests;
+pub(super) mod named_close;
+mod part_reconcile;
 mod reconcile;
 #[cfg(test)]
 pub(super) mod reconcile_tests;
 mod release;
 pub(super) mod request_rss;
+mod spec_prerequisites;
 mod trace;
 
 use libc::{c_char, c_int, c_long, c_void, wchar_t};

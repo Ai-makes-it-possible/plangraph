@@ -1,9 +1,9 @@
 use super::{Http, Result};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 impl Http {
     /// Preview definitions while requiring the Keeper to bypass write dispatch.
-    pub(crate) fn check_items(&self, items: &[Value]) -> Result<Vec<String>> {
+    pub(crate) fn check_items(&self, items: &[Value]) -> Result<Value> {
         let mut response = self
             .agent
             .post(format!("{}/v1/create_items?fmt=json", self.base))
@@ -31,7 +31,12 @@ impl Http {
                 _ => format!("keeper define check returned HTTP {status}"),
             });
         }
-        serde_json::from_value(answer["checked"].clone())
-            .map_err(|_| "keeper define check response missing checked items".into())
+        let checked: Vec<String> = serde_json::from_value(answer["checked"].clone())
+            .map_err(|_| "keeper define check response missing checked items")?;
+        let mut preview = json!({"checked": checked});
+        if let Some(notices) = answer.get("spec_notices").filter(|value| value.is_array()) {
+            preview["spec_notices"] = notices.clone();
+        }
+        Ok(preview)
     }
 }

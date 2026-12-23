@@ -2,6 +2,8 @@
 
 #[path = "../../test_support/cargo_manifest.rs"]
 mod cargo_manifest;
+#[path = "support/fast_check_gate_fixture.rs"]
+mod gate_fixture;
 #[path = "support/fast_check_remap.rs"]
 mod remap;
 #[path = "support/fast_check_paths.rs"]
@@ -64,6 +66,12 @@ impl Repo {
 
     fn write(&self, path: &str, content: &str) {
         fs::write(self.root.join(path), content).unwrap();
+    }
+
+    /// Install both inputs used by the ordinary fast-check planner.
+    fn write_selector(&self, content: &str) {
+        gate_fixture::install(&self.root);
+        self.write(SELECTOR, content);
     }
 
     fn commit(&self, message: &str) -> String {
@@ -289,7 +297,7 @@ fn a_head_cannot_weaken_its_declared_gate() {
 fn deleting_a_base_selector_still_fails_closed() {
     let repo = Repo::new();
     write_executable(repo.root.join(DECLARATION), "#!/bin/sh\nexit 0\n");
-    repo.write(SELECTOR, "print('pytest=false')\n");
+    repo.write_selector("print('pytest=false')\n");
     let base = repo.commit("selector takes precedence over declaration");
     fs::remove_file(repo.root.join(SELECTOR)).unwrap();
     let head = repo.commit("delete selector");
@@ -380,7 +388,7 @@ fn an_owned_run_finds_the_main_checkout_pytest() {
     );
     write_executable(bin.join("cargo"), "#!/bin/sh\nexit 0\n");
     repo.write(".gitignore", "/.venv\n");
-    repo.write(SELECTOR, "");
+    repo.write_selector("");
     let head = repo.commit("selector fixture");
     let virtualenv = repo.root.join(".venv/bin");
     fs::create_dir_all(&virtualenv).unwrap();
@@ -427,7 +435,7 @@ fn an_owned_run_finds_the_main_checkout_pytest() {
 #[test]
 fn an_oversize_owned_head_is_refused_before_cargo() {
     let repo = Repo::new();
-    repo.write(SELECTOR, "print('pytest=false')\n");
+    repo.write_selector("print('pytest=false')\n");
     fs::create_dir(repo.root.join("tools/split")).unwrap();
     repo.write("tools/split/scrub_check.py", "");
     repo.write(

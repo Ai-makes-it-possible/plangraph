@@ -167,6 +167,7 @@ pub(super) fn require_train(root: &Path) -> Result<()> {
 }
 
 impl Gate {
+    /// Plan the checkout's ordinary gates and the tree-wide check triggered by specification edits.
     pub(super) fn plan(
         &self,
         root: &Path,
@@ -178,6 +179,25 @@ impl Gate {
             Self::Selector => {
                 let (selection, mut steps) = selector::plan(root, base, paths, train)?;
                 steps.splice(0..0, super::nextest::step_for(root, &selection, paths));
+                use crate::ci_select::repository_guards::{cargo_args, early_commands};
+                for guard in early_commands(root, paths).filter(|guard| guard[0] == "test") {
+                    let name = guard.last().expect("early CI guard name");
+                    let mut argv = vec!["cargo"];
+                    argv.extend(cargo_args(guard));
+                    steps.push(step(&format!("early-ci/{name}/test"), &argv));
+                }
+                if pg_worker_core::ci_docs_only::spec_only_paths(paths)
+                    || paths.iter().any(|path| path.starts_with("docs/specs/"))
+                {
+                    steps.push(step(
+                        "spec-skill-links",
+                        &[
+                            "python3",
+                            "tests/test_skill_mcpsetup_split.py",
+                            "McpSetupSplitTests.test_no_dead_skill_paths_in_tracked_files",
+                        ],
+                    ));
+                }
                 (selection, steps, None)
             }
             Self::Declared(oid) => {
@@ -221,4 +241,102 @@ fn declared_step(root: &Path, base: &str, oid: &str) -> Result<(Step, TempDir)> 
 #[cfg(not(unix))]
 fn declared_step(_root: &Path, _base: &str, _oid: &str) -> Result<(Step, TempDir)> {
     Err(format!("{DECLARATION} requires Unix executable support"))
+}
+
+#[cfg(test)]
+#[path = "../tests/support/fast_check_gate_fixture.rs"]
+mod gate_fixture;
+
+/// Set up a checkout that uses the native test selector and the real gate table.
+#[cfg(test)]
+fn native_selector_fixture() -> TempDir {
+    let root = tempfile::tempdir().unwrap();
+    let selector = root.path().join(CI_POLICY_SOURCE);
+    fs::create_dir_all(selector.parent().unwrap()).unwrap();
+    fs::write(selector, "").unwrap();
+    gate_fixture::install(root.path());
+    root
+}
+
+/// Spec edits exercise their tree-wide link guard without enabling a test suite.
+#[test]
+fn spec_changes_run_the_skill_link_guard_in_local_fast_checks() {
+    let root = native_selector_fixture();
+    for path in ["docs/specs/example.card.yaml", "changelog.d/EXAMPLE.md"] {
+        let plan = Gate::Selector
+            .plan(root.path(), "base", &[path.into()], false)
+            .unwrap();
+        let guard = plan
+            .steps
+            .iter()
+            .find(|step| step.label == "spec-skill-links");
+        assert_eq!(
+            guard.unwrap().args,
+            [
+                "python3",
+                "tests/test_skill_mcpsetup_split.py",
+                "McpSetupSplitTests.test_no_dead_skill_paths_in_tracked_files",
+            ]
+        );
+        assert!(plan.steps.iter().any(|step| step.label == "changelog-docs"));
+        assert!(!plan.steps.iter().any(Step::is_test));
+        assert!(!plan.steps.iter().any(|step| step.label == "affected-tests"));
+    }
+}
+
+/// The writer reads added gate patterns from the checkout and fails closed on unreadable input.
+#[test]
+fn gate_paths_from_checkout_control_the_early_guards() {
+    let root = native_selector_fixture();
+    let source = root.path().join("tools/ci_commit_gate.py");
+    let path = ["docs/policy/extra/nested/a1.md".into()];
+    let plans_draft_lane = || {
+        Gate::Selector
+            .plan(root.path(), "base", &path, false)
+            .unwrap()
+            .steps
+            .iter()
+            .any(|step| step.label == "early-ci/draft_lane/test")
+    };
+    assert!(!plans_draft_lane());
+    let original = fs::read_to_string(&source).unwrap();
+    let table = "\nGATE_PATHS: tuple[str, ...] = (\n";
+    fs::write(
+        &source,
+        original.replacen(table, &format!("{table}    'docs/policy/*/[ab]?.md',\n"), 1),
+    )
+    .unwrap();
+    assert!(plans_draft_lane());
+    fs::write(&source, "GATE_PATHS = make_patterns()\n").unwrap();
+    assert!(plans_draft_lane());
+    fs::write(&source, [0xff]).unwrap();
+    assert!(plans_draft_lane());
+    fs::remove_file(&source).unwrap();
+    assert!(plans_draft_lane());
+}
+
+/// Gate-file edits get the named matrix, pin and draft-lane checks in the writer plan.
+#[test]
+fn gate_edits_plan_the_early_repository_guards() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let plan = Gate::Selector
+        .plan(
+            &root,
+            "HEAD^",
+            &[".github/workflows/tests.yml".into()],
+            false,
+        )
+        .unwrap();
+    for test in [
+        "land::main_gh_tests::the_matrix_file_names_every_job_of_the_workflow",
+        "every_job_has_a_distinct_name_and_every_pinned_name_exists",
+        "draft_lane",
+    ] {
+        assert!(
+            plan.steps
+                .iter()
+                .any(|step| step.label == format!("early-ci/{test}/test")),
+            "{test}"
+        );
+    }
 }

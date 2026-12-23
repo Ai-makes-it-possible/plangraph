@@ -19,6 +19,7 @@ fn hosts() -> Vec<Candidate> {
                 errors: vec![],
                 profile_drift: vec![],
                 sandbox_status: pg_worker_core::host_readiness::SandboxStatus::from_probe(Ok(())),
+                postgres_test_fixture: None,
             }),
             sample: Some(Sample {
                 host: id.into(),

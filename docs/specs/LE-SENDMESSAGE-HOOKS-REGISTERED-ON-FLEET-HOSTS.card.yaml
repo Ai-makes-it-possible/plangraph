@@ -1,0 +1,44 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-SENDMESSAGE-HOOKS-REGISTERED-ON-FLEET-HOSTS": {
+      "outcome": "Verify the approved fleet profile activates the blocking SendMessage route hook outside the project checkout.",
+      "read_set": [
+        ".claude/settings.json",
+        "deploy/manifest.toml",
+        "tools/hooks/install_hooks.sh",
+        "rust/pg-hook/src/message_route.rs",
+        "rust/pg-hook/tests/settings_registration.rs",
+        "rust/pg-spawnd/src/session/settings.rs",
+        "rust/pg-spawnd/src/session/mod.rs",
+        "rust/pg-spawnd/Cargo.toml",
+        "rust/pg-spawnd/tests/fleet_launch/sandbox.rs",
+        "rust/pg-spawnd/tests/fleet_launch/peers.rs",
+        "skills/router-launch/SKILL.md",
+        "docs/specs/LE-MESSAGE-ROUTE-HOOK-MERGED-BUT-NOT-INSTALLED.md"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/tests/fixtures/fleet-launch/ops-settings.json",
+        "rust/pg-spawnd/tests/fleet_launch/dry_run.rs",
+        "rust/pg-spawnd/tests/fleet_launch_parity.rs",
+        "docs/rust-hooks.md",
+        "docs/spawner-sessions.md",
+        "changelog.d/fleet-sendmessage-profile.md"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/",
+        "src/plangraph/",
+        "tools/affected_tests.py",
+        "tools/preflight.py"
+      ],
+      "check_cmd": "cargo nextest run --locked --manifest-path rust/Cargo.toml -p pg-spawnd -E 'binary(fleet_launch_parity) & test(=fleet_launch_preserves_sendmessage_route_profile)'",
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 18000
+    }
+  }
+}

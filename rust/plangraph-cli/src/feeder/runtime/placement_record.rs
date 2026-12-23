@@ -1,7 +1,7 @@
 //! Feeder readback of the existing native spawner placement decision.
 use super::{Env, Policy, Run};
 use pg_worker_core::{
-    admission::{self, Request, RunClass},
+    admission::{self, Request},
     host_probe::CpuHeadroom,
     hosts::{HostRegistry, Role},
 };
@@ -31,33 +31,19 @@ pub(super) fn read(
                 .map(|path| Path::new(path).join("plangraph"))
         })
         .unwrap_or_else(|| home.join(".local/state/plangraph"));
-    let roster = HostRegistry::load(&crate::paths::config_from_env(home, env).join("hosts.json"))
-        .ok()
-        .map(|registry| {
-            registry
-                .hosts
-                .into_iter()
-                .filter(|row| row.roles.contains(&Role::Implement))
-                .collect::<Vec<_>>()
-        });
+    let registry = HostRegistry::load(&crate::paths::config_from_env(home, env).join("hosts.json"))
+        .map_err(|_| "fleet host registry unavailable or invalid".to_owned());
+    let roster = registry.as_ref().ok().map(|registry| {
+        registry
+            .hosts
+            .iter()
+            .filter(|host| !host.inventory_only() && host.roles.contains(&Role::Implement))
+    });
     let sample = || -> Option<Value> {
-        let mut request: Request =
-            serde_json::from_value(reading(&path.join("placement-shadow/implement.json"))?).ok()?;
-        if request.class != RunClass::Writer {
-            return None;
-        }
-        request.now = now.try_into().ok()?;
-        if let Some(roster) = &roster {
-            request.hosts.retain_mut(|reading| {
-                let Some(host) = roster.iter().find(|host| host.id == reading.host) else {
-                    return false;
-                };
-                reading.mem_floor_mb = reading.mem_floor_mb.max(host.caps.mem_floor_mb);
-                reading.host_class = host.class;
-                reading.placement_open &= host.caps.max_writers > 0;
-                true
-            });
-        }
+        let request = admission::shadow::read(&path, "implement", now.try_into().ok()?, || {
+            registry.clone()
+        })
+        .ok()??;
         evaluate(&request, runs, policy).ok()
     };
     let mut record = sample().unwrap_or_else(|| {
@@ -186,39 +172,28 @@ fn report(input: impl BufRead, now: i64, hours: u32) -> Result<Value, String> {
     let from = now.saturating_sub(i64::from(hours) * 3600);
     let mut hosts: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     let mut seen = BTreeSet::new();
-    for line in input.lines() {
+    let mut skipped_lines = 0;
+    for line in input.split(b'\n') {
         let line = line.map_err(|_| "cannot read feeder events")?;
-        let row: Value = serde_json::from_str(&line).map_err(|_| "invalid feeder event")?;
-        if row["dry_run"] == true {
+        let Some((at, row)) = journal_event(&line) else {
+            skipped_lines += 1;
+            continue;
+        };
+        if row["dry_run"] == true || !(from..=now).contains(&at) {
             continue;
         }
-        let at = row["at"]
-            .as_str()
-            .and_then(|text| chrono::DateTime::parse_from_rfc3339(text).ok())
-            .map(|time| time.timestamp())
-            .ok_or("feeder event missing timestamp")?;
-        if !(from..=now).contains(&at) {
-            continue;
-        }
-        for start in row["started"].as_array().into_iter().flatten() {
-            if start["decision"] != "spawned" {
-                continue;
-            }
-            let run = &start["run"];
-            let id = run["run_id"]
-                .as_str()
-                .ok_or("feeder start missing run ID")?;
+        let starts = row["started"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|start| start["decision"] == "spawned");
+        for start in starts {
+            let (id, host) = start_identity(start, &row).expect("validated journal start");
             if seen.insert(id.to_owned()) {
-                let host = run["placement_host"]
-                    .as_str()
-                    .or_else(|| run["host"].as_str())
-                    .or_else(|| row["host"].as_str())
-                    .ok_or("feeder start missing host")?;
-                hosts
-                    .entry(host.into())
-                    .or_default()
-                    .push(json!({"at":at,"run_id":id,
-                    "placement": start.get("placement").unwrap_or(&row["placement"])}));
+                hosts.entry(host.into()).or_default().push(json!({
+                    "at":at,"run_id":id,
+                    "placement":start.get("placement").unwrap_or(&row["placement"])
+                }));
             }
         }
     }
@@ -226,7 +201,36 @@ fn report(input: impl BufRead, now: i64, hours: u32) -> Result<Value, String> {
         .into_iter()
         .map(|(host, starts)| (host, json!({"count":starts.len(),"starts":starts})))
         .collect();
-    Ok(json!({"from":from,"through":now,"hosts":hosts}))
+    Ok(json!({"from":from,"through":now,"hosts":hosts,"skipped_lines":skipped_lines}))
+}
+
+/// Validate the parts of a journal line needed to count starts.
+fn journal_event(line: &[u8]) -> Option<(i64, Value)> {
+    let row: Value = serde_json::from_slice(line).ok()?;
+    let at = chrono::DateTime::parse_from_rfc3339(row["at"].as_str()?)
+        .ok()?
+        .timestamp();
+    if row["dry_run"] != true
+        && row["started"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|start| start["decision"] == "spawned" && start_identity(start, &row).is_none())
+    {
+        return None;
+    }
+    Some((at, row))
+}
+
+/// Identify a counted run and its actual host, including old event formats.
+fn start_identity<'a>(start: &'a Value, tick: &'a Value) -> Option<(&'a str, &'a str)> {
+    let run = &start["run"];
+    let id = run["run_id"].as_str()?;
+    let host = run["placement_host"]
+        .as_str()
+        .or_else(|| run["host"].as_str())
+        .or_else(|| tick["host"].as_str())?;
+    Some((id, host))
 }
 
 /// Read a bounded time window in the feeder's journal without touching feeder state.

@@ -17,6 +17,7 @@ mod disk;
 #[cfg(test)]
 mod disk_tests;
 mod feeder;
+mod feeder_notice;
 #[cfg(test)]
 mod feeder_schedule_tests;
 pub(super) mod feeder_shadow;
@@ -47,6 +48,7 @@ pub(super) use alpha::ID as ALPHA_ID;
 
 pub(super) const CHECK_IDS: &[&str] = &[
     "feeder.error",
+    feeder_notice::ID,
     "feeder.refusal",
     "feeder.stuck",
     "feeder.silent",
@@ -127,6 +129,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         alpha::ID => alpha::evaluate(ctx),
         retirement::ID => retirement::evaluate(ctx),
         feeder_shadow::ID => feeder_shadow::evaluate(ctx),
+        feeder_notice::ID => feeder_notice::evaluate(ctx),
         "feeder.error" | "feeder.refusal" | "feeder.stuck" | "feeder.silent" | "hold.unowned" => {
             feeder::evaluate(ctx)
         }

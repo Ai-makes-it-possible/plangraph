@@ -33,6 +33,11 @@ pub fn sanitize(command: &mut Command) {
 
 /// Locate a complete PostgreSQL toolchain for a private Unix-socket fixture.
 pub fn tools(path: &std::ffi::OsStr) -> Option<PathBuf> {
+    find_tools(path, |_| true)
+}
+
+/// Locate the first complete toolchain that meets the caller's additional constraints.
+fn find_tools(path: &std::ffi::OsStr, accept: impl Fn(&Path) -> bool) -> Option<PathBuf> {
     let mut candidates: Vec<_> = env::var_os("PG_BIN")
         .into_iter()
         .map(PathBuf::from)
@@ -53,11 +58,16 @@ pub fn tools(path: &std::ffi::OsStr) -> Option<PathBuf> {
         installed.sort_unstable_by(|a, b| b.cmp(a));
         candidates.extend(installed);
     }
-    candidates.into_iter().find(|directory| {
-        ["initdb", "postgres", "pg_isready", "createdb"]
-            .iter()
-            .all(|tool| executable(&directory.join(tool)))
-    })
+    candidates
+        .into_iter()
+        .find(|directory| complete_tools(directory) && accept(directory))
+}
+
+/// Check that all server tools used by a private fixture share one directory.
+fn complete_tools(directory: &Path) -> bool {
+    ["initdb", "postgres", "pg_isready", "createdb"]
+        .iter()
+        .all(|tool| executable(&directory.join(tool)))
 }
 
 /// A PostgreSQL cluster and its private Unix socket, owned by its caller.
@@ -98,14 +108,9 @@ impl Fixture {
                 .arg(&data)
                 .args(["-U", "postgres", "--auth=trust"]),
         )?;
-        let mut child = process::start(
-            tool("postgres")
-                .arg("-D")
-                .arg(&data)
-                .args(["-c", "listen_addresses=", "-k"])
-                .arg(root.path()),
-            Streams::Capture,
-        )?;
+        let mut server = tool("postgres");
+        socket_server(&mut server, &data, root.path());
+        let mut child = process::start(&server, Streams::Capture)?;
         let ready_by = deadline.min(Instant::now() + Duration::from_secs(60));
         loop {
             process::checkpoint(ready_by)?;
@@ -131,17 +136,11 @@ impl Fixture {
                 .arg(root.path())
                 .args(["-U", "postgres", "keeper"]),
         )?;
-        let host: String = root
-            .path()
-            .as_os_str()
-            .as_encoded_bytes()
-            .iter()
-            .map(|byte| format!("%{byte:02X}"))
-            .collect();
+        let dsn = socket_dsn(root.path());
         Ok(Self {
             child,
             _root: root,
-            dsn: format!("postgresql://postgres@/keeper?host={host}"),
+            dsn,
         })
     }
 
@@ -154,4 +153,33 @@ impl Fixture {
     pub fn finish(mut self) -> io::Result<()> {
         self.child.stop().map(|_| ())
     }
+}
+
+mod requirements;
+pub use requirements::{
+    brief_keys, parse_card, request_bit, request_keys, request_repo, Requirements, UNAVAILABLE,
+};
+
+mod managed;
+#[cfg(unix)]
+pub use managed::{check_private_file, private_dir, private_file, read_private_file, Managed};
+pub use managed::{local_status, Status};
+
+/// Keep both fixture modes listening only on their private Unix socket.
+fn socket_server(command: &mut Command, data: &Path, socket: &Path) {
+    command
+        .arg("-D")
+        .arg(data)
+        .args(["-c", "listen_addresses=", "-k"])
+        .arg(socket);
+}
+
+/// Encode a Unix socket directory as a libpq URI parameter.
+fn socket_dsn(socket: &Path) -> String {
+    use std::fmt::Write;
+    let mut host = String::new();
+    for byte in socket.as_os_str().as_encoded_bytes() {
+        write!(host, "%{byte:02X}").expect("writing to a string cannot fail");
+    }
+    format!("postgresql://postgres@/keeper?host={host}")
 }

@@ -5,8 +5,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::{fmt, fs, io};
 
-mod blocked;
-
 /// A complete refusal authorizes release of the attempt's claims and keeps its typed reason.
 #[derive(Debug)]
 pub(super) struct DefinitiveRefusal {
@@ -173,15 +171,6 @@ pub(super) fn write_admission(
 /// Decide whether a terminal run's association can be pruned. A failed Keeper request
 /// leaves that claim in the receipt for the next tick.
 fn terminal_settled(path: &Path, receipt: &Value, run: &Value, keeper: &impl Transport) -> bool {
-    if run["terminal_outcome"] == "blocked_no_diff" {
-        return match blocked::settle(path, receipt, run, keeper) {
-            Ok(()) => true,
-            Err(error) => {
-                eprintln!("feeder park pending: {error}");
-                false
-            }
-        };
-    }
     let Some(epochs) = receipt.get("claim_epochs") else {
         // Legacy receipts identify the run but do not authorize any epoch release.
         return true;
@@ -267,12 +256,6 @@ pub(super) fn associations(
         if let Some(run) = terminal {
             if !read_only && terminal_settled(&path, &receipt, run, keeper) {
                 let _ = fs::remove_file(&path);
-            } else if run["terminal_outcome"] == "blocked_no_diff" {
-                let mut pending = receipt;
-                pending["status"] = json!("waiting");
-                pending["writer_place_released"] = json!(true);
-                pending["park_pending"] = json!(true);
-                found.push(pending);
             }
         } else {
             found.push(receipt);
@@ -336,6 +319,30 @@ mod tests {
             let err = parse_launch(raw.as_bytes(), Some(2)).unwrap_err();
             assert!(!err.get_ref().unwrap().is::<DefinitiveRefusal>(), "{raw}");
         }
+    }
+
+    /// A reported writer block leaves Keeper claims to their leases and adds no local hold.
+    #[test]
+    fn blocked_outcome_keeps_lease_without_holding_local_scope() {
+        let state = tempfile::tempdir().unwrap();
+        let path = receipt_path(state.path(), "blocked");
+        let run = json!({"run_id":"run-blocked","item_keys":["p:A","p:B"]});
+        let claims = BTreeMap::from([("p:A".into(), 17), ("p:B".into(), 25)]);
+        write_admission(&path, &run, &claims).unwrap();
+        let keeper = Keeper::default();
+        let ended = [
+            json!({"run_id":"run-blocked","status":"failed","role":"implement","ended":2,
+            "exit_code":7,"reason":"blocked_no_diff","terminal_outcome":"blocked_no_diff"}),
+        ];
+        assert!(associations(state.path(), &ended, true, &keeper)
+            .unwrap()
+            .is_empty());
+        assert!(path.is_file());
+        assert!(associations(state.path(), &ended, false, &keeper)
+            .unwrap()
+            .is_empty());
+        assert!(!path.exists());
+        assert!(keeper.releases.borrow().is_empty());
     }
 
     #[test]

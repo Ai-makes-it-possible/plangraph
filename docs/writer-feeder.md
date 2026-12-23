@@ -150,16 +150,16 @@ policy `[host_aliases]` mappings resolve host names; explicit policy aliases win
 A facts host inconsistent with registry `self` or `PLANGRAPH_HOST_NAME` refuses;
 active writers with no host refuse instead of silently counting zero.
 
-`--live-facts` is the feeder service's Linux and WSL mode. It samples available
-memory, one-minute load, effective CPU count, and disk space on the run-state
-and existing Cargo target filesystems. It uses the spawner host identity from
-`PLANGRAPH_HOST_NAME` or the host registry.
+`--live-facts` samples available memory, one-minute load, and free disk on the
+run-state and existing Cargo target filesystems. Linux and WSL count host CPUs
+from `/proc/stat`, independent of service affinity and CPU quota. The identity
+comes from `PLANGRAPH_HOST_NAME` or the host registry.
 
-On WSL, the available RAM sample is the lower of WSL's MemAvailable and Windows'
-free physical memory after the Windows floor (6 GB by default). The PowerShell
-read has a 15-second limit. After a failed read, the feeder uses a cached value
-for at most one facts window (300 seconds by default). Without a fresh value it
-refuses as `windows_ram_unreadable`. Dry runs can read the cache.
+On WSL, Windows free physical memory above its floor caps `MemAvailable`. The
+15-second probe prefers PowerShell in `PATH` and falls back to the stock
+executable under `/mnt/c/Windows/System32`. Either executable uses the newest
+listening socket in `/run/WSL` when `WSL_INTEROP` is absent. A failed probe emits `windows_ram_live_probe` and uses
+WSL memory above its normal floor. Fresh cached Windows RAM stays visible in readback.
 
 Live hosts admit by free RAM above `ram_floor_bytes`, divided by
 `ram_per_run_bytes` to measure `slots_by_ram`. The host profile's
@@ -212,9 +212,8 @@ JSON refuse. Runtime overwrites `now`, `running_writers` and `kill_switch` from
 the actual clock, live runs and `~/.config/plangraph/feeder.off`. The feeder checks
 the marker before reconciling receipts. A present marker or a filesystem error
 checking it stops admission and preserves pending receipts and their claim epochs.
-While the marker is present, a tick that fails to gather its facts (for example an
-unreadable Windows RAM probe) still refuses with `kill_switch` and exits 0, with the
-error in `detail`. Removing the marker permits subsequent ticks. Capacity uses active writers on
+While the marker is present, a tick that fails to gather its required facts still
+refuses with `kill_switch` and exits 0, with the error in `detail`. Capacity uses active writers on
 the facts host. Overlap and duplicate detection use all runs.
 
 Quota prefers the existing read-only
@@ -224,18 +223,26 @@ account/window observations are combined by the lowest remaining window per
 account, then the best account. Numeric/ISO timestamps, `remainingPct`,
 `provider:connection` identities and bool/numeric/string exhaustion flags match the
 existing reader's formats. Reader observations older than `quota_max_age_seconds`
-(default 10800 seconds, matching the store's hourly cadence) or from the future
-make that account unavailable. A malformed window disables its account, while
-independent healthy accounts remain usable. Exhausted accounts contribute zero.
+(default 10800 seconds, matching the store's hourly cadence), future observations,
+and malformed windows are unusable. Fresh windows on the same account still
+contribute to its minimum. Exhausted windows contribute zero.
 Hosts with their own Codex observations keep the local reader. A live host without
 those observations reads the center's `quota-facts.json` in its plangraph config
 directory. Set `PLANGRAPH_QUOTA_FACTS` to use another path. The file holds an
 `observed_at` Unix timestamp in seconds and a `rows` array in the quota reader's
 format. The worker applies its own `quota_facts_max_age_seconds` (default 900) to
-the envelope and `quota_max_age_seconds` to the observations. A missing, unreadable,
-expired or unusable snapshot refuses as `quota_stale` with both ages when available
-and retains the live capacity line. Explicit facts keep their supplied quota
-fallback when the local reader is unavailable. Invalid or exhausted quota refuses.
+the envelope and `quota_max_age_seconds` to observations. Missing, unreadable or
+stale quota adds a counted `quota_stale` notice. A fresh window at or below the
+floor excludes its account. The tick refuses as `provider_quota` when every
+account with fresh evidence is below the floor or booked. Explicit quota facts
+remain a fallback when no account has a fresh reading.
+
+An active Codex 429 or 402 booking limits its own account or leg. Combo-specific
+bookings apply to their combo. An active unscoped limit on the native writer leg
+stops that leg. Codex harness limits cover all the aliases written for the same
+credential scope. A real success or a verified quota reprobe can clear older
+harness alias bookings in that scope. An unreadable booking store adds
+`quota_booking_unreadable` (D-7462).
 
 For manual planning, run `plangraph batch form [--repo PATH] [--reviews PATH] [--policy PATH]`.
 It reads Keeper ready items and the feeder's live writer inventory, then prints JSON spawn
@@ -305,7 +312,7 @@ After installing the units and before enabling the timer, run
 `plangraph feed --once --live-facts --readback`. Readback
 ignores that switch, makes no claims, checks the Keeper principal for role
 `l1` or `worker`, and reports live Windows RAM probe failures even when cached
-RAM is usable. An eligible tick prints `would_spawn`. See [feeder decision evidence](feeder-decision-evidence.md) for parking, placement, start budgets and coverage.
+RAM is usable. An eligible tick prints `would_spawn`. See [feeder decision evidence](feeder-decision-evidence.md) for prerequisite holds, placement and start budgets. The [attended inbox](operations/oversight-inbox.md#feeder-shadow) shows shadow coverage.
 
 The feeder reads one day of ended writer attempts from Keeper. Until that
 history includes a successful writer on the host, the feeder admits one writer
@@ -358,14 +365,18 @@ its decision with `kill_switch_ignored` while the hold is present. It never clai
 or launches work. Hosts whose registry entry has explicit roles without
 `implement` return `non_writer_host` before a capacity or Keeper read.
 
-The scheduled tick atomically retains a 30-minute history in
-`~/.local/state/plangraph/feeder/shadow.json`. Each sample records the batches,
-host, idle slot count, stop reason and refusal list. The
-`plangraph oversight run --check feeder.shadow` report emits a `FEEDER-SHADOW`
-line with matching batches, shadow-only batches, actual-only placements and idle
-slots. Run the check on each feeder host. The report covers the local spawner's
-recorded placements and names a coverage gap when recent shadow samples are absent
-or some native run records are unreadable.
+The dry tick records proposed keys, host, and leg, plus the first refused
+candidate and its reason. It emits one `would start <n> keys:` line on stderr.
+The 30-minute `feeder/shadow.json` history retains decisions, notices and idle slots.
+`plangraph oversight run --check feeder.shadow` reports matches, shadow-only and
+actual-only placements, idle slots, and gaps in local placement evidence.
+Run the check on each feeder host.
+Live and recorded shadow ticks accumulate `notice_counts` by host and kind in
+`feeder/notices.json`. Readback leaves the totals untouched. The `feeder.notice`
+oversight check warns after 24 hours of repeated notices. A healthy tick or a gap
+over 30 minutes resets the streak while preserving its total.
+
+The initial Keeper ready request uses the configured [tick work budget](feeder-decision-evidence.md#tick-deadline).
 
 The public CLI enforces the production dry-only hold. Live rollout requires a separate operator-approved release.
 
@@ -375,8 +386,8 @@ Schedule the native Windows executable to run
 `plangraph feed windows-ram-sample PATH` every two minutes. Use a file on a
 Windows volume readable from WSL under the service account. Set
 `PLANGRAPH_WINDOWS_RAM_SAMPLE` in the service environment to the WSL path of
-that file. This makes the service read the Windows task sample directly. A
-missing, stale or future sample refuses writer admission.
+that file. A missing, stale or future task sample records a notice and falls
+back to WSL memory with its usual floor.
 
 ## Independent admission limits
 
@@ -398,3 +409,17 @@ when the count exceeds the configured maximum or the projection cannot be read.
 The feeder also skips a family after `barren_family_pause_runs` failed ended
 implement attempts across hosts, among its recent attempts in the last day.
 The skip names the family and observed failure count.
+
+## PostgreSQL test fixture admission
+
+Before forming a batch or claiming work, the feeder reads the selected
+items' trusted cards from `origin/main`. An item whose check requires the
+writer PostgreSQL fixture is skipped with
+`postgres_test_fixture_unavailable` when the local probe fails. Other items
+continue through normal batch selection.
+
+Cards are read as YAML, including the JSON subset. Repeated project prefixes
+in Keeper keys resolve to the same trusted card as the canonical key.
+
+The Rust CLI readback fixtures use a real Git executable on their isolated
+PATH and commit the candidate cards to their pinned `origin/main` tree.

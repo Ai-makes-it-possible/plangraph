@@ -251,7 +251,9 @@ pub(super) fn writer_attempt(
         let committed = last_turn_head != head;
         last_turn_head.clone_from(&head);
         if !committed {
-            if let Some(inputs) = super::blocked::reply(driver, record, &session, &base, &head) {
+            if let Some(inputs) = super::blocked::reply(driver, record, &session, &base, &head)
+                .map_err(|error| (7, format!("verify blocked reply: {error}")))?
+            {
                 record["result"] = json!("BLOCKED");
                 record["terminal_outcome"] = json!("blocked_no_diff");
                 record["blocked_inputs"] = json!(inputs);

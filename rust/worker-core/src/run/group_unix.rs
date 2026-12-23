@@ -132,13 +132,45 @@ pub fn parse_cgroup_path(text: &str, unit: &str) -> Option<PathBuf> {
         .find(|p| p.starts_with('/') && p.ends_with(&format!("/{unit}.scope")))
         .map(PathBuf::from)
 }
+/// Process identity and relationships read atomically from one Linux stat row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ProcStat {
+    pub pid: u32,
+    pub parent: u32,
+    pub group: u32,
+    pub session: u32,
+    pub tty: i32,
+    pub state: char,
+    pub start: u64,
+}
+
+impl ProcStat {
+    /// Zombies and dead tasks can no longer run user code.
+    pub(crate) fn exited(self) -> bool {
+        matches!(self.state, 'Z' | 'X')
+    }
+}
+
+/// Decode the identity and group fields without assuming a delimiter inside comm.
+pub(crate) fn parse_process_stat(text: &str) -> Option<ProcStat> {
+    let (name, fields) = text.rsplit_once(')')?;
+    let pid = name.split_once(" (")?.0.parse().ok()?;
+    let mut f = fields.split_whitespace();
+    Some(ProcStat {
+        pid,
+        state: f.next()?.chars().next()?,
+        parent: f.next()?.parse().ok()?,
+        group: f.next()?.parse().ok()?,
+        session: f.next()?.parse().ok()?,
+        tty: f.next()?.parse().ok()?,
+        start: crate::slots::liveness::linux::parse_start_time(text)?,
+    })
+}
+
+/// Return the existing state, group and start-tick tuple for run-group callers.
 pub fn parse_stat(text: &str) -> Option<(char, u32, u64)> {
-    let f: Vec<_> = text.rsplit_once(')')?.1.split_whitespace().collect();
-    Some((
-        f.first()?.chars().next()?,
-        f.get(2)?.parse().ok()?,
-        crate::slots::liveness::linux::parse_start_time(text)?,
-    ))
+    let stat = parse_process_stat(text)?;
+    Some((stat.state, stat.group, stat.start))
 }
 fn stat(root: &Path, pid: u32) -> Option<(char, u32, u64)> {
     parse_stat(&fs::read_to_string(root.join(pid.to_string()).join("stat")).ok()?)

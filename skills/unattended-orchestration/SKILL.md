@@ -83,15 +83,14 @@ sends single tasks to workers and keeps the reviews with the orchestrator.
 
 Review policy: seat order and substitutes as R-batch-05 of `cards/batch.md` states them,
 each seat of another family than every writer of the diff. Credential, auth, access and secrets lanes keep the
-witnessed Sonnet-high seat. Writers: Codex first; while Codex is not served, Claude
-Sonnet or Opus write batches, in Claude Code or through agy, and no batch waits for a
-quota reset. This policy overrides the historical per-card review counts.
+witnessed Sonnet-high seat. Writers: Claude Sonnet 5.6 at high effort first (D-7465);
+while it is not served, GPT writes batches, and no batch waits for a quota reset. This policy overrides the historical per-card review counts.
 
 In every mode:
 
 - Every writer commit that fixes or implements keeper items carries one `Plan-Item`
   trailer per fixed item key, including subitems of a larger item (R-batch-14).
-  A parent trailer or legacy `Closes:` token is insufficient.
+  A parent trailer or legacy `Closes:` token is insufficient. Use `Plan-Item-Part` to cite an item in preparatory or adjacent work.
 - Before plan-order sends DONE, run `pg close-merged KEY GO-D-ID`
   without `--apply` for each item it would report DONE (R-batch-15). Report
   the proposed transition or the exact refusal reason.

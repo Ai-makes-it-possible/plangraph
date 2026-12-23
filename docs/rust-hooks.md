@@ -196,7 +196,11 @@ and `Changelog: skip (<reason>)` validation. An active merge (`MERGE_HEAD`) bypa
 Missing files, interpreters, and failed Git probes refuse the commit.
 Git editor comments are stripped for validation with `git stripspace --strip-comments`
 (respecting `core.commentChar` and `core.commentString`); the original message file stays intact.
-Verbose editor scissors sections are excluded too.
+Unmanaged editor commits exclude Git's verbose diff section. A managed editor
+commit on Linux also excludes that section when the hook can confirm verbosity
+from Git's invocation. Managed commits use the editor scissors setting when
+selected. When the hook cannot confirm whether Git will cut at an exact
+scissors marker, both possible cleanups must agree before it rewrites the message.
 
 Git does not tell commit-msg whether the invocation is `--amend`. Once
 `MERGE_HEAD` is gone, amending a trailerless merge requires adding attribution
@@ -216,6 +220,15 @@ maintained as a second policy implementation. The hook path is relative within
 the worktree, so moving a worktree preserves its hooks. No-editor commits keep
 comment lines under Git's default cleanup; editor `auto` prefixes are inferred
 from Git's generated comment block when no scissors line exists.
+
+Managed worktrees use `commit-msg --install-managed CHECKOUT`. Reinstall repairs
+dangling links to a managed generation's executable and preserves missing custom
+pre-commit targets so they can be restored. The Rust pre-push shim looks in the
+Cargo bin directory first and prepares protected policy before delegating to the
+existing hook. The prepared checkout resolves a relative local origin from the
+source checkout and keeps Git remote transport addresses unchanged.
+The launcher's identity supplies the managed Writer trailer after Git message
+cleanup and staged validation. Independent commits supply explicit attribution.
 
 The commit-msg binary reads the installed validator's trailer block and value
 violations through a JSON bridge. It accepts policy trailers followed by a separate
@@ -340,12 +353,12 @@ Report a credential print as `SECRET-PRINTED <file>` using only the file name.
 
 ## CI changelog regression fixture
 
-The changelog job fetches `origin/main` on manual dispatch and lets the checker
-resolve the merge base. The Rust fixture exercises a multi-commit lane after
+The changelog job uses the first parent on a main dispatch. A lane dispatch
+fetches `origin/main` and lets the checker resolve the merge base. The Rust fixture exercises a multi-commit lane after
 main advances, with and without a changelog fragment in its first commit.
 The same test target checks the required jobs and the file-size ratchet.
-Pull requests run the [repository guards](ci-gate.md#pr-repository-guards)
-even when CI reuses a full result.
+Regular pull requests run the [repository guards](ci-gate.md#pr-repository-guards) even on full-result reuse.
+Classified docs-only heads use the native changelog and spec skill-link checks on both workflow events.
 
 The ready test fixtures generate their handoff with the checkout-built Rust CLI.
 The Rust integration test runs the hook directly with an isolated tool path.
@@ -391,6 +404,11 @@ The checker accepts `--snapshot BASE HEAD OPEN_HEADS FOLDED_HEADS CWD` to
 evaluate the same ancestry policy with files. An empty folded-heads or
 working-directory argument uses no folded parts or the current directory.
 The commit gate reports snapshot refusals alongside trailer violations.
+Local spec-only changes run the changelog and spec skill-link checks used by
+the spec-only CI path.
+Workflow and gate edits add the bounded CI inventory and draft lane regressions
+to the local plan as well as the pull request checks. The plan reads the checkout's
+`GATE_PATHS` table and enables the early checks when the table cannot be read.
 
 The exact destinations `refs/heads/beta` and `refs/heads/beta-2` require the
 [land driver's candidate admission](landing-train.md#beta-push-admission).

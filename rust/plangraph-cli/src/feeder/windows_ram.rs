@@ -1,11 +1,11 @@
 //! Free RAM on a WSL host. WSL's `MemAvailable` counts memory the Windows side already uses,
 //! so admission takes the lower of it and Windows' own free physical memory (read through WSL
-//! interop), less a Windows floor. A failed read falls back to the last value for one facts
-//! window, then refuses: a host that cannot see its Windows side admits nothing.
+//! interop), less a Windows floor. On failure the caller uses WSL memory alone and
+//! can still report a fresh cached Windows reading alongside the failure notice.
 use super::{deadline::source_deadline, Env};
 use pg_worker_core::host_command;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
@@ -70,10 +70,7 @@ fn parse_free_kb(out: &str) -> Result<u64, String> {
 
 /// Windows' free physical memory in bytes via `powershell.exe`, killed after `READ_TIMEOUT`.
 pub(super) fn read_powershell(env: &Env) -> Result<u64, String> {
-    let mut command = Command::new("powershell.exe");
-    if let Some(path) = env.get("PATH") {
-        command.env("PATH", path);
-    }
+    let mut command = powershell_command(env).map_err(|e| format!("powershell.exe: {e}"))?;
     command.args([
         "-NoProfile",
         "-NonInteractive",
@@ -83,6 +80,57 @@ pub(super) fn read_powershell(env: &Env) -> Result<u64, String> {
     let out = host_command::output_before(&mut command, READ_TIMEOUT, source_deadline())
         .map_err(|e| format!("powershell.exe: {e}"))?;
     parse_free_kb(&String::from_utf8_lossy(&out))
+}
+
+/// Reconstruct Windows interop for a user service without the interactive WSL environment.
+fn powershell_command(env: &Env) -> Result<Command, String> {
+    powershell_command_with(env, discover_interop)
+}
+
+fn powershell_command_with(
+    env: &Env,
+    discover: impl FnOnce() -> Result<PathBuf, String>,
+) -> Result<Command, String> {
+    let supplied = env.get("WSL_INTEROP").filter(|path| !path.is_empty());
+    let configured_exe = env.get("PATH").and_then(|path| {
+        std::env::split_paths(path)
+            .map(|path| path.join("powershell.exe"))
+            .find(|path| path.is_file())
+    });
+    let exe = configured_exe.unwrap_or_else(|| {
+        PathBuf::from("/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe")
+    });
+    let interop = supplied.map_or_else(discover, |path| Ok(path.into()))?;
+    let mut command = Command::new(exe);
+    command.env("WSL_INTEROP", interop);
+    Ok(command)
+}
+
+fn discover_interop() -> Result<PathBuf, String> {
+    let sockets = fs::read_to_string("/proc/net/unix")
+        .map_err(|e| format!("cannot read WSL interop sockets: {e}"))?;
+    newest_interop_socket(Path::new("/run/WSL"), &sockets)
+        .ok_or_else(|| "no listening WSL interop socket in /run/WSL".into())
+}
+
+/// Pick the newest listening WSL stream socket. The kernel table excludes abandoned files
+/// and lets the probe select a live socket without opening a second interop connection.
+fn newest_interop_socket(dir: &Path, sockets: &str) -> Option<std::path::PathBuf> {
+    sockets
+        .lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            if fields.nth(3)? != "00010000" || fields.next()? != "0001" {
+                return None;
+            }
+            let path = Path::new(fields.nth(2)?);
+            if path.parent() != Some(dir) || !path.file_name()?.to_str()?.ends_with("_interop") {
+                return None;
+            }
+            Some((fs::metadata(path).ok()?.modified().ok()?, path))
+        })
+        .max()
+        .map(|(_, path)| path.to_path_buf())
 }
 
 /// The Windows free RAM from `read`; a failed read uses the cached last value while it is at
@@ -130,6 +178,68 @@ mod tests {
     use std::cell::Cell;
 
     const GB: u64 = 1_000_000_000;
+
+    /// A configured executable wins even if the unit has no interactive interop variable.
+    #[test]
+    fn configured_powershell_precedes_the_stock_executable() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = dir.path().join("powershell.exe");
+        fs::write(&fake, "fixture").unwrap();
+        let env = Env::from([("PATH".into(), dir.path().to_string_lossy().into_owned())]);
+        let socket = dir.path().join("fixture_interop");
+        let command = powershell_command_with(&env, || Ok(socket.clone())).unwrap();
+        assert_eq!(command.get_program(), fake.as_os_str());
+        assert_eq!(
+            command
+                .get_envs()
+                .find(|(name, _)| *name == "WSL_INTEROP")
+                .unwrap()
+                .1,
+            Some(socket.as_os_str())
+        );
+        let mut supplied = env;
+        supplied.insert("WSL_INTEROP".into(), socket.to_string_lossy().into());
+        let command =
+            powershell_command_with(&supplied, || panic!("supplied socket wins")).unwrap();
+        assert_eq!(command.get_program(), fake.as_os_str());
+        assert_eq!(
+            command
+                .get_envs()
+                .find(|(name, _)| *name == "WSL_INTEROP")
+                .unwrap()
+                .1,
+            Some(socket.as_os_str())
+        );
+    }
+
+    /// Services ignore dead files and connected clients when locating the interop listener.
+    #[test]
+    fn selects_the_newest_listening_interop_socket() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("1_interop");
+        let newest = dir.path().join("2_interop");
+        let dead = dir.path().join("3_interop");
+        let client = dir.path().join("4_interop");
+        let listed = |flags: &str, path: &Path| {
+            format!(
+                "0000: 00000002 00000000 {flags} 0001 01 123 {}\n",
+                path.display()
+            )
+        };
+        for path in [&old, &newest, &dead, &client] {
+            fs::write(path, "fixture").unwrap();
+        }
+        let file = fs::File::options().write(true).open(&old).unwrap();
+        file.set_modified(std::time::SystemTime::UNIX_EPOCH)
+            .unwrap();
+        let table =
+            listed("00010000", &old) + &listed("00000000", &client) + &listed("00010000", &newest);
+        assert_eq!(newest_interop_socket(dir.path(), &table), Some(newest));
+        assert_eq!(
+            newest_interop_socket(dir.path(), &listed("00000000", &client)),
+            None
+        );
+    }
 
     #[test]
     fn wsl_is_told_from_the_kernel_string_or_the_interop_variable() {

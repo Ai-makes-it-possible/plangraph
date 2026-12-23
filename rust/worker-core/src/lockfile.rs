@@ -32,6 +32,17 @@ pub struct LockGuard {
     file: File,
 }
 
+#[cfg(target_os = "linux")]
+impl LockGuard {
+    /// Check that this held descriptor belongs to the expected lock anchor.
+    pub(crate) fn holds_identity(&self, (device, inode): (u64, u64)) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        self.file
+            .metadata()
+            .is_ok_and(|meta| meta.dev() == device && meta.ino() == inode)
+    }
+}
+
 impl Drop for LockGuard {
     fn drop(&mut self) {
         unlock(&self.file);
@@ -49,6 +60,25 @@ pub fn try_lock(path: &Path) -> Result<Option<LockGuard>, LockError> {
         .truncate(false)
         .write(true)
         .open(path)?;
+    lock_open_file(file)
+}
+
+/// Lock an existing regular file without following a replacement symlink or blocking on a FIFO.
+#[cfg(unix)]
+pub(crate) fn try_existing_lock(path: &Path) -> Result<Option<LockGuard>, LockError> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let file = OpenOptions::new()
+        .write(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::other("invalid writer lock file").into());
+    }
+    lock_open_file(file)
+}
+
+/// Attempt one nonblocking lock on an already opened descriptor.
+fn lock_open_file(file: File) -> Result<Option<LockGuard>, LockError> {
     if lock_exclusive_nb(&file)? {
         Ok(Some(LockGuard { file }))
     } else {
@@ -82,6 +112,69 @@ pub fn lock_with_retry(
 /// Take a lock within the budget using a thread-local source of retry jitter.
 pub fn lock_for(path: &Path, budget: Duration) -> Result<LockGuard, LockError> {
     lock_with_retry(path, budget, &mut rand::rng())
+}
+
+/// Pin a private regular lock inode and never follow its leaf as a link.
+pub fn lock_private(path: &Path, budget: Duration) -> Result<LockGuard, LockError> {
+    let file = private_anchor(path)?;
+    let end = Instant::now() + budget;
+    while !lock_exclusive_nb(&file)? {
+        let remaining = end.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(LockError::Timeout);
+        }
+        std::thread::sleep(Duration::from_millis(20).min(remaining));
+    }
+    Ok(LockGuard { file })
+}
+
+#[cfg(unix)]
+/// Open and check a Unix lock file on the same descriptor that will be locked.
+fn private_anchor(path: &Path) -> std::io::Result<File> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+    let file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    let metadata = file.metadata()?;
+    // SAFETY: geteuid does not reference caller memory.
+    if !metadata.is_file() || metadata.uid() != unsafe { libc::geteuid() } || metadata.nlink() != 1
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "lock must be a private regular file",
+        ));
+    }
+    if metadata.mode() & 0o077 != 0 {
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(file)
+}
+
+#[cfg(windows)]
+/// Open a lock under the private run directory without following reparse points.
+fn private_anchor(path: &Path) -> std::io::Result<File> {
+    use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
+    };
+    let file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "lock must be a regular file",
+        ));
+    }
+    Ok(file)
 }
 
 /// Exclusive, non-blocking lock. `Ok(false)` = held by somebody else.

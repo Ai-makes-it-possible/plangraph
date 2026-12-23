@@ -1,0 +1,1 @@
+- Provision an isolated PostgreSQL 16 test fixture on writer hosts and check its readiness before placing or claiming dependent work.

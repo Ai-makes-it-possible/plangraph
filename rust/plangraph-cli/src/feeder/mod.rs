@@ -9,9 +9,11 @@ mod backlog;
 mod backoff;
 mod capacity;
 mod deadline;
+mod dry_decision;
 mod form;
 mod kill_switch;
 mod lanes;
+pub(crate) mod notices;
 pub(crate) mod pool;
 pub(crate) mod quota;
 mod receipts;
@@ -155,18 +157,8 @@ pub fn admit(f: &HostFacts, p: &Policy) -> Admission {
         .map_or(Admission::Admit, Admission::Refuse)
 }
 
-/// Admission failures in check order, including quota freshness when the source found it stale.
+/// Admission failures in check order. An unavailable quota reading has no floor to enforce.
 pub fn refusals(f: &HostFacts, p: &Policy, quota_stale: Option<&str>) -> Vec<String> {
-    refusals_with_ram(f, p, quota_stale, None)
-}
-
-/// Evaluate the host's capacity, attempt history and probe failures in check order.
-fn refusals_with_ram(
-    f: &HostFacts,
-    p: &Policy,
-    quota_stale: Option<&str>,
-    windows_error: Option<&str>,
-) -> Vec<String> {
     let mut reasons = Vec::new();
     let limit = writer_limit(&f.host, p);
     if f.kill_switch {
@@ -227,19 +219,15 @@ fn refusals_with_ram(
     if limit.is_some_and(|n| f.running_writers >= n) {
         reasons.push("max_writers".into());
     }
-    if let Some(why) = windows_error {
-        reasons.push(format!("windows_ram_live_probe: {why}"));
-    } else if f.free_ram_bytes < p.ram_per_run_bytes {
+    if f.free_ram_bytes < p.ram_per_run_bytes {
         reasons.push("ram".into());
     }
     if f.free_disk_bytes < p.disk_floor_bytes {
         reasons.push("disk".into());
     }
-    if let Some(reason) = quota_stale {
-        reasons.push(reason.into());
-    } else if !f
-        .quota_remaining_percent
-        .is_some_and(|q| q.is_finite() && q > p.quota_floor_percent && q <= 100.0)
+    if quota_stale.is_none()
+        && f.quota_remaining_percent
+            .is_some_and(|q| (0.0..=100.0).contains(&q) && q <= p.quota_floor_percent)
     {
         reasons.push("provider_quota".into());
     }
@@ -284,8 +272,11 @@ pub fn brief(item: &Task, house_rules: &str) -> String {
         house_rules.replace("{{item_key}}",&item.key).trim())
 }
 
+const WRITER_LEG: &str = "native-codex";
+
+/// Create the base card for the feeder's native writer leg.
 pub fn card(item: &Task, repo: &str, review_dir: &str, policy: &Policy) -> Value {
-    json!({"run_kind":"native-codex", "repo":repo,
+    json!({"run_kind":WRITER_LEG, "repo":repo,
         "item_key":item.key, "review_dir":review_dir, "estimate_tokens":policy.estimate_tokens, "files":item.files})
 }
 

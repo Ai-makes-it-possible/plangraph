@@ -1,5 +1,5 @@
 use super::deadline::{
-    deadlines, release_until, request_limit, source_deadline, Deadlines, DEADLINE,
+    deadlines, release_until, request_limit, source_deadline, work_deadline, Deadlines, DEADLINE,
 };
 use super::{backoff, receipts, *};
 use pg_worker_core::host_command::capture_until;
@@ -156,8 +156,9 @@ mod http;
 use http::http_response;
 pub use http::MERGE_INDEX_EXPIRED;
 impl Transport for Keeper<'_> {
+    /// Discovery uses the policy cutoff. Admitted work supplies its own bound via call_before.
     fn call(&self, verb: &str, body: Option<Value>) -> Result<Value, String> {
-        self.call_before(verb, body, source_deadline())
+        self.call_before(verb, body, work_deadline())
     }
     fn call_before(
         &self,
@@ -308,8 +309,9 @@ fn batch_call_deadline() -> Instant {
 }
 
 impl<T: Transport> Launch for Adapters<'_, T> {
+    /// Admit another attempt only while the tick work window is open.
     fn time_left(&self) -> bool {
-        deadlines().is_none_or(|budget| Instant::now() < budget.work)
+        work_deadline().is_none_or(|end| Instant::now() < end)
     }
     fn claim(&mut self, key: &str) -> Result<u64, ClaimError> {
         let result = self
@@ -593,9 +595,6 @@ impl<T: Transport> Adapters<'_, T> {
         if card["item_keys"].is_array() {
             run["item_keys"] = card["item_keys"].clone();
         }
-        // Bind the first execution attempt to the receipt that actually acquired this run.
-        run["feeder_exec"] = json!({"workflow_id":"plangraph-feeder","run_id":run["run_id"],
-            "attempt":1,"tier":card["run_kind"]});
         if receipts::write_admission(&dir.path().join("receipt.json"), &run, claims).is_err() {
             run["feeder_warning"] = json!("receipt persistence failed; claim retained");
         }

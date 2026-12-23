@@ -1,6 +1,10 @@
 #![cfg(target_os = "linux")]
 
+#[path = "feeder_safety/deadline.rs"]
+mod deadline;
 mod feeder_safety_support;
+#[path = "feeder_safety/placement.rs"]
+mod placement;
 
 use feeder_safety_support::{
     mechanical_args, tick_row, Feeder, CONFIG, FIXED_FACTS, JOURNAL, MARKER, RECEIPT, STATE,
@@ -21,7 +25,7 @@ fn placement_report_reads_the_existing_feeder_journal() {
         "placement":{"winner":"fixture-winner","candidates":{"fixture-winner":{"rank":1}}}});
     let event =
         json!({"at":chrono::Utc::now().to_rfc3339(),"host":"fixture-local","started":[start]});
-    let bytes = format!("{event}\n");
+    let bytes = format!("{{torn\n{event}\n{{}}\n");
     feeder.write(JOURNAL, &bytes);
     let output = feeder
         .command()
@@ -31,6 +35,7 @@ fn placement_report_reads_the_existing_feeder_journal() {
     assert!(output.status.success(), "{output:?}");
     let row = tick_row(&output);
     assert_eq!(row["hosts"]["fixture-winner"]["count"], 1);
+    assert_eq!(row["skipped_lines"], 2);
     assert_eq!(
         row["hosts"]["fixture-winner"]["starts"][0]["placement"],
         start["placement"]

@@ -28,13 +28,14 @@ fn dry_run_lists_every_batch_the_live_tick_starts_and_defers_overlapping_work() 
     let expected = ["plangraph:AAA-1", "plangraph:BBB-1", "plangraph:CCC-1"];
     for dry in [true, false] {
         let registry: Arc<Mutex<Registry>> = Arc::default();
+        let checkout = pg_worker_core::git_test_support::main_checkout();
         let row = tick(
             &ready(items.clone()),
             &[],
             &capacity,
             &policy(1),
             "rules",
-            "/repo",
+            checkout.path().to_str().unwrap(),
             "/reviews",
             dry,
             &mut Host::new(&registry, &items),
@@ -134,13 +135,14 @@ fn a_dropped_connector_reselects_the_batch_and_never_launches_a_disconnected_pai
     let p = policy(3);
     let mut f = facts("coding");
     f.free_ram_bytes = p.ram_per_run_bytes;
+    let checkout = pg_worker_core::git_test_support::main_checkout();
     let row = tick(
         &ready(items),
         &[],
         &f,
         &p,
         "rules",
-        "/repo",
+        checkout.path().to_str().unwrap(),
         "/reviews",
         false,
         &mut host,
@@ -252,13 +254,14 @@ fn a_stopped_tick_keeps_the_refusals_of_its_stop() {
     let p = policy(1);
     let mut f = facts("dell");
     f.free_ram_bytes = p.ram_per_run_bytes;
+    let checkout = pg_worker_core::git_test_support::main_checkout();
     let row = tick(
         &ready(items),
         &[],
         &f,
         &p,
         "rules",
-        "/repo",
+        checkout.path().to_str().unwrap(),
         "/reviews",
         false,
         &mut host,

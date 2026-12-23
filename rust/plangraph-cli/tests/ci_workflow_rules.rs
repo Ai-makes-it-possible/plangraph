@@ -18,6 +18,9 @@ mod pytest_selection;
 mod python_inputs;
 #[path = "ci_workflow_rules/runner_routing.rs"]
 mod runner_routing;
+#[cfg(unix)]
+#[path = "ci_workflow_rules/spec_only.rs"]
+mod spec_only;
 #[path = "ci_workflow_rules/toolchain.rs"]
 mod toolchain;
 #[cfg(target_os = "linux")]
@@ -187,7 +190,8 @@ fn ci_gate_needs_every_always_job_and_passes_the_ratchet_bases() {
         let steps = steps(&jobs(&wf)[job]);
         assert_eq!(steps[0]["with"]["fetch-depth"], 0);
         let env = steps.iter().find_map(|step| step["env"][var].as_str()).unwrap();
-        assert_eq!(env, format!("${{{{ github.event_name == 'push' && github.event.before != '{}' && {base} }}}}", "0".repeat(40)));
+        let queue_base = if job == "file-size" { "github.event.merge_group.base_sha || " } else { "" };
+        assert_eq!(env, format!("${{{{ {queue_base}github.event_name == 'workflow_dispatch' && github.ref_name == 'main' && needs.select.outputs.base || github.event_name == 'push' && github.event.before != '{}' && {base} }}}}", "0".repeat(40)));
     }
 }
 
@@ -216,6 +220,11 @@ fn docs_only_skips_build_steps_and_readme_container() {
         .as_str()
         .unwrap()
         .contains("needs.select.outputs.docs-only-head == ''"));
+    let spec_guard = step_named(&jobs["changelog-docs"], "Check spec skill links").unwrap();
+    assert!(spec_guard["run"]
+        .as_str()
+        .unwrap()
+        .contains("McpSetupSplitTests.test_no_dead_skill_paths_in_tracked_files"));
 }
 
 fn packages_of(script: &str, listed: &str) -> String {

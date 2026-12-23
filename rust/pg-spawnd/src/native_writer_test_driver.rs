@@ -22,7 +22,6 @@ struct Fake {
     head_after_review: Option<&'static str>,
     dirty_after_review: bool,
     blocked_root: Option<std::path::PathBuf>,
-    blocked_source_dirty: bool,
     /// Fast-check runs that fail before the first green one.
     fast_failures: usize,
     check_fix_lines: usize,
@@ -158,8 +157,8 @@ impl Driver for Fake {
     fn tracked_changes(&mut self) -> Result<bool, String> {
         Ok(self.dirty_after_review && !self.reviews.is_empty())
     }
-    fn clean_source(&mut self, _record: &serde_json::Value) -> Result<bool, String> {
-        Ok(!self.blocked_source_dirty)
+    fn clean_source(&mut self) -> Result<bool, String> {
+        Ok(true)
     }
     fn blocked_artifact_root<'a>(
         &'a self,

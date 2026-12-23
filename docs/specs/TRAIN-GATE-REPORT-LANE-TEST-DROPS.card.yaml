@@ -2,48 +2,64 @@
   "project": "plangraph",
   "cards": {
     "TRAIN-GATE-REPORT-LANE-TEST-DROPS": {
-      "outcome": "Publish the canonical lane-only TEST-DROP advisory from the Rust train gate and GO request consumers.",
+      "outcome": "Show one nonblocking notice per lost Rust test on a normal pull request to main.",
       "read_set": [
-        "docs/specs/LE-INHERITED-LANE-SYNC-TEST-DROP-UNCHECKED.md",
-        "docs/specs/LE-INHERITED-LANE-SYNC-TEST-DROP-UNCHECKED.card.yaml",
-        "rust/plangraph-cli/src/land/train.rs",
-        "rust/pg-spawnd/tests/land_test_drop.rs",
+        ".github/workflows/tests.yml",
         "tools/ci_commit_gate.py",
-        "tools/merge_batch_util.py",
-        "tools/merge_batch_land.py",
-        "rust/worker-core/src/lib.rs"
+        "docs/specs/LE-INHERITED-LANE-SYNC-TEST-DROP-UNCHECKED.md",
+        "rust/pg-spawnd/src/cli.rs",
+        "rust/pg-spawnd/src/agent_view_guard_tests.rs",
+        "rust/pg-spawnd/tests/land_test_drop.rs",
+        "rust/worker-core/src/git.rs",
+        "rust/plangraph-cli/src/ci_select/args.rs",
+        "rust/plangraph-cli/src/ci_select/dispatch.rs",
+        "CONTRIBUTING.md",
+        "rust/plangraph-cli/tests/ci_select_entry/selection.rs"
       ],
       "write_set": [
-        "rust/plangraph-cli/src/land/cli.rs",
-        "rust/plangraph-cli/src/land/mod.rs",
-        "rust/plangraph-cli/src/land/cut_gate.rs",
-        "rust/plangraph-cli/src/land/test_drop_report.rs",
-        "rust/plangraph-cli/src/land/cut_check_tests.rs",
-        "rust/plangraph-cli/tests/landing_report.rs",
+        "rust/plangraph-cli/src/ci_select/command.rs",
+        "rust/plangraph-cli/src/ci_select/mod.rs",
+        "rust/plangraph-cli/src/ci_select/test_loss.rs",
+        "rust/pg-spawnd/src/test_inventory.rs",
+        "rust/pg-spawnd/Cargo.toml",
+        "rust/worker-core/Cargo.toml",
+        "rust/worker-core/src/lib.rs",
+        "rust/worker-core/src/rust_test_inventory.rs",
+        "rust/Cargo.lock",
+        "rust/plangraph-cli/tests/ci_select_entry.rs",
+        "rust/plangraph-cli/tests/ci_select_entry/test_loss.rs",
         "docs/ci-gate.md",
-        "docs/landing-train.md",
-        "docs-map.d/<train-test-drop-report>.map",
-        "changelog.d/train-test-drop-consumers.md"
+        "capabilities.toml",
+        "changelog.d/pr-test-loss-notice.md",
+        "docs-map.d/<rust-test-inventory>.map"
       ],
       "exports": [
-        "land-train cut-check --manifest",
-        "land-train go-req-report"
+        "pg-spawnd test-inventory",
+        "plangraph ci select",
+        "plangraph ci reuse-full",
+        "TEST-DROP"
       ],
       "forbid_paths": [
         ".github/",
+        "src/plangraph/",
+        "tools/ci_commit_gate.py",
         "tools/new_code_allowlist.txt"
       ],
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "bash -e -o pipefail -c 'cargo test --offline --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib cut_check_test_drop_preserves_gate_exit | grep -F \"cut_check_test_drop_preserves_gate_exit ... ok\"; cargo test --offline --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test landing_report go_request_test_drop_matches_cut_check -- --exact | grep -Fx \"test go_request_test_drop_matches_cut_check ... ok\"'",
+      # X1 new select_reports_full_removal_commit in rust/plangraph-cli/tests/ci_select_entry/test_loss.rs
+      # X2 new select_omits_kept_renamed_and_restored_tests in rust/plangraph-cli/tests/ci_select_entry/test_loss.rs
+      # X3 new select_reports_one_unavailable_notice in rust/plangraph-cli/tests/ci_select_entry/test_loss.rs
+      # X4 new reuse_full_reports_loss_after_valid_proof in rust/plangraph-cli/tests/ci_select_entry/test_loss.rs
+      # X5 preserved rust_test_inventory_matches_the_cargo_test_harness in rust/pg-spawnd/tests/land_test_drop.rs
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test ci_select_entry test_loss:: && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test land_test_drop",
       "heldout_check": null,
-      "window_class": "256k",
+      "window_class": "128k",
       "risk_tags": [
-        "public-contract",
-        "live-step"
+        "public-contract"
       ],
-      "estimate_tokens": 12000,
+      "estimate_tokens": 22500,
       "check_kind": "change"
     }
   }

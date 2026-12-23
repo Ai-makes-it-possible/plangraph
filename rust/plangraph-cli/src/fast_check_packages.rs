@@ -166,7 +166,17 @@ pub(crate) fn packages_from(
                 .max_by_key(|manifest| manifest.len())
         })
         .collect();
-    let changed = |manifest: &str| owners.contains(manifest);
+    let shared_ci_input = paths
+        .iter()
+        .any(|path| pg_worker_core::ci_docs_only::SOURCE_INPUTS.contains(&path.as_str()));
+    let changed = |manifest: &str| {
+        owners.contains(manifest)
+            || (shared_ci_input
+                && matches!(
+                    manifest,
+                    "rust/worker-core/Cargo.toml" | "rust/worker/Cargo.toml"
+                ))
+    };
     let mut selected: BTreeSet<String> = crates
         .iter()
         .filter(|(m, _, _, _)| test_all || changed(m))

@@ -66,9 +66,6 @@ pub(super) fn http_response(raw: &[u8], route: &str) -> Result<Value, String> {
         return http_error_body(&route, status, &body, diagnostic);
     }
     if body.is_empty() {
-        if route == "park" && status == 204 && body_size == 0 {
-            return Ok(Value::Null);
-        }
         return Err(format!(
             "keeper response missing required JSON: {diagnostic} line=1 column=0"
         ));
@@ -255,9 +252,5 @@ mod http_response_tests {
             assert!(error.contains("status=204"), "{error}");
             assert!(error.contains("body_bytes=0"), "{error}");
         }
-        assert_eq!(
-            http_response(EMPTY_204_RESPONSE, "park").unwrap(),
-            serde_json::Value::Null
-        );
     }
 }

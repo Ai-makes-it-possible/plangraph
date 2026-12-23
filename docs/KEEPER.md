@@ -582,11 +582,8 @@ Ready orders eligible items by descending [effective priority](#effective-priori
 before using staleness to break ties and applying the requested limit. An
 untouched blocker with higher inherited priority can still appear first.
 
-The native Keeper shows `spec landed SHA` in `ready` and `show` when the
-default branch has only landed the item's specification. Such a landing
-changes only `docs/specs/`, `changelog.d/`, or direct `.map` fragments in
-`docs-map.d/`. A commit that also changes another path still counts as
-delivery. Open PRs and stale premises can still block a claim.
+See [Keeper delivery evidence](keeper-delivery-evidence.md) for merge hints,
+commit trailers and persisted notes.
 
 The keeper setting `claim_preflight_s` defaults to 30 seconds and accepts a positive
 JSON integer. The daemon applies it at startup to claim, worker claim, and claim
@@ -674,8 +671,8 @@ commands use the guarded Rust request. Standalone previews require an executable
 and forwards the preview options and its exit status. Set
 `PLANGRAPH_KEEPER_PARSER` to select a specific build. Use
 `--file -` to read the definition from standard input.
-Keeper reports row errors and validates the candidate graph in preview mode.
-The Rust client interprets
+Keeper validates the candidate graph and reports row errors and packet notices.
+The Rust client reports notices under `spec_notices` in JSON and interprets
 file-level parents, item attachments, and an
 optional `--tier` before sending the batch. An item-level `parent: null`
 explicitly clears the attachment and overrides the envelope parent. When
@@ -967,12 +964,9 @@ with `project` and optional `since`. The Keeper and native CLI versions must
 both support the view. See [the post-land review queue](spawner-seats.md#post-land-review-queue)
 for the dispatcher contract.
 
-`GET /v1/review_receipts` reads admitted seat outcomes and exact head acceptances
-for a bounded UTC interval (`since` and `until` in Unix seconds). All-project
-`router`, `spawner`, and `system` credentials may read it. The first passing
-seat of a two-seat round appears as a seat outcome. The head appears when its
-round closes or a prepared train verifies a passing seat for every item on the
-part head. A response that reaches its receipt limit reports incomplete coverage.
+See the [review receipt route](contract/keeper-contract-v1-routes.md#get-v1review_receipts)
+for admitted seat outcomes and exact head acceptances.
+
 `schema_pg.registry_version` parses `MIGRATIONS` via AST (rejecting mutable lists and rebinds including `match` captures), and `pg go-row check` refuses a schema-raising train without `; MIGRATION <version>`.
 
 The PostgreSQL event contract test recalculates the chain from an independent database export, checks the claim actor and payload, and runs admin verification before and after payload tampering.
@@ -998,3 +992,5 @@ schema selected by PG_SCHEMA and PG_DSN. The read uses a read-only transaction
 and returns an identity mapping when the schema has no alias table. A removed
 commit or a conflicting or cyclic alias cannot prove a candidate's identity.
 The live closure and approval paths still require the literal candidate head.
+
+Part-credit delivery preserves each item's independent receipt across retries.

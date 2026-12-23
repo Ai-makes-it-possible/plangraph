@@ -14,3 +14,14 @@ rust/plangraph-cli/tests/feeder_safety.rs	write	-	Drive the installed placement-
 docs-map.d/8cb66f04d6e55fd1edac364b5804ebd2cdf22a18d10cf0b000b273b6d3d82113.map	write	-	Map the source to feeder decision evidence	new
 docs-map.d/cf3f7c5e38b9f11fde11f01635dccd5d5d7b4222ad36171f8d0b7c8abf1d5c72.map	write	-	Map the source to feeder decision evidence	new
 docs-map.d/3c53102b349e54736a26c311b29793b5dfbeb489ebc865a66f38f1b5b1a43f98.map	write	-	Map the source to feeder decision evidence	new
+rust/worker-core/src/admission/mod.rs	write	-	Expose shared shadow request preparation	changed
+rust/worker-core/src/admission/shadow.rs	write	-	Prepare the scoped and measured native request	new
+rust/worker-core/src/run/mod.rs	write	-	Expose the bounded record reader	changed
+rust/worker-core/src/run/record_file.rs	write	-	Read local placement requests and completed run records	new
+rust/pg-spawnd/src/record_file.rs	write	-	Re-export the shared bounded reader at its existing path	changed
+rust/pg-spawnd/src/place.rs	write	-	Observe a route through the shared request preparation	changed
+rust/plangraph-cli/tests/feeder_safety/placement.rs	write	-	Drive shared ranking and missing coverage through the feed command	new
+docs/host-tools.md	write	-	Link to placement evidence and attended shadow reports	changed
+docs-map.d/fae7aef0bf046ed19277e82984ff7974387ded3bb8feb4150f339a89905ae4c8.map	write	-	Map the new source to its operator documentation	new
+docs-map.d/ed126e702eba2cd4cc90d99030f957e8579583323edd273049b7db2527d24d23.map	write	-	Map the new source to its operator documentation	new
+docs-map.d/d53ea1b0aaff041e88037e254a1d510322401a08808477a8b01d559b83645e9e.map	write	-	Map the new source to its operator documentation	new

@@ -36,13 +36,25 @@ persists or recovers. After recovery, use
 `plangraph oversight ack ID --fix SHA` to record the fix commit.
 
 To inspect one signal, run `plangraph oversight run --check ID`.
+Urgent transitions notify the configured recipient roles through
+`fleet-msg`. Delivery failures appear in the runner journal and the
+finding remains readable from the inbox.
+
+## Feeder shadow
+
 On each attended pass, read `plangraph oversight run --check feeder.shadow`
 and `plangraph oversight inbox --hosts all`. The comparison reports recent
 failed evaluations, missing hosts, idle places, and attributable live feeder
 runs during the dry-only hold.
-Urgent transitions notify the configured recipient roles through
-`fleet-msg`. Delivery failures appear in the runner journal and the
-finding remains readable from the inbox.
+The all-host view reads latest comparison evidence for local and remote
+scheduled hosts even when the inbox has no findings. Missing or stale
+comparisons are shown for each scheduled host. A live feeder-origin writer
+raises an urgent finding even if it started before the comparison window.
+The coverage gap, placement disagreement and live feeder alarm have
+independent keys so each can clear on its own evidence. A healthy comparison
+does not open a finding. For machine collection on one host, use
+`plangraph oversight inbox --json --coverage`. An available checkpoint follows
+the findings array as a `FEEDER-SHADOW` line.
 
 `bus.unanswered` tracks individual and grouped asks until Keeper records an
 acknowledgement or a linked reply reaches the sender. For signed replies the

@@ -1,7 +1,7 @@
 //! Read the commit gate's literal path authority without executing Python.
 
 use regex::{Regex, RegexSet};
-use std::{collections::BTreeSet, fmt::Write, iter::Peekable, sync::LazyLock};
+use std::{collections::BTreeSet, fmt::Write, fs, iter::Peekable, path::Path, sync::LazyLock};
 
 /// Apply Python's printable-string rule, which allows ASCII space and graphic characters.
 pub fn is_printable(text: &str) -> bool {
@@ -72,6 +72,14 @@ impl DoorPaths {
     pub fn matches(&self, normalized_path: &str) -> bool {
         self.0.is_match(normalized_path)
     }
+}
+
+/// Read the checkout's commit gate patterns with case-sensitive fnmatch semantics.
+pub fn read_gate_paths(root: &Path) -> Result<RegexSet, String> {
+    let source = fs::read_to_string(root.join("tools/ci_commit_gate.py"))
+        .map_err(|error| error.to_string())?;
+    let paths = literal_table(&source, "GATE_PATHS")?;
+    RegexSet::new(paths.iter().map(|path| glob(path))).map_err(|error| error.to_string())
 }
 
 /// Extract a nonempty list or tuple of string literals from one named assignment.

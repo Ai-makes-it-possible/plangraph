@@ -218,7 +218,10 @@ and activation untouched, including template timers. The receipt retains
 explicit copy requests withheld by a mask. `merge-close.off` under
 `~/.config/plangraph` holds both merge-close timers, even if the marker is a
 dangling link. Host sync suspends persistent and runtime enablement in their
-original scopes and restores it when the marker is lifted. The receipt reports
+original scopes and restores it when the marker is lifted. An authorized named
+Keeper pass can run under the hold with a recorded decision that covers each
+requested key. See [named merge-close pass](../../docs/keeper-operations.md#named-merge-close-pass).
+The receipt reports
 a restored companion timer when a service is the activation target. Install and
 readback reject unknown enablement states for companion timers. An owner hold
 suppresses activation of the associated service. An invalid hold record withholds
@@ -235,8 +238,12 @@ private run pools. It removes a reclaimed private run target's lease receipt
 while holding the target lease.
 The same pass also inspects Cargo targets in finished hand-writer clones.
 Those targets start in report-only mode and use the sweep timer's
-`hand-writer-reaper.env` settings. The release log reports proposals in
-`would_remove`.
+`hand-writer-reaper.env` settings. The release log samples proposals in
+`would_remove`, reports counts by reason, and lists the ten largest
+eligible paths. The complete receipt is written to `host-sync-reap.json`
+under the host's spawner state directory. The release log's `report_only`
+and the receipt's `dry_run` describe the hand-writer gate. Run-cache
+removals can appear alongside hand-writer proposals.
 See [scheduled hand-writer cleanup](../../docs/pg-reap.md#scheduled-hand-writer-cleanup).
 A remaining refusal reports the fresh measurements, reclaimed paths and
 bytes, and why candidate targets were retained, including an error when the
@@ -264,6 +271,15 @@ starting or had a previous successful run. It checks the pre-install manager
 and journal state and reports first-start failures separately in the journal.
 `non_release_health_units` defaults to `["plangraph-review-probe.service"]`.
 Oversight still monitors that service's failures. Set `[]` to include all units.
+
+Newly failed release-health units get one user-manager start in a shared
+30-second observation window. Only fresh failed reruns enter rollback and
+fencing. A recovered unit produces a journal warning and, on successful
+activation, an attended inbox warning that clears on the next healthy cycle.
+An indeterminate unit produces a `NOT VERIFIED` finding and is checked read-only
+on the next live cycle. If the follow-up journal cannot be saved, host sync
+logs the write failure and still sends the finding to the inbox. Release
+failure, recovery and re-probe inbox edits wait up to ten seconds for the lock.
 
 Local activation errors restore the previous files and checkout for retry.
 Rollback restores the previous symlink when a unit lived in a checkout. A
@@ -342,6 +358,12 @@ It installs them at their manifest paths before advancing the checkout.
 `--install-release` installs the hooks for the supplied checkout and applies
 `configuration/hosts/<self>.toml` when the registered local profile exists.
 `--check-release` checks that the hooks are executable.
+
+Host sync stages the candidate CLI and verifies its release digest before
+asking it to plan and activate the candidate. The installed candidate also
+serves later readback after its recorded executable digest verifies. Preview
+reports planning that needs staged artifacts. Hosts with installers that predate
+this handoff require a separately authorized schema-compatible bridge release.
 Declare every command hook's destination in the manifest for all roles.
 Use a literal executable path or the `sh -c '…; exec "$1" MODE' _ "$HOME/…"`
 form in the settings so host sync can resolve the path without executing the hook.
@@ -364,15 +386,19 @@ Keep `~/.local/bin` on the landing and pre-push workers' PATH.
 The binary install precheck looks for Cargo on PATH and in the host rustup bin
 directory. Readback invokes `host-sync --check-release` and requires both a
 successful exit and a matching release receipt.
+When the installed candidate differs from the CLI checking the release, the
+handoff sends the requested readback scope to the digest-verified candidate.
+Full and receipted checks verify installed units. Artifact-only checks verify
+the release receipt, binaries and hooks.
 
-On Linux, initial privileged process reader promotion is an operator step.
-From the installed checkout on the landed release, run
-`host-sync --promote-process-reader "$PWD"` with the host's authorized sudo
-commands available. Later landed installs refresh the privileged reader from
-the release receipt. If a privileged staging step fails, the release can
-activate with the existing root reader and an oversight finding for the owner.
-`host-sync --check-release` includes the privileged reader's protocol readback
-in `process_reader_current`.
+On Linux, host-sync publishes the process reader in `~/.local/bin` with
+disk hygiene. `host-sync --check-release` verifies its user artifact digest and
+reports the live protocol result in `process_reader_current`. After verifying
+the user release, an operator of a previously enrolled host should remove the
+old capability-bearing executable at `/usr/local/libexec/pg-process-cwds`.
+Inspect the first
+hygiene preview and authorize deletion through the host configuration before
+expecting the timer to reclaim files.
 The controller's `host-sync --release-receipts` verifies artifacts concurrently
 within the fleet deadline using each host's installed Plangraph client.
 
@@ -492,23 +518,30 @@ See [Keeper deployment](keeper-deploy.md) for the guarded restart, registry,
 smoke checks, and recovery when the candidate Keeper is unavailable. The smoke
 success message goes to stderr so the train receives the invocation ID on stdout.
 
-## Switching a feeder from shadow to live
+## Feeder dry-only hold
 
-Scheduled ticks run `plangraph feed --once --dry-run --record-shadow --live-facts` to
-record placement decisions. Use the shadow report to review placements and host coverage.
-After a healthy readback and rollout approval, add this user service drop-in
-to switch the existing timer to live ticks.
+Scheduled ticks run `plangraph feed --once --dry-run --record-shadow --live-facts`.
+Check the effective `ExecStart` with `systemctl --user cat pg-feeder.service`.
+Remove any override that replaces it with a launching invocation and reload the
+user manager with `systemctl --user daemon-reload`. The public command rejects
+launching invocations with `production_dry_only` before it records a tick.
+Enabling live launch requires a separate approved release.
 
-```ini
-[Service]
-ExecStart=
-ExecStart=%h/.local/bin/plangraph feed --once --live-facts
-```
-
-Run `systemctl --user daemon-reload` to apply the drop-in for the next tick.
 While `feeder.off` is present, host sync installs the dry-run feeder files and
 keeps the timer stopped and disabled. The release receipt and deployment scan
-report `owner_hold` after the timer is inactive and disabled. To restore
-scheduled shadow decisions, remove the drop-in and reload the user manager.
-If the hold is present, scheduled ticks resume after the owner lifts it and
-host sync enables and starts the timer.
+report `owner_hold` after the timer is inactive and disabled. When the owner
+lifts the switch, host sync can enable scheduled dry observations.
+
+## Writer PostgreSQL test fixture
+
+The worker-only `plangraph-writer-test-postgres.service` owns the scratch
+cluster under the writer's Plangraph state directory. The site package
+provisioner supplies PostgreSQL 16. Run
+`plangraph host-sync --install-env writer-test-postgres` from the Plangraph
+checkout as the writer account before installing the release. The installer
+preserves a healthy cluster and writes its assignment mode 0600 after a
+successful bootstrap probe. Its Unix socket is private to the writer.
+
+Release activation enables the unit and starts the foreground postmaster.
+After restart, publish fresh writer readiness and execute the scoped Keeper
+selector. See [writer fixture readiness](../../docs/host-tools.md#writer-postgresql-test-readiness).

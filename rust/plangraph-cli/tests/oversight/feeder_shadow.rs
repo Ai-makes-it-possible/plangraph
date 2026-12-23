@@ -1,4 +1,4 @@
-use super::{fs, oversight_command};
+use super::{fs, oversight, oversight_command};
 use serde_json::{json, Value};
 
 /// Compare a healthy and failed tick to real runs, including a missing fleet member.
@@ -78,4 +78,99 @@ fn feeder_shadow_exports_failed_ticks_and_missing_host_coverage() {
         inbox.contains("live feeder placement during the dry-only hold"),
         "{inbox}"
     );
+}
+
+/// A healthy pass clears the old alert and an older active writer starts a new urgent episode.
+#[test]
+fn feeder_shadow_alarm_clears_and_notifies_again() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    let state = home.join(".local/state/plangraph");
+    let feeder = state.join("feeder");
+    let run_dir = state.join("runs/run-fixture");
+    fs::create_dir_all(&feeder).unwrap();
+    fs::create_dir_all(&run_dir).unwrap();
+    let config = home.join(".config/plangraph");
+    fs::create_dir_all(&config).unwrap();
+    let mut registry: Value = serde_json::from_str(include_str!(
+        "../../../../docs/schemas/examples/hosts.example.json"
+    ))
+    .unwrap();
+    registry["hosts"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|row| row["id"] == "code");
+    fs::write(config.join("hosts.json"), registry.to_string()).unwrap();
+
+    let now = chrono::Utc::now().timestamp();
+    let shadow = json!([{"at":now-1,"host":"code","batches":[],"idle_slots":1,
+        "reason":"idle","refusals":[],"outcome":"refused","reason_code":"idle"}]);
+    fs::write(feeder.join("shadow.json"), shadow.to_string()).unwrap();
+    let run = || {
+        let output = oversight_command(home)
+            .env("PLANGRAPH_HOST_NAME", "code")
+            .args(["run", "--check", "feeder.shadow"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        output
+    };
+    let inbox = |flags: &[&str]| -> Vec<Value> {
+        let args = [&["inbox", "--json"][..], flags].concat();
+        let out = oversight(home, &args);
+        serde_json::from_str(out.lines().nth(1).unwrap()).unwrap()
+    };
+    let show = || oversight(home, &["inbox", "--role", "overseer", "--hosts", "all"]);
+    assert!(show().contains("FEEDER-SHADOW code missing or stale comparison"));
+    run();
+    assert!(inbox(&["--open"]).is_empty());
+    assert!(show().contains("FEEDER-SHADOW code {"));
+    let exported = oversight(home, &["inbox", "--json", "--coverage"]);
+    assert_eq!(exported.lines().nth(1), Some("[]"));
+    assert!(exported
+        .lines()
+        .nth(2)
+        .unwrap()
+        .starts_with("FEEDER-SHADOW {"));
+
+    let active = json!({"run_id":"run-fixture","role":"implement","host":"code",
+        "started":now-3600,"status":"running","push_ref":"refs/heads/lane/feeder-fixture",
+        "item_key":"demo:A","writer_status_path":"/fixture/status-a/status.txt"});
+    let path = run_dir.join("record.json");
+    let first = || inbox(&["--open"]).pop().unwrap();
+    fs::write(&path, active.to_string()).unwrap();
+    let output = run();
+    let finding = first();
+    assert_eq!(finding["severity"], "URGENT");
+    let id = finding["id"].as_str().unwrap();
+    assert!(String::from_utf8_lossy(&output.stderr).contains(&format!("NOTIFY-FAILED {id}")));
+    oversight(home, &["ack", id, "--item", "demo:A"]);
+    assert!(inbox(&["--open", "--actionable"]).is_empty());
+
+    let mut ended = active.clone();
+    ended["status"] = json!("completed");
+    fs::write(&path, ended.to_string()).unwrap();
+    fs::remove_file(feeder.join("shadow.json")).unwrap();
+    run();
+    fs::write(feeder.join("shadow.json"), shadow.to_string()).unwrap();
+    for _ in 0..2 {
+        run();
+    }
+    let live_key = finding["key"].as_str().unwrap();
+    assert!(inbox(&["--open"]).iter().all(|row| row["key"] != live_key));
+    run();
+    assert!(inbox(&["--open"]).is_empty());
+    assert_eq!(inbox(&[])[0]["state"], "cleared");
+    assert!(show().contains("FEEDER-SHADOW code {"));
+
+    let mut active = active;
+    active.as_object_mut().unwrap().remove("started");
+    fs::write(&path, active.to_string()).unwrap();
+    let output = run();
+    assert!(String::from_utf8_lossy(&output.stderr).contains(&format!("NOTIFY-FAILED {id}")));
+    let reopened = inbox(&["--open", "--actionable"]).pop().unwrap();
+    assert_eq!(reopened["id"], id);
+    assert_eq!(reopened["severity"], "URGENT");
+    assert_eq!(reopened["reopened"], 1);
+    assert!(reopened["ack"].is_null());
 }

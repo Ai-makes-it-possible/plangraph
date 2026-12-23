@@ -50,10 +50,12 @@ run in parallel and merge automatically when the queue's required checks are gre
   shared integration branch. Land the existing work on `alpha` through the D-7266 tranche
   pull requests, using the ledger of keys and paths per tranche. Keep PR #1449 open as
   the reference until the last tranche lands.
-- Review each pull request, including the integration of its changes. Require two reviewer
-  families outside the writer families until T2 is enforced. Once enforced, require one
-  non-writer family per normal part and two distinct non-writer families per strict part,
-  with tiers set by protected-base policy. Require a delta vote for a strict fix tail.
+- Review each pull request, including the integration of its changes. Require one reviewer
+  family outside the writer families (owner, D-7461). Claude Sonnet 5.6 at high effort writes;
+  GPT (gpt-6.2-sol, high) reviews it. A pull request started by a GPT writer keeps that writer
+  to its end and gets a Sonnet 5.6 high seat (owner, D-7465). Require a delta vote for a
+  strict fix tail.
+- Keep at most 3 code pull requests in the merge queue at once (D-7449). Never cancel or partly rerun a merge-group run.
 - Re-review only the diff from the last reviewed head to the new head. A stored pass still
   counts for unchanged reviewed blobs. A merge of `main` alone or a `.docs-map` union
   requires no re-review of unchanged code.
@@ -99,6 +101,7 @@ See [General skills and project fits](docs/general-skills.md) when setting up th
 - `skills/plangraph-spawn/SKILL.md`: before you dispatch an agent to a host with a card.
 - `skills/structured-memory/SKILL.md`: at session start, before a decision and when a durable
   fact appears or changes: recall, remember and supersede in the shared memory graph via `og-memory`.
+- `skills/host-setup/SKILL.md`: when a new or reinstalled computer should join the fleet as a placement host, or a host leaves it.
 - `skills/mcp-servers-setup/SKILL.md`: when an MCP server is missing or misbehaves.
 - `skills/skill-writer/SKILL.md`: before you write a new skill or change an existing one.
 - `skills/evidence-acquisition/SKILL.md`: before and after a change that is meant to raise

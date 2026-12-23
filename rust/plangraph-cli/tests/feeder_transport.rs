@@ -10,6 +10,8 @@ mod feeder_backoff;
 #[cfg(unix)]
 #[allow(dead_code)]
 mod feeder_safety_support;
+#[cfg(target_os = "linux")]
+use feeder_safety_support::checkout;
 
 use plangraph_cli::feeder::*;
 use serde_json::{json, Value};
@@ -92,7 +94,7 @@ fn feeder_unit_keeps_asynchronous_children_after_oneshot_exit() {
     assert!(unit.contains("feed --once"));
 }
 
-/// The scheduled shadow and its approved live cutover name their distinct commands.
+/// The scheduled shadow and rollout guide enforce the same dry-only command rule.
 #[test]
 fn scheduled_shadow_has_a_documented_live_cutover() {
     let service = include_str!("../../../deploy/systemd/pg-feeder.service");
@@ -106,11 +108,11 @@ fn scheduled_shadow_has_a_documented_live_cutover() {
     assert!(service
         .lines()
         .any(|line| line == "After=network-online.target"));
-    assert!(guide.contains("## Switching a feeder from shadow to live"));
-    assert!(
-        guide.contains("ExecStart=\nExecStart=%h/.local/bin/plangraph feed --once --live-facts")
-    );
-    assert!(guide.contains("After a healthy readback and rollout approval"));
+    assert!(guide.contains("## Feeder dry-only hold"));
+    assert!(guide.contains("plangraph feed --once --dry-run --record-shadow --live-facts"));
+    assert!(guide.contains("production_dry_only"));
+    assert!(guide.contains("Enabling live launch requires a separate approved release."));
+    assert!(!guide.contains("ExecStart=%h/.local/bin/plangraph feed --once --live-facts"));
 }
 
 #[test]
@@ -168,27 +170,21 @@ fn unit_timeout_leaves_room_after_the_tick_deadline() {
 }
 
 #[cfg(target_os = "linux")]
+/// Readback surfaces Windows probe failures as notices and still checks Keeper authority.
 #[test]
 fn readback_surfaces_the_live_windows_probe_and_principal_without_writes() {
     use pg_worker_core::executable_test_support::write_private_executable;
     use std::{fs, process::Command};
-    let d = tempfile::tempdir().unwrap();
+    let d = checkout::checkout_with_cards(&[("AAA-1", "src/a.rs")]);
     let at = |name: &str| d.path().join(name);
     let state = at(".local/state/plangraph/feeder");
-    for dir in ["bin", "docs/specs", ".config/plangraph"] {
-        fs::create_dir_all(at(dir)).unwrap();
-    }
+    fs::create_dir_all(at(".config/plangraph")).unwrap();
     fs::create_dir_all(&state).unwrap();
     fs::write(at(".config/plangraph/feeder.off"), "").unwrap();
     fs::write(at("token"), "fixture-token").unwrap();
     fs::write(at("rules.md"), "fixture rules").unwrap();
     fs::write(at("policy.toml"),
         "ram_per_run_bytes = 1\nram_floor_bytes = 0\nwindows_ram_floor_bytes = 0\ndisk_floor_bytes = 1\ncpu_pressure_max_percent = 100").unwrap();
-    fs::write(
-        at("docs/specs/AAA-1.card.yaml"),
-        r#"{"cards":{"AAA-1":{"write_set":["src/a.rs"]}}}"#,
-    )
-    .unwrap();
     let script = |name: &str, body: &str| {
         write_private_executable(at(&format!("bin/{name}")), format!("#!/bin/sh\n{body}"));
     };
@@ -230,8 +226,7 @@ esac
         ("l1", None, true, "live"),
         ("router", Some(0), true, "live"),
     ] {
-        let before =
-            cache_age.map(|age| json!({"free_bytes":19000000000u64,"at":now - age}).to_string());
+        let before = cache_age.map(|age| json!({"free_bytes":0,"at":now - age}).to_string());
         if let Some(contents) = &before {
             fs::write(&cache, contents).unwrap();
         } else if cache.exists() {
@@ -274,8 +269,11 @@ esac
             .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&output.stderr)));
         assert!(output.status.success(), "{row}");
         assert_eq!(row["dry_run"], true);
-        if expected.is_empty() {
-            assert_eq!(row["capacity"]["free_ram_bytes"], 0, "{row}");
+        if !probe_ok {
+            assert_eq!(
+                row["capacity"]["free_ram_bytes"], row["capacity"]["wsl_free_ram_bytes"],
+                "{row}"
+            );
         }
         assert_eq!(row["kill_switch_ignored"], true);
         assert_eq!(
@@ -284,15 +282,18 @@ esac
         );
         assert_eq!(
             row["decision"],
-            if probe_ok && role != "router" {
+            if role != "router" {
                 "would_spawn"
             } else {
                 "refused"
-            }
+            },
+            "{row}"
         );
         let reasons = row["refusals"].as_array().unwrap();
         assert_eq!(
-            reasons
+            row["notices"]
+                .as_array()
+                .unwrap()
                 .iter()
                 .any(|v| v.as_str().unwrap().starts_with("windows_ram_live_probe:")),
             !probe_ok

@@ -1,5 +1,6 @@
 //! Local CLI transport doubles for feeder integration tests.
 
+pub(crate) mod checkout;
 use pg_worker_core::executable_test_support::write_private_executable;
 use serde_json::{json, Value};
 use std::{fs, path::PathBuf, process::Command};
@@ -20,11 +21,14 @@ pub struct Feeder {
 impl Feeder {
     pub fn new(host: &'static str) -> Self {
         let f = Self {
-            home: tempfile::tempdir().unwrap(),
+            home: checkout::checkout_with_cards(&[
+                ("AAA-1", "src/one.rs"),
+                ("AAA-2", "src/two.rs"),
+            ]),
             now: chrono::Utc::now().timestamp(),
             host,
         };
-        for dir in ["bin", "docs/specs", CONFIG, STATE] {
+        for dir in [CONFIG, STATE] {
             fs::create_dir_all(f.at(dir)).unwrap();
         }
         f.write("token", "fixture-token");
@@ -43,11 +47,6 @@ impl Feeder {
                 "free_disk_bytes":24000000000u64})
             .to_string(),
         );
-        for (number, path) in [(1, "src/one.rs"), (2, "src/two.rs")] {
-            let key = format!("AAA-{number}");
-            let card = json!({"cards":{&key:{"write_set":[path]}}});
-            f.write(&format!("docs/specs/{key}.card.yaml"), card.to_string());
-        }
         f.write("runs.json", r#"{"runs":[]}"#);
         f.write(
             "ready.json",
@@ -65,6 +64,10 @@ for arg do
     previous=$arg
 done
 [ "$write_out" = "$(printf '\n%%{http_code}\n%%{content_type}\n%%{size_download}')" ] || exit 1
+if [ "$verb" = "$FIXTURE_SLOW_KEEPER_VERB" ] && [ -n "$verb" ]; then
+    printf '%s\n' "$verb" > "$HOME/slow-keeper-started"
+    exec /bin/sleep 8
+fi
 status=200 content_type=application/json
 case "$verb" in
     ready\?*) if [ -f "$HOME/ready-status" ]; then status=$(/bin/cat "$HOME/ready-status"); fi ;;
@@ -78,15 +81,19 @@ case "$verb" in
     ready\?*) /bin/cat "$HOME/ready.json" ;;
     attempts\?*) printf '[]' ;;
     snapshot\?*)
-        printf '{"items":['
-        comma=
-        for epoch in 11 22; do
-            if [ -f "$HOME/held-$epoch" ]; then state=claimed; else state=open; fi
-            key=${epoch%?}
-            printf '%s{"key":"plangraph:AAA-%s","state":"%s","epoch":%s}' "$comma" "$key" "$state" "$epoch"
-            comma=,
-        done
-        printf ']}' ;;
+        if [ -f "$HOME/snapshot.json" ]; then
+            /bin/cat "$HOME/snapshot.json"
+        else
+            printf '{"items":['
+            comma=
+            for epoch in 11 22; do
+                if [ -f "$HOME/held-$epoch" ]; then state=claimed; else state=open; fi
+                key=${epoch%?}
+                printf '%s{"key":"plangraph:AAA-%s","state":"%s","epoch":%s}' "$comma" "$key" "$state" "$epoch"
+                comma=,
+            done
+            printf ']}'
+        fi ;;
     whoami\?*) printf '{"name":"fixture","role":"worker"}' ;;
     claim\?*)
         printf '%s\n' "$data" >> "$HOME/claims"
@@ -252,6 +259,7 @@ esac
             .env("HOME", self.home.path())
             .env("TMPDIR", self.home.path())
             .env("PATH", self.at("bin"))
+            .env("WSL_INTEROP", "fixture")
             .env("PLANGRAPH_HOST_NAME", self.host)
             .env("PLANGRAPH_ENV_FILE", self.at("fixture.env"))
             .env("PG_URL", "http://fixture.invalid")
@@ -324,6 +332,8 @@ pub fn mechanical_args(command: &mut Command, args: &[&str]) {
             "--exact",
             "feeder_safety_support::mechanical_entry",
             "--nocapture",
+            "--quiet",
+            "--test-threads=1",
         ])
         .env(
             "TEST_FEEDER_MECHANICAL_ARGS",

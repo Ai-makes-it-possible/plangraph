@@ -1,6 +1,7 @@
 //! Compact, bounded history for the scheduled feeder shadow.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -21,6 +22,14 @@ pub(crate) struct Shadow {
     pub reason_code: String,
     #[serde(default, skip_serializing_if = "Value::is_null")]
     pub placement: Value,
+    #[serde(default)]
+    pub notices: Vec<String>,
+    #[serde(default)]
+    pub notice_counts: BTreeMap<String, u64>,
+    #[serde(default)]
+    pub leg: Option<String>,
+    #[serde(default)]
+    pub first_refused: Value,
 }
 
 /// Old samples can be displayed but cannot attest to successful evaluation.
@@ -58,6 +67,8 @@ fn classification(decision: &Value, reason: &str) -> (Outcome, String) {
                 || reason.starts_with("keeper_principal_unavailable:")
                 || reason.starts_with("feeder_backoff_unavailable:")
                 || reason.starts_with("windows_ram_live_probe:")
+                || reason.starts_with("landing_backlog_unavailable:")
+                || reason.starts_with("quota_stale:")
         })
     {
         (Outcome::Unavailable, "source_unavailable")
@@ -109,6 +120,19 @@ pub(super) fn record(path: &Path, at: i64, decision: &Value) -> io::Result<()> {
         .or_else(|| decision["reason"].as_str())
         .unwrap_or("unknown");
     let (outcome, reason_code) = classification(decision, reason);
+    let safe_lines = |name: &str| {
+        decision[name]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(pg_worker_core::redact::redact)
+            .collect::<Vec<_>>()
+    };
+    let mut first_refused = decision["first_refused"].clone();
+    if let Some(reason) = first_refused["reason"].as_str() {
+        first_refused["reason"] = pg_worker_core::redact::redact(reason).into();
+    }
     samples.push(Shadow {
         at,
         host: decision["host"].as_str().unwrap_or("unknown").into(),
@@ -121,17 +145,29 @@ pub(super) fn record(path: &Path, at: i64, decision: &Value) -> io::Result<()> {
         outcome,
         reason_code,
         placement: decision["placement"].clone(),
-        refusals: serde_json::to_value(
-            decision["refusals"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(Value::as_str)
-                .map(pg_worker_core::redact::redact)
-                .collect::<Vec<_>>(),
-        )?,
+        refusals: serde_json::to_value(safe_lines("refusals"))?,
+        notices: safe_lines("notices"),
+        notice_counts: serde_json::from_value(decision["notice_counts"].clone())
+            .unwrap_or_default(),
+        leg: decision["leg"].as_str().map(str::to_owned),
+        first_refused,
     });
     const SAMPLE_CAP: usize = 128;
     samples.drain(..samples.len().saturating_sub(SAMPLE_CAP));
     crate::atomic::write(path, &serde_json::to_vec(&samples)?)
+}
+
+#[cfg(test)]
+#[test]
+fn stale_quota_and_unreadable_landing_backlog_are_unavailable() {
+    for reason in [
+        "quota_stale: expired",
+        "landing_backlog_unavailable: read failed",
+    ] {
+        let row = serde_json::json!({"decision":"refused", "refusals":[reason]});
+        assert_eq!(
+            classification(&row, reason),
+            (Outcome::Unavailable, "source_unavailable".into())
+        );
+    }
 }

@@ -1,6 +1,7 @@
 # Keeper operations
 
-See [Keeper](KEEPER.md) for the storage model and verb contracts.
+See [Keeper](KEEPER.md) for the storage model and verb contracts and
+[Keeper delivery evidence](keeper-delivery-evidence.md) for merge hints and commit trailers.
 
 ## Message long polling
 
@@ -17,6 +18,10 @@ Keeper resolves `Deploy-Hosts:` against the host-sync roster. If the line
 contains no registered host, every registered host must be covered. A registered
 host with an unreadable or missing receipt still belongs to the roster and
 blocks closure if the item requires it.
+
+Receipts come from `plangraph host-sync run`. A `--dry-run` preview and the
+handoff child that a rollout starts write no line to the site command log; the
+rollout itself writes one.
 
 ## Router retier of an in-review item (D-950 rule)
 
@@ -177,14 +182,13 @@ record can count only when the caller has requested head-based evidence.
 
 [Per-item checkpoint and status notes](checkpoints/). Add new notes there, one file per item, rather than appending here.
 
-`ready` uses the claim guard's merged-work and newer-decision checks. Its JSON
-reply separates startable `items`, `needs_reconcile` rows (with `reason`), and
-`in_progress` rows (shown as `in_review` with `prs`, the open PR numbers), and `unknown` rows when
-remote facts cannot be verified. Text and CLI print startable rows first, then
-separate, indented Needs reconcile, In progress and Unknown sections; only
-startable rows retain the top-level `key | ...` line format. `-n` caps only
-startable work. `ready --needs-reconcile` prints only dropped rows and their
-reconciliation reasons (also available as JSON); it requires the keeper.
+`ready` projects ranked `items`, `needs_reconcile` rows with reasons,
+`in_progress` rows with open PRs, `unknown` rows, `spec_blocked` lanes and `spec_notices`.
+HTTP text gives spec blockers and notices their own lines. Missing, incomplete, malformed,
+legacy and unavailable packets keep ordinary eligibility. `-n` caps ready rows after filtering.
+Open definition updates materialize verified edges and return packet notices. An in-flight
+request keeps its observation when the Git ref advances. Writer-start admission owns spec
+confirmation. See [prerequisite drift](spec-tools.md#report-prerequisite-drift) and `ready --needs-reconcile`.
 Untouched age, superseded-premise context and [spec landings](specs/LE-KEEPER-MERGED-HINT-TRAILER-ONLY.md#decision-sources) remain informational, matching claim.
 Merged trailers, branch topology and open PR heads share a per-repository cached
 index (10 seconds), refreshed from origin. All candidate rows are checked;
@@ -477,10 +481,36 @@ first-parent commits on main. Its membership report keeps the merged PR's
 original head and landed commit separately. A single-parent landing requires
 a forge-proved single-commit PR to attribute that commit to the PR.
 
-Keeper reports `spec_only_landing` when no contributing commit touches a path outside
-`docs/specs/`, `changelog.d/` and `docs-map.d/*.map`. Multi-item landings require the
-item's own `Plan-Item` on contributing commits. Untagged commits count for a single item.
-Merges of main supply no paths. See [plain merge evidence](site-config.md#plain-merge-evidence).
+Keeper counts a landing for an item when a contributing commit carries the item's
+own `Plan-Item` trailer and changes a path outside `docs/specs/`, `changelog.d/` and
+the direct `.map` files in `docs-map.d/`. A deletion qualifies. In a merged PR,
+Keeper reads the contributing commits introduced by the landing against their first
+parents and excludes merge commits, including merges from main. A squash or direct
+landing contributes its own diff. The watched report uses this same evidence.
+Keeper reports `spec_only_landing` when it can verify the landing and finds no
+qualifying contribution. Unavailable Git evidence has its own refusal.
+Router close applies the same rule to trailer-derived witnesses. A GO can
+independently prove a merged pull request by binding the item and reviewed head.
+
+### Named merge-close pass
+
+Run `plangraph merge-close --dry-run --key project:ITEM --key project:OTHER` to
+preview those items. Repeat the command with `--apply` to apply the usual
+Keeper close policy. Supply exactly one mode. Repeated keys are evaluated once,
+and output follows first appearance. Each row names the key and its action or
+refusal reason. Use the current qualified key for rehomed items.
+
+The Keeper host checks its service user's `~/.config/plangraph/merge-close.off`
+before reading candidates. While the marker exists, add `--decision D-NNNN` to
+both modes. Keeper reads the configured protected decision record and requires
+that its `Closes:` tokens include every requested key. Keeper checks the marker
+and grant again at apply transaction entry. The marker stays in place.
+
+The named pass uses a fresh index and exact-key candidate and pending-reason
+reads. Each accepted close commits its own evidence. A retry reports a completed
+key as ineligible. Named passes leave the scheduler's cursor and watcher state
+alone. Keeper records the request, mode, decision, elapsed time and outcome
+in a `merge_close_named` journal entry.
 
 The deployment scan reports `owner_hold` for missing feeder units on the local
 host while `feeder.off` is present. It uses the deploy role map for missing
@@ -583,3 +613,28 @@ nothing and an item that is no longer claimed:
 ```json
 {"op":"release","key":"plangraph:EXAMPLE","stop":"<stop from the read>","reference":"D-1"}
 ```
+
+## Split-review receipt read-back
+
+The Rust merge-refresh service accepts a `part_review_reconciliation` config
+object with `dispatcher` and `proof_root`. Use a project-scoped spawner
+principal and a private absolute proof directory owned by the service account.
+The service registers the part-credit endpoints when this configuration is present.
+The split supervisor uses the configured `PG_PART_REVIEW_PROOF_ROOT`,
+`PG_URL` and `PG_TOKEN_FILE` to bind the round and send its immutable requests.
+Provision the same protected proof directory for the supervisor and the
+service before enabling delivery.
+
+Use `plangraph keeper-outbox part-credit URL BUNDLE_DIR --dry-run` to validate
+request structure. Live delivery requires the matching full and compact
+generation files. Retrying the same bundle preserves its per-item delivery
+identities. Use an independently authenticated all-project principal to post
+a bounded project window to `/v1/part_review_receipts` after restarting the
+client. Match the event and stored receipt to the exact item, epoch, round,
+head and source run IDs before recording the canary.
+
+The outbox delivers each item independently and returns the persisted receipt
+on exact replay. Retryable delivery failures remain pending for their item.
+The native service also accepts `--ready-file PATH` and writes the bound host
+and port after its authenticated routes are installed. Bind port zero to
+let the operating system allocate a fixture port without a handoff race.

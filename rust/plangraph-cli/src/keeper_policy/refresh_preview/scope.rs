@@ -10,6 +10,11 @@ use std::{
 };
 
 pub(super) const PAGE_SIZE: usize = 25;
+/// Select a cursor page or one exact named row in the committed view.
+pub(super) enum Page<'a> {
+    Cursor(&'a Selection),
+    Named(&'a super::NamedPage<'a>),
+}
 const SCOPE_BUDGET: Duration = Duration::from_secs(65);
 
 pub(super) struct Selection {
@@ -272,11 +277,17 @@ impl Selection {
                 }
             }
         }
-        view.set("_auto_merge_candidates", &py.select_page(&rows)?)
+        bind_rows(py, view, &rows)
     }
 }
 
-fn eligible<'py>(
+/// Bind a frozen candidate list to the existing Store close loop.
+pub(super) fn bind_rows(py: &super::Python, view: &Object<'_>, rows: &Object<'_>) -> Result<()> {
+    view.set("_auto_merge_candidates", &py.select_page(rows)?)
+}
+
+/// Use the Store's eligible states and lane kinds for both close scopes.
+pub(super) fn eligible<'py>(
     py: &'py super::Python,
     row: &Object<'py>,
     states: &Object<'py>,
@@ -379,4 +390,4 @@ pub(super) fn settle_full(
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

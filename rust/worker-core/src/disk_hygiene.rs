@@ -49,136 +49,8 @@ pub(crate) fn invalid_inventory() -> io::Error {
 }
 
 #[cfg(target_os = "linux")]
-mod inventory {
-    use super::*;
-    use std::{
-        collections::BTreeSet,
-        ffi::OsStr,
-        os::unix::{ffi::OsStrExt, fs::MetadataExt},
-        path::PathBuf,
-    };
-
-    /// Versioned process paths. Byte arrays preserve paths that are not UTF-8.
-    #[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-    pub struct HygieneInventory {
-        version: u8,
-        pub(crate) cwds: BTreeSet<Vec<u8>>,
-        pub(crate) open_paths: BTreeSet<Vec<u8>>,
-        pub(crate) cargo_targets: BTreeSet<Vec<u8>>,
-        /// Reader fault when process evidence may be incomplete.
-        #[serde(skip)]
-        pub degraded: Option<String>,
-        /// Advisory when the inventory covers the configured own-user cleanup scope.
-        #[serde(skip)]
-        pub reader_notice: Option<String>,
-        /// Same-user processes with missing evidence in the fallback scan.
-        #[serde(skip)]
-        pub unreadable_own_processes: usize,
-    }
-
-    fn paths(bytes: &BTreeSet<Vec<u8>>) -> impl Iterator<Item = &Path> {
-        bytes
-            .iter()
-            .map(|bytes| Path::new(OsStr::from_bytes(bytes)))
-    }
-
-    impl Default for HygieneInventory {
-        fn default() -> Self {
-            Self {
-                version: 1,
-                cwds: BTreeSet::new(),
-                open_paths: BTreeSet::new(),
-                cargo_targets: BTreeSet::new(),
-                degraded: None,
-                reader_notice: None,
-                unreadable_own_processes: 0,
-            }
-        }
-    }
-
-    impl HygieneInventory {
-        pub(crate) fn merge(&mut self, mut row: Self) {
-            self.cwds.append(&mut row.cwds);
-            self.open_paths.append(&mut row.open_paths);
-            self.cargo_targets.append(&mut row.cargo_targets);
-            self.unreadable_own_processes += row.unreadable_own_processes;
-        }
-
-        /// Decode and validate the path inventory returned by a process reader.
-        pub fn decode(bytes: &[u8]) -> io::Result<Self> {
-            let rows: Self = serde_json::from_slice(bytes).map_err(|_| invalid_inventory())?;
-            if rows.version != 1
-                || rows.references().any(|path| {
-                    !path.is_absolute()
-                        || path.as_os_str().as_bytes().contains(&0)
-                        || path
-                            .components()
-                            .any(|part| part == std::path::Component::ParentDir)
-                })
-            {
-                return Err(invalid_inventory());
-            }
-            Ok(rows)
-        }
-
-        fn references(&self) -> impl Iterator<Item = &Path> {
-            paths(&self.cwds)
-                .chain(paths(&self.open_paths))
-                .chain(self.cargo_targets())
-        }
-
-        /// Explicit Cargo allocation roots observed in process environments.
-        pub fn cargo_targets(&self) -> impl Iterator<Item = &Path> {
-            paths(&self.cargo_targets)
-        }
-
-        /// Require complete evidence for the configured cleanup scope.
-        pub fn require_complete(self) -> io::Result<Self> {
-            match &self.degraded {
-                Some(reason) => Err(io::Error::other(reason.clone())),
-                None => Ok(self),
-            }
-        }
-
-        /// Keep a scope with a known reference or unresolved foreign access.
-        pub fn blocks(&self, scope: &Path) -> bool {
-            self.blocking_reason(scope, Path::new(""), &[]).is_some()
-        }
-
-        pub(crate) fn blocking_reason(
-            &self,
-            scope: &Path,
-            lease: &Path,
-            nested: &[PathBuf],
-        ) -> Option<&'static str> {
-            let referenced = paths(&self.cwds)
-                .chain(self.cargo_targets())
-                .chain(paths(&self.open_paths).filter(|path| *path != lease))
-                .any(|path| path.starts_with(scope) && !nested.iter().any(|n| path.starts_with(n)));
-            if referenced {
-                Some("busy")
-            } else if self.degraded.is_some() && !isolated_from_other_uids(scope) {
-                Some("probe_unavailable")
-            } else {
-                None
-            }
-        }
-    }
-
-    /// An owned directory without group or other access gates traversal to its descendants.
-    /// Use canonical paths so an apparently private component cannot mask a symlink.
-    fn isolated_from_other_uids(scope: &Path) -> bool {
-        // SAFETY: geteuid has no preconditions.
-        let uid = unsafe { libc::geteuid() };
-        scope.is_absolute()
-            && scope.canonicalize().ok().as_deref() == Some(scope)
-            && scope.ancestors().any(|dir| {
-                dir.symlink_metadata().is_ok_and(|meta| {
-                    meta.is_dir() && meta.uid() == uid && meta.mode() & 0o077 == 0
-                })
-            })
-    }
-}
+#[path = "disk_hygiene_inventory.rs"]
+mod inventory;
 
 #[derive(Debug, Default, Serialize)]
 pub struct Report {
@@ -192,6 +64,9 @@ pub struct Report {
     /// Removals a dry run has named so far: a later pass over the same bytes counts them once.
     #[serde(skip)]
     pub projected: Projection,
+    #[cfg(target_os = "linux")]
+    #[serde(skip)]
+    pub automatic: crate::automatic_reap::AutomaticDetails,
 }
 
 #[cfg(any(target_os = "linux", windows))]
@@ -213,6 +88,8 @@ mod hygiene_report {
         pub projected_bytes: u64,
         #[serde(serialize_with = "serialize_path")]
         pub root: PathBuf,
+        #[serde(serialize_with = "serialize_path")]
+        pub mount: PathBuf,
         #[serde(skip)]
         pub(super) observed_at: u64,
     }
@@ -228,6 +105,7 @@ mod hygiene_report {
                 cleanup_floor_bytes: limits.cleanup_free_bytes,
                 freed_bytes: 0,
                 projected_bytes: 0,
+                mount: root.clone(),
                 root,
                 observed_at: 0,
             }
@@ -277,6 +155,8 @@ mod hygiene_report {
         pub budget_exhausted: bool,
         /// The process reader fault of a run whose inventory fell back to a degraded scan.
         pub process_reader: Option<String>,
+        pub missing_run_records: usize,
+        pub unreadable_processes: BTreeMap<String, String>,
     }
 
     impl HygieneReport {
@@ -296,8 +176,24 @@ mod hygiene_report {
         pub fn report_json(&self) -> io::Result<serde_json::Value> {
             use serde_json::json;
             let mut report = serde_json::to_value(&self.summary)?;
+            let least_free = self
+                .devices
+                .values()
+                .filter_map(|row| Some((row.end_free_bytes?, &row.mount)))
+                .min();
             let mut extra = json!({
-                "free_bytes": self.devices.values().filter_map(|row| row.end_free_bytes).min(), "devices": self.devices.values().collect::<Vec<_>>(), "kept": self.kept,
+                "free_bytes": least_free.map(|(bytes, _)| bytes),
+                "free_bytes_mount": least_free.map(|(_, mount)| {
+                    #[cfg(target_os = "linux")]
+                    let mount = display_path(mount);
+                    #[cfg(windows)]
+                    let mount = mount.to_string_lossy();
+                    mount
+                }),
+                "would_free_bytes": self.summary.projected.bytes(),
+                "missing_run_records": self.missing_run_records,
+                "unreadable_process_count": self.unreadable_processes.len(),
+                "unreadable_processes": self.unreadable_processes, "devices": self.devices.values().collect::<Vec<_>>(), "kept": self.kept,
                 "started_at": self.started_at.as_secs(), "time_to_first_removal": self.time_to_first_removal,
                 "first_removal_deadline_missed": self.first_removal_deadline_missed,
                 "stage_durations": self.stage_durations, "budget_exhausted": self.budget_exhausted,
@@ -318,7 +214,10 @@ mod hygiene_report {
                 .inspect_err(|error| {
                     self.summary.alarm = true;
                     self.summary.error.get_or_insert_with(|| {
-                        format!("device {device} final free space unavailable: {error}")
+                        format!(
+                            "mount {} (device {device}) final free space unavailable: {error}",
+                            row.mount.display()
+                        )
                     });
                 })
                 .ok();
@@ -332,6 +231,32 @@ mod hygiene_report {
 pub struct Projection(Vec<(PathBuf, u64)>);
 
 impl Projection {
+    /// Sum the unique bytes in the dry-run ledger.
+    pub fn bytes(&self) -> u64 {
+        self.0
+            .iter()
+            .map(|(_, bytes)| *bytes)
+            .fold(0, u64::saturating_add)
+    }
+
+    /// Combine projections from multiple passes without double-counting nested trees.
+    pub fn extend(&mut self, other: Self) {
+        for (path, bytes) in other.0 {
+            self.project(&path, bytes);
+        }
+    }
+
+    /// Return the proposed paths in decreasing size order with stable tie-breaking.
+    #[cfg(target_os = "linux")]
+    pub fn preview(&self) -> (Vec<serde_json::Value>, u64) {
+        let mut rows: Vec<_> = self.0.iter().collect();
+        rows.sort_by(|(pa, ba), (pb, bb)| bb.cmp(ba).then_with(|| pa.cmp(pb)));
+        let rows = rows
+            .into_iter()
+            .map(|(path, bytes)| serde_json::json!({ "path": display_path(path), "bytes": bytes }))
+            .collect();
+        (rows, self.bytes())
+    }
     /// Whether `path` is, or lies under, a path already projected for removal.
     pub fn covers(&self, path: &Path) -> bool {
         self.0.iter().any(|(done, _)| path.starts_with(done))
@@ -391,25 +316,29 @@ impl Thresholds {
         }
     }
 }
+/// Probe Git without refreshing the index or its timestamps.
 pub fn git(repo: &Path, args: &[&str]) -> io::Result<String> {
     let bytes = host_command::output(
         Command::new("git")
             .arg("-C")
             .arg(repo)
-            .args(["-c", "core.hooksPath=/dev/null"])
+            .args(["--no-optional-locks", "-c", "core.hooksPath=/dev/null"])
             .args(args),
         Duration::from_secs(30),
     )?;
     String::from_utf8(bytes).map_err(io::Error::other)
 }
 impl Guards {
+    /// A run directory has no receipt yet and is retained as a protection boundary.
+    pub const MISSING_RUN_RECORD: &str = "run record missing";
+
     /// Pinned worktrees exported by md-sync plus authoritative active run records.
     /// Unreadable or malformed protection records abort the check.
     pub fn load(pins: &Path, state: &Path) -> io::Result<Self> {
         Self::load_reporting(pins, state, |_, _| ())
     }
 
-    /// Load local protections and report unfinished records without a local checkout.
+    /// Load protections, retaining directories without a receipt and reporting missing evidence.
     pub fn load_reporting(
         pins: &Path,
         state: &Path,
@@ -429,12 +358,35 @@ impl Guards {
         };
         for entry in entries {
             let entry = entry?;
-            let path = entry.path().join("record.json");
-            if !path.is_file() {
-                return Err(io::Error::other("run record unavailable"));
+            let kind = entry.file_type()?;
+            if kind.is_symlink() {
+                match fs::metadata(entry.path()) {
+                    Ok(meta) if !meta.is_dir() => continue,
+                    Ok(_) => (),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+                    Err(error) => return Err(error),
+                }
+            } else if !kind.is_dir() {
+                continue;
             }
+            let path = entry.path().join("record.json");
+            let read_record = || {
+                if !path.metadata()?.is_file() {
+                    return Err(io::Error::other("run record is not a regular file"));
+                }
+                fs::read(&path)
+            };
+            let bytes = match read_record() {
+                Ok(bytes) => bytes,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    guards.live.push(entry.path());
+                    skipped(&entry.file_name(), Self::MISSING_RUN_RECORD);
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
             let row: serde_json::Value =
-                serde_json::from_slice(&fs::read(path)?).map_err(io::Error::other)?;
+                serde_json::from_slice(&bytes).map_err(io::Error::other)?;
             if !crate::sweep_runs::finished(&row)? {
                 if crate::run::review_signal::is_origin_copy(&row) {
                     skipped(&entry.file_name(), "remote run receipt");
@@ -484,6 +436,44 @@ impl Guards {
             })
     }
 }
+/// Minimum idle time for all scheduled Linux hygiene removals.
+#[cfg(target_os = "linux")]
+pub const HYGIENE_IDLE: Duration = Duration::from_secs(24 * 3600);
+
+/// Check every descendant against the hygiene cutoff before removing an entire tree.
+#[cfg(target_os = "linux")]
+pub fn idle_tree(path: &Path, cutoff: SystemTime, end: std::time::Instant) -> io::Result<bool> {
+    Ok(scan_hygiene_tree(path, end)?.1 <= cutoff)
+}
+
+/// Measure a scheduled removal tree with a deadline and nested project protection.
+#[cfg(target_os = "linux")]
+pub(crate) fn scan_hygiene_tree(
+    path: &Path,
+    end: std::time::Instant,
+) -> io::Result<(u64, SystemTime)> {
+    scan_with(
+        path,
+        &mut |_| std::time::Instant::now() < end,
+        &mut |path| {
+            if reserved_component(path) {
+                Err(crate::cleanup_policy::protected())
+            } else {
+                Ok(())
+            }
+        },
+        &|_| Ok(true),
+    )
+}
+
+/// Protect built-in project names within a bounded walk as well as at its root.
+#[cfg(target_os = "linux")]
+pub(crate) fn reserved_component(path: &Path) -> bool {
+    path.file_name().is_some_and(|name| {
+        crate::cleanup_policy::Policy::contains_reserved_project_name(&name.to_string_lossy())
+    })
+}
+
 pub fn scan(path: &Path) -> io::Result<(u64, SystemTime)> {
     scan_until(path, &mut |_| true)
 }
@@ -500,9 +490,20 @@ pub(crate) fn scan_children_until(
     visit: &mut impl FnMut(u64) -> bool,
     include: impl Fn(&fs::DirEntry) -> io::Result<bool>,
 ) -> io::Result<(u64, SystemTime)> {
+    scan_with(path, visit, &mut |_| Ok(()), &include)
+}
+
+/// Visit the paths accepted by the caller and apply its guard at every depth.
+fn scan_with(
+    path: &Path,
+    visit: &mut impl FnMut(u64) -> bool,
+    guard: &mut impl FnMut(&Path) -> io::Result<()>,
+    include: &dyn Fn(&fs::DirEntry) -> io::Result<bool>,
+) -> io::Result<(u64, SystemTime)> {
     if !visit(0) {
         return Err(io::ErrorKind::TimedOut.into());
     }
+    guard(path)?;
     let meta = fs::symlink_metadata(path)?;
     let mut newest = meta.modified()?;
     let mut bytes = if meta.is_file() { meta.len() } else { 0 };
@@ -515,7 +516,7 @@ pub(crate) fn scan_children_until(
             if !include(&entry)? {
                 continue;
             }
-            let (size, modified) = scan_until(&entry.path(), visit)?;
+            let (size, modified) = scan_with(&entry.path(), visit, guard, &|_| Ok(true))?;
             bytes = bytes.saturating_add(size);
             newest = newest.max(modified);
         }
@@ -646,13 +647,13 @@ fn clean_caches(
         }
         crate::cleanup_policy::Policy::load()?.check(&cache, Some(repo))?;
         let bytes = scan(&cache)?.0;
+        if !safe_to_remove(path)? {
+            report
+                .skipped
+                .push(format!("{}: active work or build", path.display()));
+            break;
+        }
         if apply {
-            if !safe_to_remove(path)? {
-                report
-                    .skipped
-                    .push(format!("{}: active work or build", path.display()));
-                break;
-            }
             crate::cleanup_policy::remove(
                 &cache,
                 Some(repo),
@@ -661,6 +662,8 @@ fn clean_caches(
                 || fs::remove_dir_all(&cache),
             )?;
             report.freed_bytes = report.freed_bytes.saturating_add(bytes);
+        } else {
+            report.projected.project(&cache, bytes);
         }
         report.actions.push(format!(
             "{} {} bytes={bytes}",
@@ -740,7 +743,7 @@ pub fn sweep_checked_in(
         actions: vec![],
         skipped: vec![],
         error: None,
-        projected: Default::default(),
+        ..Default::default()
     };
     let policy = crate::cleanup_policy::Policy::load()?;
     let protected_repo = policy.protects_repo(repo)?;

@@ -19,7 +19,7 @@ mod claude_hooks;
 pub(crate) mod fleet;
 #[cfg(target_os = "linux")]
 #[path = "host_sync_release/process_reader.rs"]
-pub(super) mod process_reader;
+mod process_reader;
 #[path = "host_sync_release/projections.rs"]
 mod projections;
 #[path = "host_sync_release/publication.rs"]
@@ -29,17 +29,18 @@ use publication::{publish_release, InstallHost};
 mod readback;
 use build::publish;
 pub(super) use readback::check;
-#[cfg(target_os = "linux")]
-use readback::current_readback;
 use readback::{readback, Readback};
 #[path = "host_sync_release/rollout_artifacts.rs"]
 mod rollout_artifacts;
+#[path = "host_sync_release/rollout_handoff.rs"]
+pub(super) mod rollout_handoff;
 #[path = "host_sync_release/unit_files.rs"]
 mod unit_files;
 #[path = "host_sync_release/unit_plan.rs"]
 mod unit_plan;
 #[path = "host_sync_release/unit_preconditions.rs"]
 mod unit_preconditions;
+pub(crate) use unit_preconditions::entry_exists as hold_entry_exists;
 #[path = "host_sync_release/units.rs"]
 mod units;
 use rollout_artifacts::BuildRelease;
@@ -100,23 +101,31 @@ pub(crate) fn binary_dir(home: &Path) -> PathBuf {
     home.join(".local/bin")
 }
 
-/// Build or reuse a local release with the ordinary host installer.
+/// Stage the candidate for direct installation and preserve binary-only release support.
 fn install(repo: &Path, home: &Path, keeper: bool) -> io::Result<()> {
     let env = Env::from_process();
+    let repo = repo.canonicalize()?;
+    let head = git(&repo, &["rev-parse", "HEAD"])?;
     let host = InstallHost::local(home, env.host_name.as_deref().unwrap_or("local"));
+    if rollout_handoff::has_candidate(&repo, &head)? {
+        return rollout_handoff::install_current(
+            &repo,
+            home,
+            env.xdg_config_home.as_deref(),
+            keeper,
+            host.name,
+        );
+    }
     install_with(
-        repo,
+        &repo,
         &host,
         keeper,
         plan::plan,
         None,
         units::Changes::default(),
-        || {
-            let head = git(repo, &["rev-parse", "HEAD"])?;
-            claude_hooks::install(repo, &head, home, None, |_| Ok(()))
-        },
+        || claude_hooks::install(&repo, &head, home, None, |_| Ok(())),
     )?;
-    super::host_profile::observe_local_release(repo, home, |_| Ok(()))
+    super::host_profile::observe_local_release(&repo, home, |_| Ok(()))
 }
 
 fn release_inputs_clean(repo: &Path) -> io::Result<bool> {
@@ -211,7 +220,6 @@ fn install_with<T>(
         }
         receipt.activated_head = Some(release.head.clone());
         receipt.save(&stamp)?;
-        host.refresh_reader(&repo, &receipt)?;
         println!("SAME release {tree}");
         return Ok((names, observation));
     }
