@@ -63,6 +63,22 @@ fn check_steps(list: &[&Value], name: &str, shared_installer: bool) -> bool {
     installs
 }
 
+/// The fallback builds in one bounded step what the shared job builds, so it needs as many cargo jobs.
+#[test]
+fn the_fallback_helper_build_is_the_shared_build() {
+    let build = |owner: &Value| {
+        let step = steps(owner).into_iter().find(|step| {
+            step["with"]["command"]
+                .as_str()
+                .is_some_and(|command| command.starts_with("cargo build "))
+        });
+        let with = &step.expect("a bounded cargo build")["with"];
+        (with["command"].clone(), with["seconds"].clone())
+    };
+    let action = load(".github/actions/fleet-helper/action.yml");
+    assert_eq!(build(&action["runs"]), build(&workflow()["jobs"]["helper"]));
+}
+
 fn shell_commands(step: &Value) -> impl Iterator<Item = &str> {
     let command = (step["uses"] == "./.github/actions/bounded-step")
         .then(|| step["with"]["command"].as_str())

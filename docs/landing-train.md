@@ -264,6 +264,8 @@ The builder defaults to `land/train-NAME` and saves the ordered part heads in
 Git's common directory. Use `plangraph land-train push --repo DIR --branch
 land/train-NAME` to push to origin with the installed hook, the manifest and
 fast preflight. The hook uses the installed `plangraph land-train check-chain` command on `PATH`.
+Both `land-train push` and `land-train alpha` first refuse a clone without
+[writer hooks](operations/spawner-writer-launch.md#writer-clone-hooks).
 The command holds a job lock per destination branch in Git's common directory, shared by linked
 worktrees. A concurrent push of that branch returns `REFUSED push_in_flight <unit> <started>`.
 The `.push-result` file beside the corresponding `.heads` manifest records the start time in Unix

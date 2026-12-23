@@ -530,7 +530,7 @@ Every PR records its changelog only in `changelog.d/<ITEM-KEY>.md` (several part
 
 Add one UTF-8 rule per source path or glob under `docs-map.d/`. Name the file with the lowercase SHA-256 of the trimmed source followed by `.map`. Use `<path or glob> -> <doc>[, <doc>...]`, sort the alternatives, and end the line with a newline. Every matching rule requires an update to one of its listed docs. `*` and `?` stay within a path segment, and `**` spans segments. `docs-map.d/policy` sets the inclusive enforcement date. To inspect the current rules, run `pg-policy --render-docs-map`.
 
-Run `pg-policy --check-changelog-docs --base origin/main --head HEAD` to check the committed range. The pre-push hook runs the same checker with `--warn-only`. Source changes under `rust/`, `src/`, `tools/`, and `deploy/` need coverage. When you map or remove a previously uncovered source, update `docs-map.d/unmapped.json` to remove the entry. The inventory can only shrink. To compute it from a committed revision, use `pg-policy --render-docs-map-unmapped [REV]`.
+Run `pg-policy --check-changelog-docs --base origin/main --head HEAD` to check the committed range. The pre-push hook runs the same checker with `--warn-only`; the [writer gates](docs/ci-gate.md#writer-gates) refuse a head that fails it. Source changes under `rust/`, `src/`, `tools/`, and `deploy/` need coverage. When you map or remove a previously uncovered source, update `docs-map.d/unmapped.json` to remove the entry. The inventory can only shrink. To compute it from a committed revision, use `pg-policy --render-docs-map-unmapped [REV]`.
 
 Mapping changes use protected review. Local preflight gets its `pg-policy` cache key from the checkout's Rust CI helper, which accounts for shared checker sources and Cargo configuration.
 
@@ -580,6 +580,8 @@ Install the pre-push scrub gate (scans the files changed in the pushed commits w
 ```bash
 git config core.hooksPath tools/hooks        # per clone; undo: git config --unset core.hooksPath
 ```
+A writer worktree runs the managed hooks instead; see
+[writer clone hooks](docs/operations/spawner-writer-launch.md#writer-clone-hooks).
 Or set `PLANGRAPH_PUBLIC_REMOTES` to comma-separated remote substrings (empty items ignored) and run `python3 tools/check_push_gate.py --install PATH`; audit with `python3 tools/check_push_gate.py --root DIR` (unset or empty: all remotes are public; installation refuses without writing).
 
 The private word list is never stored in the repo: point the hook at it via environment,

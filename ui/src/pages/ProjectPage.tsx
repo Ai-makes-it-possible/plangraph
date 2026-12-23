@@ -28,9 +28,11 @@ interface Props {
   items: Item[]
   groups: GroupsFile
   route: ProjectRoute
+  /** The item keys an answer is saved for, once read. */
+  answers: ReadonlySet<string> | undefined
 }
 
-export function ProjectPage({ items, groups, route }: Props) {
+export function ProjectPage({ items, groups, route, answers }: Props) {
   const index = useMemo(() => indexItems(items), [items])
   const tree = useMemo(() => buildTree(items, route.project, groups), [items, route.project, groups])
   const phase = useMemo(
@@ -145,7 +147,7 @@ export function ProjectPage({ items, groups, route }: Props) {
   )
 
   const details = marked !== null && (
-    <ItemDetails key={marked} itemKey={marked} index={index} groups={groups} route={route} />
+    <ItemDetails key={marked} itemKey={marked} index={index} groups={groups} route={route} answered={!!answers?.has(marked)} />
   )
   // A cancelled item has no box and no phase panel; its details stand alone.
   const alone = !phase && marked !== null && (

@@ -72,7 +72,10 @@ impl<T: Transport> Memory<T> {
         };
         for _ in 0..3 {
             let snapshot = self.transport.read(&target.project)?;
-            let fact = find(&snapshot, &target).ok_or(Error::Unverified)?;
+            let Some(fact) = find(&snapshot, &target) else {
+                self.read_back = Some("archive: fact absent");
+                return Err(Error::Unverified);
+            };
             if fact.superseded {
                 return Ok(());
             }
@@ -87,7 +90,10 @@ impl<T: Transport> Memory<T> {
             let after = self.transport.read(&target.project)?;
             return match find(&after, &target) {
                 Some(f) if f.superseded => Ok(()),
-                _ => Err(Error::Unverified),
+                _ => {
+                    self.read_back = Some("archive: not flagged");
+                    Err(Error::Unverified)
+                }
             };
         }
         Err(Error::Conflict)

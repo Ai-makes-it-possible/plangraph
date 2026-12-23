@@ -2,9 +2,11 @@ import { ChevronDown, ChevronRight } from "lucide-react"
 import { useEffect, useState, type RefObject } from "react"
 import { Button } from "@/components/ui/button"
 import type { GroupsFile } from "@/data/groups"
+import { chosenWords, savedKeys } from "@/data/owner"
 import type { Owner } from "@/data/useOwner"
-import { CHANGED_SINCE, cut, plural } from "@/lib/format"
+import { changeNote, cut, plural, UNREADABLE } from "@/lib/format"
 import { hrefOf } from "@/lib/route"
+import { isClosed } from "@/model/counts"
 import { checked, projectOf, sections, unanswered, type Question } from "@/model/questions"
 import { age, Checked, Deadline } from "./questionWords"
 
@@ -18,20 +20,22 @@ interface Props {
 }
 
 export function QuestionsPage({ questions, groups, owner, now, cameFrom }: Props) {
-  const { waiting, answered, later } = sections(questions, owner.state?.answers)
+  const { waiting, answered, later, gone } = sections(questions, owner.state ? savedKeys(owner.state) : undefined)
   const [unfolded, setUnfolded] = useState(() => later.some((q) => q.item.key === cameFrom.current))
   useEffect(() => {
     if (cameFrom.current === null) return
     document.querySelector<HTMLElement>(`[data-testid="question"][data-key="${CSS.escape(cameFrom.current)}"] a`)?.focus()
   }, [cameFrom])
 
-  const list = (label: string, found: Question[], line?: (q: Question) => React.ReactNode) => (
+  const list = (label: string, found: Question[], line?: (q: Question) => React.ReactNode, more?: React.ReactNode) => (
     <ul aria-label={label} className="flex flex-col gap-2">
       {found.map((question) => {
         const answer = owner.state?.answers.get(question.item.key)
-        const otherwise = answer && !answer.itemChanged ? null : unanswered(question, answer ? null : owner.readAt)
+        const settled = isClosed(question.item) || owner.state?.unreadable.has(question.item.key) || answer?.itemChanged === false
+        const otherwise = settled ? null : unanswered(question, answer ? null : owner.readAt)
         return <Row key={question.item.key} question={question} groups={groups} now={now} otherwise={otherwise?.short} line={line?.(question)} />
       })}
+      {more}
     </ul>
   )
 
@@ -50,14 +54,23 @@ export function QuestionsPage({ questions, groups, owner, now, cameFrom }: Props
         )}
       </header>
       {list("Waiting for your answer", waiting)}
-      {answered.length > 0 && (
+      {answered.length + gone.length > 0 && (
         <section className="flex flex-col gap-2">
-          <h2 className="text-sm font-semibold">Answered, not closed yet ({answered.length})</h2>
-          {list("Answered, not closed yet", answered, (q) => {
-            const answer = owner.state!.answers.get(q.item.key)!
-            if (answer.itemChanged) return <span className="text-warn">{CHANGED_SINCE}</span>
-            return answer.to && (answer.delivery === "confirmed" ? `Taken by ${answer.to}` : `Not read by ${answer.to} yet`)
-          })}
+          <h2 className="text-sm font-semibold">Answered ({answered.length + gone.length})</h2>
+          {list(
+            "Answered",
+            answered,
+            (q) => {
+              const answer = owner.state!.answers.get(q.item.key)
+              const note = answer ? changeNote(answer.itemChanged) : UNREADABLE
+              if (!answer || note) return <span className="text-warn">{note}</span>
+              return answer.to && (answer.delivery === "confirmed" ? `Taken by ${answer.to}` : `Not read by ${answer.to} yet`)
+            },
+            gone.map((key) => {
+              const answer = owner.state!.answers.get(key)
+              return <GoneRow key={key} itemKey={key} words={answer ? chosenWords(answer) : UNREADABLE} />
+            }),
+          )}
         </section>
       )}
       {later.length > 0 && (
@@ -80,6 +93,18 @@ export function QuestionsPage({ questions, groups, owner, now, cameFrom }: Props
 }
 
 const CARD = "flex min-h-12 flex-col gap-1 rounded-xl border bg-card px-3 py-2.5 shadow-xs outline-none hover:bg-muted/60 focus-visible:ring-[3px] focus-visible:ring-ring/50"
+
+/** An answer for a key that the plan does not hold. */
+function GoneRow({ itemKey, words }: { itemKey: string; words: string }) {
+  return (
+    <li data-testid="question" data-key={itemKey}>
+      <a href={hrefOf({ page: "questions", key: itemKey })} className={CARD}>
+        <span className="font-mono text-sm [overflow-wrap:anywhere]">{itemKey}</span>
+        <span className="text-sm [overflow-wrap:anywhere]">{words}</span>
+      </a>
+    </li>
+  )
+}
 
 /** An item that is not asked yet: what it is, and why not. */
 function LaterRow({ question, groups }: { question: Question; groups: GroupsFile }) {
@@ -126,7 +151,7 @@ function Row({ question, groups, now, otherwise, line }: RowProps) {
           <Deadline day={item.choices?.deadline ?? null} now={now} />
           <span className="font-mono text-[11px] [overflow-wrap:anywhere]">{item.key}</span>
         </span>
-        {!blocked.length && item.choices?.blocks && (
+        {!blocked.length && !isClosed(item) && item.choices?.blocks && (
           <span data-testid="holds" className="text-sm [overflow-wrap:anywhere]">
             It holds up: {cut(item.choices.blocks)}
           </span>

@@ -1,7 +1,7 @@
 import { projectName, type GroupsFile } from "@/data/groups"
 import type { Item } from "@/data/plan"
-import { cut, instant, plural, SKEW_S } from "@/lib/format"
-import { isOwners, isRule, waitsForOwner } from "./counts"
+import { instant, plural, SKEW_S } from "@/lib/format"
+import { isClosed, isOwners, isRule, waitsForOwner } from "./counts"
 import { decisionParts, type DecisionParts, type Live } from "./decisionParts"
 import { dependenciesOf, indexItems, type ItemIndex } from "./details"
 import { namedRefs, parseRef, type Ref } from "./refs"
@@ -28,12 +28,13 @@ export const answerable = (item: Item) => isOwners(item) && item.kind !== "decis
 const UNCOUNTED = new Set(["gate", "goal"])
 
 function blockedBy(item: Item, index: ItemIndex): Item[] {
+  if (isClosed(item)) return []
   const seen = new Set([item.key])
   const found: Item[] = []
   const next = [item.key]
   while (next.length) {
     for (const each of index.dependents.get(next.pop()!) ?? []) {
-      if (seen.has(each.key) || each.state === "done" || each.state === "cancelled" || isRule(each)) continue
+      if (seen.has(each.key) || isClosed(each) || isRule(each)) continue
       seen.add(each.key)
       next.push(each.key)
       if (!UNCOUNTED.has(each.kind ?? "")) found.push(each)
@@ -79,7 +80,7 @@ function unsaidBy(item: Item, parts: DecisionParts, refs: Ref[], now: number): s
 }
 
 function laterReason(item: Item, index: ItemIndex): string {
-  const open = dependenciesOf(item, index).find((d) => d.item && d.item.state !== "done" && d.item.state !== "cancelled" && !isRule(d.item))?.item
+  const open = dependenciesOf(item, index).find((d) => d.item && !isClosed(d.item) && !isRule(d.item))?.item
   return open ? `Waits for ${open.title || open.id}` : "Not asked yet"
 }
 
@@ -100,11 +101,17 @@ export function describeQuestion(item: Item, index: ItemIndex, now: number): Que
   }
 }
 
+/** The item keys an answer is saved for. */
+interface Keys {
+  has(key: string): boolean
+  keys(): Iterable<string>
+}
+
 /**
- * What is the owner's, asked or not, also in hidden projects: deadlines that are not over first, the
+ * What is the owner's, asked or not, and what the owner has answered, also in hidden projects: deadlines that are not over first, the
  * earliest first; then by project; inside one the most blocking, the highest priority behind it, the older, the key.
  */
-export function questionsOf(items: Item[], now: number, projects: readonly string[]): Question[] {
+export function questionsOf(items: Item[], now: number, projects: readonly string[], answers?: Keys): Question[] {
   const index = indexItems(items)
   /** The deadline while it is not over; every other question comes after all of those. */
   const due = ({ item }: Question) => {
@@ -116,7 +123,7 @@ export function questionsOf(items: Item[], now: number, projects: readonly strin
   const top = (q: Question) => q.blocked[0]?.priority ?? 0
   const asked = (q: Question) => instant(q.item.createdAt) || Number.MAX_SAFE_INTEGER
   return items
-    .filter(isOwners)
+    .filter((item) => isOwners(item) || answers?.has(item.key))
     .map((item) => describeQuestion(item, index, now))
     .sort((a, b) => due(a).localeCompare(due(b)) || rank(a) - rank(b) || b.blocked.length - a.blocked.length || top(b) - top(a) || asked(a) - asked(b) || a.item.key.localeCompare(b.item.key))
 }
@@ -132,7 +139,7 @@ export const isOver = (deadline: string, now: number) => deadline < new Date(now
 export function unanswered({ item, parts }: Question, readAt: number | null): { sentence: string; short: string } | null {
   const { choices } = item
   const taken = choices?.options.find((option) => option.id === choices.default)?.label
-  if (!taken) return parts.noDefault ? { sentence: `Without your answer: ${parts.noDefault}`, short: `If you do not answer: ${cut(parts.noDefault)}` } : null
+  if (!taken) return parts.noDefault ? { sentence: `Without your answer: ${parts.noDefault}`, short: `If you do not answer: ${parts.noDefault}` } : null
   const by = choices!.deadline
   if (!by) return { sentence: `Without your answer: ${taken}.`, short: `If you do not answer: ${taken}` }
   if (readAt !== null && isOver(by, readAt - SKEW_S * 1000)) {
@@ -141,10 +148,15 @@ export function unanswered({ item, parts }: Question, readAt: number | null): { 
   return { sentence: `Without your answer by ${by}: ${taken}.`, short: `If you do not answer by ${by}: ${taken}` }
 }
 
-/** The three parts of the page: asked, answered, and the owner's but not asked. Only `waiting` is counted in the menu. */
-export function sections(questions: Question[], answers: ReadonlyMap<string, unknown> | undefined) {
+/**
+ * The parts of the page: asked, answered, and the owner's but not asked. Only `waiting` is counted in
+ * the menu. Whatever has a saved answer is in `answered`, or in `gone` when the plan has no item for it.
+ */
+export function sections(questions: Question[], answers: Keys | undefined) {
   const open = questions.filter((q) => !answers?.has(q.item.key))
+  const listed = new Set(questions.map((q) => q.item.key))
   return {
+    gone: [...(answers?.keys() ?? [])].filter((key) => !listed.has(key)),
     waiting: open.filter((q) => waitsForOwner(q.item)),
     answered: questions.filter((q) => answers?.has(q.item.key)),
     later: open.filter((q) => !waitsForOwner(q.item)),

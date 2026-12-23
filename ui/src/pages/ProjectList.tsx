@@ -25,7 +25,7 @@ export function ProjectList({ items, groups, owner }: { items: Item[]; groups: G
   const order = owner.state?.order ?? null
   // While there is a newer order than the one being edited, the list shows that one.
   const listed =
-    status?.kind === "conflict" ? fullOrder(items, groups, status.order) : (draft?.order ?? savedOrder(order))
+    status?.kind === "conflict" ? fullOrder(items, groups, order) : (draft?.order ?? savedOrder(order))
   const rows = orderRows(projectRows(items, groups), listed, groups)
   const active = rows.filter((r) => !r.finished)
   const rest = rows.filter((r) => r.finished)

@@ -40,7 +40,7 @@ export function plan(items: FixtureItem[] = defaultItems(), extra: Record<string
   return { generated: new Date().toISOString(), head_seq: 41, items, fleet: { hosts: [] }, ...extra }
 }
 
-/** What makes an item of the owner one that waits for him. */
+/** What makes an item of the owner one that waits for the owner. */
 export const asked = {
   waits_on_operator: true,
   choices: { options: [{ id: "yes", label: "Yes", consequence: "It is done." }, { id: "no", label: "No", consequence: "It stays." }] },
