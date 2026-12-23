@@ -135,9 +135,9 @@ fn run() -> io::Result<()> {
     hygiene_watchdog::stage("transient_units");
     transient_units::cleanup(&mut report.summary, budget.start + budget.pass_for);
     hygiene_watchdog::stage("report");
+    hygiene_watchdog::begin_report();
     let (bytes, queued) =
         report.persist(&state, pg_worker_core::host_link::disk_hygiene_alert_host);
-    hygiene_watchdog::reported();
     if let Err(error) = &queued {
         eprintln!("ALERT disk hygiene enqueue failed: {error}");
     }

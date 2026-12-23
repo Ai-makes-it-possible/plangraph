@@ -114,7 +114,9 @@ fn kept_on_a_timed_out_probe(slow: &str, seconds: u64, old: bool) {
         &|| true,
     )
     .unwrap();
-    assert!(began.elapsed() < Duration::from_secs(40), "{report:?}");
+    // Below the 30 s limit of one call, so a call that ignores the pass deadline fails here.
+    let most = Duration::from_secs(seconds.min(30) + 20);
+    assert!(began.elapsed() < most, "{report:?}");
     assert!(tree.exists(), "{report:?}");
     let kept = format!("{}: run_budget", tree.display());
     assert!(report.skipped.contains(&kept), "{report:?}");

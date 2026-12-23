@@ -300,7 +300,8 @@ fn the_printed_line_counts_and_names_the_report_without_path_lists() {
     assert!(!printed.contains(root.to_str().unwrap()), "{printed}");
 }
 
-/// A 7.6 GB tmpfs with 17 percent used is healthy; a floor stated by the operator stands.
+/// A 7.6 GB tmpfs with 17 percent used is healthy; a floor stated by the operator stands up to
+/// half of the filesystem.
 #[test]
 fn a_small_mount_caps_the_built_in_floors_at_a_tenth_of_its_size() {
     let total = 7_600_000_000;
@@ -314,5 +315,5 @@ fn a_small_mount_caps_the_built_in_floors_at_a_tenth_of_its_size() {
     };
     let kept = StatedThresholds::from(stated).for_filesystem(total);
     assert_eq!(kept.alarm_free_bytes, stated.alarm_free_bytes);
-    assert_eq!(kept.cleanup_free_bytes, stated.cleanup_free_bytes);
+    assert_eq!(kept.cleanup_free_bytes, total / 2);
 }

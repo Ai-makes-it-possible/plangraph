@@ -109,7 +109,18 @@ fn removal_unrecorded(row: &WorkCopy) -> bool {
 fn record_removals(registry: &mut Registry, host: &str) -> io::Result<()> {
     for row in registry.local_copies(host)? {
         if removal_unrecorded(&row) {
-            registry.removed(host, &row.path, || Ok(()))?;
+            // Asked again under the lock: a new checkout can stand at the path by now.
+            let recorded = registry.reap_ended(host, &row.path, |fresh| {
+                let gone = removal_unrecorded(fresh);
+                gone.then_some(())
+                    .ok_or_else(|| io::Error::other("a checkout stands there again"))
+            });
+            if let Err(error) = recorded {
+                eprintln!(
+                    "work-copy removal of {} not recorded: {error}",
+                    row.path.display()
+                );
+            }
         }
     }
     Ok(())

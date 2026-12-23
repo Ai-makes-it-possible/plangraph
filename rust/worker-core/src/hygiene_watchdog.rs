@@ -12,7 +12,7 @@ use std::{
 
 static STAGE: Mutex<&str> = Mutex::new("start");
 static FREED: AtomicU64 = AtomicU64::new(0);
-static REPORTED: AtomicBool = AtomicBool::new(false);
+static CLAIMED: AtomicBool = AtomicBool::new(false);
 
 /// Name the stage the pass is in.
 pub fn stage(name: &'static str) {
@@ -24,9 +24,18 @@ pub fn freed(bytes: u64) {
     FREED.fetch_add(bytes, SeqCst);
 }
 
-/// The pass wrote its own report: the stop adds no second row.
-pub fn reported() {
-    REPORTED.store(true, SeqCst);
+/// Take the right to write the row of this pass; only the first caller gets it.
+fn claim() -> bool {
+    !CLAIMED.swap(true, SeqCst)
+}
+
+/// Let the pass write its own report. When the stop has begun its row, wait here for its exit.
+pub fn begin_report() {
+    if !claim() {
+        loop {
+            std::thread::park();
+        }
+    }
 }
 
 /// Whether the unit manager started this process itself: a run by hand is not stopped.
@@ -47,11 +56,17 @@ pub fn times(pass: Duration) -> (Duration, Duration) {
 }
 
 /// Start the watchdog: `grace` after `end` it writes one row and ends the process with code 0.
+/// A write that hangs, its own or the pass's report, gets one more `grace`.
 /// The unit's control group then ends the Git children, and the kernel releases the locks.
 pub fn watch(state: PathBuf, started: Duration, end: Instant, grace: Duration) {
     std::thread::spawn(move || {
         std::thread::sleep((end + grace).saturating_duration_since(Instant::now()));
-        if !REPORTED.load(SeqCst) {
+        let claimed = claim();
+        let last = std::thread::spawn(move || {
+            std::thread::sleep(grace);
+            std::process::exit(0);
+        });
+        if claimed {
             // The journal and stdout only: the report file keeps the last complete pass.
             let row = stop_row(started).map(|row| row.to_string());
             let written = row.and_then(|row| {
@@ -61,8 +76,9 @@ pub fn watch(state: PathBuf, started: Duration, end: Instant, grace: Duration) {
             if let Err(error) = written {
                 eprintln!("ALERT disk hygiene hard stop: {error}");
             }
+            std::process::exit(0);
         }
-        std::process::exit(0);
+        let _ = last.join();
     });
 }
 

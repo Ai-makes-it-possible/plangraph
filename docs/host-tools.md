@@ -202,7 +202,8 @@ with its pass deadline; a preview or a run by hand does not. 30 s after the
 deadline it writes one row to the journal and stdout, with
 `budget_exhausted: true`, `hard_stop: true`, the `stage` it stopped in and the
 freed bytes counted so far, a lower bound. `disk-hygiene.json` keeps the last
-complete report. It then exits 0. The unit's control
+complete report. Only one of the pass and the stop writes a row; a row that
+cannot be written within another 30 s is given up. It then exits 0. The unit's control
 group (`KillMode=control-group`, the default) ends the Git children, and locks
 end with the process. The next run continues a half removed build output and
 records an ended work copy whose directory is already gone. `--state DIR` overrides the
