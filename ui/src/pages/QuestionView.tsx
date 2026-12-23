@@ -4,13 +4,13 @@ import type { GroupsFile } from "@/data/groups"
 import type { PlanFile } from "@/data/plan"
 import type { Answers } from "@/data/useAnswers"
 import type { Owner } from "@/data/useOwner"
-import { day, plural } from "@/lib/format"
+import { plural } from "@/lib/format"
 import { hrefOf } from "@/lib/route"
 import type { ItemIndex } from "@/model/details"
 import { jumpTo } from "@/model/jump"
-import { projectOf, type Question } from "@/model/questions"
+import { checked, projectOf, type Question } from "@/model/questions"
 import { AnswerForm } from "./AnswerForm"
-import { age, Deadline } from "./questionWords"
+import { age, Checked, Deadline } from "./questionWords"
 import { References } from "./References"
 
 const IMPORTANT = 3
@@ -38,6 +38,8 @@ export function QuestionView({ question, index, plan, groups, owner, answers, no
   }, [changed])
   // Text of its own that the description had before the change and no longer has.
   const removed = !parts.body && !!changed?.hadText
+  const check = checked(parts.live, now)
+  const holds = item.choices?.blocks
   return (
     <article data-testid="question-view" className="mx-auto flex w-full max-w-2xl flex-col gap-5 px-3 py-4 sm:px-6 sm:py-8">
       <a href={hrefOf({ page: "questions", key: null })} className={`${LINK} flex min-h-10 items-center gap-1.5 self-start text-sm text-muted-foreground hover:underline`}>
@@ -51,11 +53,7 @@ export function QuestionView({ question, index, plan, groups, owner, answers, no
           <span className="font-mono text-[11px] [overflow-wrap:anywhere]">{item.key}</span>
         </p>
         <h1 ref={heading} tabIndex={-1} className={`${LINK} text-xl font-semibold tracking-tight [overflow-wrap:anywhere] sm:text-2xl`}>{item.title || item.id}</h1>
-        {parts.live?.read && (
-          <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
-            Checked {day(parts.live.at)} UTC, {parts.live.source}
-          </p>
-        )}
+        {check && <Checked check={check} />}
       </header>
 
       {missing.length > 0 && item.state !== "done" && item.state !== "cancelled" && (
@@ -64,22 +62,26 @@ export function QuestionView({ question, index, plan, groups, owner, answers, no
         </p>
       )}
 
-      <section data-testid="blocks" className="flex flex-col gap-1.5">
-        <h2 className="text-sm font-semibold">Blocks {plural(blocked.length, "item")}</h2>
-        {blocked.length > 0 && (
-          <ul className="flex flex-col gap-1">
-            {blocked.slice(0, IMPORTANT).map((each) => (
-              <li key={each.key}>
-                <a href={hrefOf(jumpTo(each, groups, here))} className={`${LINK} flex min-h-10 items-center gap-2 border px-2.5 py-1 text-sm hover:bg-muted/60`}>
-                  <span className="min-w-0 [overflow-wrap:anywhere]">{each.title || each.id}</span>
-                  <span className="ml-auto max-w-[40%] shrink-0 truncate font-mono text-[11px] text-muted-foreground">{each.key}</span>
-                </a>
-              </li>
-            ))}
-          </ul>
-        )}
-        {item.choices?.blocks && <p className="text-sm [overflow-wrap:anywhere]">It holds up: {item.choices.blocks}</p>}
-      </section>
+      {(blocked.length > 0 || holds) && (
+        <section data-testid="blocks" className="flex flex-col gap-1.5">
+          {blocked.length > 0 && (
+            <>
+              <h2 className="text-sm font-semibold">Blocks {plural(blocked.length, "item")}</h2>
+              <ul className="flex flex-col gap-1">
+                {blocked.slice(0, IMPORTANT).map((each) => (
+                  <li key={each.key}>
+                    <a href={hrefOf(jumpTo(each, groups, here))} className={`${LINK} flex min-h-10 items-center gap-2 border px-2.5 py-1 text-sm hover:bg-muted/60`}>
+                      <span className="min-w-0 [overflow-wrap:anywhere]">{each.title || each.id}</span>
+                      <span className="ml-auto max-w-[40%] shrink-0 truncate font-mono text-[11px] text-muted-foreground">{each.key}</span>
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {holds && <p className="text-sm [overflow-wrap:anywhere]">It holds up: {holds}</p>}
+        </section>
+      )}
 
       <AnswerForm question={question} owner={owner} answers={answers} />
 

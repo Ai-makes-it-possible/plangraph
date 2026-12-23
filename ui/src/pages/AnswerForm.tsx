@@ -7,7 +7,7 @@ import type { Answers, AnswerStatus } from "@/data/useAnswers"
 import type { Owner } from "@/data/useOwner"
 import { savedUnder } from "@/lib/format"
 import { waitsForOwner } from "@/model/counts"
-import { answerable, unanswered, type Question } from "@/model/questions"
+import { answerable, marks, unanswered, type Question } from "@/model/questions"
 
 /** The most that the service takes. */
 const TEXT_MAX = 2000
@@ -16,7 +16,7 @@ const EMPTY: Pick<Answer, "options" | "text"> = { options: [], text: "" }
 const FIELD = "w-full rounded-lg border bg-card p-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-60"
 
 export function AnswerForm({ question, owner, answers }: { question: Question; owner: Owner; answers: Answers }) {
-  const { item, parts } = question
+  const { item } = question
   const { key } = item
   const answer = owner.state?.answers.get(key)
   const draft = answers.draft(key)
@@ -147,7 +147,11 @@ export function AnswerForm({ question, owner, answers }: { question: Question; o
                 </span>
                 <span className="min-w-0 [overflow-wrap:anywhere]">
                   <span className="text-sm font-medium">{option.label}</span>
-                  {option.id === item.choices?.default && <span className="ml-2 rounded-full border px-1.5 text-xs text-muted-foreground">recommended</span>}
+                  {marks(question, option.id).map((mark) => (
+                    <span key={mark} data-testid="mark" className="ml-2 inline-block rounded-full border px-1.5 text-xs whitespace-nowrap text-muted-foreground">
+                      {mark}
+                    </span>
+                  ))}
                   {option.consequence && <span className="block text-sm text-muted-foreground">{option.consequence}</span>}
                 </span>
               </label>
@@ -158,7 +162,6 @@ export function AnswerForm({ question, owner, answers }: { question: Question; o
               </Button>
             )}
           </fieldset>
-          {!item.choices?.default && parts.noDefault && <p className="text-sm text-muted-foreground [overflow-wrap:anywhere]">No recommendation: {parts.noDefault}</p>}
           {!offered.length && <p className="text-sm">No options were given. Answer in your own words.</p>}
           <label className="flex flex-col gap-1 text-sm font-medium">
             In your own words

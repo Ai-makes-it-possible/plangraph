@@ -36,6 +36,15 @@ export function bytes(value: number): string {
   return `${Math.round(value / 1e6)} MB`
 }
 
+/** The whole words within the first `max` characters, and "…" where something is left out. */
+export function cut(text: string, max = 100): string {
+  const all = Array.from(text)
+  if (all.length <= max) return text
+  const head = all.slice(0, max + 1).join("")
+  const end = head.search(/\s\S*$/)
+  return `${(end > 0 ? head.slice(0, end) : all.slice(0, max).join("")).trimEnd()}…`
+}
+
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
 /** All the page says about who saved something: the login it was saved under, and when. */

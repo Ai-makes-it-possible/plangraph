@@ -36,12 +36,12 @@ test("until the state has been read once, no number and no claim about what is a
   await touchTargets(page)
   service.unread = null
   await focus(page)
-  await expect(count(page)).toHaveText("1")
+  await expect(count(page)).toHaveText("2")
   await expect(page.getByText(UNKNOWN)).toHaveCount(0)
   // A later failed read keeps what was read.
   service.unread = 500
   await focus(page)
-  await expect(count(page)).toHaveText("1")
+  await expect(count(page)).toHaveText("2")
 })
 
 test("the heading of a question gets the focus, and on the way back its row", async ({ app, page }) => {
@@ -87,5 +87,5 @@ test("a waiting question of a hidden project has its row and counts in the menu"
   await app.open("#/questions")
   await expect(row(page, "harbour:Q-COLOUR")).toBeVisible()
   await expect(row(page, "harbour:Q-DAYS")).toBeVisible()
-  await expect(count(page)).toHaveText("2")
+  await expect(count(page)).toHaveText("3")
 })

@@ -1,0 +1,3 @@
+- **WEB-QUESTIONS-STAY-ANSWERABLE:** A question that was ready stays in the list of those that wait, however old its check is, and shows that age; from a day on in the warning colour.
+- **WEB-QUESTIONS-STAY-ANSWERABLE:** What is recommended and what is taken without an answer are marked apart; without a default the page shows what the item says happens without an answer, and no longer that it waits.
+- **WEB-QUESTIONS-STAY-ANSWERABLE:** A question with a deadline in the next 7 days stands first, and where no item waits for it the page says what it holds up instead of "Blocks 0 items".

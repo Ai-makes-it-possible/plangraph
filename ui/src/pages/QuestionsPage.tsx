@@ -3,10 +3,10 @@ import { useEffect, useState, type RefObject } from "react"
 import { Button } from "@/components/ui/button"
 import type { GroupsFile } from "@/data/groups"
 import type { Owner } from "@/data/useOwner"
-import { plural } from "@/lib/format"
+import { cut, plural } from "@/lib/format"
 import { hrefOf } from "@/lib/route"
-import { projectOf, sections, unanswered, type Question } from "@/model/questions"
-import { age, Deadline } from "./questionWords"
+import { checked, projectOf, sections, unanswered, type Question } from "@/model/questions"
+import { age, Checked, Deadline } from "./questionWords"
 
 interface Props {
   questions: Question[]
@@ -80,7 +80,8 @@ interface RowProps {
 }
 
 function Row({ question, groups, now, otherwise, line }: RowProps) {
-  const { item, blocked } = question
+  const { item, parts, blocked } = question
+  const check = checked(parts.live, now)
   return (
     <li data-testid="question" data-key={item.key}>
       <a
@@ -91,16 +92,22 @@ function Row({ question, groups, now, otherwise, line }: RowProps) {
         <span className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
           <span>{projectOf(question, groups)}</span>
           {item.wait === "task" && <span>a task for you</span>}
-          <span>Blocks {plural(blocked.length, "item")}</span>
+          {blocked.length > 0 && <span>Blocks {plural(blocked.length, "item")}</span>}
           <span>{age(item.createdAt, now)}</span>
           <Deadline day={item.choices?.deadline ?? null} now={now} />
           <span className="font-mono text-[11px] [overflow-wrap:anywhere]">{item.key}</span>
         </span>
+        {!blocked.length && item.choices?.blocks && (
+          <span data-testid="holds" className="text-sm [overflow-wrap:anywhere]">
+            It holds up: {cut(item.choices.blocks)}
+          </span>
+        )}
         {otherwise && (
           <span data-testid="otherwise" className="text-sm [overflow-wrap:anywhere]">
             {otherwise}
           </span>
         )}
+        {check && <Checked check={check} />}
         {line && <span className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{line}</span>}
       </a>
     </li>

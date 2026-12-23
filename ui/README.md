@@ -45,13 +45,16 @@ service's own answer ends "Not confirmed yet". The browser keeps no order of its
 
 ## Questions
 
-`#/questions` lists the items that wait for the owner (not done, not cancelled, no decision), the one
-that blocks the most first, those of hidden projects included; `#/questions/<key>` shows one. Once
+`#/questions` lists the items that wait for the owner (not done, not cancelled, no decision), those of
+hidden projects included: first those with a deadline today or in the next 7 days, the nearest first,
+then the one that blocks the most; `#/questions/<key>` shows one. Once
 the saved answers have been read, the menu counts the questions that are ready and have none. A
-question is ready when it has 2 to 4 options with a consequence each, a default or a reason for none,
-`choices.blocks`, a reference, and says whether it was read from the running system (a reading older
-than 24 hours no longer counts). The others stand folded
-under "Not ready to answer" with what they lack, and can still be answered.
+question is ready when it has 2 to 4 options with a consequence each, a recommendation, a default or a
+text for none, `choices.blocks`, a reference, and a line that says whether it was read from the running
+system. It stays ready however old that reading is: the age is shown, in the warning colour from 24
+hours on. The others stand folded under "Not ready to answer" with what they lack, and can still be
+answered. The option named by `Recommended:` is marked "recommended", the one in `choices.default`
+"taken without an answer".
 
 An answer carries a digest of the question it was given to. When the question has changed in the
 keeper meanwhile, nothing is stored and the page shows the present one until `plan.json` has it.
@@ -63,7 +66,8 @@ none of its lines counts:
 ```
 Decision parts:
 Ref: <item:KEY | decision:D-n | pr:n | pr:NAME#n | doc:PATH | doc:NAME:PATH>
-No default: <reason>
+Recommended: <option id>
+No default: <what happens or waits without an answer>
 Several answers: yes
 Live: no
 Live: read <RFC 3339 time> <source>

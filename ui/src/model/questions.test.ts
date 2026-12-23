@@ -1,7 +1,8 @@
 import { describe, expect, test } from "vitest"
 import type { Answer } from "@/data/owner"
 import { readPlan } from "@/data/plan"
-import { answerable, questionsOf, sections, unanswered } from "./questions"
+import { cut } from "@/lib/format"
+import { answerable, checked, marks, questionsOf, sections, unanswered } from "./questions"
 
 const NOW = Date.parse("2030-01-10T12:00:00Z")
 const options = [
@@ -123,12 +124,34 @@ describe("what a question lacks to be ready", () => {
     expect(missing({ choices: { ...choices, options: [options[0], { id: "b", label: "Green" }] } })).toEqual(["an option does not say what it leads to"])
   })
 
-  test("a reading older than 24 hours is not checked; a time ahead of now says nothing", () => {
-    const live = (at: string) => missing({ description: parts("Ref: D-1", `Live: read ${at} the log`) })
-    expect(live("2030-01-09T12:00:01Z")).toEqual([])
-    expect(live("2030-01-09T11:59:00Z")).toEqual(["not checked since 2030-01-09 11:59 UTC"])
-    expect(live("2030-01-09T12:00:00+02:00")).toEqual(["not checked since 2030-01-09 10:00 UTC"])
-    expect(live("2030-01-11T12:00:00Z")).toEqual(["does not say whether it was checked"])
+  test("the age of a reading changes nothing; a missing or broken line counts as not said", () => {
+    const live = (...lines: string[]) => missing({ description: parts("Ref: D-1", ...lines) })
+    for (const at of ["2030-01-10T09:00:00Z", "2030-01-09T11:59:00Z", "2029-06-01T00:00:00Z"]) expect(live(`Live: read ${at} the log`)).toEqual([])
+    expect(live("Live: no")).toEqual([])
+    const unsaid = ["does not say whether it was checked"]
+    expect(live()).toEqual(unsaid)
+    for (const broken of ["Live: yes", "Live: read yesterday the log", "Live: read 2030-01-09T12:00:00Z", "Live: read 2030-01-11T12:00:00Z the log"]) {
+      expect(live(broken), broken).toEqual(unsaid)
+    }
+    expect(live("Live: no", "Live: no")).toEqual(unsaid)
+  })
+
+  test("a time ahead of now says nothing", () => {
+    const [ahead] = list([item("Q", "open", { ...ready, description: parts("Ref: D-1", "Live: read 2030-01-11T12:00:00Z the log") })])
+    expect(checked(ahead!.parts.live, NOW)).toBeNull()
+    expect(ahead!.missing).toEqual(["does not say whether it was checked"])
+  })
+
+  test("a recommendation is a line, a default or a reason for none; a line has to name an option", () => {
+    const of = (byDefault: string | null, ...lines: string[]) => missing({ choices: { ...choices, default: byDefault }, description: parts("Ref: D-1", "Live: no", ...lines) })
+    expect(of("a")).toEqual([])
+    expect(of(null, "Recommended: b")).toEqual([])
+    expect(of(null, "No default: both work.")).toEqual([])
+    expect(of(null)).toEqual(["no recommendation"])
+    expect(of("a", "Recommended: z")).toEqual(["the recommendation names no option"])
+    expect(of(null, "Recommended: a b")).toEqual(["the recommendation names no option"])
+    // A doubled line counts as none.
+    expect(of(null, "Recommended: a", "Recommended: b")).toEqual(["no recommendation"])
   })
 
   test("a reference is one of the forms, from the choices, the lines or the text", () => {
@@ -180,11 +203,101 @@ describe("what happens without an answer", () => {
   })
 
   test("the reason for no default, and nothing where there is neither", () => {
-    const waits = { sentence: "Without your answer this waits: both work.", short: "If you do not answer: it waits" }
+    const waits = { sentence: "Without your answer: both work.", short: "If you do not answer: both work." }
     expect(says({ default: null }, ["No default: both work."])).toEqual(waits)
     // A default that is no option counts as missing.
     expect(says({ default: "z", deadline: "2030-01-09" }, ["No default: both work."])).toEqual(waits)
     expect(says({ default: "z" })).toBeNull()
     expect(says({ default: null, deadline: "2030-01-09" })).toBeNull()
+    // The recommendation says nothing about what happens.
+    expect(says({ default: null }, ["Recommended: a"])).toBeNull()
+    // Neither does a passed day: nothing was taken.
+    expect(says({ default: null, deadline: "2030-01-09" }, ["No default: on 2030-01-09 the old fence comes down."])?.short).toBe(
+      "If you do not answer: on 2030-01-09 the old fence comes down.",
+    )
+  })
+
+  test("a long text for no default is cut in the list and whole above the options", () => {
+    const long = `on Friday ${"the old fence is taken down ".repeat(6)}for good`
+    const found = says({ default: null }, [`No default: ${long}`])!
+    expect(found.sentence).toBe(`Without your answer: ${long}`)
+    expect(found.short).toBe(`If you do not answer: ${cut(long)}`)
+    expect(found.short.endsWith("…")).toBe(true)
+  })
+})
+
+describe("the two marks of an option", () => {
+  const both = ["recommended", "taken without an answer"]
+  test.each([
+    // [default, lines, marks of a, marks of b]
+    [null, [], [], []],
+    ["a", [], ["taken without an answer"], []],
+    [null, ["Recommended: a"], ["recommended"], []],
+    ["a", ["Recommended: a"], both, []],
+    ["a", ["Recommended: b"], ["taken without an answer"], ["recommended"]],
+    ["a", ["Recommended: z"], ["taken without an answer"], []],
+    ["z", ["Recommended: b"], [], ["recommended"]],
+    ["a", ["Recommended: a", "Recommended: b"], ["taken without an answer"], []],
+    [null, ["Recommended:"], [], []],
+  ])("default %s with %j", (byDefault, lines, first, second) => {
+    const [q] = list([item("Q", "open", { ...ready, choices: { ...choices, default: byDefault }, description: parts(...lines) })])
+    expect([marks(q!, "a"), marks(q!, "b")]).toEqual([first, second])
+  })
+})
+
+describe("when the state was last checked", () => {
+  const of = (line: string) => checked(list([item("Q", "open", { ...ready, description: parts(line) })])[0]!.parts.live, NOW)
+  const read = (at: string) => of(`Live: read ${at} the harbour log`)
+
+  test.each([
+    ["2030-01-10T11:59:30Z", "Checked just now", false],
+    ["2030-01-10T11:59:00Z", "Checked 1 minute ago", false],
+    ["2030-01-10T11:00:00Z", "Checked 1 hour ago", false],
+    ["2030-01-09T12:00:01Z", "Checked 23 hours ago", false],
+    ["2030-01-09T12:00:00Z", "Checked 1 day ago", true],
+    ["2030-01-08T12:00:00Z", "Checked 2 days ago", true],
+  ])("%s is %s", (at, words, old) => {
+    expect(read(at)).toEqual({ words: `${words}: the harbour log`, old })
+  })
+
+  test("not in the running system, and nothing for a line that cannot be read", () => {
+    expect(of("Live: no")).toEqual({ words: "Not checked in the running system.", old: false })
+    expect(of("Live: maybe")).toBeNull()
+    expect(read("2030-01-11T12:00:00Z")).toBeNull()
+  })
+})
+
+describe("a cut", () => {
+  test("keeps the whole words within 100 characters", () => {
+    const word = "harbour "
+    expect(cut("short")).toBe("short")
+    expect(cut("x".repeat(100))).toBe("x".repeat(100))
+    // Twelve words are 95 characters; the thirteenth would pass 100.
+    expect(cut(word.repeat(13).trim())).toBe(`${word.repeat(12).trim()}…`)
+    expect(cut(`${"a".repeat(100)} tail`)).toBe(`${"a".repeat(100)}…`)
+    expect(cut("x".repeat(130))).toBe(`${"x".repeat(100)}…`)
+    // A character of two code units is never split.
+    expect(cut("🌊".repeat(101))).toBe(`${"🌊".repeat(100)}…`)
+  })
+})
+
+describe("the order with near deadlines", () => {
+  const due = (id: string, deadline: string | null) => item(id, "open", { ...ready, choices: { ...choices, deadline } })
+
+  test("a deadline within 7 days comes first, the nearest first; all others as before", () => {
+    // NOW is 2030-01-10.
+    const order = keys([
+      due("NONE", null),
+      due("IN-8", "2030-01-18"),
+      due("IN-7", "2030-01-17"),
+      due("OVER", "2030-01-09"),
+      due("TODAY", "2030-01-10"),
+      due("IN-2-SMALL", "2030-01-12"),
+      due("IN-2-BIG", "2030-01-12"),
+      item("x1", "open", {}, ["IN-2-BIG"]),
+      item("x2", "open", {}, ["NONE"]),
+      item("x3", "open", {}, ["NONE"]),
+    ])
+    expect(order).toEqual(["TODAY", "IN-2-BIG", "IN-2-SMALL", "IN-7", "NONE", "IN-8", "OVER"])
   })
 })
