@@ -27,8 +27,8 @@ pub(super) fn same(a: &Envelope, b: &Envelope) -> bool {
 }
 
 /// Whether writing `e` only has to write the state of the record at its key. Any
-/// other unfinished record there refuses the write; a record without an actor is
-/// written again with the actor of its identical remember.
+/// other unfinished record there refuses the write. A record without an actor is
+/// never given a state alone: its identical remember writes it again.
 pub(crate) fn state_only(unfinished: &[Unfinished], e: &Envelope) -> Result<bool, Error> {
     let Some(found) = unfinished.iter().find(|u| {
         u.envelope.project == e.project && u.envelope.kind == e.kind && u.envelope.slug == e.slug
@@ -43,5 +43,5 @@ pub(crate) fn state_only(unfinished: &[Unfinished], e: &Envelope) -> Result<bool
     if !found.finishable || !same(&held, e) {
         return Err(Error::UnfinishedRecord(e.slug.clone()));
     }
-    Ok(!unnamed || e.actor.is_empty())
+    Ok(!unnamed)
 }

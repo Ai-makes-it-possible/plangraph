@@ -185,6 +185,12 @@ pub(crate) fn decode(
         let state = by_identity.remove(&identity);
         let stateless = state.is_none();
         let envelope = envelope(row, identity, stateless, caps);
+        // A key that no record may carry leaves the reader empty.
+        let key = if shows(identity, caps) {
+            identity
+        } else {
+            (project, "", "")
+        };
         match (envelope, state.map(saved_state)) {
             (envelope, Some(Ok((receipt, superseded)))) => facts.push(Saved {
                 envelope: envelope?,
@@ -192,10 +198,10 @@ pub(crate) fn decode(
                 superseded,
             }),
             // No finished state: only this key is closed. A row that cannot be
-            // read keeps its key alone and is never finished.
+            // read keeps at most its key and is never finished.
             (envelope, _) => unfinished.push(Unfinished {
                 finishable: stateless && envelope.is_ok(),
-                envelope: envelope.unwrap_or_else(|_| key_only(identity)),
+                envelope: envelope.unwrap_or_else(|_| key_only(key)),
             }),
         }
     }
@@ -259,6 +265,14 @@ fn saved_state(state: &Value) -> Result<(Receipt, bool), String> {
     }
     let superseded = state["superseded"].as_bool().ok_or("missing superseded")?;
     Ok((Receipt(receipt.into()), superseded))
+}
+
+/// Whether kind and slug pass what a normal record with them would have to pass.
+fn shows(identity: (&str, &str, &str), caps: &crate::Capabilities) -> bool {
+    let mut probe = key_only(identity);
+    probe.version = 1;
+    probe.source.hash = "probe".into();
+    crate::validate(&probe, caps).is_ok()
 }
 
 fn key_only((project, kind, slug): (&str, &str, &str)) -> Envelope {

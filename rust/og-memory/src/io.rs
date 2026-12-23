@@ -61,6 +61,15 @@ pub struct Unfinished {
     /// No state at all and a readable record: the identical remember finishes it.
     pub finishable: bool,
 }
+impl Unfinished {
+    /// What recall calls it; the reader clears a key that cannot be shown.
+    pub fn name(&self) -> String {
+        match (self.envelope.kind.as_str(), self.envelope.slug.as_str()) {
+            (_, "") => "one unfinished record with a key that cannot be shown".into(),
+            (kind, slug) => format!("{kind}/{slug}"),
+        }
+    }
+}
 pub struct Snapshot {
     pub graph_commit: String,
     pub facts: Vec<Saved>,

@@ -2,7 +2,7 @@
 //! writer (`Memory::remember`). Every input ends verified, duplicate or
 //! retained-blocked with a reason; originals are only read, never changed.
 use crate::{
-    io::{state_only, Memory, Transport},
+    io::{revision_slug, state_only, Memory, Transport},
     memory_file, validate, Capabilities, Envelope, Refusal, Source,
 };
 use serde::Serialize;
@@ -226,6 +226,14 @@ pub fn apply<T: Transport>(
             }
             let supersedes = existing.is_some();
             if dry_run {
+                // An update of the same kind first writes the history copy.
+                let copy = existing.filter(|f| f.kind == e.kind).map(|f| Envelope {
+                    slug: revision_slug(f),
+                    ..f.clone()
+                });
+                if let Some(refused) = copy.and_then(|c| state_only(unfinished, &c).err()) {
+                    return Entry::of(&file, &e, Status::Blocked).with_reason(refused.label());
+                }
                 return Entry {
                     supersedes,
                     ..Entry::of(&file, &e, Status::WouldWrite)

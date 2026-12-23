@@ -64,21 +64,23 @@ incomplete/unreconciled pairs rather than returning legacy projections as V1.
 A record whose `MemorySavedState` is missing or unreadable (the state write got a
 412, its answer was lost, or a row of an earlier schema) closes its own key only.
 Recall and the outage copy leave it out and list it under `unfinished` as
-`<kind>/<slug>`; a write or import to that key is refused as `unfinished record
-<slug>`. One exception: a record with no state at all is finished by its identical
-remember, which writes the state alone. No publication is left to name, so that
-receipt holds the commit the record was read at, zero for the two numbers and
-`record_unchanged: true`. A record without an actor is written again, with the
-actor of that remember. A state without a record, a duplicate row or an unreadable
-record beside a finished state still fails the whole project read. One HTTP answer
-is bounded at 64 MiB, the bound of the outage copy.
-A reason in the sync manifest is the error, then the failed step and the class of
-the server's answer, for example `Unverified (write-record: http-403, read-back:
+`<kind>/<slug>`, or, when no record may carry that kind and slug, as `one
+unfinished record with a key that cannot be shown`. A write or import to that key
+is refused as `unfinished record <slug>`. One exception: a record with no state at
+all is finished by its identical remember, which writes the state alone. No
+publication is left to name, so that receipt holds the commit the record was read
+at, zero for the two numbers and `record_unchanged: true`. A record without an
+actor is never given a state alone: it is written again, with the actor of that
+remember. A state without a record, a duplicate row or an unreadable record beside
+a finished state still fails the whole project read. One HTTP answer is bounded at
+64 MiB, the bound of the outage copy.
+A reason in the sync manifest is the error, then each failed step with the class
+of the server's answer, for example `Unverified (write-record: http-403, read-back:
 fact absent)`. Steps: `read-head`, `read-records`, `read-states`, `decode`,
 `write-record`, `verify-record`, `write-state`, `verify-saved`, `write-flag`,
 `verify-flag`, `read-back`, `archive`. Classes: `http-<status>`, `timeout`,
 `unreachable`, `no-answer`, `too-large`, `not-json`, `incomplete-answer`,
-`other-commit`, `commit-null`, `no-receipt`, or what `decode` and the read-back
+`other-commit`, `commit-null`, `no-receipt`, `answer not understood`, or what `decode` and the read-back
 found. A reason never holds a server message or a stored value.
 ## Supersede and history
 A remember whose project and slug match a current fact with other content

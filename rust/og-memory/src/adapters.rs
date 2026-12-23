@@ -67,11 +67,7 @@ pub fn dispatch<T: Transport>(
                 out["stale_age_seconds"] = json!(age);
             }
             if !r.unfinished.is_empty() {
-                let names: Vec<_> = r
-                    .unfinished
-                    .iter()
-                    .map(|u| format!("{}/{}", u.envelope.kind, u.envelope.slug))
-                    .collect();
+                let names: Vec<_> = r.unfinished.iter().map(|u| u.name()).collect();
                 out["unfinished"] = json!(names);
             }
             if input.history == Some(true) {

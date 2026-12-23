@@ -174,14 +174,11 @@ impl Http {
 
     /// A successful write without a receipt: a no-op answers `commit: null`.
     fn note_receipt(&self, step: &str, response: &Value) {
-        let commit_is_null = response["commit"].is_null();
-        self.note(
-            step,
-            if commit_is_null {
-                "commit-null"
-            } else {
-                "no-receipt"
-            },
-        );
+        let class = match response.get("commit") {
+            Some(Value::Null) => "commit-null",
+            Some(_) => "no-receipt",
+            None => "answer not understood",
+        };
+        self.note(step, class);
     }
 }

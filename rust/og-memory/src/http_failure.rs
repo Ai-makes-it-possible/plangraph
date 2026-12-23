@@ -6,9 +6,15 @@ use serde_json::Value;
 use std::fmt::Display;
 
 impl Http {
-    /// Remember the latest failed step for the reason of the error it leads to.
+    /// Keep each failed step for the reason of the error they lead to.
     pub(super) fn note(&self, step: &str, class: impl Display) {
-        self.failure.replace(Some(format!("{step}: {class}")));
+        let new = format!("{step}: {class}");
+        let mut failure = self.failure.borrow_mut();
+        match failure.as_mut() {
+            None => *failure = Some(new),
+            Some(seen) if !seen.contains(&new) => *seen = format!("{seen}, {new}"),
+            Some(_) => {}
+        }
     }
 
     /// Record only an explicit compatibility error, leaving successful bodies unread.

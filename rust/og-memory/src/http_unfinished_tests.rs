@@ -16,14 +16,14 @@ use std::{
     time::Duration,
 };
 
-/// A minimal companion graph; `answer` overrides one query's next reply.
+/// A minimal companion graph; `answers` override the next replies, in their order.
 #[derive(Default)]
 struct Graph {
     records: Vec<Value>,
     states: Vec<Value>,
     commit: u32,
     writes: Vec<&'static str>,
-    answer: Option<(&'static str, u16, &'static str)>,
+    answers: Vec<(&'static str, u16, &'static str)>,
 }
 
 impl Graph {
@@ -32,9 +32,9 @@ impl Graph {
     }
     fn reply(&mut self, headers: &str, request: &Value) -> (u16, String) {
         let query = request["query"].as_str().unwrap();
-        if let Some((name, status, body)) = self.answer {
+        if let Some(&(name, status, body)) = self.answers.first() {
             if query.contains(name) {
-                self.answer = None;
+                self.answers.remove(0);
                 return (status, body.into());
             }
         }
@@ -246,15 +246,18 @@ fn one_unfinished_record_closes_only_its_own_key() {
 }
 
 #[test]
-fn a_record_without_an_actor_is_finished_by_the_identical_remember() {
-    for actor in [json!(""), Value::Null] {
-        let mut unnamed = record("Rule", "good", "Good.", NOTES, "");
-        unnamed["actor"] = actor;
-        let graph = graph(vec![unnamed], vec![]);
-        let mut memory = session(&graph);
-        remember(&mut memory, "Rule", "good", "Good.", "builder").unwrap();
-        assert_eq!(graph.lock().unwrap().records[0]["actor"], "builder");
-        assert_eq!(listed(&mut memory), (vec!["good".into()], Value::Null));
+fn a_record_without_an_actor_is_written_again_never_given_a_state_alone() {
+    for stored in [json!(""), Value::Null] {
+        for actor in ["builder", ""] {
+            let mut unnamed = record("Rule", "good", "Good.", NOTES, "");
+            unnamed["actor"] = stored.clone();
+            let graph = graph(vec![unnamed], vec![]);
+            let mut memory = session(&graph);
+            remember(&mut memory, "Rule", "good", "Good.", actor).unwrap();
+            assert_eq!(graph.lock().unwrap().writes, ["record", "state"]);
+            assert_eq!(graph.lock().unwrap().records[0]["actor"], actor);
+            assert_eq!(listed(&mut memory), (vec!["good".into()], Value::Null));
+        }
     }
 }
 
@@ -289,7 +292,7 @@ fn an_update_stopped_at_its_history_copy_is_finished_by_the_retry() {
         vec![record("Rule", "good", "Old.", NOTES, "builder")],
         vec![state("Rule", "good", false)],
     );
-    graph.lock().unwrap().answer = Some(("saveMemoryState", 412, "{}"));
+    graph.lock().unwrap().answers = vec![("saveMemoryState", 412, "{}")];
     let mut memory = session(&graph);
     assert!(remember(&mut memory, "Rule", "good", "New.", "builder").is_err());
     assert_ne!(listed(&mut memory).1, Value::Null);
@@ -324,7 +327,7 @@ fn reasons(entries: &[Entry]) -> Vec<Option<&str>> {
 #[test]
 fn a_failed_state_write_blocks_only_its_file_and_heals_on_the_next_run() {
     let graph = graph(vec![], vec![]);
-    graph.lock().unwrap().answer = Some(("saveMemoryState", 412, "{}"));
+    graph.lock().unwrap().answers = vec![("saveMemoryState", 412, "{}")];
     let mut memory = session(&graph);
     let files = [file("a.md", "First rule."), file("b.md", "Second rule.")];
     let first = import(&mut memory, &files, false);
