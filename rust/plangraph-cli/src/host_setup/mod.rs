@@ -1,6 +1,7 @@
 //! `plangraph host-setup`: check-first steps that bring a host to the wanted state.
 mod disk;
 pub mod host;
+mod image;
 pub mod site;
 mod system;
 
@@ -174,7 +175,7 @@ fn drive(
     let root = host.root().to_path_buf();
     let saved = site::saved(&root)?;
     if let Some(saved) = &saved {
-        if saved.host != args.given.host {
+        if !saved.host.is_empty() && saved.host != args.given.host {
             return Err(format!("this computer is saved as host {}", saved.host));
         }
     }

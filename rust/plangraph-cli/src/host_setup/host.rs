@@ -1,6 +1,7 @@
 //! The seam between host setup and the machine, and the context every step works in.
 use super::site::{self, Values};
 use crate::{atomic, env, runner::steps};
+use pg_worker_core::cargo_build_target::{BuildMountProbe, MountProbe};
 use pg_worker_core::host_command;
 use std::fs::Metadata;
 use std::io::{self, IsTerminal, Write};
@@ -31,6 +32,10 @@ pub trait Host {
     fn read_line(&mut self) -> Option<String>;
     /// The folder every absolute path is read and written under.
     fn root(&self) -> &Path;
+    /// The mount points the release build target judges.
+    fn mount_points(&self) -> io::Result<Vec<PathBuf>>;
+    /// Device and inode of a path, without following a link.
+    fn identity(&self, path: &Path) -> io::Result<(u64, u64)>;
     fn uid(&self) -> u32;
     /// The account that ran `sudo`, when one did.
     fn invoker(&self) -> Option<String>;
@@ -61,6 +66,12 @@ impl Host for System {
     }
     fn root(&self) -> &Path {
         Path::new("/")
+    }
+    fn mount_points(&self) -> io::Result<Vec<PathBuf>> {
+        BuildMountProbe.mount_points()
+    }
+    fn identity(&self, path: &Path) -> io::Result<(u64, u64)> {
+        BuildMountProbe.identity(path)
     }
     fn uid(&self) -> u32 {
         // SAFETY: geteuid is a read-only identity query.
@@ -107,9 +118,15 @@ impl Ctx<'_> {
     /// Run an observation; `Err` means it could not run at all.
     pub(crate) fn capture(&mut self, argv: &[&str]) -> Result<Output, String> {
         let args: Vec<String> = argv[1..].iter().map(|a| a.to_string()).collect();
-        self.host
+        let output = self
+            .host
             .capture(argv[0], &args)
-            .map_err(|error| format!("{} did not run: {error}", argv[0]))
+            .map_err(|error| format!("{} did not run: {error}", argv[0]))?;
+        // A killed probe has no answer; no failure code may be read into it.
+        if output.status.code().is_none() {
+            return Err(format!("{} was stopped before it answered", argv[0]));
+        }
+        Ok(output)
     }
 
     /// The trimmed output of a successful observation; `None` when it answered with a failure.
@@ -196,12 +213,12 @@ fn command_env(user: &User, file: &str) -> Result<Vec<String>, String> {
     // The empty path reads nothing; `load` adds its defaults to the file's values.
     let mut values = env::load(Path::new(""), env::parse(file)?)?;
     let url = values.remove("PG_URL").unwrap_or_default();
-    let lower = url.to_ascii_lowercase();
-    if ["@", "password=", "token=", "user="]
-        .iter()
-        .any(|part| lower.contains(part))
-    {
-        return Err("PG_URL in the environment file holds a user or password".into());
+    if !site::http_address(&url) {
+        return Err(
+            "PG_URL in the environment file must be a plain http address: no sign-in data, \
+             query or fragment"
+                .into(),
+        );
     }
     let home = &user.home;
     let system = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/bin".into();
@@ -305,7 +322,7 @@ pub(crate) fn others_administer(ctx: &mut Ctx) -> Result<bool, String> {
 
 /// One line for each step `apply` evaluates.
 pub(crate) fn log(ctx: &mut Ctx, step: &str, word: &str, detail: &str) -> Result<(), String> {
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
     let path = if ctx.host.uid() == 0 {
         ctx.path(LOG)
     } else {
@@ -324,8 +341,10 @@ pub(crate) fn log(ctx: &mut Ctx, step: &str, word: &str, detail: &str) -> Result
         let mut file = std::fs::OpenOptions::new()
             .append(true)
             .create(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW)
             .open(&path)?;
-        file.set_permissions(std::fs::Permissions::from_mode(0o644))?;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
         file.write_all(text.as_bytes())
     };
     write().map_err(|e| format!("write the log: {e}"))

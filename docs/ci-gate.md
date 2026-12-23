@@ -237,6 +237,9 @@ The coverage inventory `docs-map.d/unmapped.json` lists existing unmapped source
 
 ### Preflight compiler admission
 
+The mount rule of build admission (`cargo_build_target::verify`: a mount point on its own
+device with a safe cache layout) is also what [host setup](host-setup.md) asks of a work root.
+
 `plangraph ci data preflight-begin` resolves the base, candidate, and source ref
 from the checkout's local Git metadata. Manifest-only roots keep their own
 environment without inheriting another checkout's binding. An unavailable

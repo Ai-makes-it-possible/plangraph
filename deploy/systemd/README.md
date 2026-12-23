@@ -195,7 +195,9 @@ positive token estimate because the probe makes no model request. A site-specifi
 probe wrapper without the `spawn` subcommand still receives its configured `--dry-run`
 arguments.
 Host sync installs the release's eligible manifest files as regular files,
-replacing checkout symlinks atomically. It enables and starts eligible user
+replacing checkout symlinks atomically. Each replacement is written and synced under a
+temporary name before the rename; [host setup](../../docs/host-setup.md) compares
+`/etc/fstab` once more between the two. It enables and starts eligible user
 timers and services. The release receipt's `units` map
 records each file's installation, enablement and skip reason. Root-owned units,
 rendered output and template instances keep their documented setup steps. The

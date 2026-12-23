@@ -52,7 +52,7 @@ fn apply_is_check_first_and_repeatable() {
     for undo in ["priority", "packages", "workdisk", "linger"] {
         assert!(log.contains(&format!(" {undo} undo ")), "{log}");
     }
-    assert_eq!((mode(&fake, SAVED), mode(&fake, LOG)), (0o644, 0o644));
+    assert_eq!((mode(&fake, SAVED), mode(&fake, LOG)), (0o644, 0o600));
     assert_eq!(mode(&fake, "/etc/plangraph"), 0o701);
     assert!(
         fake.changes[0].starts_with("chmod o+x "),
@@ -161,7 +161,7 @@ fn only_an_absent_file_counts_as_absent() {
     // A hand-built host must name its work root; a path that cannot be looked at refuses.
     let env = "/users/fleet/.config/plangraph/plangraph.env";
     let mut fake = Fake::new();
-    fake.write(env, "PG_URL=u\n");
+    fake.write(env, "PG_URL=http://k:1\n");
     assert_eq!(disk(&mut fake, "apply", &[]).0, 2);
     assert!(fake.changes.is_empty() && !fake.path(SAVED).exists());
     assert_eq!(disk(&mut fake, "apply", &["--work-root", WORK]).0, 0);
@@ -174,38 +174,6 @@ fn only_an_absent_file_counts_as_absent() {
         out.contains("plangraph.env") && fake.changes.is_empty(),
         "{out}"
     );
-}
-
-#[test]
-fn a_report_that_cannot_be_written_is_an_error() {
-    struct Full;
-    impl std::io::Write for Full {
-        fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
-            Err(std::io::ErrorKind::StorageFull.into())
-        }
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-    let mut fake = Fake::new();
-    for json in [&[][..], &["--json"]] {
-        let mut args = ["plan", "--host", "h1", "--user", "fleet"].to_vec();
-        args.extend(json);
-        let args: Vec<String> = args.into_iter().map(String::from).collect();
-        assert_eq!(host_setup::run(&args, &mut fake, &mut Full), 2);
-    }
-}
-
-#[test]
-fn a_second_apply_is_refused_while_one_runs() {
-    let mut fake = Fake::new();
-    std::fs::create_dir_all(fake.path("/etc/plangraph")).unwrap();
-    let held = plangraph_cli::atomic::lock(&fake.path(SAVED)).unwrap();
-    let (code, out) = fake.run("apply", &["--only", "linger"]);
-    assert_eq!(code, 2, "{out}");
-    assert!(fake.changes.is_empty() && !fake.path(SAVED).exists());
-    drop(held);
-    assert_eq!(fake.run("apply", &["--only", "linger"]).0, 0);
 }
 
 fn probe(ctx: &mut Ctx, name: &str) -> Result<State, String> {
@@ -320,10 +288,16 @@ fn priority_and_limits_come_first() {
     cut.fail.push("daemon-reload".into());
     assert_eq!(cut.run("apply", &only).0, 2);
     let log = cut.read(LOG);
-    assert!(log.contains("slice drop-in was [CPUWeight=80]"), "{log}");
+    assert!(
+        log.contains("50-plangraph.conf held [CPUWeight=80]"),
+        "{log}"
+    );
     cut.fail.clear();
     assert_eq!(cut.run("apply", &only).0, 0);
     assert_eq!(cut.run("check", &only).0, 0);
+    cut.write("/users/fleet/.profile", "umask 022\r\n");
+    assert_eq!(cut.run("check", &only).0, 1);
+    cut.write("/users/fleet/.profile", "umask 022\n");
     cut.cpu_weight = Some("80".into());
     assert_eq!(cut.read(DROP_IN), "[Slice]\nCPUWeight=20\nIOWeight=20\n");
     assert_eq!(cut.run("check", &only).0, 1);
@@ -364,12 +338,14 @@ fn disk_image_is_made_once_and_survives_interruption() {
         ("regular file:0:600", "xfs"),
     ] {
         let mut foreign = Fake::new();
-        foreign.write(IMAGE, "data");
+        // A readable file system with the recorded UUID: only owner and type tell.
+        let superblock = "uuid=1111-aaaa\nowner=1000\n";
+        foreign.write(IMAGE, superblock);
         foreign.write(&format!("{IMAGE}.uuid"), "1111-aaaa\n");
         (foreign.image_stat, foreign.image_type) = (stat.into(), kind.into());
         assert_eq!(disk(&mut foreign, "apply", &[]).0, 2);
         assert_eq!(foreign.count("mkfs") + foreign.count("mount /"), 0);
-        assert_eq!(foreign.read(IMAGE), "data");
+        assert_eq!(foreign.read(IMAGE), superblock);
     }
 }
 

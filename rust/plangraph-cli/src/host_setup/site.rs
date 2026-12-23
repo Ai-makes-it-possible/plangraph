@@ -1,8 +1,8 @@
 //! The site sheet, the saved answers and the patterns both must match. No secrets.
 use super::host::{self, Ctx};
 use serde::{Deserialize, Serialize};
-use std::net::IpAddr;
-use std::os::unix::fs::PermissionsExt;
+use std::net::{IpAddr, Ipv6Addr};
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::Path;
 
 pub(crate) const SAVED: &str = "etc/plangraph/host-setup.toml";
@@ -76,10 +76,8 @@ impl Site {
                 }
             })
         };
-        let url = self.keeper_url.strip_prefix("http://");
-        let url = url.or_else(|| self.keeper_url.strip_prefix("https://"));
         let checks = [
-            (url.is_some_and(address), "keeper_url"),
+            (http_address(&self.keeper_url), "keeper_url"),
             (
                 line(&self.controller_public_key)
                     && (self.controller_public_key.starts_with("ssh-")
@@ -138,22 +136,27 @@ fn user_name(name: &str) -> bool {
 /// `host[:port][/path]`: a port is a number and nothing names a user.
 fn address(rest: &str) -> bool {
     let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
-    let (host, port, punctuation) = match authority.strip_prefix('[') {
+    let (named, port) = match authority.strip_prefix('[') {
         Some(six) => match six.split_once(']') {
-            Some((host, port)) => (host, port, ":."),
+            Some((host, port)) => (host.parse::<Ipv6Addr>().is_ok(), port),
             None => return false,
         },
         None => {
             let (host, port) = authority.split_at(authority.find(':').unwrap_or(authority.len()));
-            (host, port, ".-_")
+            (word(host, ".-_"), port)
         }
     };
     let numbered = port.strip_prefix(':').is_some_and(|port| {
         port.bytes().all(|b| b.is_ascii_digit()) && port.parse::<u16>().is_ok_and(|n| n > 0)
     });
-    word(host, punctuation)
-        && (port.is_empty() || numbered)
-        && (path.is_empty() || word(path, "._~/:-"))
+    named && (port.is_empty() || numbered) && (path.is_empty() || word(path, "._~/:-"))
+}
+
+/// The one rule for an `http` or `https` address that may reach a command line.
+pub(crate) fn http_address(url: &str) -> bool {
+    let rest = url.strip_prefix("http://");
+    rest.or_else(|| url.strip_prefix("https://"))
+        .is_some_and(address)
 }
 
 fn https_url(url: &str) -> bool {
@@ -212,10 +215,12 @@ pub(crate) fn saved(root: &Path) -> Result<Option<Values>, String> {
 pub(crate) fn save(root: &Path, values: &Values) -> Result<(), String> {
     let path = root.join(SAVED);
     let text = toml::to_string(values).map_err(|e| format!("saved values: {e}"))?;
-    let mode = std::fs::metadata(&path).map(|found| found.permissions().mode() & 0o777);
-    if mode.is_ok_and(|mode| mode == 0o644)
-        && std::fs::read_to_string(&path).is_ok_and(|have| have == text)
-    {
+    // A link or another account's file is never taken for ours.
+    let ours = std::fs::symlink_metadata(&path).is_ok_and(|found| {
+        // SAFETY: geteuid is a read-only identity query.
+        found.permissions().mode() & 0o7777 == 0o644 && found.uid() == unsafe { libc::geteuid() }
+    });
+    if ours && std::fs::read_to_string(&path).is_ok_and(|have| have == text) {
         return Ok(());
     }
     host::publish(&path, &text)

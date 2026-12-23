@@ -223,6 +223,15 @@ pub(crate) fn stage_replacement(
     path: &Path,
     prepare: impl FnOnce(&mut File) -> io::Result<()>,
 ) -> io::Result<()> {
+    stage_checked(path, prepare, || Ok(()))
+}
+
+/// Stage and sync the file, ask `last`, then rename at once; a refusal keeps the old file.
+pub(crate) fn stage_checked(
+    path: &Path,
+    prepare: impl FnOnce(&mut File) -> io::Result<()>,
+    last: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::other("missing parent"))?;
@@ -234,6 +243,7 @@ pub(crate) fn stage_replacement(
     let mut file = tempfile::NamedTempFile::new_in(parent)?;
     prepare(file.as_file_mut())?;
     file.as_file().sync_all()?;
+    last()?;
     file.persist(path).map_err(|e| e.error)?;
     #[cfg(unix)]
     File::open(parent)?.sync_all()?;

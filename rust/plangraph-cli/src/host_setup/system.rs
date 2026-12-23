@@ -75,17 +75,27 @@ fn text_of(ctx: &Ctx, logical: &str) -> Result<Option<String>, String> {
     }
 }
 
-/// The settings a drop-in held, for the log line that lets an undo restore them.
-fn previous(ctx: &Ctx, logical: &str) -> Result<String, String> {
-    Ok(text_of(ctx, logical)?.map_or("was absent".into(), |old| {
-        let settings: Vec<&str> = old.lines().filter(|l| l.contains('=')).collect();
-        format!("was [{}]", settings.join(" "))
-    }))
+/// What a drop-in held of the settings this installer writes, for the log line that lets an
+/// undo restore them. No other line is copied: the path says where it was.
+fn previous(ctx: &Ctx, logical: &str, own: &[&str]) -> Result<String, String> {
+    Ok(match text_of(ctx, logical)? {
+        None => format!("{logical} was absent"),
+        Some(old) => {
+            let held: Vec<String> = old
+                .lines()
+                .filter_map(|line| line.split_once('='))
+                .filter(|(name, _)| own.contains(&name.trim()))
+                .map(|(name, value)| format!("{}={}", name.trim(), value.trim()))
+                .collect();
+            format!("{logical} held [{}]", held.join(" "))
+        }
+    })
 }
 
 fn profile_done(ctx: &mut Ctx, file: &str) -> Result<bool, String> {
     let output = ctx.user_capture(&["head", "-n", "1", "--", file])?;
-    Ok(output.status.success() && String::from_utf8_lossy(&output.stdout).trim_end() == UMASK)
+    let first = String::from_utf8_lossy(&output.stdout);
+    Ok(output.status.success() && first.split('\n').next() == Some(UMASK))
 }
 
 fn drop_in(ctx: &Ctx) -> Result<(String, String, Option<u64>), String> {
@@ -106,10 +116,9 @@ fn priority_check(ctx: &mut Ctx) -> Result<State, String> {
         }
     }
     let (slice, text, high) = drop_in(ctx)?;
-    match text_of(ctx, &format!("{SYSTEMD}/{slice}.d/50-plangraph.conf")) {
-        Err(reason) => return Ok(State::Refused(reason)),
-        Ok(have) if have.as_ref() != Some(&text) => return Ok(State::Missing),
-        Ok(_) => {}
+    let have = text_of(ctx, &format!("{SYSTEMD}/{slice}.d/50-plangraph.conf"))?;
+    if have.as_ref() != Some(&text) {
+        return Ok(State::Missing);
     }
     let mut wanted: Vec<String> = ["CPUWeight=20", "IOWeight=20", "NeedDaemonReload=no"]
         .map(String::from)
@@ -137,16 +146,17 @@ fn priority_apply(ctx: &mut Ctx) -> Result<Applied, String> {
     }
     let (slice, text, _) = drop_in(ctx)?;
     let path = format!("{SYSTEMD}/{slice}.d/50-plangraph.conf");
-    let before = previous(ctx, &path)?;
+    let before = previous(ctx, &path, &["CPUWeight", "IOWeight", "MemoryHigh"])?;
     ctx.undo(
         "priority",
-        &format!(
-            "no umask line first in [{}]; slice drop-in {before}",
-            lacking.join(" ")
-        ),
+        &format!("no umask line first in [{}]; {before}", lacking.join(" ")),
     )?;
     for name in &lacking {
         let file = format!("{home}/{name}");
+        // Both profiles can be one file, which then has its line already.
+        if profile_done(ctx, &file)? {
+            continue;
+        }
         let resolved = ctx.user_capture(&["readlink", "-f", "--", &file])?;
         let target = String::from_utf8_lossy(&resolved.stdout).trim().to_string();
         if !resolved.status.success() || target.is_empty() {
@@ -221,10 +231,7 @@ fn trim_check(ctx: &mut Ctx) -> Result<State, String> {
     }
     for (unit, text) in trim_files() {
         let loaded = ["NeedDaemonReload=no".to_string()];
-        let have = match text_of(ctx, &trim_path(unit)) {
-            Ok(have) => have,
-            Err(reason) => return Ok(State::Refused(reason)),
-        };
+        let have = text_of(ctx, &trim_path(unit))?;
         if have.as_ref() != Some(&text) || !has(ctx, unit, &loaded, &["NeedDaemonReload"])? {
             return Ok(State::Missing);
         }
@@ -241,25 +248,34 @@ fn trim_check(ctx: &mut Ctx) -> Result<State, String> {
         return Ok(State::Missing);
     }
     for (question, wanted) in [("is-enabled", "enabled"), ("is-active", "active")] {
-        let answer = ctx.answer(&["systemctl", question, "fstrim.timer"])?;
-        if answer.as_deref() != Some(wanted) {
+        if timer_state(ctx, question)? != wanted {
             return Ok(State::Missing);
         }
     }
     Ok(State::Done)
 }
 
+/// The word `systemctl` answers with; no word is no answer, never "not so".
+fn timer_state(ctx: &mut Ctx, question: &str) -> Result<String, String> {
+    let output = ctx.capture(&["systemctl", question, "fstrim.timer"])?;
+    let word = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if word.is_empty() {
+        return Err(format!("systemctl {question} fstrim.timer gave no answer"));
+    }
+    Ok(word)
+}
+
 fn trim_apply(ctx: &mut Ctx) -> Result<Applied, String> {
     let mut before = Vec::new();
-    for (unit, _) in trim_files() {
-        before.push(format!(
-            "{unit} drop-in {}",
-            previous(ctx, &trim_path(unit))?
-        ));
+    for (unit, text) in trim_files() {
+        let own: Vec<&str> = text
+            .lines()
+            .filter_map(|line| Some(line.split_once('=')?.0))
+            .collect();
+        before.push(previous(ctx, &trim_path(unit), &own)?);
     }
     for (question, yes) in [("is-enabled", "enabled"), ("is-active", "active")] {
-        let answer = ctx.answer(&["systemctl", question, "fstrim.timer"])?;
-        let not = if answer.as_deref() == Some(yes) {
+        let not = if timer_state(ctx, question)? == yes {
             ""
         } else {
             "not "

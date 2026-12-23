@@ -18,6 +18,8 @@ canonical Linux mount point on a different device from its parent. Spaces in
 names are preserved. The launcher skips missing, read-only and unsafe mounts.
 It never creates the mount directory.
 
+The host installer (docs/host-setup.md) judges a work root by the same rule, `cargo_build_target::verify`.
+
 Legacy mount lists default to the verified filesystem with the most free bytes.
 The first listed mount wins a tie. An eligible legacy filesystem needs at least
 5 GiB and 10 percent free by default. Host profiles supply their build selection

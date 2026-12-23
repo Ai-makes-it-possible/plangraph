@@ -28,7 +28,7 @@ pub(crate) const UNAVAILABLE: &str = "work mount unavailable";
 mod probe;
 #[path = "cargo_build_profile.rs"]
 mod profile;
-pub(crate) use probe::BuildMountProbe;
+pub use probe::BuildMountProbe;
 pub use profile::{has_configured_mounts, preview, resolve, resolve_native};
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -392,7 +392,8 @@ fn valid_path(path: &Path) -> bool {
         })
 }
 
-pub(crate) fn verify(
+/// Whether `mount` is a usable work root: the one rule of release builds and host setup.
+pub fn verify(
     mount: &Path,
     points: &io::Result<Vec<PathBuf>>,
     probe: &impl MountProbe,

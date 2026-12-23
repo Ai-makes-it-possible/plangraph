@@ -1,6 +1,7 @@
 //! A recording fake host: it answers by program name over a temporary file root and keeps
 //! the state a real host would keep.
 #![allow(dead_code)]
+mod cases;
 mod disk;
 pub use disk::{disk, mode};
 
@@ -47,7 +48,11 @@ pub struct Fake {
     pub uuid_reads: usize,
     pub image_stat: String,
     pub image_type: String,
-    pub free_gb: u64,
+    pub free_bytes: u64,
+    /// Calls that a signal ends before they answer.
+    pub killed: Vec<String>,
+    /// The device each `UUID=` of `fstab` stands for.
+    pub devices: BTreeMap<String, String>,
 }
 
 impl Fake {
@@ -79,7 +84,9 @@ impl Fake {
             uuid_reads: usize::MAX,
             image_stat: "regular file:0:600".into(),
             image_type: "ext4".into(),
-            free_gb: 100,
+            free_bytes: 100 << 30,
+            killed: vec![],
+            devices: BTreeMap::new(),
         };
         fake.write("/proc/sys/kernel/osrelease", "6.8.0-generic\n");
         fake.write("/etc/fstab", "# table\n");
@@ -183,6 +190,11 @@ impl Fake {
             "is-active" => return (3, "inactive".into()),
             "show" => {
                 let unit = args[1];
+                let asked: Vec<&str> = args
+                    .windows(2)
+                    .filter(|pair| pair[0] == "-p")
+                    .map(|pair| pair[1])
+                    .collect();
                 let file = files.iter().find(|f| f.0 == unit).unwrap().1;
                 let loaded = self.loaded.get(unit).cloned().unwrap_or_default();
                 let stale = if loaded == self.read(file) {
@@ -203,18 +215,19 @@ impl Fake {
                     let day = if daily { "" } else { "Mon " };
                     format!("{day}*-*-* 00:00:00")
                 });
-                return (
-                    0,
-                    format!(
-                        "CPUWeight={}\nIOWeight={}\nMemoryHigh={high}\nNeedDaemonReload={stale}\n\
-                         TimersCalendar={{ OnCalendar={calendar} ; next_elapse=n/a }}\n",
-                        self.cpu_weight
-                            .as_deref()
-                            .or(value("CPUWeight"))
-                            .unwrap_or("[not set]"),
-                        value("IOWeight").unwrap_or("[not set]"),
-                    ),
+                let shown = format!(
+                    "CPUWeight={}\nIOWeight={}\nMemoryHigh={high}\nNeedDaemonReload={stale}\n\
+                     TimersCalendar={{ OnCalendar={calendar} ; next_elapse=n/a }}\n",
+                    self.cpu_weight
+                        .as_deref()
+                        .or(value("CPUWeight"))
+                        .unwrap_or("[not set]"),
+                    value("IOWeight").unwrap_or("[not set]"),
                 );
+                let shown = shown
+                    .lines()
+                    .filter(|l| asked.iter().any(|p| l.starts_with(p)));
+                return (0, shown.collect::<Vec<_>>().join("\n"));
             }
             other => panic!("systemctl {other}"),
         }
@@ -236,7 +249,7 @@ impl Fake {
                 }
             }
             "head" => match std::fs::read_to_string(self.path(last)) {
-                Ok(text) => (0, text.lines().next().unwrap_or("").into()),
+                Ok(text) => (0, text.split('\n').next().unwrap_or("").into()),
                 Err(_) => (1, String::new()),
             },
             "cat" => match std::fs::read_to_string(self.path(last)) {
@@ -262,10 +275,13 @@ impl Fake {
                 (0, String::new())
             }
             "mkdir" => {
+                // Without `-m` the caller's own umask decides; a strict one gives 0700.
+                let mode = args.windows(2).find(|pair| pair[0] == "-m");
                 for folder in args.iter().filter(|a| a.starts_with('/')) {
                     if std::fs::create_dir(self.path(folder)).is_err() {
                         return (1, String::new());
                     }
+                    self.change_mode(mode.map_or("700", |pair| pair[1]), folder);
                     self.owners.insert(folder.to_string(), caller);
                 }
                 (0, String::new())
@@ -328,9 +344,11 @@ impl Fake {
 impl Host for Fake {
     fn capture(&mut self, program: &str, args: &[String]) -> std::io::Result<Output> {
         let (code, text) = self.call(program, args);
+        let line = self.calls.last().unwrap();
+        let killed = self.killed.iter().any(|k| line.contains(k.as_str()));
         Ok(Output {
-            status: ExitStatus::from_raw(code << 8),
-            stdout: text.into_bytes(),
+            status: ExitStatus::from_raw(if killed { 9 } else { code << 8 }),
+            stdout: if killed { vec![] } else { text.into_bytes() },
             stderr: vec![],
         })
     }
@@ -352,6 +370,15 @@ impl Host for Fake {
     }
     fn root(&self) -> &Path {
         self.dir.path()
+    }
+    fn mount_points(&self) -> std::io::Result<Vec<PathBuf>> {
+        Ok(self.mounts.keys().map(|target| self.path(target)).collect())
+    }
+    fn identity(&self, path: &Path) -> std::io::Result<(u64, u64)> {
+        use std::os::unix::fs::MetadataExt;
+        let inode = std::fs::symlink_metadata(path)?.ino();
+        let mounted = self.mounts.keys().any(|t| path.starts_with(self.path(t)));
+        Ok((if mounted { 2 } else { 1 }, inode))
     }
     fn uid(&self) -> u32 {
         self.uid

@@ -4,7 +4,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub(crate) struct BuildMountProbe;
+pub struct BuildMountProbe;
 
 /// Use an isolated filesystem fixture when compiling integration-test binaries.
 #[cfg(all(target_os = "linux", debug_assertions, feature = "test-support"))]

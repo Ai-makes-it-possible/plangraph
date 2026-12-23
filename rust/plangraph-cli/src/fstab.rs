@@ -1,7 +1,7 @@
 //! `/etc/fstab`: every change of it by this program goes through one lock and one publish.
 use crate::atomic;
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// One row: what is mounted and where, with the mount point cleaned.
 pub struct Row {
@@ -14,15 +14,25 @@ pub fn clean(target: &str) -> PathBuf {
     Path::new(target).components().collect()
 }
 
-pub fn rows(table: &str) -> Vec<Row> {
+/// Every row. One whose mount point steps back with `..` cannot be compared and is refused.
+pub fn rows(table: &str) -> Result<Vec<Row>, String> {
     table
         .lines()
-        .filter(|line| !line.trim_start().starts_with('#'))
-        .filter_map(|line| {
+        .enumerate()
+        .filter(|(_, line)| !line.trim_start().starts_with('#'))
+        .filter_map(|(number, line)| {
             let mut fields = line.split_whitespace();
             let source = fields.next()?.to_string();
             let target = clean(fields.next()?);
-            Some(Row { source, target })
+            Some((number + 1, Row { source, target }))
+        })
+        .map(|(number, row)| {
+            if row.target.components().any(|c| c == Component::ParentDir) {
+                return Err(format!(
+                    "/etc/fstab row {number}: a mount point with `..` cannot be judged"
+                ));
+            }
+            Ok(row)
         })
         .collect()
 }
@@ -68,9 +78,11 @@ fn replace(path: &Path, before: &str, text: &str) -> io::Result<()> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
         Err(e) => return Err(e),
     };
-    atomic::stage_replacement(path, |file| {
+    let staged = |file: &mut std::fs::File| {
         file.write_all(text.as_bytes())?;
-        keep(file, old.as_ref())?;
+        keep(file, old.as_ref())
+    };
+    atomic::stage_checked(path, staged, || {
         if read(path)? != before {
             return Err(io::ErrorKind::Interrupted.into());
         }
@@ -133,9 +145,47 @@ mod tests {
         assert_eq!(read(&table).unwrap(), "a /a x\n");
     }
 
+    /// `flock` holds the table's lock in another process, as a second writer would.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_runner_step_waits_for_the_lock_of_another_process() {
+        use crate::runner::steps::{execute, Step};
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command, Stdio};
+        let dir = tempfile::tempdir().unwrap();
+        let table = dir.path().join("fstab");
+        std::fs::write(&table, "a /a x\n").unwrap();
+        let mut holder = Command::new("flock")
+            .arg("-x")
+            .arg(dir.path().join("fstab.plangraph-lock"))
+            .arg("cat")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // `cat` answers only once `flock` has the lock and started it.
+        let mut input = holder.stdin.take().unwrap();
+        writeln!(input, "held").unwrap();
+        let mut answer = String::new();
+        BufReader::new(holder.stdout.take().unwrap())
+            .read_line(&mut answer)
+            .unwrap();
+        let step = Step::EnsureLine {
+            path: table.clone(),
+            line: "c /c x".into(),
+        };
+        let refused = execute(&step);
+        drop(input);
+        holder.wait().unwrap();
+        assert!(refused.is_err());
+        assert_eq!(read(&table).unwrap(), "a /a x\n");
+        execute(&step).unwrap();
+        assert_eq!(read(&table).unwrap(), "a /a x\nc /c x\n");
+    }
+
     #[test]
     fn mount_points_are_compared_cleaned() {
-        let found = rows("# x /c\ns /mnt//work/ ext4\n");
+        let found = rows("# x /c\ns /mnt//work/ ext4\n").unwrap();
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].target, clean("/mnt/work"));
         assert_eq!(found[0].source, "s");

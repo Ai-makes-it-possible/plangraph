@@ -41,6 +41,19 @@ impl Fake {
         let args = &argv[1..];
         let last = args.last().copied().unwrap_or("");
         match argv[0] {
+            "findmnt" if args.contains(&"--fstab") => {
+                let table = self.read("/etc/fstab");
+                let row = table
+                    .lines()
+                    .map(|l| l.split_whitespace().collect::<Vec<_>>())
+                    .find(|f| f.get(1).is_some_and(|t| Path::new(t) == Path::new(last)));
+                let Some(source) = row.map(|f| f[0].to_string()) else {
+                    return (1, String::new());
+                };
+                let uuid = source.strip_prefix("UUID=");
+                let device = uuid.and_then(|u| self.devices.get(u));
+                (0, device.cloned().unwrap_or(source))
+            }
             "findmnt" => match self.mounts.get(last) {
                 Some((source, _)) if args.contains(&"SOURCE") => (0, source.clone()),
                 Some((_, uuid)) if args.contains(&"UUID") => (0, uuid.clone()),
@@ -58,8 +71,14 @@ impl Fake {
             },
             "df" => {
                 let image = ["/var/lib", "/mnt/c"].contains(&last);
-                let free = if image { 400 } else { self.free_gb };
-                (0, format!("1G-blocks Avail\n 500 {free}\n"))
+                let free = if image { 400 << 30 } else { self.free_bytes };
+                // `df` rounds up to the unit it is asked for.
+                let unit: u64 = if args.contains(&"-B1G") { 1 << 30 } else { 1 };
+                let size = (500_u64 << 30).div_ceil(unit);
+                (
+                    0,
+                    format!("Blocks Avail\n {size} {}\n", free.div_ceil(unit)),
+                )
             }
             "mkfs.ext4" => {
                 let owner = args
@@ -165,6 +184,9 @@ fn an_existing_file_system_is_checked_and_only_new_folders_are_made() {
     folder(&mut fake, &format!("{WORK}/plangraph"), FLEET);
     let (code, out) = disk(&mut fake, "apply", &[]);
     assert_eq!(code, 0, "{out}");
+    for made in ["plangraph/worktrees", "plangraph/sccache"] {
+        assert_eq!(mode(&fake, &format!("{WORK}/{made}")), 0o755, "{made}");
+    }
     let made = fake
         .changes
         .iter()
@@ -188,7 +210,9 @@ fn an_existing_file_system_is_checked_and_only_new_folders_are_made() {
     for (owner, free) in [(0, 100), (FLEET, 19)] {
         let mut fake = Fake::new();
         folder(&mut fake, WORK, owner);
-        fake.free_gb = free;
+        fake.mounts
+            .insert(WORK.into(), ("/dev/sdd".into(), "d".into()));
+        fake.free_bytes = free << 30;
         let named = ["--work-root", WORK];
         let (code, out) = disk(&mut fake, "apply", &named);
         assert_eq!(code, 2, "{owner} {free} {out}");
@@ -197,14 +221,21 @@ fn an_existing_file_system_is_checked_and_only_new_folders_are_made() {
 }
 
 #[test]
-fn a_named_folder_is_used_and_an_unnamed_full_one_is_refused() {
+fn a_folder_that_is_no_mount_point_is_refused() {
     let mut fake = Fake::new();
     folder(&mut fake, "/srv/work", FLEET);
     let named = ["--work-root", "/srv/work"];
     let (code, out) = disk(&mut fake, "apply", &named);
+    assert_eq!(code, 2, "{out}");
+    assert!(out.contains("not a separate filesystem"), "{out}");
+    assert!(fake.changes.is_empty());
+
+    // The same folder, mounted, is used and stays named for later runs.
+    fake.mounts
+        .insert("/srv/work".into(), ("/dev/sdd".into(), "d".into()));
+    let (code, out) = disk(&mut fake, "apply", &named);
     assert_eq!(code, 0, "{out}");
     assert_eq!(fake.count("mkfs") + fake.count("mount /"), 0);
-    // The saved name keeps the folder in use on a later run.
     assert_eq!(disk(&mut fake, "check", &[]).0, 0);
 
     let mut full = Fake::new();
@@ -230,8 +261,10 @@ fn another_mount_and_another_row_are_left_alone() {
         .insert("/dev/loop7".into(), "/var/lib/other.img".into());
     fake.mounts
         .insert(WORK.into(), ("/dev/loop7".into(), "other".into()));
-    assert_eq!(disk(&mut fake, "check", &[]).0, 3);
-    assert_eq!(disk(&mut fake, "apply", &[]).0, 3);
+    let (code, out) = disk(&mut fake, "check", &[]);
+    assert_eq!(code, 2, "{out}");
+    assert!(out.contains("/dev/loop7") && out.contains(IMAGE), "{out}");
+    assert_eq!(disk(&mut fake, "apply", &[]).0, 2);
     assert!(fake.changes.is_empty());
     assert_eq!(fake.read("/etc/fstab"), row_text);
 
@@ -243,6 +276,9 @@ fn another_mount_and_another_row_are_left_alone() {
 
     // A spelling of the same mount point is the same row.
     let mut fake = with_image();
+    // The folders the image held are not below its empty mount point.
+    std::fs::remove_dir_all(fake.path(WORK)).unwrap();
+    std::fs::create_dir(fake.path(WORK)).unwrap();
     let spelled = row().replace(WORK, "/mnt//plangraph-work/");
     fake.write("/etc/fstab", &spelled);
     let (code, out) = disk(&mut fake, "apply", &[]);
