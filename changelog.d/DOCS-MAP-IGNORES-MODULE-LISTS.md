@@ -1,0 +1,1 @@
+- **A module line asks for no document**: an edited Rust file whose diff only declares modules (with `cfg` lines above them), or removes a declaration together with its file, no longer owes the document its docs-map rule names (D-7594, docs/ci-gate.md).

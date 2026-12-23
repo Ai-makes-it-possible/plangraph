@@ -33,7 +33,7 @@ const LIST: &str = concat!(
 const QUEUE: &str = concat!(
     "query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){",
     "mergeQueue(branch:\"main\"){entries(first:100,after:$after){",
-    "pageInfo{hasNextPage endCursor} nodes{position pullRequest{number}}}}}}"
+    "pageInfo{hasNextPage endCursor} nodes{position pullRequest{number} headCommit{oid}}}}}}"
 );
 
 /// A check run's place among the runs of its name: the creation of its check suite, whether it
@@ -345,4 +345,24 @@ pub(super) fn merge_queue(gh: &mut dyn Github, slug: &str) -> Result<BTreeMap<u6
                 .ok_or_else(|| "invalid merge queue entry".into())
         })
         .collect()
+}
+
+/// The head commits of the entries in the merge queue of main.
+pub(crate) fn merge_queue_commits(
+    gh: &mut dyn Github,
+    slug: &str,
+) -> Result<BTreeSet<String>, String> {
+    let mut commits = BTreeSet::new();
+    for node in connection(gh, QUEUE, slug, &["mergeQueue", "entries"])? {
+        // An entry that GitHub has not built yet names no commit.
+        match node.get("headCommit") {
+            Some(Value::Null) => {}
+            Some(commit) => {
+                let oid = commit["oid"].as_str().ok_or("invalid merge queue entry")?;
+                commits.insert(oid.to_owned());
+            }
+            None => return Err("invalid merge queue entry".into()),
+        }
+    }
+    Ok(commits)
 }
