@@ -302,7 +302,9 @@ So before a request that used the document commits, the Keeper asks the remote f
 5 seconds, whatever the read limit is; over it the request is rolled back and refused with
 `the decisions could not be checked, send it again`. When the head moved, nothing is committed:
 the document is read again outside the lock and the request runs again; after the third move it is
-refused with `the decisions changed three times while this request ran, send it again`. A head that
+refused with `the decisions changed three times while this request ran, send it again`. When the
+database session ends during that roll back, the request is answered with 503 and does not run
+again. A head that
 cannot be read refuses like an unreadable origin. A request that did not use the document, and a
 dry run, do not ask. A refusal rolls back the batch's changes; the record of an oversight refusal
 is still committed, except over the cap on refusals, where none is written. A row that lands
@@ -358,6 +360,9 @@ directory and verifies the item, commit, host, successful check steps and spawne
 output fingerprint. The evidence records the run coordinates. The local evidence
 integration test clears the executable search path and uses `PG_KEEPER_POLICY_BIN`
 to exercise the Python entry point with the checkout-built policy binary.
+
+A run of `plangraph ci writer-gates` is no such evidence: it gates a writer's head on
+its own host and writes nothing to Keeper; see [Writer gates](ci-gate.md#writer-gates).
 
 For a production readback, save the queries and their exact UTC bounds.
 Collect the preceding six hours of unit receipts before the approved restart.

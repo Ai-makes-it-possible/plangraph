@@ -226,7 +226,8 @@ the worktree, so moving a worktree preserves its hooks. No-editor commits keep
 comment lines under Git's default cleanup; editor `auto` prefixes are inferred
 from Git's generated comment block when no scissors line exists.
 
-Managed worktrees use `commit-msg --install-managed CHECKOUT`. Reinstall repairs
+Managed worktrees use `commit-msg --install-managed CHECKOUT`; every
+[writer launch](operations/spawner-writer-launch.md#writer-clone-hooks) runs it. Reinstall repairs
 dangling links to a managed generation's executable and preserves missing custom
 pre-commit targets so they can be restored. The Rust pre-push shim looks in the
 Cargo bin directory first and prepares protected policy before delegating to the

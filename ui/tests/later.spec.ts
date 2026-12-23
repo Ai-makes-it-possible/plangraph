@@ -1,4 +1,4 @@
-/** Only what has options to choose from is asked; the rest of the owner's items is his, later. */
+/** Only what has options to choose from is asked; the rest of the owner's items is left for later. */
 import type { Page } from "@playwright/test"
 import { item, plan, stamp, type FixtureItem } from "./support/fixtures.ts"
 import { Stub } from "./support/owner.ts"
@@ -77,7 +77,7 @@ test("the rest stands folded as yours later, with one reason each and no red mar
   await touchTargets(page)
 })
 
-test("a task without options offers no Done, and what is not asked yet still takes his words", async ({ app, page }) => {
+test("a task without options offers no Done, and what is not asked yet still takes the owner's words", async ({ app, page }) => {
   const record = item("harbour", "D-REC", "open", "OPS", [], { ...owner, kind: "decision", title: "Which harbour first" })
   await open([...asked(), ...later(), record], app, page)
   for (const [key, reason] of [["H-BELL", "Not asked yet."], ["H-SIGN", "Waits for Paint the signs."]]) {
@@ -103,7 +103,7 @@ test("a task without options offers no Done, and what is not asked yet still tak
     { key: "harbour:H-SIGN", options: [], text: "words for H-SIGN" },
   ])
   await app.open("#/questions")
-  await expect(page.getByRole("list", { name: "Answered, not closed yet" }).getByTestId("question")).toHaveCount(2)
+  await expect(page.getByRole("list", { name: "Answered" }).getByTestId("question")).toHaveCount(2)
   await expect(count(page)).toHaveText("2")
   await app.open("#/questions/harbour:D-REC")
   await expect(page.getByTestId("question-view")).toContainText("Not asked yet.")
@@ -148,7 +148,7 @@ test("a saved answer is shown also when the question has lost its options under 
   for (const again of [false, true]) {
     if (again) await page.reload()
     await expect(page.getByTestId("answer-status")).toContainText("The question has changed.")
-    await expect(page.getByTestId("your-answer")).toHaveText("Your answer: hemp")
+    await expect(page.getByTestId("your-answer")).toHaveText("Your answer: Hemp")
     await expect(page.getByLabel("In your own words")).toHaveValue("after all, neither")
     await expect(page.getByRole("radio")).toHaveCount(0)
   }

@@ -4,8 +4,8 @@ use crate::{host_command, run::record_io, work_copies::Disposable};
 use serde::{Deserialize, Serialize};
 #[path = "writer_publish_environment.rs"]
 mod environment;
-pub use environment::{default_scrub_words, python_interpreter};
-use environment::{private_remote, protected_origin, protected_python, require_file, scrub_words};
+pub use environment::{default_scrub_words, private_remote, python_interpreter};
+use environment::{protected_origin, protected_python, require_file, scrub_words};
 use sha2::{Digest, Sha256};
 use std::{
     fs,

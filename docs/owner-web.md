@@ -19,8 +19,8 @@ Way of a request: browser, login proxy (login and second factor), mutual TLS sid
 
 | Request below `/next/api/` | Body | Success |
 | --- | --- | --- |
-| `GET state` | | `{can_write, login, answers: {key: {options, text, login, at, seq, to, delivery, item_changed}}, order: {order, login, at, seq}, can_undo}` |
-| `POST answer` | `{request_id, key, options, text, replaces, shown}` | `{saved: true, value: {options, text}, login, at, seq, to, delivery}` |
+| `GET state` | | `{can_write, login, answers: {key: {options, labels, text, login, at, seq, to, delivery, item_changed}}, order: {order, login, at, seq}, can_undo}`, and `unreadable: [{key, seq}]` when there is such an item |
+| `POST answer` | `{request_id, key, options, text, replaces, shown}` | `{saved: true, value: {options, labels, text}, login, at, seq, to, delivery}` |
 | `POST order` | `{request_id, order, replaces}` | `{saved: true, value: [project], …}` |
 | `POST undo` | `{request_id, replaces}` | as for the order |
 
@@ -38,7 +38,7 @@ An order without a saved one has `seq` 0, `login` and `at` null and the configur
 | --- | --- | --- |
 | 400, 408, 413, 422 | `{saved: false, reason}` | The request or the item does not take this write. |
 | 401, 403, 404, 405 | `{saved: false, reason}` | Not allowed. |
-| 409 | `{saved: false, reason, value, login, at, seq, to, delivery}` | Another value is in effect; the fields show it. With none in effect `value` is null and `seq` 0. |
+| 409 | `{saved: false, reason, value, login, at, seq, to, delivery}` | Another value is in effect; the fields show it. With none in effect `value` is null and `seq` 0. For an answer it also says `item_changed`, unless the keeper cannot say in time (at most 1 second). A row the service cannot read gives `value: null`, its `seq` and `unreadable: true`. |
 | 409 | `{saved: false, reason: "request_id was used for something else"}` | |
 | 409 | `{saved: false, changed: true, reason, question: {title, description, choices}}` | The question differs from `shown`; show this one and ask again. Nothing was written. |
 | 502 | `{saved: false, reason}` | The keeper refused. |
@@ -50,18 +50,20 @@ Rows of the keeper table `messages`, bodies of version 1.
 
 | Kind | `trace_id` | `key` | `to` | Body |
 | --- | --- | --- | --- | --- |
-| answer | `owner-answer` | item key | receiver of the project | `v, kind, login, at, source, options, text, replaces, epoch, question_sha256` |
+| answer | `owner-answer` | item key | receiver of the project | `v, kind, login, at, source, options, labels, text, replaces, epoch, question_sha256` |
 | order | `owner-order` | empty | `owner-log` | `v, kind, login, at, source, order, replaces, previous`, and `undo_of` for an undo |
 
-A row counts only when `posted_by` and `from` are both `owner-web` and the body has exactly these fields. It
-takes effect only when `replaces` is the number of the row in effect before it, so a late or second write
-changes nothing. The service keeps no state of its own.
+A row is the owner's only when `posted_by` and `from` are both `owner-web`, and it counts only when the body
+has exactly these fields. It takes effect only when `replaces` is the number of the row in effect before it,
+so a late or second write changes nothing. The service keeps no state of its own.
+`labels`, the words of the chosen options as the item had them when the answer was saved, is left out when
+nothing is chosen, and when the body would be longer than the keeper takes with them.
 
 A text holds at most 2000 characters and the whole body at most 4096 bytes as the keeper counts them (a
 letter outside ASCII takes 6 or 12). A longer text is refused with the number of characters too many.
 
 `item_changed` is true when the item's `epoch`, title, description, choices or whether it allows several
-answers differ from what the answer was given for.
+answers differ from what the answer was given for, and when the item is not there.
 
 ## Read commands
 
@@ -73,12 +75,31 @@ plangraph owner answers --take SEQ [--json]
 plangraph owner order [--json]
 ```
 
+Each chosen option is printed with its stored words (`chosen <id>: <label>`, in JSON `labels`).
 `--take` prints the answer with `item_changed` and then acknowledges it; the keeper accepts that only from
 the addressee. `delivery` is `confirmed` once the addressee has acknowledged the message, by `owner answers --take` or by
 `fleet-msg ack`; it means nothing else. When `item_changed` is true,
 read the item again before acting. `--take` of an answer that a newer one replaced is refused and names the
-answer to take. The decision row and the close of the item stay a step of the receiver
+answer to take, or names the newer row as one that cannot be read. The decision row and the close of the item stay a step of the receiver
 (D-1013).
+
+## A row that cannot be read
+
+A row of `owner-web` with a field this program does not know, of another version or of another form is never
+skipped silently. Both read commands name it on stderr, `#123 KEY: written by a newer program, update this one`,
+list it in `--json` as `"unreadable"` and end with an exit code that is not 0. The older answer or order it may
+replace is not shown as the one in effect. The page says "Your answer to this is saved, but this page cannot
+read it yet."
+
+## Updating and going back
+
+Update every computer that runs `plangraph owner` first, then the service, then the page. A program older than
+this rule skips an answer with `labels` without a word, so every computer has the new one before the first
+answer is saved.
+
+After a way back to an older program, answers with `labels` are not read by it: its service shows such an item
+as not answered, or with an older answer, and its commands leave them out. The rows stay in the keeper and are
+read again after the next update.
 
 ## Configuration
 
