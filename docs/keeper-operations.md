@@ -40,8 +40,12 @@ that are decision-closable by their own definition.
 ## Reviewed head of an item in review
 
 The commit that an item in review waits on is the newest `commit` or `commit+ci` evidence row of its current epoch that
-holds a full SHA, as `ref.commit` or `ref.sha`. The `item.review` check and the `review_return` verb read it the same
-way ([items in review](host-tools.md#items-in-review)).
+holds a full commit ID (40 or 64 hex digits), read as Keeper verifies it: `ref.sha` before `ref.commit` for `commit`,
+`ref.commit` for `commit+ci`. The `item.review` check and the `review_return` verb read it the same way. Without such a
+row the check also takes the `Closes <key>@<sha>` of the note ([items in review](host-tools.md#items-in-review)).
+
+The deployment and merged-interval checks read `Deploy`, `Plan-Item` and `Dropped-Part` trailers with the parser that
+the [done-point gate](ci-gate.md#done-point-proofs) uses.
 
 ## Next item for a heartbeat (PG-READY-OWNER, D-953)
 

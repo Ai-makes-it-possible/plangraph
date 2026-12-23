@@ -23,4 +23,6 @@ holds `done.d/`, the note also gets one line `Missing after PR #<n>: <point>` fo
 each point of the done text that the merge holds no valid
 [done-point proof](ci-gate.md#done-point-proofs) for, so the open item names its
 rest. The points are written in the same transaction as the part. A part whose
-proofs cannot be read is refused and tried again by a later pass.
+proofs cannot be read, or whose item's done text changed during the write, is refused and
+tried again by a later pass. After a refused close the parts are read from the repository that
+a `Merge-Repo:` line names, as the close itself does.

@@ -16,7 +16,7 @@ Attribute automatic Keeper close evidence to the item whose commits delivered it
 
 - `context_sources.py::work_index` pins the default tip and identifies each introducing merge. For a merge, use the commits reachable from the landing after subtracting the first parent's ancestry. Inner merge commits supply no attribution or code changes, including when a branch merges main. Read the outer landing's own trailers for the set of named items. A non-merge landing represents its own diff.
 - `context_sources.py::indexed_work` accepts the full key and legacy bare ID. Match either spelling. The original single-item exception for untagged non-merge commits is superseded by the contributing-commit rule above.
-- `refresh_preview/python/delivery.rs::spec_path` defines spec paths as the specification tree, changelog fragments and direct `.map` children of the docs-map fragment directory. Empty diffs supply no evidence. Any eligible changed path outside those sets supplies delivery evidence, including a deletion.
+- `refresh_preview/python/delivery.rs::spec_path` defines spec paths as the specification tree, changelog fragments, done-point proof files (`done.d/**.toml`, added by MERGE-NAMES-THE-PROOF-OF-EVERY-DONE-POINT) and direct `.map` children of the docs-map fragment directory. Empty diffs supply no evidence. Any eligible changed path outside those sets supplies delivery evidence, including a deletion.
 
 ## State and ownership
 

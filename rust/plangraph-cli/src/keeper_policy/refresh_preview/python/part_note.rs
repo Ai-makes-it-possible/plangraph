@@ -34,20 +34,23 @@ struct Part {
 
 /// Wrap the Store class once, so the live store and every detached close view add the points.
 pub(super) fn install(py: &Python) -> Result<()> {
+    wrap(py, NAME, &NOTE)?;
+    wrap(py, CLOSE_RUN, &CLOSE)
+}
+
+/// Replace one method of the Store class by a callback that receives the original, once.
+pub(super) fn wrap(py: &Python, name: &str, callback: &'static MethodDef) -> Result<()> {
     let store = py.module("plangraph.keeper.store")?.attr("Store")?;
-    let descriptor = py.module("functools")?.attr("partialmethod")?;
-    for (name, callback) in [(NAME, &NOTE), (CLOSE_RUN, &CLOSE)] {
-        if store
-            .attr("__dict__")?
-            .method("__contains__", &[&py.text(name)?])?
-            .truth()?
-        {
-            continue;
-        }
-        let wrapper = py.scoped_callable(callback, &store.attr(name)?)?;
-        store.set(name, &descriptor.call(&[&wrapper], &[])?)?;
+    if store
+        .attr("__dict__")?
+        .method("__contains__", &[&py.text(name)?])?
+        .truth()?
+    {
+        return Ok(());
     }
-    Ok(())
+    let wrapper = py.scoped_callable(callback, &store.attr(name)?)?;
+    let descriptor = py.module("functools")?.attr("partialmethod")?;
+    store.set(name, &descriptor.call(&[&wrapper], &[])?)
 }
 
 /// Arguments: store, principal, item, parts, indexes, now.
@@ -159,7 +162,29 @@ fn note_listed(py: &Python, args: &Object<'_>, key: &str) -> Result<Option<()>> 
     let warmed = store
         .attr("__dict__")?
         .method("get", &[&py.text("_warmed")?, &py.dict()?])?;
-    let projects: Vec<String> = store.method("_scan_projects", &[&item])?.decode_json()?;
+    // A refusal (locked, moved on, unreadable) waits for the next run; anything else goes up.
+    // The class is read first: no module is imported while an exception is pending.
+    let refusal = py.module("plangraph.keeper.errors")?.attr("Refused")?;
+    let waits = || {
+        if unsafe { (py.0.error_matches)(refusal.value) } == 0 {
+            return None;
+        }
+        py.clear_exception();
+        Some(())
+    };
+    // As in the close run, a `Merge-Repo` line names the only repository that delivers the item.
+    let Some(named) = store
+        .attr("_merge_repository")?
+        .call_preserving_error(&[&item], || Ok(()))?
+    else {
+        return Ok(waits());
+    };
+    let (project, revision): (Value, Value) = named.decode_json()?;
+    let own: Value = item.decode_json()?;
+    let projects: Vec<String> = match project.as_str() {
+        Some(named) if project != own["project"] || !revision.is_null() => vec![named.to_owned()],
+        _ => store.method("_scan_projects", &[&item])?.decode_json()?,
+    };
     let indexed = py
         .module("plangraph.keeper.context_sources")?
         .attr("indexed_parts")?;
@@ -189,16 +214,7 @@ fn note_listed(py: &Python, args: &Object<'_>, key: &str) -> Result<Option<()>> 
         ],
         || Ok(()),
     )?;
-    if noted.is_some() {
-        return Ok(Some(()));
-    }
-    // A refusal (locked, moved on, unreadable) waits for the next run; anything else goes up.
-    let refusal = py.module("plangraph.keeper.errors")?.attr("Refused")?;
-    if unsafe { (py.0.error_matches)(refusal.value) } == 0 {
-        return Ok(None);
-    }
-    py.clear_exception();
-    Ok(Some(()))
+    Ok(noted.map(|_| ()).or_else(waits))
 }
 
 /// Run `work` in one Store write transaction; `None` leaves a Python refusal set.
@@ -298,6 +314,15 @@ fn write<'py>(py: &'py Python, args: &Object<'py>, lines: &[String]) -> Result<O
     if !open || item["epoch"] != scanned["epoch"] {
         return Ok(Some(()));
     }
+    // An edit of the done text keeps the epoch, so the lines may name points that are gone.
+    if item["done_criteria"] != scanned["done_criteria"] {
+        return refused(
+            py,
+            "conflict",
+            "the done text changed under the transaction",
+        )
+        .map(|refusal| refusal.map(|_| ()));
+    }
     append_note(
         py,
         &store,
@@ -390,7 +415,15 @@ pub(in super::super) fn exercise_missing_points(py: &Python) {
             &[],
         )
         .unwrap();
-    let unclosable = mock.call(&[], &[("side_effect", &refusal)]).unwrap();
+    // The close run is refused; the note then reads the item's repository.
+    let repositories = |project: &str| {
+        let answers = builtins.method("list", &[]).unwrap();
+        answers.method("append", &[&refusal]).unwrap();
+        let named = py.json(&json!([project, null])).unwrap();
+        answers.method("append", &[&named]).unwrap();
+        mock.call(&[], &[("side_effect", &answers)]).unwrap()
+    };
+    let unclosable = repositories("demo");
     let warmed = py
         .json(&json!({"demo":{"ref":"main","target":sha,
             "parts":{"demo:P":[{"sha":sha,"pr":7,"subject":"part"}]}}}))
@@ -488,6 +521,32 @@ pub(in super::super) fn exercise_missing_points(py: &Python) {
         .expect("close run");
     assert_eq!(noted(), unproved);
     assert_eq!(count(), 4);
+
+    // A `Merge-Repo` line keeps the parts of another repository off the item.
+    store
+        .set("_merge_repository", &repositories("peer"))
+        .unwrap();
+    store
+        .attr(CLOSE_RUN)
+        .unwrap()
+        .call_preserving_error(&args, || Ok(()))
+        .unwrap()
+        .expect("close run");
+    assert_eq!(count(), 4);
+
+    // A done text edited since the scan writes no point of the old one.
+    let edited = py
+        .json(
+            &json!({"key":"demo:P","project":"demo","epoch":1,"state":"open","note":"",
+            "done_criteria":"another point"}),
+        )
+        .unwrap();
+    store
+        .set("_get_or_refuse", &returns(&mock, &edited))
+        .unwrap();
+    assert!(!note(&sha));
+    let refused = py.exception_summary().unwrap();
+    assert!(refused.contains("done text changed"), "{refused}");
 }
 
 /// A real Store and merge close: a part leaves its missing points, a complete item closes.

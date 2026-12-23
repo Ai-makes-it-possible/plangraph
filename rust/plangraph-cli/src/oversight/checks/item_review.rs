@@ -6,15 +6,12 @@
 
 use super::{operational::sources, Context, Observation};
 use crate::feeder::{SlowKeeper, Transport};
-use crate::keeper_policy::evidence_head;
+use crate::keeper_policy::{evidence_head, is_commit_id};
 use crate::oversight::finding::{Severity, Signal};
 use crate::watchers::passthrough_names;
 #[cfg(target_os = "linux")]
 use pg_worker_core::priority::Class;
-use pg_worker_core::{
-    ci_docs_only::is_full_sha as full_sha,
-    run::record::{releases_ownership, valid_item_key},
-};
+use pg_worker_core::run::record::{releases_ownership, valid_item_key};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -85,9 +82,12 @@ fn reviews(run: &Value, key: &str, head: &str) -> bool {
     // An orphaned seat keeps its ownership for reconciliation but no longer reviews anything.
     run["role"] == "review"
         && named
-        && run["head_sha"]
-            .as_str()
-            .is_some_and(|reviewed| reviewed.starts_with(head))
+        // Git reads an abbreviated ID in either case.
+        && run["head_sha"].as_str().is_some_and(|reviewed| {
+            reviewed
+                .get(..head.len())
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(head))
+        })
         && (status == "completed" || (status != "orphaned" && !releases_ownership(status)))
 }
 
@@ -127,7 +127,7 @@ fn start(ctx: &Context<'_>, checkouts: &[&Repo], key: &str, head: &str) -> Resul
             .probe
             .run("git", &[&["-C", repo.path.as_str()], args].concat())?;
         let text = output.stdout.trim().to_owned();
-        if output.code == Some(0) && full_sha(&text) {
+        if output.code == Some(0) && is_commit_id(&text) {
             Ok(text)
         } else {
             Err("the head is not in the registered repository".into())
@@ -184,7 +184,13 @@ fn reserve(marker: &PathBuf, now: i64) -> Result<Option<i64>, String> {
         .create_new(true)
         .open(marker);
     match created {
-        Ok(mut file) => file.write_all(now.to_string().as_bytes()).map_err(fail)?,
+        Ok(mut file) => file
+            .write_all(now.to_string().as_bytes())
+            .map_err(|error| {
+                // A marker without its time would read as a start that happened.
+                let _ = std::fs::remove_file(marker);
+                fail(error)
+            })?,
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
             let started = std::fs::read_to_string(marker).map_err(fail)?;
             return Ok(Some(

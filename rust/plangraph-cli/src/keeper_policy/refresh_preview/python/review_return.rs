@@ -2,11 +2,14 @@
 //!
 //! The Store has no verb that leaves `in_review` without a verdict or a recorded decision. The
 //! request names the submission it saw, so an answer to an older snapshot releases nothing.
+//!
+//! An imported decision moves an item into review without commit evidence and names the commit
+//! only in the event. The item's note keeps that line, so the review check finds the head.
 
 use super::{
     batch::{invoke, method},
     delivery::refused,
-    part_note::{append_note, transaction},
+    part_note::{append_note, transaction, wrap},
     part_reconcile::AUDITED,
     MethodDef, Object, Python, Raw, Result,
 };
@@ -16,6 +19,8 @@ use serde_json::{json, Value};
 pub(crate) const VERB: &str = "review_return";
 const REASON_MAX: usize = 300;
 static ENDPOINT: MethodDef = method(c"review_return", endpoint);
+static KEEP: MethodDef = method(c"keep_named_commit", keep_named_commit);
+const LEGACY_MOVE: &str = "_set_legacy_state";
 
 /// Register the verb behind the HTTP authentication and the Store's audit.
 pub(super) fn install(py: &Python) -> Result<()> {
@@ -28,7 +33,70 @@ pub(super) fn install(py: &Python) -> Result<()> {
         &[&key, &py.scoped_callable(&AUDITED, &payload)?],
     )?;
     module.attr("WRITE_VERBS")?.method("add", &[&key])?;
-    Ok(())
+    wrap(py, LEGACY_MOVE, &KEEP)
+}
+
+/// Arguments: store, principal, key, state, note, now.
+unsafe extern "C" fn keep_named_commit(original: Raw, arguments: Raw) -> Raw {
+    invoke(original, arguments, |py, original, args| {
+        let state: Value = args.tuple_at(3)?.decode_json()?;
+        let note: Value = args.tuple_at(4)?.decode_json()?;
+        let Some(note) = note
+            .as_str()
+            .filter(|note| state == "in_review" && note.contains("Closes "))
+        else {
+            return original.forward_preserving_error(&args, || Ok(()));
+        };
+        let store = args.tuple_at(0)?;
+        let mut moved = None;
+        // A set `_batch` is an `apply_ops` run, which already holds the transaction.
+        let batch = store.attr("_batch")?;
+        if batch.value != py.module("builtins")?.attr("None")?.value {
+            moved = original.forward_preserving_error(&args, || Ok(()))?;
+            if moved.is_none() || keep(py, &args, note)?.is_none() {
+                return Ok(None);
+            }
+        } else if transaction(py, &store, || {
+            store.set("_batch", &py.dict()?)?;
+            moved = original.forward_preserving_error(&args, || store.set("_batch", &batch))?;
+            match moved {
+                Some(_) => keep(py, &args, note),
+                None => Ok(None),
+            }
+        })?
+        .is_none()
+        {
+            return Ok(None);
+        }
+        Ok(moved)
+    })
+}
+
+/// Add the lines of the decision that name this item's commit to its note.
+fn keep<'py>(py: &'py Python, args: &Object<'py>, note: &str) -> Result<Option<()>> {
+    let store = args.tuple_at(0)?;
+    let Some(item) = store
+        .attr("_get_or_refuse")?
+        .call_preserving_error(&[&args.tuple_at(2)?], || Ok(()))?
+    else {
+        return Ok(None);
+    };
+    let item: Value = item.decode_json()?;
+    let marker = format!("Closes {}@", item["key"].as_str().unwrap_or_default());
+    // The epoch keeps a second import of the same commit apart from the returned one.
+    let lines: Vec<String> = note
+        .lines()
+        .filter(|line| line.contains(&marker))
+        .map(|line| format!("Legacy move (epoch {}): {line}", item["epoch"]))
+        .collect();
+    append_note(
+        py,
+        &store,
+        &args.tuple_at(1)?,
+        &item,
+        &lines,
+        &args.tuple_at(5)?,
+    )
 }
 
 /// What the caller saw when it decided that nobody reviews the item.
@@ -49,7 +117,8 @@ unsafe extern "C" fn endpoint(data: Raw, arguments: Raw) -> Raw {
             body["key"].as_str(),
             body["epoch"].as_i64(),
             body["updated_at"].as_str(),
-            body["head"].is_null() || body["head"].is_string(),
+            body.get("head")
+                .is_some_and(|head| head.is_null() || head.is_string()),
             body["reason"].as_str().filter(|reason| {
                 !reason.trim().is_empty()
                     && reason.len() <= REASON_MAX
@@ -314,6 +383,48 @@ lines"
         argument(&append, 3)["note"],
         "Back to open (epoch 2): no review ran"
     );
+
+    // The registered legacy move keeps the commit of the decision in the item's note.
+    let open = py
+        .json(&json!({"key":"demo:R","epoch":2,"state":"open","note":""}))
+        .unwrap();
+    store.set("_get_or_refuse", &returns(&mock, &open)).unwrap();
+    for (name, value) in [
+        ("_claimed_refusal", returns(&mock, &none)),
+        ("_stranded_legacy_claim", returns(&mock, &none)),
+    ] {
+        store.set(name, &value).unwrap();
+    }
+    let principal = new();
+    principal.set("role", &py.text("router").unwrap()).unwrap();
+    let decision = "router D-1: Closes demo:R@abc1234; unmerged";
+    let move_to = |state: &str| {
+        let before = count(&append);
+        store
+            .attr(LEGACY_MOVE)
+            .unwrap()
+            .call_preserving_error(
+                &[
+                    &principal,
+                    &py.text("demo:R").unwrap(),
+                    &py.text(state).unwrap(),
+                    &py.text(decision).unwrap(),
+                    &py.int(0).unwrap(),
+                ],
+                || Ok(()),
+            )
+            .unwrap()
+            .expect("legacy move");
+        count(&append) - before
+    };
+    let kept = format!("Legacy move (epoch 2): {decision}");
+    // Outside and inside an `apply_ops` run, which holds its own transaction.
+    for batch in [none.owned(), py.dict().unwrap()] {
+        store.set("_batch", &batch).unwrap();
+        assert_eq!(move_to("in_review"), 2);
+        assert_eq!(argument(&append, 3)["note"], kept.as_str());
+    }
+    assert_eq!(move_to("claimed"), 1);
 }
 
 /// Drive the registered verb on a real Store with an item in review; needs the test database.

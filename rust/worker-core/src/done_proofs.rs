@@ -6,7 +6,7 @@ mod definitions;
 
 use crate::{host_command, workspace_resolver::git_command};
 use serde_json::Value;
-use std::{env, fs, path::Path, path::PathBuf, time::Duration, time::Instant};
+use std::{env, fs, path::Path, path::PathBuf, sync::LazyLock, time::Duration, time::Instant};
 
 /// The folder that holds one proof file per item; a repository without it has not adopted the rule.
 pub const DIR: &str = "done.d";
@@ -64,7 +64,14 @@ pub fn points(done: &str) -> Vec<String> {
                 .iter()
                 .find(|next| !next.is_whitespace())
                 .is_some_and(|next| !next.is_lowercase());
-        if !code && depth == 0 && (c == ';' || sentence_end) {
+        // Keeper also starts its `Live:` clause on a new line.
+        let live_line = c == '\n'
+            && rest
+                .iter()
+                .collect::<String>()
+                .trim_start()
+                .starts_with("Live:");
+        if !code && depth == 0 && (c == ';' || sentence_end || live_line) {
             found.push(std::mem::take(&mut current));
         }
     }
@@ -91,14 +98,17 @@ pub fn parse(text: &str) -> Result<(String, Vec<Point>), String> {
         .iter()
         .map(|entry| {
             let field = |name: &str| entry.get(name).and_then(toml::Value::as_str);
-            let text = field("text").ok_or("a [[point]] has no `text`")?;
+            let text = field("text")
+                .map(normalize)
+                .filter(|text| !text.is_empty())
+                .ok_or("a [[point]] has no `text`")?;
             let state = field("state")
                 .filter(|state| matches!(*state, "proved" | "live" | "missing"))
                 .ok_or_else(|| {
                     format!("point \"{text}\": `state` must be proved, live or missing")
                 })?;
             Ok(Point {
-                text: normalize(text),
+                text,
                 state: state.to_owned(),
                 proof: field("proof").unwrap_or_default().trim().to_owned(),
             })
@@ -184,7 +194,13 @@ fn commit(root: &Path, revision: &str, until: Instant) -> Result<String, String>
 
 /// A file of a commit; `None` when the commit does not hold the path.
 fn show(root: &Path, commit: &str, path: &str, until: Instant) -> Result<Option<String>, String> {
-    if git(root, &["ls-tree", "--name-only", commit, "--", path], until)?.is_empty() {
+    if git(
+        root,
+        &["ls-tree", "--full-tree", "--name-only", commit, "--", path],
+        until,
+    )?
+    .is_empty()
+    {
         return Ok(None);
     }
     git(root, &["show", &format!("{commit}:{path}")], until).map(Some)
@@ -193,7 +209,12 @@ fn show(root: &Path, commit: &str, path: &str, until: Instant) -> Result<Option<
 /// Whether the revision holds the proof folder.
 pub fn adopted(root: &Path, revision: &str, until: Instant) -> Result<bool, String> {
     let commit = commit(root, revision, until)?;
-    git(root, &["ls-tree", "--name-only", &commit, "--", DIR], until).map(|found| !found.is_empty())
+    git(
+        root,
+        &["ls-tree", "--full-tree", "--name-only", &commit, "--", DIR],
+        until,
+    )
+    .map(|found| !found.is_empty())
 }
 
 /// What one revision holds for an item, each entry already judged against that revision.
@@ -220,6 +241,12 @@ fn unresolved(
             "proof \"{proof}\" is not path::test_or_function"
         )));
     };
+    // Git rejects such a path, which would end the check before it names the item and point.
+    if path.starts_with(':') || path.split('/').any(|part| matches!(part, "" | "." | "..")) {
+        return Ok(Some(format!(
+            "proof \"{proof}\" does not name a file of the repository"
+        )));
+    }
     let Some(text) = show(root, commit, path, until)? else {
         return Ok(Some(format!(
             "proof path {path} does not exist in the head"
@@ -281,7 +308,9 @@ impl Proofs {
         };
         let want = &wanted[index];
         // Keeper reads only the `Live:` clause after the rollout, so only its points may wait.
-        let after_live = wanted[..=index].iter().any(|point| point.contains("Live:"));
+        let after_live = wanted[..=index]
+            .iter()
+            .any(|point| point.starts_with("Live:"));
         let mut found = entries
             .iter()
             .filter(|(point, _)| &point.text == want)
@@ -346,6 +375,45 @@ impl Proofs {
     }
 }
 
+/// Decode trailing trailer paragraphs, preserving continued values as a single trailer.
+pub fn trailer_values(message: &str, label: &str) -> Vec<String> {
+    static PARAGRAPH: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"\n[ \t]*\n").unwrap());
+    static TRAILER: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"^[A-Za-z0-9][A-Za-z0-9-]*:[ \t]*\S").unwrap());
+    let paragraphs: Vec<_> = PARAGRAPH.split(message.trim_matches('\n')).collect();
+    let mut values = Vec::new();
+    for paragraph in paragraphs.iter().skip(1).rev() {
+        if paragraph.is_empty()
+            || !paragraph
+                .lines()
+                .enumerate()
+                .all(|(i, line)| TRAILER.is_match(line) || (i > 0 && line.starts_with([' ', '\t'])))
+        {
+            break;
+        }
+        let mut matched = false;
+        for line in paragraph.lines() {
+            if line.starts_with([' ', '\t']) {
+                if matched {
+                    if let Some(value) = values.last_mut() {
+                        let value: &mut String = value;
+                        value.push(' ');
+                        value.push_str(line.trim());
+                    }
+                }
+            } else {
+                let (key, value) = line.split_once(':').expect("validated trailer");
+                matched = key.eq_ignore_ascii_case(label);
+                if matched {
+                    values.push(value.trim().to_owned());
+                }
+            }
+        }
+    }
+    values
+}
+
 /// The keys that commits of the range name with the trailer, dated no earlier than `since`.
 fn claimed(
     root: &Path,
@@ -355,7 +423,6 @@ fn claimed(
     since: i64,
     until: Instant,
 ) -> Result<Vec<String>, String> {
-    let format = format!("--format=%ct%n%(trailers:key={trailer},valueonly,unfold=true)");
     let range = format!("{base}..{head}");
     let log = git(
         root,
@@ -363,7 +430,7 @@ fn claimed(
             "log",
             "--no-notes",
             "-z",
-            &format,
+            "--format=%ct%n%B",
             "--end-of-options",
             &range,
             "--",
@@ -372,16 +439,15 @@ fn claimed(
     )?;
     let mut keys = Vec::new();
     for record in log.split_terminator('\0') {
-        let mut lines = record.lines();
-        let dated = lines.next().and_then(|time| time.parse::<i64>().ok());
-        if dated.is_some_and(|time| time < since) {
+        let (dated, message) = record.split_once('\n').unwrap_or((record, ""));
+        if dated.parse::<i64>().is_ok_and(|time| time < since) {
             continue;
         }
+        // Read as the Keeper reads them: every trailing trailer paragraph, not only the last.
         keys.extend(
-            lines
-                .map(str::trim)
-                .filter(|key| !key.is_empty())
-                .map(str::to_owned),
+            trailer_values(message, trailer)
+                .into_iter()
+                .filter(|key| !key.is_empty()),
         );
     }
     keys.sort();
@@ -413,9 +479,26 @@ pub fn check(root: &Path, base: &str, head: &str) -> Result<Report, String> {
     let adopted = items.is_none() && (adopted(root, base, until)? || adopted(root, head, until)?);
     for key in keys {
         if !key.contains(':') {
-            report.warnings.push(format!(
-                "{key}: not a project:ID key, so its done points are not checked"
-            ));
+            // Keeper closes an item on its bare ID too, and no proof file is looked up for one.
+            let judged = items.as_ref().map_or(adopted, |items| {
+                items.iter().any(|item| {
+                    item["key"]
+                        .as_str()
+                        .and_then(|full| full.split_once(':'))
+                        .is_some_and(|(_, id)| id == key)
+                        && !matches!(item["state"].as_str(), Some("done" | "cancelled"))
+                        && !points(item["done_criteria"].as_str().unwrap_or_default()).is_empty()
+                })
+            });
+            if judged {
+                report.refusals.push(format!(
+                    "{key}: name the item as project:ID, so its done points can be checked"
+                ));
+            } else {
+                report.warnings.push(format!(
+                    "{key}: not a project:ID key, so its done points are not checked"
+                ));
+            }
             continue;
         }
         let done = match &items {
@@ -472,9 +555,6 @@ pub fn check(root: &Path, base: &str, head: &str) -> Result<Report, String> {
 /// because every part would pay for the whole text.
 pub fn review_section(root: &Path, base: &str, head: &str, embed: bool) -> Result<String, String> {
     let until = Instant::now() + RANGE_TIMEOUT;
-    if !adopted(root, base, until)? && !adopted(root, head, until)? {
-        return Ok(String::new());
-    }
     let report = check(root, base, head)?;
     if !report.refusals.is_empty() {
         return Err(format!(
@@ -489,11 +569,13 @@ pub fn review_section(root: &Path, base: &str, head: &str, embed: bool) -> Resul
             "--name-only",
             "--no-renames",
             "--diff-filter=d",
+            "--no-relative",
             "-z",
             base,
             head,
             "--",
-            DIR,
+            // The caller may stand below the root.
+            &format!(":(top){DIR}"),
         ],
         until,
     )?;

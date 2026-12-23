@@ -3,6 +3,7 @@
 //! Comments and string literals define nothing, and a call is not a definition.
 
 use regex::Regex;
+use std::borrow::Cow;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Language {
@@ -93,25 +94,75 @@ fn skipped(chars: &[char], at: usize, language: Language) -> Option<usize> {
     }
 }
 
-/// The source with comments and literals blanked; line breaks and indentation stay.
+/// The heredoc that starts at `at`: its delimiter and whether tabs are stripped.
+fn heredoc(chars: &[char], at: usize, line: &str) -> Option<(String, bool)> {
+    // `<<<` passes a string, and `<<` inside `((` shifts.
+    if !chars[at..].starts_with(&['<', '<'])
+        || chars.get(at + 2) == Some(&'<')
+        || (at > 0 && chars[at - 1] == '<')
+        || line.matches("((").count() > line.matches("))").count()
+    {
+        return None;
+    }
+    let stripped = chars.get(at + 2) == Some(&'-');
+    let word: String = chars[at + 2 + usize::from(stripped)..]
+        .iter()
+        .skip_while(|&&c| c == ' ' || c == '\t')
+        .skip_while(|&&c| matches!(c, '\'' | '"' | '\\'))
+        .take_while(|&&c| c.is_alphanumeric() || c == '_' || c == '-')
+        .collect();
+    let named = word.starts_with(|c: char| c.is_alphabetic() || c == '_');
+    named.then_some((word, stripped))
+}
+
+/// The position after the line that ends the heredoc whose body starts at `at`.
+fn heredoc_end(chars: &[char], mut at: usize, delimiter: &str, stripped: bool) -> usize {
+    while at < chars.len() {
+        let length = chars[at..].iter().position(|&c| c == '\n');
+        let next = length.map_or(chars.len(), |length| at + length + 1);
+        let line: String = chars[at..next].iter().collect();
+        let mut line = line.trim_end_matches('\n');
+        if stripped {
+            line = line.trim_start_matches('\t');
+        }
+        at = next;
+        if line == delimiter {
+            break;
+        }
+    }
+    at
+}
+
+/// The source with comments, literals and heredocs blanked; line breaks and indentation stay.
 fn code_only(text: &str, language: Language) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut code = String::with_capacity(text.len());
+    let mut pending = Vec::new();
     let mut at = 0;
+    let blank = |code: &mut String, part: &[char]| {
+        code.extend(part.iter().map(|&c| if c == '\n' { '\n' } else { ' ' }));
+    };
     while at < chars.len() {
         match skipped(&chars, at, language) {
             Some(end) => {
                 let end = end.min(chars.len()).max(at + 1);
-                code.extend(
-                    chars[at..end]
-                        .iter()
-                        .map(|&c| if c == '\n' { '\n' } else { ' ' }),
-                );
+                blank(&mut code, &chars[at..end]);
                 at = end;
             }
             None => {
+                if language == Language::Shell {
+                    let line = &code[code.rfind('\n').map_or(0, |end| end + 1)..];
+                    pending.extend(heredoc(&chars, at, line));
+                }
                 code.push(chars[at]);
                 at += 1;
+                if chars[at - 1] == '\n' {
+                    for (delimiter, stripped) in pending.drain(..) {
+                        let end = heredoc_end(&chars, at, &delimiter, stripped);
+                        blank(&mut code, &chars[at..end]);
+                        at = end;
+                    }
+                }
             }
         }
     }
@@ -145,32 +196,138 @@ fn indented(body: &str, header: usize) -> &str {
     &body[..end]
 }
 
+/// The block with everything below its own level blanked; byte offsets stay.
+fn direct(body: &str, language: Language) -> String {
+    let mut own = String::with_capacity(body.len());
+    let blank = |own: &mut String, c: char| match c {
+        '\n' => own.push('\n'),
+        _ => own.extend(std::iter::repeat_n(' ', c.len_utf8())),
+    };
+    if language == Language::Python {
+        let indent = |line: &str| line.len() - line.trim_start_matches([' ', '\t']).len();
+        let level = body
+            .lines()
+            .find(|line| !line.trim().is_empty())
+            .map_or(0, indent);
+        for line in body.split_inclusive('\n') {
+            if indent(line) > level {
+                line.chars().for_each(|c| blank(&mut own, c));
+            } else {
+                own.push_str(line);
+            }
+        }
+        return own;
+    }
+    let mut depth = 0_usize;
+    for c in body.chars() {
+        if c == '}' {
+            depth = depth.saturating_sub(1);
+        }
+        if depth == 0 {
+            own.push(c);
+        } else {
+            blank(&mut own, c);
+        }
+        if c == '{' {
+            depth += 1;
+        }
+    }
+    own
+}
+
+/// The name of the type that an `impl` header implements: not its trait, generics or bounds.
+fn self_type(header: &str) -> &str {
+    let mut rest = header.trim_start();
+    if rest.starts_with('<') {
+        let (mut depth, mut before) = (0_usize, ' ');
+        for (at, c) in rest.char_indices() {
+            match c {
+                '<' => depth += 1,
+                // The `>` of `->` closes nothing.
+                '>' if before != '-' => depth -= 1,
+                _ => {}
+            }
+            before = c;
+            if depth == 0 {
+                rest = &rest[at + 1..];
+                break;
+            }
+        }
+    }
+    let words: Vec<&str> = rest.split_whitespace().collect();
+    let end = words
+        .iter()
+        .position(|&word| word == "where")
+        .unwrap_or(words.len());
+    let start = words[..end]
+        .iter()
+        .position(|&word| word == "for")
+        .map_or(0, |at| at + 1);
+    let named = words[start..end]
+        .iter()
+        .map(|word| word.trim_start_matches('&'))
+        .find(|word| !word.starts_with('\'') && !matches!(*word, "" | "mut" | "dyn"))
+        .unwrap_or_default();
+    let path = named.split(['<', '(']).next().unwrap_or_default();
+    path.rsplit("::").next().unwrap_or_default()
+}
+
 /// The bodies of the modules, implementations or classes of this name inside `scope`.
-fn scopes<'a>(scope: &'a str, name: &str, language: Language) -> Vec<&'a str> {
-    let name = regex::escape(name);
+///
+/// `own` looks only at the block's own level, not at what nested blocks hold.
+fn scopes<'a>(scope: &'a str, name: &str, language: Language, own: bool) -> Vec<&'a str> {
+    let escaped = regex::escape(name);
     let pattern = match language {
-        Language::Rust => format!(
-            r"\b(?:mod|trait)\s+{name}\b[^{{}};]*\{{|\bimpl\b[^{{}};]*\b{name}\b[^{{}};]*\{{"
-        ),
-        Language::Python => format!(r"(?m)^([ \t]*)class\s+{name}\b[^\n]*\n"),
+        Language::Rust => {
+            format!(r"\b(?:mod|trait)\s+{escaped}\b[^{{}};]*\{{|\bimpl\b(?P<header>[^{{}};]*)\{{")
+        }
+        Language::Python => format!(r"(?m)^([ \t]*)class\s+{escaped}\b[^\n]*\n"),
         _ => return Vec::new(),
     };
     let Ok(header) = Regex::new(&pattern) else {
         return Vec::new();
     };
+    let view = if own {
+        Cow::Owned(direct(scope, language))
+    } else {
+        Cow::Borrowed(scope)
+    };
     header
-        .captures_iter(scope)
+        .captures_iter(&view)
         .filter_map(|found| {
+            if found
+                .name("header")
+                .is_some_and(|header| self_type(header.as_str()) != name)
+            {
+                return None;
+            }
             let body = &scope[found.get(0)?.end()..];
-            Some(match found.get(1) {
-                Some(indent) => indented(body, indent.len()),
-                None => braced(body),
+            Some(match language {
+                Language::Python => indented(body, found.get(1)?.len()),
+                _ => braced(body),
             })
         })
         .collect()
 }
 
+/// Whether a signature ends in a body and not in `;`.
+fn has_body(signature: &str) -> bool {
+    let mut depth = 0_usize;
+    for c in signature.chars() {
+        match c {
+            '(' | '[' => depth += 1,
+            ')' | ']' => depth = depth.saturating_sub(1),
+            '{' if depth == 0 => return true,
+            ';' if depth == 0 => return false,
+            _ => {}
+        }
+    }
+    false
+}
+
 /// Whether the file defines `names`: any modules or classes, then the test or function.
+///
+/// Each name after the first is defined directly in the one before it.
 pub(super) fn defines(path: &str, text: &str, names: &[&str]) -> bool {
     let language = language(path);
     let code = code_only(text, language);
@@ -178,10 +335,10 @@ pub(super) fn defines(path: &str, text: &str, names: &[&str]) -> bool {
         return false;
     };
     let mut found = vec![code.as_str()];
-    for qualifier in qualifiers {
+    for (index, qualifier) in qualifiers.iter().enumerate() {
         found = found
             .into_iter()
-            .flat_map(|scope| scopes(scope, qualifier, language))
+            .flat_map(|scope| scopes(scope, qualifier, language, index > 0))
             .collect();
     }
     if name.is_empty() {
@@ -190,14 +347,26 @@ pub(super) fn defines(path: &str, text: &str, names: &[&str]) -> bool {
     let name = regex::escape(name);
     let pattern = match language {
         Language::Rust => format!(r"\bfn\s+{name}\s*[<(]"),
-        Language::Python => format!(r"(?m)^[ \t]*(?:async[ \t]+)?(?:def|class)[ \t]+{name}\b"),
+        Language::Python => format!(r"(?m)^[ \t]*(?:async[ \t]+)?def[ \t]+{name}\b"),
         Language::Shell => {
-            format!(r"(?m)^[ \t]*(?:function[ \t]+{name}\b|{name}[ \t]*\([ \t]*\)\s*\{{)")
+            format!(r"(?m)^[ \t]*(?:function[ \t]+{name}\b|{name}[ \t]*\([ \t]*\)\s*[({{])")
         }
-        Language::Other => format!(r"\b(?:fn|def|class|function)\s+{name}\b"),
+        Language::Other => format!(r"\b(?:fn|def|function)\s+{name}\b"),
     };
-    Regex::new(&pattern)
-        .is_ok_and(|definition| found.iter().any(|scope| definition.is_match(scope)))
+    let Ok(definition) = Regex::new(&pattern) else {
+        return false;
+    };
+    found.into_iter().any(|scope| {
+        let scope = if qualifiers.is_empty() {
+            Cow::Borrowed(scope)
+        } else {
+            Cow::Owned(direct(scope, language))
+        };
+        definition.find_iter(&scope).any(|found| {
+            // A required trait method has a signature and no body.
+            language != Language::Rust || has_body(&scope[found.end() - 1..])
+        })
+    })
 }
 
 #[cfg(test)]
@@ -233,5 +402,31 @@ mod tests {
         let python = "class A:\n    def inside(self):\n        pass\n\ndef outside(): pass\n";
         assert!(found("a.py", python, "A::inside"));
         assert!(!found("a.py", python, "A::outside"));
+    }
+
+    #[test]
+    fn an_impl_is_named_by_its_type_and_a_qualifier_holds_the_definition_directly() {
+        let rust = "impl<F: Fn() -> u8> From<Fault> for String where F: Copy { fn from() {} }\n\
+                    mod outer { mod inner { fn check() {} } }\n";
+        assert!(found("a.rs", rust, "String::from"));
+        assert!(!found("a.rs", rust, "Fault::from") && !found("a.rs", rust, "From::from"));
+        assert!(found("a.rs", rust, "outer::inner::check"));
+        assert!(!found("a.rs", rust, "outer::check"));
+        let python =
+            "class A:\n    class B:\n        def deep(self): pass\n    def own(self): pass\n";
+        assert!(found("a.py", python, "A::own") && found("a.py", python, "A::B::deep"));
+        assert!(!found("a.py", python, "A::deep"));
+    }
+
+    #[test]
+    fn a_name_without_a_body_of_its_own_is_no_test_or_function() {
+        let rust = "trait Step { fn find(&self) -> [u8; 4]; fn with(a: [u8; 2]) {} }\n";
+        assert!(found("a.rs", rust, "Step::with"));
+        assert!(!found("a.rs", rust, "Step::find") && !found("a.rs", rust, "find"));
+        assert!(!found("a.py", "class E2E:\n    pass\n", "E2E"));
+        let shell =
+            "cat <<-'END'\nfake() {\n\tEND\necho $((1<<shift)) <<<word\nreal() ( : )\nalso() {\n}\n";
+        assert!(!found("a.sh", shell, "fake"));
+        assert!(found("a.sh", shell, "real") && found("a.sh", shell, "also"));
     }
 }

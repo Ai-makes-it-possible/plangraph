@@ -403,18 +403,27 @@ word, marked `missing`. A point is one sentence or one part between semicolons, 
 and code spans; a full stop ends a sentence unless a lower-case letter follows. Each point is:
 
 - `proved`: the proof is `path::test_or_function`, optionally with modules or classes
-  (`path::module::test`). The head must define it; a comment, a string or a call does not count.
+  (`path::module::test`). The head must define it; a comment, a string, a here-document or a call
+  does not count. The first qualifier may sit anywhere in the file; each further name is defined
+  directly in the one before. An `impl` is named by its type, not by its trait or bounds. A Rust
+  function needs a body, and a Python class is not a test or function.
 - `live`: the proof is the one fact to read after the rollout. Only points of the `Live:` clause
-  and the points after its start may be `live`.
+  and the points after its start may be `live`. As at Keeper, the clause is a `Live:` that starts
+  the text, a line or a sentence (after `.`, `!`, `?` or `;`).
 - `missing`.
 
 `pg-policy --done-proofs BASE HEAD` refuses `Plan-Item` when the file is absent, a point has no
 entry or is `missing`, a proof does not hold, or an entry no longer matches the done text. Each
 refusal names the item and the point. The item then lands with `Plan-Item-Part`, which needs no
 file. The commit gate runs the same check through `--plan-item-trailers`, and so does the local
-new-code policy. Both review routes run it before any seat: a refused range gets no review. They
-put the proofs of the range's items into the reviewer's question, and a split review names the
-files only.
+new-code policy. Both review routes run it on every range before any seat: a refused range gets no
+review. They put the proofs of the range's items into the reviewer's question, and a split review
+names the files only.
+
+The claims are the trailers as Keeper reads them: every trailing paragraph of `Key: value` lines,
+not only the last. The check runs from any folder of the checkout. A bare `Plan-Item: <ID>` is
+refused when the ID belongs to an open item with a done text in the snapshot, or, without a
+snapshot, in a repository that holds `done.d/`: name the item `project:ID`.
 
 The done text comes from the Keeper snapshot that `PLANGRAPH_KEEPER_SNAPSHOT` names, else from
 the published `~/.local/share/plangraph/plan.snapshot.json`; no network is used. With a snapshot,

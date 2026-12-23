@@ -1,11 +1,11 @@
 //! Read trees from the pinned repository and share exact immutable tree comparisons.
 use super::topology::check;
 use gix::ObjectId;
+use pg_worker_core::done_proofs::trailer_values;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     path::Path,
     rc::Rc,
-    sync::LazyLock,
     time::Instant,
 };
 
@@ -278,43 +278,4 @@ fn leaf(before: Option<Entry>, after: Option<Entry>) -> Option<char> {
         }
         _ => None,
     }
-}
-
-/// Decode trailing trailer paragraphs, preserving continued values as a single trailer.
-pub(in crate::keeper_policy) fn trailer_values(message: &str, label: &str) -> Vec<String> {
-    static PARAGRAPH: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"\n[ \t]*\n").unwrap());
-    static TRAILER: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"^[A-Za-z0-9][A-Za-z0-9-]*:[ \t]*\S").unwrap());
-    let paragraphs: Vec<_> = PARAGRAPH.split(message.trim_matches('\n')).collect();
-    let mut values = Vec::new();
-    for paragraph in paragraphs.iter().skip(1).rev() {
-        if paragraph.is_empty()
-            || !paragraph
-                .lines()
-                .enumerate()
-                .all(|(i, line)| TRAILER.is_match(line) || (i > 0 && line.starts_with([' ', '\t'])))
-        {
-            break;
-        }
-        let mut matched = false;
-        for line in paragraph.lines() {
-            if line.starts_with([' ', '\t']) {
-                if matched {
-                    if let Some(value) = values.last_mut() {
-                        let value: &mut String = value;
-                        value.push(' ');
-                        value.push_str(line.trim());
-                    }
-                }
-            } else {
-                let (key, value) = line.split_once(':').expect("validated trailer");
-                matched = key.eq_ignore_ascii_case(label);
-                if matched {
-                    values.push(value.trim().to_owned());
-                }
-            }
-        }
-    }
-    values
 }

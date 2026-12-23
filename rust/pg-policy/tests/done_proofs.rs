@@ -55,14 +55,17 @@ impl Fixture {
 
     /// Commit the proof file, when given, with the named trailer.
     fn commit(&self, proofs: Option<&str>, trailer: &str, date: &str) {
+        self.commit_message(proofs, &format!("work\n\n{trailer}: demo:ITEM"), date);
+    }
+
+    fn commit_message(&self, proofs: Option<&str>, message: &str, date: &str) {
         let repo = self.dir.path();
         if let Some(proofs) = proofs {
             std::fs::create_dir_all(repo.join("done.d/demo")).unwrap();
             std::fs::write(repo.join("done.d/demo/ITEM.toml"), proofs).unwrap();
             git(repo, date, &["add", "done.d/demo/ITEM.toml"]);
         }
-        let message = format!("work\n\n{trailer}: demo:ITEM");
-        git(repo, date, &["commit", "--allow-empty", "-qm", &message]);
+        git(repo, date, &["commit", "--allow-empty", "-qm", message]);
     }
 
     fn command(&self) -> Command {
@@ -153,6 +156,8 @@ fn a_path_or_test_that_does_not_exist_is_refused() {
         ("absent.rs::refuses", "absent.rs"),
         ("check.rs::accepts", "accepts"),
         ("check.rs", "check.rs"),
+        ("::refuses", "does not name a file"),
+        ("./check.rs::refuses", "does not name a file"),
     ] {
         let fixture = Fixture::new();
         let proofs = complete().replacen("check.rs::refuses", proof, 1);
@@ -317,4 +322,71 @@ fn an_absent_file_names_every_point_and_a_broken_snapshot_is_an_error() {
     let text = String::from_utf8_lossy(&result.stdout);
     assert!(!result.status.success(), "{result:?}");
     assert!(text.contains("missing items array"), "{result:?}");
+}
+
+#[test]
+fn the_check_reads_the_whole_repository_from_a_folder_below_it() {
+    for (proofs, passes) in [(Some(complete()), true), (None, false)] {
+        let fixture = Fixture::new();
+        fixture.commit(proofs.as_deref(), "Plan-Item", AFTER);
+        let below = fixture.dir.path().join("tools");
+        let result = fixture
+            .command()
+            .current_dir(below)
+            .args(["--done-proofs", &fixture.base, "HEAD"])
+            .output()
+            .unwrap();
+        assert_eq!(result.status.success(), passes, "{result:?}");
+    }
+}
+
+#[test]
+fn a_claim_is_read_where_keeper_reads_it() {
+    // An earlier trailer paragraph still closes the item at Keeper.
+    let fixture = Fixture::new();
+    fixture.commit_message(
+        None,
+        "work\n\nPlan-Item: demo:ITEM\n\nCo-Authored-By: Fixture <fixture@example.invalid>",
+        AFTER,
+    );
+    fixture.refused(&["done.d/demo/ITEM.toml"]);
+
+    // So does the ID without its project.
+    let fixture = Fixture::new();
+    fixture.commit_message(Some(&complete()), "work\n\nPlan-Item: ITEM", AFTER);
+    let result = fixture.check();
+    let text = String::from_utf8_lossy(&result.stdout);
+    assert!(!result.status.success(), "{result:?}");
+    assert!(text.contains("project:ID"), "{text}");
+}
+
+#[test]
+fn only_the_live_clause_may_wait_and_a_point_needs_a_text() {
+    let fixture = Fixture::new();
+    let done = "the tag Live: is printed\nLive: ten merges stay clean";
+    let snapshot =
+        serde_json::json!({"items":[{"key":"demo:ITEM","state":"open","done_criteria":done}]});
+    std::fs::write(
+        fixture.dir.path().join("snapshot.json"),
+        snapshot.to_string(),
+    )
+    .unwrap();
+    let live = |text: &str| {
+        format!("[[point]]\ntext = \"{text}\"\nstate = \"live\"\nproof = \"one fact\"\n")
+    };
+    let proofs = format!(
+        "item = \"demo:ITEM\"\n{}{}",
+        live("the tag Live: is printed"),
+        live("Live: ten merges stay clean")
+    );
+    fixture.commit(Some(&proofs), "Plan-Item", AFTER);
+    let result = fixture.check();
+    let text = String::from_utf8_lossy(&result.stdout);
+    assert!(!result.status.success(), "{result:?}");
+    assert_eq!(text.matches("Live clause").count(), 1, "{text}");
+
+    let fixture = Fixture::new();
+    let blank = "item = \"demo:ITEM\"\n[[point]]\ntext = \" \"\nstate = \"proved\"\nproof = \"check.rs::refuses\"\n";
+    fixture.commit(Some(blank), "Plan-Item", AFTER);
+    fixture.refused(&["has no `text`"]);
 }
