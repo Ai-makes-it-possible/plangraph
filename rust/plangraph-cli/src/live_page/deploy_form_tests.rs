@@ -1,6 +1,6 @@
 //! The deploy files these tests read keep a simple form, so that the readers can stay simple:
-//! no line ends with a backslash, a quoted string ends on its line, and an `Environment=` line
-//! holds one assignment.
+//! no line ends with a backslash, a quoted string systemd or nginx would read ends on its line,
+//! and an `Environment=` line holds one assignment. No environment line of a unit is empty.
 use super::QUOTES;
 
 /// Each deploy file by its path below `deploy/`.
@@ -60,21 +60,27 @@ pub(super) fn scan(line: &str, nginx: bool) -> (&str, bool) {
 /// Every line of a deploy file that breaks the simple form, as `path:line: what`.
 fn form_faults(path: &str, text: &str) -> Vec<String> {
     let nginx = path.starts_with("nginx/");
+    let unit = !nginx && !path.ends_with(".env.example");
     let mut faults = Vec::new();
     for (number, line) in text.lines().enumerate() {
         let mut fault = |what: &str| faults.push(format!("{path}:{}: {what}", number + 1));
         if line.trim_end().ends_with('\\') {
             fault("ends with a backslash");
         }
-        if scan(line, nginx).1 {
+        let (key, value) = line
+            .split_once('=')
+            .map_or(("", ""), |(key, value)| (key.trim(), value));
+        let listed = matches!(key, "Environment" | "EnvironmentFile");
+        // In a unit systemd splits only these values into words; an env file is unquoted throughout.
+        if (!unit || listed || key.starts_with("Exec")) && scan(line, nginx).1 {
             fault("a quoted string does not end on its line");
         }
-        let environment = line
-            .split_once('=')
-            .filter(|(key, _)| !nginx && key.trim() == "Environment");
+        if !nginx && listed && value.trim().is_empty() {
+            fault("empty, which clears the assignments before it");
+        }
         // `shlex` would end the value at a `#`, which systemd reads as part of it.
-        let assignments = environment.and_then(|(_, value)| shlex::split(&value.replace('#', "_")));
-        if assignments.is_some_and(|found| found.len() > 1) {
+        let assignments = shlex::split(&value.replace('#', "_"));
+        if !nginx && key == "Environment" && assignments.is_some_and(|found| found.len() > 1) {
             fault("more than one assignment in one Environment= line");
         }
     }
@@ -113,6 +119,8 @@ fn a_line_that_ends_with_a_backslash_is_refused() {
 #[test]
 fn a_quoted_string_that_does_not_end_on_its_line_is_refused() {
     refused("systemd/x.service", "ExecStart=/bin/bash -c 'one", "quoted");
+    refused("systemd/x.conf", "Environment=\"A=1", "quoted");
+    refused("systemd/x.env.example", "PLANGRAPH_OUT=\"/o", "quoted");
     refused(
         "nginx/x.conf.example",
         "add_header X \"one # two;",
@@ -128,4 +136,17 @@ fn a_second_assignment_in_an_environment_line_is_refused() {
         "Environment = \"A=1\" # B=2",
         "assignment",
     );
+}
+
+/// systemd splits no words there, so an apostrophe is only a letter.
+#[test]
+fn an_apostrophe_in_a_description_is_no_open_quote() {
+    let unit = "[Unit]\nDescription=Publish the site's plan\n";
+    assert_eq!(form_faults("systemd/x.service", unit), [""; 0]);
+}
+
+#[test]
+fn an_empty_environment_line_is_refused() {
+    refused("systemd/x.conf", "Environment=", "empty");
+    refused("systemd/x.conf", "EnvironmentFile = ", "empty");
 }

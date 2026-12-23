@@ -46,9 +46,10 @@ const PROBE: &str = "/probe-old";
 /// The example with its served folder and password file moved below `root`.
 fn rewritten(example: &str, root: &str) -> String {
     // Quoted, because the scratch folder has a space in its path; an argument keeps quotes it has.
-    let bare = Regex::new(r"\s(/srv/plan|/etc/nginx/plan-page\.htpasswd)[^\s;]*").unwrap();
-    bare.replace_all(example, |path: &Captures| {
-        format!(" \"{}\"", path[0].trim_start())
+    let bare = Regex::new(r"(\s)((?:/srv/plan|/etc/nginx/plan-page\.htpasswd)[^\s;]*)").unwrap();
+    // The white space goes back as it was: a line break ends a comment.
+    bare.replace_all(example, |found: &Captures| {
+        format!("{}\"{}\"", &found[1], &found[2])
     })
     .replace("/srv/plan", &format!("{root}/plan"))
     .replace("/etc/nginx/plan-page.htpasswd", &format!("{root}/htpasswd"))
@@ -257,4 +258,10 @@ fn a_rewritten_path_is_quoted_once() {
     let shipped = "f /etc/nginx/plan-page.htpasswd;";
     let moved = ["/t t", "htpasswd"].join("/");
     assert_eq!(rewritten(shipped, "/t t"), format!("f \"{moved}\";"));
+    // A path at the start of a line stays there, so a comment above it takes nothing in.
+    let wrapped = "root # comment\n/srv/plan;\n";
+    assert_eq!(
+        rewritten(wrapped, "/t t"),
+        "root # comment\n\"/t t/plan\";\n"
+    );
 }
