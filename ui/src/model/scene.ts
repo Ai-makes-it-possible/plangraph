@@ -3,6 +3,7 @@ import { curve, spline } from "./curve"
 import { inside, type Point, type Rect } from "./geometry"
 import { layoutGraph, linkId, type Layout, type LayoutInput } from "./layout"
 import { columnsFor, pack } from "./pack"
+import { isFinished } from "./counts"
 import type { GroupNode, PhaseNode, Place, Tree } from "./tree"
 import { PEEK, READABLE_ZOOM } from "./view"
 
@@ -10,21 +11,27 @@ import { PEEK, READABLE_ZOOM } from "./view"
 export const GROUP_SIZE = { width: 296, height: 164 }
 export const PHASE_SIZE = { width: 232, height: 132 }
 /** Under its title bar (`head`) an open group leaves the same distance as at its sides. */
-export const AREA = { pad: 20, head: 72, header: 92, minWidth: 320 }
+export const AREA = { pad: 20, head: 80, header: 100, minWidth: 320 }
 /** A group of more phases is drawn in rows, and arrows only for the box that is picked. */
 export const ROWS_OVER = 40
 const GROUP_GAP = 64
+/** The box that stands for the finished phases of an open group. */
+export const FOLD = { height: 48, gap: 20 }
 
 export const groupBox = (group: string) => `g:${group}`
 export const phaseBox = (phase: string) => `p:${phase}`
+export const foldBox = (group: string) => `f:${group}`
 
 export interface Box {
   id: string
-  /** A closed group, an open group, or a phase inside one. */
-  kind: "group" | "area" | "phase"
+  /** A closed group, an open group, a phase inside one, or the box of its finished phases. */
+  kind: "group" | "area" | "phase" | "fold"
   rect: Rect
   group: GroupNode
   phase?: PhaseNode
+  /** Of a fold box: how many phases it stands for, and whether they are shown below it. */
+  finished?: number
+  unfolded?: boolean
 }
 
 export interface Link {
@@ -48,13 +55,15 @@ export interface Scene {
 /** Arrows from the box of a dependency to the box of the item that needs it. */
 function aggregate(tree: Tree, ends: (from: Place, to: Place) => [string, string] | null): Link[] {
   const links = new Map<string, Link>()
+  // A group that is not drawn has no box an arrow could start at.
+  const drawn = new Set(tree.groups.map((g) => g.id))
   for (const group of tree.groups) {
     for (const phase of group.phases) {
       for (const item of phase.items) {
         const to = tree.place.get(item.key)!
         for (const dep of new Set(item.dependsOn)) {
           const from = tree.place.get(dep)
-          const pair = from && ends(from, to)
+          const pair = from && drawn.has(from.group) && ends(from, to)
           if (!pair) continue
           const id = linkId(...pair)
           const link = links.get(id)
@@ -69,34 +78,69 @@ function aggregate(tree: Tree, ends: (from: Place, to: Place) => [string, string
 
 const largeGroups = (tree: Tree) => tree.groups.filter((g) => g.phases.length > ROWS_OVER)
 
-/** The phases of the large groups; no way around so many boxes is worked out for their arrows. */
-const crowdedPhases = (tree: Tree) => new Set(largeGroups(tree).flatMap((g) => g.phases.map((p) => phaseBox(p.name))))
+/** The boxes inside large groups; no way around so many boxes is worked out for their arrows. */
+const crowdedPhases = (tree: Tree) => new Set(largeGroups(tree).flatMap((g) => [foldBox(g.id), ...g.phases.map((p) => phaseBox(p.name))]))
+
+/** The box of a place inside an open group: its phase, or the one that stands for it. */
+function innerBoxes(tree: Tree, unfolded: Set<string>) {
+  const hidden = new Set(
+    tree.groups.filter((g) => !unfolded.has(g.id)).flatMap((g) => g.phases.filter((p) => isFinished(p.counts)).map((p) => p.name)),
+  )
+  return (place: Place) => (hidden.has(place.phase) ? foldBox(place.group) : phaseBox(place.phase))
+}
 
 /**
  * One arrow per direction between groups, and the arrows within each open group; within a large one
  * only when all are asked for, and then plain.
  */
-export function restLinks(tree: Tree, open: Set<string>, all = false): Link[] {
+export function restLinks(tree: Tree, open: Set<string>, all = false, unfolded = new Set<string>()): Link[] {
   const ids = new Set(largeGroups(tree).map((g) => g.id))
   const crowded = crowdedPhases(tree)
+  const inner = innerBoxes(tree, unfolded)
   const links = aggregate(tree, (from, to) => {
     if (from.group !== to.group) return [groupBox(from.group), groupBox(to.group)]
-    if (!open.has(from.group) || (!all && ids.has(from.group)) || from.phase === to.phase) return null
-    return [phaseBox(from.phase), phaseBox(to.phase)]
+    if (!open.has(from.group) || (!all && ids.has(from.group)) || inner(from) === inner(to)) return null
+    return [inner(from), inner(to)]
   })
   return links.map((link) => (crowded.has(link.source) ? { ...link, plain: true } : link))
 }
 
 /** All arrows of one box; those into a closed group are one. */
-export function linksOf(tree: Tree, open: Set<string>, box: string): Link[] {
+export function linksOf(tree: Tree, open: Set<string>, box: string, unfolded = new Set<string>()): Link[] {
   if (box.startsWith("g:")) return restLinks(tree, open).filter((l) => l.source === box || l.target === box)
-  const boxOf = (place: Place) => (open.has(place.group) ? phaseBox(place.phase) : groupBox(place.group))
+  const inner = innerBoxes(tree, unfolded)
+  const boxOf = (place: Place) => (open.has(place.group) ? inner(place) : groupBox(place.group))
   const crowded = crowdedPhases(tree)
   return aggregate(tree, (from, to) => {
     const source = boxOf(from)
     const target = boxOf(to)
     return source !== target && (source === box || target === box) ? [source, target] : null
   }).map((link) => (crowded.has(link.source) || crowded.has(link.target) ? { ...link, plain: true } : link))
+}
+
+/** What an open area holds: the layout of the unfinished phases and, below, the finished ones. */
+type Content = Layout & { fold?: { rect: Rect; finished: number; unfolded: boolean } }
+
+/** One box for the finished phases under the others; opened, they stand in rows below it. */
+function folded(laid: Layout, finished: PhaseNode[], unfolded: boolean, maxWidth: number): Content {
+  const top = laid.height ? laid.height + FOLD.gap : 0
+  const fold = { rect: { x: 0, y: top, width: 0, height: FOLD.height }, finished: finished.length, unfolded }
+  if (!unfolded) return { ...laid, height: top + FOLD.height, fold }
+  const step = { x: PHASE_SIZE.width + FOLD.gap, y: PHASE_SIZE.height + FOLD.gap }
+  const fits = Math.floor((Math.max(laid.width, maxWidth) + FOLD.gap) / step.x)
+  const columns = Math.max(1, Math.min(finished.length, fits, Math.max(4, Math.floor((laid.width + FOLD.gap) / step.x))))
+  const positions = new Map(laid.positions)
+  finished.forEach((phase, i) => {
+    positions.set(phaseBox(phase.name), { x: (i % columns) * step.x, y: top + FOLD.height + FOLD.gap + Math.floor(i / columns) * step.y })
+  })
+  const rows = Math.ceil(finished.length / columns)
+  return {
+    ...laid,
+    positions,
+    width: Math.max(laid.width, columns * step.x - FOLD.gap),
+    height: top + FOLD.height + rows * step.y,
+    fold,
+  }
 }
 
 export async function composeScene(
@@ -108,24 +152,28 @@ export async function composeScene(
   beside = 0,
   /** True once a newer picture is asked for; then no further layout is started. */
   obsolete: () => boolean = () => false,
+  /** The groups whose finished phases are shown. */
+  unfolded = new Set<string>(),
 ): Promise<Scene> {
-  const links = restLinks(tree, open)
+  const links = restLinks(tree, open, false, unfolded)
   // An open group leaves room beside it for a part of the next one, at a readable size.
   const maxWidth = (view.width - beside - PEEK - 40) / READABLE_ZOOM - GROUP_GAP - 2 * AREA.pad
-  const inner = new Map<string, Layout>()
+  const inner = new Map<string, Content>()
   for (const group of tree.groups) {
     if (!open.has(group.id)) continue
     if (obsolete()) throw new Error("a newer picture was asked for")
-    const ids = new Set(group.phases.map((p) => phaseBox(p.name)))
-    inner.set(
-      group.id,
-      await layout({
-        nodes: group.phases.map((p) => ({ id: phaseBox(p.name), ...PHASE_SIZE })),
-        edges: links.filter((l) => ids.has(l.source) && ids.has(l.target)).map(({ source, target }) => ({ source, target })),
-        aspect: view.width / Math.max(1, view.height),
-        maxWidth,
-      }),
-    )
+    const left = group.phases.filter((p) => !isFinished(p.counts))
+    const finished = group.phases.filter((p) => isFinished(p.counts))
+    const ids = new Set(left.map((p) => phaseBox(p.name)))
+    const laid = left.length
+      ? await layout({
+          nodes: left.map((p) => ({ id: phaseBox(p.name), ...PHASE_SIZE })),
+          edges: links.filter((l) => ids.has(l.source) && ids.has(l.target)).map(({ source, target }) => ({ source, target })),
+          aspect: view.width / Math.max(1, view.height),
+          maxWidth,
+        })
+      : { positions: new Map<string, Point>(), routes: new Map<string, Point[]>(), width: 0, height: 0 }
+    inner.set(group.id, finished.length ? folded(laid, finished, unfolded.has(group.id), maxWidth) : laid)
   }
   // In a narrow view an area is no wider than one phase needs.
   const minWidth = Math.max(PHASE_SIZE.width + 2 * AREA.pad, Math.min(AREA.minWidth, maxWidth + 2 * AREA.pad))
@@ -149,9 +197,13 @@ export async function composeScene(
     if (!content) return
     const origin = { x: at.x + AREA.pad, y: at.y + AREA.header }
     const shift = (p: Point) => ({ x: p.x + origin.x, y: p.y + origin.y })
+    if (content.fold) {
+      const { rect, finished, unfolded } = content.fold
+      boxes.push({ id: foldBox(group.id), kind: "fold", rect: { ...rect, ...shift(rect), width: size.width - 2 * AREA.pad }, group, finished, unfolded })
+    }
     for (const phase of group.phases) {
-      const position = content.positions.get(phaseBox(phase.name))!
-      boxes.push({ id: phaseBox(phase.name), kind: "phase", rect: { ...shift(position), ...PHASE_SIZE }, group, phase })
+      const position = content.positions.get(phaseBox(phase.name))
+      if (position) boxes.push({ id: phaseBox(phase.name), kind: "phase", rect: { ...shift(position), ...PHASE_SIZE }, group, phase })
     }
     for (const [id, points] of content.routes) routes.set(id, points.map(shift))
   })

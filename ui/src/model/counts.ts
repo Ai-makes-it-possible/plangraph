@@ -1,7 +1,12 @@
 import type { Item } from "@/data/plan"
 
+/** Every item that is not cancelled is done, running (in work), waiting or missing. */
 export interface Counts {
   open: number
+  /** Of the open ones: for another item or for the owner. */
+  waiting: number
+  /** The other open ones. */
+  missing: number
   running: number
   done: number
   /** Without cancelled items. */
@@ -33,18 +38,23 @@ const isReady = (item: Item) => isTask(item) && item.waitsOn === null && (item.s
  */
 export const waitsForOwner = (item: Item) => isOwners(item) && item.kind !== "decision" && (hasOptions(item) || isReady(item))
 
-export const noCounts = (): Counts => ({ open: 0, running: 0, done: 0, total: 0, needs: 0 })
+export const noCounts = (): Counts => ({ open: 0, waiting: 0, missing: 0, running: 0, done: 0, total: 0, needs: 0 })
 
 export function count(into: Counts, item: Item) {
   if (item.state === "cancelled") return
   into.total++
   if (waitsForOwner(item)) into.needs++
   if (item.state === "done") into.done++
+  else if (item.state !== "open") into.running++
   else {
-    if (item.state === "open") into.open++
-    else into.running++
+    into.open++
+    if (item.waitsOn !== null || isOwners(item)) into.waiting++
+    else into.missing++
   }
 }
+
+/** Every item of it is done; cancelled ones are not counted. */
+export const isFinished = ({ done, total }: Counts) => done === total
 
 /** Never 100 while something is left; null without items. */
 export function percentDone({ done, total }: Counts): number | null {

@@ -1,6 +1,6 @@
 import { percentDone, type Counts } from "@/model/counts"
 
-/** Share done as a bar; running items are the second part of it. */
+/** Share done as a bar; then what is in work, then what waits, and the missing rest stays empty. */
 export function Progress({ counts, label = "Share done", number = false }: { counts: Counts; label?: string; number?: boolean }) {
   const percent = percentDone(counts)
   const share = (n: number) => `${counts.total ? (n / counts.total) * 100 : 0}%`
@@ -16,6 +16,7 @@ export function Progress({ counts, label = "Share done", number = false }: { cou
       >
         <div className="bg-state-done" style={{ width: share(counts.done) }} />
         <div className="bg-state-claimed" style={{ width: share(counts.running) }} />
+        <div className="bg-muted-foreground/45" style={{ width: share(counts.waiting) }} />
       </div>
       {number && <span className="w-10 text-right text-sm tabular-nums">{percent === null ? "–" : `${percent}%`}</span>}
     </div>

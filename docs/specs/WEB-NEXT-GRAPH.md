@@ -10,13 +10,27 @@
 
 A project of `ui/` opens as logical groups that expand into phases and items, fast and readable on desktop and phone.
 
+The reader sees at once what was done and what is still missing, by group and not item by item.
+
 ## Decision sources
 
 The owner's choice of React and TypeScript below `ui/` (D-7467) and the item text of batch UI-4.
 
+The owner's words of 23 December, on the grouping (ITEMS-STAND-IN-LOGICAL-GROUPS, part 2): all projects show their items in logical groups, so that done and missing are seen fast.
+
+## Groups and counts
+
+- G1 `ui/src/model/counts.ts::count` puts every item that is not cancelled into one of four: **done**; **in work** (claimed or in review); **waiting** (open, and it depends on an unfinished item or is the owner's); **missing** (every other open item). The four add up to all items, for a phase, a group and the project.
+- G2 every group, every phase and the project show a bar with these four parts, missing as its empty rest, and the four counts with their words. The project's four counts are its legend.
+- G3 a project opens with its groups closed. A group opens to its phases, a phase to its items.
+- G4 the finished phases of an open group are one box, or on the phone one row, "N finished phases", that opens. A phase is finished when all its items are done. A phase that the address names opens it.
+- G5 a group whose phases are all finished stands after the others and is grey. The order of `groups.json` holds otherwise, and each group keeps its colour.
+- G6 items that no group holds are not drawn as a group. One line, "Not sorted yet: N", among the buttons of the project, opens them as one list; there is no line when N is 0. An address of such an item or phase opens that list.
+- G7 a phase without a title in `groups.json` shows the title of the item of its name. An entry for an item or a phase that the plan does not hold changes nothing.
+
 ## State and ownership
 
-The address owns project, open groups, phase, item and graph switch (`ui/src/lib/route.ts`). `groups.json` owns groups, phases, names, merged phases (`same_as`) and unsorted items; the page holds no list of them. A phase it does not name stands in "Not sorted yet". The switch for all links is kept in the browser. Laid out scenes are kept in memory.
+The address owns project, open groups, opened finished phases, phase, item and graph switch (`ui/src/lib/route.ts`). `groups.json` owns groups, phases, names, merged phases (`same_as`) and unsorted items; the page holds no list of them. A phase it does not name is counted and listed under "Not sorted yet". The switch for all links is kept in the browser. Laid out scenes are kept in memory.
 
 ## Call paths
 
@@ -28,7 +42,7 @@ The layered layout with its grid of unlinked boxes, the flow canvas and the item
 
 ## Tests
 
-`ui/src/model/graph.test.ts` (Vitest) and `ui/tests/graph.spec.ts` (Playwright, three sizes), tagged UI-FLOW-MODEL, L1, L2, L3, LAYOUT, NAV, TOGGLE, CONNECTIONS, RUNS, SCALE, TESTS.
+`ui/src/model/graph.test.ts` (Vitest) and `ui/tests/graph.spec.ts` (Playwright, three sizes), tagged UI-FLOW-MODEL, L1, L2, L3, LAYOUT, NAV, TOGGLE, CONNECTIONS, RUNS, SCALE, TESTS. G1 to G7: `ui/src/model/sorted.test.ts` and `ui/tests/sorted.spec.ts`, also with 14 groups, 100 phases and 3,000 items.
 
 ## Non-goals
 
@@ -36,6 +50,6 @@ Editing the plan; arrows to other projects in the graph (the item details show t
 
 ## Acceptance
 
-First view shows groups only and no arrow until a box is pointed at, focused or the switch is on, then one per direction; no arrow runs over another box; an item waits for the owner only when unfinished and no decision; after a click the opened group is readable and a neighbour shows; groups open in place and close by name, Close all and Escape; at most 150 items drawn with the hidden count; search jumps; no overlap; scripts at most 700 kB compressed; with a failing worker a reason and a plain list.
+First view shows groups only and no arrow until a box is pointed at, focused or the switch is on, then one per direction; no arrow runs over another box; an item waits for the owner only when unfinished and no decision; after a click the opened group is readable and a neighbour shows; groups open in place and close by name, Close all and Escape; at most 150 items drawn with the hidden count; search jumps; G1 to G7, by keyboard, at 390 px, in light and dark; no overlap; scripts at most 700 kB compressed; with a failing worker a reason and a plain list.
 
 Written by the implementer together with the change; no separate design review ran.

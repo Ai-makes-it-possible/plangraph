@@ -42,11 +42,14 @@ function pathOf(route: Route, groups: GroupsFile, items: Item[]): Crumb[] {
     const { project, phase, item } = route
     path.push({ label: projectName(groups, project), project, route: projectRoute(project) })
     const group = phase !== null ? (groups.phases.get(phaseKey(project, phase)) ?? OTHER) : route.open.length === 1 ? route.open[0]! : null
-    if (group !== null) {
-      const label = group === OTHER ? OTHER_NAME : (groups.groups.find((g) => g.id === group)?.name ?? OTHER_NAME)
+    // What no group holds is one list: it has no phase of its own to name.
+    if (group === OTHER) {
+      path.push({ label: OTHER_NAME, route: projectRoute(project, { open: [OTHER] }) })
+    } else if (group !== null) {
+      const label = groups.groups.find((g) => g.id === group)?.name ?? OTHER_NAME
       path.push({ label, route: projectRoute(project, { open: [group] }) })
     }
-    if (phase !== null) {
+    if (phase !== null && group !== OTHER) {
       const { title, full } = phaseTitle(groups, project, phase, items.find((i) => i.project === project && i.id === phase)?.title)
       const label = phaseLabel(phase)
       const names = title ? { label: title, key: label, tooltip: full ?? title } : { label }

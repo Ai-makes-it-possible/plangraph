@@ -1,0 +1,143 @@
+import { describe, expect, test } from "vitest"
+import ELK from "elkjs/lib/elk.bundled.js"
+import { readGroups } from "@/data/groups"
+import { readPlan } from "@/data/plan"
+import { hrefOf, parseHash, projectRoute } from "@/lib/route"
+import type { Rect } from "./geometry"
+import { layoutGraph } from "./layout"
+import { composeScene, linksOf, restLinks } from "./scene"
+import { buildTree, OTHER } from "./tree"
+
+const item = (id: string, state: string, track: string | null, deps: string[] = [], extra = {}) => ({
+  project: "alpha",
+  id,
+  key: `alpha:${id}`,
+  title: `Title of ${id}`,
+  state,
+  track,
+  depends_on: deps.map((d) => `alpha:${d}`),
+  ...extra,
+})
+const read = (items: unknown[]) => readPlan({ items }).items
+const grouped = (groups: string[], phases: Record<string, string>, extra = {}) =>
+  readGroups({
+    schema: 1,
+    groups: groups.map((id, order) => ({ id, name: id, order })),
+    phases: Object.entries(phases).map(([phase, group]) => ({ project: "alpha", phase, group })),
+    ...extra,
+  })
+
+const items = read([
+  item("OLD-1", "done", "OLD"),
+  item("S1", "done", "STORE"),
+  item("S2", "open", "STORE", ["S1"]),
+  item("S3", "claimed", "STORE"),
+  item("S4", "in_review", "STORE"),
+  item("S5", "open", "STORE", ["S2"]),
+  item("S6", "open", "STORE", [], { waits_on_operator: true }),
+  item("RULE-1", "open", "STORE", [], { kind: "decision", waits_on_operator: true }),
+  item("S8", "cancelled", "STORE"),
+  item("MADE", "done", "MADE"),
+  item("NEXT", "open", "NEXT", ["MADE"]),
+  item("LAST", "done", "LAST"),
+  item("LOOSE", "open", "LOOSE"),
+])
+const file = grouped(["old", "data"], { OLD: "old", STORE: "data", MADE: "data", NEXT: "data", LAST: "data" })
+const tree = buildTree(items, "alpha", file)
+const elk = new ELK()
+const layout = (input: Parameters<typeof layoutGraph>[1]) => layoutGraph((g) => elk.layout(g), input)
+const view = { width: 1400, height: 800 }
+const none = new Set<string>()
+const data = new Set(["data"])
+const scene = (unfolded: Set<string>) => composeScene(tree, data, view, layout, 0, () => false, unfolded)
+
+const overlaps = (a: Rect, b: Rect) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+const within = (a: Rect, b: Rect) => a.x >= b.x && a.y >= b.y && a.x + a.width <= b.x + b.width && a.y + a.height <= b.y + b.height
+
+describe("G1: four counts that add up", () => {
+  test("done, in work, waiting for an item or the owner, and missing", () => {
+    const phase = tree.groups.find((g) => g.id === "data")!.phases.find((p) => p.name === "STORE")!
+    expect(phase.counts).toMatchObject({ done: 1, running: 2, waiting: 2, missing: 2, total: 7 })
+  })
+
+  test("groups and the unsorted add up to the project, without cancelled items", () => {
+    const sum = (key: "done" | "running" | "waiting" | "missing" | "total") => tree.groups.reduce((n, g) => n + g.counts[key], 0)
+    for (const key of ["done", "running", "waiting", "missing", "total"] as const) expect(tree.counts[key]).toBe(sum(key))
+    expect(tree.counts.total).toBe(items.length - 1)
+    expect(tree.counts.done + tree.counts.running + tree.counts.waiting + tree.counts.missing).toBe(tree.counts.total)
+  })
+})
+
+describe("G5: finished groups stand last", () => {
+  test("after the others and grey, the unsorted still behind them; the rest keep order and colour", () => {
+    expect(tree.groups.map((g) => [g.id, g.hue])).toEqual([["data", 1], ["old", -1], [OTHER, -1]])
+  })
+})
+
+describe("G7: names, and entries for what is not there", () => {
+  test("a phase without a title takes the title of its item, and stray entries change nothing", () => {
+    const list = read([item("STORE", "open", "STORE"), item("STORE-1", "open", "STORE")])
+    const stray = grouped(["data", "empty"], { STORE: "data", GONE: "empty" }, { items: [{ key: "alpha:NOT-THERE", phase: "STORE", shown: "not-sorted-yet" }] })
+    const made = buildTree(list, "alpha", stray)
+    expect(made.groups.map((g) => g.id)).toEqual(["data"])
+    expect(made.groups[0]!.phases).toMatchObject([{ name: "STORE", title: "Title of STORE", counts: { total: 2 } }])
+    expect(stray.unreadable).toBe(0)
+  })
+})
+
+describe("G4: finished phases are one box", () => {
+  test("only unfinished phases are drawn beside the box, which opens the others below it", async () => {
+    const closed = await scene(none)
+    expect(closed.boxes.filter((b) => b.kind === "phase").map((b) => b.id).sort()).toEqual(["p:NEXT", "p:STORE"])
+    expect(closed.boxes.find((b) => b.kind === "fold")).toMatchObject({ id: "f:data", finished: 2, unfolded: false })
+    const open = await scene(data)
+    const phases = open.boxes.filter((b) => b.kind === "phase")
+    expect(phases.map((b) => b.id).sort()).toEqual(["p:LAST", "p:MADE", "p:NEXT", "p:STORE"])
+    const fold = open.boxes.find((b) => b.kind === "fold")!
+    const area = open.boxes.find((b) => b.id === "g:data")!
+    for (const box of [fold, ...phases]) expect(within(box.rect, area.rect)).toBe(true)
+    for (const phase of phases) {
+      if (["p:MADE", "p:LAST"].includes(phase.id)) expect(phase.rect.y).toBeGreaterThanOrEqual(fold.rect.y + fold.rect.height)
+      else expect(phase.rect.y + phase.rect.height).toBeLessThanOrEqual(fold.rect.y)
+    }
+    const boxes = [fold, ...phases]
+    boxes.forEach((a, i) => boxes.slice(i + 1).forEach((b) => expect(overlaps(a.rect, b.rect)).toBe(false)))
+  })
+
+  test("a group of finished phases only is its one box", async () => {
+    const made = await composeScene(tree, new Set(["old"]), view, layout)
+    expect(made.boxes.filter((b) => b.group.id === "old").map((b) => b.kind)).toEqual(["area", "fold"])
+  })
+
+  test("arrows of a folded phase end at the box of the finished ones", () => {
+    const ends = (links: { source: string; target: string }[]) => links.map((l) => `${l.source}>${l.target}`).sort()
+    expect(ends(restLinks(tree, data, true, none))).toContain("f:data>p:NEXT")
+    expect(ends(restLinks(tree, data, true, data))).toContain("p:MADE>p:NEXT")
+    expect(ends(linksOf(tree, data, "f:data", none))).toEqual(["f:data>p:NEXT"])
+    expect(ends(linksOf(tree, data, "p:NEXT", none))).toEqual(["f:data>p:NEXT"])
+  })
+})
+
+test("G4: the address keeps which finished phases are open", () => {
+  const route = projectRoute("alpha", { open: ["data"], unfolded: ["data", "a,b"] })
+  expect(hrefOf(route)).toBe("#/project/alpha?open=data&done=data,a%2Cb")
+  expect(parseHash(hrefOf(route))).toEqual(route)
+  expect(parseHash("#/project/alpha?open=data").page === "project" && parseHash("#/project/alpha?open=data")).not.toHaveProperty("unfolded")
+})
+
+test("G1: 3,000 items in 100 phases of 14 groups are grouped, drawn and opened within a second", async () => {
+  const many = read(
+    Array.from({ length: 3000 }, (_, i) =>
+      item(`I${i}`, i % 100 < 40 || i % 7 === 0 ? "done" : "open", `P${i % 100}`, i >= 100 ? [`I${i - 100}`, `I${i - 1}`] : []),
+    ),
+  )
+  const names = Array.from({ length: 14 }, (_, g) => `g${g}`)
+  const wide = grouped(names, Object.fromEntries(Array.from({ length: 100 }, (_, p) => [`P${p}`, `g${p % 14}`])))
+  const start = performance.now()
+  const made = buildTree(many, "alpha", wide)
+  const closed = await composeScene(made, none, view, layout)
+  await composeScene(made, new Set([made.groups[0]!.id]), view, layout, 0, () => false, new Set([made.groups[0]!.id]))
+  expect(performance.now() - start).toBeLessThan(1000)
+  expect(closed.boxes).toHaveLength(14)
+  expect(made.counts.total).toBe(3000)
+})

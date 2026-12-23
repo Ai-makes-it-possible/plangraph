@@ -1,10 +1,11 @@
 import { ArrowLeft, Hand, List, Network, X } from "lucide-react"
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { Progress } from "@/components/Progress"
 import { Button } from "@/components/ui/button"
 import type { Item } from "@/data/plan"
 import { waitsForOwner } from "@/model/counts"
 import { listOrder } from "@/model/items"
-import type { PhaseNode } from "@/model/tree"
+import { UNSORTED, type PhaseNode } from "@/model/tree"
 import { ItemGraph } from "./ItemGraph"
 import { countsText } from "./nodes"
 import { STATE } from "./states"
@@ -12,8 +13,10 @@ import { STATE } from "./states"
 const PAGE = 100
 
 export interface PanelProps {
+  /** A phase, or the list of what no group holds. */
   phase: PhaseNode
-  groupName: string
+  /** Null for that list, which stands in no group. */
+  groupName: string | null
   hue: number
   /** Key of the marked item. */
   marked: string | null
@@ -98,7 +101,7 @@ export function PhasePanel({ phase, groupName, hue, marked, graph, setGraph, mar
     <aside
       tabIndex={-1}
       data-testid="panel"
-      aria-label={`Phase ${phase.label}`}
+      aria-label={phase.name === UNSORTED ? phase.label : `Phase ${phase.label}`}
       className={`absolute inset-0 z-10 flex flex-col bg-card ${graph ? "" : "sm:static sm:w-80 sm:shrink-0 sm:border-l xl:w-[26rem]"}`}
     >
       <div data-hue={hue} className="hue-head flex items-start gap-2 border-b px-3 py-2">
@@ -115,15 +118,17 @@ export function PhasePanel({ phase, groupName, hue, marked, graph, setGraph, mar
           ) : (
             <h2 className="text-base font-bold break-all">{phase.label}</h2>
           )}
-          <p className="text-xs text-muted-foreground">
-            {groupName} · {countsText(phase.counts)}
+          <p className="mb-1 text-xs text-muted-foreground">
+            {groupName === null ? null : `${groupName} · `}
+            {countsText(phase.counts)}
           </p>
+          <Progress counts={phase.counts} label={`${phase.label}: share done`} />
         </div>
         <Button variant="outline" className="h-10" role="switch" aria-checked={graph} onClick={() => setGraph(!graph)}>
           {graph ? <List /> : <Network />}
           {graph ? "as list" : "as graph"}
         </Button>
-        <Button variant="ghost" size="icon-lg" aria-label="Close the phase" onClick={close}>
+        <Button variant="ghost" size="icon-lg" aria-label={phase.name === UNSORTED ? "Close the list" : "Close the phase"} onClick={close}>
           <X />
         </Button>
       </div>
@@ -133,7 +138,7 @@ export function PhasePanel({ phase, groupName, hue, marked, graph, setGraph, mar
         ) : reading ? (
           <>
             <Button variant="ghost" className="mx-1 mt-1 h-10" onClick={unmark}>
-              <ArrowLeft /> All items of the phase
+              <ArrowLeft /> {phase.name === UNSORTED ? "All items of the list" : "All items of the phase"}
             </Button>
             {details}
           </>

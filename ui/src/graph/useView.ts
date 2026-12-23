@@ -96,6 +96,8 @@ export function useView({ sceneKey, open, nodes, selected, readable, floor }: Pr
   const step = useCallback(
     (was: Painted, boxes: CanvasNode[], size: Size): View => {
       if (floor !== undefined) return whole(boxes, size)
+      // Finished phases were opened or closed: their box stays where the reader clicked it.
+      const toggled = boxes.find((n) => n.type === "fold" && was.nodes.some((m) => m.id === n.id && m.data.unfolded !== n.data.unfolded))
       const areas = boxes.filter((n) => n.type === "area")
       const box = lastOpened(areas.filter((a) => !was.nodes.some((n) => n.id === a.id && n.type === "area")))
       if (box) return opening(boxes, box, size)
@@ -103,7 +105,8 @@ export function useView({ sceneKey, open, nodes, selected, readable, floor }: Pr
       const from = keepCentre(current(), was, size)
       const same = was.nodes.filter((n) => boxes.some((m) => m.id === n.id))
       const closed = same.filter((n) => n.type === "area" && boxes.some((m) => m.id === n.id && m.type !== "area"))
-      const anchor = closed.find((n) => onScreen(n.rect, from, size)) ?? closed[0] ?? same[0]
+      const folded = toggled && same.find((n) => n.id === toggled.id)
+      const anchor = folded ?? closed.find((n) => onScreen(n.rect, from, size)) ?? closed[0] ?? same[0]
       if (!anchor) return whole(boxes, size)
       const now = boxes.find((n) => n.id === anchor.id)!
       const view = { zoom: from.zoom, x: from.x + (anchor.rect.x - now.rect.x) * from.zoom, y: from.y + (anchor.rect.y - now.rect.y) * from.zoom }

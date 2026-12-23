@@ -6,3 +6,4 @@
 - **WEB-NEXT-GRAPH:** A box that slides under a resting mouse pointer no longer fades the group just opened; the boxes of an open group stay clear while its header is pointed at or focused.
 - **WEB-NEXT-GRAPH:** Going back to the graph under a resting mouse fades nothing, and the keyboard focus on a box ends a resting hover.
 - **WEB-NEXT-GRAPH:** Any key in the graph ends a resting hover, and a mouse that leaves and returns to the same point picks its box again.
+- **WEB-NEXT-GRAPH:** Every group, phase and project shows a bar and four counts with words (done, in work, waiting, missing); the finished phases of a group are one box that opens, a finished group stands last and grey, and what no group holds is one line, "Not sorted yet: N", that opens one list (ITEMS-STAND-IN-LOGICAL-GROUPS, part 2).
