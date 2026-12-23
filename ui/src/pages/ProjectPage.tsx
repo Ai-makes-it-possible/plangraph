@@ -49,12 +49,14 @@ export function ProjectPage({ items, groups, route, answers }: Props) {
       ? route.open.includes(OTHER)
       : route.phase === UNSORTED || tree.groups.some((g) => g.id === OTHER && g.phases.some((p) => p.name === route.phase)))
   const phase = named ?? (listed ? unsorted : undefined)
-  const openList = [...new Set([...route.open, ...(phase ? [phase.group] : [])])].filter((id) => tree.groups.some((g) => g.id === id))
+  // An address may name groups that the project does not have (any more); what is written drops them.
+  const known = (id: string) => tree.groups.some((g) => g.id === id)
+  const openList = [...new Set([...route.open, ...(phase ? [phase.group] : [])])].filter(known)
   const boxedOpen = openList.filter((id) => id !== OTHER)
   const openKey = JSON.stringify(openList)
   const open = useMemo(() => new Set<string>(openList), [openKey])
   // A finished phase that the address names shows the finished ones of its group.
-  const unfoldedList = [...new Set([...(route.unfolded ?? []), ...(named && isFinished(named.counts) ? [named.group] : [])])]
+  const unfoldedList = [...new Set([...(route.unfolded ?? []), ...(named && isFinished(named.counts) ? [named.group] : [])])].filter(known)
   const unfoldedKey = JSON.stringify(unfoldedList)
   const unfolded = useMemo(() => new Set<string>(unfoldedList), [unfoldedKey])
   const marked = route.item === null ? null : `${route.project}:${route.item}`
@@ -62,7 +64,7 @@ export function ProjectPage({ items, groups, route, answers }: Props) {
   // The address holds every group and finished fold that is seen open, so that the next jump or a reload keeps them.
   const unsaid = boxedOpen.some((id) => !route.open.includes(id)) || unfoldedList.some((id) => !route.unfolded?.includes(id))
   useLayoutEffect(() => {
-    if (unsaid) redirect({ ...route, open: [...new Set([...route.open, ...boxedOpen])], unfolded: unfoldedList })
+    if (unsaid) redirect({ ...route, open: [...new Set([...route.open.filter(known), ...boxedOpen])], unfolded: unfoldedList })
   }, [unsaid, route])
 
   const phone = usePhone()

@@ -217,31 +217,34 @@ test("14 groups, 100 phases and 3,000 items stay fast", async ({ app, page }) =>
   }
   await app.open()
   await expect(page.getByTestId("project-row")).toHaveCount(1)
-  // From before the click until all of what it asks for is in the visible area and the view is at rest.
+  // From before the click until the view is at rest with all of what it asks for in the visible area.
   const step = async (click: string, ...wanted: string[]) => {
     const target = page.locator(click).first()
     await target.waitFor()
     const start = Date.now()
     await target.click()
-    const reached = () =>
+    const arrived = () =>
       page.waitForFunction(
         (selectors) => {
           const graph = document.querySelector<HTMLElement>('[data-testid="graph"]')
           if (graph && !(graph.dataset.address === location.hash && !graph.dataset.pending && graph.dataset.ready === graph.dataset.scene)) return false
-          const area = (graph ?? document.querySelector('[data-testid="group-list"]')?.parentElement)?.getBoundingClientRect()
-          return selectors.every((selector) => {
-            const box = document.querySelector(selector)
-            if (!area || !box?.checkVisibility({ checkVisibilityCSS: true })) return false
-            const { left, right, top, bottom } = box.getBoundingClientRect()
-            return left >= area.left - 1 && right <= area.right + 1 && top >= area.top - 1 && bottom <= Math.min(area.bottom, innerHeight) + 1
-          })
+          return selectors.every((selector) => document.querySelector(selector)?.checkVisibility({ checkVisibilityCSS: true }))
         },
         wanted,
         { polling: "raf", timeout: 8_000 },
       )
     // On the phone the list has no view of its own that could still move.
-    if (phone(page)) await reached()
-    else await still(page, reached)
+    if (phone(page)) await arrived()
+    else await still(page, arrived)
+    // Looked at only now: what passed through the area while the view moved does not count.
+    const outside = await page.evaluate((selectors) => {
+      const area = (document.querySelector('[data-testid="graph"]') ?? document.querySelector('[data-testid="group-list"]')!.parentElement!).getBoundingClientRect()
+      return selectors.filter((selector) => {
+        const { left, right, top, bottom } = document.querySelector(selector)!.getBoundingClientRect()
+        return left < area.left - 1 || right > area.right + 1 || top < area.top - 1 || bottom > Math.min(area.bottom, innerHeight) + 1
+      })
+    }, wanted)
+    expect(outside, `outside the visible area after ${click}`).toEqual([])
     return Date.now() - start
   }
   const node = phone(page) ? "group-row" : "group-node"
@@ -278,4 +281,14 @@ test("G4: a group that only a phase of the address has opened stays open at the 
   await page.getByRole("option").first().click()
   await expect(page.getByTestId("details")).toContainText("harbour:SCREEN-2")
   await expect(phaseBox(page, "STORE")).toHaveCount(1)
+})
+
+test("G4: an address that is written drops the groups that the project does not have", async ({ app, page }) => {
+  await app.open(`${PROJECT}?open=gone&done=gone&phase=STORE`)
+  await expect(page).toHaveURL(/harbour\?open=data&phase=STORE$/)
+  await app.open(`${PROJECT}?open=gone&item=SCREEN-1`)
+  await expect(page).toHaveURL(/harbour\?open=interface&phase=SCREENS&item=SCREEN-1$/)
+  await app.open(`${PROJECT}?open=gone,interface&done=gone`)
+  await fold(page).click()
+  await expect(page).toHaveURL(/harbour\?open=interface&done=interface$/)
 })

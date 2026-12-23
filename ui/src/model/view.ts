@@ -112,12 +112,18 @@ export function revealIn(view: View, box: Rect, area: Rect | undefined, size: Si
   return reveal(view, box, size, PINNED + 8)
 }
 
-/** The view moves up to show what was opened below `head`. */
+/** The view moves to show what was opened below `head`: up, and sideways to the whole row or, of a wider one, its start. */
 export function showOpened(view: View, head: Rect, opened: Rect[], size: Size): View {
   if (!opened.length) return view
   const onScreenY = (y: number) => y * view.zoom + view.y
   const end = Math.max(...opened.map((r) => r.y + r.height))
-  return { ...view, y: view.y - liftFor(onScreenY(head.y), onScreenY(end), PINNED + 8, size.height - PADDING) }
+  const row = boundsOf(opened)
+  const fits = row.width * view.zoom <= size.width - 2 * PADDING
+  return {
+    ...view,
+    x: fits ? reveal(view, row, size).x : PADDING - row.x * view.zoom,
+    y: view.y - liftFor(onScreenY(head.y), onScreenY(end), PINNED + 8, size.height - PADDING),
+  }
 }
 
 /** All boxes while readable; else the beginning, or the marked box, at the smallest readable size. */

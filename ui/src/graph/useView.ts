@@ -52,6 +52,18 @@ export function useView({ sceneKey, open, nodes, selected, readable, floor }: Pr
   // Where a running move ends; the viewport itself is still on the way there.
   const goal = useRef<{ view: View; until: number } | null>(null)
   const revealing = useRef(false)
+  // The line of finished phases that the reader has just clicked, and the address that the click led to.
+  const asked = useRef<{ box: string; address: string } | null>(null)
+  const ask = useCallback((box: string) => void (asked.current = { box, address: location.hash }), [])
+  const forget = useCallback(() => void (asked.current = null), [])
+  useEffect(() => {
+    // Another address, by Back or by a link, is not what the click asked for.
+    const left = () => {
+      if (location.hash !== asked.current?.address) forget()
+    }
+    addEventListener("hashchange", left)
+    return () => removeEventListener("hashchange", left)
+  }, [forget])
 
   const current = useCallback(
     (): View => (goal.current && performance.now() < goal.current.until ? goal.current.view : getViewport()),
@@ -96,9 +108,12 @@ export function useView({ sceneKey, open, nodes, selected, readable, floor }: Pr
   const step = useCallback(
     (was: Painted, boxes: CanvasNode[], size: Size): View => {
       if (floor !== undefined) return whole(boxes, size)
-      // Finished phases were opened or closed: their box stays where the reader clicked it, unless
-      // opened ones would lie below the view.
-      const toggled = boxes.find((n) => n.type === "fold" && was.nodes.some((m) => m.id === n.id && m.data.unfolded !== n.data.unfolded))
+      // Finished phases were opened or closed: their box stays where it was, unless the reader's
+      // own click opened them and they would lie outside the view.
+      const flipped = boxes.filter((n) => n.type === "fold" && was.nodes.some((m) => m.id === n.id && m.data.unfolded !== n.data.unfolded))
+      const clicked = flipped.find((n) => n.id === asked.current?.box)
+      if (clicked) forget()
+      const toggled = clicked ?? flipped[0]
       const areas = boxes.filter((n) => n.type === "area")
       const box = lastOpened(areas.filter((a) => !was.nodes.some((n) => n.id === a.id && n.type === "area")))
       if (box) return opening(boxes, box, size)
@@ -114,13 +129,12 @@ export function useView({ sceneKey, open, nodes, selected, readable, floor }: Pr
       // What was closed is brought back where the reader was far inside it.
       const seen = closed.length ? reveal(view, now.rect, size) : view
       if (!boxes.some((n) => onScreen(n.rect, seen, size))) return whole(boxes, size)
-      if (!folded || !toggled.data.unfolded) return seen
-      const area = areaOf(boxes, toggled)
-      const opened = boxes.filter((n) => n.type === "phase" && n.rect.y > toggled.rect.y && areaOf(boxes, n) === area)
-      const picked = opened.find((n) => n.id === latest.current.selected)
-      return picked ? revealIn(seen, picked.rect, area, size) : showOpened(seen, toggled.rect, opened.map((n) => n.rect), size)
+      if (!clicked?.data.unfolded) return seen
+      const area = areaOf(boxes, clicked)
+      const opened = boxes.filter((n) => n.type === "phase" && n.rect.y > clicked.rect.y && areaOf(boxes, n) === area)
+      return showOpened(seen, clicked.rect, opened.map((n) => n.rect), size)
     },
-    [floor, whole, opening, current],
+    [floor, whole, opening, current, forget],
   )
 
   // A picked box is brought into view; the size is read after the panel it opens has taken its place.
@@ -172,8 +186,9 @@ export function useView({ sceneKey, open, nodes, selected, readable, floor }: Pr
   }, [sceneKey, width, height, whole, opening, step, current, move])
 
   const fit = useCallback(() => {
+    forget()
     if (width && height) move(whole(latest.current.nodes, { width, height }))
-  }, [width, height, whole, move])
+  }, [width, height, whole, move, forget])
 
   /** Keeps a box that the keyboard reaches on screen. */
   const show = useCallback(
@@ -213,7 +228,8 @@ export function useView({ sceneKey, open, nodes, selected, readable, floor }: Pr
   /** The reader moves the view: a running move has ended where the view is, not at its goal. */
   const takeOver = useCallback(() => {
     goal.current = null
-  }, [])
+    forget()
+  }, [forget])
 
-  return { ready, fit, show, showReturned, takeOver }
+  return { ready, fit, show, showReturned, takeOver, ask, forget }
 }

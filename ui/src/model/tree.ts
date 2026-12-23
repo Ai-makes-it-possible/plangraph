@@ -63,6 +63,9 @@ export function placeOf(item: Item, groups: GroupsFile): Place {
   return { phase: UNSORTED, group: OTHER }
 }
 
+/** Of an address's group ids those that name a group; what writes an address drops the others. */
+export const groupsOnly = (ids: string[], file: GroupsFile) => ids.filter((id) => id === OTHER || file.groups.some((g) => g.id === id))
+
 /** What the page calls a phase; `own` is the title of the item of the phase's name. */
 export function phaseTitle(file: GroupsFile, project: string, phase: string, own: string | undefined) {
   const plain = file.titles.get(phaseKey(project, phase))

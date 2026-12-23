@@ -9,7 +9,7 @@ import { jumpTo } from "./jump"
 import { layoutGraph } from "./layout"
 import { composeScene, linksOf, restLinks } from "./scene"
 import { buildTree, OTHER } from "./tree"
-import { liftFor } from "./view"
+import { liftFor, showOpened } from "./view"
 
 const item = (id: string, state: string, track: string | null, deps: string[] = [], extra = {}) => ({
   project: "alpha",
@@ -172,6 +172,9 @@ test("G4: a link or a search result keeps the finished phases that are open", ()
   expect(jumpTo(found("S8"), file, from)).toMatchObject({ item: "S8", unfolded: ["old"] })
   expect(jumpTo(found("S2"), file, { ...from, project: "beta" })).not.toHaveProperty("unfolded")
   expect(jumpTo(found("S2"), file, { page: "pulls" })).not.toHaveProperty("unfolded")
+  // Groups that are no more are not written again.
+  const stale = projectRoute("alpha", { open: ["gone", OTHER], unfolded: ["gone", "old"] })
+  expect(jumpTo(found("S2"), file, stale)).toMatchObject({ open: [OTHER, "data"], unfolded: ["old"] })
 })
 
 test("G4: opened finished phases move up into the view, their box never out of it", () => {
@@ -179,4 +182,16 @@ test("G4: opened finished phases move up into the view, their box never out of i
   expect(liftFor(500, 900, 40, 800)).toBe(100)
   expect(liftFor(500, 3000, 40, 800)).toBe(460)
   expect(liftFor(20, 900, 40, 800)).toBe(0)
+})
+
+test("G4: the row of opened phases moves sideways into the view where it fits, else shows its start", () => {
+  const size = { width: 1440, height: 900 }
+  const at = { x: 0, y: 0, zoom: 1 }
+  const row = (from: number, cards: number) => Array.from({ length: cards }, (_, i) => ({ x: from + i * 252, y: 170, width: 232, height: 132 }))
+  const head = { x: 40, y: 100, width: 800, height: 48 }
+  expect(showOpened(at, head, row(40, 3), size)).toEqual(at)
+  // The last of three is cut off by 25 px.
+  expect(showOpened(at, head, row(729, 3), size)).toEqual({ ...at, x: -45 })
+  expect(showOpened(at, head, row(-100, 3), size)).toEqual({ ...at, x: 120 })
+  expect(showOpened(at, head, row(400, 6), size)).toEqual({ ...at, x: -380 })
 })
