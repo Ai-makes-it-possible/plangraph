@@ -170,7 +170,7 @@ Hygiene resolves `PLANGRAPH_CARGO_TARGET_DIR` with the same home expansion and
 absolute-path rules as `host_ready.shared_cargo_target`, defaulting to
 `~/.cache/plangraph/cargo-target`; it also checks `~/.cache/pg-target-po`.
 Its alarm triggers at 75% used or under 5 GiB free. Cleanup starts at 80% used
-or under 10 GB (decimal) free. On a filesystem smaller than twice such a limit, the limit is half its size.
+or under 10 GB (decimal) free. On a filesystem smaller than twice such a limit, the limit is half its size. A held filesystem is cleaned up to the resume mark of admission, or to half its size when it is smaller than that mark.
 `pg-disk-hygiene` checks ignored `target` and `node_modules` roots and nested
 `__pycache__` and `.pytest_cache` directories in eligible idle worktrees.
 Tracked cache files and protection records

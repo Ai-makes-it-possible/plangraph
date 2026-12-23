@@ -320,9 +320,11 @@ impl Thresholds {
         }
     }
 
-    /// Keep cleaning a held filesystem up to its resume mark, at most half of its size.
+    /// Keep cleaning a held filesystem up to the mark at which admission starts builds again.
+    /// A filesystem that can never reach the mark is cleaned to half of its size.
     pub fn held_until(mut self, resume: u64, total: u64) -> Self {
-        self.cleanup_free_bytes = self.cleanup_free_bytes.max(resume.min(total / 2));
+        let mark = if resume < total { resume } else { total / 2 };
+        self.cleanup_free_bytes = self.cleanup_free_bytes.max(mark);
         self
     }
 }

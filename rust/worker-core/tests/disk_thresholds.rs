@@ -81,6 +81,8 @@ fn a_filesystem_smaller_than_the_absolute_thresholds_alarms_at_half_its_size() {
     };
     assert_eq!(held(total), total / 2);
     assert_eq!(held(60_000_000_000), resume);
+    // Admission releases the hold at the same mark, also below twice its size.
+    assert_eq!(held(24 << 30), resume);
 }
 
 #[test]
