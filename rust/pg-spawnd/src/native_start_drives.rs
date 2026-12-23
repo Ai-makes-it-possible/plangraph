@@ -57,6 +57,7 @@ fn unbuilt(state: &Path, own: &str) -> Vec<Unbuilt> {
                 run["role"].as_str().unwrap_or_default(),
                 run["status"].as_str().unwrap_or_default(),
                 &run["first_check_ended"],
+                &run["fast_checks"],
                 &run["cwd"],
                 &run["cargo_build"],
             )

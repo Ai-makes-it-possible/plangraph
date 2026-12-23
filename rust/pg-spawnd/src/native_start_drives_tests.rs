@@ -88,6 +88,7 @@ fn a_native_start_takes_the_second_drive_when_the_first_has_too_little_room() {
     assert_eq!(build.mount.as_ref(), Some(&drives[0]));
     // A finished first check and another computer's run add nothing.
     record("run-checked", json!({"first_check_ended":true}));
+    record("run-older", json!({"fast_checks":{"status":"passed"}}));
     record("run-elsewhere", json!({"overflow_remote":true}));
     assert!(start().0.starts_with(&drives[0]));
     record("run-unbuilt", json!({}));

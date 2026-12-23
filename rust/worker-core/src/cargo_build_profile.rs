@@ -84,13 +84,20 @@ pub(crate) fn start_build(
     }
     let listed = configured_mounts(config.mounts.as_deref()).unwrap_or_default();
     // A pinned drive the host still lists but that has no room is passed over; any other pin
-    // goes on to admission, which refuses what it cannot keep.
-    let full = |pin: &&Placement| {
-        let mount = pin.mount.as_ref();
-        let short = |mount| matches!(probe.sample(mount), Err(error) if error.kind() == io::ErrorKind::StorageFull);
-        mount.is_some_and(|mount| listed.contains(mount) && short(mount))
+    // goes on to admission, which refuses what it cannot keep. A filesystem that detached can
+    // leave its directory behind on another one, so a short sample counts only while the mount
+    // still has the pinned identity: otherwise the pin is lost and no other drive is taken.
+    let full = match pin.and_then(|pin| Some((pin, pin.mount.as_ref()?))) {
+        Some((pin, mount)) if listed.contains(mount) => {
+            let short = matches!(probe.sample(mount), Err(error) if error.kind() == io::ErrorKind::StorageFull);
+            if short {
+                pin.validate_with(probe)?;
+            }
+            short
+        }
+        _ => false,
     };
-    let pin = pin.filter(|pin| !full(pin));
+    let pin = pin.filter(|_| !full);
     resolve_native_with(&config, pin, false, host, percent.as_deref(), probe).map(Some)
 }
 

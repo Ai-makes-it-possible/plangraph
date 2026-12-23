@@ -444,8 +444,8 @@ impl Host {
         log.push_str(&block);
         pg_worker_core::run::record_io::atomic_write_private(&stamp.with_extension("log"), log.as_bytes())?;
         let error = check_host::shared_check_error(&shared.status, remote.map(|_| stdout.as_ref()), &block);
-        // A remote check program ran when the host run reports its exit; a refusal ran none.
-        let launched = remote.is_none() || stdout.lines().any(|line| line.starts_with("== rc="));
+        // Only the wrapper's launch line says that the check program ran; a host run's exit does not.
+        let launched = stdout.lines().any(|line| line == pg_worker_core::fast_check_stamp::CHECK_LAUNCHED);
         if launched && error.as_deref().is_none_or(crate::native_writer::check_ran) {
             fs::write(&ran, "")?;
         }

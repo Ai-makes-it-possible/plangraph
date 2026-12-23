@@ -1,4 +1,5 @@
 use super::*;
+use crate::host_profile::HostProfile;
 use serde_json::json;
 use std::ffi::OsStr;
 
@@ -54,17 +55,26 @@ fn room(path: &Path) -> DiskSpace {
 }
 
 #[test]
-fn a_writer_is_unbuilt_until_its_first_check_has_ended() {
+fn a_writer_is_unbuilt_until_its_record_says_it_built() {
     let come = |role: &str, status: &str, mark: Value| {
         let cwd = json!("/work-a/plangraph/worktrees/run-a");
-        build_to_come(role, status, &mark, &cwd, &json!({"mount":"/build-a"}))
+        let older = Value::Null;
+        build_to_come(
+            role,
+            status,
+            &mark,
+            &older,
+            &cwd,
+            &json!({"mount":"/build-a"}),
+        )
     };
     let named = Some(unbuilt("/work-a/plangraph/worktrees/run-a", "/build-a"));
     assert_eq!(come("implement", "running", Value::Null), named);
     assert_eq!(come("implement", "running", json!(true)), None);
     assert_eq!(come("review", "running", Value::Null), None);
     assert_eq!(come("implement", "completed", Value::Null), None);
-    let unnamed = build_to_come("", "running", &Value::Null, &Value::Null, &Value::Null);
+    let null = Value::Null;
+    let unnamed = build_to_come("", "running", &null, &null, &null, &null);
     assert_eq!(unnamed, Some(Unbuilt::default()));
 }
 
@@ -239,17 +249,125 @@ fn both_drives_of_a_start_are_the_first_in_order_with_room_for_it() {
     }
 }
 
+/// The refusals of the question and of the take on a host configured under `config`.
+fn refusals_under(config: &Path) -> [String; 2] {
+    let lookup = |key: &str| (key == "XDG_CONFIG_HOME").then(|| config.into());
+    let probe = Mounts(vec![]);
+    [Intent::Ask, Intent::Take].map(|intent| {
+        let sample = |path: &Path| Ok(room(path));
+        let refused = next_start(&lookup, &[], None, "fixture", intent, sample, &probe);
+        refused.unwrap_err().to_string()
+    })
+}
+
 /// A host registry that cannot be read refuses the question as it refuses the take.
 #[cfg(unix)]
 #[test]
-fn an_unreadable_host_profile_refuses_the_question_and_the_take() {
+fn an_unreadable_host_registry_refuses_the_question_and_the_take() {
     let dir = tempfile::tempdir().unwrap();
     std::os::unix::fs::symlink("plangraph", dir.path().join("plangraph")).unwrap();
-    let lookup = |key: &str| (key == "XDG_CONFIG_HOME").then(|| dir.path().into());
-    let probe = Mounts(vec![]);
-    for intent in [Intent::Ask, Intent::Take] {
-        let sample = |path: &Path| Ok(room(path));
-        let refused = next_start(&lookup, &[], None, "fixture", intent, sample, &probe);
-        assert!(refused.is_err(), "{intent:?}");
+    refusals_under(dir.path());
+}
+
+/// The registry reads and names the checkout, but the host profile in it cannot be read.
+#[test]
+fn an_unreadable_host_profile_refuses_the_question_and_the_take() {
+    let dir = tempfile::tempdir().unwrap();
+    let checkout = dir.path().join("checkout");
+    // A directory where the profile file belongs exists and cannot be read as a file.
+    std::fs::create_dir_all(HostProfile::path_in(&checkout, "fixture")).unwrap();
+    std::fs::create_dir(dir.path().join("plangraph")).unwrap();
+    let registry = json!({"self":"fixture",
+        "hosts":[{"id":"fixture","repos":{"plangraph":{"root":checkout}}}]});
+    std::fs::write(
+        dir.path().join("plangraph/hosts.json"),
+        registry.to_string(),
+    )
+    .unwrap();
+    for refused in refusals_under(dir.path()) {
+        assert!(refused.contains("host fixture: host profile"), "{refused}");
+        assert!(refused.contains("unreadable"), "{refused}");
     }
+}
+
+/// [`Mounts`] where one drive detaches after its first reading and leaves its directory on a
+/// filesystem that is short of space.
+struct Detaches {
+    mounts: Mounts,
+    drive: PathBuf,
+    samples: std::cell::Cell<u32>,
+}
+
+impl MountProbe for Detaches {
+    fn mount_points(&self) -> io::Result<Vec<PathBuf>> {
+        self.mounts.mount_points()
+    }
+    fn identity(&self, path: &Path) -> io::Result<(u64, u64)> {
+        if path == self.drive && self.samples.get() > 1 {
+            return Ok((99, 1));
+        }
+        self.mounts.identity(path)
+    }
+    fn writable(&self, path: &Path, directory: bool) -> bool {
+        self.mounts.writable(path, directory)
+    }
+    fn sample(&self, path: &Path) -> io::Result<DiskSpace> {
+        if path != self.drive {
+            return self.mounts.sample(path);
+        }
+        self.samples.set(self.samples.get() + 1);
+        let free = if self.samples.get() > 1 { 65 } else { 500 };
+        Ok(DiskSpace {
+            free: free * GB,
+            total: 1000 * GB,
+        })
+    }
+}
+
+#[test]
+fn a_pinned_drive_that_detaches_refuses_and_no_other_drive_is_taken_for_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let drives = [root.join("a-large"), root.join("b-large")];
+    for drive in &drives {
+        std::fs::create_dir(drive).unwrap();
+    }
+    let list = std::env::join_paths(&drives).unwrap();
+    let lookup = |key: &str| match key {
+        work_disks::WORKTREE_MOUNTS | cargo_build_target::BUILD_MOUNTS => Some(list.clone()),
+        "PLANGRAPH_BUILD_DRIVE_POLICY" => Some(OsStr::new("ordered:8:8").into()),
+        _ => None,
+    };
+    let sample = |path: &Path| Ok(room(path));
+    let take = |pin: Option<&Placement>, unbuilt: &[Unbuilt], probe: &Detaches| {
+        next_start(
+            &lookup,
+            unbuilt,
+            pin,
+            "fixture",
+            Intent::Take,
+            sample,
+            probe,
+        )
+    };
+    let detaches = || Detaches {
+        mounts: Mounts(drives.to_vec()),
+        drive: drives[0].clone(),
+        samples: Default::default(),
+    };
+    let mounted = Mounts(drives.to_vec());
+    let first = next_start(
+        &lookup,
+        &[],
+        None,
+        "fixture",
+        Intent::Take,
+        sample,
+        &mounted,
+    );
+    let pin = first.unwrap().build.unwrap();
+    assert_eq!(pin.mount.as_ref(), Some(&drives[0]));
+    let writers = [unbuilt(drives[0].join("run-a"), &drives[0])];
+    let lost = take(Some(&pin), &writers, &detaches()).unwrap_err();
+    assert!(lost.to_string().contains("mount unavailable"), "{lost}");
 }

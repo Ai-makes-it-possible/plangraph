@@ -18,6 +18,9 @@ pub const BUSY_EXIT: i32 = 75;
 pub const HOST_BUSY_EXIT: i32 = 76;
 /// Machine-readable reason associated with a loaded-host timeout.
 pub const HOST_BUSY: &str = "host_busy";
+/// The line the owned-worktree wrapper prints when, past its leases and locks, it starts the check
+/// program. A writer whose check output lacks it has not built.
+pub const CHECK_LAUNCHED: &str = "PG_FAST_CHECK_LAUNCHED";
 
 /// Prefix of every published receipt ref: the local one and the per-lane refs a push creates.
 const RECEIPT_REF_PREFIX: &str = "refs/notes/plangraph-fast-checks";

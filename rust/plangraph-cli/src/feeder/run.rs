@@ -34,6 +34,9 @@ pub struct Run {
     /// The checkout the run works in, which names its work drive.
     #[serde(default)]
     pub cwd: Value,
+    /// The state and result of the run's checks.
+    #[serde(default)]
+    pub fast_checks: Value,
     /// Set once a check program of the run was launched and ended; a later one does not undo it.
     #[serde(default)]
     pub first_check_ended: Value,
@@ -78,15 +81,16 @@ impl Run {
             &self.role,
             &self.status,
             &self.first_check_ended,
+            &self.fast_checks,
             &self.cwd,
             &self.cargo_build,
         )
     }
 }
 
-/// A writer's build is to come until a check program of it has ended, on the drives it names.
+/// A writer's build is to come until it has built, on the drives it names.
 #[test]
-fn a_build_is_to_come_on_the_writers_drives_until_its_first_check_has_ended() {
+fn a_build_is_to_come_on_the_writers_drives_until_the_writer_has_built() {
     let run = |fields: Value| {
         let mut row = serde_json::json!({"role":"implement", "status":"running"});
         row.as_object_mut()
@@ -102,9 +106,14 @@ fn a_build_is_to_come_on_the_writers_drives_until_its_first_check_has_ended() {
         build: Some("/build-b".into()),
     });
     assert_eq!(run(building).build_to_come(), drives);
-    for status in ["passed", "failed"] {
-        let unmarked = serde_json::json!({"fast_checks":{"status":status}});
-        assert_eq!(run(unmarked).build_to_come(), unnamed, "{status}");
+    // A record from before the mark: passed checks say the writer built, others do not.
+    for (status, to_come) in [
+        ("passed", None),
+        ("failed", unnamed.clone()),
+        ("running", unnamed),
+    ] {
+        let older = serde_json::json!({"fast_checks":{"status":status}});
+        assert_eq!(run(older).build_to_come(), to_come, "{status}");
     }
     let retry = serde_json::json!({"fast_checks":{"status":"running"}, "first_check_ended":true});
     assert_eq!(run(retry).build_to_come(), None);

@@ -16,7 +16,7 @@ const HOST: &str = "fixture";
 
 const GB: u64 = 1_000_000_000;
 
-/// Mounted drives of 1000 GB each: one whose name has `a-small` has 65 GB free, any other 500 GB.
+/// Mounted drives of 1000 GB each: one whose name ends in `-small` has 65 GB free, any other 500 GB.
 struct Mounts(Vec<PathBuf>);
 
 impl MountProbe for Mounts {
@@ -37,7 +37,7 @@ impl MountProbe for Mounts {
 
 /// The free and total size of a fixture drive.
 fn room(path: &Path) -> DiskSpace {
-    let small = path.to_string_lossy().contains("a-small");
+    let small = path.to_string_lossy().ends_with("-small");
     DiskSpace {
         free: if small { 65 * GB } else { 500 * GB },
         total: 1000 * GB,
@@ -79,7 +79,7 @@ impl Launch for Disks {
 /// A tick of two items on two work drives that each have 65 GB free of 1000: a live one whose
 /// starts return `receipt`, else a trial one.
 fn two_item_tick(late: bool, receipt: Option<Value>) -> Value {
-    let drives = ["/fixture/a-small", "/fixture/aa-small"];
+    let drives = ["/fixture/first-small", "/fixture/second-small"];
     let list = std::env::join_paths(drives).unwrap();
     let env = BTreeMap::from([(
         "PLANGRAPH_WORKTREE_MOUNTS".to_owned(),
@@ -123,8 +123,8 @@ fn a_tick_asks_the_drive_again_before_its_second_start() {
     let stopped = result["stopped"].as_str().unwrap();
     for part in [
         "disk_low:",
-        "a-small",
-        "aa-small",
+        "first-small",
+        "second-small",
         "65 GB free",
         "80 GB asked",
     ] {
@@ -137,7 +137,8 @@ fn a_tick_asks_the_drive_again_before_its_second_start() {
 /// A receipt that names the checkout of its writer leaves the other drive to the next start.
 #[test]
 fn a_live_start_counts_on_the_drive_its_receipt_names() {
-    let cwd = pg_worker_core::work_disks::worktree_root(Path::new("/fixture/aa-small")).join("run");
+    let cwd =
+        pg_worker_core::work_disks::worktree_root(Path::new("/fixture/second-small")).join("run");
     let named = two_item_tick(false, Some(json!({"status":"running","cwd":cwd})));
     assert_eq!(named["slots"], 2, "{named}");
     let unnamed = two_item_tick(false, Some(json!({"status":"running"})));
@@ -155,7 +156,7 @@ fn a_tick_past_its_work_cutoff_asks_no_drive() {
 fn the_feeder_names_the_second_drive_when_the_first_has_too_little_room() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
-    let drives = [root.join("a-small"), root.join("b-large")];
+    let drives = [root.join("first-small"), root.join("b-large")];
     for drive in &drives {
         std::fs::create_dir(drive).unwrap();
     }
@@ -186,7 +187,7 @@ fn the_feeder_names_the_second_drive_when_the_first_has_too_little_room() {
 fn a_full_drive_is_refused_as_a_shortage() {
     let env = BTreeMap::from([(
         "PLANGRAPH_WORKTREE_MOUNTS".to_owned(),
-        "/fixture/a-small".to_owned(),
+        "/fixture/first-small".to_owned(),
     )]);
     let run: Run = serde_json::from_value(json!({"host":HOST,"role":"implement",
         "status":"running"}))

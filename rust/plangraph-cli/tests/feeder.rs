@@ -21,6 +21,7 @@ fn run(key: &str, files: &[&str]) -> Run {
         writer_place_released: false,
         capacity_wait: Value::Null,
         cwd: Value::Null,
+        fast_checks: Value::Null,
         first_check_ended: Value::Null,
         cargo_build: Value::Null,
     }

@@ -374,22 +374,26 @@ disk_low: no work mount meets 5 GiB and 10% free (/mnt/work-a: work drive is abo
 
 `writer_start.rs` answers whether one more writer may start, and on which drives:
 of each drive list, the drive its order takes among those that meet the demand.
-The feeder asks before every start of a tick, after the work cutoff, counting the
-starts the tick has already made or, on a trial tick, would make. The native
-writer and the native batch ask the same function when they take their work drive
-and build drive, and refuse when no drive meets the demand. The feeder passes them
-no path. A resumed run stays on its drives.
+The feeder asks before every start of a tick, counting the starts the tick has
+already made or, on a trial tick, would make, and stops asking once the work
+cutoff passes. The native writer and the native batch ask the same function when
+they take their work drive and build drive, and refuse when no drive meets the
+demand. The feeder passes them no path. A resumed run stays on its drives.
 
 A writer has two drives: that of its checkout, which counts for the work drive,
 and that of its build, which counts for the build drive. A writer that names no
 drive of a kind counts on every drive of that kind, and on a drive that holds both
 it counts once. A started run counts on the drives its receipt names. A receipt
 without them, and a simulated start of a trial tick, counts on every drive.
+A dry run may refuse more than a live tick, never less.
 
 A writer is unbuilt until a check program of it was launched and has ended, green
-or red. A check that runs again does not change that. A check that found the pool
-busy, that the build host refused or that failed before the launch leaves the
-writer unbuilt.
+or red. The check wrapper prints a line of its own right before the launch, after
+its leases, and only that line says so: a host run that reports an exit without it
+leaves the writer unbuilt. A record whose stored checks passed counts as built
+too, so an older record without that mark does. A check that runs again does not
+change that. A check that found the pool busy, that the build host refused or that
+failed before the launch leaves the writer unbuilt.
 
 A measured shortage is an ordinary refusal of the tick, with `first_refused` on a
 trial tick. A drive that cannot be read, or an unreadable host profile or

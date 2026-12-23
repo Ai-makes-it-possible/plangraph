@@ -31,6 +31,7 @@ fn builds_to_come_are_those_of_this_computer_that_have_not_built() {
          "first_check_ended":true},
         {"host":"dell","role":"implement","status":"running","fast_checks":{"status":"running"},
          "first_check_ended":true},
+        {"host":"dell","role":"implement","status":"running","fast_checks":{"status":"passed"}},
         {"host":"ws-build","role":"implement","status":"running"},
         {"host":"dell","role":"review","status":"running"}
     ]))

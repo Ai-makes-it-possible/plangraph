@@ -247,7 +247,10 @@ pub(super) fn run_at(
         let status = pin
             .as_ref()
             .map_or(Ok(()), |pin| pin.revalidate())
-            .and_then(|()| check.status());
+            .and_then(|()| {
+                println!("{}", pg_worker_core::fast_check_stamp::CHECK_LAUNCHED);
+                check.status()
+            });
         verify_checkout(&local_env, &checkout, &identity, checkout_head, &tree)?;
         status.map_err(|error| error.to_string())
     })();
