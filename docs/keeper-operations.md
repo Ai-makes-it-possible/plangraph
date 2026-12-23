@@ -382,6 +382,8 @@ The native Keeper daemon asks, for each claim of an open lane, whether the
 item's spec packet is on the project's main. Set
 `repos.<project>.spec_gate` in the `--config` file of the daemon to `refuse` to refuse such a claim;
 the default `notice` records it. The daemon also serves `POST /v1/spec_gate`.
+A `spec_gate` audit row says that a start was asked about and judged, not that it
+happened; it can exist although the caller gave up waiting.
 See [the spec gate](spec-tools.md#require-a-spec-on-main-before-a-writer-starts).
 
 ## Read-only Keeper merge refresh

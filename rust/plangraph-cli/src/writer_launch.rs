@@ -56,6 +56,7 @@ fn launch(env: &BTreeMap<String, String>, args: &[String]) -> Result<i32, String
         .arg(card_argument)
         .arg("--prompt-file")
         .arg(absolute(prompt)?)
+        .envs(plangraph_cli::env::keeper_settings(env))
         .stdin(Stdio::null());
     for flag in ["--wait", "--leg"] {
         if let Some(value) = options.remove(flag) {
@@ -77,5 +78,12 @@ fn admit(env: &BTreeMap<String, String>, text: &[u8]) -> Result<(), String> {
     }
     let inherited = std::env::var("PLANGRAPH_SPAWN_ITEM").ok();
     let keys = pg_worker_core::spec_gate::start_keys(&card, inherited);
+    // A checkout that is gone cannot start, so nothing is asked about it.
+    let gone = |path: &str| !Path::new(path).is_dir();
+    for field in ["cwd", "repo"] {
+        if !keys.is_empty() && card[field].as_str().is_some_and(gone) {
+            return Err(format!("card.{field} must name an existing directory"));
+        }
+    }
     pg_worker_core::spec_gate::admit(|name| env.get(name).map(Into::into), &keys, "hand").map(drop)
 }

@@ -140,11 +140,7 @@ fn read_packet<'py>(
             return unknown("main of the project's repository is unreadable");
         };
         let (repo, head) = (py.decode(&repo)?, py.decode(&head)?);
-        // What the running claim or start has left of its budget, ten seconds at most.
-        let left: f64 = timing
-            .method("io_timeout", &[&py.json(&10.0)?])?
-            .decode_json()?;
-        let deadline = Instant::now() + Duration::from_secs_f64(left);
+        let deadline = Instant::now() + Duration::from_secs(10);
         Ok(py.native(|| spec_gate::packet(Path::new(&repo), &head, key, deadline)))
     })
 }

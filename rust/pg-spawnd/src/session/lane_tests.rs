@@ -102,7 +102,8 @@ fn a_fleet_writer_batch_asks_the_spec_gate() {
         .unwrap();
     assert!(output.status.success(), "{output:?}");
     let stdout = String::from_utf8_lossy(&output.stdout);
-    let refused = format!("spec-refused {}", keeper::REFUSAL);
+    let said = keeper::REFUSAL.replace("BARE", "FIXTURE");
+    let refused = format!("spec-refused {said}");
     assert!(stdout.contains(&refused), "{stdout}");
     let asked: Value = serde_json::from_str(&asked.lock().unwrap()[0]).unwrap();
     assert_eq!(asked, json!({"keys":["demo:FIXTURE"], "path":"fleet"}));

@@ -127,8 +127,11 @@ fn launch(
         for family in families {
             cmd.args(["--exclude-family", &family]);
         }
-    } else if !native {
-        cmd.arg("--cwd").arg(repo);
+    } else {
+        cmd.envs(crate::env::keeper_settings(env));
+        if !native {
+            cmd.arg("--cwd").arg(repo);
+        }
     }
     cmd.status()
         .map(|status| status.code().unwrap_or(1))

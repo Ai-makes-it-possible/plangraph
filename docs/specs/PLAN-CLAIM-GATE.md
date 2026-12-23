@@ -21,10 +21,11 @@ A writer does not start on an item whose spec is not on main without the project
 - Keeper owns the answer, the mode and the record. Callers outside a claim carry the refusal.
 - A packet is valid when `docs/specs/ID.md`, `ID.card.yaml` and `ID.tree.tsv` are in the tree at the tip of the main reference Keeper has for the project and the card parses as one YAML document. The answer is ok, `needs_spec` with the first missing file or the parse error, or `unknown` when the tip or tree cannot be read.
 - The mode is `repos.<project>.spec_gate` of Keeper's config, `notice` or `refuse`, read at start. Absent and every other value mean `notice`; Keeper warns about another value. The gate is installed before Keeper serves a request.
-- A record is one `audit_log` row with action `spec_gate`: item key (which names the project), word as code, `path=`, `mode=`, detail, actor and time. A claim records with its committed lease; a refusal records before it is raised.
-- Asked: an open item of kind `lane`, or a key Keeper does not know yet. Not asked: a live claim (no new claim is prepared), a resume or fix round, a claim through `plangraph spec claim`, every other kind, define and plan.
-- The keys asked are the one the start takes (`item_key`, else `item`, else `PLANGRAPH_SPAWN_ITEM`) and the members of a batch.
-- Keeper answers a start within 8 seconds of its request, else `unknown` without a record. A start outside a claim that gets no answer from a configured Keeper is `unknown` on stderr and goes on, in every project: the mode is known to Keeper only. Without `PG_URL` there is no Keeper to ask.
+- A record is one `audit_log` row with action `spec_gate`: item key (which names the project), word as code, `path=`, `mode=`, detail, actor and time. A claim records with its committed lease; a refusal records before it is raised. A row says that a start was asked about and judged, not that the start happened: it may exist although the caller gave up.
+- Asked: an open item of kind `lane`, or a key Keeper does not know yet. Not asked: a live claim (no new claim is prepared), a resume or fix round (per item key: a key an earlier writer round of the batch carried), a claim through `plangraph spec claim`, every other kind, define and plan.
+- The keys asked are the one the start takes (`item_key`, else `item`, else `PLANGRAPH_SPAWN_ITEM`) and the members of a batch, in the recorded form (no repeated project prefix).
+- The checkout of a launch is validated before the gate is asked.
+- Keeper looks at the time between judging and recording, best effort: past 8 seconds of judging it answers `unknown` and records nothing. A caller that gets no answer in its 10 seconds goes on with `unknown`. A start outside a claim that gets no answer from a configured Keeper is `unknown` on stderr and goes on, in every project: the mode is known to Keeper only. Without `PG_URL` there is no Keeper to ask.
 
 ## Call paths
 

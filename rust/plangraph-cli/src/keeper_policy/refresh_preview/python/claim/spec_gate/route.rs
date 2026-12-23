@@ -4,11 +4,10 @@ use super::super::super::{Object, Python, Raw, Result};
 use super::{super::super::batch::invoke, judge, keeper, record, Start, FOR_SPEC};
 use crate::keeper_policy::spec_gate;
 use serde_json::{json, Value};
-use std::time::{Duration, Instant};
 
-/// The Keeper's deadline for the answer to a start, from the arrival of its request: shorter than
-/// the 10 seconds its caller waits, so no record follows an answer nobody read.
-const START_BUDGET_S: f64 = 8.0;
+/// Past this many seconds of judging the Keeper answers `unknown`: the caller waits 10. A record
+/// says that a start was asked about and judged, not that it happened.
+const ANSWER_AFTER_S: f64 = 8.0;
 
 /// `POST /v1/spec_gate` as `(store, principal, body, need)`: `keys` and `path` ask for a writer
 /// start, `claim_for_spec` claims to write a spec, `report_hours` counts the records.
@@ -67,29 +66,20 @@ pub(super) unsafe extern "C" fn route(settings: Raw, args: Raw) -> Raw {
             }
             keys.push(key);
         }
+        // Best effort: the time is looked at between the steps, and past it nothing is recorded.
         let timing = py.module("plangraph.keeper.timing")?;
-        let budget = (START_BUDGET_S - request_age(&timing)?).max(0.0);
-        let deadline = Instant::now() + Duration::from_secs_f64(budget);
-        let manager = timing.method("io_budget", &[&py.json(&budget)?])?;
-        manager.method("__enter__", &[])?;
-        let judged = judge_all(py, &store, &keys, &settings, path);
-        let none = py.module("builtins")?.attr("None")?;
-        let close = || manager.method("__exit__", &[&none, &none, &none]).map(drop);
-        if let Ok(None) = judged {
-            return py.preserve_error(close);
-        }
-        close()?;
-        let Some(starts) = judged? else {
+        let clock = || -> Result<f64> { timing.method("clock", &[])?.decode_json() };
+        let asked_at = clock()?;
+        let Some(starts) = judge_all(py, &store, &keys, &settings, path)? else {
             return Ok(None);
         };
-        if Instant::now() >= deadline {
+        if clock()? - asked_at >= ANSWER_AFTER_S {
             let late = |key: &String| format!("unknown: {key}: the Keeper's deadline passed");
             let notices: Vec<_> = keys.iter().map(late).collect();
             return py
                 .json(&json!({"refused": null, "notices": notices}))
                 .map(Some);
         }
-        // The last step before the answer.
         if record(py, &store, &principal, &starts)?.is_none() {
             return Ok(None);
         }
@@ -122,14 +112,6 @@ fn judge_all<'py>(
         starts.extend(judged.map(|start| (key.clone(), start)));
     }
     Ok(Some(starts))
-}
-
-/// Seconds since the HTTP request arrived, its wait for the Keeper lock included.
-fn request_age(timing: &Object<'_>) -> Result<f64> {
-    let timer = timing.attr("_request_timer")?.method("get", &[])?;
-    let arrived: Option<f64> = timer.attr_or_none("start")?.decode_json()?;
-    let now: f64 = timing.method("clock", &[])?.decode_json()?;
-    Ok(arrived.map_or(0.0, |arrived| (now - arrived).max(0.0)))
 }
 
 /// The `(key, word)` of every record of the last `hours`.

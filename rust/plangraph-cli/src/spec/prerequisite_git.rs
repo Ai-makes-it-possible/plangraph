@@ -119,11 +119,12 @@ impl Inventory {
     /// first path that is not (`Ok(Err)`); an unreadable card is the outer error.
     pub(crate) fn whole_set_card(&self, stem: &str) -> Result<Result<String, String>, String> {
         let slots = self.paths.get(stem).cloned().unwrap_or_default();
-        let missing = EXTENSIONS
-            .iter()
-            .zip(&slots)
-            .find(|(_, id)| id.as_deref().is_none_or(str::is_empty));
-        if let Some((extension, _)) = missing {
+        // Named in the order of the packet: text, card, tree.
+        let missing = [0, 2, 1]
+            .into_iter()
+            .find(|&slot| slots[slot].as_deref().is_none_or(str::is_empty));
+        if let Some(slot) = missing {
+            let extension = EXTENSIONS[slot];
             return Ok(Err(format!("{PREFIX}{stem}.{extension} is not on main")));
         }
         self.blob(slots[2].as_deref().unwrap_or_default()).map(Ok)

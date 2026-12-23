@@ -1,10 +1,12 @@
 //! Drive the gate through the production bindings over the Store's claim verbs and real Git. With
 //! a test database the scenario runs on the real Store, else on its real verbs over two tables.
-use super::super::super::super::daemon::test_support::{interpreter_for, interpreter_with};
+use super::super::super::super::daemon::test_support::interpreter_with;
 use super::super::super::{Object, Python};
 use super::super::tests::{git, keeper_postgres};
 use serde_json::{json, Value};
-use std::{fs, os::unix::fs::PermissionsExt as _};
+use std::fs;
+
+mod daemon;
 
 /// A repository whose main holds the packet of `READY` alone, and the namespace of a fixture.
 fn repository(py: &Python) -> (tempfile::TempDir, Object<'_>) {
@@ -99,52 +101,43 @@ fn claims_and_starts_ask_for_the_packet_and_leave_one_record() {
     py.bind_spec_gate(&class, &get(&py, &namespace, "settings"))
         .unwrap();
     run(&py, &namespace, SCENARIO);
-    lost_connection_and_deadline(&py, &namespace);
+    lost_connection_and_late_answer(&py, &namespace);
 }
 
 /// What the scenario leaves behind: `HAND` is open and main is unreadable.
-fn lost_connection_and_deadline(py: &Python, namespace: &Object<'_>) {
+fn lost_connection_and_late_answer(py: &Python, namespace: &Object<'_>) {
     let store = get(py, namespace, "store");
     let hand = json!({"keys":["demo:HAND"], "path":"hand"});
-    // A connection lost under the record keeps its type, so the Keeper's handler takes it.
+    let mock = py.module("unittest.mock").unwrap().attr("Mock").unwrap();
+    // A connection lost under the judging or under the record keeps its type, which the Keeper's
+    // handler answers with 503.
     let lost = py
         .module("plangraph.keeper.errors")
         .unwrap()
         .method("ConnectionLost", &[])
         .unwrap();
-    let audit = py
-        .module("unittest.mock")
-        .unwrap()
-        .attr("Mock")
-        .unwrap()
-        .call(&[], &[("side_effect", &lost)])
-        .unwrap();
-    store.set("_audit", &audit).unwrap();
-    assert_eq!(
-        ask(py, namespace, hand.clone()),
-        Err("ConnectionLost: statement".to_owned())
-    );
-    store.delete("_audit").unwrap();
+    let dead = mock.call(&[], &[("side_effect", &lost)]).unwrap();
+    for read in ["_item", "_audit"] {
+        store.set(read, &dead).unwrap();
+        assert_eq!(
+            ask(py, namespace, hand.clone()),
+            Err("ConnectionLost: statement".to_owned()),
+            "{read}"
+        );
+        store.delete(read).unwrap();
+    }
 
-    // A request that arrived 9 seconds ago is past the deadline: unknown, and no record.
+    // Judged too late: unknown, and no record.
     let recorded = ask(py, namespace, json!({"report_hours":48})).unwrap();
-    let timing = py.module("plangraph.keeper.timing").unwrap();
-    let now: f64 = timing.method("clock", &[]).unwrap().decode_json().unwrap();
-    let none = py.module("builtins").unwrap().attr("None").unwrap();
-    let timer = py
-        .module("types")
+    let slow = py
+        .module("itertools")
         .unwrap()
-        .attr("SimpleNamespace")
-        .unwrap()
-        .call(
-            &[],
-            &[("start", &py.json(&(now - 9.0)).unwrap()), ("lock", &none)],
-        )
+        .method("count", &[&py.int(0).unwrap(), &py.int(9).unwrap()])
         .unwrap();
-    timing
-        .attr("_request_timer")
+    let slow = mock.call(&[], &[("side_effect", &slow)]).unwrap();
+    py.module("plangraph.keeper.timing")
         .unwrap()
-        .method("set", &[&timer])
+        .set("clock", &slow)
         .unwrap();
     assert_eq!(
         ask(py, namespace, hand).unwrap(),
@@ -154,72 +147,6 @@ fn lost_connection_and_deadline(py: &Python, namespace: &Object<'_>) {
     assert_eq!(
         ask(py, namespace, json!({"report_hours":48})).unwrap(),
         recorded
-    );
-}
-
-/// Only the serving loop is replaced: what is installed when it starts is what the first
-/// request meets, with the mode of the config file.
-#[test]
-fn the_daemon_installs_the_gate_before_it_serves() {
-    let Some(py) = interpreter_for(
-        module_path!(),
-        "the_daemon_installs_the_gate_before_it_serves",
-    ) else {
-        return;
-    };
-    let (dir, namespace) = repository(&py);
-    let file = dir.path().join("keeper.json");
-    let config = json!({"repos":{"demo":{
-        "path":dir.path().join("repo"), "ref":"main", "spec_gate":"refuse"}}});
-    fs::write(&file, config.to_string()).unwrap();
-    fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
-    let config = py
-        .module("plangraph.keeper.config")
-        .unwrap()
-        .method("load_config", &[&py.text(file.to_str().unwrap()).unwrap()])
-        .unwrap();
-    let serve = py
-        .module("unittest.mock")
-        .unwrap()
-        .attr("Mock")
-        .unwrap()
-        .call(&[], &[("return_value", &py.int(0).unwrap())])
-        .unwrap();
-    py.module("plangraph.keeper.daemon")
-        .unwrap()
-        .set("run", &serve)
-        .unwrap();
-    assert_eq!(py.run_daemon(&config, &py.dict().unwrap()), Ok(0));
-
-    let builtins = py.module("builtins").unwrap();
-    let wrapped = py
-        .module("functools")
-        .unwrap()
-        .attr("partialmethod")
-        .unwrap();
-    let methods = py
-        .module("plangraph.keeper.store")
-        .unwrap()
-        .attr("Store")
-        .unwrap()
-        .attr("__dict__")
-        .unwrap();
-    for name in ["_prepare_claim", "_commit_claim"] {
-        let method = methods.method("get", &[&py.text(name).unwrap()]).unwrap();
-        let bound = builtins.method("isinstance", &[&method, &wrapped]).unwrap();
-        assert!(bound.truth().unwrap(), "{name} is not gated");
-    }
-    run(&py, &namespace, VERBS);
-    assert_eq!(
-        ask(
-            &py,
-            &namespace,
-            json!({"keys":["demo:BARE"], "path":"hand"})
-        ),
-        Ok(
-            json!({"refused":"needs_spec: demo:BARE: docs/specs/BARE.md is not on main",
-            "notices":[]})
-        )
     );
 }
 

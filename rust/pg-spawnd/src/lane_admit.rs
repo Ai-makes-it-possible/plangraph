@@ -104,12 +104,11 @@ pub(crate) fn card_keys(card: &Value, inherited: Option<String>) -> Vec<String> 
 }
 
 /// Ask the spec gate for a writer that is about to start, with a request that is already sound.
-/// A preview, a fix round of recorded work and another role ask nothing. Returns the lines for
-/// the launcher.
+/// A preview and another role ask nothing, and neither does a key an earlier round of the batch
+/// carried. Returns the lines for the launcher.
 pub(crate) fn admit_spec(state: &Path, args: &Args) -> Result<Vec<String>, ToolError> {
     if args.get("role").is_some_and(|role| role != "implement")
         || args.get("dry_run") == Some(&json!(true))
-        || crate::round_progress::continues(state, args)
     {
         return Ok(Vec::new());
     }
@@ -121,12 +120,50 @@ pub(crate) fn admit_spec(state: &Path, args: &Args) -> Result<Vec<String>, ToolE
         .and_then(Value::as_str)
         .unwrap_or_default();
     // A brief that cannot name its members is refused by its own check; the card's keys stand.
-    let keys = pg_spawnd::lane_guard::launch_keys(prompt, &own).unwrap_or(own);
+    let mut keys = pg_spawnd::lane_guard::launch_keys(prompt, &own).unwrap_or(own);
+    let carried = crate::round_progress::carried_keys(state, args);
+    keys.retain(|key| !carried.contains(key));
+    if !keys.is_empty() && std::env::var_os("PG_URL").is_some() {
+        check_checkout(args)?;
+    }
     pg_spawnd::lane_keeper::spec_admit(&keys, "spawner").map_err(|refusal| ToolError::Refused {
         kind: RefusalKind::Lane(refusal.code),
         message: refusal.message,
         legs: vec![],
     })
+}
+
+/// A launch whose checkout cannot start it leaves no question on record: an explicit checkout is
+/// held to the adapter's rule (`prompt_input.resolve_cwd`), a native writer's source repository
+/// has to exist on the host that launches it.
+fn check_checkout(args: &Args) -> Result<(), ToolError> {
+    let card = args.get("card").unwrap_or(&Value::Null);
+    let repo = card["repo"].as_str().map(Path::new);
+    if card["run_kind"] == "native-codex" && repo.is_some_and(|repo| !repo.is_dir()) {
+        return Err(parameter("card.repo must name an existing directory"));
+    }
+    let explicit = args.get("cwd").filter(|cwd| !cwd.is_null());
+    for cwd in explicit.into_iter().chain(card.get("cwd")) {
+        let path = cwd
+            .as_str()
+            .map(Path::new)
+            .filter(|path| path.is_absolute())
+            .ok_or_else(|| parameter("cwd must be an absolute path to an existing git checkout"))?;
+        let root = path
+            .canonicalize()
+            .ok()
+            .filter(|root| root.is_dir())
+            .ok_or_else(|| parameter("cwd must name an existing directory"))?;
+        let found =
+            pg_spawnd::head_gate::git(&root, &["rev-parse", "--show-toplevel", "HEAD"]).ok();
+        let top = found.as_deref().and_then(|lines| lines.lines().next());
+        if top.and_then(|top| Path::new(top).canonicalize().ok()) != Some(root) {
+            return Err(parameter(
+                "cwd must name a git checkout root with a committed HEAD",
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Put the gate's lines on a launch receipt or card, where its launcher reads them.

@@ -177,6 +177,23 @@ fn a_hand_launch_without_a_packet_is_refused_before_the_spawner() {
     }
 }
 
+/// A checkout that is gone gives its own error, and nothing is asked about it.
+#[test]
+fn a_hand_launch_into_a_deleted_checkout_asks_nothing() {
+    let hand = Hand::new();
+    let (url, asked) = keeper::gate_keeper(true);
+    env_file(hand.dir.path(), &url);
+    let card = json!({"item_key":"demo:BARE", "cwd":hand.dir.path().join("gone")});
+    let result = hand.launch(&["spawn-writer"], &card, None);
+    let error = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        error.contains("card.cwd must name an existing directory"),
+        "{error}"
+    );
+    assert!(!hand.started());
+    assert!(asked.lock().unwrap().is_empty());
+}
+
 /// A notice and an unanswered question reach the person, and the writer starts.
 #[test]
 fn a_hand_launch_prints_the_notice_and_the_unknown_answer() {
@@ -199,10 +216,107 @@ fn a_hand_launch_prints_the_notice_and_the_unknown_answer() {
     }
 }
 
-/// One command prints the gate's counts, and the claim to write a spec goes to the gate.
+/// Where the spawner's native path asks lane admission, with the settings it inherited.
+const NATIVE_SPAWNER: &str = r#"#!/bin/sh
+printf '%s\n' "$@" > "$FIXTURE_STARTED.argv"
+if [ -n "$PG_URL" ] && [ -n "$PG_TOKEN_FILE" ]; then
+  reply=$(curl --silent --data-raw '{"keys":["demo:BARE"],"path":"spawner"}' \
+    "$PG_URL/v1/spec_gate?fmt=json")
+  case $reply in *'"refused":"'*) echo "$reply" >&2; exit 2;; esac
+fi
+touch "$FIXTURE_STARTED"
+"#;
+
+/// A native writer is asked by the spawner's child, so the child gets the settings of the env
+/// file, by variable name and never in an argument.
+#[test]
+fn a_native_hand_launch_asks_with_the_settings_of_the_env_file() {
+    let head = "0".repeat(40);
+    for (verb, extra) in [
+        (vec!["spawn-writer"], json!({})),
+        (
+            vec!["launch", "writer"],
+            json!({"head":head, "base_ref":"main", "item_keys":["demo:BARE"]}),
+        ),
+    ] {
+        let hand = Hand::new();
+        let dir = hand.dir.path();
+        write_executable(&dir.join("spawner"), NATIVE_SPAWNER);
+        let mut card = json!({"repo":dir, "run_kind":"native-codex"});
+        card.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let (url, asked) = keeper::gate_keeper(true);
+        env_file(dir, &url);
+        let result = hand.launch(&verb, &card, None);
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert_eq!(result.status.code(), Some(2), "{verb:?}: {error}");
+        assert!(error.contains(keeper::REFUSAL), "{verb:?}: {error}");
+        assert!(!hand.started(), "{verb:?} started a writer");
+        assert_eq!(asked.lock().unwrap().len(), 1, "{verb:?}");
+        let argv = fs::read_to_string(dir.join("started.argv")).unwrap();
+        assert!(!argv.contains("fixture-token"), "{argv}");
+    }
+}
+
+/// Only a writer launch reads the env file: an unreadable one stops nothing else.
+#[test]
+fn only_a_writer_launch_needs_a_readable_env_file() {
+    let dir = tempfile::tempdir().unwrap();
+    // A directory where the file belongs cannot be read.
+    fs::create_dir(dir.path().join("plangraph.env")).unwrap();
+    for (args, code, expected) in [
+        (vec!["launch", "--help"], 0, "usage: plangraph launch"),
+        (vec!["launch", "seat"], 2, "--card is required"),
+        (vec!["launch", "writer"], 2, "env file unreadable"),
+    ] {
+        let result = plangraph(dir.path()).args(&args).output().unwrap();
+        let said = format!(
+            "{}{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert_eq!(result.status.code(), Some(code), "{args:?}: {said}");
+        assert!(said.contains(expected), "{args:?}: {said}");
+    }
+}
+
+/// A `curl` whose time limits run ten times faster, first on the returned search path.
+fn hurried_curl(dir: &Path) -> std::ffi::OsString {
+    let path = std::env::var_os("PATH").unwrap();
+    let curl = std::env::split_paths(&path)
+        .map(|entry| entry.join("curl"))
+        .find(|file| file.is_file())
+        .unwrap();
+    let shim = format!(
+        r#"#!/bin/sh
+count=$#
+limit=
+for arg in "$@"; do
+  if [ -n "$limit" ]; then arg=$(awk "BEGIN {{ print $arg / 10 }}"); limit=; fi
+  if [ "$arg" = --max-time ]; then limit=1; fi
+  set -- "$@" "$arg"
+done
+shift "$count"
+exec '{}' "$@"
+"#,
+        curl.display()
+    );
+    write_executable(&dir.join("curl"), shim);
+    std::env::join_paths(
+        [dir.to_path_buf()]
+            .into_iter()
+            .chain(std::env::split_paths(&path)),
+    )
+    .unwrap()
+}
+
+/// One command prints the gate's counts, and the claim to write a spec goes to the gate. The
+/// Keeper answers that claim after 15 of the client's seconds: it waits the claim time limit.
 #[test]
 fn spec_starts_and_spec_claim_ask_the_gate() {
     let dir = tempfile::tempdir().unwrap();
+    let path = hurried_curl(dir.path());
     for (args, body) in [
         (vec!["spec", "starts"], json!({"report_hours":24})),
         (
@@ -216,7 +330,11 @@ fn spec_starts_and_spec_claim_ask_the_gate() {
     ] {
         let (url, asked) = keeper::gate_keeper(true);
         env_file(dir.path(), &url);
-        let result = plangraph(dir.path()).args(&args).output().unwrap();
+        let result = plangraph(dir.path())
+            .env("PATH", &path)
+            .args(&args)
+            .output()
+            .unwrap();
         assert!(result.status.success(), "{args:?}: {result:?}");
         let reply: Value = serde_json::from_slice(&result.stdout).unwrap();
         assert_eq!(reply["refused"], keeper::REFUSAL);

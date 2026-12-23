@@ -367,8 +367,11 @@ Router. `{key, kind:"question"|"operator_task"}` for an `open` `lane`; sets
 One of three bodies; keys of the caller's projects (router: all).
 `{keys, path}` (l1, worker, spawner, router) asks for a writer start and records
 each key without a spec packet on main: `200 {refused: string|null,
-notices:[string]}`, a refusal included. A request older than 8 seconds answers
-`unknown` notices and records nothing. `{claim_for_spec: key}` (l1, worker) claims
+notices:[string]}`, a refusal included. A record says the start was asked about
+and judged, not that it happened: a caller that waited 10 seconds goes on without
+the answer and the row may still be written. Past 8 seconds of judging, checked
+best effort, the answer is `unknown` notices and nothing is recorded.
+`{claim_for_spec: key}` (l1, worker) claims
 an item to write its spec, replies like `claim` and asks for no packet.
 `{report_hours: N}` (l1, worker, spawner, router) returns
 `200 {project: {needs_spec|unknown: {starts, keys}}}`. Phase-worker tokens get

@@ -79,19 +79,21 @@ key and what is missing.
 | `hand` | `plangraph spawn-writer` and `plangraph launch writer` |
 
 The keys asked are the one the start takes (`item_key`, else `item`, else
-`PLANGRAPH_SPAWN_ITEM`) and the members of a batch. A live claim, a resume or
-fix round, an item whose kind is not `lane`, and defining or planning an item are
-never asked, nor is a dry run. The native and MCP spawner tell a fix round by a
-writer round of the batch on record on that host. To write or refresh a spec,
+`PLANGRAPH_SPAWN_ITEM`) and the members of a batch, without a repeated project
+prefix. A live claim, a resume or fix round, an item whose kind is not `lane`,
+and defining or planning an item are never asked, nor is a dry run. The native
+and MCP spawner exempt, key by key, what an earlier writer round of the batch on
+that host carried. A launch whose checkout is gone is refused before anything is
+asked. To write or refresh a spec,
 claim the item with `plangraph spec claim PROJECT:KEY`, which waits as long as
 any claim.
 
 A start that does not claim asks over `POST /v1/spec_gate` with the Keeper
-settings of the program, for `plangraph` with its env file. Keeper answers within
-8 seconds of the request or says `unknown` and records nothing. When Keeper is
+settings of the program, for a writer launch of `plangraph` with its env file,
+whose address and token file path its spawner inherits. When Keeper is
 unreachable, older than the gate or silent for 10 seconds, such a start prints
-`spec gate: unknown` and goes on, also for a `refuse` project; a reply lost on
-the way can leave a record. Without `PG_URL` there is no Keeper to ask: the
+`spec gate: unknown` and goes on, also for a `refuse` project. Without `PG_URL`
+there is no Keeper to ask: the
 start goes on, and the lane guard reports `local-only`. Notices and `unknown`
 are printed by the hand and fleet launchers and are in `spec_gate_notice` of a
 native or MCP launch receipt. A non-native writer started for an unclaimed item
@@ -101,7 +103,9 @@ a typed batch brief, are not asked.
 `plangraph spec starts [--hours N]` (default 24) prints, per project and word,
 the number of recorded starts and their keys. The records are Keeper's
 `audit_log` rows with action `spec_gate`: item key, word, path, mode, actor and
-time. One writer can be asked twice, for example a queued native launch, so
+time. A record says that a start was asked about and judged, not that it
+happened; Keeper checks its own time only between its steps. One writer can be
+asked twice, for example a queued native launch, so
 `starts` counts questions and `keys` lists each item once.
 
 ## Declare dispatch prerequisites

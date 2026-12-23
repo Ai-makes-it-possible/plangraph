@@ -41,7 +41,10 @@ pub fn check(launcher: &Launcher) {
     let out = launch(&[]);
     let error = s.normalize(&out.stderr);
     assert_eq!(out.status.code(), Some(2), "{error}");
-    assert!(error.contains(keeper::REFUSAL), "{error}");
+    assert!(
+        error.contains(&keeper::REFUSAL.replace("BARE", "FIXTURE")),
+        "{error}"
+    );
     assert!(
         !s.path("child.json").exists(),
         "a refused writer was started"

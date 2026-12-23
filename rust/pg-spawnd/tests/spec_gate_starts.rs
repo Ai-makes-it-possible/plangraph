@@ -116,6 +116,37 @@ fn a_native_fix_round_is_not_asked() {
 }
 
 #[test]
+fn a_fix_round_with_an_added_key_is_asked_about_that_key() {
+    let dir = TempDir::new();
+    let (url, asked) = gate_keeper(true);
+    earlier_round(&dir.path().join("state"));
+    let card = json!({"item_key":"demo:BARE", "item_keys":["demo:BARE", "demo:ADDED"]});
+    let output = lane_admit(dir.path(), &url, card);
+    assert!(!output.status.success(), "{output:?}");
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(error.contains("needs_spec: demo:ADDED:"), "{error}");
+    assert_eq!(
+        question(&asked),
+        json!({"keys":["demo:ADDED"],"path":"spawner"})
+    );
+}
+
+#[test]
+fn a_deleted_repository_is_refused_before_the_gate_is_asked() {
+    let dir = TempDir::new();
+    let (url, asked) = gate_keeper(true);
+    let card = json!({"run_kind":"native-codex", "item_key":"demo:BARE",
+        "repo":dir.path().join("gone")});
+    let output = lane_admit(dir.path(), &url, card);
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        error.contains("card.repo must name an existing directory"),
+        "{error}"
+    );
+    assert!(asked.lock().unwrap().is_empty());
+}
+
+#[test]
 fn an_mcp_writer_spawn_asks_the_gate_before_route_and_launch() {
     let state = TempDir::new();
     let (url, asked) = gate_keeper(true);
@@ -154,7 +185,28 @@ fn an_mcp_writer_spawn_asks_the_gate_before_route_and_launch() {
     spawn(json!({"dry_run":true}));
     assert!(asked.lock().unwrap().is_empty());
     let _ = std::fs::remove_file(&routed);
-    for extra in [json!({}), json!({"cwd":state.path()})] {
+    // A checkout that is gone gives its own error, and nothing is asked about it.
+    let reply = spawn(json!({"cwd":state.path().join("gone")}));
+    assert!(
+        reply
+            .to_string()
+            .contains("cwd must name an existing directory"),
+        "{reply}"
+    );
+    assert!(asked.lock().unwrap().is_empty());
+    let checkout = state.path().join("checkout");
+    std::fs::create_dir(&checkout).unwrap();
+    for args in [
+        &["init", "-q"][..],
+        &["commit", "--allow-empty", "-qm", "fixture"],
+    ] {
+        let done = pg_worker_core::git_test_support::command(&checkout)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(done.status.success(), "{done:?}");
+    }
+    for extra in [json!({}), json!({"cwd":checkout})] {
         asked.lock().unwrap().clear();
         let reply = spawn(extra);
         let message = reply["error"]["message"]

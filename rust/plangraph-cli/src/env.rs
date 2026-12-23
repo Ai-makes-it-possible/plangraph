@@ -61,6 +61,15 @@ pub fn load(
     values.extend(process);
     Ok(values)
 }
+/// The Keeper settings a child spawner needs to ask what its parent would ask: the address and
+/// the path of the token file, as variables. Without a token file there is no Keeper to pass on.
+pub fn keeper_settings(env: &BTreeMap<String, String>) -> impl Iterator<Item = (&str, &str)> {
+    ["PG_URL", "PG_TOKEN_FILE"]
+        .into_iter()
+        .filter(|_| env.contains_key("PG_TOKEN_FILE"))
+        .filter_map(|name| Some((name, env.get(name)?.as_str())))
+}
+
 pub(crate) fn default_path() -> Result<std::path::PathBuf, String> {
     if let Some(path) = std::env::var_os("PLANGRAPH_ENV_FILE") {
         return Ok(path.into());

@@ -1,7 +1,7 @@
 //! The question of every writer start outside a claim: may these items start? The Keeper answers,
 //! counts and applies the project's mode (PLAN-CLAIM-GATE); this is the one call to it.
 
-use crate::run::record::valid_item_key;
+use crate::run::record::{normalize_item_key, valid_item_key};
 use serde_json::{json, Value};
 use std::{
     ffi::{OsStr, OsString},
@@ -20,7 +20,8 @@ const CLAIM_MARGIN_S: f64 = 15.0;
 
 /// The item keys of a writer start, by the rule its run record takes: one key of its own
 /// (`item_key`, else `item`, else `inherited` from `PLANGRAPH_SPAWN_ITEM`) and the members of a
-/// batch card. An alias the start does not use is never asked.
+/// batch card, in the recorded form (no repeated project prefix). An alias the start does not use
+/// is never asked.
 pub fn start_keys(card: &Value, inherited: Option<String>) -> Vec<String> {
     let own = [&card["item_key"], &card["item"]]
         .into_iter()
@@ -32,8 +33,9 @@ pub fn start_keys(card: &Value, inherited: Option<String>) -> Vec<String> {
         .into_iter()
         .chain(members.filter_map(Value::as_str).map(str::to_owned))
     {
-        if valid_item_key(&key) && !keys.contains(&key) {
-            keys.push(key);
+        let recorded = normalize_item_key(&key);
+        if valid_item_key(&key) && !keys.contains(&recorded) {
+            keys.push(recorded);
         }
     }
     keys
@@ -176,6 +178,10 @@ mod tests {
             ),
             (json!({"item":"demo:OLD"}), vec!["demo:OLD"]),
             (json!({"item_key":"not a key"}), vec![]),
+            (
+                json!({"item_key":"demo:demo:A", "item_keys":["demo:A"]}),
+                vec!["demo:A"],
+            ),
             (
                 json!({"item_key":"demo:A", "item_keys":["demo:A", "demo:B"]}),
                 vec!["demo:A", "demo:B"],

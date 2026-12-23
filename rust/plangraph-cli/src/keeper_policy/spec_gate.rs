@@ -133,6 +133,10 @@ mod tests {
                 Answer::NeedsSpec(format!("docs/specs/{name} is not on main"))
             );
         }
+        assert_eq!(
+            at_main(land(&PACKET[..1]).path(), "demo:A"),
+            Answer::NeedsSpec("docs/specs/A.card.yaml is not on main".into())
+        );
         let broken = land(&[PACKET[0], ("A.card.yaml", "{\"cards\": [\n"), PACKET[2]]);
         let Answer::NeedsSpec(detail) = at_main(broken.path(), "demo:A") else {
             panic!("a card that does not parse is no packet");
