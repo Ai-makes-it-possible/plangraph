@@ -213,10 +213,14 @@ The same pass also looks after the folders of leg probes, the direct folders
 belong to its user. A process group is an orphan of a probe only when every
 member works inside that folder, started within the minimum age after the folder
 was made, is older than the minimum age, and was adopted by init or the user's
-service manager. A live launcher, a terminal session or a run record that still
-owns the folder keeps the group. Orphans are stopped like other candidates.
+service manager. A live launcher, a terminal session, a service's own control
+group, a protected path of any member or a run record that still owns the folder
+keeps the group. Orphans are stopped like other candidates, also a detached one
+whose probe folder is already gone.
 A probe folder is removed once it is older than the minimum age, no live process
-works in it or names it, and no run that still owns it points there. The rows
+works in it or names it, and no run that still owns it points there. The removal
+is refused when a process holds a file under it, when it holds a mount or a
+protected project, or when the folder changed since the pass listed it. The rows
 carry `probe_folder` with `would-remove`, `removed`, `protected` and its reason,
 or `removal-error`. Probe cleanup runs under the same two settings as the rest of
 the pass: roots enable it and `PG_ENDED_RUN_PROCESS_APPLY=1` allows signals and

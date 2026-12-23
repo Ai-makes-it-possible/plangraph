@@ -10,6 +10,7 @@ use crate::{
 };
 use serde::Serialize;
 use std::{
+    cell::RefCell,
     collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
@@ -67,25 +68,34 @@ pub fn reap_disposable(
         return Ok(empty());
     }
     let mut rows = registry.local_copies(&host)?;
-    let unrecorded = end_reviewed(&mut rows, state, |path| {
+    // Both steps of the pass write the registry, one after the other.
+    let ledger = RefCell::new(registry);
+    let record_end = |path: &Path| {
         if apply {
-            registry.observe(&host, path, CopyState::Ended)
+            ledger.borrow_mut().observe(&host, path, CopyState::Ended)
         } else {
             Ok(())
         }
-    });
+    };
     let remove = |row: &WorkCopy| {
-        let bytes = registry.reap_ended(&host, &row.path, |fresh| {
+        let bytes = ledger.borrow_mut().reap_ended(&host, &row.path, |fresh| {
             remove_disposable(fresh, &roots, state, end, &can_remove)?;
             Ok(fresh.size_bytes)
         })?;
         reclaimed(&row.path, bytes);
         Ok(bytes)
     };
-    let mut report = reap_candidates(&rows, &roots, end, &can_remove, apply.then_some(remove));
-    report.skipped.extend(unrecorded);
+    let mut report = pass(
+        &mut rows,
+        &roots,
+        state,
+        end,
+        &can_remove,
+        record_end,
+        apply.then_some(remove),
+    );
     for usage in project_usage(&if apply {
-        registry.local_copies(&host)?
+        ledger.borrow_mut().local_copies(&host)?
     } else {
         rows
     }) {
@@ -95,6 +105,22 @@ pub fn reap_disposable(
         ));
     }
     Ok(report)
+}
+
+/// One pass over this computer's rows: end the reviewed copies, then remove what has ended.
+fn pass(
+    rows: &mut [WorkCopy],
+    roots: &[PathBuf],
+    state: Option<&Path>,
+    end: Instant,
+    can_remove: impl Fn(&Path) -> io::Result<bool>,
+    record_end: impl FnMut(&Path) -> io::Result<()>,
+    remove: Option<impl FnMut(&WorkCopy) -> io::Result<u64>>,
+) -> Report {
+    let unrecorded = end_reviewed(rows, state, record_end);
+    let mut report = reap_candidates(rows, roots, end, can_remove, remove);
+    report.skipped.extend(unrecorded);
+    report
 }
 
 /// A review copy whose owner never closed it has ended once its run is over and its verdict is

@@ -42,9 +42,10 @@ pub fn is_work_branch(reference: &str) -> bool {
         !matches!(
             name,
             "" | "main" | "master" | "alpha" | "beta" | "gh-pages" | "HEAD"
-        ) && !name
-            .split('/')
-            .any(|part| matches!(part, "lane" | "release" | "releases" | "gh-readonly-queue"))
+        ) && !name.starts_with("lane/")
+            && !name
+                .split('/')
+                .any(|part| matches!(part, "release" | "releases" | "gh-readonly-queue"))
             && !crate::disk_hygiene::Guards::protected_name(Path::new(name))
     })
 }

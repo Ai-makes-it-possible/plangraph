@@ -270,6 +270,16 @@ fn apply_facts(
     Ok(f)
 }
 pub(super) type LocalQuota = fn(&Env, &Path) -> Result<Value, String>;
+/// Read the space of one configured work mount.
+pub(super) type DiskSample =
+    fn(&Env, &Path) -> std::io::Result<pg_worker_core::disk_runtime::DiskSpace>;
+
+pub(super) fn mounted_sample(
+    env: &Env,
+    mount: &Path,
+) -> std::io::Result<pg_worker_core::disk_runtime::DiskSpace> {
+    work_disks::mounted_space_before(mount, source_deadline(), env.get("PATH").map(OsStr::new))
+}
 
 #[derive(Debug)]
 pub(super) struct TickFacts {
@@ -291,11 +301,10 @@ pub(super) fn facts(
     now: i64,
     off: bool,
     read_quota: LocalQuota,
+    sample: DiskSample,
 ) -> Result<TickFacts, String> {
     check_source()?;
-    let disk = placeable_disk(env, f.free_disk_bytes, |mount| {
-        work_disks::mounted_space_before(mount, source_deadline(), env.get("PATH").map(OsStr::new))
-    });
+    let disk = placeable_disk(env, f.free_disk_bytes, |mount| sample(env, mount));
     check_source()?;
     f.free_disk_bytes = disk?;
     let center = env

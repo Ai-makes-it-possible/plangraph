@@ -1,18 +1,21 @@
 //! Linux process inventory, activation locks and pidfd signalling.
 use super::{
+    check_time,
     ownership::{self, Run},
+    probes::ProbeFolder,
     processes::{self, Snapshot},
 };
 use crate::{
-    cleanup_policy, lockfile, reap_run_dirs,
+    cleanup_policy, disk_hygiene, disk_runtime, lockfile, reap_run_dirs,
     run::{
         group_member::{Member, PinnedMember},
         record,
     },
 };
 use std::{
+    ffi::OsStr,
     fs, io,
-    os::unix::fs::MetadataExt,
+    os::unix::{ffi::OsStrExt, fs::MetadataExt},
     path::{Path, PathBuf},
     thread,
     time::{Duration, Instant},
@@ -37,7 +40,7 @@ pub(super) trait Backend {
     /// Yield for at most the remaining grace time.
     fn pause(&self, time: Duration);
     /// Remove one leftover probe folder and journal it.
-    fn remove_folder(&self, folder: &Path) -> io::Result<()>;
+    fn remove_folder(&self, folder: &ProbeFolder, end: Instant) -> io::Result<()>;
 }
 
 pub(super) struct Linux {
@@ -102,22 +105,53 @@ impl Backend for Linux {
         thread::sleep(time);
     }
 
-    /// Refuse a link, a mount inside or a working process; the protected project check runs in
-    /// the journal.
-    fn remove_folder(&self, folder: &Path) -> io::Result<()> {
-        // Read every working folder again: this also sees a sandboxed process, whose other
-        // facts the inventory does not collect.
-        if fs::read_dir("/proc")?.flatten().any(|process| {
-            fs::read_link(process.path().join("cwd")).is_ok_and(|cwd| cwd.starts_with(folder))
-        }) {
-            return Err(io::Error::other("a process works in the folder"));
+    /// Refuse a folder that a process still references, that holds a mount or a protected
+    /// project, or that is no longer the one listed.
+    fn remove_folder(&self, folder: &ProbeFolder, end: Instant) -> io::Result<()> {
+        let path = &folder.path;
+        // Working folders, executables, open and mapped files, also of sandboxed processes.
+        let references = disk_runtime::hygiene_references(end)?;
+        if references
+            .cwds
+            .iter()
+            .chain(&references.open_paths)
+            .any(|used| Path::new(OsStr::from_bytes(used)).starts_with(path))
+        {
+            return Err(io::Error::other("a process uses the folder"));
         }
-        crate::reap_journal::directory(folder)?;
-        crate::reap_journal::check_mounts(folder)?;
-        cleanup_policy::remove(folder, None, Some(&self.state), "leg-probe-folder", || {
-            fs::remove_dir_all(folder)
+        crate::reap_journal::directory(path)?;
+        crate::reap_journal::check_mounts(path)?;
+        reject_protected(path, &cleanup_policy::Policy::load()?, end)?;
+        if !folder.unchanged() {
+            return Err(io::Error::other("the folder changed since it was listed"));
+        }
+        cleanup_policy::remove(path, None, Some(&self.state), "leg-probe-folder", || {
+            fs::remove_dir_all(path)
         })
     }
+}
+
+/// Refuse a tree that holds a protected project or a checkout of one at any depth.
+fn reject_protected(
+    directory: &Path,
+    policy: &cleanup_policy::Policy,
+    end: Instant,
+) -> io::Result<()> {
+    for entry in fs::read_dir(directory)? {
+        check_time(end)?;
+        let entry = entry?;
+        let path = entry.path();
+        if policy.protects_path(&path)
+            || disk_hygiene::reserved_component(&path)
+            || (entry.file_name() == ".git" && policy.protects_repo(directory)?)
+        {
+            return Err(cleanup_policy::protected());
+        }
+        if entry.file_type()?.is_dir() {
+            reject_protected(&path, policy, end)?;
+        }
+    }
+    Ok(())
 }
 
 /// Distinguish a lazy lock that has never existed from an unsafe or unreadable anchor.

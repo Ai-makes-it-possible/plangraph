@@ -1,5 +1,5 @@
 //! Process-specific Linux inventory and exact identity evidence for signalling.
-use super::{arguments, Policy};
+use super::{arguments, probes, Policy};
 use crate::run::{
     group_member::Member,
     group_unix::{parse_process_stat, ProcStat, CGROUP_V2_PREFIX},
@@ -286,10 +286,11 @@ fn inspect(dir: &Path, namespace: &fs::Metadata, uid: u32, row: &mut Process) ->
         .map(|arg| OsString::from_vec(arg.to_vec()))
         .collect();
     let cwd = fs::read_link(dir.join("cwd"))?;
-    if !cwd.is_absolute() || cwd.canonicalize()? != cwd {
-        return Err(io::Error::other("noncanonical working directory"));
-    }
-    row.cwd = Some(cwd);
+    row.cwd = Some(match probes::removed_cwd(&std::env::temp_dir(), &cwd) {
+        Some(probe) => probe,
+        None if cwd.is_absolute() && cwd.canonicalize()? == cwd => cwd,
+        None => return Err(io::Error::other("noncanonical working directory")),
+    });
     let env = read_vector(&dir.join("environ"))?;
     row.owner = inherited_owner(&env)?;
     row.cgroup = fs::read_to_string(dir.join("cgroup"))?

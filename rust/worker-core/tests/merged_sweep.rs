@@ -243,6 +243,21 @@ fn merged_sweep_cli_refuses_conflicting_flags() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("conflicting"));
 }
 
+/// A `gh` that records its arguments and lists (number, state, head digit, from a fork).
+fn fake_pulls(rows: &[(u64, &str, &str, bool)]) -> String {
+    let rows: Vec<_> = rows
+        .iter()
+        .map(|(number, state, digit, fork)| {
+            serde_json::json!({"number":number, "state":state, "headRefOid":digit.repeat(40),
+                "isCrossRepository":fork})
+        })
+        .collect();
+    format!(
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.args\"\nprintf '%s\\n' '{}'\n",
+        serde_json::Value::from(rows)
+    )
+}
+
 #[test]
 #[serial_test::serial]
 fn sha_shaped_branches_keep_branch_pr_authority() {
@@ -250,7 +265,12 @@ fn sha_shaped_branches_keep_branch_pr_authority() {
     let gh = tmp.path().join("gh");
     pg_worker_core::executable_test_support::write_private_executable(
         &gh,
-        format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$0.args\"\nprintf '%s\\n' '[{{\"number\":1,\"state\":\"OPEN\",\"headRefOid\":\"{}\"}},{{\"number\":2,\"state\":\"OPEN\",\"headRefOid\":\"{}\"}}]'\n", "a".repeat(40), "b".repeat(40)),
+        fake_pulls(&[
+            (1, "OPEN", "a", false),
+            (2, "OPEN", "b", false),
+            (3, "CLOSED", "a", true),
+            (4, "OPEN", "a", true),
+        ]),
     );
     let original = std::env::var_os("PATH");
     let mut paths = vec![tmp.path().to_path_buf()];
@@ -269,8 +289,9 @@ fn sha_shaped_branches_keep_branch_pr_authority() {
     }
     branch.unwrap();
     let detached = detached.unwrap();
-    assert_eq!(detached.len(), 1);
-    assert_eq!(detached[0].number, 1);
+    // A fork's finished pull request says nothing here; its open one still vetoes.
+    let numbers: Vec<_> = detached.iter().map(|pull| pull.number).collect();
+    assert_eq!(numbers, [1, 4]);
     assert!(branch_args.unwrap().contains(&format!("--head\n{sha}\n")));
     let args = detached_args.unwrap();
     assert!(args.contains("--state\nopen\n"));

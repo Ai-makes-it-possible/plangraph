@@ -169,6 +169,17 @@ fn reaper_requires_exact_approval_and_quarantines_without_removing_the_branch() 
     let out = reap_with_authority(&opts, Some(("D-123", &plan)), authority).unwrap();
     assert!(out.contains("quarantined") && !tree.exists(), "{out}");
     assert!(git(&f.repo, &["branch", "--list", "topic"]).contains("topic"));
+    for field in [
+        r#""action":"would-quarantine""#,
+        r#""kind":"worktree""#,
+        r#""reason":"merged-clean-older-than-7d""#,
+    ] {
+        assert!(row.contains(field), "{field}: {row}");
+    }
+    let journal = fs::read_to_string(f.state.join("reap.ndjson")).unwrap();
+    let moved: serde_json::Value = serde_json::from_str(journal.lines().last().unwrap()).unwrap();
+    assert_eq!(moved["event"], "quarantined");
+    assert_eq!(moved["entry"]["reason"], "merged-clean-older-than-7d");
     let report = reap_with_authority(&opts, None, authority).unwrap();
     assert!(report.contains("quarantine-hold"), "{report}");
 }

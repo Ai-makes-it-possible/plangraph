@@ -120,6 +120,10 @@ impl Policy {
         if self.fixture_paths {
             return true;
         }
+        // A removed probe folder has no path left to resolve.
+        if self.probes.iter().any(|f| f.removed && f.path == path) {
+            return true;
+        }
         path.canonicalize().is_ok_and(|resolved| resolved == path)
     }
 

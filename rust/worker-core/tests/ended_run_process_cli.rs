@@ -216,3 +216,101 @@ fn service_entry_reports_without_signalling() {
     );
     assert!(child.0.try_wait().unwrap().is_none(), "{journal}");
 }
+
+/// Kill the detached fixture by its process id when the test ends.
+struct Orphan(i32);
+impl Drop for Orphan {
+    fn drop(&mut self) {
+        // SAFETY: kill takes no pointers; the pid belongs to the detached fixture.
+        unsafe { libc::kill(self.0, libc::SIGKILL) };
+    }
+}
+
+/// The scheduled command finds probe folders by itself: it removes a leftover one, and it
+/// finds the detached child whose folder is already gone.
+#[test]
+fn service_entry_ends_probe_orphans_and_removes_leftover_probe_folders() {
+    use std::{thread, time::Duration};
+    let temp = tempfile::tempdir().unwrap();
+    let state = temp.path().canonicalize().unwrap();
+    let roots = state.join("writers");
+    let probes = state.join("tmp");
+    let leftover = probes.join("plangraph-leg-probe-leftover");
+    let gone = probes.join("plangraph-leg-probe-gone");
+    for folder in [&roots, &leftover, &gone] {
+        fs::create_dir_all(folder).unwrap();
+    }
+    let started = Command::new("sh")
+        .args(["-c", "setsid sleep 60 >/dev/null 2>&1 & echo $!"])
+        .current_dir(&gone)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .output()
+        .unwrap();
+    let pid: i32 = String::from_utf8(started.stdout)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let _orphan = Orphan(pid);
+    fs::remove_dir(&gone).unwrap();
+    thread::sleep(Duration::from_secs(4));
+
+    // A session or a service around the test keeps its processes, and so does a live parent.
+    let cgroup = fs::read_to_string(format!("/proc/{pid}/cgroup")).unwrap();
+    let group = cgroup
+        .lines()
+        .find_map(|line| line.strip_prefix(concat!("0:", ":")))
+        .unwrap();
+    let held = group.split('/').any(|part| {
+        part.starts_with("session-") && part.ends_with(".scope")
+            || part.ends_with(".service") && !part.starts_with("user@")
+    });
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
+    let parent: u32 = stat
+        .rsplit_once(')')
+        .unwrap()
+        .1
+        .split_whitespace()
+        .nth(1)
+        .unwrap()
+        .parse()
+        .unwrap();
+    let manager = fs::read(format!("/proc/{parent}/cmdline")).unwrap_or_default();
+    let adopted = parent == 1
+        || manager
+            .split(|byte| *byte == 0)
+            .next()
+            .is_some_and(|program| program.ends_with(b"systemd"));
+
+    let output = service(&state, Some(&roots))
+        .env("TMPDIR", &probes)
+        .env("PG_ENDED_RUN_PROCESS_MIN_AGE_SECS", "3")
+        .env("PG_ENDED_RUN_PROCESS_APPLY", "1")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let journal = String::from_utf8(output.stdout).unwrap();
+    let rows: Vec<serde_json::Value> = journal
+        .lines()
+        .map(|line| {
+            serde_json::from_str(line.strip_prefix("ended-run-process-reap ").unwrap()).unwrap()
+        })
+        .collect();
+    let outcomes: Vec<_> = rows
+        .iter()
+        .filter(|row| row["process"]["pid"] == pid)
+        .filter_map(|row| row["outcome"].as_str())
+        .collect();
+    if held || !adopted {
+        assert_eq!(outcomes, ["protected"], "{journal}");
+    } else {
+        assert_eq!(outcomes, ["intent", "stopped"], "{journal}");
+    }
+    assert!(!leftover.exists(), "{journal}");
+    assert!(
+        rows.iter().any(|row| row["outcome"] == "removed"
+            && row["probe_folder"] == "plangraph-leg-probe-leftover"),
+        "{journal}"
+    );
+}

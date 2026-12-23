@@ -226,7 +226,11 @@ fn run_using(
                 original,
                 &row.reason,
             )?;
-            if let Some((slot, _)) = staged.as_ref() {
+            if let Some((slot, receipt)) = staged.as_ref() {
+                // Deleting is its own decision: the approval that moved the checkout is spent.
+                if receipt.approval == approval.id {
+                    return Err(io::Error::other("deletion-needs-a-new-approval"));
+                }
                 reap_journal::verify_restore_objects(&repo, &row.head, None)?;
                 policy::judge(
                     &mut authority,

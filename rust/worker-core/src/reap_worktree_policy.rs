@@ -2,6 +2,7 @@
 use super::{merged_sweep::Options, sweep_facts, Evidence};
 use crate::{
     disk_hygiene::git,
+    lane_delete::run_git,
     reap_journal::{self, RETENTION},
     sweep_facts::{Protection, Pull},
 };
@@ -89,25 +90,34 @@ fn check(
     }
 }
 
-/// An open pull request whose branch builds on this head keeps the checkout, under any name.
+/// An open pull request whose head builds on this head keeps the checkout, under any branch name
+/// and from any fork. A head that cannot be read keeps it too.
 fn refuse_open_pull_on_top(repo: &Path, head: &str, open: &[Pull]) -> io::Result<()> {
-    let tips = git(
-        repo,
-        &[
-            "for-each-ref",
-            "--format=%(objectname)",
-            "--contains",
-            head,
-            "refs/remotes/origin/",
-        ],
-    )?;
-    if tips
-        .lines()
-        .any(|tip| open.iter().any(|p| p.state == "OPEN" && p.sha == tip))
-    {
-        return Err(io::Error::other("open-pr"));
+    for pull in open.iter().filter(|pull| pull.state == "OPEN") {
+        if builds_on(repo, &pull.sha, head)? {
+            return Err(io::Error::other("open-pr"));
+        }
     }
     Ok(())
+}
+
+/// Whether the commit `tip` contains `head`. A fork's head is on no origin branch, so a commit
+/// that is missing here is first asked for by its id.
+fn builds_on(repo: &Path, tip: &str, head: &str) -> io::Result<bool> {
+    let ancestor = || {
+        run_git(repo, &["merge-base", "--is-ancestor", head, tip], 30)
+            .map(|output| output.status.code())
+    };
+    let mut code = ancestor()?;
+    if !matches!(code, Some(0 | 1)) {
+        run_git(repo, &["fetch", "--no-tags", "--quiet", "origin", tip], 120)?;
+        code = ancestor()?;
+    }
+    match code {
+        Some(0) => Ok(true),
+        Some(1) => Ok(false),
+        _ => Err(io::Error::other("open-pr-unreadable")),
+    }
 }
 
 pub(super) fn old_enough(tree: &Worktree, now: SystemTime) -> io::Result<bool> {
@@ -134,23 +144,38 @@ fn archive_ref(head: &str) -> String {
     format!("refs/archive/wt/{head}")
 }
 
+/// Whether the archive holds this head (`true`) or does not exist yet (`false`). An indirect ref,
+/// another target and a ref that cannot be read are refusals.
+fn archived(repo: &Path, head: &str) -> io::Result<bool> {
+    let name = archive_ref(head);
+    // A symbolic ref with no target is listed by no reader, so it must not look missing.
+    if run_git(repo, &["symbolic-ref", "-q", &name], 30)?
+        .status
+        .code()
+        != Some(1)
+    {
+        return Err(io::Error::other("archive-invalid"));
+    }
+    let row = git(repo, &["for-each-ref", "--format=%(objectname)", &name])?;
+    match row.trim_end() {
+        "" => Ok(false),
+        found if found == head => Ok(true),
+        _ => Err(io::Error::other("archive-conflict")),
+    }
+}
+
 /// Require the archive to be a direct ref at exactly this commit.
 pub(super) fn verify_archive(repo: &Path, head: &str) -> io::Result<()> {
-    let name = archive_ref(head);
-    let row = git(
-        repo,
-        &["for-each-ref", "--format=%(objectname) %(symref)", &name],
-    )?;
-    match row.trim_end() {
-        "" => Err(io::Error::other("archive-missing")),
-        found if found == head => Ok(()),
-        _ => Err(io::Error::other("archive-conflict")),
+    if archived(repo, head)? {
+        Ok(())
+    } else {
+        Err(io::Error::other("archive-missing"))
     }
 }
 
 /// Create the archive ref, or accept the one that already holds this head.
 pub(super) fn archive(repo: &Path, head: &str) -> io::Result<()> {
-    if verify_archive(repo, head).is_err() {
+    if !archived(repo, head)? {
         // The zero old value makes this create-only: an existing ref is never moved.
         let zero = "0".repeat(head.len());
         git(

@@ -1,6 +1,6 @@
 //! One cleanup pass per kind: what ends a train or review copy, and the line its removal writes.
 use super::super::checkout_path;
-use super::{end_reviewed, reap_candidates, remove_disposable, CopyState, WorkCopy};
+use super::{end_reviewed, pass, remove_disposable, CopyState, WorkCopy};
 use crate::{git::git, testutil, work_disks::CheckoutKind, workspace_launch::git_worktree_path};
 use serde_json::{json, Value};
 use std::{
@@ -81,16 +81,28 @@ impl Fixture {
         std::fs::write(run.join("record.json"), record.to_string()).unwrap();
     }
 
-    /// Run one hygiene pass over the rows, as the scheduled reaper does between registry calls.
-    fn pass(&self, rows: &mut [WorkCopy]) -> crate::disk_hygiene::Report {
-        assert!(end_reviewed(rows, Some(&self.state), |_| Ok(())).is_empty());
+    /// Run the scheduled reaper's pass; `free` is its answer whether nothing uses a path.
+    fn pass_when(&self, rows: &mut [WorkCopy], free: bool) -> crate::disk_hygiene::Report {
         let roots = [self.root.clone()];
         let end = Instant::now() + Duration::from_secs(20);
+        let guard = |_: &Path| Ok(free);
         let remove = |row: &WorkCopy| {
-            remove_disposable(row, &roots, Some(&self.state), end, |_: &Path| Ok(true))?;
+            remove_disposable(row, &roots, Some(&self.state), end, guard)?;
             Ok(row.size_bytes)
         };
-        reap_candidates(rows, &roots, end, |_: &Path| Ok(true), Some(remove))
+        pass(
+            rows,
+            &roots,
+            Some(&self.state),
+            end,
+            guard,
+            |_| Ok(()),
+            Some(remove),
+        )
+    }
+
+    fn pass(&self, rows: &mut [WorkCopy]) -> crate::disk_hygiene::Report {
+        self.pass_when(rows, true)
     }
 }
 
@@ -131,6 +143,9 @@ fn a_review_copy_is_removed_in_the_pass_after_its_verdict_is_stored() {
     assert!(path.join("notes.txt").is_file());
 
     std::fs::remove_file(path.join("notes.txt")).unwrap();
+    rows[0].state = CopyState::Live;
+    let report = fixture.pass_when(&mut rows, false);
+    assert!(report.actions.is_empty() && path.is_dir(), "{report:?}");
     rows[0].state = CopyState::Live;
     let report = fixture.pass(&mut rows);
     assert_eq!(

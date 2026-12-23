@@ -44,7 +44,8 @@ fixtures); the sweeper additionally requires the delete remote to be the reposit
 `plangraph lane-cleanup ... --merged-branches` also covers the branches outside `lane/*`. It is a
 dry run unless `--apply` is given. Such a branch is eligible only when both hold:
 
-- a merged pull request of that branch name has exactly the branch head, and
+- a merged pull request of that branch name, opened from this repository and not from a fork, has
+  exactly the branch head, and
 - the head is in the `main` fetched in the same run (the `merged` or `in main` class above).
 
 A branch at the tip of `main` without a pull request, a branch that moved after its merge and a

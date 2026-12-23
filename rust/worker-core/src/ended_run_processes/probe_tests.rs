@@ -19,6 +19,8 @@ fn policy(apply: bool) -> Policy {
         path: FOLDER.into(),
         born: 1015.0,
         changed: 1500.0,
+        identity: (1, 2),
+        removed: false,
     }];
     policy
 }
@@ -97,8 +99,8 @@ impl Backend for Probes {
         Ok(self.departed.borrow().contains(&pin.pid))
     }
     fn pause(&self, _: Duration) {}
-    fn remove_folder(&self, folder: &Path) -> io::Result<()> {
-        self.removed.borrow_mut().push(folder.into());
+    fn remove_folder(&self, folder: &ProbeFolder, _: Instant) -> io::Result<()> {
+        self.removed.borrow_mut().push(folder.path.clone());
         Ok(())
     }
 }
@@ -150,6 +152,17 @@ fn an_orphan_of_a_finished_probe_is_ended_and_its_folder_removed() {
     }
 }
 
+/// A detached child outlives its folder: it is still ended, and nothing is left to remove.
+#[test]
+fn an_orphan_of_a_removed_probe_folder_is_ended() {
+    let mut gone = policy(true);
+    gone.probes[0].removed = true;
+    let backend = Probes::default();
+    let report = rows(&gone, &backend);
+    assert_eq!(backend.sent.borrow().len(), 2, "{report:?}");
+    assert!(backend.removed.borrow().is_empty(), "{report:?}");
+}
+
 #[test]
 fn a_probe_process_stays_without_proof_that_it_is_an_orphan_of_ours() {
     let refusal = |policy: &Policy, table: &Snapshot, runs: &[Run]| {
@@ -197,6 +210,28 @@ fn a_probe_process_stays_without_proof_that_it_is_an_orphan_of_ours() {
     assert_eq!(
         refusal(&whole, &table(), &[run(false)]),
         "run still owns the group or activation is uncertain"
+    );
+
+    // A service's own process stays, although the user's manager is its parent.
+    let mut served = table();
+    for process in served.processes.values_mut() {
+        process.cgroup = Some("/user.slice/user@.service/app.slice/fixture.service/payload".into());
+    }
+    assert_eq!(
+        refusal(&whole, &served, &[]),
+        "live supervising service cannot be excluded"
+    );
+    for process in served.processes.values_mut() {
+        process.cgroup = Some("/user.slice/user@.service/app.slice/run-1.scope".into());
+    }
+    assert!(ownership::select(&whole, &served, &[], 30).is_ok());
+
+    // One allowed member does not carry a sibling that works in a protected project.
+    let mut sibling = table();
+    sibling.processes.get_mut(&31).unwrap().cwd = Some(Path::new(FOLDER).join("basic-analysis"));
+    assert_eq!(
+        refusal(&whole, &sibling, &[]),
+        "probe process works in a protected or unverifiable path"
     );
 
     let mut claimed = table();
@@ -268,30 +303,87 @@ fn only_real_folders_with_the_probe_prefix_are_listed() {
     assert_eq!(listed, [probe]);
 }
 
-#[test]
-fn the_real_removal_refuses_a_folder_a_process_works_in() {
+fn real_folder() -> (tempfile::TempDir, ProbeFolder, Linux) {
     let root = tempfile::tempdir().unwrap();
     let base = root.path().canonicalize().unwrap();
-    let folder = base.join("plangraph-leg-probe-real");
     let state = base.join("state");
-    std::fs::create_dir(&folder).unwrap();
+    std::fs::create_dir(base.join("plangraph-leg-probe-real")).unwrap();
     record_io::ensure_private_dir(&state).unwrap();
     let backend = Linux {
-        state: state.clone(),
+        state,
         host: "fixture".into(),
     };
+    let folder = probes::folders(&base).pop().unwrap();
+    (root, folder, backend)
+}
+
+fn remove(backend: &Linux, folder: &ProbeFolder) -> io::Result<()> {
+    backend.remove_folder(folder, Instant::now() + Duration::from_secs(20))
+}
+
+#[test]
+fn the_real_removal_refuses_a_folder_a_process_works_in_or_holds_open() {
+    let (_root, folder, backend) = real_folder();
     let mut child = std::process::Command::new("sleep")
         .arg("30")
-        .current_dir(&folder)
+        .current_dir(&folder.path)
         .spawn()
         .unwrap();
-    let refused = backend.remove_folder(&folder);
+    let refused = remove(&backend, &folder);
     child.kill().unwrap();
     child.wait().unwrap();
-    assert!(refused.is_err() && folder.is_dir());
+    assert!(refused.is_err() && folder.path.is_dir());
 
-    backend.remove_folder(&folder).unwrap();
-    assert!(!folder.exists());
-    let journal = std::fs::read_to_string(state.join("cleanup.ndjson")).unwrap();
+    // A file held open counts, although no process works in the folder.
+    let held = folder.path.join("log");
+    std::fs::write(&held, "").unwrap();
+    let folder = probes::folders(folder.path.parent().unwrap())
+        .pop()
+        .unwrap();
+    let open = std::fs::File::open(&held).unwrap();
+    let refused = remove(&backend, &folder).unwrap_err();
+    assert_eq!(refused.to_string(), "a process uses the folder");
+    drop(open);
+
+    remove(&backend, &folder).unwrap();
+    assert!(!folder.path.exists());
+    let journal = std::fs::read_to_string(backend.state.join("cleanup.ndjson")).unwrap();
     assert!(journal.contains("leg-probe-folder"), "{journal}");
+}
+
+#[test]
+fn the_real_removal_refuses_a_nested_protected_project() {
+    let (_root, folder, backend) = real_folder();
+    std::fs::create_dir_all(folder.path.join("output/basic-analysis")).unwrap();
+    let folder = probes::folders(folder.path.parent().unwrap())
+        .pop()
+        .unwrap();
+    let refused = remove(&backend, &folder).unwrap_err();
+    assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
+    assert!(folder.path.join("output/basic-analysis").is_dir());
+}
+
+#[test]
+fn the_real_removal_refuses_another_or_a_changed_folder_under_the_listed_name() {
+    let (_root, folder, backend) = real_folder();
+    // The listed folder lives on elsewhere, so the replacement cannot take its inode.
+    std::fs::rename(&folder.path, folder.path.with_file_name("moved")).unwrap();
+    std::fs::create_dir(&folder.path).unwrap();
+    let refused = remove(&backend, &folder).unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "the folder changed since it was listed"
+    );
+
+    let folder = probes::folders(folder.path.parent().unwrap())
+        .pop()
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    std::fs::write(folder.path.join("late"), "").unwrap();
+    let refused = remove(&backend, &folder).unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        "the folder changed since it was listed"
+    );
+    assert!(folder.path.join("late").is_file());
 }

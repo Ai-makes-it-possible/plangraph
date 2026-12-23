@@ -8,8 +8,9 @@ use super::{
 };
 use serde_json::{json, Value};
 use std::{
+    ffi::OsStr,
     fs, io,
-    os::unix::fs::MetadataExt,
+    os::unix::{ffi::OsStrExt, fs::MetadataExt},
     path::{Path, PathBuf},
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
@@ -24,16 +25,57 @@ pub(super) struct ProbeFolder {
     pub path: PathBuf,
     pub born: f64,
     pub changed: f64,
+    /// The device and inode listed under `path`.
+    pub identity: (u64, u64),
+    /// The folder is gone and a process still works in it.
+    pub removed: bool,
 }
 
-/// List the real folders of this user that carry the probe prefix, directly in `root`. A folder
-/// whose times cannot be read is not listed, so it and its processes stay.
+impl ProbeFolder {
+    /// Read one real folder of this user. A folder whose times cannot be read is not listed.
+    fn listed(path: PathBuf, meta: &fs::Metadata, removed: bool) -> Option<Self> {
+        // SAFETY: geteuid does not dereference pointers.
+        let uid = unsafe { libc::geteuid() };
+        (meta.is_dir() && meta.uid() == uid).then_some(())?;
+        Some(Self {
+            path,
+            born: seconds(meta.created())?,
+            changed: seconds(meta.modified())?,
+            identity: (meta.dev(), meta.ino()),
+            removed,
+        })
+    }
+
+    /// Whether the name still holds the listed folder, untouched since.
+    pub(super) fn unchanged(&self) -> bool {
+        self.path.symlink_metadata().is_ok_and(|meta| {
+            meta.is_dir()
+                && (meta.dev(), meta.ino()) == self.identity
+                && seconds(meta.modified()) == Some(self.changed)
+        })
+    }
+}
+
+fn seconds(time: io::Result<SystemTime>) -> Option<f64> {
+    Some(time.ok()?.duration_since(UNIX_EPOCH).ok()?.as_secs_f64())
+}
+
+/// The probe folder directly in `root` that a process still works in after its removal: `link`
+/// is the kernel's name for that working folder, and nothing carries the name now.
+pub(super) fn removed_cwd(root: &Path, link: &Path) -> Option<PathBuf> {
+    let name = link.as_os_str().as_bytes().strip_suffix(b" (deleted)")?;
+    let path = PathBuf::from(OsStr::from_bytes(name));
+    (path.parent()? == root.canonicalize().ok()?
+        && path.file_name()?.to_str()?.starts_with(PREFIX)
+        && path
+            .symlink_metadata()
+            .is_err_and(|error| error.kind() == io::ErrorKind::NotFound))
+    .then_some(path)
+}
+
+/// List the probe folders of this user directly in `root`: the real folders that carry the probe
+/// prefix, then the removed ones that a process still works in.
 pub(super) fn folders(root: &Path) -> Vec<ProbeFolder> {
-    // SAFETY: geteuid does not dereference pointers.
-    let uid = unsafe { libc::geteuid() };
-    let seconds = |time: io::Result<SystemTime>| {
-        Some(time.ok()?.duration_since(UNIX_EPOCH).ok()?.as_secs_f64())
-    };
     let Ok(entries) = root.canonicalize().and_then(fs::read_dir) else {
         return Vec::new();
     };
@@ -46,16 +88,39 @@ pub(super) fn folders(root: &Path) -> Vec<ProbeFolder> {
                 .starts_with(PREFIX)
                 .then_some(())?;
             let meta = entry.path().symlink_metadata().ok()?;
-            (meta.is_dir() && meta.uid() == uid).then_some(())?;
-            Some(ProbeFolder {
-                path: entry.path(),
-                born: seconds(meta.created())?,
-                changed: seconds(meta.modified())?,
-            })
+            ProbeFolder::listed(entry.path(), &meta, false)
         })
         .collect();
+    for process in fs::read_dir("/proc").into_iter().flatten().flatten() {
+        let link = process.path().join("cwd");
+        let Some(path) = fs::read_link(&link)
+            .ok()
+            .and_then(|cwd| removed_cwd(root, &cwd))
+        else {
+            continue;
+        };
+        if folders.iter().any(|folder| folder.path == path) {
+            continue;
+        }
+        // The link still opens the removed folder, so its times stay readable.
+        folders.extend(
+            fs::metadata(&link)
+                .ok()
+                .filter(|meta| meta.nlink() == 0)
+                .and_then(|meta| ProbeFolder::listed(path, &meta, true)),
+        );
+    }
     folders.sort_by(|a, b| a.path.cmp(&b.path));
     folders
+}
+
+/// A process in a service's cgroup is that service's own, whoever its parent is. The user's
+/// manager is itself a service, so only the units around or below it count.
+fn supervised(group: &Path) -> bool {
+    group.components().any(|part| {
+        let name = part.as_os_str().to_string_lossy();
+        name.ends_with(".service") && !name.starts_with("user@")
+    })
 }
 
 /// Prove a group to be orphans of one probe by its working folder and start time. A process
@@ -68,12 +133,22 @@ pub(super) fn select(
     folder: &ProbeFolder,
 ) -> Result<Selection, &'static str> {
     for process in members {
+        if process.cgroup.as_deref().is_some_and(supervised) {
+            return Err("live supervising service cannot be excluded");
+        }
         if !process
             .cwd
             .as_deref()
             .is_some_and(|cwd| cwd.starts_with(&folder.path))
         {
             return Err("probe process works outside its probe folder");
+        }
+        // Each member passes the protected-project veto, not only the one that matched.
+        if !process
+            .path(policy)
+            .is_some_and(|path| path.starts_with(&folder.path))
+        {
+            return Err("probe process works in a protected or unverifiable path");
         }
         let started = snapshot.started(process);
         if started < folder.born - CLOCK_SLACK || started > folder.born + policy.min_age as f64 {
@@ -155,12 +230,12 @@ pub(super) fn retire(
     // Read again: this pass may just have ended the processes that held a folder.
     let snapshot = backend.snapshot(end)?;
     let runs = backend.runs(end)?;
-    for folder in &policy.probes {
+    for folder in policy.probes.iter().filter(|folder| !folder.removed) {
         check_time(end)?;
         let (outcome, reason) = match keeps(policy, &snapshot, &runs, folder) {
             Some(reason) => ("protected", Some(reason.to_owned())),
             None if !policy.apply => ("would-remove", None),
-            None => match backend.remove_folder(&folder.path) {
+            None => match backend.remove_folder(folder, end) {
                 Ok(()) => ("removed", None),
                 Err(error) => ("removal-error", Some(error.kind().to_string())),
             },

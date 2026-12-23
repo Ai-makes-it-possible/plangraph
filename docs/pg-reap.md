@@ -171,7 +171,8 @@ and name when available and continues inspecting the remaining processes.
 The approved quarantine step records the move in a private receipt under
 `STATE/reap-quarantine` and preserves local and remote refs. The source and
 quarantine must share a filesystem. After seven days, request approval for
-the new deletion rows and apply that list. `STATE/reap.ndjson` records the
+the new deletion rows and apply that list under a new approval: the ID that
+moved a worktree does not delete it. `STATE/reap.ndjson` records the
 approval, original path, quarantine path and logical bytes for each deletion.
 The common `STATE/cleanup.ndjson` filesystem journal records those removals
 with their paths, repositories, rules and timestamps.
@@ -186,17 +187,19 @@ hold, and its row carries the reason `abandoned-clean-older-than-7d`:
 - The work was given up: a closed pull request of the branch has exactly this
   head, or every run record that names the checkout ended `failed` or
   `cancelled`. Age alone is no proof, and an unreadable record counts as none.
+  A finished pull request from a fork is not this branch's pull request.
 - The commit is on a remote, the checkout is clean including ignored files, and
   it has been idle for more than seven days.
 - No live protection applies (claim, live run, process, unit, pin, lock), no
-  pull request is open on the branch, and no open pull request has a branch that
-  contains this head.
+  pull request is open on the branch, and no open pull request, from a branch
+  here or in a fork, contains this head. A head that is missing here is fetched
+  by its ID; if it still cannot be read, the checkout stays.
 
 The approval names the row, so a routing decision covers each abandoned head.
 Before the move the reaper creates `refs/archive/wt/<head>`, which keeps the
-commit reachable in the repository. The second approval deletes the quarantined
-checkout only while that ref still points at the head; a missing or changed ref
-keeps the checkout.
+commit reachable in the repository. An existing ref is accepted only when it is a
+direct ref at that head. The second approval deletes the quarantined checkout
+only while the ref holds; a missing, indirect or different ref keeps it.
 
 Before deleting an approved quarantined worktree, the reaper verifies the
 recorded Git commit and object database. The check has a 30-second operation

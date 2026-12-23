@@ -15,6 +15,8 @@ struct Pull {
     head: String,
     #[serde(rename = "headRefOid")]
     sha: String,
+    #[serde(rename = "isCrossRepository")]
+    cross_repository: bool,
 }
 
 impl Merged {
@@ -23,13 +25,15 @@ impl Merged {
         command.current_dir(repo).args([
             "pr", "list", "--state", "merged", "--limit", "10000", "--repo", gh_target,
         ]);
-        command.args(["--json", "headRefName,headRefOid"]);
+        command.args(["--json", "headRefName,headRefOid,isCrossRepository"]);
         let text = host_command::output(&mut command, Duration::from_secs(300))
             .map_err(|e| format!("merged pull requests unreadable: {e}"))?;
         let rows: Vec<Pull> = serde_json::from_slice(&text)
             .map_err(|e| format!("merged pull requests unreadable: {e}"))?;
         Ok(Self(
+            // A fork's branch of the same name is not this repository's branch.
             rows.into_iter()
+                .filter(|p| !p.cross_repository)
                 .map(|p| (format!("refs/heads/{}", p.head), p.sha))
                 .collect(),
         ))

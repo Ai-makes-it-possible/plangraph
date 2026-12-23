@@ -4,11 +4,18 @@
 mod lane_support;
 use lane_support::{git, Fixture};
 
-/// The merged pull requests `gh pr list --state merged` serves, as (branch, head).
+/// The merged pull requests `gh pr list --state merged` serves, as (branch, head). A branch
+/// written `fork:name` was merged from a fork's branch `name`.
 fn set_merged(f: &Fixture, rows: &[(&str, &str)]) {
     let rows: Vec<String> = rows
         .iter()
-        .map(|(head, sha)| format!(r#"{{"headRefName":"{head}","headRefOid":"{sha}"}}"#))
+        .map(|(head, sha)| {
+            let (fork, head) = match head.strip_prefix("fork:") {
+                Some(head) => (true, head),
+                None => (false, *head),
+            };
+            format!(r#"{{"headRefName":"{head}","headRefOid":"{sha}","isCrossRepository":{fork}}}"#)
+        })
         .collect();
     f.set("merged.json", &format!("[{}]", rows.join(",")));
 }
@@ -24,14 +31,15 @@ fn branches(f: &Fixture) -> Vec<String> {
     .collect()
 }
 
-/// Two branches of merged work and four that must stay.
+/// Two branches of merged work and five that must stay.
 fn fixture() -> (Fixture, String, String) {
     let f = Fixture::new();
     let done = f.lane("codex/done", "main", "d.txt", "d\n");
     f.main_ff("codex/done");
     let squash = f.lane("codex/squash", "main", "s.txt", "s\n");
     f.main_pick(&squash);
-    // At the tip of main with no pull request: a branch somebody has just started.
+    // At the tip of main with no pull request of this repository: a branch somebody has just
+    // started. A fork merged a branch of the same name at the same commit.
     git(
         &f.work,
         &["push", "-q", "origin", "main:refs/heads/codex/fresh"],
@@ -44,6 +52,11 @@ fn fixture() -> (Fixture, String, String) {
     f.main_ff("codex/base");
     let release = f.lane("release/1", "main", "r.txt", "r\n");
     f.main_ff("release/1");
+    // `codex/fresh` stands where main stood when it was pushed.
+    let bare = f.work.parent().unwrap().join("fixture/origin.git");
+    let tip = git(&bare, &["rev-parse", "refs/heads/codex/fresh"])
+        .trim()
+        .to_owned();
     set_merged(
         &f,
         &[
@@ -52,6 +65,7 @@ fn fixture() -> (Fixture, String, String) {
             ("codex/moved", &early),
             ("codex/base", &base),
             ("release/1", &release),
+            ("fork:codex/fresh", &tip),
         ],
     );
     f.set_pulls(&[(7, "codex/stacked", "codex/base", &base)]);

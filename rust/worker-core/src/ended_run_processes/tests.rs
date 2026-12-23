@@ -162,7 +162,7 @@ impl Backend for Signals {
     }
 
     /// These fixtures list no probe folder.
-    fn remove_folder(&self, _: &std::path::Path) -> io::Result<()> {
+    fn remove_folder(&self, _: &probes::ProbeFolder, _: Instant) -> io::Result<()> {
         unreachable!("no probe folder in this fixture")
     }
 }

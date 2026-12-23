@@ -26,6 +26,9 @@ limits proposals to the ranked winner and refuses when no candidate qualifies.
 A missing request remains visible as unavailable placement evidence, with the
 ordinary local gates still determining the dry decision.
 
+A tick reads the free space of each configured work disk before it reads quota. A
+failed disk read ends the tick without a quota lookup.
+
 ## Parked work
 
 A tick lists blocked prerequisites under `parked` with the Keeper item key,
