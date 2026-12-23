@@ -1,7 +1,7 @@
 use super::deadline::{
-    check_work, deadlines, release_until, request_limit, work_deadline, DEADLINE,
+    deadlines, release_until, request_limit, source_deadline, work_deadline, Deadlines, DEADLINE,
 };
-use super::{receipts, *};
+use super::{backoff, receipts, *};
 use pg_worker_core::host_command::capture_until;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Seek, Write};
@@ -58,7 +58,7 @@ pub(super) fn spawner_listing(env: &Env, repo: &Path) -> Command {
 }
 
 pub(super) fn output(mut cmd: Command) -> Result<Value, String> {
-    output_before(&mut cmd, work_deadline())
+    output_before(&mut cmd, source_deadline())
 }
 
 /// Read and decode an adapter reply using the caller's deadline.
@@ -82,7 +82,7 @@ pub(super) fn quota_snapshot_history(env: &Env, repo: &Path) -> Result<Value, St
 /// Publish history under an export-specific cap. The pool keeps its caller's deadline.
 pub(crate) fn quota_export_history(env: &Env, repo: &Path) -> Result<Value, String> {
     let cap = Instant::now() + Duration::from_secs(20);
-    let deadline = work_deadline().map_or(cap, |end| end.min(cap));
+    let deadline = source_deadline().map_or(cap, |end| end.min(cap));
     output_before(&mut snapshot_rows(env, repo, "all"), Some(deadline))
 }
 
@@ -102,9 +102,31 @@ pub trait Transport {
     ) -> Result<Value, String> {
         self.call(verb, body)
     }
+    /// `call_before`, saying also whether a failed request had left this host. A transport
+    /// that cannot tell reports it as sent.
+    fn send(
+        &self,
+        verb: &str,
+        body: Option<Value>,
+        end: Option<Instant>,
+    ) -> Result<Value, CallError> {
+        self.call_before(verb, body, end)
+            .map_err(|error| CallError {
+                sent: true,
+                fault: false,
+                error,
+            })
+    }
+}
+/// A request that got no usable reply.
+pub struct CallError {
+    pub sent: bool,
+    /// An unsent request that a definite local fault stopped, not a deadline or the network.
+    pub fault: bool,
+    pub error: String,
 }
 pub(super) fn release_claim(keeper: &impl Transport, key: &str, epoch: u64) -> Result<(), String> {
-    release_before(keeper, key, epoch, work_deadline())
+    release_before(keeper, key, epoch, source_deadline())
 }
 fn release_before(
     keeper: &impl Transport,
@@ -134,6 +156,7 @@ mod http;
 use http::http_response;
 pub use http::MERGE_INDEX_EXPIRED;
 impl Transport for Keeper<'_> {
+    /// Discovery uses the policy cutoff. Admitted work supplies its own bound via call_before.
     fn call(&self, verb: &str, body: Option<Value>) -> Result<Value, String> {
         self.call_before(verb, body, work_deadline())
     }
@@ -143,21 +166,70 @@ impl Transport for Keeper<'_> {
         body: Option<Value>,
         end: Option<Instant>,
     ) -> Result<Value, String> {
+        self.send(verb, body, end).map_err(|call| call.error)
+    }
+    fn send(
+        &self,
+        verb: &str,
+        body: Option<Value>,
+        end: Option<Instant>,
+    ) -> Result<Value, CallError> {
         post(self.env, verb, body, KEEPER_CALL_SECONDS, end)
     }
 }
 impl Transport for SlowKeeper<'_> {
     fn call(&self, verb: &str, body: Option<Value>) -> Result<Value, String> {
-        post(self.env, verb, body, self.max_time_secs, None)
+        post(self.env, verb, body, self.max_time_secs, None).map_err(|call| call.error)
     }
 }
+/// curl ends with these before it has a connection to send the request on.
+const CURL_NOT_CONNECTED: [i32; 5] = [5, 6, 7, 35, 60];
+/// curl ends with these on a URL it cannot use.
+const CURL_BAD_URL: [i32; 2] = [1, 3];
+
 fn post(
     env: &Env,
     verb: &str,
     body: Option<Value>,
     max_time_secs: u32,
     end: Option<Instant>,
-) -> Result<Value, String> {
+) -> Result<Value, CallError> {
+    let mut started = false;
+    let out =
+        run_curl(env, verb, body, max_time_secs, end, &mut started).map_err(|error| CallError {
+            sent: started,
+            fault: !started && error != DEADLINE,
+            error,
+        })?;
+    let failed = |sent, fault, error| Err(CallError { sent, fault, error });
+    match out.status.code() {
+        Some(0) => http_response(&out.stdout, verb).or_else(|error| failed(true, false, error)),
+        Some(28) => failed(true, false, KEEPER_TIMEOUT.into()),
+        Some(code) => {
+            let bad_url = CURL_BAD_URL.contains(&code);
+            failed(
+                !bad_url && !CURL_NOT_CONNECTED.contains(&code),
+                bad_url,
+                format!("keeper request failed: curl_exit={code}"),
+            )
+        }
+        None => failed(
+            true,
+            false,
+            format!("keeper request failed: curl {status}", status = out.status),
+        ),
+    }
+}
+
+/// Run one request; `started` says whether curl ran at all.
+fn run_curl(
+    env: &Env,
+    verb: &str,
+    body: Option<Value>,
+    max_time_secs: u32,
+    end: Option<Instant>,
+    started: &mut bool,
+) -> Result<std::process::Output, String> {
     let now = Instant::now();
     let max_time_secs = match end {
         Some(end) => request_limit(end, now, max_time_secs).ok_or(DEADLINE)?,
@@ -204,16 +276,8 @@ fn post(
             &body.to_string(),
         ]);
     }
-    let out = capture_output(&mut cmd, end)?;
-    match out.status.code() {
-        Some(0) => http_response(&out.stdout, verb),
-        Some(28) => Err(KEEPER_TIMEOUT.into()),
-        Some(code) => Err(format!("keeper request failed: curl_exit={code}")),
-        None => Err(format!(
-            "keeper request failed: curl {status}",
-            status = out.status
-        )),
-    }
+    let window = end.map(|end| (end, end));
+    capture_until(&mut cmd, window, started, false, Ok).map_err(command_error)
 }
 
 fn pin_local(cmd: &mut Command, dir: &Path) -> io::Result<()> {
@@ -232,6 +296,12 @@ pub(super) struct Adapters<'a, T> {
     pub host: String,
 }
 
+/// One cleanup share for settlement, so the claim releases that follow keep their time.
+fn settle_deadline(claims: usize) -> Instant {
+    let share = |d: Deadlines| release_until(d.hard, Instant::now(), claims as u32 + 1);
+    deadlines().map_or_else(batch_call_deadline, share)
+}
+
 /// Bound an in-flight keeper call independently of the cutoff for starting batches.
 fn batch_call_deadline() -> Instant {
     let cap = Instant::now() + Duration::from_secs(KEEPER_CALL_SECONDS.into());
@@ -239,8 +309,9 @@ fn batch_call_deadline() -> Instant {
 }
 
 impl<T: Transport> Launch for Adapters<'_, T> {
+    /// Admit another attempt only while the tick work window is open.
     fn time_left(&self) -> bool {
-        check_work().is_ok()
+        work_deadline().is_none_or(|end| Instant::now() < end)
     }
     fn claim(&mut self, key: &str) -> Result<u64, ClaimError> {
         let result = self
@@ -267,6 +338,37 @@ impl<T: Transport> Launch for Adapters<'_, T> {
     fn release_pending(&mut self, key: &str, epoch: u64, pending: u32) -> Result<(), String> {
         let end = deadlines().map(|d| release_until(d.hard, Instant::now(), pending));
         release_before(&self.keeper, key, epoch, end)
+    }
+    /// Check the current roster from Keeper after claim and rival reads.
+    fn parked(&mut self, claims: &BTreeMap<String, u64>) -> Result<Vec<Value>, String> {
+        let snapshot =
+            self.keeper
+                .call_before("snapshot?fmt=json", None, Some(batch_call_deadline()))?;
+        let prerequisites = selection::Prerequisites::read(&snapshot)?;
+        Ok(claims
+            .iter()
+            .flat_map(|(key, epoch)| {
+                prerequisites
+                    .member(key)
+                    .filter(|row| row["state"] == "claimed" && row["epoch"] == *epoch)
+                    .map_or_else(
+                        || {
+                            vec![json!({"item_key":key,"input_id":key,"owner":null,
+                    "reason":"prerequisite_authority_missing"})]
+                        },
+                        |row| prerequisites.parked(row),
+                    )
+            })
+            .collect())
+    }
+    fn reserve(&mut self, claims: &BTreeMap<String, u64>) -> Result<Vec<Value>, String> {
+        let end = Some(batch_call_deadline());
+        backoff::reserve(&self.keeper, &self.state, &self.host, claims, end)
+    }
+    fn abandon(&mut self, claims: &BTreeMap<String, u64>, reason: &str) {
+        let failed = ("failure", backoff::redacted(reason));
+        let end = Some(settle_deadline(claims.len()));
+        backoff::abandon(&self.keeper, &self.state, claims, failed, end);
     }
     /// Reserve a review directory and its status file exclusively for one launch.
     fn allocate_status(&mut self, wanted: &str) -> Result<String, String> {
@@ -366,25 +468,60 @@ impl<T: Transport> Launch for Adapters<'_, T> {
         claims: &BTreeMap<String, u64>,
     ) -> Result<Value, (String, bool)> {
         // The reserved status file is given back only while no writer can have started: when
-        // the spawner never ran. Once it ran, a lost or malformed receipt does not prove that
-        // no writer started, and a freed name could be reserved again while that writer appends.
+        // the spawner never ran here or under an earlier grant. Once it ran, a lost or malformed
+        // receipt does not prove that no writer started, and a freed name could be reserved
+        // again while that writer appends.
         let mut spawner_ran = false;
-        let result = self.launch(card, brief, claims, &mut spawner_ran);
+        // A reserved start needs its single dispatch grant before the subprocess may run.
+        let status = card["writer_status_path"].as_str().unwrap_or_default();
+        // The grant must arrive while a launch is still allowed.
+        let cutoff = deadlines().map(|d| d.launch);
+        let end = cutoff.map_or_else(batch_call_deadline, |at| batch_call_deadline().min(at));
+        let result = backoff::dispatch(
+            &self.keeper,
+            &self.state,
+            claims,
+            status,
+            Some(end),
+            &mut spawner_ran,
+        )
+        .map_err(|error| {
+            let late = cutoff.is_some_and(|at| Instant::now() >= at);
+            if late && !receipts::refused_dispatch(&error) {
+                io::ErrorKind::TimedOut.into()
+            } else {
+                error
+            }
+        })
+        .and_then(|()| self.launch(card, brief, claims, &mut spawner_ran));
         if result.is_err() && !spawner_ran {
             if let Some(path) = card["writer_status_path"].as_str() {
                 let _ = fs::remove_file(path);
             }
         }
-        result.map_err(|error| {
-            let refused = receipts::definitive(&error);
-            (command_error(error), spawner_ran && !refused)
-        })
+        match result {
+            Ok(run) => {
+                backoff::admitted(&self.state, claims, &run);
+                Ok(run)
+            }
+            Err(error) => {
+                let refused = receipts::definitive(&error);
+                // Only a proven end settles the reservation; anything else stays unresolved.
+                if refused || !spawner_ran {
+                    let outcome = receipts::outcome(&error);
+                    let end = Some(settle_deadline(claims.len()));
+                    backoff::abandon(&self.keeper, &self.state, claims, outcome, end);
+                }
+                Err((command_error(error), spawner_ran && !refused))
+            }
+        }
     }
 }
 impl<T: Transport> Adapters<'_, T> {
     /// Adopt only a unique admission linked to the status file reserved for this launch.
     fn listed_admission(&self, card: &Value) -> Option<Value> {
         let status_path = card["writer_status_path"].as_str()?;
+        let members = receipts::roster(&card["item_keys"], &card["item_key"])?;
         let end = listing_deadline(Instant::now())?;
         let mut command = spawner_listing(self.env, &self.repo);
         let out = capture_output(command.arg("--local").stdin(Stdio::null()), Some(end)).ok()?;
@@ -393,11 +530,9 @@ impl<T: Transport> Adapters<'_, T> {
         }
         let listing: Value = serde_json::from_slice(&out.stdout).ok()?;
         let mut matching = listing["runs"].as_array()?.iter().filter(|run| {
-            run["role"] == "implement"
-                && run["overflow_remote"] != true
+            run["overflow_remote"] != true
                 && run["origin_receipt"] != true
-                && (run["writer_status_path"] == status_path
-                    || run["card"]["writer_status_path"] == status_path)
+                && receipts::bound(run, &members, Some(status_path), None)
                 && receipts::admitted(run)
         });
         let run = matching.next()?;
@@ -470,420 +605,4 @@ impl<T: Transport> Adapters<'_, T> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::super::deadline::Deadlines;
-    use super::*;
-    use std::cell::RefCell;
-    use std::time::Duration;
-
-    /// The lookup never gets more than 20 seconds or the remaining launch time.
-    #[test]
-    fn listing_uses_at_most_twenty_seconds_of_the_shared_launch_window() {
-        let start = Instant::now();
-        let launch = start + Duration::from_secs(50);
-        let _guard = Deadlines {
-            work: launch,
-            launch,
-            hard: launch + Duration::from_secs(20),
-        }
-        .install();
-
-        assert_eq!(
-            listing_deadline(start),
-            Some(start + Duration::from_secs(20))
-        );
-        assert_eq!(
-            listing_deadline(start + Duration::from_secs(40)),
-            Some(launch)
-        );
-        assert_eq!(listing_deadline(launch), None);
-    }
-
-    #[test]
-    fn each_release_gets_a_share_of_the_remaining_hard_window() {
-        let start = Instant::now();
-        let hard = start + Duration::from_secs(30);
-        assert_eq!(
-            release_until(hard, start, 3),
-            start + Duration::from_secs(10)
-        );
-        assert_eq!(
-            release_until(hard, start, 1),
-            start + Duration::from_secs(20)
-        );
-        assert_eq!(release_until(hard, hard, 2), hard);
-    }
-
-    #[test]
-    fn request_limit_rounds_up_and_refuses_after_the_deadline() {
-        let now = Instant::now();
-        assert_eq!(
-            request_limit(now + Duration::from_millis(3200), now, 20),
-            Some(4)
-        );
-        assert_eq!(
-            request_limit(now + Duration::from_secs(60), now, 20),
-            Some(20)
-        );
-        let _guard = Deadlines {
-            work: now,
-            launch: now,
-            hard: now,
-        }
-        .install();
-        assert_eq!(
-            Keeper { env: &Env::new() }.call("ready", None).unwrap_err(),
-            "tick_deadline"
-        );
-    }
-
-    #[test]
-    fn status_files_are_reserved_exclusively() {
-        let dir = tempfile::tempdir().unwrap();
-        let wanted = dir.path().join("reviews/status-a-1-e1/status.txt");
-        let wanted = wanted.to_str().unwrap();
-        let mut a = Adapters {
-            keeper: Fake(RefCell::new(vec![])),
-            env: &Env::new(),
-            repo: dir.path().into(),
-            state: dir.path().into(),
-            host: "h".into(),
-        };
-        let first = a.allocate_status(wanted).unwrap();
-        let second = a.allocate_status(wanted).unwrap();
-        assert_eq!(first, wanted);
-        assert_eq!(second, wanted.replace("-e1/status.txt", "-e1-1/status.txt"));
-        assert!(Path::new(&first).is_file() && Path::new(&second).is_file());
-    }
-    #[test]
-    fn python_adapter_uses_the_selected_checkout_before_installed_sources() {
-        let d = tempfile::tempdir().unwrap();
-        fs::create_dir_all(d.path().join("src/plangraph")).unwrap();
-        let extra = d.path().join("extra");
-        let env = Env::from([("PYTHONPATH".into(), extra.to_string_lossy().into())]);
-        let cmd = python(&env, d.path());
-        let path = cmd
-            .get_envs()
-            .find(|(k, _)| *k == "PYTHONPATH")
-            .unwrap()
-            .1
-            .unwrap();
-        assert_eq!(
-            std::env::split_paths(path).collect::<Vec<_>>(),
-            vec![d.path().join("src"), extra]
-        );
-    }
-    #[cfg(unix)]
-    #[test]
-    fn binary_not_found_releases_claims() {
-        let dir = tempfile::tempdir().unwrap();
-        pg_worker_core::executable_test_support::write_private_executable(
-            dir.path().join("python3"),
-            "#!/bin/sh\nexit 1\n",
-        );
-        let env = Env::from([
-            ("PATH".into(), dir.path().to_string_lossy().into()),
-            (
-                "PLANGRAPH_PYTHON".into(),
-                dir.path()
-                    .join("missing-interpreter")
-                    .to_string_lossy()
-                    .into(),
-            ),
-        ]);
-        let mut adapter = Adapters {
-            keeper: Fake(RefCell::new(vec![])),
-            env: &env,
-            repo: dir.path().into(),
-            state: dir.path().into(),
-            host: "fixture".into(),
-        };
-        let error = spawn(
-            &json!({"item_key":"plangraph:ITEM"}),
-            "fixture",
-            &mut adapter,
-        )
-        .unwrap_err()
-        .to_string();
-        assert!(
-            error.starts_with("spawn failed; claim released:"),
-            "{error}"
-        );
-        assert_eq!(
-            adapter.keeper.0.borrow().last().unwrap(),
-            &(
-                "release?fmt=json".into(),
-                Some(json!({"key":"plangraph:ITEM","epoch":19}))
-            )
-        );
-    }
-    #[test]
-    fn feeder_placement_cannot_overflow_after_local_admission() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .parent()
-            .unwrap();
-        if crate::test_python::cargo_binary("pg-spawnd").is_none() {
-            let status = Command::new("cargo")
-                .args(["build", "--locked", "-p", "pg-spawnd", "--bin", "pg-spawnd"])
-                .current_dir(root.join("rust"))
-                .status()
-                .unwrap();
-            assert!(status.success());
-        }
-        let mut fixture_python = crate::test_python::command();
-        assert!(crate::test_python::use_cargo_binary(
-            &mut fixture_python,
-            "pg-spawnd"
-        ));
-        let executable_path = fixture_python
-            .get_envs()
-            .find_map(|(key, value)| (key == "PATH").then_some(value).flatten())
-            .unwrap();
-        let d = tempfile::tempdir().unwrap();
-        let parent = d.path().join("parent.json");
-        fs::write(&parent, r#"{"hosts":{"remote":{}}}"#).unwrap();
-        let env = Env::from([(
-            "PLANGRAPH_OVERFLOW_HOSTS".into(),
-            parent.to_string_lossy().into(),
-        )]);
-        let script = r#"import json,os
-from pathlib import Path
-from plangraph.spawner.overflow import decide
-c=json.loads(Path(os.environ['PLANGRAPH_OVERFLOW_HOSTS']).read_text())
-rows={n:dict(ssh='fake',ok=True,fresh=True,live_runs=0,mem_available_mb=10000,role_mb=2000,floor_mb=3000) for n in c['hosts']}
-print(json.dumps(dict(host=decide(100,2000,3000,rows,True).host)))
-"#;
-        let mut control = python(&env, root);
-        control
-            .env("PATH", executable_path)
-            .env_remove("PG_JAIL_BIN");
-        control.args(["-c", script]);
-        assert_eq!(output(control).unwrap()["host"], "remote");
-        let mut local = python(&env, root);
-        local.env("PATH", executable_path).env_remove("PG_JAIL_BIN");
-        pin_local(&mut local, d.path()).unwrap();
-        local.args(["-c", script]);
-        assert!(output(local).unwrap()["host"].is_null());
-    }
-    #[test]
-    fn keeper_response_distinguishes_merge_index_conflicts() {
-        for (code, expected) in [
-            ("merge_index_expired", MERGE_INDEX_EXPIRED),
-            ("merge_index_running", super::http::MERGE_INDEX_RUNNING),
-            ("conflict", "item_refused:conflict"),
-        ] {
-            let raw = format!("{}\n409", json!({"error":code,"msg":"reworded diagnostic"}));
-            assert_eq!(
-                http_response(raw.as_bytes(), "claim?fmt=json").unwrap_err(),
-                expected
-            );
-        }
-    }
-    #[test]
-    fn keeper_response_distinguishes_item_refusal_and_infrastructure() {
-        assert_eq!(
-            http_response(b"{\"epoch\":7}\n200", "claim?fmt=json").unwrap()["epoch"],
-            7
-        );
-        assert_eq!(
-            http_response(
-                b"{\"error\":\"bad_state\",\"msg\":\"private\"}\n409",
-                "claim?fmt=json",
-            )
-            .unwrap_err(),
-            "item_refused:bad_state"
-        );
-        assert!(
-            !http_response(b"{\"error\":\"forbidden\"}\n403", "claim?fmt=json")
-                .unwrap_err()
-                .starts_with("item_refused:")
-        );
-        assert!(
-            !http_response(b"{\"error\":\"bad_state\"}\n500", "claim?fmt=json")
-                .unwrap_err()
-                .starts_with("item_refused:")
-        );
-    }
-    struct Fake(RefCell<Vec<(String, Option<Value>)>>);
-    impl Transport for Fake {
-        fn call(&self, v: &str, b: Option<Value>) -> Result<Value, String> {
-            self.0.borrow_mut().push((v.into(), b));
-            Ok(json!({"epoch":19}))
-        }
-    }
-    #[test]
-    fn keeper_payloads_match_cli_and_release_claim_epoch() {
-        let env = Env::new();
-        let temp = tempfile::tempdir().unwrap();
-        let mut a = Adapters {
-            keeper: Fake(RefCell::new(vec![])),
-            env: &env,
-            repo: temp.path().into(),
-            state: temp.path().into(),
-            host: "dell".into(),
-        };
-        let epoch = a.claim("plangraph:A").unwrap();
-        a.release("plangraph:A", epoch).unwrap();
-        assert_eq!(
-            *a.keeper.0.borrow(),
-            vec![
-                ("claim?fmt=json".into(), Some(json!({"key":"plangraph:A"}))),
-                (
-                    "release?fmt=json".into(),
-                    Some(json!({"key":"plangraph:A","epoch":19}))
-                )
-            ]
-        );
-    }
-    struct Snapshot(Value);
-    impl Transport for Snapshot {
-        fn call(&self, _: &str, _: Option<Value>) -> Result<Value, String> {
-            Ok(self.0.clone())
-        }
-    }
-    #[test]
-    fn rival_is_a_live_claim_on_an_overlapping_file_outside_the_batch() {
-        let env = Env::new();
-        let temp = tempfile::tempdir().unwrap();
-        let future = (chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339();
-        let past = (chrono::Utc::now() - chrono::Duration::hours(1)).to_rfc3339();
-        let snapshot = json!({"items":[
-            {"key":"plangraph:ME","state":"claimed","lease_until":future,"note":"files: [\"src/a.rs\"]"},
-            {"key":"plangraph:MATE","state":"claimed","lease_until":future,"note":"files: [\"src/a.rs\"]"},
-            {"key":"plangraph:LAPSED","state":"claimed","lease_until":past,"note":"files: [\"src/a.rs\"]"},
-            {"key":"plangraph:OPEN","state":"open","note":"files: [\"src/a.rs\"]"},
-            {"key":"plangraph:ELSEWHERE","state":"claimed","lease_until":future,"note":"files: [\"src/z.rs\"]"},
-            {"key":"autoos:FOREIGN","state":"claimed","lease_until":future,"note":"files: [\"src/a.rs\"]"},
-            {"key":"plangraph:THEIRS","state":"claimed","lease_until":future,"note":"files: [\"src/a.rs\"]"}]});
-        let mut a = Adapters {
-            keeper: Snapshot(snapshot),
-            env: &env,
-            repo: temp.path().into(),
-            state: temp.path().into(),
-            host: "dell".into(),
-        };
-        let files = vec!["src/a.rs".to_owned()];
-        let batch = vec!["plangraph:ME".to_owned(), "plangraph:MATE".to_owned()];
-        assert_eq!(
-            a.rival("plangraph:ME", &files, &batch).unwrap().as_deref(),
-            Some("plangraph:THEIRS")
-        );
-        assert_eq!(a.rival("plangraph:ME", &[], &batch).unwrap(), None);
-        let batch = vec!["plangraph:ME".to_owned(), "plangraph:THEIRS".to_owned()];
-        assert_eq!(
-            a.rival("plangraph:ME", &files, &batch).unwrap().as_deref(),
-            Some("plangraph:MATE")
-        );
-    }
-    #[test]
-    fn rival_keeps_the_files_assigned_by_its_spec_even_if_its_note_names_older_files() {
-        let env = Env::new();
-        let temp = tempfile::tempdir().unwrap();
-        let specs = temp.path().join("docs/specs");
-        std::fs::create_dir_all(&specs).unwrap();
-        std::fs::write(
-            specs.join("THEIRS.card.yaml"),
-            r#"{"cards":{"THEIRS":{"write_set":["src/shared.rs"]}}}"#,
-        )
-        .unwrap();
-        let snapshot =
-            json!({"items":[{"key":"plangraph:THEIRS","state":"claimed","files":["src/old.rs"]}]});
-        let mut a = Adapters {
-            keeper: Snapshot(snapshot),
-            env: &env,
-            repo: temp.path().into(),
-            state: temp.path().into(),
-            host: "test".into(),
-        };
-        assert_eq!(
-            a.rival("plangraph:MINE", &["src/shared.rs".into()], &[])
-                .unwrap()
-                .as_deref(),
-            Some("plangraph:THEIRS")
-        );
-    }
-    #[test]
-    fn rival_reserves_a_file_aliased_in_either_spec_or_keeper_note() {
-        let env = Env::new();
-        let repo = tempfile::tempdir().unwrap();
-        let specs = repo.path().join("docs/specs");
-        std::fs::create_dir_all(&specs).unwrap();
-        std::fs::write(
-            specs.join("SPEC.card.yaml"),
-            r#"{"cards":{"SPEC":{"write_set":["src//./shared.rs"]}}}"#,
-        )
-        .unwrap();
-        for (key, note) in [
-            ("plangraph:SPEC", r#"files: ["src/old.rs"]"#),
-            ("plangraph:NOTE", r#"files: ["src//./shared.rs"]"#),
-            ("plangraph:PARENT", r#"files: ["src/sub/../shared.rs"]"#),
-        ] {
-            let snapshot = json!({"items":[{"key":key,"state":"claimed","note":note}]});
-            let mut adapter = Adapters {
-                keeper: Snapshot(snapshot),
-                env: &env,
-                repo: repo.path().into(),
-                state: repo.path().into(),
-                host: "test".into(),
-            };
-            assert_eq!(
-                adapter
-                    .rival("plangraph:MINE", &["src/shared.rs".into()], &[])
-                    .unwrap()
-                    .as_deref(),
-                Some(key)
-            );
-        }
-    }
-
-    #[test]
-    fn invalid_or_unreadable_spec_claim_is_a_rival_even_with_a_disjoint_note() {
-        let env = Env::new();
-        let repo = tempfile::tempdir().unwrap();
-        let specs = repo.path().join("docs/specs");
-        std::fs::create_dir_all(&specs).unwrap();
-        let spec = specs.join("BROKEN.card.yaml");
-        let snapshot = json!({"items":[{"key":"plangraph:BROKEN","state":"claimed",
-            "note":r#"files: ["src/elsewhere.rs"]"#}]});
-        let mut adapter = Adapters {
-            keeper: Snapshot(snapshot),
-            env: &env,
-            repo: repo.path().into(),
-            state: repo.path().into(),
-            host: "test".into(),
-        };
-        for invalid in [b"{".as_slice(), b"\xff"] {
-            std::fs::write(&spec, invalid).unwrap();
-            assert_eq!(
-                adapter
-                    .rival("plangraph:MINE", &["src/shared.rs".into()], &[])
-                    .unwrap()
-                    .as_deref(),
-                Some("plangraph:BROKEN")
-            );
-        }
-    }
-
-    #[test]
-    fn a_claim_with_unreadable_files_is_a_rival() {
-        let env = Env::new();
-        let temp = tempfile::tempdir().unwrap();
-        let future = (chrono::Utc::now() + chrono::Duration::hours(1)).to_rfc3339();
-        let snapshot = json!({"items":[
-            {"key":"plangraph:BROKEN","state":"claimed","lease_until":future,"note":"files: {\"invalid\":true}"}]});
-        let mut a = Adapters {
-            keeper: Snapshot(snapshot),
-            env: &env,
-            repo: temp.path().into(),
-            state: temp.path().into(),
-            host: "dell".into(),
-        };
-        let files = vec!["src/a.rs".to_owned()];
-        assert_eq!(
-            a.rival("plangraph:ME", &files, &[]).unwrap().as_deref(),
-            Some("plangraph:BROKEN")
-        );
-    }
-}
+mod tests;

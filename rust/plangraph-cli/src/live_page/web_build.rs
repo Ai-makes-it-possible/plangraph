@@ -180,7 +180,7 @@ fn own_folders(cache: &Path) -> io::Result<(PathBuf, PathBuf)> {
     Ok((home, cache.with_file_name("npm-cache")))
 }
 
-/// One npm step at build priority, with nothing from the service environment but PATH.
+/// One npm step at build priority, with nothing from the service but PATH and the commit.
 /// Its output can hold registry credentials, so it goes to a private file and into no message.
 fn run(
     cache: &Path,
