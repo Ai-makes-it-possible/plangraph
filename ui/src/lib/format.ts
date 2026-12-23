@@ -8,7 +8,7 @@ export function duration(seconds: number): string {
 }
 
 /** How far two clocks may differ. */
-const SKEW_S = 120
+export const SKEW_S = 120
 
 /** The moment a stamp names, or NaN; a clock time without an offset is read as UTC. */
 export function instant(stamp: string | null): number {
@@ -37,3 +37,7 @@ export function bytes(value: number): string {
 }
 
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
+
+/** All the page says about who saved something: the login it was saved under, and when. */
+export const savedUnder = (login: string, at: string, viewer: string | null) =>
+  `Saved under ${viewer === login ? "your" : "the owner's"} login, ${login}, ${day(at) ? `${day(at)} UTC` : at}`

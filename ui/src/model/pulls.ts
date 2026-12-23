@@ -1,4 +1,4 @@
-import type { PullRequest, WaitsFor } from "@/data/pulls"
+import type { PullRequest, PullsWarning, WaitsFor } from "@/data/pulls"
 import { instant, plural } from "@/lib/format"
 
 /** In the order shown: what needs a person first, then what moves by itself. */
@@ -18,12 +18,24 @@ export const REASON_GROUPS: { waitsFor: WaitsFor; title: string }[] = [
 export function reasonText({ waitsFor, detail, queuePosition }: PullRequest): string {
   const title = REASON_GROUPS.find((g) => g.waitsFor === waitsFor)!.title
   const more = (text: string) => (detail === null ? text : `${text}: ${detail}`)
-  if (waitsFor === "in_queue") return more(queuePosition === null ? "Waits in the queue" : `Waits in the queue at place ${queuePosition}`)
+  if (waitsFor === "in_queue") {
+    if (queuePosition === null) return more("Waits in the queue")
+    const text = `Waits in the queue at place ${queuePosition}`
+    // The publisher's detail of a queued one is its place again.
+    return detail === String(queuePosition) ? text : more(text)
+  }
   if (waitsFor === "checks_running") return detail === null ? title : `${title} (${detail})`
   if (waitsFor === "finding_open" && detail !== null && /^\d+$/.test(detail)) {
     return `${plural(Number(detail), "finding")} ${detail === "1" ? "is" : "are"} open`
   }
   return more(title)
+}
+
+/** In plain words; a warning the page does not know, as it is named. */
+export function warningText({ code, count }: PullsWarning): string {
+  if (code !== "unreadable_run_records") return code.replaceAll("_", " ")
+  const records = count === null ? "Some run records" : plural(count, "run record")
+  return `${records} could not be read, so a review may be missing below.`
 }
 
 /** One of unknown age stands behind the others. */

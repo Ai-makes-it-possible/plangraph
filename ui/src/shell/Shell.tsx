@@ -1,4 +1,4 @@
-import { Activity, FolderKanban, GitPullRequest } from "lucide-react"
+import { Activity, CircleHelp, FolderKanban, GitPullRequest } from "lucide-react"
 import { Fragment, type ReactNode } from "react"
 import { hrefOf, type Route } from "@/lib/route"
 import { Stamp } from "./Stamp"
@@ -14,11 +14,20 @@ export interface Crumb {
 
 const PAGES = [
   { label: "Projects", route: { page: "projects" }, icon: FolderKanban },
+  { label: "Questions", route: { page: "questions", key: null }, icon: CircleHelp },
   { label: "Now", route: { page: "now" }, icon: Activity },
   { label: "Pull requests", route: { page: "pulls" }, icon: GitPullRequest },
 ] as const
 
-function PageLinks({ current, className, link }: { current: Route["page"]; className: string; link: string }) {
+interface LinksProps {
+  current: Route["page"]
+  /** The questions that wait for an answer; null while not known. */
+  waiting: number | null
+  className: string
+  link: string
+}
+
+function PageLinks({ current, waiting, className, link }: LinksProps) {
   const active = current === "project" || current === "item" ? "projects" : current
   return (
     <nav aria-label="Pages" className={className}>
@@ -31,6 +40,14 @@ function PageLinks({ current, className, link }: { current: Route["page"]; class
         >
           <Icon className="size-4 shrink-0 max-sm:size-5" aria-hidden />
           {label}
+          {route.page === "questions" && waiting !== null && (
+            <span
+              data-testid="question-count"
+              className="rounded-full bg-primary px-1.5 text-[11px] leading-4 font-semibold text-primary-foreground max-sm:absolute max-sm:top-1 max-sm:left-1/2 max-sm:ml-2"
+            >
+              {waiting}
+            </span>
+          )}
         </a>
       ))}
     </nav>
@@ -48,6 +65,7 @@ function CrumbText({ crumb }: { crumb: Crumb }) {
 
 export function Shell({
   route,
+  waiting,
   path,
   generated,
   headSeq,
@@ -55,6 +73,7 @@ export function Shell({
   children,
 }: {
   route: Route
+  waiting: number | null
   path: Crumb[]
   generated: string | null
   headSeq: number | null
@@ -64,7 +83,7 @@ export function Shell({
   return (
     <div className="flex h-dvh flex-col">
       <header className="flex items-center gap-2 border-b bg-card px-3 py-2 sm:gap-3 sm:px-4">
-        <PageLinks current={route.page} className="flex gap-1 max-sm:hidden" link="flex h-10 items-center gap-1.5 px-3 text-sm" />
+        <PageLinks current={route.page} waiting={waiting} className="flex gap-1 max-sm:hidden" link="flex h-10 items-center gap-1.5 px-3 text-sm max-lg:px-2" />
         {search}
         <Stamp generated={generated} headSeq={headSeq} />
       </header>
@@ -91,8 +110,9 @@ export function Shell({
       <main className="relative min-h-0 flex-1 overflow-auto">{children}</main>
       <PageLinks
         current={route.page}
-        className="grid grid-cols-3 gap-1 border-t bg-card px-2 py-1 sm:hidden"
-        link="flex h-12 flex-col items-center justify-center gap-0.5 text-xs"
+        waiting={waiting}
+        className="grid grid-cols-4 gap-1 border-t bg-card px-2 py-1 sm:hidden"
+        link="relative flex h-12 flex-col items-center justify-center gap-0.5 text-xs"
       />
     </div>
   )

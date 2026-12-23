@@ -8,7 +8,7 @@ import { hrefOf } from "@/lib/route"
 import { useNow } from "@/lib/useNow"
 import { indexItems, type ItemIndex } from "@/model/details"
 import { jumpTo } from "@/model/jump"
-import { groupPulls, reasonText } from "@/model/pulls"
+import { groupPulls, reasonText, warningText } from "@/model/pulls"
 import { Note } from "@/shell/Note"
 
 const LINK = "rounded-lg outline-none focus-visible:ring-[3px] focus-visible:ring-ring"
@@ -28,7 +28,7 @@ export function PullsPage({ pulls, items, groups }: { pulls: Loaded<PullsFile> |
   if (!pulls.ok) {
     return <Note>{pulls.reason === "missing" ? "No data about pull requests yet." : "pull-requests.json could not be read."}</Note>
   }
-  const { error, lastGoodAt, unreadable } = pulls.data
+  const { error, lastGoodAt, unreadable, warnings } = pulls.data
   // Without a list that was once complete, or with rows that cannot be read, none is not zero.
   const unknown = (error !== null && lastGoodAt === null) || unreadable > 0
   return (
@@ -36,6 +36,11 @@ export function PullsPage({ pulls, items, groups }: { pulls: Loaded<PullsFile> |
       <h1 className="sr-only">Pull requests</h1>
       <DataTime file={pulls.data} now={now} />
       {unreadable > 0 && <p className="text-sm text-warn">{unreadable} entries of pull-requests.json could not be read and are not shown.</p>}
+      {warnings.map((warning, i) => (
+        <p key={i} data-testid="pull-warning" className="text-sm text-warn [overflow-wrap:anywhere]">
+          {warningText(warning)}
+        </p>
+      ))}
       {!grouped.length && <Note>{unknown ? "How many pull requests are open is not known." : "No open pull request."}</Note>}
       {grouped.map((group) => (
         <section key={group.waitsFor} className="rounded-xl border bg-card">
@@ -89,7 +94,7 @@ function Row({ pull, index, groups, now }: { pull: PullRequest } & Context) {
         <span className="font-medium">{reasonText(pull)}</span>
         <span className="text-muted-foreground"> · {age === null ? "age unknown" : `open for ${duration(age)}`}</span>
       </p>
-      {pull.items.length > 0 && (
+      {(pull.items.length > 0 || pull.itemsIncomplete) && (
         <ul className="flex flex-wrap gap-2">
           {pull.items.map((key) => {
             const item = index.byKey.get(key)
@@ -109,6 +114,7 @@ function Row({ pull, index, groups, now }: { pull: PullRequest } & Context) {
               </li>
             )
           })}
+          {pull.itemsIncomplete && <li className="flex min-h-10 items-center text-xs text-warn">Not all items could be read.</li>}
         </ul>
       )}
     </li>

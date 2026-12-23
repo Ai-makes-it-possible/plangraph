@@ -36,6 +36,6 @@ Collecting agent data; steering or stopping agents; history.
 
 ## Acceptance
 
-One card per host of the agent or fleet data; runs with role or runtime, model, item and link, running time and state; an unread host shows the reason and the age of its last data; failed sources named; a dash where the plan holds no load; a missing or broken file gives a sentence.
+One card per host that the agent data names, the fleet data then giving only its load by host id, or else one per host of the fleet data; runs with role or runtime, model, item and link, running time and state; an unread host shows the reason and the age of its last data; failed sources named; a dash where the plan holds no load; a missing or broken file gives a sentence.
 
 Written by the implementer together with the change; no separate design review ran.

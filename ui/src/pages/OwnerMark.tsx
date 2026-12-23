@@ -1,0 +1,14 @@
+import { Hand } from "lucide-react"
+import { hrefOf } from "@/lib/route"
+
+/** The mark of an item that waits for the owner; it leads to the question. */
+export function OwnerMark({ itemKey }: { itemKey: string }) {
+  return (
+    <a
+      href={hrefOf({ page: "questions", key: itemKey })}
+      className="flex min-h-10 w-fit min-w-10 items-center gap-1 rounded-md text-xs font-medium text-destructive underline underline-offset-4 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+    >
+      <Hand className="size-3.5" aria-hidden /> waits for the owner
+    </a>
+  )
+}
