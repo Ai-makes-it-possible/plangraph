@@ -1,6 +1,6 @@
 //! `POST /v1/spec_gate`: the claim for spec work and the report of the records.
 use super::super::super::{Object, Python, Raw, Result};
-use super::{super::super::batch::invoke, keeper, FOR_SPEC};
+use super::{super::super::batch::invoke, keeper, refused, FOR_SPEC};
 use crate::keeper_policy::spec_gate;
 use serde_json::Value;
 
@@ -29,9 +29,10 @@ pub(super) unsafe extern "C" fn route(settings: Raw, args: Raw) -> Raw {
             FOR_SPEC.set(false);
             return reply;
         }
-        let hours = request["report_hours"]
-            .as_u64()
-            .ok_or("spec_gate needs claim_for_spec or report_hours")?;
+        let Some(hours) = request["report_hours"].as_u64() else {
+            let why = "spec_gate takes claim_for_spec or report_hours";
+            return refused(py, "validation", why);
+        };
         let router = py.decode(&principal.attr("role")?)? == "router";
         let visible: Vec<String> = principal.attr("projects")?.decode_json()?;
         let Some(mut rows) = records(py, &store, hours)? else {

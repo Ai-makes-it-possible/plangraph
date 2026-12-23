@@ -125,6 +125,8 @@ owned epoch the feeder cannot safely issue a release. The claim lease bounds
 that uncertainty; no further items are claimed in that tick. The item-refusal
 loop is bounded to one attempt per ready key. This avoids a stale
 head item monopolizing every timer tick without overriding the keeper guard.
+A refusal of the spec gate (`needs_spec`, or `unknown` when main could not be read) is such a
+refusal; its row keeps the text of the Keeper, so it names what is missing.
 
 ## Configuration and facts
 

@@ -6,7 +6,6 @@ rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate/test
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate/tests/budget.rs	write	yes	E2	new
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate/tests/daemon.rs	write	yes	E2	new
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim.rs	write	yes	E2	changed
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/direct.rs	write	yes	E2	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/tests.rs	write	yes	E2	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	yes	E2	changed
 rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	yes	E2	changed
@@ -28,6 +27,15 @@ docs-map.d/a312cb1ca8c85a9ed1525ffaf47ca674977c76822628217c2c03409b277bbb85.map	
 docs-map.d/62ca3e2a547c877596fc350c0bc08861c9fc926aed247bdbf3f6596443210806.map	write	yes	E3	new
 skills/spec-creation/SKILL.md	write	yes	E3	changed
 skills/plangraph-oversight/SKILL.md	write	yes	E3	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate/tests/lost.rs	write	yes	E2	new
+rust/plangraph-cli/src/feeder/adapters/http.rs	write	yes	E4	changed
+rust/plangraph-cli/src/feeder/runtime/tests.rs	write	yes	E4	changed
+rust/plangraph-cli/src/main.rs	write	yes	E5	changed
+rust/plangraph-cli/src/writer_launch.rs	write	yes	E5	changed
+rust/plangraph-cli/src/plan_order_launch.rs	write	yes	E5	changed
+rust/plangraph-cli/src/env.rs	write	yes	E5	changed
+rust/plangraph-cli/tests/writer_launch.rs	write	yes	E5	changed
+docs/operations/spawner-writer-launch.md	write	yes	E5	changed
 src/plangraph/keeper/store_verbs.py	read	yes	E2	base context
 src/plangraph/keeper/api_routes.py	read	yes	E3	base context
 src/plangraph/keeper/config.py	read	yes	E1	base context

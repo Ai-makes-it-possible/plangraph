@@ -10,14 +10,13 @@ use super::super::{
     delivery::refused,
     MethodDef, Object, Python, Raw, Result,
 };
-use super::direct::pin_default;
 use crate::keeper_policy::spec_gate::{self, Answer};
 use serde_json::Value;
 use std::{
     cell::{Cell, RefCell},
     collections::BTreeMap,
     path::Path,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 static PREPARE: MethodDef = method(c"native_spec_prepare_claim", prepare);
@@ -130,19 +129,35 @@ fn read_packet<'py>(
     }
     let reference = git.method("repo_ref", &[&project])?;
     let timing = py.module("plangraph.keeper.timing")?;
-    let manager = timing.method("outside_request_lock", &[])?;
-    py.with(&manager, |_| {
-        let yes = py.module("builtins")?.attr("True")?;
-        let Some(head) = pin_default(&git, &repo, &reference, &yes, py)? else {
-            return unknown("main of the project's repository is unreadable");
-        };
-        let (repo, head) = (py.decode(&repo)?, py.decode(&head)?);
-        // What is left of the claim's preflight budget, ten seconds at most.
-        let left: f64 = timing
-            .method("io_timeout", &[&py.json(&10.0)?])?
-            .decode_json()?;
-        let limit = Duration::from_secs_f64(left);
-        Ok(py.native(|| spec_gate::packet(Path::new(&repo), &head, key, limit)))
+    // One point in time for the whole gate: ten seconds from now, or the end of the claim's own
+    // budget when that is earlier. Fetch, pin and read each ask it first.
+    let left: f64 = timing
+        .method("io_timeout", &[&py.json(&10.0)?])?
+        .decode_json()?;
+    let deadline = Instant::now() + Duration::from_secs_f64(left);
+    let over = || Instant::now() >= deadline;
+    let unlocked = timing.method("outside_request_lock", &[])?;
+    // The adapter's Git calls take their time limits from this budget.
+    let budget = timing.method("io_budget", &[&py.json(&left)?])?;
+    py.with(&unlocked, |_| {
+        py.with(&budget, |_| {
+            if over() {
+                return Ok(Answer::late());
+            }
+            // A failed fetch is no failed read: main is pinned from what is here.
+            if keeper(&git, "_maybe_fetch", &[&repo])?.is_none() {
+                py.clear_exception();
+            }
+            if over() {
+                return Ok(Answer::late());
+            }
+            let Some(head) = keeper(&git, "ref_commit", &[&repo, &reference])? else {
+                py.clear_exception();
+                return unknown("main of the project's repository is unreadable");
+            };
+            let (repo, head) = (py.decode(&repo)?, py.decode(&head)?);
+            Ok(py.native(|| spec_gate::packet(Path::new(&repo), &head, key, deadline)))
+        })
     })
 }
 

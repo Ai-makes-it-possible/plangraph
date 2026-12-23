@@ -14,6 +14,11 @@ It considers the controller after eligible workers are exhausted. The existing
 spawner policy owns repository registration, worker readiness and fallback reasons.
 An ambiguous remote acknowledgement keeps its original host and run receipt.
 
+`spawn-writer` and `launch writer` read the env file and hand its `PG_URL` and
+`PG_TOKEN_FILE` to the spawner, so the writer's lane guard asks the Keeper this
+host is configured with. The token file path is made absolute. `launch seat`
+reads no env file.
+
 ## Launch a prepared plan-order part
 
 Run `plangraph launch writer --card FILE --prompt-file FILE` to submit a

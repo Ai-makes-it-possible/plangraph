@@ -3,15 +3,13 @@
 use super::super::super::super::daemon::test_support::interpreter_with;
 use super::super::super::{Object, Python};
 use super::super::tests::{git, keeper_postgres};
-use pyo3::{
-    prelude::*,
-    types::{PyDict, PyList},
-};
+use pyo3::{prelude::*, types::PyDict};
 use serde_json::{json, Value};
-use std::fs;
+use std::{fs, process::Command};
 
 mod budget;
 mod daemon;
+mod lost;
 
 /// A repository whose main holds the packet of `READY` alone, and the namespace of a fixture.
 fn repository(py: &Python) -> (tempfile::TempDir, Object<'_>) {
@@ -126,8 +124,6 @@ fn claims_in_both_modes(fixture: &Bound<'_, PyAny>) -> PyResult<()> {
     let py = fixture.py();
     let lanes = vec!["BARE", "READY", "NOPE", "BATCH", "BLIND", "HAND"];
     fixture.get_item("define")?.call1((lanes,))?;
-    // Defining and planning an item without a spec stays allowed.
-    assert!(records(fixture)?.is_empty());
 
     // Notice is the default: the claim goes on and is counted once, a whole packet is not.
     assert_eq!(claim(fixture, "BARE")?, Ok(1));
@@ -145,11 +141,10 @@ fn claims_in_both_modes(fixture: &Bound<'_, PyAny>) -> PyResult<()> {
         "demo:NOPE needs_spec mode=refuse docs/specs/NOPE.md is not on main"
     );
     // A live claim and an item that is not a lane are never asked.
-    for key in ["BARE", "ASK"] {
-        let said = claim(fixture, key)?.err().unwrap_or_default();
-        assert!(!said.starts_with("needs_spec"), "{key}: {said}");
-        roll_back(fixture)?;
-    }
+    let live = "conflict: demo:BARE already claimed".to_owned();
+    assert_eq!(claim(fixture, "BARE")?, Err(live));
+    roll_back(fixture)?;
+    assert_eq!(claim(fixture, "ASK")?, Ok(1));
     assert_eq!(records(fixture)?.len(), 2);
 
     // A refused member of a batch claim gets its own error row.
@@ -169,7 +164,12 @@ fn claims_in_both_modes(fixture: &Bound<'_, PyAny>) -> PyResult<()> {
     // A claim to write or refresh the spec is never refused; the next claim is judged again.
     let claimed = route(fixture, json!({"claim_for_spec":"demo:NOPE"}))?;
     assert_eq!(claimed["epoch"], 1, "{claimed}");
-    assert!(claim(fixture, "BATCH")?.is_err());
+    let again = "needs_spec: demo:BATCH: docs/specs/BATCH.md is not on main";
+    assert_eq!(claim(fixture, "BATCH")?, Err(again.to_owned()));
+    // A body the route does not take is the caller's mistake, not the Keeper's.
+    let gone = route(fixture, json!({"keys":["demo:BATCH"], "path":"hand"})).unwrap_err();
+    let said = gone.value(py).to_string();
+    assert!(said.starts_with("validation: "), "{said}");
 
     // An unreadable main is its own word: refused only in refuse mode.
     demo.set_item("ref", "no-such-main")?;
@@ -200,75 +200,72 @@ fn claims_in_both_modes(fixture: &Bound<'_, PyAny>) -> PyResult<()> {
     Ok(())
 }
 
-/// A connection lost under the judging or under the record keeps its type, which the Keeper's
-/// handler answers with 503. `HAND` is open and main is unreadable.
-fn lost_connection(fixture: &Bound<'_, PyAny>) -> PyResult<()> {
-    let py = fixture.py();
-    let demo = fixture
-        .get_item("settings")?
-        .get_item("repos")?
-        .get_item("demo")?;
-    demo.set_item("spec_gate", "refuse")?;
-    let store = fixture.get_item("store")?;
-    let lost = py
-        .import("plangraph.keeper.errors")?
-        .call_method0("ConnectionLost")?;
-    let mock = py.import("unittest.mock")?.getattr("Mock")?;
-    // The claim reads the item first; the gate's own read is the second.
-    let row = store.call_method1("_item", ("demo:HAND",))?;
-    let reads = PyList::new(py, [row, lost.clone()])?.into_any();
-    for (name, effect) in [("_item", reads), ("_audit", lost)] {
-        let kwargs = PyDict::new(py);
-        kwargs.set_item("side_effect", effect)?;
-        store.setattr(name, mock.call((), Some(&kwargs))?)?;
-        let error = store
-            .call_method1("claim", (fixture.get_item("lead")?, "demo:HAND"))
-            .unwrap_err();
-        assert_eq!(error.get_type(py).name()?, "ConnectionLost", "{name}");
-        store.delattr(name)?;
+const DB: &str = "PG_NATIVE_SPEC_GATE_DB";
+
+/// Give the test's own process the test database, when this host has one.
+fn database(child: &mut Command) -> Option<keeper_postgres::KeeperCommand> {
+    child.env_remove(DB);
+    let postgres = keeper_postgres::command();
+    if let Some(postgres) = &postgres {
+        child.env(DB, "1");
+        for (key, value) in postgres.get_envs() {
+            match value {
+                Some(value) => child.env(key, value),
+                None => child.env_remove(key),
+            };
+        }
     }
-    Ok(())
+    postgres
 }
 
 #[test]
 fn claims_ask_for_the_packet_and_leave_one_record() {
-    const DB: &str = "PG_NATIVE_SPEC_GATE_DB";
     let Some(py) = interpreter_with(
         module_path!(),
         "claims_ask_for_the_packet_and_leave_one_record",
-        |child| {
-            child.env_remove(DB);
-            let postgres = keeper_postgres::command();
-            if let Some(postgres) = &postgres {
-                child.env(DB, "1");
-                for (key, value) in postgres.get_envs() {
-                    match value {
-                        Some(value) => child.env(key, value),
-                        None => child.env_remove(key),
-                    };
-                }
-            }
-            postgres
-        },
+        database,
     ) else {
         return;
     };
     let (_dir, namespace) = repository(&py);
-    run(
-        &py,
-        &namespace,
-        if std::env::var_os(DB).is_some() {
-            STORE
-        } else {
-            VERBS
-        },
-    );
+    let store = if std::env::var_os(DB).is_some() {
+        STORE
+    } else {
+        VERBS
+    };
+    run(&py, &namespace, store);
     let class = get(&py, &namespace, "store").attr("__class__").unwrap();
     py.bind_spec_gate(&class, &get(&py, &namespace, "settings"))
         .unwrap();
     with_fixture(&py, &namespace, |fixture| {
         claims_in_both_modes(fixture)?;
-        lost_connection(fixture)
+        lost::lost_connection(fixture)
+    });
+}
+
+/// PostgreSQL only: the in-memory fixture has no `create_items`, the command that defines items.
+#[test]
+fn defining_an_item_without_a_spec_writes_no_record() {
+    let Some(py) = interpreter_with(
+        module_path!(),
+        "defining_an_item_without_a_spec_writes_no_record",
+        database,
+    ) else {
+        return;
+    };
+    if std::env::var_os(DB).is_none() {
+        eprintln!("SKIP defining an item: `create_items` needs PostgreSQL");
+        return;
+    }
+    let (_dir, namespace) = repository(&py);
+    run(&py, &namespace, STORE);
+    let class = get(&py, &namespace, "store").attr("__class__").unwrap();
+    py.bind_spec_gate(&class, &get(&py, &namespace, "settings"))
+        .unwrap();
+    with_fixture(&py, &namespace, |fixture| {
+        fixture.get_item("define")?.call1((vec!["BARE"],))?;
+        assert!(records(fixture)?.is_empty());
+        Ok(())
     });
 }
 

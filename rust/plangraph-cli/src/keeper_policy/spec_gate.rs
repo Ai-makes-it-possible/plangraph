@@ -3,11 +3,7 @@
 
 use crate::spec::prerequisite_git::Inventory;
 use serde_json::{json, Map, Value};
-use std::{
-    path::Path,
-    sync::mpsc,
-    time::{Duration, Instant},
-};
+use std::{path::Path, sync::mpsc, time::Instant};
 
 /// The packet of one item at one commit of main.
 #[derive(Debug, PartialEq)]
@@ -20,6 +16,11 @@ pub(crate) enum Answer {
 }
 
 impl Answer {
+    /// The answer past the gate's deadline: main counts as unreadable.
+    pub(crate) fn late() -> Self {
+        Self::Unknown("main of the project's repository was not read in time".to_owned())
+    }
+
     /// The word of a claim without a proven packet, with what is missing.
     pub(crate) fn problem(&self) -> Option<(&'static str, &str)> {
         match self {
@@ -30,19 +31,34 @@ impl Answer {
     }
 }
 
-/// Answer for `key` (`project:ID`) from the tree of the commit `rev` in `repo`, within `limit`.
-/// Without time left the repository is not read; a read that outlasts the limit is left behind.
-pub(crate) fn packet(repo: &Path, rev: &str, key: &str, limit: Duration) -> Answer {
-    let late =
-        || Answer::Unknown("main of the project's repository was not read in time".to_owned());
-    if limit.is_zero() {
-        return late();
-    }
+/// Answer for `key` (`project:ID`) from the tree of the commit `rev` in `repo` by `deadline`, the
+/// one point in time of the whole gate. Past it nothing more is started and no answer is taken.
+pub(crate) fn packet(repo: &Path, rev: &str, key: &str, deadline: Instant) -> Answer {
     let (repo, rev, key) = (repo.to_owned(), rev.to_owned(), key.to_owned());
-    let deadline = Instant::now() + limit;
+    let thread = std::thread::Builder::new().name("spec-packet".into());
+    within(thread, deadline, move || read(&repo, &rev, &key, deadline))
+}
+
+/// Run `read` on `thread` and take its answer until `deadline`; a read still running then is left
+/// behind. A thread the system refuses makes the packet unreadable.
+fn within(
+    thread: std::thread::Builder,
+    deadline: Instant,
+    read: impl FnOnce() -> Answer + Send + 'static,
+) -> Answer {
+    let left = || deadline.saturating_duration_since(Instant::now());
+    if left().is_zero() {
+        return Answer::late();
+    }
     let (send, answer) = mpsc::channel();
-    std::thread::spawn(move || send.send(read(&repo, &rev, &key, deadline)));
-    answer.recv_timeout(limit).unwrap_or_else(|_| late())
+    if thread.spawn(move || send.send(read())).is_err() {
+        let why = "the Keeper cannot start a thread to read main";
+        return Answer::Unknown(why.to_owned());
+    }
+    match answer.recv_timeout(left()) {
+        Ok(found) if !left().is_zero() => found,
+        _ => Answer::late(),
+    }
 }
 
 /// Milliseconds a test holds the read up, as a stalled object store would.
@@ -52,9 +68,13 @@ pub(crate) static STALL_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::At
 /// Read the packet of `key` from the commit; a stalled object read blocks here.
 fn read(repo: &Path, rev: &str, key: &str, deadline: Instant) -> Answer {
     #[cfg(test)]
-    std::thread::sleep(Duration::from_millis(
+    std::thread::sleep(std::time::Duration::from_millis(
         STALL_MS.load(std::sync::atomic::Ordering::SeqCst),
     ));
+    // The repository is opened only while there is time.
+    if Instant::now() >= deadline {
+        return Answer::late();
+    }
     let id = key.split_once(':').map_or(key, |(_, id)| id);
     let card = match Inventory::read(repo, rev, deadline).and_then(|tree| tree.whole_set_card(id)) {
         Err(error) => return Answer::Unknown(error),
@@ -111,7 +131,7 @@ pub(crate) fn report(rows: &[(String, String)]) -> Value {
 mod tests {
     use super::*;
     use pg_worker_core::git_test_support;
-    use std::fs;
+    use std::{fs, time::Duration};
 
     /// Run Git in an isolated fixture checkout.
     fn git(repo: &Path, args: &[&str]) -> String {
@@ -120,10 +140,15 @@ mod tests {
         String::from_utf8(output.stdout).unwrap().trim().to_owned()
     }
 
+    /// A deadline no test reaches.
+    fn soon() -> Instant {
+        Instant::now() + Duration::from_secs(10)
+    }
+
     /// The packet answer at the commit `main` names.
     fn at_main(repo: &Path, key: &str) -> Answer {
         let head = git(repo, &["rev-parse", "main"]);
-        packet(repo, &head, key, Duration::from_secs(10))
+        packet(repo, &head, key, soon())
     }
 
     /// Commit `files` as the whole packet directory of `main`.
@@ -172,17 +197,18 @@ mod tests {
             detail.starts_with("docs/specs/A.card.yaml does not parse: "),
             "{detail}"
         );
-        let soon = Duration::from_secs(10);
         assert!(matches!(
-            packet(whole.path(), &"0".repeat(40), "demo:A", soon),
+            packet(whole.path(), &"0".repeat(40), "demo:A", soon()),
             Answer::Unknown(_)
         ));
-        // Without time left the repository is not even opened.
+        // Past the deadline the repository is not even opened, neither here nor on the thread.
         let gone = whole.path().join("no-repository");
+        let past = Instant::now();
         assert_eq!(
-            packet(&gone, &"0".repeat(40), "demo:A", Duration::ZERO),
-            Answer::Unknown("main of the project's repository was not read in time".into())
+            packet(&gone, &"0".repeat(40), "demo:A", past),
+            Answer::late()
         );
+        assert_eq!(read(&gone, &"0".repeat(40), "demo:A", past), Answer::late());
         assert!(matches!(
             at_main(whole.path(), "demo:../A"),
             Answer::NeedsSpec(_)
@@ -200,6 +226,33 @@ mod tests {
                 Answer::NeedsSpec("docs/specs/A.md is not on main".into())
             );
         }
+    }
+
+    #[test]
+    fn past_the_deadline_nothing_starts_and_no_answer_is_taken() {
+        let thread = || std::thread::Builder::new();
+        // An answer after the limit is not taken, and the caller does not wait for it.
+        let asked = Instant::now();
+        let slow = within(thread(), asked + Duration::from_millis(200), || {
+            std::thread::sleep(Duration::from_millis(1500));
+            Answer::Ok
+        });
+        assert_eq!(slow, Answer::late());
+        assert!(asked.elapsed() < Duration::from_secs(1));
+        // With the deadline gone no read starts.
+        let (send, started) = mpsc::channel();
+        let none = within(thread(), Instant::now(), move || {
+            send.send(()).unwrap();
+            Answer::Ok
+        });
+        assert_eq!(none, Answer::late());
+        assert!(started.recv().is_err(), "a read started past the deadline");
+        // A thread the system refuses: this stack fits in no address space.
+        let refused = within(thread().stack_size(1 << 60), soon(), || Answer::Ok);
+        assert_eq!(
+            refused,
+            Answer::Unknown("the Keeper cannot start a thread to read main".into())
+        );
     }
 
     #[test]

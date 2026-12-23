@@ -44,12 +44,15 @@ pub fn parse(text: &str) -> Result<BTreeMap<String, String>, String> {
     Ok(values)
 }
 
+/// The Keeper address of a command that names none.
+const DEFAULT_URL: &str = "http://127.0.0.1:8765";
+
 pub fn load(
     path: &Path,
     process: impl IntoIterator<Item = (String, String)>,
 ) -> Result<BTreeMap<String, String>, String> {
     let mut values = BTreeMap::from([
-        ("PG_URL".into(), "http://127.0.0.1:8765".into()),
+        ("PG_URL".into(), DEFAULT_URL.into()),
         ("PG_LEASE_S".into(), "7200".into()),
         ("PG_HEARTBEAT_S".into(), "900".into()),
     ]);
@@ -61,6 +64,27 @@ pub fn load(
     values.extend(process);
     Ok(values)
 }
+/// The Keeper settings a child spawner inherits from a command's settings: the address and the
+/// token file's path, made absolute so that a child in another folder reads the same file. With
+/// neither a token file nor an address of its own the command has no Keeper to pass on.
+pub fn keeper_settings(env: &BTreeMap<String, String>) -> BTreeMap<&'static str, String> {
+    let mut settings: BTreeMap<_, _> = ["PG_URL", "PG_TOKEN_FILE"]
+        .into_iter()
+        .filter_map(|name| Some((name, env.get(name)?.clone())))
+        .collect();
+    let named = env.get("PG_URL").is_some_and(|url| url != DEFAULT_URL);
+    match settings.get_mut("PG_TOKEN_FILE") {
+        Some(token) => {
+            if let Ok(absolute) = std::path::absolute(&*token) {
+                *token = absolute.to_string_lossy().into_owned();
+            }
+        }
+        None if !named => settings.clear(),
+        None => {}
+    }
+    settings
+}
+
 pub(crate) fn default_path() -> Result<std::path::PathBuf, String> {
     if let Some(path) = std::env::var_os("PLANGRAPH_ENV_FILE") {
         return Ok(path.into());
@@ -113,4 +137,32 @@ pub fn check_cli(args: &[String]) -> i32 {
 fn usage() -> i32 {
     eprintln!("usage: plangraph env check [--repo PATH] [--python PATH] [--require NAME[,NAME]]");
     2
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_child_spawner_inherits_the_keeper_the_command_names() {
+        let settings = |pairs: &[(&str, &str)]| {
+            let process = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string()));
+            keeper_settings(&load(Path::new("/no/env/file"), process).unwrap())
+        };
+        // Nothing configured: the child stays local, as without the env file.
+        assert!(settings(&[]).is_empty());
+        // An address without a token file is passed on, so the lane guard refuses the start.
+        let named = settings(&[("PG_URL", "http://keeper:1")]);
+        assert_eq!(
+            named.into_iter().collect::<Vec<_>>(),
+            [("PG_URL", "http://keeper:1".into())]
+        );
+        // A token file alone goes with the built-in address, its path made absolute.
+        let token = settings(&[("PG_TOKEN_FILE", "token")]);
+        assert_eq!(token["PG_URL"], DEFAULT_URL);
+        assert!(
+            Path::new(&token["PG_TOKEN_FILE"]).is_absolute(),
+            "{token:?}"
+        );
+    }
 }

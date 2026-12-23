@@ -191,3 +191,92 @@ fn relative_repo_is_refused_before_any_read_or_claim() {
     .unwrap_err();
     assert!(error.contains("absolute"));
 }
+
+/// A claim the Keeper refuses for its spec is a refusal of that item alone: the tick goes on to
+/// the next lane. An answer that says nothing about the item ends it.
+#[cfg(unix)]
+#[test]
+fn a_claim_refused_for_its_spec_leaves_the_next_lane_to_start() {
+    use pg_worker_core::executable_test_support::write_private_executable;
+
+    for (status, code, goes_on) in [
+        (409, "needs_spec", true),
+        (409, "unknown", true),
+        (503, "unavailable", false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        let script = |name: &str, body: &str| {
+            write_private_executable(at(name), format!("#!/bin/sh\n{body}"));
+        };
+        script(
+            "curl",
+            r#"previous= data= verb=
+for arg do
+  if [ "$previous" = --data ]; then data=$arg; fi
+  case "$arg" in http://fixture.invalid/v1/*) verb=${arg##*/} ;; esac
+  previous=$arg
+done
+case "$verb:$data" in
+  claim*NOSPEC*) printf '{"error":"%s","msg":"no packet on main"}\n%s' "$CODE" "$STATUS" ;;
+  claim*) printf '{"epoch":1}\n200' ;;
+  *) printf '{"items":[]}\n200' ;;
+esac
+"#,
+        );
+        script(
+            "python3",
+            r#"printf '{"status":"running","run_id":"fixture-run"}'
+"#,
+        );
+        fs::write(at("token"), "fixture-token").unwrap();
+        let env = Env::from([
+            ("PATH".into(), dir.path().display().to_string()),
+            ("CODE".into(), code.into()),
+            ("STATUS".into(), status.to_string()),
+            ("PG_URL".into(), "http://fixture.invalid".into()),
+            ("PG_TOKEN_FILE".into(), at("token").display().to_string()),
+        ]);
+        let mut adapter = Adapters {
+            keeper: Keeper { env: &env },
+            env: &env,
+            repo: dir.path().into(),
+            state: dir.path().into(),
+            host: "dell".into(),
+        };
+        let facts: HostFacts = serde_json::from_value(json!({
+            "host":"dell","free_ram_bytes":12000000000u64,"free_disk_bytes":20000000000u64,
+            "quota_remaining_percent":80,"observed_at":1000,"now":1000
+        }))
+        .unwrap();
+        let items = json!({"items":[
+            {"key":"plangraph:NOSPEC","state":"open","priority":9,"files":["src/a.rs"]},
+            {"key":"plangraph:NEXT","state":"open","priority":1,"files":["src/b.rs"]}]});
+        let repo = dir.path().to_string_lossy();
+        let policy = Policy::default();
+        let row = tick(
+            &items,
+            &[],
+            &facts,
+            &policy,
+            "rules",
+            &repo,
+            &repo,
+            false,
+            &mut adapter,
+        );
+        if goes_on {
+            assert_eq!(row["decision"], "spawned", "{code}: {row}");
+            assert_eq!(row["item_key"], "plangraph:NEXT", "{code}: {row}");
+            let reason = format!("{code}: no packet on main");
+            assert_eq!(
+                row["skipped"],
+                json!([{"item_key":"plangraph:NOSPEC", "reason":reason}]),
+                "{row}"
+            );
+        } else {
+            assert_eq!(row["decision"], "refused", "{row}");
+            assert_eq!(row["error"], true, "{row}");
+        }
+    }
+}

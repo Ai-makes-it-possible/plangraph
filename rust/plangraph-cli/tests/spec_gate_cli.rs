@@ -26,19 +26,22 @@ fn keeper() -> (String, mpsc::Receiver<String>) {
             let mut line = String::new();
             reader.read_line(&mut line).unwrap();
             let mut length = 0;
+            let mut known = false;
             loop {
                 let mut header = String::new();
                 reader.read_line(&mut header).unwrap();
                 if header.trim().is_empty() {
                     break;
                 }
-                if let Some(value) = header.to_ascii_lowercase().strip_prefix("content-length:") {
+                let header = header.trim().to_ascii_lowercase();
+                known |= header == "authorization: bearer fixture-token";
+                if let Some(value) = header.strip_prefix("content-length:") {
                     length = value.trim().parse().unwrap();
                 }
             }
             let mut body = vec![0; length];
             reader.read_exact(&mut body).unwrap();
-            if line.starts_with("POST /v1/spec_gate?") {
+            if known && line.starts_with("POST /v1/spec_gate?") {
                 let body = String::from_utf8(body).unwrap();
                 if body.contains("claim_for_spec") {
                     std::thread::sleep(Duration::from_millis(1500));
@@ -102,10 +105,15 @@ fn spec_starts_and_spec_claim_ask_the_gate() {
         ),
     ] {
         let (url, asked) = keeper();
+        // The settings come from the env file, as on an installed host.
+        let file = dir.path().join("plangraph.env");
+        let settings = format!("PG_URL={url}\nPG_TOKEN_FILE={}\n", token.display());
+        std::fs::write(&file, settings).unwrap();
         let result = Command::new(env!("CARGO_BIN_EXE_plangraph"))
-            .env("PLANGRAPH_ENV_FILE", dir.path().join("plangraph.env"))
-            .env("PG_URL", url)
-            .env("PG_TOKEN_FILE", &token)
+            .env("PLANGRAPH_ENV_FILE", &file)
+            .env_remove("PG_URL")
+            .env_remove("PG_TOKEN_FILE")
+            .env("no_proxy", "127.0.0.1")
             .env("PATH", &path)
             .args(&args)
             .output()
