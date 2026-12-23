@@ -243,7 +243,9 @@ pub(super) fn holds(expression: &str, values: &BTreeMap<String, String>) -> bool
             };
             u8::from((value == &found[4]) == (&found[3] == "==")).to_string()
         })
-        .replace(' ', "");
+        .trim()
+        .replace(" || ", "||")
+        .replace(" && ", "&&");
     // Every operand is read, so an empty one is refused also where the others decide.
     let operand = |value: &str| match value {
         "0" | "1" => value == "1",
@@ -318,10 +320,16 @@ fn a_condition_over_a_job_that_does_not_exist_is_refused() {
 }
 
 #[test]
+#[should_panic(expected = "unread condition")]
+fn a_condition_with_a_split_operator_is_refused() {
+    holds("${{ !cancelled() | | !cancelled() }}", &BTreeMap::new());
+}
+
+#[test]
 #[should_panic(expected = "unread operand")]
 fn a_condition_with_a_dangling_operator_is_refused() {
     let succeeded = ("helper.result".to_owned(), "success".to_owned());
-    let condition = "${{ !cancelled() && (needs.helper.result == 'success' ||) }}";
+    let condition = "${{ !cancelled() && (needs.helper.result == 'success' || ) }}";
     holds(condition, &BTreeMap::from([succeeded]));
 }
 
