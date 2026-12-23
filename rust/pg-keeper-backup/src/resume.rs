@@ -4,6 +4,7 @@ use crate::pg::Pg;
 use crate::{check_dump, copy, ledger, names, retention, Verify};
 use std::fs;
 use std::io;
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 /// [`recover`] the temporary files. With `verify`, take each plain dump, oldest first: one
@@ -24,7 +25,8 @@ pub(crate) fn left_over(
     let text = ledger::read(dir).inspect_err(|e| eprintln!("pg-keeper-backup: ledger: {e}"));
     let mut text = text.ok();
     let link = |part: &Path, target: &Path| fs::hard_link(part, target);
-    let (files, mut taken) = recover(dir, text.as_mut(), &link)?;
+    let sync = |dir: &Path| fs::File::open(dir)?.sync_all();
+    let (files, mut taken) = recover(dir, text.as_mut(), &link, &sync)?;
     let mut dumps = Vec::new();
     for file in files {
         if let Some((seq, stamp)) = names::parse(&file) {
@@ -75,53 +77,84 @@ pub(crate) fn left_over(
     Ok(taken)
 }
 
-/// Settle what an earlier run left, in an order that gives a full disk room: every temporary
-/// file that no whole line of `text` names is deleted, then a cut last record is ended, then
-/// the named files get their names by `link`, once more each if that failed. A cut record whose
-/// file still has none stays open, and the error keeps this run from appending after it.
-/// Returns the files of the folder and the dumps that this call named or ended.
+/// Settle what an earlier run left. A temporary file is wanted if it holds the digest of the cut
+/// record of its dump, or else of the last record with `verified=yes`; the others are deleted
+/// first, which gives a full disk room. A wanted one gets the name by `link`, once more if that
+/// failed, and goes once it is that very file and `sync` made the name durable. A cut last
+/// record in `text` is ended only when the file it names was read whole with its digest, is at
+/// that name, and `sync` succeeded. Every other outcome for it, or a record with an empty digest
+/// that has a temporary file, is an error that names the path and leaves the ledger and that
+/// file as they are. Returns the files of the folder and the dumps this call named or ended.
 fn recover(
     dir: &Path,
     mut text: Option<&mut String>,
     link: &dyn Fn(&Path, &Path) -> io::Result<()>,
+    sync: &dyn Fn(&Path) -> io::Result<()>,
 ) -> Result<(Vec<String>, Vec<String>), String> {
-    let at_dir = |e: io::Error| format!("{}: {e}", dir.display());
+    let at = |path: &Path, error: io::Error| format!("{}: {error}", path.display());
     // A cut record counts at once, as it may name a temporary file.
     let cut = text.as_deref_mut().and_then(ledger::count_cut_record);
-    let (mut files, mut named) = (Vec::new(), Vec::new());
-    for name in retention::files(dir).map_err(at_dir)? {
-        match (names::part_of(&name), &text) {
-            (None, _) => files.push(name),
-            (Some(file), Some(text)) => match only_copy(dir, &name, file, text) {
-                Ok(true) => named.push((dir.join(&name), file.to_owned())),
-                // A leftover that stays is no reason to lose this run's dump.
-                Ok(false) => drop(fs::remove_file(dir.join(&name))),
-                Err(error) => eprintln!("pg-keeper-backup: {name}: kept: {error}"),
-            },
-            (Some(_), None) => {}
+    // Whether the file of the cut record is at its name; a temporary file may hold it instead.
+    let mut there = false;
+    if let Some(cut) = &cut {
+        let target = dir.join(&cut.file);
+        match digest(&target).map_err(|e| at(&target, e))? {
+            Some(found) if found != cut.sha256 => {
+                let target = target.display();
+                return Err(format!("{target}: not the file of its ledger record"));
+            }
+            found => there = found.is_some(),
         }
     }
-    let cut_dump = cut.as_ref().and_then(Option::as_ref);
-    // The record that names a temporary file is ended only once that file has its name.
-    let waits = cut_dump.is_some_and(|dump| named.iter().any(|(_, file)| file == dump));
-    let end = || ledger::end_open_line(dir).map_err(|e| format!("ledger: {e}"));
-    if cut.is_some() && !waits {
-        end()?;
+    let (mut files, mut wanted, mut stale) = (Vec::new(), Vec::new(), Vec::new());
+    for name in retention::files(dir).map_err(|e| at(dir, e))? {
+        let Some(file) = names::part_of(&name) else {
+            files.push(name);
+            continue;
+        };
+        // Without the ledger nothing is known to be safe to delete.
+        let Some(text) = text.as_deref() else {
+            continue;
+        };
+        let part = dir.join(&name);
+        if ledger::lacks_digest(text, file) {
+            let part = part.display();
+            return Err(format!("{part}: its ledger record has an empty digest"));
+        }
+        let of_cut = cut.as_ref().filter(|cut| cut.file == file);
+        let record = ledger::records(text).filter(|r| r.file == file).last();
+        let tested = record.filter(|r| r.verified == "yes").map(|r| r.sha256);
+        let Some(sha256) = of_cut.map(|cut| cut.sha256.as_str()).or(tested) else {
+            stale.push(part);
+            continue;
+        };
+        match digest(&part) {
+            Ok(Some(found)) if found == sha256 => {
+                let new = !dir.join(file).exists();
+                wanted.push((part, file.to_owned(), new));
+            }
+            Ok(_) => stale.push(part),
+            Err(error) if of_cut.is_some() => return Err(at(&part, error)),
+            Err(error) => eprintln!("pg-keeper-backup: {name}: kept: {error}"),
+        }
     }
+    if let Some(cut) = &cut {
+        if !there && !wanted.iter().any(|(_, file, _)| *file == cut.file) {
+            let target = dir.join(&cut.file);
+            let target = target.display();
+            return Err(format!("{target}: no file holds the digest of its record"));
+        }
+    }
+    // A leftover that stays is no reason to lose this run's dump.
+    stale.iter().for_each(|part| drop(fs::remove_file(part)));
     let mut taken = Vec::new();
     let mut last_error = String::new();
     for _ in 0..2 {
-        named.retain(|(part, file)| {
-            let target = dir.join(file);
-            let given = if target.exists() {
-                Ok(())
-            } else {
-                link(part, &target)
-            };
-            let given = given.and_then(|()| fs::File::open(dir)?.sync_all());
+        wanted.retain(|(part, file, new)| {
+            let given = give(part, &dir.join(file), link).and_then(|()| sync(dir));
             match given {
                 Ok(()) => {
-                    if !taken.contains(file) {
+                    if *new {
                         taken.push(file.clone());
                     }
                     drop(fs::remove_file(part));
@@ -131,30 +164,47 @@ fn recover(
             given.is_err()
         });
     }
-    for (part, _) in &named {
-        eprintln!("pg-keeper-backup: {}: kept: {last_error}", part.display());
-    }
     files.extend(taken.iter().cloned());
-    if let Some(dump) = cut_dump {
-        if waits {
-            if !dir.join(dump).exists() {
-                return Err(format!("{dump}: its file has no name yet: {last_error}"));
-            }
-            end()?;
+    for (part, file, _) in &wanted {
+        let part = part.display();
+        if cut.as_ref().is_some_and(|cut| cut.file == *file) {
+            return Err(format!("{part}: {last_error}"));
         }
-        taken.push(dump.clone());
+        eprintln!("pg-keeper-backup: {part}: kept: {last_error}");
+    }
+    if let Some(cut) = cut {
+        sync(dir).map_err(|e| at(&dir.join(&cut.file), e))?;
+        ledger::end_open_line(dir).map_err(|e| format!("ledger: {e}"))?;
+        if cut.of_dump && !taken.contains(&cut.file) {
+            taken.push(cut.file);
+        }
     }
     Ok((files, taken))
 }
 
-/// Whether the temporary file `part` is the only copy of the dump `file`: the ledger shows that
-/// tested dump with its sha256 and no file has its name, as the released program wrote the
-/// line before the name.
-fn only_copy(dir: &Path, part: &str, file: &str, text: &str) -> io::Result<bool> {
-    let line = ledger::records(text).filter(|r| r.file == file).last();
-    match line.filter(|r| r.verified == "yes" && !dir.join(file).exists()) {
-        Some(line) => Ok(hashed(&dir.join(part))?.0 == line.sha256),
-        None => Ok(false),
+/// Give `part` the name `target` by `link`. Only this very file at that name counts, whether
+/// the link made it or found it there.
+fn give(
+    part: &Path,
+    target: &Path,
+    link: &dyn Fn(&Path, &Path) -> io::Result<()>,
+) -> io::Result<()> {
+    let linked = link(part, target);
+    let id = |path: &Path| fs::symlink_metadata(path).map(|m| (m.dev(), m.ino()));
+    if id(target).is_ok_and(|found| id(part).is_ok_and(|own| own == found)) {
+        return Ok(());
+    }
+    linked?;
+    Err(io::Error::other("another file has its name"))
+}
+
+/// The sha256 of the regular file at `path`, read whole; `None` when nothing has that name.
+fn digest(path: &Path) -> io::Result<Option<String>> {
+    match fs::symlink_metadata(path) {
+        Ok(found) if found.is_file() => hashed(path).map(|(sha256, _)| Some(sha256)),
+        Ok(_) => Err(io::Error::other("not a regular file")),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
     }
 }
 
@@ -166,75 +216,5 @@ pub(crate) fn hashed(path: &Path) -> io::Result<(String, u64)> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::{names, recover};
-    use crate::ledger::{self, LEDGER_NAME};
-    use std::cell::Cell;
-    use std::fs;
-    use std::io;
-    use std::path::Path;
-
-    const DUMP: &str = "PGDMP";
-
-    /// A folder with the temporary file of a dump that only the ledger names, `end` after its line.
-    fn left(end: &str) -> (tempfile::TempDir, String, String) {
-        let tmp = tempfile::tempdir().unwrap();
-        let file = names::dump_name(19200, 1_700_000_000);
-        let part = names::part_name(&file);
-        fs::write(tmp.path().join(&part), DUMP).unwrap();
-        let (sha256, size) = super::hashed(&tmp.path().join(&part)).unwrap();
-        let entry = ledger::Entry {
-            stamp: names::stamp(1_700_000_000),
-            seq: 19200,
-            size,
-            sha256,
-            file: file.clone(),
-            verified: "yes",
-        };
-        fs::write(tmp.path().join(LEDGER_NAME), entry.line() + end).unwrap();
-        (tmp, file, part)
-    }
-
-    #[test]
-    fn a_full_disk_gets_room_before_a_named_temporary_file_is_linked() {
-        let (tmp, file, _) = left("\n");
-        let dir = tmp.path();
-        let stale = names::part_name(&names::dump_name(19201, 1_700_090_000));
-        fs::write(dir.join(&stale), DUMP).unwrap();
-        let full = |part: &Path, target: &Path| {
-            if dir.join(&stale).exists() {
-                return Err(io::ErrorKind::StorageFull.into());
-            }
-            fs::hard_link(part, target)
-        };
-        let mut text = ledger::read(dir).unwrap();
-        let (_, taken) = recover(dir, Some(&mut text), &full).unwrap();
-        assert_eq!(taken, std::slice::from_ref(&file));
-        assert_eq!(fs::read_to_string(dir.join(file)).unwrap(), DUMP);
-    }
-
-    #[test]
-    fn a_link_is_tried_twice_and_without_it_a_cut_record_stays_open() {
-        for failures in [1, 2] {
-            let (tmp, file, part) = left("");
-            let dir = tmp.path();
-            let cut = ledger::read(dir).unwrap();
-            let to_fail = Cell::new(failures);
-            let link = |part: &Path, target: &Path| {
-                if to_fail.get() > 0 {
-                    to_fail.set(to_fail.get() - 1);
-                    return Err(io::ErrorKind::StorageFull.into());
-                }
-                fs::hard_link(part, target)
-            };
-            let mut text = cut.clone();
-            let done = recover(dir, Some(&mut text), &link);
-            let linked = failures == 1;
-            assert_eq!(done.is_ok(), linked, "{done:?}");
-            assert_eq!(dir.join(file).exists(), linked);
-            assert_eq!(dir.join(part).exists(), !linked);
-            let end = if linked { "\n" } else { "" };
-            assert_eq!(ledger::read(dir).unwrap(), cut + end);
-        }
-    }
-}
+#[path = "resume_tests.rs"]
+mod tests;

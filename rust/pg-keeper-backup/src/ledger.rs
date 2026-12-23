@@ -81,23 +81,36 @@ pub fn append_line(dir: &Path, line: &str) -> io::Result<()> {
     write(dir, &format!("{line}\n"))
 }
 
+/// A record that a cut append left whole but open.
+pub(crate) struct Cut {
+    pub file: String,
+    pub sha256: String,
+    /// A dump record, not one of copies.
+    pub of_dump: bool,
+}
+
 /// A last line that is a whole record, of a dump or of its copies, and lacks only its newline:
 /// the append was cut there. It gets the newline in `text`, and so counts; [`end_open_line`]
-/// writes it. `Some` holds the file of a dump record. A record cut anywhere else stays none.
-pub(crate) fn count_cut_record(text: &mut String) -> Option<Option<String>> {
+/// writes it. A record cut anywhere else stays none.
+pub(crate) fn count_cut_record(text: &mut String) -> Option<Cut> {
     let last = text.rsplit('\n').next().unwrap_or_default();
-    let dump = records(&format!("{last}\n"))
-        .next()
-        .map(|record| record.file.to_owned());
-    let whole = match (&dump, &last.split(' ').collect::<Vec<_>>()[..]) {
-        (Some(_), [_, seq, _, sha256, ..]) => has_values(seq, sha256),
+    let fields: Vec<_> = last.split(' ').collect();
+    let of_dump = record(last).is_some();
+    let whole = match fields[..] {
+        [_, seq, _, sha256, ..] if of_dump => has_values(seq, sha256),
         _ => is_copy_record(last),
     };
     if !whole {
         return None;
     }
+    let value = |key| fields.iter().find_map(|f| f.strip_prefix(key));
+    let cut = Cut {
+        file: value("file=")?.to_owned(),
+        sha256: value("sha256=")?.to_owned(),
+        of_dump,
+    };
     text.push('\n');
-    Some(dump)
+    Some(cut)
 }
 
 /// Whether the `seq=` field of a record holds a number and its `sha256=` field a whole digest.
@@ -165,24 +178,36 @@ pub struct Record<'a> {
     pub file: &'a str,
 }
 
-/// The dump records: whole lines that hold exactly one, with a full file name that their
-/// result can have.
+/// The dump records: whole lines that hold exactly one, with a digest and a full file name
+/// that their result can have.
 pub fn records(text: &str) -> impl Iterator<Item = Record<'_>> {
-    text.split_inclusive('\n').filter_map(|line| {
-        let fields: Vec<_> = line.strip_suffix('\n')?.split(' ').collect();
-        let [stamp, seq, size, sha256, verified, file] = fields[..] else {
-            return None;
-        };
-        let keyed = seq.starts_with("seq=") && size.starts_with("size=");
-        let verified = verified.strip_prefix("verified=")?;
-        Some(Record {
-            at: names::unix_secs(stamp).filter(|_| keyed)?,
-            sha256: sha256.strip_prefix("sha256=")?,
-            verified,
-            file: file
-                .strip_prefix("file=")
-                .filter(|f| names::is_record(verified, f))?,
-        })
+    text.split_inclusive('\n')
+        .filter_map(|line| record(line.strip_suffix('\n')?))
+        .filter(|record| !record.sha256.is_empty())
+}
+
+/// Whether the last dump record of `file`, a line still open included, has an empty digest.
+pub(crate) fn lacks_digest(text: &str, file: &str) -> bool {
+    let mut all = text.split('\n').filter_map(record);
+    let last = all.rfind(|record| record.file == file);
+    last.is_some_and(|record| record.sha256.is_empty())
+}
+
+/// The dump record that `line` holds, its digest possibly empty.
+fn record(line: &str) -> Option<Record<'_>> {
+    let fields: Vec<_> = line.split(' ').collect();
+    let [stamp, seq, size, sha256, verified, file] = fields[..] else {
+        return None;
+    };
+    let keyed = seq.starts_with("seq=") && size.starts_with("size=");
+    let verified = verified.strip_prefix("verified=")?;
+    Some(Record {
+        at: names::unix_secs(stamp).filter(|_| keyed)?,
+        sha256: sha256.strip_prefix("sha256=")?,
+        verified,
+        file: file
+            .strip_prefix("file=")
+            .filter(|f| names::is_record(verified, f))?,
     })
 }
 
