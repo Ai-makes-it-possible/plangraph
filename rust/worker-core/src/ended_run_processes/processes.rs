@@ -1,5 +1,6 @@
 //! Process-specific Linux inventory and exact identity evidence for signalling.
 use super::{arguments, Policy};
+use crate::disk_runtime::vanished;
 use crate::run::{
     group_member::Member,
     group_unix::{parse_process_stat, ProcStat, CGROUP_V2_PREFIX},
@@ -232,7 +233,12 @@ pub(super) fn inventory(end: Instant) -> io::Result<Snapshot> {
 
 /// Distinguish definite disappearance from an unreadable identity or partial proc mount.
 fn read_stat(dir: &Path, pid: u32) -> io::Result<Option<ProcStat>> {
-    match fs::read(dir.join("stat")) {
+    stat_from(fs::read(dir.join("stat")), pid)
+}
+
+/// Read the outcome of one stat read: a process that ended is no row, any other error stops the pass.
+fn stat_from(read: io::Result<Vec<u8>>, pid: u32) -> io::Result<Option<ProcStat>> {
+    match read {
         Ok(stat) => parse_process_stat(&String::from_utf8_lossy(&stat))
             .filter(|stat| stat.pid == pid)
             .map(Some)
@@ -240,11 +246,6 @@ fn read_stat(dir: &Path, pid: u32) -> io::Result<Option<ProcStat>> {
         Err(error) if vanished(&error) => Ok(None),
         Err(error) => Err(error),
     }
-}
-
-/// A process that ends before the open gives ENOENT; one that ends before the read gives ESRCH.
-pub(super) fn vanished(error: &io::Error) -> bool {
-    error.kind() == io::ErrorKind::NotFound || error.raw_os_error() == Some(libc::ESRCH)
 }
 
 /// Require a bounded read before interpreting an argument or environment vector.
@@ -361,4 +362,27 @@ fn pipe(dir: &Path, fd: &str) -> Option<PathBuf> {
         .strip_prefix("pipe:[")?
         .strip_suffix(']')?;
     name.parse::<u64>().ok().map(|_| path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The kernel answers ESRCH for a process that ends between the open and the read.
+    #[test]
+    fn a_process_that_ends_during_the_read_is_no_row() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .unwrap();
+        let mut stat = File::open(format!("/proc/{}/stat", child.id())).unwrap();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let mut bytes = Vec::new();
+        let read = stat.read_to_end(&mut bytes).map(|_| bytes);
+        assert_eq!(read.as_ref().unwrap_err().raw_os_error(), Some(libc::ESRCH));
+        assert!(stat_from(read, child.id()).unwrap().is_none());
+        let denied = Err(io::Error::from_raw_os_error(libc::EACCES));
+        assert!(stat_from(denied, child.id()).is_err());
+    }
 }

@@ -190,10 +190,7 @@ fn apply<B: Backend>(
         }
         let pin = match backend.pin(plan.member) {
             Ok(pin) => pin,
-            Err(error)
-                if error.kind() == io::ErrorKind::NotFound
-                    || error.raw_os_error() == Some(libc::ESRCH) =>
-            {
+            Err(error) if crate::disk_runtime::vanished(&error) => {
                 plan.event.emit(output, "already-exited", None);
                 continue;
             }
