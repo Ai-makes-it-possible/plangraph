@@ -42,6 +42,7 @@ jobs:
       rust-spike: ${{ steps.sel.outputs.rust-spike }}
       queue-linux-runner: ${{ steps.spike-runner.outputs.label }}
       browser: ${{ steps.sel.outputs.browser }}
+      ui: ${{ steps.sel.outputs.ui }}
       full: ${{ steps.sel.outputs.full }}
       affected: ${{ steps.sel.outputs.affected }}
       duplicate: ${{ steps.sel.outputs.duplicate }}
@@ -733,11 +734,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         timeout-minutes: 3
-      - name: Set up Python 3.12
+      - &browser-python
+        name: Set up Python 3.12
         timeout-minutes: 3
         uses: actions/setup-python@v5
         with: {python-version: "3.12"}
-      - name: Install test deps
+      - &browser-test-deps
+        name: Install test deps
         timeout-minutes: 5
         uses: ./.github/actions/bounded-step
         with:
@@ -745,18 +748,20 @@ jobs:
           command: 'python -m pip install --quiet --require-hashes --only-binary=:all: -r requirements-ci.txt'
       # The Chromium download gets its own cache, restored here and saved right after a good install
       # (also when the tests then fail), so the timed test step never downloads a browser.
-      - name: Restore Playwright browser cache
+      - &browser-cache-restore
+        name: Restore Playwright browser cache
         id: playwright-cache
         timeout-minutes: 3
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('requirements-ci.txt') }}
+          key: playwright-${{ runner.os }}-${{ hashFiles(env.PLAYWRIGHT_PIN || 'requirements-ci.txt') }}
       # Chromium's system packages come from apt on a mirror that can be slow. The package list
       # comes from Playwright's own dry run, the downloaded .deb files are cached by that list,
       # and the install runs apt directly: as root, with the whole process group killed on a
       # timeout and dpkg repaired before each of at most 3 tries. The third failure fails the job.
-      - name: List Chromium system dependencies
+      - &browser-system-list
+        name: List Chromium system dependencies
         timeout-minutes: 4
         uses: ./.github/actions/bounded-step
         with:
@@ -779,14 +784,16 @@ jobs:
               echo "install-deps --dry-run failed without a package list"
               exit 1
             fi
-      - name: Restore apt package cache
+      - &browser-apt-restore
+        name: Restore apt package cache
         id: apt-cache
         timeout-minutes: 3
         uses: actions/cache/restore@v4
         with:
           path: ~/apt-archives/*.deb
           key: apt-chromium-${{ runner.os }}-${{ hashFiles('.ci-apt-packages.txt') }}
-      - name: Install Chromium system dependencies
+      - &browser-apt-install
+        name: Install Chromium system dependencies
         timeout-minutes: 17
         uses: ./.github/actions/bounded-step
         with:
@@ -810,14 +817,16 @@ jobs:
               echo "apt-get install try $try failed"
             done
             exit 1
-      - name: Save apt package cache
+      - &browser-apt-save
+        name: Save apt package cache
         if: always() && steps.apt-cache.outputs.cache-hit != 'true'
         timeout-minutes: 3
         uses: actions/cache/save@v4
         with:
           path: ~/apt-archives/*.deb
           key: apt-chromium-${{ runner.os }}-${{ hashFiles('.ci-apt-packages.txt') }}
-      - name: Install Chromium
+      - &browser-chromium
+        name: Install Chromium
         timeout-minutes: 8
         uses: ./.github/actions/bounded-step
         with:
@@ -825,19 +834,20 @@ jobs:
           command: |
             limits=(200 110 110)
             for try in 1 2 3; do
-              if timeout -k 10s "${limits[$((try - 1))]}" python -m playwright install chromium; then
+              if timeout -k 10s "${limits[$((try - 1))]}" ${CHROMIUM_INSTALL:-python -m playwright install chromium}; then
                 exit 0
               fi
               echo "playwright install chromium try $try failed"
             done
             exit 1
-      - name: Save Playwright browser cache
+      - &browser-cache-save
+        name: Save Playwright browser cache
         if: steps.playwright-cache.outputs.cache-hit != 'true'
         timeout-minutes: 3
         uses: actions/cache/save@v4
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('requirements-ci.txt') }}
+          key: playwright-${{ runner.os }}-${{ hashFiles(env.PLAYWRIGHT_PIN || 'requirements-ci.txt') }}
       - name: browser tests
         timeout-minutes: 10
         uses: ./.github/actions/bounded-step
@@ -1818,10 +1828,87 @@ jobs:
         if: needs.select.outputs.affected != 'true'
         run: cargo test --manifest-path rust/spikes/temporal-spike/Cargo.toml --test replay
 
+  # The interface's type check, unit tests, build and browser tests. npm and the code of its
+  # packages run only in the build jail (plangraph ci ui-check); there is no other way here.
+  # The steps of the job browser bring the browser's system packages, cache and download retry.
+  ui:
+    name: 'Interface checks in the npm jail (shard ${{ matrix.shard }} of 2)'
+    needs: select
+    if: needs.select.outputs.ui == 'true'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    env:
+      # The lock file names the Chromium of ui/, so the browser cache is keyed on it.
+      PLAYWRIGHT_PIN: ui/package-lock.json
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        timeout-minutes: 3
+        with: {persist-credentials: false}
+      - *browser-python
+      - *browser-test-deps
+      - uses: actions/setup-node@v4
+        timeout-minutes: 3
+        with: {node-version: "22"}
+      - uses: ./.github/actions/setup-rust
+        timeout-minutes: 3
+        with: *ci-policy-toolchain
+      - name: Restore Rust cache
+        timeout-minutes: 5
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: rust-dev-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
+          restore-keys: rust-dev-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+      - name: Build the jail command
+        timeout-minutes: 12
+        run: cargo build --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph
+      - *rust-userns-hosted
+      - name: Prepare the jail
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          if ! command -v bwrap >/dev/null; then
+            sudo apt-get -o DPkg::Lock::Timeout=120 -o Acquire::Retries=3 update
+            sudo apt-get -o DPkg::Lock::Timeout=120 -o Acquire::Retries=3 install -y bubblewrap
+          fi
+          check=$(realpath "${CARGO_TARGET_DIR:-rust/target}/debug/plangraph")
+          {
+            echo "PLANGRAPH_UI_CHECK=$check"
+            echo "PLANGRAPH_UI_WORK=$RUNNER_TEMP/ui-check"
+            echo "PLANGRAPH_UI_BROWSERS=$HOME/.cache/ms-playwright"
+            echo "CHROMIUM_INSTALL=$check ci ui-check browser"
+          } >> "$GITHUB_ENV"
+      - name: Install the interface's packages
+        timeout-minutes: 6
+        uses: ./.github/actions/bounded-step
+        with:
+          seconds: 300
+          command: '"$PLANGRAPH_UI_CHECK" ci ui-check install'
+      - *browser-cache-restore
+      - *browser-system-list
+      - *browser-apt-restore
+      - *browser-apt-install
+      - *browser-apt-save
+      - *browser-chromium
+      - *browser-cache-save
+      - name: Interface tests
+        timeout-minutes: 16
+        uses: ./.github/actions/bounded-step
+        with:
+          seconds: 900
+          command: '"$PLANGRAPH_UI_CHECK" ci ui-check test --shard ${{ matrix.shard }}/2'
+
   ci-gate:
     name: ${{ github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title) && 'ci-pr-description' || github.event_name == 'workflow_dispatch' && github.ref_name == 'main' && needs.select.result != 'success' && needs.select.outputs.base == '' && 'ci-dispatch-refused' || 'ci-gate' }}
     runs-on: ubuntu-24.04
-    needs: [select, scrub, file-size, new-code-lang, changelog-docs, helper, pytest, postgres-fixtures, pytest-postgres, rust, rust-lint, rust-cross, rust-test, rust-worker, rust-worker-guard, rust-spike, rust-windows, rust-windows-core, browser]
+    needs: [select, scrub, file-size, new-code-lang, changelog-docs, helper, pytest, postgres-fixtures, pytest-postgres, rust, rust-lint, rust-cross, rust-test, rust-worker, rust-worker-guard, rust-spike, rust-windows, rust-windows-core, browser, ui]
     if: ${{ always() }}
     permissions:
       contents: read
@@ -1923,6 +2010,7 @@ jobs:
           RUST_WORKER: ${{ needs.select.outputs.rust-worker }}
           PYTEST: ${{ needs.select.outputs.pytest }}
           PYTEST_PG: ${{ needs.select.outputs.pytest-postgres }}
+          UI: ${{ needs.select.outputs.ui }}
           WINDOWS_REQUIRED: ${{ needs.select.outputs.windows-required }}
         run: |
           set -euo pipefail
@@ -1940,6 +2028,7 @@ jobs:
           fi
           if [ "$RUST_WORKER" = true ] && [ "$AFFECTED" != true ]; then require rust-worker-guard; fi
           if [ "$PYTEST_PG" = true ]; then require postgres-fixtures; fi
+          if [ "$UI" = true ]; then require ui; fi
           if [ "$FULL" = true ] && { [ "$PYTEST" = true ] || [ "$PYTEST_PG" = true ]; }; then require helper; fi
           exit "$status"
       # Use BASE: a PR cannot weaken the gate that judges it; L1 needs green ci-gate at merge.

@@ -5,13 +5,14 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
-const SUITES: [&str; 6] = [
+const SUITES: [&str; 7] = [
     "pytest",
     "pytest-postgres",
     "rust",
     "rust-worker",
     "rust-spike",
     "browser",
+    "ui",
 ];
 
 /// Decode workflow outputs after requiring a successful CLI exit.
@@ -334,4 +335,55 @@ fn ci_select_rust_inputs_feed_the_linux_and_windows_workflow_jobs() {
     ));
     let docs = fs::read_to_string(checkout.join("docs/rust-hooks.md")).unwrap();
     assert!(docs.contains("slice 1 is Unix-only"));
+}
+
+/// Commit one more file and return the new head.
+fn commit(root: &Path, path: &str) -> String {
+    write(root, path, path);
+    super::git(root, &["add", path]);
+    super::git(root, &["commit", "-qm", path]);
+    let head = super::git_command(root)
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .unwrap();
+    String::from_utf8(head.stdout).unwrap().trim().to_owned()
+}
+
+/// A merge group runs every suite, and the interface's checks only when its own change
+/// reaches them; every other full run runs them.
+#[test]
+fn ci_select_merge_group_runs_the_ui_checks_only_for_a_change_that_reaches_them() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("repo");
+    fs::create_dir(&root).unwrap();
+    super::git(&root, &["init", "-q"]);
+    super::git(&root, &["config", "user.name", "Fixture"]);
+    super::git(&root, &["config", "user.email", "fixture@example.invalid"]);
+    let mut base = commit(&root, "README.md");
+    for (path, ui) in [
+        ("ui/src/App.tsx", "true"),
+        ("rust/sample/src/lib.rs", "false"),
+        ("docs/change.md", "false"),
+        (".github/workflows/tests.yml", "true"),
+    ] {
+        let head = commit(&root, path);
+        let full = ["--full", "--base", &base, "--head", &head];
+        let queued = select(&root, &[&full[..], &["--event", "merge_group"]].concat());
+        assert_eq!(queued["ui"], ui, "{path}");
+        assert_eq!(queued["full"], "true", "{path}");
+        assert_eq!(queued["rust"], "true", "{path}");
+        assert_eq!(select(&root, &full)["ui"], "true", "{path}");
+        base = head;
+    }
+    let unread = "0".repeat(40);
+    let args = [
+        "--full",
+        "--event",
+        "merge_group",
+        "--base",
+        &unread,
+        "--head",
+        &base,
+    ];
+    assert_eq!(select(&root, &args)["ui"], "true");
 }

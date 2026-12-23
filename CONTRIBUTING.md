@@ -383,6 +383,10 @@ and apt runs as root in at most 3 tries (process group killed on timeout, `dpkg 
 each; the third failure fails the job). `tests/test_ci_ui_browser_deps.py` checks the order, cache key,
 retry bound and job timeout; a workflow-only change selects it.
 
+The `ui` job reuses those steps for the Chromium of `ui/`, with its browser cache keyed on
+`ui/package-lock.json`. Run its checks on a commit with `plangraph ci ui-check`; see
+[interface checks](docs/ci-gate.md#interface-checks).
+
 ## Lanes
 
 Completed Rust ports remove only their own Python waiver from

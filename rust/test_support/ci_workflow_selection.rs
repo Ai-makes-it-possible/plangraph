@@ -3,13 +3,14 @@
 use saphyr::{LoadableYamlNode, Yaml};
 use std::{collections::BTreeMap, fs, path::Path, process::Command};
 
-pub const SUITES: [&str; 6] = [
+pub const SUITES: [&str; 7] = [
     "pytest",
     "pytest-postgres",
     "rust",
     "rust-worker",
     "rust-spike",
     "browser",
+    "ui",
 ];
 
 /// Read the ordinary selector script by its step ID.
@@ -95,12 +96,14 @@ pub fn replay(selector: &str, cli: &Path, event: &str, head_ref: &str) -> BTreeM
     outputs
 }
 
-/// A queue candidate needs every suite and fresh coverage for its own base.
+/// A queue candidate needs every suite and fresh coverage for its own base; the fixture
+/// changes a document, which does not reach the interface.
 pub fn assert_fresh_full(outputs: &BTreeMap<String, String>) {
     for key in SUITES.into_iter().chain(["full"]) {
+        let expected = if key == "ui" { "false" } else { "true" };
         assert_eq!(
             outputs.get(key).map(String::as_str),
-            Some("true"),
+            Some(expected),
             "{key}: {outputs:?}"
         );
     }

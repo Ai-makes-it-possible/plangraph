@@ -23,16 +23,39 @@ worker-core. The command runs the test-source guard, language and retirement
 policy, and Class-Search validation for the supplied range.
 
 The `select` job normally uses `plangraph ci select` to map changed paths to
-`pytest`, `pytest-postgres`, `rust`, `rust-worker`, `rust-spike` and `browser`.
+`pytest`, `pytest-postgres`, `rust`, `rust-worker`, `rust-spike`, `browser` and `ui`.
 The normal affected tier also runs `scrub`, `file-size`, `new-code-lang` and
 `changelog-docs`. The hosted workflow runs Windows legs only for historical
 bases whose Python gate requires them. Unknown paths and shared CI inputs
 can select every suite. In the affected tier, edits to documentation select
 none of the suites unless they touch a registered Rust input such as
 `docs/flow-watchdog.md`. Changes confined to `.github/workflows/` select
-`pytest` and `rust`. An explicit `--full` selects every suite even with an
+`pytest` and `rust`, and `ui` when `tests.yml` is one of them. An explicit `--full` selects every suite even with an
 event such as `workflow_dispatch`. The ordinary draft `lane/*` admission run
 skips `select`.
+
+### Interface checks
+
+The `ui` job runs the type check, unit tests, build and browser tests of `ui/`
+when a change touches `ui/`, `.github/workflows/tests.yml`, or the jail and
+command the job runs (`live_page/web_jail.rs` and `web_ui_check.rs` of
+`plangraph-cli`). A merge group selects it by the same paths; every other full
+selection runs it. `ci-gate` requires it whenever it is selected. Three files the
+tests read from outside `ui/` do not select it:
+`rust/plangraph-cli/tests/owner_web/replies.json`,
+`src/plangraph/web/agents_schema.json` and `tools/new_code_allowlist.txt`.
+
+`plangraph ci ui-check` checks the committed HEAD of a checkout. npm and the code
+of its packages run only in the bubblewrap jail of the live page's build: the
+network is there for `npm ci` and the Chromium download alone. A host where no
+jail starts fails the check with the reason. `install`, `browser` and `test` run
+one step each and need `PLANGRAPH_UI_WORK`; `test --shard I/N` runs one slice of
+the browser tests, the first slice also everything before them. The browser lies
+in `PLANGRAPH_UI_BROWSERS`, else `~/.cache/plangraph/ui-browsers`; Playwright
+removes other builds there, so give it a folder of its own.
+
+The first pull request with this job is judged by a base gate that does not know
+it; the step `Gate (jobs added beside the suites)` requires it there.
 
 ### PR repository guards
 
@@ -47,7 +70,8 @@ and local `plangraph fast-checks`.
 Each Cargo test guard must report at least one passing test.
 
 GitHub merge groups outside the docs-only path select the full suite with
-`plangraph ci select --full` against the queue candidate. The required
+`plangraph ci select --full` against the queue candidate, except the
+[interface checks](#interface-checks), which follow the candidate's paths. The required
 `ci-gate` verifies the job rollup with the comparison-base policy and
 requires a fresh, full-workspace selection. Rust tests replay a real Git diff
 to verify those outputs. See the [queue CI spec](specs/CI-RUNS-ONCE-PER-TREE.md).
@@ -396,6 +420,7 @@ Audit of what a full run executes (no job was merged or re-wired; that needs a r
 | `pytest` | Python tests, general (shard N of M) | General Python tests across four full-run shards. Browser and keeper storage tests have separate jobs. | none |
 | `pytest-postgres` | Python tests, Postgres keeper: contract and storage (shard N of M) | Keeper contracts and storage tests, including `test_keeper_pg_*`, `test_projector_ddl` and `test_worker_claim`, on PostgreSQL. | none |
 | `browser` | UI tests in headless Chromium | `tests/browser` (excluded from `pytest`) | none |
+| `ui` | Interface checks in the npm jail (shard N of 2) | `plangraph ci ui-check`, the [interface checks](#interface-checks) | `npm run build` also runs in the live page's publication |
 | `rust` | Rust workspace on Linux: fmt, clippy, tests | replays affected Rust tests or builds the shared nextest archive for the full run | none |
 | `rust-lint` | Rust lint: fmt and clippy | runs formatting and Clippy when Rust is selected, including affected runs | none |
 | `rust-cross` | Rust cross check and doc tests | runs cross-target checks and doctests alongside the archive and lint jobs | none |

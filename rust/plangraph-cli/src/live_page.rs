@@ -36,6 +36,7 @@ use std::{
     process::Command,
     time::{Duration, SystemTime},
 };
+pub(crate) use web_build::ui_check::run as ui_check;
 
 const STUCK_ITEM: &str = "plangraph:PH-UI-STABLE";
 const BRANCH: &str = "main";
