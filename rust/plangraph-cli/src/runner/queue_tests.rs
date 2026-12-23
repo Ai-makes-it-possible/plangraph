@@ -63,6 +63,36 @@ fn queue_canary_refuses_label_lists_unknown_slots_and_aliases() {
     .is_err());
 }
 
+/// One slot and one pool entry per approved label: three pass, nothing beyond them does.
+#[test]
+fn queue_admits_one_runner_per_approved_label() {
+    let (dell, ws, tower) = (LABEL, "plangraph-linux-ws", "plangraph-linux-tower");
+    let three = json!({"first": dell, "second": ws, "third": tower});
+    assert_eq!(canary_labels(&three.to_string()).unwrap().len(), 3);
+    for invalid in [
+        json!({"first": tower, "second": tower}),
+        json!({"first": "plangraph-linux-unknown"}),
+        json!({"first": dell, "second": ws, "third": tower, "fourth": tower}),
+    ] {
+        assert!(canary_labels(&invalid.to_string()).is_err(), "{invalid}");
+    }
+    let mut record = pool(true);
+    for (id, canary_job_id) in [(8, 124), (9, 125)] {
+        record.runners.push(Admitted {
+            id,
+            online: true,
+            canary_job_id,
+        });
+    }
+    assert_eq!(record.placement(42, 100), Ok(POOL));
+    record.runners.push(Admitted {
+        id: 10,
+        online: true,
+        canary_job_id: 126,
+    });
+    assert!(record.placement(42, 100).is_err());
+}
+
 #[derive(Default)]
 struct Fake {
     reads: HashMap<String, Value>,
