@@ -1,5 +1,8 @@
 # Placement rule loader (R8B A)
 
+The same crate also holds `ci_base_policy`, the policy program that CI takes from the
+base commit; see [the prebuilt policy binary](ci-base-policy.md).
+
 ## Python spawn overflow (HOST-RUN-CAPS slice 2)
 
 Default CLI/MCP admission and SSH target selection use the registry role RAM
