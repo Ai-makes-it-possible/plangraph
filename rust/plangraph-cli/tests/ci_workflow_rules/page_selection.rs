@@ -94,6 +94,8 @@ fn a_page_change_selects_the_browser_job_and_a_generator_input_the_postgres_suit
         ("src/plangraph/keeper/errors.py", (true, true)),
         ("tests/browser/test_page.py", (true, false)),
         ("tests/fixtures/ui_snapshot.json", (true, false)),
+        ("tests/_split_ci_environment.py", (true, false)),
+        ("tests/quarantine.json", (true, false)),
         ("rust/plangraph-cli/src/live_page/web.rs", (true, false)),
         ("src/plangraph/keeper/db.py", (false, true)),
         ("examples/plans/orchard.yaml", (false, true)),
@@ -104,18 +106,25 @@ fn a_page_change_selects_the_browser_job_and_a_generator_input_the_postgres_suit
     }
 }
 
-/// The repository files a Python source imports at module level; a module loads its parents too.
+/// The repository files a Python source imports; a module loads its parents too. In the package an
+/// indented import is lazy and not followed; under `tests/` a fixture's import runs with its test.
 fn imported(root: &Path, file: &str, source: &str) -> Vec<String> {
     let statement =
-        Regex::new(r"(?m)^(?:from (\.*[\w.]*) import (\([^)]*\)|[^\n(]+)|import ([\w.]+))")
+        Regex::new(r"(?m)^([ \t]*)(?:from (\.*[\w.]*) import (\([^)]*\)|[^\n(]+)|import ([\w.]+))")
             .unwrap();
+    let in_tests = file.starts_with("tests/");
     let mut found = Vec::new();
     for import in statement.captures_iter(source) {
-        let module = import.get(1).or_else(|| import.get(3)).unwrap().as_str();
+        if !in_tests && !import[1].is_empty() {
+            continue;
+        }
+        let module = import.get(2).or_else(|| import.get(4)).unwrap().as_str();
         let name = module.trim_start_matches('.');
         let dots = module.len() - name.len();
         let mut at = match dots {
             0 if name.split('.').next() == Some("plangraph") => root.join("src"),
+            // pytest puts `tests/` on the import path.
+            0 if in_tests => root.join("tests"),
             0 => continue,
             _ => root.join(file).ancestors().nth(dots).unwrap().to_owned(),
         };
@@ -125,7 +134,7 @@ fn imported(root: &Path, file: &str, source: &str) -> Vec<String> {
             candidates.extend([at.join("__init__.py"), at.with_extension("py")]);
         }
         // `from package import module` loads the module as well.
-        for listed in import.get(2).map_or("", |names| names.as_str()).split(',') {
+        for listed in import.get(3).map_or("", |names| names.as_str()).split(',') {
             let listed = listed.trim_start_matches(['(', ' ', '\n']);
             let listed = listed.split(|c: char| !c.is_alphanumeric() && c != '_');
             if let Some(listed) = listed.take(1).find(|listed| !listed.is_empty()) {
@@ -140,7 +149,7 @@ fn imported(root: &Path, file: &str, source: &str) -> Vec<String> {
     found
 }
 
-/// Each file `tests/browser` names, or loads by an import, selects the browser job.
+/// Each file `tests/browser` and its parent conftests name or import selects the browser job.
 #[test]
 fn every_file_the_browser_tests_read_selects_the_browser_job() {
     let root = root().canonicalize().unwrap();
@@ -152,14 +161,23 @@ fn every_file_the_browser_tests_read_selects_the_browser_job() {
         .filter(|name| name.ends_with(".py"))
         .map(|name| format!("tests/browser/{name}"))
         .collect();
+    // pytest loads every conftest on the way up to the repository root.
+    let parents = Path::new("tests/browser").ancestors().skip(1);
+    let conftests = parents.map(|dir| dir.join("conftest.py"));
+    let conftests = conftests.filter(|path| root.join(path).is_file());
+    pending.extend(conftests.map(|path| path.to_str().unwrap().to_owned()));
     let mut read = BTreeSet::new();
     while let Some(file) = pending.pop() {
         if !read.insert(file.clone()) || !file.ends_with(".py") {
             continue;
         }
         let source = std::fs::read_to_string(root.join(&file)).unwrap();
-        pending.extend(imported(&root, &file, &source));
-        if !file.starts_with("tests/browser/") {
+        let browser = file.starts_with("tests/browser/");
+        // The shared conftest and its helpers count for what they import inside `tests/`.
+        let helper = !browser && file.starts_with("tests/");
+        let found = imported(&root, &file, &source).into_iter();
+        pending.extend(found.filter(|path| !helper || path.starts_with("tests/")));
+        if !browser {
             continue;
         }
         for path in joined.captures_iter(&source) {
@@ -181,6 +199,9 @@ fn every_file_the_browser_tests_read_selects_the_browser_job() {
         "src/plangraph/render.py",
         "src/plangraph/views_graph.py",
         "src/plangraph/keeper/errors.py",
+        "tests/conftest.py",
+        "tests/_split_ci_environment.py",
+        "tests/_keeper_threads.py",
     ] {
         assert!(read.contains(known), "{known} was not found: {read:?}");
     }

@@ -39,7 +39,8 @@ skips `select`.
 A pull request selects the browser job for a change of a file the browser tests
 read: `src/plangraph/web/`, `tests/browser/`, `vendor/`,
 `rust/plangraph-cli/src/live_page`, `tests/fixtures/ui_snapshot.json`, the
-modules that importing the renderer loads, and pytest's configuration.
+modules that importing the renderer loads, `tests/conftest.py` with what it
+imports from `tests/`, and pytest's configuration.
 
 A change of a file the examples generator can read (`examples/`,
 `src/plangraph/`, `tools/split/build_examples.py` and

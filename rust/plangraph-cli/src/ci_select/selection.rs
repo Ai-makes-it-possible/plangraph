@@ -28,6 +28,7 @@ fn page_source(path: &str) -> bool {
 }
 
 /// Whether the browser tests read the path, their fixtures and the renderer's imports included.
+/// The `tests/` entries are what `tests/conftest.py` imports, and its quarantine ledger.
 pub(super) fn page_input(path: &str) -> bool {
     page_source(path)
         || path.starts_with("src/plangraph/views")
@@ -38,6 +39,13 @@ pub(super) fn page_input(path: &str) -> bool {
                 | "src/plangraph/keeper/__init__.py"
                 | "src/plangraph/keeper/credential_guard.py"
                 | "src/plangraph/keeper/errors.py"
+                | "tests/_keeper_threads.py"
+                | "tests/_split_ci_environment.py"
+                | "tests/_stray_git_guard.py"
+                | "tests/keeper_util.py"
+                | "tests/pgtest_shm.py"
+                | "tests/win_skips.py"
+                | "tests/quarantine.json"
                 | "tests/fixtures/ui_snapshot.json"
         )
 }

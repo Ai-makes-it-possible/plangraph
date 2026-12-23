@@ -68,22 +68,22 @@ fn every_file_the_examples_generator_reads_selects_the_postgres_suite() {
         let file = File::open(copy.path().join(path)).unwrap();
         file.set_times(unread).unwrap();
     }
-    // A throwaway cluster where one can start: the generator leaves its schema behind.
-    let fixture = tools.map(|tools| {
+    // A given DSN is the database to use; a local cluster starts only without one.
+    let fixture = tools.filter(|_| authorized.is_none()).map(|tools| {
         let deadline = Instant::now() + Duration::from_secs(120);
         Fixture::start(&tools, deadline, |tool| Command::new(tool)).unwrap()
     });
     let mut generator = test_python::command();
     test_postgres::sanitize(&mut generator);
-    let dsn = fixture
-        .as_ref()
-        .map(Fixture::dsn)
-        .or(authorized.as_deref())
+    let dsn = authorized
+        .as_deref()
+        .or_else(|| fixture.as_ref().map(Fixture::dsn))
         .unwrap();
     let out = generator
         .current_dir(copy.path())
         .args(["tools/split/build_examples.py", "--check"])
         .env("PG_DSN", dsn)
+        .env("PGCONNECT_TIMEOUT", "10")
         .env("PYTHONDONTWRITEBYTECODE", "1")
         .env_remove("PG_SCHEMA")
         .output()
