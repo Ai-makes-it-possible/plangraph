@@ -1,16 +1,26 @@
 import { ChevronDown, ChevronRight } from "lucide-react"
-import { useEffect, useState, type RefObject } from "react"
+import { useEffect, useState, type Dispatch, type RefObject, type SetStateAction } from "react"
 import { Button } from "@/components/ui/button"
-import type { GroupsFile } from "@/data/groups"
+import { projectName, type GroupsFile } from "@/data/groups"
 import { chosenWords, savedKeys } from "@/data/owner"
 import type { Owner } from "@/data/useOwner"
 import { changeNote, cut, plural, UNREADABLE } from "@/lib/format"
 import { hrefOf } from "@/lib/route"
 import { isClosed } from "@/model/counts"
 import { checked, projectOf, sections, unanswered, type Question } from "@/model/questions"
+import { ProjectFilter } from "./ProjectFilter"
+import { ProjectMark, useColour } from "./ProjectMark"
 import { age, Checked, Deadline } from "./questionWords"
 
+export interface QuestionsView {
+  /** The one project that is shown; null for all. */
+  project: string | null
+}
+
+const projectIn = (key: string) => key.slice(0, key.indexOf(":"))
+
 interface Props {
+  view: [QuestionsView, Dispatch<SetStateAction<QuestionsView>>]
   questions: Question[]
   groups: GroupsFile
   owner: Owner
@@ -19,8 +29,15 @@ interface Props {
   cameFrom: RefObject<string | null>
 }
 
-export function QuestionsPage({ questions, groups, owner, now, cameFrom }: Props) {
-  const { waiting, answered, later, gone } = sections(questions, owner.state ? savedKeys(owner.state) : undefined)
+export function QuestionsPage({ questions, groups, owner, now, cameFrom, view: [view, setView] }: Props) {
+  const all = sections(questions, owner.state ? savedKeys(owner.state) : undefined)
+  const listed = [...[...all.waiting, ...all.answered, ...all.later].map((q) => q.item.project), ...all.gone.map(projectIn)]
+  const counts = new Map(listed.map((name) => [name, all.waiting.filter((q) => q.item.project === name).length]))
+  const project = view.project !== null && counts.has(view.project) ? view.project : null
+  const of = (name: string) => project === null || project === name
+  const narrowed = (found: Question[]) => found.filter((q) => of(q.item.project))
+  const [waiting, answered, later] = [narrowed(all.waiting), narrowed(all.answered), narrowed(all.later)]
+  const gone = all.gone.filter((key) => of(projectIn(key)))
   const [unfolded, setUnfolded] = useState(() => later.some((q) => q.item.key === cameFrom.current))
   useEffect(() => {
     if (cameFrom.current === null) return
@@ -43,16 +60,17 @@ export function QuestionsPage({ questions, groups, owner, now, cameFrom }: Props
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-3 py-4 sm:px-6 sm:py-8">
       <header>
         <h1 className="text-2xl font-semibold tracking-tight">Questions</h1>
-        {!waiting.length ? (
+        {!all.waiting.length ? (
           <p className="mt-1 text-sm text-muted-foreground">Nothing waits for your answer.</p>
         ) : owner.state?.canWrite ? (
           <p data-testid="waiting-count" className="mt-1 text-sm text-muted-foreground">
-            {plural(waiting.length, "question waits", "questions wait")} for your answer
+            {plural(all.waiting.length, "question waits", "questions wait")} for your answer
           </p>
         ) : (
           <p className="mt-1 text-sm text-muted-foreground">It is not known which questions are answered.</p>
         )}
       </header>
+      <ProjectFilter counts={counts} groups={groups} chosen={project} choose={(chosen) => setView({ ...view, project: chosen })} />
       {list("Waiting for your answer", waiting)}
       {answered.length + gone.length > 0 && (
         <section className="flex flex-col gap-2">
@@ -68,7 +86,7 @@ export function QuestionsPage({ questions, groups, owner, now, cameFrom }: Props
             },
             gone.map((key) => {
               const answer = owner.state!.answers.get(key)
-              return <GoneRow key={key} itemKey={key} words={answer ? chosenWords(answer) : UNREADABLE} />
+              return <GoneRow key={key} itemKey={key} groups={groups} words={answer ? chosenWords(answer) : UNREADABLE} />
             }),
           )}
         </section>
@@ -94,11 +112,21 @@ export function QuestionsPage({ questions, groups, owner, now, cameFrom }: Props
 
 const CARD = "flex min-h-12 flex-col gap-1 rounded-xl border bg-card px-3 py-2.5 shadow-xs outline-none hover:bg-muted/60 focus-visible:ring-[3px] focus-visible:ring-ring/50"
 
+function ProjectName({ project, name }: { project: string; name: string }) {
+  return (
+    <span className="flex items-center gap-1.5">
+      <ProjectMark project={project} />
+      {name}
+    </span>
+  )
+}
+
 /** An answer for a key that the plan does not hold. */
-function GoneRow({ itemKey, words }: { itemKey: string; words: string }) {
+function GoneRow({ itemKey, words, groups }: { itemKey: string; words: string; groups: GroupsFile }) {
   return (
     <li data-testid="question" data-key={itemKey}>
-      <a href={hrefOf({ page: "questions", key: itemKey })} className={CARD}>
+      <a href={hrefOf({ page: "questions", key: itemKey })} data-project-colour={useColour(projectIn(itemKey))} className={`${CARD} project-edge`}>
+        <ProjectName project={projectIn(itemKey)} name={projectName(groups, projectIn(itemKey))} />
         <span className="font-mono text-sm [overflow-wrap:anywhere]">{itemKey}</span>
         <span className="text-sm [overflow-wrap:anywhere]">{words}</span>
       </a>
@@ -111,10 +139,10 @@ function LaterRow({ question, groups }: { question: Question; groups: GroupsFile
   const { item, later } = question
   return (
     <li data-testid="question" data-key={item.key}>
-      <a href={hrefOf({ page: "questions", key: item.key })} className={CARD}>
+      <a href={hrefOf({ page: "questions", key: item.key })} data-project-colour={useColour(item.project)} className={`${CARD} project-edge`}>
         <span className="font-medium [overflow-wrap:anywhere]">{item.title || item.id}</span>
         <span className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
-          <span>{projectOf(question, groups)}</span>
+          <ProjectName project={item.project} name={projectOf(question, groups)} />
           <span className="font-mono text-[11px] [overflow-wrap:anywhere]">{item.key}</span>
         </span>
         <span data-testid="reason" className="text-sm [overflow-wrap:anywhere]">
@@ -140,11 +168,12 @@ function Row({ question, groups, now, otherwise, line }: RowProps) {
     <li data-testid="question" data-key={item.key}>
       <a
         href={hrefOf({ page: "questions", key: item.key })}
-        className={CARD}
+        data-project-colour={useColour(item.project)}
+        className={`${CARD} project-edge`}
       >
         <span className="font-medium [overflow-wrap:anywhere]">{item.title || item.id}</span>
         <span className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
-          <span>{projectOf(question, groups)}</span>
+          <ProjectName project={item.project} name={projectOf(question, groups)} />
           {item.wait === "task" && <span>a task for you</span>}
           {blocked.length > 0 && <span>Blocks {plural(blocked.length, "item")}</span>}
           <span>{age(item.createdAt, now)}</span>

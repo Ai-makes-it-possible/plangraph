@@ -12,6 +12,7 @@ import { jumpTo } from "@/model/jump"
 import { answerable, checked, projectOf, type Question } from "@/model/questions"
 import { textParts, type TextPart } from "@/model/steps"
 import { AnswerForm } from "./AnswerForm"
+import { ProjectMark } from "./ProjectMark"
 import { age, Checked, Deadline } from "./questionWords"
 import { References } from "./References"
 
@@ -56,7 +57,10 @@ export function QuestionView({ question, index, plan, groups, owner, answers, no
       </a>
       <header className="flex flex-col gap-1.5">
         <p className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
-          <span>{projectOf(question, groups)}</span>
+          <span className="flex items-center gap-1.5">
+            <ProjectMark project={item.project} />
+            {projectOf(question, groups)}
+          </span>
           <span>{age(item.createdAt, now)}</span>
           <Deadline day={item.choices?.deadline ?? null} now={now} />
           <span className="font-mono text-[11px] [overflow-wrap:anywhere]">{item.key}</span>

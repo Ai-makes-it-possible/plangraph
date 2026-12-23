@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, type RefObject } from "react"
+import { useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react"
 import { noGroups, phaseKey, projectName, resolvePhase, type GroupsFile } from "@/data/groups"
 import type { Failure, Loaded } from "@/data/load"
 import type { Item, PlanFile } from "@/data/plan"
@@ -10,6 +10,7 @@ import { useAnswers, type Answers } from "@/data/useAnswers"
 import { useOwner, type Owner } from "@/data/useOwner"
 import { navigate, parseHash, projectRoute, redirect, useHash, type Route } from "@/lib/route"
 import { useNow } from "@/lib/useNow"
+import { projectColours } from "@/model/colours"
 import { indexItems } from "@/model/details"
 import { jumpTo } from "@/model/jump"
 import { projectOrder } from "@/model/order"
@@ -17,9 +18,10 @@ import { describeQuestion, questionsOf, sections, type Question } from "@/model/
 import { OTHER, OTHER_NAME, phaseLabel, phaseTitle, placeOf, plainTitle } from "@/model/tree"
 import { NowPage } from "@/pages/NowPage"
 import { ProjectList } from "@/pages/ProjectList"
+import { Colours } from "@/pages/ProjectMark"
 import { ProjectPage } from "@/pages/ProjectPage"
 import { PullsPage } from "@/pages/PullsPage"
-import { QuestionsPage } from "@/pages/QuestionsPage"
+import { QuestionsPage, type QuestionsView } from "@/pages/QuestionsPage"
 import { QuestionView } from "@/pages/QuestionView"
 import { Note } from "@/shell/Note"
 import { Search } from "@/shell/Search"
@@ -36,7 +38,7 @@ function pathOf(route: Route, groups: GroupsFile, items: Item[]): Crumb[] {
   const path: Crumb[] = [{ label: "Projects", route: { page: "projects" } }]
   if (route.page === "project") {
     const { project, phase, item } = route
-    path.push({ label: projectName(groups, project), route: projectRoute(project) })
+    path.push({ label: projectName(groups, project), project, route: projectRoute(project) })
     const group = phase !== null ? (groups.phases.get(phaseKey(project, phase)) ?? OTHER) : route.open.length === 1 ? route.open[0]! : null
     if (group !== null) {
       const label = group === OTHER ? OTHER_NAME : (groups.groups.find((g) => g.id === group)?.name ?? OTHER_NAME)
@@ -96,6 +98,8 @@ export function App() {
   // Hidden projects are not searched.
   const searched = useMemo(() => plan?.items.filter((i) => !groups.projects.get(i.project)?.hidden) ?? NO_ITEMS, [plan, groups])
   const now = useNow(60_000, plan)
+  const colours = useMemo(() => projectColours(plan?.items ?? NO_ITEMS), [plan])
+  const view = useState<QuestionsView>({ project: null })
   const order = owner.state?.order ?? null
   const saved = useMemo(() => (owner.state ? savedKeys(owner.state) : undefined), [owner.state])
   const questions = useMemo(
@@ -119,6 +123,7 @@ export function App() {
     if (item) redirect(jumpTo(item, groups, { page: "projects" }))
   }, [oldKey, plan, data.groups])
   return (
+    <Colours value={colours}>
     <Shell
       route={route}
       waiting={waiting}
@@ -136,9 +141,10 @@ export function App() {
       }
     >
       <div className="flex h-full flex-col">
-        <Page {...{ route, data, plan, groups, owner, answers, questions, now, cameFrom }} />
+        <Page {...{ route, data, plan, groups, owner, answers, questions, now, cameFrom, view }} />
       </div>
     </Shell>
+    </Colours>
   )
 }
 
@@ -153,9 +159,11 @@ interface PageProps {
   questions: Question[] | null
   now: number
   cameFrom: RefObject<string | null>
+  /** What the list of questions is narrowed to; it lasts while one of them is open. */
+  view: [QuestionsView, Dispatch<SetStateAction<QuestionsView>>]
 }
 
-function Page({ route, data, plan, groups, owner, answers, questions, now, cameFrom }: PageProps) {
+function Page({ route, data, plan, groups, owner, answers, questions, now, cameFrom, view }: PageProps) {
   const planNote = !data.plan ? "Loading the plan…" : data.plan.ok ? null : unavailable(data.plan, "the plan", "plan.json")
   const unread = plan && plan.unreadable > 0 && <Note>{plan.unreadable} entries of plan.json could not be read and are not shown.</Note>
   // The pages of agents and pull requests stand without the plan; only the links to items need it.
@@ -186,7 +194,7 @@ function Page({ route, data, plan, groups, owner, answers, questions, now, cameF
           <ProjectPage key={route.project} items={plan.items} groups={groups} route={route} answers={owner.state ? savedKeys(owner.state) : undefined} />
         ) : route.page === "questions" ? (
           route.key === null ? (
-            <QuestionsPage questions={questions!} groups={groups} owner={owner} now={now} cameFrom={cameFrom} />
+            <QuestionsPage questions={questions!} groups={groups} owner={owner} now={now} cameFrom={cameFrom} view={view} />
           ) : (
             <OneQuestion itemKey={route.key} questions={questions!} {...{ plan, groups, owner, answers, now }} />
           )
