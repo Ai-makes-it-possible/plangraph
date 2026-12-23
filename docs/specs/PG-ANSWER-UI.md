@@ -2,8 +2,8 @@
 
 - plan_source: keeper item `plangraph:PG-ANSWER-UI`, read 2026-12-22 12.47 UTC
 - base commit: 89a16b692
-- card SHA-256: 12bbc909976292e331bdfe514a32c7230f1c0412e3416b4828d79193a0464f15
-- tree SHA-256: 666bd2db7909ed9362941b6048331d51d51ab906372d5a6cbbd7c8e2b22088e4
+- card SHA-256: cccaa5e2dc7d238286f35a93b8183ae67f3e2f8a50968a93ca8bca382390c2e7
+- tree SHA-256: acaaf0988b912da640916567f86560df8553e7fed23523392568348f00982149
 - evidence_after_deploy: one real answer of the owner with its keeper message number, its confirmed delivery to the receiving session, and the refusal of the same request without login.
 
 ## Objective
