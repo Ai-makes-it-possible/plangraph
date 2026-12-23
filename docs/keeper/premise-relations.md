@@ -6,11 +6,13 @@ column:
 
 - `Orders-Item: project:KEY`
 - `Defines-Item: project:KEY`
-- `GO-KEYS [project:KEY]` (a row that says `NO GO` does not count)
+- `GO-KEYS [project:KEY]` inside a GO ruling: the cell opens with `GO`, after the timestamp if it
+  has one, or is a `RULINGS` cell with exactly one `GO` ruling. A row that says `NO GO` or holds a
+  second or malformed `GO-KEYS` block does not count.
 
 Several keys are separated by commas. An `Orders-Item:` or `Defines-Item:` list ends at `;`, at a
-full stop or with the cell. A clause with other words directly after the last key, a clause in
-backticks or quotes and a bare item id acknowledge nothing.
+full stop or with the cell. A clause with other words directly after the last key, a clause in a
+code span or in quotes (also one that is never closed) and a bare item id acknowledge nothing.
 
 A clause covers only the key names inside it. If the same row names the item again outside the
 clause, that mention counts as before. Other decisions count as before, and `show` still lists

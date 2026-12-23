@@ -186,6 +186,9 @@ prefix, GO-KEYS scope, optional PR number and repository qualifier, and the full
 when exactly one is present. An absent GO-KEYS block yields a null scope. A malformed block
 yields an empty scope. A key ending in punctuation invalidates the block.
 
+The Keeper's [premise rule](keeper/premise-relations.md) calls the same ruling and GO-KEYS
+readers inside its own process, so a `GO-KEYS` block outside a GO ruling acknowledges no key.
+
 The Rust GO-row fixtures use the `plangraph` executable beside their Cargo test binaries.
 For a local package-only test run, build it first with
 `cargo build -p plangraph-cli --bin plangraph` from `rust/`.

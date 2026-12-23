@@ -1,5 +1,7 @@
 //! A new question or operator task must be one the owner can decide.
+use super::super::batch::{invoke, method};
 use super::fixture::Fixture;
+use super::{MethodDef, Object, Raw};
 use crate::keeper_policy::refresh_preview::daemon::test_support::interpreter_for;
 use serde_json::{json, Value};
 
@@ -51,17 +53,26 @@ fn every_way_in_refuses_a_question_without_its_parts() {
             assert!(message.contains(part), "{part} not in {message}");
         }
     }
+    let yes = py.module("builtins").unwrap().attr("True").unwrap();
     let checked = fixture
         .store
         .attr("create_items")
         .unwrap()
-        .call_preserving_error(
+        .call_with_keywords_preserving(
             &[&fixture.principal("router"), &py.json(&bare).unwrap()],
-            || Ok(()),
+            &[("check", &yes)],
         )
         .unwrap();
     assert!(checked.is_none());
-    py.clear_exception();
+    assert!(py.exception_summary().unwrap().starts_with("validation"));
+    // A refusal names the option by its place: the id is the caller's own text.
+    let mut silent = complete("SILENT");
+    silent["choices"]["options"][1] = json!({"id":"zz-marker","label":"Green"});
+    let message = fixture
+        .call("create_items", "router", &[json!([silent])])
+        .unwrap_err();
+    assert!(message.contains("option 2 does not say"), "{message}");
+    assert!(!message.contains("zz-marker"), "{message}");
     assert!(fixture.call("show", "router", &[json!("demo:Q")]).is_err());
 }
 
@@ -112,18 +123,7 @@ fn a_reference_must_open_and_a_live_reading_must_be_fresh() {
     };
     let fixture = Fixture::bound(&py);
     let repo = repository(&fixture);
-    let git = py
-        .module("types")
-        .unwrap()
-        .attr("SimpleNamespace")
-        .unwrap()
-        .call(&[], &[])
-        .unwrap();
-    for (name, value) in [("repo_path", repo.as_str()), ("repo_ref", "main")] {
-        git.set(name, &py.select_page(&py.text(value).unwrap()).unwrap())
-            .unwrap();
-    }
-    fixture.store.attr("ctx").unwrap().set("git", &git).unwrap();
+    configure_git(&fixture, &repo);
     let ask = |id: &str, reference: &str, live: &str| {
         let mut item = complete(id);
         item["description"] = json!(format!(
@@ -166,35 +166,41 @@ fn a_reference_must_open_and_a_live_reading_must_be_fresh() {
     .unwrap();
 }
 
+/// Run git in `repo` with a committer of its own.
+fn git(repo: &str, args: &[&str]) {
+    let status = std::process::Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args([
+            "-c",
+            "user.name=fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+        ])
+        .args(args)
+        .status()
+        .unwrap();
+    assert!(status.success(), "git {args:?}");
+}
+
 /// A repository with one document and, on its remote, one pull request head.
 fn repository(fixture: &Fixture<'_>) -> String {
     let repo = fixture.root.path().join("repo");
     let origin = fixture.root.path().join("origin.git");
     std::fs::create_dir_all(repo.join("docs")).unwrap();
     std::fs::write(repo.join("docs/lamps.md"), "Lamps.\n").unwrap();
-    let git = |args: &[&str]| {
-        let status = std::process::Command::new("git")
-            .arg("-C")
-            .arg(&repo)
-            .args([
-                "-c",
-                "user.name=fixture",
-                "-c",
-                "user.email=fixture@example.invalid",
-                "-c",
-                "commit.gpgsign=false",
-            ])
-            .args(args)
-            .status()
-            .unwrap();
-        assert!(status.success(), "git {args:?}");
-    };
-    git(&["init", "-q", "-b", "main"]);
-    git(&["add", "-A"]);
-    git(&["commit", "-qm", "lamps"]);
-    git(&["init", "-q", "--bare", origin.to_str().unwrap()]);
-    git(&["remote", "add", "origin", origin.to_str().unwrap()]);
-    git(&["push", "-q", "origin", "main:main", "main:refs/pull/7/head"]);
+    let dir = repo.to_str().unwrap();
+    git(dir, &["init", "-q", "-b", "main"]);
+    git(dir, &["add", "-A"]);
+    git(dir, &["commit", "-qm", "lamps"]);
+    git(dir, &["init", "-q", "--bare", origin.to_str().unwrap()]);
+    git(dir, &["remote", "add", "origin", origin.to_str().unwrap()]);
+    git(
+        dir,
+        &["push", "-q", "origin", "main:main", "main:refs/pull/7/head"],
+    );
     repo.to_str().unwrap().to_owned()
 }
 
@@ -246,4 +252,161 @@ fn old_questions_stay_until_their_text_is_edited() {
         .call("edit_definition", "router", &[json!("demo:OLD"), fields])
         .unwrap();
     assert_eq!(fixture.show("demo:OLD")["title"], filled["title"]);
+}
+
+#[test]
+fn the_word_none_is_no_default_and_needs_no_options() {
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "the_word_none_is_no_default_and_needs_no_options",
+    ) else {
+        return;
+    };
+    let fixture = Fixture::bound(&py);
+    let mut item = complete("NONE");
+    item["choices"]["default"] = json!("none");
+    fixture
+        .call("create_items", "router", &[json!([item])])
+        .unwrap();
+    assert_eq!(fixture.show("demo:NONE")["choices"]["default"], Value::Null);
+    let record = json!([{"project":"demo","id":"D","kind":"decision","under":"GOAL",
+        "title":"Colour","description":"Why: ask.\nHow: record it.",
+        "choices":{"default":"none"}}]);
+    fixture.call("create_items", "router", &[record]).unwrap();
+    assert_eq!(fixture.show("demo:D")["choices"]["default"], Value::Null);
+}
+
+/// A question whose `Ref:` line is `reference`.
+fn referring(id: &str, reference: &str) -> Value {
+    let mut item = complete(id);
+    item["description"] = json!(format!(
+        "Why: ask.\nHow: pick.\n\nDecision parts:\nRef: {reference}\nNo default: The lamps stay dark until you choose.\nLive: no"
+    ));
+    item
+}
+
+#[test]
+fn a_dangling_choices_ref_is_not_rescued_by_a_ref_line() {
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "a_dangling_choices_ref_is_not_rescued_by_a_ref_line",
+    ) else {
+        return;
+    };
+    let fixture = Fixture::bound(&py);
+    let mut item = referring("Q", "decision:D-1");
+    item["choices"]["refs"] = json!(["decision:D-99"]);
+    let message = fixture
+        .call("create_items", "router", &[json!([item])])
+        .unwrap_err();
+    assert!(message.contains("reference:"), "{message}");
+}
+
+#[test]
+fn a_document_removed_from_the_remote_branch_opens_nothing() {
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "a_document_removed_from_the_remote_branch_opens_nothing",
+    ) else {
+        return;
+    };
+    let fixture = Fixture::bound(&py);
+    let repo = repository(&fixture);
+    configure_git(&fixture, &repo);
+    git(&repo, &["rm", "-q", "docs/lamps.md"]);
+    git(&repo, &["commit", "-qm", "removed"]);
+    git(&repo, &["push", "-q", "origin", "main:main"]);
+    // The clone's own branch lags behind and still holds the file.
+    git(&repo, &["reset", "-q", "--hard", "HEAD~1"]);
+    let item = referring("Q", "doc:docs/lamps.md");
+    let message = fixture
+        .call("create_items", "router", &[json!([item])])
+        .unwrap_err();
+    assert!(message.contains("reference:"), "{message}");
+}
+
+static RENAME: MethodDef = method(c"test_rename_during_lookup", rename);
+
+/// Stand in for the decisions log: while it is read, another writer retitles the question.
+unsafe extern "C" fn rename(conn: Raw, _: Raw) -> Raw {
+    invoke(conn, std::ptr::null_mut(), |py, conn, _| {
+        let update = py.text("UPDATE items SET title='Other?' WHERE key='demo:Q'")?;
+        conn.method("execute", &[&update])?;
+        py.module("builtins")?.attr("True").map(Some)
+    })
+}
+
+/// Replace the decisions log by one that changes `demo:Q` when it is asked.
+fn rename_on_lookup<'py>(fixture: &Fixture<'py>) -> Object<'py> {
+    let py = fixture.py;
+    let adapter = py
+        .module("types")
+        .unwrap()
+        .attr("SimpleNamespace")
+        .unwrap()
+        .call(&[], &[])
+        .unwrap();
+    let has = py.scoped_callable(&RENAME, &fixture.conn).unwrap();
+    adapter.set("has", &has).unwrap();
+    adapter
+}
+
+#[test]
+fn an_edit_is_refused_when_the_question_changed_during_the_lookup() {
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "an_edit_is_refused_when_the_question_changed_during_the_lookup",
+    ) else {
+        return;
+    };
+    let fixture = Fixture::bound(&py);
+    fixture
+        .call("create_items", "router", &[json!([complete("Q")])])
+        .unwrap();
+    let ctx = fixture.store.attr("ctx").unwrap();
+    ctx.set("decisions", &rename_on_lookup(&fixture)).unwrap();
+    // A priority edit reads no reference, in a batch too.
+    let priority = json!([{"op":"edit","key":"demo:Q","fields":{"priority":3}}]);
+    fixture.call("apply_ops", "router", &[priority]).unwrap();
+    assert_ne!(fixture.show("demo:Q")["title"], "Other?");
+    let fields = json!({"description": referring("Q", "decision:D-1")["description"]});
+    let message = fixture
+        .call("edit_definition", "router", &[json!("demo:Q"), fields])
+        .unwrap_err();
+    assert!(message.starts_with("conflict"), "{message}");
+}
+
+#[test]
+fn a_batch_edits_a_question_it_has_just_created() {
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "a_batch_edits_a_question_it_has_just_created",
+    ) else {
+        return;
+    };
+    let fixture = Fixture::bound(&py);
+    let repo = repository(&fixture);
+    configure_git(&fixture, &repo);
+    let fields = json!({"description": referring("Q", "doc:docs/lamps.md")["description"]});
+    let batch = json!([{"op":"create","item":complete("Q")},
+        {"op":"edit","key":"demo:Q","fields":fields}]);
+    fixture.call("apply_ops", "router", &[batch]).unwrap();
+    assert_eq!(fixture.show("demo:Q")["description"], fields["description"]);
+}
+
+/// Point the Store at `repo` for every project.
+fn configure_git(fixture: &Fixture<'_>, repo: &str) {
+    let py = fixture.py;
+    let git = py
+        .module("types")
+        .unwrap()
+        .attr("SimpleNamespace")
+        .unwrap()
+        .call(&[], &[])
+        .unwrap();
+    for (name, value) in [("repo_path", repo), ("repo_ref", "main")] {
+        git.set(name, &py.select_page(&py.text(value).unwrap()).unwrap())
+            .unwrap();
+    }
+    fixture.store.attr("ctx").unwrap().set("git", &git).unwrap();
 }

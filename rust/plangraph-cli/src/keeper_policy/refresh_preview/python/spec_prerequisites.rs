@@ -66,10 +66,32 @@ impl Python {
     }
 }
 
-/// Run the Store writes of one native rule without a spec preflight inside its transaction:
-/// a preflight would release the request lock there.
-pub(super) fn without_preflight<T>(work: impl FnOnce() -> T) -> T {
-    transaction::scoped(Prepared::default(), work)
+/// Observe the specs of `keys` before a native rule opens its transaction: a preflight
+/// releases the request lock, so it cannot run inside one.
+pub(super) fn preflighted<'py, T>(
+    py: &'py Python,
+    store: &Object<'py>,
+    keys: &BTreeSet<String>,
+    work: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    if scope().is_some() {
+        return work();
+    }
+    transaction::scoped(prepare(py, store, keys)?, work)
+}
+
+/// Whether the running preflight observed the spec of `key`.
+pub(super) fn observed_spec(key: &str) -> bool {
+    scope().is_some_and(|scope| scope.borrow().prepared.policies.contains_key(key))
+}
+
+/// Check the spec prerequisites of what the running write defined, before it commits.
+pub(super) fn verify_definitions<'py>(
+    py: &'py Python,
+    store: &Object<'py>,
+) -> Result<Option<Object<'py>>> {
+    let none = py.module("builtins")?.attr("None")?;
+    definitions::check_commit(py, store, none)
 }
 
 /// Describe a native Store method that accepts the original keyword arguments.
@@ -144,12 +166,12 @@ fn lookup<'py>(py: &'py Python, map: &Object<'py>, key: &str) -> Result<Object<'
 
 /// Read the current graph item, using Keeper's own alias resolution entry point.
 pub(super) fn item<'py>(py: &'py Python, store: &Object<'py>, key: &str) -> Result<Value> {
-    store.method("_item", &[&py.text(key)?])?.decode_json()
+    store.raising("_item", &[&py.text(key)?])?.decode_json()
 }
 
 /// Preserve Keeper's canonical dependency identity and alias behavior.
 pub(super) fn resolve<'py>(py: &'py Python, store: &Object<'py>, key: &str) -> Result<String> {
-    py.decode(&store.method("resolve_key", &[&py.text(key)?])?)
+    py.decode(&store.raising("resolve_key", &[&py.text(key)?])?)
 }
 
 static PRELOCK: MethodDef = kw_method(c"native_spec_prelock", prelock);

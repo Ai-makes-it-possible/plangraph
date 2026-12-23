@@ -37,7 +37,11 @@ impl<'py> Fixture<'py> {
             .unwrap()
             .call(
                 &[&py.text(":memory:").unwrap()],
-                &[("isolation_level", &builtins.attr("None").unwrap())],
+                &[
+                    ("isolation_level", &builtins.attr("None").unwrap()),
+                    // The HTTP server of a test answers on its own threads.
+                    ("check_same_thread", &builtins.attr("False").unwrap()),
+                ],
             )
             .unwrap();
         conn.set("row_factory", &sqlite.attr("Row").unwrap())

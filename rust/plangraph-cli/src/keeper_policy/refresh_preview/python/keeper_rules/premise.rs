@@ -95,8 +95,8 @@ unsafe extern "C" fn alerts(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
         let select = py.text("SELECT key,payload FROM events WHERE type='claimed' AND ts>=?")?;
         let rows = store
             .attr("conn")?
-            .method("execute", &[&select, &py.arguments(&[&since])?])?
-            .method("fetchall", &[])?;
+            .raising("execute", &[&select, &py.arguments(&[&since])?])?
+            .raising("fetchall", &[])?;
         let builtins = py.module("builtins")?;
         let count: usize = builtins.method("len", &[&rows])?.decode_json()?;
         let mut forced = 0;

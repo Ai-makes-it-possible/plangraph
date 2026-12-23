@@ -118,6 +118,49 @@ fn a_later_change_of_scope_still_needs_a_reconfirm() {
     decide(&fixture, "D-4", "demo:LAMP-POSTS become taller.");
     let shown = fixture.show("demo:LAMP-POSTS");
     assert_eq!(shown["newer_decisions"], json!(["D-4"]));
+    let args = [json!("demo:LAMP-POSTS"), shown["epoch"].clone()];
+    fixture.call("release", "lead", &args).unwrap();
+    let outdated = claim(&fixture, "LAMP-POSTS").unwrap_err();
+    assert!(outdated.contains("premise outdated: D-4 "), "{outdated}");
+}
+
+#[test]
+fn one_batch_claims_the_ordered_item_and_refuses_the_changed_one() {
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "one_batch_claims_the_ordered_item_and_refuses_the_changed_one",
+    ) else {
+        return;
+    };
+    let fixture = Fixture::bound(&py);
+    with_lanes(&fixture, &["LAMP-POSTS", "LAMP-OIL-STORE"]);
+    decide(
+        &fixture,
+        "D-2",
+        "Orders-Item: demo:LAMP-POSTS. demo:LAMP-OIL-STORE moves indoors.",
+    );
+    let keys = ["demo:LAMP-POSTS", "demo:LAMP-OIL-STORE"];
+    let batch = fixture.call("claim_batch", "lead", &[json!(keys)]).unwrap();
+    let results = batch["results"].as_array().unwrap();
+    let answered: Vec<_> = results
+        .iter()
+        .map(|row| (row["key"].as_str(), row["error"].as_str()))
+        .collect();
+    assert_eq!(
+        answered,
+        [(Some(keys[0]), None), (Some(keys[1]), Some("bad_state"))],
+        "{batch}"
+    );
+    let message = results[1]["msg"].as_str().unwrap();
+    assert!(message.contains("premise outdated: D-2 "), "{batch}");
+    assert_eq!(fixture.show(keys[0])["state"], "claimed");
+    assert_eq!(fixture.show(keys[1])["state"], "open");
+    for (key, ok) in [(keys[0], "1"), (keys[1], "0")] {
+        let audited = fixture.text_of(&format!(
+            "SELECT CAST(ok AS TEXT) FROM audit_log WHERE action='claim' AND key='{key}'"
+        ));
+        assert_eq!(audited, ok, "{key}");
+    }
 }
 
 #[test]

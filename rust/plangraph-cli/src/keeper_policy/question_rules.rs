@@ -12,15 +12,14 @@ pub(crate) const KINDS: [&str; 2] = ["question", "operator_task"];
 /// A live reading older than this no longer says how the system is.
 const LIVE_HOURS: i64 = 24;
 /// The clock of the writer may be this far ahead of the Keeper's.
-const SKEW_MINUTES: i64 = 5;
+const SKEW_MINUTES: i64 = 2;
 /// A reason is a sentence, so it has at least this many words.
 const REASON_WORDS: usize = 3;
 
 /// A question that meets the rule, shown with every refusal.
-pub(crate) const EXAMPLE: &str = r#"choices: {"options":[{"id":"copy","label":"Copy tonight","consequence":"The new copy replaces the old one."},{"id":"wait","label":"Wait","consequence":"The old copy stays for one more week."}],"default":"wait","blocks":"plangraph:EXAMPLE","refs":["item:plangraph:EXAMPLE"]}
+pub(crate) const EXAMPLE: &str = r#"choices: {"options":[{"id":"copy","label":"Copy tonight","consequence":"The new copy replaces the old one."},{"id":"wait","label":"Wait","consequence":"The old copy stays for one more week."}],"default":"wait","blocks":"plangraph:EXAMPLE","refs":["decision:D-1"]}
 description, at its end:
 Decision parts:
-Ref: decision:D-1
 Live: no"#;
 
 /// A reference the Keeper can try to open. The order is the order of the tries: cheap first.
@@ -41,13 +40,13 @@ fn pattern(text: &str) -> Regex {
 pub(crate) fn parse_reference(text: &str, project: &str) -> Option<Reference> {
     static DECISION: LazyLock<Regex> = LazyLock::new(|| pattern(r"^(?:decision:)?(D-[0-9]+)$"));
     static PULL: LazyLock<Regex> =
-        LazyLock::new(|| pattern(r"^(?:pr:(?:([A-Za-z0-9][\w.-]*)#|#)?|#)([0-9]+)$"));
-    static DOCUMENT: LazyLock<Regex> =
-        LazyLock::new(|| pattern(r"^doc:(?:([A-Za-z0-9][\w.-]*):)?([\w.-]+(?:/[\w.-]+)*)$"));
+        LazyLock::new(|| pattern(r"^(?:pr:(?:([A-Za-z0-9](?-u:[\w.-])*)#|#)?|#)([0-9]+)$"));
+    static DOCUMENT: LazyLock<Regex> = LazyLock::new(|| {
+        pattern(r"^doc:(?:([A-Za-z0-9](?-u:[\w.-])*):)?((?-u:[\w.-])+(?:/(?-u:[\w.-])+)*)$")
+    });
     static KEY: LazyLock<Regex> =
-        LazyLock::new(|| pattern(r"^[a-z0-9][a-z0-9._-]*:[A-Za-z0-9][\w.-]*$"));
-    static ID: LazyLock<Regex> = LazyLock::new(|| pattern(r"^[A-Za-z0-9][\w.-]*$"));
-    let text = text.trim();
+        LazyLock::new(|| pattern(r"^[a-z0-9][a-z0-9._-]*:[A-Za-z0-9](?-u:[\w.-])*$"));
+    static ID: LazyLock<Regex> = LazyLock::new(|| pattern(r"^[A-Za-z0-9](?-u:[\w.-])*$"));
     if let Some(found) = DECISION.captures(text) {
         return Some(Reference::Decision(found[1].to_owned()));
     }
@@ -81,17 +80,20 @@ pub(crate) fn parse_reference(text: &str, project: &str) -> Option<Reference> {
     (!prefixed && KEY.is_match(text)).then(|| Reference::Item(text.to_owned()))
 }
 
-/// The references written on `Ref:` lines of the description and in `choices.refs`.
+/// The references of the question as the page takes them: `choices.refs` when it has any,
+/// else the `Ref:` lines of the description. An entry is read as written; only a line is trimmed.
 pub(crate) fn references(project: &str, description: &str, choices: &Value) -> BTreeSet<Reference> {
-    let lines = decision_parts::lines(description);
-    let written = lines.iter().filter_map(|line| line.strip_prefix("Ref:"));
-    let chosen = choices["refs"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str);
+    let chosen = choices["refs"].as_array().filter(|refs| !refs.is_empty());
+    let written: Vec<&str> = match chosen {
+        Some(refs) => refs.iter().filter_map(Value::as_str).collect(),
+        None => decision_parts::lines(description)
+            .iter()
+            .filter_map(|line| line.strip_prefix("Ref:"))
+            .map(str::trim)
+            .collect(),
+    };
     written
-        .chain(chosen)
+        .into_iter()
         .filter_map(|text| parse_reference(text, project))
         .collect()
 }
@@ -109,14 +111,15 @@ fn options_gap(choices: &Value) -> Option<String> {
             options.len()
         ));
     }
-    let silent = options.iter().find(|option| {
+    // The id is what the caller typed, so the refusal names the place and not the text.
+    let silent = options.iter().position(|option| {
         option["consequence"]
             .as_str()
             .is_none_or(|text| text.trim().is_empty())
     })?;
     Some(format!(
-        "options: option '{}' does not say what it leads to (consequence)",
-        silent["id"].as_str().unwrap_or("?")
+        "options: option {} does not say what it leads to (consequence)",
+        silent + 1
     ))
 }
 
@@ -140,11 +143,14 @@ fn default_gap(choices: &Value, lines: &[&str]) -> Option<String> {
 
 fn blocks_gap(choices: &Value) -> Option<String> {
     let blocks = choices["blocks"].as_str().unwrap_or_default().trim();
-    let first = blocks.split_whitespace().next().unwrap_or_default();
+    let (first, rest) = blocks
+        .split_once(char::is_whitespace)
+        .unwrap_or((blocks, ""));
     let nothing = first
         .trim_matches(|c: char| !c.is_alphanumeric())
         .eq_ignore_ascii_case("nothing");
-    if !blocks.is_empty() && (!nothing || is_reason(blocks)) {
+    // The reason is what follows the word, so "Nothing is blocked." gives none.
+    if !blocks.is_empty() && (!nothing || is_reason(rest)) {
         return None;
     }
     Some(
@@ -223,21 +229,28 @@ pub(crate) fn refusal(key: &str, missing: &[String]) -> String {
 
 /// The open questions and operator tasks that lack a part, oldest first. `aliases` holds the
 /// old keys of renamed items. A live reading is not judged by its age here: it was fresh or
-/// refused when it was written. Decisions, documents and pull requests are taken as written.
+/// refused when it was written. A decision, document or pull request cannot be opened from the
+/// snapshot, so an item that names nothing else is listed as not checked.
 pub(crate) fn report(items: &[Value], aliases: &Value) -> String {
-    let mut keys: BTreeSet<&str> = items
+    let keys: BTreeSet<&str> = items
         .iter()
         .filter_map(|item| item["key"].as_str())
         .collect();
-    keys.extend(
-        aliases
-            .as_object()
-            .into_iter()
-            .flatten()
-            .map(|(old, _)| old.as_str()),
-    );
+    let renamed = aliases.as_object();
+    // The current key; a circle of renames ends after one round.
+    let current = |name: &str| {
+        let mut at = name.to_owned();
+        for _ in 0..renamed.map_or(0, |renamed| renamed.len()) {
+            match aliases[at.as_str()].as_str() {
+                Some(next) => at = next.to_owned(),
+                None => break,
+            }
+        }
+        at
+    };
     let mut open = 0;
     let mut lacking = Vec::new();
+    let mut unchecked = Vec::new();
     for item in items {
         let kind = item["kind"].as_str().unwrap_or_default();
         let state = item["state"].as_str().unwrap_or_default();
@@ -246,6 +259,7 @@ pub(crate) fn report(items: &[Value], aliases: &Value) -> String {
         }
         open += 1;
         let key = item["key"].as_str().unwrap_or_default();
+        let mut outside = false;
         let gaps = missing(
             item["project"].as_str().unwrap_or_default(),
             item["description"].as_str().unwrap_or_default(),
@@ -253,8 +267,14 @@ pub(crate) fn report(items: &[Value], aliases: &Value) -> String {
             None,
             |reference| {
                 Ok::<_, std::convert::Infallible>(match reference {
-                    Reference::Item(name) => name != key && keys.contains(name.as_str()),
-                    _ => true,
+                    Reference::Item(name) => {
+                        let name = current(name);
+                        name != key && keys.contains(name.as_str())
+                    }
+                    _ => {
+                        outside = true;
+                        true
+                    }
                 })
             },
         )
@@ -270,6 +290,8 @@ pub(crate) fn report(items: &[Value], aliases: &Value) -> String {
                 "{filed} {key} (owner {owner}) lacks: {}",
                 parts.join(", ")
             ));
+        } else if outside {
+            unchecked.push(key);
         }
     }
     lacking.sort();
@@ -280,6 +302,14 @@ pub(crate) fn report(items: &[Value], aliases: &Value) -> String {
     for line in lacking {
         text.push('\n');
         text.push_str(&line);
+    }
+    if !unchecked.is_empty() {
+        unchecked.sort_unstable();
+        text.push_str(&format!(
+            "\n{} more name a decision, document or pull request that this report does not open: {}",
+            unchecked.len(),
+            unchecked.join(", ")
+        ));
     }
     text
 }
@@ -305,7 +335,28 @@ mod tests {
             .split_once("\ndescription, at its end:\n")
             .unwrap();
         let choices: Value = serde_json::from_str(choices).unwrap();
-        assert!(gaps(description, &choices).is_empty());
+        let now = "2030-01-10T12:00:00Z".parse().unwrap();
+        // Only the decision of the example opens.
+        let found = missing("demo", description, &choices, Some(now), |reference| {
+            Ok::<_, ()>(*reference == Reference::Decision("D-1".into()))
+        });
+        assert_eq!(found, Ok(Vec::new()));
+    }
+
+    #[test]
+    fn the_refs_of_the_choices_hide_the_ref_lines_as_on_the_page() {
+        let description = "Decision parts:\nRef: decision:D-1\nLive: no";
+        let found = |refs: Value| {
+            references("demo", description, &json!({ "refs": refs }))
+                .into_iter()
+                .collect::<Vec<_>>()
+        };
+        let line = vec![Reference::Decision("D-1".into())];
+        assert_eq!(found(Value::Null), line);
+        assert_eq!(found(json!([])), line);
+        assert_eq!(found(json!(["D-2"])), [Reference::Decision("D-2".into())]);
+        // The page shows these as plain text, so they refer to nothing.
+        assert_eq!(found(json!([" D-2", "doc:notes/\u{e4}.md"])), []);
     }
 
     #[test]
@@ -318,6 +369,8 @@ mod tests {
         let found = gaps(description, &choices);
         assert_eq!(found.len(), 2, "{found:?}");
         assert!(found[0].starts_with("default:") && found[1].starts_with("blocks:"));
+        choices["blocks"] = json!("Nothing is blocked.");
+        assert_eq!(gaps(description, &choices).len(), 2);
         choices["blocks"] = json!("nothing, it is only a colour");
         let description = "Decision parts:\nNo default: the old colour stays.\nLive: no";
         assert!(gaps(description, &choices).is_empty());
@@ -327,7 +380,8 @@ mod tests {
     fn a_reading_from_the_future_or_without_a_source_is_no_reading() {
         for (live, fresh) in [
             ("Live: read 2030-01-10T11:00:00Z the log", true),
-            ("Live: read 2030-01-10T12:04:00Z the log", true),
+            ("Live: read 2030-01-10T12:02:00Z the log", true),
+            ("Live: read 2030-01-10T12:04:00Z the log", false),
             ("Live: read 2030-01-10T13:00:00Z the log", false),
             ("Live: read 2030-01-09T11:00:00Z the log", false),
             ("Live: read 2030-01-10T11:00:00Z", false),
@@ -366,6 +420,7 @@ mod tests {
     #[test]
     fn the_report_does_not_count_a_complete_question_for_the_age_of_its_reading() {
         let items = [
+            json!({"key":"demo:AFTER","project":"demo","kind":"lane","state":"open"}),
             json!({"key":"demo:OLD","project":"demo","kind":"question","state":"open",
             "description":"Decision parts:\nRef: item:demo:BEFORE\nLive: read 2020-01-01T00:00:00Z the log",
             "choices":{"options":[{"id":"a","label":"A","consequence":"one"},
@@ -373,5 +428,29 @@ mod tests {
         ];
         let text = report(&items, &json!({"demo:BEFORE":"demo:AFTER"}));
         assert!(text.starts_with("0 of 1 "), "{text}");
+        assert!(!text.contains("does not open"), "{text}");
+    }
+
+    #[test]
+    fn the_report_neither_opens_itself_by_an_old_name_nor_vouches_for_outside_refs() {
+        let question = |key: &str, reference: &str| {
+            json!({"key":key,"project":"demo","kind":"question","state":"open",
+            "description":"Decision parts:\nLive: no",
+            "choices":{"options":[{"id":"a","label":"A","consequence":"one"},
+                {"id":"b","label":"B","consequence":"two"}],"default":"a","blocks":"demo:X",
+                "refs":[reference]}})
+        };
+        let items = [
+            question("demo:SELF", "item:demo:WAS-SELF"),
+            question("demo:OUTSIDE", "decision:D-999999"),
+        ];
+        let text = report(&items, &json!({"demo:WAS-SELF":"demo:SELF"}));
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(lines[0].starts_with("1 of 2 "), "{text}");
+        assert!(lines[1].contains("demo:SELF"), "{text}");
+        assert!(
+            lines[2].starts_with("1 more ") && lines[2].ends_with(": demo:OUTSIDE"),
+            "{text}"
+        );
     }
 }

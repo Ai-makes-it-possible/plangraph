@@ -17,15 +17,18 @@ impl Http {
             .call()
             .map_err(|_| "keeper items unavailable".to_owned())?;
         // Descriptions of every item pass the default read limit of the client.
-        let mut data: Value = response
+        let data: Value = response
             .body_mut()
             .with_config()
             .limit(256 << 20)
             .read_json()
             .map_err(|_| "invalid keeper snapshot".to_owned())?;
-        let aliases = data["aliases"].take();
-        match data["items"].take() {
-            Value::Array(items) => Ok((items, aliases)),
+        let Value::Object(mut data) = data else {
+            return Err("invalid keeper snapshot".into());
+        };
+        let aliases = data.remove("aliases").unwrap_or_default();
+        match data.remove("items") {
+            Some(Value::Array(items)) => Ok((items, aliases)),
             _ => Err("keeper snapshot missing items".into()),
         }
     }
@@ -33,11 +36,12 @@ impl Http {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::Value;
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
 
-    #[test]
-    fn the_report_reads_items_and_old_names_from_one_snapshot() {
+    /// Serve one snapshot with `body` and return the request line beside what was read.
+    fn read(body: &'static str) -> (Result<(Vec<Value>, Value), String>, String) {
         let directory = tempfile::tempdir().unwrap();
         let token = directory.path().join("token");
         std::fs::write(&token, "test-token").unwrap();
@@ -58,7 +62,6 @@ mod tests {
             while reader.read_line(&mut header).unwrap() > 2 {
                 header.clear();
             }
-            let body = r#"{"items":[{"key":"demo:Q"}],"aliases":{"demo:OLD":"demo:Q"}}"#;
             write!(
                 stream,
                 "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -67,15 +70,32 @@ mod tests {
             .unwrap();
             request
         });
-        let (items, aliases) = crate::ci_watch::keeper::http(&env)
+        let answer = crate::ci_watch::keeper::http(&env)
             .unwrap()
-            .question_items()
-            .unwrap();
+            .question_items();
+        (answer, server.join().unwrap())
+    }
+
+    #[test]
+    fn the_report_reads_items_and_old_names_from_one_snapshot() {
+        let (answer, request) =
+            read(r#"{"items":[{"key":"demo:Q"}],"aliases":{"demo:OLD":"demo:Q"}}"#);
+        let (items, aliases) = answer.unwrap();
         assert_eq!(items[0]["key"], "demo:Q");
         assert_eq!(aliases["demo:OLD"], "demo:Q");
-        let request = server.join().unwrap();
         for wanted in ["/v1/snapshot?", "choices", "description", "created_at"] {
             assert!(request.contains(wanted), "{wanted} not in {request}");
+        }
+    }
+
+    #[test]
+    fn a_snapshot_that_is_no_object_is_an_error() {
+        for body in ["[1]", "\"busy\"", "7", "null"] {
+            assert_eq!(
+                read(body).0.unwrap_err(),
+                "invalid keeper snapshot",
+                "{body}"
+            );
         }
     }
 }

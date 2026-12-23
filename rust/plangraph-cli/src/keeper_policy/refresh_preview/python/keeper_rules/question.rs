@@ -6,13 +6,14 @@ use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     process::Command,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// What the Keeper saw of references outside the graph, read before a batch takes the writer.
 pub(in super::super) type Observed = BTreeMap<Reference, bool>;
 
-const GIT_TIMEOUT: Duration = Duration::from_secs(10);
+/// What one request may spend on git lookups, below the 15 s a caller waits for a create.
+const LOOKUP_BUDGET: Duration = Duration::from_secs(8);
 const MAX_REFS: usize = 10;
 const MAX_REF_CHARS: usize = 200;
 /// The audit fields of a running batch belong to it even while the request lock is free.
@@ -79,19 +80,28 @@ fn repository<'py>(
     Ok(Some((py.decode(&path)?, py.decode(&reference)?)))
 }
 
-/// Run one read-only git command; `None` when it fails or takes too long.
-fn git(repo: &str, args: &[&str]) -> Option<Vec<u8>> {
+/// Run one read-only git command; `None` when it fails or the request's time is up.
+fn git(repo: &str, args: &[&str], deadline: Instant) -> Option<Vec<u8>> {
+    let left = deadline.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        return None;
+    }
     let mut command = Command::new("git");
     command
         .arg("-C")
         .arg(repo)
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0");
-    host_command::output(&mut command, GIT_TIMEOUT).ok()
+    host_command::output(&mut command, left).ok()
 }
 
 /// A decision in the decisions log, a file on the default branch or a pull request of origin.
-fn opens_outside<'py>(py: &'py Python, store: &Object<'py>, reference: &Reference) -> Result<bool> {
+fn opens_outside<'py>(
+    py: &'py Python,
+    store: &Object<'py>,
+    reference: &Reference,
+    deadline: Instant,
+) -> Result<bool> {
     match reference {
         Reference::Item(_) => Ok(false),
         Reference::Decision(id) => {
@@ -119,12 +129,21 @@ fn opens_outside<'py>(py: &'py Python, store: &Object<'py>, reference: &Referenc
             };
             unlocked(py, store, || {
                 Ok(py.native(|| {
-                    [format!("refs/remotes/origin/{branch}"), branch.clone()]
-                        .iter()
-                        .any(|at| {
-                            git(&checkout, &["cat-file", "-t", &format!("{at}:{path}")])
-                                .is_some_and(|kind| kind.starts_with(b"blob"))
-                        })
+                    // A clone without origin's branch has only its own to read. Else the file
+                    // must be on origin's: an old local branch may still hold a removed one.
+                    let name = branch.strip_prefix("refs/heads/").unwrap_or(&branch);
+                    let origin = format!("refs/remotes/origin/{name}");
+                    let verify = ["rev-parse", "--verify", "--quiet", &origin];
+                    let at = match git(&checkout, &verify, deadline) {
+                        Some(_) => &origin,
+                        None => &branch,
+                    };
+                    git(
+                        &checkout,
+                        &["cat-file", "-t", &format!("{at}:{path}")],
+                        deadline,
+                    )
+                    .is_some_and(|kind| kind.starts_with(b"blob"))
                 }))
             })
         }
@@ -135,7 +154,8 @@ fn opens_outside<'py>(py: &'py Python, store: &Object<'py>, reference: &Referenc
             let head = format!("refs/pull/{number}/head");
             unlocked(py, store, || {
                 Ok(py.native(|| {
-                    git(&checkout, &["ls-remote", "--exit-code", "origin", &head]).is_some()
+                    let list = ["ls-remote", "--exit-code", "origin", &head];
+                    git(&checkout, &list, deadline).is_some()
                 }))
             })
         }
@@ -150,8 +170,9 @@ fn gaps<'py>(
     row: &Value,
     peers: &BTreeSet<String>,
     observed: &Observed,
+    deadline: Instant,
 ) -> Result<Vec<String>> {
-    question_rules::missing(
+    let mut missing = question_rules::missing(
         key.split(':').next().unwrap_or_default(),
         row["description"].as_str().unwrap_or_default(),
         &choices_of(&row["choices"]),
@@ -167,10 +188,20 @@ fn gaps<'py>(
             }
             outside => match observed.get(outside) {
                 Some(found) => Ok(*found),
-                None => opens_outside(py, store, outside),
+                // A batch holds the writer, so it runs no git here.
+                None if !matches!(outside, Reference::Decision(_))
+                    && store.attr_or_none("_batch")?.truth()? =>
+                {
+                    Ok(false)
+                }
+                None => opens_outside(py, store, outside, deadline),
             },
         },
-    )
+    )?;
+    if !missing.is_empty() && Instant::now() >= deadline {
+        missing.push("reference lookups ran out of time; send it again".into());
+    }
+    Ok(missing)
 }
 
 /// The full key a create row asks for.
@@ -191,6 +222,7 @@ pub(in super::super) fn check_create<'py>(
     observed: &Observed,
 ) -> Result<bool> {
     let peers: BTreeSet<String> = rows.iter().filter_map(row_key).collect();
+    let deadline = Instant::now() + LOOKUP_BUDGET;
     let mut refusals = Vec::new();
     for row in rows.iter().filter(|row| covers(row)) {
         let Some(key) = row_key(row) else { continue };
@@ -202,7 +234,16 @@ pub(in super::super) fn check_create<'py>(
         {
             return Ok(false);
         }
-        let missing = gaps(py, store, &key, row, &peers, observed)?;
+        // The Store's own checks come first: they keep a credential out of this refusal.
+        let sent = py.json(row)?;
+        if store
+            .attr("_normalise_create")?
+            .call_preserving_error(&[&sent, principal], || Ok(()))?
+            .is_none()
+        {
+            return Ok(false);
+        }
+        let missing = gaps(py, store, &key, row, &peers, observed, deadline)?;
         if !missing.is_empty() {
             refusals.push(question_rules::refusal(&key, &missing));
         }
@@ -213,6 +254,9 @@ pub(in super::super) fn check_create<'py>(
     refused(py, "validation", &refusals.join("\n"))?;
     Ok(false)
 }
+
+/// The fields that decide whether a question meets the rule.
+const DECIDING: [&str; 3] = ["title", "description", "choices"];
 
 /// Refuse an edit that changes the text of a question and leaves it without its parts.
 pub(in super::super) fn check_edit<'py>(
@@ -225,21 +269,42 @@ pub(in super::super) fn check_edit<'py>(
 ) -> Result<bool> {
     let mut merged = row.clone();
     let mut touched = false;
-    for name in ["title", "description", "choices"] {
+    for name in DECIDING {
         if let Some(value) = fields.get(name) {
-            touched |= choices_of(value) != choices_of(&row[name]);
+            // Only `choices` may arrive as JSON text; a title or description is its text.
+            touched |= if name == "choices" {
+                choices_of(value) != choices_of(&row[name])
+            } else {
+                *value != row[name]
+            };
             merged[name] = value.clone();
         }
     }
     if !touched {
         return Ok(true);
     }
-    let missing = gaps(py, store, key, &merged, &BTreeSet::new(), observed)?;
-    if missing.is_empty() {
-        return Ok(true);
+    let deadline = Instant::now() + LOOKUP_BUDGET;
+    let missing = gaps(
+        py,
+        store,
+        key,
+        &merged,
+        &BTreeSet::new(),
+        observed,
+        deadline,
+    )?;
+    if !missing.is_empty() {
+        refused(py, "validation", &question_rules::refusal(key, &missing))?;
+        return Ok(false);
     }
-    refused(py, "validation", &question_rules::refusal(key, &missing))?;
-    Ok(false)
+    // The lookups ran without the request lock: what was judged must still be what is stored.
+    let now = super::super::spec_prerequisites::item(py, store, key)?;
+    if DECIDING.iter().any(|name| now[name] != row[name]) {
+        let reason = format!("{key} changed while its references were read; send the edit again");
+        refused(py, "conflict", &reason)?;
+        return Ok(false);
+    }
+    Ok(true)
 }
 
 /// Read the references a batch names outside the graph before it takes the writer.
@@ -249,12 +314,17 @@ pub(in super::super) fn observe<'py>(
     ops: &[Value],
 ) -> Result<Observed> {
     let mut wanted = BTreeSet::new();
+    // Both places: which of them counts is decided on the row as it is after the batch's edits.
     let mut add = |key: &str, row: &Value| {
+        let project = key.split(':').next().unwrap_or_default();
+        let description = row["description"].as_str().unwrap_or_default();
         wanted.extend(question_rules::references(
-            key.split(':').next().unwrap_or_default(),
-            row["description"].as_str().unwrap_or_default(),
-            &choices_of(&row["choices"]),
+            project,
+            description,
+            &Value::Null,
         ));
+        let choices = choices_of(&row["choices"]);
+        wanted.extend(question_rules::references(project, "", &choices));
     };
     for op in ops {
         match op["op"].as_str() {
@@ -268,23 +338,29 @@ pub(in super::super) fn observe<'py>(
                 }
             }
             Some("edit") => {
+                let fields = &op["fields"];
                 let Some(key) = op["key"].as_str() else {
                     continue;
                 };
+                if !DECIDING.iter().any(|name| fields.get(name).is_some()) {
+                    continue;
+                }
                 let key = super::super::spec_prerequisites::resolve(py, store, key)?;
                 let row = super::super::spec_prerequisites::item(py, store, &key)?;
-                if covers(&row) {
+                // Without a row an earlier create of this batch may hold the question.
+                if row.is_null() || covers(&row) {
                     add(&key, &row);
-                    add(&key, &op["fields"]);
+                    add(&key, fields);
                 }
             }
             _ => {}
         }
     }
+    let deadline = Instant::now() + LOOKUP_BUDGET;
     let mut observed = Observed::new();
     for reference in wanted {
         if !matches!(reference, Reference::Item(_)) {
-            let found = opens_outside(py, store, &reference)?;
+            let found = opens_outside(py, store, &reference, deadline)?;
             observed.insert(reference, found);
         }
     }
@@ -305,8 +381,9 @@ unsafe extern "C" fn choices(original: Raw, args: Raw) -> Raw {
             return original.call_preserving_error(&[&value, &kind, &key], || Ok(()));
         };
         let named_none = fields.get("default") == Some(&json!("none"))
-            && !fields["options"]
-                .as_array()
+            && !fields
+                .get("options")
+                .and_then(Value::as_array)
                 .into_iter()
                 .flatten()
                 .any(|option| option["id"] == "none");

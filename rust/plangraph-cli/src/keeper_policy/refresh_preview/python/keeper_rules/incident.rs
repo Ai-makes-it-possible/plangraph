@@ -3,7 +3,9 @@
 //! for items of the series `<ID>-REGRESSION-<n>`.
 use super::super::batch::{invoke, method};
 use super::super::delivery::refused;
-use super::super::spec_prerequisites::{callback, item, kw_method, resolve, without_preflight};
+use super::super::spec_prerequisites::{
+    callback, item, kw_method, observed_spec, preflighted, resolve, verify_definitions,
+};
 use super::{MethodDef, Object, Python, Raw, Result};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -27,14 +29,62 @@ macro_rules! keeper {
 }
 
 /// The number of `key` in the regression series of `source`.
-fn suffix(key: &str, source: &str) -> Option<u32> {
+fn suffix(key: &str, source: &str) -> Option<u64> {
     let id = source.split_once(':')?.1;
     let number = key.split_once(':')?.1.strip_prefix(id)?;
-    number.strip_prefix("-REGRESSION-")?.parse().ok()
+    let digits = number.strip_prefix("-REGRESSION-")?;
+    let plain = !digits.starts_with('0') && digits.bytes().all(|byte| byte.is_ascii_digit());
+    digits
+        .parse()
+        .ok()
+        .filter(|number| plain && *number <= u64::from(u32::MAX))
 }
 
 fn over(row: &Value) -> bool {
     matches!(row["state"].as_str(), Some("done" | "cancelled"))
+}
+
+/// The item that takes the next report on `source`.
+enum Child {
+    /// The open item of the series, with its project.
+    Open { key: String, project: String },
+    /// The first free number of the series.
+    New(String),
+}
+
+fn next_child<'py>(
+    py: &'py Python,
+    store: &Object<'py>,
+    source: &Value,
+    graph: &[Value],
+) -> Result<Child> {
+    let key = source["key"].as_str().unwrap_or_default();
+    let series: Vec<(u64, &Value)> = graph
+        .iter()
+        .filter(|other| other["corrects"] == key)
+        .filter_map(|other| Some((suffix(other["key"].as_str()?, key)?, other)))
+        .collect();
+    let open = series
+        .iter()
+        .filter(|(_, other)| !over(other))
+        .max_by_key(|(number, _)| *number);
+    if let Some((_, open)) = open {
+        let text = |name: &str| open[name].as_str().unwrap_or_default().to_owned();
+        return Ok(Child::Open {
+            key: text("key"),
+            project: text("project"),
+        });
+    }
+    let mut number = series.iter().map(|(number, _)| *number).max().unwrap_or(0);
+    let project = source["project"].as_str().unwrap_or_default();
+    let id = source["id"].as_str().unwrap_or_default();
+    loop {
+        number += 1;
+        let child = format!("{project}:{id}-REGRESSION-{number}");
+        if resolve(py, store, &child)? == child && item(py, store, &child)?.is_null() {
+            return Ok(Child::New(child));
+        }
+    }
 }
 
 /// Live, cancelled and unknown items keep the Store's own answer.
@@ -51,9 +101,15 @@ unsafe extern "C" fn incident(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
             return call.forward();
         }
         let source = resolve(py, &store, &py.decode(&key)?)?;
-        if item(py, &store, &source)?["state"] != "done" {
+        let row = item(py, &store, &source)?;
+        if row["state"] != "done" {
             return call.forward();
         }
+        let graph: Vec<Value> = store.raising("_all_items", &[])?.decode_json()?;
+        let keys = match next_child(py, &store, &row, &graph)? {
+            Child::New(child) => BTreeSet::from([child]),
+            Child::Open { .. } => BTreeSet::new(),
+        };
         let principal = call.get("principal")?;
         let source = py.text(&source)?;
         let request = py.arguments(&[
@@ -65,9 +121,11 @@ unsafe extern "C" fn incident(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
         ])?;
         let write = py.scoped_callable(&APPEND, &request)?;
         let verb = py.text("incident")?;
-        store
-            .attr("_run")?
-            .call_preserving_error(&[&principal, &verb, &source, &write], || Ok(()))
+        preflighted(py, &store, &keys, || {
+            store
+                .attr("_run")?
+                .call_preserving_error(&[&principal, &verb, &source, &write], || Ok(()))
+        })
     })
 }
 
@@ -148,7 +206,11 @@ unsafe extern "C" fn write(request: Raw, args: Raw) -> Raw {
         let abort = builtins.attr("RuntimeError")?;
         let fallback = py.arguments(&[&abort, &abort.call(&[], &[])?, &none])?;
         let source = py.decode(&source)?;
-        let outcome = without_preflight(|| record(py, &store, &principal, &source, payload, &now));
+        let outcome = match record(py, &store, &principal, &source, payload, &now) {
+            // The transaction ends with the Store's own exception, as for a refusal.
+            Err(_) if py.pending() => Ok(None),
+            outcome => outcome,
+        };
         // Inside a batch the Store's own write blocks join this transaction.
         store.set("_batch", &none)?;
         let exit = exit.attr("__exit__")?;
@@ -190,50 +252,67 @@ fn record<'py>(
     keeper!(store
         .attr("_may_manage")?
         .call_preserving_error(&[principal, &py.text(project)?], || Ok(())));
-    let before = store.method("_all_items", &[])?;
+    let before = store.raising("_all_items", &[])?;
     let graph: Vec<Value> = before.decode_json()?;
-    let series: Vec<(u32, &Value)> = graph
-        .iter()
-        .filter(|other| other["corrects"] == source)
-        .filter_map(|other| Some((suffix(other["key"].as_str()?, source)?, other)))
-        .collect();
-    let open = series
-        .iter()
-        .filter(|(_, other)| !over(other))
-        .max_by_key(|(number, _)| *number);
-    let (child, created) = match open {
-        Some((_, open)) => (open["key"].as_str().unwrap_or_default().to_owned(), false),
-        None => {
-            let mut number = series.iter().map(|(number, _)| *number).max().unwrap_or(0);
-            let child = loop {
-                number += 1;
-                let id = row["id"].as_str().unwrap_or_default();
-                let child = format!("{project}:{id}-REGRESSION-{number}");
-                if resolve(py, store, &child)? == child && item(py, store, &child)?.is_null() {
-                    break child;
-                }
-            };
-            (child, true)
+    let at = store.method("_iso", &[now])?;
+    let touch = |key: &Object<'py>| -> Result<()> {
+        let update = py.text("UPDATE items SET updated_at=? WHERE key=?")?;
+        let values = py.arguments(&[&at, key])?;
+        store
+            .attr("conn")?
+            .raising("execute", &[&update, &values])?;
+        Ok(())
+    };
+    let child = match next_child(py, store, &row, &graph)? {
+        Child::Open { key, project } => {
+            // A rehomed regression item belongs to the project it moved to.
+            keeper!(store
+                .attr("_may_manage")?
+                .call_preserving_error(&[principal, &py.text(&project)?], || Ok(())));
+            key
+        }
+        Child::New(child) => {
+            if !observed_spec(&child) {
+                let reason =
+                    format!("{source} changed while the incident was filed; send it again");
+                refused(py, "conflict", &reason)?;
+                return Ok(None);
+            }
+            let (definition, closed) =
+                child_row(py, store, principal, &child, &row, &graph, &payload)?;
+            let rows = py.json(&json!([definition]))?;
+            let legacy = py.module("builtins")?.attr("False")?;
+            keeper!(store
+                .attr("_create")?
+                .call_preserving_error(&[principal, &rows, now, &legacy], || Ok(())));
+            if let Some(gate) = closed {
+                // The Store attaches to open gates only; this one is done.
+                let attach = py.json(&json!([[{"key": child}, gate]]))?;
+                keeper!(store
+                    .attr("_check_definition_dependency_caps")?
+                    .call_preserving_error(&[&py.json(&json!([]))?, &attach], || Ok(())));
+                let gate = py.text(gate["key"].as_str().unwrap_or_default())?;
+                touch(&gate)?;
+                let insert = py.text("INSERT INTO edges(src,dst,rel) VALUES(?,?, 'depends_on')")?;
+                let edge = py.arguments(&[&gate, &py.text(&child)?])?;
+                store.attr("conn")?.raising("execute", &[&insert, &edge])?;
+                let kind = py.text("item_defined")?;
+                let fields = py.json(&json!({"fields": ["depends_on"]}))?;
+                keeper!(store
+                    .attr("_append")?
+                    .call_preserving_error(&[principal, &gate, &kind, &fields, now], || Ok(()),));
+            }
+            keeper!(verify_definitions(py, store));
+            child
         }
     };
-    if created {
-        let definition = child_row(py, store, principal, &child, &row, &graph, &payload)?;
-        let rows = py.json(&json!([definition]))?;
-        let legacy = py.module("builtins")?.attr("False")?;
-        keeper!(store
-            .attr("_create")?
-            .call_preserving_error(&[principal, &rows, now, &legacy], || Ok(())));
-    }
     let kind = py.text("incident_appended")?;
     let target = py.text(&child)?;
     keeper!(store.attr("_append")?.call_preserving_error(
         &[principal, &target, &kind, &py.json(&payload)?, now],
         || Ok(()),
     ));
-    let at = store.method("_iso", &[now])?;
-    let update = py.text("UPDATE items SET updated_at=? WHERE key=?")?;
-    let values = py.arguments(&[&at, &target])?;
-    store.attr("conn")?.method("execute", &[&update, &values])?;
+    touch(&target)?;
     store.set("_batch", &py.module("builtins")?.attr("None")?)?;
     let ops = py.json(&json!([{"op":"create", "key":child}]))?;
     keeper!(store
@@ -244,28 +323,25 @@ fn record<'py>(
     reply["regression_of"] = json!(source);
     reply["at"] = json!(py.decode(&at)?);
     reply["author"] = json!(py.decode(&principal.attr("name")?)?);
-    store
-        .attr("_finish_retryable_write")?
-        .call_preserving_error(&[principal, &py.json(&reply)?], || Ok(()))
+    py.json(&reply).map(Some)
 }
 
 /// The create row of a new regression item: the spec and the place in the plan of the source.
-fn child_row<'py>(
+/// The second value is the closed gate to attach it to, when no open one is left.
+fn child_row<'py, 'graph>(
     py: &'py Python,
     store: &Object<'py>,
     principal: &Object<'py>,
     child: &str,
     source: &Value,
-    graph: &[Value],
+    graph: &'graph [Value],
     payload: &Value,
-) -> Result<Value> {
+) -> Result<(Value, Option<&'graph Value>)> {
     let key = source["key"].as_str().unwrap_or_default();
     let project = source["project"].as_str().unwrap_or_default();
     let title = format!("Regression: {}", source["title"].as_str().unwrap_or(key));
-    let description = format!(
-        "How: Reproduce the incident of {key} and fix its cause with a test.\nWhy: {}",
-        payload["text"].as_str().unwrap_or_default()
-    );
+    let how = format!("How: Reproduce the incident of {key} and fix its cause with a test.\nWhy:");
+    let description = format!("{how} {}", payload["text"].as_str().unwrap_or_default());
     let mut row = json!({
         "project": project,
         "id": child.split_once(':').map_or(child, |parts| parts.1),
@@ -274,27 +350,47 @@ fn child_row<'py>(
         "done_criteria": DONE_CRITERIA,
         "corrects": key,
     });
+    // A report may say which model reviewed what; a definition must not name one.
+    let named = py.module("plangraph.keeper.store_tiers")?.method(
+        "named_review_models",
+        &[&py.json(&json!({"description": row["description"]}))?],
+    )?;
+    if py.module("builtins")?.method("list", &[&named])?.truth()? {
+        row["description"] = json!(format!(
+            "{how} the incident of {key}; its text is in this item's incidents."
+        ));
+    }
     if source["design_ref"].is_string() {
         row["design_ref"] = source["design_ref"].clone();
     }
     if source["review_tier"] == "high" {
         row["review_tier"] = json!("high");
     }
-    let any_project = py.decode(&principal.attr("role")?)? == "router";
-    if let Some(gate) = parent_gate(graph, key, project, any_project) {
-        row["under"] = json!(gate);
-    }
     if let Some(parent) = slice_parent(py, store, principal, key)? {
         row["slice_parent"] = json!(parent);
     }
-    Ok(row)
+    let any_project = py.decode(&principal.attr("role")?)? == "router";
+    if let Some(gate) = parent_gate(graph, key, project, any_project, |row| !over(row)) {
+        row["under"] = gate["key"].clone();
+        return Ok((row, None));
+    }
+    let closed = parent_gate(graph, key, project, any_project, |row| {
+        row["state"] != "cancelled"
+    });
+    Ok((row, closed))
 }
 
-/// The nearest open gate or goal that waits for `source`, else the first open goal of its
+/// The nearest usable gate or goal that waits for `source`, else the first usable goal of its
 /// project: an item must lead to a goal.
-fn parent_gate(graph: &[Value], source: &str, project: &str, any_project: bool) -> Option<String> {
-    let open = |row: &&Value| {
-        !over(row)
+fn parent_gate<'graph>(
+    graph: &'graph [Value],
+    source: &str,
+    project: &str,
+    any_project: bool,
+    usable: impl Fn(&Value) -> bool,
+) -> Option<&'graph Value> {
+    let fits = |row: &&Value| {
+        usable(row)
             && matches!(row["kind"].as_str(), Some("gate" | "goal"))
             && (any_project || row["project"] == project)
     };
@@ -317,8 +413,8 @@ fn parent_gate(graph: &[Value], source: &str, project: &str, any_project: bool) 
                 })
             })
             .collect();
-        if let Some(gate) = waiting.iter().copied().filter(open).min_by_key(rank) {
-            return gate["key"].as_str().map(str::to_owned);
+        if let Some(gate) = waiting.iter().copied().filter(fits).min_by_key(rank) {
+            return Some(gate);
         }
         level = waiting
             .iter()
@@ -329,11 +425,9 @@ fn parent_gate(graph: &[Value], source: &str, project: &str, any_project: bool) 
     }
     graph
         .iter()
-        .filter(open)
+        .filter(fits)
         .filter(|row| row["kind"] == "goal" && row["project"] == project)
         .min_by_key(rank)
-        .and_then(|row| row["key"].as_str())
-        .map(str::to_owned)
 }
 
 /// The slice parent of the source, when the Store still accepts it for a new slice.
@@ -343,11 +437,17 @@ fn slice_parent<'py>(
     principal: &Object<'py>,
     source: &str,
 ) -> Result<Option<String>> {
-    let select = py.text("SELECT payload FROM events WHERE key=? AND type='item_created'")?;
+    // A rehomed item keeps its creation event under an old key.
+    let select = py.text(
+        "WITH RECURSIVE lineage(key) AS ( SELECT key FROM items WHERE key=? UNION \
+         SELECT a.old_key FROM aliases a JOIN lineage l ON a.new_key=l.key) \
+         SELECT e.payload FROM events e JOIN lineage l ON e.key=l.key \
+         WHERE e.type='item_created'",
+    )?;
     let rows = store
         .attr("conn")?
-        .method("execute", &[&select, &py.json(&json!([source]))?])?
-        .method("fetchone", &[])?;
+        .raising("execute", &[&select, &py.json(&json!([source]))?])?
+        .raising("fetchone", &[])?;
     if !rows.truth()? {
         return Ok(None);
     }
@@ -356,15 +456,19 @@ fn slice_parent<'py>(
     let Some(parent) = created["slice_parent"].as_str() else {
         return Ok(None);
     };
+    let parent = resolve(py, store, parent)?;
+    let refusal = py.module("plangraph.keeper.errors")?.attr("Refused")?;
     if store
         .attr("_check_slice_parent")?
-        .call_preserving_error(&[principal, &py.text(parent)?], || Ok(()))?
+        .call_preserving_error(&[principal, &py.text(&parent)?], || Ok(()))?
         .is_none()
     {
-        py.clear_exception();
+        if !py.clear_if(&refusal) {
+            return Err("the slice parent check raised".into());
+        }
         return Ok(None);
     }
-    Ok(Some(parent.to_owned()))
+    Ok(Some(parent))
 }
 
 /// Name the link of a regression item for the reader.
