@@ -373,16 +373,18 @@ pointed at that copy, in `~/.local/state/plangraph/spawnd-handover.json`. It
 then stops the transient unit under a `KillMode=process` drop-in, which stays
 until a stop has succeeded, and starts the installed one. If no daemon of the
 installed unit answers, or the manager cannot say whether it runs, the previous
-one is started again. Each such wait has one limit of 120 s that all its queries
-share, and reads once more at its end. The installed unit is started with
-`--no-block`, so only that wait waits for it. The saved definition stays until the installed daemon has answered ready;
+one is started again. Such a wait has one deadline of 120 s that all its queries
+and the start order share, and is followed by one last reading of at most 5 s.
+The installed unit is started with `--no-block`, so only that wait waits for it.
+The saved definition stays until the installed daemon has answered ready;
 one that answers unready stays in place, and each later run looks again. A run
 that is killed in between is finished by the next one. It keeps the previous
 daemon only while that unit is `active` with no queued job. It waits for a queued
 stop and then brings the previous daemon back. It waits for a queued start or
 restart of the installed unit without cancelling it, and that daemon stays only
-if it then answers ready. A job that ends while it is being asked about counts as
-the kind the unit showed.
+if it then answers ready. After a job that ends while it is being asked about, the
+state is read again: the installed daemon stays only if its unit is `active` and it
+answers ready.
 
 The worker liveness timer asks `pg-spawnd ready --receipt` over SSH on each
 reachable worker, with 16 s of its own for the exchange. Only exit status 0 with

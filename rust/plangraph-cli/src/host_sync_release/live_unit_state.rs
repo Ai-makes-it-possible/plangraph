@@ -1,5 +1,5 @@
 //! What the manager says about the spawner's unit, and the kind of a job queued for it.
-use super::super::{rest, systemctl_within};
+use super::super::{limit::rest, systemctl_within};
 use super::SPAWND;
 use std::time::Instant;
 
@@ -9,8 +9,8 @@ pub(super) struct UnitState {
     pub(super) pid: u32,
     pub(super) active: bool,
     pub(super) queued: Option<Job>,
-    /// A job that ended between the two queries of this reading.
-    pub(super) ended: Option<Job>,
+    /// A job ended between the two queries, so this reading is out of date.
+    pub(super) ended: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -21,8 +21,8 @@ pub(super) enum Job {
     Start,
 }
 
-/// Ask the manager for everything recovery decides on, within the wait's limit.
-pub(super) fn unit_state(deadline: Instant) -> Result<UnitState, String> {
+/// Ask the manager for everything recovery decides on; no query runs past `end`.
+pub(super) fn unit_state(end: Instant) -> Result<UnitState, String> {
     let shown = systemctl_within(
         &[
             "show",
@@ -32,7 +32,7 @@ pub(super) fn unit_state(deadline: Instant) -> Result<UnitState, String> {
             "--property=ActiveState",
             "--property=Job",
         ],
-        rest(deadline),
+        rest(end),
     )?;
     let value = |name: &str| {
         let line = shown.lines().find_map(|line| line.strip_prefix(name));
@@ -40,14 +40,11 @@ pub(super) fn unit_state(deadline: Instant) -> Result<UnitState, String> {
     };
     let id = value("Job=");
     let active = value("ActiveState=");
-    let (mut queued, mut ended) = (None, None);
+    let (mut queued, mut ended) = (None, false);
     if id.is_empty() {
         queued = (active == "deactivating").then_some(Job::Stop);
     } else {
-        let jobs = systemctl_within(
-            &["list-jobs", "--plain", "--no-legend", SPAWND],
-            rest(deadline),
-        )?;
+        let jobs = systemctl_within(&["list-jobs", "--plain", "--no-legend", SPAWND], rest(end))?;
         let kind = jobs.lines().find_map(|line| {
             let mut fields = line.split_whitespace();
             (fields.next() == Some(id)).then(|| fields.nth(1))?
@@ -55,11 +52,7 @@ pub(super) fn unit_state(deadline: Instant) -> Result<UnitState, String> {
         match kind {
             Some("start" | "restart") => queued = Some(Job::Start),
             Some(_) => queued = Some(Job::Stop),
-            // It ended since it was shown: the unit as shown tells what it was.
-            None if matches!(active, "active" | "deactivating" | "reloading") => {
-                ended = Some(Job::Stop);
-            }
-            None => ended = Some(Job::Start),
+            None => ended = true,
         }
     }
     Ok(UnitState {

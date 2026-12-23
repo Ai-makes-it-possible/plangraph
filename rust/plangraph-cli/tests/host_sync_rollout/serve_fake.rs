@@ -104,6 +104,10 @@ alive() {
   read -r _ _ state _ < "/proc/$number/stat"
   [ "$state" != Z ]
 }
+hang() {
+  echo $$ >> "$units/asleep"
+  exec /usr/bin/sleep 170
+}
 case "$*" in
   *list-units*--state=running*)
     for file in "$units"/*.pid; do
@@ -117,6 +121,8 @@ unit=
 path=
 for arg in "$@"; do case "$arg" in *.service) unit=${arg##*/}; path=$arg ;; esac; done
 if [ "$verb" = daemon-reload ]; then
+  # `reload-hangs`: this one reload never returns.
+  if [ -e "$HOME/reload-hangs" ]; then /usr/bin/rm "${HOME:?}/reload-hangs"; hang; fi
   /usr/bin/rm -rf "$loaded"
   /usr/bin/mkdir -p "$loaded/config" "$loaded/transient"
   if [ -d "$config" ]; then /usr/bin/cp -r "$config/." "$loaded/config/"; fi
@@ -173,7 +179,7 @@ link="$config/default.target.wants/$unit"
 case "$verb" in
   show)
     # `hang-show`: the manager never answers.
-    [ -e "$HOME/hang-show" ] && exec /usr/bin/sleep 170
+    [ -e "$HOME/hang-show" ] && hang
     [ -e "$HOME/fail-show-$unit" ] && exit 1
     # `starting`: a start job is queued. It ends after two queries.
     if [ -e "$HOME/starting" ]; then
@@ -197,20 +203,14 @@ case "$verb" in
     if [ ! -f "$transient/$unit" ]; then
       case "$*" in *--property=MainPID)
         # `hang-pid`: asking for the installed unit's main process never answers.
-        [ -e "$HOME/hang-pid" ] && exec /usr/bin/sleep 170
-        # `late-ready`: it shows its process one second before 120 s are up, and the query
-        # made just before is slow. Ages are centiseconds of the clock host sync waits by.
-        if [ -s "$HOME/late-ready" ]; then
+        [ -e "$HOME/hang-pid" ] && hang
+        # `late-ready`: no process shows until a query made 80 s or more after the start is
+        # held to its end, so only a later reading sees it. Ages are centiseconds of the clock
+        # host sync waits by.
+        if [ -s "$HOME/late-ready" ] && [ ! -e "$HOME/held" ]; then
           read -r began < "$HOME/late-ready"
-          age=$(( $(uptime) - began ))
-          if [ $age -lt 11900 ]; then
-            if [ $age -ge 8000 ] && [ ! -e "$HOME/slowed" ]; then
-              : > "$HOME/slowed"
-              left=$(( 11850 - age ))
-              /usr/bin/sleep "$(printf '%d.%02d' $(( left / 100 )) $(( left % 100 )))"
-            fi
-            echo MainPID=0; exit 0
-          fi
+          if [ $(( $(uptime) - began )) -ge 8000 ]; then : > "$HOME/held"; hang; fi
+          echo MainPID=0; exit 0
         fi ;;
       esac
     fi
@@ -224,7 +224,11 @@ case "$verb" in
     if [ -e "$HOME/vanished" ] && [ ! -f "$transient/$unit" ]; then echo MainPID=4194304
     elif alive "$unit"; then echo "MainPID=$number"; else echo MainPID=0; fi
     if [ -e "$HOME/stopping" ]; then echo ActiveState=deactivating; echo Job=7
-    elif [ -e "$HOME/starting" ]; then echo ActiveState=activating; echo Job=8
+    elif [ -e "$HOME/starting" ]; then
+      # `restart-ends`: the queued job is a restart, shown while its stop half runs.
+      if [ -e "$HOME/restart-ends" ]; then echo ActiveState=deactivating
+      else echo ActiveState=activating; fi
+      echo Job=8
     elif [ -e "$HOME/hung" ]; then echo ActiveState=activating; echo Job=9
     elif alive "$unit"; then echo ActiveState=active; echo Job=
     else echo ActiveState=inactive; echo Job=; fi ;;
@@ -264,10 +268,12 @@ case "$verb" in
     if [ ! -f "$transient/$unit" ]; then
       if [ -e "$HOME/kill-at-start" ]; then /usr/bin/rm "$HOME/kill-at-start"; kill -9 $PPID; exit 1; fi
       [ -e "$HOME/fail-start" ] && exit 1
+      # `order-hangs`: the manager takes the start order and never returns.
+      [ -e "$HOME/order-hangs" ] && hang
       # `start-hangs`: the start job never ends; only a start that waits for it hangs.
       if [ -e "$HOME/start-hangs" ]; then
         case "$*" in *--no-block*) : > "$HOME/hung"; exit 0 ;; esac
-        exec /usr/bin/sleep 170
+        hang
       fi
       if [ -e "$HOME/kill-while-starting" ]; then
         /usr/bin/rm "${HOME:?}/kill-while-starting"; : > "$HOME/starting"; kill -9 $PPID; exit 1

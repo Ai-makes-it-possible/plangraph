@@ -154,3 +154,19 @@ fn spawnd_host_unit_asks_a_start_that_ended_between_queries() {
     );
     assert_eq!(ran(&host), "previous\ninstalled\nprevious\ninstalled\n");
 }
+
+/// A restart shown while it stops, and over before the jobs are listed, keeps a ready daemon.
+#[test]
+fn spawnd_host_unit_keeps_a_ready_restart_that_ended_between_queries() {
+    let host = releasing_host(&[]);
+    host.touch("kill-while-starting");
+    let killed = host.fixture.run();
+    assert_eq!(killed.status.code(), None, "{killed:?}");
+    host.touch("job-ends");
+    host.touch("restart-ends");
+    let next = host.fixture.run();
+    assert!(next.status.success(), "{next:?}");
+    assert_managed(&host);
+    assert!(!record(&host).exists());
+    assert_eq!(ran(&host), "previous\ninstalled\n");
+}

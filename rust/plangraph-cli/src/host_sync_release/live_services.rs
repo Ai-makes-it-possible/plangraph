@@ -9,28 +9,24 @@ use std::{
     ops::ControlFlow,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
-    thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
+#[path = "live_limit.rs"]
+mod limit;
 #[path = "live_process.rs"]
 mod process;
 #[path = "live_sightings.rs"]
 mod sightings;
 #[path = "live_spawnd.rs"]
 pub(super) mod spawnd;
+use limit::{rest, wait, Limit, QUERY_LIMIT};
 use process::{file_name, replaced, work};
 use sightings::overdue;
 use spawnd::SPAWND;
 
 /// Keeper has its own restart rule, so it is only reported here.
 const KEEPER: &str = "plangraph-keeper.service";
-/// The one time limit of a wait for a service's state, and the most a single query may take.
-const SETTLE_LIMIT: Duration = Duration::from_secs(120);
-const QUERY_LIMIT: Duration = Duration::from_secs(45);
-/// What each query of the reading made at the end of a wait may take.
-const LAST_READING: Duration = Duration::from_secs(5);
-
 /// Restart idle services on replaced files. Fails on an unready spawner, on a service that cannot
 /// be checked and on one stale past the limit; one service's error does not end the sweep. A dry
 /// run only reports. Returns false when this host ships no service, so nothing was checked.
@@ -126,16 +122,15 @@ impl Sweep<'_> {
         }
         // Only the restart waits: an unready spawner fails this run.
         if unit == SPAWND {
-            let deadline = Instant::now() + SETTLE_LIMIT;
-            spawnd::ready(self.home, deadline).map_err(|unready| unready.why)?;
+            let end = Limit::new().end();
+            spawnd::ready(self.home, end).map_err(|unready| unready.why)?;
         }
         Ok(())
     }
 
     /// Record a service that is not serving from the installed file.
     fn settle(&mut self, unit: &str, binary: Option<&str>, when: &str) -> Result<(), String> {
-        let deadline = Instant::now() + SETTLE_LIMIT;
-        match settle(unit, binary, self.home, &self.manifest, deadline) {
+        match settle(unit, binary, self.home, &self.manifest, &mut Limit::new()) {
             Settled::Live(version) => self.spawner = version.or(self.spawner.take()),
             Settled::Unready(why) | Settled::Absent(why) => {
                 self.errors.push(format!("{unit}{when}: {why}"));
@@ -287,46 +282,20 @@ enum Settled {
     Absent(String),
 }
 
-/// What a query of a wait may take: never past its end, except in the last reading made there.
-fn rest(deadline: Instant) -> Duration {
-    let left = deadline.saturating_duration_since(Instant::now());
-    if left.is_zero() {
-        LAST_READING
-    } else {
-        left.min(QUERY_LIMIT)
-    }
-}
-
-/// The one wait on a service: reads until an answer is final or `deadline` passes. It pauses for
-/// at most a second, never past the end, and reads once more there before it answers.
-fn wait<T>(deadline: Instant, mut read: impl FnMut() -> ControlFlow<T, T>) -> T {
-    loop {
-        let last = Instant::now() >= deadline;
-        match read() {
-            ControlFlow::Break(answer) => return answer,
-            ControlFlow::Continue(answer) if last => return answer,
-            ControlFlow::Continue(_) => {
-                let left = deadline.saturating_duration_since(Instant::now());
-                thread::sleep(left.min(Duration::from_secs(1)));
-            }
-        }
-    }
-}
-
 /// Wait for a restarted service to execute the installed file; the spawner also has to be ready.
 /// `binary` is the installed program a restart has to bring up: until it does, the main process
-/// may still be the manager's launcher. No query of the wait runs past `deadline`.
+/// may still be the manager's launcher. No query of the wait runs past `limit`.
 fn settle(
     unit: &str,
     binary: Option<&str>,
     home: &Path,
     manifest: &Manifest,
-    deadline: Instant,
+    limit: &mut Limit,
 ) -> Settled {
     // A failed query leaves the state unknown: it is asked again while the limit lasts.
-    wait(deadline, || {
+    wait(limit, |end| {
         let absent = |why: String| ControlFlow::Continue(Settled::Absent(why));
-        let pid = match main_pid_within(unit, rest(deadline)) {
+        let pid = match main_pid_within(unit, rest(end)) {
             Ok(0) => return absent("has no main process".to_owned()),
             Ok(pid) => pid,
             Err(why) => return absent(why),
@@ -340,7 +309,7 @@ fn settle(
             Err(why) | Ok(Some((_, why))) => ControlFlow::Continue(Settled::Unready(why)),
             Ok(None) if launching => absent("has not started the installed program".to_owned()),
             Ok(None) if unit != SPAWND => ControlFlow::Break(Settled::Live(None)),
-            Ok(None) => match spawnd::ready(home, deadline) {
+            Ok(None) => match spawnd::ready(home, end) {
                 Ok(version) => ControlFlow::Break(Settled::Live(Some(version))),
                 Err(unready) if unready.absent => absent(unready.why),
                 Err(unready) => ControlFlow::Break(Settled::Unready(unready.why)),

@@ -7,7 +7,10 @@ use super::super::{
     state_path,
     units::{query, systemctl},
 };
-use super::{main_pid, output, rest, settle, wait, work, Settled, SETTLE_LIMIT};
+use super::{
+    limit::{rest, wait, Limit},
+    main_pid, output, settle, systemctl_within, work, Settled,
+};
 use crate::deploy_manifest::Manifest;
 use crate::land::deploy_host::{RealSys, Sys};
 use pg_worker_core::readiness_receipt::{parse, Receipt};
@@ -110,6 +113,11 @@ fn step(args: &[&str]) -> Result<(), String> {
     systemctl(&RealSys, args).map_err(|error| error.to_string())
 }
 
+/// A step made under a wait's limit: it does not run past `end`.
+fn step_before(args: &[&str], end: Instant) -> Result<(), String> {
+    systemctl_within(args, rest(end)).map(drop)
+}
+
 fn drop_in(dir: &Path) -> PathBuf {
     dir.join(format!("{SPAWND}.d")).join(DROP_IN)
 }
@@ -123,13 +131,16 @@ fn write_drop_in(dir: &Path) -> Result<(), String> {
     step(&["daemon-reload"])
 }
 
-fn remove_drop_in(dir: &Path) -> Result<(), String> {
+fn remove_drop_in(dir: &Path, end: Option<Instant>) -> Result<(), String> {
     let path = drop_in(dir);
     match fs::remove_file(&path) {
         Ok(()) => {
             // Other drop-ins of the unit keep their folder.
             let _ = path.parent().map(fs::remove_dir);
-            step(&["daemon-reload"])
+            match end {
+                Some(end) => step_before(&["daemon-reload"], end),
+                None => step(&["daemon-reload"]),
+            }
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(format!("{}: {error}", path.display())),
@@ -219,7 +230,7 @@ fn revive(home: &Path, dir: &Path) -> Result<(), String> {
     step(&["stop", SPAWND])?;
     // Refused when no failed state is left.
     let _ = query(&RealSys, &["reset-failed", SPAWND]);
-    remove_drop_in(dir)?;
+    remove_drop_in(dir, None)?;
     for (file, body) in &way_back.files {
         let parent = file.parent().ok_or("saved definition without a folder")?;
         fs::create_dir_all(parent)
@@ -245,8 +256,8 @@ fn revived(home: &Path, dir: &Path, why: String) -> String {
 
 /// The record goes once the installed daemon has answered ready. One that answers otherwise stays
 /// in place, with the record; without an answer the previous daemon runs again.
-fn judge(home: &Path, dir: &Path, manifest: &Manifest, deadline: Instant) -> Result<(), String> {
-    match settle(SPAWND, Some("pg-spawnd"), home, manifest, deadline) {
+fn judge(home: &Path, dir: &Path, manifest: &Manifest, limit: &mut Limit) -> Result<(), String> {
+    match settle(SPAWND, Some("pg-spawnd"), home, manifest, limit) {
         Settled::Live(_) => forget_way_back(home),
         Settled::Unready(_) => Ok(()),
         Settled::Absent(why) => Err(revived(home, dir, why)),
@@ -258,11 +269,11 @@ fn take_over(
     home: &Path,
     dir: &Path,
     manifest: &Manifest,
-    deadline: Instant,
+    limit: &mut Limit,
 ) -> Result<(), String> {
-    // Only the judgement waits for the start, inside its limit.
-    match step(&["start", "--no-block", SPAWND]) {
-        Ok(()) => judge(home, dir, manifest, deadline),
+    // Only the judgement waits for the start; the order itself is bounded by the same limit.
+    match step_before(&["start", "--no-block", SPAWND], limit.end()) {
+        Ok(()) => judge(home, dir, manifest, limit),
         Err(why) => Err(revived(home, dir, why)),
     }
 }
@@ -274,7 +285,7 @@ pub(super) fn hand_over(home: &Path, dir: &Path, manifest: &Manifest) -> Result<
     write_drop_in(dir)?;
     let pid = main_pid(SPAWND)?;
     if pid != 0 && !work(pid).is_some_and(|work| work.is_empty()) {
-        remove_drop_in(dir)?;
+        remove_drop_in(dir, None)?;
         forget_way_back(home)?;
         return Ok(false);
     }
@@ -284,8 +295,8 @@ pub(super) fn hand_over(home: &Path, dir: &Path, manifest: &Manifest) -> Result<
     }
     // A collected transient unit is not loaded any more, which reset-failed reports as an error.
     let _ = query(&RealSys, &["reset-failed", SPAWND]);
-    remove_drop_in(dir)?;
-    take_over(home, dir, manifest, Instant::now() + SETTLE_LIMIT)?;
+    remove_drop_in(dir, None)?;
+    take_over(home, dir, manifest, &mut Limit::new())?;
     Ok(true)
 }
 
@@ -295,14 +306,15 @@ pub(super) fn resume(home: &Path, dir: &Path, manifest: &Manifest) -> Result<(),
     if !state_path(home).join(WAY_BACK).exists() {
         return Ok(());
     }
-    let deadline = Instant::now() + SETTLE_LIMIT;
-    let (mut stopped, mut started) = (false, false);
+    let mut limit = Limit::new();
+    let (mut stopped, mut started, mut ended) = (false, false, false);
     // Unknown is asked again while the limit lasts; a job, queued or just ended, is read past.
-    let state = wait(deadline, || match unit_state(deadline) {
+    let state = wait(&mut limit, |end| match unit_state(end) {
         Ok(state) => {
-            match state.queued.or(state.ended) {
+            match state.queued {
                 Some(Job::Stop) => stopped = true,
                 Some(Job::Start) => started = true,
+                None if state.ended => ended = true,
                 None => return ControlFlow::Break(Ok(state)),
             }
             ControlFlow::Continue(Ok(state))
@@ -316,22 +328,25 @@ pub(super) fn resume(home: &Path, dir: &Path, manifest: &Manifest) -> Result<(),
         Ok(state)
             if state.queued.is_none() && state.transient && state.active && state.pid != 0 =>
         {
-            remove_drop_in(dir)?;
+            remove_drop_in(dir, Some(limit.end()))?;
             forget_way_back(home)
         }
         // The stop had succeeded before this run.
         Ok(state) if state.queued.is_none() && !state.transient => {
-            remove_drop_in(dir)?;
-            if started {
-                // Its start was under way: it stays only if it answers ready.
-                match settle(SPAWND, Some("pg-spawnd"), home, manifest, deadline) {
+            remove_drop_in(dir, Some(limit.end())).map_err(|why| revived(home, dir, why))?;
+            // A job of unknown kind ended: only an active unit can be the installed daemon.
+            if ended && !state.active {
+                revive(home, dir)
+            } else if started || ended {
+                // It stays only if it answers ready.
+                match settle(SPAWND, Some("pg-spawnd"), home, manifest, &mut limit) {
                     Settled::Live(_) => forget_way_back(home),
                     Settled::Unready(why) | Settled::Absent(why) => Err(revived(home, dir, why)),
                 }
             } else if state.pid == 0 {
-                take_over(home, dir, manifest, deadline)
+                take_over(home, dir, manifest, &mut limit)
             } else {
-                judge(home, dir, manifest, deadline)
+                judge(home, dir, manifest, &mut limit)
             }
         }
         // Unknown or still queued when the limit ended, or the previous daemon is down.
