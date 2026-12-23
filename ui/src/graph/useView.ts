@@ -2,7 +2,7 @@ import { useReactFlow, useReactFlowStoreApi, useViewportStore } from "@xyflow/re
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { boundsOf, inside, type Rect } from "@/model/geometry"
 import { AREA, groupBox } from "@/model/scene"
-import { fitView, focusView, keepCentre, PINNED, reveal, revealIn, startView, type Size, type View } from "@/model/view"
+import { fitView, focusView, keepCentre, PINNED, reveal, revealIn, showOpened, startView, type Size, type View } from "@/model/view"
 
 const MOVE_MS = 220
 
@@ -96,7 +96,8 @@ export function useView({ sceneKey, open, nodes, selected, readable, floor }: Pr
   const step = useCallback(
     (was: Painted, boxes: CanvasNode[], size: Size): View => {
       if (floor !== undefined) return whole(boxes, size)
-      // Finished phases were opened or closed: their box stays where the reader clicked it.
+      // Finished phases were opened or closed: their box stays where the reader clicked it, unless
+      // opened ones would lie below the view.
       const toggled = boxes.find((n) => n.type === "fold" && was.nodes.some((m) => m.id === n.id && m.data.unfolded !== n.data.unfolded))
       const areas = boxes.filter((n) => n.type === "area")
       const box = lastOpened(areas.filter((a) => !was.nodes.some((n) => n.id === a.id && n.type === "area")))
@@ -112,7 +113,12 @@ export function useView({ sceneKey, open, nodes, selected, readable, floor }: Pr
       const view = { zoom: from.zoom, x: from.x + (anchor.rect.x - now.rect.x) * from.zoom, y: from.y + (anchor.rect.y - now.rect.y) * from.zoom }
       // What was closed is brought back where the reader was far inside it.
       const seen = closed.length ? reveal(view, now.rect, size) : view
-      return boxes.some((n) => onScreen(n.rect, seen, size)) ? seen : whole(boxes, size)
+      if (!boxes.some((n) => onScreen(n.rect, seen, size))) return whole(boxes, size)
+      if (!folded || !toggled.data.unfolded) return seen
+      const area = areaOf(boxes, toggled)
+      const opened = boxes.filter((n) => n.type === "phase" && n.rect.y > toggled.rect.y && areaOf(boxes, n) === area)
+      const picked = opened.find((n) => n.id === latest.current.selected)
+      return picked ? revealIn(seen, picked.rect, area, size) : showOpened(seen, toggled.rect, opened.map((n) => n.rect), size)
     },
     [floor, whole, opening, current],
   )

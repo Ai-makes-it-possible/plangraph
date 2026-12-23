@@ -1,6 +1,6 @@
 import type { Locator, Page } from "@playwright/test"
 import { asked, harbourGroups, harbourItems, item, plan } from "./support/fixtures.ts"
-import { painted } from "./support/painted.ts"
+import { painted, still } from "./support/painted.ts"
 import { expect, noSidewaysOverflow, test, touchTargets, type App } from "./support/test.ts"
 
 const PROJECT = "#/project/harbour"
@@ -217,32 +217,65 @@ test("14 groups, 100 phases and 3,000 items stay fast", async ({ app, page }) =>
   }
   await app.open()
   await expect(page.getByTestId("project-row")).toHaveCount(1)
-  // From before the click until what it asks for is painted.
-  const step = async (click: string, wanted: string) => {
+  // From before the click until all of what it asks for is in the visible area and the view is at rest.
+  const step = async (click: string, ...wanted: string[]) => {
     const target = page.locator(click).first()
     await target.waitFor()
     const start = Date.now()
     await target.click()
-    await page.waitForFunction(
-      (selector) => {
-        if (!document.querySelector(selector)?.checkVisibility({ checkVisibilityCSS: true })) return false
-        const graph = document.querySelector<HTMLElement>('[data-testid="graph"]')
-        return !graph || (graph.dataset.address === location.hash && !graph.dataset.pending && graph.dataset.ready === graph.dataset.scene)
-      },
-      wanted,
-      { polling: "raf" },
-    )
-    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+    const reached = () =>
+      page.waitForFunction(
+        (selectors) => {
+          const graph = document.querySelector<HTMLElement>('[data-testid="graph"]')
+          if (graph && !(graph.dataset.address === location.hash && !graph.dataset.pending && graph.dataset.ready === graph.dataset.scene)) return false
+          const area = (graph ?? document.querySelector('[data-testid="group-list"]')?.parentElement)?.getBoundingClientRect()
+          return selectors.every((selector) => {
+            const box = document.querySelector(selector)
+            if (!area || !box?.checkVisibility({ checkVisibilityCSS: true })) return false
+            const { left, right, top, bottom } = box.getBoundingClientRect()
+            return left >= area.left - 1 && right <= area.right + 1 && top >= area.top - 1 && bottom <= Math.min(area.bottom, innerHeight) + 1
+          })
+        },
+        wanted,
+        { polling: "raf", timeout: 8_000 },
+      )
+    // On the phone the list has no view of its own that could still move.
+    if (phone(page)) await reached()
+    else await still(page, reached)
     return Date.now() - start
   }
   const node = phone(page) ? "group-row" : "group-node"
   const phase = phone(page) ? "phase-row" : "phase-node"
+  const box = (name: string) => `[data-testid="${phase}"][data-phase="${name}"]`
   const times = [
     await step('[data-project="harbour"] a', `[data-testid="${node}"]`),
-    await step(`[data-testid="${node}"][data-group="g13"]`, `[data-testid="${phase}"]`),
-    await step('[data-testid="finished-fold"]', `[data-testid="${phase}"][data-phase="P13"]`),
+    await step(`[data-testid="${node}"][data-group="g13"]`, ...["P41", "P55", "P69", "P83", "P97"].map(box)),
+    await step('[data-testid="finished-fold"]', ...["P13", "P27"].map(box)),
   ]
   console.log(`3,000 items, ${test.info().project.name}: open the project ${times[0]} ms, a group ${times[1]} ms, its finished phases ${times[2]} ms`)
   await expect(groupBoxes(page)).toHaveCount(phone(page) ? 14 : 13)
   expect(times.filter((ms) => ms >= 1500)).toEqual([])
+})
+
+test("G4: what an address alone has opened stays open at the next jump inside the project", async ({ app, page }) => {
+  const jump = async (text: string, key: string) => {
+    await page.getByRole("combobox").fill(text)
+    await page.getByRole("option").first().click()
+    await expect(page.getByTestId("details")).toContainText(key)
+  }
+  await app.open()
+  await jump("theme 1 task", "harbour:THEME-1")
+  await expect(fold(page)).toHaveAttribute("aria-expanded", "true")
+  await jump("store 1 task", "harbour:STORE-1")
+  await expect(page).toHaveURL(/done=interface/)
+  await expect(phaseBox(page, "THEME")).toHaveCount(1)
+})
+
+test("G4: a group that only a phase of the address has opened stays open at the next jump", async ({ app, page }) => {
+  await app.open(`${PROJECT}?phase=STORE`)
+  await expect(page.getByTestId("panel")).toBeVisible()
+  await page.getByRole("combobox").fill("screen 2 task")
+  await page.getByRole("option").first().click()
+  await expect(page.getByTestId("details")).toContainText("harbour:SCREEN-2")
+  await expect(phaseBox(page, "STORE")).toHaveCount(1)
 })

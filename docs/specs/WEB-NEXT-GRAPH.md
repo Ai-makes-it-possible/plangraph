@@ -23,7 +23,7 @@ The owner's words of 23 December, on the grouping (ITEMS-STAND-IN-LOGICAL-GROUPS
 - G1 `ui/src/model/counts.ts::count` puts every item that is not cancelled into one of four: **done**; **in work** (claimed or in review); **waiting** (open, and it depends on an unfinished item or is the owner's); **missing** (every other open item). The four add up to all items, for a phase, a group and the project. The details of an item that counts as the owner's waiting say that it waits for the owner, also where nothing is asked yet. A key that stands in two rows of the plan is one item, the later row.
 - G2 every group, every phase and the project show a bar with these four parts, missing as its empty rest, and the four counts with their words. The project's four counts are its legend. A screen reader hears the four counts of every bar and of the head of a group. A project without an item that is not cancelled shows none.
 - G3 a project opens with its groups closed. A group opens to its phases, a phase to its items.
-- G4 the finished phases of an open group are one box, or on the phone one row, "N finished phases", that opens. A phase is finished when all its items are done. A phase that the address names opens it. Tab goes through an open group as one sees it: the unfinished phases, that box, then what it opens. A search result or a link leaves the opened ones of the project open.
+- G4 the finished phases of an open group are one box, or on the phone one row, "N finished phases", that opens. A phase is finished when all its items are done. A phase that the address names opens it. Tab goes through an open group as one sees it: the unfinished phases, that box, then what it opens. What is seen open, groups and finished phases alike, stands in the address, also where only the named phase opened it, so a search result or a link inside the project leaves it open. Opened finished phases move into view as far as they fit, and their box stays in sight.
 - G5 a group whose phases are all finished stands after the others and is grey. The order of `groups.json` holds otherwise, and each group keeps its colour.
 - G6 items that no group holds are not drawn as a group. One line, "Not sorted yet: N", among the buttons of the project, opens them as one list; there is no line when N is 0. An address of such an item or phase opens that list.
 - G7 a phase without a title in `groups.json` shows the title of the item of its name. An entry for an item or a phase that the plan does not hold changes nothing.
@@ -42,7 +42,7 @@ The layered layout with its grid of unlinked boxes, the flow canvas and the item
 
 ## Tests
 
-`ui/src/model/graph.test.ts` (Vitest) and `ui/tests/graph.spec.ts` (Playwright, three sizes), tagged UI-FLOW-MODEL, L1, L2, L3, LAYOUT, NAV, TOGGLE, CONNECTIONS, RUNS, SCALE, TESTS. G1 to G7: `ui/src/model/sorted.test.ts` and `ui/tests/sorted.spec.ts`, also with 14 groups, 100 phases and 3,000 items.
+`ui/src/model/graph.test.ts` (Vitest) and `ui/tests/graph.spec.ts` (Playwright, three sizes), tagged UI-FLOW-MODEL, L1, L2, L3, LAYOUT, NAV, TOGGLE, CONNECTIONS, RUNS, SCALE, TESTS. G1 to G7: `ui/src/model/sorted.test.ts` and `ui/tests/sorted.spec.ts`, also with 14 groups, 100 phases and 3,000 items, where each step is timed until the boxes it asks for are in the visible area and the view is at rest.
 
 ## Non-goals
 

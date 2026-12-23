@@ -9,6 +9,7 @@ import { jumpTo } from "./jump"
 import { layoutGraph } from "./layout"
 import { composeScene, linksOf, restLinks } from "./scene"
 import { buildTree, OTHER } from "./tree"
+import { liftFor } from "./view"
 
 const item = (id: string, state: string, track: string | null, deps: string[] = [], extra = {}) => ({
   project: "alpha",
@@ -171,4 +172,11 @@ test("G4: a link or a search result keeps the finished phases that are open", ()
   expect(jumpTo(found("S8"), file, from)).toMatchObject({ item: "S8", unfolded: ["old"] })
   expect(jumpTo(found("S2"), file, { ...from, project: "beta" })).not.toHaveProperty("unfolded")
   expect(jumpTo(found("S2"), file, { page: "pulls" })).not.toHaveProperty("unfolded")
+})
+
+test("G4: opened finished phases move up into the view, their box never out of it", () => {
+  expect(liftFor(500, 700, 40, 800)).toBe(0)
+  expect(liftFor(500, 900, 40, 800)).toBe(100)
+  expect(liftFor(500, 3000, 40, 800)).toBe(460)
+  expect(liftFor(20, 900, 40, 800)).toBe(0)
 })

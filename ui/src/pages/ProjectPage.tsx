@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, List, Network, X } from "lucide-react"
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { Progress } from "@/components/Progress"
 import { Button } from "@/components/ui/button"
 import { projectName, type GroupsFile } from "@/data/groups"
@@ -12,7 +12,7 @@ import { useScene } from "@/graph/useScene"
 import { indexItems } from "@/model/details"
 import { warmUp } from "@/model/engine"
 import { plural } from "@/lib/format"
-import { navigate, useHash, type ProjectRoute } from "@/lib/route"
+import { navigate, redirect, useHash, type ProjectRoute } from "@/lib/route"
 import { usePhone } from "@/lib/useMedia"
 import { useSize } from "@/lib/useSize"
 import { useStoredFlag } from "@/lib/useStored"
@@ -58,6 +58,12 @@ export function ProjectPage({ items, groups, route, answers }: Props) {
   const unfoldedKey = JSON.stringify(unfoldedList)
   const unfolded = useMemo(() => new Set<string>(unfoldedList), [unfoldedKey])
   const marked = route.item === null ? null : `${route.project}:${route.item}`
+
+  // The address holds every group and finished fold that is seen open, so that the next jump or a reload keeps them.
+  const unsaid = boxedOpen.some((id) => !route.open.includes(id)) || unfoldedList.some((id) => !route.unfolded?.includes(id))
+  useLayoutEffect(() => {
+    if (unsaid) redirect({ ...route, open: [...new Set([...route.open, ...boxedOpen])], unfolded: unfoldedList })
+  }, [unsaid, route])
 
   const phone = usePhone()
   const [graphOnPhone, setGraphOnPhone] = useState(false)
