@@ -64,6 +64,8 @@ export function useOwner(): Owner {
   const [view, setView] = useState<View>({ viewer: session.viewer, state: null, failure: null, known: false, readAt: null })
   const started = useRef(0)
   const applied = useRef(0)
+  /** How many readings have been answered with a state. */
+  const answered = useRef(0)
   const paused = useRef(false)
   const writable = useRef(false)
   // Kept in the tab, so that an undo without a known outcome is the same one after a reload.
@@ -79,14 +81,23 @@ export function useOwner(): Owner {
 
   const read = useCallback(async (afterReply = false) => {
     const mine = ++started.current
+    const before = answered.current
     const at = Date.now()
     const result = await loadOwnerState()
+    const refused = !result.ok && result.reason === "refused"
+    // A refused login counts whenever its reply comes, and no reading then under way is taken after it.
+    if (refused) applied.current = ++started.current
     // A read that started before the one already shown says nothing new.
-    if (mine < applied.current) return result.ok ? session.state : null
-    applied.current = mine
-    if (afterReply && !result.ok && result.reason !== "refused") return null
+    else if (mine < applied.current) return result.ok ? session.state : null
+    else if (result.ok) {
+      applied.current = mine
+      answered.current++
+    } else if (afterReply || answered.current !== before) {
+      // Any other failure says nothing against a reply that came while this one was under way.
+      return null
+    }
     if (result.ok) session.read(result.data)
-    else if (result.reason === "refused") session.end(session.viewer.n)
+    else if (refused) session.end(session.viewer.n)
     writable.current = result.ok && result.data.canWrite
     show({ failure: result.ok ? null : result.reason, known: true, ...(result.ok && { readAt: at }) })
     return result.ok ? session.state : null

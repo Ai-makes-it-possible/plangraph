@@ -84,6 +84,14 @@ export class Stub {
   private asked = new Map<number, string>()
   /** A service of before the words: it names no labels, and no `item_changed` on a 409. */
   older = false
+  /** A service that cannot say whether an item changed: it leaves `item_changed` out. */
+  unchecked = false
+  /** Answers the service cannot read, by item key, with the number of each. */
+  unreadable: Record<string, number> = {}
+  /** The service cannot read the order in effect. */
+  orderUnreadable = false
+  /** The next reads of the state: each is answered once `after` is over, with `status` if it has one. */
+  heldReads: { status: number | null; after: Promise<void> }[] = []
   /** The items as the keeper holds them now; an answer is checked against them. */
   items: FixtureItem[] = []
   /** Every write as it arrived. */
@@ -122,6 +130,7 @@ export class Stub {
 
   /** Writes of another browser of the owner. */
   saveElsewhere(order: string[], login = this.login) {
+    this.orderUnreadable = false
     this.previous = this.order.order
     this.order = { order, login, at: AT, seq: ++this.seq }
     return this.order.seq
@@ -130,8 +139,15 @@ export class Stub {
     const item = this.items.find((i) => i.key === key)
     const answer = { options, labels: labelsOf(item, options), text, login: this.login, at: AT, seq: ++this.seq, to: "desk", delivery: "unconfirmed" as const, item_changed: false, ...over }
     this.answers[key] = answer
+    delete this.unreadable[key]
     if (item) this.asked.set(answer.seq, given(item))
     return answer
+  }
+
+  /** A newer program writes an answer this service cannot read. */
+  unreadableElsewhere(key: string) {
+    delete this.answers[key]
+    return (this.unreadable[key] = ++this.seq)
   }
 
   /** By the rule of the service: another epoch or digest, or no item any more. */
@@ -154,10 +170,17 @@ export class Stub {
     const answers = Object.fromEntries(
       Object.entries(this.answers).map(([key, answer]) => {
         const { labels, ...rest } = answer
-        return [key, { ...rest, ...(!this.older && { labels }), item_changed: this.changed(key) }]
+        return [key, { ...rest, ...(!this.older && { labels }), item_changed: this.unchecked ? undefined : this.changed(key) }]
       }),
     )
-    return say("state_saved", { login, answers, order, can_undo: this.previous !== null })
+    const unreadable = Object.entries(this.unreadable).map(([key, seq]) => ({ key, seq }))
+    return say("state_saved", {
+      login,
+      answers,
+      ...(unreadable.length && { unreadable }),
+      order: this.orderUnreadable ? { order: START_ORDER, login: null, at: null, seq: order.seq, unreadable: true } : order,
+      can_undo: !this.orderUnreadable && this.previous !== null,
+    })
   }
 
   private async handle(route: Route) {
@@ -167,7 +190,10 @@ export class Stub {
     if (this.down !== null) return route.fulfill({ status: this.down, body: "" })
     if (path === "state" && request.method() === "GET") {
       this.reads++
-      if (this.unread !== null) return route.fulfill({ status: this.unread, body: "" })
+      const held = this.heldReads.shift()
+      await held?.after
+      const status = held ? held.status : this.unread
+      if (status !== null) return route.fulfill({ status, body: "" })
       return reply(this.state())
     }
     if (request.method() !== "POST" || !FIELDS[path]) return reply([404, { saved: false, reason: "unknown path" }])
@@ -190,13 +216,15 @@ export class Stub {
   private inEffect(path: string, key: string): Sent {
     if (path === "answer") {
       const answer = this.answers[key]
+      if (this.unreadable[key]) return say("conflict_unreadable", { seq: this.unreadable[key] })
       if (!answer) return say("conflict_none")
       const { login, at, seq, to, delivery } = answer
       const [status, body] = say("conflict_answer", { value: this.words(answer), login, at, seq, to, delivery, item_changed: this.changed(key) })
-      if (this.older) delete (body as Record<string, unknown>).item_changed
+      if (this.older || this.unchecked) delete (body as Record<string, unknown>).item_changed
       return [status, body]
     }
     const { order, login, at, seq } = this.order
+    if (this.orderUnreadable) return say("conflict_unreadable", { seq })
     return seq ? say("conflict_order", { value: order, login, at, seq }) : say("conflict_none")
   }
 
@@ -207,7 +235,7 @@ export class Stub {
     const key = String(body.key)
     const item = this.items.find((i) => i.key === key)
     if (path === "answer" && !item) return say("refused_item", { reason: "no such item" })
-    const current = path === "answer" ? (this.answers[key] ?? { seq: 0 }) : this.order
+    const current = path === "answer" ? (this.answers[key] ?? { seq: this.unreadable[key] ?? 0 }) : this.order
     if (body.replaces !== current.seq) return this.inEffect(path, key)
     if (path === "answer") {
       if (digestOf(item!) !== body.shown) {
