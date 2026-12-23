@@ -13,7 +13,7 @@ rust/plangraph-cli/src/oversight/checks.toml	write	yes	E2 E3	S2: pipeline.produc
 rust/plangraph-cli/tests/oversight_pipeline.rs	write	yes	E2 E3 X4 X5 X6 X7 X8 X9 X10 X11	S2: oversight run --check (new)
 deploy/systemd/pg-pipeline-check.service	write	yes	E2 E3	S2: hourly probe (new)
 deploy/systemd/pg-pipeline-check.timer	write	yes	E2 E3	S2: hourly probe (new)
-deploy/systemd/pg-pipeline-check-release.service	write	yes	E2 E3	S2: probe after a release (new)
+deploy/systemd/pg-pipeline-check-release@.service	write	yes	E2 E3	S2: probe after a release (new)
 rust/worker-core/src/admission/decide.rs	write	yes	E2 X6 X15	S2: tier and factors per candidate (changed)
 rust/worker-core/src/admission/ledger.rs	write	yes	E2	S2: empty factors for a reused reservation (changed)
 rust/plangraph-cli/src/feeder/runtime/placement_record.rs	write	yes	E2 X15	S2: record tier and factors (changed)
@@ -33,6 +33,7 @@ docs-map.d/7a4fadb498b40ce9dc4a33caa6dbda824bd8bfdd7aebd1a83b8827cf17039c1b.map	
 docs-map.d/efbaa67df662e339ac6e72ffb5fab3cf0a06d79f8403f249f0cd8cf628ac189c.map	write	yes	E4	S3: docs-map entry of plangraph-cli/src/host_sync_release/sync_streak.rs (new)
 docs-map.d/2c7671253d56c355dc79fe11fd8f2e6bb9a9f436d347b363089a5d14f08acf5a.map	write	yes	E4	S3: docs-map entry of plangraph-cli/tests/host_sync_streak.rs (new)
 changelog.d/PIPELINE-PRODUCTION-CHECK-EVERY-HOUR.md	write	yes	E1 X1 X2 X3	S1: entry line (new)
+rust/plangraph-cli/src/host_sync_release/rollout_preflight.rs	write	yes	E4 X14	S3: probe after activation (changed)
 rust/plangraph-cli/src/oversight/mod.rs	read	yes	E1 E2 E3 E4	read
 rust/plangraph-cli/src/oversight/collect.rs	read	yes	E1 E2 E3 E4	read
 rust/plangraph-cli/src/oversight/finding.rs	read	yes	E1 E2 E3 E4	read
@@ -51,3 +52,5 @@ rust/pg-spawnd/src/adapter.rs	read	yes	E1 E2 E3 E4	read
 rust/pg-spawnd/src/records_inventory.rs	read	yes	E1 E2 E3 E4	read
 rust/plangraph-cli/src/host_sync_release/rollout.rs	read	yes	E1 E2 E3 E4	read
 rust/plangraph-cli/src/host_sync_release/readback.rs	read	yes	E1 E2 E3 E4	read
+rust/plangraph-cli/src/host_sync_release/rollout_preflight.rs	read	yes	E1 E2 E3 E4	read
+docs/feeder-decision-evidence.md	read	yes	E1 E2 E3 E4	read

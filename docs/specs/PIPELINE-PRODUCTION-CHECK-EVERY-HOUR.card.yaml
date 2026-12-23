@@ -22,6 +22,8 @@
         "rust/pg-spawnd/src/adapter.rs",
         "rust/pg-spawnd/src/records_inventory.rs",
         "rust/plangraph-cli/src/host_sync_release/rollout.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_preflight.rs",
+        "docs/feeder-decision-evidence.md",
         "rust/plangraph-cli/src/host_sync_release/readback.rs"
       ],
       "write_set": [
@@ -39,7 +41,7 @@
         "rust/plangraph-cli/tests/oversight_pipeline.rs",
         "deploy/systemd/pg-pipeline-check.service",
         "deploy/systemd/pg-pipeline-check.timer",
-        "deploy/systemd/pg-pipeline-check-release.service",
+        "deploy/systemd/pg-pipeline-check-release@.service",
         "rust/worker-core/src/admission/decide.rs",
         "rust/worker-core/src/admission/ledger.rs",
         "rust/plangraph-cli/src/feeder/runtime/placement_record.rs",
@@ -49,6 +51,7 @@
         "rust/plangraph-cli/src/host_sync_release/sync_streak.rs",
         "rust/plangraph-cli/src/host_sync_release/rollout.rs",
         "rust/plangraph-cli/src/host_sync_release/rollout_cli.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_preflight.rs",
         "rust/plangraph-cli/tests/host_sync_streak.rs",
         "docs-map.d/b8c25bcb1db3145232bfb999f4ac521bfa363d8762605b67838ffc9ef741a417.map",
         "docs-map.d/a001bfb41a3af7a82a902bd08e4d5ae4ce911ad1f5f15766da1bf2a7a159101f.map",
