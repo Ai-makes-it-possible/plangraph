@@ -61,6 +61,8 @@ with history or a proposed start, the recorded count and the `would_be_count`. A
 dry run makes no Keeper write and no launch write; with `--record-shadow` it
 publishes its observation as above. An unreadable budget is listed in `refusals`
 as `feeder_backoff_unavailable` and records the observation as unavailable.
+When the read reaches the work cutoff of the tick, the decision and the recorded
+observation carry `tick_deadline` instead.
 
 A live tick claims, reserves one start of every batch member, and takes a single
 dispatch grant before the spawner runs. A refused reservation releases the claims
