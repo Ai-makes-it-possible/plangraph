@@ -284,7 +284,9 @@ pub(super) fn owes(
 impl Request {
     /// The missing pairs, sorted, each with the reason a reader needs.
     pub(super) fn missing(mut self) -> io::Result<Vec<String>> {
-        let (repo, head) = (self.repo.as_deref(), self.head.as_deref());
+        // No directory means nothing to read; a failed read of a present repository stays an error.
+        let repo = self.repo.as_deref().filter(|path| path.is_dir());
+        let head = self.head.as_deref();
         let manifest = sources::manifest(repo, head, GIT_LIMIT)?;
         let programs = sources::programs(&self.changes, repo, head, GIT_LIMIT)?;
         let targets = sources::built(&self.targets, &programs);

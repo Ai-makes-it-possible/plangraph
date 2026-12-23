@@ -28,8 +28,9 @@ can mean also owes the release roster.
   holds the role, every registry host that holds it is required.
 - A host whose roles cannot be read keeps its pairs, marked `roles unreadable`.
 
-A repository without a readable manifest narrows nothing, except that retired
-units never count. With no host to require, the answer is `(hosts unnamed)`.
+A repository without a readable manifest, or with no directory at its configured
+path, narrows nothing, except that retired units never count. With no host to
+require, the answer is `(hosts unnamed)`.
 
 ## Proof
 

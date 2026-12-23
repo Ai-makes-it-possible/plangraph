@@ -295,6 +295,19 @@ fn a_unit_the_manifest_of_main_does_not_name_needs_no_pair_in_its_own_repository
 }
 
 #[test]
+fn a_repository_that_is_not_there_has_no_manifest_and_narrows_nothing() {
+    let fixture = Fixture::new();
+    let mut request = fixture.request(&["gone.service", "bin:sample"]);
+    request["changes"] = json!([["A", "rust/sample/src/main.rs"]]);
+    request["named"] = json!([KEEPER]);
+    request["repo"] = json!(fixture.root.path().join("absent"));
+    assert_eq!(
+        fixture.missing(&request),
+        pairs(KEEPER, &["bin:sample", "gone.service"])
+    );
+}
+
+#[test]
 fn a_host_with_unreadable_roles_keeps_its_pairs_and_is_named_so() {
     let fixture = Fixture::new();
     fixture.registry(&[host(KEEPER, Some("keeper")), host(BUILD, None)]);
