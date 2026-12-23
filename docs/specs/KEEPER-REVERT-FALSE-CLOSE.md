@@ -23,11 +23,12 @@ Let a router take a done item back to open under the same key, with an audited r
 - A key is locked while its newest closing event is newer than its newest `close_reverted`; cancellation stays locked. The next close locks it again.
 - Native migration 31 (`rust/plangraph-cli/src/keeper_revert_schema.rs`) replaces `pgk_locked`, lets the locked key accept `close_reverted` while its row is done and is applied or rolled back by `plangraph keeper-restart --revert-close`. Rollback is refused while a reverted key has no later close or cancellation. There is no separate recovery role.
 - Readiness, waves and counts read the item row, so dependants block without new code.
-- The automatic close counts a landing only when it is newer than the reversal or named by commit head in a GO row with a decision number above `decision_floor`. A router `close_merged` is unchanged.
+- The automatic close counts a landing only when it is newer than the reversal, or when a standing GO row with a decision number above `decision_floor` binds its pull request and full head, by the rule that binds a GO to a named merge. A router `close_merged` is unchanged.
+- One decision takes an item back at most once.
 
 ## Call paths
 
-`plangraph keeper --as router revert-close KEY D-NNN --reason TEXT`, or `revert-close --from FILE` (`KEY<TAB>D-NNN<TAB>REASON`, one transaction per line) → `POST /v1/revert_close` (router only; reason of 1 to 500 characters). The same decision and reason twice answers `already open` and writes nothing.
+`plangraph keeper --as router revert-close KEY D-NNN --reason TEXT`, or `revert-close --from FILE` (`KEY<TAB>D-NNN<TAB>REASON`, one transaction per line) → `POST /v1/revert_close` (router only; reason of 1 to 500 characters, no control characters). A decision that already took the item back answers `already taken back by D-NNN (event N)` and writes nothing.
 
 ## Reuse
 

@@ -153,6 +153,13 @@ impl Keeper {
             .arg("--python")
             .arg(test_python::command().get_program());
         self.spawn(command);
+        // Health answers before the native routes are installed.
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let token = Some(self.router.as_str());
+        while self.request("POST", "/v1/revert_close", token, json!({})).0 == 404 {
+            assert!(Instant::now() < deadline, "no native routes");
+            thread::sleep(Duration::from_millis(30));
+        }
     }
 
     /// Run a daemon command and wait for its health route.

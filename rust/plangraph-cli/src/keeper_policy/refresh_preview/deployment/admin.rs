@@ -1,4 +1,6 @@
 //! Protected Keeper schema administration and backup verification.
+mod backup;
+
 use super::super as refresh;
 use std::{collections::BTreeMap, path::Path};
 
@@ -106,7 +108,7 @@ fn run(
     dsn_file: &Path,
     checkout: &Path,
     go: &[String],
-    backup: &Path,
+    destination: &Path,
 ) -> refresh::Result<serde_json::Value> {
     use crate::land::git;
     use serde_json::{json, Value};
@@ -251,10 +253,15 @@ fn run(
                 ));
             }
         }
-        let output = backup_database(&py, &admin, &schema, backup)?;
         let seq = before
             .as_u64()
             .ok_or("invalid Keeper event high-water mark")?;
+        // The backup tool refuses a second dump of one event number within a minute, so a
+        // rollback right after its migration takes the dump that is there.
+        let output = match down.and_then(|_| backup::verified(destination, seq)) {
+            Some(line) => line,
+            None => backup::dump(&py, &admin, &schema, destination)?,
+        };
         if !output.lines().any(|line| {
             line.contains("verified=yes")
                 && line
@@ -304,47 +311,6 @@ fn connection_field<'py>(
 ) -> refresh::Result<String> {
     let value = info.attr(field)?;
     py.decode(&py.module("builtins")?.method("str", &[&value])?)
-}
-
-/// Use the existing verified backup tool with settings from the same DDL connection.
-fn backup_database<'py>(
-    py: &'py refresh::Python,
-    admin: &refresh::Object<'py>,
-    schema: &str,
-    destination: &Path,
-) -> refresh::Result<String> {
-    use std::process::Command;
-    let info = admin.attr("info")?;
-    let parameters: BTreeMap<String, String> = info.method("get_parameters", &[])?.decode_json()?;
-    let mut command = Command::new("pg-keeper-backup");
-    command
-        .args(["dump", "--verify", "--schema", schema, "--keep"])
-        .arg(usize::MAX.to_string())
-        .arg("--dir")
-        .arg(destination);
-    for (key, attr) in [
-        ("PGHOST", "host"),
-        ("PGPORT", "port"),
-        ("PGUSER", "user"),
-        ("PGDATABASE", "dbname"),
-        ("PGPASSWORD", "password"),
-    ] {
-        command.env(key, connection_field(py, &info, attr)?);
-    }
-    command.env(
-        "PGSSLMODE",
-        parameters
-            .get("sslmode")
-            .map(String::as_str)
-            .unwrap_or("prefer"),
-    );
-    let output = command
-        .output()
-        .map_err(|_| "pg-keeper-backup is unavailable")?;
-    if !output.status.success() {
-        return Err("Keeper backup or isolated restore verification failed".into());
-    }
-    String::from_utf8(output.stdout).map_err(|_| "invalid Keeper backup receipt".into())
 }
 
 /// Verify the additive relations with the runtime role before starting the HTTP daemon.

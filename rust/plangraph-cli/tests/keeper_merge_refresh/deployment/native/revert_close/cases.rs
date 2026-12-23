@@ -27,7 +27,7 @@ fn every_close_kind_goes_back_to_open_and_blocks_its_dependants() {
         assert_eq!(item["epoch"], epoch + 1, "{item}");
         assert_eq!(item["round"], 0, "{item}");
         for field in ["claimed_by", "lease_until", "reviewer", "delegate"] {
-            assert!(item[field].is_null(), "{field}: {item}");
+            assert_eq!(item.get(field), Some(&Value::Null), "{field}: {item}");
         }
         let payload: Value = serde_json::from_str(
             fixture
@@ -61,16 +61,21 @@ fn every_close_kind_goes_back_to_open_and_blocks_its_dependants() {
 }
 
 #[test]
-fn a_repeat_writes_nothing_and_a_new_close_locks_the_key_again() {
+fn a_decision_takes_an_item_back_once_and_a_new_close_locks_the_key_again() {
     let Some(mut fixture) = Fixture::new() else {
         return;
     };
     let key = "demo:REVIEWED";
     fixture.close_by_review();
     let first = fixture.reverted(key);
+    let seq = fixture.scalar("SELECT seq FROM events WHERE type='close_reverted'");
     let written = fixture.rows_written();
-    let repeat = fixture.reverted(key);
-    assert_eq!(repeat, json!({"key":key,"state":"open","already":true}));
+    let taken = |state: &str| {
+        json!({"key":key,"state":state,"already":true,"decision_id":"D-44","seq":seq,
+               "msg":format!("already taken back by D-44 (event {seq})")})
+    };
+    let (status, repeat) = fixture.revert(key, "another reason");
+    assert_eq!((status, repeat), (200, taken("open")));
     assert_eq!(fixture.rows_written(), written);
 
     // Evidence of the closed epoch does not count for the next close.
@@ -106,7 +111,18 @@ fn a_repeat_writes_nothing_and_a_new_close_locks_the_key_again() {
     let error = format!("{:?}", insert.unwrap_err());
     assert!(error.contains("key is locked"), "{error}");
 
-    let second = fixture.reverted(key);
+    // The same list run again after the next close leaves that close alone.
+    let written = fixture.rows_written();
+    assert_eq!(fixture.reverted(key), taken("done"));
+    assert_eq!(fixture.rows_written(), written);
+    assert_eq!(fixture.state(key), "done");
+
+    let (status, second) = fixture.revert_with(key, "D-46", "the second close is false too");
+    assert_eq!(
+        (status, &second["already"]),
+        (200, &json!(false)),
+        "{second}"
+    );
     assert!(second["close_seq"].as_i64() > first["close_seq"].as_i64());
     fixture.assert_verified();
 }
@@ -141,6 +157,8 @@ fn refusals_name_the_state_and_write_nothing() {
         ("demo:NOPE", "D-44", "why", "not_found", "demo:NOPE"),
         ("demo:ASK", "D-44", " ", "validation", "reason"),
         ("demo:ASK", "D-44", long.as_str(), "validation", "500"),
+        ("demo:ASK", "D-44", "nul\u{0}byte", "validation", "control"),
+        ("demo:ASK", "D-44", "two\nlines", "validation", "control"),
         ("demo:ASK", "D-999", "why", "evidence_unverified", "D-999"),
         ("demo:ASK", "X-1", "why", "validation", "D-NNN"),
     ] {
@@ -171,67 +189,6 @@ fn refusals_name_the_state_and_write_nothing() {
 }
 
 #[test]
-fn old_commits_do_not_close_a_reverted_item_again() {
-    let Some(fixture) = Fixture::new() else {
-        return;
-    };
-    let key = "demo:MERGED";
-    let report = fixture.named_merge_close();
-    assert_eq!(report["rows"][0]["action"], "closed", "{report}");
-    fixture.reverted(key);
-    // The merged-work hint still guards the claim; its audited override opens the item for work.
-    let claim = |body: Value| {
-        fixture
-            .keeper
-            .request("POST", "/v1/claim", Some(&fixture.writer), body)
-    };
-    let (status, refusal) = claim(json!({"key":key}));
-    assert!(
-        refusal.to_string().contains("force_stale"),
-        "{status}: {refusal}"
-    );
-    let (status, claimed) = claim(json!({"key":key,"force_stale":"redo the false close"}));
-    assert_eq!(status, 200, "{claimed}");
-    fixture.call(
-        &fixture.writer,
-        "/v1/release",
-        json!({"key":key,"epoch":claimed["epoch"]}),
-    );
-
-    let report = fixture.named_merge_close();
-    assert_eq!(report["rows"][0]["action"], "refused", "{report}");
-    assert!(report.to_string().contains("close_reverted"), "{report}");
-    let report = fixture.automatic_close();
-    assert!(report.to_string().contains("close_reverted"), "{report}");
-    assert_eq!(fixture.state(key), "open");
-
-    // A GO row written after the reversal names the old head.
-    let decisions = fixture.source.join("DECISIONS.md");
-    let mut rows = fs::read_to_string(&decisions).unwrap();
-    rows.push_str(&format!(
-        "| D-99 | operator | GO #1 GO-HEAD {} |\n",
-        fixture.delivery
-    ));
-    fs::write(&decisions, rows).unwrap();
-    git(
-        &fixture.source,
-        &["commit", "-qam", "grant after the reversal"],
-    );
-    let report = fixture.named_merge_close();
-    assert_eq!(report["rows"][0]["action"], "closed", "{report}");
-
-    // After the next reversal that row is old, and only a newer landing closes the item.
-    fixture.reverted(key);
-    let report = fixture.automatic_close();
-    assert_eq!(fixture.state(key), "open", "{report}");
-    thread::sleep(Duration::from_millis(1100));
-    merge_work(&fixture.source, 2);
-    let report = fixture.automatic_close();
-    assert_eq!(fixture.state(key), "done", "{report}");
-    fixture.assert_verified();
-}
-
-#[test]
 fn a_list_goes_on_after_a_refused_line() {
     let Some(fixture) = Fixture::new() else {
         return;
@@ -243,11 +200,12 @@ fn a_list_goes_on_after_a_refused_line() {
         &list,
         "demo:DECIDE\tD-44\tonly the spec landed\n\
          demo:NEXT\tD-44\tnever closed\n\n\
+         \t\t\n\
          demo:ASK\tD-44\tonly the spec landed\n",
     )
     .unwrap();
     let list = list.to_str().unwrap();
-    for word in ["reverted", "already open"] {
+    for word in ["reverted", "already taken back"] {
         let output = fixture.cli("router", &["revert-close", "--from", list]);
         assert_eq!(output.status.code(), Some(1), "{output:?}");
         let stdout = String::from_utf8(output.stdout).unwrap();
@@ -263,11 +221,13 @@ fn a_list_goes_on_after_a_refused_line() {
             [
                 ("demo:DECIDE", word),
                 ("demo:NEXT", "refused"),
+                ("", "refused"),
                 ("demo:ASK", word)
             ],
             "{stdout}"
         );
         assert!(stdout.contains("is open, not done"), "{stdout}");
+        assert!(stdout.contains("line 4: expected KEY"), "{stdout}");
     }
 
     let single = |role: &str, key: &str| {

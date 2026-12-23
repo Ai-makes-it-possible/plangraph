@@ -161,10 +161,11 @@ pub(super) fn client(args: &[String]) -> Result<i32> {
     let executable = installation::executable(executable)?;
     let py = match installation::load(&executable) {
         Ok(py) => py,
-        Err(reason) if crate::site::keeper_as::deployment_read_verb(rest) => {
+        Err(reason) if crate::site::keeper_as::compatibility_note(rest).is_some() => {
             use std::os::unix::process::CommandExt;
+            let lacks = crate::site::keeper_as::compatibility_note(rest).unwrap_or_default();
             eprintln!(
-                "warning: using the Keeper compatibility client: {}",
+                "warning: using the Keeper compatibility client{lacks}: {}",
                 pg_worker_core::redact::redact(&reason.replace(['\r', '\n'], " "))
             );
             let error = std::process::Command::new(executable)

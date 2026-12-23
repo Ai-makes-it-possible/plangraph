@@ -628,10 +628,18 @@ plangraph keeper --as router revert-close demo:ITEM D-101 --reason "only the spe
 plangraph keeper --as router revert-close --from reverts.tsv   # KEY<TAB>D-NNN<TAB>REASON
 ```
 
-The list sends one request per line, prints `KEY<TAB>reverted`, `already open`,
-`refused` or `unknown` with the detail, continues after a refusal and exits 1 when
-a line was not reverted. `unknown` means no answer arrived; running the list again
-is safe. The route needs migration 31
+The list sends one request per line, prints `KEY<TAB>reverted`, `already taken
+back`, `refused` or `unknown` with the detail, continues after a refusal and exits
+1 for a `refused` or `unknown` line. A line that is not three non-empty fields is
+`refused` with its line number. `unknown` means no answer about the outcome
+arrived (no reply, or a server error that cannot say whether the write happened);
+running the list again is safe.
+
+One decision takes an item back at most once. Running it again answers `already
+taken back by D-NNN (event N)` and writes nothing, even when the item has been
+closed again since. To revert that later close, record a new decision row.
+
+The route needs migration 31
 (`plangraph keeper-restart --revert-close --apply ...`, with a `MIGRATION 31` GO);
 `--rollback` takes it out again and refuses while a reverted item has not been
 closed or cancelled.
@@ -640,9 +648,10 @@ The item loses claim, lease, worker and review round. Events, reviews and
 evidence stay; evidence of the closed epoch does not count for the next close. A
 key is locked only while its newest closing event is newer than its newest
 `close_reverted`. The automatic close counts a landing only when it is newer
-than the revert, or when a GO row with a higher decision number than any on file
-at the revert names its commit head. A router `close_merged` with a GO row is
-not restricted.
+than the revert, or when a standing GO row with a higher decision number than any
+on file at the revert binds its pull request and full head (`GO #12 ... GO-HEAD
+<40 hex>`, one head per row). A router `close_merged` with a GO row is not
+restricted.
 
 A reverted item whose `Plan-Item` commit is already on main still carries the
 merged-work hint: `ready` lists it only with `include_merged=1`, and its claim

@@ -88,8 +88,12 @@ fn http_error_body(
     diagnostic: String,
 ) -> Result<Value, String> {
     let code = body["error"].as_str().unwrap_or("");
-    if matches!(route, "land" | "revert_close") && (300..500).contains(&status) && !code.is_empty()
-    {
+    // Keeper answers a missing migration before it writes anything.
+    let unwritten = (300..500).contains(&status)
+        || (route == "revert_close"
+            && status == 503
+            && body["msg"] == "close reversal migration required");
+    if matches!(route, "land" | "revert_close") && unwritten && !code.is_empty() {
         if let Some(message) = body["msg"].as_str().filter(|msg| !msg.trim().is_empty()) {
             let message = scrubbed_message(message);
             return Err(format!(
@@ -180,6 +184,20 @@ mod http_response_tests {
             assert!(error.contains("scan unavailable retry later"));
             assert!(!error.contains('\n'));
         }
+    }
+
+    /// Only a reply that cannot say whether the write happened leaves the outcome open.
+    #[test]
+    fn a_missing_reversal_migration_is_a_refusal_and_a_lost_commit_is_not() {
+        let answer = |msg: &str| {
+            let raw = format!("{{\"error\":\"unavailable\",\"msg\":\"{msg}\"}}\n503");
+            http_response(raw.as_bytes(), "revert_close").unwrap_err()
+        };
+        let refused = answer("close reversal migration required");
+        assert!(refused.starts_with("item_refused:unavailable"), "{refused}");
+        assert!(refused.contains("close reversal migration required"));
+        let lost = answer("keeper database lost at commit; outcome unknown");
+        assert!(!lost.starts_with("item_refused:"), "{lost}");
     }
 
     #[test]

@@ -67,7 +67,7 @@ fn submit(home: &Path, cfg: &SiteConfig, role: &str, args: &[String]) -> Result<
 }
 
 /// One request and one result line per input line; a refusal does not stop the rest. `unknown`
-/// means no answer arrived: repeating the list is safe.
+/// means no answer about the outcome arrived: repeating the list is safe.
 fn list(
     file: &Path,
     send: impl Fn(&str, &str, &str) -> Result<Value, String>,
@@ -76,11 +76,12 @@ fn list(
         .map_err(|error| format!("cannot read the revert list: {error}"))?;
     let mut exit = 0;
     for (number, line) in text.lines().enumerate() {
-        if line.trim().is_empty() {
+        if line.is_empty() {
             continue;
         }
         let fields: Vec<_> = line.split('\t').collect();
-        let &[key, decision, reason] = fields.as_slice() else {
+        let complete = fields.iter().all(|field| !field.trim().is_empty());
+        let (&[key, decision, reason], true) = (fields.as_slice(), complete) else {
             println!(
                 "{}\trefused\tline {}: expected KEY<TAB>D-NNN<TAB>REASON",
                 fields[0],
@@ -91,7 +92,8 @@ fn list(
         };
         match send(key, decision, reason) {
             Ok(reply) if reply["already"] == true => println!(
-                "{key}\talready open\tstate {}",
+                "{key}\talready taken back\t{}; state {}",
+                reply["msg"].as_str().unwrap_or_default(),
                 reply["state"].as_str().unwrap_or("unknown")
             ),
             Ok(reply) => println!("{key}\treverted\tepoch {}", reply["epoch"]),

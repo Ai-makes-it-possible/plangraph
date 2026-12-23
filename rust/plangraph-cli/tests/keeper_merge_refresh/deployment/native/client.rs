@@ -85,6 +85,34 @@ esac
     assert!(warning.contains("python_version_mismatch"), "{warning}");
 }
 
+/// `admin verify` keeps the former way where the interpreter cannot be embedded, and says so.
+#[test]
+fn native_keeper_client_verify_falls_back_on_incompatible_python() {
+    let root = tempfile::tempdir().unwrap();
+    let python = root.path().join("fixture-python");
+    write_executable(
+        &python,
+        r#"#!/bin/sh
+case "$*" in
+  "-m sysconfig") printf '%s\n' "py_version_short = '3.99'" ;;
+  "-m plangraph.keeper.cli admin verify") printf '%s\n' 'fallback verify' ;;
+  *) exit 3 ;;
+esac
+"#,
+    );
+    let output = profile(root.path(), &python)
+        .args(["admin", "verify"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, b"fallback verify\n");
+    let warning = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        warning.contains("does not know the close_reverted event"),
+        "{warning}"
+    );
+}
+
 /// Offline digest and alerts use the same deployed-edge readiness rule.
 #[test]
 fn native_keeper_client_offline_digest_agrees_with_alerts() {

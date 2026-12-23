@@ -136,6 +136,9 @@ YAML verbs require a compatible shared library.
 
 ### Router evidence
 
+`plangraph keeper --as router revert-close KEY D-NNN --reason TEXT` or `--from FILE`
+takes a false close back; see [Take back a false close](keeper-operations.md#take-back-a-false-close).
+
 Use `plangraph keeper --as router evidence --router KEY --kind commit --commit SHA`
 to attach commit evidence. For other kinds, pass the reference as a JSON object
 with `--ref` or use fields such as `--decision` and `--run`. The CLI returns the

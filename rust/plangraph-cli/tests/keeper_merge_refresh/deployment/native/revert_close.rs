@@ -1,9 +1,13 @@
 //! Take a false close back through the native daemon on PostgreSQL.
 #[path = "revert_close/cases.rs"]
 mod cases;
+#[path = "revert_close/decisions.rs"]
+mod decisions;
+#[path = "revert_close/landings.rs"]
+mod landings;
 
 use super::{fs, json, Command, Keeper, PermissionsExt, Value, INSTALL};
-use crate::test_python;
+use crate::{git, test_python};
 use plangraph_cli::keeper_revert_schema as schema;
 use std::{
     path::PathBuf,
@@ -15,10 +19,6 @@ use std::{
 /// Every close needs live proof or this statement.
 const NOTE: &str = "no deploy needed: fixture change has no runtime";
 const KINDS: [&str; 4] = ["demo:REVIEWED", "demo:DECIDE", "demo:ASK", "demo:MERGED"];
-
-fn git(repo: &std::path::Path, args: &[&str]) -> String {
-    crate::git(repo, args)
-}
 
 struct Fixture {
     keeper: Keeper,
@@ -55,6 +55,7 @@ impl Fixture {
              | D-42 | fixture | Closes: demo:MERGED |\n\
              | D-43 | fixture | Closes: demo:ASK |\n\
              | D-44 | fixture | take the false closes back |\n\
+             | D-46 | fixture | take a later close back |\n\
              | D-0045 | fixture | CLOSE demo:DECIDE |\n",
         )
         .unwrap();
@@ -195,11 +196,15 @@ impl Fixture {
     }
 
     fn revert(&self, key: &str, reason: &str) -> (u16, Value) {
+        self.revert_with(key, "D-44", reason)
+    }
+
+    fn revert_with(&self, key: &str, decision: &str, reason: &str) -> (u16, Value) {
         self.keeper.request(
             "POST",
             "/v1/revert_close",
             Some(&self.keeper.router),
-            json!({"key":key,"decision_id":"D-44","reason":reason}),
+            json!({"key":key,"decision_id":decision,"reason":reason}),
         )
     }
 
@@ -279,6 +284,7 @@ impl Fixture {
             .env("HOME", root)
             .env("XDG_STATE_HOME", root.join("state"))
             .env("PLANGRAPH_SITE_CONFIG", site)
+            .env("NO_PROXY", "*")
             .stdin(Stdio::null())
             .output()
             .unwrap()

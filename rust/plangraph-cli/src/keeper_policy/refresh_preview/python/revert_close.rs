@@ -9,11 +9,14 @@ use super::{
     transaction::{call, write},
     MethodDef, Object, Python, Raw, Result,
 };
-use rules::LATEST;
+use rules::decision_rows;
+pub(super) use rules::reversal_seq;
 use serde_json::{json, Value};
 
 const VERB: &str = "revert_close";
 const REASON_MAX: usize = 500;
+const EARLIER: &str = "SELECT COALESCE((SELECT seq FROM events WHERE key=? AND
+    type='close_reverted' AND payload::jsonb->>'decision_id'=? ORDER BY seq LIMIT 1), 0)::text";
 const CLOSE_SEQ: &str = "SELECT COALESCE(MAX(seq),0)::text FROM events WHERE key=? AND
     (type IN ('review_passed','closed_on_decision','answered') OR
      (type IN ('state_set','legacy_state_set') AND payload::jsonb->>'state'='done'))";
@@ -42,7 +45,7 @@ unsafe extern "C" fn route(data: Raw, args: Raw) -> Raw {
         let principal = args.tuple_at(1)?;
         let body = args.tuple_at(2)?;
         let work = py.scoped_callable(&REVERT, &py.arguments(&[&store, &principal, &body])?)?;
-        let key = body.method("get", &[&py.text("key")?])?;
+        let key = py.json(&body.decode_json::<Value>()?["key"].as_str())?;
         store.attr("_run")?.call_with_keywords_preserving(
             &[&principal, &py.text(VERB)?, &key, &work],
             &[("success_message", &py.module("builtins")?.attr("None")?)],
@@ -72,22 +75,50 @@ fn request(py: &Python, body: &Object<'_>) -> Result<Option<Request>> {
     if reason.chars().count() > REASON_MAX {
         return invalid("reason must be at most 500 characters");
     }
-    let Some(decision) = input["decision_id"].as_str().filter(|id| {
-        id.strip_prefix("D-").is_some_and(|number| {
-            !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
-        })
-    }) else {
+    // The event log is append-only text read back as JSON, which holds no NUL.
+    if reason.chars().any(char::is_control) {
+        return invalid("reason must not hold control characters");
+    }
+    let number = input["decision_id"]
+        .as_str()
+        .and_then(|id| id.strip_prefix("D-"))
+        .filter(|number| number.bytes().all(|byte| byte.is_ascii_digit()));
+    let Some(number) = number.and_then(|number| number.parse::<u64>().ok()) else {
         return invalid("decision_id must look like D-NNN");
     };
     Ok(Some(Request {
         key: key.into(),
         reason: reason.into(),
-        decision: decision.into(),
+        decision: format!("D-{number}"),
     }))
 }
 
-/// Return the highest decision number on file once `id` is known to be recorded, as `reopen`
-/// checks it.
+/// The event by which this decision already took the item back, 0 without one.
+fn earlier(py: &Python, store: &Object<'_>, request: &Request) -> Result<i64> {
+    let key = py.text(&request.key)?;
+    select(py, store, EARLIER, &[&key, &py.text(&request.decision)?])
+}
+
+/// One decision takes an item back once: answer for event `seq` and write nothing.
+fn already<'py>(
+    py: &'py Python,
+    store: &Object<'py>,
+    request: &Request,
+    seq: i64,
+) -> Result<Option<Object<'py>>> {
+    let Some(item) = call(store, "_get_or_refuse", &[&py.text(&request.key)?])? else {
+        return Ok(None);
+    };
+    let item: Value = item.decode_json()?;
+    py.json(&json!({
+        "key":request.key,"state":item["state"],"already":true,"decision_id":request.decision,
+        "seq":seq,"msg":format!("already taken back by {} (event {seq})", request.decision)
+    }))
+    .map(Some)
+}
+
+/// Return the highest decision number on file once `id` is known to be recorded, both from one
+/// read of the document.
 fn recorded_floor<'py>(
     py: &'py Python,
     store: &Object<'py>,
@@ -98,31 +129,17 @@ fn recorded_floor<'py>(
     let Some(decisions) = call(store, "_decisions_adapter", &[item, now])? else {
         return Ok(None);
     };
-    let recorded = call(&decisions, "has", &[&py.text(id)?])?;
-    if recorded.is_none() {
-        py.clear_exception();
-    }
-    if recorded.map(|value| value.truth()).transpose()? != Some(true) {
-        refused(
-            py,
-            "evidence_unverified",
-            &format!("decision {id} is not in the decisions file"),
-        )?;
-        return Ok(None);
-    }
-    let Some(rows) = call(&decisions, "_rows_strict", &[])? else {
-        py.clear_exception();
-        refused(
-            py,
-            "evidence_unverified",
-            "the decisions file is unreadable",
-        )?;
-        return Ok(None);
+    let refuse = |message: &str| refused(py, "evidence_unverified", message).map(|_| None);
+    let Some(rows) = decision_rows(py, &decisions)? else {
+        return refuse("the decisions file is unreadable");
     };
     let ids: Vec<String> = py
         .module("builtins")?
         .method("list", &[&rows])?
         .decode_json()?;
+    if !ids.iter().any(|known| known == id) {
+        return refuse(&format!("decision {id} is not in the decisions file"));
+    }
     Ok(Some(
         ids.iter()
             .filter_map(|id| id.strip_prefix("D-")?.parse().ok())
@@ -163,21 +180,16 @@ unsafe extern "C" fn revert(payload: Raw, args: Raw) -> Raw {
         )? {
             return refused(py, "unavailable", "close reversal migration required");
         }
+        let seq = earlier(py, &store, &request)?;
+        if seq > 0 {
+            return already(py, &store, &request, seq);
+        }
         let Some(item) = call(&store, "_get_or_refuse", &[&key])? else {
             return Ok(None);
         };
         let model: Value = item.decode_json()?;
         let state = model["state"].as_str().ok_or("item without a state")?;
         if state != "done" {
-            let latest: Value = select(py, &store, LATEST, &[&key])?;
-            if state != "cancelled"
-                && latest["payload"]["decision_id"] == request.decision.as_str()
-                && latest["payload"]["reason"] == request.reason.as_str()
-            {
-                return py
-                    .json(&json!({"key":request.key,"state":state,"already":true}))
-                    .map(Some);
-            }
             return refused(
                 py,
                 "bad_state",
@@ -188,15 +200,7 @@ unsafe extern "C" fn revert(payload: Raw, args: Raw) -> Raw {
             return Ok(None);
         };
         write(py, &store, || {
-            apply(
-                py,
-                &store,
-                &principal,
-                &request,
-                &model["epoch"],
-                floor,
-                &now,
-            )
+            apply(py, &store, &principal, &request, &model["epoch"], floor)
         })
     })
 }
@@ -209,8 +213,12 @@ fn apply<'py>(
     request: &Request,
     epoch: &Value,
     floor: u64,
-    now: &Object<'py>,
 ) -> Result<Option<Object<'py>>> {
+    // Another run of the same list may have written this reversal since the first look.
+    let seq = earlier(py, store, request)?;
+    if seq > 0 {
+        return already(py, store, request, seq);
+    }
     let key = py.text(&request.key)?;
     let Some(fresh) = call(store, "_get_or_refuse", &[&key])? else {
         return Ok(None);
@@ -223,6 +231,8 @@ fn apply<'py>(
             &format!("{} changed under the transaction", request.key),
         );
     }
+    // Stamped under the writer lock: a landing that arrived during the checks is older.
+    let now = &store.method("now", &[])?;
     let old = epoch.as_i64().ok_or("item without an epoch")?;
     let close_seq: i64 = select(py, store, CLOSE_SEQ, &[&key])?;
     let name = py.decode(&principal.attr("name")?)?;

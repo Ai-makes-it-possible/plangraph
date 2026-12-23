@@ -207,8 +207,19 @@ fn deployment_verb(args: &[String]) -> bool {
             if admin == "admin" && matches!(verb.as_str(), "import" | "export" | "verify"))
 }
 
+/// The verbs another interpreter version still runs without the native adapters, each with what
+/// that way does not know. `admin verify` ran standalone before.
+pub(crate) fn compatibility_note(args: &[String]) -> Option<&'static str> {
+    match client_verb(args).0 {
+        [admin, verb, ..] if admin == "admin" && verb == "verify" => {
+            Some(", which does not know the close_reverted event")
+        }
+        _ => deployment_read_verb(args).then_some(""),
+    }
+}
+
 /// Identify reads that can safely run through the compatibility client.
-pub(crate) fn deployment_read_verb(args: &[String]) -> bool {
+fn deployment_read_verb(args: &[String]) -> bool {
     matches!(client_verb(args).0, [verb, ..]
         if matches!(verb.as_str(), "show" | "ready" | "blocked" | "critical" | "alerts" | "digest"))
 }

@@ -32,6 +32,12 @@ fn candidate_native_migration_raises_landing_schema() {
     git(&["add", "."]);
     git(&["commit", "-qm", "close reversal migration"]);
     assert_eq!(at(path, "HEAD", &super::test_python::command), Ok(31));
+    fs::write(path.join(migration), "pub const VERSION: u32 = 31;\n").unwrap();
+    git(&["commit", "-qam", "two steps with one number"]);
+    let refused = at(path, "HEAD", &super::test_python::command).unwrap_err();
+    for name in ["31", migration, revert] {
+        assert!(refused.contains(name), "{refused}");
+    }
 }
 
 /// A backup of the preceding schema restores the same legacy rows and event sequence.

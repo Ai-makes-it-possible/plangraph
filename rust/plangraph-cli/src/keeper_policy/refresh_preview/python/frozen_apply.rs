@@ -54,7 +54,7 @@ impl Python {
     }
 
     /// Bind ordinary automatic close policy to the detached reader until it writes.
-    fn bind_frozen_apply<'py>(
+    pub(super) fn bind_frozen_apply<'py>(
         &'py self,
         server: &Object<'py>,
         view: &Object<'py>,
@@ -164,10 +164,14 @@ unsafe extern "C" fn frozen_fact(payload: Raw, args: Raw) -> Raw {
             builtins.attr("None")?
         };
         let identity = py.arguments(&[&name, &key, &project, &head, &cited])?;
+        // The reversal the lock check just read; a fact made under another one is made anew.
+        let seq = super::revert_close::reversal_seq(&py.decode(&key)?);
         if state.method("__contains__", &[&identity])?.truth()? {
-            return state.method("__getitem__", &[&identity]).map(Some);
-        }
-        if state.method("get", &[&py.text("writing")?])?.truth()? {
+            let stored = state.method("__getitem__", &[&identity])?;
+            if stored.tuple_at(0)?.decode_json::<i64>()? == seq {
+                return stored.tuple_at(1).map(Some);
+            }
+        } else if state.method("get", &[&py.text("writing")?])?.truth()? {
             return refused(
                 py,
                 "conflict",
@@ -176,7 +180,8 @@ unsafe extern "C" fn frozen_fact(payload: Raw, args: Raw) -> Raw {
         }
         let fact = original.forward_preserving_error(&args, || Ok(()))?;
         if let Some(fact) = &fact {
-            state.method("__setitem__", &[&identity, fact])?;
+            let stored = py.arguments(&[&py.int(seq as libc::c_long)?, fact])?;
+            state.method("__setitem__", &[&identity, &stored])?;
         }
         Ok(fact)
     })

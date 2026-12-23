@@ -13,6 +13,8 @@ mod read;
 mod record;
 mod undeployed;
 
+/// Marks a Rust error that stands for Keeper's `ConnectionLost`.
+const LOST: &str = "keeper connection lost: ";
 static AUTO: super::MethodDef = method(c"native_named_merge_only", named_auto_close);
 static SCAN: super::MethodDef = method(c"native_named_delivery_pin", delivery_pin);
 static LAND: super::MethodDef = keywords(c"native_named_merge_landed", record::named);
@@ -79,6 +81,28 @@ impl Python {
     }
 }
 
+impl Python {
+    /// Rebuild the `ConnectionLost` a failed statement stood for, so that the daemon answers
+    /// 503 and recovers.
+    pub(super) fn lost_connection<'py>(
+        &'py self,
+        error: &str,
+    ) -> Result<Option<(Object<'py>, Object<'py>)>> {
+        let Some((_, summary)) = error.split_once(LOST) else {
+            return Ok(None);
+        };
+        let phase = match summary.ends_with("commit") {
+            true => "commit",
+            false => "statement",
+        };
+        let kind = self
+            .module("plangraph.keeper.errors")?
+            .attr("ConnectionLost")?;
+        let value = kind.call(&[&self.text(phase)?], &[])?;
+        Ok(Some((kind, value)))
+    }
+}
+
 /// Execute parameterized SQL through the transaction's own adapter.
 pub(super) fn query<'py>(
     py: &'py Python,
@@ -86,9 +110,18 @@ pub(super) fn query<'py>(
     sql: &str,
     params: &[&Object<'py>],
 ) -> Result<Object<'py>> {
-    store
-        .attr("conn")?
-        .method("execute", &[&py.text(sql)?, &py.arguments(params)?])
+    let lost = py
+        .module("plangraph.keeper.errors")?
+        .attr("ConnectionLost")?;
+    let arguments = py.arguments(&[&py.text(sql)?, &py.arguments(params)?])?;
+    let execute = store.attr("conn")?.attr("execute")?;
+    match execute.forward_preserving_error(&arguments, || Ok(()))? {
+        Some(rows) => Ok(rows),
+        None if unsafe { (py.0.error_matches)(lost.value) } != 0 => {
+            Err(format!("{LOST}{}", py.exception_summary()?))
+        }
+        None => Err(py.error("execute")),
+    }
 }
 
 /// Decode a set-based SQL projection encoded as JSON by PostgreSQL.

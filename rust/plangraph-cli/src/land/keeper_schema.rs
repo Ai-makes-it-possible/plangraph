@@ -91,7 +91,7 @@ pub fn at(repo: &Path, rev: &str, python: &dyn Fn() -> Command) -> Result<u32, S
     let text = String::from_utf8_lossy(&git::bytes(repo, &["show", &spec])?).into_owned();
     let legacy = parse_latest(python, &text)
         .map_err(|e| format!("keeper migration version is unreadable at {rev}: {e}"))?;
-    let mut effective = legacy;
+    let mut native = std::collections::BTreeMap::new();
     for path in [deployment::PATH, revert::PATH] {
         if let Some(version) = native_at(repo, rev, path)? {
             if version <= legacy {
@@ -99,10 +99,14 @@ pub fn at(repo: &Path, rev: &str, python: &dyn Fn() -> Command) -> Result<u32, S
                     "native Keeper migration version {version} overlaps the legacy registry at {rev}"
                 ));
             }
-            effective = effective.max(version);
+            if let Some(other) = native.insert(version, path) {
+                return Err(format!(
+                    "native Keeper migration version {version} is in both {other} and {path} at {rev}"
+                ));
+            }
         }
     }
-    Ok(effective)
+    Ok(native.keys().next_back().copied().unwrap_or(legacy))
 }
 
 /// The `VERSION` constant of a native migration file, `None` when `rev` has no such file.

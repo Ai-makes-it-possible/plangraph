@@ -203,10 +203,16 @@ impl<'py> Python {
         }
     }
 
-    /// Expose a Rust callback error to the existing Python exception handlers.
+    /// Expose a Rust callback error to the existing Python exception handlers; a lost
+    /// connection stays one.
     pub(super) fn raise_runtime_error(&self, error: &str) -> Result<()> {
-        let kind = self.module("builtins")?.attr("RuntimeError")?;
-        let message = self.text(error)?;
+        let (kind, message) = match self.lost_connection(error)? {
+            Some(lost) => lost,
+            None => (
+                self.module("builtins")?.attr("RuntimeError")?,
+                self.text(error)?,
+            ),
+        };
         unsafe { (self.0.set_exception)(kind.value, message.value) };
         Ok(())
     }

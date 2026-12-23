@@ -20,7 +20,7 @@ pub fn run(args: &[String]) -> i32 {
                 1
             },
             |report| {
-                println!("{report}");
+                let _ = writeln!(std::io::stdout(), "{report}");
                 0
             },
         );

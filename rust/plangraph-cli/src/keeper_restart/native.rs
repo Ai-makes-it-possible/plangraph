@@ -2,7 +2,7 @@
 use super::{checked, KeeperUnit, SERVICE};
 use plangraph_cli::{keeper_deployment_schema as deployment, keeper_revert_schema as revert};
 use serde_json::{json, Value};
-use std::{path::Path, process::Command};
+use std::{io::Write, path::Path, process::Command};
 
 const DEPLOYMENT_USAGE: &str = "usage: keeper-restart --deployment-state --dry-run --close-keys FILE CHECKOUT KEEPER_CONFIG MIGRATION_DSN_FILE | --deployment-state --apply --go DECISION PR REPOSITORY HEAD --backup-dir DIR CHECKOUT KEEPER_CONFIG MIGRATION_DSN_FILE";
 const REVERT_USAGE: &str = "usage: keeper-restart --revert-close --apply|--rollback --go DECISION PR REPOSITORY HEAD --backup-dir DIR CHECKOUT KEEPER_CONFIG MIGRATION_DSN_FILE";
@@ -102,12 +102,15 @@ fn held(
     if !service.status.success() || service.stdout != b"inactive\n" {
         return Err("Keeper traffic must be quiesced and the Keeper unit inactive".into());
     }
-    println!("{}", migrate()?);
+    let receipt = migrate()?;
+    // The schema has changed, so the service starts before anything else can go wrong.
     let startup = checked(
         Command::new("systemctl").args(["--user", "start", SERVICE]),
         "start Keeper after native migration",
     )
     .and_then(|()| plangraph_cli::keeper_deploy::verify_migration_startup());
+    // A full or closed standard output loses the receipt, never the command.
+    let _ = writeln!(std::io::stdout(), "{receipt}");
     if let Err(reason) = startup {
         return Err(
             match checked(
