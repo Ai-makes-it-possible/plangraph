@@ -43,10 +43,14 @@ if [ ! -f "$first" ]; then echo call > "$first"; exit 1; fi
 echo call >> "$first"
 "#,
     );
+    let flaky = r#"f="$HOME/plangraph.calls"; [ -f "$f" ] || { echo call >"$f"; exit 1; }
+    echo call >>"$f"; read -r request"#;
+    let cli = controller_cli::GATE_CLI.replace("read -r request", flaky);
+    write_executable(release.join("plangraph"), cli);
 
     let result = fixture.run();
     assert!(result.status.success(), "{result:?}");
-    for tool in ["pg-spawnd", "fixture-whoami", "fixture-spawn"] {
+    for tool in ["pg-spawnd", "plangraph", "fixture-whoami", "fixture-spawn"] {
         assert_eq!(
             fs::read_to_string(fixture.home.join(format!("{tool}.calls"))).unwrap(),
             "call\ncall\n"

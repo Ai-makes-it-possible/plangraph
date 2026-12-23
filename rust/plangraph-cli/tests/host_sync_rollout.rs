@@ -7,6 +7,8 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Output},
 };
+#[path = "host_sync_rollout/controller_cli.rs"]
+mod controller_cli;
 #[path = "host_sync_rollout/false_alarm.rs"]
 mod false_alarm;
 #[path = "host_sync_rollout/first_cycle.rs"]
@@ -144,17 +146,13 @@ esac
             fixture.tools.join("fixture-spawn"),
             "#!/bin/sh\nif [ -e \"$HOME/broken\" ]; then echo fixture failure >&2; exit 1; fi\n",
         );
+        controller_cli::release_controller_cli(&fixture, controller_cli::GATE_CLI);
+        // Answers the family lookup of the installed controller CLI's gate command.
         write_executable(
-            fixture.tools.join("cargo"),
+            fixture.tools.join("family-python"),
             r#"#!/bin/sh
-set -eu
-if [ "$1" = metadata ]; then
-  printf '{"packages":[{"name":"fixture","metadata":{"plangraph":{"host-binaries":["fixture-bin"]}},"targets":[{"name":"fixture-bin","kind":["bin"]}]}]}\n'
-else
-  mkdir -p "$CARGO_TARGET_DIR/release"
-  printf '#!/bin/sh\n# candidate\nexit 0\n' > "$CARGO_TARGET_DIR/release/fixture-bin"
-  chmod 755 "$CARGO_TARGET_DIR/release/fixture-bin"
-fi
+cat >/dev/null
+echo '{"canonical":{"xiaomi":"xiaomi","gpt":"openai","google":"google"},"registered":[]}'
 "#,
         );
         fixture.configure("first", "first");
@@ -196,16 +194,22 @@ fi
 
     /// Run either the release cycle or the inbox in the same isolated home.
     fn command(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        self.process(args).output().unwrap()
+    }
+
+    /// The isolated CLI invocation, for a test that changes its environment.
+    fn process(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
+        command
             .env_clear()
             .env("HOME", &self.home)
             .env("CARGO_TARGET_DIR", self.home.join("target"))
             .env("PLANGRAPH_CARGO_TARGET_DIR", self.home.join("target"))
             .env("PATH", &self.tools)
+            .env("PG_SPAWND_PYTHON", self.tools.join("family-python"))
             .current_dir(self.temp.path())
-            .args(args)
-            .output()
-            .unwrap()
+            .args(args);
+        command
     }
 
     /// Invoke the entry point installed in the timer.

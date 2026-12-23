@@ -1,0 +1,2 @@
+- A rollout of a release that ships the spawner now requires `pg-spawnd` in the receipt.
+- A rollout now requires the installed controller CLI to be recorded in the receipt and to answer `plangraph routing-policy required-seats`. A health probe that names `plangraph` runs the installed file, and an older copy first on PATH fails the rollout.

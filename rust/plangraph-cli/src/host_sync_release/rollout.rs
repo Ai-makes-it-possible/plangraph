@@ -18,7 +18,7 @@ mod mirrors;
 #[path = "rollout_restore.rs"]
 pub(super) mod restore;
 pub(super) use health_checks::UnitBaseline;
-use health_checks::{binary_health, health, retry, spawn_health};
+use health_checks::{binary_health, controller_probe, health, retry, spawn_health};
 #[path = "rollout_cli.rs"]
 mod cli;
 #[path = "rollout_markers.rs"]
@@ -140,10 +140,13 @@ impl Cycle<'_> {
         let repo = &config.repo;
         self.step = "binary-health";
         binary_health(repo, bin, names)?;
+        self.step = "controller-cli";
+        let whoami = controller_probe(repo, bin, names, &config.whoami)?;
+        let spawn = controller_probe(repo, bin, names, &config.spawn)?;
         self.step = "keeper-whoami";
-        retry(self.step, || health(repo, &config.whoami))?;
+        retry(self.step, || health(repo, &whoami))?;
         self.step = "dry-run-spawn";
-        retry(self.step, || spawn_health(repo, &config.spawn))?;
+        retry(self.step, || spawn_health(repo, &spawn))?;
         self.step = "failed-units-after";
         let newly_failed = failed_before.newly_failed(repo, |unit| {
             config
@@ -291,7 +294,12 @@ impl Cycle<'_> {
         if let Err(error) =
             oversight::release_failure(self.home, &self.config.host, &self.sha, step, &error)
         {
-            eprintln!("FAIL host-sync inbox: {error}");
+            // A refused policy recurs each cycle, so a busy inbox only delays its finding.
+            if step == "configuration" && error.ends_with("contention deadline expired") {
+                eprintln!("WAIT host-sync inbox: busy");
+            } else {
+                eprintln!("FAIL host-sync inbox: {error}");
+            }
         }
     }
 }

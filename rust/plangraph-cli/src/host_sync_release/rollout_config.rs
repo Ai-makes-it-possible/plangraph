@@ -10,6 +10,7 @@ pub(super) struct Config {
     pub(super) shared_state: PathBuf,
     pub(super) github_repo: String,
     pub(super) host: String,
+    #[serde(default)]
     pub(super) canary: String,
     pub(super) whoami: Vec<String>,
     pub(super) spawn: Vec<String>,
@@ -43,6 +44,9 @@ impl Config {
             .is_some_and(|host| !host.state_dir.is_absolute() || !host.bin_dir.is_absolute())
         {
             return Err("build_host state_dir and bin_dir must be absolute paths".into());
+        }
+        if self.canary.is_empty() {
+            return Err("host-sync.json has no canary: set \"canary\" to the host id of the one computer that installs a new release first".into());
         }
         let slug_words = self.github_repo.split('/').collect::<Vec<_>>();
         let safe = |word: &str| {
