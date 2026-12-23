@@ -112,25 +112,65 @@ fn selective(job: &str) -> bool {
     job.starts_with("Rust ") || job.starts_with("Python tests")
 }
 
-/// Only the full selection runs the workspace test shards.
+fn steps(job: &Value) -> impl Iterator<Item = &Value> {
+    job["steps"].as_array().into_iter().flatten()
+}
+
+/// Only a full selection skips the affected step of the Linux workspace job. Workflows without that
+/// step ran the workspace shards in affected runs too, so their jobs prove no full selection.
 fn complete(jobs: &[Value]) -> bool {
     jobs.iter().any(|job| {
-        job["conclusion"] == "success"
-            && job["name"]
-                .as_str()
-                .is_some_and(|name| name.starts_with("Rust workspace tests (shard "))
+        job["name"] == "Rust workspace on Linux: fmt, clippy, tests"
+            && job["conclusion"] == "success"
+            && steps(job).any(|step| {
+                step["name"] == "Affected Rust tests" && step["conclusion"] == "skipped"
+            })
     })
 }
 
-/// Note the jobs a successful attempt proves: unscoped for any run, else for its own run only.
-fn prove(proved: &mut BTreeSet<(Option<u64>, String)>, run: u64, jobs: &[Value]) {
-    let full = complete(jobs);
-    for name in jobs
-        .iter()
-        .filter(|job| job["conclusion"] == "success")
-        .filter_map(|job| job["name"].as_str())
-    {
-        proved.insert(((!full && selective(name)).then_some(run), name.to_owned()));
+/// What later successful attempts proved: jobs, unscoped for any run or else for their own run,
+/// and the steps of each job that they executed.
+#[derive(Default)]
+struct Proved {
+    jobs: BTreeSet<(Option<u64>, String)>,
+    steps: BTreeSet<(String, String)>,
+}
+
+impl Proved {
+    fn note(&mut self, run: u64, jobs: &[Value]) {
+        let full = complete(jobs);
+        for job in jobs.iter().filter(|job| job["conclusion"] == "success") {
+            let Some(name) = job["name"].as_str() else {
+                continue;
+            };
+            self.jobs
+                .insert(((!full && selective(name)).then_some(run), name.into()));
+            self.steps.extend(
+                steps(job)
+                    .filter(|step| step["conclusion"] == "success")
+                    .filter_map(|step| Some((name.into(), step["name"].as_str()?.into()))),
+            );
+        }
+    }
+
+    /// The job passed where that counts, and each of its steps that did not pass has run and passed.
+    fn covers(&self, run: u64, job: &Value) -> bool {
+        let Some(name) = job["name"].as_str() else {
+            return false;
+        };
+        (self.jobs.contains(&(None, name.into())) || self.jobs.contains(&(Some(run), name.into())))
+            && steps(job)
+                .filter(|step| {
+                    !matches!(
+                        step["conclusion"].as_str(),
+                        Some("success" | "skipped" | "neutral")
+                    )
+                })
+                .all(|step| {
+                    step["name"]
+                        .as_str()
+                        .is_some_and(|step| self.steps.contains(&(name.into(), step.into())))
+                })
     }
 }
 
@@ -141,7 +181,7 @@ pub(super) fn unresolved(gh: &mut impl Github, slug: &str, branch: &str) -> Resu
     let mut jobless = None;
     // Jobs of newer successful attempts are read only once an older red needs them.
     let mut unread = Vec::new();
-    let mut proved = BTreeSet::new();
+    let mut proved = Proved::default();
     let mut succeeded = false;
     for attempt in completed(gh, slug, branch)? {
         if attempt.success {
@@ -170,14 +210,9 @@ pub(super) fn unresolved(gh: &mut impl Github, slug: &str, branch: &str) -> Resu
                     Some(rows) => rows,
                     None => attempt_jobs(gh, newer.run, newer.number)?,
                 };
-                prove(&mut proved, newer.run, &rows);
+                proved.note(newer.run, &rows);
             }
-            red.retain(|job| {
-                !job["name"].as_str().is_some_and(|name| {
-                    proved.contains(&(None, name.to_owned()))
-                        || proved.contains(&(Some(attempt.run), name.to_owned()))
-                })
-            });
+            red.retain(|job| !proved.covers(attempt.run, job));
         }
         let found = Red {
             failed_head: attempt.head,

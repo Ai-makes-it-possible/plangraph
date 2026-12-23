@@ -240,22 +240,30 @@ fn route_windows(
     let host = std::env::var("PLANGRAPH_CI_WINDOWS_HOST").map_err(|_| {
         "prior CI: set PLANGRAPH_CI_WINDOWS_HOST to the native Windows registry host"
     })?;
-    let bytes = serde_json::to_vec(&checks).map_err(|error| error.to_string())?;
+    route_to(&host, checkout, head, &checks, capture)
+}
+
+/// One `host-run` call fetches and checks out the head, then runs the checks in sequence: each
+/// gets its own budget and the routing one more.
+fn route_to(
+    host: &str,
+    checkout: &Path,
+    head: &str,
+    checks: &BTreeSet<Check>,
+    call: impl FnOnce(&mut Command, Duration) -> std::io::Result<std::process::Output>,
+) -> Result<(), String> {
+    let bytes = serde_json::to_vec(checks).map_err(|error| error.to_string())?;
     let encoded: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
     let mut cmd = Command::new(std::env::current_exe().map_err(|error| error.to_string())?);
-    cmd.args(["host-run", "--host", &host])
+    cmd.args(["host-run", "--host", host])
         .arg(checkout)
         .arg(format!(
             "plangraph land-train replay-prior-ci-windows --head {head} --checks {encoded}"
         ));
+    let deadline = BUDGET * u32::try_from(checks.len() + 1).unwrap_or(u32::MAX);
     super::super::join_check::check_output(
-        capture(&mut cmd, routed_budget(checks.len())).map_err(|error| error.to_string())?,
+        call(&mut cmd, deadline).map_err(|error| error.to_string())?,
     )
-}
-
-/// The one routed call runs its checks in sequence, each under its own budget.
-fn routed_budget(checks: usize) -> Duration {
-    BUDGET * u32::try_from(checks).unwrap_or(u32::MAX)
 }
 
 /// Refuse a routed Windows replay if it landed on WSL or on a different checkout.
@@ -359,35 +367,6 @@ fn execute(
     Ok(())
 }
 
-/// Exercise replay parsing with timestamped, colorized forge output from an integration target.
-#[cfg(test)]
-pub(super) fn assert_libtest_replay() {
-    let log = concat!(
-        "job\tstep\t2026-12-15T11:08:00Z test module::red ... FAILED\n",
-        "job\tstep\t2026-12-15T11:08:01Z test result: FAILED. 0 passed; 1 failed\n",
-        "job\tstep\t2026-12-15T11:08:02Z \x1b[31merror\x1b[0m: test failed, to rerun pass `-p demo --test integration`\n",
-    );
-    assert_eq!(
-        named(log),
-        BTreeSet::from([Check::Rust("demo::integration module::red".into())])
-    );
-}
-
-/// Keep the Windows job bound to its failed step even if other job steps passed.
-#[cfg(test)]
-pub(super) fn assert_windows_step() {
-    let source = "jobs:\n  rust-windows:\n    steps:\n      - name: Setup contract\n        run: cargo test --locked -p demo --test setup\n";
-    let row = serde_json::json!({"steps":[{"name":"Setup contract","conclusion":"failure"}]});
-    assert_eq!(
-        windows_job(source, "rust-windows", &row).unwrap(),
-        BTreeSet::from([Check::Cargo(
-            ["cargo", "test", "--locked", "-p", "demo", "--test", "setup"]
-                .map(str::to_owned)
-                .to_vec()
-        )])
-    );
-}
-
 #[cfg(test)]
 #[path = "replay_tests.rs"]
-mod tests;
+pub(super) mod tests;

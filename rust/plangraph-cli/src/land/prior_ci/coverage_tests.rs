@@ -3,7 +3,16 @@ use super::*;
 
 const SHARD: &str = "Python tests, general (shard 1 of 4)";
 const SPIKE: &str = "Rust replay spike tests";
-const FULL: &str = "Rust workspace tests (shard 1 of 3)";
+const SLICE: &str = "Rust workspace tests (shard 1 of 3)";
+const LINUX: &str = "Rust workspace on Linux: fmt, clippy, tests";
+const STEP: &str = "Affected Rust tests";
+
+/// The Linux workspace job; its affected step says which selection the attempt ran.
+fn linux(id: u64, conclusion: &str, step: &str) -> Value {
+    let mut row = job(id, LINUX, conclusion);
+    row["steps"] = json!([{"name":STEP,"conclusion":step}]);
+    row
+}
 
 /// A job narrowed by affected mode closes only in its own run's rerun or a full run, a whole-tree
 /// job in any later success, and a skipped or absent job never.
@@ -51,7 +60,7 @@ fn partial_rerun_settles_only_proved_jobs() {
         [(8, 1, vec![82]), (7, 1, vec![71, 72])]
     );
 
-    later.push(job(94, FULL, "success"));
+    later.push(linux(94, "success", "skipped"));
     forge.attempt(9, 1, later.clone());
     assert_eq!(open_jobs(&mut forge), [(7, 1, vec![72])]);
 
@@ -73,7 +82,7 @@ fn a_later_rerun_failure_outlives_an_earlier_success_of_another_run() {
     forge.attempt(
         2,
         1,
-        vec![job(20, FULL, "success"), job(21, SHARD, "success")],
+        vec![linux(20, "success", "skipped"), job(21, SHARD, "success")],
     );
     forge.attempt(1, 1, vec![job(11, SHARD, "failure")]);
     forge.attempt(1, 2, vec![job(12, SHARD, "failure")]);
@@ -123,13 +132,59 @@ fn jobless_failure_counts_only_without_a_later_success() {
     assert_eq!(open_jobs(&mut forge), [(1, 1, vec![])]);
 }
 
-/// The full-run proof rests on the workflow running the shards under the full selection only.
+/// Older workflows ran the workspace shards in affected runs, so a green slice is no full run.
 #[test]
-fn the_workspace_shards_run_only_under_the_full_selection() {
+fn a_workspace_slice_alone_proves_no_full_run() {
+    let mut forge = History {
+        runs: vec![tests_run(2, "success"), tests_run(1, "failure")],
+        ..Default::default()
+    };
+    forge.attempt(
+        1,
+        1,
+        vec![job(10, SLICE, "failure"), job(11, SHARD, "failure")],
+    );
+    let slice = || job(20, SLICE, "success");
+    let python = || job(21, SHARD, "success");
+    for old in [job(22, LINUX, "success"), linux(22, "success", "success")] {
+        forge.attempt(2, 1, vec![slice(), python(), old]);
+        assert_eq!(open_jobs(&mut forge), [(1, 1, vec![10, 11])]);
+    }
+    forge.attempt(
+        2,
+        1,
+        vec![slice(), python(), linux(22, "success", "skipped")],
+    );
+    assert_eq!(open_jobs(&mut forge), []);
+}
+
+/// A full run skips the affected step: the step has to run and pass before its failure closes.
+#[test]
+fn a_full_run_does_not_prove_a_step_it_skipped() {
+    let mut forge = History {
+        runs: vec![
+            tests_run(3, "success"),
+            tests_run(2, "success"),
+            tests_run(1, "failure"),
+        ],
+        ..Default::default()
+    };
+    forge.attempt(1, 1, vec![linux(10, "failure", "failure")]);
+    forge.attempt(2, 1, vec![linux(20, "success", "skipped")]);
+    forge.attempt(3, 1, vec![linux(30, "success", "skipped")]);
+    assert_eq!(open_jobs(&mut forge), [(1, 1, vec![10])]);
+    forge.attempt(3, 1, vec![linux(30, "success", "success")]);
+    assert_eq!(open_jobs(&mut forge), []);
+    forge.attempt(2, 1, vec![linux(20, "success", "success")]);
+    assert_eq!(open_jobs(&mut forge), [(1, 1, vec![10])]);
+}
+
+/// The full-run proof rests on the names of the Linux workspace job and of its affected step.
+#[test]
+fn the_workflow_skips_the_affected_step_only_under_the_full_selection() {
     let workflow = include_str!("../../../../../.github/workflows/tests.yml").replace('\r', "");
-    assert!(workflow.contains(concat!(
-        "name: \"Rust workspace tests (shard ${{ matrix.shard }} of 3)\"\n",
-        "    needs: [select, rust]\n",
-        "    if: needs.select.outputs.rust == 'true' && needs.select.outputs.affected != 'true'\n",
+    assert!(workflow.contains(&format!("name: '{LINUX}'\n")));
+    assert!(workflow.contains(&format!(
+        "- name: {STEP}\n        if: needs.select.outputs.affected == 'true'\n"
     )));
 }

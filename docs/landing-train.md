@@ -321,20 +321,27 @@ are ordered by their start time across all runs; an attempt without one blocks.
 A later successful attempt closes an older failed job only when it lists a job
 of the same name as successful and one of these holds: it is a rerun of the
 same run, the job always checks the whole tree (its name starts with neither
-`Rust ` nor `Python tests`), or the attempt ran the full selection, shown by a
-successful `Rust workspace tests` shard. An affected-only run of another push
-narrows the Rust and Python jobs, so their success there proves no earlier
-test; a skipped or absent job stays open. Where the replay cannot run the
-failed check, a passing `ci-full` run that runs the job closes it.
+`Rust ` nor `Python tests`), or the attempt ran the full selection. The full
+selection is shown by a successful Linux workspace job that skipped its
+`Affected Rust tests` step; a workspace shard alone shows nothing, because
+older workflows ran the shards in affected runs. Each step of the failed job
+that did not pass must also have passed in a later successful attempt, since a
+full run skips the affected steps. An affected-only run of another push narrows
+the Rust and Python jobs, so their success there proves no earlier test; a
+skipped or absent job stays open. Where the replay cannot run the failed check,
+a passing `ci-full` run that runs the job closes it, once its failed steps have
+also passed.
 
 One run of the command replays all open jobs, each distinct check once, in a
 disposable checkout. The Linux checks and the Windows jobs must all pass on the
-same head; the routed Windows call allows each of its checks the full budget.
+same head; the routed Windows call allows each of its checks the full budget
+and one more for the remote fetch and checkout.
 The receipt binds the candidate SHA, the branch and every open run, attempt and
-failed job ID, and records each replayed check with its platform and result. It is refused when the Tests history changes during the replay, and
-receipts in the earlier form no longer count. Reading the history blocks when
-the reported run count differs from the rows read or a run ID repeats. The push
-hook and train publication check the receipt against the latest forge evidence.
+failed job ID, and records each replayed check with its platform and result. It
+is refused when the Tests history changes during the replay, and receipts in the
+earlier form no longer count. Reading the history blocks when the reported run
+count differs from the rows read or a run ID repeats. The push hook and train
+publication check the receipt against the latest forge evidence.
 The affected worker runner groups all failed cases from each Cargo target,
 including timeouts, so replay uses Cargo's package and target identity.
 A cancelled or pending rerun leaves a preceding failed attempt in force.

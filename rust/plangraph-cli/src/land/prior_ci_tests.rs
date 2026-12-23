@@ -166,13 +166,13 @@ fn fast_checks_require_an_exact_head_receipt_for_the_prior_red() {
 /// Cargo's failure trailer binds a libtest case to its package and integration target.
 #[test]
 fn fast_checks_prior_red_parses_exact_libtest_target() {
-    replay::assert_libtest_replay();
+    replay::tests::assert_libtest_replay();
 }
 
 /// Failed Windows compile steps carry their original Cargo argv for native execution.
 #[test]
 fn fast_checks_prior_red_selects_the_failed_windows_step() {
-    replay::assert_windows_step();
+    replay::tests::assert_windows_step();
 }
 
 /// An interrupted rerun leaves the previous actionable attempt in force.
