@@ -118,15 +118,24 @@ fn decision<'py>(
         return Ok(None);
     };
     if !saved.is_null() {
-        if saved["request_hash"] == fingerprint {
-            return replay(py, &saved);
+        if saved["request_hash"] != fingerprint {
+            return refused(
+                py,
+                "conflict",
+                "part reconciliation is already bound to other evidence",
+            );
         }
-        let block = stored(&saved)
-            .and_then(|row| serde_json::from_value::<Request>(row["request"].clone()).ok());
-        if !block.is_some_and(|block| request.adds_to(&block)) {
-            return other_evidence(py);
-        }
-        return add(py, store, principal, request, root, &fingerprint);
+        let Some(reply) = saved["result"]
+            .as_str()
+            .and_then(|value| serde_json::from_str::<Value>(value).ok())
+        else {
+            return refused(
+                py,
+                "unavailable",
+                "stored part reconciliation receipt is unreadable",
+            );
+        };
+        return py.json(&reply["receipt"]).map(Some);
     }
     if !py.native(|| proved(root, request)) {
         return refused(
@@ -194,81 +203,6 @@ fn decision<'py>(
         };
         accepted
     };
-    record(py, store, principal, request, &id, &fingerprint, accepted)
-}
-
-/// Record a later dissent beside the block, whose item transition already happened.
-fn add<'py>(
-    py: &'py Python,
-    store: &Object<'py>,
-    principal: &Object<'py>,
-    request: &Request,
-    root: &Path,
-    fingerprint: &str,
-) -> Result<Option<Object<'py>>> {
-    let id = request.addition_id().map_err(|error| error.to_string())?;
-    let Some(saved) = receipt(py, store, &id)? else {
-        return Ok(None);
-    };
-    if !saved.is_null() {
-        if saved["request_hash"] != fingerprint {
-            return other_evidence(py);
-        }
-        return replay(py, &saved);
-    }
-    if !py.native(|| proved(root, request)) {
-        return refused(
-            py,
-            "conflict",
-            "protected roster and membership evidence does not prove this request",
-        );
-    }
-    record(py, store, principal, request, &id, fingerprint, Value::Null)
-}
-
-fn other_evidence(py: &Python) -> Result<Option<Object<'_>>> {
-    refused(
-        py,
-        "conflict",
-        "part reconciliation is already bound to other evidence",
-    )
-}
-
-/// Whether this receipt identity already holds a block.
-pub(super) fn blocked(py: &Python, store: &Object<'_>, id: &str) -> Result<Option<bool>> {
-    Ok(receipt(py, store, id)?.map(|saved| {
-        stored(&saved)
-            .and_then(|row| serde_json::from_value::<Request>(row["request"].clone()).ok())
-            .is_some_and(|block| block.negative())
-    }))
-}
-
-/// The stored request and receipt of one durable row.
-fn stored(saved: &Value) -> Option<Value> {
-    serde_json::from_str(saved["result"].as_str()?).ok()
-}
-
-fn replay<'py>(py: &'py Python, saved: &Value) -> Result<Option<Object<'py>>> {
-    let Some(reply) = stored(saved) else {
-        return refused(
-            py,
-            "unavailable",
-            "stored part reconciliation receipt is unreadable",
-        );
-    };
-    py.json(&reply["receipt"]).map(Some)
-}
-
-/// Keep the exact request and its reply under one receipt identity.
-fn record<'py>(
-    py: &'py Python,
-    store: &Object<'py>,
-    principal: &Object<'py>,
-    request: &Request,
-    id: &str,
-    fingerprint: &str,
-    accepted: Value,
-) -> Result<Option<Object<'py>>> {
     let families: Vec<_> = request.families.iter().map(|family| json!({
         "family":family.family, "delivery_id":family.delivery_id, "source_run_ids":family.source_run_ids,
         "disposition": if family.verdict != Verdict::Pass { "changes_requested" }

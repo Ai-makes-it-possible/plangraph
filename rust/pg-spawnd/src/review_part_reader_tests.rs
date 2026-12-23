@@ -153,3 +153,50 @@ fn a_family_that_blocks_a_part_covers_no_item_of_that_part() {
     assert_eq!(requests[0]["families"][0]["verdict"], "REQUEST_CHANGES");
     assert_eq!(holds["demo:B"], "insufficient_item_coverage");
 }
+
+/// A path that holds `: ` blames every file of the range it could mean.
+#[test]
+fn a_path_with_two_readings_is_attributed_to_every_item_it_could_mean() {
+    let files = ["draft/foo.rs", "docs: draft/foo.rs"];
+    let manifest = ReviewManifest {
+        head: "b".repeat(40),
+        base: "a".repeat(40),
+        criteria_digest: "fixture".into(),
+        parts: vec![ReviewPart {
+            name: None,
+            dependency_digest: String::new(),
+            paths: files.map(str::to_owned).to_vec(),
+            hunks: vec![],
+            changed_lines: 2,
+            file_count: 2,
+            digest: "c".repeat(64),
+        }],
+    };
+    let admission = |count: usize| Admission {
+        unmatched: Default::default(),
+        repository: "demo".into(),
+        url: String::new(),
+        proof_root: PathBuf::new(),
+        bindings: Default::default(),
+        membership: files
+            .into_iter()
+            .zip(["demo:A", "demo:B"])
+            .take(count)
+            .map(|(path, item)| (path.into(), ReviewPathOwnership::Owned(item.into())))
+            .collect(),
+        integration: Default::default(),
+    };
+    let answer = "FINDING: HIGH docs: draft/foo.rs:8 - stale caller";
+    let verdict = json!("REQUEST_CHANGES");
+    let (findings, holds, passed) =
+        attribution::attribution(&admission(2), 0, &manifest, answer, &verdict);
+    assert!(findings.is_empty() && !passed);
+    assert_eq!(holds, ["demo:A".to_owned(), "demo:B".to_owned()].into());
+    // With one of the two files in the range, the other reading names nothing.
+    let mut one = manifest.clone();
+    one.parts[0].paths.truncate(1);
+    let (findings, holds, _) = attribution::attribution(&admission(1), 0, &one, answer, &verdict);
+    assert!(holds.is_empty());
+    assert_eq!(findings[0].0.path, "draft/foo.rs");
+    assert_eq!(findings[0].1, ["demo:A".to_owned()].into());
+}

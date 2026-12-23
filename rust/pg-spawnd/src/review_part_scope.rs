@@ -24,6 +24,8 @@ pub(crate) struct ScopePlan {
     pub covered: std::collections::BTreeSet<usize>,
     /// Surface hard launch errors when the dispatcher is filling scopes with a spare.
     pub spare: bool,
+    /// The item rounds under review; `Null` without Keeper bindings.
+    pub rounds: Value,
 }
 
 pub(crate) struct PartDispatch<'a> {
@@ -225,6 +227,7 @@ pub(crate) fn plan(
             reused: vec![],
             covered: Default::default(),
             spare: false,
+            rounds: Value::Null,
         }),
     )
 }
@@ -251,6 +254,7 @@ pub(crate) fn joint_plan(args: &Args, legs: &[Value]) -> Result<ScopePlan, ToolE
         reused: vec![],
         covered: Default::default(),
         spare: false,
+        rounds: Value::Null,
     })
 }
 

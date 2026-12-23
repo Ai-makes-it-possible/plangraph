@@ -399,9 +399,7 @@ their scoped projects. Returns `{items, pair_count, pairs, holds}`, with
 The configured split-review dispatcher submits `{key}` for its own project.
 The route returns `{key, epoch, round, head}` for the item's current review
 round and verified submitted head. Capture this binding before assigning the
-review seats. An item that left review through a recorded block keeps this
-binding while its epoch, round and head are unchanged, so a seat that is still
-reviewing can publish an addition. Any other item outside review is refused.
+review seats.
 
 ### `POST /v1/part_review_reconcile`
 
@@ -410,10 +408,8 @@ and roster digests, with sorted family rows and their delivery and source
 proofs. The Keeper native ready hook verifies the matching protected dispatcher
 publication and the binding under the existing item write lock. A scoped
 negative takes precedence. Keeper stores the outcome and exact receipt
-atomically. An identical retry returns that receipt. A later payload that keeps
-every row of a recorded block and blocks with a further source run is stored as
-an addition with its own receipt; the block and the item stay as they are. Any
-other payload for the same delivery identity is refused as a conflict.
+atomically. An identical retry returns that receipt. A different payload for
+the same delivery identity is refused as a conflict.
 
 The response includes the item binding, each canonical family's delivery ID,
 persisted run contributors and disposition. Positive acceptance includes its

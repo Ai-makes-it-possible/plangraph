@@ -273,7 +273,10 @@ pub fn evaluate_review_join<'a>(
                     let requested = record["chosen_leg"]["model"].as_str().unwrap_or(leg.id);
                     sonnet_model_matches(requested, model)
                 }));
-        if writers.iter().any(|writer| leg.matches_family(writer))
+        // A dissent still blocks when its family is excluded from this call.
+        let excluded = verdict != SeatVerdict::RequestChanges
+            && writers.iter().any(|writer| leg.matches_family(writer));
+        if excluded
             || !leg.matches_family(family)
             || !record["chosen_leg"]["family"]
                 .as_str()

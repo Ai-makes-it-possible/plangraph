@@ -25,8 +25,10 @@ const HEDGE_SECONDS: u64 = 25 * 60;
 const LAUNCH_FAILURE_LIMIT: usize = 3;
 #[path = "review_part_attempt.rs"]
 mod attempt;
+pub(crate) use attempt::{
+    excluded_families, list_saved, lock_review, refresh_seats, review_identity, review_rounds,
+};
 use attempt::{inspect, needs_attempt};
-pub(crate) use attempt::{list_saved, lock_review, refresh_seats, review_identity};
 #[path = "review_part_state.rs"]
 mod state_file;
 use state_file::Saved;
@@ -78,7 +80,8 @@ pub(crate) fn run<L: Into<PreparedLaunch>>(
 ) -> Result<Value, ToolError> {
     let manifest = &scopes.plan.manifest;
     let manifest_digest = manifest.digest();
-    let review = review_identity(args, cwd, &manifest_digest);
+    let review = review_identity(args, cwd, &manifest_digest, &scopes.rounds);
+    let excluded = excluded_families(args);
     let key = attempt::slot_key(&review, &leg["id"], dry);
     let group = format!("seats-{}", &key[..32]);
     let directory = state.join("review-parts");
@@ -139,7 +142,8 @@ pub(crate) fn run<L: Into<PreparedLaunch>>(
                 continue;
             }
             let attempts = &mut saved.attempts[index];
-            let (accepted, active, latest) = inspect(state, attempts);
+            let read = attempt::readable(state, attempts, &excluded);
+            let (accepted, active, latest) = inspect(state, &read);
             if let Some((verdict, record)) = accepted {
                 spare_refusals.remove(&index);
                 complete &= active.is_none() || verdict != SeatVerdict::Pass;
@@ -148,17 +152,14 @@ pub(crate) fn run<L: Into<PreparedLaunch>>(
                 }
                 continue;
             }
-            if let Some(attempt) = attempts.last().filter(|_| dry) {
+            if let Some(attempt) = read.last().filter(|_| dry) {
                 if let Ok(record) = crate::records::read_record(state, &json!(attempt.id)) {
                     records.push(record);
                     continue;
                 }
                 attempts.clear();
             }
-            if attempts
-                .last()
-                .is_some_and(|attempt| attempt.parameter_refused)
-            {
+            if read.last().is_some_and(|attempt| attempt.parameter_refused) {
                 complete &= active.is_none();
                 continue;
             }
@@ -176,14 +177,13 @@ pub(crate) fn run<L: Into<PreparedLaunch>>(
                     .as_str()
                     .is_none_or(|id| !unavailable.contains(id))
             });
-            let exhausted =
-                attempts.len() >= scopes.limits.max_attempts_per_part || next_leg.is_none();
+            let exhausted = read.len() >= scopes.limits.max_attempts_per_part || next_leg.is_none();
             complete &= exhausted && active.is_none();
             let Some(next_leg) = next_leg else {
                 continue;
             };
             if !needs_attempt(
-                attempts.len(),
+                read.len(),
                 scopes.limits.max_attempts_per_part,
                 active,
                 unix_seconds(),
@@ -316,7 +316,8 @@ pub(crate) fn run<L: Into<PreparedLaunch>>(
                     started += 1;
                     return Some(record.clone());
                 }
-                let (verdict, active, latest) = inspect(state, attempts);
+                let read = attempt::readable(state, attempts, &excluded);
+                let (verdict, active, latest) = inspect(state, &read);
                 let record = match verdict {
                     Some((SeatVerdict::Pass, _)) if active.is_some() => {
                         latest.filter(|record| !crate::runs::terminal(record))

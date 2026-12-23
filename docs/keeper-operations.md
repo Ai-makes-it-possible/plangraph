@@ -670,14 +670,6 @@ The split supervisor uses the configured `PG_PART_REVIEW_PROOF_ROOT`,
 Provision the same protected proof directory for the supervisor and the
 service before enabling delivery.
 
-A block ends the review round for the item, not for the seats that are still
-reviewing the same head. The review context stays readable for that round while
-its stored receipt is a block; without one it is refused as outside a review
-round. A later request for the same head, epoch and round is stored as an
-addition under its own receipt identity when it keeps every row of the block and
-adds a dissenting run. It needs the same protected proof and moves the item no
-second time. Other evidence for a stored round is refused as a conflict.
-
 Use `plangraph keeper-outbox part-credit URL BUNDLE_DIR --dry-run` to validate
 request structure. Live delivery requires the matching full and compact
 generation files. Retrying the same bundle preserves its per-item delivery

@@ -87,6 +87,28 @@ fn affected<'a>(admission: &'a Admission, index: usize, part: &ReviewPart) -> BT
     result
 }
 
+/// The readings of a cited path that name a measured file or a pinned reader, else the path itself.
+fn readings(admission: &Admission, part: &ReviewPart, finding: &Finding) -> Vec<String> {
+    let known: Vec<String> = std::iter::once(&finding.path)
+        .chain(&finding.also)
+        .filter(|path| {
+            admission.membership.contains_key(*path)
+                || part.paths.contains(*path)
+                || admission
+                    .integration
+                    .values()
+                    .flatten()
+                    .any(|edge| edge.reader.as_ref() == Some(*path))
+        })
+        .cloned()
+        .collect();
+    if known.is_empty() {
+        vec![finding.path.clone()]
+    } else {
+        known
+    }
+}
+
 /// Cited findings that name their exact owners.
 type Dissent = Vec<(Finding, BTreeSet<String>)>;
 
@@ -105,7 +127,7 @@ pub(super) fn attribution(
     let mut blocking = false;
     for report in reported(answer) {
         blocking |= report.blocks();
-        let Reported::Cited(finding) = report else {
+        let Reported::Cited(mut finding) = report else {
             holds.extend(
                 affected(admission, index, part)
                     .into_iter()
@@ -113,13 +135,21 @@ pub(super) fn attribution(
             );
             continue;
         };
-        let (mut candidates, exact) =
-            candidates(admission, index, &finding.path, Some(finding.line));
-        let in_scope = part.paths.contains(&finding.path);
-        if !in_scope || candidates.is_empty() {
-            candidates.extend(affected(admission, index, part));
+        // Every reading of the path that names a file of the range is possible; none is guessed.
+        let readings = readings(admission, part, &finding);
+        let mut targets = BTreeSet::new();
+        let (mut exact, mut in_scope) = (true, true);
+        for path in &readings {
+            let (mut owners, owned) = candidates(admission, index, path, Some(finding.line));
+            let inside = part.paths.contains(path);
+            if !inside || owners.is_empty() {
+                owners.extend(affected(admission, index, part));
+            }
+            targets.extend(owners.into_iter().map(str::to_owned));
+            exact &= owned;
+            in_scope &= inside;
         }
-        let targets: BTreeSet<_> = candidates.into_iter().map(str::to_owned).collect();
+        finding.path.clone_from(&readings[0]);
         if !in_scope || !exact || targets.len() != 1 {
             if finding.severity != "LOW" {
                 holds.extend(targets.iter().cloned());

@@ -83,7 +83,7 @@ esac
     let provider =
         json!({"provider":{"opencode-go":{"options":{"baseURL":format!("{gateway}/v1")}}}});
     let init = json!({"type":"system","subtype":"init","model":"claude-sonnet-5-6"}).to_string();
-    let spec = |family: &str, extra: &[&str], finding: &str, key: &str, value: String| {
+    let spec = |family: &str, extra: &[&str], key: &str, value: String| {
         let mut argv = vec![json!(program)];
         argv.extend(extra.iter().map(|arg| json!(arg)));
         let mut env =
@@ -102,13 +102,11 @@ esac
         "--disallowedTools",
         "Write",
     ];
-    spec("primary", &claude, &finding, "INIT", init);
+    spec("primary", &claude, "INIT", init);
     let opencode = ["--model", "opencode-go/deepseek-v4-flash"];
-    let other = frame("FINDING: HIGH one.rs:1 - spare dissent\nVERDICT: REQUEST_CHANGES");
     spec(
         "spare",
         &opencode,
-        &other,
         "OPENCODE_CONFIG_CONTENT",
         provider.to_string(),
     );

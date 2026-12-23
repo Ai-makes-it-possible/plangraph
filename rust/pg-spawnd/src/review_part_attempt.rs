@@ -7,15 +7,24 @@ use crate::{
 };
 use pg_worker_core::{
     lockfile::{lock_private, LockError, LockGuard},
-    review_split::{digest, ReviewLimits, ReviewManifest, REQUIRED_LEGS},
+    review_finding::seat_decision,
+    review_split::{digest, required_review_leg, ReviewLimits, ReviewManifest, REQUIRED_LEGS},
+    review_text::AnswerDecision,
+    run::record_io::atomic_write_private,
 };
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, path::Path, time::Duration};
 
-/// Name a review by what it reads: the registered repository, the manifest (base, head, parts and
-/// criteria), the items and `review_of`. No checkout path is part of it, so a repeat from a fresh
-/// checkout meets the same lock and the same saved attempts.
-pub(crate) fn review_identity(args: &Args, checkout: &Path, manifest: &str) -> String {
+/// Name a review by what it reads and how it is asked: the registered repository, the manifest
+/// (base, head, parts and criteria), the items, `review_of`, the items' review rounds and the
+/// instructions. No checkout path is part of it, so a repeat from a fresh checkout meets the same
+/// lock and the same saved attempts.
+pub(crate) fn review_identity(
+    args: &Args,
+    checkout: &Path,
+    manifest: &str,
+    rounds: &Value,
+) -> String {
     let card = &args["card"];
     let items: BTreeSet<&str> = card["item_keys"]
         .as_array()
@@ -26,14 +35,73 @@ pub(crate) fn review_identity(args: &Args, checkout: &Path, manifest: &str) -> S
         .collect();
     digest(
         &serde_json::to_vec(&json!([
-            "review-v1",
+            "review-v2",
             crate::checked_run_result::repository(card, checkout),
             manifest,
             items,
-            args.get("review_of")
+            args.get("review_of"),
+            rounds,
+            args.get("prompt"),
+            card["review_criteria_digest"]
         ]))
         .expect("review identity serializes"),
     )
+}
+
+/// The item rounds a dispatch reviews. A blocked item gives no binding any more, so the rounds
+/// last bound for the same review are kept: its saved dissent stays in reach.
+pub(crate) fn review_rounds(
+    state: &Path,
+    unbound: &str,
+    bound: Option<Value>,
+) -> Result<Value, ToolError> {
+    let directory = state.join("review-parts");
+    let path = directory.join(format!("rounds-{unbound}.json"));
+    let Some(rounds) = bound else {
+        return Ok(std::fs::read(path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or(Value::Null));
+    };
+    let unavailable = || parameter("review part state directory unavailable");
+    std::fs::create_dir_all(&directory).map_err(|_| unavailable())?;
+    atomic_write_private(&path, rounds.to_string().as_bytes()).map_err(|_| unavailable())?;
+    Ok(rounds)
+}
+
+/// The families this call excludes: the writers' and any the caller names.
+pub(crate) fn excluded_families(args: &Args) -> Vec<String> {
+    args.get("writer_families")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect()
+}
+
+/// A finished seat of an excluded family neither counts nor breaks the join. Its dissent stays.
+fn left_out(record: &Value, excluded: &[String]) -> bool {
+    let family_excluded = record["chosen_leg"]["id"]
+        .as_str()
+        .and_then(required_review_leg)
+        .is_some_and(|leg| excluded.iter().any(|family| leg.matches_family(family)));
+    family_excluded && crate::runs::terminal(record) && {
+        let answer = pg_worker_core::review_text::record_answer(record).unwrap_or_default();
+        seat_decision(record, &answer).map(AnswerDecision::verdict)
+            != Some(SeatVerdict::RequestChanges)
+    }
+}
+
+/// The saved attempts this dispatch reads, in the order they were made.
+pub(super) fn readable(state: &Path, attempts: &[Attempt], excluded: &[String]) -> Vec<Attempt> {
+    attempts
+        .iter()
+        .filter(|attempt| {
+            listed(state, &attempt.id).is_none_or(|record| !left_out(&record, excluded))
+        })
+        .cloned()
+        .collect()
 }
 
 /// Name the attempt state one family slot keeps for a review.
@@ -86,6 +154,7 @@ pub(crate) fn list_saved(
     review: &str,
     manifest: &ReviewManifest,
     seats: &mut Vec<Value>,
+    excluded: &[String],
 ) -> Result<(), ToolError> {
     let directory = state.join("review-parts");
     for leg in REQUIRED_LEGS {
@@ -106,6 +175,7 @@ pub(crate) fn list_saved(
             }
         }
     }
+    seats.retain(|seat| !left_out(seat, excluded));
     Ok(())
 }
 
@@ -238,115 +308,5 @@ pub(super) fn next_leg<'a>(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use pg_worker_core::review_split::{plan_review_parts, MeasuredPatch};
-
-    /// A second call of one review gives up while the first holds it. Another review runs.
-    #[test]
-    fn a_held_review_refuses_a_second_dispatch_and_frees_on_drop() {
-        let state = tempfile::tempdir().unwrap();
-        let lock = |review| lock_review(state.path(), review, false, Duration::from_millis(50));
-        let held = lock("one").unwrap_or_else(|_| panic!("free review"));
-        let Err(refused) = lock("one") else {
-            panic!("a held review was locked twice");
-        };
-        assert_eq!(
-            refused.into_error_data().message,
-            "another dispatch of this review is running"
-        );
-        assert!(lock("two").is_ok());
-        drop(held);
-        assert!(lock("one").is_ok());
-    }
-
-    #[test]
-    fn fixround_missing_part_verdict_advances_to_the_next_eligible_leg() {
-        let state = tempfile::tempdir().unwrap();
-        let limits = ReviewLimits::from_policy(&Value::Null, &Value::Null);
-        let files = [MeasuredPatch {
-            paths: vec!["sample.rs".into()],
-            bytes: b"@@ -0,0 +1 @@\n+fixture\n".to_vec(),
-            item: None,
-            generated: false,
-            omitted: false,
-        }];
-        let scopes = ScopePlan {
-            plan: plan_review_parts(
-                &"a".repeat(40),
-                &"b".repeat(40),
-                &files,
-                limits,
-                &Value::Null,
-                "",
-                false,
-                false,
-            )
-            .unwrap(),
-            limits,
-            policy: Value::Null,
-            inline: true,
-            reused: vec![],
-            covered: Default::default(),
-            spare: false,
-        };
-        let first = json!({"id":"mimo-v2.6-pro"});
-        let next = json!({"id":"next"});
-        let route = json!({"legs":[{"id":"earlier"},first,next]});
-        let mut latest = json!({"status":"completed","exit_code":0,
-            "stdout_tail":"VERDICT:", "attempts":[{"leg":first}]});
-        assert_eq!(
-            next_leg(
-                state.path(),
-                &route,
-                &first,
-                Some(&latest),
-                &scopes,
-                0,
-                true
-            ),
-            Some(&next)
-        );
-        assert!(next_leg(
-            state.path(),
-            &route,
-            &first,
-            Some(&latest),
-            &scopes,
-            0,
-            false
-        )
-        .is_none());
-        latest["stdout_tail"] = json!("VERDICT: PASS\n");
-        assert_eq!(
-            next_leg(
-                state.path(),
-                &route,
-                &first,
-                Some(&latest),
-                &scopes,
-                0,
-                true
-            ),
-            Some(&first)
-        );
-    }
-
-    /// A part dispatcher never queues inside admission. Pinned routes also bound unlisted legs.
-    #[test]
-    fn seat_policy_bounds_unlisted_pinned_legs_and_disables_queue_wait() {
-        let route = json!({
-            "legs":[{"id":"configured"},{"id":"unlisted"}],
-            "seat_admission":{"legs":{"configured":3},"queue_wait_seconds":45,"poll_seconds":2}
-        });
-
-        assert_eq!(
-            seat_policy(&route, true),
-            json!({"legs":{"configured":3,"unlisted":1},"queue_wait_seconds":0,"poll_seconds":2})
-        );
-        assert_eq!(
-            seat_policy(&route, false),
-            json!({"legs":{"configured":3},"queue_wait_seconds":0,"poll_seconds":2})
-        );
-    }
-}
+#[path = "review_part_attempt_tests.rs"]
+mod tests;

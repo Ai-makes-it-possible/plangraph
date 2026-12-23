@@ -26,5 +26,15 @@ pub const CASES: &[(&str, bool)] = &[
     ("MED: see client/server handling", false),
     ("HIGH and/or nothing here", false),
     ("HIGH priority note: see src/lib.rs:8 here", false),
+    ("HIGH priority note: see src/lib.rs:8", false),
+    (
+        "HIGH Correctness: reader notes/caller.rs:19 stale caller",
+        true,
+    ),
+    (
+        "FINDING: MED docs/Review: notes/file.md:8 - a path with a colon",
+        true,
+    ),
+    ("FINDING: HIGH docs: draft/foo.rs:8 - stale caller", true),
     ("LOW src/lib.rs:8 - wording", false),
 ];

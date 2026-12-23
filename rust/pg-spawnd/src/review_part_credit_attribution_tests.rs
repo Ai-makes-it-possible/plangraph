@@ -211,6 +211,8 @@ fn scopes_keep_rescued_positive_and_exact_negative_independent() {
         path: "a.rs".into(),
         line: 1,
         description: "x".repeat(pg_worker_core::review_split::MAX_PART_FINDING_DESCRIPTION + 1),
+        end: 1,
+        also: Vec::new(),
     };
     let key = BTreeSet::from(["demo:A".into()]);
     votes[4].findings = vec![(large.clone(), key.clone())];

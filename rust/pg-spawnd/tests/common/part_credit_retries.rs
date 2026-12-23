@@ -1,5 +1,5 @@
-//! Repeats of one split review: from other checkouts, and after its block.
-use super::fixture::{Review, ITEMS, PRIMARY, SPARE};
+//! Repeats of one split review from other checkouts.
+use super::fixture::{Review, ITEMS, PRIMARY};
 use serde_json::Value;
 use std::{
     thread,
@@ -48,33 +48,4 @@ fn a_repeat_from_another_checkout_joins_the_same_review() {
     assert_eq!(third["verdict"], "REQUEST_CHANGES", "{third}");
     assert_eq!(sorted_attempts(&review), slots, "{third}");
     assert_eq!(blocked_item(&review).len(), 1, "{:?}", review.requests());
-}
-
-#[test]
-fn a_later_finding_reaches_the_keeper_beside_the_block() {
-    let mut review = Review::start();
-    review.dispatch(false, 2);
-    assert!(!review.running(SPARE).is_empty(), "no spare started");
-    review.release(PRIMARY, "finding");
-    review.wait_ended(PRIMARY);
-    let blocked = review.dispatch(false, 2);
-    assert_eq!(blocked["verdict"], "REQUEST_CHANGES", "{blocked}");
-    let block = blocked_item(&review);
-    assert_eq!(block.len(), 1, "{blocked}");
-    review.release(SPARE, "finding");
-    review.wait_ended(SPARE);
-    let joined = review.dispatch(false, 60);
-    assert_eq!(joined["verdict"], "REQUEST_CHANGES", "{joined}");
-    let sent = blocked_item(&review);
-    assert_eq!(sent.len(), 2, "{joined}");
-    assert_eq!(sent[0], block[0], "{joined}");
-    let rows = sent[1]["families"].as_array().unwrap();
-    let spare = rows
-        .iter()
-        .find(|row| row["family"] == "deepseek")
-        .unwrap_or_else(|| panic!("no spare row: {sent:?}"));
-    assert_eq!(spare["findings"][0]["description"], "spare dissent");
-    assert!(rows.contains(&block[0]["families"][0]), "{sent:?}");
-    review.dispatch(false, 60);
-    assert_eq!(blocked_item(&review).len(), 2, "{:?}", review.requests());
 }

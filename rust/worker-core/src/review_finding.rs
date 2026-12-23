@@ -13,6 +13,12 @@ pub struct Finding {
     pub path: String,
     pub line: u64,
     pub description: String,
+    /// Last cited line; `line` when the citation names one line.
+    #[serde(skip)]
+    pub end: u64,
+    /// Longer readings of the cited path, when a `: ` stands before `path`.
+    #[serde(skip)]
+    pub also: Vec<String>,
 }
 
 /// What one answer line reports.
@@ -39,42 +45,26 @@ impl Reported {
 
 const DASHES: [char; 4] = ['-', '\u{2013}', '\u{2014}', '|'];
 
-/// The text after a leading `FINDING` word, in a plain, list or emphasised line.
-fn marked_text(line: &str) -> Option<&str> {
-    let lead = |text: &'_ str| -> usize {
-        text.len()
-            - text
-                .trim_start_matches(|c: char| c.is_whitespace() || "#-*_[(".contains(c))
-                .len()
-    };
-    let text = &line[lead(line)..];
-    let digits = text.trim_start_matches(|c: char| c.is_ascii_digit());
-    let text = match digits.strip_prefix(['.', ')']) {
-        Some(item) if digits.len() < text.len() => &item[lead(item)..],
-        _ => text,
-    };
-    let tail = text.strip_prefix("FINDING")?;
-    (!tail.starts_with(char::is_alphanumeric)).then(|| {
-        tail.trim_start_matches(|c: char| {
-            c.is_whitespace() || ":*_])".contains(c) || DASHES.contains(&c)
-        })
-    })
-}
-
 /// The severity of a line, its text without decoration, and whether `FINDING` marks it. A marked
 /// line without a known severity counts as MED.
 fn finding_payload(line: &str) -> Option<(&'static str, &str, bool)> {
-    let marked = marked_text(line);
-    let head = finding_head(marked.unwrap_or(line));
-    let severity = head.and_then(|(word, _)| match word {
-        "HIGH" => Some("HIGH"),
-        "MED" => Some("MED"),
-        "LOW" => Some("LOW"),
-        _ => None,
-    });
-    let (Some(severity), Some((word, payload))) = (severity, head) else {
-        let other = head.is_some_and(|(word, _)| matches!(word, "NEW-REQ" | "PROCESS"));
-        return marked.filter(|_| !other).map(|text| ("MED", text, true));
+    let (mut word, mut payload) = finding_head(line)?;
+    let mut text = &line[line.len() - payload.len() - word.len()..];
+    let mut marked = line[..line.len() - text.len()].contains("FINDING");
+    if word == "FINDING" {
+        // `finding_head` takes `FINDING:` itself; other markers end here.
+        text = payload.trim_start_matches(|c: char| {
+            c.is_whitespace() || ":*_])".contains(c) || DASHES.contains(&c)
+        });
+        marked = true;
+        (word, payload) = finding_head(text).unwrap_or(("", text));
+    }
+    let severity = match word {
+        "HIGH" => "HIGH",
+        "MED" => "MED",
+        "LOW" => "LOW",
+        "NEW-REQ" | "PROCESS" => return None,
+        _ => return marked.then_some(("MED", text, true)),
     };
     let before = &line[..line.len() - payload.len() - word.len()];
     let payload = payload.strip_prefix(':').unwrap_or(payload);
@@ -95,7 +85,7 @@ fn finding_payload(line: &str) -> Option<(&'static str, &str, bool)> {
         Some(rest) if rest.starts_with(char::is_whitespace) => rest.trim_start(),
         _ => payload,
     };
-    Some((severity, payload, marked.is_some()))
+    Some((severity, payload, marked))
 }
 
 /// Where a text first names a line, as `path:8`, `#L8` or `line 8`: the offsets of the marker and
@@ -116,53 +106,59 @@ fn line_reference(text: &str) -> Option<(usize, usize)> {
         .min()
 }
 
-/// A sentence with a colon that names a place in passing, as `priority note: see a.rs:8 here`.
-/// Words stand before the path and the text runs on after the line number without punctuation.
-fn prose(payload: &str, at: usize, number: usize) -> bool {
-    let Some((_, words)) = payload[..at].rsplit_once(": ") else {
-        return false;
-    };
-    let end = payload[number..]
-        .find(char::is_whitespace)
-        .map_or(payload.len(), |length| number + length);
-    let rest = payload[end..].trim_start();
-    words
-        .split('/')
-        .next()
-        .is_some_and(|first| first.contains(char::is_whitespace))
-        && !payload[..end].ends_with([':', ','])
-        && !rest.is_empty()
-        && !rest.starts_with(DASHES)
+/// A note that only points at a place, as `priority note: see a.rs:8`: a label of several words,
+/// then `see`.
+fn prose(payload: &str, at: usize) -> bool {
+    payload[..at]
+        .rsplit_once(": ")
+        .is_some_and(|(label, words)| {
+            label.trim().contains(char::is_whitespace)
+                && words.trim_start().to_ascii_lowercase().starts_with("see ")
+        })
 }
 
-/// The line a citation starts at, from `8`, `8-12` or `8:5`.
-fn cited_line(token: &str) -> Option<u64> {
+/// The first and last line of a citation, from `8`, `8-12` or `8:5`.
+fn cited_lines(token: &str) -> Option<(u64, u64)> {
     let token = token.trim_end_matches('`');
     let digits = token
         .find(|c: char| !c.is_ascii_digit())
         .unwrap_or(token.len());
     let (line, rest) = token.split_at(digits);
-    (rest.is_empty() || rest.starts_with(['-', ':', ',']))
-        .then(|| line.parse().ok())
-        .flatten()
+    if !(rest.is_empty() || rest.starts_with(['-', ':', ','])) {
+        return None;
+    }
+    let line = line.parse().ok()?;
+    let end = rest.strip_prefix('-').and_then(|end| {
+        let digits = end.split(|c: char| !c.is_ascii_digit()).next()?;
+        digits.parse().ok()
+    });
+    Some((line, end.unwrap_or(line)))
 }
 
-/// Read one `path:line description` citation. The path is kept as written, known or not.
+/// Read one `path:line description` citation. A colon may belong to the path or end a label, so the
+/// text after each `: ` is a reading too: the shortest is `path`, the others are `also`.
 fn citation(severity: &str, payload: &str) -> Option<Finding> {
-    let (before, line, description) = payload.match_indices(':').find_map(|(offset, _)| {
-        let (number, description) = payload[offset + 1..].split_once(char::is_whitespace)?;
-        Some((&payload[..offset], cited_line(number)?, description))
-    })?;
-    // A label such as `Correctness: ` is no part of the path.
-    let path = before.rsplit_once(": ").map_or(before, |(_, path)| path);
-    let path = path.trim().trim_matches('`');
+    let (before, (line, end), description) =
+        payload.match_indices(':').find_map(|(offset, _)| {
+            let (number, description) = payload[offset + 1..].split_once(char::is_whitespace)?;
+            Some((&payload[..offset], cited_lines(number)?, description))
+        })?;
+    let mut readings: Vec<String> = std::iter::once(0)
+        .chain(before.match_indices(": ").map(|(at, _)| at + 2))
+        .map(|start| before[start..].trim().trim_matches('`'))
+        .filter(|path| valid_diff_path(path))
+        .map(str::to_owned)
+        .collect();
+    let path = readings.pop()?;
     let description = description.trim();
     let description = description.strip_prefix("- ").unwrap_or(description);
-    (line > 0 && !description.is_empty() && valid_diff_path(path)).then(|| Finding {
+    (line > 0 && !description.is_empty()).then(|| Finding {
         severity: severity.into(),
-        path: path.into(),
+        path,
         line,
         description: description.into(),
+        end,
+        also: readings,
     })
 }
 
@@ -176,7 +172,7 @@ pub fn read_line(line: &str) -> Option<Reported> {
     if ["", "-", "none", "n/a", "no issues", "no findings"].contains(&nothing.as_str()) {
         return None;
     }
-    if !marked && line_reference(payload).is_none_or(|(at, number)| prose(payload, at, number)) {
+    if !marked && line_reference(payload).is_none_or(|(at, _)| prose(payload, at)) {
         return None;
     }
     if let Some(finding) = citation(severity, payload) {

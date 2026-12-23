@@ -177,7 +177,7 @@ impl<'a> Transport<'a> {
         }
         let request: Request = serde_json::from_value(entry.body.clone())?;
         request.validate()?;
-        if entry.id != request.receipt_id() && entry.id != request.addition_id()? {
+        if entry.id != request.receipt_id() {
             return Err(io::Error::other(
                 "part reconciliation queue identity mismatch",
             ));

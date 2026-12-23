@@ -35,6 +35,7 @@ fn fixture_scopes() -> crate::review_part_scope::ScopePlan {
         reused: vec![],
         covered: Default::default(),
         spare: false,
+        rounds: Value::Null,
     }
 }
 use serde_json::json;

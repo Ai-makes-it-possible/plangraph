@@ -55,6 +55,16 @@ struct Vote {
     delivery_digest: String,
 }
 
+impl Admission {
+    /// The epoch and round bound for each item.
+    pub(crate) fn rounds(&self) -> Value {
+        let bound = self.bindings.values();
+        json!(bound
+            .map(|binding| (&binding.key, [binding.epoch, binding.round]))
+            .collect::<BTreeMap<_, _>>())
+    }
+}
+
 /// Capture the original Keeper bindings before any active assignment starts.
 pub(crate) fn admit(
     args: &Args,
