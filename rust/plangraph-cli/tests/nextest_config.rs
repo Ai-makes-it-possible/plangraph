@@ -27,9 +27,11 @@ fn predicates(config: &str) -> (usize, Vec<String>) {
     let mut found = Vec::new();
     filters(&table, &mut found);
     let call = regex::Regex::new(r"([A-Za-z_]+)\s*\(").unwrap();
-    // The argument of `test` is a `/regex/` or a text up to the first bracket without a backslash: no calls in it.
-    let matcher =
-        regex::Regex::new(r"\btest\s*\((?:\s*/(?:\\.|[^/\\])*/\s*|(?:\\.|[^\\)])*)\)").unwrap();
+    // The argument of `test` is a closed `/regex/` or a text up to the first bracket without a backslash.
+    let matcher = regex::Regex::new(
+        r"\btest\s*\((?:\s*/(?:\\.|[^/\\])*/\s*|\s*(?:\\.|[^\\)/\s])(?:\\.|[^\\)])*)\)",
+    )
+    .unwrap();
     let mut others = Vec::new();
     for filter in &found {
         let text = matcher.replace_all(filter, "test()");
@@ -62,7 +64,10 @@ fn a_filter_for_a_package_or_binary_is_refused() {
         );
         assert_eq!(predicates(&config), (1, vec![predicate.to_owned()]));
     }
-    assert_eq!(predicates("default-filter = 'test(=a'").1, ["unbalanced"]);
+    for open in ["test(=a", "test(/()"] {
+        let config = format!("default-filter = '{open}'");
+        assert_eq!(predicates(&config).1, ["unbalanced"], "{open}");
+    }
     assert_eq!(
         predicates("default-filter = 'test(=a)) | (test(=b)'").1,
         ["unbalanced"]
