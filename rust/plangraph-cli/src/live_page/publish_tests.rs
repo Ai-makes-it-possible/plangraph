@@ -192,13 +192,22 @@ fn publish_refuses_symlinked_library_directory_asset_and_page() {
 #[path = "deploy_nginx_tests.rs"]
 mod deploy_nginx;
 
+/// The simple form of the deploy files, and the one way these tests read them.
+#[path = "deploy_form_tests.rs"]
+mod deploy_form;
+use deploy_form::{scan, simple_form};
+
 /// Check the shipped render units, their examples and the deploy guide.
 #[path = "deploy_units_tests.rs"]
 mod deploy_units;
 
-const PLAN_NGINX: &str = include_str!("../../../../deploy/nginx/plan-page.conf.example");
 const LOGIN: &str = r#"auth_basic "plangraph";"#;
 const QUOTES: [char; 2] = ['"', '\''];
+
+/// The shipped nginx example.
+fn plan_nginx() -> &'static str {
+    simple_form("nginx/plan-page.conf.example")
+}
 
 /// One `location`: its header, its own directives and whether it opens a block inside.
 #[derive(Default)]
@@ -218,32 +227,12 @@ impl Location {
     }
 }
 
-/// A line without its comment: a `#` where a word would start, outside quotes.
-fn uncommented(line: &str) -> &str {
-    let (mut quote, mut escaped, mut starts) = (None, false, true);
-    for (at, c) in line.char_indices() {
-        if escaped || c == '\\' {
-            (escaped, starts) = (!escaped, false);
-            continue;
-        }
-        if let Some(open) = quote {
-            quote = (c != open).then_some(open);
-        } else if starts && c == '#' {
-            return &line[..at];
-        } else if starts && QUOTES.contains(&c) {
-            quote = Some(c);
-        }
-        starts = quote.is_none() && (c.is_whitespace() || ";{}".contains(c));
-    }
-    line
-}
-
 /// The configuration without comments, its words one space apart.
 fn nginx_code(config: &str) -> String {
     config
         .lines()
         .map(|line| {
-            let words: Vec<_> = uncommented(line).split_whitespace().collect();
+            let words: Vec<_> = scan(line, true).0.split_whitespace().collect();
             words.join(" ") + "\n"
         })
         .collect()
@@ -336,8 +325,8 @@ fn login_faults(config: &str) -> Vec<String> {
 /// The nginx example asks for the login in every location that is not a bare redirect.
 #[test]
 fn every_served_plan_location_requires_a_login() {
-    assert_eq!(login_faults(PLAN_NGINX), Vec::<String>::new());
-    let served = plan_locations(PLAN_NGINX)
+    assert_eq!(login_faults(plan_nginx()), Vec::<String>::new());
+    let served = plan_locations(plan_nginx())
         .iter()
         .filter(|location| !location.only_redirects())
         .count();
@@ -348,8 +337,8 @@ fn every_served_plan_location_requires_a_login() {
 #[test]
 fn the_login_check_refuses_every_way_round_the_login() {
     let added = |line: &str| {
-        assert!(PLAN_NGINX.contains("location / {"));
-        PLAN_NGINX.replacen("location / {", &format!("location / {{\n    {line}"), 1)
+        assert!(plan_nginx().contains("location / {"));
+        plan_nginx().replacen("location / {", &format!("location / {{\n    {line}"), 1)
     };
     let mut edits: Vec<String> = [
         "auth_basic off;",
@@ -370,10 +359,13 @@ fn the_login_check_refuses_every_way_round_the_login() {
     ]
     .map(added)
     .into();
-    let logins: Vec<_> = PLAN_NGINX.match_indices(LOGIN).map(|(at, _)| at).collect();
+    let logins: Vec<_> = plan_nginx()
+        .match_indices(LOGIN)
+        .map(|(at, _)| at)
+        .collect();
     assert_eq!(logins.len(), 4);
     for at in logins {
-        let mut without = PLAN_NGINX.to_string();
+        let mut without = plan_nginx().to_string();
         without.replace_range(at..at + LOGIN.len(), "");
         edits.push(without);
     }
@@ -381,7 +373,7 @@ fn the_login_check_refuses_every_way_round_the_login() {
         "location /open/ { alias /srv/plan/; }",
         "location /open/ { return 301 /; if ($arg_x) { root /srv; } }",
     ] {
-        edits.push(format!("{PLAN_NGINX}\n{location}\n"));
+        edits.push(format!("{}\n{location}\n", plan_nginx()));
     }
     for edit in edits {
         assert!(!login_faults(&edit).is_empty(), "accepted:\n{edit}");
@@ -391,7 +383,7 @@ fn the_login_check_refuses_every_way_round_the_login() {
 /// A trailing comment and wider spacing leave the login as it is.
 #[test]
 fn a_trailing_comment_or_wider_spacing_keeps_the_login() {
-    let edit = PLAN_NGINX
+    let edit = plan_nginx()
         .replace(LOGIN, "auth_basic   \"plangraph\";  # the site's login")
         .replace("satisfy all;", "satisfy  all; # never `auth_basic off;`");
     assert_eq!(login_faults(&edit), Vec::<String>::new());

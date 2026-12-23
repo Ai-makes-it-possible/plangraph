@@ -1,4 +1,4 @@
-use super::{plan_locations, PLAN_NGINX};
+use super::{plan_locations, plan_nginx};
 use regex::{Captures, Regex};
 use std::{
     ffi::OsStr,
@@ -43,20 +43,22 @@ impl Drop for Nginx {
 /// Jumps into `@old`, which no request can name.
 const PROBE: &str = "/probe-old";
 
+/// The example with its served folder and password file moved below `root`.
+fn rewritten(example: &str, root: &str) -> String {
+    // Quoted, because the scratch folder has a space in its path; an argument keeps quotes it has.
+    let bare = Regex::new(r"\s(/srv/plan|/etc/nginx/plan-page\.htpasswd)[^\s;]*").unwrap();
+    bare.replace_all(example, |path: &Captures| {
+        format!(" \"{}\"", path[0].trim_start())
+    })
+    .replace("/srv/plan", &format!("{root}/plan"))
+    .replace("/etc/nginx/plan-page.htpasswd", &format!("{root}/htpasswd"))
+}
+
 impl Nginx {
     /// Start the example in a server that is open to all, so each location must close itself.
     fn start(dir: &Path) -> Self {
         let root = dir.display();
-        // Quoted, because the scratch folder may have spaces in its path.
-        let shipped = Regex::new(r"(/srv/plan|/etc/nginx/plan-page\.htpasswd)([^\s;]*)").unwrap();
-        let example = shipped.replace_all(PLAN_NGINX, |path: &Captures| {
-            let own = if &path[1] == "/srv/plan" {
-                "plan"
-            } else {
-                "htpasswd"
-            };
-            format!("\"{root}/{own}{}\"", &path[2])
-        });
+        let example = rewritten(plan_nginx(), &root.to_string());
         let temp: String = ["client_body", "proxy", "fastcgi", "uwsgi", "scgi"]
             .map(|name| format!("{name}_temp_path \"{root}/{name}\";\n"))
             .concat();
@@ -197,7 +199,7 @@ fn ask_every_location(nginx: &Nginx, release: bool) {
 /// Every location of the shipped example, asked over HTTP before and after the first release.
 #[test]
 fn a_real_nginx_asks_for_the_login_in_every_location_of_the_example() {
-    let listed: Vec<_> = plan_locations(PLAN_NGINX)
+    let listed: Vec<_> = plan_locations(plan_nginx())
         .into_iter()
         .map(|location| location.header)
         .collect();
@@ -213,7 +215,11 @@ fn a_real_nginx_asks_for_the_login_in_every_location_of_the_example() {
         writeln!(std::io::stderr(), "{line}").unwrap();
         return;
     }
-    let dir = tempfile::tempdir().unwrap();
+    // The space makes every unquoted path in the configuration fail.
+    let dir = tempfile::Builder::new()
+        .prefix("plan page ")
+        .tempdir()
+        .unwrap();
     let write = |path: &str, text: &str| {
         let file = dir.path().join("plan").join(path);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -239,4 +245,16 @@ fn a_missing_nginx_fails_only_on_a_github_hosted_runner() {
     }
     assert!(std::panic::catch_unwind(|| missing(absent, on("github-hosted"))).is_err());
     assert_eq!(missing("true", on("github-hosted")), None);
+}
+
+/// Quotes are put around a bare path only: nginx cannot read a doubled pair.
+#[test]
+fn a_rewritten_path_is_quoted_once() {
+    let example = "root \"/srv/plan/a\";\nalias '/srv/plan/b/';\nroot /srv/plan;\n";
+    let expected = "root \"/t t/plan/a\";\nalias '/t t/plan/b/';\nroot \"/t t/plan\";\n";
+    assert_eq!(rewritten(example, "/t t"), expected);
+    // The user file is moved and quoted in the same way.
+    let shipped = "f /etc/nginx/plan-page.htpasswd;";
+    let moved = ["/t t", "htpasswd"].join("/");
+    assert_eq!(rewritten(shipped, "/t t"), format!("f \"{moved}\";"));
 }

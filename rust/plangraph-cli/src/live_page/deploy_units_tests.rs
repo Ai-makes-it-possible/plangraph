@@ -1,19 +1,17 @@
 //! Text checks of the shipped `plangraph-render` units; see `deploy/README.md`, "Live page".
+use super::simple_form;
 use regex::Regex;
 use std::collections::BTreeMap;
 
-const SERVICE: &str = include_str!("../../../../deploy/systemd/plangraph-render.service");
-const TIMER: &str = include_str!("../../../../deploy/systemd/plangraph-render.timer");
-const KG: &str =
-    include_str!("../../../../deploy/systemd/plangraph-render.service.d/kg.conf.example");
-const LIVE_TREE: &str =
-    include_str!("../../../../deploy/systemd/plangraph-render.service.d/live-tree.conf.example");
-const ENV_EXAMPLE: &str = include_str!("../../../../deploy/systemd/render.env.example");
-const UNITS: [(&str, &str); 4] = [
-    ("plangraph-render.service", SERVICE),
-    ("plangraph-render.timer", TIMER),
-    ("kg.conf.example", KG),
-    ("live-tree.conf.example", LIVE_TREE),
+const SERVICE: &str = "systemd/plangraph-render.service";
+const TIMER: &str = "systemd/plangraph-render.timer";
+const LIVE_TREE: &str = "systemd/plangraph-render.service.d/live-tree.conf.example";
+const ENV_EXAMPLE: &str = "systemd/render.env.example";
+const UNITS: [&str; 4] = [
+    SERVICE,
+    TIMER,
+    "systemd/plangraph-render.service.d/kg.conf.example",
+    LIVE_TREE,
 ];
 /// The keys whose values name paths or environment variables.
 const PATH_KEYS: [&str; 5] = [
@@ -24,40 +22,25 @@ const PATH_KEYS: [&str; 5] = [
     "ExecStopPost",
 ];
 
-/// The lines as systemd reads them: comment lines dropped, continued lines joined.
-fn lines(text: &str) -> Vec<String> {
+/// Every `(section, key, value)` of a unit file, in file order.
+fn entries(unit: &str) -> Vec<(&str, &str, &str)> {
+    let mut section = "";
     let mut found = Vec::new();
-    let mut open = String::new();
-    for line in text.lines().map(str::trim) {
+    for line in unit.lines().map(str::trim) {
         if line.starts_with(['#', ';']) {
             continue;
         }
-        if let Some(head) = line.strip_suffix('\\') {
-            open = open + head + " ";
-        } else {
-            found.push(std::mem::take(&mut open) + line);
-        }
-    }
-    found.push(open);
-    found
-}
-
-/// Every `(section, key, value)` of a unit file, in file order.
-fn entries(unit: &str) -> Vec<(String, String, String)> {
-    let mut section = String::new();
-    let mut found = Vec::new();
-    for line in lines(unit) {
         if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
-            section = name.into();
+            section = name;
         } else if let Some((key, value)) = line.split_once('=') {
-            found.push((section.clone(), key.trim().into(), value.trim().into()));
+            found.push((section, key.trim(), value.trim()));
         }
     }
     found
 }
 
 /// All values of one key; systemd adds them up, so a count matters.
-fn values(unit: &str, section: &str, key: &str) -> Vec<String> {
+fn values<'a>(unit: &'a str, section: &str, key: &str) -> Vec<&'a str> {
     entries(unit)
         .into_iter()
         .filter(|entry| entry.0 == section && entry.1 == key)
@@ -67,14 +50,15 @@ fn values(unit: &str, section: &str, key: &str) -> Vec<String> {
 
 #[test]
 fn the_render_service_is_a_oneshot_that_survives_a_failed_follow_and_check() {
-    assert_eq!(values(SERVICE, "Service", "Type"), ["oneshot"]);
-    assert!(!lines(SERVICE).iter().any(|line| line == "[Install]"));
-    assert_eq!(values(SERVICE, "Service", "ExecStart").len(), 1);
+    let service = simple_form(SERVICE);
+    assert_eq!(values(service, "Service", "Type"), ["oneshot"]);
+    assert!(!service.lines().any(|line| line.trim() == "[Install]"));
+    assert_eq!(values(service, "Service", "ExecStart").len(), 1);
     // ExecStartPost is skipped when ExecStart fails: the check hook must be ExecStopPost.
-    assert_eq!(values(SERVICE, "Service", "ExecStartPost"), [""; 0]);
+    assert_eq!(values(service, "Service", "ExecStartPost"), [""; 0]);
     // The `-` keeps a failed follow from blocking the render, and a failed check from the unit.
     for hook in ["ExecStartPre", "ExecStopPost"] {
-        let found = values(SERVICE, "Service", hook);
+        let found = values(service, "Service", hook);
         assert!(
             found.len() == 1 && found[0].starts_with('-'),
             "{hook}: {found:?}"
@@ -84,17 +68,18 @@ fn the_render_service_is_a_oneshot_that_survives_a_failed_follow_and_check() {
 
 #[test]
 fn the_render_timer_ticks_every_five_minutes_from_boot() {
+    let timer = simple_form(TIMER);
     for (section, key, want) in [
         ("Timer", "OnBootSec", "2min"),
         ("Timer", "OnUnitActiveSec", "5min"),
         ("Timer", "AccuracySec", "15s"),
         ("Install", "WantedBy", "timers.target"),
     ] {
-        assert_eq!(values(TIMER, section, key), [want], "{key}");
+        assert_eq!(values(timer, section, key), [want], "{key}");
     }
     // A missed tick is worthless: the next one renders the same head.
     for key in ["OnCalendar", "Persistent"] {
-        assert_eq!(values(TIMER, "Timer", key), [""; 0], "{key}");
+        assert_eq!(values(timer, "Timer", key), [""; 0], "{key}");
     }
 }
 
@@ -112,14 +97,17 @@ fn the_shipped_render_files_name_no_host_home_or_token() {
     ]
     .map(|(what, pattern)| (what, Regex::new(pattern).unwrap()));
     let address = Regex::new(r"\b\d{1,3}(?:\.\d{1,3}){3}\b").unwrap();
-    let files = UNITS.into_iter().chain([
-        ("render.env.example", ENV_EXAMPLE),
-        ("plan-page.conf.example", super::PLAN_NGINX),
+    let read = UNITS
+        .into_iter()
+        .chain([ENV_EXAMPLE, "nginx/plan-page.conf.example"])
+        .map(|path| (path, simple_form(path)));
+    let files = read.chain([
         (
             "deploy/README.md",
             include_str!("../../../../deploy/README.md"),
         ),
         ("publish_tests.rs", include_str!("publish_tests.rs")),
+        ("deploy_form_tests.rs", include_str!("deploy_form_tests.rs")),
         (
             "deploy_nginx_tests.rs",
             include_str!("deploy_nginx_tests.rs"),
@@ -146,7 +134,7 @@ fn the_shipped_render_files_name_no_host_home_or_token() {
 fn leaks(unit: &str) -> Vec<String> {
     let mut found = Vec::new();
     for (_, key, value) in entries(unit) {
-        if !PATH_KEYS.contains(&key.as_str()) {
+        if !PATH_KEYS.contains(&key) {
             continue;
         }
         // `shlex` would end the line at a `#`, which systemd reads as part of the value.
@@ -170,36 +158,32 @@ fn leaks(unit: &str) -> Vec<String> {
 
 #[test]
 fn the_render_units_use_only_portable_paths() {
-    for (name, unit) in UNITS {
-        assert_eq!(leaks(unit), [""; 0], "{name}");
+    for name in UNITS {
+        assert_eq!(leaks(simple_form(name)), [""; 0], "{name}");
     }
 }
 
-/// A backslash continues a line, and only a line that begins with `#` or `;` is a comment.
+/// Only a line that begins with `#` or `;` is a comment; a `#` further on is part of the value.
 #[test]
-fn a_unit_is_read_as_systemd_reads_it() {
-    let unit = "[Service]\nEnvironment=A=%h/a \\\n# skipped\n  B=/etc/leak PLANGRAPH_X=1\n\
-                ExecStart=%h/bin/x # /etc/after-hash\n";
-    let expected = ["Environment /etc/leak", "ExecStart /etc/after-hash"];
-    assert_eq!(leaks(unit), expected);
-    let environment = values(unit, "Service", "Environment");
-    assert!(environment.len() == 1 && environment[0].ends_with("PLANGRAPH_X=1"));
+fn a_hash_inside_a_value_hides_no_path() {
+    let unit = "[Service]\n# /etc/comment\nExecStart=%h/bin/x # /etc/after-hash\n";
+    assert_eq!(leaks(unit), ["ExecStart /etc/after-hash"]);
 }
 
 #[test]
 fn every_variable_of_the_render_units_is_in_the_env_example() {
     let documented = Regex::new(r"(?m)^\s*#?\s*(PLANGRAPH_[A-Z0-9_]+)\s*=").unwrap();
     let documented: Vec<_> = documented
-        .captures_iter(ENV_EXAMPLE)
+        .captures_iter(simple_form(ENV_EXAMPLE))
         .map(|found| found.get(1).unwrap().as_str())
         .collect();
     let used = Regex::new(r"PLANGRAPH_[A-Z0-9_]+").unwrap();
-    for (name, unit) in UNITS {
-        for (_, key, value) in entries(unit) {
-            if !PATH_KEYS.contains(&key.as_str()) {
+    for name in UNITS {
+        for (_, key, value) in entries(simple_form(name)) {
+            if !PATH_KEYS.contains(&key) {
                 continue;
             }
-            for found in used.find_iter(&value) {
+            for found in used.find_iter(value) {
                 let variable = found.as_str();
                 assert!(documented.contains(&variable), "{name} uses {variable}");
             }
@@ -210,15 +194,13 @@ fn every_variable_of_the_render_units_is_in_the_env_example() {
 /// The drop-in and the env example keep the gate state outside the web-served output.
 #[test]
 fn the_render_state_path_is_outside_the_output_folder() {
-    let assignments = values(LIVE_TREE, "Service", "Environment");
-    let example = lines(ENV_EXAMPLE);
-    let drop_in: BTreeMap<_, _> = assignments
-        .iter()
+    let drop_in: BTreeMap<_, _> = values(simple_form(LIVE_TREE), "Service", "Environment")
+        .into_iter()
         .filter_map(|assignment| assignment.split_once('='))
         .collect();
-    let env: BTreeMap<_, _> = example
-        .iter()
-        .filter_map(|line| line.split_once('='))
+    let env: BTreeMap<_, _> = simple_form(ENV_EXAMPLE)
+        .lines()
+        .filter_map(|line| line.trim().split_once('='))
         .collect();
     for (name, set) in [
         ("live-tree.conf.example", drop_in),
