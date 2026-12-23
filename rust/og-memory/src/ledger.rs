@@ -22,6 +22,10 @@ pub(super) fn reason(error: &Error) -> Error {
             commit: commit.clone(),
             cause: Box::new(reason(cause)),
         },
+        Error::UnprovenCopy { slug, copy } => Error::UnprovenCopy {
+            slug: slug.clone(),
+            copy: copy.clone(),
+        },
     }
 }
 
@@ -55,6 +59,10 @@ mod tests {
             Error::UnflaggedCopy {
                 slug: "a-rev-abcdefgh".into(),
                 cause: Box::new(Error::Conflict),
+            },
+            Error::UnprovenCopy {
+                slug: "a".into(),
+                copy: "a-rev-abcdefgh".into(),
             },
         ] {
             assert_eq!(reason(&error), error);

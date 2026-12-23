@@ -14,6 +14,8 @@ use crate::{validate, Capabilities, Envelope, Refusal};
 /// secret, which would refuse the archive and block the update.
 const MAX_SLUG: usize = 39;
 const SUFFIX_LETTERS: usize = 8;
+/// A revision copy ends its source path with this and the slug of its original.
+const COPY_OF: &str = " revision-of:";
 
 /// The current fact `e` replaces: same project and slug, any kind, other content
 /// or provenance. An old row without the later columns (version 0) is never one.
@@ -78,26 +80,40 @@ pub(super) fn history(current: &Saved, next: &Envelope) -> Envelope {
     let mut target = current.envelope.clone();
     if target.kind == next.kind {
         target.slug = revision_slug(&current.envelope);
+        target.source.path += COPY_OF;
+        target.source.path += &current.envelope.slug;
     }
     target
 }
 
 /// A revision copy of this key that stands unflagged, left by a run that stopped
-/// before its flag. Its slug follows from its own content, so one reading shows it.
-pub(super) fn left_copy(snapshot: &Snapshot, e: &Envelope) -> Option<Envelope> {
-    snapshot
+/// before its flag. The slug computed from a record's own content only says where
+/// to look: the record is the copy only when it names this key itself.
+pub(crate) fn left_copy(snapshot: &Snapshot, e: &Envelope) -> Result<Option<Envelope>, Error> {
+    let at_computed_slug = |copy: &&Envelope| {
+        let mut original = (*copy).clone();
+        original.slug = e.slug.clone();
+        copy.project == e.project
+            && copy.slug != e.slug
+            && revision_slug(&original) == copy.slug
+            && stands(snapshot, copy)
+    };
+    let Some(found) = snapshot
         .facts
         .iter()
         .map(|f| &f.envelope)
-        .find(|copy| {
-            if copy.project != e.project || copy.slug == e.slug || !copy.slug.contains("-rev-") {
-                return false;
-            }
-            let mut original = (*copy).clone();
-            original.slug = e.slug.clone();
-            revision_slug(&original) == copy.slug && stands(snapshot, copy)
-        })
-        .cloned()
+        .find(at_computed_slug)
+    else {
+        return Ok(None);
+    };
+    let named = found.source.path.rsplit_once(COPY_OF);
+    if named.is_some_and(|(_, slug)| slug == e.slug) {
+        return Ok(Some(found.clone()));
+    }
+    Err(Error::UnprovenCopy {
+        slug: e.slug.clone(),
+        copy: found.slug.clone(),
+    })
 }
 
 /// Whether recall shows exactly `e` as current.
@@ -117,8 +133,8 @@ pub(super) enum Kept {
 
 impl<T: Transport> Memory<T> {
     /// At most one write towards `target` being flagged history before `next`,
-    /// decided on `before`. What the next step has to flag is left in `due`: a
-    /// revision copy that may stand unflagged, or a record just finished for it.
+    /// decided on `before`. A revision copy that may stand unflagged is left in
+    /// `due` for the next step.
     pub(super) fn keep(
         &mut self,
         before: &Snapshot,
@@ -137,26 +153,10 @@ impl<T: Transport> Memory<T> {
         };
         // Only a revision copy has another slug than the fact it makes room for.
         let copy_left = left && target.slug != next.slug;
-        if copy_left || matches!(step, Ok(Kept::Record)) {
+        if copy_left {
             *due = Some(target);
         }
         step
-    }
-
-    /// Before the record of `e` is written over, a receipt from an earlier release
-    /// has to name its own content. `true` after that write.
-    pub(super) fn bind_over(&mut self, before: &Snapshot, e: &Envelope) -> Result<bool, Error> {
-        let Some(over) = before.facts.iter().find(|f| {
-            !f.unfinished()
-                && f.envelope.project == e.project
-                && f.envelope.kind == e.kind
-                && f.envelope.slug == e.slug
-                && f.envelope.content != e.content
-        }) else {
-            return Ok(false);
-        };
-        self.forget_failure();
-        self.transport.bind_receipt(over, &before.graph_commit)
     }
 
     fn step(
@@ -165,8 +165,9 @@ impl<T: Transport> Memory<T> {
         target: &Envelope,
         caps: &Capabilities,
     ) -> Result<Kept, Error> {
-        // The flag is a state write with the fact's receipt: the record comes first.
-        let Some(fact) = find(before, target).filter(|f| !f.unfinished()) else {
+        // Only a missing record is written first. One that is there takes its flag
+        // as its next state write, so no stop leaves it saved and unflagged.
+        let Some(fact) = find(before, target) else {
             let validated = validate(target, caps).map_err(Error::Refused)?;
             self.write(&validated, &before.graph_commit)?;
             return Ok(Kept::Record);

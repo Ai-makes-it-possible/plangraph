@@ -56,6 +56,7 @@ fn interrupted_archive_resumes_without_duplicate_revisions() {
     // A crash after the revision copy and before its flag leaves the copy current.
     let mut copy = e.clone();
     copy.slug = super::revision_slug(&e);
+    copy.source.path += &format!(" revision-of:{}", e.slug);
     m.remember(&copy.project, &copy, &c).unwrap();
     let next = second_version(&e);
     m.remember(&next.project, &next, &c).unwrap();

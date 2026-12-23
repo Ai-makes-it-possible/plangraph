@@ -228,7 +228,8 @@ fn recall_uses_the_copy_only_during_an_outage() {
     let previous = concat!(
         "{\"version\":1,\"commit\":\"copied-position\",\"pulled_at_unix\":1}\n",
         "{\"type\":\"MemoryRecord\",\"data\":{\"project\":\"global\",\"kind\":\"Decision\",\"slug\":\"cache-case\",\"content\":\"Fixture decision\",\"version\":1,\"sourceType\":\"file\",\"sourcePath\":\"notes.md\",\"sourceHash\":\"sample\",\"actor\":\"test\",\"relationsJson\":\"[]\"}}\n",
-        "{\"type\":\"MemorySavedState\",\"data\":{\"project\":\"global\",\"kind\":\"Decision\",\"slug\":\"cache-case\",\"receiptJson\":\"{\\\"graph_commit_id\\\":\\\"receipt\\\",\\\"created_at\\\":1,\\\"graph_manifest_version\\\":1}\",\"superseded\":false}}\n",
+        "{\"type\":\"MemorySavedState\",\"data\":{\"project\":\"global\",\"kind\":\"Decision\",\"slug\":\"cache-case\",\"receiptJson\":\"{\\\"graph_commit_id\\\":\\\"receipt\\\",\\\"created_at\\\":1,\\\"graph_manifest_version\\\":1,\\\"fact_version\\\":1,",
+        "\\\"content_hash\\\":\\\"nmgippckpbpddghdmhjdgimcmkkpmlffnabmoekmiglpnicjocgllofnnpjnppjd\\\"}\",\"superseded\":false}}\n",
         "{\"baseline\":{\"snapshot_commit_id\":\"copied-position\",\"resume_cursor\":\"fixture-marker\"}}\n"
     );
     std::fs::OpenOptions::new()

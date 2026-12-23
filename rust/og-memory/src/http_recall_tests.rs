@@ -87,7 +87,7 @@ fn recall(fault: &str) -> Result<crate::io::Snapshot, Error> {
                     .unwrap()
                     .contains("MemorySavedState"));
                 json!({"project":"global","kind":"Decision","slug":"safe-choice",
-                    "receiptJson":json!({"graph_commit_id":"publication","created_at":1,"graph_manifest_version":1}).to_string(),
+                    "receiptJson":receipt_of_the_record(),
                     "superseded":false})
             };
             if index == 1 && fault == "metadata" {
@@ -145,12 +145,23 @@ fn recall(fault: &str) -> Result<crate::io::Snapshot, Error> {
     result
 }
 
+/// The stored receipt of the record the server above answers with.
+fn receipt_of_the_record() -> String {
+    let e: crate::Envelope = serde_json::from_value(json!({"version":1,"project":"global",
+        "kind":"Decision","slug":"safe-choice","content":"Use tests","actor":"worker",
+        "source":{"type":"file","path":"notes.md","hash":"local"},"relations":[]}))
+    .unwrap();
+    let commit = json!({"graph_commit_id":"publication","created_at":1,"graph_manifest_version":1});
+    crate::http::recall::bind_to(&commit.to_string(), &e)
+}
+
 #[test]
 fn recall_joins_approved_companions_at_pinned_snapshot() {
     let snapshot = recall("").unwrap();
     assert_eq!(snapshot.graph_commit, "before");
     assert_eq!(snapshot.facts.len(), 1);
     assert_eq!(snapshot.facts[0].envelope.source.path, "notes.md");
+    assert!(!snapshot.facts[0].unfinished());
     assert!(!snapshot.facts[0].superseded);
 }
 

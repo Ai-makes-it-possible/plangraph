@@ -16,8 +16,8 @@ use ledger::{BLOCKED_LIMIT, INVALID_SCOPE};
 pub use mock_transport::MockTransport;
 use readback::matching;
 pub use supersede::revision_slug;
-use supersede::{history, left_copy, stands, Kept};
-pub(crate) use supersede::{refuse_old_rows, replaced};
+use supersede::{history, stands, Kept};
+pub(crate) use supersede::{left_copy, refuse_old_rows, replaced};
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
     Refused(Refusal),
@@ -38,6 +38,12 @@ pub enum Error {
     UnflaggedCopy {
         slug: String,
         cause: Box<Error>,
+    },
+    /// The record at `copy`, where a revision copy of `slug` would stand, does not
+    /// name `slug` as its original. Nothing was flagged.
+    UnprovenCopy {
+        slug: String,
+        copy: String,
     },
     WritesDisabled,
     InvalidScope,
@@ -84,12 +90,6 @@ pub trait Transport {
     fn mark_superseded(&mut self, fact: &Saved, if_graph_commit: &str) -> Result<(), Error> {
         let _ = (fact, if_graph_commit);
         Err(Error::Unavailable)
-    }
-    /// Make a receipt stored by an earlier release name its fact's version and
-    /// content, so that a write over the record cannot take it along. Same
-    /// precondition as `commit`; `false` when there was nothing to do.
-    fn bind_receipt(&mut self, _fact: &Saved, _if_graph_commit: &str) -> Result<bool, Error> {
-        Ok(false)
     }
 }
 /// `saved` holds only current facts; `superseded` holds earlier versions for history.
@@ -284,6 +284,10 @@ impl<T: Transport> Memory<T> {
             // What this call still has to flag comes before anything is decided anew.
             let mut due = unflagged.take().filter(|c| stands(&before, c));
             let mut replacing = false;
+            // A copy left unflagged is settled before any early way out.
+            if due.is_none() {
+                due = left_copy(&before, e)?;
+            }
             if due.is_none() {
                 if let Some(why) = held(&before, e) {
                     return Ok(Err(why));
@@ -294,8 +298,7 @@ impl<T: Transport> Memory<T> {
                     return Ok(Ok((r, superseded)));
                 }
                 refuse_old_rows(&before, e).map_err(Error::Refused)?;
-                due = left_copy(&before, e)
-                    .or_else(|| replaced(&before, e).map(|current| history(&current, e)));
+                due = replaced(&before, e).map(|current| history(&current, e));
                 replacing = due.is_some();
             }
             if let Some(target) = due {
@@ -312,15 +315,6 @@ impl<T: Transport> Memory<T> {
                     }
                     Err(error) => return Err(error),
                 }
-            }
-            match self.bind_over(&before, e) {
-                Ok(false) => {}
-                Ok(true) => continue,
-                Err(Error::Conflict) => {
-                    conflicts += 1;
-                    continue;
-                }
-                Err(error) => return Err(error),
             }
             match self.write(validated, &before.graph_commit) {
                 Ok(r) => return Ok(Ok((r, superseded || replacing))),

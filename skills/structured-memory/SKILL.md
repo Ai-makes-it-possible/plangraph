@@ -108,8 +108,8 @@ Exit 1 is a transport or verification failure, exit 2 a content refusal (import,
 | `HttpUnconfigured` | Set `OG_MEMORY_BASE_URL` and `OG_MEMORY_TOKEN_FILE` in `~/.config/plangraph/og-memory.env`; never read the token. Native writers without both settings skip recall and report the missing configuration in one line. |
 | `Unknown`, `Unverified` | The write may have committed. Run the same remember again: read-back reconciles without a second write. Never edit the content to retry. |
 | `Conflict` | Three conditional attempts lost to concurrent writes; rerun later. |
-| `PartialPublication` | The record landed without its state; recall hides it. The same remember, run again later, finishes it. |
-| `UnflaggedCopy` | The copy at `slug` may show as current beside its original. Run the same remember again; if it stays, report the slug. |
+| `PartialPublication` | The record landed without its state; recall hides it, as it hides one stored by an earlier release. The same remember, run again, finishes it. |
+| `UnflaggedCopy`, `UnprovenCopy` | A copy stands unflagged. Run the same remember again, for `UnprovenCopy` the one of the key that owns `copy`; else report it. |
 | `Refused(...)`, `RefusedSecret`, `InvalidScope` | Fix what is named (kind, slug, project, `--scope`) or drop the secret-shaped text. |
 
 ## Raw graph work

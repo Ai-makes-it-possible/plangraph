@@ -4,7 +4,7 @@
 //!
 //! State files (all in the state directory, never next to the memory files):
 //! `lock` (one runner), `checkpoint.json` (input -> verified hash; advances only
-//! after a verified or duplicate outcome), `blocked.json` (retained-blocked inputs
+//! after a verified or duplicate outcome, dropped by a blocked one), `blocked.json` (retained-blocked inputs
 //! with reason and attempts), `pending.json` (first time each unsaved input was
 //! seen, for lag), `status.json` (last run) and `last-manifest.json`.
 use crate::{
@@ -126,6 +126,8 @@ impl State {
             self.pending.remove(&key);
             return;
         }
+        // A failed update may have written part of itself: the old text is read again too.
+        self.checkpoint.remove(&key);
         let attempts = match self.blocked.get(&key) {
             // Waiting for another writer uses up no retry.
             _ if entry.reason.as_deref() == Some(crate::import::WAITING) => 0,

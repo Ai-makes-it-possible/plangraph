@@ -88,12 +88,6 @@ impl Transport for Http {
         }
         self.supersede(fact, expected)
     }
-    fn bind_receipt(&mut self, fact: &Saved, expected: &str) -> Result<bool, Error> {
-        if let Some(policy) = &self.writer {
-            policy.guard(&fact.envelope)?;
-        }
-        self.bind(fact, expected)
-    }
 }
 impl Http {
     pub(super) fn read_at(&self, project: &str, commit: &str) -> Result<Snapshot, Error> {
@@ -208,25 +202,35 @@ fn old_row(row: &Value, identity: (&str, &str, &str)) -> Result<Saved, String> {
     })
 }
 
-/// Whether `receipt` names the content it was published for.
-pub(super) fn is_bound(receipt: &str) -> bool {
-    serde_json::from_str::<Value>(receipt).is_ok_and(|v| !v["content_hash"].is_null())
-}
-
-/// `receipt` naming the version and content hash of `e`.
+/// `receipt` naming the version of `e` and the hash of everything a reader sees
+/// of it; its key already holds the project and the slug.
 pub(super) fn bind_to(receipt: &str, e: &Envelope) -> String {
     let mut value: Value = serde_json::from_str(receipt).unwrap_or_default();
+    let source = [&e.source.r#type, &e.source.path, &e.source.hash];
+    let relations: Vec<_> = e
+        .relations
+        .iter()
+        .map(|r| [&r.edge, &r.target_slug])
+        .collect();
+    let seen = json!([e.kind, e.content, e.actor, source, relations]).to_string();
     value["fact_version"] = json!(e.version);
-    value["content_hash"] = json!(crate::memory_file::content_hash(e.content.as_bytes()));
+    value["content_hash"] = json!(crate::memory_file::content_hash(seen.as_bytes()));
     value.to_string()
 }
 
-/// Whether the receipt under this key is this record's. A receipt of an earlier
-/// release names no content and still counts.
-fn belongs(receipt: &str, e: &Envelope) -> bool {
-    !is_bound(receipt)
-        || serde_json::from_str::<Value>(&bind_to(receipt, e)).ok()
-            == serde_json::from_str::<Value>(receipt).ok()
+/// What a stored state says of this record. Only a receipt made for exactly this
+/// record confirms it. One of a released version names no content: it confirms
+/// nothing and its flag stands. One made for another record says nothing.
+fn confirmed((receipt, superseded): (String, bool), e: &Envelope) -> (String, bool) {
+    let stored = serde_json::from_str::<Value>(&receipt).unwrap_or_default();
+    if serde_json::from_str::<Value>(&bind_to(&receipt, e)).is_ok_and(|v| v == stored) {
+        (receipt, superseded)
+    } else {
+        (
+            String::new(),
+            superseded && stored["content_hash"].is_null(),
+        )
+    }
 }
 
 /// Reconstruct verified envelopes shared by the HTTP reader and the local copy.
@@ -283,13 +287,10 @@ pub(crate) fn decode(
         {
             return Err("invalid relations".into());
         }
-        // A record without its state is an unfinished write: it is returned without
-        // a receipt, so it is not saved and writers still see it.
+        // A record without a confirming state is an unfinished write: it is returned
+        // without a receipt, so it is not saved and writers still see it.
         let stored = state.map(stored_state).transpose()?;
-        // The receipt of other content leaves the record as unfinished as none does.
-        let (receipt, superseded) = stored
-            .filter(|(receipt, _)| belongs(receipt, &envelope))
-            .unwrap_or_default();
+        let (receipt, superseded) = stored.map(|s| confirmed(s, &envelope)).unwrap_or_default();
         facts.push(Saved {
             envelope,
             receipt: Receipt(receipt),

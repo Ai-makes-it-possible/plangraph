@@ -73,7 +73,8 @@ fn client(listener: &TcpListener) -> Http {
 }
 
 fn receipt_json() -> String {
-    json!({"graph_commit_id":"publication","created_at":1,"graph_manifest_version":1}).to_string()
+    let commit = json!({"graph_commit_id":"publication","created_at":1,"graph_manifest_version":1});
+    crate::http::recall::bind_to(&commit.to_string(), &crate::tests::fact())
 }
 fn saved() -> Saved {
     Saved {

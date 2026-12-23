@@ -24,9 +24,9 @@ fn publishes(actor: &'static str, file: (String, Vec<u8>), finished: bool) -> Ch
             "sourceHash":e.source.hash,"actor":e.actor,"relationsJson":"[]"});
         graph.put(true, row);
         if finished {
-            let receipt = json!({"graph_commit_id":graph.head(),"created_at":1,
-                "graph_manifest_version":1})
-            .to_string();
+            let commit = json!({"graph_commit_id":graph.head(),"created_at":1,
+                "graph_manifest_version":1});
+            let receipt = crate::http::recall::bind_to(&commit.to_string(), &e);
             graph.put(
                 false,
                 json!({"project":e.project,"kind":e.kind,"slug":e.slug,

@@ -2,7 +2,7 @@
 //! writer (`Memory::remember`). Every input ends verified, duplicate or
 //! retained-blocked with a reason; originals are only read, never changed.
 use crate::{
-    io::{refuse_old_rows, replaced, Error, Memory, Snapshot, Transport},
+    io::{left_copy, refuse_old_rows, replaced, Error, Memory, Snapshot, Transport},
     memory_file, validate, Capabilities, Envelope, Refusal, Source,
 };
 use serde::Serialize;
@@ -252,13 +252,20 @@ pub fn apply<T: Transport>(
                     return Entry::of(&file, &e, Status::Blocked).with_reason(reason.clone())
                 }
             };
-            if let Some(why) = held(snapshot, &e) {
-                return left(&file, &e, why);
+            let blocked = |error: Error| {
+                Entry::of(&file, &e, Status::Blocked).with_reason(format!("{error:?}"))
+            };
+            let copy = left_copy(snapshot, &e);
+            // A real write settles a left copy before it may leave the graph as it is.
+            if dry_run || matches!(copy, Ok(None)) {
+                if let Some(why) = held(snapshot, &e) {
+                    return left(&file, &e, why);
+                }
             }
             if dry_run {
-                if let Err(refusal) = refuse_old_rows(snapshot, &e) {
-                    let reason = format!("{:?}", Error::Refused(refusal));
-                    return Entry::of(&file, &e, Status::Blocked).with_reason(reason);
+                let refused = |_| refuse_old_rows(snapshot, &e).map_err(Error::Refused);
+                if let Err(error) = copy.and_then(refused) {
+                    return blocked(error);
                 }
                 return Entry {
                     supersedes: replaced(snapshot, &e).is_some(),

@@ -174,54 +174,37 @@ impl Http {
         Ok(Receipt(saved_receipt.into()))
     }
 
-    /// Conditional state write: keeps the record and its real receipt, sets the flag.
+    /// Conditional state write: keeps the record and its receipt, sets the flag.
+    /// A record without a confirmed receipt gets one in the same write, naming the
+    /// commit it was read at.
     pub(super) fn supersede(&mut self, fact: &Saved, expected: &str) -> Result<(), Error> {
-        self.set_state(fact, true, ["write-flag", "verify-flag"], expected)
-    }
-
-    /// Conditional state write that adds to a receipt the content it belongs to.
-    pub(super) fn bind(&mut self, fact: &Saved, expected: &str) -> Result<bool, Error> {
-        if recall::is_bound(&fact.receipt.0) {
-            return Ok(false);
-        }
-        let mut bound = fact.clone();
-        bound.receipt = Receipt(recall::bind_to(&fact.receipt.0, &fact.envelope));
-        let steps = ["write-state", "verify-saved"];
-        self.set_state(&bound, fact.superseded, steps, expected)?;
-        Ok(true)
-    }
-
-    /// Write `fact`'s receipt and flag as its state, and read both back.
-    fn set_state(
-        &mut self,
-        fact: &Saved,
-        superseded: bool,
-        [write, verify]: [&str; 2],
-        expected: &str,
-    ) -> Result<(), Error> {
         let e = &fact.envelope;
+        let flagged = if fact.unfinished() {
+            recall::bind_to(&unchanged_receipt(expected), e)
+        } else {
+            fact.receipt.0.clone()
+        };
         let state = self.mutate_step(
-            write,
+            "write-flag",
             &Request {
                 query: STATE,
                 params: json!({
             "project":e.project,"kind":e.kind,"slug":e.slug,
-            "receiptJson":fact.receipt.0,"superseded":superseded}),
+            "receiptJson":flagged,"superseded":true}),
             },
             expected,
         )?;
-        let (commit, _) = receipt(&state).inspect_err(|_| self.note_receipt(write, &state))?;
+        let (commit, _) =
+            receipt(&state).inspect_err(|_| self.note_receipt("write-flag", &state))?;
         let snapshot = self.read_at(&e.project, commit)?;
         match snapshot
             .facts
             .iter()
             .find(|f| f.envelope.kind == e.kind && f.envelope.slug == e.slug)
         {
-            Some(saved) if saved.superseded == superseded && saved.receipt == fact.receipt => {
-                Ok(())
-            }
+            Some(saved) if saved.superseded && saved.receipt.0 == flagged => Ok(()),
             _ => {
-                self.note(verify, "state differs");
+                self.note("verify-flag", "state differs");
                 Err(Error::Unverified)
             }
         }
