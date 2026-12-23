@@ -2,9 +2,9 @@
 #[cfg(unix)]
 pub(super) mod cursor;
 
-use super::merge_refresh::valid_ref;
+use super::{deploy_snapshot::objects::trailer_values, merge_refresh::valid_ref};
 use gix::ObjectId;
-use pg_worker_core::{done_proofs::trailer_values, host_command::capture};
+use pg_worker_core::host_command::capture;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeSet, HashSet},

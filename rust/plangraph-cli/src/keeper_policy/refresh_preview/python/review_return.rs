@@ -9,7 +9,6 @@
 use super::{
     batch::{invoke, method},
     delivery::refused,
-    part_note::{append_note, transaction, wrap},
     part_reconcile::AUDITED,
     MethodDef, Object, Python, Raw, Result,
 };
@@ -97,6 +96,99 @@ fn keep<'py>(py: &'py Python, args: &Object<'py>, note: &str) -> Result<Option<(
         &lines,
         &args.tuple_at(5)?,
     )
+}
+
+/// Replace one method of the Store class by a callback that receives the original, once.
+fn wrap(py: &Python, name: &str, callback: &'static MethodDef) -> Result<()> {
+    let store = py.module("plangraph.keeper.store")?.attr("Store")?;
+    if store
+        .attr("__dict__")?
+        .method("__contains__", &[&py.text(name)?])?
+        .truth()?
+    {
+        return Ok(());
+    }
+    let wrapper = py.scoped_callable(callback, &store.attr(name)?)?;
+    let descriptor = py.module("functools")?.attr("partialmethod")?;
+    store.set(name, &descriptor.call(&[&wrapper], &[])?)
+}
+
+/// Run `work` in one Store write transaction; `None` leaves a Python refusal set.
+fn transaction<'py>(
+    py: &'py Python,
+    store: &Object<'py>,
+    work: impl FnOnce() -> Result<Option<()>>,
+) -> Result<Option<()>> {
+    let none = py.module("builtins")?.attr("None")?;
+    let abort = py.module("builtins")?.attr("RuntimeError")?;
+    let fallback = py.arguments(&[&abort, &abort.call(&[], &[])?, &none])?;
+    let transaction = store.method("_write", &[])?;
+    let exit = transaction.attr("__exit__")?;
+    if transaction
+        .attr("__enter__")?
+        .call_preserving_error(&[], || Ok(()))?
+        .is_none()
+    {
+        return Ok(None);
+    }
+    match work() {
+        Ok(Some(())) => Ok(exit
+            .call_preserving_error(&[&none, &none, &none], || Ok(()))?
+            .map(|_| ())),
+        Ok(None) => py.unwind_error(&exit, &fallback).map(|_| None),
+        Err(error) => {
+            py.rollback(&exit, &fallback);
+            Err(error)
+        }
+    }
+}
+
+/// Append the lines that the item's note does not hold yet, guarded on its state and epoch.
+fn append_note<'py>(
+    py: &'py Python,
+    store: &Object<'py>,
+    principal: &Object<'py>,
+    item: &Value,
+    lines: &[String],
+    now: &Object<'py>,
+) -> Result<Option<()>> {
+    let existing = item["note"].as_str().unwrap_or_default().trim_end();
+    let added: Vec<&str> = lines
+        .iter()
+        .map(String::as_str)
+        .filter(|line| !existing.lines().any(|held| held == *line))
+        .collect();
+    if added.is_empty() {
+        return Ok(Some(()));
+    }
+    let note = [existing]
+        .into_iter()
+        .chain(added)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let key = item["key"].as_str().ok_or("item note without a key")?;
+    let key_object = py.text(key)?;
+    let updated: Value = store.method("_iso", &[now])?.decode_json()?;
+    let sql =
+        py.text("UPDATE items SET note=?, updated_at=? WHERE key=? AND epoch=? AND state=?")?;
+    let values = py.json(&json!([note, updated, key, item["epoch"], item["state"]]))?;
+    let cursor = store.attr("conn")?.method("execute", &[&sql, &values])?;
+    let state = py.json(&item["state"])?;
+    let epoch = py.json(&item["epoch"])?;
+    if store
+        .attr("_race_guard")?
+        .call_preserving_error(&[&cursor, &key_object, &state, &epoch], || Ok(()))?
+        .is_none()
+    {
+        return Ok(None);
+    }
+    let action = py.text("item_defined")?;
+    let change = py.json(&json!({"note":note}))?;
+    Ok(store
+        .attr("_append")?
+        .call_preserving_error(&[principal, &key_object, &action, &change, now], || Ok(()))?
+        .map(|_| ()))
 }
 
 /// What the caller saw when it decided that nobody reviews the item.

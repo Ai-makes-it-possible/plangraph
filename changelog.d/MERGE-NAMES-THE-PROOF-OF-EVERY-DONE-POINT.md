@@ -1,1 +1,0 @@
-A pull request names the proof of every done point in `done.d/<project>/<ID>.toml`. `Plan-Item` is refused for an item with a missing or unproved point (also when the trailer leaves out the project), the reviewer reads the file, and after a `Plan-Item-Part` merge the open item lists the missing points.

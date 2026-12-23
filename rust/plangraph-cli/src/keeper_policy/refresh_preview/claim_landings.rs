@@ -142,31 +142,11 @@ pub(super) fn spec_hint(commit: &Value) -> Option<String> {
     Some(format!("trailer only {}", &sha(commit)?[..8]))
 }
 
-/// Recognize specifications, changelog fragments, done-point proofs and direct docs-map fragments.
+/// Recognize specifications, changelog fragments and direct docs-map fragments.
 fn is_spec_path(path: &str) -> bool {
     path.starts_with("docs/specs/")
         || path.starts_with("changelog.d/")
-        || (path.starts_with("done.d/") && path.ends_with(".toml"))
         || path
             .strip_prefix("docs-map.d/")
             .is_some_and(|name| name.ends_with(".map") && !name.contains('/'))
-}
-
-#[cfg(test)]
-mod paperwork_tests {
-    use super::Observation;
-
-    #[test]
-    fn a_proof_file_alone_delivers_nothing() {
-        let delivered = |paths: &[&str]| {
-            let observed = Observation {
-                names: vec!["demo:A".into()],
-                subject: String::new(),
-                paths: paths.iter().map(|path| (*path).to_owned()).collect(),
-            };
-            !observed.delivery_names().is_empty()
-        };
-        assert!(!delivered(&["docs/specs/A.md", "done.d/demo/A.toml"]));
-        assert!(delivered(&["done.d/demo/A.toml", "src/a.rs"]));
-    }
 }

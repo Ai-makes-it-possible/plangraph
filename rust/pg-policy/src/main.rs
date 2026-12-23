@@ -1,7 +1,6 @@
 //! New-code language policy. All authority is read from committed revisions.
 mod changelog_docs;
 mod ci_docs_only;
-mod done_proofs;
 mod keeper_collection;
 mod known_plan_item_keys;
 mod part_entry;
@@ -53,7 +52,6 @@ fn run(args: &[String]) -> Result<Vec<String>, String> {
     )?);
     errors.extend(keeper_collection::regressions(Path::new("."), old, head)?);
     errors.extend(known_plan_item_keys::check_configured(base, head)?);
-    errors.extend(done_proofs::check(base, head)?);
     Ok(errors)
 }
 
@@ -218,10 +216,6 @@ fn main() {
         .is_some_and(|arg| arg == "--known-plan-item-keys")
     {
         known_plan_item_keys::run(&args[1..])
-    } else if args.first().is_some_and(|arg| arg == "--done-proofs") {
-        done_proofs::run(&args[1..])
-    } else if args.first().is_some_and(|arg| arg == "--done-proofs-draft") {
-        done_proofs::print_draft(&args[1..])
     } else if args.first().is_some_and(|arg| arg == "--part-entry") {
         part_entry::run(&args[1..]).map_err(|e| format!("part-entry: {e}"))
     } else if args.first().is_some_and(|arg| arg == "--class-search") {
@@ -235,16 +229,11 @@ fn main() {
         .first()
         .is_some_and(|arg| arg == "--plan-item-trailers");
     match result {
-        Ok(mut errors) => {
-            // Trailer coverage only warns; the commit gate still refuses unproved done points.
-            if advisory {
-                errors.iter().for_each(|warning| println!("{warning}"));
-                errors = done_proofs::run(&args[1..]).unwrap_or_else(|error| vec![error]);
-            }
+        Ok(errors) => {
             for error in &errors {
                 println!("{error}");
             }
-            std::process::exit(i32::from(!errors.is_empty()));
+            std::process::exit(i32::from(!advisory && !errors.is_empty()));
         }
         Err(error) => {
             println!("check-new-code-lang: {error}");

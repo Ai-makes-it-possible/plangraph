@@ -29,7 +29,6 @@ pub mod disk_pressure;
 pub mod disk_runtime;
 #[cfg(target_os = "linux")]
 pub mod disk_watermark;
-pub mod done_proofs;
 pub mod env_check;
 pub mod events;
 #[cfg(any(test, feature = "test-support"))]

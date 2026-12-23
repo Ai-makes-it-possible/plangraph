@@ -44,9 +44,6 @@ holds a full commit ID (40 or 64 hex digits), read as Keeper verifies it: `ref.s
 `ref.commit` for `commit+ci`. The `item.review` check and the `review_return` verb read it the same way. Without such a
 row the check also takes the `Closes <key>@<sha>` of the note ([items in review](host-tools.md#items-in-review)).
 
-The deployment and merged-interval checks read `Deploy`, `Plan-Item` and `Dropped-Part` trailers with the parser that
-the [done-point gate](ci-gate.md#done-point-proofs) uses.
-
 ## Next item for a heartbeat (PG-READY-OWNER, D-953)
 
 `pg ready --project P --mine --agent -n 1` (HTTP `GET /v1/ready?project=P&mine=1&agent=1&n=1`, MCP `ready` with

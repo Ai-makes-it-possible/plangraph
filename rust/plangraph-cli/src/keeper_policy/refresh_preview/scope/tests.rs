@@ -137,7 +137,6 @@ fn scoped_preview_pages_only_current_eligible_keys_and_reuses_prefetch() {
     release::exercise_host_sync_close(&py);
     release::exercise_legacy_frozen_close(&py);
     delivery::exercise_spec_only_landings(&py);
-    super::super::python::part_note::exercise_missing_points(&py);
     super::super::python::review_return::exercise_return_verb(&py);
     trace::exercise_caught_worker_trace(&py);
     super::super::writer_tests::exercise_native_control(&py);

@@ -379,63 +379,6 @@ the commit SHA, trailer name and unknown key. Locally, point
 new-code policy also runs the membership check when an inventory is configured.
 `PLANGRAPH_KEEPER_KEYS` accepts a configured list with one full key per line.
 
-### Done-point proofs
-
-A commit with `Plan-Item: <key>` claims that every point of the item's done text holds. The pull
-request carries one file per such item, `done.d/<project>/<ID>.toml` for the key `<project>:<ID>`:
-
-```toml
-item = "demo:EXAMPLE"
-
-[[point]]
-text = "By test: a bad head is refused"
-state = "proved"
-proof = "tests/check.rs::refuses_a_bad_head"
-
-[[point]]
-text = "Live: the first ten merges stay clean"
-state = "live"
-proof = "the open items after the next ten merges"
-```
-
-`pg-policy --done-proofs-draft KEY` prints the file with every point of the done text, word for
-word, marked `missing`. A point is one sentence or one part between semicolons, outside brackets
-and code spans; a full stop ends a sentence unless a lower-case letter follows. Each point is:
-
-- `proved`: the proof is `path::test_or_function`, optionally with modules or classes
-  (`path::module::test`). The head must define it; a comment, a string, a here-document or a call
-  does not count. The first qualifier may sit anywhere in the file; each further name is defined
-  directly in the one before. An `impl` is named by its type, not by its trait or bounds. A Rust
-  function needs a body, and a Python class is not a test or function.
-- `live`: the proof is the one fact to read after the rollout. Only points of the `Live:` clause
-  and the points after its start may be `live`. As at Keeper, the clause is a `Live:` that starts
-  the text, a line or a sentence (after `.`, `!`, `?` or `;`).
-- `missing`.
-
-`pg-policy --done-proofs BASE HEAD` refuses `Plan-Item` when the file is absent, a point has no
-entry or is `missing`, a proof does not hold, or an entry no longer matches the done text. Each
-refusal names the item and the point. The item then lands with `Plan-Item-Part`, which needs no
-file. The commit gate runs the same check through `--plan-item-trailers`, and so does the local
-new-code policy. Both review routes run it on every range before any seat: a refused range gets no
-review. They put the proofs of the range's items into the reviewer's question, and a split review
-names the files only.
-
-The claims are the trailers as Keeper reads them: every trailing paragraph of `Key: value` lines,
-not only the last. The check runs from any folder of the checkout. A bare `Plan-Item: <ID>` is
-refused when the ID belongs to an open item with a done text in the snapshot, or, without a
-snapshot, in a repository that holds `done.d/`: name the item `project:ID`.
-
-The done text comes from the Keeper snapshot that `PLANGRAPH_KEEPER_SNAPSHOT` names, else from
-the published `~/.local/share/plangraph/plan.snapshot.json`; no network is used. With a snapshot,
-an item that it does not hold, or that has no done text, gets a warning and no refusal, and
-closed items are not checked. Without a snapshot, as in hosted CI, the proof file is judged by
-its own points in a repository that holds `done.d/`; the done text is not compared there, and a
-warning says so. A repository without `done.d/` only gets the warning. Only commits dated from
-2026-12-25 UTC are checked (`REQUIRED_SINCE` in `rust/worker-core/src/done_proofs.rs`).
-
-A proof file is paperwork: a commit that changes only specifications, changelog fragments, proof
-files and docs-map files delivers no item ([merge hints](keeper-delivery-evidence.md#merge-hints)).
-
 ## Job display names and redundancy audit
 
 Job ids in `tests.yml` stay fixed (`needs`, `tools/ci_select.py` outputs and `tools/dell_ci_jobs.py` use them). The `name:` of each job is what a pull request lists and what the check-run API reports; `ci-gate` keeps its name because branch protection uses that context. `tests/test_ci_job_names.py` fails when a job has no display name, two jobs share one, or `tools/merge_batch_land.py` (`JOB_DISPLAY`, `SHARD_DISPLAY`) disagrees with the workflow. Shard numbers in the names count from 1.

@@ -477,30 +477,6 @@ pub(crate) fn execute_counted(
     with_review_range(args, |range| execute_range(args, range, true, reserve))
 }
 
-/// The `--focus` text, followed by the done-point proofs of the reviewed range; an error when the
-/// done-point gate refuses the range, so no seat can pass it.
-fn focus_with_proofs(
-    args: &ReviewArgs,
-    resolved: &ResolvedRange,
-    embed: bool,
-) -> Result<Option<String>, String> {
-    let mut focus = match &args.focus {
-        Some(path) => fs::read_to_string(path)
-            .map_err(|e| format!("failed to read --focus {}: {e}", path.display()))?,
-        None => String::new(),
-    };
-    let proofs = pg_worker_core::done_proofs::review_section(
-        &resolved.repo_root,
-        &resolved.base_sha,
-        &resolved.head_sha,
-        embed,
-    )?;
-    if !proofs.is_empty() {
-        focus = format!("{focus}\n\n{proofs}");
-    }
-    Ok((!focus.is_empty()).then_some(focus))
-}
-
 /// Route and evaluate seats against the resolved range.
 fn execute_range(
     args: &ReviewArgs,
@@ -519,15 +495,22 @@ fn execute_range(
         .collect::<std::collections::BTreeSet<_>>()
         .into_iter()
         .collect();
-    let split = counted
+    let focus_text = if let Some(path) = &args.focus {
+        Some(
+            fs::read_to_string(path)
+                .map_err(|e| format!("failed to read --focus {}: {e}", path.display()))?,
+        )
+    } else {
+        None
+    };
+
+    if counted
         || pg_worker_core::review_split::needs_review_parts(
             &resolved.repo_root,
             &resolved.base_sha,
             &resolved.head_sha,
-        )?;
-    let focus_text = focus_with_proofs(args, resolved, !split)?;
-
-    if split {
+        )?
+    {
         let card = make_card(
             &resolved.repo_root,
             &resolved.base_sha,

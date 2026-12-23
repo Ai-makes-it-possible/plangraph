@@ -11,7 +11,6 @@ mod frozen_apply;
 #[cfg(test)]
 pub(super) mod frozen_apply_tests;
 pub(super) mod named_close;
-pub(super) mod part_note;
 mod part_reconcile;
 mod reconcile;
 #[cfg(test)]
