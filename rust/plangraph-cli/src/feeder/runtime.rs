@@ -94,6 +94,7 @@ fn decide(
         now,
         off,
         o.local_quota,
+        sources::mounted_sample,
     )?;
     let (mut facts, stale_quota) = match outcome {
         sources::FactsOutcome::Ready(facts) => (facts, None),

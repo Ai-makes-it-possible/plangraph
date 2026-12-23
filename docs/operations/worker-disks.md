@@ -211,6 +211,26 @@ supervisor lock defers the run. TERM gets a shared five-second grace period.
 A surviving member gets KILL only after the group and ownership are checked
 again. The pass has a 30-second budget.
 
+The same pass also looks after the folders of leg probes, the direct folders
+`plangraph-leg-probe-*` of its temporary folder (`TMPDIR`, normally `/tmp`) that
+belong to its user. A process group is an orphan of a probe only when every
+member works inside that folder, started within the minimum age after the folder
+was made, is older than the minimum age, and was adopted by init or the user's
+service manager. A live launcher, a terminal session, a service's own control
+group, a protected path of any member or a run record that still owns the folder
+keeps the group. Orphans are stopped like other candidates, also a detached one
+whose probe folder is already gone.
+A probe folder is removed once it is older than the minimum age, no live process
+works in it or names it, and no run that still owns it points there. The removal
+is refused when a process holds a file under it, when it holds a mount, a
+protected project or a repository of one, or when anything in the folder changed
+since the pass listed it (inode, size or change time, so a kept old time counts). A report names the same refusal instead of
+`would-remove`. The rows
+carry `probe_folder` with `would-remove`, `removed`, `protected` and its reason,
+or `removal-error`. Probe cleanup runs under the same two settings as the rest of
+the pass: roots enable it and `PG_ENDED_RUN_PROCESS_APPLY=1` allows signals and
+removal.
+
 For one supervised tick, the operator may put boot-scoped legacy orphan
 evidence in the private service environment as `PG_ENDED_RUN_PROCESS_ORPHANS`.
 Each JSON array entry has `boot`, `pid`, `start_ticks` and, for `tail` pipelines,
