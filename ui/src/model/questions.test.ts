@@ -30,16 +30,18 @@ const keys = (items: object[]) => list(items).map((q) => q.item.id)
 
 describe("T1: the questions", () => {
   test("waiting items that are not done, not cancelled and no decision", () => {
-    const listed = keys([
+    const found = sections(list([
       item("Q", "open", ready),
-      item("LANE", "claimed", { waits_on_operator: true }),
-      item("TASK", "in_review", { waits_on_operator: true, kind: "operator_task" }),
+      item("LANE", "claimed", { waits_on_operator: true, choices }),
+      item("TASK", "in_review", { waits_on_operator: true, choices, kind: "operator_task" }),
+      item("BARE", "open", { waits_on_operator: true }),
       item("DONE", "done", ready),
       item("DROPPED", "cancelled", ready),
       item("RECORD", "open", { waits_on_operator: true, kind: "decision" }),
       item("OTHER", "open"),
-    ])
-    expect(listed.sort()).toEqual(["LANE", "Q", "TASK"])
+    ]), undefined)
+    expect(found.waiting.map((q) => q.item.id).sort()).toEqual(["LANE", "Q", "TASK"])
+    expect(found.later.map((q) => q.item.id).sort()).toEqual(["BARE", "RECORD"])
   })
 
   test("blocked items count once, through gates and goals and around a circle, never past a closed one", () => {
@@ -80,7 +82,7 @@ describe("T1: the questions", () => {
     const answer = {} as Answer
     const found = sections(all, new Map([["alpha:R", answer], ["alpha:B2", answer]]))
     const ids = (list: typeof all) => list.map((q) => q.item.id)
-    expect([ids(found.waiting), ids(found.answered).sort(), ids(found.notReady)]).toEqual([["Q"], ["B2", "R"], ["BARE"]])
+    expect([ids(found.waiting), ids(found.answered).sort(), ids(found.later)]).toEqual([["Q"], ["B2", "R"], ["BARE"]])
   })
 
   test("only open, claimed and in review items that wait for the owner can be answered", () => {
@@ -102,8 +104,29 @@ describe("T1: the questions", () => {
   })
 })
 
-describe("what a question lacks to be ready", () => {
-  const missing = (extra: Record<string, unknown>) => list([item("Q", "open", { ...ready, ...extra })])[0]!.missing
+describe("a rule is in force", () => {
+  const rule = (state: string, deps: string[] = []) => item("RULE-1", state, { waits_on_operator: true, kind: "decision" }, deps)
+
+  test("it is neither counted nor followed in what a question blocks", () => {
+    const [q] = list([item("Q", "open", ready), rule("open", ["Q"]), item("BEHIND", "open", {}, ["RULE-1"]), item("A", "open", {}, ["Q"])])
+    expect(q!.blocked.map((i) => i.id)).toEqual(["A"])
+  })
+
+  test("it is no reason to wait", () => {
+    const later = (deps: string[]) =>
+      list([item("Q", "open", { waits_on_operator: true }, deps), rule("open"), item("PAINT", "open")]).find((q) => q.item.id === "Q")!.later
+    expect(later(["RULE-1"])).toBe("Not asked yet")
+    expect(later(["RULE-1", "PAINT"])).toBe("Waits for PAINT")
+  })
+
+  test("a decision record that is no rule is waited for like any item", () => {
+    const [q] = list([item("Q", "open", ready), item("D-REC", "open", { kind: "decision" }, ["Q"])])
+    expect(q!.blocked.map((i) => i.id)).toEqual(["D-REC"])
+  })
+})
+
+describe("what a question does not say", () => {
+  const missing = (extra: Record<string, unknown>) => list([item("Q", "open", { ...ready, ...extra })])[0]!.unsaid
 
   test("nothing when all parts are there", () => {
     expect(missing({})).toEqual([])
@@ -111,24 +134,22 @@ describe("what a question lacks to be ready", () => {
   })
 
   test("each missing part in plain words", () => {
-    expect(missing({ choices: null, description: "" })).toEqual([
-      "no options",
-      "no recommendation",
-      "does not say what it blocks",
-      "no reference",
-      "does not say whether it was checked",
-    ])
-    expect(missing({ choices: { ...choices, options: [options[0]] } })).toEqual(["no options"])
+    expect(missing({ choices: { options }, description: "" })).toEqual(["name a recommendation", "say what it holds up", "name a reference", "say whether it was checked"])
+    expect(missing({ choices: { ...choices, options: [options[0], { id: "b", label: "Green" }] } })).toEqual(["say what each option leads to"])
     const five = ["a", "b", "c", "d", "e"].map((id) => ({ id, label: id, consequence: id }))
-    expect(missing({ choices: { ...choices, options: five } })).toEqual(["more than 4 options"])
-    expect(missing({ choices: { ...choices, options: [options[0], { id: "b", label: "Green" }] } })).toEqual(["an option does not say what it leads to"])
+    expect(missing({ choices: { ...choices, options: five } })).toEqual([])
+  })
+
+  test("what is not asked has no such line", () => {
+    expect(missing({ choices: null, description: "" })).toEqual([])
+    expect(missing({ choices: { ...choices, options: [options[0]] }, description: "" })).toEqual([])
   })
 
   test("the age of a reading changes nothing; a missing or broken line counts as not said", () => {
     const live = (...lines: string[]) => missing({ description: parts("Ref: D-1", ...lines) })
     for (const at of ["2030-01-10T09:00:00Z", "2030-01-09T11:59:00Z", "2029-06-01T00:00:00Z"]) expect(live(`Live: read ${at} the log`)).toEqual([])
     expect(live("Live: no")).toEqual([])
-    const unsaid = ["does not say whether it was checked"]
+    const unsaid = ["say whether it was checked"]
     expect(live()).toEqual(unsaid)
     for (const broken of ["Live: yes", "Live: read yesterday the log", "Live: read 2030-01-09T12:00:00Z", "Live: read 2030-01-11T12:00:00Z the log"]) {
       expect(live(broken), broken).toEqual(unsaid)
@@ -137,9 +158,12 @@ describe("what a question lacks to be ready", () => {
   })
 
   test("a time ahead of now says nothing", () => {
-    const [ahead] = list([item("Q", "open", { ...ready, description: parts("Ref: D-1", "Live: read 2030-01-11T12:00:00Z the log") })])
-    expect(checked(ahead!.parts.live, NOW)).toBeNull()
-    expect(ahead!.missing).toEqual(["does not say whether it was checked"])
+    // NOW is 2030-01-10T12:00:00Z.
+    for (const at of ["2030-01-10T12:00:01Z", "2030-01-10T12:00:30Z", "2030-01-10T12:02:00Z", "2030-01-11T12:00:00Z"]) {
+      const [ahead] = list([item("Q", "open", { ...ready, description: parts("Ref: D-1", `Live: read ${at} the log`) })])
+      expect(checked(ahead!.parts.live, NOW), at).toBeNull()
+      expect(ahead!.unsaid, at).toEqual(["say whether it was checked"])
+    }
   })
 
   test("a recommendation is a line, a default or a reason for none; a line has to name an option", () => {
@@ -147,11 +171,11 @@ describe("what a question lacks to be ready", () => {
     expect(of("a")).toEqual([])
     expect(of(null, "Recommended: b")).toEqual([])
     expect(of(null, "No default: both work.")).toEqual([])
-    expect(of(null)).toEqual(["no recommendation"])
-    expect(of("a", "Recommended: z")).toEqual(["the recommendation names no option"])
-    expect(of(null, "Recommended: a b")).toEqual(["the recommendation names no option"])
+    expect(of(null)).toEqual(["name a recommendation"])
+    expect(of("a", "Recommended: z")).toEqual(["recommend one of its options"])
+    expect(of(null, "Recommended: a b")).toEqual(["recommend one of its options"])
     // A doubled line counts as none.
-    expect(of(null, "Recommended: a", "Recommended: b")).toEqual(["no recommendation"])
+    expect(of(null, "Recommended: a", "Recommended: b")).toEqual(["name a recommendation"])
   })
 
   test("a reference is one of the forms, from the choices, the lines or the text", () => {
@@ -165,8 +189,8 @@ describe("what a question lacks to be ready", () => {
       "pr pr:sheds#9",
     ])
     expect(refs({ description: "As in item:OTHER and item:beta:B-1." })).toEqual(["item item:OTHER", "item item:beta:B-1"])
-    expect(missing({ description: parts("Ref: https://elsewhere.invalid/x", "Live: no") })).toEqual(["no reference"])
-    expect(missing({ choices: { ...choices, refs: [] } })).toEqual(["no reference"])
+    expect(missing({ description: parts("Ref: https://elsewhere.invalid/x", "Live: no") })).toEqual(["name a reference"])
+    expect(missing({ choices: { ...choices, refs: [] } })).toEqual(["name a reference"])
   })
 
   test("several answers come from the choices first, then from the line", () => {

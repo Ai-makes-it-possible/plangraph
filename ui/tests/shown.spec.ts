@@ -52,7 +52,7 @@ test("the heading of a question gets the focus, and on the way back its row", as
   await page.getByRole("link", { name: "All questions" }).click()
   await expect(row(page, "harbour:Q-DAYS")).toBeFocused()
 
-  await page.getByRole("button", { name: /^Not ready to answer/ }).click()
+  await page.getByRole("button", { name: /^Yours later/ }).click()
   await row(page, "orchard:Q-OLD").click()
   await expect(title(page)).toBeFocused()
   await page.goBack()

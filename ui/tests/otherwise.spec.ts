@@ -27,7 +27,7 @@ test("every row says shortly what happens without an answer", async ({ app, page
   await app.open("#/questions")
   await expect(short(page, COLOUR)).toHaveText("Taken after 2020-01-01: Blue")
   await expect(short(page, "harbour:Q-DAYS")).toHaveText("If you do not answer: the tides decide.")
-  await page.getByRole("button", { name: /^Not ready to answer/ }).click()
+  await page.getByRole("button", { name: /^Yours later/ }).click()
   await expect(row(page, "orchard:Q-OLD")).toBeVisible()
   await expect(short(page, "orchard:Q-STALE")).toHaveText("If you do not answer: Blue")
   await expect(row(page, "harbour:T-KEY")).toBeVisible()

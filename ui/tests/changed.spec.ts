@@ -80,13 +80,15 @@ test("every choice is taken back, also one that reads the same; a change of the 
   await expect(status(page)).toHaveText(SENTENCE)
   await expect(radio(page, "Blue")).not.toBeChecked()
   await expect(words(page)).toHaveValue("a dark one")
-  await expect(full(page)).not.toHaveAttribute("open")
+  // The description is the same, so it stands open above the answers as before.
+  await expect(full(page)).toHaveCount(0)
+  await expect(page.getByTestId("question-text")).toBeVisible()
 })
 
 test("a change of the description alone opens the full description until the next save", async ({ app, page }) => {
   await open(app, page)
   await radio(page, "Blue").click()
-  await expect(full(page)).not.toHaveAttribute("open")
+  await expect(full(page)).toHaveCount(0)
   const item = colour(service.items)
   item.description = `The harbour board asks for dark colours.\n\n${item.description}`
   await button(page, "Save answer").click()
@@ -101,7 +103,9 @@ test("a change of the description alone opens the full description until the nex
   await button(page, "Save answer").click()
   await expect(status(page)).toContainText("Saved under your login")
   await expect(status(page)).not.toContainText(SENTENCE)
+  // Answered, so the text is folded.
   await expect(full(page)).not.toHaveAttribute("open")
+  await expect(page.getByTestId("question-text")).toHaveCount(0)
 })
 
 test("a removed description is said to be removed, also after a reload", async ({ app, page }) => {

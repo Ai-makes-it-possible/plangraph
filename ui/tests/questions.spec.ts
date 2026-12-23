@@ -35,7 +35,7 @@ const view = async (app: { open: (hash: string) => Promise<void> }, page: Page, 
 }
 const focus = (page: Page) => page.evaluate(() => dispatchEvent(new Event("focus")))
 
-test("T3: the menu counts the ready questions of the list; the others are folded with what they lack", async ({ app, page }) => {
+test("T3: the menu counts the questions that are asked; the others are folded as yours later", async ({ app, page }) => {
   await app.open()
   await page.getByRole("link", { name: /^Questions/ }).filter({ visible: true }).click()
   await expect(page).toHaveURL(/#\/questions$/)
@@ -46,15 +46,12 @@ test("T3: the menu counts the ready questions of the list; the others are folded
   await expect(waiting(page).nth(0)).toContainText("10 days old")
   await expect(waiting(page).nth(0)).toContainText("Deadline 2020-01-01, over")
   await expect(waiting(page).nth(1)).toContainText("On which days")
-  const unready = page.getByRole("button", { name: "Not ready to answer (2)" })
-  await expect(unready).toHaveAttribute("aria-expanded", "false")
+  const fold = page.getByRole("button", { name: "Yours later (2)" })
+  await expect(fold).toHaveAttribute("aria-expanded", "false")
   await expect(page.getByText("Fit the new gate key")).toHaveCount(0)
-  await unready.click()
-  const not = page.getByRole("list", { name: "Not ready to answer" }).getByTestId("question")
-  await expect(not).toHaveCount(2)
-  await expect(not.filter({ hasText: "old ladder" }).getByTestId("missing")).toHaveText(
-    "no options, no recommendation, does not say what it blocks, no reference, does not say whether it was checked",
-  )
+  await fold.click()
+  const later = page.getByRole("list", { name: "Yours later" }).getByTestId("question")
+  await expect(later.getByTestId("reason")).toHaveText(["Not asked yet", "Not asked yet"])
   // An old check is shown and takes nothing away.
   await expect(waiting(page).filter({ hasText: "Which ladder do we buy?" }).getByTestId("checked")).toHaveText("Checked 3 days ago: the store list")
   await noSidewaysOverflow(page)
@@ -77,9 +74,9 @@ test("one question: the sentence, what it blocks, the options and no choice made
   await expect(status(page)).toHaveText("Not answered yet")
   await expect(button(page, "Save answer")).toBeDisabled()
   await expect(page.getByText("Decision parts:")).toHaveCount(0)
-  await expect(page.getByText("The old signs are faded.")).toBeHidden()
-  await page.getByText("Full description").click()
-  await expect(page.getByText("The old signs are faded.")).toBeVisible()
+  await expect(page.getByTestId("question-text")).toHaveText("The old signs are faded.")
+  await expect(page.getByTestId("question-text")).toBeVisible()
+  await expect(page.getByText("Full description")).toHaveCount(0)
   await noSidewaysOverflow(page)
   await touchTargets(page)
 })
@@ -148,26 +145,6 @@ test("several options, and free text alone", async ({ app, page }) => {
   await button(page, "Save answer").click()
   await expect.poll(() => service.posts.length).toBe(2)
   expect(bodies()[1]).toMatchObject({ options: [], text: "only at high tide", replaces: service.answers["harbour:Q-DAYS"]!.seq - 1 })
-})
-
-test("a task offers Done, and a question without options says so and takes his words", async ({ app, page }) => {
-  await view(app, page, "harbour:T-KEY")
-  await expect(page.getByTestId("not-ready")).toContainText("Not ready to answer: no options")
-  await box(page, "Done").click()
-  await button(page, "Save answer").click()
-  await expect(status(page)).toHaveText(SAVED)
-  expect(bodies()[0]).toMatchObject({ key: "harbour:T-KEY", options: ["done"] })
-
-  await app.open("#/questions/orchard:Q-OLD")
-  await expect(page.getByText("No options were given. Answer in your own words.")).toBeVisible()
-  await expect(page.getByRole("radio")).toHaveCount(0)
-  await words(page).fill("keep it")
-  await button(page, "Save answer").click()
-  await expect(status(page)).toHaveText(SAVED)
-  await page.getByRole("link", { name: "All questions" }).click()
-  await expect(answered(page)).toHaveCount(2)
-  await expect(page.getByRole("button", { name: /^Not ready to answer/ })).toHaveCount(0)
-  await expect(count(page)).toHaveText("3")
 })
 
 test("Not saved keeps options, text and request, also after a reload", async ({ app, page }) => {
@@ -406,14 +383,14 @@ test("without a clipboard the text to copy stands there", async ({ app, page }) 
 test("the mark for waiting items links to the question", async ({ app, page }) => {
   app.files["agents.json"] = {
     generated_at: stamp(60),
-    hosts: [{ host: "host-one", readable: true, collected_at: stamp(60), agents: [{ host: "host-one", name: "w1", item: "harbour:T-KEY", state: "working" }] }],
+    hosts: [{ host: "host-one", readable: true, collected_at: stamp(60), agents: [{ host: "host-one", name: "w1", item: "harbour:Q-DAYS", state: "working" }] }],
   }
   await app.open("#/now")
   await page.getByRole("link", { name: "waits for the owner" }).click()
-  await expect(page).toHaveURL(/#\/questions\/harbour:T-KEY$/)
-  await app.open("#/project/harbour?open=other&phase=OPS&item=T-KEY")
+  await expect(page).toHaveURL(/#\/questions\/harbour:Q-DAYS$/)
+  await app.open("#/project/harbour?open=other&phase=PLAN&item=Q-DAYS")
   await page.getByTestId("details").getByRole("link", { name: "waits for the owner" }).click()
-  await expect(page).toHaveURL(/#\/questions\/harbour:T-KEY$/)
+  await expect(page).toHaveURL(/#\/questions\/harbour:Q-DAYS$/)
 })
 
 test("an address of no item says so", async ({ app, page }) => {

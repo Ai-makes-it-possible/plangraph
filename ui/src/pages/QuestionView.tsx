@@ -7,8 +7,10 @@ import type { Owner } from "@/data/useOwner"
 import { plural } from "@/lib/format"
 import { hrefOf } from "@/lib/route"
 import type { ItemIndex } from "@/model/details"
+import { waitsForOwner } from "@/model/counts"
 import { jumpTo } from "@/model/jump"
 import { checked, projectOf, type Question } from "@/model/questions"
+import { textParts, type TextPart } from "@/model/steps"
 import { AnswerForm } from "./AnswerForm"
 import { age, Checked, Deadline } from "./questionWords"
 import { References } from "./References"
@@ -27,7 +29,7 @@ interface Props {
 }
 
 export function QuestionView({ question, index, plan, groups, owner, answers, now }: Props) {
-  const { item, parts, blocked, missing } = question
+  const { item, parts, blocked, unsaid } = question
   const here = { page: "questions", key: item.key } as const
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => heading.current?.focus(), [])
@@ -40,6 +42,10 @@ export function QuestionView({ question, index, plan, groups, owner, answers, no
   const removed = !parts.body && !!changed?.hadText
   const check = checked(parts.live, now)
   const holds = item.choices?.blocks
+  const text = textParts(parts.body)
+  const answer = owner.state?.answers.get(item.key)
+  // He reads it before he chooses; folded once it needs no answer, and where a change of it is to be shown.
+  const upfront = !!parts.body && waitsForOwner(item) && !(answer && !answer.itemChanged) && !changed?.differed
   return (
     <article data-testid="question-view" className="mx-auto flex w-full max-w-2xl flex-col gap-5 px-3 py-4 sm:px-6 sm:py-8">
       <a href={hrefOf({ page: "questions", key: null })} className={`${LINK} flex min-h-10 items-center gap-1.5 self-start text-sm text-muted-foreground hover:underline`}>
@@ -56,9 +62,9 @@ export function QuestionView({ question, index, plan, groups, owner, answers, no
         {check && <Checked check={check} />}
       </header>
 
-      {missing.length > 0 && item.state !== "done" && item.state !== "cancelled" && (
-        <p data-testid="not-ready" className="rounded-lg border border-dashed p-3 text-sm">
-          Not ready to answer: {missing.join(", ")}.
+      {unsaid.length > 0 && (
+        <p data-testid="unsaid" className="text-xs text-muted-foreground">
+          This question does not {either(unsaid)}.
         </p>
       )}
 
@@ -83,16 +89,43 @@ export function QuestionView({ question, index, plan, groups, owner, answers, no
         </section>
       )}
 
+      {upfront && (
+        <section data-testid="question-text" className="flex flex-col gap-2">
+          <Text parts={text} />
+        </section>
+      )}
+
       <AnswerForm question={question} owner={owner} answers={answers} />
 
       <References question={question} index={index} plan={plan} groups={groups} />
 
-      {(parts.body || removed) && (
+      {((parts.body && !upfront) || removed) && (
         <details open={!!changed?.differed}>
           <summary className={`${LINK} min-h-10 cursor-pointer py-2.5 text-sm font-semibold`}>Full description</summary>
-          <p className="mt-2 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">{parts.body || "The description was removed."}</p>
+          <div className="mt-2 flex flex-col gap-2">
+            {parts.body ? <Text parts={text} /> : <p className="text-sm">The description was removed.</p>}
+          </div>
         </details>
       )}
     </article>
+  )
+}
+
+/** "a, b or c" */
+const either = (words: string[]) => (words.length > 1 ? `${words.slice(0, -1).join(", ")} or ${words.at(-1)}` : words[0])
+
+function Text({ parts }: { parts: TextPart[] }) {
+  return parts.map((part, i) =>
+    "steps" in part ? (
+      <ol key={i} start={part.start} className="flex list-decimal flex-col gap-1 pl-8 text-sm [overflow-wrap:anywhere]">
+        {part.steps.map((step, n) => (
+          <li key={n}>{step}</li>
+        ))}
+      </ol>
+    ) : (
+      <p key={i} className="text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">
+        {part.text}
+      </p>
+    ),
   )
 }

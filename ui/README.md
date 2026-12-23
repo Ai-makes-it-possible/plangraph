@@ -45,16 +45,20 @@ service's own answer ends "Not confirmed yet". The browser keeps no order of its
 
 ## Questions
 
-`#/questions` lists the items that wait for the owner (not done, not cancelled, no decision), those of
-hidden projects included: first those with a deadline today or in the next 7 days, the nearest first,
-then the one that blocks the most; `#/questions/<key>` shows one. Once
-the saved answers have been read, the menu counts the questions that are ready and have none. A
-question is ready when it has 2 to 4 options with a consequence each, a recommendation, a default or a
-text for none, `choices.blocks`, a reference, and a line that says whether it was read from the running
-system. It stays ready however old that reading is: the age is shown, in the warning colour from 24
-hours on. The others stand folded under "Not ready to answer" with what they lack, and can still be
-answered. The option named by `Recommended:` is marked "recommended", the one in `choices.default`
-"taken without an answer".
+`#/questions` lists what is asked of the owner: the items that are his (`waits_on_operator`, not done,
+not cancelled) and have at least 2 options, those of hidden projects included. A decision record is
+never asked. First stand those with a deadline today or in the next 7 days, the nearest first, then the
+one that blocks the most; `#/questions/<key>` shows one. Once the saved answers have been read, the
+menu counts those without an answer. The owner's other items are folded as "Yours later", each with
+"Waits for …" or "Not asked yet", and carry no red mark; their page offers no option, only the field
+for his own words. A rule (kind `decision`, id `RULE-…`) is in force: it is listed nowhere and nothing
+waits for it.
+
+A question that lacks a reference, a line `Live:`, `choices.blocks`, a consequence or a recommendation
+is asked all the same and says so in one line. The age of a check is shown, in the warning colour from
+24 hours on. The option named by `Recommended:` is marked "recommended", the one in `choices.default`
+"taken without an answer". The text of a waiting question stands open above the options. Lines that
+number on by one, from any first number, show as a list with the numbers of the text.
 
 An answer carries a digest of the question it was given to. When the question has changed in the
 keeper meanwhile, nothing is stored and the page shows the present one until `plan.json` has it.

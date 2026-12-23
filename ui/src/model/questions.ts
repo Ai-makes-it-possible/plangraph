@@ -1,9 +1,9 @@
 import { projectName, type GroupsFile } from "@/data/groups"
 import type { Item } from "@/data/plan"
-import { cut, instant, plural, secondsSince, SKEW_S } from "@/lib/format"
-import { waitsForOwner } from "./counts"
+import { cut, instant, plural, SKEW_S } from "@/lib/format"
+import { isOwners, isRule, waitsForOwner } from "./counts"
 import { decisionParts, type DecisionParts, type Live } from "./decisionParts"
-import { indexItems, type ItemIndex } from "./details"
+import { dependenciesOf, indexItems, type ItemIndex } from "./details"
 import { namedRefs, parseRef, type Ref } from "./refs"
 
 /** An item as a question to the owner. */
@@ -15,12 +15,14 @@ export interface Question {
   refs: Ref[]
   /** Several options may be chosen. */
   multiple: boolean
-  /** What it lacks to be ready, in plain words; empty when it is ready. */
-  missing: string[]
+  /** What an asked question does not say, each to read after "This question does not". */
+  unsaid: string[]
+  /** Why it is not asked yet; null when it is asked or not the owner's. */
+  later: string | null
 }
 
 /** The same rule as in the service, so that no form is shown whose answer it would refuse. */
-export const answerable = (item: Item) => waitsForOwner(item) && ["open", "claimed", "in_review"].includes(item.state)
+export const answerable = (item: Item) => isOwners(item) && item.kind !== "decision" && ["open", "claimed", "in_review"].includes(item.state)
 
 /** A deadline this near puts a question first. */
 const SOON_DAYS = 7
@@ -33,7 +35,7 @@ function blockedBy(item: Item, index: ItemIndex): Item[] {
   const next = [item.key]
   while (next.length) {
     for (const each of index.dependents.get(next.pop()!) ?? []) {
-      if (seen.has(each.key) || each.state === "done" || each.state === "cancelled") continue
+      if (seen.has(each.key) || each.state === "done" || each.state === "cancelled" || isRule(each)) continue
       seen.add(each.key)
       next.push(each.key)
       if (!UNCOUNTED.has(each.kind ?? "")) found.push(each)
@@ -46,8 +48,10 @@ function blockedBy(item: Item, index: ItemIndex): Item[] {
 export function checked(live: Live | null, now: number): { words: string; old: boolean } | null {
   if (!live) return null
   if (!live.read) return { words: "Not checked in the running system.", old: false }
-  const age = secondsSince(live.at, now)
-  if (age === null) return null
+  const at = instant(live.at)
+  // A time ahead of now, and one that cannot be read, say nothing.
+  if (!(at <= now)) return null
+  const age = Math.floor((now - at) / 1000)
   const span =
     age < 3600 ? plural(Math.floor(age / 60), "minute") : age < 86_400 ? plural(Math.floor(age / 3600), "hour") : plural(Math.floor(age / 86_400), "day")
   return { words: `Checked ${age < 60 ? "just now" : `${span} ago`}: ${live.source}`, old: age >= 86_400 }
@@ -63,20 +67,22 @@ export function marks({ item, parts }: Pick<Question, "item" | "parts">, option:
   return found
 }
 
-function lacks(item: Item, parts: DecisionParts, refs: Ref[], now: number): string[] {
-  const { choices } = item
-  const options = choices?.options ?? []
-  const missing: string[] = []
-  if (options.length < 2) missing.push("no options")
-  else if (options.length > 4) missing.push("more than 4 options")
-  else if (options.some((o) => !o.consequence)) missing.push("an option does not say what it leads to")
+function unsaidBy(item: Item, parts: DecisionParts, refs: Ref[], now: number): string[] {
+  const options = item.choices?.options ?? []
+  const unsaid: string[] = []
   const { recommended } = parts
-  if (recommended !== null && !options.some((o) => o.id === recommended)) missing.push("the recommendation names no option")
-  if (recommended === null && !choices?.default && !parts.noDefault) missing.push("no recommendation")
-  if (!choices?.blocks) missing.push("does not say what it blocks")
-  if (!refs.some((ref) => ref.kind !== "other")) missing.push("no reference")
-  if (!checked(parts.live, now)) missing.push("does not say whether it was checked")
-  return missing
+  if (recommended !== null && !options.some((o) => o.id === recommended)) unsaid.push("recommend one of its options")
+  if (recommended === null && !item.choices?.default && !parts.noDefault) unsaid.push("name a recommendation")
+  if (options.some((o) => !o.consequence)) unsaid.push("say what each option leads to")
+  if (!item.choices?.blocks) unsaid.push("say what it holds up")
+  if (!refs.some((ref) => ref.kind !== "other")) unsaid.push("name a reference")
+  if (!checked(parts.live, now)) unsaid.push("say whether it was checked")
+  return unsaid
+}
+
+function laterReason(item: Item, index: ItemIndex): string {
+  const open = dependenciesOf(item, index).find((d) => d.item && d.item.state !== "done" && d.item.state !== "cancelled" && !isRule(d.item))?.item
+  return open ? `Waits for ${open.title || open.id}` : "Not asked yet"
 }
 
 export function describeQuestion(item: Item, index: ItemIndex, now: number): Question {
@@ -91,11 +97,12 @@ export function describeQuestion(item: Item, index: ItemIndex, now: number): Que
     blocked: blockedBy(item, index),
     refs,
     multiple: item.choices?.multiple ?? parts.several,
-    missing: lacks(item, parts, refs, now),
+    unsaid: waitsForOwner(item) ? unsaidBy(item, parts, refs, now) : [],
+    later: isOwners(item) && !waitsForOwner(item) ? laterReason(item, index) : null,
   }
 }
 
-/** What waits for the owner, also in hidden projects: near deadlines first, then the most blocking, then the highest priority behind it, the older, the key. */
+/** What is the owner's, asked or not, also in hidden projects: near deadlines first, then the most blocking, then the highest priority behind it, the older, the key. */
 export function questionsOf(items: Item[], now: number): Question[] {
   const index = indexItems(items)
   const dayOf = (time: number) => new Date(time).toISOString().slice(0, 10)
@@ -108,7 +115,7 @@ export function questionsOf(items: Item[], now: number): Question[] {
   const top = (q: Question) => q.blocked[0]?.priority ?? 0
   const asked = (q: Question) => instant(q.item.createdAt) || Number.MAX_SAFE_INTEGER
   return items
-    .filter(waitsForOwner)
+    .filter(isOwners)
     .map((item) => describeQuestion(item, index, now))
     .sort((a, b) => near(a).localeCompare(near(b)) || b.blocked.length - a.blocked.length || top(b) - top(a) || asked(a) - asked(b) || a.item.key.localeCompare(b.item.key))
 }
@@ -133,13 +140,13 @@ export function unanswered({ item, parts }: Question, readAt: number | null): { 
   return { sentence: `Without your answer by ${by}: ${taken}.`, short: `If you do not answer by ${by}: ${taken}` }
 }
 
-/** The three parts of the page. Only what `waiting` holds is counted in the menu. */
+/** The three parts of the page: asked, answered, and the owner's but not asked. Only `waiting` is counted in the menu. */
 export function sections(questions: Question[], answers: ReadonlyMap<string, unknown> | undefined) {
   const open = questions.filter((q) => !answers?.has(q.item.key))
   return {
-    waiting: open.filter((q) => !q.missing.length),
+    waiting: open.filter((q) => waitsForOwner(q.item)),
     answered: questions.filter((q) => answers?.has(q.item.key)),
-    notReady: open.filter((q) => q.missing.length),
+    later: open.filter((q) => !waitsForOwner(q.item)),
   }
 }
 
