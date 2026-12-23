@@ -1,0 +1,1 @@
+- `plangraph quota native-observe` and `native-merge` turn the newest native Codex rate limit of each writer host into quota rows for the center snapshot, report-only until `PLANGRAPH_NATIVE_QUOTA_WRITE=1`. Deploy step: assign each writer host its account alias, set the switch and copy its file to the center.

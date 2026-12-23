@@ -198,3 +198,39 @@ fn the_watched_legs_are_published_with_their_observations() {
     let snapshot = assemble(&input).unwrap().snapshot;
     assert_eq!(snapshot["leg_keys"], json!(["fixture/one", "fixture/two"]));
 }
+
+/// The pool block carries the window figures and the review backlog, and no account identity.
+#[test]
+fn pool_use_joins_quota_windows_to_the_waiting_reviews() {
+    let raw = serde_json::json!({"now":1_800_000_000_u64,
+        "waiting_reviews":2,
+        "pool_windows":[{"pool":"codex","window":"weekly","used_pct":20.0,"pace_pct":60.0,
+            "reset_at":1_800_000_100_u64,"accounts":[{"account":"private-account"}]}]});
+    let snapshot = pg_worker_core::flow_collect::assemble(&raw)
+        .unwrap()
+        .snapshot;
+    assert_eq!(
+        snapshot["pool_use"],
+        serde_json::json!({"observed_at":1_800_000_000_u64,"waiting_reviews":2,
+            "windows":[{"pool":"codex","window":"weekly","used_pct":20.0,"pace_pct":60.0,
+                "reset_at":1_800_000_100_u64}]})
+    );
+    // Without the counted backlog no number is made up from the items in review.
+    let mut uncounted = raw.clone();
+    uncounted.as_object_mut().unwrap().remove("waiting_reviews");
+    let snapshot = pg_worker_core::flow_collect::assemble(&uncounted)
+        .unwrap()
+        .snapshot;
+    assert!(snapshot.get("pool_use").is_none());
+    assert!(snapshot["unavailable_inputs"]["pool_use"]
+        .as_str()
+        .unwrap()
+        .starts_with("waiting_reviews"));
+    // An unreadable quota source is named and publishes no block.
+    let failed = serde_json::json!({"now":1, "source_errors":{"pool_windows":"unreadable"}});
+    let snapshot = pg_worker_core::flow_collect::assemble(&failed)
+        .unwrap()
+        .snapshot;
+    assert!(snapshot.get("pool_use").is_none());
+    assert!(snapshot["unavailable_inputs"]["pool_use"].is_string());
+}

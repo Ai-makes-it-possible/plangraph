@@ -730,3 +730,31 @@ on exact replay. Retryable delivery failures remain pending for their item.
 The native service also accepts `--ready-file PATH` and writes the bound host
 and port after its authenticated routes are installed. Bind port zero to
 let the operating system allocate a fixture port without a handoff race.
+
+## Claim heartbeat
+
+`plangraph claim-heartbeat --once` renews the claims that the Keeper shows under the principal of
+`PG_URL` and `PG_TOKEN_FILE` in the projects of its allowlist, and only those with proof of life: a running or queued spawner run
+that is not stale and not a mirror of another host's run, or a writer session of this host with a
+live process, a live roster entry or a `working` job state from the last 45 minutes. An open pull
+request or a branch alone is no proof. A lapsed claim is never taken again.
+
+`PLANGRAPH_CLAIM_HEARTBEAT_CONFIG` names a TOML file whose `[projects]` table maps each Keeper
+project the profile renews to its forge `owner/repo`:
+
+```toml
+[projects]
+plangraph = "example/plangraph"
+```
+
+Without that file or with an empty table the command renews nothing and exits 1.
+
+The command prints one JSON report with the time, the principal and each held key, epoch and
+outcome: `renewed`, `inactive`, `unproven` (a source could not be read), `lapsed`, a Keeper refusal
+code, `unknown` (the renewal got no usable reply) or `unattempted`. Renewals go in groups of 200.
+The exit status is 1 when a source or a whole renewal call failed.
+
+`plangraph-claim-heartbeat@.timer` (one instance per profile) runs it every 45 minutes with
+`~/.config/plangraph/claim-heartbeat/PROFILE.env`, which sets `PG_URL`, `PG_TOKEN_FILE` and
+`PLANGRAPH_CLAIM_HEARTBEAT_CONFIG`. Writer sessions are read from the host the unit
+runs on. No instance is enabled by host sync.

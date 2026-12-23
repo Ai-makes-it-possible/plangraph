@@ -385,6 +385,10 @@ answer one real failure.
 Check a new or changed test by running it alone three times and then once next to
 a CPU-bound process (`taskset`/`stress`), before the head leaves the writer.
 
+A spawner test that writes a seat policy by hand sets `routed_at` to the clock of
+the ports it admits with (the wall clock for `reserve_now`, the fake clock's value
+for injected ports); without it the seat is refused as stale.
+
 `rust/test_support/jail.rs` asks whether a bubblewrap jail starts on this host:
 where none does, a test that needs one prints why and ends, and in a job that sets
 `RUST_ARCHIVE_ROOT` it fails instead.

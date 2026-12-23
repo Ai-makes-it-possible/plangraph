@@ -26,6 +26,14 @@ review and no reviews served by the first leg queues one `review-leg-unserved`
 alert. The active identity is the leg, so refreshes with new counts in the same
 outage do not repeat the alert.
 
+## Pool use
+
+`plangraph flow-snapshot` publishes `pool_use`: `observed_at`, `waiting_reviews` (Keeper items in
+review that no live review run of the spawner listing holds; a stale run is not live, and a listing that misses a host's runs gives no count and no block) and one row per codex pool window with `pool`, `window`, `used_pct`, `pace_pct` and
+`reset_at`, read from the quota history that `plangraph quota pool` reads. It names no account.
+No watchdog alert and no run start reads this block yet. The quota history holds no native Codex
+session observations, so a fleet that writes natively has no codex figures there.
+
 `writer_activity` takes a Unix-seconds `now` and a `writers` list from the fleet
 session collector. Each writer supplies `host`, `session_id`, `parent`, `busy`,
 `idle_since`, `head`, `last_commit`, and the launch record's `status_path`.

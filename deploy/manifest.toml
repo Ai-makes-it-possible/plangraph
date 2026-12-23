@@ -349,6 +349,22 @@ env_files = ["host-links/%i.env"]
 first_run = "enable one instance per configured worker; its service exits 0 and writes outage evidence"
 
 [[unit]]
+name = "pg-quota-facts"
+files = ["pg-quota-facts@.service", "pg-quota-facts@.timer"]
+enable = "pg-quota-facts@.timer"
+hosts = ["keeper"]
+env_files = ["host-links/%i.env", "quota-alarms.env"]
+first_run = "not enabled while the feeder is dry; later enable one instance per worker: its service exits 0 and the worker holds a new quota-facts.json"
+
+[[unit]]
+name = "plangraph-claim-heartbeat"
+files = ["plangraph-claim-heartbeat@.service", "plangraph-claim-heartbeat@.timer"]
+enable = "plangraph-claim-heartbeat@.timer"
+hosts = ["keeper"]
+env_files = ["plangraph.env", "claim-heartbeat/%i.env"]
+first_run = "not enabled while the feeder is dry; later enable one instance per orchestrator profile: its service exits 0 and reports each held claim"
+
+[[unit]]
 name = "plangraph-state-shadow"
 files = ["plangraph-state-shadow@.service"]
 hosts = ["keeper"]

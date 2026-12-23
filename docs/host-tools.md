@@ -636,6 +636,10 @@ A green PR remains pending while the forge computes mergeability.
 files `approval-<sha>.txt` in the folder `reviews` of the common Git directory. An unreadable record does not end it.
 `oversight/timers.toml` lists `plangraph-pull-requests.timer`,
 so `timer.failed` and `timer.late` cover it.
+It also lists the templates `pg-quota-facts@.timer`, with a period of 5 minutes,
+and `plangraph-claim-heartbeat@.timer`, with a period of 45 minutes. On the keeper
+host the same two checks cover each instance of them that the service manager lists.
+A template without an instance reports nothing, and host sync enables none.
 
 The legacy `alpha.intake` check reports writer heads that have waited 15 minutes outside alpha,
 merge conflicts immediately, and red joined checks. Malformed rows make the
