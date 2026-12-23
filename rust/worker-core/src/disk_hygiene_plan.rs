@@ -3,7 +3,7 @@ use super::{display_path, HygieneReport, KeptPath};
 use crate::host_link::{DISK_HYGIENE_BELOW_ALARM, DISK_HYGIENE_ZERO_PROGRESS};
 pub use crate::shared_target::Candidate;
 use discovery::rank_slices;
-pub use discovery::{FinalProof, Layout};
+pub use discovery::{FinalProof, Layout, StatedThresholds};
 #[path = "disk_hygiene_plan_discovery.rs"]
 mod discovery;
 use crate::cargo_pool_trim::ArtifactWalk;
@@ -64,6 +64,8 @@ impl<'a> Budget<'a> {
 pub struct Ranked {
     measured: bool,
     walk: ArtifactWalk,
+    /// The ranking deadline passed before its first check: ranked last, checked at removal.
+    late: bool,
     pub reason: Option<&'static str>,
     work: usize,
     spent: Duration,
@@ -211,31 +213,33 @@ pub fn reclaim_with_final_protection(
         .into_iter()
         .filter(|item| seen.insert(item.path.clone()))
         .map(|item| {
-            let reason =
-                match &initial {
-                    Ok(inv) => item.safe(uid).err().or_else(|| {
-                        match (checks.protection)(&item, ranking_end) {
-                            Ok(reason) => reason.or_else(|| {
-                                inv.blocking_reason(&item.scope, Path::new(""), &item.nested)
-                            }),
-                            Err(error) if error.kind() == io::ErrorKind::TimedOut => {
-                                Some("run_budget")
-                            }
-                            Err(error) => {
-                                report
-                                    .summary
-                                    .error
-                                    .get_or_insert_with(|| error.to_string());
-                                usable = false;
-                                Some("probe_unavailable")
-                            }
+            let mut late = false;
+            let reason = match &initial {
+                Ok(inv) => item.safe(uid).err().or_else(|| {
+                    let blocked = || inv.blocking_reason(&item.scope, Path::new(""), &item.nested);
+                    late = now() >= ranking_end;
+                    if late {
+                        return blocked();
+                    }
+                    match (checks.protection)(&item, ranking_end) {
+                        Ok(reason) => reason.or_else(blocked),
+                        Err(error) if error.kind() == io::ErrorKind::TimedOut => Some("run_budget"),
+                        Err(error) => {
+                            report
+                                .summary
+                                .error
+                                .get_or_insert_with(|| error.to_string());
+                            usable = false;
+                            Some("probe_unavailable")
                         }
-                    }),
-                    Err(_) => Some("probe_unavailable"),
-                };
+                    }
+                }),
+                Err(_) => Some("probe_unavailable"),
+            };
             (
                 item,
                 Ranked {
+                    late,
                     reason,
                     ..Ranked::default()
                 },
@@ -358,6 +362,8 @@ pub fn reclaim_with_final_protection(
                 row.reason = Some("covered");
                 continue;
             }
+            // A proof left by a candidate marked at the deadline must not remove it now.
+            proof = proof.filter(|held| held.item.path == item.path);
             let tested = (|| {
                 if proof.is_none() {
                     proof = Some(FinalProof::begin(item.clone())?);

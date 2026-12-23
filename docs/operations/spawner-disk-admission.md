@@ -172,8 +172,8 @@ absolute-path rules as `host_ready.shared_cargo_target`, defaulting to
 `~/.cache/plangraph/cargo-target`; it also checks `~/.cache/pg-target-po`.
 Its alarm triggers at 75% used or under 5 GiB free. Cleanup starts at 80% used
 or under 10 GB (decimal) free.
-On a filesystem below 64 GB neither byte figure counts for more than a tenth of
-its size.
+On a filesystem below 64 GB neither built-in byte figure counts for more than a
+tenth of its size.
 `pg-disk-hygiene` checks ignored `target` and `node_modules` roots and nested
 `__pycache__` and `.pytest_cache` directories in eligible idle worktrees.
 Tracked cache files and protection records

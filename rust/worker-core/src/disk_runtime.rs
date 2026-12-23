@@ -25,29 +25,39 @@ pub fn write_hygiene_report(state: &Path, report: &serde_json::Value) -> io::Res
     record_io::atomic_write_private(&state.join("disk-hygiene.json"), &bytes)?;
     let mut line = bytes.clone();
     line.push(b'\n');
-    cut_journal(&state.join("disk-hygiene.ndjson"), line.len())?;
-    record_io::append_private(&state.join("disk-hygiene.ndjson"), &line)?;
+    append_journal(state, &line)?;
     Ok(bytes)
 }
 
-/// Cut the journal to its newest whole rows that fit into 50 MB with `next` more bytes.
-fn cut_journal(path: &Path, next: usize) -> io::Result<()> {
-    let keep = 50_000_000_u64.saturating_sub(next as u64);
-    let mut file = match fs::File::open(path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+/// Append one row in one write. A full journal first takes its one old name, so no row of
+/// another writer is rewritten away; readers read both files.
+fn append_journal(state: &Path, row: &[u8]) -> io::Result<()> {
+    let journal = state.join("disk-hygiene.ndjson");
+    // One rotation at a time. A writer that finds the disk state lease held only appends.
+    let lease = crate::cargo_cache::try_exclusive_lease(&state.join("disk-watermarks.json"))?;
+    if ends_mid_row(&journal)? {
+        record_io::append_private(&journal, b"\n")?;
+    }
+    let len = fs::metadata(&journal).map_or(0, |meta| meta.len());
+    if lease.is_some() && len > 0 && len + row.len() as u64 > 50_000_000 {
+        fs::rename(&journal, state.join("disk-hygiene.ndjson.1"))?;
+    }
+    record_io::append_private(&journal, row)
+}
+
+/// Whether the journal ends inside a row, as a write that failed half way leaves it.
+fn ends_mid_row(journal: &Path) -> io::Result<bool> {
+    let mut file = match fs::File::open(journal) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
         file => file?,
     };
-    let len = file.metadata()?.len();
-    if len <= keep {
-        return Ok(());
+    if file.metadata()?.len() == 0 {
+        return Ok(false);
     }
-    // One byte earlier, so a row that starts exactly at the boundary stays.
-    file.seek(io::SeekFrom::Start(len - keep - 1))?;
-    let mut tail = Vec::new();
-    file.read_to_end(&mut tail)?;
-    drop(file); // Windows refuses a rename over an open file.
-    let row = tail.iter().position(|&byte| byte == b'\n');
-    record_io::atomic_write_private(path, &tail[row.map_or(tail.len(), |at| at + 1)..])
+    file.seek(io::SeekFrom::End(-1))?;
+    let mut last = [0];
+    file.read_exact(&mut last)?;
+    Ok(last != *b"\n")
 }
 
 /// The line a host's journal gets for a persisted report: counts, and the file with the paths.

@@ -8,6 +8,46 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// The byte thresholds as the command line stated them; an absent one is built in.
+#[derive(Clone, Copy, Default)]
+pub struct StatedThresholds {
+    pub alarm_free_bytes: Option<u64>,
+    pub cleanup_free_bytes: Option<u64>,
+}
+
+impl From<Thresholds> for StatedThresholds {
+    /// Both values count as stated.
+    fn from(all: Thresholds) -> Self {
+        Self {
+            alarm_free_bytes: Some(all.alarm_free_bytes),
+            cleanup_free_bytes: Some(all.cleanup_free_bytes),
+        }
+    }
+}
+
+impl StatedThresholds {
+    /// The stated values, with `built_in` in place of each absent one.
+    pub fn or(self, built_in: Thresholds) -> Thresholds {
+        Thresholds {
+            alarm_free_bytes: self.alarm_free_bytes.unwrap_or(built_in.alarm_free_bytes),
+            cleanup_free_bytes: self
+                .cleanup_free_bytes
+                .unwrap_or(built_in.cleanup_free_bytes),
+        }
+    }
+
+    /// Resolve for one filesystem. Below 64 GB a built-in byte threshold is at most a tenth
+    /// of its size.
+    pub fn for_filesystem(self, total: u64) -> Thresholds {
+        let mut built_in = Thresholds::default();
+        if total < 64_000_000_000 {
+            built_in.alarm_free_bytes = built_in.alarm_free_bytes.min(total / 10);
+            built_in.cleanup_free_bytes = built_in.cleanup_free_bytes.min(total / 10);
+        }
+        self.or(built_in).for_filesystem(total)
+    }
+}
+
 impl Layout<'_> {
     /// Sample each filesystem once. A pseudo mount participates only with owned cleanup trees.
     #[allow(clippy::too_many_arguments)]
@@ -19,7 +59,7 @@ impl Layout<'_> {
         writer_roots: &[PathBuf],
         state: Option<&Path>,
         report: &mut HygieneReport,
-        thresholds: Thresholds,
+        thresholds: StatedThresholds,
         sample: impl Fn(&Path) -> io::Result<DiskSpace>,
     ) {
         let held_floors = state
@@ -105,6 +145,7 @@ impl Layout<'_> {
                     alarm_free_bytes: 0,
                     cleanup_free_bytes: 0,
                 }
+                .into()
             } else {
                 thresholds
             };

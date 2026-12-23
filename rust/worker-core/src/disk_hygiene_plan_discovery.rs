@@ -10,6 +10,7 @@ use crate::{
 use std::{os::unix::fs::MetadataExt, time::SystemTime};
 #[path = "disk_hygiene_devices.rs"]
 mod devices;
+pub use devices::StatedThresholds;
 #[path = "disk_hygiene_shm.rs"]
 mod shm;
 #[path = "disk_hygiene_plan_site_roots.rs"]
@@ -91,7 +92,7 @@ impl Layout<'_> {
         &self,
         report: &mut HygieneReport,
         budget: &Budget<'_>,
-        thresholds: crate::disk_hygiene::Thresholds,
+        thresholds: impl Into<StatedThresholds>,
         sample: impl Fn(&Path) -> io::Result<crate::disk_runtime::DiskSpace>,
         initial: Option<&super::super::HygieneInventory>,
     ) -> io::Result<Vec<Candidate>> {
@@ -114,7 +115,7 @@ impl Layout<'_> {
         &self,
         report: &mut HygieneReport,
         budget: &Budget<'_>,
-        thresholds: crate::disk_hygiene::Thresholds,
+        thresholds: impl Into<StatedThresholds>,
         sample: impl Fn(&Path) -> io::Result<crate::disk_runtime::DiskSpace>,
         initial: Option<&super::super::HygieneInventory>,
         build_inventory: (
@@ -430,7 +431,7 @@ impl Layout<'_> {
             &writer_roots,
             state,
             report,
-            thresholds,
+            thresholds.into(),
             sample,
         );
         sweep_idle(&mut found, &sweep, &report.devices, now);
@@ -767,9 +768,9 @@ pub(super) fn rank_slices(
         }
     }
     rows.sort_by(|(a, ra), (b, rb)| {
-        rb.walk
-            .bytes
-            .cmp(&ra.walk.bytes)
+        ra.late
+            .cmp(&rb.late)
+            .then_with(|| rb.walk.bytes.cmp(&ra.walk.bytes))
             .then_with(|| a.path.cmp(&b.path))
     });
 }

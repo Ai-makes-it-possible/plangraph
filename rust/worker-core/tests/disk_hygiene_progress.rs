@@ -4,83 +4,127 @@
 #[allow(dead_code)]
 mod support;
 use pg_worker_core::{
+    cargo_cache::try_exclusive_lease,
     disk_hygiene::{
         reclaim_with_final_protection, Budget, Candidate, Device, HygieneInventory, HygieneReport,
-        ReclaimChecks, Thresholds,
+        ReclaimChecks, StatedThresholds, Thresholds,
     },
     disk_runtime::write_hygiene_report,
 };
 use serde_json::{json, Value};
 use std::{
-    fs, io,
+    cell::Cell,
+    fs,
+    io::{self, Write},
     os::unix::fs::{MetadataExt, PermissionsExt},
     path::PathBuf,
     time::{Duration, Instant, SystemTime},
 };
 
-/// Which of the two candidate checks fails for the larger candidate.
+/// Which of the two candidate checks runs.
 #[derive(Clone, Copy, PartialEq)]
 enum At {
     FirstCheck,
     Removal,
 }
 
-/// Run one pass over two idle directories whose larger one fails a check with `kind`.
-fn pass(at: At, kind: io::ErrorKind) -> (bool, HygieneReport, [PathBuf; 2], tempfile::TempDir) {
+struct Pass {
+    usable: bool,
+    report: HygieneReport,
+    paths: Vec<PathBuf>,
+    _tmp: tempfile::TempDir,
+}
+
+/// One candidate check, given its deadline and the clock it may move.
+type Check<'a> = dyn Fn(At, &str, Instant, &Cell<Instant>) -> io::Result<()> + 'a;
+
+/// Run one pass over idle directories, offered in this order, on a device below its floor.
+fn pass(dirs: &[(&str, usize)], check: &Check<'_>) -> Pass {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().canonicalize().unwrap();
     let cutoff = SystemTime::now();
-    let candidates = [("slow", 65536), ("next", 4096)].map(|(name, size)| {
-        let path = root.join(name);
-        fs::create_dir(&path).unwrap();
-        fs::write(path.join("data"), vec![0u8; size]).unwrap();
-        for entry in [path.join("data"), path.clone()] {
-            let file = fs::File::open(entry).unwrap();
-            file.set_modified(cutoff - Duration::from_secs(3600))
-                .unwrap();
-        }
-        Candidate::new(path, root.clone(), cutoff).unwrap()
-    });
-    let paths = candidates.each_ref().map(|item| item.path.clone());
+    let candidates: Vec<_> = dirs
+        .iter()
+        .map(|&(name, size)| {
+            let path = root.join(name);
+            fs::create_dir(&path).unwrap();
+            fs::write(path.join("data"), vec![0u8; size]).unwrap();
+            for entry in [path.join("data"), path.clone()] {
+                let file = fs::File::open(entry).unwrap();
+                file.set_modified(cutoff - Duration::from_secs(3600))
+                    .unwrap();
+            }
+            Candidate::new(path, root.clone(), cutoff).unwrap()
+        })
+        .collect();
+    let paths = candidates.iter().map(|item| item.path.clone()).collect();
     let mut report = HygieneReport::new(Duration::ZERO, false);
     let id = root.metadata().unwrap().dev();
     let mut device = Device::new(id, root.clone(), Some(150), Thresholds::default());
     device.cleanup_floor_bytes = 200;
     report.devices.insert(id, device);
     let start = Instant::now();
-    let clock = || start;
+    let time = Cell::new(start);
+    let clock = || time.get();
     let budget = Budget::new(start, &clock);
-    let check = |now: At, item: &Candidate| {
-        if now == at && item.path == paths[0] {
-            Err(io::Error::from(kind))
-        } else {
-            Ok(None)
+    let run = |at, item: &Candidate, end| {
+        let name = item.path.file_name().unwrap().to_str().unwrap();
+        // Like git, a check cannot run once its deadline has passed.
+        if time.get() >= end {
+            return Err(io::Error::from(io::ErrorKind::TimedOut));
         }
+        check(at, name, end, &time).map(|()| None)
     };
     let usable = reclaim_with_final_protection(
         &mut report,
-        candidates.into(),
+        candidates,
         &budget,
         &ReclaimChecks {
-            protection: &|item, _| check(At::FirstCheck, item),
+            protection: &|item, end| run(At::FirstCheck, item, end),
             inventory: &|_| Ok(HygieneInventory::default()),
             space: &|_| Ok(150),
         },
-        &|item, _| check(At::Removal, item),
+        &|item, end| run(At::Removal, item, end),
         Some(&root),
     );
-    (usable, report, paths, tmp)
+    Pass {
+        usable,
+        report,
+        paths,
+        _tmp: tmp,
+    }
+}
+
+/// Fail the check `at` of "slow" with `kind`; a timeout first uses up its deadline.
+fn failing(at: At, kind: io::ErrorKind) -> Pass {
+    pass(
+        &[("slow", 65536), ("next", 4096)],
+        &|now, name, end, time| {
+            if now != at || name != "slow" {
+                return Ok(());
+            }
+            if kind == io::ErrorKind::TimedOut {
+                time.set(end);
+            }
+            Err(kind.into())
+        },
+    )
+}
+
+fn kept(report: &HygieneReport) -> Vec<(&PathBuf, &str)> {
+    report.kept.iter().map(|r| (&r.path, r.reason)).collect()
 }
 
 #[test]
 fn a_timed_out_check_keeps_only_that_candidate() {
     for at in [At::FirstCheck, At::Removal] {
-        let (usable, report, [slow, next], _tmp) = pass(at, io::ErrorKind::TimedOut);
-        assert!(usable, "{report:?}");
+        let done = failing(at, io::ErrorKind::TimedOut);
+        let report = &done.report;
+        assert!(done.usable, "{report:?}");
         assert_eq!(report.summary.error, None);
+        let [slow, next] = [&done.paths[0], &done.paths[1]];
         assert!(slow.exists() && !next.exists(), "{report:?}");
-        let kept: Vec<_> = report.kept.iter().map(|r| (&r.path, r.reason)).collect();
-        assert_eq!(kept, [(&slow, "run_budget")]);
+        assert_eq!(kept(report), [(slow, "run_budget")]);
         assert!(report.budget_exhausted);
     }
 }
@@ -88,49 +132,107 @@ fn a_timed_out_check_keeps_only_that_candidate() {
 #[test]
 fn another_check_error_still_stops_the_pass() {
     for at in [At::FirstCheck, At::Removal] {
-        let (usable, report, paths, _tmp) = pass(at, io::ErrorKind::PermissionDenied);
-        assert!(!usable);
-        assert!(report.summary.error.is_some());
-        assert!(paths.iter().all(|path| path.exists()));
-        assert!(report.kept.iter().all(|r| r.reason == "probe_unavailable"));
+        let done = failing(at, io::ErrorKind::PermissionDenied);
+        assert!(!done.usable);
+        assert!(done.report.summary.error.is_some());
+        assert!(done.paths.iter().all(|path| path.exists()));
+        let rows = &done.report.kept;
+        assert!(rows.iter().all(|r| r.reason == "probe_unavailable"));
     }
 }
 
 #[test]
-fn a_pass_has_time_for_slow_discovery_and_ends_before_the_next_timer_tick() {
-    let start = Instant::now();
-    let budget = Budget::new(start, &Instant::now);
-    let limits = [budget.rank_for, budget.first_for, budget.pass_for];
-    assert_eq!(limits.map(|limit| limit.as_secs()), [180, 240, 900]);
+fn candidates_left_unchecked_by_the_ranking_deadline_are_tried_last() {
+    // "a-late" sorts first by path, and the ranking deadline passes before its turn.
+    let dirs = [("b-checked", 4096), ("c-slow", 4096), ("a-late", 65536)];
+    let done = pass(&dirs, &|at, name, end, time| {
+        if at == At::FirstCheck && name == "c-slow" {
+            time.set(end);
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        Ok(())
+    });
+    let actions = &done.report.summary.actions;
+    assert_eq!(actions.len(), 2, "{:?}", done.report);
+    assert!(actions[0].contains("b-checked"), "{actions:?}");
+    assert!(actions[1].contains("a-late"), "{actions:?}");
+    assert_eq!(kept(&done.report), [(&done.paths[1], "run_budget")]);
 }
 
 #[test]
-fn the_journal_keeps_the_newest_whole_rows_that_fit_into_fifty_megabytes() {
+fn checks_of_75_seconds_each_still_end_in_both_removals() {
+    let done = pass(&[("one", 65536), ("two", 4096)], &|_, _, end, time| {
+        let answer = time.get() + Duration::from_secs(75);
+        time.set(answer.min(end));
+        match answer < end {
+            true => Ok(()),
+            false => Err(io::ErrorKind::TimedOut.into()),
+        }
+    });
+    assert!(done.paths.iter().all(|p| !p.exists()), "{:?}", done.report);
+}
+
+/// A row of the Python admission writer's shape, padded to `len` bytes with its newline.
+fn row(len: usize) -> String {
+    format!("{{\"pad\":\"{}\"}}\n", "x".repeat(len - 11))
+}
+
+#[test]
+fn a_full_journal_takes_its_old_name_and_loses_no_row() {
     let tmp = tempfile::tempdir().unwrap();
     let journal = tmp.path().join("disk-hygiene.ndjson");
-    let row = |n: usize| format!("{{\"n\":{n},\"pad\":\"{}\"}}\n", "x".repeat(999_980));
-    let old: String = (10..70).map(row).collect();
-    fs::write(&journal, &old).unwrap();
-    let next = write_hygiene_report(tmp.path(), &json!({"ts": 1})).unwrap();
-    let kept = fs::read_to_string(&journal).unwrap();
-    let fit = (50_000_000 - next.len() - 1) / row(10).len();
-    let expected: String = (70 - fit..70).map(row).collect();
-    let next = String::from_utf8(next).unwrap();
+    let old = tmp.path().join("disk-hygiene.ndjson.1");
+    let write = || {
+        let bytes = write_hygiene_report(tmp.path(), &json!({"ts": 1})).unwrap();
+        format!("{}\n", String::from_utf8(bytes).unwrap())
+    };
+    fs::write(&old, "replaced\n").unwrap();
+    let next = write();
+    // A journal that fits exactly with the next row is not renamed.
+    let full = row(50_000_000 - next.len());
+    fs::write(&journal, &full).unwrap();
+    write();
+    assert_eq!(fs::read_to_string(&old).unwrap(), "replaced\n");
+    // Another writer opened the journal before the rotation and writes after it.
+    let mut other = fs::OpenOptions::new().append(true).open(&journal).unwrap();
+    write();
+    other.write_all(b"late\n").unwrap();
+    let kept = fs::read_to_string(&old).unwrap();
     assert!(
-        kept == format!("{expected}{next}\n"),
+        kept == format!("{full}{next}late\n"),
         "{} bytes",
         kept.len()
     );
+    assert_eq!(fs::read_to_string(&journal).unwrap(), next);
     let mode = fs::metadata(&journal).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o600);
-    assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 2);
+}
 
-    // A journal that fits exactly with the next row is not cut.
-    let exact = format!("{}\n", "x".repeat(50_000_000 - next.len() - 2));
-    fs::write(&journal, &exact).unwrap();
-    write_hygiene_report(tmp.path(), &json!({"ts": 1})).unwrap();
+#[test]
+fn a_row_cut_short_is_closed_before_the_next_and_a_held_lease_only_appends() {
+    let tmp = tempfile::tempdir().unwrap();
+    let journal = tmp.path().join("disk-hygiene.ndjson");
+    let old = tmp.path().join("disk-hygiene.ndjson.1");
+    let write = || {
+        let bytes = write_hygiene_report(tmp.path(), &json!({"ts": 1})).unwrap();
+        format!("{}\n", String::from_utf8(bytes).unwrap())
+    };
+    fs::write(&journal, "{\"cut").unwrap();
+    let next = write();
     let kept = fs::read_to_string(&journal).unwrap();
-    assert!(kept == format!("{exact}{next}\n"), "{} bytes", kept.len());
+    assert_eq!(kept, format!("{{\"cut\n{next}"));
+    let cut = format!("{}{{\"cut", row(50_000_000));
+    fs::write(&journal, &cut).unwrap();
+    let state = tmp.path().join("disk-watermarks.json");
+    let lease = try_exclusive_lease(&state).unwrap().unwrap();
+    write();
+    assert!(!old.exists());
+    assert!(fs::read_to_string(&journal).unwrap() == format!("{cut}\n{next}"));
+    drop(lease);
+    fs::write(&journal, &cut).unwrap();
+    write();
+    assert!(fs::read_to_string(&old).unwrap() == format!("{cut}\n"));
+    assert_eq!(fs::read_to_string(&journal).unwrap(), next);
 }
 
 #[test]
@@ -174,7 +276,7 @@ fn the_printed_line_counts_and_names_the_report_without_path_lists() {
 #[test]
 fn a_small_mount_caps_the_built_in_floors_at_a_tenth_of_its_size() {
     let total = 7_600_000_000;
-    let small = Thresholds::default().for_filesystem(total);
+    let small = StatedThresholds::default().for_filesystem(total);
     assert_eq!(small.alarm_free_bytes, total / 4 + 1);
     assert_eq!(small.cleanup_free_bytes, total / 5 + 1);
     assert!(total * 83 / 100 >= small.alarm_free_bytes.max(small.cleanup_free_bytes));
@@ -182,7 +284,7 @@ fn a_small_mount_caps_the_built_in_floors_at_a_tenth_of_its_size() {
         alarm_free_bytes: 3_000_000_000,
         cleanup_free_bytes: u64::MAX,
     };
-    let kept = stated.for_filesystem(total);
+    let kept = StatedThresholds::from(stated).for_filesystem(total);
     assert_eq!(kept.alarm_free_bytes, stated.alarm_free_bytes);
     assert_eq!(kept.cleanup_free_bytes, stated.cleanup_free_bytes);
 }

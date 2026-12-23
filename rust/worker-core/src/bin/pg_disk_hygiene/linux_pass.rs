@@ -228,7 +228,7 @@ pub(super) fn execute_with(
                 &Guards::default(),
                 SystemTime::now(),
                 u64::MAX,
-                thresholds,
+                thresholds.or(Default::default()),
                 apply,
                 Some(state),
                 |tree| {
