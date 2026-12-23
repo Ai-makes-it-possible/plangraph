@@ -1,6 +1,6 @@
 //! What one finished attempt of an admitted seat proves, before and after its result is
 //! published. The run record is still running here, so the attempt's status is passed in.
-use super::{said, validated, SCOPE};
+use super::{validated, SCOPE};
 use crate::checked_run_result::{
     admit_with_repository, log_lost_append, repository, serving_witness, verified_answer,
     REPOSITORY,
@@ -73,7 +73,7 @@ pub(crate) fn reject_unusable(state: &Path, record: &mut RunRecord, status: Stat
             return;
         };
         let passed = classify_answer(&value, &answer).is_some_and(|decision| {
-            with_findings(decision, &said(&answer)).verdict() == SeatVerdict::Pass
+            with_findings(decision, &answer).verdict() == SeatVerdict::Pass
         });
         if !passed || validated(&value, &answer) {
             return;

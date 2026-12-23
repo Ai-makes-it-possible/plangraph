@@ -19,9 +19,9 @@ use pg_worker_core::{
     lane_delete::valid_sha,
     offline_seat::is_canonical_family,
     redact::redact_review_answer,
-    review_finding::{finding_payload, with_findings},
-    review_split::{parse_test_gaming_text, SeatVerdict, TestGaming},
-    review_text::AnswerDecision,
+    review_finding::with_findings,
+    review_split::{key_tail, parse_test_gaming_text, unquoted_lines, SeatVerdict, TestGaming},
+    review_text::{finding_head, AnswerDecision},
     run::{record_io::atomic_write_private, scrub::resolve_commit_sha},
 };
 use serde_json::{json, Value};
@@ -189,149 +189,56 @@ fn scope_paths(record: &Value) -> Vec<String> {
         .collect()
 }
 
-/// A line that opens a markdown list item.
-fn list_item(text: &str) -> bool {
-    let numbered = text.trim_start_matches(|c: char| c.is_ascii_digit());
-    ["- ", "* ", "+ "].iter().any(|mark| text.starts_with(mark))
-        || (numbered.len() < text.len() && numbered.starts_with(['.', ')']))
-}
-
-/// Words that add nothing about the change to "no findings" or "nothing".
-const FILLER: &str = "actionable additional any apparent are at behavioral behavioural blocking \
-    change changes code concrete correctness critical detected diff file flag for found further \
-    here high identified in is line low major material meaningful med medium minor new notable \
-    noted observed obvious of open other outstanding patch real relevant remaining report \
-    reported security serious severity significant specific substantive such the this to was \
-    were with";
-const NOUNS: &str =
-    "bug bugs concern concerns defect defects finding findings issue issues problem problems \
-    regression regressions";
-
-/// A cited line that only reports that nothing was found. A blocking line says so only when
-/// its whole text does; a LOW line already when its first clause does.
-fn states_nothing(description: &str, blocking: bool) -> bool {
-    let text = description
-        .trim_start_matches(|c: char| !c.is_alphanumeric())
-        .to_ascii_lowercase();
-    let mut clause = text.as_str();
-    if !blocking {
-        clause = clause.split(" - ").next().unwrap_or_default();
-        clause = clause
-            .split(['.', ',', ';', ':', '!', '(', '\u{2013}', '\u{2014}'])
-            .next()
-            .unwrap_or_default();
-    }
-    let mut words = clause
-        .split_whitespace()
-        .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()))
-        .filter(|word| !word.is_empty());
-    let first = words.next().unwrap_or_default();
-    let rest: Vec<_> = words.collect();
-    let among = |list: &str, word: &str| list.split_whitespace().any(|known| known == word);
-    let empty = rest
+/// A line of the finding grammar: at the margin, bare or after `FINDING:`, with file and line.
+fn finding_line(line: &str, scoped: impl Fn(&str) -> bool) -> Option<Finding> {
+    let bare = line.strip_prefix("FINDING: ").unwrap_or(line);
+    ["HIGH ", "MED ", "LOW "]
         .iter()
-        .all(|word| among(FILLER, word) || among(NOUNS, word));
-    match first {
-        "none" | "nothing" | "n/a" => empty,
-        "no" => empty && rest.iter().any(|word| among(NOUNS, word)),
-        "lgtm" => rest.is_empty(),
-        "looks" => matches!(rest[..], ["good" | "fine" | "correct"]),
-        _ => false,
-    }
+        .any(|severity| bare.starts_with(severity))
+        .then(|| crate::review_part_credit::cited_finding(line, scoped))
+        .flatten()
 }
 
-/// Whether a severity line blocks, and its words after the path when it names one.
-fn severity_words(line: &str) -> Option<(bool, String)> {
-    let (severity, payload, _) = finding_payload(line)?;
-    let words = crate::review_part_credit::cited_finding(line, |_| true)
-        .map(|finding| finding.description)
-        .unwrap_or_else(|| {
-            let after_path = payload
-                .split_once(" - ")
-                .filter(|(path, _)| !path.trim().contains(' '));
-            after_path.map_or(payload, |(_, words)| words).to_owned()
-        });
-    Some((severity != "LOW", words))
-}
-
-/// A code fence line at any depth, also one that opens a list item: where its run starts,
-/// its mark and length, and whether nothing follows the run.
-fn fence(line: &str) -> Option<(usize, char, usize, bool)> {
-    let mut text = line.trim_start();
-    if list_item(text) {
-        text = text
-            .split_once(' ')
-            .map_or("", |(_, rest)| rest.trim_start());
-    }
-    let mark = text
-        .chars()
-        .next()
-        .filter(|mark| matches!(mark, '`' | '~'))?;
-    let rest = text.trim_start_matches(mark);
-    let length = text.len() - rest.len();
-    (length >= 3).then(|| {
-        (
-            line.len() - text.len(),
-            mark,
-            length,
-            rest.trim().is_empty(),
-        )
-    })
-}
-
-/// The answer lines that say something of their own: no quote, no code block and no severity
-/// line that only reports that nothing was found. The verdict and the findings read these.
-fn said(answer: &str) -> String {
-    let mut open: Option<(usize, char, usize)> = None;
-    // Indented code starts only where no paragraph runs on: after a gap or in its own block.
-    let (mut gap, mut list) = (true, false);
-    let mut kept = Vec::new();
-    for line in answer.lines() {
-        let text = line.trim_start();
-        if let Some((depth, mark, length)) = open {
-            let closes = !list_item(text)
-                && fence(line).is_some_and(|(at, found, run, bare)| {
-                    bare && found == mark && run >= length && at <= depth + 3
-                });
-            open = open.filter(|_| !closes);
-            gap = true;
-            continue;
-        }
-        if let Some((depth, mark, length, _)) = fence(line) {
-            open = Some((depth, mark, length));
-            gap = true;
-            continue;
-        }
-        if text.is_empty() || text.starts_with('>') {
-            gap = true;
-            continue;
-        }
-        let indented = line.starts_with("    ") || line.starts_with('\t');
-        // In a list an indented item is nested, and text indented a little is its content.
-        let nested = list && (list_item(text) || !line.starts_with("      "));
-        if indented && gap && !nested {
-            continue;
-        }
-        if text.len() == line.len() || list_item(text) {
-            list = list_item(text);
-        }
-        gap = text.starts_with('#');
-        let nothing =
-            severity_words(line).is_some_and(|(blocking, words)| states_nothing(&words, blocking));
-        if !nothing {
-            kept.push(line);
-        }
-    }
-    kept.join("\n")
-}
-
-/// Every cited finding of the lines that say something.
+/// The finding lines of an answer outside what the shared verdict reader treats as quoted.
 fn cited(answer: &str, paths: &[String]) -> Vec<Finding> {
     let scoped = |path: &str| paths.iter().any(|scope| scope == path);
-    said(answer)
-        .lines()
-        .filter_map(|line| crate::review_part_credit::cited_finding(line, scoped))
+    unquoted_lines(answer)
+        .filter_map(|line| finding_line(line, scoped))
         .collect()
+}
+
+/// Whether a line outside the grammar could still name a finding: it carries a severity or
+/// cites a line of a file. The `FILES READ:` line may cite what it read.
+fn could_name_a_finding(line: &str) -> bool {
+    const MARKS: [&str; 4] = ["HIGH", "MED", "LOW", "FINDING"];
+    let marked = line
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|word| MARKS.contains(&word));
+    let opens = finding_head(line)
+        .is_some_and(|(head, _)| MARKS.iter().any(|mark| head.eq_ignore_ascii_case(mark)));
+    let cites = key_tail(line, "FILES READ").is_none()
+        && line.split_whitespace().any(|word| {
+            word.trim_end_matches(|c: char| !c.is_ascii_digit())
+                .rsplit_once(':')
+                .is_some_and(|(path, at)| {
+                    path.contains(['.', '/']) && at.starts_with(|c: char| c.is_ascii_digit())
+                })
+        });
+    marked || opens || cites
+}
+
+/// The first line of an answer that the grammar cannot account for, counted from one: a code
+/// fence, a second verdict, or another line that could name a finding.
+fn unread_line(answer: &str) -> Option<usize> {
+    let mut verdicts = 0;
+    let unread = answer.lines().position(|line| {
+        verdicts += usize::from(key_tail(line, "VERDICT").is_some());
+        line.contains("```")
+            || line.contains("~~~")
+            || verdicts > 1
+            || (finding_line(line, |_| false).is_none() && could_name_a_finding(line))
+    });
+    unread.map(|index| index + 1)
 }
 
 /// Whether the answer holds one finding on a changed path.
@@ -375,7 +282,7 @@ fn vote(record: &Value, answer: Option<&str>) -> Result<Vote, &'static str> {
     let answer = answer.ok_or("no_answer")?;
     let verdict = verified_answer(record, answer, head).ok_or("no_checked_verdict")?;
     // A pass that names a blocking finding asks for changes.
-    let ok = match with_findings(AnswerDecision::Review(verdict), &said(answer)).verdict() {
+    let ok = match with_findings(AnswerDecision::Review(verdict), answer).verdict() {
         SeatVerdict::Pass => true,
         SeatVerdict::RequestChanges | SeatVerdict::Fail => false,
         SeatVerdict::Pending => return Err("no_checked_verdict"),
@@ -389,6 +296,9 @@ fn vote(record: &Value, answer: Option<&str>) -> Result<Vote, &'static str> {
     let paths = scope_paths(record);
     if !validated(record, answer) {
         return Err("no_validated_finding");
+    }
+    if unread_line(answer).is_some() {
+        return Err("unread_finding_line");
     }
     // The reason also names a blocking finding outside the change, as it decided the vote.
     let mut findings = cited(answer, &paths);
@@ -453,7 +363,21 @@ fn decision(record: &Value, answer: Option<&str>) -> Value {
     match vote(record, answer) {
         Ok(vote) => json!({"binding":binding,"family":vote.family,"ok":vote.ok,
             "reason":vote.reason}),
-        Err(why) => json!({"binding":binding,"no_vote":why}),
+        Err(why) => {
+            let mut none = json!({"binding":binding,"no_vote":why});
+            // Whoever counts the review by hand is told where the answer is.
+            if let Some(line) = answer
+                .and_then(unread_line)
+                .filter(|_| why == "unread_finding_line")
+            {
+                none["file"] = json!(format!(
+                    "checked-review-{}.json",
+                    record[REFERENCE]["attempt"]
+                ));
+                none["line"] = json!(line);
+            }
+            none
+        }
     }
 }
 

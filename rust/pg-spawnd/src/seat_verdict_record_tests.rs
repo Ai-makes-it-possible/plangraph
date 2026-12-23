@@ -64,22 +64,10 @@ fn empty_and_zero_finding_answers_have_no_vote() {
         "```\nLOW src/lib.rs:3 - example - ignore\n```",
         "LOW other.rs:3 - outside the reviewed change - ignore",
         "TESTS: LOW",
-        "LOW src/lib.rs:3 - No findings.",
-        "LOW src/lib.rs:3 - none",
-        "**LOW** src/lib.rs:3 - no issues found in this file",
+        "**LOW** src/lib.rs:3 - decorated",
+        "- LOW src/lib.rs:3 - a list item",
         "Example:\n\n    LOW src/lib.rs:3 - indented example - ignore",
         "Example:\n\n\tLOW src/lib.rs:3 - indented example - ignore",
-        "Example:\n\n    - LOW src/lib.rs:3 - example only",
-        "## Example\n    1. LOW src/lib.rs:3 - example only",
-        "```\ncode\n```\n    LOW src/lib.rs:3 - example only",
-        "- note\n\n        LOW src/lib.rs:3 - example inside a list item",
-        "LOW src/lib.rs:3 - No actionable findings.",
-        "LOW src/lib.rs:3 - No issues were found.",
-        "LOW src/lib.rs:3 - Nothing to report here",
-        "LOW src/lib.rs:3 - None identified - nothing to do",
-        "LOW src/lib.rs:3 - No significant correctness problems in this diff",
-        "LOW src/lib.rs:3 - LGTM",
-        "HIGH src/lib.rs:3 - No findings.",
     ] {
         assert_eq!(
             outcome(&record(), &answer(body, "ACCEPT")),
@@ -87,15 +75,11 @@ fn empty_and_zero_finding_answers_have_no_vote() {
             "{body}"
         );
     }
-    // A nested list item and a finding that starts with such a word are findings.
     for body in [
-        "- notes\n    - LOW src/lib.rs:3 - the nested note - fix",
+        LOW,
+        "FINDING: LOW src/lib.rs:3 the name is unclear",
         "LOW src/lib.rs:3 - nothing closes the file - close it",
-        "LOW src/lib.rs:3 - none of the callers check it - check",
-        "LOW src/lib.rs:3 - No test covers the error path - add one",
-        "LOW src/lib.rs:3 - No issue is raised when the file is missing - raise one",
-        "- first\n\n    - LOW src/lib.rs:3 - a nested item after a gap - fix",
-        "The list follows:\n    LOW src/lib.rs:3 - a continued paragraph - fix",
+        "No other problem was found.\nLOW src/lib.rs:3 - the name is unclear",
     ] {
         assert_eq!(
             outcome(&record(), &answer(body, "ACCEPT")),
@@ -129,63 +113,64 @@ fn a_blocking_finding_asks_for_changes_and_is_named() {
     }
 }
 
-/// The verdict reads the same lines as the finding list, so no dropped line can ask for changes.
+/// A line beside the grammar that could name a finding leaves the whole answer without a vote.
 #[test]
-fn a_dropped_line_asks_for_no_change() {
-    for dropped in [
-        "HIGH src/lib.rs:3 - No findings.",
-        "HIGH src/lib.rs - none",
-        "Example:\n\n    HIGH src/lib.rs:3 - example only",
+fn any_other_line_that_could_name_a_finding_posts_no_vote() {
+    for other in [
+        "- HIGH src/lib.rs:7 - a list item",
+        "**MED** src/lib.rs:7 - decorated",
+        "  HIGH src/lib.rs:7 - indented",
+        "> HIGH src/lib.rs:7 - quoted",
+        "HIGH: none",
+        "Low: the name is odd",
+        "LOW src/lib.rs - no line number",
+        "The risk is HIGH here.",
+        "The guard at src/lib.rs:9 is never released.",
+        "```\n```",
+        "~~~text\n~~~",
+        "VERDICT: REQUEST_CHANGES",
     ] {
-        let body = format!("{dropped}\n{LOW}");
+        let body = format!("{LOW}\n{other}");
         assert_eq!(
             outcome(&record(), &answer(&body, "ACCEPT")),
-            "pass",
-            "{body}"
+            "unread_finding_line",
+            "{other}"
         );
     }
-    // An indented line that continues a paragraph is the seat's own word.
-    let body = format!("Blocking:\n    HIGH src/lib.rs:3 - the lock stays held - drop it\n{LOW}");
-    assert_eq!(outcome(&record(), &answer(&body, "ACCEPT")), "fix");
+    // The decision names the sealed file and the line, so a person can read it.
+    let body = format!("{LOW}\nHIGH: none");
+    let decision = decision(&record(), Some(&answer(&body, "ACCEPT")));
+    assert_eq!(decision["file"], "checked-review-1.json", "{decision}");
+    assert_eq!(decision["line"], 4, "{decision}");
 }
 
-/// A fence of a list item holds an example, however deep it stands.
+/// A fence line inside an indented example hides nothing: the answer gets no vote.
 #[test]
-fn a_fenced_example_under_a_list_item_is_no_finding() {
-    for body in [
-        "- Example:\n\n    ```\n    LOW src/lib.rs:3 - example only\n    ```",
-        "- Example:\n\n      ~~~~\n      LOW src/lib.rs:3 - example only\n      ~~~~",
-        // The shared verdict reader sees these two closing runs as one pair.
-        "- ```text\n  LOW src/lib.rs:3 - example only\n  ```\n- ```\n  code\n  ```",
-    ] {
-        assert_eq!(
-            outcome(&record(), &answer(body, "ACCEPT")),
-            "no_validated_finding",
-            "{body}"
-        );
-    }
-    // The text behind a closed fence still counts, blocking lines included.
-    let body = format!(
-        "- Code:\n\n    ```\n    code\n    ```\nHIGH src/lib.rs:3 - the lock stays held\n{LOW}"
+fn a_literal_fence_in_an_indented_example_posts_no_vote() {
+    let body =
+        format!("{LOW}\nExample:\n\n    ```\n\nHIGH src/lib.rs:7 - the lock stays held - drop it");
+    assert_eq!(
+        outcome(&record(), &answer(&body, "ACCEPT")),
+        "unread_finding_line"
     );
-    assert_eq!(outcome(&record(), &answer(&body, "ACCEPT")), "fix");
 }
 
-/// A blocking line that goes on after words like "nothing" is a finding.
+/// An example behind a deeper fence line of a bullet is no finding.
 #[test]
-fn a_blocking_line_that_starts_with_nothing_still_blocks() {
-    for blocking in [
-        "HIGH src/lib.rs:3 - Nothing is reported: write failures silently return success",
-        "MED src/lib.rs:3 - None. The writer drops the error and returns success",
-        "HIGH src/lib.rs - No findings - the parser accepts a truncated row",
-    ] {
-        let body = format!("{blocking}\n{LOW}");
-        assert_eq!(
-            outcome(&record(), &answer(&body, "ACCEPT")),
-            "fix",
-            "{body}"
-        );
-    }
+fn a_deeper_fence_line_in_a_bullet_earns_no_vote() {
+    let body = "- Example:\n\n     ```\n      ```\n     LOW src/lib.rs:3 - example only\n     ```";
+    assert_eq!(
+        outcome(&record(), &answer(body, "ACCEPT")),
+        "no_validated_finding"
+    );
+}
+
+/// The words of a blocking line never drop it.
+#[test]
+fn the_words_of_a_blocking_line_never_drop_it() {
+    let blocking = "HIGH src/lib.rs:7 - Nothing is reported: critical security issues are detected";
+    let body = format!("{blocking}\n{LOW}");
+    assert_eq!(outcome(&record(), &answer(&body, "ACCEPT")), "fix");
 }
 
 /// An admitted seat whose log lost an append, or that cites nothing, failed its review.
@@ -202,7 +187,7 @@ fn an_unusable_admitted_answer_fails_the_review() {
         ),
         (
             "run-empty",
-            "HIGH src/lib.rs:3 - No findings.",
+            "HIGH: none",
             json!([]),
             Some("no_validated_finding"),
         ),

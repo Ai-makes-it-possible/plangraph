@@ -186,3 +186,25 @@ impl Transport<'_> {
         self.send(entry)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A saved decision over the size limit is refused before a token is read.
+    #[test]
+    fn an_oversized_decision_is_not_delivered() {
+        let run = tempfile::tempdir().unwrap();
+        let decision = json!({"family":"subq","ok":true,"reason":"x".repeat(80 * 1024),
+            "binding":{"key":"demo:ONE","seat_run":"run-seat"}});
+        fs::write(run.path().join(DECISION), decision.to_string()).unwrap();
+        let args = [
+            "http://127.0.0.1:1",
+            run.path().to_str().unwrap(),
+            "no-tokens",
+        ]
+        .map(str::to_owned);
+        let refused = deliver(&args).unwrap_err().to_string();
+        assert!(refused.contains("too large"), "{refused}");
+    }
+}

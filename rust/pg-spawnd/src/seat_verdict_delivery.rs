@@ -82,6 +82,13 @@ pub(super) fn settle(state: &Path, run_id: &str, keeper: &Keeper) -> Result<bool
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => save(DECISION, &decision)?,
         Err(error) => return Err(format!("the saved decision is not readable: {error}")),
     }
+    if let Some(file) = decision["file"].as_str() {
+        eprintln!(
+            "seat verdict of {run_id}: no vote, line {} of the answer in {} could name a finding",
+            decision["line"],
+            dir.join(file).display()
+        );
+    }
     if !decision["ok"].is_boolean() {
         return Ok(true);
     }
