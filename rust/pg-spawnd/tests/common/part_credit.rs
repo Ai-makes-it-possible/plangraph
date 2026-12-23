@@ -47,7 +47,9 @@ fn family(leg: &str) -> &'static str {
 
 /// Serve the fixture's state directory with its adapters, outbox and stand-ins.
 fn serve(dir: &Path, gateway: &str, keeper: &str) -> (ChildGuard, McpClient) {
-    let adapters = fs::read_to_string(dir.join("launch.paths")).unwrap();
+    let adapters = fs::read_to_string(dir.join("launch.paths"))
+        .unwrap()
+        .replace("\r\n", "\n");
     let (route, launch) = adapters.split_once('\n').unwrap();
     let path = std::env::join_paths(
         std::iter::once(dir.join("bin"))
