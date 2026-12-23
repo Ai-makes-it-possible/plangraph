@@ -36,6 +36,7 @@ fn launch(env: &BTreeMap<String, String>, args: &[String]) -> Result<i32, String
         return Err(USAGE.into());
     };
     let absolute = |path: &str| std::path::absolute(Path::new(path)).map_err(|e| e.to_string());
+    let settings = plangraph_cli::env::keeper_settings(env)?;
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let registry = pg_worker_core::writer_hooks::host_registry();
     pg_worker_core::writer_hooks::arm(&cwd, &registry, std::process::Command::new("cargo"))?;
@@ -55,7 +56,7 @@ fn launch(env: &BTreeMap<String, String>, args: &[String]) -> Result<i32, String
         .arg("--prompt-file")
         .arg(absolute(prompt)?)
         .env_remove("PG_TOKEN_FILE")
-        .envs(plangraph_cli::env::keeper_settings(env)?)
+        .envs(settings)
         .stdin(Stdio::null());
     for flag in ["--wait", "--leg"] {
         if let Some(value) = options.remove(flag) {

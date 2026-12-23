@@ -25,6 +25,9 @@ fn plangraph(fixture: &WriterClone, args: &[&str], env: &[(&str, &Path)]) -> Out
     child
         .env("XDG_CONFIG_HOME", &fixture.config_home)
         .env("PATH", tool_path(fixture))
+        .env("PLANGRAPH_ENV_FILE", fixture.config_home.join("no-plangraph.env"))
+        .env_remove("PG_URL")
+        .env_remove("PG_TOKEN_FILE")
         .envs(env.iter().copied())
         .args(args)
         .output()
