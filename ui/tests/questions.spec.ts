@@ -251,7 +251,7 @@ test("on a conflict he can keep the newer answer", async ({ app, page }) => {
 test("a question that changed after the answer can be answered again", async ({ app, page }) => {
   const old = service.answerElsewhere(COLOUR, ["blue"], "", { item_changed: true }).seq
   await view(app, page)
-  await expect(page.getByTestId("changed")).toHaveText("The question changed after your answer. You can answer it again below.")
+  await expect(page.getByTestId("changed")).toHaveText("The question was changed after your answer. You can answer it again below.")
   await expect(radio(page, "Blue")).not.toBeChecked()
   await radio(page, "Green").click()
   await button(page, "Save answer").click()

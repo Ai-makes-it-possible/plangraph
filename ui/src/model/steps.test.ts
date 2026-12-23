@@ -1,6 +1,10 @@
 import { describe, expect, test } from "vitest"
 import { textParts } from "./steps"
 
+test("a list may begin at 0", () => {
+  expect(textParts("0. Stop the pump.\n1. Open the valve.\n2. Close it.")).toEqual([{ steps: ["Stop the pump.", "Open the valve.", "Close it."], start: 0 }])
+})
+
 describe("the numbered steps of a text", () => {
   test.each([
     ["no steps", "Two words.\nMore words.", [{ text: "Two words.\nMore words." }]],

@@ -9,7 +9,7 @@ import { hrefOf } from "@/lib/route"
 import type { ItemIndex } from "@/model/details"
 import { waitsForOwner } from "@/model/counts"
 import { jumpTo } from "@/model/jump"
-import { checked, projectOf, type Question } from "@/model/questions"
+import { answerable, checked, projectOf, type Question } from "@/model/questions"
 import { textParts, type TextPart } from "@/model/steps"
 import { AnswerForm } from "./AnswerForm"
 import { age, Checked, Deadline } from "./questionWords"
@@ -34,7 +34,8 @@ export function QuestionView({ question, index, plan, groups, owner, answers, no
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => heading.current?.focus(), [])
   // A changed question is to be read again from its top, not from where "Save answer" is.
-  const changed = answers.draft(item.key)?.changed
+  const draft = answers.draft(item.key)
+  const changed = draft?.changed
   useEffect(() => {
     if (changed) heading.current?.parentElement?.scrollIntoView()
   }, [changed])
@@ -46,6 +47,9 @@ export function QuestionView({ question, index, plan, groups, owner, answers, no
   const answer = owner.state?.answers.get(item.key)
   // He reads it before he chooses; folded once it needs no answer, and where a change of it is to be shown.
   const upfront = !!parts.body && waitsForOwner(item) && !(answer && !answer.itemChanged) && !changed?.differed
+  // Nothing is saved against a text that was not open since it changed: until a save, it cannot be folded.
+  const stale = (!!draft && draft.begun !== item.description) || !!answer?.itemChanged
+  const unread = !!changed?.differed || (answerable(item) && stale)
   return (
     <article data-testid="question-view" className="mx-auto flex w-full max-w-2xl flex-col gap-5 px-3 py-4 sm:px-6 sm:py-8">
       <a href={hrefOf({ page: "questions", key: null })} className={`${LINK} flex min-h-10 items-center gap-1.5 self-start text-sm text-muted-foreground hover:underline`}>
@@ -100,8 +104,13 @@ export function QuestionView({ question, index, plan, groups, owner, answers, no
       <References question={question} index={index} plan={plan} groups={groups} />
 
       {((parts.body && !upfront) || removed) && (
-        <details open={!!changed?.differed}>
-          <summary className={`${LINK} min-h-10 cursor-pointer py-2.5 text-sm font-semibold`}>Full description</summary>
+        <details open={unread}>
+          <summary
+            onClick={unread ? (event) => event.preventDefault() : undefined}
+            className={`${LINK} min-h-10 ${unread ? "cursor-default" : "cursor-pointer"} py-2.5 text-sm font-semibold`}
+          >
+            Full description
+          </summary>
           <div className="mt-2 flex flex-col gap-2">
             {parts.body ? <Text parts={text} /> : <p className="text-sm">The description was removed.</p>}
           </div>

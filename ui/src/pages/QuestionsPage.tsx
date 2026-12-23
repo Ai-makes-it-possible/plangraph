@@ -3,7 +3,7 @@ import { useEffect, useState, type RefObject } from "react"
 import { Button } from "@/components/ui/button"
 import type { GroupsFile } from "@/data/groups"
 import type { Owner } from "@/data/useOwner"
-import { cut, plural } from "@/lib/format"
+import { CHANGED_SINCE, cut, plural } from "@/lib/format"
 import { hrefOf } from "@/lib/route"
 import { checked, projectOf, sections, unanswered, type Question } from "@/model/questions"
 import { age, Checked, Deadline } from "./questionWords"
@@ -55,7 +55,7 @@ export function QuestionsPage({ questions, groups, owner, now, cameFrom }: Props
           <h2 className="text-sm font-semibold">Answered, not closed yet ({answered.length})</h2>
           {list("Answered, not closed yet", answered, (q) => {
             const answer = owner.state!.answers.get(q.item.key)!
-            if (answer.itemChanged) return <span className="text-warn">The question changed after your answer.</span>
+            if (answer.itemChanged) return <span className="text-warn">{CHANGED_SINCE}</span>
             return answer.to && (answer.delivery === "confirmed" ? `Taken by ${answer.to}` : `Not read by ${answer.to} yet`)
           })}
         </section>

@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button"
 import type { Answer } from "@/data/owner"
 import type { Answers, AnswerStatus } from "@/data/useAnswers"
 import type { Owner } from "@/data/useOwner"
-import { savedUnder } from "@/lib/format"
+import { CHANGED_SINCE, savedUnder } from "@/lib/format"
 import { waitsForOwner } from "@/model/counts"
 import { answerable, marks, unanswered, type Question } from "@/model/questions"
 
@@ -35,7 +35,7 @@ export function AnswerForm({ question, owner, answers }: { question: Question; o
   const chosen = offered.filter((o) => (draft ? reads(o) : saved.options.includes(o.id)))
   const filled = { options: chosen.map((o) => o.id), text: draft?.text ?? saved.text }
   const page = { options: filled.options, shown: item.shown, description: item.description }
-  const change = (ids: string[], text: string) => answers.change(key, offered.filter((o) => ids.includes(o.id)), text)
+  const change = (ids: string[], text: string) => answers.change(key, offered.filter((o) => ids.includes(o.id)), text, item.description)
   const blank = !filled.options.length && !filled.text.trim()
   // Typing needs a viewer who is known and may write.
   const locked = !owner.mayType || busy || status?.kind === "conflict"
@@ -45,8 +45,10 @@ export function AnswerForm({ question, owner, answers }: { question: Question; o
       ? "Only the owner can save answers"
       : "Saving is not reachable now"
 
-  const labels = (given: Pick<Answer, "options" | "text">) =>
-    [given.options.map((id) => item.choices?.options.find((o) => o.id === id)?.label ?? (id === "done" ? "Done" : id)).join(", "), given.text].filter(Boolean).join("; ")
+  // The service keeps the ids, not the words: once the question changed, a label is not what was chosen.
+  const word = (id: string) => item.choices?.options.find((o) => o.id === id)?.label ?? (id === "done" ? "Done" : id)
+  const labels = (given: Pick<Answer, "options" | "text" | "itemChanged">) =>
+    [given.options.map((id) => (given.itemChanged ? id : word(id))).join(", "), given.text].filter(Boolean).join("; ")
 
   const choose = (id: string) => {
     const has = filled.options.includes(id)
@@ -70,8 +72,10 @@ export function AnswerForm({ question, owner, answers }: { question: Question; o
 
   const words = () => {
     if (status?.kind === "conflict") {
-      const { answer: newer } = status
-      return `A newer answer is saved. ${savedUnder(newer.login, newer.at, owner.state?.login ?? null)}: ${labels(newer)}. Replace it with yours?`
+      // The reply does not say whether the question changed since; a later read of the state does.
+      const newer = answer?.seq === status.answer.seq ? answer : status.answer
+      const since = newer.itemChanged ? ` ${CHANGED_SINCE}` : ""
+      return `A newer answer is saved. ${savedUnder(newer.login, newer.at, owner.state?.login ?? null)}: ${labels(newer)}.${since} Replace it with yours?`
     }
     if (status?.kind === "saving") return "Saving…"
     if (status?.kind === "unconfirmed") return "Not confirmed yet"
@@ -102,7 +106,8 @@ export function AnswerForm({ question, owner, answers }: { question: Question; o
             )}
             {answer.itemChanged && (
               <p data-testid="changed" className="text-sm text-warn">
-                The question changed after your answer. You can answer it again below.
+                {CHANGED_SINCE}
+                {open && " You can answer it again below."}
               </p>
             )}
           </>

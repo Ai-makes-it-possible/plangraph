@@ -60,6 +60,7 @@ is asked all the same and says so in one line. The age of a check is shown, in t
 "taken without an answer". The text of a waiting question stands open above the options. Lines that
 number on by one, from any first number, show as a list with the numbers of the text.
 
+A saved choice of an earlier wording is named by its option id, not by the present label.
 An answer carries a digest of the question it was given to. When the question has changed in the
 keeper meanwhile, nothing is stored and the page shows the present one until `plan.json` has it.
 

@@ -48,5 +48,8 @@ export function cut(text: string, max = 100): string {
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
 /** All the page says about who saved something: the login it was saved under, and when. */
+/** Said wherever a saved answer belongs to an earlier wording; its options are then named by their ids. */
+export const CHANGED_SINCE = "The question was changed after your answer."
+
 export const savedUnder = (login: string, at: string, viewer: string | null) =>
   `Saved under ${viewer === login ? "your" : "the owner's"} login, ${login}, ${day(at) ? `${day(at)} UTC` : at}`

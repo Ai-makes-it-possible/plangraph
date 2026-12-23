@@ -1,7 +1,7 @@
 /** A piece of a text: as written, or its numbered steps. */
 export type TextPart = { text: string } | { steps: string[]; start: number }
 
-const STEP = /^([1-9]\d{0,5})\.\s+(\S.*)$/
+const STEP = /^(0|[1-9]\d{0,5})\.\s+(\S.*)$/
 
 /** The lines from `from` that number on by one, the number of the first, and the line after them. */
 function stepsAt(lines: string[], from: number): { steps: string[]; start: number; end: number } {
@@ -13,7 +13,7 @@ function stepsAt(lines: string[], from: number): { steps: string[]; start: numbe
     if (!line.trim()) continue
     const step = STEP.exec(line)
     if (step && (!steps.length || Number(step[1]) === start + steps.length)) {
-      start ||= Number(step[1])
+      if (!steps.length) start = Number(step[1])
       steps.push(step[2]!.trim())
     }
     // An indented line that follows its step directly belongs to it.

@@ -6,3 +6,4 @@
 - **WEB-QUESTIONS-STAY-ANSWERABLE:** A rule is never shown as something an item waits for; a time of reading ahead of now is shown as no check.
 - **WEB-QUESTIONS-STAY-ANSWERABLE:** What is recommended and what is taken without an answer are marked apart; without a default the page shows what the item says happens without an answer, and no longer that it waits.
 - **WEB-QUESTIONS-STAY-ANSWERABLE:** Questions with a deadline ahead stand first, then they follow the saved order of the projects; where no item waits for it the page says what it holds up instead of "Blocks 0 items".
+- **WEB-QUESTIONS-STAY-ANSWERABLE:** After a question changed, a saved choice is named by its option id and never by the new label, and a changed text stays open until the next save.
