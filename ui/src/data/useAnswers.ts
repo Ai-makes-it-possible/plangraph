@@ -140,13 +140,16 @@ export function useAnswers(owner: Owner, learn: (key: string, question: Raw) => 
     put(slot(key)!, { ...draft, base: seq, request: null, unsure: false })
     mark(live(key), null)
   }
-  // What the last reading says of an item wins over an older conflict.
+  // A draft aims at the row that the last reading cannot read, and such a reading ends an older conflict. A
+  // request whose outcome is open, or that is under way, stays as it was sent.
   useEffect(() => {
     for (const [key, seq] of owner.state?.unreadable ?? []) {
       const draft = draftOf(key)
-      if (draft && held.current.statuses.get(live(key))?.kind === "conflict") replacesUnreadable(key, draft, seq)
+      if (!draft || draft.unsure || held.current.busy.has(live(key))) continue
+      const conflict = held.current.statuses.get(live(key))?.kind === "conflict"
+      if (conflict || (draft.request?.replaces ?? draft.base) !== seq) replacesUnreadable(key, draft, seq)
     }
-  }, [owner.state, kept.statuses])
+  }, [owner.state, kept.drafts, kept.statuses])
 
   const send = async (key: string, page?: Sent) => {
     const own = slot(key)
