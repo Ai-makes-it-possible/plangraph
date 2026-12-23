@@ -242,7 +242,8 @@ fn deliver(state: &Path, out: &mut dyn Write, until: Instant) -> Result<(), Stri
         if Instant::now() >= until {
             break;
         }
-        if !path.exists() {
+        // A pipe or anything else that is no file is left alone: opening it could block.
+        if !path.is_file() {
             continue;
         }
         let result = host_command::capture(

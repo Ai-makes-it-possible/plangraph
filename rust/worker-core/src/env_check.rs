@@ -169,16 +169,18 @@ fn on_path(path: &OsStr, names: &[String]) -> bool {
     find_on_path(path, names).is_some()
 }
 
+/// Whether this process's user may execute the file.
 #[cfg(unix)]
-pub(crate) fn is_executable(path: &Path) -> bool {
+pub fn is_executable(path: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
     // Executable for this process's user, as the launch's `shutil.which` asks, not by any x bit.
     std::ffi::CString::new(path.as_os_str().as_bytes())
         .is_ok_and(|path| unsafe { libc::access(path.as_ptr(), libc::X_OK) } == 0)
 }
 
+/// Every file counts as executable where there are no execute permissions.
 #[cfg(not(unix))]
-pub(crate) fn is_executable(_: &Path) -> bool {
+pub fn is_executable(_: &Path) -> bool {
     true
 }
 

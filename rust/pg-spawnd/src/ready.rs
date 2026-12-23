@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const HARNESSES: [&str; 4] = ["claude", "codex", "agy", "opencode"];
-/// Both fit, with the SSH connect, inside the watchdog's 14 s for one readiness probe.
+/// Both fit, with the SSH connect, inside the watchdog's 16 s readiness exchange.
 const ADAPTER_BUDGET: Duration = Duration::from_secs(8);
 #[cfg(unix)]
 const DEADLINE: Duration = Duration::from_secs(10);

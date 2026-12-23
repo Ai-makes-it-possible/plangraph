@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 pub(super) struct Host {
     pub(super) fixture: Fixture,
     pub(super) daemon: PathBuf,
+    sockets: PathBuf,
 }
 
 impl Drop for Host {
@@ -33,6 +34,7 @@ impl Drop for Host {
                 }
             }
         }
+        let _ = fs::remove_dir_all(&self.sockets);
     }
 }
 
@@ -75,7 +77,19 @@ impl Host {
             .unwrap();
         assert!(compiled.status.success(), "{compiled:?}");
         write_executable(fixture.tools.join("systemctl"), SYSTEMCTL);
-        Self { fixture, daemon }
+        // A socket path holds about 100 bytes, which a long TMPDIR alone can use up.
+        let made = Command::new("mktemp")
+            .args(["-d", "/tmp/s-XXXXXX"])
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+        let sockets = String::from_utf8(made.stdout).unwrap().trim().to_owned();
+        fs::write(fixture.home.join("sockets"), &sockets).unwrap();
+        Self {
+            fixture,
+            daemon,
+            sockets: sockets.into(),
+        }
     }
 
     pub(super) fn path(&self, name: &str) -> PathBuf {

@@ -64,7 +64,11 @@
         "docs-map.d/c37b3ba53b8e118ce130aec5228fb090800c9ecee4375dd3d1924f1e23d8b9ab.map",
         "rust/worker-core/src/env_check.rs",
         "rust/plangraph-cli/tests/host_sync_rollout/serve_fake.rs",
-        "rust/plangraph-cli/tests/host_sync_rollout/serve_restart.rs"
+        "rust/plangraph-cli/tests/host_sync_rollout/serve_restart.rs",
+        "rust/worker-core/src/readiness_receipt.rs",
+        "rust/worker-core/src/lib.rs",
+        "rust/pg-spawnd/src/native_writer_tools.rs",
+        "docs-map.d/3a59af350cfb50406c5c06fb5e523bab91b43073b5025324200cd4449b3e2277.map"
       ],
       "exports": [
         "pg-spawnd-serve.service",

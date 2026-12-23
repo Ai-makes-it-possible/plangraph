@@ -8,6 +8,7 @@ mod test_python;
 
 use common::{create_private_dir, wait_connect, ChildGuard, TempDir};
 use pg_worker_core::executable_test_support::{write_executable_with_mode, write_script};
+use pg_worker_core::readiness_receipt::{parse, Receipt};
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -106,7 +107,8 @@ fn spawnd_ready_checks_actual_launch_environment() {
     let none = ready(home, &home.join("spawnd.sock"));
     assert_eq!(answer(&none, 2)["status"], "absent");
     let receipt = ready_with(home, &home.join("spawnd.sock"), &["--receipt"]);
-    assert_eq!(answer(&receipt, 0)["checks"]["daemon"], "absent");
+    assert_eq!(answer(&receipt, 0)["status"], "absent");
+    assert_eq!(parse(&receipt.stdout), Some(Receipt::Absent));
 
     let codex = tools.join("codex");
     let daemon = serve(daemon(home, home, codex.to_str().unwrap()), home);
@@ -118,6 +120,8 @@ fn spawnd_ready_checks_actual_launch_environment() {
     let good = ready(home, &daemon.socket);
     let reply = answer(&good, 0);
     assert_eq!(reply["status"], "ready");
+    // The watchdog and host sync read this receipt as complete.
+    assert!(matches!(parse(&good.stdout), Some(Receipt::Ready { .. })));
     assert_eq!(
         reply["version"],
         concat!("pg-spawnd ", env!("CARGO_PKG_VERSION"))
@@ -143,6 +147,10 @@ fn spawnd_ready_checks_actual_launch_environment() {
         harness(name, 0o641);
     }
     let others = ready_with(home, &daemon.socket, &["--receipt"]);
+    assert!(matches!(
+        parse(&others.stdout),
+        Some(Receipt::Unready { .. })
+    ));
     let reply = answer(&others, 0);
     assert_eq!(reply["status"], "unready");
     for name in ["claude", "agy"] {

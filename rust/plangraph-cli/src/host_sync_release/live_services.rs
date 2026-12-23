@@ -2,6 +2,7 @@
 //! still execute a replaced file, and report the others until they no longer do.
 use super::{binary_dir, restart_plan, rollout::restore::unit_dir, state_path};
 use crate::deploy_manifest::{systemd::enabled, Manifest, Scope};
+use crate::wait_pid::is_pid_alive;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
@@ -15,7 +16,7 @@ use std::{
 mod process;
 #[path = "live_spawnd.rs"]
 pub(super) mod spawnd;
-use process::{file_name, replaced, running, work};
+use process::{file_name, replaced, work};
 use spawnd::SPAWND;
 
 /// Keeper has its own restart rule, so it is only reported here.
@@ -48,12 +49,19 @@ pub(super) fn sweep(repo: &Path, home: &Path, host: &str, dry_run: bool) -> Resu
             found.errors.push(format!("{SPAWND}: {error}"));
         }
     }
-    for unit in candidates(&found.manifest, &found.dir, &mut found.errors)? {
-        if let Err(error) = found.unit(&unit) {
+    let (units, unread) = candidates(&found.manifest, &found.dir)?;
+    for unit in &units {
+        if let Err(error) = found.unit(unit) {
             found.errors.push(format!("{unit}: {error}"));
-            found.not_live.entry(unit).or_insert(error);
+            found.not_live.entry(unit.clone()).or_insert(error);
         }
     }
+    // A spawner whose enablement is unknown was not read, so its first sighting stays.
+    let kept = unread
+        .is_some()
+        .then_some(SPAWND)
+        .filter(|unit| !units.contains(*unit));
+    found.errors.extend(unread);
 
     if let Some(version) = found.spawner {
         println!("RELEASE UNIT {SPAWND} host={host} version={version}");
@@ -63,7 +71,7 @@ pub(super) fn sweep(repo: &Path, home: &Path, host: &str, dry_run: bool) -> Resu
     }
     found
         .errors
-        .extend(overdue(home, &found.not_live, dry_run)?);
+        .extend(overdue(home, &found.not_live, kept, dry_run)?);
     if found.errors.is_empty() {
         Ok(true)
     } else {
@@ -122,7 +130,7 @@ impl Sweep<'_> {
 
     /// Record a service that is not serving from the installed file.
     fn settle(&mut self, unit: &str, binary: Option<&str>, when: &str) -> Result<(), String> {
-        match settle(unit, binary, self.home, &self.manifest)? {
+        match settle(unit, binary, self.home, &self.manifest) {
             Settled::Live(version) => self.spawner = version.or(self.spawner.take()),
             Settled::Unready(why) | Settled::Absent(why) => {
                 self.errors.push(format!("{unit}{when}: {why}"));
@@ -205,11 +213,11 @@ fn has_shipped_unit_file(manifest: &Manifest, dir: &Path) -> Result<bool, String
 }
 
 /// Running shipped services, plus an enabled spawner that should be running.
+/// Also returns why the spawner's enablement could not be read.
 fn candidates(
     manifest: &Manifest,
     dir: &Path,
-    errors: &mut Vec<String>,
-) -> Result<BTreeSet<String>, String> {
+) -> Result<(BTreeSet<String>, Option<String>), String> {
     let listed = systemctl(&[
         "list-units",
         "--type=service",
@@ -222,15 +230,18 @@ fn candidates(
         .filter_map(|line| line.split_whitespace().next())
         .map(str::to_owned)
         .collect();
+    let mut unread = None;
     if dir.join(SPAWND).exists() {
         match spawner_enabled() {
-            Ok(true) => drop(units.insert(SPAWND.into())),
+            Ok(true) => {
+                units.insert(SPAWND.into());
+            }
             Ok(false) => {}
-            Err(error) => errors.push(error),
+            Err(error) => unread = Some(error),
         }
     }
     units.retain(|unit| shipped(manifest, unit) && installed(dir, unit));
-    Ok(units)
+    Ok((units, unread))
 }
 
 fn spawner_enabled() -> Result<bool, String> {
@@ -259,54 +270,57 @@ enum Settled {
     Live(Option<String>),
     /// A main process is there, but it is not current or not ready.
     Unready(String),
-    /// No main process of the installed program, or no daemon that answers.
+    /// No main process of the installed program, no daemon that answers, or an unknown state.
     Absent(String),
 }
 
 /// Wait for a restarted service to execute the installed file; the spawner also has to be ready.
 /// `binary` is the installed program a restart has to bring up: until it does, the main process
 /// may still be the manager's launcher.
-fn settle(
-    unit: &str,
-    binary: Option<&str>,
-    home: &Path,
-    manifest: &Manifest,
-) -> Result<Settled, String> {
+fn settle(unit: &str, binary: Option<&str>, home: &Path, manifest: &Manifest) -> Settled {
     let mut last = Settled::Absent("has no main process".to_owned());
     for attempt in 0..SETTLE_TRIES {
         if attempt > 0 {
             thread::sleep(Duration::from_secs(1));
         }
-        let pid = main_pid(unit)?;
-        if pid == 0 {
-            last = Settled::Absent("has no main process".to_owned());
-            continue;
-        }
+        // A failed query leaves the state unknown: it is asked again while the settle time lasts.
+        let pid = match main_pid(unit) {
+            Ok(0) => {
+                last = Settled::Absent("has no main process".to_owned());
+                continue;
+            }
+            Ok(pid) => pid,
+            Err(why) => {
+                last = Settled::Absent(why);
+                continue;
+            }
+        };
         let launching = binary.is_some_and(|binary| {
             fs::read_link(format!("/proc/{pid}/exe")).map_or(true, |exe| file_name(&exe) != binary)
         });
         last = match replaced(pid, home, manifest) {
             // It ended between the two readings, so nothing of it runs.
-            Err(why) if !running(pid) => Settled::Absent(why),
+            Err(why) if !is_pid_alive(pid, None).unwrap_or(true) => Settled::Absent(why),
             Err(why) | Ok(Some((_, why))) => Settled::Unready(why),
             Ok(None) if launching => {
                 Settled::Absent("has not started the installed program".to_owned())
             }
-            Ok(None) if unit != SPAWND => return Ok(Settled::Live(None)),
+            Ok(None) if unit != SPAWND => return Settled::Live(None),
             Ok(None) => match spawnd::ready(home) {
-                Ok(version) => return Ok(Settled::Live(Some(version))),
+                Ok(version) => return Settled::Live(Some(version)),
                 Err(unready) if unready.absent => Settled::Absent(unready.why),
-                Err(unready) => return Ok(Settled::Unready(unready.why)),
+                Err(unready) => return Settled::Unready(unready.why),
             },
         };
     }
-    Ok(last)
+    last
 }
 
 /// Persist first sightings so the limit holds across timer runs.
 fn overdue(
     home: &Path,
     not_live: &BTreeMap<String, String>,
+    kept: Option<&str>,
     dry_run: bool,
 ) -> Result<Vec<String>, String> {
     let path = state_path(home).join(SIGHTINGS);
@@ -321,7 +335,7 @@ fn overdue(
         .map_err(|error| error.to_string())?
         .as_secs();
     let had_sightings = !seen.is_empty();
-    seen.retain(|unit, _| not_live.contains_key(unit));
+    seen.retain(|unit, _| not_live.contains_key(unit) || kept == Some(unit.as_str()));
     for unit in not_live.keys() {
         seen.entry(unit.clone()).or_insert(now);
     }

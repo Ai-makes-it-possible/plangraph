@@ -325,6 +325,7 @@ through the apply step of `--apply-release-restart`:
   and the run fails.
 - An error on one service is kept and the others are still handled; the run
   fails with all of them. The result is written while the rollout lock is held.
+  A spawner whose enablement cannot be read keeps its first sighting.
 - `plangraph-keeper.service` is never restarted here; it is only reported.
 - Oneshot services are not listed: their next start reads the new file.
   System-scope units are out of reach of the user timer.
@@ -369,16 +370,19 @@ change the restart step keeps a copy of the running program as
 pointed at that copy, in `~/.local/state/plangraph/spawnd-handover.json`. It
 then stops the transient unit under a `KillMode=process` drop-in, which stays
 until a stop has succeeded, and starts the installed one. If no daemon of the
-installed unit answers, the previous one is started again. The saved definition
-stays until the installed daemon has answered ready; one that answers unready
-stays in place, and each later run looks again. A run that is killed in between
-is finished by the next one.
+installed unit answers, or the manager cannot say whether it runs within the
+settle time, the previous one is started again. The saved definition stays until
+the installed daemon has answered ready; one that answers unready stays in place,
+and each later run looks again. A run that is killed in between is finished by
+the next one: it keeps the previous daemon only while that unit is `active` with
+no queued job, and otherwise waits for a stop under way and brings it back.
 
 The worker liveness timer asks `pg-spawnd ready --receipt` over SSH on each
 reachable worker, with 16 s of its own for the exchange. Only exit status 0 with
-a well-formed receipt changes what is recorded about the daemon: check names,
-the running version of a daemon that answered, and `ready` only without a failed
-check. Anything else is a fault of the connection. It raises
+a complete receipt changes what is recorded about the daemon: every check and the
+running version of a daemon that answered, `ready` only without a failed check,
+and no daemon only as `absent` with the check `daemon` `absent`. Host sync reads
+the same receipt. Anything else is a fault of the connection. It raises
 `worker-host-daemon-unavailable` or `worker-host-daemon-stale` once per change of
 that state, then `worker-host-daemon-recovered`. A tick starts no alert delivery
 after 40 s, so it ends inside the service's 55 s; the rest stays queued, and a

@@ -7,19 +7,7 @@ use std::{
 };
 
 fn executable(path: &Path) -> bool {
-    if !path.is_file() {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        use std::{ffi::CString, os::unix::ffi::OsStrExt};
-        CString::new(path.as_os_str().as_bytes())
-            .is_ok_and(|path| unsafe { libc::access(path.as_ptr(), libc::X_OK) == 0 })
-    }
-    #[cfg(not(unix))]
-    {
-        true
-    }
+    path.is_file() && pg_worker_core::env_check::is_executable(path)
 }
 
 pub(crate) fn resolve_on_path(path: &OsStr, cwd: &Path, program: &str) -> Result<PathBuf, String> {

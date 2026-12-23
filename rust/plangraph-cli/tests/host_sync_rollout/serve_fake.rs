@@ -27,8 +27,9 @@ fn main() {
                 let mut group = fs::OpenOptions::new().create(true).append(true).open(group).unwrap();
                 group.write_all(&started.stdout).unwrap();
             }
+            let sockets = fs::read_to_string(format!("{home}/sockets")).unwrap();
             let listener = (env::args().count() > 2 || !flag("mute")).then(|| {
-                let socket = format!("{home}/run/{unit}.sock");
+                let socket = format!("{sockets}/{unit}.sock");
                 let _ = fs::remove_file(&socket);
                 let listener = UnixListener::bind(socket).unwrap();
                 listener.set_nonblocking(true).unwrap();
@@ -47,7 +48,9 @@ fn main() {
                 }
                 if let Some(Ok((mut client, _))) = listener.as_ref().map(UnixListener::accept) {
                     let reply = fs::read_to_string(format!("{home}/ready-reply")).unwrap_or_else(|_| {
-                        r#"{"status":"ready","version":"pg-spawnd 0.1.0","checks":{"binary":"ok"}}"#.into()
+                        concat!(r#"{"status":"ready","version":"pg-spawnd 0.1.0","checks":{"binary":"ok","#,
+                            r#""state":"ok","adapter":"ok","claude":"ok","codex":"ok","agy":"ok","#,
+                            r#""opencode":"ok","gateway":"ok"}}"#).into()
                     });
                     let _ = client.write_all(reply.as_bytes());
                 }
@@ -60,7 +63,8 @@ fn main() {
         }
         Some("ready") => {
             let mut reply = String::new();
-            let socket = format!("{home}/run/pg-spawnd-serve.service.sock");
+            let sockets = fs::read_to_string(format!("{home}/sockets")).unwrap();
+            let socket = format!("{sockets}/pg-spawnd-serve.service.sock");
             let _ = UnixStream::connect(socket).and_then(|mut daemon| {
                 daemon.set_read_timeout(Some(Duration::from_secs(5)))?;
                 daemon.read_to_string(&mut reply)
@@ -154,6 +158,17 @@ link="$config/default.target.wants/$unit"
 case "$verb" in
   show)
     [ -e "$HOME/fail-show-$unit" ] && exit 1
+    # `fail-query`: the manager does not answer about the installed unit.
+    [ -e "$HOME/fail-query" ] && [ ! -f "$transient/$unit" ] && exit 1
+    # `stopping`: a stop job is under way. It ends after two queries, as the definitions then read.
+    if [ -e "$HOME/stopping" ]; then
+      echo . >> "$HOME/stopping"
+      if [ "$(/usr/bin/wc -l < "$HOME/stopping")" -gt 2 ]; then
+        /usr/bin/rm "${HOME:?}/stopping"
+        halt
+        /usr/bin/rm -f "${transient:?}/${unit:?}" "${loaded:?}/transient/${unit:?}"
+      fi
+    fi
     if [ -f "$transient/$unit" ]; then
       echo Transient=yes; echo "FragmentPath=$transient/$unit"
     else
@@ -162,9 +177,16 @@ case "$verb" in
     echo DropInPaths=
     # `vanished`: the installed unit's process ends as soon as it has been asked for.
     if [ -e "$HOME/vanished" ] && [ ! -f "$transient/$unit" ]; then echo MainPID=4194304
-    elif alive "$unit"; then echo "MainPID=$number"; else echo MainPID=0; fi ;;
+    elif alive "$unit"; then echo "MainPID=$number"; else echo MainPID=0; fi
+    if [ -e "$HOME/stopping" ]; then echo ActiveState=deactivating; echo Job=7
+    elif alive "$unit"; then echo ActiveState=active; echo Job=
+    else echo ActiveState=inactive; echo Job=; fi ;;
   stop)
     if [ -e "$HOME/fail-stop" ]; then /usr/bin/rm "${HOME:?}/fail-stop"; exit 1; fi
+    # The run is killed while its stop job is still under way.
+    if [ -e "$HOME/kill-during-stop" ]; then
+      /usr/bin/rm "${HOME:?}/kill-during-stop"; : > "$HOME/stopping"; kill -9 $PPID; exit 1
+    fi
     halt
     /usr/bin/rm -f "${transient:?}/${unit:?}" "${loaded:?}/transient/${unit:?}" ;;
   restart)
@@ -194,6 +216,7 @@ case "$verb" in
     /usr/bin/ln -sfn "$path" "$link" ;;
   disable) /usr/bin/rm -f "$link" ;;
   is-enabled)
+    [ -e "$HOME/fail-enabled" ] && exit 1
     if [ -f "$transient/$unit" ]; then echo transient; exit 1
     elif [ -e "$units/$unit.runtime" ]; then echo enabled-runtime
     elif [ -L "$link" ]; then echo enabled

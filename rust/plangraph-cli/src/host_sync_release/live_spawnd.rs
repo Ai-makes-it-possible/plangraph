@@ -7,14 +7,17 @@ use super::super::{
     state_path,
     units::{query, systemctl},
 };
-use super::{main_pid, output, settle, work, Settled};
+use super::{main_pid, output, settle, systemctl as systemctl_text, work, Settled, SETTLE_TRIES};
 use crate::deploy_manifest::Manifest;
 use crate::land::deploy_host::{RealSys, Sys};
+use pg_worker_core::readiness_receipt::{parse, Receipt};
 use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
     path::{Path, PathBuf},
     process::Command,
+    thread,
+    time::Duration,
 };
 
 pub(in crate::host_sync::release) const SPAWND: &str = "pg-spawnd-serve.service";
@@ -34,36 +37,35 @@ pub(super) struct Unready {
     pub(super) absent: bool,
 }
 
-/// Ask the running daemon whether it can launch and that it is the installed version.
+/// Ask the running daemon whether it can launch and that it is the installed version. Only a
+/// complete receipt is an answer.
 pub(super) fn ready(home: &Path) -> Result<String, Unready> {
-    let fail = |why: String| Unready { why, absent: false };
+    let unanswered = |why: String| Unready { why, absent: true };
+    let answered = |why: String| Unready { why, absent: false };
     let bin = binary_dir(home).join("pg-spawnd");
-    let run = |arg: &str| output(Command::new(&bin).arg(arg)).map_err(fail);
+    let run = |arg: &str| output(Command::new(&bin).arg(arg)).map_err(unanswered);
     let version = String::from_utf8_lossy(&run("--version")?.stdout)
         .trim()
         .to_owned();
     let reply = run("ready")?;
-    if !reply.status.success() {
-        return Err(Unready {
-            why: format!(
-                "not ready: {}",
-                String::from_utf8_lossy(&reply.stderr).trim()
-            ),
-            absent: reply.status.code() == Some(2),
-        });
+    let said = String::from_utf8_lossy(&reply.stderr);
+    match parse(&reply.stdout) {
+        Some(Receipt::Ready { version: running }) if reply.status.success() => {
+            if running == version {
+                Ok(version)
+            } else {
+                Err(answered(format!(
+                    "ready answered version {running} instead of {version}"
+                )))
+            }
+        }
+        Some(Receipt::Unready { .. }) => Err(answered(format!("not ready: {}", said.trim()))),
+        _ => Err(unanswered(format!(
+            "not ready: no readiness answer ({}) {}",
+            reply.status,
+            said.trim()
+        ))),
     }
-    let answer: serde_json::Value = serde_json::from_slice(&reply.stdout)
-        .map_err(|error| fail(format!("unreadable ready reply: {error}")))?;
-    let passed = answer["checks"]
-        .as_object()
-        .is_some_and(|checks| !checks.is_empty() && checks.values().all(|status| status == "ok"));
-    if answer["status"] != "ready" || !passed || answer["version"] != version.as_str() {
-        return Err(fail(format!(
-            "ready answered {} {} {} instead of {version}",
-            answer["status"], answer["version"], answer["checks"]
-        )));
-    }
-    Ok(version)
 }
 
 fn transient(sys: &dyn Sys) -> io::Result<bool> {
@@ -106,6 +108,15 @@ fn step(args: &[&str]) -> Result<(), String> {
 
 fn drop_in(dir: &Path) -> PathBuf {
     dir.join(format!("{SPAWND}.d")).join(DROP_IN)
+}
+
+/// The transient definition may kill its whole control group; its runs must outlive a stop.
+fn write_drop_in(dir: &Path) -> Result<(), String> {
+    let conf = drop_in(dir);
+    fs::create_dir_all(conf.parent().ok_or("unit folder")?)
+        .and_then(|()| fs::write(&conf, "[Service]\nKillMode=process\n"))
+        .map_err(|error| format!("{}: {error}", conf.display()))?;
+    step(&["daemon-reload"])
 }
 
 fn remove_drop_in(dir: &Path) -> Result<(), String> {
@@ -167,6 +178,7 @@ fn keep_program(home: &Path, pid: u32, definition: &str) -> Result<String, Strin
     // systemd reads `%` as a specifier; the `:` prefix keeps `$` literal.
     let quoted = |word: &str| {
         let word = word.replace('\\', "\\\\").replace('"', "\\\"");
+        let word = word.replace('\n', "\\n");
         format!("\"{}\"", word.replace('%', "%%"))
     };
     let mut start = format!("ExecStart=:{}", quoted(&copy.to_string_lossy()));
@@ -199,6 +211,7 @@ fn revive(home: &Path, dir: &Path) -> Result<(), String> {
         .and_then(|bytes| serde_json::from_slice(&bytes).map_err(|error| error.to_string()))
         .map_err(|error| format!("{}: {error}", path.display()))?;
     // The drop-in stays until the stop has succeeded: without it a stop may end the seats.
+    write_drop_in(dir)?;
     step(&["stop", SPAWND])?;
     // Refused when no failed state is left.
     let _ = query(&RealSys, &["reset-failed", SPAWND]);
@@ -229,7 +242,7 @@ fn revived(home: &Path, dir: &Path, why: String) -> String {
 /// The record goes once the installed daemon has answered ready. One that answers otherwise stays
 /// in place, with the record; without an answer the previous daemon runs again.
 fn judge(home: &Path, dir: &Path, manifest: &Manifest) -> Result<(), String> {
-    match settle(SPAWND, Some("pg-spawnd"), home, manifest)? {
+    match settle(SPAWND, Some("pg-spawnd"), home, manifest) {
         Settled::Live(_) => forget_way_back(home),
         Settled::Unready(_) => Ok(()),
         Settled::Absent(why) => Err(revived(home, dir, why)),
@@ -248,12 +261,7 @@ fn take_over(home: &Path, dir: &Path, manifest: &Manifest) -> Result<(), String>
 pub(super) fn hand_over(home: &Path, dir: &Path, manifest: &Manifest) -> Result<bool, String> {
     save_way_back(home)?;
     enable_beside_transient(&RealSys, dir, None).map_err(|error| error.to_string())?;
-    // The transient definition may kill its whole control group; its runs must outlive it.
-    let conf = drop_in(dir);
-    fs::create_dir_all(conf.parent().ok_or("unit folder")?)
-        .and_then(|()| fs::write(&conf, "[Service]\nKillMode=process\n"))
-        .map_err(|error| format!("{}: {error}", conf.display()))?;
-    step(&["daemon-reload"])?;
+    write_drop_in(dir)?;
     let pid = main_pid(SPAWND)?;
     if pid != 0 && !work(pid).is_some_and(|work| work.is_empty()) {
         remove_drop_in(dir)?;
@@ -271,25 +279,73 @@ pub(super) fn hand_over(home: &Path, dir: &Path, manifest: &Manifest) -> Result<
     Ok(true)
 }
 
+/// What the manager says about the spawner's unit now.
+struct UnitState {
+    transient: bool,
+    pid: u32,
+    /// A stop job is still under way.
+    stopping: bool,
+    /// Active with nothing queued for it, so its main process keeps running.
+    stays: bool,
+}
+
+/// Ask the manager once for everything recovery decides on.
+fn unit_state() -> Result<UnitState, String> {
+    let shown = systemctl_text(&[
+        "show",
+        SPAWND,
+        "--property=Transient",
+        "--property=MainPID",
+        "--property=ActiveState",
+        "--property=Job",
+    ])?;
+    let value = |name: &str| shown.lines().find_map(|line| line.strip_prefix(name));
+    let pid = value("MainPID=")
+        .and_then(|pid| pid.trim().parse().ok())
+        .unwrap_or(0);
+    let active = value("ActiveState=").unwrap_or_default().trim();
+    let job = !value("Job=").unwrap_or_default().trim().is_empty();
+    Ok(UnitState {
+        transient: value("Transient=").is_some_and(|value| value.trim() == "yes"),
+        pid,
+        stopping: job || active == "deactivating",
+        stays: !job && active == "active" && pid != 0,
+    })
+}
+
 /// Finish a switch that an earlier run left open: cut short, or with a daemon not yet ready.
 pub(super) fn resume(home: &Path, dir: &Path, manifest: &Manifest) -> Result<(), String> {
     if !state_path(home).join(WAY_BACK).exists() {
         return Ok(());
     }
-    let pid = main_pid(SPAWND)?;
-    if transient_now()? {
-        if pid == 0 {
-            return revive(home, dir);
+    // A stop an earlier run asked for may still be under way. Wait for it, and ask again while
+    // the manager does not answer.
+    let mut stopped = false;
+    let mut state = unit_state();
+    for _ in 1..SETTLE_TRIES {
+        match &state {
+            Ok(state) if !state.stopping => break,
+            Ok(_) => stopped = true,
+            Err(_) => {}
         }
-        // The previous daemon runs: never stopped, or brought back.
-        remove_drop_in(dir)?;
-        return forget_way_back(home);
+        thread::sleep(Duration::from_secs(1));
+        state = unit_state();
     }
-    // The stop had succeeded.
-    remove_drop_in(dir)?;
-    if pid == 0 {
-        take_over(home, dir, manifest)
-    } else {
-        judge(home, dir, manifest)
+    match state {
+        // The previous daemon runs: never stopped, or brought back.
+        Ok(state) if state.transient && state.stays && !stopped => {
+            remove_drop_in(dir)?;
+            forget_way_back(home)
+        }
+        // The stop had succeeded before this run.
+        Ok(state) if !state.transient && !state.stopping && !stopped => {
+            remove_drop_in(dir)?;
+            if state.pid == 0 {
+                take_over(home, dir, manifest)
+            } else {
+                judge(home, dir, manifest)
+            }
+        }
+        _ => revive(home, dir),
     }
 }

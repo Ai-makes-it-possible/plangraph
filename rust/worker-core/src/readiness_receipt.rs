@@ -1,0 +1,90 @@
+//! The one reading of a `pg-spawnd ready` receipt, for the watchdog and host sync.
+use serde_json::Value;
+
+/// The checks a daemon that answered reports.
+const CHECKS: [&str; 8] = [
+    "binary", "state", "adapter", "claude", "codex", "agy", "opencode", "gateway",
+];
+
+#[derive(Debug, PartialEq)]
+pub enum Receipt {
+    Ready {
+        version: String,
+    },
+    Unready {
+        stale: bool,
+        failed: Vec<String>,
+    },
+    /// No daemon answered.
+    Absent,
+}
+
+/// Read a complete receipt; anything else is no answer.
+pub fn parse(bytes: &[u8]) -> Option<Receipt> {
+    let reply: Value = serde_json::from_slice(bytes).ok()?;
+    let checks = reply["checks"].as_object()?;
+    let status = reply["status"].as_str()?;
+    if status == "absent" {
+        let named = checks.len() == 1 && reply["checks"]["daemon"] == "absent";
+        return named.then_some(Receipt::Absent);
+    }
+    let complete = CHECKS.iter().all(|name| checks.contains_key(*name));
+    if !complete || !checks.values().all(Value::is_string) {
+        return None;
+    }
+    let version = reply["version"].as_str().filter(|v| !v.is_empty())?;
+    let failed: Vec<_> = checks
+        .iter()
+        .filter(|(_, status)| *status != "ok")
+        .map(|(name, _)| name.clone())
+        .collect();
+    match (status, failed.is_empty()) {
+        ("ready", true) => Some(Receipt::Ready {
+            version: version.to_owned(),
+        }),
+        ("unready", false) => Some(Receipt::Unready {
+            stale: reply["checks"]["binary"] == "stale",
+            failed,
+        }),
+        _ => None,
+    }
+}
+
+#[test]
+fn only_complete_receipts_are_an_answer() {
+    let whole = |status: &str, codex: &str| {
+        let mut checks: serde_json::Map<_, _> = CHECKS
+            .iter()
+            .map(|name| ((*name).to_owned(), "ok".into()))
+            .collect();
+        checks.insert("codex".into(), codex.into());
+        serde_json::json!({"status": status, "version": "v", "checks": checks})
+    };
+    let read = |reply: &Value| parse(reply.to_string().as_bytes());
+    let ready = Receipt::Ready {
+        version: "v".into(),
+    };
+    assert_eq!(read(&whole("ready", "ok")), Some(ready));
+    let unready = Receipt::Unready {
+        stale: false,
+        failed: vec!["codex".into()],
+    };
+    assert_eq!(read(&whole("unready", "missing")), Some(unready));
+    let absent = serde_json::json!({"status": "absent", "checks": {"daemon": "absent"}});
+    assert_eq!(read(&absent), Some(Receipt::Absent));
+    let mut partial = whole("ready", "ok");
+    partial["checks"].as_object_mut().unwrap().remove("gateway");
+    let mut versionless = whole("ready", "ok");
+    versionless.as_object_mut().unwrap().remove("version");
+    for refused in [
+        partial,
+        versionless,
+        whole("ready", "missing"),
+        whole("unready", "ok"),
+        serde_json::json!({"status": "absent", "checks": {"codex": "missing"}}),
+        serde_json::json!({"status": "absent", "checks": {"daemon": "absent", "state": "ok"}}),
+        serde_json::json!({"status": "ready", "version": "v", "checks": {"binary": "ok"}}),
+    ] {
+        assert_eq!(read(&refused), None, "{refused}");
+    }
+}

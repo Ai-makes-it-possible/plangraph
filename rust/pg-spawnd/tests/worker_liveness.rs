@@ -240,18 +240,28 @@ impl Watch {
     }
 }
 
-const READY: &str = r#"echo '{"status":"ready","version":"v","checks":{"binary":"ok"}}'"#;
 const ABSENT: &str = r#"echo '{"status":"absent","checks":{"daemon":"absent"}}'"#;
+
+/// A `ready` call that prints a receipt with every check, `binary` and `codex` as given.
+fn whole(status: &str, binary: &str, codex: &str) -> String {
+    format!(
+        r#"echo '{{"status":"{status}","version":"v","checks":{{"binary":"{binary}","state":"ok","adapter":"ok","claude":"ok","codex":"{codex}","agy":"ok","opencode":"ok","gateway":"ok"}}}}'"#
+    )
+}
 
 #[test]
 fn spawnd_ready_alerts_on_missing_daemon() {
     let watch = Watch::new(&["worker"]);
-    assert!(watch.tick(READY).is_empty());
+    let ready = whole("ready", "ok", "ok");
+    assert!(watch.tick(&ready).is_empty());
     assert!(watch.tick("exit 0").is_empty());
     assert!(watch.tick("exit 255").is_empty());
     assert!(watch.tick("echo 'connection lost'; exit 1").is_empty());
     // A whole receipt over a connection that then failed says nothing.
     assert!(watch.tick(&format!("{ABSENT}; exit 255")).is_empty());
+    // Absence has one form.
+    let other = r#"echo '{"status":"absent","checks":{"codex":"missing"}}'"#;
+    assert!(watch.tick(other).is_empty());
     let events = watch.tick(ABSENT);
     assert_eq!(events.len(), 1, "{events:?}");
     assert_eq!(events[0]["rule"], "worker-host-daemon-unavailable");
@@ -261,18 +271,18 @@ fn spawnd_ready_alerts_on_missing_daemon() {
     assert_eq!(watch.tick(ABSENT).len(), 1, "one alert per state");
     for incomplete in [
         "exit 0".to_owned(),
-        format!("{READY}; exit 255"),
+        format!("{ready}; exit 255"),
         r#"echo '{"status":"ready","version":"v","checks":{}}'"#.to_owned(),
-        r#"echo '{"status":"ready","checks":{"binary":"ok"}}'"#.to_owned(),
-        r#"echo '{"status":"ready","version":"v","checks":{"codex":"missing"}}'"#.to_owned(),
+        r#"echo '{"status":"ready","version":"v","checks":{"binary":"ok"}}'"#.to_owned(),
+        ready.replace(r#""version":"v","#, ""),
+        whole("ready", "ok", "missing"),
     ] {
         assert_eq!(watch.tick(&incomplete).len(), 1, "cleared by {incomplete}");
     }
-    let stale = r#"echo '{"status":"unready","version":"v","checks":{"binary":"stale"}}'"#;
-    let events = watch.tick(stale);
+    let events = watch.tick(&whole("unready", "stale", "ok"));
     assert_eq!(events[1]["rule"], "worker-host-daemon-stale");
     assert_eq!(events[1]["down_since"], events[0]["down_since"]);
-    let events = watch.tick(READY);
+    let events = watch.tick(&ready);
     assert_eq!(events[2]["rule"], "worker-host-daemon-recovered");
     // A readiness call that never returns is cut off and reads as no answer.
     assert_eq!(watch.tick("exec /usr/bin/sleep 60").len(), 3);
@@ -290,6 +300,7 @@ fn spawnd_ready_keeps_its_time_after_a_slow_probe() {
     fs::write(watch.root.path().join("probe"), "/usr/bin/sleep 6").unwrap();
     let events = watch.tick(&format!("/usr/bin/sleep 10; {ABSENT}"));
     assert_eq!(events.len(), 1, "{events:?}");
+    assert_eq!(events[0]["rule"], "worker-host-daemon-unavailable");
 }
 
 #[test]
@@ -298,16 +309,20 @@ fn a_failing_delivery_goes_behind_one_not_tried_since() {
     let outbox = watch.root.path().join("state/watchdog/outbox");
     let first = "00000000000000000001-worker-host-a-1.json";
     let second = "00000000000000000002-worker-host-c-1.json";
-    fs::write(outbox.join(first), "{}").unwrap();
+    // Both carry the time of their place in the queue.
+    let queue = |name: &str, place: u64| {
+        fs::write(outbox.join(name), "{}").unwrap();
+        fs::File::options()
+            .write(true)
+            .open(outbox.join(name))
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(place))
+            .unwrap();
+    };
+    queue(first, 1);
     assert!(!watch.run(&["--deliver"]).success());
-    // Queued before that failure and not reached then.
-    fs::write(outbox.join(second), "{}").unwrap();
-    fs::File::options()
-        .write(true)
-        .open(outbox.join(second))
-        .unwrap()
-        .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1))
-        .unwrap();
+    // Queued after the first one and not reached by that tick.
+    queue(second, 2);
     assert!(!watch.run(&["--deliver"]).success());
     let tried = fs::read_to_string(watch.root.path().join("delivered")).unwrap();
     assert_eq!(tried.lines().collect::<Vec<_>>(), [first, second, first]);

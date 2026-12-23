@@ -161,6 +161,14 @@ fn host_sync_writes_its_finding_under_the_rollout_lock() {
     let first = host.fixture.run();
     assert!(first.status.success(), "{first:?}");
     let state = host.path(".local/state/plangraph");
+    // An hour on a replaced file gives the next run a finding to write.
+    host.install("plangraph");
+    let hour_ago = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        - 3601;
+    fs::write(host.sightings(), json!({ KEEPER: hour_ago }).to_string()).unwrap();
     let open = |name: &str| {
         fs::OpenOptions::new()
             .write(true)
@@ -170,27 +178,44 @@ fn host_sync_writes_its_finding_under_the_rollout_lock() {
     // Holding the inbox stops the next run where it writes its result.
     let inbox = open("oversight/inbox.plangraph-lock");
     inbox.lock().unwrap();
-    host.install("plangraph");
-    let log = host.path("sweep.log");
+    let wanted = fs::canonicalize(state.join("oversight/inbox.plangraph-lock")).unwrap();
     let mut run = Command::new(env!("CARGO_BIN_EXE_plangraph"))
         .env_clear()
         .env("HOME", &host.fixture.home)
         .env("PATH", &host.fixture.tools)
         .args(["host-sync", "run"])
         .arg(&host.fixture.config)
-        .stdout(fs::File::create(&log).unwrap())
         .spawn()
         .unwrap();
-    wait_for("the sweep's report", || {
-        fs::read_to_string(&log).is_ok_and(|log| log.contains("installed, not live: "))
+    let descriptors = format!("/proc/{}/fd", run.id());
+    wait_for("the blocked inbox edit", || {
+        fs::read_dir(&descriptors).is_ok_and(|open| {
+            open.flatten()
+                .any(|entry| fs::read_link(entry.path()).is_ok_and(|to| to == wanted))
+        })
     });
-    std::thread::sleep(std::time::Duration::from_millis(500));
     assert!(open("host-rollout.plangraph-lock").try_lock().is_err());
+    assert!(host.findings("open").is_empty());
     drop(inbox);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
     while run.try_wait().unwrap().is_none() {
         assert!(std::time::Instant::now() < deadline, "the run did not end");
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
-    assert!(run.wait().unwrap().success());
+    assert_eq!(run.wait().unwrap().code(), Some(1));
+    assert_eq!(host.findings("open").len(), 1);
+}
+
+/// A spawner whose enablement cannot be read keeps its first sighting.
+#[test]
+fn host_sync_keeps_the_sighting_of_an_unread_spawner() {
+    let host = running_host(&[], &["fail-enabled".into()]);
+    fs::write(host.unit_file(SPAWND), "[Service]\n").unwrap();
+    fs::create_dir_all(host.path(".local/state/plangraph")).unwrap();
+    let first_seen = json!({ SPAWND: 1 }).to_string();
+    fs::write(host.sightings(), &first_seen).unwrap();
+    let output = host.fixture.run();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(text(&output.stderr).contains("is-enabled"), "{output:?}");
+    assert_eq!(fs::read_to_string(host.sightings()).unwrap(), first_seen);
 }

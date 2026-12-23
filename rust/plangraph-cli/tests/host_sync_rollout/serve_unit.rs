@@ -24,6 +24,20 @@ fn not_live(output: &Output) -> Vec<String> {
         .collect()
 }
 
+/// The program that runs before the release: unlike the one the release installs.
+fn previous_program(host: &Host) -> Vec<u8> {
+    let mut program = fs::read(&host.daemon).unwrap();
+    program.extend_from_slice(b"the previous release");
+    program
+}
+
+/// A complete receipt, with the checks `binary` and `codex` as given.
+fn receipt(status: &str, version: &str, binary: &str, codex: &str) -> String {
+    format!(
+        r#"{{"status":"{status}","version":"{version}","checks":{{"binary":"{binary}","state":"ok","adapter":"ok","claude":"ok","codex":"{codex}","agy":"ok","opencode":"ok","gateway":"ok"}}}}"#
+    )
+}
+
 /// A release that ships the spawner unit, with the old daemon running hand-started and a seat.
 fn releasing_host(flags: &[&str]) -> Host {
     let mut host = Host::new();
@@ -82,7 +96,8 @@ fi
         ),
     );
     host.fixture.checks(Some("success"));
-    host.install("pg-spawnd");
+    let old = host.path(".local/bin/pg-spawnd");
+    write_executable(old, previous_program(&host));
     // Hand-started: the definition ends its whole control group on stop, and its one extra
     // argument tells which definition a daemon runs.
     let program = host.path(".local/bin/pg-spawnd");
@@ -135,7 +150,8 @@ fn assert_restored(host: &Host) {
         host.argv(SPAWND),
         [kept.to_str().unwrap(), "serve", "--hand-started"]
     );
-    assert!(alive(&host.pid(SPAWND)));
+    let running = fs::read(format!("/proc/{}/exe", host.pid(SPAWND))).unwrap();
+    assert!(running == previous_program(host), "the old program");
     assert!(alive(&seat(host)), "the seat run");
     assert!(!record(host).exists());
 }
@@ -176,9 +192,8 @@ fn spawnd_host_unit_rollout_checks_ready() {
 #[test]
 fn spawnd_host_unit_rollout_rejects_an_unready_daemon() {
     for reply in [
-        r#"{"status":"unready","version":"pg-spawnd 0.1.0","checks":{"codex":"missing"}}"#,
-        r#"{"status":"ready","version":"pg-spawnd 0.0.9","checks":{"codex":"ok"}}"#,
-        r#"{"status":"ready","version":"pg-spawnd 0.1.0","checks":{}}"#,
+        receipt("unready", "pg-spawnd 0.1.0", "ok", "missing"),
+        receipt("ready", "pg-spawnd 0.0.9", "ok", "ok"),
     ] {
         let host = releasing_host(&[]);
         fs::write(host.path("ready-reply"), reply).unwrap();
@@ -258,6 +273,28 @@ fn spawnd_host_unit_vanishing_replacement_restarts_the_previous_daemon() {
     fails_back("vanished");
 }
 
+/// A state that cannot be asked for is unknown, and takes the way back.
+#[test]
+fn spawnd_host_unit_unknown_state_restarts_the_previous_daemon() {
+    fails_back("fail-query");
+}
+
+/// A run killed while its stop is still under way: the next one waits for the stop and brings
+/// the previous daemon back before it switches, without ending the seats.
+#[test]
+fn spawnd_host_unit_waits_for_a_stop_under_way() {
+    let host = releasing_host(&[]);
+    let previous = host.pid(SPAWND);
+    host.touch("kill-during-stop");
+    let killed = host.fixture.run();
+    assert_eq!(killed.status.code(), None, "{killed:?}");
+    assert!(alive(&previous));
+    let next = host.fixture.run();
+    assert!(next.status.success(), "{next:?}");
+    assert_switched(&host, &previous);
+    assert!(alive(&seat(&host)), "the seat run");
+}
+
 /// The override that spares the seats stays until a stop has succeeded.
 #[test]
 fn spawnd_host_unit_failed_stop_keeps_the_seats() {
@@ -299,11 +336,8 @@ fn spawnd_host_unit_keeps_the_way_back_until_the_daemon_answers() {
 fn spawnd_host_unit_busy_daemon_waits_and_still_fails_unready() {
     let host = releasing_host(&["busy"]);
     let previous = host.pid(SPAWND);
-    fs::write(
-        host.path("ready-reply"),
-        r#"{"status":"unready","version":"pg-spawnd 0.1.0","checks":{"binary":"stale"}}"#,
-    )
-    .unwrap();
+    let stale = receipt("unready", "pg-spawnd 0.1.0", "stale", "ok");
+    fs::write(host.path("ready-reply"), stale).unwrap();
     for _ in 0..2 {
         let output = host.fixture.run();
         assert_eq!(output.status.code(), Some(1), "{output:?}");

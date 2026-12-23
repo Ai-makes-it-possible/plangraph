@@ -98,6 +98,7 @@ mod proc_mounts;
 pub mod pytest_postgres;
 #[cfg(target_os = "linux")]
 pub use proc_mounts::filesystem_type_at;
+pub mod readiness_receipt;
 #[cfg(unix)]
 mod reap_journal;
 #[cfg(unix)]

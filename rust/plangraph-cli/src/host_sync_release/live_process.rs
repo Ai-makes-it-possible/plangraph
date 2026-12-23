@@ -40,14 +40,6 @@ pub(super) fn replaced(
     Ok(replaced.then_some((name, why)))
 }
 
-/// Whether the process still runs; an ended one stays listed until it is reaped.
-pub(super) fn running(pid: u32) -> bool {
-    fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
-        stat.rsplit_once(')')
-            .is_some_and(|(_, tail)| !tail.trim_start().starts_with('Z'))
-    })
-}
-
 pub(super) fn file_name(path: &Path) -> String {
     path.file_name()
         .and_then(OsStr::to_str)

@@ -1,8 +1,12 @@
 //! What a worker's spawner daemon says about itself, read from `pg-spawnd ready` over SSH.
 
 use super::remote;
-use pg_worker_core::{host_command, hosts::HostEntry, worker_host::Readiness};
-use serde_json::Value;
+use pg_worker_core::{
+    host_command,
+    hosts::HostEntry,
+    readiness_receipt::{parse, Receipt},
+    worker_host::Readiness,
+};
 use std::time::Duration;
 
 /// The exchange's own time: an SSH connect (5 s) and `ready`'s 10 s deadline, which outlasts the
@@ -22,24 +26,12 @@ pub(super) fn readiness(host: &HostEntry) -> Option<Readiness> {
     receipt(&reply.stdout)
 }
 
-/// Read a well-formed readiness receipt; anything else is no answer.
+/// The daemon state a complete receipt names.
 fn receipt(bytes: &[u8]) -> Option<Readiness> {
-    let reply: Value = serde_json::from_slice(bytes).ok()?;
-    let checks = reply["checks"]
-        .as_object()
-        .filter(|checks| !checks.is_empty())?;
-    let failed: Vec<_> = checks
-        .iter()
-        .filter(|(_, status)| *status != "ok")
-        .map(|(name, _)| name.clone())
-        .collect();
-    // Only a daemon that answered has a running version.
-    let answered = reply["version"].as_str().is_some_and(|v| !v.is_empty());
-    match reply["status"].as_str()? {
-        "ready" if answered && failed.is_empty() => Some(Readiness::Ready),
-        "unready" if answered && reply["checks"]["binary"] == "stale" => Some(Readiness::Stale),
-        "unready" if answered && !failed.is_empty() => Some(Readiness::Unavailable(failed)),
-        "absent" if !failed.is_empty() => Some(Readiness::Unavailable(failed)),
-        _ => None,
-    }
+    Some(match parse(bytes)? {
+        Receipt::Ready { .. } => Readiness::Ready,
+        Receipt::Unready { stale: true, .. } => Readiness::Stale,
+        Receipt::Unready { failed, .. } => Readiness::Unavailable(failed),
+        Receipt::Absent => Readiness::Unavailable(vec!["daemon".into()]),
+    })
 }
