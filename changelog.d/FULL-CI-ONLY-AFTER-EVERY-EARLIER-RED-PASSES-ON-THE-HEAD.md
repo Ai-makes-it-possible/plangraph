@@ -1,0 +1,1 @@
+- **FULL-CI-ONLY-AFTER-EVERY-EARLIER-RED-PASSES-ON-THE-HEAD:** Every red Tests attempt of a branch since its last successful one must now pass on the candidate head, not only the newest; `replay-prior-ci` replays them together and `plangraph landing arm-pr` refuses a head without that pass. Receipts in the earlier form no longer count.

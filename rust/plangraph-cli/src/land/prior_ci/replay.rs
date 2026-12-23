@@ -1,6 +1,6 @@
 //! Turn failed jobs into bounded, platform-specific replay commands.
 
-use super::Receipt;
+use super::Red;
 use crate::ci_watch::{github::Github, logs, train_reds};
 use crate::fast_checks::red::{cargo_target, RustFailures};
 use pg_worker_core::host_command::capture;
@@ -30,13 +30,12 @@ fn log_line(line: &str) -> &str {
 }
 
 /// Get the failed steps when the general job log exceeded the CI Watch size limit.
-fn failed_log(gh: &mut impl Github, receipt: &Receipt, job: u64) -> String {
+fn failed_log(gh: &mut impl Github, red: &Red, job: u64) -> String {
     let log = gh.log(job).unwrap_or_default();
     if !log.is_empty() && !log.contains("[log truncated") {
         return log;
     }
-    gh.failed_log(receipt.run, receipt.attempt, job)
-        .unwrap_or_default()
+    gh.failed_log(red.run, red.attempt, job).unwrap_or_default()
 }
 
 /// Collect exact nextest, libtest and pytest selectors from one job.
@@ -135,19 +134,23 @@ fn valid_cargo(args: &[String]) -> bool {
         })
 }
 
-/// Run known checks for each red job. An unsupported failure leaves the prior run blocked.
+/// Run known checks for each red job of every open attempt, each distinct check once. An
+/// unsupported failure leaves the branch blocked.
 pub(super) fn run(
     gh: &mut impl Github,
-    receipt: &Receipt,
-    jobs: &[Value],
+    head: &str,
+    open: &[(Red, Vec<Value>)],
     checkout: &Path,
     python: &dyn Fn() -> Command,
 ) -> Result<(), String> {
     let mut linux = BTreeSet::new();
     let mut windows = BTreeSet::new();
-    for job in jobs {
+    for (red, job) in open
+        .iter()
+        .flat_map(|(red, jobs)| jobs.iter().map(move |job| (red, job)))
+    {
         let name = job["name"].as_str().ok_or("missing failed job name")?;
-        if name == "ci-gate" && jobs.len() > 1 && gate_failed_on_dependencies(job) {
+        if name == "ci-gate" && red.jobs.len() > 1 && gate_failed_on_dependencies(job) {
             continue;
         }
         let id = job["id"].as_u64().ok_or("missing failed job ID")?;
@@ -156,14 +159,14 @@ pub(super) fn run(
             "Rust pg-worker-core tests on Windows" => Some("rust-windows-core"),
             _ => None,
         };
-        let log = failed_log(gh, receipt, id);
+        let log = failed_log(gh, red, id);
         let mut selected = named(&log);
         if let Some(key) = windows_key.filter(|_| selected.is_empty()) {
             let source = super::git::out(
                 checkout,
                 &[
                     "show",
-                    &format!("{}:.github/workflows/tests.yml", receipt.failed_head),
+                    &format!("{}:.github/workflows/tests.yml", red.failed_head),
                 ],
             )
             .map_err(|_| "prior CI: pinned Windows workflow object is unavailable")?;
@@ -173,7 +176,7 @@ pub(super) fn run(
         if selected.is_empty() {
             return Err(format!(
                 "prior CI: run {} job {id} ({}) has no exact replay; for suspected flakes use gh run rerun {} --failed",
-                receipt.run, logs::scrub(name), receipt.run
+                red.run, logs::scrub(name), red.run
             ));
         }
         if windows_key.is_some() {
@@ -189,7 +192,7 @@ pub(super) fn run(
         execute(checkout, linux, python)?;
     }
     if !windows.is_empty() {
-        return route_windows(checkout, &receipt.head, windows, python);
+        return route_windows(checkout, head, windows, python);
     }
     Ok(())
 }

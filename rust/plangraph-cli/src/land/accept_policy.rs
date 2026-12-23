@@ -21,7 +21,7 @@ struct Rule {
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct SingleSeats {
+pub(crate) struct SingleSeats {
     rules: BTreeMap<String, Rule>,
     state: Option<PathBuf>,
 }
@@ -51,7 +51,7 @@ impl SingleSeats {
     }
 
     /// Read the same operator-selected policy as the spawner or the shipped policy.
-    pub(super) fn configured() -> Result<Self, String> {
+    pub(crate) fn configured() -> Result<Self, String> {
         let state = crate::review::resolve_state_dir(None);
         let now = Utc::now();
         match std::env::var_os("PLANGRAPH_ROUTE_POLICY").filter(|path| !path.is_empty()) {
@@ -118,7 +118,7 @@ impl SingleSeats {
     }
 
     /// The first lexicographically identified rule that admits this run and leg.
-    pub(super) fn admitting(&self, leg: &str, run: &str, head: &str) -> Option<&str> {
+    pub(crate) fn admitting(&self, leg: &str, run: &str, head: &str) -> Option<&str> {
         self.rules.iter().find_map(|(id, rule)| {
             (rule.leg.as_deref().is_none_or(|expected| expected == leg)
                 && rule.qualifies(self.state.as_deref(), leg, run, head))

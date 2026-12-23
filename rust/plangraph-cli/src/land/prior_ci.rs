@@ -13,14 +13,44 @@ use std::{
 
 mod replay;
 
+/// One earlier red attempt that still has to pass on the candidate.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct Receipt {
-    branch: String,
-    head: String,
+struct Red {
     failed_head: String,
     run: u64,
     attempt: u64,
     jobs: Vec<u64>,
+}
+
+/// The pass recorded for one candidate and every attempt it answers. Older forms do not parse.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Receipt {
+    version: u32,
+    branch: String,
+    head: String,
+    failed: Vec<Red>,
+}
+
+type Open = Vec<(Red, Vec<Value>)>;
+
+/// The receipt that a pass of exactly these attempts on `head` must hold.
+fn receipt(branch: &str, head: &str, open: &Open) -> Receipt {
+    Receipt {
+        version: 2,
+        branch: branch.into(),
+        head: head.into(),
+        failed: open.iter().map(|(red, _)| red.clone()).collect(),
+    }
+}
+
+/// Name every open attempt for a message.
+fn attempts(receipt: &Receipt) -> String {
+    let names: Vec<String> = receipt
+        .failed
+        .iter()
+        .map(|red| format!("{} attempt {}", red.run, red.attempt))
+        .collect();
+    names.join(", ")
 }
 
 /// Match the full candidate and attempt identity, including the complete set of failed jobs.
@@ -28,9 +58,14 @@ fn require_receipt(expected: &Receipt, found: Option<&Receipt>) -> Result<(), St
     if found == Some(expected) {
         return Ok(());
     }
+    let jobs: Vec<u64> = expected
+        .failed
+        .iter()
+        .flat_map(|red| red.jobs.iter().copied())
+        .collect();
     Err(format!(
-        "prior CI: {} attempt {} failed jobs {:?} on {}; run plangraph land-train replay-prior-ci --repo . --branch {} --head {} before starting full CI",
-        expected.run, expected.attempt, expected.jobs, expected.branch, expected.branch, expected.head
+        "prior CI: {} failed jobs {jobs:?} on {}; run plangraph land-train replay-prior-ci --repo . --branch {} --head {} before starting full CI",
+        attempts(expected), expected.branch, expected.branch, expected.head
     ))
 }
 
@@ -91,13 +126,9 @@ pub(super) fn query(value: &str) -> String {
         .collect()
 }
 
-/// Inspect the latest substantive completed attempt on the same repository and branch.
-fn latest(
-    gh: &mut impl Github,
-    slug: &str,
-    branch: &str,
-    head: &str,
-) -> Result<Option<(Receipt, Vec<Value>)>, String> {
+/// Every red attempt of this repository's branch since its last successful one, newest first. An
+/// attempt that failed before any job did counts only when no job is red anywhere.
+fn unresolved(gh: &mut impl Github, slug: &str, branch: &str) -> Result<Open, String> {
     let runs = gh.pages(
         &format!(
             "actions/workflows/tests.yml/runs?branch={}&per_page=100",
@@ -105,8 +136,9 @@ fn latest(
         ),
         Some("workflow_runs"),
     )?;
-    let mut empty_failure = None;
-    for run in runs {
+    let mut open = Open::new();
+    let mut jobless = None;
+    'history: for run in runs {
         if run["head_branch"] != branch
             || !run["head_repository"]["full_name"]
                 .as_str()
@@ -157,7 +189,7 @@ fn latest(
                 &prior
             };
             match row["conclusion"].as_str() {
-                Some("success") => return Ok(empty_failure),
+                Some("success") => break 'history,
                 Some("failure" | "timed_out" | "startup_failure" | "action_required") => {}
                 Some("cancelled" | "skipped" | "neutral" | "stale") => continue,
                 None if number == attempt
@@ -188,22 +220,23 @@ fn latest(
                 })
                 .collect();
             red.sort_by_key(|job| job["id"].as_u64());
-            let receipt = Receipt {
-                branch: branch.into(),
-                head: head.into(),
+            let attempt = Red {
                 failed_head: failed_head.into(),
                 run: id,
                 attempt: number,
                 jobs: red.iter().map(|job| job["id"].as_u64().unwrap()).collect(),
             };
             if red.is_empty() {
-                empty_failure.get_or_insert((receipt, red));
-                continue;
+                jobless.get_or_insert((attempt, red));
+            } else {
+                open.push((attempt, red));
             }
-            return Ok(Some((receipt, red)));
         }
     }
-    Ok(empty_failure)
+    if open.is_empty() {
+        open.extend(jobless);
+    }
+    Ok(open)
 }
 
 /// Resolve the candidate and derive its private receipt path in the common Git directory.
@@ -246,7 +279,9 @@ pub fn require(repo: &Path, branch: &str, head: &str) -> Result<(), String> {
     }
     let (mut gh, path) = inputs(repo, branch, head)?;
     let slug = gh.repo.clone();
-    if let Some((expected, _)) = latest(&mut gh, &slug, branch, head)? {
+    let open = unresolved(&mut gh, &slug, branch)?;
+    if !open.is_empty() {
+        let expected = receipt(branch, head, &open);
         let found = std::fs::read(path)
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok());
@@ -255,7 +290,7 @@ pub fn require(repo: &Path, branch: &str, head: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Replay just the failed checks against an isolated candidate and publish the receipt atomically.
+/// Replay every open red against an isolated candidate and publish the receipt atomically.
 pub(super) fn record(
     repo: &Path,
     branch: &str,
@@ -264,26 +299,31 @@ pub(super) fn record(
 ) -> Result<Vec<String>, String> {
     let (mut gh, path) = inputs(repo, branch, head)?;
     let slug = gh.repo.clone();
-    let Some((receipt, jobs)) = latest(&mut gh, &slug, branch, head)? else {
+    let open = unresolved(&mut gh, &slug, branch)?;
+    if open.is_empty() {
         return Ok(vec![format!(
             "prior CI: no outstanding Tests failure on {branch}"
         )]);
-    };
-    let detail = if jobs.is_empty() {
+    }
+    let receipt = receipt(branch, head, &open);
+    let detail = if open.iter().all(|(_, jobs)| jobs.is_empty()) {
         " (no failed jobs to replay)"
     } else {
         let checkout = git::Checkout::new(repo, head)?;
-        replay::run(&mut gh, &receipt, &jobs, checkout.path(), python)?;
+        replay::run(&mut gh, head, &open, checkout.path(), python)?;
         ""
     };
+    if self::receipt(branch, head, &unresolved(&mut gh, &slug, branch)?) != receipt {
+        return Err("prior CI: the Tests history changed during the replay; run it again".into());
+    }
     atomic_write_private(
         &path,
         &serde_json::to_vec(&receipt).map_err(|error| error.to_string())?,
     )
     .map_err(|error| format!("write prior CI receipt: {error}"))?;
     Ok(vec![format!(
-        "prior CI receipt {} attempt {} for {head}{detail}",
-        receipt.run, receipt.attempt
+        "prior CI receipt {} for {head}{detail}",
+        attempts(&receipt)
     )])
 }
 

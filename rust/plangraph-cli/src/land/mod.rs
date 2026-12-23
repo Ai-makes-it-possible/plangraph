@@ -1,6 +1,7 @@
 //! Landing by code: the state of main, the train builder, the red-train split and the stage timeline.
 pub mod accept;
 mod accept_policy;
+pub(crate) use accept_policy::SingleSeats;
 #[cfg(test)]
 mod accept_tests;
 mod admission;
@@ -83,6 +84,7 @@ mod go_statement;
 mod new_ci_jobs;
 mod prior_ci;
 pub use go_statement::run_cli as go_statement_cli;
+pub(crate) use prior_ci::require as earlier_reds_passed;
 #[cfg(test)]
 mod go_statement_tests;
 pub mod go_verify;

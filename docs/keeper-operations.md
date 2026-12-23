@@ -577,6 +577,70 @@ reason. If the scan is healthy but no item qualifies, the report lists the
 remaining dispositions. Compare the installed unit's `ExecStart` with the
 scoped service definition above when the controller still invokes `--scheduled`.
 
+## Computed GO binding
+
+A pull request's GO binding is its head, its item keys and the reviews that accept it. It is
+computed from stored evidence, so nobody has to write a GO row.
+
+```
+plangraph landing arm-pr REPO PR --head HEAD [--apply] [--reviews DIR] \
+    [--grant D-NNNN --decisions FILE]
+```
+
+`REPO` is a local checkout that has the base and the head commit. `HEAD` is the full commit
+name. The command prints one JSON report with `keys`, `reviews`, `gate_paths`, `missing`,
+`pass` and `armed`. It exits 0 when the pull request may enter the merge queue, 1 when an
+input is missing and 2 on a usage or forge error. Without `--apply` it changes nothing.
+With `--apply` it sends one queue request that names the read head. When the answer is lost
+it reads the queue back and does not send the request again.
+
+The pull request must be open, not a draft, target `main` and have `HEAD` as its head.
+An input that cannot be read counts as missing.
+
+| Name in `missing` | What is needed |
+| --- | --- |
+| `go_pull_request_unverified` | the live pull request as described above |
+| `go_required_checks_unverified` | every required check is green on the head |
+| `go_writer_provenance_missing` | every commit that is not a merge has a `Writer` or `Hand-Edit` trailer |
+| `go_item_keys_unverified` | a `Plan-Item` or `Plan-Item-Part` trailer names an item |
+| `go_review_verdicts_missing` | per item key, an accepting review of the head by one model family outside the writer families (D-7461), and no rejecting review of the head |
+| `go_review_coverage_unverified` | that review starts at the merge base, or earlier reviews cover the commits before it |
+| `go_earlier_reds_unsettled` | every [earlier red CI run](landing-train.md#replay-earlier-ci-failures) of the branch has passed on the head, and the head branch is in this repository |
+| `go_gate_path_grant_missing` | for a gate path, a decision row that grants it |
+| `go_integration_unverified` | at close, the landed tree is a clean merge of the reviewed head |
+
+Stored reviews are the sealed results in the spawner's state directory. A review of an
+earlier head counts for a fix on top of it when it accepted, or when the same reviewer
+family reviewed the fix. A split review counts when every part was accepted.
+
+### Review files
+
+`--reviews DIR` also reads review files for the change-over. A file with `question` in its
+name is ignored. An answer file needs one `HEAD: <40 hex>` line, a `REVIEWER: <model>` line
+(or the `[served by <leg>` header) and, as its last line,
+`PASS HIGH=n MED=n LOW=n` or `CHANGES HIGH=n MED=n LOW=n`, with or without `VERDICT:`
+in front. A file without a head, without both counts, with an open HIGH or MED finding or
+from a writer family gives no credit. The Keeper close does not read these files.
+
+### Gate paths
+
+A pull request that changes one of these needs `--grant D-NNNN --decisions FILE`, where the
+row of that decision in `FILE` names the pull request (`#N`), its head or one of its keys.
+Nothing else needs a grant.
+
+- `.github/`, `deploy/systemd/`, `deploy/manifest.toml`, `*.service` and `*.timer`
+- `tools/new_code_allowlist.txt` and the commit gate's own path list, read at the merge base
+- the code that decides what counts as a proof: `landing`, the Keeper's GO hook, landing
+  acceptance, the earlier-red check, the ready gate, sealed review results, review part
+  acceptance, writer families and the route policy
+
+### At close
+
+The Keeper adds `go_bindings` to the landing evidence of a merged pull request. A pull
+request with a binding has no `go_row_missing` flag, without any decision row. Each gap is
+a flag with one of the names above; the close itself is not refused. Hand-written GO rows
+are still listed in `go_rows`, but they cannot arm a pull request.
+
 ## Feeder start budget
 
 `serve-merge-refresh` also serves `/v1/feeder_backoff`, the shared count of

@@ -1,0 +1,1 @@
+- **GO-BINDING-COMPUTED-FROM-STORED-EVIDENCE:** `plangraph landing arm-pr` computes from stored reviews, green required checks and Writer trailers whether a pull request may enter the merge queue, names every missing input and queues the read head with `--apply`; the Keeper close records the same binding, so a bound pull request needs no hand-written GO row.

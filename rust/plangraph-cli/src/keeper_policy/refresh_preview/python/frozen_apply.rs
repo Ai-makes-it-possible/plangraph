@@ -47,6 +47,7 @@ impl Python {
         let payload = self.arguments(&[&fields, &previous, &self.json(&hooks)?])?;
         stack.method("callback", &[&self.scoped_callable(&UNBIND, &payload)?])?;
         super::super::release::install_gate(self, view)?;
+        self.install_go_binding(view)?;
         if let Some(principal) = apply {
             self.bind_frozen_apply(server, view, principal)?;
         }

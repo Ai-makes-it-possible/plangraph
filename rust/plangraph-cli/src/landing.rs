@@ -2,6 +2,11 @@ use crate::feeder::{Env, SlowKeeper, Transport};
 use serde_json::Value;
 use std::io;
 
+mod arm_pr;
+pub(crate) mod go_binding;
+pub(crate) mod go_close;
+pub(crate) mod stored_verdicts;
+
 pub(crate) fn deliver_from_env(body: Value) -> Result<Value, String> {
     let env = crate::env::load(&crate::env::default_path()?, std::env::vars())?;
     SlowKeeper {
@@ -11,8 +16,11 @@ pub(crate) fn deliver_from_env(body: Value) -> Result<Value, String> {
     .call("land", Some(body))
 }
 
-/// Send a landing journal request through the authenticated keeper transport.
+/// Arm a pull request, or send a landing request through the authenticated keeper transport.
 pub fn run(env: &Env, args: &[String]) -> i32 {
+    if args.first().is_some_and(|c| c == "arm-pr") {
+        return arm_pr::run(&args[1..]);
+    }
     let started = std::time::Instant::now();
     let result = execute(env, args);
     if args.first().is_some_and(|c| c == "verify-hosts") {
@@ -48,6 +56,7 @@ pub fn run(env: &Env, args: &[String]) -> i32 {
     }
 }
 
+/// Run one landing subcommand that goes through the keeper transport.
 fn execute(env: &Env, args: &[String]) -> Result<Value, String> {
     let keeper = SlowKeeper {
         env,
@@ -63,6 +72,6 @@ fn execute(env: &Env, args: &[String]) -> Result<Value, String> {
         [command, rest @ ..] if command == "verify-hosts" => crate::landing_hosts::run(env, rest),
         [command] if command == "host-agent" => crate::landing_hosts::agent(),
         [command, rest @ ..] if command == "report" => crate::landing_report::run(&keeper, rest),
-        _ => Err("usage: plangraph landing journal|ci-import".into()),
+        _ => Err("usage: plangraph landing arm-pr|journal|ci-import".into()),
     }
 }

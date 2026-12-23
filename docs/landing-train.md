@@ -294,16 +294,20 @@ Actions attempt and job IDs.
 
 ## Replay earlier CI failures
 
-Before updating a train or an open PR whose previous Tests attempt failed, run
+Before updating or queueing an open PR with a failed Tests attempt that no later
+successful attempt closed, run
 `plangraph land-train replay-prior-ci --repo . --branch BRANCH --head SHA`.
-The receipt binds the candidate SHA, branch, attempt and failed job IDs to the
-exact Rust and pytest cases replayed in a disposable checkout. The push hook
-and train publication check the receipt against the latest forge evidence.
+Every such red attempt of the branch stays open, not only the newest one. One run
+of the command replays all of them, each distinct check once, in a disposable
+checkout. The receipt binds the candidate SHA, the branch and every open run,
+attempt and failed job ID. It is refused when the Tests history changes during the
+replay, and receipts in the earlier form no longer count. The push hook, train
+publication and `plangraph landing arm-pr` check the receipt against the forge.
 The affected worker runner groups all failed cases from each Cargo target,
 including timeouts, so replay uses Cargo's package and target identity.
 A cancelled or pending rerun leaves a preceding failed attempt in force.
-If an attempt failed before any job failed, replay records that attempt with
-an empty job list and checks earlier attempts for unresolved failures.
+An attempt that failed before any job did is recorded with an empty job list when
+no job is red in any open attempt.
 
 The GraphQL read of the shared `gh` client (`ci_watch/github.rs`), which `plangraph pull-requests` uses, keeps an
 answer that carries `errors` although `gh` exits non-zero for it.

@@ -360,6 +360,10 @@ its path to exercise the spawner prebuild selection.
 - Hand-Edit commits are capped at 50 changed lines (interim ceiling, operator 2026-10-25), may not touch the auth/door surface and are listed in the gate log.
 - For a Writer-trailer commit the gate checks the trailer text, not that a writer really ran.
 
+`plangraph landing arm-pr` reads the same `GATE_PATHS` list from the gate as it
+stands at the pull request's merge base, so a change cannot shorten the list that
+judges it. See [the computed GO binding](keeper-operations.md#computed-go-binding).
+
 `ci_commit_gate.py check --base BASE --head HEAD --item-text PART.txt` warns
 for each keeper key named in a UTF-8 part/PR description but absent from writer
 commit `Plan-Item` trailers in BASE..HEAD. In GitHub CI the PR title and body

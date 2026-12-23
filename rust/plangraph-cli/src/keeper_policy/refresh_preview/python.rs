@@ -10,6 +10,7 @@ pub(super) mod feeder_backoff;
 mod frozen_apply;
 #[cfg(test)]
 pub(super) mod frozen_apply_tests;
+mod go_binding;
 pub(super) mod named_close;
 mod part_reconcile;
 mod reconcile;

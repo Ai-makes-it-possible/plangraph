@@ -19,6 +19,9 @@ Read before a landing, a close, or a keeper verb.
 - Reuse stored passes for unchanged reviewed blobs. Re-review the delta from the last
   reviewed head after a substantive fix. For a `.docs-map` conflict, merge main into the
   affected branch and retain the union of mappings from both sides.
+- Ask `plangraph landing arm-pr REPO PR --head HEAD` whether a pull request may enter the
+  queue; it names every missing input. Add `--apply` to queue exactly that head. No GO row
+  is written by hand. See [computed GO binding](../../../docs/keeper-operations.md#computed-go-binding).
 - The merge group is the exact candidate: require full-suite evidence on the exact candidate
   before it lands; an affected-only run on the pull request head does not count.
 - The queue merges automatically after its required checks pass. Drop a red pull request
