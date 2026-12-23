@@ -19,6 +19,9 @@ mod mirrors;
 pub(super) mod restore;
 pub(super) use health_checks::UnitBaseline;
 use health_checks::{binary_health, controller_probe, health, retry, spawn_health};
+#[path = "rollout_parent.rs"]
+mod parent;
+pub(super) use parent::{handoff_health, handoff_preflight};
 #[path = "rollout_cli.rs"]
 mod cli;
 #[path = "rollout_markers.rs"]
@@ -348,32 +351,18 @@ pub(super) fn legacy_receipt(
     xdg_config: Option<&Path>,
     sha: &str,
 ) -> bool {
-    local_policy(repo, home, xdg_config).is_some_and(|config| {
+    policy_at(repo, &cli::policy_path(home, xdg_config)).is_some_and(|config| {
         recovery_receipt(&receipt_path(&config.shared_dir(), sha, &config.host), sha)
     })
 }
 
-/// The valid policy at the default location, when it names this checkout.
-fn local_policy(repo: &Path, home: &Path, xdg_config: Option<&Path>) -> Option<Config> {
-    let file = File::open(cli::policy_path(home, xdg_config)).ok()?;
+/// The valid policy at `path`, when it names this checkout.
+fn policy_at(repo: &Path, path: &Path) -> Option<Config> {
+    let file = File::open(path).ok()?;
     let config: Config = serde_json::from_reader(file).ok()?;
     let repo = repo.canonicalize().ok()?;
     let here = config.repo.canonicalize().is_ok_and(|path| path == repo);
     (here && config.validate().is_ok()).then_some(config)
-}
-
-/// Run the controller CLI checks for a parent that cannot: the gate command, and the probes
-/// of the default policy.
-pub(super) fn handoff_health(repo: &Path, home: &Path, names: &[String]) -> Result<(), String> {
-    let bin = binary_dir(home);
-    binary_health(repo, &bin, &[super::executable("plangraph")])?;
-    let xdg_config = super::super::Env::from_process().xdg_config_home;
-    if let Some(config) = local_policy(repo, home, xdg_config.as_deref()) {
-        for argv in [&config.whoami, &config.spawn] {
-            controller_probe(repo, &bin, names, argv)?;
-        }
-    }
-    Ok(())
 }
 
 /// Confirm publication when the shared receipt is readable and matches the journal's revision.

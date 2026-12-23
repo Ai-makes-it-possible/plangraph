@@ -1,5 +1,5 @@
 //! Versioned subprocess boundary for candidate-owned activation and verification.
-use super::super::rollout::{handoff_health, restore::Snapshot, unit_owner, UnitBaseline};
+use super::super::rollout::{self, restore::Snapshot, unit_owner, UnitBaseline};
 use super::super::{
     claude_hooks, executable, readback, state_path, unit_plan, verify_installed, BuildRelease,
     InstallHost, Readback, ReleaseReceipt, ReleaseStamp,
@@ -194,6 +194,7 @@ fn respond(input: &Path, output: &Path) -> io::Result<()> {
     }
     let payload = match &request.operation {
         Operation::Plan { staged, units } => {
+            rollout::handoff_preflight(&request.repo, &request.home).map_err(io::Error::other)?;
             let source = staged_source(staged, &release, &request.executable_digest)?;
             plan_candidate(&request, units, &source.receipt)?;
             json!({"planned": true})
@@ -234,7 +235,7 @@ fn respond(input: &Path, output: &Path) -> io::Result<()> {
                 *profile,
             )?;
             if carryover.is_some() && !parent_health {
-                handoff_health(&request.repo, &request.home, &observed.binaries)
+                rollout::handoff_health(&request.repo, &request.home, &observed.binaries)
                     .map_err(io::Error::other)?;
             }
             serde_json::to_value(observed)?

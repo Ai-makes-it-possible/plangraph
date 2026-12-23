@@ -76,6 +76,22 @@ fn clear_bad(args: &[OsString]) -> i32 {
     }
 }
 
+/// Split the arguments of `run` into the preview flag and the explicit policy.
+pub(super) fn run_args(args: &[OsString]) -> Option<(bool, Option<&OsString>)> {
+    match args {
+        [] => Some((false, None)),
+        [flag] if flag == "--dry-run" => Some((true, None)),
+        [path] if !path.to_string_lossy().starts_with("--") => Some((false, Some(path))),
+        [flag, path] if flag == "--dry-run" && !path.to_string_lossy().starts_with("--") => {
+            Some((true, Some(path)))
+        }
+        [path, flag] if flag == "--dry-run" && !path.to_string_lossy().starts_with("--") => {
+            Some((true, Some(path)))
+        }
+        _ => None,
+    }
+}
+
 /// Run one timer cycle with the local rollout policy or an explicit config.
 fn run_cycle(args: &[OsString]) -> i32 {
     let env = Env::from_process();
@@ -83,20 +99,9 @@ fn run_cycle(args: &[OsString]) -> i32 {
         eprintln!("FAIL host-sync configuration: HOME is not set");
         return 2;
     };
-    let (dry_run, path) = match args {
-        [] => (false, None),
-        [flag] if flag == "--dry-run" => (true, None),
-        [path] if !path.to_string_lossy().starts_with("--") => (false, Some(path)),
-        [flag, path] if flag == "--dry-run" && !path.to_string_lossy().starts_with("--") => {
-            (true, Some(path))
-        }
-        [path, flag] if flag == "--dry-run" && !path.to_string_lossy().starts_with("--") => {
-            (true, Some(path))
-        }
-        _ => {
-            eprintln!("usage: host-sync run [--dry-run] [CONFIG]");
-            return 2;
-        }
+    let Some((dry_run, path)) = run_args(args) else {
+        eprintln!("usage: host-sync run [--dry-run] [CONFIG]");
+        return 2;
     };
     let path = path.map_or_else(
         || policy_path(home, env.xdg_config_home.as_deref()),

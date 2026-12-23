@@ -11,7 +11,7 @@ case "$*" in
     [ "$#" = 2 ] || exit 7
     read -r request || exit 7
     [ "$request" = '{"families":["xiaomi","gpt"],"writers":["google"]}' ] || exit 7
-    read -r extra && exit 7
+    { read -r extra || [ -n "$extra" ]; } && exit 7
     echo '[0,1]' ;;
   --version|whoami) echo controller ;;
   *) exit 9 ;;
