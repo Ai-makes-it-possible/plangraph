@@ -4,7 +4,6 @@
 use serde_json::{json, Map, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::Duration;
 
 const HARNESSES: [&str; 4] = ["claude", "codex", "agy", "opencode"];
@@ -63,22 +62,21 @@ fn writable(state: &Path) -> &'static str {
     }
 }
 
-/// Would a launch start? The route adapter and the launch adapter a spawn runs are each asked for
-/// their help, which starts no run.
+/// Would a launch start? The route adapter answers its help and the launch adapter a spawn runs
+/// is asked by its own rule; neither starts a run.
 fn adapter(state: &Path) -> &'static str {
-    let launch = crate::launch::LaunchAdapter::from_env().command(state);
-    let starts = |command: Result<Command, crate::errors::ToolError>| {
-        command
-            .and_then(|mut command| {
-                command.arg("--help");
-                crate::adapter::run_command(command, ADAPTER_BUDGET)
-            })
-            .is_ok_and(|(code, ..)| code == 0)
-    };
-    let route = crate::adapter::command(false);
+    let launch = crate::launch::LaunchAdapter::from_env();
     let (route, launch) = std::thread::scope(|scope| {
-        let route = scope.spawn(|| starts(route));
-        (starts(launch), route.join().unwrap_or(false))
+        let route = scope.spawn(|| {
+            crate::adapter::command(false)
+                .and_then(|mut command| {
+                    command.arg("--help");
+                    crate::adapter::run_command(command, ADAPTER_BUDGET)
+                })
+                .is_ok_and(|(code, ..)| code == 0)
+        });
+        let launch = launch.answers(state, ADAPTER_BUDGET);
+        (route.join().unwrap_or(false), launch)
     });
     if route && launch {
         "ok"
@@ -122,20 +120,34 @@ fn harness(name: &str, home: &Path, path: &str) -> &'static str {
     }
 }
 
-/// `pg-spawnd ready [--socket PATH]`: exit 0 when ready, 1 when unready and 2 when no daemon
-/// answers. Each outcome prints a receipt; a daemon that did not answer is `absent`.
+/// `pg-spawnd ready [--socket PATH] [--receipt]`: exit 0 when ready, 1 when unready and 2 when no
+/// daemon answers. Each outcome prints a receipt; a daemon that did not answer is `absent`.
+/// `--receipt` exits 0 for every printed receipt, so that over SSH any other status means that
+/// the connection failed.
 pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String> {
+    let (receipt, args) = match args {
+        [rest @ .., flag] if flag == "--receipt" => (true, rest),
+        _ => (false, args),
+    };
     let socket = match args {
         [] => None,
         [flag, path] if flag == "--socket" => Some(path.as_str()),
-        _ => return Err("usage: pg-spawnd ready [--socket PATH]".into()),
+        _ => return Err("usage: pg-spawnd ready [--socket PATH] [--receipt]".into()),
     };
     let reply = match ask(socket) {
         Ok(reply) => reply,
         Err(error) => {
             eprintln!("no ready daemon: {error}");
-            let _ = writeln!(out, "{}", json!({"status":"absent","checks":{}}));
-            let _ = out.flush();
+            writeln!(
+                out,
+                "{}",
+                json!({"status":"absent","checks":{"daemon":"absent"}})
+            )
+            .and_then(|()| out.flush())
+            .map_err(|error| error.to_string())?;
+            if receipt {
+                return Ok(());
+            }
             std::process::exit(2);
         }
     };
@@ -151,7 +163,9 @@ pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String
             .map(|(name, status)| format!("{name}={}", status.as_str().unwrap_or("?")))
             .collect();
         eprintln!("unready: {}", failed.join(","));
-        std::process::exit(1);
+        if !receipt {
+            std::process::exit(1);
+        }
     }
     Ok(())
 }

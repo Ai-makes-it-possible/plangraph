@@ -149,95 +149,166 @@ fn delivery_continues_past_failed_events_and_quarantines_permanent_refusals() {
     assert!(!outbox.join(&names[2]).exists());
 }
 
-#[test]
-fn spawnd_ready_alerts_on_missing_daemon() {
-    let fixture = tempfile::tempdir().unwrap();
-    let root = fixture.path();
-    let config = root.join("plangraph");
-    let state = root.join("state");
-    let bin = root.join("bin");
-    for dir in [&config, &state, &bin] {
-        fs::create_dir_all(dir).unwrap();
+/// A coordinator with one SSH worker whose fake host runs `probe` for the reachability call and
+/// `daemon` for the readiness call.
+struct Watch {
+    root: tempfile::TempDir,
+}
+
+impl Watch {
+    fn new(workers: &[&str]) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        for dir in ["plangraph", "state/watchdog/outbox", "bin"] {
+            fs::create_dir_all(root.path().join(dir)).unwrap();
+        }
+        let state = root.path().join("state");
+        let host = |id: &str, transport: &str| {
+            json!({
+                "id":id,"aliases":[],"transport":transport,"os":"linux",
+                "state_dir":state,"session_mb":1,"roles":["implement"],
+                "caps":{"max_runs":2,"max_writers":1,"max_seats":1,"max_sessions":1,"mem_floor_mb":1},
+                "warmup":{"warmup_s":1,"ramp_mb":{"implement":1}},
+                "repos":{}
+            })
+        };
+        let hosts: Vec<_> = std::iter::once(host("observer", "local"))
+            .chain(workers.iter().map(|id| host(id, "ssh")))
+            .collect();
+        fs::write(
+            root.path().join("plangraph/hosts.json"),
+            json!({"version":1,"self":"observer","hosts":hosts}).to_string(),
+        )
+        .unwrap();
+        for (program, body) in [
+            (
+                "ssh",
+                "case \"$*\" in\n*'pg-spawnd ready --receipt') . \"$FIXTURE_ROOT/daemon\";;\n*'exit 0') . \"$FIXTURE_ROOT/probe\";;\nesac\n",
+            ),
+            ("tailscale", "exit 0\n"),
+            (
+                "plangraph",
+                "printf '%s\\n' \"${2##*/}\" >> \"$FIXTURE_ROOT/delivered\"\nexit 1\n",
+            ),
+        ] {
+            pg_worker_core::executable_test_support::write_private_executable(
+                root.path().join("bin").join(program),
+                format!("#!/bin/sh\n{body}"),
+            );
+        }
+        fs::write(root.path().join("probe"), "").unwrap();
+        fs::write(root.path().join("daemon"), "").unwrap();
+        Self { root }
     }
-    let host = |id: &str, transport: &str| {
-        json!({
-            "id":id,"aliases":[],"transport":transport,"os":"linux",
-            "state_dir":state,"session_mb":1,"roles":["implement"],
-            "caps":{"max_runs":2,"max_writers":1,"max_seats":1,"max_sessions":1,"mem_floor_mb":1},
-            "warmup":{"warmup_s":1,"ramp_mb":{"implement":1}},
-            "repos":{}
-        })
-    };
-    fs::write(
-        config.join("hosts.json"),
-        json!({"version":1,"self":"observer","hosts":[host("observer","local"),host("worker","ssh")]}).to_string(),
-    )
-    .unwrap();
-    // The host answers SSH; `daemon` holds what its `ready` call does.
-    pg_worker_core::executable_test_support::write_private_executable(
-        bin.join("ssh"),
-        "#!/bin/sh\ncase \"$*\" in *'pg-spawnd ready'*) . \"$FIXTURE_ROOT/daemon\";; esac\n",
-    );
-    pg_worker_core::executable_test_support::write_private_executable(
-        bin.join("tailscale"),
-        "#!/bin/sh\nexit 0\n",
-    );
-    let tick = |daemon: &str| {
-        fs::write(root.join("daemon"), daemon).unwrap();
+
+    fn run(&self, args: &[&str]) -> std::process::ExitStatus {
+        let root = self.root.path();
         let mut child = Command::new(binary::spawnd())
             .arg("worker-liveness")
-            .env("PLANGRAPH_SPAWN_STATE", &state)
+            .args(args)
+            .env("PLANGRAPH_SPAWN_STATE", root.join("state"))
             .env("XDG_CONFIG_HOME", root)
             .env("FIXTURE_ROOT", root)
-            .env("PATH", &bin)
+            .env("PATH", root.join("bin"))
             .stdout(Stdio::null())
+            .stderr(Stdio::null())
             .spawn()
             .unwrap();
         let deadline = Instant::now() + Duration::from_secs(30);
-        let status = loop {
+        loop {
             if let Some(status) = child.try_wait().unwrap() {
-                break status;
+                return status;
             }
             if Instant::now() >= deadline {
                 let _ = child.kill();
                 panic!("the tick ran past its deadline");
             }
             std::thread::sleep(Duration::from_millis(20));
-        };
+        }
+    }
+
+    /// One tick whose readiness call runs `daemon`; returns every queued alert.
+    fn tick(&self, daemon: &str) -> Vec<Value> {
+        fs::write(self.root.path().join("daemon"), daemon).unwrap();
+        let status = self.run(&[]);
         assert!(status.success(), "{status}");
-        let mut events: Vec<Value> = fs::read_dir(state.join("watchdog/outbox"))
-            .into_iter()
-            .flatten()
+        let mut events: Vec<Value> = fs::read_dir(self.root.path().join("state/watchdog/outbox"))
+            .unwrap()
             .map(|entry| serde_json::from_slice(&fs::read(entry.unwrap().path()).unwrap()).unwrap())
             .collect();
         events.sort_by_key(|event| event["sequence"].as_u64());
         events
-    };
-    let ready = r#"echo '{"status":"ready","checks":{}}'"#;
-    let absent = r#"echo '{"status":"absent","checks":{}}'; exit 2"#;
-    let stale = r#"echo '{"status":"unready","checks":{"binary":"stale"}}'; exit 1"#;
-    let silent = "exit 0";
-    assert!(tick(ready).is_empty());
-    assert!(tick(silent).is_empty());
-    assert!(tick("exit 255").is_empty());
-    assert!(tick("echo 'connection lost'; exit 1").is_empty());
-    let events = tick(absent);
+    }
+}
+
+const READY: &str = r#"echo '{"status":"ready","version":"v","checks":{"binary":"ok"}}'"#;
+const ABSENT: &str = r#"echo '{"status":"absent","checks":{"daemon":"absent"}}'"#;
+
+#[test]
+fn spawnd_ready_alerts_on_missing_daemon() {
+    let watch = Watch::new(&["worker"]);
+    assert!(watch.tick(READY).is_empty());
+    assert!(watch.tick("exit 0").is_empty());
+    assert!(watch.tick("exit 255").is_empty());
+    assert!(watch.tick("echo 'connection lost'; exit 1").is_empty());
+    // A whole receipt over a connection that then failed says nothing.
+    assert!(watch.tick(&format!("{ABSENT}; exit 255")).is_empty());
+    let events = watch.tick(ABSENT);
     assert_eq!(events.len(), 1, "{events:?}");
     assert_eq!(events[0]["rule"], "worker-host-daemon-unavailable");
     assert_eq!(events[0]["host"], "worker");
     assert_eq!(events[0]["recipient"], "routing");
-    assert_eq!(tick(silent).len(), 1, "no receipt clears nothing");
-    assert_eq!(tick(absent).len(), 1, "one alert per state");
-    let events = tick(stale);
+    assert_eq!(events[0]["failed_checks"], json!(["daemon"]));
+    assert_eq!(watch.tick(ABSENT).len(), 1, "one alert per state");
+    for incomplete in [
+        "exit 0".to_owned(),
+        format!("{READY}; exit 255"),
+        r#"echo '{"status":"ready","version":"v","checks":{}}'"#.to_owned(),
+        r#"echo '{"status":"ready","checks":{"binary":"ok"}}'"#.to_owned(),
+        r#"echo '{"status":"ready","version":"v","checks":{"codex":"missing"}}'"#.to_owned(),
+    ] {
+        assert_eq!(watch.tick(&incomplete).len(), 1, "cleared by {incomplete}");
+    }
+    let stale = r#"echo '{"status":"unready","version":"v","checks":{"binary":"stale"}}'"#;
+    let events = watch.tick(stale);
     assert_eq!(events[1]["rule"], "worker-host-daemon-stale");
     assert_eq!(events[1]["down_since"], events[0]["down_since"]);
-    let events = tick(ready);
+    let events = watch.tick(READY);
     assert_eq!(events[2]["rule"], "worker-host-daemon-recovered");
     // A readiness call that never returns is cut off and reads as no answer.
-    assert_eq!(tick("exec /usr/bin/sleep 60").len(), 3);
+    assert_eq!(watch.tick("exec /usr/bin/sleep 60").len(), 3);
+    let state = watch.root.path().join("state");
     assert_eq!(
         Store::new(&state, "worker").unwrap().phase().unwrap(),
         Phase::Ready,
         "the daemon's state leaves placement alone"
     );
+}
+
+#[test]
+fn spawnd_ready_keeps_its_time_after_a_slow_probe() {
+    let watch = Watch::new(&["worker"]);
+    fs::write(watch.root.path().join("probe"), "/usr/bin/sleep 6").unwrap();
+    let events = watch.tick(&format!("/usr/bin/sleep 10; {ABSENT}"));
+    assert_eq!(events.len(), 1, "{events:?}");
+}
+
+#[test]
+fn a_failing_delivery_goes_behind_one_not_tried_since() {
+    let watch = Watch::new(&[]);
+    let outbox = watch.root.path().join("state/watchdog/outbox");
+    let first = "00000000000000000001-worker-host-a-1.json";
+    let second = "00000000000000000002-worker-host-c-1.json";
+    fs::write(outbox.join(first), "{}").unwrap();
+    assert!(!watch.run(&["--deliver"]).success());
+    // Queued before that failure and not reached then.
+    fs::write(outbox.join(second), "{}").unwrap();
+    fs::File::options()
+        .write(true)
+        .open(outbox.join(second))
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1))
+        .unwrap();
+    assert!(!watch.run(&["--deliver"]).success());
+    let tried = fs::read_to_string(watch.root.path().join("delivered")).unwrap();
+    assert_eq!(tried.lines().collect::<Vec<_>>(), [first, second, first]);
 }

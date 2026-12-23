@@ -1,0 +1,196 @@
+//! The restart step for services that execute a replaced file.
+use super::host::{alive, wait_for, Host};
+use super::*;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// A host that runs `units` from the shipped manifest while nothing new is installed.
+fn running_host(units: &[(&str, &str)], flags: &[String]) -> Host {
+    let host = Host::new();
+    fs::write(
+        host.fixture.repo.join("deploy/manifest.toml"),
+        include_str!("../../../../deploy/manifest.toml"),
+    )
+    .unwrap();
+    // Nothing is installed while the checks are pending.
+    host.fixture.checks(None);
+    host.install("plangraph");
+    host.install("pg-spawnd");
+    for flag in flags {
+        host.touch(flag);
+    }
+    for (unit, bin) in units {
+        let definition = format!("[Service]\nExecStart=%h/.local/bin/{bin} serve\n");
+        let file = match unit.split_once('@') {
+            Some((stem, _)) => format!("{stem}@.service"),
+            None => (*unit).to_owned(),
+        };
+        fs::write(host.unit_file(&file), definition).unwrap();
+        host.manager(&["enable", unit]);
+        host.start(unit);
+    }
+    host
+}
+
+/// Idle services restart, a busy one is retried by a run that installs nothing, Keeper is only
+/// reported, and a service left on a replaced file for an hour fails the run.
+#[test]
+fn host_sync_restarts_idle_services_on_replaced_files() {
+    let units = [
+        (SPAWND, "pg-spawnd"),
+        (KEEPER, "plangraph"),
+        (IDLE, "plangraph"),
+        (BUSY, "plangraph"),
+        ("unrelated.service", "plangraph"),
+    ];
+    let host = running_host(&units, &[format!("busy-{BUSY}")]);
+    let current = host.fixture.run();
+    assert!(current.status.success(), "{current:?}");
+    assert!(not_live(&current).is_empty(), "{current:?}");
+
+    host.install("plangraph");
+    host.install("pg-spawnd");
+    let before = units.map(|(unit, _)| host.pid(unit));
+    let config = host.fixture.config.to_str().unwrap().to_owned();
+    let preview = host
+        .fixture
+        .command(&["host-sync", "run", "--dry-run", &config]);
+    let log = text(&preview.stdout);
+    assert!(log.contains(&format!("PLAN restart {IDLE}")), "{log}");
+    assert_eq!(host.pid(IDLE), before[2]);
+    assert!(!host.sightings().exists());
+
+    let first = host.fixture.run();
+    assert!(first.status.success(), "{first:?}");
+    assert_eq!(not_live(&first), [KEEPER, BUSY]);
+    assert_eq!(host.seen(), [KEEPER, BUSY]);
+    host.assert_runs(IDLE, "plangraph");
+    host.assert_runs(SPAWND, "pg-spawnd");
+    for index in [1, 3, 4] {
+        let unit = units[index].0;
+        assert_eq!(host.pid(unit), before[index], "{unit} was restarted");
+    }
+
+    let work = fs::read_to_string(host.path(&format!("work-{BUSY}"))).unwrap();
+    fs::remove_file(host.path(&format!("busy-{BUSY}"))).unwrap();
+    assert!(Command::new("kill").arg(&work).status().unwrap().success());
+    wait_for("end of the work", || !alive(&work));
+    let retried = host.fixture.run();
+    assert!(retried.status.success(), "{retried:?}");
+    assert_eq!(not_live(&retried), [KEEPER]);
+    assert_eq!(host.seen(), [KEEPER]);
+    host.assert_runs(BUSY, "plangraph");
+
+    let hour_ago = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        - 3601;
+    fs::write(host.sightings(), json!({ KEEPER: hour_ago }).to_string()).unwrap();
+    let overdue = host.fixture.run();
+    assert_eq!(overdue.status.code(), Some(1), "{overdue:?}");
+    assert!(text(&overdue.stderr).contains(KEEPER), "{overdue:?}");
+    assert_eq!(host.pid(KEEPER), before[1]);
+}
+
+/// Each service's work is read directly before its own stop, so work that arrives while an
+/// earlier one restarts defers it.
+#[test]
+fn host_sync_reads_work_again_before_each_restart() {
+    let host = running_host(&[(BUSY, "plangraph"), (IDLE, "plangraph")], &[]);
+    fs::write(host.path(&format!("after-restart-{BUSY}")), IDLE).unwrap();
+    host.install("plangraph");
+    let before = host.pid(IDLE);
+    let output = host.fixture.run();
+    assert!(output.status.success(), "{output:?}");
+    host.assert_runs(BUSY, "plangraph");
+    assert_eq!(host.pid(IDLE), before);
+    assert_eq!(not_live(&output), [IDLE]);
+}
+
+/// A service whose executable cannot be read is not current and is never restarted blind.
+#[test]
+fn host_sync_reports_an_unreadable_executable() {
+    // Root reads every executable.
+    let status = fs::read_to_string("/proc/self/status").unwrap();
+    if status.lines().any(|line| line.starts_with("Uid:\t0\t")) {
+        return;
+    }
+    let host = running_host(&[(IDLE, "plangraph")], &[format!("undumpable-{IDLE}")]);
+    let before = host.pid(IDLE);
+    let output = host.fixture.run();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(
+        text(&output.stderr).contains("cannot read the executable"),
+        "{output:?}"
+    );
+    assert_eq!(not_live(&output), [IDLE]);
+    assert_eq!(host.pid(IDLE), before);
+}
+
+/// A spawner enabled only until reboot and not running is checked, and fails the run.
+#[test]
+fn host_sync_checks_a_runtime_enabled_spawner_that_is_down() {
+    let host = running_host(&[], &[format!("units/{SPAWND}.runtime")]);
+    fs::write(host.unit_file(SPAWND), "[Service]\n").unwrap();
+    let output = host.fixture.run();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(
+        text(&output.stderr).contains("has no main process"),
+        "{output:?}"
+    );
+}
+
+/// One service's failed query does not keep the others from restarting.
+#[test]
+fn host_sync_goes_on_after_one_services_error() {
+    let host = running_host(&[(BUSY, "plangraph"), (IDLE, "plangraph")], &[]);
+    host.touch(&format!("fail-show-{BUSY}"));
+    host.install("plangraph");
+    let output = host.fixture.run();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(text(&output.stderr).contains(BUSY), "{output:?}");
+    host.assert_runs(IDLE, "plangraph");
+    assert_eq!(not_live(&output), [BUSY]);
+}
+
+/// The rollout lock is held until the sweep's result is written, so an older result cannot
+/// follow a newer one.
+#[test]
+fn host_sync_writes_its_finding_under_the_rollout_lock() {
+    let host = running_host(&[(KEEPER, "plangraph")], &[]);
+    let first = host.fixture.run();
+    assert!(first.status.success(), "{first:?}");
+    let state = host.path(".local/state/plangraph");
+    let open = |name: &str| {
+        fs::OpenOptions::new()
+            .write(true)
+            .open(state.join(name))
+            .unwrap()
+    };
+    // Holding the inbox stops the next run where it writes its result.
+    let inbox = open("oversight/inbox.plangraph-lock");
+    inbox.lock().unwrap();
+    host.install("plangraph");
+    let log = host.path("sweep.log");
+    let mut run = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        .env_clear()
+        .env("HOME", &host.fixture.home)
+        .env("PATH", &host.fixture.tools)
+        .args(["host-sync", "run"])
+        .arg(&host.fixture.config)
+        .stdout(fs::File::create(&log).unwrap())
+        .spawn()
+        .unwrap();
+    wait_for("the sweep's report", || {
+        fs::read_to_string(&log).is_ok_and(|log| log.contains("installed, not live: "))
+    });
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert!(open("host-rollout.plangraph-lock").try_lock().is_err());
+    drop(inbox);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while run.try_wait().unwrap().is_none() {
+        assert!(std::time::Instant::now() < deadline, "the run did not end");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert!(run.wait().unwrap().success());
+}

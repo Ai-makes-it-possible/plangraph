@@ -1,0 +1,204 @@
+//! The programs the fake host runs: its daemon and its user service manager.
+
+/// A real executable, so `/proc/<pid>/exe` names the file the manager started. A `seat-<unit>`
+/// run is no child of the daemon, as in its own scope; a `busy-<unit>` one is the daemon's work.
+/// `ready` answers what the serving process says. A daemon started as `serve` alone is the
+/// installed one, which `mute` keeps from answering.
+pub(super) const DAEMON: &str = r##"
+use std::{env, fs, io::{Read, Write}, os::unix::net::{UnixListener, UnixStream}};
+use std::{process::{exit, Command}, thread, time::{Duration, Instant}};
+extern "C" { fn prctl(option: i32, a: u64, b: u64, c: u64, d: u64) -> i32; }
+fn main() {
+    let home = env::var("HOME").unwrap_or_default();
+    let flag = |name: &str| fs::metadata(format!("{home}/{name}")).is_ok();
+    match env::args().nth(1).as_deref() {
+        Some("--version") => println!("pg-spawnd 0.1.0"),
+        Some("serve") => {
+            let unit = env::var("UNIT").unwrap_or_default();
+            if flag(&format!("undumpable-{unit}")) {
+                unsafe { prctl(4, 0, 0, 0, 0) };
+            }
+            if flag(&format!("seat-{unit}")) {
+                let started = Command::new("/bin/sh")
+                    .args(["-c", "/usr/bin/sleep 300 >/dev/null 2>&1 & echo $!"])
+                    .output()
+                    .unwrap();
+                let group = format!("{home}/units/{unit}.cgroup");
+                let mut group = fs::OpenOptions::new().create(true).append(true).open(group).unwrap();
+                group.write_all(&started.stdout).unwrap();
+            }
+            let listener = (env::args().count() > 2 || !flag("mute")).then(|| {
+                let socket = format!("{home}/run/{unit}.sock");
+                let _ = fs::remove_file(&socket);
+                let listener = UnixListener::bind(socket).unwrap();
+                listener.set_nonblocking(true).unwrap();
+                listener
+            });
+            let end = Instant::now() + Duration::from_secs(300);
+            let (mut work, mut up) = (None, false);
+            while Instant::now() < end {
+                if work.is_none() && flag(&format!("busy-{unit}")) {
+                    let child = Command::new("/usr/bin/sleep").arg("300").spawn().unwrap();
+                    fs::write(format!("{home}/work-{unit}"), child.id().to_string()).unwrap();
+                    work = Some(child);
+                }
+                if work.as_mut().is_some_and(|child| child.try_wait().unwrap().is_some()) {
+                    work = None;
+                }
+                if let Some(Ok((mut client, _))) = listener.as_ref().map(UnixListener::accept) {
+                    let reply = fs::read_to_string(format!("{home}/ready-reply")).unwrap_or_else(|_| {
+                        r#"{"status":"ready","version":"pg-spawnd 0.1.0","checks":{"binary":"ok"}}"#.into()
+                    });
+                    let _ = client.write_all(reply.as_bytes());
+                }
+                if !up {
+                    fs::write(format!("{home}/up-{unit}"), "").unwrap();
+                    up = true;
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+        }
+        Some("ready") => {
+            let mut reply = String::new();
+            let socket = format!("{home}/run/pg-spawnd-serve.service.sock");
+            let _ = UnixStream::connect(socket).and_then(|mut daemon| {
+                daemon.set_read_timeout(Some(Duration::from_secs(5)))?;
+                daemon.read_to_string(&mut reply)
+            });
+            if reply.is_empty() {
+                println!(r#"{{"status":"absent","checks":{{"daemon":"absent"}}}}"#);
+                exit(2);
+            }
+            println!("{reply}");
+            exit(i32::from(reply.contains("unready")));
+        }
+        _ => {}
+    }
+}
+"##;
+
+/// Definitions are read from `$HOME/loaded`, which only `daemon-reload` refreshes. A unit with a
+/// file under `run/transient` is transient, whatever is installed under its name.
+pub(super) const SYSTEMCTL: &str = r#"#!/bin/sh
+printf '%s\n' "$*" >> "$HOME/commands"
+units="$HOME/units"
+transient="$HOME/run/transient"
+config="$HOME/.config/systemd/user"
+loaded="$HOME/loaded"
+alive() {
+  [ -f "$units/$1.pid" ] || return 1
+  read -r number < "$units/$1.pid"
+  [ -f "/proc/$number/stat" ] || return 1
+  read -r _ _ state _ < "/proc/$number/stat"
+  [ "$state" != Z ]
+}
+case "$*" in
+  *list-units*--state=running*)
+    for file in "$units"/*.pid; do
+      name=${file##*/}; name=${name%.pid}
+      if alive "$name"; then echo "$name loaded active running fixture"; fi
+    done
+    exit 0 ;;
+esac
+verb=$2
+unit=
+path=
+for arg in "$@"; do case "$arg" in *.service) unit=${arg##*/}; path=$arg ;; esac; done
+if [ "$verb" = daemon-reload ]; then
+  /usr/bin/rm -rf "$loaded"
+  /usr/bin/mkdir -p "$loaded/config" "$loaded/transient"
+  if [ -d "$config" ]; then /usr/bin/cp -r "$config/." "$loaded/config/"; fi
+  /usr/bin/cp -r "$transient/." "$loaded/transient/"
+  exit 0
+fi
+[ -n "$unit" ] || exit 0
+setting() {
+  value=
+  template=$unit
+  case "$unit" in *@*.service) template="${unit%%@*}@.service" ;; esac
+  fragment="$loaded/transient/$unit"
+  [ -f "$fragment" ] || fragment="$loaded/config/$unit"
+  [ -f "$fragment" ] || fragment="$loaded/config/$template"
+  for file in "$fragment" "$loaded/config/$unit.d"/*.conf; do
+    [ -f "$file" ] || continue
+    while IFS= read -r line || [ -n "$line" ]; do
+      case "$line" in "$1="*) value=${line#*=} ;; esac
+    done < "$file"
+  done
+  echo "$value"
+}
+boot() {
+  command=$(setting ExecStart)
+  eval "set -- ${command#:}"
+  program=$1
+  shift
+  case "$program" in %h*) program=$HOME${program#??} ;; esac
+  [ -x "$program" ] || exit 1
+  /usr/bin/rm -f "${HOME:?}/up-${unit:?}"
+  UNIT=$unit "$program" "$@" </dev/null >/dev/null 2>&1 &
+  # A daemon that is not recorded could never be stopped.
+  echo $! > "$units/$unit.pid" || { kill $!; exit 1; }
+}
+halt() {
+  if alive "$unit"; then
+    kill "$number"
+    tries=0
+    while alive "$unit" && [ $tries -lt 500 ]; do /usr/bin/sleep 0.01; tries=$((tries + 1)); done
+  fi
+  if [ "$(setting KillMode)" != process ] && [ -f "$units/$unit.cgroup" ]; then
+    while read -r member; do kill "$member"; done < "$units/$unit.cgroup"
+  fi
+  /usr/bin/rm -f "$units/$unit.pid"
+}
+link="$config/default.target.wants/$unit"
+case "$verb" in
+  show)
+    [ -e "$HOME/fail-show-$unit" ] && exit 1
+    if [ -f "$transient/$unit" ]; then
+      echo Transient=yes; echo "FragmentPath=$transient/$unit"
+    else
+      echo Transient=no; echo "FragmentPath=$config/$unit"
+    fi
+    echo DropInPaths=
+    # `vanished`: the installed unit's process ends as soon as it has been asked for.
+    if [ -e "$HOME/vanished" ] && [ ! -f "$transient/$unit" ]; then echo MainPID=4194304
+    elif alive "$unit"; then echo "MainPID=$number"; else echo MainPID=0; fi ;;
+  stop)
+    if [ -e "$HOME/fail-stop" ]; then /usr/bin/rm "${HOME:?}/fail-stop"; exit 1; fi
+    halt
+    /usr/bin/rm -f "${transient:?}/${unit:?}" "${loaded:?}/transient/${unit:?}" ;;
+  restart)
+    halt; boot
+    if [ -f "$HOME/after-restart-$unit" ]; then
+      read -r other < "$HOME/after-restart-$unit"
+      : > "$HOME/busy-$other"
+      tries=0
+      while [ ! -s "$HOME/work-$other" ] && [ $tries -lt 500 ]; do /usr/bin/sleep 0.01; tries=$((tries + 1)); done
+    fi ;;
+  start)
+    alive "$unit" && exit 0
+    if [ ! -f "$transient/$unit" ]; then
+      if [ -e "$HOME/kill-at-start" ]; then /usr/bin/rm "$HOME/kill-at-start"; kill -9 $PPID; exit 1; fi
+      [ -e "$HOME/fail-start" ] && exit 1
+    fi
+    boot
+    if [ ! -f "$transient/$unit" ] && [ -e "$HOME/kill-after-start" ]; then
+      /usr/bin/rm "${HOME:?}/kill-after-start"; kill -9 $PPID
+    fi ;;
+  enable)
+    case "$path" in
+      /*) ;;
+      *) [ -f "$transient/$unit" ] && exit 1; path="$config/$unit" ;;
+    esac
+    /usr/bin/mkdir -p "$config/default.target.wants"
+    /usr/bin/ln -sfn "$path" "$link" ;;
+  disable) /usr/bin/rm -f "$link" ;;
+  is-enabled)
+    if [ -f "$transient/$unit" ]; then echo transient; exit 1
+    elif [ -e "$units/$unit.runtime" ]; then echo enabled-runtime
+    elif [ -L "$link" ]; then echo enabled
+    else echo disabled; exit 1; fi ;;
+  is-active) if alive "$unit"; then echo active; else echo inactive; exit 3; fi ;;
+esac
+exit 0
+"#;

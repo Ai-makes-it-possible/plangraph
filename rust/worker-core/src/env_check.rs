@@ -171,8 +171,10 @@ fn on_path(path: &OsStr, names: &[String]) -> bool {
 
 #[cfg(unix)]
 pub(crate) fn is_executable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(path).is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
+    use std::os::unix::ffi::OsStrExt;
+    // Executable for this process's user, as the launch's `shutil.which` asks, not by any x bit.
+    std::ffi::CString::new(path.as_os_str().as_bytes())
+        .is_ok_and(|path| unsafe { libc::access(path.as_ptr(), libc::X_OK) } == 0)
 }
 
 #[cfg(not(unix))]

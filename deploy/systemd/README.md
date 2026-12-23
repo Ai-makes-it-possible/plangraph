@@ -323,6 +323,8 @@ through the apply step of `--apply-release-restart`:
   read directly before its own stop.
 - A service whose executable cannot be read is not current. It is not restarted
   and the run fails.
+- An error on one service is kept and the others are still handled; the run
+  fails with all of them. The result is written while the rollout lock is held.
 - `plangraph-keeper.service` is never restarted here; it is only reported.
 - Oneshot services are not listed: their next start reads the new file.
   System-scope units are out of reach of the user timer.
@@ -341,16 +343,19 @@ runs.
 `pg-spawnd-serve.service` is also checked for readiness on every run, also while
 its restart waits for the daemon to be idle. A spawner enabled with or without
 `--runtime` that is not running fails the run.
-`pg-spawnd ready [--socket PATH]` asks the serving daemon whether it would start
-a launch: its executable, its state directory, the route adapter and the launch
-adapter (`PG_SPAWND_ADAPTER`, `PG_SPAWND_LAUNCH_CMD`), the `claude`, `codex`,
-`agy` and `opencode` executables (`PLANGRAPH_<NAME>_BIN`, absolute after `~`,
-or `PATH`) and the gateway URL and a nonblank management credential. It reaches
-only a socket in a private folder served by the same user, and one 10 s deadline
-covers the exchange. The receipt on stdout holds a status, check names, states
-and the running version. It exits 0 when `ready`, 1 when `unready` and 2 when no
-daemon answers (`absent`). An unready daemon or another version fails the
-host-sync run; a ready one is logged as
+`pg-spawnd ready [--socket PATH] [--receipt]` asks the serving daemon whether it
+would start a launch: its executable, its state directory, the route adapter
+(`PG_SPAWND_ADAPTER`, asked for its help), the launch adapter (the default one
+must import the launch module and refuse an empty request;
+`PG_SPAWND_LAUNCH_CMD` is asked for its help), the `claude`, `codex`, `agy` and
+`opencode` files (`PLANGRAPH_<NAME>_BIN`, absolute after `~`, or `PATH`, each
+executable by the daemon's user) and the gateway URL and a nonblank management
+credential. It reaches only a socket in a private folder served by the same
+user, and one 10 s deadline covers the exchange. The receipt on stdout holds a
+status, check names, states and the running version. It exits 0 when `ready`, 1
+when `unready` and 2 when no daemon answers (`absent`); `--receipt` exits 0 for
+every printed receipt. An unready daemon or another version fails the host-sync
+run; a ready one is logged as
 `RELEASE UNIT pg-spawnd-serve.service host=<id> version=<version>`.
 
 The unit reads `plangraph.env` and `hand-writer-reaper.env`. It stops with
@@ -358,20 +363,27 @@ The unit reads `plangraph.env` and `hand-writer-reaper.env`. It stops with
 
 A hand-started transient unit of the same name is replaced without a manual
 step. Installation stops nothing: it installs, reloads and enables the unit file
-beside the transient one (`systemctl --user enable <path>`). The restart step
-then saves the transient definition in
-`~/.local/state/plangraph/spawnd-handover.json`, stops the transient unit under
-a `KillMode=process` drop-in and starts the installed one. If no daemon of the
-installed unit answers, the saved definition is written back and started. A run
-that is killed in between is finished by the next one.
+beside the transient one (`systemctl --user enable <path>`). Before the first
+change the restart step keeps a copy of the running program as
+`~/.local/state/plangraph/spawnd-previous` and saves the transient definition,
+pointed at that copy, in `~/.local/state/plangraph/spawnd-handover.json`. It
+then stops the transient unit under a `KillMode=process` drop-in, which stays
+until a stop has succeeded, and starts the installed one. If no daemon of the
+installed unit answers, the previous one is started again. The saved definition
+stays until the installed daemon has answered ready; one that answers unready
+stays in place, and each later run looks again. A run that is killed in between
+is finished by the next one.
 
-The worker liveness timer asks `pg-spawnd ready` over SSH on each reachable
-worker. Only a well-formed receipt changes what is recorded about the daemon; a
-failed or timed out SSH call is a fault of the connection. It raises
+The worker liveness timer asks `pg-spawnd ready --receipt` over SSH on each
+reachable worker, with 16 s of its own for the exchange. Only exit status 0 with
+a well-formed receipt changes what is recorded about the daemon: check names,
+the running version of a daemon that answered, and `ready` only without a failed
+check. Anything else is a fault of the connection. It raises
 `worker-host-daemon-unavailable` or `worker-host-daemon-stale` once per change of
 that state, then `worker-host-daemon-recovered`. A tick starts no alert delivery
-after 40 s, so it ends inside the service's 55 s; the rest stays queued. The host
-that runs the timer is covered by its own host-sync run.
+after 40 s, so it ends inside the service's 55 s; the rest stays queued, and a
+failed delivery goes behind those not tried since. The host that runs the timer
+is covered by its own host-sync run.
 
 #### Clearing a rollout marker
 

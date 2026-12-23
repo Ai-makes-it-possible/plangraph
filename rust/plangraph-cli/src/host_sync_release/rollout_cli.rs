@@ -165,6 +165,7 @@ impl Cycle<'_> {
                 super::super::live_services::sweep(&config.repo, self.home, &config.host, dry_run)
             };
             // A dry run only reads, so it takes no lock.
+            let mut _held = None;
             let swept = if self.dry_run {
                 sweep(true)
             } else {
@@ -172,7 +173,11 @@ impl Cycle<'_> {
                 match self.lock(&state, "host-rollout") {
                     // Another rollout on this host sweeps when it ends.
                     Ok((false, _)) => Ok(false),
-                    Ok((true, _lock)) => sweep(false),
+                    Ok((true, lock)) => {
+                        // Held until the result is written, so an older one cannot follow it.
+                        _held = lock;
+                        sweep(false)
+                    }
                     Err(error) => Err(error),
                 }
             };

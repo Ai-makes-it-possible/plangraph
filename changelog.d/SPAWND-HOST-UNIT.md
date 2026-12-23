@@ -1,3 +1,3 @@
-- `pg-spawnd serve` is a tracked user unit on every host, installed by host sync, which replaces a hand-started transient unit of the same name without stopping its seat runs and restarts it if the installed one does not answer.
+- `pg-spawnd serve` is a tracked user unit on every host, installed by host sync, which replaces a hand-started transient unit of the same name without stopping its seat runs, and runs the previous program again if the installed one does not answer.
 - `plangraph host-sync run` restarts idle services that still execute a replaced file, also on runs that install nothing, reports `installed, not live: <unit>` and fails after 60 minutes. Keeper is only reported.
 - `pg-spawnd ready` asks the serving daemon whether it can launch; host sync fails on an unready spawner and the worker watchdog alerts on a missing or stale one.

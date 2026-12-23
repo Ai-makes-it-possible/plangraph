@@ -20,6 +20,7 @@ use std::{
 pub(in crate::host_sync::release) const SPAWND: &str = "pg-spawnd-serve.service";
 const DROP_IN: &str = "10-plangraph-handover.conf";
 const WAY_BACK: &str = "spawnd-handover.json";
+const PREVIOUS: &str = "spawnd-previous";
 
 /// The previous daemon's definition, on disk before the first change of a switch.
 #[derive(Deserialize, Serialize)]
@@ -53,10 +54,13 @@ pub(super) fn ready(home: &Path) -> Result<String, Unready> {
     }
     let answer: serde_json::Value = serde_json::from_slice(&reply.stdout)
         .map_err(|error| fail(format!("unreadable ready reply: {error}")))?;
-    if answer["status"] != "ready" || answer["version"] != version.as_str() {
+    let passed = answer["checks"]
+        .as_object()
+        .is_some_and(|checks| !checks.is_empty() && checks.values().all(|status| status == "ok"));
+    if answer["status"] != "ready" || !passed || answer["version"] != version.as_str() {
         return Err(fail(format!(
-            "ready answered {} {} instead of {version}",
-            answer["status"], answer["version"]
+            "ready answered {} {} {} instead of {version}",
+            answer["status"], answer["version"], answer["checks"]
         )));
     }
     Ok(version)
@@ -132,7 +136,7 @@ fn save_way_back(home: &Path) -> Result<(), String> {
     let fragment = value("FragmentPath=")
         .filter(|path| !path.is_empty())
         .ok_or("the transient unit names no definition to come back to")?;
-    let files = std::iter::once(fragment)
+    let mut files: Vec<(PathBuf, String)> = std::iter::once(fragment)
         .chain(value("DropInPaths=").unwrap_or_default().split_whitespace())
         .filter(|path| !path.ends_with(DROP_IN))
         .map(|path| {
@@ -140,11 +144,47 @@ fn save_way_back(home: &Path) -> Result<(), String> {
                 .map(|body| (PathBuf::from(path), body))
                 .map_err(|error| format!("{path}: {error}"))
         })
-        .collect::<Result<_, _>>()?;
-    let bytes = serde_json::to_vec(&WayBack { files }).map_err(|error| error.to_string())?;
+        .collect::<Result<_, String>>()?;
     fs::create_dir_all(state_path(home)).map_err(|error| error.to_string())?;
+    let pid = main_pid(SPAWND)?;
+    if pid != 0 {
+        files[0].1 = keep_program(home, pid, &files[0].1)?;
+    }
+    let bytes = serde_json::to_vec(&WayBack { files }).map_err(|error| error.to_string())?;
     crate::atomic::write(&state_path(home).join(WAY_BACK), &bytes)
         .map_err(|error| error.to_string())
+}
+
+/// Copy the program the previous daemon runs, which an install has since replaced under its
+/// name, and make `definition` start that copy with the same arguments.
+fn keep_program(home: &Path, pid: u32, definition: &str) -> Result<String, String> {
+    let copy = state_path(home).join(PREVIOUS);
+    let failed = |error: io::Error| format!("keep the program of process {pid}: {error}");
+    let mut running = fs::File::open(format!("/proc/{pid}/exe")).map_err(failed)?;
+    crate::atomic::publish_executable_with(&copy, |file| io::copy(&mut running, file).map(drop))
+        .map_err(failed)?;
+    let command = fs::read_to_string(format!("/proc/{pid}/cmdline")).map_err(failed)?;
+    // systemd reads `%` as a specifier; the `:` prefix keeps `$` literal.
+    let quoted = |word: &str| {
+        let word = word.replace('\\', "\\\\").replace('"', "\\\"");
+        format!("\"{}\"", word.replace('%', "%%"))
+    };
+    let mut start = format!("ExecStart=:{}", quoted(&copy.to_string_lossy()));
+    for argument in command.split_terminator('\0').skip(1) {
+        start.push(' ');
+        start.push_str(&quoted(argument));
+    }
+    let lines: Vec<&str> = definition
+        .lines()
+        .map(|line| match line.strip_prefix("ExecStart=") {
+            Some(program) if !program.is_empty() => start.as_str(),
+            _ => line,
+        })
+        .collect();
+    if !lines.contains(&start.as_str()) {
+        return Err("the transient definition names no program".into());
+    }
+    Ok(lines.join("\n") + "\n")
 }
 
 fn forget_way_back(home: &Path) -> Result<(), String> {
@@ -158,10 +198,11 @@ fn revive(home: &Path, dir: &Path) -> Result<(), String> {
         .map_err(|error| error.to_string())
         .and_then(|bytes| serde_json::from_slice(&bytes).map_err(|error| error.to_string()))
         .map_err(|error| format!("{}: {error}", path.display()))?;
-    remove_drop_in(dir)?;
-    // Either may refuse when the installed unit never ran.
-    let _ = query(&RealSys, &["stop", SPAWND]);
+    // The drop-in stays until the stop has succeeded: without it a stop may end the seats.
+    step(&["stop", SPAWND])?;
+    // Refused when no failed state is left.
     let _ = query(&RealSys, &["reset-failed", SPAWND]);
+    remove_drop_in(dir)?;
     for (file, body) in &way_back.files {
         let parent = file.parent().ok_or("saved definition without a folder")?;
         fs::create_dir_all(parent)
@@ -173,21 +214,34 @@ fn revive(home: &Path, dir: &Path) -> Result<(), String> {
     forget_way_back(home)
 }
 
-/// Start the installed unit. If no daemon of it answers, the previous one runs again.
-fn take_over(home: &Path, dir: &Path, manifest: &Manifest) -> Result<(), String> {
-    let started = step(&["start", SPAWND]).and_then(|()| {
-        match settle(SPAWND, Some("pg-spawnd"), home, manifest)? {
-            Settled::Absent(why) => Err(why),
-            Settled::Live(_) | Settled::Unready(_) => Ok(()),
+/// Bring the previous daemon back and say why.
+fn revived(home: &Path, dir: &Path, why: String) -> String {
+    match revive(home, dir) {
+        Ok(()) => {
+            format!(
+                "the installed unit did not take over and the previous daemon runs again: {why}"
+            )
         }
-    });
-    let Err(why) = started else {
-        return forget_way_back(home);
-    };
-    revive(home, dir).map_err(|error| format!("{why}; the previous daemon is down: {error}"))?;
-    Err(format!(
-        "the installed unit did not take over and the previous daemon runs again: {why}"
-    ))
+        Err(error) => format!("{why}; the previous daemon is down: {error}"),
+    }
+}
+
+/// The record goes once the installed daemon has answered ready. One that answers otherwise stays
+/// in place, with the record; without an answer the previous daemon runs again.
+fn judge(home: &Path, dir: &Path, manifest: &Manifest) -> Result<(), String> {
+    match settle(SPAWND, Some("pg-spawnd"), home, manifest)? {
+        Settled::Live(_) => forget_way_back(home),
+        Settled::Unready(_) => Ok(()),
+        Settled::Absent(why) => Err(revived(home, dir, why)),
+    }
+}
+
+/// Start the installed unit and judge what answers.
+fn take_over(home: &Path, dir: &Path, manifest: &Manifest) -> Result<(), String> {
+    match step(&["start", SPAWND]) {
+        Ok(()) => judge(home, dir, manifest),
+        Err(why) => Err(revived(home, dir, why)),
+    }
 }
 
 /// Replace the transient unit by the installed one. Returns false when the daemon got work.
@@ -217,15 +271,25 @@ pub(super) fn hand_over(home: &Path, dir: &Path, manifest: &Manifest) -> Result<
     Ok(true)
 }
 
-/// Finish a switch that a killed run left unfinished.
+/// Finish a switch that an earlier run left open: cut short, or with a daemon not yet ready.
 pub(super) fn resume(home: &Path, dir: &Path, manifest: &Manifest) -> Result<(), String> {
     if !state_path(home).join(WAY_BACK).exists() {
         return Ok(());
     }
+    let pid = main_pid(SPAWND)?;
+    if transient_now()? {
+        if pid == 0 {
+            return revive(home, dir);
+        }
+        // The previous daemon runs: never stopped, or brought back.
+        remove_drop_in(dir)?;
+        return forget_way_back(home);
+    }
+    // The stop had succeeded.
     remove_drop_in(dir)?;
-    if main_pid(SPAWND)? == 0 {
+    if pid == 0 {
         take_over(home, dir, manifest)
     } else {
-        forget_way_back(home)
+        judge(home, dir, manifest)
     }
 }

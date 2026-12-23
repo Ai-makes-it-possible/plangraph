@@ -5,7 +5,7 @@ use crate::deploy_manifest::{systemd::enabled, Manifest, Scope};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Output, Stdio},
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -15,7 +15,7 @@ use std::{
 mod process;
 #[path = "live_spawnd.rs"]
 pub(super) mod spawnd;
-use process::{file_name, replaced, work};
+use process::{file_name, replaced, running, work};
 use spawnd::SPAWND;
 
 /// Keeper has its own restart rule, so it is only reported here.
@@ -25,137 +25,146 @@ const SIGHTINGS: &str = "installed-not-live.json";
 const SETTLE_TRIES: u32 = 30;
 
 /// Restart idle services on replaced files. Fails on an unready spawner, on a service that cannot
-/// be checked and on one stale past the limit. A dry run only reports. Returns false when this
-/// host ships no service, so nothing was checked.
+/// be checked and on one stale past the limit; one service's error does not end the sweep. A dry
+/// run only reports. Returns false when this host ships no service, so nothing was checked.
 pub(super) fn sweep(repo: &Path, home: &Path, host: &str, dry_run: bool) -> Result<bool, String> {
     let manifest = Manifest::load_from_repo(repo)?;
     let dir = unit_dir(home);
     if !has_shipped_unit_file(&manifest, &dir)? {
         return Ok(false);
     }
-    let mut not_live = BTreeMap::new();
-    let mut spawner = None;
-    let mut errors = Vec::new();
+    let mut found = Sweep {
+        repo,
+        home,
+        dir,
+        manifest,
+        dry_run,
+        spawner: None,
+        not_live: BTreeMap::new(),
+        errors: Vec::new(),
+    };
     if !dry_run {
-        if let Err(error) = spawnd::resume(home, &dir, &manifest) {
-            errors.push(format!("{SPAWND}: {error}"));
+        if let Err(error) = spawnd::resume(home, &found.dir, &found.manifest) {
+            found.errors.push(format!("{SPAWND}: {error}"));
         }
     }
-    for unit in candidates(&manifest, &dir)? {
-        let pid = main_pid(&unit)?;
-        let transient = unit == SPAWND && spawnd::transient_now()?;
-        let stale = match (pid != 0)
-            .then(|| replaced(pid, home, &manifest))
-            .transpose()
-        {
-            Ok(stale) => stale.flatten(),
-            Err(why) => {
-                errors.push(format!("{unit}: {why}"));
-                not_live.insert(unit, why);
-                continue;
-            }
-        };
-        let (name, why) = match stale {
-            Some((name, why)) => (Some(name), why),
-            None if transient => (None, "is the hand-started transient unit".to_owned()),
-            None => {
-                if unit == SPAWND {
-                    match settle(&unit, None, home, &manifest)? {
-                        Settled::Live(version) => spawner = version,
-                        Settled::Unready(why) | Settled::Absent(why) => {
-                            errors.push(format!("{unit}: {why}"));
-                            not_live.insert(unit, why);
-                        }
-                    }
-                }
-                continue;
-            }
-        };
-        if unit == KEEPER {
-            not_live.insert(unit, format!("{why}; it restarts itself"));
-            continue;
-        }
-        match restart(repo, home, &dir, &manifest, &unit, transient, dry_run) {
-            Ok(true) => {
-                println!("RESTARTED {unit}");
-                let name =
-                    name.filter(|name| manifest.binary.iter().any(|binary| binary.bin == *name));
-                match settle(&unit, name.as_deref(), home, &manifest)? {
-                    Settled::Live(version) => spawner = version.or(spawner),
-                    Settled::Unready(why) | Settled::Absent(why) => {
-                        errors.push(format!("{unit} after its restart: {why}"));
-                        not_live.insert(unit, why);
-                    }
-                }
-            }
-            Ok(false) => {
-                // Only the restart waits: an unready spawner fails this run.
-                if unit == SPAWND {
-                    if let Err(unready) = spawnd::ready(home) {
-                        errors.push(format!("{unit}: {}", unready.why));
-                    }
-                }
-                not_live.insert(unit, why);
-            }
-            Err(failed) => {
-                errors.push(format!("{unit}: {failed}"));
-                not_live.insert(unit, why);
-            }
+    for unit in candidates(&found.manifest, &found.dir, &mut found.errors)? {
+        if let Err(error) = found.unit(&unit) {
+            found.errors.push(format!("{unit}: {error}"));
+            found.not_live.entry(unit).or_insert(error);
         }
     }
 
-    if let Some(version) = spawner {
+    if let Some(version) = found.spawner {
         println!("RELEASE UNIT {SPAWND} host={host} version={version}");
     }
-    for (unit, why) in &not_live {
+    for (unit, why) in &found.not_live {
         println!("installed, not live: {unit} ({why})");
     }
-    errors.extend(overdue(home, &not_live, dry_run)?);
-    if errors.is_empty() {
+    found
+        .errors
+        .extend(overdue(home, &found.not_live, dry_run)?);
+    if found.errors.is_empty() {
         Ok(true)
     } else {
-        Err(errors.join("; "))
+        Err(found.errors.join("; "))
     }
 }
 
-/// Restart one stale service if it is idle now. Its work is read here, directly before the stop,
-/// because an earlier restart of this run can have given it some. Returns false when it waits.
-fn restart(
-    repo: &Path,
-    home: &Path,
-    dir: &Path,
-    manifest: &Manifest,
-    unit: &str,
-    transient: bool,
+/// One sweep over the services, and what it has learned so far.
+struct Sweep<'a> {
+    repo: &'a Path,
+    home: &'a Path,
+    dir: PathBuf,
+    manifest: Manifest,
     dry_run: bool,
-) -> Result<bool, String> {
-    let pid = main_pid(unit)?;
-    let work = if pid == 0 && transient {
-        Some(Vec::new())
-    } else {
-        work(pid)
-    };
-    match &work {
-        Some(work) if !work.is_empty() => println!("BUSY {unit}: {}", work.join(", ")),
-        Some(_) if dry_run => println!("PLAN restart {unit}"),
-        _ => {}
-    }
-    if dry_run {
-        return Ok(false);
-    }
-    if transient {
-        let idle = work.is_some_and(|work| work.is_empty());
-        return if idle {
-            spawnd::hand_over(home, dir, manifest)
-        } else {
-            Ok(false)
+    spawner: Option<String>,
+    not_live: BTreeMap<String, String>,
+    errors: Vec<String>,
+}
+
+impl Sweep<'_> {
+    /// Check one service and restart it when it is stale and idle.
+    fn unit(&mut self, unit: &str) -> Result<(), String> {
+        let pid = main_pid(unit)?;
+        let transient = unit == SPAWND && spawnd::transient_now()?;
+        let stale = (pid != 0)
+            .then(|| replaced(pid, self.home, &self.manifest))
+            .transpose()?
+            .flatten();
+        let (name, why) = match stale {
+            Some((name, why)) => (Some(name), why),
+            None if transient => (None, "is the hand-started transient unit".to_owned()),
+            None if unit == SPAWND => return self.settle(unit, None, ""),
+            None => return Ok(()),
         };
+        if unit == KEEPER {
+            self.not_live
+                .insert(unit.into(), format!("{why}; it restarts itself"));
+            return Ok(());
+        }
+        self.not_live.insert(unit.into(), why);
+        if self.restart(unit, transient)? {
+            println!("RESTARTED {unit}");
+            self.not_live.remove(unit);
+            let name = name.filter(|name| {
+                let mut binaries = self.manifest.binary.iter();
+                binaries.any(|binary| binary.bin == *name)
+            });
+            return self.settle(unit, name.as_deref(), " after its restart");
+        }
+        // Only the restart waits: an unready spawner fails this run.
+        if unit == SPAWND {
+            spawnd::ready(self.home).map_err(|unready| unready.why)?;
+        }
+        Ok(())
     }
-    let mut results = restart_plan::apply_replaced(repo, vec![(unit.to_owned(), pid, work)]);
-    match results.remove(unit).as_deref() {
-        Some("restarted") => Ok(true),
-        Some("drained" | "hold_unknown_work") | None => Ok(false),
-        Some(failed) => Err(failed.to_owned()),
+
+    /// Record a service that is not serving from the installed file.
+    fn settle(&mut self, unit: &str, binary: Option<&str>, when: &str) -> Result<(), String> {
+        match settle(unit, binary, self.home, &self.manifest)? {
+            Settled::Live(version) => self.spawner = version.or(self.spawner.take()),
+            Settled::Unready(why) | Settled::Absent(why) => {
+                self.errors.push(format!("{unit}{when}: {why}"));
+                self.not_live.insert(unit.into(), why);
+            }
+        }
+        Ok(())
+    }
+
+    /// Restart one stale service if it is idle now. Its work is read here, directly before the
+    /// stop, because an earlier restart of this run can have given it some. Returns false when it
+    /// waits.
+    fn restart(&self, unit: &str, transient: bool) -> Result<bool, String> {
+        let pid = main_pid(unit)?;
+        let work = if pid == 0 && transient {
+            Some(Vec::new())
+        } else {
+            work(pid)
+        };
+        match &work {
+            Some(work) if !work.is_empty() => println!("BUSY {unit}: {}", work.join(", ")),
+            Some(_) if self.dry_run => println!("PLAN restart {unit}"),
+            _ => {}
+        }
+        if self.dry_run {
+            return Ok(false);
+        }
+        if transient {
+            let idle = work.is_some_and(|work| work.is_empty());
+            return if idle {
+                spawnd::hand_over(self.home, &self.dir, &self.manifest)
+            } else {
+                Ok(false)
+            };
+        }
+        let services = vec![(unit.to_owned(), pid, work)];
+        let mut results = restart_plan::apply_replaced(self.repo, services);
+        match results.remove(unit).as_deref() {
+            Some("restarted") => Ok(true),
+            Some("drained" | "hold_unknown_work") | None => Ok(false),
+            Some(failed) => Err(failed.to_owned()),
+        }
     }
 }
 
@@ -196,7 +205,11 @@ fn has_shipped_unit_file(manifest: &Manifest, dir: &Path) -> Result<bool, String
 }
 
 /// Running shipped services, plus an enabled spawner that should be running.
-fn candidates(manifest: &Manifest, dir: &Path) -> Result<BTreeSet<String>, String> {
+fn candidates(
+    manifest: &Manifest,
+    dir: &Path,
+    errors: &mut Vec<String>,
+) -> Result<BTreeSet<String>, String> {
     let listed = systemctl(&[
         "list-units",
         "--type=service",
@@ -210,20 +223,28 @@ fn candidates(manifest: &Manifest, dir: &Path) -> Result<BTreeSet<String>, Strin
         .map(str::to_owned)
         .collect();
     if dir.join(SPAWND).exists() {
-        let reply = output(Command::new("systemctl").args(["--user", "is-enabled", SPAWND]))?;
-        let state = String::from_utf8_lossy(&reply.stdout);
-        // "transient": the installed unit sits beside a hand-started one of the same name.
-        if enabled(state.trim()) || state.trim() == "transient" {
-            units.insert(SPAWND.into());
-        } else if state.trim().is_empty() {
-            return Err(format!(
-                "systemctl --user is-enabled {SPAWND} {}",
-                reply.status
-            ));
+        match spawner_enabled() {
+            Ok(true) => drop(units.insert(SPAWND.into())),
+            Ok(false) => {}
+            Err(error) => errors.push(error),
         }
     }
     units.retain(|unit| shipped(manifest, unit) && installed(dir, unit));
     Ok(units)
+}
+
+fn spawner_enabled() -> Result<bool, String> {
+    let reply = output(Command::new("systemctl").args(["--user", "is-enabled", SPAWND]))?;
+    let state = String::from_utf8_lossy(&reply.stdout);
+    let state = state.trim();
+    if state.is_empty() {
+        return Err(format!(
+            "systemctl --user is-enabled {SPAWND} {}",
+            reply.status
+        ));
+    }
+    // "transient": the installed unit sits beside a hand-started one of the same name.
+    Ok(enabled(state) || state == "transient")
 }
 
 fn main_pid(unit: &str) -> Result<u32, String> {
@@ -265,6 +286,8 @@ fn settle(
             fs::read_link(format!("/proc/{pid}/exe")).map_or(true, |exe| file_name(&exe) != binary)
         });
         last = match replaced(pid, home, manifest) {
+            // It ended between the two readings, so nothing of it runs.
+            Err(why) if !running(pid) => Settled::Absent(why),
             Err(why) | Ok(Some((_, why))) => Settled::Unready(why),
             Ok(None) if launching => {
                 Settled::Absent("has not started the installed program".to_owned())

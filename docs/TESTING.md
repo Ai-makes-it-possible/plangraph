@@ -67,6 +67,8 @@ component appears in its errors with the rustup repair commands. Fast-check
 pytest subprocesses inherit the checkout pin when they invoke Cargo from
 temporary fixture repositories.
 
+`plangraph env check` counts a program only when the current user may start it, not when any execute bit is set.
+
 The selector's optional PostgreSQL pass needs both the server binaries and
 `psycopg` in the test interpreter to start a throwaway cluster. It reports a
 skip when either dependency is missing. An explicit `PLANGRAPH_TEST_PG_DSN`

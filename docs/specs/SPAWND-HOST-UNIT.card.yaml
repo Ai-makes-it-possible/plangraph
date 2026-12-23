@@ -59,7 +59,12 @@
         "rust/plangraph-cli/tests/host_sync_rollout/serve_host.rs",
         "docs-map.d/00d86ed79e168cf0b984f62d799633ca989c94c2247e35b057d0d323467a22ad.map",
         "docs-map.d/bd34ed87de250818c540d4529b2a19d31e4b5c3d271943c2cb7bbef0e690c439.map",
-        "docs-map.d/8c82302186fd4e25a80b1ea3c72c43cf682c4e6b3a70eeef6b5eed08128427af.map"
+        "docs-map.d/8c82302186fd4e25a80b1ea3c72c43cf682c4e6b3a70eeef6b5eed08128427af.map",
+        "rust/pg-spawnd/src/launch_command.rs",
+        "docs-map.d/c37b3ba53b8e118ce130aec5228fb090800c9ecee4375dd3d1924f1e23d8b9ab.map",
+        "rust/worker-core/src/env_check.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout/serve_fake.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout/serve_restart.rs"
       ],
       "exports": [
         "pg-spawnd-serve.service",

@@ -9,7 +9,7 @@ use std::{collections::BTreeSet, io};
 #[derive(Debug, PartialEq)]
 pub enum Readiness {
     Ready,
-    /// No daemon answered (no names) or the named checks failed.
+    /// The named checks failed; `daemon` when none answered.
     Unavailable(Vec<String>),
     /// The serving daemon runs a replaced executable.
     Stale,
@@ -35,6 +35,9 @@ pub(super) struct Link {
     pending: Vec<Value>,
     /// The announced daemon outage, kept apart from the SSH one.
     daemon: Option<DaemonOutage>,
+    /// Start of the latest recorded probe in nanoseconds: two can share one second.
+    #[serde(default)]
+    probe_started: u64,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -125,15 +128,18 @@ impl Store {
 
     /// Record one completed SSH probe that says nothing about the daemon.
     pub fn observe_liveness(&self, observed: Observation) -> io::Result<Phase> {
-        self.observe_host(observed, None)
+        let started = observed.now.saturating_mul(1_000_000_000);
+        self.observe_host(observed, started, None)
     }
 
     /// Record one completed probe of a host in one write: its SSH result and, when the daemon
-    /// sent a receipt, its readiness. `observed.now` is when the probe started; an older probe is
-    /// refused. Pending alerts are stored before any of them is queued for Keeper delivery.
+    /// sent a receipt, its readiness. `observed.now` and `started` (nanoseconds) are when the
+    /// probe started; an older probe is refused. Pending alerts are stored before any of them is
+    /// queued for Keeper delivery.
     pub fn observe_host(
         &self,
         observed: Observation,
+        started: u64,
         daemon: Option<Readiness>,
     ) -> io::Result<Phase> {
         if observed
@@ -146,6 +152,10 @@ impl Store {
         }
         let _guard = self.lock("lock")?;
         let mut state = self.load()?;
+        if started < state.link.probe_started {
+            return Err(io::Error::other("a later worker host probe is recorded"));
+        }
+        state.link.probe_started = started;
         let was_down = state.outage_since;
         state.advance(observed.now, observed.ssh)?;
         let in_maintenance = state.maintenance_until.is_some();

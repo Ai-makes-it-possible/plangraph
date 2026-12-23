@@ -20,8 +20,6 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-/// The longest the SSH probe and the inventory take together; readiness ends within it too.
-const PROBE_WINDOW: Duration = Duration::from_secs(14);
 /// No delivery starts later than this into a tick, so the last one ends inside the service's 55 s.
 const DELIVERY_WINDOW: Duration = Duration::from_secs(40);
 
@@ -161,14 +159,14 @@ fn check(host: &HostEntry, registry: &HostRegistry, state: &Path) -> Result<Valu
                 .trim_matches(['[', ']'])
         });
     // Probes are ordered by their start, not by when they end.
-    let started = now()?;
-    let clock = Instant::now();
+    let started = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| "system clock predates epoch")?;
     let (ssh, tailscale, runs, daemon) = std::thread::scope(|scope| {
         let tailscale = scope.spawn(|| host_link::probe_peer(peer));
         let ssh = host_link::probe_ssh(&route);
         let reachable = matches!(ssh, Ok(true));
-        let budget = PROBE_WINDOW.saturating_sub(clock.elapsed());
-        let daemon = reachable.then(|| scope.spawn(move || readiness(host, budget)));
+        let daemon = reachable.then(|| scope.spawn(|| readiness(host)));
         // Inventory can take longer than a transport check on a host with many records.
         let inventory = || {
             let mut command = remote(host).ok()?;
@@ -194,7 +192,7 @@ fn check(host: &HostEntry, registry: &HostRegistry, state: &Path) -> Result<Valu
     let phase = Store::new(state, &host.id)
         .and_then(|store| {
             let observed = Observation {
-                now: started,
+                now: started.as_secs(),
                 ssh: reachable,
                 tailscale,
                 remote_runs: runs,
@@ -204,7 +202,8 @@ fn check(host: &HostEntry, registry: &HostRegistry, state: &Path) -> Result<Valu
                     active_run_ids(state, registry, &host.id)
                 },
             };
-            store.observe_host(observed, daemon)
+            let order = u64::try_from(started.as_nanos()).map_err(io::Error::other)?;
+            store.observe_host(observed, order, daemon)
         })
         .map_err(|error| error.to_string())?;
     Ok(json!({"host":host.id,"ssh":reachable,"tailscale":tailscale,
@@ -229,12 +228,16 @@ fn deliver(state: &Path, out: &mut dyn Write, until: Instant) -> Result<(), Stri
                 .to_str()
                 .is_some_and(host_link::worker_alert_filename)
         })
-        .map(|entry| entry.path())
+        .map(|entry| {
+            let queued = entry.metadata().and_then(|meta| meta.modified()).ok();
+            (queued, entry.path())
+        })
         .collect();
+    // Oldest first; a failed delivery renews its file, so it cannot hold back the ones behind it.
     paths.sort();
     let rejected = state.join("watchdog/rejected");
     let mut failed = false;
-    for path in paths {
+    for (_, path) in paths {
         let name = path.file_name().expect("outbox entry has a name");
         if Instant::now() >= until {
             break;
@@ -270,6 +273,11 @@ fn deliver(state: &Path, out: &mut dyn Write, until: Instant) -> Result<(), Stri
             Ok(()) if !permanent => continue,
             action => {
                 failed = true;
+                // A quarantined file is gone, and an unrenewed one only keeps its place.
+                let _ = fs::File::options()
+                    .write(true)
+                    .open(&path)
+                    .and_then(|file| file.set_modified(SystemTime::now()));
                 writeln!(
                     out,
                     "{}",

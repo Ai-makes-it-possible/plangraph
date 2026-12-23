@@ -1,9 +1,10 @@
 //! What host sync installs is what runs: the spawner unit and the restart of replaced services.
 use super::*;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 #[path = "serve_host.rs"]
 mod host;
+#[path = "serve_restart.rs"]
+mod restart;
 use host::{alive, wait_for, Host};
 
 const SPAWND: &str = "pg-spawnd-serve.service";
@@ -82,9 +83,13 @@ fi
     );
     host.fixture.checks(Some("success"));
     host.install("pg-spawnd");
-    // Hand-started: the definition ends its whole control group on stop.
+    // Hand-started: the definition ends its whole control group on stop, and its one extra
+    // argument tells which definition a daemon runs.
     let program = host.path(".local/bin/pg-spawnd");
-    let definition = format!("[Service]\nExecStart={} serve\n", program.display());
+    let definition = format!(
+        "[Service]\nExecStart={} serve --hand-started\n",
+        program.display()
+    );
     fs::write(host.transient(SPAWND), definition).unwrap();
     for flag in flags.iter().chain(&["seat"]) {
         host.touch(&format!("{flag}-{SPAWND}"));
@@ -99,17 +104,40 @@ fn seat(host: &Host) -> String {
     group.lines().next().unwrap().to_owned()
 }
 
-fn assert_switched(host: &Host, previous: &str) {
-    assert!(!alive(previous), "the hand-started daemon");
+fn record(host: &Host) -> PathBuf {
+    host.path(".local/state/plangraph/spawnd-handover.json")
+}
+
+/// The installed definition runs the installed program.
+fn assert_managed(host: &Host) {
     assert!(!host.transient(SPAWND).exists());
     host.assert_runs(SPAWND, "pg-spawnd");
     let program = host.path(".local/bin/pg-spawnd");
     assert_eq!(host.argv(SPAWND), [program.to_str().unwrap(), "serve"]);
+}
+
+fn assert_switched(host: &Host, previous: &str) {
+    assert!(!alive(previous), "the hand-started daemon");
+    assert_managed(host);
     assert!(host.wants(SPAWND).is_symlink());
     assert!(!host.unit_file(&format!("{SPAWND}.d")).exists());
-    assert!(!host
-        .path(".local/state/plangraph/spawnd-handover.json")
-        .exists());
+    assert!(!record(host).exists());
+}
+
+/// The previous daemon runs its own definition again, from the program kept before the switch.
+fn assert_restored(host: &Host) {
+    assert!(host.transient(SPAWND).exists());
+    wait_for("the previous daemon", || {
+        host.path(&format!("up-{SPAWND}")).exists()
+    });
+    let kept = host.path(".local/state/plangraph/spawnd-previous");
+    assert_eq!(
+        host.argv(SPAWND),
+        [kept.to_str().unwrap(), "serve", "--hand-started"]
+    );
+    assert!(alive(&host.pid(SPAWND)));
+    assert!(alive(&seat(host)), "the seat run");
+    assert!(!record(host).exists());
 }
 
 /// A release replaces the hand-started daemon without a manual step, keeps its seat run and proves
@@ -143,13 +171,14 @@ fn spawnd_host_unit_rollout_checks_ready() {
     assert!(log.contains(&receipt), "{log}");
 }
 
-/// A running daemon that cannot launch, or is another version, fails the run. Its one finding
-/// stays open until a ready run closes it.
+/// A running daemon that cannot launch, or is another version, fails the run and stays in place.
+/// Its one finding and the way back stay until a ready run closes them.
 #[test]
 fn spawnd_host_unit_rollout_rejects_an_unready_daemon() {
     for reply in [
         r#"{"status":"unready","version":"pg-spawnd 0.1.0","checks":{"codex":"missing"}}"#,
-        r#"{"status":"ready","version":"pg-spawnd 0.0.9","checks":{}}"#,
+        r#"{"status":"ready","version":"pg-spawnd 0.0.9","checks":{"codex":"ok"}}"#,
+        r#"{"status":"ready","version":"pg-spawnd 0.1.0","checks":{}}"#,
     ] {
         let host = releasing_host(&[]);
         fs::write(host.path("ready-reply"), reply).unwrap();
@@ -157,14 +186,22 @@ fn spawnd_host_unit_rollout_rejects_an_unready_daemon() {
         assert_eq!(output.status.code(), Some(1), "{output:?}");
         assert!(text(&output.stderr).contains(SPAWND), "{output:?}");
         assert!(!text(&output.stdout).contains("RELEASE UNIT"), "{output:?}");
+        assert_managed(&host);
+        assert!(record(&host).exists());
+        let managed = host.pid(SPAWND);
         let opened = host.findings("open");
         assert_eq!(opened.len(), 1);
         assert_eq!(host.fixture.run().status.code(), Some(1));
+        assert_eq!(host.pid(SPAWND), managed);
+        assert_managed(&host);
+        assert!(record(&host).exists());
         assert_eq!(host.findings("open"), opened);
         assert!(host.findings("cleared").is_empty());
         fs::remove_file(host.path("ready-reply")).unwrap();
         let ready = host.fixture.run();
         assert!(ready.status.success(), "{ready:?}");
+        assert_eq!(host.pid(SPAWND), managed);
+        assert!(!record(&host).exists());
         assert!(host.findings("open").is_empty());
         assert_eq!(host.findings("cleared"), opened);
     }
@@ -179,6 +216,11 @@ fn spawnd_host_unit_rollback_leaves_the_previous_daemon_running() {
     host.touch("broken");
     let output = host.fixture.run();
     assert_eq!(output.status.code(), Some(1), "{output:?}");
+    // The injected health probe is what failed, after the unit had been enabled.
+    assert!(text(&output.stderr).contains("dry-run-spawn"), "{output:?}");
+    let commands = fs::read_to_string(host.path("commands")).unwrap();
+    let enable = format!("--user enable {}", host.unit_file(SPAWND).display());
+    assert!(commands.contains(&enable), "{commands}");
     assert!(alive(&previous));
     assert_eq!(host.pid(SPAWND), previous);
     assert!(host.transient(SPAWND).exists());
@@ -186,29 +228,40 @@ fn spawnd_host_unit_rollback_leaves_the_previous_daemon_running() {
     assert!(!host.unit_file(SPAWND).exists());
 }
 
-/// When the installed unit does not start, the previous daemon runs again with its definition.
-#[test]
-fn spawnd_host_unit_failed_activation_restarts_the_previous_daemon() {
+/// A switch that fails in the way `flag` names leaves the previous daemon running, and the next
+/// run without it switches.
+fn fails_back(flag: &str) {
     let host = releasing_host(&[]);
-    let definition = fs::read_to_string(host.transient(SPAWND)).unwrap();
-    host.touch("fail-start");
+    host.touch(flag);
     let output = host.fixture.run();
     assert_eq!(output.status.code(), Some(1), "{output:?}");
-    assert!(
-        text(&output.stderr).contains("the previous daemon runs again"),
-        "{output:?}"
-    );
-    assert_eq!(
-        fs::read_to_string(host.transient(SPAWND)).unwrap(),
-        definition
-    );
-    assert!(alive(&host.pid(SPAWND)));
-    assert!(alive(&seat(&host)), "the seat run");
+    assert_restored(&host);
     let previous = host.pid(SPAWND);
-    fs::remove_file(host.path("fail-start")).unwrap();
+    let _ = fs::remove_file(host.path(flag));
     let retried = host.fixture.run();
     assert!(retried.status.success(), "{retried:?}");
     assert_switched(&host, &previous);
+}
+
+#[test]
+fn spawnd_host_unit_failed_activation_restarts_the_previous_daemon() {
+    fails_back("fail-start");
+}
+
+#[test]
+fn spawnd_host_unit_silent_replacement_restarts_the_previous_daemon() {
+    fails_back("mute");
+}
+
+#[test]
+fn spawnd_host_unit_vanishing_replacement_restarts_the_previous_daemon() {
+    fails_back("vanished");
+}
+
+/// The override that spares the seats stays until a stop has succeeded.
+#[test]
+fn spawnd_host_unit_failed_stop_keeps_the_seats() {
+    fails_back("fail-stop");
 }
 
 /// A run killed between the stop and the start is finished by the next one.
@@ -224,6 +277,20 @@ fn spawnd_host_unit_finishes_a_switch_cut_short() {
     let next = host.fixture.run();
     assert!(next.status.success(), "{next:?}");
     assert_switched(&host, &previous);
+}
+
+/// A run killed after the start, before any answer, keeps the way back for the next one.
+#[test]
+fn spawnd_host_unit_keeps_the_way_back_until_the_daemon_answers() {
+    let host = releasing_host(&[]);
+    host.touch("mute");
+    host.touch("kill-after-start");
+    let killed = host.fixture.run();
+    assert_eq!(killed.status.code(), None, "{killed:?}");
+    assert!(record(&host).exists());
+    let next = host.fixture.run();
+    assert_eq!(next.status.code(), Some(1), "{next:?}");
+    assert_restored(&host);
 }
 
 /// A busy spawner keeps running and fails the run while it is unready; only the switch waits. The
@@ -258,141 +325,4 @@ fn spawnd_host_unit_busy_daemon_waits_and_still_fails_unready() {
     let idle = host.fixture.run();
     assert!(idle.status.success(), "{idle:?}");
     assert_switched(&host, &previous);
-}
-
-/// A host that runs `units` from the shipped manifest while nothing new is installed.
-fn running_host(units: &[(&str, &str)], flags: &[String]) -> Host {
-    let host = Host::new();
-    fs::write(
-        host.fixture.repo.join("deploy/manifest.toml"),
-        include_str!("../../../../deploy/manifest.toml"),
-    )
-    .unwrap();
-    // Nothing is installed while the checks are pending.
-    host.fixture.checks(None);
-    host.install("plangraph");
-    host.install("pg-spawnd");
-    for flag in flags {
-        host.touch(flag);
-    }
-    for (unit, bin) in units {
-        let definition = format!("[Service]\nExecStart=%h/.local/bin/{bin} serve\n");
-        let file = match unit.split_once('@') {
-            Some((stem, _)) => format!("{stem}@.service"),
-            None => (*unit).to_owned(),
-        };
-        fs::write(host.unit_file(&file), definition).unwrap();
-        host.manager(&["enable", unit]);
-        host.start(unit);
-    }
-    host
-}
-
-/// Idle services restart, a busy one is retried by a run that installs nothing, Keeper is only
-/// reported, and a service left on a replaced file for an hour fails the run.
-#[test]
-fn host_sync_restarts_idle_services_on_replaced_files() {
-    let units = [
-        (SPAWND, "pg-spawnd"),
-        (KEEPER, "plangraph"),
-        (IDLE, "plangraph"),
-        (BUSY, "plangraph"),
-        ("unrelated.service", "plangraph"),
-    ];
-    let host = running_host(&units, &[format!("busy-{BUSY}")]);
-    let current = host.fixture.run();
-    assert!(current.status.success(), "{current:?}");
-    assert!(not_live(&current).is_empty(), "{current:?}");
-
-    host.install("plangraph");
-    host.install("pg-spawnd");
-    let before = units.map(|(unit, _)| host.pid(unit));
-    let config = host.fixture.config.to_str().unwrap().to_owned();
-    let preview = host
-        .fixture
-        .command(&["host-sync", "run", "--dry-run", &config]);
-    let log = text(&preview.stdout);
-    assert!(log.contains(&format!("PLAN restart {IDLE}")), "{log}");
-    assert_eq!(host.pid(IDLE), before[2]);
-    assert!(!host.sightings().exists());
-
-    let first = host.fixture.run();
-    assert!(first.status.success(), "{first:?}");
-    assert_eq!(not_live(&first), [KEEPER, BUSY]);
-    assert_eq!(host.seen(), [KEEPER, BUSY]);
-    host.assert_runs(IDLE, "plangraph");
-    host.assert_runs(SPAWND, "pg-spawnd");
-    for index in [1, 3, 4] {
-        let unit = units[index].0;
-        assert_eq!(host.pid(unit), before[index], "{unit} was restarted");
-    }
-
-    let work = fs::read_to_string(host.path(&format!("work-{BUSY}"))).unwrap();
-    fs::remove_file(host.path(&format!("busy-{BUSY}"))).unwrap();
-    assert!(Command::new("kill").arg(&work).status().unwrap().success());
-    wait_for("end of the work", || !alive(&work));
-    let retried = host.fixture.run();
-    assert!(retried.status.success(), "{retried:?}");
-    assert_eq!(not_live(&retried), [KEEPER]);
-    assert_eq!(host.seen(), [KEEPER]);
-    host.assert_runs(BUSY, "plangraph");
-
-    let hour_ago = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_secs()
-        - 3601;
-    fs::write(host.sightings(), json!({ KEEPER: hour_ago }).to_string()).unwrap();
-    let overdue = host.fixture.run();
-    assert_eq!(overdue.status.code(), Some(1), "{overdue:?}");
-    assert!(text(&overdue.stderr).contains(KEEPER), "{overdue:?}");
-    assert_eq!(host.pid(KEEPER), before[1]);
-}
-
-/// Each service's work is read directly before its own stop, so work that arrives while an
-/// earlier one restarts defers it.
-#[test]
-fn host_sync_reads_work_again_before_each_restart() {
-    let host = running_host(&[(BUSY, "plangraph"), (IDLE, "plangraph")], &[]);
-    fs::write(host.path(&format!("after-restart-{BUSY}")), IDLE).unwrap();
-    host.install("plangraph");
-    let before = host.pid(IDLE);
-    let output = host.fixture.run();
-    assert!(output.status.success(), "{output:?}");
-    host.assert_runs(BUSY, "plangraph");
-    assert_eq!(host.pid(IDLE), before);
-    assert_eq!(not_live(&output), [IDLE]);
-}
-
-/// A service whose executable cannot be read is not current and is never restarted blind.
-#[test]
-fn host_sync_reports_an_unreadable_executable() {
-    // Root reads every executable.
-    let status = fs::read_to_string("/proc/self/status").unwrap();
-    if status.lines().any(|line| line.starts_with("Uid:\t0\t")) {
-        return;
-    }
-    let host = running_host(&[(IDLE, "plangraph")], &[format!("undumpable-{IDLE}")]);
-    let before = host.pid(IDLE);
-    let output = host.fixture.run();
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
-    assert!(
-        text(&output.stderr).contains("cannot read the executable"),
-        "{output:?}"
-    );
-    assert_eq!(not_live(&output), [IDLE]);
-    assert_eq!(host.pid(IDLE), before);
-}
-
-/// A spawner enabled only until reboot and not running is checked, and fails the run.
-#[test]
-fn host_sync_checks_a_runtime_enabled_spawner_that_is_down() {
-    let host = running_host(&[], &[format!("units/{SPAWND}.runtime")]);
-    fs::write(host.unit_file(SPAWND), "[Service]\n").unwrap();
-    let output = host.fixture.run();
-    assert_eq!(output.status.code(), Some(1), "{output:?}");
-    assert!(
-        text(&output.stderr).contains("has no main process"),
-        "{output:?}"
-    );
 }

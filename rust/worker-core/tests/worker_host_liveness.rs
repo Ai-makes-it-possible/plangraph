@@ -104,7 +104,9 @@ fn probe(store: &Store, now: u64, daemon: Option<Readiness>) -> std::io::Result<
         remote_runs: None,
         placed_runs: Default::default(),
     };
-    store.observe_host(observed, daemon).map(drop)
+    store
+        .observe_host(observed, now * 1_000_000_000, daemon)
+        .map(drop)
 }
 
 fn daemon_events(state: &std::path::Path) -> Vec<serde_json::Value> {
@@ -177,4 +179,26 @@ fn spawnd_ready_changes_survive_an_unwritable_outbox() {
             "worker-host-daemon-unavailable"
         ]
     );
+}
+
+#[test]
+fn spawnd_ready_orders_probes_started_within_one_second() {
+    let state = tempdir().unwrap();
+    let store = Store::new(state.path(), "worker-a").unwrap();
+    let observed = |ssh| Observation {
+        now: 10,
+        ssh,
+        tailscale: Some(ssh),
+        remote_runs: None,
+        placed_runs: Default::default(),
+    };
+    // The probe that started later ends first.
+    store
+        .observe_host(observed(true), 10_000_000_002, Some(Readiness::Ready))
+        .unwrap();
+    assert!(store
+        .observe_host(observed(false), 10_000_000_001, Some(unavailable()))
+        .is_err());
+    assert_eq!(store.phase().unwrap(), Phase::Ready);
+    assert!(daemon_events(state.path()).is_empty());
 }
