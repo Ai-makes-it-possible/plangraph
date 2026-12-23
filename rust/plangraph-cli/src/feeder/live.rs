@@ -214,7 +214,7 @@ pub(super) struct Gate {
     pub(super) repo: PathBuf,
     /// Host aliases, to match the writer sessions of this computer.
     pub(super) names: Policy,
-    /// Run ids of the tick's inventory and of its own starts; any other writer is new.
+    /// Run ids of the writers holding a place: the tick's inventory and its own starts.
     pub(super) listed: RefCell<BTreeSet<String>>,
     /// Writers of this computer in that inventory, parked ones included, and those started since.
     pub(super) writers: Cell<usize>,
@@ -244,6 +244,8 @@ impl Gate {
         let mut listing = spawner_listing(&self.env, &self.repo);
         listing.arg("--local");
         let runs = sources::read_runs(&output_within(listing, LISTING_CAP)?)?;
+        // The spawner's row decides for a run it lists: an ended one's open session holds no place.
+        new.retain(|id| runs.iter().all(|run| run.run_id != *id));
         new.extend(
             runs.into_iter()
                 .filter(|run| run.writer() && !listed.contains(&run.run_id))

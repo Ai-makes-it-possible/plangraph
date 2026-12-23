@@ -340,6 +340,11 @@ fn decide(
     }
     let rules = fs::read_to_string(&o.rules).map_err(|_| "house rules unreadable")?;
     let reviews = home.join(".local/share/plangraph/handoffs/plan-order/reviews");
+    // The writers holding a place here; an ended run can be resumed under its id and is new then.
+    let placed: Vec<&Run> = running
+        .iter()
+        .filter(|run| run.writer() && same_host(&run.host, &facts.host, &policy))
+        .collect();
     let gate = o
         .setting
         .clone()
@@ -356,12 +361,8 @@ fn decide(
             env: env.clone(),
             repo: o.repo.clone(),
             names: policy.clone(),
-            listed: std::cell::RefCell::new(running.iter().map(|run| run.run_id.clone()).collect()),
-            writers: running
-                .iter()
-                .filter(|run| run.writer() && same_host(&run.host, &facts.host, &policy))
-                .count()
-                .into(),
+            listed: std::cell::RefCell::new(placed.iter().map(|run| run.run_id.clone()).collect()),
+            writers: placed.len().into(),
             stopped: Default::default(),
         });
     let row = tick(

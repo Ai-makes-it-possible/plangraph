@@ -57,6 +57,40 @@ fn assert_stopped(feeder: &Feeder, row: &Value, reason: &str) {
     assert!(writes.contains(r#""outcome":"capacity""#), "{writes}");
 }
 
+/// A run that had ended holds no place. Resumed during the dispatch it takes one; while it stays
+/// ended, the session record it left open takes none.
+#[test]
+fn an_ended_run_resumed_during_the_dispatch_takes_a_writer_place() {
+    let inventory = |status: &str| {
+        let run = json!({"run_id":"run-old","role":"implement","status":status,
+            "host":"fixture-writer"});
+        json!({"runs":[run]}).to_string()
+    };
+    let session = json!({"name":"writer","session_name":"hand","host":"fixture-writer",
+        "run_id":"run-old","pid":1});
+    for resumed in [true, false] {
+        let feeder = live_computer();
+        feeder.write(SETTING, ON.replace("writers = 2", "writers = 1"));
+        feeder.write("runs.json", inventory("completed"));
+        let sessions = feeder.at(".local/state/routing/launch/sessions");
+        fs::create_dir_all(&sessions).unwrap();
+        fs::write(sessions.join("hand.json"), session.to_string()).unwrap();
+        if resumed {
+            feeder.write("resumed.json", inventory("running"));
+            feeder.write(
+                "on-dispatch",
+                "/bin/cp \"$HOME/resumed.json\" \"$HOME/runs.json\"\n",
+            );
+        }
+        let (_, row) = scheduled(&feeder);
+        if resumed {
+            assert_stopped(&feeder, &row, "max_writers");
+        } else {
+            assert_eq!(row["decision"], "spawned", "{row}");
+        }
+    }
+}
+
 /// The session scan before the spawn can take seconds: a hold set during it still counts.
 #[test]
 fn a_hold_set_during_the_session_scan_stops_the_spawn() {
