@@ -106,6 +106,9 @@ fn collect(registry: &HostRegistry, deadline: Instant) -> BTreeMap<&str, Option<
                 report[key] = json!(current);
             }
         }
+        if result["unit_health"].is_object() {
+            report["unit_health"] = result["unit_health"].clone();
+        }
         Some(report)
     })
 }
@@ -192,6 +195,27 @@ mod tests {
                 "revision": revision, "binaries": {"plangraph": digest},
             }))
         );
+    }
+
+    /// Keeper proves units from the health each host reports beside its binaries.
+    #[cfg(unix)]
+    #[test]
+    fn the_fleet_read_keeps_the_unit_health_a_host_reports() {
+        let bin = tempfile::tempdir().unwrap();
+        let health = json!({"job.service": {"state": "failed", "on": true}});
+        let receipt = json!({"status": "current", "schema": 1, "build_head": "a".repeat(40),
+            "binaries": {"plangraph": "b".repeat(64)}, "unit_health": health});
+        pg_worker_core::executable_test_support::write_executable(
+            bin.path().join("plangraph"),
+            format!("#!/bin/sh\nprintf '%s\\n' '{receipt}'\n"),
+        );
+        let mut entry = host("local");
+        entry["env"] = json!({"PATH": bin.path()});
+        let registry =
+            serde_json::from_value(json!({"version": 1, "self": "local", "hosts": [entry]}))
+                .unwrap();
+        let result = collect(&registry, Instant::now() + Duration::from_secs(2));
+        assert_eq!(result["local"].as_ref().unwrap()["unit_health"], health);
     }
 
     /// A fixture checkout in the fleet registry.

@@ -17,7 +17,8 @@ emits one `request_timing` record with `verb=messages` and the authenticated pri
 Keeper resolves `Deploy-Hosts:` against the host-sync roster. If the line
 contains no registered host, every registered host must be covered. A registered
 host with an unreadable or missing receipt still belongs to the roster and
-blocks closure if the item requires it.
+blocks closure if the item requires it. [The deploy gate](keeper-deploy-gate.md)
+says which units each host owes and what proves them.
 
 Receipts come from `plangraph host-sync run`. A `--dry-run` preview and the
 handoff child that a rollout starts write no line to the site command log; the
@@ -513,12 +514,12 @@ alone. Keeper records the request, mode, decision, elapsed time and outcome
 in a `merge_close_named` journal entry.
 
 The deployment scan reports `owner_hold` for missing feeder units on the local
-host while `feeder.off` is present. It uses the deploy role map for missing
-host and unit pairs, so a keeper-only host has no snapshot-pull requirement.
+host while `feeder.off` is present. The pairs it lists are the ones
+[the deploy gate](keeper-deploy-gate.md) still misses.
 When a row contains additional missing evidence, the row stays deployment
 pending without a row-level reason, and the feeder pairs carry their own hold
 disposition. The listed refusal retains `deploy_pending`.
-The hold and role exclusions explain the refusal in the report. Closing an
+The hold explains the refusal in the report. Closing an
 item still requires Keeper's deployment evidence.
 
 Run `plangraph merge-close --keeper-scope --full` to rebuild the historical

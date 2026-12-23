@@ -1,5 +1,6 @@
 //! Policy for verified evidence assembled by Keeper.
 
+mod deploy_pending;
 mod deploy_snapshot;
 mod lane_ancestry;
 mod local;
@@ -99,9 +100,8 @@ pub fn run(args: &[String]) -> i32 {
     }
     let input = io::stdin().lock();
     let result = match args.first().map(String::as_str).filter(|_| args.len() == 1) {
-        Some("required-deploy-hosts") => {
-            serde_json::from_reader::<_, HostScope>(input).map(|scope| json!(scope.required()))
-        }
+        Some("deploy-pending") => serde_json::from_reader::<_, deploy_pending::Request>(input)
+            .map(|request| json!(request.missing())),
         Some("host-sync-proof") => serde_json::from_reader::<_, Deployment>(input)
             .map(|deployment| json!(deployment.proof())),
         Some("local-ref") => serde_json::from_reader(input).map(|input| local::reference(&input)),

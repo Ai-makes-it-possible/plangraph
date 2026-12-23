@@ -27,6 +27,8 @@ mod publication;
 use publication::{publish_release, InstallHost};
 #[path = "host_sync_release/readback.rs"]
 mod readback;
+#[path = "host_sync_release/receipt_health.rs"]
+pub(crate) mod receipt_health;
 use build::publish;
 pub(super) use readback::check;
 use readback::{readback, Readback};

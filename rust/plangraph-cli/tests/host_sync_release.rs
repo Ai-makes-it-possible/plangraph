@@ -325,7 +325,11 @@ done
                 .output()
                 .unwrap()
         };
-        assert!(artifacts().status.success());
+        let fleet = artifacts();
+        assert!(fleet.status.success());
+        let fleet: serde_json::Value = serde_json::from_slice(&fleet.stdout).unwrap();
+        assert!(fleet["unit_health"]["fixture.service"]["state"].is_string());
+        assert!(receipt["unit_health"].is_null());
         fs::write(home.join(".config/systemd/user/fixture.service"), "drift\n").unwrap();
         assert!(!run_mode("--check-release", &[&head]).status.success());
         assert!(artifacts().status.success());
