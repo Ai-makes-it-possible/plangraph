@@ -10,6 +10,9 @@ use std::{
     time::Duration,
 };
 
+#[path = "http_failure.rs"]
+mod failure;
+use failure::{class, read_error, response_json};
 #[path = "http_publish.rs"]
 mod publish;
 #[path = "http_recall.rs"]
@@ -26,7 +29,6 @@ pub struct Http {
     token: String,
     writer: Option<WriterPrivacy>,
     contract_mismatch: Cell<bool>,
-    /// HTTP status or transport error of the latest failed graph request.
     failure: RefCell<Option<String>>,
 }
 
@@ -57,8 +59,15 @@ struct PinnedRequest<'a> {
 }
 
 impl Http {
-    fn post_snapshot(&self, query: &str, project: &str, snapshot: &str) -> Result<Value, Error> {
+    fn post_snapshot(
+        &self,
+        step: &str,
+        query: &str,
+        project: &str,
+        snapshot: &str,
+    ) -> Result<Value, Error> {
         self.post(
+            step,
             "query",
             &PinnedRequest {
                 query,
@@ -137,7 +146,7 @@ impl Http {
     }
 
     pub fn query<P: Serialize>(&self, request: &Request<'_, P>) -> Result<Value, Error> {
-        self.post("query", request, None)
+        self.post("query", "query", request, None)
     }
 
     /// Whether a graph response specifically reported a contract mismatch.
@@ -200,7 +209,7 @@ impl Http {
         if !response.status().is_success() {
             return Err(AccessError::ReadUnavailable);
         }
-        let value = Self::response_json(&mut response).map_err(|error| match error {
+        let value = response_json(&mut response).map_err(|error| match error {
             ureq::Error::Timeout(_) => AccessError::ReadTimeout,
             _ => AccessError::UnsupportedApi,
         })?;
@@ -223,7 +232,7 @@ impl Http {
             .header("Authorization", format!("Bearer {}", self.token))
             .call()
             .map_err(|_| Error::Outage)?;
-        let value = Self::response_json(&mut response).map_err(|_| Error::Outage)?;
+        let value = response_json(&mut response).map_err(|_| Error::Outage)?;
         value["schema_source"]
             .as_str()
             .map(str::to_owned)
@@ -236,15 +245,30 @@ impl Http {
         request: &Request<'_, P>,
         if_graph_commit: &str,
     ) -> Result<Value, Error> {
+        self.mutate_step("mutate", request, if_graph_commit)
+    }
+
+    fn mutate_step<P: Serialize>(
+        &self,
+        step: &str,
+        request: &Request<'_, P>,
+        if_graph_commit: &str,
+    ) -> Result<Value, Error> {
         if if_graph_commit.is_empty() || !if_graph_commit.bytes().all(|b| b.is_ascii_graphic()) {
             return Err(Error::Conflict);
         }
-        self.post("mutate/if-graph-commit", request, Some(if_graph_commit))
+        self.post(
+            step,
+            "mutate/if-graph-commit",
+            request,
+            Some(if_graph_commit),
+        )
     }
 
     /// Submit a query or conditional write and classify failures for the caller.
     fn post<P: Serialize>(
         &self,
+        step: &str,
         route: &str,
         body: &P,
         expected: Option<&str>,
@@ -258,9 +282,8 @@ impl Http {
         };
         // Serialize before dispatch: serialization failure cannot have committed.
         let body = serde_json::to_vec(body).map_err(|_| Error::Outage)?;
-        self.failure.replace(None);
         let mut response = self.send(route, &body, expected).map_err(|e| {
-            self.failure.replace(Some(recall::cause(&e)));
+            self.note(step, class(&e));
             match e {
                 ureq::Error::StatusCode(412) => Error::Conflict,
                 _ if expected.is_some() => failure(),
@@ -268,16 +291,15 @@ impl Http {
             }
         })?;
         if !response.status().is_success() {
-            let status = response.status().as_u16();
-            self.failure.replace(Some(format!("http={status}")));
+            self.note(step, format_args!("http-{}", response.status().as_u16()));
             return Err(if expected.is_some() {
                 failure()
             } else {
                 Error::Unavailable
             });
         }
-        Self::response_json(&mut response).map_err(|error| {
-            self.failure.replace(Some(recall::cause(&error)));
+        response_json(&mut response).map_err(|error| {
+            self.note(step, class(&error));
             if expected.is_some() {
                 return failure();
             }
@@ -314,41 +336,6 @@ impl Http {
             return Err(ureq::Error::StatusCode(status));
         }
         Ok(response)
-    }
-
-    /// Record only an explicit compatibility error, leaving successful bodies unread.
-    fn observe_contract(&self, response: &mut ureq::http::Response<ureq::Body>) {
-        if response.status() == 400
-            && Self::response_json(response)
-                .is_ok_and(|body| body["code"] == "api_contract_mismatch")
-        {
-            self.contract_mismatch.set(true);
-        }
-    }
-
-    /// Parse a bounded answer; a whole-project read is as large as the outage copy allows.
-    fn response_json(
-        response: &mut ureq::http::Response<ureq::Body>,
-    ) -> Result<Value, ureq::Error> {
-        bounded_json(response.body_mut(), 64 * 1024 * 1024)
-    }
-}
-
-/// Read the whole body before parsing, so that the size limit and I/O failures keep their kind.
-fn bounded_json(body: &mut ureq::Body, limit: u64) -> Result<Value, ureq::Error> {
-    let bytes = body.with_config().limit(limit).read_to_vec()?;
-    serde_json::from_slice(&bytes).map_err(ureq::Error::Json)
-}
-
-/// Reads fail closed on refusals while connectivity and service failures can fall back.
-fn read_error(error: ureq::Error) -> Error {
-    match error {
-        ureq::Error::StatusCode(500..=599)
-        | ureq::Error::ConnectionFailed
-        | ureq::Error::HostNotFound
-        | ureq::Error::Timeout(_) => Error::Outage,
-        ureq::Error::Io(error) if error.kind() != std::io::ErrorKind::InvalidData => Error::Outage,
-        _ => Error::Unavailable,
     }
 }
 
@@ -399,3 +386,7 @@ mod recall_tests;
 #[cfg(all(test, unix))]
 #[path = "http_schema_tests.rs"]
 mod schema_tests;
+
+#[cfg(all(test, unix))]
+#[path = "http_unfinished_tests.rs"]
+mod unfinished_tests;

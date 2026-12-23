@@ -438,6 +438,10 @@ the checkout interpreter. Only requests with assigned keys need a pinned tree.
 An invalid launch roster or unavailable trusted tree refuses the request
 before host selection or lane admission.
 
+The worker library's `remote_auth` module holds the App token of the branch
+deletion in memory for one Git child at a time; it plays no part in placement.
+See [lane lifetime](lane-lifetime.md).
+
 A start reads the size of a Cargo target from the stored measurement of the disk
 hygiene pass and never walks the tree; see
 [Cargo target size](operations/spawner-disk-admission.md#cargo-target-size).

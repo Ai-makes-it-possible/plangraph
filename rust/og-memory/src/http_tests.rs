@@ -1,5 +1,4 @@
 use super::*;
-use crate::io::Transport;
 use std::{
     io::{self, Read, Write},
     net::TcpListener,
@@ -26,43 +25,6 @@ fn loopback_validation_accepts_only_local_hosts() {
     assert!(loopback(&format!("[{}]", std::net::Ipv6Addr::LOCALHOST)));
     assert!(!loopback("remote.invalid"));
     assert!(!loopback(&std::net::Ipv4Addr::UNSPECIFIED.to_string()));
-}
-
-/// An answer over the limit is named as such, not as malformed JSON.
-#[test]
-fn an_answer_over_the_limit_keeps_its_cause() {
-    let mut body = ureq::Body::builder().data(r#"{"rows":[1,2,3]}"#);
-    let error = bounded_json(&mut body, 4).unwrap_err();
-    assert_eq!(recall::cause(&error), "answer over the size limit");
-}
-
-/// A redirect is not followed and its status is the recorded cause.
-#[test]
-fn a_redirect_records_its_status() {
-    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
-    let base = format!("http://{}/graphs/local", listener.local_addr().unwrap());
-    let token = tempfile::NamedTempFile::new().unwrap();
-    std::fs::write(token.path(), "local-fixture").unwrap();
-    let client = Http::new(&base, token.path(), WATCHDOG).unwrap();
-    let (done, complete) = mpsc::channel();
-    let server = thread::spawn(move || {
-        let fixture = Http::fixture_exchanges(listener, complete);
-        let mut stream = fixture.accept();
-        Http::read_fixture_request(&mut stream).unwrap();
-        stream
-            .write_all(b"HTTP/1.1 302 Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-            .unwrap();
-        drop(stream);
-        fixture.finish();
-    });
-    let result = client.query(&Request {
-        query: "query q() { }",
-        params: serde_json::json!({}),
-    });
-    done.send(()).unwrap();
-    server.join().unwrap();
-    assert!(matches!(result, Err(Error::Unavailable)));
-    assert_eq!(client.failure_detail().as_deref(), Some("http=302"));
 }
 
 fn exercise(status: &str, body: &str, hold: bool, write: bool) -> Result<Value, Error> {

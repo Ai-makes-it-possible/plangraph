@@ -72,29 +72,26 @@ impl<T: Transport> Memory<T> {
         };
         for _ in 0..3 {
             let snapshot = self.transport.read(&target.project)?;
-            let fact = find(&snapshot, &target).ok_or(Error::Unverified)?;
+            let Some(fact) = find(&snapshot, &target) else {
+                self.read_back = Some("archive: fact absent");
+                return Err(Error::Unverified);
+            };
             if fact.superseded {
                 return Ok(());
             }
-            let mut lost = None;
             match self
                 .transport
                 .mark_superseded(&fact, &snapshot.graph_commit)
             {
-                Ok(()) => {}
-                Err(Error::Unknown) => lost = self.transport.failure_detail(),
+                Ok(()) | Err(Error::Unknown) => {}
                 Err(Error::Conflict) => continue, // re-read before the next attempt
                 Err(e) => return Err(e),
             }
-            let after = self.transport.read(&target.project);
-            if after.is_err() && lost.is_some() {
-                self.transport.keep_failure(lost.clone());
-            }
-            let after = after?;
+            let after = self.transport.read(&target.project)?;
             return match find(&after, &target) {
                 Some(f) if f.superseded => Ok(()),
                 _ => {
-                    self.transport.keep_failure(lost);
+                    self.read_back = Some("archive: not flagged");
                     Err(Error::Unverified)
                 }
             };

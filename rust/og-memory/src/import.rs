@@ -2,7 +2,7 @@
 //! writer (`Memory::remember`). Every input ends verified, duplicate or
 //! retained-blocked with a reason; originals are only read, never changed.
 use crate::{
-    io::{Error, Memory, Transport},
+    io::{revision_slug, state_only, Memory, Transport},
     memory_file, validate, Capabilities, Envelope, Refusal, Source,
 };
 use serde::Serialize;
@@ -196,8 +196,8 @@ pub fn apply<T: Transport>(
     candidates: Vec<Candidate>,
     dry_run: bool,
 ) -> Vec<Entry> {
-    let current = m.recall(plan.project).map(|r| r.saved);
-    let current = current.map_err(|err| reason(&err, m.transport.failure_detail()));
+    let current = m.recall(plan.project).map(|r| (r.saved, r.unfinished));
+    let current = current.map_err(|error| m.reason(&error));
     candidates
         .into_iter()
         .map(|c| {
@@ -205,9 +205,11 @@ pub fn apply<T: Transport>(
                 Candidate::Done(entry) => return entry,
                 Candidate::Ready { file, envelope } => (file, envelope),
             };
-            let current = match &current {
-                Ok(facts) => facts,
-                Err(why) => return Entry::of(&file, &e, Status::Blocked).with_reason(why.clone()),
+            let (current, unfinished) = match &current {
+                Ok(recalled) => recalled,
+                Err(reason) => {
+                    return Entry::of(&file, &e, Status::Blocked).with_reason(reason.clone())
+                }
             };
             let existing = current.iter().find(|f| f.slug == e.slug);
             match existing {
@@ -219,8 +221,19 @@ pub fn apply<T: Transport>(
                 }
                 _ => {}
             }
+            if let Err(refused) = state_only(unfinished, &e) {
+                return Entry::of(&file, &e, Status::Blocked).with_reason(refused.label());
+            }
             let supersedes = existing.is_some();
             if dry_run {
+                // An update of the same kind first writes the history copy.
+                let copy = existing.filter(|f| f.kind == e.kind).map(|f| Envelope {
+                    slug: revision_slug(f),
+                    ..f.clone()
+                });
+                if let Some(refused) = copy.and_then(|c| state_only(unfinished, &c).err()) {
+                    return Entry::of(&file, &e, Status::Blocked).with_reason(refused.label());
+                }
                 return Entry {
                     supersedes,
                     ..Entry::of(&file, &e, Status::WouldWrite)
@@ -232,19 +245,10 @@ pub fn apply<T: Transport>(
                     supersedes,
                     ..Entry::of(&file, &e, Status::Verified)
                 },
-                Err(err) => Entry::of(&file, &e, Status::Blocked)
-                    .with_reason(reason(&err, m.transport.failure_detail())),
+                Err(err) => Entry::of(&file, &e, Status::Blocked).with_reason(m.reason(&err)),
             }
         })
         .collect()
-}
-
-/// The recorded reason: the error, then the status or error kind behind it.
-fn reason(error: &Error, detail: Option<String>) -> String {
-    detail.map_or_else(
-        || format!("{error:?}"),
-        |detail| format!("{error:?} ({detail})"),
-    )
 }
 
 /// Import the given files of one memory directory; offline accounting when `m`
