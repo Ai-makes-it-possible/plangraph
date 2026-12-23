@@ -3,11 +3,13 @@
 #![cfg(unix)]
 
 mod lane_support;
+#[path = "../../test_support/python.rs"]
+mod test_python;
 use lane_support::{git, Fixture};
 use pg_worker_core::executable_test_support::write_script;
 use std::fs;
 use std::io::Write;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 fn has(f: &Fixture, name: &str) -> bool {
     f.branches().iter().any(|branch| branch == name)
@@ -249,7 +251,7 @@ fn hook(f: &Fixture, gate: Option<&str>) -> (bool, String) {
         write_script(&bin, "plangraph", &format!("#!/bin/sh\n{script}\n"));
     }
     let script = lane_support::tools().join("hooks/pre-push");
-    let mut child = Command::new("python3")
+    let mut child = test_python::command()
         .arg(script)
         .args(["origin", "url"])
         .current_dir(&f.work)
