@@ -1,0 +1,56 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "PLACEMENT-R8-POLICY": {
+      "outcome": "Evaluate and roll out native host ordering per role while keeping final admission with the receiving host and measuring fleet impact.",
+      "read_set": [
+        "rust/pg-spawnd/src/placement_admission.rs",
+        "rust/worker-core/src/slots/policy.rs",
+        "rust/pg-spawnd/tests/placement_shadow.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/session/mod.rs",
+        "rust/pg-spawnd/src/tools.rs",
+        "rust/pg-spawnd/src/health_cli.rs",
+        "rust/pg-spawnd/Cargo.toml",
+        "CONTRIBUTING.md",
+        "rust/worker-core/src/writer_docs_map_snapshot.rs",
+        "rust/Cargo.toml"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/placement.rs",
+        "rust/pg-spawnd/src/session/placement.rs",
+        "rust/pg-spawnd/src/placement_policy.rs",
+        "rust/pg-spawnd/src/health_report_placement.rs",
+        "rust/pg-spawnd/tests/placement_r8.rs",
+        "docs/placement-rules.md",
+        "changelog.d/placement-r8.md",
+        "rust/pg-spawnd/src/lib.rs",
+        "docs-map.d/9815632539c31844c96efefcc1c3f2cc1b36c22437192a4d50b47dc4993ce696.map",
+        "docs-map.d/6e7befdf32443b14eebbfeafd023823c27c9de8d87df685203f4cf002a8f0556.map"
+      ],
+      "exports": [
+        "MCP plangraph_agent_route",
+        "pg-spawnd health report --json placement fields",
+        "pg_spawnd::placement_policy"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check",
+        "git grep -q -F 'fn placement_r8_orders_roles_by_owner_policy(' -- rust/pg-spawnd/tests/placement_r8.rs",
+        "git grep -q -F 'fn placement_r8_forwarded_spawn_uses_receiving_admission(' -- rust/pg-spawnd/tests/placement_r8.rs",
+        "git grep -q -F 'fn placement_r8_shadow_records_daily_metrics_without_moving_runs(' -- rust/pg-spawnd/tests/placement_r8.rs"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test placement_r8",
+      "heldout_check": null,
+      "window_class": null,
+      "risk_tags": [
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 47000
+    }
+  }
+}

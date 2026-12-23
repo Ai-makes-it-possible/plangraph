@@ -1,0 +1,48 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "PROMPT-ORDER-MEASUREMENT-S2-ATTESTED-COHORTS": {
+      "outcome": "Publish a replayable coding-worker sample whose before and after prompt-order cohorts are attested by producer, deployment and dispatch evidence.",
+      "read_set": [
+        "docs/operations/spawner-prompt-rules.md",
+        "rust/pg-spawnd/src/evidence.rs",
+        "rust/pg-spawnd/src/review_health.rs",
+        "CONTRIBUTING.md",
+        "rust/worker-core/src/writer_docs_map_snapshot.rs",
+        "docs-map.d/851d54bc80588f12a31e18048bf719f7665d45f161cc39364bb0b576f6a19d52.map",
+        "rust/Cargo.toml"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/health_cli.rs",
+        "rust/pg-spawnd/src/review_order.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/tests/review_order.rs",
+        "docs/spawner-reliability.md",
+        "capabilities.toml",
+        "changelog.d/prompt-order-measurement-s2.md",
+        "docs-map.d/0e12e457c678f8815767cf37f78b92075e39bfbf40c567dc706f9c2e7ebc7a65.map",
+        "docs-map.d/b425e7bd9b14707d65727bf02481f60e7d4f0b73047d959cee3e8f584e8aca2c.map"
+      ],
+      "exports": [
+        "pg-spawnd health review-order"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check",
+        "git grep -q -F 'fn review_order_cli_excludes_unmarked_and_prelaunch_from_cutoff(' -- rust/pg-spawnd/tests/review_order.rs",
+        "git grep -q -F 'fn review_order_cli_requires_exact_worker_producer_and_dispatched_attempt(' -- rust/pg-spawnd/tests/review_order.rs",
+        "git grep -q -F 'fn review_order_cli_query_matches_classifier_and_counts(' -- rust/pg-spawnd/tests/review_order.rs"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test review_order",
+      "heldout_check": null,
+      "window_class": null,
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 43000
+    }
+  }
+}

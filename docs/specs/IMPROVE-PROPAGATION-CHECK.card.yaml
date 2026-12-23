@@ -1,0 +1,52 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "IMPROVE-PROPAGATION-CHECK": {
+      "outcome": "Judge each verified change on its paired stage metric and assign a system-effect class only at the wave boundary.",
+      "read_set": [
+        "src/plangraph/views.py",
+        "rust/plangraph-cli/src/land/timeline.rs",
+        "rust/plangraph-cli/src/throughput/weekly.rs",
+        "rust/plangraph-cli/src/evidence/front_matter.rs",
+        "CONTRIBUTING.md",
+        "rust/worker-core/src/writer_docs_map_snapshot.rs",
+        "docs-map.d/47c9e8b33936211a68c7331e23240ac7b246b41637242e5f1eee1e49ff91bdb2.map",
+        "docs-map.d/c79ae873b08ff9fa3168f0dfd8cb95fef982cf62ef521023edea06e02319d9fd.map",
+        "rust/Cargo.toml"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/oversight/mod.rs",
+        "rust/plangraph-cli/src/oversight/propagation.rs",
+        "rust/plangraph-cli/src/evidence.rs",
+        "rust/plangraph-cli/tests/oversight_propagation.rs",
+        "docs/operations/improve-propagation.md",
+        "capabilities.toml",
+        "changelog.d/improve-propagation.md",
+        "docs/host-tools.md",
+        "docs/operations/windows-popup-diagnostics.md",
+        "docs-map.d/3156b7e29d120eb518f27e109ebf604bbdadeb61c222724ffab545ff6c572a1c.map"
+      ],
+      "exports": [
+        "plangraph oversight propagation",
+        "paired change and wave evidence"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check",
+        "git grep -q -F 'fn propagation_inside_both_bands_is_non_regression(' -- rust/plangraph-cli/tests/oversight_propagation.rs",
+        "git grep -q -F 'fn propagation_recomputes_stage_after_verified_change(' -- rust/plangraph-cli/tests/oversight_propagation.rs",
+        "git grep -q -F 'fn propagation_wave_replays_excluded_days_and_reports_gaps(' -- rust/plangraph-cli/tests/oversight_propagation.rs"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test oversight_propagation",
+      "heldout_check": null,
+      "window_class": null,
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 49000
+    }
+  }
+}

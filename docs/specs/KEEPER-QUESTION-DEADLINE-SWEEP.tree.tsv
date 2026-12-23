@@ -1,0 +1,6 @@
+path	write	budget	entry points	new or changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	180	E1 B1 Rust startup callback, sweep config/scheduling and shared post-commit snapshot publication	changed
+rust/plangraph-cli/tests/keeper_question_deadline.rs	write	330	E1 B1 keeper scheduled question sweep and owner answer / X1 scheduled_sweep_answers_due_owner_question_once, X2 owner_only_and_temporal_questions_are_not_defaulted_by_sweep, X3 owner_answer_and_timeout_race_commit_one_resolution	new
+docs/contract/keeper-contract-v1-routes.md	write	75	E1 B1 owner question deadlines and outcomes	changed
+changelog.d/keeper-question-deadline.md	write	20	E1 B1 release notes	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon/question_deadline.rs	write	395	E1 B1 scope owner candidates, commit through store dispatcher, and request publication	new

@@ -1,0 +1,20 @@
+path	disposition	budget	entry points	status
+rust/pg-policy/src/lib.rs	write	14	invoke changed Python checks through the existing policy gate	changed
+rust/pg-policy/src/python_quality.rs	write	135	bounded lint and type-check dispatch	new
+rust/pg-policy/tests/python_quality.rs	write	105	lint and type tool fixtures | Tests: policy_checks_changed_python_with_both_tools	new
+rust/pg-policy/tests/python_ports.rs	write	22	complete original deletion coverage if a bypass is found | Tests: port_gate_rejects_live_original_and_importers	changed
+rust/worker-core/src/changelog_docs.rs	write	35	apply doc line-length check	changed
+rust/worker-core/src/writer_docs_map.rs	write	28	scope owned must-touch checks	changed
+rust/pg-policy/tests/changelog_docs.rs	write	68	CI docs scope and cap fixtures | Tests: docs_policy_caps_lines_and_limits_required_mapping	changed
+rust/plangraph-cli/src/throughput/weekly.rs	write	14	add pinned migration counts to the weekly read	changed
+rust/plangraph-cli/src/throughput/python_lines.rs	write	90	report tracked source lines	new
+rust/plangraph-cli/tests/python_source_trend.rs	write	80	fixture weekly Git revisions | Tests: weekly_python_source_count_uses_pinned_tree	new
+docs/TESTING.md	write	25	document policy evidence and ports	changed
+docs/weekly-five-numbers.md	write	12	document migration count	changed
+changelog.d/python-port-policy.md	write	6	policy rollout and trend	new
+docs/SPAWNER.md	write	15	update the mapped documentation for the affected entry point	changed
+docs/ci-gate.md	write	15	update the mapped documentation for the affected entry point	changed
+docs-map.d/9d0b4addfaf5ee5d6d42e09f0142eb9e215fcfff67062e6b8d1123c9130245f5.map	write	1	rust/pg-policy/src/python_quality.rs -> docs/ci-gate.md	new
+docs-map.d/d0f0f704135d2a890f1d875e94d821f767e1a1289287e5e7065785c7e5e7a1b5.map	write	1	rust/pg-policy/tests/python_quality.rs -> docs/ci-gate.md	new
+docs-map.d/c31f34a7186c0d79b3f9d711b443d595416ebd7a7cc42b46477760eb2b6d9df4.map	write	1	rust/plangraph-cli/src/throughput/python_lines.rs -> docs/ci-gate.md	new
+docs-map.d/3999b5fff28ea52c906b477f3321d2f25f0d6c9a97501edf1258443f986dd7b6.map	write	1	rust/plangraph-cli/tests/python_source_trend.rs -> docs/ci-gate.md	new

@@ -1,0 +1,75 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "DATA-REPO-INTO-KEEPER": {
+      "outcome": "Move private decisions, owner questions and plans into the keeper database and render them on the authenticated keeper page.",
+      "read_set": [
+        "src/plangraph/inbox/routes.py",
+        "docs/KEEPER.md",
+        "src/plangraph/keeper/schema_pg.py",
+        "src/plangraph/keeper/schema_pg_baseline.py",
+        "src/plangraph/keeper/store_read.py",
+        "src/plangraph/web/page_model.js",
+        "src/plangraph/web/page_needs.js",
+        "src/plangraph/web/page_qa.js",
+        "tools/md_sync_plan.py",
+        "src/plangraph/keeper/store_card_questions.py",
+        "rust/plangraph-cli/src/lib.rs",
+        "rust/plangraph-cli/src/main.rs",
+        "src/plangraph/keeper/snapshot_filter.py",
+        "src/plangraph/keeper/snapshot_io.py",
+        "src/plangraph/keeper/item_fields.py",
+        "src/plangraph/keeper/api.py",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "src/plangraph/keeper/daemon.py",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/release.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "docs/keeper-operations.md",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/budget_test.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/delivery.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/warming.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/writer.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/release.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/keeper_data.rs",
+        "rust/plangraph-cli/src/keeper_data/import.rs",
+        "rust/plangraph-cli/src/keeper_data/project.rs",
+        "rust/plangraph-cli/src/lib.rs",
+        "rust/plangraph-cli/src/main.rs",
+        "rust/plangraph-cli/tests/keeper_data_migration.rs",
+        "docs/KEEPER.md",
+        "changelog.d/keeper-data-migration.md",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs"
+      ],
+      "exports": [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs:run_keeper_daemon"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt",
+        "src/plangraph/keeper/snapshot_filter.py",
+        "src/plangraph/keeper/store_read.py",
+        "src/plangraph/keeper/daemon.py"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "sh -ec '# E1 B1 X1 keeper_data_import_is_repeatable_and_projects_real_state (new, keeper_data_migration)\n# E1 B1 X2 snapshot_binding_is_native_only (new, keeper_data_migration)\n# E1 B1 X3 conflicting_or_advanced_source_blocks_cutover (new, keeper_data_migration)\n# E1 B1 X4 keeper_page_filters_private_decision_question_and_plan_fields (new, keeper_data_migration)\npg_spec_test() { cargo test --locked --manifest-path rust/Cargo.toml \"$@\"; }\npg_spec_test -p plangraph-cli --test keeper_data_migration'",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "migration",
+        "secrets",
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 26000,
+      "check_reads": [
+        "rust/plangraph-cli/tests/keeper_data_migration.rs"
+      ]
+    }
+  }
+}

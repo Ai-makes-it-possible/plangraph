@@ -1,0 +1,10 @@
+path	write	budget	entry points	new or changed
+rust/plangraph-cli/src/keeper_data.rs	write	280	E1 B1 keeper data import preview and apply	new
+rust/plangraph-cli/src/keeper_data/import.rs	write	300	E1 B1 pinned private snapshot normalization	new
+rust/plangraph-cli/src/keeper_data/project.rs	write	350	E1 B1 snapshot block parsing, scoped projection and wire contract	new
+rust/plangraph-cli/src/lib.rs	write	15	E1 B1 register keeper data module	changed
+rust/plangraph-cli/src/main.rs	write	30	E1 B1 dispatch keeper data command	changed
+rust/plangraph-cli/tests/keeper_data_migration.rs	write	380	E1 B1 keeper data import; authenticated snapshot/page / X1 keeper_data_import_is_repeatable_and_projects_real_state, X2 snapshot_binding_is_native_only, X3 conflicting_or_advanced_source_blocks_cutover, X4 keeper_page_filters_private_decision_question_and_plan_fields	new
+docs/KEEPER.md	write	100	E1 B1 keeper authority and web view contract	changed
+changelog.d/keeper-data-migration.md	write	20	E1 B1 release notes	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	225	E1 B1 native keeper run with scoped and idempotent snapshot installation	changed

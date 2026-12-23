@@ -1,0 +1,23 @@
+path	disposition	budget	entry points	status
+rust/worker-core/src/lib.rs	write	5	expose watchdog registry	changed
+rust/worker-core/src/watchdogs/mod.rs	write	75	declare movable condition modules and their telemetry descriptors	new
+rust/worker-core/src/watchdogs/ruled_review_leg.rs	write	110	migrate the ruled-review condition	new
+rust/worker-core/src/bin/flow-watchdog.rs	write	15	delegate the existing flow entry	changed
+rust/worker-core/src/bin/flow_watchdog_review/mod.rs	write	65	remove duplicated condition after cutover	changed
+rust/worker-core/tests/flow_watchdog.rs	write	48	outage reappearance and telemetry controls | Tests: ruled_review_leg_alerts_once_after_an_hour_of_reviews_elsewhere	changed
+rust/plangraph-cli/src/oversight/mod.rs	write	12	list configured and running watchdogs	changed
+rust/plangraph-cli/tests/watchdog_inventory.rs	write	100	inventory production command fixture | Tests: watchdog_inventory_lists_running_checks_and_telemetry	new
+rust/pg-policy/src/lib.rs	write	15	invoke the watchdog location check	changed
+rust/pg-policy/src/watchdog_paths.rs	write	115	validate condition placement and migration entries	new
+rust/pg-policy/tests/watchdog_paths.rs	write	95	gate refusal fixture | Tests: watchdog_guard_rejects_new_out_of_directory_condition	new
+docs/watchdog-migration.md	write	45	describe migration roster and scope	changed
+docs/flow-watchdog.md	write	16	inventory and alert replay	changed
+capabilities.toml	write	10	register generated watchdog inventory	changed
+changelog.d/watchdogs-inventory.md	write	6	cutover evidence	new
+docs/ci-gate.md	write	15	update the mapped documentation for the affected entry point	changed
+docs/host-tools.md	write	15	update the mapped documentation for the affected entry point	changed
+docs-map.d/13f97ffe8f2bbf3174930b40fb399094fc737364168d73a2c10569678b8d7f70.map	write	1	rust/worker-core/src/watchdogs/mod.rs -> docs/watchdog-migration.md	new
+docs-map.d/280dc1b8c312de86158d8a04214f317319c448a6756b072e2b71d5d4bee12542.map	write	1	rust/worker-core/src/watchdogs/ruled_review_leg.rs -> docs/watchdog-migration.md	new
+docs-map.d/e3836193ba5c0eab986fd44be370aafcefe59454977f178a44008dcbcd8d1bb6.map	write	1	rust/plangraph-cli/tests/watchdog_inventory.rs -> docs/watchdog-migration.md	new
+docs-map.d/081a1bf465f8000141eee634f3c025f99ff6345c3b99bfec037e613133934214.map	write	1	rust/pg-policy/src/watchdog_paths.rs -> docs/watchdog-migration.md	new
+docs-map.d/ec41d47f945fc267841f6c0bada11ed15159e3ae2925e85cfac2feb31e995d40.map	write	1	rust/pg-policy/tests/watchdog_paths.rs -> docs/watchdog-migration.md	new

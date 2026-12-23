@@ -1,0 +1,5 @@
+path	disposition	budget	entry points	status
+AGENTS.md	write	3	index the skill trigger	changed
+skills/efficiency-review/SKILL.md	write	130	efficiency inputs, protocol and worked example	new
+skills/efficiency-review/evals/evals.json	write	70	example evaluation and missing-data coverage | Tests: efficiency-review-current-window, efficiency-review-near-miss	new
+changelog.d/skill-efficiency-review.md	write	6	record skill addition	new

@@ -1,0 +1,100 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "RIN-LEDGER-ARCHIVE-FLIP": {
+      "outcome": "Replace the Closes import with verified keeper-native decision closes before archiving the private data repository read-only.",
+      "read_set": [
+        "docs/KEEPER.md",
+        "src/plangraph/keeper/api_routes.py",
+        "docs/keeper-operations.md",
+        "docs/keeper/keeper-decision-close.md",
+        "src/plangraph/keeper/evidence_decisions.py",
+        "src/plangraph/keeper/store_withdraw.py",
+        "tools/md_sync.py",
+        "tools/md_sync_dclose.py",
+        "tools/md_sync_plan.py",
+        "rust/plangraph-cli/src/site/keeper_as/router_write.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview.rs",
+        "src/plangraph/keeper/store_close.py",
+        "src/plangraph/keeper/store_decision_close.py",
+        "src/plangraph/keeper/store_answer.py",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/release.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "src/plangraph/keeper/store_support.py",
+        "src/plangraph/keeper/evidence.py",
+        "src/plangraph/keeper/evidence_types.py",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/release.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "src/plangraph/keeper/store_context.py",
+        "src/plangraph/keeper/store_runs.py",
+        "src/plangraph/keeper/store_waiver.py",
+        "src/plangraph/keeper/context_sources.py",
+        "src/plangraph/keeper/config.py",
+        "src/plangraph/keeper/daemon.py",
+        "rust/worker-core/src/writer_docs_map_snapshot.rs",
+        "rust/worker-core/src/writer_docs_coverage.rs",
+        "docs-map.d/policy",
+        "docs-map.d/unmapped.json",
+        "docs/ci-gate.md",
+        "docs/ci-watch.md",
+        "docs/spawner-leg-state.md",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/batch.rs",
+        "src/plangraph/keeper/schema_pg.py",
+        "src/plangraph/keeper/store_card_updates.py",
+        "src/plangraph/keeper/store.py",
+        "src/plangraph/keeper/api.py",
+        "src/plangraph/keeper/store_oversight.py",
+        "src/plangraph/keeper/cli_admin.py",
+        "src/plangraph/keeper/store_changelog.py",
+        "src/plangraph/spawner/base_fresh.py",
+        "src/plangraph/spawner/runner.py",
+        "src/plangraph/spawner/service.py",
+        "src/plangraph/card_paths.py",
+        "src/plangraph/planner/card.py",
+        "src/plangraph/planner/worker_claim.py",
+        "rust/worker-core/src/confine.rs",
+        "rust/worker-core/src/writer_docs_map.rs",
+        "deploy/systemd/plangraph-keeper.service"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/ledger_close.rs",
+        "rust/plangraph-cli/tests/keeper_ledger_archive.rs",
+        "docs/keeper-operations.md",
+        "changelog.d/keeper-ledger-archive.md",
+        "docs-map.d/*.map",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/ledger_close.rs"
+      ],
+      "exports": [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/ledger_close.rs:install_ledger_authority"
+      ],
+      "forbid_paths": [
+        "tools/new_code_allowlist.txt",
+        "src/plangraph/keeper/store_close.py",
+        "src/plangraph/keeper/store_decision_close.py",
+        "src/plangraph/keeper/store_answer.py",
+        "src/plangraph/keeper/store_oversight.py",
+        "src/plangraph/keeper/store_changelog.py",
+        "src/plangraph/spawner/base_fresh.py"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "sh -ec '# E1 B1 X1 structured_closes_replace_md_sync (new, keeper_ledger_archive)\n# E1 B1 X2 ledger_adapter_preserves_consumer_contract_at_startup (new, keeper_ledger_archive)\n# E1 B1 X3 archive_gate_refuses_incomplete_close_parity (new, keeper_ledger_archive)\n# E1 B1 X4 archive_gate_accepts_complete_native_readback (new, keeper_ledger_archive)\n# E1 B1 X5 archive_docs_map_bundle_matches_source_plan (new, keeper_ledger_archive)\npg_spec_test() { cargo test --locked --manifest-path rust/Cargo.toml \"$@\"; }\npg_spec_test -p plangraph-cli --test keeper_ledger_archive && r=$(pg_spec_test -p plangraph-cli --test keeper_ledger_archive -- --exact archive_docs_map_bundle_matches_source_plan) && printf \"%s\\n\" \"$r\" | rg \"^test result: ok[.] 1 passed; 0 failed; 0 ignored;\"'",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "migration",
+        "secrets",
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 25000,
+      "check_reads": [
+        "rust/plangraph-cli/tests/keeper_ledger_archive.rs"
+      ]
+    }
+  }
+}

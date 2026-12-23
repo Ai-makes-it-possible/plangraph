@@ -1,0 +1,44 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "SKILL-EFFICIENCY-REVIEW": {
+      "outcome": "Write a reviewed repository skill for comparing pipeline speed and cost against previous days and weeks.",
+      "read_set": [
+        "skills/plangraph-oversight/SKILL.md",
+        "skills/skill-writer/SKILL.md",
+        "docs/throughput-telemetry.md",
+        "docs/weekly-five-numbers.md",
+        "rust/plangraph-cli/src/throughput/weekly.rs",
+        "docs/evidence/navigation/README.md",
+        "tests/test_skill_evals.py",
+        "tests/test_skills_roles.py",
+        "tests/test_skill_rules.py",
+        "tests/test_skill_rule_disposition.py",
+        "tools/skill-rules.py"
+      ],
+      "write_set": [
+        "AGENTS.md",
+        "skills/efficiency-review/SKILL.md",
+        "skills/efficiency-review/evals/evals.json",
+        "changelog.d/skill-efficiency-review.md"
+      ],
+      "exports": [
+        "skills/efficiency-review/SKILL.md"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check",
+        "git grep -q -F '\"efficiency-review-current-window\"' -- skills/efficiency-review/evals/evals.json",
+        "git grep -q -F '\"efficiency-review-near-miss\"' -- skills/efficiency-review/evals/evals.json"
+      ],
+      "check_cmd": "git diff --check && python3 tools/skill-rules.py lint skills/efficiency-review && python3 -m pytest -q tests/test_skill_evals.py tests/test_skills_roles.py tests/test_skill_rules.py tests/test_skill_rule_disposition.py && wc -l -w skills/efficiency-review/SKILL.md",
+      "heldout_check": null,
+      "window_class": null,
+      "risk_tags": [],
+      "estimate_tokens": 17000
+    }
+  }
+}

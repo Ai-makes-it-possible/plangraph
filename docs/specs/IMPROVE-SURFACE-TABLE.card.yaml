@@ -1,0 +1,49 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "IMPROVE-SURFACE-TABLE": {
+      "outcome": "Generate a reproducible inventory of improvement cells, including unassigned, with owners, telemetry coverage, investigations and verified yield.",
+      "read_set": [
+        "docs/specs/IMPROVE-INVESTIGATION-RECORD.md",
+        "src/plangraph/keeper/schema_pg_baseline.py",
+        "rust/plangraph-cli/src/oversight/inbox.rs",
+        "rust/plangraph-cli/src/land/timeline.rs",
+        "CONTRIBUTING.md",
+        "rust/worker-core/src/writer_docs_map_snapshot.rs",
+        "docs-map.d/c79ae873b08ff9fa3168f0dfd8cb95fef982cf62ef521023edea06e02319d9fd.map",
+        "rust/Cargo.toml"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/oversight/mod.rs",
+        "rust/plangraph-cli/src/oversight/surface.rs",
+        "rust/plangraph-cli/tests/oversight_surface.rs",
+        "docs/operations/improve-surface.md",
+        "capabilities.toml",
+        "changelog.d/improve-surface.md",
+        "docs/host-tools.md",
+        "docs-map.d/fa48597c0a9f21de9bb06e38ec8dcdeeb775c7f60cf6c1d7d2339c84d52004ab.map"
+      ],
+      "exports": [
+        "plangraph oversight surface",
+        "versioned surface census"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check",
+        "git grep -q -F 'fn surface_report_rebuild_is_byte_identical(' -- rust/plangraph-cli/tests/oversight_surface.rs",
+        "git grep -q -F 'fn surface_report_assigns_each_key_once(' -- rust/plangraph-cli/tests/oversight_surface.rs",
+        "git grep -q -F 'fn surface_report_keeps_empty_and_telemetry_missing_cells(' -- rust/plangraph-cli/tests/oversight_surface.rs"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test oversight_surface",
+      "heldout_check": null,
+      "window_class": null,
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 39000
+    }
+  }
+}

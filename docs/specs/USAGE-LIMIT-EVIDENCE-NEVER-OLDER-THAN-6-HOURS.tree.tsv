@@ -1,0 +1,21 @@
+path	disposition	budget	entry points	status
+catalog/ai-registry.json	write	28	date measured capacity and remove or remeasure old cap	changed
+catalog/ai-registry.schema.json	write	36	require measured dates and declared probe source	changed
+rust/worker-core/src/usage_evidence.rs	write	155	validate observation dates and scoped freshness	new
+rust/worker-core/src/lib.rs	write	6	publish common freshness policy	changed
+rust/plangraph-cli/src/feeder/quota.rs	write	28	apply age policy to received facts	changed
+rust/plangraph-cli/src/feeder/mod.rs	write	12	validate configurable upper age limit	changed
+rust/pg-spawnd/src/review_route.rs	write	22	enforce freshness at native seat routing	changed
+rust/pg-spawnd/src/placement_admission.rs	write	22	recheck measured admission evidence	changed
+rust/pg-policy/src/lib.rs	write	15	invoke catalog freshness validation	changed
+rust/pg-policy/src/catalog_limits.rs	write	100	test dated capability records in current gate	new
+rust/pg-policy/tests/catalog_limits.rs	write	125	policy entry point and stale catalog controls | Tests: catalog_limits_require_dates_and_viable_probe_sources	new
+rust/pg-spawnd/tests/usage_evidence.rs	write	170	route, admission and seat stale evidence fixtures | Tests: usage_limits_reject_expired_future_and_undated_evidence, stale_capacity_probes_and_cannot_admit_or_exclude_on_old_value	new
+docs/spawner-leg-state.md	write	30	measurement, probe and rollout contract	changed
+changelog.d/usage-limit-freshness.md	write	6	current measurement and deployed readback	new
+docs/ci-gate.md	write	15	update the mapped documentation for the affected entry point	changed
+docs/routing.md	write	15	update the mapped documentation for the affected entry point	changed
+docs-map.d/3736235bd5cee867faf11ad9dab8b20aa5235dc477fc581c8d25a27a1840cd1e.map	write	1	rust/worker-core/src/usage_evidence.rs -> docs/spawner-leg-state.md	new
+docs-map.d/11a3bb834f9102aed0c53204d6bc6d3894f2d17693d49ee93948ed5ec1cdba3f.map	write	1	rust/pg-policy/src/catalog_limits.rs -> docs/spawner-leg-state.md	new
+docs-map.d/bde2fd49a8b889fee1be98f5c1038f063a26a01074ad8a15029dacffa9775ebc.map	write	1	rust/pg-policy/tests/catalog_limits.rs -> docs/spawner-leg-state.md	new
+docs-map.d/e835fe4443959f4cf38fa183648ed3820dffa64995c9e00fc11c3ddaef2ac1ce.map	write	1	rust/pg-spawnd/tests/usage_evidence.rs -> docs/spawner-leg-state.md	new

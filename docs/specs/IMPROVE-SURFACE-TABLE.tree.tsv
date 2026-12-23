@@ -1,0 +1,9 @@
+path	disposition	budget	entry points	status
+rust/plangraph-cli/src/oversight/mod.rs	write	9	dispatch the surface read	changed
+rust/plangraph-cli/src/oversight/surface.rs	write	230	validate and render the deterministic cell census	new
+rust/plangraph-cli/tests/oversight_surface.rs	write	150	replay and census coverage fixtures | Tests: surface_report_rebuild_is_byte_identical, surface_report_assigns_each_key_once, surface_report_keeps_empty_and_telemetry_missing_cells	new
+docs/operations/improve-surface.md	write	75	describe input and output contracts	new
+capabilities.toml	write	10	register Oversight surface command	changed
+changelog.d/improve-surface.md	write	6	read-only deployment evidence	new
+docs/host-tools.md	write	15	update the mapped documentation for the affected entry point	changed
+docs-map.d/fa48597c0a9f21de9bb06e38ec8dcdeeb775c7f60cf6c1d7d2339c84d52004ab.map	write	1	rust/plangraph-cli/tests/oversight_surface.rs -> docs/operations/improve-surface.md	new

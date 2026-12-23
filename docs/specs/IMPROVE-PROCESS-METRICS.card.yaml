@@ -1,0 +1,52 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "IMPROVE-PROCESS-METRICS": {
+      "outcome": "Publish one weekly improve-loop row with verified work, token spend, elapsed verification time, cell coverage and retention of older changes.",
+      "read_set": [
+        "docs/specs/IMPROVE-INVESTIGATION-RECORD.md",
+        "rust/plangraph-cli/src/throughput/weekly.rs",
+        "docs/specs/IMPROVE-SURFACE-TABLE.md",
+        "CONTRIBUTING.md",
+        "rust/worker-core/src/writer_docs_map_snapshot.rs",
+        "docs-map.d/5c01ef6b63d0da9ef8e636ba21febadc624bf4ea1fd8bc8ea5d2a6204b168503.map",
+        "docs-map.d/775baa4d8a6d132c34fbd238960753eae032ebff939bf7b11ce597b3e61b83a9.map",
+        "docs-map.d/c79ae873b08ff9fa3168f0dfd8cb95fef982cf62ef521023edea06e02319d9fd.map",
+        "rust/Cargo.toml"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/oversight/mod.rs",
+        "rust/plangraph-cli/src/oversight/improve_weekly.rs",
+        "rust/plangraph-cli/tests/oversight_improve_weekly.rs",
+        "docs/operations/improve-weekly.md",
+        "capabilities.toml",
+        "changelog.d/improve-weekly.md",
+        "rust/plangraph-cli/src/throughput.rs",
+        "rust/plangraph-cli/src/throughput/runs.rs",
+        "docs/host-tools.md",
+        "docs/throughput-telemetry.md",
+        "docs-map.d/f4b9c0146b2e9f03099908dc5d40a501790ca9eaaba398a47900c4509056a2a2.map"
+      ],
+      "exports": [
+        "plangraph oversight improve-weekly"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check",
+        "git grep -q -F 'fn improve_week_counts_missing_retention_outcomes(' -- rust/plangraph-cli/tests/oversight_improve_weekly.rs",
+        "git grep -q -F 'fn improve_week_deduplicates_attempts_and_counts_le_levels(' -- rust/plangraph-cli/tests/oversight_improve_weekly.rs",
+        "git grep -q -F 'fn improve_week_reports_coverage_with_zero_denominators(' -- rust/plangraph-cli/tests/oversight_improve_weekly.rs"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test oversight_improve_weekly",
+      "heldout_check": null,
+      "window_class": null,
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 38000
+    }
+  }
+}

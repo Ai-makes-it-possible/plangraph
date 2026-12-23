@@ -1,0 +1,52 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "EXPERIMENT-INDEXED-REVIEW-NAVIGATION": {
+      "outcome": "Measure whether indexed navigation improves observable review work on matched tasks over four weeks while preserving review quality.",
+      "read_set": [
+        "docs/evidence/navigation/tasks.md",
+        "docs/evidence/navigation/definition-probes.tsv",
+        "rust/pg-ctx/src/main.rs",
+        "rust/pg-spawnd/src/prompt.rs",
+        "rust/pg-spawnd/src/prompt_git_boundary_tests.rs",
+        "rust/pg-spawnd/src/review_artifacts.rs",
+        "rust/plangraph-cli/Cargo.toml",
+        "rust/pg-spawnd/src/records.rs",
+        "CONTRIBUTING.md",
+        "rust/worker-core/src/writer_docs_map_snapshot.rs",
+        "docs-map.d/47c9e8b33936211a68c7331e23240ac7b246b41637242e5f1eee1e49ff91bdb2.map",
+        "rust/Cargo.toml"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/evidence.rs",
+        "rust/plangraph-cli/src/evidence/review_navigation.rs",
+        "rust/plangraph-cli/tests/review_navigation_evidence.rs",
+        "docs/evidence/navigation/README.md",
+        "docs/evidence/navigation/review-trial.md",
+        "capabilities.toml",
+        "changelog.d/review-navigation-evidence.md",
+        "docs/operations/windows-popup-diagnostics.md",
+        "docs-map.d/807ccaa0d8371b49438a1d644e917031674b6a627df6ba57753d8ee787efbb09.map",
+        "docs-map.d/fd42daae1dda6b6c376e8153ee189fea18a525f5dec37b06c579d37219abc19f.map"
+      ],
+      "exports": [
+        "plangraph evidence review-navigation"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check",
+        "git grep -q -F 'fn navigation_review_requires_frozen_matched_arms(' -- rust/plangraph-cli/tests/review_navigation_evidence.rs",
+        "git grep -q -F 'fn navigation_review_scores_observed_reads_and_quality(' -- rust/plangraph-cli/tests/review_navigation_evidence.rs",
+        "git grep -q -F 'fn navigation_review_checks_inline_delivery_separately(' -- rust/plangraph-cli/tests/review_navigation_evidence.rs"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test review_navigation_evidence",
+      "heldout_check": null,
+      "window_class": null,
+      "risk_tags": [],
+      "estimate_tokens": 36000
+    }
+  }
+}

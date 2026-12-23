@@ -1,0 +1,11 @@
+path	disposition	budget	entry points	status
+rust/plangraph-cli/src/throughput.rs	write	24	route ledger backfill and sizing reads	changed
+rust/plangraph-cli/src/throughput/database.rs	write	12	register the ledger schema and call its transactional extension	changed
+rust/plangraph-cli/src/throughput/landings.rs	write	18	link confirmed landing collection	changed
+rust/plangraph-cli/src/throughput/merge_ledger.rs	write	270	import, persist and aggregate one row per batch	new
+rust/plangraph-cli/tests/merge_telemetry_ledger.rs	write	190	landing, backfill and size-query fixtures | Tests: merge_ledger_collect_records_all_attributed_fields, merge_ledger_backfills_idempotently_from_november_eighth, merge_ledger_size_query_feeds_the_sizing_consumer	new
+docs/throughput-telemetry.md	write	30	describe per-batch receipt and replay	changed
+capabilities.toml	write	10	register ledger query and backfill	changed
+changelog.d/merge-telemetry-ledger.md	write	6	rollout and reconciliation	new
+docs-map.d/71ca70da882199b682b3017af05daae614f8f79b918df2c6694c81066f420f92.map	write	1	rust/plangraph-cli/src/throughput/merge_ledger.rs -> docs/throughput-telemetry.md	new
+docs-map.d/eba3d6049222dcdc06209d463fdb3ed877a608a97d357a149efbee0919aaf78e.map	write	1	rust/plangraph-cli/tests/merge_telemetry_ledger.rs -> docs/throughput-telemetry.md	new

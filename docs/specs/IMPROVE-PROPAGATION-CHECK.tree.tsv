@@ -1,0 +1,11 @@
+path	disposition	budget	entry points	status
+rust/plangraph-cli/src/oversight/mod.rs	write	9	dispatch the read-only propagation check	changed
+rust/plangraph-cli/src/oversight/propagation.rs	write	255	pair stages and classify frozen waves	new
+rust/plangraph-cli/src/evidence.rs	write	10	bind propagation measurements to evidence	changed
+rust/plangraph-cli/tests/oversight_propagation.rs	write	160	paired stage and wave boundary fixtures | Tests: propagation_inside_both_bands_is_non_regression, propagation_recomputes_stage_after_verified_change, propagation_wave_replays_excluded_days_and_reports_gaps	new
+docs/operations/improve-propagation.md	write	80	article and adjudication contract	new
+capabilities.toml	write	10	register propagation query	changed
+changelog.d/improve-propagation.md	write	6	measurement rollout evidence	new
+docs/host-tools.md	write	15	update the mapped documentation for the affected entry point	changed
+docs/operations/windows-popup-diagnostics.md	write	15	update the mapped documentation for the affected entry point	changed
+docs-map.d/3156b7e29d120eb518f27e109ebf604bbdadeb61c222724ffab545ff6c572a1c.map	write	1	rust/plangraph-cli/tests/oversight_propagation.rs -> docs/operations/improve-propagation.md	new

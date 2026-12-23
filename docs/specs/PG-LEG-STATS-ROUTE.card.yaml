@@ -1,0 +1,54 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "PG-LEG-STATS-ROUTE": {
+      "outcome": "Use witnessed class-specific model performance for authorized demotions and weekly promotion proposals while preserving operator writer order.",
+      "read_set": [
+        "src/plangraph/planner/routing.py",
+        "rust/pg-spawnd/src/gateway_witness.rs",
+        "rust/pg-spawnd/src/review_route.rs",
+        "rust/plangraph-cli/src/oversight/inbox.rs",
+        "CONTRIBUTING.md",
+        "rust/worker-core/src/writer_docs_map_snapshot.rs",
+        "docs-map.d/6c599dc0c0e376201dde867e9d564acfb41c80c287441284327bf0f12c9f25ff.map",
+        "rust/Cargo.toml",
+        "docs-map.d/c79ae873b08ff9fa3168f0dfd8cb95fef982cf62ef521023edea06e02319d9fd.map"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/routing_policy.rs",
+        "rust/plangraph-cli/src/routing_policy/leg_stats.rs",
+        "rust/plangraph-cli/tests/leg_stats_route.rs",
+        "docs/routing.md",
+        "changelog.d/leg-stats-route.md",
+        "docs-map.d/201eb7765db9ec63c5cb82a85fa0755e60dcc7d8580fe43f0c6bb4d4ac767587.map",
+        "docs-map.d/127409a8f73a66c73665db03555ca8262085ddfb8ca714ed65243ce40bf83d4e.map",
+        "rust/plangraph-cli/src/oversight/mod.rs",
+        "docs/host-tools.md"
+      ],
+      "exports": [
+        "plangraph routing-policy",
+        "weekly promotion proposal"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check",
+        "git grep -q -F 'fn leg_stats_requires_build_class_and_verified_served_model(' -- rust/plangraph-cli/tests/leg_stats_route.rs",
+        "git grep -q -F 'fn leg_stats_uses_frozen_decay_bounds_and_stable_order(' -- rust/plangraph-cli/tests/leg_stats_route.rs",
+        "git grep -q -F 'fn leg_stats_cascade_requires_cost_gain_without_success_harm(' -- rust/plangraph-cli/tests/leg_stats_route.rs",
+        "git grep -q -F 'fn leg_stats_promotions_are_proposals_only(' -- rust/plangraph-cli/tests/leg_stats_route.rs"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test leg_stats_route",
+      "heldout_check": null,
+      "window_class": null,
+      "risk_tags": [
+        "public-contract",
+        "money",
+        "live-step"
+      ],
+      "estimate_tokens": 48000
+    }
+  }
+}

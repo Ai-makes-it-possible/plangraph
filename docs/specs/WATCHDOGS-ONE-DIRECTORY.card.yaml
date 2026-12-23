@@ -1,0 +1,76 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "WATCHDOGS-ONE-DIRECTORY": {
+      "outcome": "Consolidate watchdog conditions under one Rust directory and generate a telemetry-backed inventory with deduplicated Inbox alerts.",
+      "read_set": [
+        "rust/pg-spawnd/src/session/watchdog_writer.rs",
+        "rust/plangraph-cli/src/router_liveness.rs",
+        "rust/plangraph-cli/src/oversight/inbox.rs",
+        "rust/plangraph-cli/src/oversight/schedule.rs",
+        "docs/site-scripts-inventory.md",
+        "src/plangraph/spawner/stall_watchdog.py",
+        "tools/liveness_watchdog.py",
+        "rust/plangraph-cli/src/oversight/config.rs",
+        "rust/plangraph-cli/src/oversight/checks.toml",
+        "rust/plangraph-cli/src/oversight/timers.toml",
+        "rust/plangraph-cli/src/oversight/checks/mod.rs",
+        "rust/plangraph-cli/Cargo.toml",
+        "rust/worker-core/Cargo.toml",
+        "CONTRIBUTING.md",
+        "rust/worker-core/src/writer_docs_map_snapshot.rs",
+        "docs-map.d/7f921091a0b5afdf244d35542e7f970fa585ff6770653d2562ebf05f8c665f8a.map",
+        "docs-map.d/c79ae873b08ff9fa3168f0dfd8cb95fef982cf62ef521023edea06e02319d9fd.map",
+        "docs-map.d/f1aa24a602c8de692991b346a0aae1f653d7f1f1b10472739271085ffda92f4b.map",
+        "rust/Cargo.toml"
+      ],
+      "write_set": [
+        "rust/worker-core/src/lib.rs",
+        "rust/worker-core/src/watchdogs/mod.rs",
+        "rust/worker-core/src/watchdogs/ruled_review_leg.rs",
+        "rust/worker-core/src/bin/flow-watchdog.rs",
+        "rust/worker-core/src/bin/flow_watchdog_review/mod.rs",
+        "rust/worker-core/tests/flow_watchdog.rs",
+        "rust/plangraph-cli/src/oversight/mod.rs",
+        "rust/plangraph-cli/tests/watchdog_inventory.rs",
+        "rust/pg-policy/src/lib.rs",
+        "rust/pg-policy/src/watchdog_paths.rs",
+        "rust/pg-policy/tests/watchdog_paths.rs",
+        "docs/watchdog-migration.md",
+        "docs/flow-watchdog.md",
+        "capabilities.toml",
+        "changelog.d/watchdogs-inventory.md",
+        "docs/ci-gate.md",
+        "docs/host-tools.md",
+        "docs-map.d/13f97ffe8f2bbf3174930b40fb399094fc737364168d73a2c10569678b8d7f70.map",
+        "docs-map.d/280dc1b8c312de86158d8a04214f317319c448a6756b072e2b71d5d4bee12542.map",
+        "docs-map.d/e3836193ba5c0eab986fd44be370aafcefe59454977f178a44008dcbcd8d1bb6.map",
+        "docs-map.d/081a1bf465f8000141eee634f3c025f99ff6345c3b99bfec037e613133934214.map",
+        "docs-map.d/ec41d47f945fc267841f6c0bada11ed15159e3ae2925e85cfac2feb31e995d40.map"
+      ],
+      "exports": [
+        "plangraph oversight watchdogs",
+        "flow-watchdog",
+        "pg-policy"
+      ],
+      "forbid_paths": [
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check",
+        "git grep -q -F 'fn watchdog_inventory_lists_running_checks_and_telemetry(' -- rust/plangraph-cli/tests/watchdog_inventory.rs",
+        "git grep -q -F 'fn watchdog_guard_rejects_new_out_of_directory_condition(' -- rust/pg-policy/tests/watchdog_paths.rs",
+        "git grep -q -F 'fn ruled_review_leg_alerts_once_after_an_hour_of_reviews_elsewhere(' -- rust/worker-core/tests/flow_watchdog.rs"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test flow_watchdog && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test watchdog_inventory && cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test watchdog_paths",
+      "heldout_check": null,
+      "window_class": null,
+      "risk_tags": [
+        "live-step",
+        "public-contract"
+      ],
+      "estimate_tokens": 49000
+    }
+  }
+}
