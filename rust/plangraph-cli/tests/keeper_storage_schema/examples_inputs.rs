@@ -73,10 +73,12 @@ fn available() -> Option<Database> {
 
 fn connect(dsn: &str) -> Result<Client, postgres::Error> {
     let mut config: Config = dsn.parse()?;
-    config
+    let mut client = config
         .connect_timeout(Duration::from_secs(10))
-        .options("-c statement_timeout=10000")
-        .connect(NoTls)
+        .connect(NoTls)?;
+    // A statement, so that the startup options of the DSN stay in force.
+    client.batch_execute("SET statement_timeout = '10s'")?;
+    Ok(client)
 }
 
 /// A schema name no other run uses.
@@ -203,7 +205,8 @@ fn the_guard_drops_its_schema_passed_or_failed() {
             assert!(schema_exists(&server.dsn, &schema));
             assert!(!fails, "a run that fails");
         });
-        assert_eq!(run.is_err(), fails);
+        let ended = run.err().map(|panic| *panic.downcast::<&str>().unwrap());
+        assert_eq!(ended, fails.then_some("a run that fails"));
         assert!(!schema_exists(&server.dsn, &schema));
     }
 }
