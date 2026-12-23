@@ -447,3 +447,8 @@ hygiene pass and never walks the tree; see
 The worker library's `user_database` module reads home folders from the host's user
 database: a named user's for the shared Cargo cache path, and the publisher's own
 account's for the jail of its interface build.
+
+## Receipts of the message bus
+
+The worker library's `bus_receipt` module reads the receipt of a sent message for the
+oversight inbox and the replan of a writer round. It places nothing.
