@@ -103,7 +103,6 @@
         "rust/plangraph-cli/src/oversight/collect.rs",
         "rust/plangraph-cli/src/live_page/web.rs",
         "rust/plangraph-cli/src/live_page/web_tests.rs",
-        "deploy/systemd/plangraph-pull-requests.service",
         "ui/src/data/useData.ts",
         "ui/src/data/agents.ts",
         "ui/src/data/data.test.ts",
@@ -136,7 +135,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test host_load && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test build_record && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd sandbox_tests && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- oversight:: fast_checks::target host_sync::release::build live_page::web && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test oversight --test throughput --test deploy_manifest",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test host_load && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test build_record && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd sandbox_tests && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- oversight:: fast_checks::target host_sync::release::build live_page::web && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test oversight --test throughput --test deploy_manifest && npm --prefix ui ci --ignore-scripts && npm --prefix ui run typecheck && npm --prefix ui test",
       "heldout_check": null,
       "window_class": "256k",
       "risk_tags": [

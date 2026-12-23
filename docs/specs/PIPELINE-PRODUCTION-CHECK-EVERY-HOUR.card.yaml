@@ -54,6 +54,7 @@
         "deploy/systemd/pg-pipeline-check.service",
         "deploy/systemd/pg-pipeline-check.timer",
         "deploy/systemd/pg-pipeline-check-release@.service",
+        "deploy/systemd/pg-pipeline-build-proof.service",
         "rust/worker-core/src/admission/decide.rs",
         "rust/worker-core/src/admission/ledger.rs",
         "rust/plangraph-cli/src/feeder/runtime/placement_record.rs",

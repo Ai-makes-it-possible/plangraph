@@ -2,9 +2,9 @@
 
 - plan_source. `plangraph:HOST-LOAD-TELEMETRY`, plan A13 and the owner order of 2026-12-23 15:24 UTC. SHA-256 f4b7035d3b8aae3808caa5d25f058c22ce013ae5ca43b6c4c6603ffb49424d8d (item block of the spec brief).
 - base commit. bc0c7420cd99b5f9847ee1acc5cfccf467936f16
-- card SHA-256. df83ca58990263129fda68afcdfeedfff48c1b7f7f4ba5853fc8b535e743c5a4
-- tree SHA-256. 376783eae92279b2715e9c34714f45341b735b83568d212764e7362cc9f8deff
-- evidence_after_deploy. 24 h of build rows from tower-1, ws-build and dell-build equal in number to the builds of each computer's queue log; one alarm after a deliberate slow-down in a check clone.
+- card SHA-256. fe1f02494a41fe00396018f821b9c7d1805d00ccbc7598098d58971511c27ebc
+- tree SHA-256. 786ad25ef81c9ad3587ca6c1f5b5448f5d2361701b0457879f37b3b20c0b086b
+- evidence_after_deploy. 24 h of build rows from each of the three registered Linux writer computers equal in number to the builds of each computer's queue log; one alarm after a deliberate slow-down in a check clone.
 
 ## Dispatch prerequisites
 
@@ -34,10 +34,10 @@ New: decisions D1 to D9.
 - D2. Outermost recorder wins. It sets `PG_BUILD_ROW_HELD=1` and `PG_BUILD_WAIT_FILE` for its child. An inner recorder writes no row. A host's own cargo wrapper follows the same contract: outermost, it runs its real cargo through `build-record` with its queue wait; under `PG_BUILD_ROW_HELD` it writes no row and puts its queue wait in ms into the wait file. Editing those host scripts is a live step, not part of this change.
 - D3. Row: id, run (`PG_WRITER_RUN_ID`, else `PG_FAST_CHECK_RUN_ID`, else `none`), mode (`writer`, or `suite` set by `rust_build.rs::configure_suite`, or `release`), class (verb, profile and `-p` names, else `workspace`), start, end, compile_ms (to Cargo's `Finished` line, waits taken off), wait_ms (queue plus Cargo lock wait), incremental, cache hits and misses, repeated, exit status, ci. No other argument, path or environment value.
 - D4. Incremental is measured, not read from settings: `on` when the target's `incremental/` got a new entry during the build, `off` when workspace crates compiled and it got none, else `unknown`. `repeated` means the target already held a mark of a successful build of this class. Cache numbers are the compiler cache server's counter change; a reader treats them as unknown when another row of that computer overlaps.
-- D5. Rows travel with the current host sample: `pg-spawnd host-load --builds-since MS` adds at most 2000 rows, oldest first, the cache server counters, the number of running `rustc` processes and the number of builds still open. The Keeper's Python host-sample route is not used: `store_host_samples.py::validate` takes a fixed numeric set and Python is frozen (D-7207).
+- D5. Rows travel with the current host sample: `pg-spawnd host-load --builds-since MS` adds at most 2000 rows that ended at or after MS, oldest first, the cache server counters, the number of running `rustc` processes and the number of builds still open. The Keeper's Python host-sample route is not used: `store_host_samples.py::validate` takes a fixed numeric set and Python is frozen (D-7207).
 - D6. Alarms have one home, new check `builds.health` (keeper, 300 s), per computer over the last hour: `slow` (median compile_ms of successful repeated rows over 60 s, with the cause: incremental off, else low hit rate, else median wait over median compile, else the class with the most compile time); `waiting` (summed wait over summed compile); `incremental` (a `writer` row outside CI that is `off`; suite and release builds turn it off on purpose); `cache` (hit rate under the floor). The floor is the 10th percentile of the computer's hourly rates over its first 7 days of data, EXPERIMENT: no alarm before; keep if the second week gives under one alarm a day, else use the 5th. The `total > build` clause leaves `cargo.queue`.
-- D7. `Observation` gains `measured`: `At(time of the newest source record)`, `NotHere(reason)` or `Missing(reason)`. The field has no default, so the compiler finds every evaluator. `Missing` makes the pass blind and incomplete, and the runner already raises its `oversight.blind` finding for a blind check: that is the alarm. A sampled source (rows, counters, snapshots, registry) that is absent is `Missing`. The two event logs (push refusals, check-queue waits) are read as empty only while their state folder exists. Known silent cases to turn into `Missing`: `cargo_pool_telemetry.rs:67`, `checks/cargo_cache.rs:48` on a computer whose registry role takes writers, `checks/feeder_notice.rs:12`, `checks/writer_balance.rs:27`. `checks/run_priority.rs:16` and `:253` are `NotHere`. In `builds.health`, `rustc` seen in the hour with no row ended and no build open is `Missing`.
-- D8. Table: each `checks.toml` row gains `components` and optional `owner` (default the first of `to`). The fifteen component names are fixed in Rust. A component without a check, or a row without a reading, with a blind last pass or a reading older than three periods (at least 900 s) is red. New check `components.table` (keeper, 900 s) joins the keeper's readings with `oversight components --json --local` of each computer and warns once per check with no or an old reading.
+- D7. `Observation` gains `measured`: `At(time of the newest source record)`, `NotHere(reason)` or `Missing(reason)`. The field has no default, so the compiler finds every evaluator. `Missing` makes the pass blind and incomplete, and the runner already raises its `oversight.blind` finding for a blind check: that is the alarm. A sampled source (rows, counters, snapshots, registry) that is absent is `Missing`. The two event logs (push refusals, check-queue waits) are read as empty only while their state folder exists. Known silent cases to turn into `Missing`: `cargo_pool_telemetry.rs:67` and `checks/cargo_cache.rs:48`, both only on a computer whose registry role takes writers (elsewhere `NotHere`), `checks/feeder_notice.rs:12`, `checks/writer_balance.rs:27`. `checks/run_priority.rs:16` and `:253` are `NotHere`. In `builds.health`, `rustc` seen in the hour with no row ended and no build open is `Missing`.
+- D8. Table: each `checks.toml` row gains `components` and optional `owner` (default the first of `to`). The fifteen component names are fixed in Rust. A component without a check, or a row without a reading, with a blind last pass or a reading older than three periods (at least 900 s) is red. New check `components.table` (keeper, 900 s) joins the keeper's readings with `oversight components --json --local` of each computer, adds the last 24 h of medians and p90, writes `components.json` in the oversight state folder and warns once per check with no or an old reading. A computer is judged only on rows with a `period` over 0 whose `hosts` apply to its roles (`Check::applies`), and the table does not judge itself; so `oversight.blind` (period 0, never run by itself) raises none.
 - D9. An open finding without an ack, 3600 s after it opened, is listed for role `overseer` with `owner=<role of its check>`.
 
 `components` values: feeder (`feeder.*`, `hold.unowned`), spawner (`writer.early-end`, `run.priority`, `runs.failure-reasons`), reviews (`writer.review-hold`), placement (`alpha.intake`), builds (`cargo.queue`, `builds.health`), cache (`cargo.cache`, `builds.health`), sandbox and release sync (filled by PIPELINE-PRODUCTION-CHECK-EVERY-HOUR), Keeper (`keeper.*`), CI (`ci.*`, `integration.unproven`, `landing.ci-per-item`), merge queue (`pr.ready`), disk (`disk.*`), memory (`host.memory`), sessions (`session.*`, `bus.*`), quota (`quota.runway`).
@@ -46,7 +46,7 @@ New: decisions D1 to D9.
 
 - Rows: `<state>/build-rows/<day>.jsonl`, appended by the recorder, private, days older than 8 removed by it (7-day floor window plus one). `open/<id>` is held under a file lock while a build runs; an unlocked one is removed on read, so a killed build leaves nothing open. `cargo-pool-lock-waits.jsonl` is still read while an old wrapper appends to it.
 - The writer sandbox and a review seat get `build-rows/` as a writable root wherever they get a writable Cargo target (`native_writer_sandbox.rs:102`, `review_cargo.rs`). Rows are telemetry; no gate reads them as authority.
-- `throughput/builds.rs` owns tables `build_row` (key computer, id) and `host_load_sample` (key computer, time) in the landing database, 90 days kept (about 360,000 rows at 4,014 builds a day). The computer is the registry id the Keeper read from. The next cursor is the newest stored end less 10 minutes; a repeated row is ignored. A forced `host.load` writes nothing.
+- `throughput/builds.rs` owns tables `build_row` (key computer, id) and `host_load_sample` (key computer, time) in the landing database, 90 days kept (about 360,000 rows at 4,014 builds a day). The computer is the registry id the Keeper read from. The check keeps each computer's cursor in its data: after a full page (2000 rows) it is that page's last end, so the next pass moves on; after a shorter one it is the newest stored end less 10 minutes. A repeated row is ignored. A forced `host.load` writes nothing.
 - Release publication (`host_sync_release/build.rs::publish`) links `cargo` to `pg-spawnd` in the managed bin folder only when no `cargo` is there; an existing wrapper stays.
 
 ## Call paths
@@ -54,9 +54,9 @@ New: decisions D1 to D9.
 - E1. A `cargo` call through the applet or `pg-spawnd build-record`.
 - E2. In-process builds: fast-check step, release build (`host_sync_release/build.rs:64`), native writer turn and lints (`native_writer_host.rs:191`: rows folder writable, applet first on PATH).
 - E3. `plangraph oversight run --due` on the keeper computer: `host.load`, `builds.health`, `components.table` and every other check.
-- E4. `plangraph throughput report` (new key `builds`: count, median and p90 of compile and wait, hit rate, per computer and UTC hour, 7 days) and `plangraph oversight components --json [--local] [--out PATH]`, which reads local state only.
+- E4. `plangraph throughput report` (new key `builds`: count, median and p90 of compile and wait, hit rate, per computer and UTC hour, 7 days) and `plangraph oversight components --json [--local]`: with `--local` this computer's readings, else the stored `components.json`; neither measures or calls another computer.
 - E5. `plangraph oversight inbox`, local and collected.
-- E6. `plangraph live-page publish` copies `health.json` (`live_page/web.rs:255` list). `plangraph-pull-requests.service` writes it first with `ExecStartPost=-... oversight components --out ${PLANGRAPH_OUT}/health.json`. It holds the table rows and the last 24 h of medians and p90, already worded and flagged red; the Now page only lists them.
+- E6. `plangraph live-page publish` (`live_page/web.rs::data`, run by `plangraph-render.service` on the keeper computer) publishes the stored `components.json` as `health.json`: table rows, medians and p90, already worded and flagged red; the Now page only lists them. It needs no other unit or timer to run first. A table older than 45 minutes is published with every row red, an absent one as one red row.
 
 ## Reuse
 
@@ -79,7 +79,7 @@ One batch with PIPELINE-PRODUCTION-CHECK-EVERY-HOUR: H1 to H6 here, then S1 to S
 - X4. E2, changed. cargo target plangraph-cli::fast_checks::target::tests::a_fast_check_step_writes_one_suite_row. Asserts B1's suite row.
 - X5. E2, changed. cargo target plangraph-cli::host_sync::release::build::tests::a_release_build_writes_one_release_row. Asserts B1's release row and that an existing `cargo` is not replaced.
 - X6. E2, changed. cargo target pg-spawnd::native_writer_host::sandbox_tests::the_rows_folder_is_writable_and_cargo_is_recorded. Asserts B1's writer path.
-- X7. E3, changed. cargo target plangraph-cli::oversight::checks::host_load::tests::rows_reach_the_store_once_across_overlapping_reads. Asserts B2's stored rows.
+- X7. E3, changed. cargo target plangraph-cli::oversight::checks::host_load::tests::rows_reach_the_store_once_across_overlapping_reads. Asserts B2's stored rows, once each, and that after a full page of rows ending inside ten minutes the next pass gets the rows behind it.
 - X8. E4, changed. cargo target throughput::report_shows_median_and_p90_per_computer_and_hour. Asserts B2's history.
 - X9. E3, changed. cargo target plangraph-cli::oversight::checks::builds::tests::a_slow_median_raises_one_alarm_with_its_cause. Asserts B3's `slow`.
 - X10. E3, changed. cargo target plangraph-cli::oversight::checks::builds::tests::incremental_off_outside_ci_raises_one_and_suite_rows_none. Asserts B3's `incremental`.
@@ -89,9 +89,9 @@ One batch with PIPELINE-PRODUCTION-CHECK-EVERY-HOUR: H1 to H6 here, then S1 to S
 - X14. E3, changed. cargo target plangraph-cli::oversight::checks::builds::tests::a_missing_store_is_blind_and_a_healthy_hour_raises_none. Asserts B3's two ends.
 - X15. E3, changed. cargo target plangraph-cli::oversight::runner::tests::a_check_that_read_nothing_is_blind. Asserts B4's blind pass, which clears no finding.
 - X16. E3, changed. cargo target plangraph-cli::oversight::runner::tests::each_named_missing_source_is_blind. Asserts B4's cases of D7.
-- X17. E3, changed. cargo target plangraph-cli::oversight::checks::components::tests::every_component_has_a_row_and_none_or_old_is_red. Asserts B5's table.
-- X18. E4, changed. cargo target oversight::the_components_command_writes_the_health_file. Asserts B5's file.
-- X19. E6, changed. cargo target plangraph-cli::live_page::web::tests::health_json_is_published. Asserts B5's published file.
+- X17. E3, changed. cargo target plangraph-cli::oversight::checks::components::tests::every_component_has_a_row_and_none_or_old_is_red. Asserts B5's table, the stored `components.json`, and no alarm for `oversight.blind` or a check that does not apply to a computer.
+- X18. E4, changed. cargo target oversight::the_components_command_prints_local_readings_and_the_stored_table. Asserts B5's two outputs.
+- X19. E6, changed. cargo target plangraph-cli::live_page::web::tests::health_json_is_published_and_red_when_old. Asserts B5's published file with no other unit run, red when old or absent.
 - X20. E5, changed. cargo target plangraph-cli::oversight::inbox::tests::an_alarm_nobody_took_for_an_hour_reaches_the_overseer_with_its_owner. Asserts B6's listing.
 
 ## Non-goals
@@ -109,4 +109,4 @@ No Windows collector, security or Sysmon events, one-minute timer, paged host lo
 | B5 | E3 E4 E6 | Every component has a row with check, last reading, threshold and owner, red when absent or old, on the plan page. | X17 X18 X19 |
 | B6 | E5 | An alarm nobody took in 60 minutes is in the overseer's list with its owner. | X20 |
 
-The card's `check_cmd` and `npm --prefix ui run from-clean` pass. Live: `evidence_after_deploy`. Closing needs the proof lines of PIPELINE decision 11 (build and sandbox areas change here).
+The card's `check_cmd`, which runs `npm --prefix ui test`, and `npm --prefix ui run from-clean` pass. Live: `evidence_after_deploy`. Closing needs the proof lines of PIPELINE decision 11 (build and sandbox areas change here).

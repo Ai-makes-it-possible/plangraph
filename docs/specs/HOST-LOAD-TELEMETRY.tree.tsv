@@ -77,7 +77,6 @@ rust/plangraph-cli/tests/oversight.rs	write	yes	E4 X18	H5: command test (changed
 rust/plangraph-cli/src/oversight/collect.rs	write	yes	E3 E5 X17 X20	H5, H6: remote readings (changed)
 rust/plangraph-cli/src/live_page/web.rs	write	yes	E6 X19	H5: publish health.json (changed)
 rust/plangraph-cli/src/live_page/web_tests.rs	write	yes	E6 X19	H5: publish test (changed)
-deploy/systemd/plangraph-pull-requests.service	write	yes	E6	H5: write health.json (changed)
 ui/src/data/useData.ts	write	yes	E6	H5: read health.json (changed)
 ui/src/data/agents.ts	write	yes	E6	H5: health reader (changed)
 ui/src/data/data.test.ts	write	yes	E6	H5: reader test (changed)
