@@ -1,4 +1,5 @@
-//! The short-lived Rust spike placement record and the protected CLI entry points.
+//! The short-lived merge-queue placement record and the protected CLI entry points.
+mod hand_out;
 mod origin;
 mod refresh;
 #[cfg(test)]
@@ -6,6 +7,7 @@ mod refresh;
 mod tests;
 
 use crate::ci_watch::github::{Gh, Github};
+pub(super) use hand_out::select_jobs;
 use refresh::refresh;
 #[cfg(test)]
 use refresh::{PoolWriter, CANARY_JOB, WORKFLOW};
@@ -187,27 +189,32 @@ pub(super) fn publish() -> Result<i32, String> {
 pub(super) fn select(event_path: &Path) -> Result<i32, String> {
     let now = chrono::Utc::now().timestamp();
     let choice = selection(event_path, now);
-    let (label, reason) = choice.as_deref().map_or_else(
+    let (label, reason) = choice.as_ref().map_or_else(
         |reason| (HOSTED, *reason),
-        |label| (label, "admitted_runner_online"),
+        |(_, pool)| (pool.label.as_str(), "admitted_runner_online"),
     );
+    report(now, "rust-spike".into(), label, reason);
+    println!("{label}");
+    Ok(0)
+}
+
+/// Write the placement and its reason to the selector log; stdout carries only what the workflow reads.
+fn report(now: i64, job: Value, label: &str, reason: &str) {
     eprintln!(
         "{}",
         serde_json::json!({
             "item": ITEM, "at": now, "run_id": var("GITHUB_RUN_ID"),
-            "attempt": var("GITHUB_RUN_ATTEMPT"), "head": var("GITHUB_SHA"), "job": "rust-spike",
+            "attempt": var("GITHUB_RUN_ATTEMPT"), "head": var("GITHUB_SHA"), "job": job,
             "tier": if label == HOSTED { "hosted" } else { "self-hosted" }, "reason": reason,
         })
     );
     if reason == "no_admitted_runner_online" || reason == "stale_pool_record" {
         eprintln!("::warning title=Queue runner unavailable::{reason}");
     }
-    println!("{label}");
-    Ok(0)
 }
 
 /// Validate readback and event coordinates before doing an authenticated candidate lookup.
-fn selection(event_path: &Path, now: i64) -> Result<String, &'static str> {
+fn selection(event_path: &Path, now: i64) -> Result<(Gh, Pool), &'static str> {
     if var("CI_SELF_HOSTED") != "1" {
         return Err("master_switch_off");
     }
@@ -220,11 +227,11 @@ fn selection(event_path: &Path, now: i64) -> Result<String, &'static str> {
         return Err("missing_pool_record");
     }
     let pool = serde_json::from_str::<Pool>(&raw).map_err(|_| "malformed_pool_record")?;
-    let label = pool.placement(repo_id, now)?;
+    pool.placement(repo_id, now)?;
     let body = std::fs::read(event_path).map_err(|_| "missing_merge_group_event")?;
     let event: Value = serde_json::from_slice(&body).map_err(|_| "invalid_merge_group_event")?;
     origin::candidate(&mut api, repo_id, &event)?;
-    Ok(label.into())
+    Ok((api, pool))
 }
 
 /// Instantiate the GitHub adapter from the Actions repository context.

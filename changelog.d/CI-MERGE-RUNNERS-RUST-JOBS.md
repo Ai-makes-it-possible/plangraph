@@ -1,0 +1,1 @@
+- Merge-queue runs may place `rust` and the `rust-test` shards on the self-hosted pool, as `rust-spike` already does. `plangraph runner select-jobs` gives at most one job to each free runner; repeats and every doubt go to GitHub-hosted runners, and a pool run keeps its build and Cargo state to the run.

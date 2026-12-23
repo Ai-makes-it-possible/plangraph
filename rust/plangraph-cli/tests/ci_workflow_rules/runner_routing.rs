@@ -1,10 +1,12 @@
 use super::*;
 use std::fs;
 
+#[path = "queue_jobs.rs"]
+pub(super) mod queue_jobs;
+
 const SUPPORT: &str = ".github/workflows/ci-queue-support.yml";
 const TESTS: &str = ".github/workflows/tests.yml";
 const CANARY_RUNNER: &str = "${{ needs.resolve-canary.outputs.runner-label }}";
-pub(super) const SPIKE_RUNNER: &str = "${{ github.event_name == 'merge_group' && (needs.select.outputs.queue-linux-runner || 'ubuntu-24.04') || (vars.CI_SELF_HOSTED == '1' && vars.CI_LINUX_RUNNER_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.CI_LINUX_RUNNER_LABELS) || 'ubuntu-24.04') }}";
 
 /// A single protected dispatch may route a canary, independently of the required gate.
 #[test]
@@ -84,9 +86,8 @@ pub(super) fn assert_rust_runner_setup() {
         let legacy = format!(
             "vars.CI_SELF_HOSTED == '1' && vars.CI_LINUX_RUNNER_LABELS != '' && {FORK_GUARD}"
         );
-        if id == "rust-spike" {
-            assert_eq!(runner, SPIKE_RUNNER);
-            assert_eq!(gate, format!("${{{{ (github.event_name == 'merge_group' && needs.select.outputs.queue-linux-runner != '' && needs.select.outputs.queue-linux-runner != 'ubuntu-24.04' || github.event_name != 'merge_group' && {legacy}) && '1' || '0' }}}}"));
+        if let Some((want_runner, want_gate)) = queue_jobs::expected(id) {
+            assert_eq!((runner, gate), (&*want_runner, &*want_gate), "{id}");
         } else {
             assert_eq!(gate, format!("${{{{ ({legacy}) && '1' || '0' }}}}"));
         }
@@ -212,8 +213,8 @@ fn allowed_runner(path: &str, job: &str, runner: &Value, hosted: &Regex) -> bool
     if path == SUPPORT && job == "runner-canary" {
         return runner == CANARY_RUNNER;
     }
-    if path == TESTS && job == "rust-spike" {
-        return runner == SPIKE_RUNNER;
+    if let Some((want, _)) = queue_jobs::expected(job).filter(|_| path == TESTS) {
+        return *runner == json!(want);
     }
     let generic = ["self-hosted", "linux", "windows", "x64"];
     if let Some(labels) = runner.as_array() {
@@ -298,12 +299,11 @@ fn queue_runner_expression_exceptions_are_exact_and_local() {
         &json!(CANARY_RUNNER),
         &hosted
     ));
-    assert!(allowed_runner(
-        TESTS,
-        "rust-spike",
-        &json!(SPIKE_RUNNER),
-        &hosted
-    ));
+    let queued =
+        ["rust", "rust-test", "rust-spike"].map(|job| (job, queue_jobs::expected(job).unwrap().0));
+    for (job, expression) in &queued {
+        assert!(allowed_runner(TESTS, job, &json!(expression), &hosted));
+    }
     for invalid in [
         json!("${{ inputs.slot }}"),
         json!("ubuntu-24.04"),
@@ -312,10 +312,14 @@ fn queue_runner_expression_exceptions_are_exact_and_local() {
     ] {
         assert!(!allowed_runner(SUPPORT, "runner-canary", &invalid, &hosted));
     }
-    for (allowed, original, expr) in [
-        (SUPPORT, "runner-canary", CANARY_RUNNER),
-        (TESTS, "rust-spike", SPIKE_RUNNER),
-    ] {
+    for (allowed, original, expr) in [(SUPPORT, "runner-canary", CANARY_RUNNER)]
+        .into_iter()
+        .chain(
+            queued
+                .iter()
+                .map(|(job, expr)| (TESTS, *job, expr.as_str())),
+        )
+    {
         assert!(!allowed_runner(allowed, "unrelated", &json!(expr), &hosted));
         assert!(!allowed_runner(
             ".github/workflows/other.yml",
@@ -345,19 +349,30 @@ fn queue_policy_cli_emits_hosted_fallback() {
         ("1", "merge_group", &offline, "no_admitted_runner_online"),
         ("1", "merge_group", &expired, "stale_pool_record"),
     ] {
-        let output = Command::new(env!("CARGO_BIN_EXE_plangraph"))
-            .args(["runner", "select-pool", "unused-event.json"])
-            .env("CI_SELF_HOSTED", enabled)
-            .env("GITHUB_EVENT_NAME", event)
-            .env("GITHUB_REPOSITORY", "fixture/project")
-            .env("GITHUB_REPOSITORY_ID", "123")
-            .env("CI_QUEUE_LINUX_POOL", record.to_string())
-            .output()
-            .unwrap();
-        assert!(output.status.success());
-        assert_eq!(output.stdout, b"ubuntu-24.04\n");
-        assert!(String::from_utf8_lossy(&output.stderr).contains(reason));
+        for command in ["select-pool", "select-jobs"] {
+            let output = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+                .args(["runner", command, "unused-event.json"])
+                .env("CI_SELF_HOSTED", enabled)
+                .env("GITHUB_EVENT_NAME", event)
+                .env("GITHUB_REPOSITORY", "fixture/project")
+                .env("GITHUB_REPOSITORY_ID", "123")
+                .env("GITHUB_RUN_ID", "5")
+                .env("GITHUB_RUN_ATTEMPT", "1")
+                .env("CI_QUEUE_RUST", "true")
+                .env("CI_QUEUE_LINUX_POOL", record.to_string())
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{command}: {output:?}");
+            assert_eq!(output.stdout, b"ubuntu-24.04\n");
+            assert!(String::from_utf8_lossy(&output.stderr).contains(reason));
+        }
     }
+    // A program that does not know a subcommand exits 2; the workflow reads that as an older base.
+    let unknown = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        .args(["runner", "select-nothing", "unused-event.json"])
+        .output()
+        .unwrap();
+    assert_eq!(unknown.status.code(), Some(2));
 }
 
 /// Match the workflow glob and recursively scan every Python test, including nested fixtures.

@@ -2,6 +2,9 @@ use super::*;
 use serde_json::json;
 use std::collections::HashMap;
 
+#[path = "queue/hand_out_tests.rs"]
+mod hand_out_cases;
+
 const LABEL: &str = "plangraph-linux-dell";
 const POOL: &str = "plangraph-queue-pool-test";
 const COMMIT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -68,6 +71,7 @@ struct Fake {
     reads: HashMap<String, Value>,
     runners: Vec<Value>,
     jobs: Vec<Value>,
+    lists: HashMap<String, Vec<Value>>,
 }
 
 impl Github for Fake {
@@ -83,7 +87,11 @@ impl Github for Fake {
         match (path, field) {
             ("actions/runners?per_page=100", Some("runners")) => Ok(self.runners.clone()),
             ("actions/runs/11/attempts/2/jobs?per_page=100", Some("jobs")) => Ok(self.jobs.clone()),
-            _ => Err(format!("unexpected page {path}")),
+            _ => self
+                .lists
+                .get(path)
+                .cloned()
+                .ok_or_else(|| format!("unexpected page {path}")),
         }
     }
     /// Pool policy uses the complete inventory.

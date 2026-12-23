@@ -63,7 +63,34 @@ On protected `main`, dispatch `ci-queue-support.yml` with `operation=canary` and
 
 The `ci-queue-runner-admin` Actions environment must allow deployments from the `main` branch only. It contains the repository-scoped `CI_QUEUE_RUNNER_ADMIN_TOKEN` with Actions read, Administration write and Variables write permissions. The hosted refresh job runs `plangraph runner refresh-pool` every ten minutes and on `operation=refresh`. It joins the pinned successful canary attempt and job to the current runner's ID and label, then assigns `CI_QUEUE_POOL_LABEL` (a configurable scalar beginning `plangraph-queue-`). It revokes that label from ineligible registrations and writes the resulting IDs, canary job IDs, online flags and 15-minute validity window to `CI_QUEUE_LINUX_POOL`. A missing or offline qualified enrollment fails the supplemental refresh after publishing the updated pool state. Subscribe to failures for this workflow as the offline-runner alarm.
 
-Enable `CI_SELF_HOSTED=1` after the first refresh. Clear the stale `CI_LINUX_RUNNER_LABELS` setting before enabling the pilot so legacy Linux jobs stay hosted. Only the merge-group Rust replay job uses the pool. The comparison-base command `plangraph runner select-pool EVENT_FILE` resolves placement from the record and the exact same-repository candidate. Unverified queue membership, expired or invalid records, and an unavailable pool select `ubuntu-24.04`. GitHub's attempt jobs endpoint records which runner executed the job, when it was created and when it started and finished. Join those timestamps with the placement reason in the hosted selector log. If a runner vanishes after scheduling, revoke its eligibility and retry through the merge queue with a new selection.
+Enable `CI_SELF_HOSTED=1` after the first refresh. Clear the stale `CI_LINUX_RUNNER_LABELS` setting before enabling the pilot so legacy Linux jobs stay hosted. The comparison-base program resolves placement from the record and the exact same-repository candidate. Unverified queue membership, expired or invalid records, and an unavailable pool select `ubuntu-24.04`. GitHub's attempt jobs endpoint records which runner executed the job, when it was created and when it started and finished. Join those timestamps with the placement reason in the hosted selector log. If a runner vanishes after scheduling, its job fails; revoke its eligibility and retry through the merge queue with a new selection.
+
+### Which jobs use the pool
+
+Only merge-group runs use it, and only the jobs `rust`, `rust-test` (each shard) and `rust-spike`. Their `runs-on` expressions ask for the event, so no output or variable leads a pull request, a push or a dispatch of these jobs to a `plangraph-queue-*` label.
+
+After the suite selection the job `select` runs the comparison base's `plangraph runner select-jobs EVENT_FILE`. It counts the online runners of the record, subtracts the unfinished jobs of other runs that ask for the pool label or sit on an enrolled runner, and gives the rest to the jobs this run starts: `rust`, then the test shards in order, then `rust-spike`. It prints `LABEL job job ...` or `ubuntu-24.04`. A missing, stale or malformed record, a failed or partial read and a job of unknown shape give every job to GitHub. A comparison base without this command exits 2; then `runner select-pool` places `rust-spike` alone.
+
+The hand-out is not a reservation. A test shard of another run appears in the API only after that run's `rust` job ends, and two runs can count at the same moment; the later job waits for the runner. A run attempt above 1 uses no pool runner, so a repeat of failed jobs goes to GitHub. A runner that disappears fails its job; nothing retries it inside the run. The record holds at most two runners: a third needs that limit raised first.
+
+The archive built by `rust` can run on another computer than the one that built it. The archive namespace therefore gives the checkout, the build folder and the Rust toolchain one path everywhere. The runner also needs what the steps do not install on a self-hosted machine:
+
+- bubblewrap with unprivileged user namespaces (the archive step fails without it; it is not in the default `apt_packages`);
+- the glibc version of `ubuntu-24.04`, because archived binaries move between the runner and hosted shards in both directions;
+- Python 3.14 in the tool cache before the first test shard goes there, because the seeded `Python` folder is read-only and the first shard sets that version up.
+
+### What a pool run leaves on the computer
+
+The build folder, `CARGO_HOME` (registry and git sources), the pip cache and pip's user packages lie in folders of the run under `RUNNER_TEMP`, which the Actions runner empties between jobs. The run restores and saves no Actions cache, uses no compiler cache, and downloads and verifies cargo-nextest again.
+
+The following stays on the computer. Job code runs as the runner's account and can write it, so a later run can read what an earlier one left there:
+
+- the checkout's `.git` folder: `actions/checkout` cleans the work tree, not the hooks or the configuration;
+- the toolchains in `~/.rustup` and the programs in `~/.cargo/bin`;
+- the Actions work folder with its downloaded actions, and the account's `~/hostedtoolcache` (the Python seed it links is root-owned and read-only);
+- every other file of the home folder, including `~/.cargo/config.toml`, which Cargo still reads as a parent folder of the checkout.
+
+Of this workflow's three pool jobs only merge-group runs ask for the pool label, but a label is no access control: any workflow that names it can reach the runner. An account or machine that is new for every job would remove this remainder.
 
 ## Config keys
 

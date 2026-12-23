@@ -228,3 +228,107 @@ fn windows_spawner_tests_prepare_pytest_and_a_staged_policy() {
 fn self_hosted_rust_jobs_use_local_target_and_skip_cache() {
     super::runner_routing::assert_rust_runner_setup();
 }
+
+const PLACEMENT: &str = "pg-placement-rules";
+
+/// The shared job, the fallback build, the staging and the action's check handle one set of binaries, and the
+/// placement helper lands where the Python fixture looks before it starts its own build.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_fleet_helper_hands_every_built_binary_to_its_users() {
+    use pg_worker_core::executable_test_support::write_ready_script;
+    let workflow = workflow();
+    let action = load(".github/actions/fleet-helper/action.yml");
+    let step = |owner: &Value, name: &str| {
+        let found = super::step_named(owner, name).unwrap_or_else(|| panic!("{name}"));
+        let script = found["run"].as_str().or(found["with"]["command"].as_str());
+        script.unwrap().to_owned()
+    };
+    let binaries = |command: String| {
+        let named = Regex::new(r"--bin (\S+)").unwrap();
+        let found = named.captures_iter(&command).map(|c| c[1].to_owned());
+        found.collect::<std::collections::BTreeSet<_>>()
+    };
+    let shared = &workflow["jobs"]["helper"];
+    let built = binaries(step(shared, "Build Rust CLIs for Python integration tests"));
+    assert_eq!(
+        built,
+        binaries(step(&action["runs"], "Build fleet projection helper"))
+    );
+    assert!(built.contains(PLACEMENT), "{built:?}");
+
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let release = dir.join("target/release");
+    std::fs::create_dir_all(&release).unwrap();
+    for name in &built {
+        write_ready_script(&release, name, "#!/bin/sh\nexit 0\n");
+    }
+    std::fs::write(release.join("libpg_spawnd.so"), "routing library").unwrap();
+    let run = |script: &str, env: &[(&str, &std::path::Path)]| {
+        let out = Command::new("bash")
+            .args(["-c", script])
+            .current_dir(root())
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("RUNNER_TEMP", dir)
+            .env("GITHUB_PATH", dir.join("path"))
+            .env("GITHUB_ENV", dir.join("env"))
+            .envs(env.iter().copied())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+    run(
+        &step(shared, "Stage the helper with its tree id"),
+        &[("CARGO_TARGET_DIR", &dir.join("target"))],
+    );
+
+    let take = step(&action["runs"], "Take the shared helper");
+    let taken = |name: &str| {
+        let output = dir.join(name);
+        run(&take, &[("GITHUB_OUTPUT", &output)]);
+        std::fs::read_to_string(output).unwrap_or_default()
+    };
+    assert_eq!(taken("complete"), "ready=true\n");
+
+    // The fixture compares the helper's time with every Rust source of the checkout.
+    let source = dir.join("source.rs");
+    std::fs::write(&source, "").unwrap();
+    let staged = dir.join("fleet-helper");
+    let expose = step(&action["runs"], "Expose the fleet helper");
+    let configured = dir.join("configured target");
+    let checkout = dir.join("checkout/rust/target");
+    let fallback = dir.join("fallback");
+    std::fs::create_dir(&fallback).unwrap();
+    for ready in ["true", ""] {
+        for (target, variable, value) in [
+            (&configured, "CARGO_TARGET_DIR", &configured),
+            (&checkout, "GITHUB_WORKSPACE", &dir.join("checkout")),
+        ] {
+            let release = target.join("release");
+            std::fs::create_dir_all(&release).unwrap();
+            for name in &built {
+                write_ready_script(&release, name, "#!/bin/sh\nexit 0\n");
+            }
+            std::fs::write(release.join("libpg_spawnd.so"), "routing library").unwrap();
+            let ready = std::path::Path::new(ready);
+            run(
+                &expose,
+                &[("SHARED_HELPER_READY", ready), (variable, value)],
+            );
+            let exposed = target.join("debug").join(PLACEMENT);
+            let written = |path: &std::path::Path| path.metadata().unwrap().modified().unwrap();
+            assert!(written(&exposed) >= written(&source), "{exposed:?}");
+            let runs = Command::new(&exposed).status().unwrap();
+            assert!(runs.success());
+            std::fs::remove_file(exposed).unwrap();
+        }
+    }
+    std::fs::remove_file(staged.join(PLACEMENT)).unwrap();
+    assert_eq!(taken("incomplete"), "");
+
+    let fixture = std::fs::read_to_string(root().join("tests/test_keeper_placement_bridge.py"));
+    let lookup = format!("built_rust_binary('{PLACEMENT}', cargo_cwd=root / 'rust')");
+    assert!(fixture.unwrap().contains(&lookup), "{lookup}");
+}

@@ -97,7 +97,7 @@ fn python_fixtures_use_the_staged_checkout_cli() {
     let temp = tempfile::tempdir().unwrap();
     let staged = temp.path().join("fleet-helper");
     std::fs::create_dir(&staged).unwrap();
-    for name in ["plangraph", "pg-spawnd", "pg-policy"] {
+    for name in ["plangraph", "pg-spawnd", "pg-policy", "pg-placement-rules"] {
         pg_worker_core::executable_test_support::write_private_executable(
             staged.join(name),
             "#!/bin/sh\nexit 0\n",
@@ -109,6 +109,7 @@ fn python_fixtures_use_the_staged_checkout_cli() {
         .args(["-c", &expose.expect("fleet helper expose step")])
         .env("SHARED_HELPER_READY", "true")
         .env("RUNNER_TEMP", temp.path())
+        .env("CARGO_TARGET_DIR", temp.path().join("target"))
         .env("GITHUB_ENV", &env_file)
         .env("GITHUB_PATH", temp.path().join("path"))
         .output()
@@ -271,6 +272,7 @@ fn shared_python_helper_stages_the_configured_cargo_artifact() {
             "pg-policy",
             b"changelog and docs policy artifact".as_slice(),
         ),
+        ("pg-placement-rules", b"placement rules artifact".as_slice()),
         ("libpg_spawnd.so", b"routing library artifact".as_slice()),
     ];
     for (binary, contents) in artifacts {
