@@ -1,11 +1,6 @@
-/* PlanUI.Sidebar — UI-PLAN §9 (T2): Needs You, Decisions & Q&A, Answers,
- * Settings, mounted into page_template.html's shell markup. Contract (§2): reads
- * ONLY `vm` (PlanUI.buildViewModel) and `ui` (PlanUI.Store) — never the raw
- * snapshot. `ui.query` filters every table through PlanUI.Query.match on
- * Item-shaped views (§7); sort state is ephemeral and local; all DOM is built
- * with createElement/textContent (no innerHTML with data). A9: `vm.needsYou`
- * (= operator-open + open-question) / questions / decisions / answers are the
- * counts; a snapshot without them says "No data in this snapshot" (§9 tail). */
+/* Build sidebar content from the view model and store. The shared query grammar
+ * filters item-shaped rows, sort state is local, and DOM content uses textContent.
+ * Counts come from the model's needs, questions, decisions and answers. */
 (function (global) {
   "use strict";
 
@@ -56,14 +51,6 @@
     };
   }
 
-  /* Item-shaped view of a decision (§9: id · title · project · date · items). */
-  function shapeD(d) {                       // §9: id · title · project · date · items
-    var s = shapeQ({ id: d.id, text: d.title, project: d.project });
-    s.kind = "decision"; s.key = d.id;
-    s.title = d.title || d.id; s.deps = d.items || [];
-    return s;
-  }
-
   /* needsYou mixes Item records with question objects (page_model). */
   function shaped(entry) { return entry.text !== undefined ? shapeQ(entry) : entry; }
 
@@ -90,9 +77,6 @@
     for (var i = 0; i < ps.length; i++) if (ps[i].name === name) return ps[i].color;
     return "var(--muted)";
   }
-
-  /* The sortable table, keylink, and Needs/Q&A/Answers renderers live in
-   * page_side_tables.js (PlanUI.SideTables) — shared base below. */
 
   /* ---- Projects: project > phase > task tree (filter + navigation) -------- */
   var ROLE = {                                   // same glyph set everywhere
@@ -155,11 +139,12 @@
     var pct = ph.total ? Math.round(100 * ph.done / ph.total) : 0;
     b.style.setProperty("--pct", pct + "%");
     b.appendChild(rowHead(open, true));
-    b.appendChild(el("span", "pt-title", ph.name));
+    var label = ph.name || "No phase";
+    b.appendChild(el("span", "pt-title", label));
     b.appendChild(el("span", "pt-count", ph.done + "/" + ph.total));
     b.addEventListener("click", function () { expanded[id] = !expanded[id]; renderProjects(); });
     row.appendChild(b);
-    row.appendChild(eyeBtn("phase", ph.name, "phase " + ph.name));
+    row.appendChild(eyeBtn("phase", ph.name, "phase " + label));
     li.appendChild(row);
     if (open) {
       var ul = el("ul", "pt-list"); ul.setAttribute("role", "group");
@@ -392,8 +377,7 @@
     });
   }
 
-  /* Shared base for page_side_tables.js (PlanUI.SideTables): helpers plus live
-   * accessors — UI/VM are set on mount, sortState/qaStatus mutate in place. */
+  /* Share live view state with page_side_tables.js. */
   PlanUI._sideBase = {
     $: $, el: el, clear: clear, join: join,
     qEff: qEff, shapeQ: shapeQ, shaped: shaped, pass: pass,

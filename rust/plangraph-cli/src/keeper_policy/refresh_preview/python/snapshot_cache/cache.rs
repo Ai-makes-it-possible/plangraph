@@ -6,8 +6,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Event number, event hash and the deployment rows, which can change without an event.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub(in crate::keeper_policy) struct Head(pub u64, pub Option<String>);
+pub(in crate::keeper_policy) struct Head(pub u64, pub Option<String>, pub Option<String>);
 
 pub(in crate::keeper_policy) struct Generation {
     pub head: Head,
@@ -71,7 +72,7 @@ impl Cache {
             if head.0 < observed.0 {
                 return Admission::Stale;
             }
-            if head.0 == observed.0 && head != observed {
+            if head.0 == observed.0 && head.1 != observed.1 {
                 return Admission::Lineage;
             }
         }

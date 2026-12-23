@@ -145,6 +145,9 @@ documentation = "docs/spawner-ps.md#b16-bundle-replay"
 ["plangraph keeper-policy batch-deploy-snapshot"]
 documentation = "docs/keeper-operations.md#merge-refresh-readback"
 
+["plangraph keeper-policy deploy-part-hosts"]
+documentation = "docs/keeper-operations.md#merge-refresh-readback"
+
 ["plangraph keeper-policy batch-lane-ancestry"]
 documentation = "docs/keeper-operations.md#merge-refresh-readback"
 
@@ -492,3 +495,33 @@ documentation = "docs/contract/keeper-contract-v1-routes.md#get-v1snapshot"
 
 ["plangraph landing report --telemetry"]
 documentation = "docs/landing-train.md#ready-to-green-telemetry-replay"
+
+["plangraph merge-close --undeployed"]
+documentation = "docs/keeper-operations.md#named-merge-close-and-deployment-duties"
+
+["plangraph keeper-restart --deployment-state"]
+documentation = "docs/keeper-postgres.md#native-deployment-schema"
+
+["pg-page-check --page"]
+documentation = "docs/TESTING.md#plan-page-viewport-check"
+
+["plangraph live-page follow"]
+documentation = "deploy/README.md#live-page"
+
+["plangraph live-page export"]
+documentation = "deploy/README.md#live-page"
+
+["plangraph live-page check"]
+documentation = "deploy/README.md#live-page"
+
+["plangraph setup apply --component plangraph-render"]
+documentation = "deploy/README.md#live-page"
+
+["plangraph setup check --component plangraph-render"]
+documentation = "deploy/README.md#live-page"
+
+["plangraph live-page alert"]
+documentation = "docs/fleet-sync.md#production-checkout-guard-and-audit"
+
+["plangraph live-page publish --page"]
+documentation = "deploy/README.md#local-graph-libraries"

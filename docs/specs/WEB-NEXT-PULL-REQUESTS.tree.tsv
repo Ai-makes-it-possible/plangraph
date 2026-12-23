@@ -1,0 +1,8 @@
+path	disposition	required	row IDs	label
+changelog.d/WEB-NEXT-PULL-REQUESTS.md	write	yes	E1	new (1 lines)
+ui/src/App.tsx	write	yes	E1	changed (99 lines)
+ui/src/model/pulls.test.ts	write	yes	E1	new (49 lines)
+ui/src/model/pulls.ts	write	yes	E1	new (39 lines)
+ui/src/pages/PullsPage.tsx	write	yes	E1	new (111 lines)
+ui/tests/pulls.spec.ts	write	yes	E1	new (65 lines)
+ui/src/data/pulls.ts	read	yes	E1	base reference

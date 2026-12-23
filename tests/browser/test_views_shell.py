@@ -154,7 +154,7 @@ def test_v_all_4(page, site, size):
     assert _view(page) == "table", "view after reload: %r" % _view(page)
     assert _h2(page) == SEL_KEY, "details h2 after reload: %r" % _h2(page)
 
-@pytest.mark.parametrize("size", _sizes("UI-URL-HISTORY"), indirect=True)
+@pytest.mark.parametrize('size', _sizes(), indirect=True)
 def test_v_all_5(page, site, size):
     """V-ALL-5: selecting creates a history entry (back must restore state)."""
     _goto(page, site)
@@ -164,9 +164,7 @@ def test_v_all_5(page, site, size):
     len1 = page.evaluate("() => history.length")
     assert len1 >= len0 + 2, "history entries %d -> %d for 2 selections" % (len0, len1)
 
-@pytest.mark.parametrize("size", [pytest.param(SIZES["phone"], id="phone",
-    marks=pytest.mark.xfail(strict=True, raises=AssertionError,
-                            reason="plangraph:UI-NARROW-LAYOUT"))], indirect=True)
+@pytest.mark.parametrize('size', [pytest.param(SIZES['phone'], id='phone')], indirect=True)
 def test_v_all_6(page, site, size):
     """V-ALL-6: touch targets >= 40 px at 390 px wide, no horizontal overflow."""
     _goto(page, site)
@@ -231,7 +229,7 @@ def test_v_shell_1(page, site, size):
     assert head is None or code != str(head)[:len(code)], \
         "code sha %r is the keeper head hash %r, not the renderer git sha" % (code, head)
 
-@pytest.mark.parametrize("size", _sizes("UI-NARROW-LAYOUT"), indirect=True)
+@pytest.mark.parametrize('size', _sizes(), indirect=True)
 def test_v_shell_2(page, site, size):
     """V-SHELL-2: the header stays constant across pages (no reflow)."""
     _goto(page, site)
@@ -301,7 +299,7 @@ def test_v_shell_4(page, site, size):
         "stamp-stale does not turn the stamp amber: stale colour %s, colour "
         "without the class %s (stamp %r)" % (colour, fresh, stamp))
 
-@pytest.mark.parametrize("size", _sizes({"tablet": "UI-NARROW-LAYOUT"}), indirect=True)
+@pytest.mark.parametrize('size', _sizes(), indirect=True)
 def test_v_side_1(page, site, size):
     """V-SIDE-1: below 1200 px the sidebar starts closed; no scrim steals clicks."""
     w, _h = size
@@ -319,7 +317,7 @@ def test_v_side_1(page, site, size):
     assert not scrim, "scrim visible at load, stealing the first click"
     assert hit == "cy", "canvas centre click would hit %r, not the graph" % hit
 
-@pytest.mark.parametrize("size", _sizes({"tablet": "UI-NARROW-LAYOUT"}), indirect=True)
+@pytest.mark.parametrize('size', _sizes(), indirect=True)
 def test_v_side_2(page, site, size):
     """V-SIDE-2: opening the details panel never collapses or hides the tree."""
     if size == SIZES["phone"]:
@@ -358,17 +356,9 @@ def _harbor_nodes(page):
         " return cy.nodes().map(n => n.id()).filter(i => i.indexOf('harbor') >= 0); }")
 
 
-@pytest.mark.parametrize("size", _sizes("UI-URL-HISTORY"), indirect=True)
+@pytest.mark.parametrize('size', _sizes(), indirect=True)
 def test_v_side_4(page, site, size):
-    """V-SIDE-4: eye state survives reload and the tree agrees with the graph.
-
-    The graph opens on the collapsed project overview, so ``p:harbor`` does not
-    exist until harbor is expanded: the toggle is asserted on a node that was
-    actually drawn, and its disappearance is checked against the nodes that were
-    there before (an empty lookup would pass with a broken eye)."""
     _goto(page, site)
-    probes.click_node(page, "pc:harbor")          # draw harbor, then toggle its eye
-    probes.wait_layout_idle(page)
     drawn = _harbor_nodes(page)
     assert "p:harbor" in drawn, \
         "harbor never expanded, there is nothing to toggle: %r" % sorted(drawn)

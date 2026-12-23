@@ -194,7 +194,8 @@ fn resolve<'py>(
     let publication = server.attr("snapshot_publication")?;
     let conn = store.attr("conn")?;
     let anchor = py.module("plangraph.keeper.anchor")?;
-    let head: Head = Exception::call(&anchor.attr("_head")?, &[&conn], &[])?.decode_json()?;
+    let (seq, hash) = Exception::call(&anchor.attr("_head")?, &[&conn], &[])?.decode_json()?;
+    let head = Head(seq, hash, super::deployment::mark(py, store)?);
     if cache.regressed(&head, costs.reader_start) {
         close()?;
         server.method("fail", &[&py.text("snapshot committed head regressed")?])?;

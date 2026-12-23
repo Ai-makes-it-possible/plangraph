@@ -10,9 +10,12 @@ use std::{
 
 /// Resolve the explicit interpreter while preserving symlinks that identify a venv.
 pub(super) fn interpreter(options: &Options) -> Result<PathBuf> {
-    let choice = options
-        .python
-        .clone()
+    executable(options.python.clone())
+}
+
+/// Resolve an explicit Python path or the configured Keeper default.
+pub(super) fn executable(choice: Option<PathBuf>) -> Result<PathBuf> {
+    let choice = choice
         .or_else(|| std::env::var_os("PG_KEEPER_PYTHON").map(PathBuf::from))
         .unwrap_or_else(|| PathBuf::from("/usr/bin/python3"));
     if choice.components().count() > 1 {
@@ -23,6 +26,13 @@ pub(super) fn interpreter(options: &Options) -> Result<PathBuf> {
         .map(|directory| directory.join(&choice))
         .find(|path| path.is_file())
         .ok_or_else(|| "cannot locate the selected Keeper Python executable on PATH".into())
+}
+
+/// Initialize the matching shared runtime and verify the configured environment.
+pub(super) fn load(executable: &Path) -> Result<Python> {
+    let py = Python::new(&shared_library(executable)?, executable)?;
+    validate_prefix(&py, &py.module("sys")?, executable)?;
+    Ok(py)
 }
 
 /// A venv executable must load its own site-packages even if the executable is a symlink.

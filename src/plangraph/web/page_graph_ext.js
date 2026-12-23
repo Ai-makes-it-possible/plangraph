@@ -204,10 +204,11 @@
       { selector: "node.project-compound", style: { "font-size": 20, "font-weight": "bold", "border-width": 2, "border-color": function (ele) { return ele.data("color") || bdr; }, "text-wrap": "wrap" } },
       { selector: "node.phase-compound", style: { "font-size": 16, "font-weight": "normal", "border-width": 1.5, "border-color": function (ele) { var c = ele.data("color"); return c ? PlanUI.colorTint(c, -0.25) : bdr; }, "text-wrap": "wrap" } },
       { selector: "node.phase-collapsed, node.project-collapsed", style: { shape: "round-rectangle", width: 300, height: 72, label: function (ele) { return PlanUI.wrapLabel(ele.data("label"), 272, PlanUI.measurer(ele)); }, "text-wrap": "wrap", "text-max-width": 10000, "border-width": 2, "border-color": bdr, "text-valign": "center", "text-halign": "center", "background-fill": "linear-gradient", "background-gradient-direction": "to-right", "background-gradient-stop-colors": function (el) { var c = el.data("color") || "#2f6f4f"; return c + " " + c + " " + panel + " " + panel; }, "background-gradient-stop-positions": function (el) { var tot = el.data("total") || 0, d = el.data("done") || 0; var pct = tot > 0 ? Math.round((d / tot) * 100) : 0; return "0% " + pct + "% " + pct + "% 100%"; } } },
-      { selector: "node.project-collapsed", style: { "font-size": 24, "font-weight": "bold" } },
+      { selector: "node.project-collapsed", style: { "font-size": 18, "font-weight": "bold", "line-height": 1.1, "text-max-width": 272 } },
       { selector: "node.phase-collapsed", style: { "font-size": 20, "font-weight": "normal" } },
-      { selector: "node:selected", style: { "border-width": 4, "border-color": acc } },
-      { selector: "edge", style: { "curve-style": "taxi", "taxi-direction": "rightward", "taxi-turn": "50%", width: 2, "target-arrow-shape": "triangle", "arrow-scale": 1.2, "line-color": bdr, "target-arrow-color": bdr, label: "data(label)", "font-size": 11, color: mut, "text-rotation": "autorotate", "text-background-opacity": 0.8, "text-background-color": cv("--bg") || "#ffffff", "text-background-padding": 2 } },
+      // Preserve compound bounds when a child is selected.
+      { selector: "node:selected", style: { "border-color": acc, "background-blacken": -0.12 } },
+      { selector: "edge", style: { events: "no", "curve-style": "taxi", "taxi-direction": "rightward", "taxi-turn": "50%", width: 2, "target-arrow-shape": "triangle", "arrow-scale": 1.2, "line-color": bdr, "target-arrow-color": bdr, label: "data(label)", "font-size": 11, color: mut, "text-rotation": "autorotate", "text-background-opacity": 0.8, "text-background-color": cv("--bg") || "#ffffff", "text-background-padding": 2 } },
       { selector: "edge[width]", style: { width: "data(width)" } },
       { selector: "edge.critical-edge", style: { "line-color": crit, "target-arrow-color": crit, width: 4 } },
       { selector: ".dim", style: { opacity: 0.15 } }

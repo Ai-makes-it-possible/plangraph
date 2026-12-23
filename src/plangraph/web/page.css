@@ -102,8 +102,6 @@ body {
 }
 .tabs button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-.toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
-
 /* ---- panels -------------------------------------------------------------- */
 .tabpanel { background: var(--panel); border-top: 1px solid var(--border); }
 .graph-wrap { position: relative; }
@@ -170,27 +168,6 @@ body {
 
 /* ---- list view ----------------------------------------------------------- */
 #list-content { padding: 12px 16px 48px; max-width: 900px; margin: 0 auto; }
-.list-h { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 18px 0 6px; }
-.list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-.row { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; border-left-width: 6px; }
-.row-ready { border-left-color: var(--state-ready); }
-.row-blocked { border-left-color: var(--state-blocked); }
-.row-claimed { border-left-color: var(--state-claimed); }
-.row-in_review { border-left-color: var(--state-in_review); }
-.row-open { border-left-color: var(--state-open); }
-.row-done { border-left-color: var(--state-done); }
-.row-cancelled { border-left-color: var(--state-cancelled); }
-.row-main {
-  display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left;
-  appearance: none; cursor: pointer; font: inherit; color: var(--fg);
-  background: transparent; border: 0; padding: 9px 12px;
-}
-.row-main:hover { background: color-mix(in srgb, var(--accent) 7%, transparent); }
-.row-key { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; color: var(--muted); }
-.row-title { font-weight: 600; }
-.row-meta { font-size: 12px; color: var(--muted); }
-.row-blockers { padding: 0 12px 9px; font-size: 12px; color: var(--state-blocked); }
-
 @media (max-width: 700px) {
   /* P4: single-row scrolling chip groups instead of a stacked block that
      pushes the canvas below the fold; the duplicate quick-filter row goes. */
