@@ -11,9 +11,6 @@ mod deployment_graph;
 mod frozen_apply;
 #[cfg(test)]
 pub(super) mod frozen_apply_tests;
-#[cfg(test)]
-#[path = "../../../../test_support/keeper_postgres.rs"]
-mod keeper_postgres;
 pub(super) mod named_close;
 mod part_reconcile;
 mod reconcile;

@@ -9,11 +9,9 @@ use postgres::{Client, NoTls};
 use serde_json::{json, Value};
 use std::{
     fs,
-    net::TcpListener,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    sync::Mutex,
     thread,
     time::{Duration, Instant},
 };
@@ -49,17 +47,10 @@ impl Keeper {
             .to_ascii_lowercase();
         let schema = format!("keeper_native_{schema}");
         let config = root.path().join("keeper.json");
-        let port = unused_port(&mut || {
-            TcpListener::bind(("127.0.0.1", 0))
-                .unwrap()
-                .local_addr()
-                .unwrap()
-                .port()
-        });
         fs::write(
             &config,
             json!({
-                "pg_schema": schema, "host":"127.0.0.1", "port":port, "reap_interval":3600
+                "pg_schema": schema, "host":"127.0.0.1", "port":0, "reap_interval":3600
             })
             .to_string(),
         )
@@ -75,7 +66,7 @@ impl Keeper {
             config,
             db,
             child: None,
-            base: format!("http://127.0.0.1:{port}"),
+            base: String::new(),
             router: String::new(),
             agent: ureq::Agent::config_builder()
                 .http_status_as_error(false)
@@ -146,12 +137,17 @@ impl Keeper {
         let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
         self.python_env(&mut command);
         let log = self.root.path().join("daemon.log");
+        // The daemon takes port 0 and writes the bound address here.
+        let ready = self.root.path().join("ready.json");
+        let _ = fs::remove_file(&ready);
         self.child = Some(
             command
                 .args(["keeper-policy", "serve-merge-refresh", "--config"])
                 .arg(&self.config)
                 .arg("--cursor-state")
                 .arg(self.root.path().join("cursor.json"))
+                .arg("--ready-file")
+                .arg(&ready)
                 .arg("--python")
                 .arg(test_python::command().get_program())
                 .stdout(Stdio::null())
@@ -160,15 +156,14 @@ impl Keeper {
                 .unwrap(),
         );
         let deadline = Instant::now() + Duration::from_secs(30);
-        let health = format!("{}/v1/health", self.base);
         loop {
-            if self
-                .agent
-                .get(&health)
-                .call()
-                .is_ok_and(|response| response.status() == 200)
-            {
-                break;
+            if let Ok(bytes) = fs::read(&ready) {
+                let address: Value = serde_json::from_slice(&bytes).unwrap();
+                self.base = format!("http://127.0.0.1:{}", address["port"]);
+                let health = self.agent.get(format!("{}/v1/health", self.base)).call();
+                if health.is_ok_and(|response| response.status() == 200) {
+                    break;
+                }
             }
             assert!(
                 Instant::now() < deadline
@@ -659,25 +654,7 @@ fn deployed_edge_gates_ready_and_claim_through_native_verbs() {
 
 #[path = "native/migration.rs"]
 mod migration;
+#[path = "native/selected.rs"]
+mod selected;
 #[path = "native/unread_body.rs"]
 mod unread_body;
-
-#[test]
-fn fixture_ports_are_not_handed_out_twice_in_one_process() {
-    let mut offered = [1, 1, 2].into_iter();
-    let mut offer = || offered.next().unwrap();
-    assert_eq!((unused_port(&mut offer), unused_port(&mut offer)), (1, 2));
-}
-
-/// A released port can be offered again before its daemon has started listening.
-fn unused_port(offer: &mut dyn FnMut() -> u16) -> u16 {
-    static TAKEN: Mutex<Vec<u16>> = Mutex::new(Vec::new());
-    loop {
-        let port = offer();
-        let mut taken = TAKEN.lock().unwrap();
-        if !taken.contains(&port) {
-            taken.push(port);
-            return port;
-        }
-    }
-}

@@ -11,9 +11,11 @@ rehomed resolves to its new key on every route.
 
 Query parameters common to reads: `fmt=json|text`, `project=<name>`.
 
-The native daemon answers a `POST` whose body it did not read (an unknown route,
-a wrong method, a failed authentication or a health probe) with
-`Connection: close`. A client opens a new connection for its next request.
+The native daemon answers with `Connection: close` when request bytes may remain:
+a `POST` whose `Content-Length` bytes it did not all read (an unknown route, a
+wrong method, a failed authentication, a health probe, a missing or unreadable
+length, a body cut short) and any request with `Transfer-Encoding`. A client
+opens a new connection for its next request.
 
 ## Reads (GET)
 

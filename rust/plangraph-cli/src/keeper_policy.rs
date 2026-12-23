@@ -9,6 +9,9 @@ pub(crate) mod merged_pr_batch;
 mod refresh_observations;
 #[cfg(unix)]
 pub(crate) mod refresh_preview;
+#[cfg(unix)]
+#[doc(hidden)]
+pub use refresh_preview::deployment::selected_snapshot;
 
 use serde::Deserialize;
 use serde_json::{json, Value};

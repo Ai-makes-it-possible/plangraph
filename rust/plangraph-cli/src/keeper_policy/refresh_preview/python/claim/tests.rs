@@ -1,10 +1,11 @@
 //! Exercise the native callbacks with the real Git adapter and Keeper store.
+#[path = "../../../../../../test_support/keeper_postgres.rs"]
+mod keeper_postgres;
 mod merge;
 mod note;
 mod paths;
 
 use super::super::super::{daemon::test_support::interpreter_with, Object, Python};
-use super::super::keeper_postgres;
 use pg_worker_core::git_test_support;
 use serde_json::{json, Value};
 use std::{fs, path::Path};
