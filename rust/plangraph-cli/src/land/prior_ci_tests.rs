@@ -7,17 +7,11 @@ fn run_page(total: usize, rows: &[Value]) -> Value {
     json!({"total_count": total, "workflow_runs": rows})
 }
 
-/// A start time inside the minute of run `id`, so a higher ID starts later.
-fn started(id: u64, second: u64) -> String {
-    format!("2026-12-01T{:02}:{:02}:{second:02}Z", id / 60, id % 60)
-}
-
 /// A first attempt of a `topic` branch run.
 fn tests_run(id: u64, conclusion: &str) -> Value {
     json!({"id":id,"run_attempt":1,"head_sha":"c".repeat(40),
         "head_branch":"topic","head_repository":{"full_name":"fixture/example"},
-        "event":"pull_request","display_title":"Tests: fixture","conclusion":conclusion,
-        "run_started_at":started(id, 59)})
+        "event":"pull_request","display_title":"Tests: fixture","conclusion":conclusion})
 }
 
 /// A job row; `history` adds the run and attempt it is read under.
@@ -68,7 +62,6 @@ impl Github for History {
             .clone();
         row["run_attempt"] = attempt.into();
         row["conclusion"] = "failure".into();
-        row["run_started_at"] = started(run, attempt).into();
         Ok(row)
     }
     fn log(&mut self, job: u64) -> Result<String, String> {
@@ -196,7 +189,6 @@ fn prior_ci_replays_failure_before_interrupted_rerun() {
                 green["id"] = json!(9);
                 green["run_attempt"] = json!(1);
                 green["conclusion"] = json!("success");
-                green["run_started_at"] = json!(started(9, 0));
                 return Ok(run_page(2, &[self.row.clone(), green]));
             }
             match endpoint {
@@ -205,7 +197,6 @@ fn prior_ci_replays_failure_before_interrupted_rerun() {
                     previous["run_attempt"] = json!(1);
                     previous["status"] = json!("completed");
                     previous["conclusion"] = json!("failure");
-                    previous["run_started_at"] = json!(started(10, 0));
                     Ok(previous)
                 }
                 "actions/runs/10/attempts/1/jobs?per_page=100&page=1" => {
@@ -225,8 +216,7 @@ fn prior_ci_replays_failure_before_interrupted_rerun() {
     let mut forge = Forge {
         row: json!({"id":10,"run_attempt":2,"head_sha":"c".repeat(40),
             "head_branch":branch,"head_repository":{"full_name":"fixture/example"},
-            "event":"pull_request","display_title":"Tests: fixture",
-            "run_started_at":started(11, 0)}),
+            "event":"pull_request","display_title":"Tests: fixture"}),
         failed_jobs: json!({"total_count":1,
             "jobs":[{"id":80,"run_id":10,"run_attempt":1,"conclusion":"failure"}]}),
     };

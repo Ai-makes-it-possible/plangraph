@@ -97,13 +97,7 @@ fn windows_job(source: &str, job: &str, row: &Value) -> Result<BTreeSet<Check>, 
         .and_then(|job| job.as_mapping_get("steps"))
         .and_then(Yaml::as_sequence)
         .ok_or("Windows workflow job has no steps")?;
-    let failed: Vec<_> = row["steps"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|step| step["conclusion"] == "failure")
-        .collect();
-    failed
+    failed_steps(row)
         .into_iter()
         .map(|failed| {
             let step = steps
@@ -177,7 +171,12 @@ pub(super) fn run_with(
         };
         let log = failed_log(gh, red, id);
         let mut selected = named(&log);
-        if let Some(key) = windows_key.filter(|_| selected.is_empty()) {
+        // Test names from one failed step do not run another failed step.
+        let several = failed_steps(job).len() > 1;
+        if several && windows_key.is_none() {
+            selected.clear();
+        }
+        if let Some(key) = windows_key.filter(|_| several || selected.is_empty()) {
             let source = super::git::out(
                 checkout,
                 &[
@@ -191,8 +190,9 @@ pub(super) fn run_with(
         }
         if selected.is_empty() {
             return Err(format!(
-                "prior CI: run {} job {id} ({}) has no exact replay; for suspected flakes use gh run rerun {} --failed",
-                red.run, logs::scrub(name), red.run
+                "prior CI: run {} job {id} ({}) has no exact replay: it needs one failed step with a named failed test, or failed Windows Cargo steps; no later run clears it",
+                red.run,
+                logs::scrub(name)
             ));
         }
         if windows_key.is_some() {
@@ -218,13 +218,16 @@ pub(super) fn run_with(
 
 /// The aggregate Gate step follows red dependencies. Independent gate failures require proof.
 fn gate_failed_on_dependencies(job: &Value) -> bool {
-    job["steps"].as_array().is_some_and(|steps| {
-        let failed: Vec<_> = steps
-            .iter()
-            .filter(|step| step["conclusion"] == "failure")
-            .collect();
-        matches!(failed.as_slice(), [step] if step["name"] == "Gate")
-    })
+    matches!(failed_steps(job).as_slice(), [step] if step["name"] == "Gate")
+}
+
+fn failed_steps(job: &Value) -> Vec<&Value> {
+    job["steps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|step| step["conclusion"] == "failure")
+        .collect()
 }
 
 /// Run the Windows inventory on a native Windows checkout of the pinned head.

@@ -313,24 +313,16 @@ Actions attempt and job IDs.
 
 ## Replay earlier CI failures
 
-Before updating a train or an open PR with a failed Tests job that no later
-successful attempt has proved fixed, run
+Before updating a train or an open PR whose branch has a failed Tests job, run
 `plangraph land-train replay-prior-ci --repo . --branch BRANCH --head SHA`.
-Every such job stays open, not only those of the newest red attempt. Attempts
-are ordered by their start time across all runs; an attempt without one blocks.
-A later successful attempt closes an older failed job only when it lists a job
-of the same name as successful and one of these holds: it is a rerun of the
-same run, the job always checks the whole tree (its name starts with neither
-`Rust ` nor `Python tests`), or the attempt ran the full selection. The full
-selection is shown by a successful Linux workspace job that skipped its
-`Affected Rust tests` step; a workspace shard alone shows nothing, because
-older workflows ran the shards in affected runs. Each step of the failed job
-that did not pass must also have passed in a later successful attempt, since a
-full run skips the affected steps. An affected-only run of another push narrows
-the Rust and Python jobs, so their success there proves no earlier test; a
-skipped or absent job stays open. Where the replay cannot run the failed check,
-a passing `ci-full` run that runs the job closes it, once its failed steps have
-also passed.
+Every failed job of every failed attempt on the branch stays open. No later
+success, rerun, full run or `ci-full` run clears it: it is cleared only when
+the command runs its check itself on the candidate head and the check passes.
+The replay runs the named failed tests of a job with one failed step, or the
+pinned Cargo commands of a failed Windows job; a Windows job with more than one
+failed step runs each step's command. The `ci-gate` job whose only failed step
+is `Gate` follows the other failed jobs of its attempt. Any other job, such as
+a lint failure or an expired log, blocks the branch and the error says why.
 
 One run of the command replays all open jobs, each distinct check once, in a
 disposable checkout. The Linux checks and the Windows jobs must all pass on the
@@ -345,15 +337,15 @@ publication check the receipt against the latest forge evidence.
 The affected worker runner groups all failed cases from each Cargo target,
 including timeouts, so replay uses Cargo's package and target identity.
 A cancelled or pending rerun leaves a preceding failed attempt in force.
-An attempt that failed before any job did is recorded with an empty job list
-when no job is open and no later attempt succeeded.
+An attempt that failed before any job did has no check to run; it is recorded
+with an empty job list when no job is open.
 
 The GraphQL read of the shared `gh` client (`ci_watch/github.rs`), which `plangraph pull-requests` uses, keeps an
 answer that carries `errors` although `gh` exits non-zero for it.
 
 For Windows replay set `PLANGRAPH_CI_WINDOWS_HOST` to a native Windows registry
 host with Plangraph and Rust installed. An unidentified failure refuses
-admission. Retry a suspected flake with `gh run rerun RUN_ID --failed`.
+admission. A suspected flake is cleared the same way, when its replay passes.
 A paged GitHub observation requires a JSON page, including an empty array when there are no rows.
 
 ## Close a landed train
