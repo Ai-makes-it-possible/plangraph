@@ -1,7 +1,7 @@
 //! A native writer's checkout lies under the host's one work root, or the run is refused.
 #![cfg(target_os = "linux")]
 
-#[path = "../../test_support/build_host.rs"]
+#[path = "../../../test_support/build_host.rs"]
 mod build_host;
 
 use std::{

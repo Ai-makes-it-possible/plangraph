@@ -272,11 +272,14 @@ fn abandoned_worktree_rechecks_protections_and_archive_at_apply() {
     // The archive: another target, an indirect ref with and without a target.
     let name = archive_name(&head);
     git(&f.repo, &["update-ref", &name, &f.sha]);
+    // The report offers no move that apply would refuse.
+    refused(&reap(&f, None, &closed), "archive-conflict");
     stays("archive-conflict");
     assert_eq!(archive(&f, &head), f.sha);
     git(&f.repo, &["update-ref", "-d", &name]);
     for target in ["refs/heads/topic", "refs/heads/nothing"] {
         git(&f.repo, &["symbolic-ref", &name, target]);
+        refused(&reap(&f, None, &closed), "archive-invalid");
         stays("archive-invalid");
         assert_eq!(git(&f.repo, &["symbolic-ref", &name]).trim(), target);
         git(&f.repo, &["symbolic-ref", "--delete", &name]);
@@ -326,6 +329,40 @@ fn abandoned_worktree_rechecks_protections_and_archive_at_apply() {
         report.contains("outside approved plan") && tree.is_dir(),
         "{report}"
     );
+}
+
+#[test]
+fn a_head_that_does_not_come_is_asked_for_once_in_a_run() {
+    let (f, _, head) = unmerged();
+    let second = f.root.join("second");
+    let path = second.to_str().unwrap();
+    git(&f.repo, &["worktree", "add", "-qb", "second", path, "main"]);
+    let other = publish(&second, "second", "more");
+    // Origin's serving side writes one line each time it is asked.
+    let log = f.repo.with_file_name("asked");
+    let server = f.repo.with_file_name("upload-pack");
+    let script = format!(
+        "#!/bin/sh\necho asked >> '{}'\nexec git-upload-pack \"$@\"\n",
+        log.display()
+    );
+    pg_worker_core::executable_test_support::write_private_executable(&server, script);
+    let server = server.to_str().unwrap();
+    git(&f.repo, &["config", "remote.origin.uploadpack", server]);
+
+    let unknown = "1234567890".repeat(4);
+    let pulls = [
+        ("CLOSED", head.as_str()),
+        ("CLOSED", other.as_str()),
+        ("ELSEWHERE", unknown.as_str()),
+    ];
+    let report = reap(&f, None, &pulls);
+    assert_eq!(
+        report.matches(": open-pr-unreadable").count(),
+        2,
+        "{report}"
+    );
+    // The run's own fetch of origin, then one for the missing head.
+    assert_eq!(fs::read_to_string(log).unwrap().lines().count(), 2);
 }
 
 #[test]

@@ -18,7 +18,7 @@ fn policy(apply: bool) -> Policy {
     policy.probes = vec![ProbeFolder {
         path: FOLDER.into(),
         born: 1015.0,
-        changed: 1500.0,
+        changed: Some(1500.0),
         identity: (1, 2),
         removed: false,
     }];
@@ -63,6 +63,7 @@ struct Probes {
     departed: RefCell<BTreeSet<u32>>,
     removed: RefCell<Vec<PathBuf>>,
     runs: Vec<bool>,
+    refused: bool,
 }
 
 impl Backend for Probes {
@@ -99,6 +100,12 @@ impl Backend for Probes {
         Ok(self.departed.borrow().contains(&pin.pid))
     }
     fn pause(&self, _: Duration) {}
+    fn check_folder(&self, _: &ProbeFolder, _: Instant) -> io::Result<()> {
+        match self.refused {
+            true => Err(io::Error::other("a process uses the folder")),
+            false => Ok(()),
+        }
+    }
     fn remove_folder(&self, folder: &ProbeFolder, _: Instant) -> io::Result<()> {
         self.removed.borrow_mut().push(folder.path.clone());
         Ok(())
@@ -157,6 +164,8 @@ fn an_orphan_of_a_finished_probe_is_ended_and_its_folder_removed() {
 fn an_orphan_of_a_removed_probe_folder_is_ended() {
     let mut gone = policy(true);
     gone.probes[0].removed = true;
+    // Resolve paths as the real policy does: the removed folder has none.
+    gone.fixture_paths = false;
     let backend = Probes::default();
     let report = rows(&gone, &backend);
     assert_eq!(backend.sent.borrow().len(), 2, "{report:?}");
@@ -260,7 +269,7 @@ fn a_probe_folder_stays_while_recent_used_or_owned() {
     assert_eq!(decide(&whole, empty(), &[run(true)]), None);
 
     let mut recent = policy(true);
-    recent.probes[0].changed = 1950.0;
+    recent.probes[0].changed = Some(1950.0);
     assert_eq!(
         decide(&recent, empty(), &[]),
         Some("probe folder is recent")
@@ -296,11 +305,21 @@ fn only_real_folders_with_the_probe_prefix_are_listed() {
         base.join("plangraph-leg-probe-link"),
     )
     .unwrap();
-    let listed: Vec<_> = probes::folders(&base)
+    // The listing stops with the budget of the pass.
+    let spent = probes::folders(&base, Instant::now()).unwrap_err();
+    assert_eq!(spent.kind(), io::ErrorKind::TimedOut);
+    let listed: Vec<_> = probes::folders(&base, Instant::now() + Duration::from_secs(20))
+        .unwrap()
         .into_iter()
         .map(|folder| folder.path)
         .collect();
     assert_eq!(listed, [probe]);
+}
+
+/// The last probe folder a listing with time to spare finds under `root`.
+fn list(root: &Path) -> ProbeFolder {
+    let end = Instant::now() + Duration::from_secs(20);
+    probes::folders(root, end).unwrap().pop().unwrap()
 }
 
 fn real_folder() -> (tempfile::TempDir, ProbeFolder, Linux) {
@@ -313,7 +332,7 @@ fn real_folder() -> (tempfile::TempDir, ProbeFolder, Linux) {
         state,
         host: "fixture".into(),
     };
-    let folder = probes::folders(&base).pop().unwrap();
+    let folder = list(&base);
     (root, folder, backend)
 }
 
@@ -337,9 +356,7 @@ fn the_real_removal_refuses_a_folder_a_process_works_in_or_holds_open() {
     // A file held open counts, although no process works in the folder.
     let held = folder.path.join("log");
     std::fs::write(&held, "").unwrap();
-    let folder = probes::folders(folder.path.parent().unwrap())
-        .pop()
-        .unwrap();
+    let folder = list(folder.path.parent().unwrap());
     let open = std::fs::File::open(&held).unwrap();
     let refused = remove(&backend, &folder).unwrap_err();
     assert_eq!(refused.to_string(), "a process uses the folder");
@@ -355,17 +372,35 @@ fn the_real_removal_refuses_a_folder_a_process_works_in_or_holds_open() {
 fn the_real_removal_refuses_a_nested_protected_project() {
     let (_root, folder, backend) = real_folder();
     std::fs::create_dir_all(folder.path.join("output/basic-analysis")).unwrap();
-    let folder = probes::folders(folder.path.parent().unwrap())
-        .pop()
-        .unwrap();
+    let folder = list(folder.path.parent().unwrap());
     let refused = remove(&backend, &folder).unwrap_err();
     assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
     assert!(folder.path.join("output/basic-analysis").is_dir());
 }
 
+/// A bare clone under a neutral name is known by its origin.
+#[test]
+fn the_real_removal_refuses_a_nested_bare_repository_of_a_protected_project() {
+    let (_root, folder, backend) = real_folder();
+    let bare = folder.path.join("output/mirror");
+    std::fs::create_dir_all(&bare).unwrap();
+    crate::git::git(&bare, &["init", "--bare", "--quiet"]).unwrap();
+    let origin = [
+        "config",
+        "remote.origin.url",
+        "/elsewhere/basic-analysis.git",
+    ];
+    crate::git::git(&bare, &origin).unwrap();
+    let folder = list(folder.path.parent().unwrap());
+    let refused = remove(&backend, &folder).unwrap_err();
+    assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied);
+    assert!(bare.join("HEAD").is_file());
+}
+
 #[test]
 fn the_real_removal_refuses_another_or_a_changed_folder_under_the_listed_name() {
     let (_root, folder, backend) = real_folder();
+    let base = folder.path.parent().unwrap().to_owned();
     // The listed folder lives on elsewhere, so the replacement cannot take its inode.
     std::fs::rename(&folder.path, folder.path.with_file_name("moved")).unwrap();
     std::fs::create_dir(&folder.path).unwrap();
@@ -375,15 +410,41 @@ fn the_real_removal_refuses_another_or_a_changed_folder_under_the_listed_name() 
         "the folder changed since it was listed"
     );
 
-    let folder = probes::folders(folder.path.parent().unwrap())
-        .pop()
-        .unwrap();
+    // Output written into an existing subfolder leaves the folder's own time as it was.
+    std::fs::create_dir(folder.path.join("output")).unwrap();
+    let folder = list(&base);
+    let own = folder.path.metadata().unwrap().modified().unwrap();
     std::thread::sleep(Duration::from_millis(50));
-    std::fs::write(folder.path.join("late"), "").unwrap();
+    std::fs::write(folder.path.join("output/late"), "").unwrap();
+    assert_eq!(folder.path.metadata().unwrap().modified().unwrap(), own);
     let refused = remove(&backend, &folder).unwrap_err();
     assert_eq!(
         refused.to_string(),
         "the folder changed since it was listed"
     );
-    assert!(folder.path.join("late").is_file());
+    assert!(folder.path.join("output/late").is_file());
+    // A new listing counts that write as the latest change of the folder.
+    assert!(list(&base).changed > folder.changed);
+}
+
+/// A report does not offer what the removal would refuse.
+#[test]
+fn a_report_names_the_refusal_instead_of_offering_the_folder() {
+    let outcome = |refused| {
+        let backend = Probes {
+            refused,
+            ..Probes::default()
+        };
+        let mut policy = policy(false);
+        policy.probes[0].path = "/fixture/tmp/plangraph-leg-probe-empty".into();
+        let report = rows(&policy, &backend);
+        let row = report.iter().find(|row| row["probe_folder"].is_string());
+        let row = row.unwrap_or_else(|| panic!("{report:?}"));
+        (row["outcome"].clone(), row["reason"].clone())
+    };
+    assert_eq!(outcome(false).0, "would-remove");
+    assert_eq!(
+        outcome(true),
+        ("protected".into(), "a process uses the folder".into())
+    );
 }

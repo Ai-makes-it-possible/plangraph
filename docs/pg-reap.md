@@ -193,7 +193,7 @@ hold, and its row carries the reason `abandoned-clean-older-than-7d`:
 - No live protection applies (claim, live run, process, unit, pin, lock), no
   pull request is open on the branch, and no open pull request, from a branch
   here or in a fork, contains this head. A head that is missing here is fetched
-  by its ID; if it still cannot be read, the checkout stays.
+  by its ID, once in a run; if it still cannot be read, the checkout stays.
 
 The approval names the row, so a routing decision covers each abandoned head.
 Before the move the reaper creates `refs/archive/wt/<head>`, which keeps the

@@ -39,6 +39,8 @@ pub(super) trait Backend {
     fn exited(&self, pin: &Self::Pin) -> io::Result<bool>;
     /// Yield for at most the remaining grace time.
     fn pause(&self, time: Duration);
+    /// Say why one leftover probe folder may not be removed, without touching it.
+    fn check_folder(&self, folder: &ProbeFolder, end: Instant) -> io::Result<()>;
     /// Remove one leftover probe folder and journal it.
     fn remove_folder(&self, folder: &ProbeFolder, end: Instant) -> io::Result<()>;
 }
@@ -106,8 +108,8 @@ impl Backend for Linux {
     }
 
     /// Refuse a folder that a process still references, that holds a mount or a protected
-    /// project, or that is no longer the one listed.
-    fn remove_folder(&self, folder: &ProbeFolder, end: Instant) -> io::Result<()> {
+    /// project, or that is no longer the one listed. Report and removal ask the same.
+    fn check_folder(&self, folder: &ProbeFolder, end: Instant) -> io::Result<()> {
         let path = &folder.path;
         // Working folders, executables, open and mapped files, also of sandboxed processes.
         let references = disk_runtime::hygiene_references(end)?;
@@ -121,10 +123,19 @@ impl Backend for Linux {
         }
         crate::reap_journal::directory(path)?;
         crate::reap_journal::check_mounts(path)?;
-        reject_protected(path, &cleanup_policy::Policy::load()?, end)?;
-        if !folder.unchanged() {
+        let policy = cleanup_policy::Policy::load()?;
+        policy.check(path, None)?;
+        reject_protected(path, &policy, end)?;
+        if !folder.unchanged(end) {
             return Err(io::Error::other("the folder changed since it was listed"));
         }
+        Ok(())
+    }
+
+    /// Run every refusal again, then journal and remove.
+    fn remove_folder(&self, folder: &ProbeFolder, end: Instant) -> io::Result<()> {
+        self.check_folder(folder, end)?;
+        let path = &folder.path;
         cleanup_policy::remove(path, None, Some(&self.state), "leg-probe-folder", || {
             fs::remove_dir_all(path)
         })
@@ -137,6 +148,15 @@ fn reject_protected(
     policy: &cleanup_policy::Policy,
     end: Instant,
 ) -> io::Result<()> {
+    // A bare repository has no `.git` entry and may carry any name; its origin names it.
+    if directory.file_name() != Some(OsStr::new(".git"))
+        && directory.join("HEAD").is_file()
+        && directory.join("objects").is_dir()
+        && directory.join("refs").is_dir()
+        && policy.protects_repo(directory)?
+    {
+        return Err(cleanup_policy::protected());
+    }
     for entry in fs::read_dir(directory)? {
         check_time(end)?;
         let entry = entry?;

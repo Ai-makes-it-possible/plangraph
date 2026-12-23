@@ -287,11 +287,13 @@ fn sha_shaped_branches_keep_branch_pr_authority() {
         Some(value) => std::env::set_var("PATH", value),
         None => std::env::remove_var("PATH"),
     }
-    branch.unwrap();
-    let detached = detached.unwrap();
     // A fork's finished pull request says nothing here; its open one still vetoes.
-    let numbers: Vec<_> = detached.iter().map(|pull| pull.number).collect();
-    assert_eq!(numbers, [1, 4]);
+    let numbers = |pulls: Vec<pg_worker_core::sweep_facts::Pull>| {
+        pulls.iter().map(|pull| pull.number).collect::<Vec<_>>()
+    };
+    assert_eq!(numbers(branch.unwrap()), [1, 2, 4]);
+    let detached = detached.unwrap();
+    assert_eq!(numbers(detached), [1, 4]);
     assert!(branch_args.unwrap().contains(&format!("--head\n{sha}\n")));
     let args = detached_args.unwrap();
     assert!(args.contains("--state\nopen\n"));

@@ -42,9 +42,10 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let tmp = tempfile::tempdir().unwrap();
-        let repo = tmp.path().join("repo");
-        let root = tmp.path().join("trees");
-        let state = tmp.path().join("state");
+        let base = tmp.path().canonicalize().unwrap();
+        let repo = base.join("repo");
+        let root = base.join("trees");
+        let state = base.join("state");
         for path in [&repo, &root, &state] {
             fs::create_dir(path).unwrap();
         }
@@ -53,7 +54,7 @@ impl Fixture {
         fs::write(repo.join("tracked-subdirectory/one"), "one").unwrap();
         git(&repo, &["add", "."]);
         git(&repo, &["commit", "-qm", "initial"]);
-        let remote = tmp.path().join("remote");
+        let remote = base.join("remote");
         fs::create_dir(&remote).unwrap();
         git(&remote, &["init", "--bare", "-q"]);
         git(
@@ -169,13 +170,10 @@ fn reaper_requires_exact_approval_and_quarantines_without_removing_the_branch() 
     let out = reap_with_authority(&opts, Some(("D-123", &plan)), authority).unwrap();
     assert!(out.contains("quarantined") && !tree.exists(), "{out}");
     assert!(git(&f.repo, &["branch", "--list", "topic"]).contains("topic"));
-    for field in [
-        r#""action":"would-quarantine""#,
-        r#""kind":"worktree""#,
-        r#""reason":"merged-clean-older-than-7d""#,
-    ] {
-        assert!(row.contains(field), "{field}: {row}");
-    }
+    let offered: serde_json::Value = serde_json::from_str(row).unwrap();
+    assert_eq!(offered["action"], "would-quarantine");
+    assert_eq!(offered["kind"], "worktree");
+    assert_eq!(offered["reason"], "merged-clean-older-than-7d");
     let journal = fs::read_to_string(f.state.join("reap.ndjson")).unwrap();
     let moved: serde_json::Value = serde_json::from_str(journal.lines().last().unwrap()).unwrap();
     assert_eq!(moved["event"], "quarantined");

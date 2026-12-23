@@ -7,7 +7,7 @@ use crate::{
     sweep_facts::{Protection, Pull},
 };
 use pg_reap::{Classification, Worktree, ABANDONED_RULE};
-use std::{io, path::Path, time::SystemTime};
+use std::{collections::BTreeSet, io, path::Path, time::SystemTime};
 
 /// Judge one worktree on fresh evidence. `reason` is what its report or approval row says; work
 /// that is not merged goes only under the abandoned reason, so a person approved it as such.
@@ -18,6 +18,7 @@ pub(super) fn judge(
     inventory: &[Worktree],
     original: &Path,
     reason: &str,
+    unfetched: &mut BTreeSet<String>,
 ) -> io::Result<()> {
     let branch = tree.branch.as_deref().unwrap_or(&tree.head);
     let (protection, pulls) = authority(options, branch)?;
@@ -29,7 +30,7 @@ pub(super) fn judge(
     }
     // Asking for the head, not for a branch, reads every open pull request.
     let (_, open) = authority(options, &tree.head)?;
-    refuse_open_pull_on_top(options.repo, &tree.head, &open)
+    refuse_open_pull_on_top(options.repo, &tree.head, &open, unfetched)
 }
 
 /// Return the rule that releases the worktree, or the protection that keeps it.
@@ -92,9 +93,14 @@ fn check(
 
 /// An open pull request whose head builds on this head keeps the checkout, under any branch name
 /// and from any fork. A head that cannot be read keeps it too.
-fn refuse_open_pull_on_top(repo: &Path, head: &str, open: &[Pull]) -> io::Result<()> {
+fn refuse_open_pull_on_top(
+    repo: &Path,
+    head: &str,
+    open: &[Pull],
+    unfetched: &mut BTreeSet<String>,
+) -> io::Result<()> {
     for pull in open.iter().filter(|pull| pull.state == "OPEN") {
-        if builds_on(repo, &pull.sha, head)? {
+        if builds_on(repo, &pull.sha, head, unfetched)? {
             return Err(io::Error::other("open-pr"));
         }
     }
@@ -102,15 +108,22 @@ fn refuse_open_pull_on_top(repo: &Path, head: &str, open: &[Pull]) -> io::Result
 }
 
 /// Whether the commit `tip` contains `head`. A fork's head is on no origin branch, so a commit
-/// that is missing here is first asked for by its id.
-fn builds_on(repo: &Path, tip: &str, head: &str) -> io::Result<bool> {
+/// that is missing here is asked for by its id, once in a run: `unfetched` holds the ids that did
+/// not come, so one unavailable head cannot use up the time of the unit for every checkout.
+fn builds_on(
+    repo: &Path,
+    tip: &str,
+    head: &str,
+    unfetched: &mut BTreeSet<String>,
+) -> io::Result<bool> {
     let ancestor = || {
         run_git(repo, &["merge-base", "--is-ancestor", head, tip], 30)
             .map(|output| output.status.code())
     };
     let mut code = ancestor()?;
-    if !matches!(code, Some(0 | 1)) {
-        run_git(repo, &["fetch", "--no-tags", "--quiet", "origin", tip], 120)?;
+    if !matches!(code, Some(0 | 1)) && unfetched.insert(tip.to_owned()) {
+        // A fetch that fails or times out leaves the commit missing, which keeps the checkout.
+        let _ = run_git(repo, &["fetch", "--no-tags", "--quiet", "origin", tip], 120);
         code = ancestor()?;
     }
     match code {
@@ -146,20 +159,27 @@ fn archive_ref(head: &str) -> String {
 
 /// Whether the archive holds this head (`true`) or does not exist yet (`false`). An indirect ref,
 /// another target and a ref that cannot be read are refusals.
-fn archived(repo: &Path, head: &str) -> io::Result<bool> {
+pub(super) fn archived(repo: &Path, head: &str) -> io::Result<bool> {
     let name = archive_ref(head);
-    // A symbolic ref with no target is listed by no reader, so it must not look missing.
-    if run_git(repo, &["symbolic-ref", "-q", &name], 30)?
-        .status
-        .code()
-        != Some(1)
-    {
-        return Err(io::Error::other("archive-invalid"));
-    }
-    let row = git(repo, &["for-each-ref", "--format=%(objectname)", &name])?;
+    // One read gives the target and whether the ref is indirect, so a swap cannot fall between.
+    let row = git(
+        repo,
+        &["for-each-ref", "--format=%(objectname) %(symref)", &name],
+    )?;
     match row.trim_end() {
-        "" => Ok(false),
+        // A symbolic ref with no target is listed by no reader, so it must not look missing.
+        "" if run_git(repo, &["symbolic-ref", "-q", &name], 30)?
+            .status
+            .code()
+            == Some(1) =>
+        {
+            Ok(false)
+        }
+        "" => Err(io::Error::other("archive-invalid")),
         found if found == head => Ok(true),
+        found if found.contains(' ') && !found.contains('\n') => {
+            Err(io::Error::other("archive-invalid"))
+        }
         _ => Err(io::Error::other("archive-conflict")),
     }
 }

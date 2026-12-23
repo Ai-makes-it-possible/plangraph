@@ -6,6 +6,7 @@ use super::{
     processes::{Process, Snapshot},
     Backend, Policy,
 };
+use crate::disk_hygiene;
 use serde_json::{json, Value};
 use std::{
     ffi::OsStr,
@@ -24,7 +25,8 @@ const CLOCK_SLACK: f64 = 1.0;
 pub(super) struct ProbeFolder {
     pub path: PathBuf,
     pub born: f64,
-    pub changed: f64,
+    /// The latest change anywhere in the folder; `None` when the tree could not be read.
+    pub changed: Option<f64>,
     /// The device and inode listed under `path`.
     pub identity: (u64, u64),
     /// The folder is gone and a process still works in it.
@@ -32,28 +34,40 @@ pub(super) struct ProbeFolder {
 }
 
 impl ProbeFolder {
-    /// Read one real folder of this user. A folder whose times cannot be read is not listed.
-    fn listed(path: PathBuf, meta: &fs::Metadata, removed: bool) -> Option<Self> {
+    /// Read one real folder of this user. A folder whose own times cannot be read is not listed.
+    fn listed(path: PathBuf, meta: &fs::Metadata, removed: bool, end: Instant) -> Option<Self> {
         // SAFETY: geteuid does not dereference pointers.
         let uid = unsafe { libc::geteuid() };
         (meta.is_dir() && meta.uid() == uid).then_some(())?;
+        // A removed folder is empty, so its own time is the latest.
+        let changed = if removed {
+            seconds(meta.modified())
+        } else {
+            newest(&path, end)
+        };
         Some(Self {
-            path,
             born: seconds(meta.created())?,
-            changed: seconds(meta.modified())?,
+            changed,
+            path,
             identity: (meta.dev(), meta.ino()),
             removed,
         })
     }
 
-    /// Whether the name still holds the listed folder, untouched since.
-    pub(super) fn unchanged(&self) -> bool {
-        self.path.symlink_metadata().is_ok_and(|meta| {
-            meta.is_dir()
-                && (meta.dev(), meta.ino()) == self.identity
-                && seconds(meta.modified()) == Some(self.changed)
-        })
+    /// Whether the name still holds the listed folder, with nothing in it touched since.
+    pub(super) fn unchanged(&self, end: Instant) -> bool {
+        self.path
+            .symlink_metadata()
+            .is_ok_and(|meta| meta.is_dir() && (meta.dev(), meta.ino()) == self.identity)
+            && self.changed.is_some()
+            && newest(&self.path, end) == self.changed
     }
+}
+
+/// The latest modification of the folder or of anything below it; links are not followed.
+fn newest(path: &Path, end: Instant) -> Option<f64> {
+    let tree = disk_hygiene::scan_until(path, &mut |_| Instant::now() < end);
+    seconds(tree.map(|(_, newest)| newest))
 }
 
 fn seconds(time: io::Result<SystemTime>) -> Option<f64> {
@@ -74,24 +88,29 @@ pub(super) fn removed_cwd(root: &Path, link: &Path) -> Option<PathBuf> {
 }
 
 /// List the probe folders of this user directly in `root`: the real folders that carry the probe
-/// prefix, then the removed ones that a process still works in.
-pub(super) fn folders(root: &Path) -> Vec<ProbeFolder> {
+/// prefix, then the removed ones that a process still works in. The listing is part of the pass
+/// and ends with its budget.
+pub(super) fn folders(root: &Path, end: Instant) -> io::Result<Vec<ProbeFolder>> {
     let Ok(entries) = root.canonicalize().and_then(fs::read_dir) else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
-    let mut folders: Vec<_> = entries
-        .filter_map(Result::ok)
-        .filter_map(|entry| {
-            entry
-                .file_name()
-                .to_str()?
-                .starts_with(PREFIX)
-                .then_some(())?;
-            let meta = entry.path().symlink_metadata().ok()?;
-            ProbeFolder::listed(entry.path(), &meta, false)
-        })
-        .collect();
+    let mut folders = Vec::new();
+    for entry in entries.filter_map(Result::ok) {
+        check_time(end)?;
+        if !entry
+            .file_name()
+            .to_str()
+            .is_some_and(|name| name.starts_with(PREFIX))
+        {
+            continue;
+        }
+        let Ok(meta) = entry.path().symlink_metadata() else {
+            continue;
+        };
+        folders.extend(ProbeFolder::listed(entry.path(), &meta, false, end));
+    }
     for process in fs::read_dir("/proc").into_iter().flatten().flatten() {
+        check_time(end)?;
         let link = process.path().join("cwd");
         let Some(path) = fs::read_link(&link)
             .ok()
@@ -107,11 +126,11 @@ pub(super) fn folders(root: &Path) -> Vec<ProbeFolder> {
             fs::metadata(&link)
                 .ok()
                 .filter(|meta| meta.nlink() == 0)
-                .and_then(|meta| ProbeFolder::listed(path, &meta, true)),
+                .and_then(|meta| ProbeFolder::listed(path, &meta, true, end)),
         );
     }
     folders.sort_by(|a, b| a.path.cmp(&b.path));
-    folders
+    Ok(folders)
 }
 
 /// A process in a service's cgroup is that service's own, whoever its parent is. The user's
@@ -200,7 +219,10 @@ pub(super) fn keeps(
                 .iter()
                 .any(|arg| arg.to_string_lossy().contains(&*text))
     };
-    if now - folder.born.max(folder.changed) <= policy.min_age as f64 {
+    let Some(changed) = folder.changed else {
+        return Some("probe folder cannot be read");
+    };
+    if now - folder.born.max(changed) <= policy.min_age as f64 {
         Some("probe folder is recent")
     } else if snapshot
         .processes
@@ -234,7 +256,11 @@ pub(super) fn retire(
         check_time(end)?;
         let (outcome, reason) = match keeps(policy, &snapshot, &runs, folder) {
             Some(reason) => ("protected", Some(reason.to_owned())),
-            None if !policy.apply => ("would-remove", None),
+            // A report promises only what the removal would not refuse.
+            None if !policy.apply => match backend.check_folder(folder, end) {
+                Ok(()) => ("would-remove", None),
+                Err(error) => ("protected", Some(error.to_string())),
+            },
             None => match backend.remove_folder(folder, end) {
                 Ok(()) => ("removed", None),
                 Err(error) => ("removal-error", Some(error.kind().to_string())),

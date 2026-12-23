@@ -18,7 +18,7 @@ pub(super) struct Policy {
     pub(super) probes: Vec<ProbeFolder>,
     projects: cleanup_policy::Policy,
     #[cfg(test)]
-    fixture_paths: bool,
+    pub(super) fixture_paths: bool,
 }
 
 #[derive(Deserialize)]

@@ -1,6 +1,8 @@
 //! Report or stop proven abandoned process groups from the scheduled host hygiene service.
 mod arguments;
 mod backend;
+#[cfg(test)]
+mod live_probe_tests;
 mod orphan;
 mod ownership;
 mod policy;
@@ -307,7 +309,7 @@ pub fn run(mut output: impl FnMut(Value)) -> io::Result<()> {
         if policy.roots.is_empty() {
             return Ok(());
         }
-        policy.probes = probes::folders(&std::env::temp_dir())
+        policy.probes = probes::folders(&std::env::temp_dir(), end)?
             .into_iter()
             .filter(|folder| !policy.protected(&folder.path))
             .collect();

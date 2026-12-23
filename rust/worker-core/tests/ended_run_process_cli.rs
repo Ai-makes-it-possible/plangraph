@@ -1,6 +1,11 @@
 #![cfg(target_os = "linux")]
 
-use std::{fs, path::Path, process::Command};
+use std::{
+    fs,
+    os::fd::{AsRawFd, FromRawFd, OwnedFd},
+    path::Path,
+    process::Command,
+};
 
 /// Run the service command with its own configuration and an explicit enrollment.
 fn service(state: &Path, root: Option<&Path>) -> Command {
@@ -217,12 +222,43 @@ fn service_entry_reports_without_signalling() {
     assert!(child.0.try_wait().unwrap().is_none(), "{journal}");
 }
 
-/// Kill the detached fixture by its process id when the test ends.
-struct Orphan(i32);
+/// The detached fixture, held by its pidfd: once it is gone its number may belong to another
+/// process, which the teardown must not reach.
+struct Orphan(OwnedFd);
+
+impl Orphan {
+    fn hold(pid: i32) -> Self {
+        // SAFETY: pidfd_open takes a PID and flags.
+        let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+        assert!(fd >= 0, "{}", std::io::Error::last_os_error());
+        // SAFETY: a successful pidfd_open returned a descriptor nothing else owns.
+        Self(unsafe { OwnedFd::from_raw_fd(fd as i32) })
+    }
+
+    /// A pidfd reads as ready once its process has exited.
+    fn exited(&self) -> bool {
+        let mut fd = libc::pollfd {
+            fd: self.0.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: one valid pollfd and no wait.
+        unsafe { libc::poll(&mut fd, 1, 0) == 1 }
+    }
+}
+
 impl Drop for Orphan {
     fn drop(&mut self) {
-        // SAFETY: kill takes no pointers; the pid belongs to the detached fixture.
-        unsafe { libc::kill(self.0, libc::SIGKILL) };
+        // SAFETY: the descriptor is live; a null siginfo sends the plain signal.
+        unsafe {
+            libc::syscall(
+                libc::SYS_pidfd_send_signal,
+                self.0.as_raw_fd(),
+                libc::SIGKILL,
+                std::ptr::null::<libc::siginfo_t>(),
+                0,
+            )
+        };
     }
 }
 
@@ -252,36 +288,9 @@ fn service_entry_ends_probe_orphans_and_removes_leftover_probe_folders() {
         .trim()
         .parse()
         .unwrap();
-    let _orphan = Orphan(pid);
+    let orphan = Orphan::hold(pid);
     fs::remove_dir(&gone).unwrap();
     thread::sleep(Duration::from_secs(4));
-
-    // A session or a service around the test keeps its processes, and so does a live parent.
-    let cgroup = fs::read_to_string(format!("/proc/{pid}/cgroup")).unwrap();
-    let group = cgroup
-        .lines()
-        .find_map(|line| line.strip_prefix(concat!("0:", ":")))
-        .unwrap();
-    let held = group.split('/').any(|part| {
-        part.starts_with("session-") && part.ends_with(".scope")
-            || part.ends_with(".service") && !part.starts_with("user@")
-    });
-    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).unwrap();
-    let parent: u32 = stat
-        .rsplit_once(')')
-        .unwrap()
-        .1
-        .split_whitespace()
-        .nth(1)
-        .unwrap()
-        .parse()
-        .unwrap();
-    let manager = fs::read(format!("/proc/{parent}/cmdline")).unwrap_or_default();
-    let adopted = parent == 1
-        || manager
-            .split(|byte| *byte == 0)
-            .next()
-            .is_some_and(|program| program.ends_with(b"systemd"));
 
     let output = service(&state, Some(&roots))
         .env("TMPDIR", &probes)
@@ -302,10 +311,12 @@ fn service_entry_ends_probe_orphans_and_removes_leftover_probe_folders() {
         .filter(|row| row["process"]["pid"] == pid)
         .filter_map(|row| row["outcome"].as_str())
         .collect();
-    if held || !adopted {
-        assert_eq!(outcomes, ["protected"], "{journal}");
-    } else {
-        assert_eq!(outcomes, ["intent", "stopped"], "{journal}");
+    // Whether this runner's session or service keeps the orphan is its own affair; the real
+    // stop is proven beside the reaper. What the command says must be what happened.
+    match outcomes.as_slice() {
+        ["protected"] => assert!(!orphan.exited(), "{journal}"),
+        ["intent", "stopped"] => assert!(orphan.exited(), "{journal}"),
+        _ => panic!("{outcomes:?}: {journal}"),
     }
     assert!(!leftover.exists(), "{journal}");
     assert!(

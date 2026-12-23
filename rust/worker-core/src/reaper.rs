@@ -7,7 +7,7 @@ use crate::{
 };
 use pg_reap::{Worktree, ABANDONED_RULE};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
     fs, io,
     path::{Path, PathBuf},
@@ -148,6 +148,8 @@ fn run_using(
         private_directory(&quarantine)?;
     }
     let inventory = merged_sweep::inventory(&repo)?;
+    // Heads of open pull requests that origin did not serve in this run.
+    let mut unfetched = BTreeSet::new();
     let mut report = protected_storage(&roots, &inventory);
     for tree in &inventory {
         let path = Path::new(&tree.path);
@@ -181,8 +183,10 @@ fn run_using(
                 }
             }
             let abandoned = row.reason == ABANDONED_RULE;
+            // A report offers no move that a bad archive ref would refuse.
             let kept = |head: &str| match &staged {
                 Some(_) if abandoned => policy::verify_archive(&repo, head),
+                None if abandoned => policy::archived(&repo, head).map(drop),
                 _ => Ok(()),
             };
             if approval.is_none() {
@@ -193,6 +197,7 @@ fn run_using(
                     &inventory,
                     original,
                     &row.reason,
+                    &mut unfetched,
                 )?;
                 kept(&row.head)?;
                 return Ok(serde_json::to_string(&row)?);
@@ -208,6 +213,7 @@ fn run_using(
                 &inventory,
                 original,
                 &row.reason,
+                &mut unfetched,
             )?;
             let _legacy = legacy_attempt_lock(original)?;
             let _creation = crate::worktree::mutation_lock(&repo).map_err(io::Error::other)?;
@@ -225,6 +231,7 @@ fn run_using(
                 &fresh,
                 original,
                 &row.reason,
+                &mut unfetched,
             )?;
             if let Some((slot, receipt)) = staged.as_ref() {
                 // Deleting is its own decision: the approval that moved the checkout is spent.
@@ -239,6 +246,7 @@ fn run_using(
                     &fresh,
                     original,
                     &row.reason,
+                    &mut unfetched,
                 )?;
                 kept(&row.head)?;
                 merged_sweep::verify_checkout(current)?;
