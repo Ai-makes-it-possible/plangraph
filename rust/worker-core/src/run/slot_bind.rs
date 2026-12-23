@@ -306,7 +306,8 @@ impl SlotBind {
         let Some(old) = self.keys.lock().unwrap().get(run_id).copied() else {
             return;
         };
-        let changed = slots::with_table(&self.cfg.slots_dir, LOCK_WAIT, |table| {
+        let mut stale = self.stale.lock().unwrap();
+        let changed = self.write_table(&mut stale, |table| {
             let row = table
                 .active
                 .iter_mut()
@@ -336,13 +337,13 @@ impl Drop for Reservation {
     fn drop(&mut self) {
         let key = self.bind.keys.lock().unwrap().remove(&self.run_id);
         let Some((pid, start)) = key else { return };
-        let freed = slots::with_table(&self.bind.cfg.slots_dir, LOCK_WAIT, |table| {
+        let mut stale = self.bind.stale.lock().unwrap();
+        let freed = self.bind.write_table(&mut stale, |table| {
             slots::release(table, &self.run_id, pid, start)
         });
         // A row that could not be taken off the table keeps its ticket held until a later write
         // takes it off.
         let Ok(freed) = freed else {
-            let mut stale = self.bind.stale.lock().unwrap();
             stale.insert(self.run_id.clone(), Some((pid, start)));
             return;
         };

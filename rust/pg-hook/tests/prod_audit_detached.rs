@@ -77,7 +77,7 @@ fn an_unresponsive_audit_holds_neither_a_hook_nor_git() {
             session("self"),
             "the audit has its own session"
         );
-        assert!(kill("-TERM", &pid.to_string()));
+        assert!(checkout.terminate(pid));
         assert!(
             running(pid) && checkout.holds(pid),
             "{invocation}: the audit outlives the hook and Git"
@@ -97,9 +97,24 @@ fn the_teardown_spares_a_recorded_id_that_is_not_a_process_of_the_checkout() {
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    fs::write(&pidfile, other.id().to_string()).unwrap();
-    assert!(!checkout.holds(other.id()));
+    // A group of the checkout: a recorded leader and its unrecorded member.
+    let mut leader = checkout
+        .command("sh")
+        .args(["-c", "sleep 60 & echo $!; wait"])
+        .stdout(Stdio::piped())
+        .process_group(0)
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    io::BufReader::new(leader.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let member = line.trim().parse().unwrap();
+    fs::write(&pidfile, format!("{} {}", other.id(), leader.id())).unwrap();
+    assert!(!checkout.holds(other.id()) && !checkout.terminate(other.id()));
     drop(checkout.reap(pidfile));
+    assert_eq!(leader.wait().unwrap().code(), None, "the leader ran on");
+    until("the member to end", || (!running(member)).then_some(()));
     // A killed process answers nothing.
     let mut input = other.stdin.take().unwrap();
     input.write_all(b"alive\n").ok();

@@ -466,6 +466,33 @@ fn a_ticket_stays_held_until_a_later_write_takes_its_row_off() {
     assert!(!d.path().join("runs/run-q/claim").exists());
 }
 
+/// Every save of the daemon takes the deferred rows off, not only that of a new queue entry.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_launch_and_a_finished_run_also_take_a_deferred_row_off() {
+    let d = tempfile::tempdir().unwrap();
+    let bind = SlotBind::new(bind_cfg(d.path()));
+    let [a, b, c] = ["run-a", "run-b", "run-c"].map(|id| {
+        bind.claim_run(id).unwrap();
+        bind.hold(id).unwrap();
+        bind.pending(id, None).unwrap();
+        bind.reserve(id).unwrap()
+    });
+    let blocked = block_saves(d.path());
+    drop(a);
+    std::fs::remove_dir_all(blocked).unwrap();
+    bind.launched("run-c", DAEMON.0 + 1, 5, None);
+    assert!(released(d.path(), "run-a"));
+    assert_eq!(table(d.path()).active.len(), 2);
+
+    let blocked = block_saves(d.path());
+    drop(b);
+    std::fs::remove_dir_all(blocked).unwrap();
+    drop(c);
+    assert!(released(d.path(), "run-b"));
+    assert!(table(d.path()).active.is_empty());
+}
+
 /// A retry of an id whose withdrawal is not saved yet finishes it before it claims: no later
 /// write of another run can take the retry's claim and let a second daemon claim the id.
 #[cfg(target_os = "linux")]

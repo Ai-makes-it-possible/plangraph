@@ -78,17 +78,40 @@ pub(crate) fn pids(file: &Path) -> Vec<u32> {
         .collect()
 }
 
-pub(crate) fn kill(signal: &str, target: &str) -> bool {
-    Command::new("kill")
-        .args([signal, "--", target])
-        .stderr(Stdio::null())
-        .status()
-        .unwrap()
-        .success()
+/// Signal process `pid` if it runs under `dir`. The pidfd names the process that had the id
+/// when it was opened, so a later process under the id is never signalled.
+#[cfg(target_os = "linux")]
+fn signal_in(pid: u32, dir: &Path, signal: i32) -> bool {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    // SAFETY: pidfd_open takes a pid and zero flags and returns a new descriptor.
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+    if fd < 0 {
+        return false;
+    }
+    // SAFETY: the descriptor is new and nothing else owns it.
+    let fd = unsafe { OwnedFd::from_raw_fd(fd as i32) };
+    let info = std::ptr::null::<libc::siginfo_t>();
+    // SAFETY: a live descriptor, no signal information and zero flags.
+    runs_in(pid, dir)
+        && unsafe { libc::syscall(libc::SYS_pidfd_send_signal, fd.as_raw_fd(), signal, info, 0) }
+            == 0
 }
 
-/// Kills the process group of every recorded pid that is still a process of the checkout, also
-/// when an assertion fails.
+/// Without pidfds nothing is signalled.
+#[cfg(not(target_os = "linux"))]
+fn signal_in(_pid: u32, _dir: &Path, _signal: i32) -> bool {
+    false
+}
+
+/// Process group, field 5 of the stat file, `None` once the process is gone.
+fn group(pid: u32) -> Option<u32> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    let rest = stat.rsplit_once(')')?.1;
+    rest.split_whitespace().nth(2)?.parse().ok()
+}
+
+/// Kills every recorded process and every member of its process group that is still a process of
+/// the checkout, also when an assertion fails.
 pub(crate) struct Reap {
     pids: PathBuf,
     checkout: PathBuf,
@@ -96,10 +119,17 @@ pub(crate) struct Reap {
 
 impl Drop for Reap {
     fn drop(&mut self) {
-        for pid in pids(&self.pids) {
-            if runs_in(pid, &self.checkout) {
-                kill("-KILL", &format!("-{pid}"));
-                kill("-KILL", &pid.to_string());
+        let recorded = pids(&self.pids);
+        // The recorded ones first: a killed leader starts no further member.
+        for pid in &recorded {
+            signal_in(*pid, &self.checkout, libc::SIGKILL);
+        }
+        for entry in fs::read_dir("/proc").into_iter().flatten().flatten() {
+            let Ok(pid) = entry.file_name().to_string_lossy().parse() else {
+                continue;
+            };
+            if group(pid).is_some_and(|group| recorded.contains(&group)) {
+                signal_in(pid, &self.checkout, libc::SIGKILL);
             }
         }
     }
@@ -147,6 +177,11 @@ impl Checkout {
     /// Whether `pid` still is a process of this checkout.
     pub(crate) fn holds(&self, pid: u32) -> bool {
         runs_in(pid, &self.repo)
+    }
+
+    /// Send `SIGTERM` to `pid` while it is a process of this checkout.
+    pub(crate) fn terminate(&self, pid: u32) -> bool {
+        signal_in(pid, &self.repo, libc::SIGTERM)
     }
 
     /// Kill what `pidfile` records of this checkout, on drop.
