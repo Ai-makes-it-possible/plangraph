@@ -9,7 +9,7 @@
 - E2 the list has 12 colours, each with a value for light and for dark (`ui/src/index.css`, `data-project-colour`). As a mark every value has a contrast of at least 3:1 against every background of the page, and text in the colour of the page on it at least 4.5:1. No two colours of one theme are closer than 0.09 in OKLab.
 - E3 the colour groups nothing else: `groups.json` sorts topics inside a project and keeps its own colours on the map.
 - E4 a project colour never stands without the name of the project beside it. A project is a square mark or an edge; a state of an item stays a round dot with its word, so the two cannot be taken for each other although both have a blue, a green and a purple.
-- E5 the mark stands: in the rows and the head of the page Questions and its History, in the list of projects, in the path and the toolbar of a project's map, in a run of the page Now, at the items of a pull request, in the details panel and in the search.
+- E5 the mark stands: in the rows and the head of the page Questions and its History, in the list of projects, in the path of a project's map, in a run of the page Now, at the items of a pull request, in the details panel and in the search.
 - E6 the page Questions has a row of project filters in these colours, each with the name and the number of the entries of the list.
 
 ## Tests

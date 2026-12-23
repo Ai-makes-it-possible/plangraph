@@ -21,7 +21,6 @@ import { READABLE_ZOOM } from "@/model/view"
 import { Legend } from "@/shell/Legend"
 import { Note } from "@/shell/Note"
 import { ItemDetails } from "./ItemDetails"
-import { ProjectMark } from "./ProjectMark"
 
 const nodeTypes = nodeTypesOf(PHASE_VIEWS)
 
@@ -188,10 +187,6 @@ export function ProjectPage({ items, groups, route, answers }: Props) {
       {/* On the phone an opened phase is a page of its own. */}
       <div className={`flex flex-wrap items-center gap-2 border-b px-3 py-1 sm:px-4 ${phone && (phase || alone) ? "hidden" : ""}`}>
         <h1 className="sr-only">{name}</h1>
-        <p className="flex items-center gap-1.5 text-sm font-medium [overflow-wrap:anywhere]">
-          <ProjectMark project={route.project} />
-          {name}
-        </p>
         <p className="text-xs text-muted-foreground">{plural(tree.groups.length, "group")}</p>
         <Legend />
         {/* Keeps its place while hidden, at the end of the line, so that the graph does not move. */}
