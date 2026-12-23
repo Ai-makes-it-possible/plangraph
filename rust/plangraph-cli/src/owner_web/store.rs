@@ -19,6 +19,8 @@ const TEXT_MAX: usize = 2000;
 const BODY_MAX: usize = 4096;
 /// Rows of one `messages` response of the keeper.
 const PAGE: usize = 1000;
+/// The time a 409 spends at most on asking whether the item changed.
+const ASK_CHANGE: Duration = Duration::from_secs(1);
 
 pub(super) enum Action {
     State,
@@ -158,10 +160,15 @@ pub(super) struct Row<B> {
     pub body: B,
 }
 
-/// A row counts only when the keeper authenticated the service (`posted_by`), the service
-/// named itself (`from`) and the body is exactly version 1. `None` for every other row.
+/// A row is the owner's channel's only when the keeper authenticated the service (`posted_by`)
+/// and the service named itself (`from`).
+fn of_owner<B: Body>(row: &Value) -> bool {
+    row["posted_by"] == SENDER && row["from"] == SENDER && row["trace_id"] == B::TRACE
+}
+
+/// A row of the channel counts only when its body is exactly version 1. `None` for every other.
 fn counting<B: Body>(row: &Value) -> Option<Row<B>> {
-    if row["posted_by"] != SENDER || row["from"] != SENDER || row["trace_id"] != B::TRACE {
+    if !of_owner::<B>(row) {
         return None;
     }
     let body = B::deserialize(&row["body"]).ok()?;
@@ -190,13 +197,52 @@ fn remaining(deadline: Option<Instant>) -> Result<Option<Duration>, Failure> {
         .ok_or_else(|| Failure::Transport("no time left for the keeper".into()))
 }
 
-/// The rows in effect by key, for the service and the commands. A row takes effect only
-/// when it replaces the row in effect before it, so a late or second write changes nothing.
+/// What the rows of one kind say, for the service and the commands.
+pub(super) struct Chains<B> {
+    /// The row in effect by key.
+    pub rows: BTreeMap<String, Row<B>>,
+    /// The keys whose row in effect this program cannot read, with its number.
+    pub hidden: BTreeMap<String, i64>,
+    /// Every row of the channel that this program cannot read, as `{seq, key}`.
+    pub unreadable: Vec<Value>,
+}
+
+impl<B: Body> Chains<B> {
+    /// The number of the row in effect, read or not; 0 for none.
+    pub fn head(&self, key: &str) -> i64 {
+        let read = self.rows.get(key).map(|row| row.seq);
+        read.or_else(|| self.hidden.get(key).copied()).unwrap_or(0)
+    }
+
+    /// A row takes effect only when it replaces the row in effect before it, so a late or
+    /// second write changes nothing.
+    fn take(&mut self, row: Row<B>, took: &mut impl FnMut(&Row<B>)) {
+        if row.body.replaces() == self.head(&row.key) {
+            took(&row);
+            self.hidden.remove(&row.key);
+            self.rows.insert(row.key.clone(), row);
+        }
+    }
+
+    /// A row that cannot be read may have replaced the row in effect, unless it names another.
+    fn cannot_read(&mut self, row: &Value, seq: i64) {
+        let key = row["key"].as_str().unwrap_or_default();
+        self.unreadable.push(json!({"seq": seq, "key": key}));
+        let chain = if B::KEYED { key } else { "" };
+        let replaced = row["body"]["replaces"].as_i64();
+        if (B::KEYED && chain.is_empty()) || replaced.is_some_and(|old| old != self.head(chain)) {
+            return;
+        }
+        self.rows.remove(chain);
+        self.hidden.insert(chain.into(), seq);
+    }
+}
+
 pub(super) fn in_effect<B: Body>(
     keeper: &Keeper,
     key: Option<&str>,
     deadline: Option<Instant>,
-) -> Result<BTreeMap<String, Row<B>>, Failure> {
+) -> Result<Chains<B>, Failure> {
     follow(keeper, key, deadline, |_| {})
 }
 
@@ -206,8 +252,12 @@ fn follow<B: Body>(
     key: Option<&str>,
     deadline: Option<Instant>,
     mut took: impl FnMut(&Row<B>),
-) -> Result<BTreeMap<String, Row<B>>, Failure> {
-    let mut effective = BTreeMap::<String, Row<B>>::new();
+) -> Result<Chains<B>, Failure> {
+    let mut chains = Chains {
+        rows: BTreeMap::new(),
+        hidden: BTreeMap::new(),
+        unreadable: Vec::new(),
+    };
     let mut since = 0;
     loop {
         let mut query = vec![
@@ -222,17 +272,36 @@ fn follow<B: Body>(
                 .as_i64()
                 .filter(|seq| *seq > since)
                 .ok_or_else(|| Failure::Transport("the message cursor did not advance".into()))?;
-            let Some(row) = counting::<B>(value) else {
-                continue;
-            };
-            if row.body.replaces() == effective.get(&row.key).map_or(0, |old| old.seq) {
-                took(&row);
-                effective.insert(row.key.clone(), row);
+            match counting::<B>(value) {
+                Some(row) => chains.take(row, &mut took),
+                None if of_owner::<B>(value) => chains.cannot_read(value, since),
+                None => {}
             }
         }
         if page.len() < PAGE {
-            return Ok(effective);
+            return Ok(chains);
         }
+    }
+}
+
+/// What a reader says of a row that it cannot read.
+pub(super) fn unreadable_line(row: &Value) -> String {
+    let key = row["key"].as_str().filter(|key| !key.is_empty());
+    let key: String = key
+        .unwrap_or("order")
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect();
+    format!(
+        "#{} {key}: written by a newer program, update this one",
+        row["seq"]
+    )
+}
+
+/// The service names such a row in its journal.
+fn note_unreadable(rows: &[Value]) {
+    for row in rows {
+        eprintln!("owner-web: {}", unreadable_line(row));
     }
 }
 
@@ -488,6 +557,12 @@ struct Write<'a> {
     replaces: i64,
 }
 
+/// What is in effect for one key: `seq` 0 for nothing, no `row` for one that cannot be read.
+struct Head<B> {
+    seq: i64,
+    row: Option<Row<B>>,
+}
+
 struct Session<'a> {
     config: &'a Config,
     keeper: &'a Keeper,
@@ -505,9 +580,14 @@ impl Session<'_> {
             .get(verb, &query, remaining(Some(self.deadline))?)
     }
 
-    fn current<B: Body>(&self, key: &str) -> Result<Option<Row<B>>, Failure> {
+    fn current<B: Body>(&self, key: &str) -> Result<Head<B>, Failure> {
         let filter = B::KEYED.then_some(key);
-        Ok(in_effect::<B>(self.keeper, filter, Some(self.deadline))?.remove(key))
+        let mut chains = in_effect::<B>(self.keeper, filter, Some(self.deadline))?;
+        note_unreadable(&chains.unreadable);
+        Ok(Head {
+            seq: chains.head(key),
+            row: chains.rows.remove(key),
+        })
     }
 
     /// The row with this message id: absent, or present and perhaps not one that counts.
@@ -546,18 +626,24 @@ impl Session<'_> {
     }
 
     /// 409 with the value in effect, for an answer also whether its item changed since.
-    fn conflict<B: Body>(&self, current: Option<Row<B>>) -> Reply {
+    fn conflict<B: Body>(&self, current: Head<B>) -> Reply {
         let mut body = current
+            .row
             .as_ref()
-            .map_or_else(|| json!({"value": null, "seq": 0}), shown);
+            .map_or_else(|| json!({"value": null, "seq": current.seq}), shown);
         body["saved"] = json!(false);
         body["reason"] = json!("another value is in effect");
+        if current.row.is_none() && current.seq > 0 {
+            body["unreadable"] = json!(true);
+        }
         let asked = current
+            .row
             .as_ref()
             .and_then(|row| Some((&row.key, row.body.asked()?)));
-        // Left out when the keeper cannot say.
+        // The 409 is known by now, so this may not delay it: left out when the keeper cannot say.
         if let Some((key, then)) = asked {
-            if let Ok(items) = self.items() {
+            let limit = self.deadline.min(Instant::now() + ASK_CHANGE);
+            if let Ok(items) = self.items(limit) {
                 body["item_changed"] = json!(items.get(key) != Some(&then));
             }
         }
@@ -566,13 +652,14 @@ impl Session<'_> {
 
     /// `saved: true` only for the row that is in effect.
     fn judge<B: Body>(&self, row: Row<B>) -> Result<Reply, Reply> {
-        match self.current::<B>(&row.key)? {
-            Some(current) if current.seq == row.seq => {
-                let mut saved = shown(&current);
+        let current = self.current::<B>(&row.key)?;
+        match &current.row {
+            Some(held) if held.seq == row.seq => {
+                let mut saved = shown(held);
                 saved["saved"] = json!(true);
                 Ok(Reply(200, saved))
             }
-            current => Err(self.conflict(current)),
+            _ => Err(self.conflict(current)),
         }
     }
 
@@ -603,10 +690,10 @@ impl Session<'_> {
         build: impl FnOnce(Option<Row<B>>) -> Result<B, Reply>,
     ) -> Result<(B, Value), Reply> {
         let current = self.current::<B>(write.key)?;
-        if current.as_ref().map_or(0, |row| row.seq) != write.replaces {
+        if current.seq != write.replaces {
             return Err(self.conflict(current));
         }
-        let body = build(current)?;
+        let body = build(current.row)?;
         let sent = serde_json::to_value(&body).expect("a message body is JSON");
         check_length(&body, &sent)?;
         Ok((body, sent))
@@ -653,8 +740,9 @@ impl Session<'_> {
     }
 
     /// `epoch` and question digest of every item now.
-    fn items(&self) -> Result<BTreeMap<String, (i64, String)>, Failure> {
-        let snapshot = self.get("snapshot", &[])?;
+    fn items(&self, deadline: Instant) -> Result<BTreeMap<String, (i64, String)>, Failure> {
+        let limit = remaining(Some(deadline))?;
+        let snapshot = self.keeper.get("snapshot", &[], limit)?;
         let items = snapshot["items"]
             .as_array()
             .ok_or_else(|| Failure::Transport("the keeper returned no items".into()))?;
@@ -677,13 +765,20 @@ impl Session<'_> {
                     "can_undo": false}),
             ));
         }
-        let answers = in_effect::<AnswerBody>(self.keeper, None, Some(self.deadline))?;
-        let items = if answers.is_empty() {
+        let chains = in_effect::<AnswerBody>(self.keeper, None, Some(self.deadline))?;
+        note_unreadable(&chains.unreadable);
+        let items = if chains.rows.is_empty() {
             BTreeMap::new()
         } else {
-            self.items()?
+            self.items(self.deadline)?
         };
-        let answers: Map<String, Value> = answers
+        let unreadable: Vec<Value> = chains
+            .hidden
+            .iter()
+            .map(|(key, seq)| json!({"key": key, "seq": seq}))
+            .collect();
+        let answers: Map<String, Value> = chains
+            .rows
             .into_iter()
             .map(|(key, row)| {
                 let changed = items.get(&key) != row.body.asked().as_ref();
@@ -695,19 +790,25 @@ impl Session<'_> {
             })
             .collect();
         let order = self.current::<OrderBody>("")?;
-        let can_undo = order.is_some();
-        let order = order.map_or_else(
-            || json!({"order": self.config.start_order, "login": null, "at": null, "seq": 0}),
-            |row| {
-                json!({"order": row.body.order, "login": row.body.login, "at": row.body.at,
-                    "seq": row.seq})
-            },
-        );
-        Ok(Reply(
-            200,
-            json!({"can_write": true, "login": self.login,
-                "answers": answers, "order": order, "can_undo": can_undo}),
-        ))
+        let can_undo = order.row.is_some();
+        let order = match order.row {
+            Some(row) => json!({"order": row.body.order, "login": row.body.login,
+                "at": row.body.at, "seq": row.seq}),
+            None => {
+                let mut start = json!({"order": self.config.start_order, "login": null,
+                    "at": null, "seq": order.seq});
+                if order.seq > 0 {
+                    start["unreadable"] = json!(true);
+                }
+                start
+            }
+        };
+        let mut state = json!({"can_write": true, "login": self.login,
+            "answers": answers, "order": order, "can_undo": can_undo});
+        if !unreadable.is_empty() {
+            state["unreadable"] = json!(unreadable);
+        }
+        Ok(Reply(200, state))
     }
 
     /// E5: after E7, read the item, which resolves an old name, and save under its key.
@@ -745,7 +846,7 @@ impl Session<'_> {
                 return Err(changed(&item));
             }
             check_choice(&item, &request.options, &request.text).map_err(refused)?;
-            Ok(AnswerBody {
+            let mut body = AnswerBody {
                 v: 1,
                 kind: AnswerBody::KIND.into(),
                 login: self.login.into(),
@@ -757,7 +858,13 @@ impl Session<'_> {
                 replaces: request.replaces,
                 epoch,
                 question_sha256: stored_digest(&item),
-            })
+            };
+            // The words may not cost an answer that the keeper takes without them.
+            let whole = serde_json::to_value(&body).expect("a message body is JSON");
+            if body_bytes(&whole) > BODY_MAX {
+                body.labels.clear();
+            }
+            Ok(body)
         })
     }
 
@@ -828,13 +935,16 @@ impl Session<'_> {
     }
 }
 
-/// The answers in effect as the commands print them, oldest first.
-pub(super) fn answers(keeper: &Keeper, key: Option<&str>) -> Result<Vec<Value>, Failure> {
-    let mut rows: Vec<Row<AnswerBody>> = in_effect::<AnswerBody>(keeper, key, None)?
-        .into_values()
-        .collect();
+/// The answers in effect as the commands print them, oldest first, and the rows of the channel
+/// that this program cannot read.
+pub(super) fn answers(
+    keeper: &Keeper,
+    key: Option<&str>,
+) -> Result<(Vec<Value>, Vec<Value>), Failure> {
+    let chains = in_effect::<AnswerBody>(keeper, key, None)?;
+    let mut rows: Vec<Row<AnswerBody>> = chains.rows.into_values().collect();
     rows.sort_by_key(|row| row.seq);
-    Ok(rows
+    let answers = rows
         .into_iter()
         .map(|row| {
             let body = row.body;
@@ -843,18 +953,19 @@ pub(super) fn answers(keeper: &Keeper, key: Option<&str>) -> Result<Vec<Value>, 
                 "to": row.to, "delivery": row.delivery, "epoch": body.epoch,
                 "question_sha256": body.question_sha256})
         })
-        .collect())
+        .collect();
+    Ok((answers, chains.unreadable))
 }
 
 /// The number of the answer in effect instead of answer `seq`, when a newer one replaced it.
 pub(super) fn replaced_by(keeper: &Keeper, seq: i64) -> Result<Option<i64>, Failure> {
     let mut key = None;
-    let current = follow::<AnswerBody>(keeper, None, None, |row| {
+    let chains = follow::<AnswerBody>(keeper, None, None, |row| {
         if row.seq == seq {
             key = Some(row.key.clone());
         }
     })?;
-    let now = key.and_then(|key| current.get(&key)).map(|row| row.seq);
+    let now = key.map(|key| chains.head(&key));
     Ok(now.filter(|now| *now != seq))
 }
 
@@ -870,16 +981,23 @@ pub(super) fn item_changed(keeper: &Keeper, answer: &Value) -> Result<bool, Fail
         || answer["question_sha256"] != stored_digest(&item).as_str())
 }
 
-/// The saved order in effect; an empty one with `seq` 0 when none was saved.
+/// The saved order in effect: an empty one with `seq` 0 when none was saved, a null one when it
+/// cannot be read. `unreadable` lists the rows that cannot be read, when there are any.
 pub(super) fn saved_order(keeper: &Keeper) -> Result<Value, Failure> {
-    let order = in_effect::<OrderBody>(keeper, None, None)?.remove("");
-    Ok(order.map_or_else(
-        || json!({"order": [], "login": null, "at": null, "seq": 0}),
-        |row| {
-            json!({"order": row.body.order, "login": row.body.login, "at": row.body.at,
-                "seq": row.seq})
-        },
-    ))
+    let mut chains = in_effect::<OrderBody>(keeper, None, None)?;
+    let seq = chains.head("");
+    let mut order = match chains.rows.remove("") {
+        Some(row) => json!({"order": row.body.order, "login": row.body.login, "at": row.body.at,
+            "seq": row.seq}),
+        None => {
+            let none = if seq == 0 { json!([]) } else { Value::Null };
+            json!({"order": none, "login": null, "at": null, "seq": seq})
+        }
+    };
+    if !chains.unreadable.is_empty() {
+        order["unreadable"] = json!(chains.unreadable);
+    }
+    Ok(order)
 }
 
 fn now() -> String {

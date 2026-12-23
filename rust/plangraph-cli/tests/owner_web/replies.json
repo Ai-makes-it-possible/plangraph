@@ -16,6 +16,8 @@
   "nothing_to_undo": {"status": 422, "body": {"saved": false, "reason": "there is no saved order to undo"}},
   "keeper_refused": {"status": 502, "body": {"saved": false, "reason": "forbidden: no"}},
   "unknown": {"status": 504, "body": {"saved": false, "unknown": true}},
+  "state_unreadable": {"status": 200, "body": {"can_write": true, "login": "owner", "answers": {}, "unreadable": [{"key": "demo:ASK", "seq": 5}], "order": {"order": ["demo"], "login": "owner", "at": "<at>", "seq": 4}, "can_undo": true}},
+  "conflict_unreadable": {"status": 409, "body": {"saved": false, "reason": "another value is in effect", "value": null, "seq": 5, "unreadable": true}},
   "item_changed": {"item": {"key": "demo:ASK", "kind": "question", "state": "open", "waits_on_operator": true, "epoch": 1, "title": "Which?", "description": "Why: pick one", "choices": {"default": "a", "blocks": "the sign", "options": [{"id": "a", "label": "A"}, {"id": "b", "label": "B"}]}},
    "cases": [
     {"case": "nothing", "change": {}, "item_changed": false},

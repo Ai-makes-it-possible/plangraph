@@ -40,6 +40,8 @@ pub struct Keeper {
     pub aliases: BTreeMap<String, String>,
     pub posts: usize,
     pub fault: Option<Fault>,
+    /// `snapshot` is answered only after this long.
+    pub snapshot_delay: Option<Duration>,
     /// `messages` ignores the message id it is asked for.
     pub blind: bool,
     /// The parked rows arrive right after the next lookup of a message id.
@@ -238,12 +240,16 @@ pub fn answer_keeper(stream: TcpStream, keeper: &Mutex<Keeper>) {
         .map(|(k, v)| (decode(k), decode(v)))
         .collect();
     let body = serde_json::from_slice(&body).unwrap_or(Value::Null);
-    let (reply, hold, held) = {
+    let (reply, hold, held, delay) = {
         let mut keeper = keeper.lock().unwrap();
         let reply = keeper.reply(path, &query, body);
         let held = std::mem::take(&mut keeper.append_held);
-        (reply, std::mem::take(&mut keeper.hold), held)
+        let delay = keeper.snapshot_delay.filter(|_| path == "/v1/snapshot");
+        (reply, std::mem::take(&mut keeper.hold), held, delay)
     };
+    if let Some(delay) = delay {
+        std::thread::sleep(delay);
+    }
     while held && !keeper.lock().unwrap().parked.is_empty() {
         std::thread::sleep(Duration::from_millis(10));
     }

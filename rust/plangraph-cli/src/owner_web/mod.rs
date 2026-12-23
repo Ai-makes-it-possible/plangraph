@@ -69,7 +69,11 @@ fn command(home: &Path, env: &BTreeMap<String, String>, args: &[String]) -> Resu
                     order_text(&order)
                 }
             );
-            Ok(())
+            all_read(
+                order["unreadable"]
+                    .as_array()
+                    .map_or(&[][..], Vec::as_slice),
+            )
         }
         _ => Err(usage()),
     }
@@ -129,15 +133,27 @@ impl Flags {
     }
 }
 
+/// A command that could not read a row says which and fails.
+fn all_read(unreadable: &[serde_json::Value]) -> Result<(), Failure> {
+    let said: Vec<String> = unreadable.iter().map(store::unreadable_line).collect();
+    match said.is_empty() {
+        true => Ok(()),
+        false => Err(Failure::Refused(said.join("\n"))),
+    }
+}
+
 /// With `--take`, print the answer first and then acknowledge it to the keeper.
 fn print_answers(keeper: &Keeper, flags: &Flags) -> Result<(), Failure> {
-    let mut answers = store::answers(keeper, flags.key.as_deref())?;
+    let (mut answers, mut unreadable) = store::answers(keeper, flags.key.as_deref())?;
     answers.retain(|answer| {
         let seq = answer["seq"].as_i64().unwrap_or_default();
         flags.take.map_or(seq > flags.since, |take| seq == take)
     });
     if let Some(take) = flags.take {
         let Some(answer) = answers.first_mut() else {
+            if let Some(row) = unreadable.iter().find(|row| row["seq"] == take) {
+                return all_read(std::slice::from_ref(row));
+            }
             let said = match store::replaced_by(keeper, take)? {
                 Some(newer) => format!("message {take} was replaced by {newer}; take that one"),
                 None => format!("message {take} is not an answer in effect"),
@@ -145,16 +161,22 @@ fn print_answers(keeper: &Keeper, flags: &Flags) -> Result<(), Failure> {
             return Err(Failure::Refused(said));
         };
         answer["item_changed"] = store::item_changed(keeper, answer)?.into();
+        // A take concerns one item.
+        unreadable.retain(|row| row["key"] == answer["key"]);
     }
     if flags.json {
-        println!("{}", serde_json::json!({ "answers": answers }));
+        let mut listed = serde_json::json!({ "answers": answers });
+        if !unreadable.is_empty() {
+            listed["unreadable"] = unreadable.clone().into();
+        }
+        println!("{listed}");
     } else {
         print!("{}", answers.iter().map(answer_text).collect::<String>());
     }
     if let Some(take) = flags.take {
         keeper.post("ack_message", &serde_json::json!({ "seq": take }), None)?;
     }
-    Ok(())
+    all_read(&unreadable)
 }
 
 /// Stored text on a terminal: no control character but the line break, which stays indented.
@@ -202,6 +224,9 @@ fn answer_text(answer: &serde_json::Value) -> String {
 }
 
 fn order_text(order: &serde_json::Value) -> String {
+    if order["order"].is_null() {
+        return "the order in effect cannot be read\n".into();
+    }
     if order["seq"] == 0 {
         return "no order saved\n".into();
     }

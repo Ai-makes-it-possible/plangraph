@@ -179,13 +179,6 @@ fn foreign_rows_do_not_count() {
     forged["msg_id"] = json!(uuid(9));
     forged["body"]["replaces"] = json!(1);
     forged["body"]["text"] = json!("forged");
-    let change = |field: &str, value: Value| {
-        let mut row = forged.clone();
-        row["body"][field] = value;
-        row
-    };
-    let mut short = forged.clone();
-    short["body"].as_object_mut().unwrap().remove("epoch");
     let signed = json!({"from": "worker-a", "to": "demo-lead", "trace_id": "owner-answer",
         "key": "demo:ASK", "body": {"text": forged["body"].to_string()}});
     let mut host = forged.clone();
@@ -197,11 +190,6 @@ fn foreign_rows_do_not_count() {
         keeper.add_row("worker-a", host.clone());
         keeper.add_row("owner-web", host);
         keeper.add_row("worker-a", signed);
-        keeper.add_row("owner-web", short);
-        keeper.add_row("owner-web", change("extra", json!(true)));
-        keeper.add_row("owner-web", change("v", json!(2)));
-        keeper.add_row("owner-web", change("kind", json!("order")));
-        keeper.add_row("owner-web", change("source", json!("cli")));
     }
     let state = web.state();
     assert_eq!(state["answers"]["demo:ASK"]["text"], "mine");

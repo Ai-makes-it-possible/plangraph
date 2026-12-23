@@ -65,6 +65,20 @@ fn the_page_tests_play_back_what_the_service_sends() {
     take("undone", &undo(11, 2));
     web.keeper().fault = Some(Fault::DropAfterStore);
     take("unknown", &order(12, &["demo"], 3));
+    // A row in place of the answer that this service cannot read.
+    {
+        let mut keeper = web.keeper();
+        let mut row = keeper.rows[0].clone();
+        row["msg_id"] = json!(uuid(99));
+        row["body"]["replaces"] = json!(1);
+        row["body"]["mood"] = json!("new");
+        keeper.add_row("owner-web", row);
+    }
+    take("state_unreadable", &state);
+    take(
+        "conflict_unreadable",
+        &answer(13, "demo:ASK", &["b"], "", 1),
+    );
     let mut table: Value = serde_json::from_str(TABLE).unwrap();
     // The last entry is no reply; the next test reads it.
     table.as_object_mut().unwrap().remove("item_changed");
