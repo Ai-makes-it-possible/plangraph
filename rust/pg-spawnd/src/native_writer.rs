@@ -340,6 +340,7 @@ pub(crate) fn run_recheck(driver: &mut impl Driver, mut record: Value) -> Value 
             Err((7, "review fix turn has not completed".into())),
         );
     }
+    pg_worker_core::writer_start::keep_built(&mut record);
     let fields = record.as_object_mut().unwrap();
     for name in [
         "review",

@@ -110,6 +110,7 @@ fn run_checked_head(
             record["fast_checks"]["output"].as_str().unwrap_or_default()
         ));
     }
+    pg_worker_core::writer_start::keep_built(record);
     record["fast_checks"] = json!({"head":head, "status":"running"});
     driver.save(record).map_err(|e| (6, e))?;
     let started = stage::now();

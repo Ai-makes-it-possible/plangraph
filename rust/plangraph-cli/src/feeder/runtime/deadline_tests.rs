@@ -249,6 +249,7 @@ fn deadline_compensates_before_launch_and_retains_after_spawn() {
             repo: d.path().into(),
             state: d.path().into(),
             host: "dell".into(),
+            gate: None,
         };
         let facts: HostFacts = serde_json::from_value(json!({
             "host":"dell","free_ram_bytes":12000000000u64,"free_disk_bytes":20000000000u64,

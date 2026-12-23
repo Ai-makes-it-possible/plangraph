@@ -69,12 +69,13 @@ fn a_report_reads_a_former_host_name_as_the_current_computer() {
     let at = chrono::DateTime::from_timestamp(100_000, 0)
         .unwrap()
         .to_rfc3339();
-    let input = [("dell", "run-a"), ("dell-build", "run-b")]
+    let [_, (former, _), (other_former, _), _] = crate::feeder::FORMER_HOST_NAMES;
+    let input = [(former, "run-a"), ("dell-build", "run-b")]
         .map(|(host, run)| {
             json!({"at":at,"dry_run":false,
                 "started":[{"decision":"spawned","run":{"run_id":run,"host":host},
                     "placement":{"winner":host,
-                        "candidates":{"dell":{"rank":2},"workstation":{"rank":1}}}}]})
+                        "candidates":{(former):{"rank":2},(other_former):{"rank":1}}}}]})
             .to_string()
         })
         .join("\n");

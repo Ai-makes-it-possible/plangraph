@@ -140,8 +140,9 @@ fn a_stored_idle_row_under_a_former_name_is_cleared_under_the_id() {
     let event = serde_json::json!({"host":"dell-build","at":at,"decision":"idle",
         "capacity":{"new_writers_allowed":0}});
     probe.file(EVENTS, 7, now, format!("{event}\n"));
+    let [_, (former, _), ..] = crate::feeder::FORMER_HOST_NAMES;
     let prior = serde_json::json!({"offset":0,"streak":0,"idle_places":{
-        "dell":{"at":now - 10,"since":now - 1_000,"ready":true,"free":2,"host":"dell"}}});
+        (former):{"at":now - 10,"since":now - 1_000,"ready":true,"free":2,"host":former}}});
     let result = check("feeder.error", &probe, now, prior);
     assert!(result.signals.is_empty(), "{:?}", result.signals);
     assert_eq!(result.data["idle_places"], serde_json::json!({}));
@@ -155,7 +156,8 @@ fn idle_places_of_a_former_host_name_belong_to_the_current_computer() {
             "capacity":{"new_writers_allowed":2}})
     };
     let mut cursor = super::feeder::Cursor::default();
-    super::feeder::observe_idle_places(&mut cursor, &row("dell", "2026-01-01T00:00:00Z"));
+    let [_, (former, _), ..] = crate::feeder::FORMER_HOST_NAMES;
+    super::feeder::observe_idle_places(&mut cursor, &row(former, "2026-01-01T00:00:00Z"));
     super::feeder::observe_idle_places(&mut cursor, &row("dell-build", "2026-01-01T00:04:00Z"));
     assert_eq!(cursor.idle_places.len(), 1);
     let span = &cursor.idle_places["dell-build"];

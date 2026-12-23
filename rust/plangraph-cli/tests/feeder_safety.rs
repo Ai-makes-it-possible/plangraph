@@ -3,6 +3,12 @@
 #[path = "feeder_safety/deadline.rs"]
 mod deadline;
 mod feeder_safety_support;
+#[path = "feeder_safety/live.rs"]
+mod live;
+#[path = "feeder_safety/live_guard.rs"]
+mod live_guard;
+#[path = "feeder_safety/live_host.rs"]
+mod live_host;
 #[path = "feeder_safety/placement.rs"]
 mod placement;
 
@@ -44,10 +50,11 @@ fn placement_report_reads_the_existing_feeder_journal() {
     assert!(!feeder.at("claims").exists());
 }
 
-/// A scheduled source failure gets an unavailable observation, and production cannot launch.
+/// A scheduled source failure gets an unavailable observation, and a computer without a live
+/// setting cannot launch.
 #[test]
 fn a_scheduled_policy_failure_is_recorded_without_mutation() {
-    let feeder = Feeder::new("fixture-writer");
+    let feeder = live::live_computer();
     feeder.write(MARKER, "");
     feeder.write("malformed.toml", "[");
     let (exit, row) = feeder.feed(
@@ -67,14 +74,24 @@ fn a_scheduled_policy_failure_is_recorded_without_mutation() {
     assert_eq!(shadow[0]["reason_code"], "policy_invalid");
 
     fs::remove_file(feeder.at(MARKER)).unwrap();
-    let out = feeder.feed_command().arg("--live-facts").output().unwrap();
+    let out = feeder
+        .command()
+        .args([
+            "feed",
+            "--once",
+            "--house-rules",
+            "rules.md",
+            "--live-facts",
+        ])
+        .output()
+        .unwrap();
     let row = tick_row(&out);
-    assert!(!out.status.success(), "{row}");
-    assert_eq!(row["reason"], "production_dry_only");
-    assert_eq!(
-        serde_json::from_slice::<Value>(&fs::read(saved).unwrap()).unwrap(),
-        shadow
-    );
+    assert!(out.status.success(), "{row}");
+    assert_eq!(row["dry_run"], true, "{row}");
+    assert_eq!(row["live"]["held_by"], "no_setting", "{row}");
+    let recorded: Value = serde_json::from_slice(&fs::read(saved).unwrap()).unwrap();
+    assert_eq!(recorded[0], shadow[0]);
+    assert_eq!(recorded.as_array().unwrap().len(), 2, "{recorded}");
     for file in ["claims", "releases", "spawns", REVIEWS] {
         assert!(!feeder.at(file).exists(), "{file}");
     }

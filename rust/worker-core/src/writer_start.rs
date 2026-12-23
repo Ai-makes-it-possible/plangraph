@@ -38,6 +38,14 @@ pub fn is_built(first_check_ended: &Value, fast_checks: &Value) -> bool {
     first_check_ended == true || fast_checks["status"] == "passed"
 }
 
+/// Keeps on a run record that its writer has built, before its stored checks are replaced or
+/// dropped: an older record says so only by checks that passed.
+pub fn keep_built(record: &mut Value) {
+    if is_built(&record["first_check_ended"], &record["fast_checks"]) {
+        record["first_check_ended"] = true.into();
+    }
+}
+
 /// What a run record says of its build: `None` when it adds nothing to a drive's demand (no
 /// writer, an ended run, or a writer that [`is_built`]), else the drives it names.
 pub fn build_to_come(

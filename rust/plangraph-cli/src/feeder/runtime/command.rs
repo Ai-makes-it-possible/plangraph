@@ -20,6 +20,9 @@ pub(super) fn options(home: &Path, args: &[String]) -> Result<Options, String> {
         disk_usage: pg_worker_core::disk_runtime::disk_usage,
         local_quota: super::adapters::quota_snapshots,
         landing_backlog: backlog::sample,
+        open_pulls: backlog::open_pulls,
+        setting: None,
+        policy_by_hand: false,
     };
     let mut once = false;
     let mut explicit_facts = false;
@@ -33,10 +36,10 @@ pub(super) fn options(home: &Path, args: &[String]) -> Result<Options, String> {
             "--live-facts" => o.live = true,
             "--policy" | "--facts" | "--house-rules" | "--repo" => {
                 let value = PathBuf::from(args.next().ok_or("option requires a path")?);
-                match arg.as_str() { "--policy" => o.policy=value, "--facts" => { o.facts=value; explicit_facts = true; },
+                match arg.as_str() { "--policy" => { o.policy=value; o.policy_by_hand = true; }, "--facts" => { o.facts=value; explicit_facts = true; },
                     "--house-rules" => o.rules=value, _ => o.repo=value }
             }
-            _ => return Err("usage: plangraph feed --once [--dry-run [--record-shadow] | --readback] [--live-facts | --facts PATH] [--policy PATH] [--house-rules PATH] [--repo PATH]".into()),
+            _ => return Err("usage: plangraph feed --once [--dry-run | --readback] [--record-shadow] [--live-facts | --facts PATH] [--policy PATH] [--house-rules PATH] [--repo PATH]".into()),
         }
     }
     if !once {
@@ -49,13 +52,13 @@ pub(super) fn options(home: &Path, args: &[String]) -> Result<Options, String> {
         return Err("repo must be an absolute checkout path".into());
     }
     o.dry |= o.readback;
-    if o.record_shadow && (!o.dry || o.readback) {
-        return Err("--record-shadow requires --dry-run".into());
+    if o.record_shadow && o.readback {
+        return Err("--record-shadow cannot be used with --readback".into());
     }
     Ok(o)
 }
 
-/// Run the public feeder command under the production dry-only hold.
+/// Run the public feeder command: real starts only as this computer's setting permits.
 pub fn run(home: &Path, env: &Env, args: &[String]) -> i32 {
     command(home, env, args, true)
 }
@@ -66,8 +69,33 @@ pub fn run_mechanical_tick(home: &Path, env: &Env, args: &[String]) -> i32 {
     command(home, env, args, false)
 }
 
+/// Read what permits this computer to start: the repository policy names it as the live host and
+/// its own setting allows it. A real tick without both runs dry and is recorded; the kill switch
+/// is stronger than both. Returns why the tick was held.
+fn hold_unpermitted(home: &Path, env: &Env, o: &mut Options) -> Option<String> {
+    let setting = live::Setting::read(home);
+    let held_by = if o.dry {
+        None
+    } else if feeder_off(home) {
+        Some("kill_switch".into())
+    } else if !o.live {
+        Some("live_facts_required".into())
+    } else if o.policy_by_hand {
+        Some("policy_given_by_hand".into())
+    } else {
+        live::host_hold(&o.policy, home, sources::host_override(env))
+            .or_else(|| setting.as_ref().err().map(|reason| (*reason).into()))
+    };
+    if held_by.is_some() {
+        o.dry = true;
+        o.record_shadow = true;
+    }
+    o.setting = setting.ok();
+    held_by
+}
+
 /// Evaluate and publish the result of one feeder invocation.
-fn command(home: &Path, env: &Env, args: &[String], dry_only: bool) -> i32 {
+fn command(home: &Path, env: &Env, args: &[String], public: bool) -> i32 {
     if args.first().is_some_and(|verb| verb == "placement-report") {
         return placement_record::report_command(home, &args[1..]);
     }
@@ -90,14 +118,7 @@ fn command(home: &Path, env: &Env, args: &[String], dry_only: bool) -> i32 {
             return 2;
         }
     };
-    if dry_only && !o.dry {
-        println!(
-            "{}",
-            json!({"decision":"refused","reason":"production_dry_only",
-            "refusals":["production_dry_only"],"error":true})
-        );
-        return 2;
-    }
+    let held_by = public.then(|| hold_unpermitted(home, env, &mut o));
     o.started = Some(start);
     let state = home.join(".local/state/plangraph/feeder");
     let mut held_lock = None;
@@ -145,6 +166,10 @@ fn command(home: &Path, env: &Env, args: &[String], dry_only: bool) -> i32 {
     }
     row["at"] = json!(chrono::Utc::now().to_rfc3339());
     row["dry_run"] = json!(o.dry);
+    if let Some(held_by) = held_by {
+        let held_by = held_by.as_deref();
+        row["live"] = live::report(o.setting.as_ref(), held_by, &state, (o.clock)());
+    }
     if o.dry && held_on_error {
         row["kill_switch_ignored"] = json!(true);
     }
@@ -155,19 +180,20 @@ fn command(home: &Path, env: &Env, args: &[String], dry_only: bool) -> i32 {
     if o.dry {
         dry_decision::log(&row);
     }
+    // The event of a live tick is written first: a failed shadow write must not hide a start.
+    if !o.dry {
+        let log = append_event(&state, &row);
+        if log.is_err() {
+            eprintln!("cannot append feeder event");
+            println!("{row}");
+            return 2;
+        }
+    }
     if o.record_shadow {
         let result = fs::create_dir_all(&state)
             .and_then(|()| shadow::record(&state.join("shadow.json"), (o.clock)(), &row));
         if result.is_err() {
             eprintln!("cannot record feeder shadow");
-            println!("{row}");
-            return 2;
-        }
-    }
-    if !o.dry {
-        let log = append_event(&state, &row);
-        if log.is_err() {
-            eprintln!("cannot append feeder event");
             println!("{row}");
             return 2;
         }

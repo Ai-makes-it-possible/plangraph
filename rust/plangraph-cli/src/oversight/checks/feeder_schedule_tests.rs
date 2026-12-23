@@ -65,8 +65,9 @@ fn feeder_notice_streaks_of_a_former_host_name_go_on_under_the_id() {
     let mut probe = FakeProbe::default();
     let path = format!("{HOME}/.local/state/plangraph/feeder/notices.json");
     let now = 100_000;
+    let [_, (former, _), ..] = crate::feeder::FORMER_HOST_NAMES;
     let history = serde_json::json!({
-        "dell": {"quota_stale": {"count":700,"since":now - 86_400,"last_seen":now - 600}},
+        (former): {"quota_stale": {"count":700,"since":now - 86_400,"last_seen":now - 600}},
         "dell-build": {"quota_stale": {"count":3,"since":now - 300,"last_seen":now}}
     });
     probe.file(&path, 7, now, history.to_string());

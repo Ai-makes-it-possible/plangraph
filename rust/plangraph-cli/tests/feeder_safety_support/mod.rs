@@ -24,6 +24,7 @@ impl Feeder {
             home: checkout::checkout_with_cards(&[
                 ("AAA-1", "src/one.rs"),
                 ("AAA-2", "src/two.rs"),
+                ("BBB-1", "src/three.rs"),
             ]),
             now: chrono::Utc::now().timestamp(),
             host,
@@ -79,7 +80,7 @@ fi
 body=$(
 case "$verb" in
     ready\?*) /bin/cat "$HOME/ready.json" ;;
-    attempts\?*) printf '[]' ;;
+    attempts\?*) if [ -f "$HOME/attempts.json" ]; then /bin/cat "$HOME/attempts.json"; else printf '[]'; fi ;;
     snapshot\?*)
         if [ -f "$HOME/snapshot.json" ]; then
             /bin/cat "$HOME/snapshot.json"
@@ -97,6 +98,8 @@ case "$verb" in
     whoami\?*) printf '{"name":"fixture","role":"worker"}' ;;
     claim\?*)
         printf '%s\n' "$data" >> "$HOME/claims"
+        if [ -f "$HOME/off-on-claim" ]; then : > "$HOME/.config/plangraph/feeder.off"; fi
+        if [ -f "$HOME/policy-on-claim" ]; then /bin/cp "$HOME/policy-on-claim" "$HOME/deploy/feeder/policy.toml"; fi
         case "$data" in
             '{"key":"plangraph:AAA-1"}') epoch=11 ;;
             '{"key":"plangraph:AAA-2"}') epoch=22 ;;
@@ -106,6 +109,7 @@ case "$verb" in
         printf '{"epoch":%s}' "$epoch" ;;
     release\?*)
         printf '%s\n' "$data" >> "$HOME/releases"
+        if [ -f "$HOME/release-down" ]; then exit 1; fi
         case "$data" in
             '{"epoch":11,"key":"plangraph:AAA-1"}'|'{"key":"plangraph:AAA-1","epoch":11}') epoch=11 ;;
             '{"epoch":22,"key":"plangraph:AAA-2"}'|'{"key":"plangraph:AAA-2","epoch":22}') epoch=22 ;;
@@ -167,6 +171,7 @@ case "$verb" in
                     case "$data" in
                         *'"op":"dispatch"'*)
                             [ "$reserved" = "$roster" ] || reject 'not the reservation'
+                            if [ -f "$HOME/on-dispatch" ]; then . "$HOME/on-dispatch"; fi
                             digest=${data#*'"status":"'}
                             [ "$digest" != "$data" ] || reject 'no status digest'
                             digest=${digest%%'"'*}
@@ -206,6 +211,7 @@ case "$*" in
             case "$arg" in @*) /bin/cp "${arg#@}" "$HOME/card-at-spawn" ;; esac
         done
         printf 'spawn\n' >> "$HOME/spawns"
+        if [ -f "$HOME/on-spawn" ]; then . "$HOME/on-spawn"; fi
         printf '%s\n' "$FIXTURE_RECEIPT"
         exit 2 ;;
     *fetch_snapshot_rows*)
@@ -239,7 +245,7 @@ esac
         fs::write(self.at(name), body).unwrap();
     }
 
-    fn script(&self, name: &str, body: &str) {
+    pub fn script(&self, name: &str, body: &str) {
         write_private_executable(
             self.at(&format!("bin/{name}")),
             format!("#!/bin/sh\n{body}"),

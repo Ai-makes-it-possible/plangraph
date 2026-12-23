@@ -1,7 +1,7 @@
 //! One read of the Keeper's ended attempts for feeder admission.
 use super::{deadline::DEADLINE, same_host, selection::family, Policy, Transport};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, Default)]
 pub struct Fleet {
@@ -10,6 +10,10 @@ pub struct Fleet {
     pub host_recent: Vec<String>,
     pub host_ok_24h: usize,
     pub barren_families: BTreeMap<String, usize>,
+    /// Tokens of the attempts that ended within the last hour.
+    pub tokens_last_hour: u64,
+    /// Run ids of ended attempts that report their tokens; their start estimate no longer counts.
+    pub reported_runs: BTreeSet<String>,
 }
 
 fn unavailable(error: String) -> Fleet {
@@ -27,7 +31,8 @@ pub(super) fn read(
     policy: &Policy,
     now: i64,
 ) -> Result<Fleet, String> {
-    match keeper.call("attempts?fmt=json&since=1d", None) {
+    // The Keeper selects by start time, so the window reaches past the longest running attempt.
+    match keeper.call("attempts?fmt=json&since=7d", None) {
         Ok(rows) => Ok(reduce(&rows, host, policy, now)),
         Err(error) if error == DEADLINE => Err(error),
         Err(error) => Ok(unavailable(error)),
@@ -73,9 +78,28 @@ fn reduce(rows: &Value, host: &str, policy: &Policy, now: i64) -> Fleet {
             *barren += usize::from(*class != "ok");
         }
     }
+    // No upper bound: an attempt can end after `now` was read and before the Keeper answered.
+    let counted = || {
+        rows.iter().filter(|row| {
+            stamp(&row["ended_at"]).is_some_and(|at| at.timestamp() >= now.saturating_sub(3599))
+        })
+    };
+    let tokens_last_hour = counted()
+        .map(|row| {
+            let count = |name: &str| row[name].as_u64().unwrap_or(0);
+            count("tokens_in").saturating_add(count("tokens_out"))
+        })
+        .fold(0, u64::saturating_add);
+    // Only an attempt whose own usage is counted here replaces the estimate of its start.
+    let reported_runs = counted()
+        .filter(|row| row["tokens_in"].is_u64() || row["tokens_out"].is_u64())
+        .filter_map(|row| row["attempt_id"].as_str().map(str::to_owned))
+        .collect();
     Fleet {
         known: true,
         error: None,
+        tokens_last_hour,
+        reported_runs,
         host_ok_24h: local.clone().filter(|row| row.2 == "ok").count(),
         host_recent: local
             .take(policy.barren_window_runs.min(50))
@@ -224,7 +248,7 @@ mod tests {
         struct Offline;
         impl Transport for Offline {
             fn call(&self, verb: &str, body: Option<Value>) -> Result<Value, String> {
-                assert_eq!(verb, "attempts?fmt=json&since=1d");
+                assert_eq!(verb, "attempts?fmt=json&since=7d");
                 assert!(body.is_none());
                 Err("offline".into())
             }
@@ -247,4 +271,42 @@ mod tests {
         facts.fleet.host_ok_24h = 1;
         assert!(refusals(&facts, &policy, None).is_empty());
     }
+}
+
+/// Tokens of attempts of every role that ended within the hour count against the budget.
+#[cfg(test)]
+#[test]
+fn the_tokens_of_the_last_hour_are_summed_and_refused_at_the_budget() {
+    let now = 1_800_000_000;
+    let ended = |age| {
+        chrono::DateTime::from_timestamp(now - age, 0)
+            .unwrap()
+            .to_rfc3339()
+    };
+    let rows = json!([
+        {"role":"implement","ended_at":ended(10),"tokens_in":600,"tokens_out":100},
+        {"role":"review","ended_at":ended(3599),"tokens_in":300,"tokens_out":null},
+        {"role":"implement","ended_at":ended(3600),"tokens_in":5000,"tokens_out":5000},
+        {"role":"implement","ended_at":null,"tokens_in":5000,"tokens_out":5000},
+    ]);
+    let policy = Policy {
+        token_budget_per_hour: Some(1000),
+        ..Policy::default()
+    };
+    let mut facts: super::HostFacts = serde_json::from_value(json!({
+        "host":"fixture","free_ram_bytes":8_000_000_000u64,"free_disk_bytes":20_000_000_000u64,
+        "observed_at":now,"now":now
+    }))
+    .unwrap();
+    facts.fleet = reduce(&rows, "fixture", &policy, now);
+    assert_eq!(facts.fleet.tokens_last_hour, 1000);
+    assert!(super::refusals(&facts, &policy, None).contains(&"token_budget:1000/1000".to_owned()));
+    // An attempt that ended after the tick read its clock counts; an old one keeps its estimate.
+    let rows = json!([
+        {"attempt_id":"late","ended_at":ended(-5),"tokens_in":700,"tokens_out":0},
+        {"attempt_id":"old","ended_at":ended(3600),"tokens_in":900,"tokens_out":0},
+    ]);
+    let fleet = reduce(&rows, "fixture", &policy, now);
+    assert_eq!(fleet.tokens_last_hour, 700);
+    assert_eq!(fleet.reported_runs, ["late".to_owned()].into());
 }

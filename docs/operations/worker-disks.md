@@ -190,6 +190,9 @@ directories, separated by colons, and set a positive
 roots reports that the pass is disabled. The example age is one hour.
 Protected project paths are excluded from root enrollment and candidate
 selection, including reserved names and entries in `protected-projects.json`.
+The feeder reads the reserved names too and
+[never starts a writer](../writer-feeder.md#what-is-taken-first) for those
+projects. Entries in `protected-projects.json` apply to cleanup.
 
 Read the first scheduled tick with `journalctl --user -u pg-disk-hygiene.service`.
 The `ended-run-process-reap` JSON rows record mode and disposition, plus the PID,

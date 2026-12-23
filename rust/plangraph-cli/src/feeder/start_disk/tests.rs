@@ -25,18 +25,21 @@ fn feeder_disk_limit_uses_the_tighter_sample_and_propagates_a_mount_refusal() {
 fn builds_to_come_are_those_of_this_computer_that_have_not_built() {
     let runs: Vec<Run> = serde_json::from_value(serde_json::json!([
         {"host":"dell-build","role":"implement","status":"running"},
-        {"host":"dell","role":"implement","status":"running",
+        {"host":"fixture-alias","role":"implement","status":"running",
          "fast_checks":{"status":"running"},"cargo_build":{"mount":"/work-a"}},
-        {"host":"dell","role":"implement","status":"running","fast_checks":{"status":"passed"},
+        {"host":"fixture-alias","role":"implement","status":"running","fast_checks":{"status":"passed"},
          "first_check_ended":true},
-        {"host":"dell","role":"implement","status":"running","fast_checks":{"status":"running"},
+        {"host":"fixture-alias","role":"implement","status":"running","fast_checks":{"status":"running"},
          "first_check_ended":true},
-        {"host":"dell","role":"implement","status":"running","fast_checks":{"status":"passed"}},
+        {"host":"fixture-alias","role":"implement","status":"running","fast_checks":{"status":"passed"}},
         {"host":"ws-build","role":"implement","status":"running"},
-        {"host":"dell","role":"review","status":"running"}
+        {"host":"fixture-alias","role":"review","status":"running"}
     ]))
     .unwrap();
-    let policy = Policy::default();
+    let mut policy = Policy::default();
+    policy
+        .host_aliases
+        .insert("fixture-alias".into(), "dell-build".into());
     let unbuilt = builds_to_come(&runs, "dell-build", &policy);
     let named = Unbuilt {
         cwd: None,
