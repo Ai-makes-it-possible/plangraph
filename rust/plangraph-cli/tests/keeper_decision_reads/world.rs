@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Logs, holds, fails and moves the origin around the two network calls on the mirror.
+/// Logs, holds, fails and moves the origin around the calls on the mirror; logs its blob reads.
 const STAND_IN: &str = r#"#!/bin/sh
 held() {
   n=0
@@ -21,6 +21,8 @@ held() {
 case " $* " in
 *"@MIRROR@ "*)
   case " $* " in
+  *" cat-file "*) echo cat-file >>"@CTL@/calls" ;;
+  *" show "*) echo show >>"@CTL@/calls" ;;
   *" fetch "*)
     echo fetch >>"@CTL@/calls"
     mv "@CTL@/hold" "@CTL@/holding" 2>/dev/null && held
@@ -29,7 +31,6 @@ case " $* " in
   *" ls-remote "*)
     echo ls-remote >>"@CTL@/calls"
     mv "@CTL@/hold_next" "@CTL@/hold" 2>/dev/null
-    mv "@CTL@/hold_remote" "@CTL@/holding" 2>/dev/null && held
     [ -e "@CTL@/hang" ] && exec sleep 30
     [ -e "@CTL@/deaf" ] || [ -e "@CTL@/offline" ] && exit 128
     next=$(ls "@CTL@/moves" | head -n 1)
@@ -38,6 +39,21 @@ case " $* " in
         "@GIT@" -C "@AUTHOR@" -c user.name=fixture -c user.email=fixture@example.invalid \
           commit -qam move >/dev/null &&
         "@GIT@" -C "@AUTHOR@" push -q origin main >/dev/null 2>&1 || exit 1
+    fi
+    if [ -e "@CTL@/hold_answer" ]; then
+      "@GIT@" "$@" >"@CTL@/answer" || exit 1
+      mv "@CTL@/hold_answer" "@CTL@/holding" && held
+      cat "@CTL@/answer"
+      exit 0
+    fi
+    # Answer and close the pipes in time, then keep the daemon stopped past its deadline.
+    if [ -e "@CTL@/late" ]; then
+      "@GIT@" "$@" || exit 1
+      exec >&- 2>&-
+      sleep 1
+      (sleep 6; kill -CONT $PPID) </dev/null >/dev/null 2>&1 &
+      kill -STOP $PPID
+      exit 0
     fi ;;
   esac ;;
 esac
@@ -149,9 +165,19 @@ impl World {
 
     /// The network calls on the decisions mirror since the last [`World::forget_calls`].
     pub fn calls(&self) -> Vec<String> {
+        self.logged(&["fetch", "ls-remote"])
+    }
+
+    /// The reads of a blob from the decisions mirror since the last [`World::forget_calls`].
+    pub fn blob_reads(&self) -> Vec<String> {
+        self.logged(&["cat-file", "show"])
+    }
+
+    fn logged(&self, commands: &[&str]) -> Vec<String> {
         fs::read_to_string(self.ctl("calls"))
             .unwrap_or_default()
             .lines()
+            .filter(|line| commands.contains(line))
             .map(str::to_owned)
             .collect()
     }

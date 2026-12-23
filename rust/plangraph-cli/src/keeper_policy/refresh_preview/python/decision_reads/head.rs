@@ -233,20 +233,21 @@ fn remote_head(py: &Python, adapter: &Object<'_>) -> Result<Head> {
     within(py, &py.int(UNDER_LOCK_SECONDS.into())?, |over| {
         let at = Beside::new(py, adapter)?;
         let ask = ["ls-remote", "origin", "refs/heads/main"];
-        let Some(out) = at.git(&ask, UNDER_LOCK_SECONDS)? else {
-            return Ok(Err(if over()? {
-                ("conflict", UNCHECKED)
-            } else {
-                ("evidence_unverified", UNREADABLE)
-            }));
+        let head = match at.git(&ask, UNDER_LOCK_SECONDS)? {
+            // The pattern also matches longer names that end in it.
+            Some(out) => py
+                .decode(&out)?
+                .lines()
+                .find_map(|line| line.strip_suffix("\trefs/heads/main"))
+                .map(str::to_owned),
+            None => None,
         };
-        // The pattern also matches longer names that end in it.
-        Ok(py
-            .decode(&out)?
-            .lines()
-            .find_map(|line| line.strip_suffix("\trefs/heads/main"))
-            .map(str::to_owned)
-            .ok_or(("evidence_unverified", UNREADABLE)))
+        // Asked after an answer too: git's own clock starts late, so it can answer past the limit.
+        Ok(if over()? {
+            Err(("conflict", UNCHECKED))
+        } else {
+            head.ok_or(("evidence_unverified", UNREADABLE))
+        })
     })
 }
 

@@ -298,10 +298,11 @@ the document is read again outside the lock and the request runs again; after th
 refused with `the decisions changed three times while this request ran, send it again`. A head that
 cannot be read refuses like an unreadable origin. A request that did not use the document, and a
 dry run, do not ask. A refusal rolls back the batch's changes; the record of an oversight refusal
-is still committed. A row that lands between this question and the commit itself is still not seen.
-A failed early read is not kept: the verb tries once more when it needs the document, which is then
-under the lock. Requests never share a document. Keep a batch to at most 20 ops; its author cuts a
-larger one before sending it (the Keeper itself refuses only above 500).
+is still committed, except over the cap on refusals, where none is written. A row that lands
+between this question and the commit itself is still not seen. A failed early read is not kept: the
+verb tries once more when it needs the document, which is then under the lock. Requests never share
+a document. Keep a batch to at most 20 ops; its author cuts a larger one before sending it (the
+Keeper itself refuses only above 500).
 
 ## Merge refresh readback
 

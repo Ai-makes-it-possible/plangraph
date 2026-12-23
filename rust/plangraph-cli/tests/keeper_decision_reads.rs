@@ -60,6 +60,7 @@ fn four_ops_fetch_once_while_another_request_takes_the_lock() {
         while_the_fetch_is_held(&world, "apply_ops", world.close_batch(&["A", "B"]));
     assert_eq!((status, &reply["applied"]), (200, &json!(4)), "{reply}");
     assert_eq!(world.calls(), ["fetch", "ls-remote"]);
+    assert_eq!(world.blob_reads(), ["cat-file"]);
 }
 
 #[test]
@@ -284,23 +285,36 @@ fn a_database_lost_during_the_roll_back_of_a_moved_head_is_not_run_again() {
         closing(&LANES),
         ("D-0002", "Something else.".to_owned()),
     ])]);
-    world.set("hold_remote");
+    let origin = world.base().join("origin.git");
+    let before = fixture::git(&origin, &["rev-parse", "main"]);
+    world.set("hold_answer");
     let post = world.keeper.poster();
     let body = world.close_batch(&["B"]);
     let request = thread::spawn(move || post("apply_ops", body));
     world.wait_until_held();
+    let held = Instant::now();
+    // The push succeeded and the probe returned it: only the guard for a moved head is left.
+    let moved = fixture::git(&origin, &["rev-parse", "main"]);
+    assert_ne!(moved, before);
+    let answer = std::fs::read_to_string(world.base().join("ctl/answer")).unwrap();
+    assert_eq!(answer, format!("{moved}\trefs/heads/main\n"));
     // End the session that holds the write lock, so the roll back cannot reach the database.
     let ended = world
         .keeper
         .admin
         .query(
             "SELECT pg_terminate_backend(pid) FROM pg_locks WHERE locktype = 'advisory' \
+             AND granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database()) \
              AND objsubid = 2 AND classid = 7366401 AND objid = hashtext(current_schema())::oid",
             &[],
         )
         .unwrap();
     assert_eq!(ended.len(), 1);
     world.release();
+    assert!(
+        held.elapsed() < Duration::from_secs(4),
+        "the answer was too late"
+    );
     let (status, reply) = request.join().unwrap();
     assert_eq!(status, 503, "{reply}");
     assert_eq!(world.calls(), ["fetch", "ls-remote"]);
@@ -335,6 +349,24 @@ fn a_remote_that_hangs_at_the_commit_holds_the_lock_five_seconds() {
     world.clear("hang");
     let (status, reply) = world.post("apply_ops", world.close_batch(&["A"]));
     assert_eq!(status, 200, "{reply}");
+}
+
+#[test]
+fn a_right_answer_after_the_five_seconds_commits_nothing() {
+    let Some(mut world) = World::start(false) else {
+        return;
+    };
+    world.seed(&["A"]);
+    let before = world.state();
+    world.set("late");
+    let body = world.close_batch(&["A"]).to_string();
+    let (status, reply) = world.post_raw(false, "apply_ops", &body);
+    assert_eq!(
+        (status, reply["error"].as_str(), reply["msg"].as_str()),
+        (409, Some("conflict"), Some(UNCHECKED))
+    );
+    assert_eq!(world.calls(), ["fetch", "ls-remote"]);
+    assert_eq!(world.state(), before);
 }
 
 #[test]
