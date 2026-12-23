@@ -93,11 +93,10 @@ impl State {
         }
         input.decoder.drain(..offset);
         input.done = finish;
-        let end = if finish || input.pending.len() > 65536 {
-            input.pending.len()
-        } else {
-            input.pending.rfind(['\n', '\r']).map_or(0, |n| n + 1)
-        };
+        let mut end = input.pending.rfind(['\n', '\r']).map_or(0, |n| n + 1);
+        if finish || input.pending.len() - end > 65536 {
+            end = input.pending.len();
+        }
         let block: String = input.pending.drain(..end).collect();
         if block.is_empty() {
             return;

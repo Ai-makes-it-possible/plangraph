@@ -1,12 +1,15 @@
 //! Installed programs that are not a build of the current main.
 use super::{repo::checkout, Context, Observation, Severity, Signal};
 use crate::deploy_manifest::stamp::{sha256_file, ReleaseReceipt, ReleaseStamp};
+use crate::deploy_manifest::Manifest;
 use crate::host_sync::release::{binary_dir, stamp_path};
+use pg_worker_core::host_command;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::Duration;
 
 pub(in crate::oversight) const ID: &str = "install.current";
-const MAIN: &str = "refs/remotes/origin/main";
 /// The program every host that takes runs needs.
 const SPAWNER: &str = "pg-spawnd";
 
@@ -18,18 +21,39 @@ fn state_dir(ctx: &Context<'_>) -> PathBuf {
         .join("plangraph")
 }
 
-/// The receipt of this host's last release install, the keeper's own first on a keeper.
+/// The receipt of this host's last release install. Both profiles install into one directory,
+/// so the receipt that was written last speaks for it.
 fn receipt(ctx: &Context<'_>) -> Result<Option<ReleaseReceipt>, String> {
     let state = state_dir(ctx);
-    let keeper = ctx.roles.contains("keeper");
-    for keeper in [keeper, !keeper] {
-        match ReleaseReceipt::read(&stamp_path(&state, keeper)) {
-            Ok(receipt) => return Ok(Some(receipt)),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => return Err(format!("release receipt unreadable: {error}")),
-        }
+    let written = |keeper| {
+        let path = stamp_path(&state, keeper).with_extension("json");
+        std::fs::metadata(path)
+            .and_then(|meta| meta.modified())
+            .ok()
+    };
+    match ReleaseReceipt::read(&stamp_path(&state, written(true) > written(false))) {
+        Ok(receipt) => Ok(Some(receipt)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("release receipt unreadable: {error}")),
     }
-    Ok(None)
+}
+
+/// Ask the remote for main: a tracking ref is only as new as the last fetch that worked.
+fn main_stamp(repo: &Path) -> Result<ReleaseStamp, String> {
+    let mut command = Command::new("git");
+    command
+        .current_dir(repo)
+        .args(["ls-remote", "--exit-code", "origin", "refs/heads/main"])
+        .stdin(Stdio::null());
+    let output = host_command::capture(&mut command, Duration::from_secs(30))
+        .map_err(|error| format!("main of the remote unreadable: {error}"))?;
+    let listing = String::from_utf8_lossy(&output.stdout);
+    let head = listing.split_whitespace().next();
+    let head = head
+        .filter(|_| output.status.success())
+        .ok_or("main of the remote unreadable")?;
+    ReleaseStamp::from_revision(repo, head)
+        .map_err(|error| format!("main of the remote is not in the checkout: {error}"))
 }
 
 fn warning(subject: &str, summary: &str, evidence: Value) -> Signal {
@@ -63,27 +87,49 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         return Err("no release receipt: the source of the installed pg-spawnd is unknown".into());
     };
     let repo: &Path = &checkout(ctx);
-    let main = ReleaseStamp::from_revision(repo, MAIN)
-        .map_err(|error| format!("main of the checkout unreadable: {error}"))?;
+    let main = main_stamp(repo)?;
     let mut signals = Vec::new();
-    if receipt.rust_tree != main.rust_tree {
+    let other_inputs = |release: &str| release != main.digest;
+    if receipt.rust_tree != main.rust_tree
+        || (receipt.binaries.values()).any(|artifact| other_inputs(&artifact.release_stamp))
+    {
         signals.push(warning(
             "older-than-main",
-            "installed programs are older than main: their Rust source differs",
+            "installed programs are older than main: their source or deploy inputs differ",
             json!({"installed_head":receipt.activated_head(), "main_head":main.head}),
         ));
     }
+    let manifest = Manifest::load_from_repo(repo)?;
     let mut unreadable = Vec::new();
     for (name, artifact) in &receipt.binaries {
-        match sha256_file(&installed.join(name)) {
-            Ok(found) if found == artifact.sha256 => {}
-            Ok(found) => signals.push(warning(
-                name,
-                &format!("installed {name} differs from the released build"),
-                json!({"sha256":found, "released_sha256":artifact.sha256,
-                    "released_head":receipt.build_head}),
-            )),
-            Err(error) => unreadable.push(format!("{name}: {error}")),
+        let released = installed.join(name);
+        // The other places this host runs the program from, when they exist.
+        let others = manifest
+            .binary
+            .iter()
+            .filter(|entry| entry.bin == *name)
+            .flat_map(|entry| entry.install_paths_on(ctx.roles))
+            .map(|path| match path.strip_prefix("~/") {
+                Some(relative) => ctx.home.join(relative),
+                None => PathBuf::from(path),
+            })
+            .filter(|path| *path != released && !matches!(path.try_exists(), Ok(false)));
+        for path in std::iter::once(released.clone()).chain(others) {
+            let subject = if path == released {
+                name.clone()
+            } else {
+                path.display().to_string()
+            };
+            match sha256_file(&path) {
+                Ok(found) if found == artifact.sha256 => {}
+                Ok(found) => signals.push(warning(
+                    &subject,
+                    &format!("installed {subject} differs from the released build"),
+                    json!({"sha256":found, "released_sha256":artifact.sha256,
+                        "released_head":receipt.build_head}),
+                )),
+                Err(error) => unreadable.push(error),
+            }
         }
     }
     Ok(Observation {

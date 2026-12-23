@@ -1,17 +1,17 @@
 //! Say who sent the signal that stops the Keeper, then let the Keeper stop as before.
-use std::sync::atomic::{AtomicI32, AtomicU32, AtomicU8, AtomicUsize, Ordering};
+use std::io::Write;
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Mutex, Once, PoisonError};
 
 const SIGNALS: [libc::c_int; 2] = [libc::SIGTERM, libc::SIGINT];
-const COMMAND_CAP: usize = 512;
+/// The longest process name the kernel keeps, with its newline.
+const NAME: usize = 16;
+/// Signal, pid, uid and name of one delivery, written to the pipe in one piece.
+const RECORD: usize = 1 + 4 + 4 + NAME;
 
 static WAKE: AtomicI32 = AtomicI32::new(-1);
 /// The process that records; a forked child shares the pipe until it executes its program.
 static OWNER: AtomicI32 = AtomicI32::new(0);
-static PID: AtomicI32 = AtomicI32::new(0);
-static UID: AtomicU32 = AtomicU32::new(0);
-static LENGTH: AtomicUsize = AtomicUsize::new(0);
-static COMMAND: [AtomicU8; COMMAND_CAP] = [const { AtomicU8::new(0) }; COMMAND_CAP];
 /// What each signal did before; it happens once the sender is written.
 static PREVIOUS: Mutex<[Option<libc::sigaction>; 2]> = Mutex::new([None; 2]);
 
@@ -71,7 +71,8 @@ fn start() {
     }
 }
 
-/// Only async-signal-safe calls: the command is read here, while the sender still lives.
+/// Only async-signal-safe calls: the sender's name is read here, while it still lives. Its
+/// arguments are never read, since they can hold a secret.
 unsafe extern "C" fn record(signal: libc::c_int, info: *mut libc::siginfo_t, _: *mut libc::c_void) {
     if libc::getpid() != OWNER.load(Ordering::Relaxed) {
         // A signal to a child must end that child and say nothing about this process.
@@ -80,9 +81,7 @@ unsafe extern "C" fn record(signal: libc::c_int, info: *mut libc::siginfo_t, _: 
         return;
     }
     let pid = (*info).si_pid();
-    PID.store(pid, Ordering::Relaxed);
-    UID.store((*info).si_uid(), Ordering::Relaxed);
-    let mut path = *b"/proc/0000000000/cmdline\0";
+    let mut path = *b"/proc/0000000000/comm\0";
     let mut left = pid.unsigned_abs();
     for digit in path[6..16].iter_mut().rev() {
         *digit = b'0' + (left % 10) as u8;
@@ -97,56 +96,50 @@ unsafe extern "C" fn record(signal: libc::c_int, info: *mut libc::siginfo_t, _: 
     let length = path.len() - first;
     path.copy_within(first.., 6);
     path[6 + length..].fill(0);
+    let mut sent = [0u8; RECORD];
+    sent[0] = signal as u8;
+    sent[1..5].copy_from_slice(&pid.to_ne_bytes());
+    sent[5..9].copy_from_slice(&(*info).si_uid().to_ne_bytes());
     let file = libc::open(path.as_ptr().cast(), libc::O_RDONLY | libc::O_CLOEXEC);
-    let mut command = [0u8; COMMAND_CAP];
-    let mut read = 0;
     if file >= 0 {
-        read = libc::read(file, command.as_mut_ptr().cast(), COMMAND_CAP).max(0) as usize;
+        libc::read(file, sent[9..].as_mut_ptr().cast(), NAME);
         libc::close(file);
     }
-    for (slot, byte) in COMMAND.iter().zip(command) {
-        slot.store(byte, Ordering::Relaxed);
-    }
-    LENGTH.store(read, Ordering::Release);
-    let byte = signal as u8;
-    libc::write(WAKE.load(Ordering::Relaxed), (&raw const byte).cast(), 1);
+    libc::write(WAKE.load(Ordering::Relaxed), sent.as_ptr().cast(), RECORD);
 }
 
 /// Write one line per delivery, then give the signal back to what handled it before.
 fn report(wake: libc::c_int) {
     loop {
-        let mut byte = 0u8;
-        // SAFETY: the buffer holds the one byte that is asked for.
-        match unsafe { libc::read(wake, (&raw mut byte).cast(), 1) } {
-            1 => {}
-            _ if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted => {
-                continue
+        let mut sent = [0u8; RECORD];
+        // SAFETY: the buffer holds the one record that is asked for.
+        let read = unsafe { libc::read(wake, sent.as_mut_ptr().cast(), RECORD) };
+        if read != RECORD as isize {
+            if read < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
+            {
+                continue;
             }
-            _ => return,
+            return;
         }
-        let signal = libc::c_int::from(byte);
-        let length = LENGTH.load(Ordering::Acquire).min(COMMAND_CAP);
-        let command: Vec<u8> = COMMAND[..length]
-            .iter()
-            .map(|byte| match byte.load(Ordering::Relaxed) {
-                0 => b' ',
-                byte => byte,
-            })
-            .collect();
-        let command = String::from_utf8_lossy(&command);
-        let command = match command.trim() {
+        let signal = libc::c_int::from(sent[0]);
+        let number = |at: usize| [sent[at], sent[at + 1], sent[at + 2], sent[at + 3]];
+        let name = sent[9..].split(|byte| matches!(byte, 0 | b'\n')).next();
+        let name = String::from_utf8_lossy(name.unwrap_or_default());
+        let name = match name.trim() {
             "" => "command unknown".to_owned(),
-            command => pg_worker_core::redact::redact(command).replace(['\n', '\r'], " "),
+            name => pg_worker_core::redact::redact(name).replace(char::is_control, " "),
         };
-        eprintln!(
-            "keeper: {} from pid {} uid {}: {command}",
+        // A closed or full log must not keep the signal from reaching its handler.
+        let _ = writeln!(
+            std::io::stderr(),
+            "keeper: {} from pid {} uid {}: {name}",
             if signal == libc::SIGINT {
                 "SIGINT"
             } else {
                 "SIGTERM"
             },
-            PID.load(Ordering::Relaxed),
-            UID.load(Ordering::Relaxed),
+            i32::from_ne_bytes(number(1)),
+            u32::from_ne_bytes(number(5)),
         );
         let previous = PREVIOUS.lock().unwrap_or_else(PoisonError::into_inner);
         let kept = SIGNALS
@@ -161,16 +154,6 @@ fn report(wake: libc::c_int) {
                 libc::kill(libc::getpid(), signal);
             }
         }
-    }
-}
-
-/// Whether the recorder holds `signal` now.
-#[cfg(test)]
-pub(crate) fn recording(signal: libc::c_int) -> bool {
-    // SAFETY: a null new action only reads the current one.
-    unsafe {
-        let mut now: libc::sigaction = std::mem::zeroed();
-        libc::sigaction(signal, std::ptr::null(), &mut now) == 0 && now.sa_sigaction == handler()
     }
 }
 

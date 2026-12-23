@@ -460,6 +460,6 @@ signal = "the root filesystem above 85% used, with the five largest directories 
 algorithm = "threshold"
 period = 300
 hosts = ["all"]
-dedup = "disk.used:<host>"
+dedup = "disk.used:<host>:<subject>"
 to = ["orchestrator", "overseer"]
 clear_after = 1

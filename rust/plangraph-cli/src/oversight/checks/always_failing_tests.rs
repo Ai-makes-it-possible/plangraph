@@ -12,7 +12,7 @@ const HOUR: i64 = 3600;
 struct Keeper {
     items: Vec<Value>,
     posted: Vec<(String, String)>,
-    created: usize,
+    down: bool,
 }
 
 impl Incidents for Keeper {
@@ -21,8 +21,14 @@ impl Incidents for Keeper {
     }
 
     fn incident(&mut self, key: &str, text: &str) -> Result<(), String> {
-        self.posted.push((key.into(), text.into()));
+        if self.down {
+            return Err("keeper away".into());
+        }
         let item = self.items.iter_mut().find(|item| item["key"] == key);
+        if item.as_ref().is_some_and(|item| item["state"] == "done") {
+            return Err("item is done".into());
+        }
+        self.posted.push((key.into(), text.into()));
         let item = item.ok_or("unknown item")?;
         match &mut item["incidents"] {
             Value::Array(rows) => rows.push(json!({ "text": text })),
@@ -59,9 +65,26 @@ fn refused(now: i64) -> Vec<(i64, &'static str)> {
 }
 
 fn pass(home: &std::path::Path, keeper: &mut Keeper, prior: Value, now: i64) -> Observation {
+    observe(home, keeper, prior, now, FakeProbe::default())
+}
+
+/// A pass whose probe serves the feeder's event file.
+fn pass_with_files(home: &std::path::Path, keeper: &mut Keeper, now: i64) -> Observation {
+    let mut probe = FakeProbe::default();
+    let path = home.join(".local/state/plangraph/feeder/events.jsonl");
+    probe.file(&path, 1, now, std::fs::read(&path).unwrap());
+    observe(home, keeper, Value::Null, now, probe)
+}
+
+fn observe(
+    home: &std::path::Path,
+    keeper: &mut Keeper,
+    prior: Value,
+    now: i64,
+    probe: FakeProbe,
+) -> Observation {
     let config = Config::parse(BUILTIN).unwrap();
     let check = config.check.iter().find(|row| row.id == ID).unwrap();
-    let probe = FakeProbe::default();
     let env = Default::default();
     let roles = BTreeSet::new();
     let ctx = Context {
@@ -154,7 +177,6 @@ fn a_group_without_an_owner_is_a_finding_and_never_a_new_item() {
     let seen = pass(home.path(), &mut keeper, Value::Null, NOW);
     assert_eq!(seen.signals.len(), 1);
     assert!(keeper.posted.is_empty());
-    assert_eq!(keeper.created, 0);
 }
 
 #[test]
@@ -184,20 +206,166 @@ fn a_dry_run_counts_for_nothing_and_a_damaged_record_is_named() {
     let dir = root.join("run-damaged");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("record.json"), "{").unwrap();
-    // A refusal recorded without an end is dated by its start, not reported as unreadable.
-    let dir = root.join("run-no-end");
-    std::fs::create_dir_all(&dir).unwrap();
-    let row = json!({"run_id":"no-end", "role":"review", "status":"refused",
-        "started": NOW - HOUR, "ended": null});
-    std::fs::write(dir.join("record.json"), row.to_string()).unwrap();
     let mut keeper = Keeper::default();
     let seen = pass(home.path(), &mut keeper, Value::Null, NOW);
     assert!(seen.signals.is_empty());
-    let blind = seen.blind.unwrap();
-    assert!(
-        blind.contains("unreadable") && !blind.contains("no time"),
-        "{blind}"
-    );
+    assert!(seen.blind.unwrap().contains("unreadable"));
+}
+
+/// Some refusals are recorded without an end: each is a run, dated by its start.
+#[test]
+fn a_refusal_without_an_end_counts_from_its_start() {
+    let home = host(&[]);
+    let root = home.path().join(".local/state/plangraph/runs");
+    for hour in 0..=30 {
+        let dir = root.join(format!("run-{hour}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let row = json!({"run_id": format!("{hour}"), "role":"review", "status":"refused",
+            "started": NOW - hour * HOUR, "ended": null});
+        std::fs::write(dir.join("record.json"), row.to_string()).unwrap();
+    }
+    let seen = pass(home.path(), &mut Keeper::default(), Value::Null, NOW);
+    assert_eq!(seen.blind, None);
+    assert_eq!(seen.signals.len(), 1);
+    assert_eq!(seen.signals[0].window_count, Some(24));
+}
+
+#[test]
+fn every_cause_of_a_failing_unit_reaches_its_own_group_and_a_rare_streak_counts() {
+    let mut runs: Vec<_> = [31, 3, 2]
+        .map(|hour| Run::failed("route:a", NOW - hour * HOUR, "store_locked"))
+        .into();
+    runs.push(Run::failed("route:a", NOW - HOUR, "no_quota"));
+    runs.push(Run::failed("route:a", NOW, "store_locked"));
+    // The role answers for one cause only, so the route keeps the other.
+    for run in &mut runs {
+        run.also = Some("spawner:review".into());
+    }
+    for hour in [30, 3, 2, 1, 0] {
+        runs.push(Run::failed(
+            "spawner:review",
+            NOW - hour * HOUR,
+            "store_locked",
+        ));
+    }
+    let groups = advance(Default::default(), &runs, &Default::default(), NOW);
+    let mut found: Vec<_> = groups
+        .values()
+        .map(|group| (group.unit.as_str(), group.cause.as_str(), group.count))
+        .collect();
+    found.sort();
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert_eq!((found[0].0, found[0].2), ("route:a", 1), "{found:?}");
+    assert_eq!((found[1].0, found[1].2), ("spawner:review", 4), "{found:?}");
+}
+
+#[test]
+fn a_record_that_cannot_be_read_opens_nothing() {
+    let home = host(&refused(NOW));
+    let dir = home.path().join(".local/state/plangraph/runs/run-hidden");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("record.json"), "{").unwrap();
+    let mut keeper = Keeper {
+        items: vec![owner()],
+        ..Default::default()
+    };
+    let seen = pass(home.path(), &mut keeper, Value::Null, NOW);
+    assert!(seen.signals.is_empty() && keeper.posted.is_empty());
+    assert!(seen.blind.unwrap().contains("unreadable"));
+}
+
+#[test]
+fn no_opening_or_end_is_lost_to_an_away_keeper_a_lost_state_or_a_done_item() {
+    let home = host(&refused(NOW));
+    let root = home.path().join(".local/state/plangraph/runs");
+    let mut keeper = Keeper {
+        items: vec![owner()],
+        down: true,
+        ..Default::default()
+    };
+    let first = pass(home.path(), &mut keeper, Value::Null, NOW);
+    assert!(first.blind.is_some() && keeper.posted.is_empty());
+    record(&root, 100, NOW + 60, "completed");
+    // The end arrives while the Keeper is still away, then the Keeper returns.
+    let held = pass(home.path(), &mut keeper, first.data, NOW + 120);
+    keeper.down = false;
+    let sent = pass(home.path(), &mut keeper, held.data, NOW + 180);
+    assert_eq!(keeper.posted.len(), 2, "{:?}", sent.blind);
+    assert!(keeper.posted[1].1.starts_with("Always failing ended "));
+    assert_eq!(sent.data, json!({}));
+
+    // The runner ended before it kept its state, and a success came first.
+    let opening = keeper.posted[0].1.clone();
+    keeper.items[0]["incidents"] = json!([{ "text": opening }]);
+    pass(home.path(), &mut keeper, Value::Null, NOW + 240);
+    assert_eq!(keeper.posted.len(), 3);
+    assert!(keeper.posted[2].1.starts_with("Always failing ended "));
+
+    // A done item takes no note, and the check does not try for ever.
+    let home = host(&refused(NOW));
+    let root = home.path().join(".local/state/plangraph/runs");
+    let mut keeper = Keeper {
+        items: vec![owner()],
+        ..Default::default()
+    };
+    let first = pass(home.path(), &mut keeper, Value::Null, NOW);
+    keeper.items[0]["state"] = json!("done");
+    record(&root, 100, NOW + 60, "completed");
+    let ended = pass(home.path(), &mut keeper, first.data, NOW + 120);
+    assert_eq!((ended.blind, ended.data), (None, json!({})));
+    assert_eq!(keeper.posted.len(), 1);
+}
+
+/// Every run failed over from leg a to leg b: a's route keeps failing although the role works.
+#[test]
+fn a_leg_that_only_ever_fails_over_is_named() {
+    let home = host(&[]);
+    let root = home.path().join(".local/state/plangraph/runs");
+    for hour in 0..=30 {
+        let dir = root.join(format!("run-{hour}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let row = json!({"run_id": format!("{hour}"), "role":"review", "status":"completed",
+            "ended": NOW - hour * HOUR, "chosen_leg": {"id":"leg-b"}, "attempts": [
+                {"leg":{"id":"leg-a"}, "status":"failed", "skip_reason":"no_credit: spent"},
+                {"leg":{"id":"leg-b"}, "status":"completed"}]});
+        std::fs::write(dir.join("record.json"), row.to_string()).unwrap();
+    }
+    let seen = pass(home.path(), &mut Keeper::default(), Value::Null, NOW);
+    let units: Vec<_> = seen
+        .signals
+        .iter()
+        .map(|signal| (&signal.evidence["unit"], &signal.evidence["cause"]))
+        .collect();
+    assert_eq!(units, [(&json!("route:leg-a"), &json!("no_credit"))]);
+}
+
+/// Live feeder events: its own limits are its work, another refusal is a lasting failure.
+#[test]
+fn a_day_of_feeder_events_opens_one_incident_for_the_feeder_service() {
+    let events = |reason: &str| {
+        (0..=30)
+            .rev()
+            .map(|hour| {
+                let at = chrono::DateTime::from_timestamp(NOW - hour * HOUR, 0).unwrap();
+                format!(
+                    "{}\n",
+                    json!({"at":at.to_rfc3339(), "decision":"refused", "reason":reason,
+                        "refusals":[reason], "capacity":{"running_writers":2}, "dry_run":false})
+                )
+            })
+            .collect::<String>()
+    };
+    for (reason, open) in [("max_writers", 0), ("keeper_principal:x:none", 1)] {
+        let home = host(&[]);
+        let dir = home.path().join(".local/state/plangraph/feeder");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("events.jsonl"), events(reason)).unwrap();
+        let seen = pass_with_files(home.path(), &mut Keeper::default(), NOW);
+        assert_eq!(seen.signals.len(), open, "{reason}: {:?}", seen.blind);
+        if let Some(signal) = seen.signals.first() {
+            assert_eq!(signal.evidence["unit"], "pg-feeder.service");
+        }
+    }
 }
 
 #[test]

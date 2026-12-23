@@ -57,13 +57,8 @@ fn a_child_that_gets_sigterm_names_the_sender_and_then_stops() {
     assert!(status.success(), "{status:?} {errors}");
     // SAFETY: getuid takes no arguments.
     let uid = unsafe { libc::getuid() };
-    let sender = format!(
-        "keeper: SIGTERM from pid {} uid {uid}: sh -c kill -TERM",
-        shell.id()
-    );
-    assert!(
-        errors.lines().any(|line| line.starts_with(&sender)),
-        "{errors}"
-    );
+    let sender = format!("keeper: SIGTERM from pid {} uid {uid}: sh", shell.id());
+    // The name alone: the sender's arguments can hold a secret.
+    assert!(errors.lines().any(|line| line == sender), "{errors}");
     shell.wait().unwrap();
 }

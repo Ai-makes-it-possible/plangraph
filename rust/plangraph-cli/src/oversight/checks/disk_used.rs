@@ -6,6 +6,10 @@ use std::path::Path;
 
 pub(in crate::oversight) const ID: &str = "disk.used";
 const NAMED: usize = 5;
+/// `pg-disk-hygiene` measures a full filesystem every half hour; older rows are not this state.
+const FRESH: i64 = 2 * 3600;
+/// The characters of a signal summary.
+const SUMMARY: usize = 200;
 
 /// The directories of `device` in the watermarks that `pg-disk-hygiene` writes, largest first.
 fn consumers(ctx: &Context<'_>, device: u64) -> Result<Vec<(String, u64)>, String> {
@@ -15,7 +19,12 @@ fn consumers(ctx: &Context<'_>, device: u64) -> Result<Vec<(String, u64)>, Strin
     };
     let marks: Value =
         serde_json::from_slice(&bytes).map_err(|_| "disk watermarks are unreadable")?;
-    let mut rows: Vec<_> = marks[device.to_string()]["directories"]
+    let entry = &marks[device.to_string()];
+    let measured = entry["measured_at"].as_i64();
+    if measured.is_none_or(|at| ctx.now.saturating_sub(at) > FRESH) {
+        return Ok(Vec::new());
+    }
+    let mut rows: Vec<_> = entry["directories"]
         .as_array()
         .into_iter()
         .flatten()
@@ -26,7 +35,36 @@ fn consumers(ctx: &Context<'_>, device: u64) -> Result<Vec<(String, u64)>, Strin
     Ok(rows)
 }
 
-/// Alarm once while the root filesystem stays above the high-water mark.
+/// Name every consumer within the summary's room, keeping the end of a long path.
+fn summary(used: u128, rows: &[(String, u64)]) -> String {
+    let head = format!("root filesystem {used}% used; ");
+    if rows.is_empty() {
+        return format!("{head}consumers not measured");
+    }
+    let head = format!("{head}largest: ");
+    let sizes: Vec<_> = rows
+        .iter()
+        .map(|(_, bytes)| format!(" {} GiB", bytes >> 30))
+        .collect();
+    let fixed = head.len() + sizes.iter().map(|size| size.len() + 2).sum::<usize>();
+    let room = SUMMARY.saturating_sub(fixed) / rows.len();
+    let named: Vec<_> = rows
+        .iter()
+        .zip(sizes)
+        .map(|((path, _), size)| {
+            let extra = path.chars().count().saturating_sub(room);
+            if extra == 0 {
+                return format!("{path}{size}");
+            }
+            let end: String = path.chars().skip(extra + 2).collect();
+            format!("..{end}{size}")
+        })
+        .collect();
+    format!("{head}{}", named.join(", "))
+}
+
+/// Alarm once while the root filesystem stays above the high-water mark, and once more when its
+/// consumers are first measured after a bare alarm.
 pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     let root = Path::new("/");
     let disk = ctx.probe.statvfs(root)?;
@@ -38,6 +76,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         total: disk.total,
     };
     let mut blind = None;
+    let mut data = Value::Null;
     let signal = (!below_high_water(space)).then(|| {
         let used = 100 - u128::from(disk.free) * 100 / u128::from(disk.total);
         let device = ctx.probe.stat(root).ok().flatten().map(|meta| meta.id.0);
@@ -47,19 +86,13 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
                 blind = Some(error);
                 Vec::new()
             });
-        let named: Vec<_> = rows
-            .iter()
-            .map(|(path, bytes)| format!("{path} {} GiB", bytes >> 30))
-            .collect();
-        let named = if named.is_empty() {
-            "consumers not measured".into()
-        } else {
-            format!("largest: {}", named.join(", "))
-        };
+        // Delivery sends a finding once, so the measured alarm has its own subject.
+        let named = !rows.is_empty() || ctx.prior["named"] == true;
+        data = json!({"named":named});
         let mut signal = Signal::new(
-            "",
+            if named { "root" } else { "root-unmeasured" },
             Severity::Urgent,
-            &format!("root filesystem {used}% used; {named}"),
+            &summary(used, &rows),
         );
         signal.evidence = json!({"used_percent":used as u64, "free_bytes":disk.free,
             "consumers":rows});
@@ -67,7 +100,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     });
     Ok(Observation {
         signals: signal.into_iter().collect(),
-        data: Value::Null,
+        data,
         complete: true,
         blind,
     })

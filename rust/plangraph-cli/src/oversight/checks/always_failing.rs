@@ -12,9 +12,13 @@ pub(super) mod records;
 pub(in crate::oversight) const ID: &str = "checks.always-failing";
 const DAY: i64 = 86_400;
 const MIN_RUNS: usize = 4;
-/// Records are read a quarter beyond the day, so that a failure which began a day ago can be
+/// The journal is read a quarter beyond the day, so that a failure which began a day ago can be
 /// proven: a unit with four runs a day has one in those six hours.
 pub(super) const LOOKBACK: i64 = DAY + DAY / 4;
+/// The one name of the feeder's ticks, whether the journal or its event file tells of them.
+const FEEDER: &str = "pg-feeder.service";
+/// A journal run and an event this close together are one tick.
+const SAME_TICK: i64 = 5;
 
 /// One finished run of a unit, the spawner, a route or the feeder.
 pub(super) struct Run {
@@ -76,23 +80,6 @@ fn subject(unit: &str, cause: &str) -> String {
     format!("{unit}:{}", &hash[..12])
 }
 
-/// The most frequent cause of the failed runs, the latest one first among equals.
-fn dominant(runs: &[&Run]) -> Option<String> {
-    let mut causes = BTreeMap::<String, (usize, i64, &str)>::new();
-    for run in runs {
-        let cause = run.failed.as_deref()?;
-        let entry = causes.entry(grouping(cause)).or_insert((0, run.at, cause));
-        entry.0 += 1;
-        if run.at >= entry.1 {
-            (entry.1, entry.2) = (run.at, cause);
-        }
-    }
-    causes
-        .into_values()
-        .max_by_key(|(count, at, _)| (*count, *at))
-        .map(|(_, _, cause)| cause.to_owned())
-}
-
 /// End the groups whose unit succeeded and open one where every run of the last day failed.
 pub(super) fn advance(
     mut groups: Groups,
@@ -115,7 +102,12 @@ pub(super) fn advance(
             .iter()
             .find(|run| run.failed.is_none() && run.at >= group.since);
         group.ended = success.map(|run| run.at);
-        let window = rows.iter().filter(|run| run.at > now - DAY).count() as u64;
+        let key = grouping(&group.cause);
+        let window = rows
+            .iter()
+            .filter(|run| run.at > now - DAY)
+            .filter(|run| run.failed.as_deref().map(grouping).as_ref() == Some(&key))
+            .count() as u64;
         if group.ended.is_none() && window > 0 {
             group.count = window;
         }
@@ -141,35 +133,41 @@ pub(super) fn advance(
         if stopped.contains(*unit) || window.len() < MIN_RUNS || !all_failed {
             continue;
         }
-        let open = |name: &str, groups: &Groups| {
-            groups
-                .values()
-                .any(|group| group.unit == name && group.ended.is_none())
-        };
-        let carried = window
-            .iter()
-            .all(|run| run.also.as_deref().is_some_and(|also| open(also, &groups)));
-        let known = groups.values().any(|group| {
-            group.unit == *unit
-                && group.ended.is_none()
-                && window
-                    .iter()
-                    .any(|run| run.failed.as_deref().map(grouping) == Some(grouping(&group.cause)))
-        });
-        let Some(cause) = dominant(&window).filter(|_| !carried && !known) else {
-            continue;
-        };
-        groups.insert(
-            subject(unit, &cause),
-            Group {
-                unit: (*unit).to_owned(),
-                cause,
-                count: window.len() as u64,
-                since: start.at,
-                item: None,
-                ended: None,
-            },
-        );
+        let mut causes = BTreeMap::<String, Vec<&Run>>::new();
+        for run in &window {
+            if let Some(cause) = run.failed.as_deref() {
+                causes.entry(grouping(cause)).or_default().push(run);
+            }
+        }
+        for (key, failed) in causes {
+            let open = |name: &str| {
+                groups.values().any(|group| {
+                    group.unit == name && group.ended.is_none() && grouping(&group.cause) == key
+                })
+            };
+            let carried = failed
+                .iter()
+                .all(|run| run.also.as_deref().is_some_and(open));
+            let Some(cause) = failed.last().and_then(|run| run.failed.clone()) else {
+                continue;
+            };
+            let subject = subject(unit, &cause);
+            // An ended group under this subject still owes its note; the new one follows it.
+            if open(unit) || carried || groups.contains_key(&subject) {
+                continue;
+            }
+            groups.insert(
+                subject,
+                Group {
+                    unit: (*unit).to_owned(),
+                    cause,
+                    count: failed.len() as u64,
+                    since: start.at,
+                    item: None,
+                    ended: None,
+                },
+            );
+        }
     }
     groups
 }
@@ -179,7 +177,7 @@ fn signal(subject: &str, group: &Group, host: &str) -> Signal {
         subject,
         Severity::Warn,
         &format!(
-            "{} on {host} failed every run for 24 h ({} runs): {}",
+            "{} on {host} failed every run for 24 h; {} runs with cause: {}",
             group.unit, group.count, group.cause
         ),
     );
@@ -190,7 +188,7 @@ fn signal(subject: &str, group: &Group, host: &str) -> Signal {
 }
 
 /// Observe the records of the last 30 hours and tell the owning items what began and ended.
-fn evaluate_with(
+pub(super) fn evaluate_with(
     ctx: &Context<'_>,
     keeper: &mut dyn Incidents,
     units: journal_runs::Read,
@@ -200,12 +198,35 @@ fn evaluate_with(
         .unwrap_or_default();
     let mut runs = units.runs;
     let mut gaps = units.problems;
-    for (rows, gap) in [records::spawner(ctx), records::feeder(ctx)] {
-        runs.extend(rows);
-        gaps.extend(gap);
+    // A source that was only partly read proves no unbroken failure, so it opens nothing.
+    let mut muted = units.stopped;
+    muted.extend(units.partial);
+    let (spawned, gap, unread) = records::spawner(ctx);
+    if unread {
+        muted.extend(spawned.iter().map(|run| run.unit.clone()));
     }
-    let mut groups = advance(prior, &runs, &units.stopped, ctx.now);
-    gaps.extend(delivery::deliver(keeper, &mut groups, ctx.host).err());
+    runs.extend(spawned);
+    gaps.extend(gap);
+    let (mut ticks, gap) = records::feeder(ctx);
+    if gap.is_some() {
+        muted.insert(FEEDER.to_owned());
+    }
+    gaps.extend(gap);
+    ticks.retain(|tick| {
+        !runs
+            .iter()
+            .any(|run| run.unit == tick.unit && (run.at - tick.at).abs() <= SAME_TICK)
+    });
+    runs.extend(ticks);
+    let mut groups = advance(prior, &runs, &muted, ctx.now);
+    let succeeded = |unit: &str| {
+        let latest = runs
+            .iter()
+            .filter(|run| run.unit == unit)
+            .max_by_key(|run| run.at)?;
+        latest.failed.is_none().then_some(latest.at)
+    };
+    gaps.extend(delivery::deliver(keeper, &mut groups, ctx.host, &succeeded).err());
     Ok(Observation {
         signals: groups
             .iter()

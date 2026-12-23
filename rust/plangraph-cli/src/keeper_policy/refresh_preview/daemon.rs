@@ -38,6 +38,18 @@ struct Request {
     since: BTreeMap<String, String>,
 }
 
+/// Run the daemon until it stops, with the sender of a signal recorded ahead of its handlers.
+fn run_daemon(
+    py: &Python,
+    config: &Object<'_>,
+    ready: &Object<'_>,
+) -> std::result::Result<i32, String> {
+    let daemon = py.module("plangraph.keeper.daemon")?;
+    py.record_senders_after(&daemon, "_install_signals")?;
+    let result = daemon.attr("run")?.call(&[config], &[("ready", ready)])?;
+    result.decode_json::<i32>()
+}
+
 /// Start the installed Keeper daemon with the regular config, locks, and authentication.
 pub(in crate::keeper_policy) fn serve(args: &[String]) -> i32 {
     crate::keeper_policy::signal_sender::record_senders();
@@ -76,12 +88,7 @@ pub(in crate::keeper_policy) fn serve(args: &[String]) -> i32 {
             &[&py.text(&settings.config.to_string_lossy())?],
         )?;
         let ready = py.daemon_ready(&py.json(&settings)?)?;
-        let result = py
-            .module("plangraph.keeper.daemon")?
-            .attr("run")?
-            .call(&[&config], &[("ready", &ready)])?
-            .decode_json::<i32>();
-        result
+        run_daemon(&py, &config, &ready)
     })();
     result.unwrap_or_else(|error| {
         eprintln!("keeper-policy serve-merge-refresh: {error}");

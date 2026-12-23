@@ -98,7 +98,7 @@ pub(super) fn evaluate_units(
         let sampled = show(ctx.probe, unit).and_then(|snapshot| match ctx.check.id.as_str() {
             "timer.failed" => failed(ctx.check, ctx.host, unit, &snapshot, &mut counters),
             "timer.late" => late(ctx.check, ctx.host, unit, &snapshot, ctx.now),
-            "timer.noisy" => noisy(ctx.probe, unit, &snapshot, ctx.check.limit),
+            "timer.noisy" => noisy(ctx.probe, unit, &snapshot, ctx.check.limit, ctx.now),
             _ => Err("unknown unit check".into()),
         });
         match sampled {
@@ -242,6 +242,7 @@ pub(super) fn noisy(
     unit: &Unit,
     snapshot: &Properties,
     limit: i64,
+    now: i64,
 ) -> Result<Vec<Signal>, String> {
     if snapshot
         .get("ExecMainStatus")
@@ -265,12 +266,11 @@ pub(super) fn noisy(
             scope,
             "-u",
             &unit.name,
+            // Every row from an hour earlier on: a key's first row has no warning priority.
             "--since",
-            "-60min",
-            "-p",
-            "warning",
+            "-120min",
             "--output=json",
-            "--output-fields=MESSAGE",
+            "--output-fields=MESSAGE,PRIORITY",
             "--no-pager",
         ],
         &mut |row| {
@@ -278,7 +278,15 @@ pub(super) fn noisy(
             if let Some(message) = row["MESSAGE"].as_str() {
                 let shown = carry.redact(&format!("{message}\n"), pg_worker_core::redact::redact);
                 let normalized = normalize(&shown);
-                if !normalized.is_empty() {
+                let at = row["__REALTIME_TIMESTAMP"].as_str();
+                let recent = at
+                    .and_then(|at| at.parse::<i64>().ok())
+                    .is_none_or(|at| at / 1_000_000 >= now - 3600);
+                let warning = row["PRIORITY"]
+                    .as_str()
+                    .and_then(|priority| priority.parse::<u8>().ok())
+                    .is_some_and(|priority| priority <= 4);
+                if recent && warning && !normalized.is_empty() {
                     *counts.entry(normalized).or_default() += 1;
                 }
             }

@@ -18,7 +18,7 @@ mod mirrors;
 #[path = "rollout_restore.rs"]
 pub(super) mod restore;
 pub(super) use health_checks::UnitBaseline;
-use health_checks::{binary_health, health, retry, spawn_health, wait_for, KEEPER_START};
+use health_checks::{binary_health, health_within, retry, spawn_health, wait_for, KEEPER_START};
 #[path = "rollout_cli.rs"]
 mod cli;
 #[path = "rollout_markers.rs"]
@@ -147,7 +147,7 @@ impl Cycle<'_> {
             KEEPER_START,
             || started.elapsed(),
             std::thread::sleep,
-            || health(repo, &config.whoami),
+            |budget| health_within(repo, &config.whoami, budget),
         )?;
         self.step = "dry-run-spawn";
         retry(self.step, || spawn_health(repo, &config.spawn))?;

@@ -23,6 +23,8 @@ pub(in crate::oversight::checks) struct Read {
     pub runs: Vec<Run>,
     /// Services whose timer is off, or that have no timer and are inactive.
     pub stopped: BTreeSet<String>,
+    /// Services whose state or journal rows were only partly read.
+    pub partial: BTreeSet<String>,
     pub problems: Vec<String>,
 }
 
@@ -45,7 +47,8 @@ fn manager(scope: Scope) -> &'static str {
 }
 
 fn journal_args(scope: Scope, services: &[&str]) -> Vec<String> {
-    let since = format!("-{}h", LOOKBACK / 3600);
+    // An hour more than is judged, so that a key which began earlier is read from its start.
+    let since = format!("-{}h", LOOKBACK / 3600 + 1);
     let mut args: Vec<String> = [
         manager(scope),
         "--since",
@@ -68,14 +71,28 @@ fn journal_args(scope: Scope, services: &[&str]) -> Vec<String> {
 /// The line a program prints when it reports its own failure.
 fn own_report(line: &str) -> Option<String> {
     if line.starts_with('{') {
-        return serde_json::from_str(line)
+        return serde_json::from_str::<Value>(line)
             .ok()
-            .and_then(|row| records::reported(&row));
+            .and_then(|mut row| {
+                // A service that ships in shadow mode refuses for real: that is all its run does.
+                if row["decision"] == "refused" || row["error"] == true {
+                    row["dry_run"] = Value::Bool(false);
+                }
+                records::reported(&row)
+            });
     }
     ["ALERT ", "ERROR ", "error:", "BLOCKED ", "REFUSED "]
         .iter()
         .any(|prefix| line.starts_with(prefix))
         .then(|| line.to_owned())
+}
+
+/// The receipt of a cleanup that freed something and met no error answers its alert.
+fn cleaned(line: &str) -> bool {
+    serde_json::from_str::<Value>(line).is_ok_and(|row| {
+        row["freed_bytes"].as_u64().is_some_and(|bytes| bytes > 0)
+            && records::reported(&row).is_none()
+    })
 }
 
 /// Fold one journal row into the invocation it belongs to.
@@ -102,14 +119,25 @@ fn observe(runs: &mut BTreeMap<(String, String), Invocation>, row: &Value) -> Op
             run.started = Some(at);
         }
     } else if !message.is_empty() {
+        // A row that starts inside a key reports nothing, however it goes on.
+        let inside = run.carry.is_open();
         let part = format!("{message}\n");
         let shown = run.carry.redact(&part, pg_worker_core::redact::redact);
         let shown = shown.trim_end();
         // A line inside a key that runs over several rows says nothing.
         if !shown.is_empty() {
             run.last_line = Some(shown.to_owned());
-            if let Some(report) = own_report(message) {
-                run.reported = Some(report);
+            if !inside {
+                if let Some(report) = own_report(message) {
+                    run.reported = Some(report);
+                } else if cleaned(message)
+                    && run
+                        .reported
+                        .as_deref()
+                        .is_some_and(|report| report.starts_with("ALERT "))
+                {
+                    run.reported = None;
+                }
             }
         }
     }
@@ -130,8 +158,11 @@ fn scope_runs(ctx: &Context<'_>, scope: Scope, units: &[Unit], read: &mut Read) 
         return;
     }
     let label = scope_label(scope);
-    let mut show = vec!["show", "--property=Id,ActiveState"];
+    let mut show = vec!["show", "--property=Id,ActiveState,Type"];
     show.extend(services.iter().copied().chain(named(".timer")));
+    // Services that run once, and services without a timer that are up now.
+    let mut oneshot = BTreeSet::new();
+    let mut serving = BTreeSet::new();
     match systemctl(ctx.probe, scope, &show) {
         Ok(text) => {
             let states: BTreeMap<String, Properties> = text
@@ -152,9 +183,20 @@ fn scope_runs(ctx: &Context<'_>, scope: Scope, units: &[Unit], read: &mut Read) 
                 if off {
                     read.stopped.insert((*name).to_owned());
                 }
+                if let Some(state) = states.get(*name) {
+                    if state.get("Type").is_some_and(|kind| kind == "oneshot") {
+                        oneshot.insert((*name).to_owned());
+                    } else if !states.contains_key(&timer) && is(state, "active") {
+                        serving.insert((*name).to_owned());
+                    }
+                }
             }
         }
-        Err(error) => read.problems.push(format!("{label} unit states: {error}")),
+        Err(error) => {
+            read.problems.push(format!("{label} unit states: {error}"));
+            read.partial
+                .extend(services.iter().map(|name| (*name).to_owned()));
+        }
     }
     // Without access the system journal answers with nothing, which proves no health.
     if scope == Scope::System {
@@ -185,11 +227,18 @@ fn scope_runs(ctx: &Context<'_>, scope: Scope, units: &[Unit], read: &mut Read) 
         return;
     }
     if damaged > 0 {
+        read.partial
+            .extend(services.iter().map(|name| (*name).to_owned()));
         read.problems
             .push(format!("{damaged} {label} journal rows are unreadable"));
     }
     for ((unit, _), run) in invocations {
-        let ok = run.ok || run.started.is_some_and(|at| ctx.now - at >= SETTLED);
+        // A run once has its result when its start job ends. A service without a timer has
+        // started well once it stays up; a timed one must end to succeed.
+        let ok = run.ok
+            || run.started.is_some_and(|at| {
+                oneshot.contains(&unit) || (serving.contains(&unit) && ctx.now - at >= SETTLED)
+            });
         if !services.contains(&unit.as_str()) || !(ok || run.failed.is_some()) {
             continue;
         }

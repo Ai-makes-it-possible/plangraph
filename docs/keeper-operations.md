@@ -582,6 +582,7 @@ scoped service definition above when the controller still invokes `--scheduled`.
 `plangraph-keeper.service` has `Restart=always`, so the Keeper starts again after
 any exit that nobody ordered; `systemctl --user stop` still stops it. On SIGTERM
 or SIGINT it writes one line to the journal before it shuts down:
-`keeper: SIGTERM from pid N uid N: COMMAND`. Read it with
+`keeper: SIGTERM from pid N uid N: PROGRAM`, with the sender's program name and never
+its arguments. Read it with
 `journalctl --user -u plangraph-keeper.service`. `host-sync` waits up to 45 seconds
 for the Keeper to answer before `keeper-whoami` fails a rollout.

@@ -1,7 +1,7 @@
 //! Native CLI writer lifecycle, independent of placement and transport.
 use crate::writer_control::STOPPED;
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 #[path = "native_writer_flow.rs"]
 mod flow;
 use flow::writer_attempt;
@@ -427,9 +427,10 @@ impl DiskSample {
     pub(crate) fn require(&self, floor_gib: u64) -> Result<(), String> {
         if self.bytes < floor_gib << 30 {
             return Err(format!(
-                "disk_low: need {floor_gib} GiB free at {}; available_bytes={}",
+                "disk_low: need {floor_gib} GiB free at {}; available_bytes={}{}",
                 self.path.display(),
-                self.bytes
+                self.bytes,
+                device_of(&self.path)
             ));
         }
         Ok(())
@@ -442,6 +443,18 @@ impl DiskSample {
             bytes: gib << 30,
         }
     }
+}
+
+/// The filesystem of the measured path, so that a later reading of another one is told apart.
+fn device_of(path: &Path) -> String {
+    #[cfg(unix)]
+    // Like the oversight probe, do not follow a link.
+    if let Ok(meta) = std::fs::symlink_metadata(path) {
+        use std::os::unix::fs::MetadataExt;
+        return format!("; device={}", meta.dev());
+    }
+    let _ = path;
+    String::new()
 }
 
 /// Apply the start floor to the writer's limiting filesystem.

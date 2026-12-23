@@ -383,3 +383,53 @@ fn a_key_split_between_two_reads_of_the_live_log_stays_hidden() {
         assert!(text.contains("before") && text.contains("after"), "{text}");
     }
 }
+
+/// Without its END line the key stays hidden to the end of the stream.
+#[test]
+fn a_key_without_its_end_line_stays_out_of_the_live_log() {
+    let begin = ["-----", "BEGIN TEST PRIVATE", " KEY-----"].concat();
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("live.log");
+    let c = capture(Some(path.clone()));
+    c.feed(
+        Stdout,
+        format!("before\n{begin}\ninvented0body\n").as_bytes(),
+    );
+    c.feed(Stdout, b"invented1body\ninvented2body");
+    c.finish(Stdout);
+    let snapshot = c.snapshot();
+    let log = fs::read_to_string(path).unwrap();
+    for text in [snapshot.stdout_final, snapshot.stdout_recent, log] {
+        assert!(
+            !text.contains("invented") && text.contains("before"),
+            "{text}"
+        );
+    }
+}
+
+/// A read that ends between CR and LF, or inside a marker of an over-long line, hides the same.
+#[test]
+fn a_secret_cut_by_a_read_or_by_the_size_cap_stays_hidden() {
+    let name = ["pass", "word"].concat();
+    let begin = ["-----", "BEGIN TEST PRIVATE", " KEY-----"].concat();
+    let c = capture(None);
+    c.feed(Stdout, format!("{name}=abc \\\r").as_bytes());
+    c.feed(Stdout, b"\ninvented-next\r\nafter\n");
+    let (head, rest) = begin.split_at(14);
+    c.feed(Stderr, format!("{}{head}", "x ".repeat(33_000)).as_bytes());
+    c.feed(Stderr, format!("{rest}\ninvented-body\n").as_bytes());
+    c.finish(Stdout);
+    c.finish(Stderr);
+    let snapshot = c.snapshot();
+    assert!(
+        !snapshot.stdout_final.contains("invented"),
+        "{}",
+        snapshot.stdout_final
+    );
+    assert!(snapshot.stdout_final.contains("after"));
+    assert!(
+        !snapshot.stderr_final.contains("invented"),
+        "{}",
+        snapshot.stderr_final
+    );
+}

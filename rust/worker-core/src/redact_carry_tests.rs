@@ -89,3 +89,90 @@ fn a_mention_of_a_marker_or_a_name_opens_nothing() {
         assert!(!open && out.ends_with("the verdict\n"), "{line:?}: {out:?}");
     }
 }
+
+#[test]
+fn a_value_whose_opening_quote_ends_its_line_or_leads_blanks_is_hidden() {
+    let name = ["pass", "word"].concat();
+    for (quote, after) in [
+        ('"', ""),
+        ('\'', ""),
+        ('"', "  "),
+        ('"', "   invented lead"),
+    ] {
+        let text = format!("{name}={quote}{after}\ninvented two\ninvented three{quote}\nafter\n");
+        assert_eq!(
+            redact(&text),
+            format!("{name}=[REDACTED]\nafter\n"),
+            "{text:?}"
+        );
+        let lines: Vec<_> = text.split_inclusive('\n').map(str::to_owned).collect();
+        let (out, open) = parts(&lines);
+        assert!(
+            !out.contains("invented") && out.ends_with("after\n"),
+            "{out:?}"
+        );
+        assert!(!open);
+    }
+    let json = format!("\"{name}\": \"\ninvented\"\n");
+    assert!(!redact(&json).contains("invented"), "{}", redact(&json));
+    // An apostrophe in a word opens no string.
+    let prose = format!("it's {name}='\ninvented\n'\n");
+    assert!(!redact(&prose).contains("invented"), "{}", redact(&prose));
+}
+
+#[test]
+fn a_quote_inside_an_open_value_does_not_end_it() {
+    let name = ["pass", "word"].concat();
+    let lines = [
+        format!("{name}='invented one\n"),
+        "TOKEN=\"invented two\n".to_owned(),
+        "invented three\" invented four\n".to_owned(),
+        "invented five' after\n".to_owned(),
+    ];
+    for split in [vec![lines.concat()], lines.to_vec()] {
+        let (out, open) = parts(&split);
+        assert!(
+            !out.contains("invented") && out.ends_with("after\n"),
+            "{out:?}"
+        );
+        assert!(!open);
+    }
+}
+
+#[test]
+fn only_an_end_line_closes_a_key_block() {
+    let key = key();
+    let footer = key.last().unwrap();
+    let mention = format!("error: expected {footer}\n");
+    let parts_in = [
+        format!("{}\n{}\n", key[0], key[1]),
+        mention,
+        format!("{}\n", key[2]),
+        format!("{footer}\nafter\n"),
+    ];
+    let (out, open) = parts(&parts_in);
+    assert_eq!(out, "[REDACTED]\nafter\n");
+    assert!(!open);
+}
+
+#[test]
+fn a_marker_that_two_parts_share_is_recognized() {
+    let key = key();
+    let text = format!("before\n{}\nafter\n", key.join("\n"));
+    let body = text.find("invented0").unwrap();
+    let tail = text.find("-----END").unwrap();
+    // Cuts inside the BEGIN marker and inside the END marker.
+    for (first, second) in [(17, tail + 5), (body - 8, text.len() - 9)] {
+        let cut = [
+            text[..first].to_owned(),
+            text[first..second].to_owned(),
+            text[second..].to_owned(),
+        ];
+        let (out, open) = parts(&cut);
+        assert!(
+            !out.contains("invented") && out.ends_with("after\n"),
+            "{out:?}"
+        );
+        assert!(!open);
+    }
+}

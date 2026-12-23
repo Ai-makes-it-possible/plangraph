@@ -16,7 +16,6 @@ fn publish(repo: &Path, source: &str) {
     std::fs::write(repo.join("rust/main.rs"), source).unwrap();
     git(repo, &["add", "-A"]);
     git(repo, &["commit", "-qm", source]);
-    git(repo, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
 }
 
 fn observe(home: &Path) -> Result<Observation, String> {
@@ -44,12 +43,18 @@ fn observe(home: &Path) -> Result<Observation, String> {
 
 /// A host that installed pg-spawnd from the checkout's first main revision.
 fn installed() -> tempfile::TempDir {
+    installed_with("")
+}
+
+fn installed_with(manifest: &str) -> tempfile::TempDir {
     let home = tempfile::tempdir().unwrap();
     let repo = home.path().join("code/plangraph");
     std::fs::create_dir_all(repo.join("rust")).unwrap();
     std::fs::create_dir_all(repo.join("deploy")).unwrap();
-    std::fs::write(repo.join("deploy/manifest.toml"), "").unwrap();
+    std::fs::write(repo.join("deploy/manifest.toml"), manifest).unwrap();
     git(&repo, &["init", "-qb", "main"]);
+    // The checkout is its own remote, so publishing moves the main that the check asks for.
+    git(&repo, &["remote", "add", "origin", "."]);
     publish(&repo, "one");
     let bin = home.path().join(".local/bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -96,4 +101,60 @@ fn an_old_binary_in_place_of_the_released_one_warns() {
     .unwrap();
     let unknown = observe(home.path()).err().unwrap();
     assert!(unknown.contains("no release receipt"), "{unknown}");
+}
+
+#[test]
+fn a_change_of_the_deploy_inputs_alone_warns() {
+    let home = installed();
+    let repo = home.path().join("code/plangraph");
+    std::fs::write(repo.join("deploy/manifest.toml"), "# changed\n").unwrap();
+    git(&repo, &["commit", "-qam", "inputs"]);
+    let seen = observe(home.path()).unwrap();
+    assert_eq!(seen.signals.len(), 1);
+    assert_eq!(seen.signals[0].subject, "older-than-main");
+}
+
+#[test]
+fn a_main_that_the_remote_cannot_confirm_is_not_current() {
+    let home = installed();
+    let repo = home.path().join("code/plangraph");
+    git(&repo, &["remote", "set-url", "origin", "gone"]);
+    let unknown = observe(home.path()).err().unwrap();
+    assert!(
+        unknown.contains("main of the remote unreadable"),
+        "{unknown}"
+    );
+}
+
+#[test]
+fn an_old_program_at_a_second_install_path_warns() {
+    let home = installed_with(
+        "[[binary]]\npackage = \"pg-spawnd\"\nbin = \"pg-spawnd\"\nhosts = [\"all\"]\n\
+         install_paths = [{ path = \"~/system/pg-spawnd\", hosts = [\"all\"] }]\n\
+         first_run = \"pg-spawnd --version prints\"\n",
+    );
+    assert!(observe(home.path()).unwrap().signals.is_empty());
+    std::fs::create_dir(home.path().join("system")).unwrap();
+    let second = home.path().join("system/pg-spawnd");
+    std::fs::write(&second, "an old program").unwrap();
+    let seen = observe(home.path()).unwrap();
+    assert_eq!(seen.signals.len(), 1);
+    assert_eq!(seen.signals[0].subject, second.display().to_string());
+}
+
+#[test]
+fn the_receipt_written_last_speaks_for_the_shared_directory() {
+    let home = installed();
+    let state = home.path().join(".local/state/plangraph");
+    let current = std::fs::read_to_string(state.join("release-built-tree.json")).unwrap();
+    let keeper = crate::host_sync::release::stamp_path(&state, true).with_extension("json");
+    let stale = current.replace(
+        &sha256_file(&home.path().join(".local/bin/pg-spawnd")).unwrap(),
+        &"0".repeat(64),
+    );
+    std::fs::write(&keeper, stale).unwrap();
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    let file = std::fs::File::options().write(true).open(&keeper).unwrap();
+    file.set_modified(old).unwrap();
+    assert!(observe(home.path()).unwrap().signals.is_empty());
 }

@@ -23,6 +23,10 @@ fn home(records: &[(&str, &str, i64, &str)]) -> tempfile::TempDir {
 }
 
 fn observe(home: &std::path::Path, free: Option<u64>) -> Observation {
+    observe_at(home, free, NOW)
+}
+
+fn observe_at(home: &std::path::Path, free: Option<u64>, now: i64) -> Observation {
     let config = Config::parse(BUILTIN).unwrap();
     let check = config.check.iter().find(|row| row.id == ID).unwrap();
     let mut probe = FakeProbe {
@@ -44,7 +48,7 @@ fn observe(home: &std::path::Path, free: Option<u64>) -> Observation {
         host: "build",
         roles: &roles,
         prior: Value::Null,
-        now: NOW,
+        now,
         heartbeat_age: None,
     };
     evaluate(&ctx).unwrap()
@@ -97,4 +101,59 @@ fn refusals_at_a_path_that_is_gone_are_unknown_not_healthy() {
     let seen = observe(records.path(), AMPLE);
     assert!(seen.signals.is_empty() && !seen.complete);
     assert!(seen.blind.unwrap().contains("cannot be read"));
+}
+
+#[test]
+fn one_unread_path_among_three_refusals_is_not_a_healthy_pass() {
+    let records = home(&[
+        ("r1", "build", 60, "/work/a tree"),
+        ("r2", "build", 70, "/work/a tree"),
+        ("r3", "build", 80, "/work/gone"),
+    ]);
+    let seen = observe(records.path(), AMPLE);
+    assert!(seen.signals.is_empty() && !seen.complete);
+}
+
+#[test]
+fn a_path_that_is_now_on_another_filesystem_is_unknown() {
+    let there = "/work/a tree; available_bytes=1024; device=1";
+    let moved = "/work/a tree; available_bytes=1024; device=2";
+    assert_eq!(
+        refused_path(&format!("disk_low: need 5 GiB free at {there}"))
+            .unwrap()
+            .1,
+        Some(1)
+    );
+    for (suffix, alarms) in [(there, 1), (moved, 0)] {
+        let records = home(&[]);
+        for id in ["r1", "r2", "r3"] {
+            let dir = records.path().join(".local/state/plangraph/runs").join(id);
+            std::fs::create_dir_all(&dir).unwrap();
+            let row = json!({"run_id":id, "host":"build", "status":"failed", "ended":NOW - 60,
+                "reason":format!("disk_low: need 5 GiB free at {suffix}")});
+            std::fs::write(dir.join("record.json"), row.to_string()).unwrap();
+        }
+        let seen = observe(records.path(), AMPLE);
+        assert_eq!(seen.signals.len(), alarms, "{suffix}");
+        assert_eq!(seen.complete, alarms == 1);
+    }
+}
+
+#[test]
+fn a_refusal_that_a_resume_replaced_still_counts() {
+    let records = home(&[]);
+    let state = records.path().join(".local/state/plangraph");
+    let path = state.join("runs/run-resumed/record.json");
+    let now = std::time::SystemTime::now();
+    let now = now.duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+    // The journal is read by the time it was written, so this test runs on the real clock.
+    for turn in 0..3 {
+        let row = json!({"run_id":"run-resumed", "host":"build", "status":"failed",
+            "ended":now, "resume_number":turn,
+            "reason":"disk_low: need 5 GiB free at /work/a tree; available_bytes=1024"});
+        pg_worker_core::run::lifecycle::publish(&state, &path, &row).unwrap();
+    }
+    let seen = observe_at(records.path(), AMPLE, now);
+    assert_eq!(seen.signals.len(), 1, "{:?}", seen.blind);
+    assert_eq!(seen.signals[0].evidence["refusals"], 3);
 }
