@@ -330,9 +330,9 @@ fn a_zero_finding_review_posts_no_verdict() {
     let decision = route.saved(run, "seat-verdict.json");
     assert_eq!(decision["no_vote"], "run_not_completed", "{decision}");
     assert!(decision["ok"].is_null(), "{decision}");
-    assert!(route
-        .keeper
-        .requests(run)
+    let requests = route.keeper.requests(run);
+    assert!(!requests.is_empty(), "the seat was not admitted");
+    assert!(requests
         .iter()
         .all(|request| request.route == "admit_seat_verdict"));
 }
@@ -350,9 +350,9 @@ fn a_truncated_seat_is_not_enrolled_and_stays_open_for_fallback() {
     assert!(record["completion"].is_null(), "{record}");
     let run = record["run_id"].as_str().unwrap();
     route.settled(run);
-    assert!(route
-        .keeper
-        .requests(run)
+    let requests = route.keeper.requests(run);
+    assert!(!requests.is_empty(), "the seat was not admitted");
+    assert!(requests
         .iter()
         .all(|request| request.route == "admit_seat_verdict"));
 }

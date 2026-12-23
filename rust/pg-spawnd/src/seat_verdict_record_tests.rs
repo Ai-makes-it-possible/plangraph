@@ -149,6 +149,45 @@ fn a_dropped_line_asks_for_no_change() {
     assert_eq!(outcome(&record(), &answer(&body, "ACCEPT")), "fix");
 }
 
+/// A fence of a list item holds an example, however deep it stands.
+#[test]
+fn a_fenced_example_under_a_list_item_is_no_finding() {
+    for body in [
+        "- Example:\n\n    ```\n    LOW src/lib.rs:3 - example only\n    ```",
+        "- Example:\n\n      ~~~~\n      LOW src/lib.rs:3 - example only\n      ~~~~",
+        // The shared verdict reader sees these two closing runs as one pair.
+        "- ```text\n  LOW src/lib.rs:3 - example only\n  ```\n- ```\n  code\n  ```",
+    ] {
+        assert_eq!(
+            outcome(&record(), &answer(body, "ACCEPT")),
+            "no_validated_finding",
+            "{body}"
+        );
+    }
+    // The text behind a closed fence still counts, blocking lines included.
+    let body = format!(
+        "- Code:\n\n    ```\n    code\n    ```\nHIGH src/lib.rs:3 - the lock stays held\n{LOW}"
+    );
+    assert_eq!(outcome(&record(), &answer(&body, "ACCEPT")), "fix");
+}
+
+/// A blocking line that goes on after words like "nothing" is a finding.
+#[test]
+fn a_blocking_line_that_starts_with_nothing_still_blocks() {
+    for blocking in [
+        "HIGH src/lib.rs:3 - Nothing is reported: write failures silently return success",
+        "MED src/lib.rs:3 - None. The writer drops the error and returns success",
+        "HIGH src/lib.rs - No findings - the parser accepts a truncated row",
+    ] {
+        let body = format!("{blocking}\n{LOW}");
+        assert_eq!(
+            outcome(&record(), &answer(&body, "ACCEPT")),
+            "fix",
+            "{body}"
+        );
+    }
+}
+
 /// An admitted seat whose log lost an append, or that cites nothing, failed its review.
 #[test]
 fn an_unusable_admitted_answer_fails_the_review() {

@@ -20,7 +20,7 @@ use pg_worker_core::{
     offline_seat::is_canonical_family,
     redact::redact_review_answer,
     review_finding::{finding_payload, with_findings},
-    review_split::{parse_test_gaming_text, unquoted_lines, SeatVerdict, TestGaming},
+    review_split::{parse_test_gaming_text, SeatVerdict, TestGaming},
     review_text::AnswerDecision,
     run::{record_io::atomic_write_private, scrub::resolve_commit_sha},
 };
@@ -207,19 +207,24 @@ const NOUNS: &str =
     "bug bugs concern concerns defect defects finding findings issue issues problem problems \
     regression regressions";
 
-/// A cited line whose first clause only reports that nothing was found.
-fn states_nothing(description: &str) -> bool {
+/// A cited line that only reports that nothing was found. A blocking line says so only when
+/// its whole text does; a LOW line already when its first clause does.
+fn states_nothing(description: &str, blocking: bool) -> bool {
     let text = description
         .trim_start_matches(|c: char| !c.is_alphanumeric())
         .to_ascii_lowercase();
-    let clause = text.split(" - ").next().unwrap_or_default();
-    let clause = clause
-        .split(['.', ',', ';', ':', '!', '(', '\u{2013}', '\u{2014}'])
-        .next()
-        .unwrap_or_default();
+    let mut clause = text.as_str();
+    if !blocking {
+        clause = clause.split(" - ").next().unwrap_or_default();
+        clause = clause
+            .split(['.', ',', ';', ':', '!', '(', '\u{2013}', '\u{2014}'])
+            .next()
+            .unwrap_or_default();
+    }
     let mut words = clause
         .split_whitespace()
-        .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()));
+        .map(|word| word.trim_matches(|c: char| !c.is_alphanumeric()))
+        .filter(|word| !word.is_empty());
     let first = words.next().unwrap_or_default();
     let rest: Vec<_> = words.collect();
     let among = |list: &str, word: &str| list.split_whitespace().any(|known| known == word);
@@ -235,37 +240,69 @@ fn states_nothing(description: &str) -> bool {
     }
 }
 
-/// The words of a severity line, after its path when it names one.
-fn severity_words(line: &str) -> Option<String> {
-    crate::review_part_credit::cited_finding(line, |_| true)
+/// Whether a severity line blocks, and its words after the path when it names one.
+fn severity_words(line: &str) -> Option<(bool, String)> {
+    let (severity, payload, _) = finding_payload(line)?;
+    let words = crate::review_part_credit::cited_finding(line, |_| true)
         .map(|finding| finding.description)
-        .or_else(|| {
-            let (_, payload, _) = finding_payload(line)?;
-            let words = payload
+        .unwrap_or_else(|| {
+            let after_path = payload
                 .split_once(" - ")
-                .map_or(payload, |(_, words)| words);
-            Some(words.to_owned())
-        })
+                .filter(|(path, _)| !path.trim().contains(' '));
+            after_path.map_or(payload, |(_, words)| words).to_owned()
+        });
+    Some((severity != "LOW", words))
+}
+
+/// A code fence line at any depth, also one that opens a list item: where its run starts,
+/// its mark and length, and whether nothing follows the run.
+fn fence(line: &str) -> Option<(usize, char, usize, bool)> {
+    let mut text = line.trim_start();
+    if list_item(text) {
+        text = text
+            .split_once(' ')
+            .map_or("", |(_, rest)| rest.trim_start());
+    }
+    let mark = text
+        .chars()
+        .next()
+        .filter(|mark| matches!(mark, '`' | '~'))?;
+    let rest = text.trim_start_matches(mark);
+    let length = text.len() - rest.len();
+    (length >= 3).then(|| {
+        (
+            line.len() - text.len(),
+            mark,
+            length,
+            rest.trim().is_empty(),
+        )
+    })
 }
 
 /// The answer lines that say something of their own: no quote, no code block and no severity
 /// line that only reports that nothing was found. The verdict and the findings read these.
 fn said(answer: &str) -> String {
-    let mut unquoted = unquoted_lines(answer).peekable();
+    let mut open: Option<(usize, char, usize)> = None;
     // Indented code starts only where no paragraph runs on: after a gap or in its own block.
     let (mut gap, mut list) = (true, false);
     let mut kept = Vec::new();
     for line in answer.lines() {
-        if unquoted
-            .peek()
-            .is_none_or(|next| next.as_ptr() != line.as_ptr())
-        {
+        let text = line.trim_start();
+        if let Some((depth, mark, length)) = open {
+            let closes = !list_item(text)
+                && fence(line).is_some_and(|(at, found, run, bare)| {
+                    bare && found == mark && run >= length && at <= depth + 3
+                });
+            open = open.filter(|_| !closes);
             gap = true;
             continue;
         }
-        unquoted.next();
-        let text = line.trim_start();
-        if text.is_empty() {
+        if let Some((depth, mark, length, _)) = fence(line) {
+            open = Some((depth, mark, length));
+            gap = true;
+            continue;
+        }
+        if text.is_empty() || text.starts_with('>') {
             gap = true;
             continue;
         }
@@ -279,7 +316,9 @@ fn said(answer: &str) -> String {
             list = list_item(text);
         }
         gap = text.starts_with('#');
-        if !severity_words(line).is_some_and(|words| states_nothing(&words)) {
+        let nothing =
+            severity_words(line).is_some_and(|(blocking, words)| states_nothing(&words, blocking));
+        if !nothing {
             kept.push(line);
         }
     }

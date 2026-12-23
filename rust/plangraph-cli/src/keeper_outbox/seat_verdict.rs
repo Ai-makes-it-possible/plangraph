@@ -64,9 +64,9 @@ pub(super) fn deliver(args: &[String]) -> io::Result<Value> {
         ));
     };
     let run_dir = Path::new(run_dir);
-    let path = run_dir.join(DECISION);
-    crate::atomic::regular(&path)?;
-    let decision: Value = serde_json::from_slice(&fs::read(path)?)?;
+    // One descriptor is checked and read: other processes can write the run directory.
+    let saved = crate::keeper_outbox::part_credit::bounded(&run_dir.join(DECISION), 64 * 1024)?;
+    let decision: Value = serde_json::from_slice(&saved)?;
     let (Some(family), Some(ok), Some(reason)) = (
         decision["family"]
             .as_str()

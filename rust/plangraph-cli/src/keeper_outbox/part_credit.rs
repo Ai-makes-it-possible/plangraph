@@ -230,7 +230,7 @@ impl Family {
 }
 
 /// Read a regular evidence file within the delivery size limit.
-fn bounded(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
+pub(super) fn bounded(path: &Path, limit: u64) -> io::Result<Vec<u8>> {
     let mut options = fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
