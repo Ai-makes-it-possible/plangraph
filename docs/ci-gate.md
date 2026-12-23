@@ -384,6 +384,8 @@ Selection check (`python3 tools/ci_select.py select --files ...`): `docs/` and `
 The Rust input inventory includes the MCP configuration and the batch writer
 procedures that the repository configuration tests embed. Editing the
 procedures selects both `pytest` and `rust`.
+The snapshot cache rehearsal runs the installed page timestamp formatter.
+Edits to `src/plangraph/web/page_stamp.js` therefore select Rust checks.
 
 The OmniRoute deployment guide and train selection model write set also
 select Rust checks because Rust fixtures embed both files.

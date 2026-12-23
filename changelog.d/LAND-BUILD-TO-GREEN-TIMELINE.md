@@ -1,0 +1,1 @@
+- Replay scoped ready-to-main landing telemetry from stored stages, CI attempts and writer receipts with explicit missing coverage.

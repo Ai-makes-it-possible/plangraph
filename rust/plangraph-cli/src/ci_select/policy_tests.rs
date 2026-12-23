@@ -107,6 +107,7 @@ fn ci_select_selection_golden() {
                 | "src/plangraph/web/page_boot.js"
                 | "src/plangraph/web/page_graph_ext.js"
                 | "src/plangraph/web/page_store.js"
+                | "src/plangraph/web/page_stamp.js"
                 | "src/plangraph/web/page_template.html"
                 | "tests/browser/assets/LICENSE.md"
                 | "tests/browser/assets/elk.bundled.js"
