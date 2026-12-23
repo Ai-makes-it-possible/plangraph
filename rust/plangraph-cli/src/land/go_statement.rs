@@ -18,7 +18,7 @@ pub(super) fn statement(cell: &str) -> Option<&str> {
 /// Return the accepted timestamp prefix and selected GO ruling.
 pub(super) fn ruling(cell: &str) -> (Option<&str>, Option<&str>) {
     static DATE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^\(~?(?:[01][0-9]|2[0-3]):[0-5][0-9x]Z(?:, date -u)?\)\s+").unwrap()
+        Regex::new(r"^\(~?(?:[01][0-9]|2[0-3]):[0-5][0-9x]Z(?:,\s+date\s+-u)?\)\s+").unwrap()
     });
     static RULINGS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^RULINGS\b").unwrap());
     static RULING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\(\d{1,2}\)").unwrap());

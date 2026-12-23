@@ -127,6 +127,40 @@ fn a_rejected_name_is_neither_said_nor_audited() {
 }
 
 #[test]
+fn a_name_too_long_for_a_key_is_named_by_its_row() {
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "a_name_too_long_for_a_key_is_named_by_its_row",
+    ) else {
+        return;
+    };
+    let fixture = Fixture::bound(&py);
+    let row = |project: &str, id: &str| json!({"project":project,"id":id,"kind":"question","under":"demo:GOAL","title":"Colour?"});
+    // An id over 180 characters, then a full key over 200 made of two shorter names.
+    for (project, id) in [
+        ("demo".to_owned(), "z".repeat(181)),
+        ("z".repeat(100), "z".repeat(100)),
+    ] {
+        let rows = json!([complete("FINE"), row(&project, &id)]);
+        let message = fixture.call("create_items", "router", &[rows]).unwrap_err();
+        assert!(message.contains("item 2"), "{message}");
+        assert!(message.contains("options:"), "{message}");
+        assert!(!message.contains(&"z".repeat(100)), "{message}");
+    }
+    let audited = fixture.text_of(&format!(
+        "SELECT CAST(COUNT(*) AS TEXT) FROM audit_log WHERE msg LIKE '%{}%'",
+        "z".repeat(100)
+    ));
+    assert_eq!(audited, "0");
+    // The longest id a key may hold is still said.
+    let id = "z".repeat(180);
+    let message = fixture
+        .call("create_items", "router", &[json!([row("demo", &id)])])
+        .unwrap_err();
+    assert!(message.contains(&format!("demo:{id}")), "{message}");
+}
+
+#[test]
 fn a_complete_question_reads_back_unchanged_on_each_way_in() {
     let Some(py) = interpreter_for(
         module_path!(),
@@ -481,6 +515,46 @@ fn a_batch_reads_the_references_of_the_rows_as_it_leaves_them() {
         {"op":"edit","key":"demo:Q","fields":fields}]);
     fixture.call("apply_ops", "router", &[moved]).unwrap();
     assert_eq!(fixture.show("else:Q")["description"], fields["description"]);
+}
+
+#[test]
+fn a_batch_keeps_a_question_where_it_is_when_its_new_key_is_taken() {
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "a_batch_keeps_a_question_where_it_is_when_its_new_key_is_taken",
+    ) else {
+        return;
+    };
+    let fixture = Fixture::bound(&py);
+    let repo = repository(&fixture);
+    configure_git(&fixture, &repo);
+    fixture
+        .call("create_items", "router", &[json!([complete("Q")])])
+        .unwrap();
+    let mut other = complete("Q");
+    other["project"] = json!("else");
+    other["under"] = json!("demo:GOAL");
+    let fields = json!({"description": referring("Q", "#7")["description"]});
+    let moved = [
+        json!({"op":"rehome","key":"demo:Q","new_project":"else"}),
+        json!({"op":"edit","key":"demo:Q","fields":fields}),
+    ];
+    // The key is taken first by a row of the same batch, then by a stored item.
+    for create_first in [true, false] {
+        let mut ops = moved.to_vec();
+        if create_first {
+            ops.insert(0, json!({"op":"create","item":other}));
+        } else {
+            fixture
+                .call("create_items", "router", &[json!([other])])
+                .unwrap();
+        }
+        let message = fixture
+            .call("apply_ops", "router", &[json!(ops)])
+            .unwrap_err();
+        assert!(message.contains("else:Q already exists"), "{message}");
+        assert!(!message.contains("reference:"), "{message}");
+    }
 }
 
 /// A `git` that cannot list or verify a ref, and waits on the remote longer than any request.

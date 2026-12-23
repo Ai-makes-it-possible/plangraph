@@ -1,7 +1,7 @@
 //! Apply the question rule where the Store defines and edits items, and keep `choices.refs`.
 use super::super::{batch::method, delivery::refused, MethodDef, Object, Python, Raw, Result};
 use crate::keeper_policy::question_rules::{self, parse_reference, Reference, KINDS};
-use pg_worker_core::host_command;
+use pg_worker_core::{host_command, run::record::valid_item_key};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -237,7 +237,7 @@ pub(in super::super) fn check_create<'py>(
     let peers: BTreeSet<String> = rows.iter().filter_map(row_key).collect();
     let deadline = Instant::now() + LOOKUP_BUDGET;
     let mut refusals = Vec::new();
-    for row in rows.iter().filter(|row| covers(row)) {
+    for (index, row) in rows.iter().enumerate().filter(|(_, row)| covers(row)) {
         let Some(key) = row_key(row) else { continue };
         let project = py.text(row["project"].as_str().unwrap_or_default())?;
         if store
@@ -249,7 +249,13 @@ pub(in super::super) fn check_create<'py>(
         }
         let missing = gaps(py, store, &key, row, &peers, observed, deadline)?;
         if !missing.is_empty() {
-            refusals.push(question_rules::refusal(&key, &missing));
+            // The Store takes names of any length; only a bounded key is said again.
+            let name = if valid_item_key(&key) {
+                key
+            } else {
+                format!("item {}", index + 1)
+            };
+            refusals.push(question_rules::refusal(&name, &missing));
         }
     }
     if refusals.is_empty() {
@@ -374,6 +380,13 @@ pub(in super::super) fn observe<'py>(
                     continue;
                 };
                 let new = format!("{project}:{id}");
+                // The Store refuses a move onto a key in use, so the row stays where it is.
+                if rows.contains_key(&new)
+                    || super::super::spec_prerequisites::resolve(py, store, &new)? != new
+                    || !super::super::spec_prerequisites::item(py, store, &new)?.is_null()
+                {
+                    continue;
+                }
                 for to in renamed.values_mut().filter(|to| **to == key) {
                     to.clone_from(&new);
                 }
