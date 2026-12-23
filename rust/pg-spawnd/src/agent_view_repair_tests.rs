@@ -273,3 +273,54 @@ fn the_written_line_is_one_line_for_every_name() {
         "{line}"
     );
 }
+
+/// The layout of `pg-spawnd session`: its launch spec under the routing state, and beside it
+/// the run record of the launcher, which holds the session id and lives while the launcher does.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_session_of_the_fleet_launcher_is_one_row_with_the_state_of_its_job() {
+    let home = fixture();
+    empty_sources(&home);
+    let state = home.join("state");
+    let own = std::process::id();
+    let start = pg_worker_core::run::group_unix::proc_start_time(Path::new("/proc"), own).unwrap();
+    let live = json!({"pid":own,"procStart":start.to_string()});
+    let (session, name) = ("0a1b2c3d-0000-4000-8000-000000000001", "writer-0001");
+    let mut run = pg_spawnd::external_run::Registered::start(
+        state.clone(),
+        json!({"run_kind":"fleet-session","fleet_session_name":name,"host":"local",
+            "role":"implement","harness":"claude"}),
+    )
+    .unwrap();
+    run.save("session_id", json!(session)).unwrap();
+    let routing = pg_worker_core::shadow_follow::state_dir(&home, None);
+    let spec = json!({"session_name":name,"session_id":session,"job_id":&session[..8],
+        "run_id":run.id(),"name":"writer"});
+    let launched = routing.join(format!("launch/sessions/{name}.json"));
+    fs::create_dir_all(launched.parent().unwrap()).unwrap();
+    fs::write(launched, spec.to_string()).unwrap();
+    put(
+        &home,
+        &format!(".claude/jobs/{}/state.json", &session[..8]),
+        json!({"state":"done","sessionId":session,"name":"own name"}),
+    );
+    put(
+        &home,
+        ".claude/daemon/roster.json",
+        json!({"workers":{&session[..8]:live,
+            "both":{"sessionId":"s-both","pid":own,"procStart":start.to_string()}}}),
+    );
+    // A session record and a run record of one session are one row as well.
+    let both = json!({"run_id":"run-other","status":"running","session_id":"s-both",
+        "name":"both","proc":{"pid":own,"start_time":start}});
+    put(&home, "state/runs/run-other/record.json", both);
+    put(
+        &home,
+        "state/sessions/both.json",
+        json!({"state":"running","session_id":"s-both","name":"again"}),
+    );
+    let data = local(&home, &state, "local", 0.0);
+    let rows = [("both", "running"), (name, "waiting")];
+    assert_eq!(states(&data), pairs(&rows), "{data}");
+    cleanup(&home);
+}

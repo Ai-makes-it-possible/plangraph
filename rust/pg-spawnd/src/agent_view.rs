@@ -39,8 +39,8 @@ struct Inventory<'a> {
     roster: Roster,
     agents: Vec<Value>,
     seen: HashSet<(Option<String>, Option<PathBuf>)>,
-    /// The row of each session that a launcher record lists.
-    launched: HashMap<String, usize>,
+    /// The row of each session id that a record other than a job lists.
+    sessions: HashMap<String, usize>,
     failed: BTreeSet<(&'static str, &'static str)>,
     read: bool,
 }
@@ -82,9 +82,8 @@ impl Inventory<'_> {
         let ids: Vec<_> = ["run_id", "session_id", "sessionId"]
             .into_iter()
             .filter(|key| match kind {
-                Source::Session => *key != "sessionId",
                 Source::ClaudeJob => *key != "session_id",
-                _ => *key == "run_id",
+                _ => *key != "sessionId",
             })
             .filter_map(|key| record[key].as_str())
             .map(|id| (Some(id.to_owned()), None))
@@ -112,16 +111,16 @@ impl Inventory<'_> {
         });
         let session = |key: &str| record[key].as_str();
         if ids.iter().any(|id| self.seen.contains(id)) {
-            // One session is one row: the job's own state wins over its launcher's word.
-            let launched = session("sessionId").and_then(|id| self.launched.get(id));
-            if let (Source::ClaudeJob, Some(&at)) = (kind, launched) {
+            // One session is one row: the job's own state wins over a record's word.
+            let listed = session("sessionId").and_then(|id| self.sessions.get(id));
+            if let (Source::ClaudeJob, Some(&at)) = (kind, listed) {
                 self.agents[at]["state"] = row["state"].take();
             }
             return;
         }
         self.seen.extend(ids);
-        if let (Source::Session, Some(id)) = (kind, session("session_id")) {
-            self.launched.insert(id.to_owned(), self.agents.len());
+        if let Some(id) = session("session_id") {
+            self.sessions.insert(id.to_owned(), self.agents.len());
         }
         self.agents.push(row);
     }
@@ -165,7 +164,7 @@ fn local(home: &Path, state: &Path, host: &str, now: f64) -> Value {
         roster,
         agents: vec![],
         seen: HashSet::new(),
-        launched: HashMap::new(),
+        sessions: HashMap::new(),
         failed: BTreeSet::new(),
         read: false,
     };
