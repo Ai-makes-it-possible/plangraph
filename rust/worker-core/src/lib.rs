@@ -109,6 +109,7 @@ mod reap_run_dirs;
 pub mod reaper;
 pub mod redact;
 mod redact_tokens;
+pub mod remote_auth;
 pub mod remote_steps;
 pub mod rust_build;
 mod shared_target;
