@@ -256,7 +256,9 @@ esac
                     "-c",
                     "user.name=Fixture",
                     "-c",
-                    "user.email=fixture@example.test"
+                    "user.email=fixture@example.test",
+                    "-c",
+                    "commit.gpgSign=false",
                 ])
                 .args(args)
                 .current_dir(dir.path())
