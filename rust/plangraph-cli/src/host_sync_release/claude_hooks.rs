@@ -61,9 +61,48 @@ pub(super) fn needs_local_build(
 
 /// A producer can supply the hook set only when its receipt records every artifact.
 fn covers_hooks(hooks: &BTreeMap<PathBuf, plan::Binary>, receipt: &ReleaseReceipt) -> bool {
-    hooks
+    hooks.values().all(|hook| records(receipt, hook))
+}
+
+/// Tell whether the receipt holds this program.
+pub(super) fn records(receipt: &ReleaseReceipt, (_, name): &plan::Binary) -> bool {
+    receipt.binaries.contains_key(&executable(name))
+}
+
+/// Refuse a candidate whose activation would still have to build a hook program.
+pub(super) fn require_covered(
+    repo: &Path,
+    head: &str,
+    home: &Path,
+    receipt: &ReleaseReceipt,
+) -> io::Result<()> {
+    let hooks = required(repo, head, home)?;
+    if covers_hooks(&hooks, receipt) {
+        return Ok(());
+    }
+    let missing: BTreeSet<_> = hooks
         .values()
-        .all(|(_, name)| receipt.binaries.contains_key(&executable(name)))
+        .filter(|hook| !records(receipt, hook))
+        .map(|(_, name)| name.as_str())
+        .collect();
+    Err(io::Error::other(format!(
+        "candidate release lacks the Claude hook program {}; activation would have to build",
+        Vec::from_iter(missing).join(", ")
+    )))
+}
+
+/// Order programs for one build, refusing two packages that would write the same artifact.
+pub(super) fn distinct(
+    programs: impl IntoIterator<Item = plan::Binary>,
+) -> io::Result<Vec<plan::Binary>> {
+    let programs = Vec::from_iter(BTreeSet::from_iter(programs));
+    let names: BTreeSet<_> = programs.iter().map(|(_, name)| name).collect();
+    if names.len() != programs.len() {
+        return Err(io::Error::other(
+            "release build has conflicting binary names",
+        ));
+    }
+    Ok(programs)
 }
 
 /// Install pinned hooks from a complete producer receipt or build them before activation.
@@ -82,18 +121,7 @@ pub(super) fn install(
     if let Some(source) = source.filter(|source| covers_hooks(&hooks, &source.receipt)) {
         return publish(&hooks, source.bin, Some(&source.receipt), before_publish);
     }
-    let binaries: Vec<_> = hooks
-        .values()
-        .cloned()
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    let names: BTreeSet<_> = binaries.iter().map(|(_, name)| name).collect();
-    if names.len() != binaries.len() {
-        return Err(io::Error::other(
-            "Claude hook build has conflicting binary names",
-        ));
-    }
+    let binaries = distinct(hooks.values().cloned())?;
     let cargo = cargo_path(home, env::var_os("PATH").as_deref());
     build::with_source_at(&repo, head, |source| {
         build::with_artifacts(

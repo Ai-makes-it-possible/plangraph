@@ -6,7 +6,7 @@ use super::super::{
 };
 use crate::deploy_manifest::stamp::{sha256_bytes, sha256_file};
 use crate::host_sync::host_profile;
-use pg_worker_core::{host_command, run::record_io::atomic_write_private};
+use pg_worker_core::run::record_io::atomic_write_private;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -21,6 +21,9 @@ use std::{
 };
 const SCHEMA: u8 = 1;
 use super::ARG;
+
+#[path = "rollout_step.rs"]
+mod bounded;
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -93,8 +96,24 @@ impl Request {
     }
 }
 
-/// Invoke verified bytes and require a reply for this exact request before accepting success.
+/// Invoke verified bytes within the operation's time budget.
 pub(super) fn invoke(executable: &Path, request: Request) -> io::Result<Value> {
+    let (step, limit) = match request.operation {
+        Operation::Plan { .. } => ("candidate planning", 120),
+        Operation::Activate { .. } => ("candidate activation", 540),
+        Operation::Verify(_) => ("candidate readback", 120),
+        Operation::Owner { .. } => ("candidate owner lookup", 120),
+    };
+    invoke_step(executable, request, step, Duration::from_secs(limit))
+}
+
+/// Require a reply for this exact request before accepting success.
+fn invoke_step(
+    executable: &Path,
+    request: Request,
+    step: &str,
+    limit: Duration,
+) -> io::Result<Value> {
     if sha256_file(executable).map_err(io::Error::other)? != request.executable_digest {
         return Err(io::Error::other(
             "candidate executable differs from the verified artifact",
@@ -105,17 +124,15 @@ pub(super) fn invoke(executable: &Path, request: Request) -> io::Result<Value> {
     let output = scratch.path().join("reply.json");
     let bytes = serde_json::to_vec(&request)?;
     atomic_write_private(&input, &bytes)?;
-    let result = host_command::capture_with_environment(
+    let result = bounded::capture(
+        step,
         Command::new(executable)
             .args(["host-sync", ARG])
             .arg(&input)
             .arg(&output)
             .current_dir(&request.repo)
             .stdin(Stdio::null()),
-        match request.operation {
-            Operation::Activate { .. } => Duration::from_secs(540),
-            _ => Duration::from_secs(120),
-        },
+        limit,
     )?;
     if !result.status.success() {
         return Err(io::Error::other(format!(
@@ -174,8 +191,8 @@ fn respond(input: &Path, output: &Path) -> io::Result<()> {
     }
     let payload = match &request.operation {
         Operation::Plan { staged, units } => {
-            staged_source(staged, &release, &request.executable_digest)?;
-            plan_candidate(&request, units)?;
+            let source = staged_source(staged, &release, &request.executable_digest)?;
+            plan_candidate(&request, units, &source.receipt)?;
             json!({"planned": true})
         }
         Operation::Activate {
@@ -202,7 +219,7 @@ fn respond(input: &Path, output: &Path) -> io::Result<()> {
                     io::Error::other("candidate activation requires the restore journal")
                 })?;
             snapshot.verify_candidate(&request.repo, base, &request.head)?;
-            plan_candidate(&request, units)?;
+            plan_candidate(&request, units, &source.receipt)?;
             let observed = activate(
                 &request,
                 &mut snapshot,
@@ -259,6 +276,45 @@ fn candidate_request_rejects_relative_home() {
     assert!(matches!(result, Err(error) if error.to_string().contains("absolute home")));
 }
 
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+/// The error of a step that ran out of time says which step, what it ran and how long it had.
+fn a_timed_out_step_names_the_step_the_command_and_the_limit() {
+    let repo = tempfile::tempdir().unwrap();
+    let candidate = repo.path().join("candidate");
+    pg_worker_core::executable_test_support::write_executable(
+        &candidate,
+        "#!/bin/sh\nsleep 30\n:\n",
+    );
+    let release = ReleaseStamp {
+        head: "fixture-head".into(),
+        rust_tree: "fixture-tree".into(),
+        manifest_sha256: "fixture-manifest".into(),
+        digest: "fixture-release".into(),
+    };
+    let request = Request::new(
+        repo.path(),
+        repo.path(),
+        &release,
+        false,
+        &sha256_file(&candidate).unwrap(),
+        Operation::Verify(Readback::Full),
+    )
+    .unwrap();
+    let error = invoke_step(
+        &candidate,
+        request,
+        "candidate activation",
+        Duration::from_secs(3),
+    )
+    .unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::TimedOut, "{error}");
+    assert_eq!(
+        error.to_string(),
+        "candidate activation timed out after 3s; last child command: `sleep 30`"
+    );
+}
+
 /// Bind the staged set and candidate executable to the same independently verified stamp.
 fn staged_source<'a>(
     path: &'a Path,
@@ -280,9 +336,13 @@ fn staged_source<'a>(
     Ok(BuildRelease::staged(path, receipt))
 }
 
-/// Strictly verify hook declarations and unit inputs before mutation starts.
-fn plan_candidate(request: &Request, explicit: &[String]) -> io::Result<()> {
-    claude_hooks::required(&request.repo, &request.head, &request.home)?;
+/// Strictly verify staged hook programs and unit inputs before mutation starts.
+fn plan_candidate(
+    request: &Request,
+    explicit: &[String],
+    receipt: &ReleaseReceipt,
+) -> io::Result<()> {
+    claude_hooks::require_covered(&request.repo, &request.head, &request.home, receipt)?;
     unit_plan::preflight(&request.repo, &request.head, &request.home, explicit)
 }
 

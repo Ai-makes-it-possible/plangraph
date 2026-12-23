@@ -291,6 +291,27 @@ mod tests {
         assert!(error.contains("pg-tpyo"), "{error}");
     }
 
+    /// A controller installed before the hooks joined the stage builds only marked programs, so an
+    /// unmarked hook program would make its candidate refuse every activation.
+    #[test]
+    fn every_registered_hook_program_is_a_marked_host_binary() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let metadata = workspace_metadata(&repo, Path::new("cargo")).unwrap();
+        let marked = plan(&metadata, false).unwrap();
+        let manifest = crate::deploy_manifest::Manifest::load_from_repo(&repo).unwrap();
+        let settings = std::fs::read_to_string(repo.join(".claude/settings.json")).unwrap();
+        for (package, bin) in manifest
+            .claude_hook_binaries(&settings)
+            .unwrap()
+            .into_values()
+        {
+            assert!(
+                marked.contains(&(package.to_owned(), bin.to_owned())),
+                "{package}/{bin} not marked"
+            );
+        }
+    }
+
     #[test]
     fn the_workspace_marks_every_host_binary() {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
