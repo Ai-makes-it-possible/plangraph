@@ -36,7 +36,15 @@ use std::{
     process::Command,
     time::{Duration, SystemTime},
 };
+#[cfg(unix)]
 pub(crate) use web_build::ui_check::run as ui_check;
+
+/// The interface is checked only in a bubblewrap jail, so without unix there is no check.
+#[cfg(not(unix))]
+pub(crate) fn ui_check(_: &[String]) -> i32 {
+    eprintln!("ui-check: its bubblewrap jail needs Linux, so nothing was checked");
+    1
+}
 
 const STUCK_ITEM: &str = "plangraph:PH-UI-STABLE";
 const BRANCH: &str = "main";
