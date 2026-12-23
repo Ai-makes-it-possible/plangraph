@@ -207,8 +207,16 @@ fn leftovers_go_before_a_cut_record_is_ended_and_the_one_it_names_stays() {
     let out = fleet.run_with(&UNIT, &[]);
     assert!(!out.status.success(), "{}", text(&out));
     assert!(text(&out).contains("ledger:"), "{}", text(&out));
-    let kept = [LOCK_NAME.to_owned(), ledger::LEDGER_NAME.to_owned(), old(1)];
+    // the temporary file goes only after its line is ended
+    let part = names::part_name(&old(1));
+    let [lock, ledger_name] = [LOCK_NAME, ledger::LEDGER_NAME].map(str::to_owned);
+    let kept = [lock, part.clone(), ledger_name, old(1)];
     assert_eq!(files(&fleet.local), kept);
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    let out = fleet.run_with(&UNIT, &[]);
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(!fleet.local.join(part).exists());
+    assert_eq!(recorded(&fleet)[0], old(1));
 }
 
 #[test]

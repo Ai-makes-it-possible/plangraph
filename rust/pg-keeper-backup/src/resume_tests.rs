@@ -3,9 +3,8 @@
 use super::{names, recover};
 use crate::ledger::{self, LEDGER_NAME};
 use std::cell::Cell;
-use std::fs::{self, Permissions};
+use std::fs;
 use std::io;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 const DUMP: &str = "PGDMP";
@@ -42,7 +41,7 @@ fn a_full_disk_gets_room_before_a_named_temporary_file_is_linked() {
         fs::hard_link(part, target)
     };
     let mut text = ledger::read(dir).unwrap();
-    let (_, taken) = recover(dir, Some(&mut text), &full, &synced).unwrap();
+    let (_, taken) = recover(dir, Some(&mut text), &opened, &full, &synced).unwrap();
     assert_eq!(taken, std::slice::from_ref(&file));
     assert_eq!(fs::read_to_string(dir.join(file)).unwrap(), DUMP);
 }
@@ -62,7 +61,7 @@ fn a_link_is_tried_twice_and_without_it_a_cut_record_stays_open() {
             fs::hard_link(part, target)
         };
         let mut text = cut.clone();
-        let done = recover(dir, Some(&mut text), &link, &synced);
+        let done = recover(dir, Some(&mut text), &opened, &link, &synced);
         let linked = failures == 1;
         assert_eq!(done.is_ok(), linked, "{done:?}");
         assert_eq!(dir.join(file).exists(), linked);
@@ -79,6 +78,11 @@ fn synced(_: &Path) -> io::Result<()> {
 type Setup = fn(&Path, &Path, &Path);
 type Link = fn(&Path, &Path) -> io::Result<()>;
 type Sync = fn(&Path) -> io::Result<()>;
+type Open = fn(&Path) -> io::Result<fs::File>;
+
+fn opened(path: &Path) -> io::Result<fs::File> {
+    fs::File::open(path)
+}
 
 fn empty_digest(ledger: &Path, end: &str) {
     let line = fs::read_to_string(ledger).unwrap();
@@ -94,20 +98,31 @@ fn a_cut_record_stays_open_unless_its_file_is_proven() {
         fs::write(target, "other")?;
         fs::hard_link(part, target)
     };
+    // another file takes the name of the temporary file after it was read
+    let swapped: Link = |part, target| {
+        let new = part.with_extension("new");
+        fs::write(&new, DUMP)?;
+        fs::rename(new, part)?;
+        fs::hard_link(part, target)
+    };
     let ok: Sync = synced;
     let unsynced: Sync = |_| Err(io::Error::other("sync failed"));
+    // another file takes the dump name after the file there was read
+    let replaced: Sync = |dir| {
+        let new = dir.join("new");
+        fs::write(&new, DUMP)?;
+        fs::rename(new, dir.join(names::dump_name(19200, 1_700_000_000)))
+    };
+    // reading a file opened for writing fails for every user
+    let unread: Open = |path| fs::OpenOptions::new().append(true).open(path);
     let plain: Setup = |_, _, _| {};
-    // (the folder, link, sync, whether the error names the temporary file, its words)
-    let cases: [(Setup, Link, Sync, bool, &str); 10] = [
-        (
-            |_, part, _| fs::set_permissions(part, Permissions::from_mode(0o000)).unwrap(),
-            link,
-            ok,
-            true,
-            "denied",
-        ),
+    let published: Setup = |_, part, file| fs::rename(part, file).unwrap();
+    // (the folder, open, link, sync, whether the error names the temporary file, its words)
+    let cases: [(Setup, Open, Link, Sync, bool, &str); 12] = [
+        (plain, unread, link, ok, true, "descriptor"),
         (
             |_, _, file| fs::create_dir(file).unwrap(),
+            opened,
             link,
             ok,
             false,
@@ -115,6 +130,7 @@ fn a_cut_record_stays_open_unless_its_file_is_proven() {
         ),
         (
             |_, _, file| fs::write(file, "other").unwrap(),
+            opened,
             link,
             ok,
             false,
@@ -122,22 +138,20 @@ fn a_cut_record_stays_open_unless_its_file_is_proven() {
         ),
         (
             |_, _, file| fs::write(file, DUMP).unwrap(),
+            opened,
             link,
             ok,
             true,
             "exists",
         ),
-        (plain, late, ok, true, "exists"),
-        (plain, link, unsynced, true, "sync failed"),
-        (
-            |_, part, file| fs::rename(part, file).unwrap(),
-            link,
-            unsynced,
-            false,
-            "sync failed",
-        ),
+        (plain, opened, late, ok, true, "exists"),
+        (plain, opened, swapped, ok, true, "exists"),
+        (published, opened, link, replaced, false, "another file"),
+        (plain, opened, link, unsynced, true, "sync failed"),
+        (published, opened, link, unsynced, false, "sync failed"),
         (
             |_, part, _| fs::write(part, "PGD").unwrap(),
+            opened,
             link,
             ok,
             false,
@@ -145,6 +159,7 @@ fn a_cut_record_stays_open_unless_its_file_is_proven() {
         ),
         (
             |ledger, _, _| empty_digest(ledger, ""),
+            opened,
             link,
             ok,
             true,
@@ -152,13 +167,14 @@ fn a_cut_record_stays_open_unless_its_file_is_proven() {
         ),
         (
             |ledger, _, _| empty_digest(ledger, "\n"),
+            opened,
             link,
             ok,
             true,
             "empty digest",
         ),
     ];
-    for (setup, link, sync, names_part, words) in cases {
+    for (setup, open, link, sync, names_part, words) in cases {
         let (tmp, file, part) = left("");
         let dir = tmp.path();
         let (file, part) = (dir.join(file), dir.join(part));
@@ -167,12 +183,51 @@ fn a_cut_record_stays_open_unless_its_file_is_proven() {
         let state = || (part.exists(), fs::read(&part).ok());
         let had = state();
         let mut text = before.clone();
-        let error = recover(dir, Some(&mut text), &link, &sync).expect_err(words);
+        let error = recover(dir, Some(&mut text), &open, &link, &sync).expect_err(words);
         let named = if names_part { &part } else { &file };
         assert!(error.contains(named.to_str().unwrap()), "{words}: {error}");
         assert!(error.contains(words), "{words}: {error}");
         assert_eq!(ledger::read(dir).unwrap(), before, "{words}");
         assert_eq!(state(), had, "{words}");
+    }
+}
+
+#[test]
+fn a_failed_last_sync_keeps_the_temporary_file_and_the_next_run_ends_the_record() {
+    let (tmp, _, part) = left("");
+    let dir = tmp.path();
+    let cut = ledger::read(dir).unwrap();
+    let link = |part: &Path, target: &Path| fs::hard_link(part, target);
+    let synced_once = Cell::new(false);
+    let last_fails = |_: &Path| match synced_once.replace(true) {
+        true => Err(io::Error::other("sync failed")),
+        false => Ok(()),
+    };
+    let mut text = cut.clone();
+    let done = recover(dir, Some(&mut text), &opened, &link, &last_fails);
+    assert!(done.is_err_and(|error| error.contains("sync failed")));
+    assert_eq!(ledger::read(dir).unwrap(), cut);
+    assert!(dir.join(&part).exists());
+    let mut text = cut.clone();
+    recover(dir, Some(&mut text), &opened, &link, &synced).unwrap();
+    assert_eq!(ledger::read(dir).unwrap(), cut + "\n");
+    assert!(!dir.join(part).exists());
+}
+
+#[test]
+fn a_second_temporary_file_with_the_same_bytes_goes_with_the_first() {
+    for end in ["", "\n"] {
+        let (tmp, file, part) = left(end);
+        let dir = tmp.path();
+        let second = format!(".{file}.7.part");
+        fs::write(dir.join(&second), DUMP).unwrap();
+        let link = |part: &Path, target: &Path| fs::hard_link(part, target);
+        let mut text = ledger::read(dir).unwrap();
+        let (_, taken) = recover(dir, Some(&mut text), &opened, &link, &synced).unwrap();
+        assert_eq!(taken, std::slice::from_ref(&file), "{end:?}");
+        assert_eq!(fs::read_to_string(dir.join(file)).unwrap(), DUMP);
+        assert!(!dir.join(part).exists() && !dir.join(second).exists());
+        assert!(ledger::read(dir).unwrap().ends_with('\n'));
     }
 }
 
@@ -183,6 +238,6 @@ fn a_foreign_file_at_the_name_keeps_the_temporary_file_of_a_whole_record() {
     fs::write(dir.join(file), "other").unwrap();
     let mut text = ledger::read(dir).unwrap();
     let link = |part: &Path, target: &Path| fs::hard_link(part, target);
-    recover(dir, Some(&mut text), &link, &synced).unwrap();
+    recover(dir, Some(&mut text), &opened, &link, &synced).unwrap();
     assert!(dir.join(part).exists());
 }
