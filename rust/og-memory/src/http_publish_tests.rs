@@ -149,7 +149,7 @@ fn publish(updated: bool, fault: &str) -> Result<Receipt, Error> {
         let mut state = Value::Null;
         let requests = match fault.as_str() {
             "conflict" | "timeout" => 1,
-            "changed-value" => 2,
+            "changed-value" | "no-op-outage" => 2,
             "state-conflict" | "state-timeout" => 3,
             "snapshot" => 4,
             _ => 5,
@@ -185,7 +185,12 @@ fn publish(updated: bool, fault: &str) -> Result<Receipt, Error> {
                     commit("publication")
                 }
                 1 => {
-                    assert_eq!(request["snapshot"], "publication");
+                    let pin = if fault == "no-op-outage" {
+                        "before"
+                    } else {
+                        "publication"
+                    };
+                    assert_eq!(request["snapshot"], pin);
                     if fault == "changed-value" {
                         record["version"] = json!("1");
                     }
@@ -211,6 +216,13 @@ fn publish(updated: bool, fault: &str) -> Result<Receipt, Error> {
                         "rows":[if step == 3 {&record} else {&state}]})
                 }
             };
+            if step == 0 && fault == "no-op-outage" {
+                response = json!({ "commit": null });
+            }
+            if step == 1 && fault == "no-op-outage" {
+                write!(stream, "HTTP/1.1 503 Unavailable\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}").unwrap();
+                break;
+            }
             if (step == 0 && fault == "conflict") || (step == 2 && fault == "state-conflict") {
                 write!(stream, "HTTP/1.1 412 Precondition Failed\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}").unwrap();
                 break;
@@ -278,6 +290,12 @@ fn publication_412_returns_conflict_without_replay() {
 #[test]
 fn publication_timeout_is_outcome_unknown() {
     assert_eq!(publish(false, "timeout"), Err(Error::Unknown));
+}
+
+/// A failed read-back after a no-op is its own failure, not a missing record.
+#[test]
+fn a_failed_verify_read_after_a_no_op_is_an_outage() {
+    assert_eq!(publish(false, "no-op-outage"), Err(Error::Outage));
 }
 
 fn partial(fault: &str, cause: Error) {

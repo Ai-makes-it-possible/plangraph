@@ -137,7 +137,7 @@ impl Http {
         Ok(snapshot)
     }
     /// The complete rows of an answer for exactly the pinned commit.
-    fn pinned_rows<'a>(
+    pub(super) fn pinned_rows<'a>(
         &self,
         step: &str,
         response: &'a Value,
@@ -150,6 +150,20 @@ impl Http {
         }
         Ok(rows)
     }
+}
+
+/// The receipt text and superseded flag of one state row.
+fn stored_state(state: &Value) -> Result<(String, bool), String> {
+    let receipt = text(state, "receiptJson")?;
+    let parsed: Value = serde_json::from_str(receipt).map_err(|_| "invalid receipt")?;
+    if text(&parsed, "graph_commit_id")?.is_empty()
+        || !parsed["created_at"].is_number()
+        || !parsed["graph_manifest_version"].is_number()
+    {
+        return Err("invalid receipt".into());
+    }
+    let superseded = state["superseded"].as_bool().ok_or("missing superseded")?;
+    Ok((receipt.into(), superseded))
 }
 
 /// Reconstruct verified envelopes shared by the HTTP reader and the local copy.
@@ -177,11 +191,7 @@ pub(crate) fn decode(
         if !seen.insert(identity) {
             return Err("duplicate record".into());
         }
-        // A record without its state is an unfinished write. It is not saved, it
-        // hides no other fact, and the next remember of it writes both again.
-        let Some(state) = by_identity.remove(&identity) else {
-            continue;
-        };
+        let state = by_identity.remove(&identity);
         let relations_text = text(row, "relationsJson")?;
         let envelope = Envelope {
             version: row["version"]
@@ -206,18 +216,16 @@ pub(crate) fn decode(
         {
             return Err("invalid relations".into());
         }
-        let receipt = text(state, "receiptJson")?;
-        let parsed: Value = serde_json::from_str(receipt).map_err(|_| "invalid receipt")?;
-        if text(&parsed, "graph_commit_id")?.is_empty()
-            || !parsed["created_at"].is_number()
-            || !parsed["graph_manifest_version"].is_number()
-        {
-            return Err("invalid receipt".into());
-        }
+        // A record without its state is an unfinished write: it is returned without
+        // a receipt, so it is not saved and writers still see it.
+        let (receipt, superseded) = match state {
+            Some(state) => stored_state(state)?,
+            None => (String::new(), false),
+        };
         facts.push(Saved {
             envelope,
-            receipt: Receipt(receipt.into()),
-            superseded: state["superseded"].as_bool().ok_or("missing superseded")?,
+            receipt: Receipt(receipt),
+            superseded,
         });
     }
     if !by_identity.is_empty() {

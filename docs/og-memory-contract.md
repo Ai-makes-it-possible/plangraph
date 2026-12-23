@@ -395,7 +395,7 @@ response ending with the commit ID before atomically replacing the 0600 copy
 under `$XDG_STATE_HOME/og-memory` (default `~/.local/state/og-memory`). A failed pull
 keeps the previous copy. The pull caps the copy at 64 MiB and leaves 5 GiB free, on a disk
 under 50 GiB a tenth of it; `OG_MEMORY_SNAPSHOT_MIN_FREE_BYTES` sets another reserve in bytes.
-Below the reserve the unit fails with `DiskFloor`, which the oversight check `timer.failed` reports.
+Below the reserve the unit fails; `timer.failed` reports the failed unit, its journal names `DiskFloor`.
 Run `og-memory snapshot-pull --dry-run` to plan without network or file writes.
 
 `og-memory recall` tries central access first. During an outage, the CLI can

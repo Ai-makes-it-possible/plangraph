@@ -15,13 +15,15 @@ use std::{
     time::Duration,
 };
 
-/// A minimal companion graph; `answer` overrides one query's next reply.
+/// A minimal companion graph; `answer` overrides one query's next reply, and
+/// `no_op` answers an identical insert with `commit: null`.
 #[derive(Default)]
 struct Graph {
     records: Vec<Value>,
     states: Vec<Value>,
     commit: u32,
     answer: Option<(&'static str, u16, &'static str)>,
+    no_op: bool,
 }
 
 impl Graph {
@@ -62,6 +64,9 @@ impl Graph {
         } else {
             &mut self.states
         };
+        if self.no_op && table.contains(&row) {
+            return (200, json!({ "commit": null }).to_string());
+        }
         table.retain(|r| (&r["slug"], &r["kind"]) != (&row["slug"], &row["kind"]));
         table.push(row);
         self.commit += 1;
@@ -108,17 +113,25 @@ fn session(graph: &Arc<Mutex<Graph>>) -> Memory<Http> {
     Memory::new(client)
 }
 
-fn file(name: &str, body: &str) -> (String, Vec<u8>) {
-    let text = format!("---\nname: n\nmetadata:\n  type: feedback\n---\n{body}\n");
+fn typed(claude_type: &str, name: &str, body: &str) -> (String, Vec<u8>) {
+    let text = format!("---\nname: n\nmetadata:\n  type: {claude_type}\n---\n{body}\n");
     (name.into(), text.into_bytes())
+}
+
+fn file(name: &str, body: &str) -> (String, Vec<u8>) {
+    typed("feedback", name, body)
 }
 
 /// The path `og-memory sync` takes for one memory directory.
 fn import(memory: &mut Memory<Http>, files: &[(String, Vec<u8>)]) -> Vec<Entry> {
+    import_as(memory, "scanner@a", files)
+}
+
+fn import_as(memory: &mut Memory<Http>, actor: &str, files: &[(String, Vec<u8>)]) -> Vec<Entry> {
     let caps = crate::http::capabilities();
     let plan = Plan {
         project: "plangraph",
-        actor: "scanner@a",
+        actor,
         source_prefix: "-srv-code-plangraph",
     };
     let candidates = prepare(&caps, &plan, files);
@@ -129,27 +142,99 @@ fn reasons(entries: &[Entry]) -> Vec<Option<&str>> {
     entries.iter().map(|e| e.reason.as_deref()).collect()
 }
 
+/// A graph where the first state write is refused: that record stays unfinished.
+fn refusing_one_state(no_op: bool) -> Arc<Mutex<Graph>> {
+    Arc::new(Mutex::new(Graph {
+        answer: Some(("saveMemoryState", 412, "{}")),
+        no_op,
+        ..Graph::default()
+    }))
+}
+
 #[test]
-fn a_failed_state_write_blocks_only_its_file_and_heals_on_the_next_run() {
-    let graph = Arc::new(Mutex::new(Graph::default()));
-    graph.lock().unwrap().answer = Some(("saveMemoryState", 412, "{}"));
+fn a_failed_state_write_blocks_only_its_file_and_an_identical_retry_finishes_it() {
+    for no_op in [false, true] {
+        let graph = refusing_one_state(no_op);
+        let mut memory = session(&graph);
+        let files = [file("a.md", "First rule."), file("b.md", "Second rule.")];
+        let first = import(&mut memory, &files);
+        assert_eq!(
+            reasons(&first),
+            [
+                Some(
+                    "PartialPublication { commit: \"c1\", cause: Conflict } (write-state: http-412)"
+                ),
+                None
+            ]
+        );
+        assert!(first[0].transport_failure());
+        assert_eq!(first[1].status, Status::Verified);
+        let saved = memory.recall("plangraph").unwrap().saved;
+        assert_eq!(saved.len(), 1, "an unfinished record is not recalled");
+        let second = import(&mut memory, &files);
+        assert_eq!(reasons(&second), [None, None], "no_op={no_op}");
+        assert_eq!(
+            second.iter().map(|e| e.status).collect::<Vec<_>>(),
+            [Status::Verified, Status::Duplicate]
+        );
+        assert_eq!(memory.recall("plangraph").unwrap().saved.len(), 2);
+    }
+}
+
+#[test]
+fn another_actor_never_replaces_an_unfinished_record() {
+    let graph = refusing_one_state(false);
     let mut memory = session(&graph);
-    let files = [file("a.md", "First rule."), file("b.md", "Second rule.")];
-    let first = import(&mut memory, &files);
-    assert_eq!(
-        reasons(&first),
-        [
-            Some("PartialPublication { commit: \"c1\", cause: Conflict } (write-state: http-412)"),
-            None
-        ]
-    );
-    assert!(first[0].transport_failure());
-    assert_eq!(first[1].status, Status::Verified);
-    let second = import(&mut memory, &files);
-    assert_eq!(
-        second.iter().map(|e| e.status).collect::<Vec<_>>(),
-        [Status::Verified, Status::Duplicate]
-    );
+    import(&mut memory, &[file("a.md", "First rule.")]);
+    let (records, commit) = {
+        let graph = graph.lock().unwrap();
+        (graph.records.clone(), graph.commit)
+    };
+    for body in ["Another rule.", "First rule."] {
+        let entries = import_as(&mut memory, "scanner@b", &[file("a.md", body)]);
+        assert_eq!(reasons(&entries), [Some("ConflictingSource")]);
+    }
+    let graph = graph.lock().unwrap();
+    assert_eq!((&graph.records, graph.commit), (&records, commit));
+}
+
+#[test]
+fn other_content_at_an_unfinished_key_keeps_it_as_history_first() {
+    for (no_op, claude_type) in [
+        (false, "feedback"),
+        (true, "feedback"),
+        (false, "project"),
+        (true, "project"),
+    ] {
+        let graph = refusing_one_state(no_op);
+        let mut memory = session(&graph);
+        import(&mut memory, &[file("a.md", "First rule.")]);
+        let entries = import(&mut memory, &[typed(claude_type, "a.md", "Second rule.")]);
+        assert_eq!(reasons(&entries), [None], "{no_op} {claude_type}");
+        let recall = memory.recall("plangraph").unwrap();
+        assert_eq!((recall.saved.len(), recall.superseded.len()), (1, 1));
+        assert!(recall.saved[0].content.contains("Second rule."));
+        assert!(recall.superseded[0].content.contains("First rule."));
+    }
+}
+
+#[test]
+fn an_omitted_commit_is_not_reported_as_a_no_op() {
+    for (query, reason) in [
+        (
+            "insert MemoryRecord",
+            "Unverified (write-record: no-receipt, read-back: fact absent)",
+        ),
+        (
+            "saveMemoryState",
+            "PartialPublication { commit: \"c1\", cause: Unknown } (write-state: no-receipt)",
+        ),
+    ] {
+        let graph = Arc::new(Mutex::new(Graph::default()));
+        graph.lock().unwrap().answer = Some((query, 200, "{}"));
+        let entries = import(&mut session(&graph), &[file("a.md", "A rule.")]);
+        assert_eq!(reasons(&entries), [Some(reason)]);
+    }
 }
 
 #[test]

@@ -171,8 +171,11 @@ fn recall_rejects_incomplete_mismatched_and_unpinned_companions() {
 }
 
 #[test]
-fn a_record_without_its_state_is_not_returned_as_saved() {
-    assert!(recall("missing").unwrap().facts.is_empty());
+fn a_record_without_its_state_is_marked_unfinished() {
+    let snapshot = recall("missing").unwrap();
+    assert_eq!(snapshot.facts.len(), 1);
+    assert!(snapshot.facts[0].unfinished());
+    assert_eq!(snapshot.facts[0].envelope.actor, "worker");
 }
 
 #[test]

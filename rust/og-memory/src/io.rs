@@ -41,6 +41,13 @@ pub struct Saved {
     pub receipt: Receipt,
     pub superseded: bool,
 }
+impl Saved {
+    /// A committed record whose state write is missing. It has no receipt and is
+    /// not saved, but every write of its key must still see it.
+    pub fn unfinished(&self) -> bool {
+        self.receipt.0.is_empty()
+    }
+}
 pub struct Snapshot {
     pub graph_commit: String,
     pub facts: Vec<Saved>,
@@ -74,6 +81,8 @@ pub trait Transport {
 pub struct Recall<'a> {
     pub saved: Vec<Envelope>,
     pub superseded: Vec<Envelope>,
+    /// Committed but not saved: never shown, checked before an import writes.
+    pub unfinished: Vec<Envelope>,
     pub graph_commit: String,
     pub retained_blocked: Vec<&'a Blocked>,
     pub stale: bool,
@@ -140,14 +149,16 @@ impl<T: Transport> Memory<T> {
             }
             (result, _) => (result?, None),
         };
-        let (superseded, saved): (Vec<_>, Vec<_>) = snapshot
+        let (unfinished, facts): (Vec<_>, Vec<_>) = snapshot
             .facts
             .into_iter()
             .filter(|f| f.envelope.project == project)
-            .partition(|f| f.superseded);
+            .partition(Saved::unfinished);
+        let (superseded, saved): (Vec<_>, Vec<_>) = facts.into_iter().partition(|f| f.superseded);
         Ok(Recall {
             saved: saved.into_iter().map(|f| f.envelope).collect(),
             superseded: superseded.into_iter().map(|f| f.envelope).collect(),
+            unfinished: unfinished.into_iter().map(|f| f.envelope).collect(),
             graph_commit: snapshot.graph_commit,
             retained_blocked: self
                 .blocked

@@ -25,6 +25,7 @@ Use `ifGraphCommit = Snapshot.graph_commit` from the preceding pinned read
 precondition, not a GQ parameter. It applies even to first insertion.
 Capture the exact successful `commit` object as the publication receipt;
 `commit: null` and affected counts are not receipts. Never guess a future ID.
+The one exception is an identical insert, under "Unfinished writes" below.
 ## Conditional saved-state follow-up
 After publication, read back at the publication commit and verify the exact
 MemoryRecord. Serialize that publication receipt losslessly into `$receiptJson`;
@@ -51,7 +52,7 @@ if another writer changed it, do not attach the old receipt to the new record.
 Missing or stale state is incomplete, not a successful durable round trip.
 Lost/malformed responses are `Unknown`; reconcile by readback, not blind replay.
 If the publication receipt cannot be recovered and verified, fail closed as
-`Unverified`; do not fabricate it or claim rollback.
+`Unverified` until an identical retry finishes it; do not fabricate it or claim rollback.
 O6 forbids atomic delete plus insert. Neither block deletes: keyed replacement
 preserves identity and replaces the full scalar relation vector without edge
 delete/reinsert. The follow-up state write handles publication of the receipt
@@ -62,8 +63,13 @@ side effect. Recall must join companions by all three key fields and reject
 incomplete/unreconciled pairs rather than returning legacy projections as V1.
 ## Unfinished writes and failure reasons
 A record without its `MemorySavedState` is an unfinished write (the state write
-got a 412 or its answer was lost). Recall and the outage copy leave it out and
-return every other fact; the next remember of it writes record and state again.
+got a 412 or its answer was lost). Recall and the outage copy do not show it and
+return every other fact. Every write still sees it with its owner and content:
+an import by another actor is `ConflictingSource`, and other content at its key
+first keeps it as history, as for a saved fact. An identical remember finishes
+it. If that insert answers `commit: null` and the record reads back unchanged,
+the state is written with the commit it was read at as `graph_commit_id`,
+`created_at` and `graph_manifest_version` 0 and `record_unchanged: true`.
 A state without a record, a duplicate row or an unreadable saved record still
 fails the whole project read. One HTTP answer is bounded at 64 MiB, the bound of
 the outage copy.

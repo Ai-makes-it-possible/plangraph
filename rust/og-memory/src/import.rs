@@ -196,7 +196,7 @@ pub fn apply<T: Transport>(
     candidates: Vec<Candidate>,
     dry_run: bool,
 ) -> Vec<Entry> {
-    let current = m.recall(plan.project).map(|r| r.saved);
+    let current = m.recall(plan.project).map(|r| (r.saved, r.unfinished));
     let current = current.map_err(|error| m.reason(&error));
     candidates
         .into_iter()
@@ -205,13 +205,13 @@ pub fn apply<T: Transport>(
                 Candidate::Done(entry) => return entry,
                 Candidate::Ready { file, envelope } => (file, envelope),
             };
-            let current = match &current {
-                Ok(facts) => facts,
+            let (saved, unfinished) = match &current {
+                Ok((saved, unfinished)) => (saved, unfinished),
                 Err(reason) => {
                     return Entry::of(&file, &e, Status::Blocked).with_reason(reason.clone())
                 }
             };
-            let existing = current.iter().find(|f| f.slug == e.slug);
+            let existing = saved.iter().find(|f| f.slug == e.slug);
             match existing {
                 Some(f) if f.source.hash == e.source.hash && f.kind == e.kind => {
                     return Entry::of(&file, &e, Status::Duplicate)
@@ -220,6 +220,13 @@ pub fn apply<T: Transport>(
                     return Entry::of(&file, &e, Status::Blocked).with_reason(CONFLICT)
                 }
                 _ => {}
+            }
+            // Not saved yet, but still its owner's: another actor never replaces it.
+            if unfinished
+                .iter()
+                .any(|f| f.slug == e.slug && f.actor != e.actor)
+            {
+                return Entry::of(&file, &e, Status::Blocked).with_reason(CONFLICT);
             }
             let supersedes = existing.is_some();
             if dry_run {

@@ -1,8 +1,8 @@
-//! Two conditional writes; the second stores only the first write's real receipt.
+//! Two conditional writes; the second stores the receipt of the first.
 use super::{recall, Http, Request};
 use crate::{
     io::{Error, Receipt, Saved},
-    Validated,
+    Envelope, Validated,
 };
 use serde_json::{json, Value};
 
@@ -31,6 +31,14 @@ fn receipt(response: &Value) -> Result<(&str, String), Error> {
     Ok((id, value.to_string()))
 }
 
+/// The receipt of an insert that changed nothing names the commit the record was
+/// verified at. A no-op has no commit of its own, so the two numbers are 0.
+fn unchanged_receipt(commit: &str) -> String {
+    json!({"graph_commit_id":commit,"created_at":0,"graph_manifest_version":0,
+        "record_unchanged":true})
+    .to_string()
+}
+
 #[cfg(all(test, unix))]
 #[path = "http_supersede_tests.rs"]
 mod supersede_tests;
@@ -53,33 +61,40 @@ impl Http {
             },
             expected,
         )?;
-        let (commit, saved_receipt) = receipt(&publication)
-            .inspect_err(|_| self.note_receipt("write-record", &publication))?;
-        self.finish_publication(fact, &params, commit, &saved_receipt)
-            .map_err(|cause| Error::PartialPublication {
-                commit: commit.into(),
-                cause: Box::new(cause),
-            })
+        let partial = |commit: &str, cause| Error::PartialPublication {
+            commit: commit.into(),
+            cause: Box::new(cause),
+        };
+        let (commit, saved_receipt) = if publication.get("commit") == Some(&Value::Null) {
+            // A no-op: finish only what the read-back proves is already there.
+            if let Err(cause) = self.verify_record(e, &params, expected) {
+                if cause != Error::Unverified {
+                    return Err(cause);
+                }
+                self.note("write-record", "commit-null");
+                return Err(Error::Unknown);
+            }
+            (expected, unchanged_receipt(expected))
+        } else {
+            let (commit, saved_receipt) = receipt(&publication)
+                .inspect_err(|_| self.note_receipt("write-record", &publication))?;
+            self.verify_record(e, &params, commit)
+                .map_err(|cause| partial(commit, cause))?;
+            (commit, saved_receipt)
+        };
+        self.save_state(e, commit, &saved_receipt)
+            .map_err(|cause| partial(commit, cause))
     }
 
-    fn finish_publication(
-        &mut self,
-        fact: &Validated,
-        params: &Value,
-        commit: &str,
-        saved_receipt: &str,
-    ) -> Result<Receipt, Error> {
-        let e = fact.envelope();
-        // Verify the authoritative record without requiring its not-yet-written state.
+    /// Verify the authoritative record without requiring its not-yet-written state.
+    fn verify_record(&self, e: &Envelope, params: &Value, commit: &str) -> Result<(), Error> {
         let records = self.post_snapshot("verify-record", recall::RECORDS, &e.project, commit)?;
-        let (read_commit, rows) = recall::rows(&records)
-            .inspect_err(|_| self.note("verify-record", "incomplete-answer"))?;
-        let matches: Vec<_> = rows
+        let matches: Vec<_> = self
+            .pinned_rows("verify-record", &records, commit)?
             .iter()
             .filter(|r| r["project"] == e.project && r["kind"] == e.kind && r["slug"] == e.slug)
             .collect();
-        if read_commit != commit
-            || matches.len() != 1
+        if matches.len() != 1
             || !params
                 .as_object()
                 .ok_or(Error::Unverified)?
@@ -89,6 +104,16 @@ impl Http {
             self.note("verify-record", "record differs");
             return Err(Error::Unverified);
         }
+        Ok(())
+    }
+
+    /// Write the record's saved state at the commit it was verified at, and read it back.
+    fn save_state(
+        &mut self,
+        e: &Envelope,
+        verified_at: &str,
+        saved_receipt: &str,
+    ) -> Result<Receipt, Error> {
         let state = self.mutate_step(
             "write-state",
             &Request {
@@ -97,7 +122,7 @@ impl Http {
             "project":e.project,"kind":e.kind,"slug":e.slug,
             "receiptJson":saved_receipt,"superseded":false}),
             },
-            read_commit,
+            verified_at,
         )?;
         let (state_commit, _) =
             receipt(&state).inspect_err(|_| self.note_receipt("write-state", &state))?;
@@ -150,16 +175,13 @@ impl Http {
         }
     }
 
-    /// A successful write without a receipt: a no-op answers `commit: null`.
+    /// Only an explicit `commit: null` is a no-op; an absent field is no receipt.
     fn note_receipt(&self, step: &str, response: &Value) {
-        let commit_is_null = response["commit"].is_null();
-        self.note(
-            step,
-            if commit_is_null {
-                "commit-null"
-            } else {
-                "no-receipt"
-            },
-        );
+        let class = if response.get("commit") == Some(&Value::Null) {
+            "commit-null"
+        } else {
+            "no-receipt"
+        };
+        self.note(step, class);
     }
 }

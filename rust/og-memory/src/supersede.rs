@@ -68,6 +68,11 @@ impl<T: Transport> Memory<T> {
             self.publish(&revision, &validated, caps, false)?;
             revision
         } else {
+            // The flag is a state write with the fact's receipt: finish the record first.
+            if current.unfinished() {
+                let validated = validate(&current.envelope, caps).map_err(Error::Refused)?;
+                self.publish(&current.envelope, &validated, caps, false)?;
+            }
             current.envelope.clone()
         };
         for _ in 0..3 {
