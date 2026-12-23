@@ -174,3 +174,23 @@ test("a later reading that cannot read the order ends the conflict with an older
   await expect(page.getByTestId("order-status")).toContainText("Saved under your login")
   expect(service.posts.at(-1)!.body.replaces).toBe(seq)
 })
+
+/** Read the state anew and wait for the reply. */
+const readAndWait = async (page: Page) => {
+  const reply = page.waitForResponse("**/next/api/state")
+  await readAgain(page)
+  await (await reply).finished()
+}
+
+test("after a 409 only a press sends the draft, also after a reload", async ({ app, page }) => {
+  await conflict(app, page)
+  await page.reload()
+  await expect(yours(page)).toHaveText("Your answer: Green")
+  await readAndWait(page)
+  await expect(button(page, "Save answer")).toBeEnabled()
+  await expect(words(page)).toHaveValue("a dark one")
+  expect(service.posts).toHaveLength(1)
+  await button(page, "Save answer").click()
+  await expect(status(page)).toContainText(": Green. Replace it with yours?")
+  expect(service.posts.map((p) => p.body.replaces)).toEqual([0, 0])
+})

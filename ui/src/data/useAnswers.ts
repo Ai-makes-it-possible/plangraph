@@ -182,7 +182,8 @@ export function useAnswers(owner: Owner, learn: (key: string, question: Raw) => 
         const value = raw(held.value)
         const newer = { options: strings(value.options), labels: strings(value.labels), text: String(value.text ?? ""), login, at, seq, to, delivery, itemChanged }
         service.note((state) => noteAnswer(state, key, newer))
-        put(own, { ...sent, unsure: false })
+        // After a 409 only a press sends the draft again, also after a reload.
+        put(own, { ...sent, request: null, unsure: false })
         return mark(now, { kind: "conflict" })
       }
       put(own, { ...draft, base: held?.seq ?? draft.base, request: null, unsure: false })
