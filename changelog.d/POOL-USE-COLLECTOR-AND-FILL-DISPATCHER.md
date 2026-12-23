@@ -1,1 +1,1 @@
-- The flow snapshot carries the codex pool windows and the count of waiting reviews, and `flow-watchdog` alerts when a window is used below its pace while reviews wait. The `PLANGRAPH_POOL_START` switch is off and no program here starts runs from it. No deploy needed: the watchdog unit is not deployed.
+- The flow snapshot carries the codex pool windows and the count of waiting reviews. No alert and no run start reads them yet. No deploy needed: nothing reads the block.

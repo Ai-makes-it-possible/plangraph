@@ -6,7 +6,6 @@ mod tests {
         let mut s = Snapshot {
             writer_activity: None,
             review_leg_activity: None,
-            pool_use: None,
             host_idle_capacity: Default::default(),
             host_idle_observed_at: None,
             idle_capacity: Vec::new(),

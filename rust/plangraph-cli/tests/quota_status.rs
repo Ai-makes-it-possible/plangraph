@@ -391,6 +391,7 @@ fn quota_export_and_push_publish_the_store_and_the_switched_on_native_rows() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn quota_export_gives_up_on_a_store_adapter_that_hangs() {
     let dir = tempfile::tempdir().unwrap();
