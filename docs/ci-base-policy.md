@@ -67,7 +67,8 @@ Only push runs on `main` save the build caches that other runs can read; a merge
 visible to no other ref. A passed push therefore skips only when `main` lists a cache under each
 current key of `rust-dev`, `rust-worker-dev`, `rust`, `rust-lint` and `rust-cross`, as the selection
 step computes them. With one missing, or a list the run cannot read, the suites run and the step's
-log names the missing keys. A push saves only the caches of the suites it selects, so a key stays
+log names the missing keys. A landing receipt skips under the same condition; a text-only merge
+skips without it, because it changes no input of a cache. A push saves only the caches of the suites it selects, so a key stays
 missing until a push selects its suite. Self-hosted Linux runners save no `rust-dev`,
 `rust-worker-dev`, `rust-lint` or `rust-cross` cache, so their pushes keep running suites. The
 check does not cover the `rust-worker-guard`, pip, browser or apt caches.

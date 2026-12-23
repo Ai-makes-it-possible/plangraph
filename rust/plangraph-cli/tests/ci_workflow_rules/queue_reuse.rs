@@ -319,9 +319,11 @@ fn the_checked_keys_are_the_keys_of_the_cache_steps() {
         if id.starts_with("rust-windows") || id == "rust-worker-guard" {
             continue;
         }
+        let mut own = None;
         for step in steps(job) {
             let key = step["with"]["key"].as_str();
             if let Some(key) = key.filter(|key| key.starts_with("rust-")) {
+                assert_eq!(*own.get_or_insert(key), key, "{id}: a job uses one key");
                 assert!(checked.contains(key), "{id}: {key}");
                 if step["uses"] == "./.github/actions/cache-save" {
                     saved.insert(key);

@@ -22,8 +22,6 @@ mod preflight_session;
 pub(crate) mod repository_guards;
 mod selection;
 
-#[cfg(all(test, unix))]
-mod example_inputs_tests;
 #[cfg(test)]
 mod input_tests;
 #[cfg(test)]

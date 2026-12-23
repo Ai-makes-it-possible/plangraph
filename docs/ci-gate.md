@@ -36,17 +36,17 @@ skips `select`.
 
 ### Planner page and generated examples
 
-A change under `src/plangraph/web/`, `tests/browser/`, `vendor/` or
-`rust/plangraph-cli/src/live_page`, or of `src/plangraph/render.py`, selects the
-browser job in the pull request.
+A pull request selects the browser job for a change of a file the browser tests
+read: `src/plangraph/web/`, `tests/browser/`, `vendor/`,
+`rust/plangraph-cli/src/live_page`, `tests/fixtures/ui_snapshot.json`, the
+modules that importing the renderer loads, and pytest's configuration.
 
 A change of a file the examples generator can read (`examples/`,
 `src/plangraph/`, `tools/split/build_examples.py` and
-`configuration/opencode/providers.json`) adds
-`test_generated_files_are_up_to_date` to the repository guards. The guard step
-uses the database in `PLANGRAPH_TEST_PG_DSN` or starts one from the runner's
-PostgreSQL server tools, and fails when it has neither. A unit test checks the
-list against the files the generator reads, where those tools exist.
+`configuration/opencode/providers.json`) selects the PostgreSQL suite. That
+suite runs the check of the committed examples, in the test
+`keeper_storage_schema/examples_inputs.rs`, which also fails when the generator
+reads a file whose change would not select the suite.
 
 The run summary of a pull request names every suite job that a merge run starts
 and this run left out, one line each:

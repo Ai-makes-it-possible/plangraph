@@ -205,6 +205,7 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PR_ACTION: ${{ github.event.action }}
           # The current Rust cache keys; the restore and save steps of the Rust jobs alias these lines.
+          # Whoever changes the path list of a cache changes its key: the push skip checks keys only.
           CACHE_KEY_RUST_DEV: &cache-key-rust-dev rust-dev-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
           CACHE_KEY_RUST_WORKER_DEV: &cache-key-rust-worker-dev rust-worker-dev-${{ runner.os }}-${{ hashFiles('rust/worker/Cargo.lock', 'rust/worker/Cargo.toml', 'rust/worker-core/Cargo.toml', 'rust/pg-spawnd/Cargo.toml', 'rust/Cargo.lock', 'rust/Cargo.toml') }}
           CACHE_KEY_RUST: &cache-key-rust rust-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}

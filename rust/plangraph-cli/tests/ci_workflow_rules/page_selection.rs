@@ -1,19 +1,16 @@
 //! What a pull request selects for the planner page and the generated examples, and which jobs
 //! its run summary leaves to the merge queue.
 use super::bindings::{commit, git};
-use super::{jobs, workflow, Regex, Value};
-use pg_worker_core::executable_test_support::write_ready_script;
-use std::collections::BTreeMap;
+use super::{jobs, root, workflow, Regex, Value};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::Command;
 
-const EXAMPLES: &str = "tests/test_split_examples.py::test_generated_files_are_up_to_date";
 /// The files pull request #1642 changed; its merge run was the first to test them.
 const PR_1642: &str = include_str!("page_paths.txt");
 
 struct Selection {
     outputs: BTreeMap<String, String>,
-    guards: Vec<String>,
     skipped: Vec<String>,
 }
 
@@ -54,14 +51,12 @@ fn pull_request(changed: &[&str]) -> Selection {
             .args(range)
             .env("GITHUB_STEP_SUMMARY", &summary),
     );
-    let ids = succeed(plangraph(dir.path()).arg("tree-guard-ids").args(range));
     Selection {
         outputs: report
             .lines()
             .filter_map(|line| line.split_once('='))
             .map(|(name, value)| (name.to_owned(), value.to_owned()))
             .collect(),
-        guards: ids.lines().map(str::to_owned).collect(),
         skipped: std::fs::read_to_string(summary)
             .unwrap()
             .lines()
@@ -74,19 +69,17 @@ fn pull_request(changed: &[&str]) -> Selection {
     }
 }
 
-/// Whether the pull request runs the browser job and the examples test.
+/// Whether the pull request runs the browser job and the PostgreSQL suite.
 fn selects(changed: &[&str]) -> (bool, bool) {
-    let selection = pull_request(changed);
-    let examples = selection.guards.iter().any(|id| id == EXAMPLES);
-    if examples {
-        assert_eq!(selection.outputs["tree-guard-mode"], "required");
-        assert_eq!(selection.outputs["pytest"], "true", "the guard's job");
-    }
-    (selection.outputs["browser"] == "true", examples)
+    let outputs = pull_request(changed).outputs;
+    (
+        outputs["browser"] == "true",
+        outputs["pytest-postgres"] == "true",
+    )
 }
 
 #[test]
-fn a_page_change_selects_the_browser_job_and_a_generator_input_the_examples_test() {
+fn a_page_change_selects_the_browser_job_and_a_generator_input_the_postgres_suite() {
     let files: Vec<_> = PR_1642.lines().collect();
     assert_eq!(selects(&files), (true, true), "#1642");
     let text = [
@@ -98,14 +91,112 @@ fn a_page_change_selects_the_browser_job_and_a_generator_input_the_examples_test
     for (path, expected) in [
         ("src/plangraph/web/page.css", (true, true)),
         ("src/plangraph/render.py", (true, true)),
+        ("src/plangraph/keeper/errors.py", (true, true)),
         ("tests/browser/test_page.py", (true, false)),
+        ("tests/fixtures/ui_snapshot.json", (true, false)),
         ("rust/plangraph-cli/src/live_page/web.rs", (true, false)),
         ("src/plangraph/keeper/db.py", (false, true)),
-        ("examples/batch/demo-source.md", (false, true)),
+        ("examples/plans/orchard.yaml", (false, true)),
         ("tools/split/build_examples.py", (false, true)),
         ("configuration/opencode/providers.json", (false, true)),
     ] {
         assert_eq!(selects(&[path]), expected, "{path}");
+    }
+}
+
+/// The repository files a Python source imports at module level; a module loads its parents too.
+fn imported(root: &Path, file: &str, source: &str) -> Vec<String> {
+    let statement =
+        Regex::new(r"(?m)^(?:from (\.*[\w.]*) import (\([^)]*\)|[^\n(]+)|import ([\w.]+))")
+            .unwrap();
+    let mut found = Vec::new();
+    for import in statement.captures_iter(source) {
+        let module = import.get(1).or_else(|| import.get(3)).unwrap().as_str();
+        let name = module.trim_start_matches('.');
+        let dots = module.len() - name.len();
+        let mut at = match dots {
+            0 if name.split('.').next() == Some("plangraph") => root.join("src"),
+            0 => continue,
+            _ => root.join(file).ancestors().nth(dots).unwrap().to_owned(),
+        };
+        let mut candidates = Vec::new();
+        for part in name.split('.').filter(|part| !part.is_empty()) {
+            at.push(part);
+            candidates.extend([at.join("__init__.py"), at.with_extension("py")]);
+        }
+        // `from package import module` loads the module as well.
+        for listed in import.get(2).map_or("", |names| names.as_str()).split(',') {
+            let listed = listed.trim_start_matches(['(', ' ', '\n']);
+            let listed = listed.split(|c: char| !c.is_alphanumeric() && c != '_');
+            if let Some(listed) = listed.take(1).find(|listed| !listed.is_empty()) {
+                candidates.push(at.join(listed).with_extension("py"));
+            }
+        }
+        found.extend(candidates.iter().filter(|path| path.is_file()).map(|path| {
+            let path = path.strip_prefix(root).unwrap();
+            path.to_str().unwrap().to_owned()
+        }));
+    }
+    found
+}
+
+/// Each file `tests/browser` names, or loads by an import, selects the browser job.
+#[test]
+fn every_file_the_browser_tests_read_selects_the_browser_job() {
+    let root = root().canonicalize().unwrap();
+    let joined = Regex::new(r#"ROOT((?: / "[^"]+")+)"#).unwrap();
+    let quoted = Regex::new(r#""([^"]+)""#).unwrap();
+    let mut pending: Vec<String> = std::fs::read_dir(root.join("tests/browser"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.ends_with(".py"))
+        .map(|name| format!("tests/browser/{name}"))
+        .collect();
+    let mut read = BTreeSet::new();
+    while let Some(file) = pending.pop() {
+        if !read.insert(file.clone()) || !file.ends_with(".py") {
+            continue;
+        }
+        let source = std::fs::read_to_string(root.join(&file)).unwrap();
+        pending.extend(imported(&root, &file, &source));
+        if !file.starts_with("tests/browser/") {
+            continue;
+        }
+        for path in joined.captures_iter(&source) {
+            let parts = quoted.captures_iter(&path[1]);
+            let mut path: Vec<_> = parts.map(|part| part[1].to_owned()).collect();
+            // `ROOT / "src"` is the import root, whose modules the imports name.
+            if path == ["src"] {
+                continue;
+            }
+            if root.join(path.join("/")).is_dir() {
+                path.push(String::new());
+            }
+            pending.push(path.join("/"));
+        }
+    }
+    for known in [
+        "tests/fixtures/ui_snapshot.json",
+        "vendor/cytoscape.min.js",
+        "src/plangraph/render.py",
+        "src/plangraph/views_graph.py",
+        "src/plangraph/keeper/errors.py",
+    ] {
+        assert!(read.contains(known), "{known} was not found: {read:?}");
+    }
+    let empty = tempfile::tempdir().unwrap();
+    for path in &read {
+        let report = succeed(plangraph(empty.path()).args([
+            "select",
+            "--event",
+            "pull_request",
+            "--files",
+            path,
+        ]));
+        assert!(
+            report.lines().any(|line| line == "browser=true"),
+            "{path} does not select the browser job"
+        );
     }
 }
 
@@ -187,77 +278,5 @@ fn the_run_summary_names_each_job_left_to_the_merge_queue() {
     }
     let page = pull_request(&["src/plangraph/web/page.css"]).skipped;
     assert!(!page.iter().any(|name| name.starts_with("UI tests")));
-    assert!(page.contains(&"Python tests, Postgres keeper: contract and storage".to_owned()));
-}
-
-/// The examples guard runs against the authorized database, or else a cluster it starts itself.
-#[test]
-fn the_examples_guard_hands_pytest_a_database() {
-    let (dir, base, head) = candidate(&["examples/snapshot.json"]);
-    let tools = dir.path().join(".git/tools");
-    std::fs::create_dir(&tools).unwrap();
-    for (name, body) in [
-        ("initdb", ""),
-        ("postgres", "exec sleep 60"),
-        ("pg_isready", ""),
-        ("createdb", ""),
-    ] {
-        let script = format!("#!/bin/sh\n[ -n \"${{FIXTURE:-}}\" ] || exit 0\n{body}\n");
-        write_ready_script(&tools, name, &script);
-    }
-    let python = write_ready_script(
-        &tools,
-        "python",
-        "#!/bin/sh\n[ -n \"${FIXTURE:-}\" ] || exit 0\nprintf '%s|%s|%s' \"$PG_DSN\" \"${PG_SCHEMA:-}\" \"${PG_KEEPER_BACKEND:-}\" > \"$SEEN\"\nfor arg do\n case $arg in --junitxml=*) printf '%s' \"$REPORT\" > \"${arg#*=}\";; esac\ndone\n",
-    );
-    let cases: String = [
-        ("test_spawner_utf8", "test_spawner_ast"),
-        (
-            "test_check_file_size",
-            "test_malformed_batch_header_refuses",
-        ),
-        ("test_check_new_code_lang", "test_rust_crate_passes"),
-        (
-            "test_check_changelog_docs",
-            "test_code_change_without_changelog_fails",
-        ),
-        ("test_split_examples", "test_generated_files_are_up_to_date"),
-    ]
-    .iter()
-    .map(|(module, name)| format!("<testcase classname=\"tests.{module}\" name=\"{name}\"/>"))
-    .collect();
-    for (run, authorized) in [None, Some("postgresql://authorized/test")]
-        .into_iter()
-        .enumerate()
-    {
-        let seen = tools.join(format!("seen-{run}"));
-        let mut command = plangraph(dir.path());
-        command
-            .args(["run-tree-guards", "--base", &base, "--head", &head])
-            .arg("--python")
-            .arg(&python)
-            .arg("--receipt")
-            .arg(tools.join(format!("receipt-{run}")))
-            .env("FIXTURE", "1")
-            .env("SEEN", &seen)
-            .env(
-                "REPORT",
-                format!("<testsuites><testsuite>{cases}</testsuite></testsuites>"),
-            )
-            .env("PG_SCHEMA", "inherited")
-            .env("PG_KEEPER_BACKEND", "sqlite");
-        match authorized {
-            Some(dsn) => command.env("PLANGRAPH_TEST_PG_DSN", dsn),
-            None => command.env("PG_BIN", &tools),
-        };
-        succeed(&mut command);
-        let seen = std::fs::read_to_string(seen).unwrap();
-        match authorized {
-            Some(dsn) => assert_eq!(seen, format!("{dsn}||")),
-            None => assert!(
-                seen.starts_with("postgresql://postgres@/keeper?host=") && seen.ends_with("||"),
-                "{seen}"
-            ),
-        }
-    }
+    assert!(!page.iter().any(|name| name.contains("Postgres")));
 }

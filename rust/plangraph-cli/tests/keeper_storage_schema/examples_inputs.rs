@@ -1,4 +1,5 @@
-//! Every tracked file `tools/split/build_examples.py` reads must select the examples test.
+//! Every tracked file `tools/split/build_examples.py` reads selects the PostgreSQL suite in a pull
+//! request. That suite runs this test, so a change of an input also checks the committed examples.
 use std::{
     fs::{self, File, FileTimes},
     path::Path,
@@ -11,18 +12,34 @@ use pg_worker_core::{
     test_postgres::{self, Fixture, PSYCOPG_PROBE},
 };
 
-use super::selection::{example_input, is_text};
+use super::test_python;
+
+/// Whether a pull request that changes only `path` runs the PostgreSQL suite.
+fn selects_postgres(tree: &Path, path: &str) -> bool {
+    let out = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        .current_dir(tree)
+        .args(["ci", "select", "--event", "pull_request", "--files", path])
+        .env_remove("GITHUB_OUTPUT")
+        .env_remove("GITHUB_STEP_SUMMARY")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    String::from_utf8(out.stdout)
+        .unwrap()
+        .lines()
+        .any(|line| line == "pytest-postgres=true")
+}
 
 /// Run the generator over a copy of the tree and take its reads from the access times.
 #[test]
-fn every_file_the_examples_generator_reads_is_an_input() {
+fn every_file_the_examples_generator_reads_selects_the_postgres_suite() {
     let authorized = test_postgres::authorized_dsn();
     let tools = test_postgres::tools(&std::env::var_os("PATH").unwrap_or_default());
     if authorized.is_none() && tools.is_none() {
         eprintln!("SKIP examples inputs: no local PostgreSQL server tools or test DSN");
         return;
     }
-    let mut probe = crate::test_python::command();
+    let mut probe = test_python::command();
     if !probe
         .args(["-c", PSYCOPG_PROBE])
         .status()
@@ -51,15 +68,17 @@ fn every_file_the_examples_generator_reads_is_an_input() {
         let file = File::open(copy.path().join(path)).unwrap();
         file.set_times(unread).unwrap();
     }
-    let fixture = tools.filter(|_| authorized.is_none()).map(|tools| {
+    // A throwaway cluster where one can start: the generator leaves its schema behind.
+    let fixture = tools.map(|tools| {
         let deadline = Instant::now() + Duration::from_secs(120);
         Fixture::start(&tools, deadline, |tool| Command::new(tool)).unwrap()
     });
-    let mut generator = crate::test_python::command();
+    let mut generator = test_python::command();
     test_postgres::sanitize(&mut generator);
-    let dsn = authorized
-        .as_deref()
-        .or_else(|| fixture.as_ref().map(Fixture::dsn))
+    let dsn = fixture
+        .as_ref()
+        .map(Fixture::dsn)
+        .or(authorized.as_deref())
         .unwrap();
     let out = generator
         .current_dir(copy.path())
@@ -88,13 +107,12 @@ fn every_file_the_examples_generator_reads_is_an_input() {
             "the read of {known} was not recorded"
         );
     }
-    // A text-only candidate runs no guard, so no file the generator reads may count as text.
     let missed: Vec<_> = read
         .iter()
-        .filter(|path| !example_input(path) || is_text(path))
+        .filter(|path| !selects_postgres(copy.path(), path))
         .collect();
     assert!(
         missed.is_empty(),
-        "would not run the examples test: {missed:?}"
+        "would not run the examples check: {missed:?}"
     );
 }

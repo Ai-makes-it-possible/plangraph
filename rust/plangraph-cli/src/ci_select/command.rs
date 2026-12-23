@@ -169,6 +169,7 @@ fn selection_report(root: &Path, args: &Args<'_>, base: &str) -> Result<String, 
         selected = selection::budget(changed.as_deref(), selected);
         if args.get("event") == "pull_request" {
             let changed = changed.as_deref().unwrap_or_default();
+            selected[1] = changed.iter().any(|path| selection::example_input(path));
             selected[5] = changed.iter().any(|path| selection::page_input(path));
         }
     }
@@ -187,14 +188,16 @@ fn selection_report(root: &Path, args: &Args<'_>, base: &str) -> Result<String, 
         let queued = (args.get("head-ref") == "main")
             .then(|| args.id("repo-id"))
             .transpose()?
-            .and_then(|repository| evidence::merge_group(&recorded_runs(), head, repository))
-            .filter(|_| main_is_cached(args));
+            .and_then(|repository| evidence::merge_group(&recorded_runs(), head, repository));
         let landed = evidence::landing(&statuses, args.get("tree"), args.id("land-creator-id")?);
-        proof = queued.or(landed).or_else(|| {
-            (!args.map.contains_key("full")
-                && env::var("GITHUB_SHA").is_ok_and(|sha| text_merge(root, &sha)))
-            .then(|| "text-only merge".into())
-        });
+        proof = queued
+            .or(landed)
+            .filter(|_| main_is_cached(args))
+            .or_else(|| {
+                (!args.map.contains_key("full")
+                    && env::var("GITHUB_SHA").is_ok_and(|sha| text_merge(root, &sha)))
+                .then(|| "text-only merge".into())
+            });
     }
     let duplicate = if candidate && args.get("event") == "pull_request" {
         evidence::duplicate(
@@ -240,7 +243,7 @@ fn main_is_cached(args: &Args<'_>) -> bool {
     match evidence::uncached(&listing, args.get("cache-keys")) {
         None => true,
         Some(why) => {
-            eprintln!("::notice::The passed merge-group run skips no suite: {why}");
+            eprintln!("::notice::The passed run skips no suite: {why}");
             false
         }
     }

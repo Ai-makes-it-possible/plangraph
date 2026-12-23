@@ -1,18 +1,9 @@
 //! Pin tree-wide pytest execution to a committed CI candidate.
 use std::{
-    collections::BTreeMap,
-    fs::File,
-    io::Read,
-    path::Path,
-    process::Command,
-    time::{Duration, Instant},
+    collections::BTreeMap, fs::File, io::Read, path::Path, process::Command, time::Duration,
 };
 
-use pg_worker_core::{
-    git::git,
-    host_command,
-    test_postgres::{self, Fixture},
-};
+use pg_worker_core::{git::git, host_command};
 use quick_xml::{events::Event, Reader};
 use serde::{Deserialize, Serialize};
 
@@ -28,7 +19,6 @@ const IMPORT: [&str; 2] = [
     "tests/test_spawner_import_guard.py::test_rust_python_has_no_test_dependencies",
     "tests/test_spawner_import_guard.py::test_no_bare_python_subprocesses",
 ];
-const EXAMPLES: &str = "tests/test_split_examples.py::test_generated_files_are_up_to_date";
 const LIMIT: u64 = 1024 * 1024;
 
 #[derive(Debug, Deserialize, PartialEq, Serialize)]
@@ -82,32 +72,11 @@ fn expected(root: &Path, base: &str, head: &str) -> Result<Vec<String>, String> 
         (path.starts_with("rust/") && path.ends_with(".rs"))
             || (path.starts_with("tests/") && path.ends_with(".py"))
     });
-    let examples = paths.iter().any(|path| selection::example_input(path));
     Ok(CORE
         .into_iter()
         .chain(IMPORT.into_iter().filter(|_| imports))
-        .chain(examples.then_some(EXAMPLES))
         .map(str::to_owned)
         .collect())
-}
-
-/// Give the examples test the database its generator imports into; without one the run fails.
-fn database(command: &mut Command) -> Result<Option<Fixture>, String> {
-    test_postgres::sanitize(command);
-    command.env_remove("PG_SCHEMA");
-    if let Some(dsn) = test_postgres::authorized_dsn() {
-        command.env("PG_DSN", dsn);
-        return Ok(None);
-    }
-    let tools = test_postgres::tools(&std::env::var_os("PATH").unwrap_or_default())
-        .ok_or_else(|| {
-            format!("tree guards: {EXAMPLES} needs PostgreSQL server tools (set PG_BIN) or PLANGRAPH_TEST_PG_DSN")
-        })?;
-    let deadline = Instant::now() + Duration::from_secs(120);
-    let fixture = Fixture::start(&tools, deadline, |tool| Command::new(tool))
-        .map_err(|error| format!("tree guards: PostgreSQL fixture: {error}"))?;
-    command.env("PG_DSN", fixture.dsn());
-    Ok(Some(fixture))
 }
 
 /// Read only bounded reports and receipts.
@@ -248,11 +217,6 @@ fn run(root: &Path, python: &str, receipt: &Path, mut record: Receipt) -> Result
         ])
         .arg(format!("--junitxml={}", report.display()))
         .args(&record.expected);
-    let _database = if record.expected.iter().any(|id| id == EXAMPLES) {
-        database(&mut command)?
-    } else {
-        None
-    };
     let output = host_command::capture(&mut command, Duration::from_secs(300))
         .map_err(|error| format!("tree guards at {} failed: {error}", record.head))?;
     print!("{}", String::from_utf8_lossy(&output.stdout));
