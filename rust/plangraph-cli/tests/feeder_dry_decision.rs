@@ -562,6 +562,7 @@ fn dry_tick_records_the_batch_and_first_refused_candidate() {
         "docs/specs/BBB-1.card.yaml",
         r#"{"cards":{"BBB-1":{"write_set":["src/three.rs"]}}}"#,
     );
+    feeder.write("docs/specs/BBB-1.md", "# BBB-1\n");
     let (row, log) = dry(
         &mut feeder.feed_command(),
         &[FIXED_FACTS, &["--record-shadow"]].concat(),

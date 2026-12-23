@@ -44,14 +44,22 @@ finding remains readable from the inbox.
 
 On each attended pass, read `plangraph oversight run --check feeder.shadow`
 and `plangraph oversight inbox --hosts all`. The comparison reports recent
-failed evaluations, missing hosts, idle places, and attributable live feeder
-runs during the dry-only hold.
+failed evaluations, missing hosts, idle places, and feeder writers without a
+permitted start.
 The all-host view reads latest comparison evidence for local and remote
 scheduled hosts even when the inbox has no findings. Missing or stale
-comparisons are shown for each scheduled host. A live feeder-origin writer
-raises an urgent finding even if it started before the comparison window.
-The coverage gap, placement disagreement and live feeder alarm have
-independent keys so each can clear on its own evidence. A healthy comparison
+comparisons are shown for each scheduled host. A live feeder-origin writer whose
+status file is not on a start row of `feeder/starts.jsonl` raises an urgent
+finding even if it started before the comparison window. A
+`pg-feeder.timer` that has been active for ten minutes without a shadow record in
+the last ten is its own finding, for example after a local override drops
+`--record-shadow`. While the timer's state cannot be read, or it has only just
+started, that finding neither opens nor clears. A start record that cannot be
+read is a coverage gap: it raises no live feeder alarm and lists no live feeder
+run, and placements are still compared. A launch that the spawner still holds in
+its queue is not compared.
+The coverage gap, placement disagreement, live feeder alarm and missing record
+have independent keys so each can clear on its own evidence. A healthy comparison
 does not open a finding. For machine collection on one host, use
 `plangraph oversight inbox --json --coverage`. An available checkpoint follows
 the findings array as a `FEEDER-SHADOW` line.

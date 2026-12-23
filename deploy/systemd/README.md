@@ -526,19 +526,45 @@ See [Keeper deployment](keeper-deploy.md) for the guarded restart, registry,
 smoke checks, and recovery when the candidate Keeper is unavailable. The smoke
 success message goes to stderr so the train receives the invocation ID on stdout.
 
-## Feeder dry-only hold
+## Feeder live starts
 
-Scheduled ticks run `plangraph feed --once --dry-run --record-shadow --live-facts`.
-Check the effective `ExecStart` with `systemctl --user cat pg-feeder.service`.
-Remove any override that replaces it with a launching invocation and reload the
-user manager with `systemctl --user daemon-reload`. The public command rejects
-launching invocations with `production_dry_only` before it records a tick.
-Enabling live launch requires a separate approved release.
+The shipped unit is dry: scheduled ticks run
+`plangraph feed --once --dry-run --record-shadow --live-facts`, and such a tick
+starts nothing. Live starts need a separate change of the unit's command, which
+drops `--dry-run`, and `feeder-live.toml` on tower-1; `feeder.off` is stronger
+than both.
 
-While `feeder.off` is present, host sync installs the dry-run feeder files and
-keeps the timer stopped and disabled. The release receipt and deployment scan
-report `owner_hold` after the timer is inactive and disabled. When the owner
-lifts the switch, host sync can enable scheduled dry observations.
+With that change, only the one computer that `live_host` of
+`deploy/feeder/policy.toml` names may start a writer; every other one stays dry,
+and so does every computer while the value is missing or empty. A tick given
+`--policy` never starts. On the named computer,
+`~/.config/plangraph/feeder-live.toml`, which a person writes there, decides:
+
+```toml
+live = true
+decision = "D-<number>"        # the decision row that permits the first real start
+starts_per_hour = 2
+writers = 2                    # at the same time, parked writers included
+projects = ["plangraph"]
+```
+
+All five lines are read on every tick. Without the file, with a file that cannot
+be read or parsed, with `live = false` or without a decision number, the tick runs
+dry: it records its shadow decision, claims nothing and starts nothing. The row
+names the reason in `live.held_by`. `feeder.off` is stronger than the file: while
+it exists no tick starts a writer, and a start that is already claimed gives its
+claims back. Every start is written to
+`~/.local/state/plangraph/feeder/starts.jsonl` with its items, computer, reason
+and the free CPU, memory and disk that were read.
+
+Check the effective `ExecStart` with `systemctl --user cat pg-feeder.service`. A
+local override that drops `--record-shadow` leaves the oversight without a shadow
+record, and the `feeder.shadow` check reports it.
+
+While `feeder.off` is present, host sync installs the feeder files and keeps the
+timer stopped and disabled. The release receipt and deployment scan report
+`owner_hold` after the timer is inactive and disabled. When the owner lifts the
+switch, host sync can enable scheduled observations.
 
 Keep both merge-close timers inactive and the merge-close marker present while
 rehearsing or installing the additive Keeper deployment schema. See the

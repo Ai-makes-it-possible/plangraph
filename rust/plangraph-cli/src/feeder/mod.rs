@@ -13,6 +13,9 @@ mod dry_decision;
 mod form;
 mod kill_switch;
 mod lanes;
+mod launch;
+mod launch_text;
+mod live;
 pub(crate) mod notices;
 pub(crate) mod pool;
 pub(crate) mod quota;
@@ -30,6 +33,7 @@ pub(crate) use adapters::{quota_export_history, KEEPER_TIMEOUT, MERGE_INDEX_EXPI
 pub use adapters::{CallError, Env, SlowKeeper, Transport};
 pub(crate) use deadline::request_limit;
 pub use form::run as form_batches;
+pub use launch::Launch;
 pub use quota::run_status as quota_status;
 pub use run::Run;
 pub use runtime::{run, run_mechanical_tick};
@@ -89,6 +93,15 @@ pub struct Policy {
     pub barren_pause_runs: usize,
     pub barren_family_pause_runs: usize,
     pub landing_backlog_max: Option<usize>,
+    /// Above this many open pull requests only the missing parts of started items are taken.
+    pub open_pr_bound: Option<usize>,
+    /// No start once the tokens of the last hour reach this number; unset is no bound.
+    pub token_budget_per_hour: Option<u64>,
+    /// The one computer that may start writers; unset or empty, none does.
+    pub live_host: Option<String>,
+    /// Set by a dry tick of a computer that may start: starts of the last hour and their limit.
+    #[serde(skip)]
+    pub dry_starts: Option<(usize, usize)>,
 }
 impl Default for Policy {
     fn default() -> Self {
@@ -111,6 +124,10 @@ impl Default for Policy {
             barren_pause_runs: 4,
             barren_family_pause_runs: 3,
             landing_backlog_max: None,
+            open_pr_bound: None,
+            token_budget_per_hour: None,
+            live_host: None,
+            dry_starts: None,
         }
     }
 }
@@ -219,6 +236,12 @@ pub fn refusals(f: &HostFacts, p: &Policy, quota_stale: Option<&str>) -> Vec<Str
     if limit.is_some_and(|n| f.running_writers >= n) {
         reasons.push("max_writers".into());
     }
+    if let Some(budget) = p.token_budget_per_hour {
+        let used = f.fleet.tokens_last_hour;
+        if used >= budget {
+            reasons.push(format!("token_budget:{used}/{budget}"));
+        }
+    }
     if f.free_ram_bytes < p.ram_per_run_bytes {
         reasons.push("ram".into());
     }
@@ -295,61 +318,6 @@ pub fn same_host(a: &str, b: &str, p: &Policy) -> bool {
     !a.is_empty() && !b.is_empty() && (a == b || a.split('.').next() == b.split('.').next())
 }
 
-/// HTTP claim result carries its epoch through compensation; no priority writes.
-pub trait Launch {
-    fn time_left(&self) -> bool {
-        true
-    }
-    fn claim(&mut self, key: &str) -> Result<u64, ClaimError>;
-    fn start(
-        &mut self,
-        card: &Value,
-        brief: &str,
-        claims: &BTreeMap<String, u64>,
-    ) -> Result<Value, String>;
-    /// A failed start reports whether the spawner could already own the claims.
-    fn start_with_ownership(
-        &mut self,
-        card: &Value,
-        brief: &str,
-        claims: &BTreeMap<String, u64>,
-    ) -> Result<Value, (String, bool)> {
-        self.start(card, brief, claims)
-            .map_err(|error| (error, false))
-    }
-    /// Reserve the status file of one launch exclusively and return its path. `wanted` is the
-    /// preferred path; the result is unique among every launch that shares the review
-    /// directory. The default has no shared directory to arbitrate and keeps `wanted`.
-    fn allocate_status(&mut self, wanted: &str) -> Result<String, String> {
-        Ok(wanted.into())
-    }
-    fn release(&mut self, key: &str, epoch: u64) -> Result<(), String>;
-    /// Share the compensation window with the other outstanding original claims.
-    fn release_pending(&mut self, key: &str, epoch: u64, _pending: u32) -> Result<(), String> {
-        self.release(key, epoch)
-    }
-    /// Recheck claimed members against committed prerequisites before launch.
-    fn parked(&mut self, _claims: &BTreeMap<String, u64>) -> Result<Vec<Value>, String> {
-        Ok(Vec::new())
-    }
-    /// Reserve one start of every claimed member, or none; the rows name the members held back.
-    fn reserve(&mut self, _claims: &BTreeMap<String, u64>) -> Result<Vec<Value>, String> {
-        Ok(Vec::new())
-    }
-    /// Settle the reservation of a start that failed before the spawner was asked.
-    fn abandon(&mut self, _claims: &BTreeMap<String, u64>, _reason: &str) {}
-    /// After `key` is claimed: the key of another claimed item (outside `batch`) whose files
-    /// overlap `files`. The claimant yields to any such claim, so two hosts claiming at once
-    /// never both keep overlapping files. The default has no shared registry to ask.
-    fn rival(
-        &mut self,
-        _key: &str,
-        _files: &[String],
-        _batch: &[String],
-    ) -> Result<Option<String>, String> {
-        Ok(None)
-    }
-}
 pub fn spawn(card: &Value, brief: &str, claim: &mut impl Launch) -> Result<Value, SpawnError> {
     let key = card["item_key"]
         .as_str()
@@ -420,6 +388,7 @@ pub(crate) fn settle_unstarted(
             repo: state.into(),
             state: state.into(),
             host: "alpha".into(),
+            gate: None,
         };
         let card = json!({});
         Launch::start_with_ownership(&mut late, &card, "", claims).unwrap_err();

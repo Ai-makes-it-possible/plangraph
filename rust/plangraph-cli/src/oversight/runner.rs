@@ -165,16 +165,19 @@ pub(super) fn run_checks(
                         report.shadow = Some(observation.data.clone());
                     }
                     let mut dropped = 0;
-                    if observation.complete || !observation.signals.is_empty() {
+                    // A pass without signals still clears what it observed as absent.
+                    let absent = if id == checks::feeder_shadow::ID {
+                        checks::feeder_shadow::known_absences(&observation.data)
+                    } else {
+                        Vec::new()
+                    };
+                    if observation.complete || !observation.signals.is_empty() || !absent.is_empty()
+                    {
                         let change = inbox.observe_with_known_absences(
                             &reading(&runtime.host, check, None, now, check.period),
                             observation.signals.clone(),
                             observation.complete,
-                            if id == checks::feeder_shadow::ID {
-                                checks::feeder_shadow::known_absences(&observation.data)
-                            } else {
-                                &[]
-                            },
+                            &absent,
                         );
                         report.urgent.extend(change.urgent);
                         report.dropped += change.dropped;

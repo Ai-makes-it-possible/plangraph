@@ -19,6 +19,7 @@ pub(crate) fn checkout_with_cards(cards: &[(&str, &str)]) -> tempfile::TempDir {
     for &(key, source) in cards {
         let card = json!({"project":"plangraph","cards":{key:{"write_set":[source]}}});
         fs::write(specs.join(format!("{key}.card.yaml")), card.to_string()).unwrap();
+        fs::write(specs.join(format!("{key}.md")), format!("# {key}\n")).unwrap();
     }
     for args in [
         &["add", "--", "docs/specs"][..],
