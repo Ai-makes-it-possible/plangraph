@@ -22,6 +22,7 @@ use super::super::{
 
 const CLASSES: &str = "_native_landing_classes";
 const DIFF_UNAVAILABLE: &str = "landing_diff_unavailable";
+const UNUSABLE_FIXED: &str = "_native_plain_merge_until_unusable";
 static PROOFS: MethodDef = method(c"native_delivery_proofs", delivery_proofs);
 
 impl Python {
@@ -86,13 +87,33 @@ impl Python {
         let reference = index
             .method("get", &[&self.text("ref")?])?
             .decode_json::<Option<String>>()?;
-        let plain_main = plain::enabled(self, store, project)?
-            && matches!(
+        let setting = plain::enabled(self, store, project)?.filter(|_| {
+            matches!(
                 reference.as_deref(),
                 Some("main" | "refs/heads/main" | "origin/main" | "refs/remotes/origin/main")
-            );
-        let classes =
-            self.native(|| classify::classify(&repo, &head, &history, shas, plain_main, deadline));
+            )
+        });
+        let fixed = setting
+            .as_ref()
+            .map_or(Ok(None), |value| plain::fixed_commit(value, &history));
+        if fixed.is_err() {
+            index.method(
+                "__setitem__",
+                &[&self.text(UNUSABLE_FIXED)?, &self.json(&true)?],
+            )?;
+        }
+        let fixed = fixed.ok().flatten();
+        let classes = self.native(|| {
+            classify::classify(
+                &repo,
+                &head,
+                &history,
+                shas,
+                setting.is_some(),
+                fixed.as_deref(),
+                deadline,
+            )
+        });
         index.method(
             "__setitem__",
             &[&self.text(CLASSES)?, &self.json(&classes)?],
@@ -164,8 +185,22 @@ unsafe extern "C" fn delivery_proofs(original: Raw, args: Raw) -> Raw {
             "_merged_work_commits",
             &py.select_page(&py.json(&accepted)?)?,
         )?;
-        if !key.starts_with("plangraph:") && plain::enabled(py, &view, &project)? {
-            plain::proofs(py, &original, &view, &item, &project, &classes, &key)
+        if !key.starts_with("plangraph:") && plain::enabled(py, &view, &project)?.is_some() {
+            // Read before the builder runs: its refusal stays pending, and nothing may be called then.
+            let unusable = index.method("get", &[&py.text(UNUSABLE_FIXED)?])?.truth()?;
+            let proofs = plain::proofs(
+                py,
+                &original,
+                &view,
+                &item,
+                &project,
+                &classes,
+                (&key, local),
+            )?;
+            if proofs.is_none() && unusable {
+                plain::name_unusable_setting(py)?;
+            }
+            Ok(proofs)
         } else {
             original.call_preserving_error(&[&view, &item], || Ok(()))
         }

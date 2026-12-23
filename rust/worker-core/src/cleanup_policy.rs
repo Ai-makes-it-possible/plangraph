@@ -304,6 +304,9 @@ pub fn site_state() -> io::Result<PathBuf> {
         .ok_or_else(|| io::Error::other("cleanup state unavailable"))
 }
 
+/// Starts the error of a journal line that could not be written.
+pub const JOURNAL_FAILED: &str = "cleanup journal not written";
+
 /// Journal authorization before mutation so even interrupted recursive removals leave a record.
 pub fn remove<T>(
     path: &Path,
@@ -313,14 +316,16 @@ pub fn remove<T>(
     operation: impl FnOnce() -> io::Result<T>,
 ) -> io::Result<T> {
     Policy::load()?.check(path, repo)?;
+    let unwritten = |e: io::Error| io::Error::new(e.kind(), format!("{JOURNAL_FAILED}: {e}"));
     let default;
     let state = match state {
         Some(state) => state,
         None => {
-            default = site_state()?;
+            default = site_state().map_err(unwritten)?;
             &default
         }
     };
+    crate::cargo_size::reset(state, path)?;
     let journal = state.join("cleanup.ndjson");
     let log = |event| {
         let mut line = serde_json::to_vec(&serde_json::json!({
@@ -331,7 +336,7 @@ pub fn remove<T>(
             "time": chrono::Utc::now().to_rfc3339(),
         }))?;
         line.push(b'\n');
-        crate::run::record_io::append_private(&journal, &line)
+        crate::run::record_io::append_private(&journal, &line).map_err(unwritten)
     };
     log("removal-started")?;
     let result = operation();

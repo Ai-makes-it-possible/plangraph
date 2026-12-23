@@ -8,7 +8,7 @@ import type { Item } from "@/data/plan"
 import type { Owner } from "@/data/useOwner"
 import { plural } from "@/lib/format"
 import { hrefOf, projectRoute } from "@/lib/route"
-import { fullOrder, step } from "@/model/order"
+import { fullOrder, savedOrder, step } from "@/model/order"
 import { orderRows, projectRows, reorder, type ProjectRow } from "@/model/projects"
 import { OrderBar } from "./OrderBar"
 import { useOrderEdit } from "./useOrderEdit"
@@ -25,7 +25,7 @@ export function ProjectList({ items, groups, owner }: { items: Item[]; groups: G
   const order = owner.state?.order ?? null
   // While there is a newer order than the one being edited, the list shows that one.
   const listed =
-    status?.kind === "conflict" ? fullOrder(items, groups, status.order) : (draft?.order ?? (order && order.seq > 0 ? order.order : null))
+    status?.kind === "conflict" ? fullOrder(items, groups, order) : (draft?.order ?? savedOrder(order))
   const rows = orderRows(projectRows(items, groups), listed, groups)
   const active = rows.filter((r) => !r.finished)
   const rest = rows.filter((r) => r.finished)

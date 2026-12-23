@@ -82,7 +82,10 @@ mod go_publish;
 mod go_statement;
 mod new_ci_jobs;
 mod prior_ci;
+#[cfg(unix)]
+pub(crate) use go_statement::migration_declaration;
 pub use go_statement::run_cli as go_statement_cli;
+mod app_token;
 #[cfg(test)]
 mod go_statement_tests;
 pub mod go_verify;
@@ -98,12 +101,18 @@ pub mod keeper_schema;
 #[cfg(test)]
 mod keeper_schema_tests;
 pub mod lane_cleanup;
+mod lane_gate;
 mod lane_guard;
+mod lane_order;
 mod lane_probe;
 mod lane_proof;
+mod lane_remote;
+mod lane_report;
+mod lane_scope;
 pub mod main_gh;
 #[cfg(test)]
 mod main_gh_tests;
+mod main_skipped;
 pub mod main_state;
 #[cfg(test)]
 mod main_state_tests;

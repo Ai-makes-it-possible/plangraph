@@ -9,6 +9,12 @@ path shows `already merged SHA`. Show and ready data include the displayed
 commit's subject and changed paths. Verified delivery contributes to the ready
 merged count. Open PRs and stale premises can still block a claim.
 
+## Plain merges without a pull request
+
+A peer project can let its plain merges land items. See
+[Plain merge evidence](site-config.md#plain-merge-evidence) for the switch, the
+fixed commit and what such a commit must change.
+
 ## Persisted notes
 
 The full show response includes the persisted `note` field, including a recorded
@@ -19,3 +25,10 @@ The full show response includes the persisted `note` field, including a recorded
 A commit that delivers an item uses `Plan-Item`. A preparatory contribution uses
 `Plan-Item-Part`. Keeper records a landed part in the item note and preserves the
 item's lifecycle state.
+
+### Named merge-only close
+
+The authorized named pass records verified delivery as done and captures
+attributable install duties from the pinned delivery tree. Deployment evidence
+settles those duties independently. A path attribution or host inventory
+failure produces an unknown disposition.

@@ -1,0 +1,97 @@
+//! How long a clone has been unchanged, and which of its folders are rebuildable output.
+use super::super::{checkout_target_paths, Cleanup};
+use super::{proof::StatusUnreadable, unavailable};
+use crate::{disk_pressure, sweep_facts};
+use std::{
+    fs, io,
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+
+/// Build output of a clone leaves after this long without a change.
+const OUTPUT: Duration = Duration::from_secs(2 * 3600);
+/// The same while the clone's disk is at or below its hold line.
+const OUTPUT_HELD: Duration = Duration::from_secs(15 * 60);
+/// The clone itself stays this long.
+const CLONE: Duration = Duration::from_secs(48 * 3600);
+
+/// The relative path of an ignored `node_modules` folder named by one status row.
+pub(super) fn ignored_modules(row: &[u8]) -> Option<&str> {
+    let path = row.strip_prefix(b"!! ")?.strip_suffix(b"/")?;
+    let path = std::str::from_utf8(path).ok()?;
+    (path == "node_modules" || path.ends_with("/node_modules")).then_some(path)
+}
+
+/// The Cargo targets and ignored `node_modules` folders of one clone.
+pub(super) fn build_outputs(
+    cleanup: &Cleanup<'_>,
+    clone: &Path,
+) -> io::Result<Vec<(String, PathBuf)>> {
+    let status = sweep_facts::checkout_status(clone, cleanup.end)
+        .map_err(|error| io::Error::other(StatusUnreadable(error)))?;
+    // Cargo targets first, then what Git itself reports as ignored.
+    let mut outputs: Vec<_> = checkout_target_paths(clone)
+        .map(|(relative, path)| (relative.to_owned(), path))
+        .collect();
+    outputs.extend(
+        status
+            .split(|&byte| byte == 0)
+            .filter_map(ignored_modules)
+            .map(|relative| (relative.to_owned(), clone.join(relative))),
+    );
+    Ok(outputs)
+}
+
+/// The newest content or metadata change of any file in the clone. Folders are left out, so a
+/// removal by this pass does not make the clone look used.
+pub(super) fn newest_change(cleanup: &Cleanup<'_>, clone: &Path) -> io::Result<SystemTime> {
+    let unreadable = |error: io::Error| match error.kind() {
+        io::ErrorKind::NotFound => error,
+        _ => unavailable("cleanup tree unavailable", error),
+    };
+    let mut pending = vec![clone.to_path_buf()];
+    let mut newest = 0;
+    while let Some(folder) = pending.pop() {
+        for entry in fs::read_dir(folder).map_err(unreadable)? {
+            cleanup.check_time()?;
+            let path = entry.map_err(unreadable)?.path();
+            let meta = fs::symlink_metadata(&path).map_err(unreadable)?;
+            if meta.is_dir() {
+                pending.push(path);
+            } else {
+                newest = newest.max(meta.mtime()).max(meta.ctime());
+            }
+        }
+    }
+    Ok(UNIX_EPOCH + Duration::from_secs(newest.max(0) as u64))
+}
+
+/// Refuse a clone, or its build output, that changed within its age limit.
+pub(super) fn require_age(
+    cleanup: &Cleanup<'_>,
+    clone: &Path,
+    output: bool,
+    newest: SystemTime,
+    now: SystemTime,
+) -> io::Result<()> {
+    let limit = if !output {
+        CLONE
+    } else if disk_held(cleanup, clone)? {
+        OUTPUT_HELD
+    } else {
+        OUTPUT
+    };
+    if now.duration_since(newest).unwrap_or_default() < limit {
+        return Err(io::Error::other("changed too recently"));
+    }
+    Ok(())
+}
+
+/// Whether the disk sampler holds builds on the clone's device. An unreadable record holds nothing,
+/// which keeps the longer age.
+fn disk_held(cleanup: &Cleanup<'_>, clone: &Path) -> io::Result<bool> {
+    let device = fs::metadata(clone)?.dev();
+    Ok(disk_pressure::held_cleanup_floors(cleanup.state)
+        .is_ok_and(|held| held.contains_key(&device)))
+}

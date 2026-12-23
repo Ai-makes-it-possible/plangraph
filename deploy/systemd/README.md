@@ -58,7 +58,7 @@ unverified host.
 | pg-route-shadow.service + .timer | daily `plangraph route-shadow --days 14 --out-dir` at 00:20 UTC: one `route-shadow-YYYY-MM-DD.json` in `~/.local/state/plangraph/route-shadow` with the static-versus-utility rows, the pinned share and the failure rate per group; needs `PG_URL` and `PG_TELEMETRY_TOKEN_FILE` (a token file path) in `plangraph.env`; see [routing](../../docs/routing.md#route-shadow-comparison) | keeper host |
 | pg-throughput-ready.service + .timer | Read live Keeper readiness every minute for the [throughput report](../../docs/throughput-telemetry.md) | keeper host |
 | pg-five-numbers.service + .timer | Publish the [weekly landing metrics](../../docs/weekly-five-numbers.md) to telemetry and the evidence directory on Mondays | keeper host |
-| pg-lane-cleanup.service + .timer | daily `plangraph lane-cleanup --apply` (delete merged, in-main-by-patch and recorded-superseded `lane/*` heads) and `close-probes`; needs `lane-cleanup.env` (`PG_GH_REPO`, `PG_LANE_STATE`, `PG_LANE_DELETE_REMOTE`) and the land App remote; see [lane lifetime](../../docs/lane-lifetime.md) | land host |
+| pg-lane-cleanup.service + .timer | daily `plangraph lane-cleanup --apply` (delete finished branches and close ended probes); needs `lane-cleanup.env` (`PG_GH_REPO`, `PG_LANE_STATE`, `PG_LANE_DELETE_REMOTE`), the site config's App issuer and key file and the App remote; enable the timer only after the dry run was read; see [branch lifetime](../../docs/lane-lifetime.md) | land host |
 | pg-owner-web.service | `plangraph owner serve`, the owner's write path of the web page. Not activated yet; see [owner web](../../docs/owner-web.md). Needs `~/.config/plangraph/owner-web.toml` (template `owner-web.toml.example`). | keeper host |
 | plangraph-keeper.service | Persistent daemon launched by `plangraph keeper-policy serve-merge-refresh`. Set `PG_KEEPER_PYTHON` for a matching virtualenv. The [Keeper deployment smoke](keeper-deploy.md) checks the new invocation's startup record. | keeper host |
 | pg-keeper-backup.service + .timer | daily keeper schema dump (newest 14 verified kept, ledger, restore test); see [keeper backup](../../docs/keeper-backup.md); needs `~/.config/plangraph/keeper-backup.env` (mode 0600, template `keeper-backup.env.example`) | keeper host |
@@ -357,9 +357,14 @@ The timer verifies the primary checkout's tracking tip after the mirror work
 before reporting the whole cycle current.
 
 Host sync reads the candidate's `.claude/settings.json` and deploy manifest
-before moving main. It copies the hooks when the verified build-host receipt
-covers them all and builds them locally from the pinned candidate otherwise.
-It installs them at their manifest paths before advancing the checkout.
+before moving main. A candidate release builds the hook programs together with
+the release binaries before the rollout snapshot, or adds the ones a build-host
+receipt lacks in the same stage; activation only publishes, and a staged set
+without a registered hook program is refused. A release without a candidate CLI
+copies the hooks when the verified build-host receipt covers them all and builds
+them locally from the pinned candidate otherwise. Hooks are installed at their
+manifest paths before the checkout advances. The programs also land in
+`~/.local/bin` with the other release binaries for a release with a candidate.
 `--install-release` installs the hooks for the supplied checkout and applies
 `configuration/hosts/<self>.toml` when the registered local profile exists.
 `--check-release` checks that the hooks are executable.
@@ -536,6 +541,10 @@ While `feeder.off` is present, host sync installs the dry-run feeder files and
 keeps the timer stopped and disabled. The release receipt and deployment scan
 report `owner_hold` after the timer is inactive and disabled. When the owner
 lifts the switch, host sync can enable scheduled dry observations.
+
+Keep both merge-close timers inactive and the merge-close marker present while
+rehearsing or installing the additive Keeper deployment schema. See the
+[native deployment schema procedure](../../docs/keeper-postgres.md#native-deployment-schema).
 
 ## Writer PostgreSQL test fixture
 

@@ -34,7 +34,8 @@ and Rust input registry as inputs of the CLI, worker core, policy binary and sta
 - **Freeze** (`check_freeze`): the build opens with policy version, base and grant digest; the freeze must carry the same three
   and the same full selection.
 - **No train on a red main**: `build` asks `plangraph main-state` first and refuses with `main_red`, `main_pending`,
-  `state_unknown` or `ref_not_forward_only`.
+  `state_unknown` or `ref_not_forward_only`. A push whose suites its selection skipped, matrix jobs listed under their
+  `${{ }}` name template included (`main_skipped.rs`), is green when its `select` and `ci-gate` jobs succeeded.
 
 - **Resolution by request** (`resolve.rs`, conflict note V12 to V15): the append rules of the keeper's resolve events as
   a state machine. A request (unique per build position, deadline 30 minutes) has at most one open submission; a
@@ -114,11 +115,17 @@ parts that touch it, including replay commits and merge resolutions. The accepte
 each replayed part's item keys and `Deploy:` trailers. Hosts come from the `Deploy-Hosts:` of the
 part's items (`--declared`, item key to hosts), else the `Deploy:` trailers of its commits, and each must be
 authorized. `CMD HOST FAMILY` is the host install dry run. Exit 0 with no output passes.
+Keeper's deployment gate combines the host scopes of all parts that touch
+a newly added binary entry point, including edits from later parts.
 `MISSING binary|file|env|path NAME` identifies an absent prerequisite.
 `UNVERIFIED file NAME` blocks deployment when the probe cannot prove the file is present.
 The command prints `deploy: unit@host, ...` for
 the GO-REQ (only passing targets) and one `blocker` line per refused target; `--blockers-out` writes a
-`pg define` file with a blocker item for each. When a train raises the keeper Postgres schema version (`schema_pg.py MIGRATIONS`), the line also carries `MIGRATION <version>` and `keeper deploy: plangraph keeper-restart CHECKOUT KEEPER_CONFIG MIGRATION_DSN_FILE, never a plain restart`, computed by the shared AST reader (`schema_pg.registry_version`) via `plangraph land-train keeper-schema`.
+`pg define` file with a blocker item for each. When a train raises the Keeper
+Postgres schema, the GO carries `MIGRATION <version>` and the matching
+`plangraph keeper-restart` command. The native deployment migration uses
+`keeper-restart --deployment-state --apply`. The schema reader checks the
+pinned legacy registry and the native migration source.
 
 Joined regression, replay and entry selector commands run at [build priority](operations/run-priority.md).
 
@@ -227,6 +234,16 @@ The offline fixtures for PRs #1303 and #1304 cache the Actions job rows, tested-
 workflow digests. Each snapshot stores the run, attempt and head once for its job rows. The fixtures
 preserve historical run conclusions independently of today's workflow and matrix pins.
 
+## Lane refs after a settlement
+
+Settlement deletes the landed parts' lane refs with `plangraph lane-cleanup --refs ... --apply`.
+Against a hosted repository that run authenticates as the
+[land App](lane-lifetime.md#the-land-app-token). Without the App's issuer and key it exits 2 and
+deletes nothing, and the cleanup step stays open. Set them, then run the settlement again; the daily
+run never closes the step. Settlement's own sweep still finds its holds and keeps the refs, then it
+releases them: the next daily run or a [sweep by hand](lane-lifetime.md#restore-and-retry) judges
+them again and deletes those that may still go.
+
 ## Replan after a train lands
 
 `land-train plan --main SHA --trains FILE` reads a JSON array of train observations in CI completion order
@@ -246,6 +263,8 @@ The builder defaults to `land/train-NAME` and saves the ordered part heads in
 Git's common directory. Use `plangraph land-train push --repo DIR --branch
 land/train-NAME` to push to origin with the installed hook, the manifest and
 fast preflight. The hook uses the installed `plangraph land-train check-chain` command on `PATH`.
+Both `land-train push` and `land-train alpha` first refuse a clone without
+[writer hooks](operations/spawner-writer-launch.md#writer-clone-hooks).
 The command holds a job lock per destination branch in Git's common directory, shared by linked
 worktrees. A concurrent push of that branch returns `REFUSED push_in_flight <unit> <started>`.
 The `.push-result` file beside the corresponding `.heads` manifest records the start time in Unix
@@ -306,7 +325,8 @@ If an attempt failed before any job failed, replay records that attempt with
 an empty job list and checks earlier attempts for unresolved failures.
 
 The GraphQL read of the shared `gh` client (`ci_watch/github.rs`), which `plangraph pull-requests` uses, keeps an
-answer that carries `errors` although `gh` exits non-zero for it.
+answer that carries `errors` although `gh` exits non-zero for it. `plangraph ci-watch` also uses that client to
+[cancel a merge run whose queue branch is gone](ci-watch.md#merge-runs-without-a-queue-branch).
 
 For Windows replay set `PLANGRAPH_CI_WINDOWS_HOST` to a native Windows registry
 host with Plangraph and Rust installed. An unidentified failure refuses
@@ -716,6 +736,10 @@ The Windows replay parser reads the candidate workflow's Windows Rust jobs in
 workflow order. It accepts literal Cargo test commands and rejects malformed
 arguments before the caller constructs a PowerShell invocation.
 The spawner command uses the worker-core parser for both Windows job layouts.
+
+Native Keeper migrations also raise the effective schema version reported by
+`plangraph land-train keeper-schema`. Put the exact `MIGRATION` declaration
+on the protected GO for the reviewed head.
 
 When installing the writer PostgreSQL test fixture, the host deployment step
 passes the landed checkout to the installer for its Python client probe.

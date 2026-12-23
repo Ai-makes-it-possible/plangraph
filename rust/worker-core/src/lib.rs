@@ -14,6 +14,7 @@ pub mod batch_steps;
 pub mod budget;
 pub mod check;
 pub mod check_role;
+pub mod ci_base_policy;
 pub mod ci_docs_only;
 pub mod codex_start_window;
 pub mod config;
@@ -108,6 +109,7 @@ mod reap_run_dirs;
 pub mod reaper;
 pub mod redact;
 mod redact_tokens;
+pub mod remote_auth;
 pub mod remote_steps;
 pub mod rust_build;
 mod shared_target;
@@ -122,6 +124,7 @@ pub mod usage_evidence;
 pub mod work_copies;
 pub mod work_disks;
 pub mod worker_host;
+pub mod writer_hooks;
 /// Minimum body length redacted for the `gh[pousr]_` token family.
 pub const GITHUB_TOKEN_BODY_FLOOR: usize =
     match redact_tokens::github_token_body_floor(redact_tokens::SPECS) {
@@ -199,12 +202,14 @@ pub mod cargo_pool;
 mod cargo_pool_telemetry;
 mod cargo_pool_trim;
 pub mod cargo_run_target;
+pub mod cargo_size;
 mod cargo_target_links;
 pub mod claude_job_reports;
 pub mod cleanup_policy;
 pub mod compiler_cache;
 #[cfg(target_os = "linux")]
 mod disk_finished_runs;
+pub mod user_database;
 
 #[cfg(any(test, all(windows, target_arch = "x86_64")))]
 pub mod orphan_keepalives;

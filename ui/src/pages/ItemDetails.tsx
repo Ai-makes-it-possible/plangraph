@@ -5,10 +5,11 @@ import type { Item } from "@/data/plan"
 import { STATE } from "@/graph/states"
 import { day } from "@/lib/format"
 import { hrefOf, type ProjectRoute } from "@/lib/route"
+import { isRule } from "@/model/counts"
 import { dependenciesOf, evidenceRows, waitsFor, type Dependency, type ItemIndex } from "@/model/details"
 import { jumpTo } from "@/model/jump"
 import { phaseLabel, phaseTitle, placeOf } from "@/model/tree"
-import { OwnerMark } from "./OwnerMark"
+import { AnswerLink, OwnerMark } from "./OwnerMark"
 
 const SHOWN = 30
 const TEXT = "text-sm whitespace-pre-wrap [overflow-wrap:anywhere]"
@@ -82,9 +83,11 @@ export function ItemDetails({
   index,
   groups,
   route,
+  answered,
 }: {
   itemKey: string
   index: ItemIndex
+  answered: boolean
 } & LinkContext) {
   const item = index.byKey.get(itemKey)
   if (!item) {
@@ -97,7 +100,7 @@ export function ItemDetails({
   const state = STATE[item.state]
   const wait = waitsFor(item, index)
   const needs = unfinishedFirst(dependenciesOf(item, index))
-  const neededBy = unfinishedFirst((index.dependents.get(item.key) ?? []).map((i) => ({ key: i.key, item: i })))
+  const neededBy = unfinishedFirst((index.dependents.get(item.key) ?? []).filter((i) => !isRule(i)).map((i) => ({ key: i.key, item: i })))
   const rows = evidenceRows(item.evidence)
   const { phase } = placeOf(item, groups)
   const named = phaseTitle(groups, item.project, phase, index.byKey.get(`${item.project}:${phase}`)?.title)
@@ -131,6 +134,7 @@ export function ItemDetails({
             {state.label}
           </span>
           {wait.owner && <OwnerMark itemKey={item.key} />}
+          {answered && <AnswerLink itemKey={item.key} />}
         </p>
       </header>
 

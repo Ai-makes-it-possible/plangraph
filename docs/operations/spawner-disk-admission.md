@@ -1,5 +1,9 @@
 # Disk admission and Cargo cache limits
 
+`rust/worker-core/src/user_database.rs` reads home folders from the host's user
+database, for a `~user` in a Cargo cache path and for the account whose home the
+web build's jail must not hold.
+
 ## Build mounts
 
 A measured shortage on an eligible build drive returns `StorageFull`,
@@ -170,7 +174,7 @@ Hygiene resolves `PLANGRAPH_CARGO_TARGET_DIR` with the same home expansion and
 absolute-path rules as `host_ready.shared_cargo_target`, defaulting to
 `~/.cache/plangraph/cargo-target`; it also checks `~/.cache/pg-target-po`.
 Its alarm triggers at 75% used or under 5 GiB free. Cleanup starts at 80% used
-or under 10 GB (decimal) free.
+or under 10 GB (decimal) free. On a filesystem smaller than twice such a limit, the limit is half its size. A held filesystem is cleaned up to the resume mark of admission, or to half its size when it is not larger than that mark; the higher of the ordinary cleaning limit and this mark counts.
 `pg-disk-hygiene` checks ignored `target` and `node_modules` roots and nested
 `__pycache__` and `.pytest_cache` directories in eligible idle worktrees.
 Tracked cache files and protection records
@@ -276,6 +280,34 @@ Pool trimming can keep a shared debug profile and evict a stale build unit
 within it. The timer rechecks the newest unit before removal. A slot total
 cut short by the deadline is treated as incomplete unless the bytes already
 observed exceed the cap.
+
+### Cargo target size
+
+A start never walks a target. `pg-spawnd host cargo-size <target>` answers from
+the measurement stored in the account's state folder under `cargo-size/` and
+writes its age on stderr. A measurement that is missing, older than an hour or of
+a replaced directory counts as unmeasured: the command answers 0, names the
+target unmeasured on stderr, and the disk floor alone decides the start.
+
+Only the disk hygiene pass stores a size, every 30 minutes, for every shared
+cache the configuration names and its pool slots. A removal drops the stored size
+before it deletes, so the target counts as unmeasured until the next pass. A
+removal whose reset cannot be recorded (record lock not free, disk full) is
+refused and the target stays; an admission that needed it refuses with
+`disk_low:`. Nothing is published after the deadline of a pass: a size,
+watermark or growth record is not started past it, one synced past it is
+dropped, and the pass says so. Passes measure one at a time, samples first and
+sizes last: a second pass measures nothing and says so in its report. A
+decision otherwise lags the real size of a target by the age of its measurement,
+also for a running writer; the 2 GiB free-space stop stays live.
+
+A stored measurement admits or refuses; it never deletes. While the target is
+leased exclusively, only a walk made during the call answers. A target too slow
+to walk is left for `pg-disk-hygiene` to reclaim. Every answer of the command
+comes within 10 s. A missing, slow or failing `pg-spawnd` is a `disk_low:`
+refusal in admission, the runtime monitor and the pre-push trim.
+[Stored measurement](../../rust/worker-core/src/cargo_size.rs),
+[tests](../../rust/worker-core/src/cargo_size_tests.rs).
 
 ## Controlled build reuse fixture (D-7070 X0)
 

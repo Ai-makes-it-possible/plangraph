@@ -147,6 +147,24 @@ fn repository_detects_each_missing_launcher() {
     assert!(host.launcher_needs_repair());
 }
 
+/// Each approved label enrolls through `[repository_runner]`; any other one is refused.
+#[test]
+fn repository_runner_accepts_each_approved_label() {
+    let example = include_str!("../../../../docs/operations/ci-runners.example.toml");
+    for (label, approved) in [
+        ("plangraph-linux-dell", true),
+        ("plangraph-linux-ws", true),
+        ("plangraph-linux-tower", true),
+        ("plangraph-linux-unknown", false),
+    ] {
+        let text = format!(
+            "count = 1\n{example}\n[repository_runner]\nrepository = \"fixture/project\"\nuser_index = 1\nlabel = \"{label}\"\n"
+        );
+        let parsed = super::super::config::Config::parse(&text);
+        assert_eq!(parsed.is_ok(), approved, "{label}");
+    }
+}
+
 /// Supply stable local fixture coordinates for lifecycle and serialization tests.
 fn fixture_registration() -> Registration {
     Registration {

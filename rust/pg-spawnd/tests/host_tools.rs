@@ -359,3 +359,58 @@ fn host_readiness_commands_do_not_advance_build_placement() {
         assert!(!state.join("plangraph/host-profile-cursor").exists());
     }
 }
+
+/// A probe reads the stored size and never walks; under a trim lease the command walks and
+/// drops the stored size.
+#[cfg(unix)]
+#[test]
+fn a_probe_reads_the_stored_size_and_only_a_trim_lease_walks() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let (target, state) = (root.join("cargo-target"), root.join("state"));
+    std::fs::create_dir(&target).unwrap();
+    std::fs::write(target.join("artifact"), [1; 4096]).unwrap();
+    let size = || {
+        let output = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
+            .current_dir(&root)
+            .env("HOME", &root)
+            .env("PLANGRAPH_SPAWN_STATE", &state)
+            .args(["host", "cargo-size"])
+            .arg(&target)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        (
+            String::from_utf8_lossy(&output.stdout)
+                .trim()
+                .parse::<u64>()
+                .unwrap(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
+    };
+
+    let (bytes, log) = size();
+    assert!(bytes == 0 && log.contains(" is unmeasured; "), "{log}");
+    assert!(!state.exists());
+
+    pg_worker_core::cargo_size::publish(&state, &target, &|| true).unwrap();
+    std::fs::write(target.join("later"), [1; 1 << 20]).unwrap();
+    let (stored, log) = size();
+    assert!(
+        (4096..1 << 20).contains(&stored)
+            && log.contains("size reading from a stored measurement "),
+        "{stored} {log}"
+    );
+
+    let removing = pg_worker_core::cargo_cache::try_exclusive_lease(&target)
+        .unwrap()
+        .unwrap();
+    let (walked, log) = size();
+    assert!(
+        walked >= stored + (1 << 20) && log.contains("size walk under the trim lease took "),
+        "{walked} {log}"
+    );
+    drop(removing);
+    let (bytes, log) = size();
+    assert!(bytes == 0 && log.contains(" is unmeasured; "), "{log}");
+}

@@ -1,5 +1,5 @@
 import { REPOSITORY, type Evidence, type Item } from "@/data/plan"
-import { waitsForOwner } from "./counts"
+import { isClosed, isRule, waitsForOwner } from "./counts"
 
 export interface ItemIndex {
   byKey: Map<string, Item>
@@ -33,8 +33,8 @@ export function dependenciesOf(item: Item, index: ItemIndex): Dependency[] {
 
 /** What keeps an unfinished item from being done: other items, and the owner. */
 export function waitsFor(item: Item, index: ItemIndex): { on: Dependency[]; owner: boolean } {
-  if (item.state === "done" || item.state === "cancelled") return { on: [], owner: false }
-  return { on: dependenciesOf(item, index).filter((d) => d.item?.state !== "done"), owner: waitsForOwner(item) }
+  if (isClosed(item)) return { on: [], owner: false }
+  return { on: dependenciesOf(item, index).filter((d) => d.item?.state !== "done" && !(d.item && isRule(d.item))), owner: waitsForOwner(item) }
 }
 
 export interface EvidenceRow {

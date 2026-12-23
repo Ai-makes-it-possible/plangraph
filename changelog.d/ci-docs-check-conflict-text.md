@@ -1,0 +1,1 @@
+- The changelog and docs check says so when a merge conflict has no file that Git can name, instead of printing an empty list.

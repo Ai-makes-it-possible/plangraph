@@ -1,0 +1,52 @@
+{
+  "project": "plangraph",
+  "prerequisites": [{"kind": "held_at_dispatch", "value": false}],
+  "cards": {
+    "DISK-HYGIENE-SCAN-FITS-ITS-TIME-LIMIT": {
+      "outcome": "A disk hygiene pass handles the largest known things first, keeps sizes and its place between runs, and ends at its time limit with a named partial result instead of a failure.",
+      "read_set": [
+        "rust/worker-core/src/bin/pg-disk-hygiene.rs",
+        "rust/worker-core/src/bin/pg_disk_hygiene/linux_pass.rs",
+        "rust/worker-core/src/disk_hygiene_plan.rs",
+        "rust/worker-core/src/disk_hygiene_plan_discovery.rs",
+        "rust/worker-core/src/disk_hygiene.rs",
+        "rust/worker-core/src/disk_fast_worktrees.rs",
+        "rust/worker-core/src/disk_finished_runs.rs",
+        "rust/worker-core/src/sweep_runs.rs",
+        "rust/worker-core/src/merged_sweep.rs",
+        "rust/worker-core/src/main_target_git.rs",
+        "rust/worker-core/src/git.rs",
+        "rust/worker-core/src/work_copies.rs",
+        "rust/worker-core/src/work_copies/reap.rs"
+      ],
+      "write_set": [
+        "rust/worker-core/src/disk_hygiene_plan.rs",
+        "rust/worker-core/src/disk_hygiene_plan_discovery.rs",
+        "rust/worker-core/src/disk_hygiene.rs",
+        "rust/worker-core/src/disk_watermark.rs",
+        "rust/worker-core/src/sweep_runs.rs",
+        "rust/worker-core/src/disk_fast_worktrees.rs",
+        "rust/worker-core/src/disk_finished_runs.rs",
+        "rust/worker-core/src/merged_sweep.rs",
+        "rust/worker-core/src/disk_hygiene_scan_state.rs",
+        "rust/worker-core/src/lib.rs",
+        "rust/worker-core/src/work_copies/reap.rs",
+        "rust/worker-core/src/bin/pg-disk-hygiene.rs",
+        "rust/worker-core/src/bin/pg_disk_hygiene/linux_pass.rs",
+        "rust/worker-core/src/bin/pg_disk_hygiene/scan_budget_tests.rs",
+        "docs/disk-hygiene-scan.md",
+        "docs-map.d/6e341685e1611aebf41f5bb9e4c151b6d28c9319f764acb25025b2dc9d13daf7.map",
+        "docs-map.d/b624ff68517549ed407f01b2f9991af5234e9c694918a5b2e6d22552bef9684b.map",
+        "changelog.d/DISK-HYGIENE-SCAN-FITS-ITS-TIME-LIMIT.md"
+      ],
+      "exports": ["report fields partial and not_reached", "disk-hygiene-scan.json"],
+      "forbid_paths": ["src/", "tools/new_code_allowlist.txt", "deploy/"],
+      "smoke_checks": ["git diff --check"],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --bin pg-disk-hygiene && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib -- disk_ merged_sweep work_copies",
+      "heldout_check": null,
+      "window_class": "256k",
+      "risk_tags": ["live-step"],
+      "estimate_tokens": 100000
+    }
+  }
+}

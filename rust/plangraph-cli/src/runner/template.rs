@@ -31,11 +31,24 @@ pub fn run_one(temporal_test_address: &str) -> String {
 pub const SUDO_COMMAND: &str =
     "/usr/bin/apt-get -o DPkg::Lock::Timeout=600 install -y protobuf-compiler libprotobuf-dev";
 
+/// sudoers reads `,`, `:`, `=` and `\` as syntax in command arguments unless a backslash precedes them.
+fn sudoers_escape(command: &str) -> String {
+    let mut out = String::with_capacity(command.len());
+    for c in command.chars() {
+        if matches!(c, ',' | ':' | '=' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
 pub fn sudoers(users: &[String]) -> String {
     let mut out =
         String::from("# managed by plangraph runner install: one fixed apt-get command\n");
+    let command = sudoers_escape(SUDO_COMMAND);
     for user in users {
-        out.push_str(&format!("{user} ALL=(root) NOPASSWD: {SUDO_COMMAND}\n"));
+        out.push_str(&format!("{user} ALL=(root) NOPASSWD: {command}\n"));
     }
     out
 }
@@ -57,15 +70,20 @@ mod tests {
     #[test]
     fn sudoers_grants_one_fixed_command_per_user() {
         let s = sudoers(&["runner1".into(), "runner2".into()]);
+        // `visudo -cf` refuses the unescaped option, so the exact text is held here.
+        let escaped = r"/usr/bin/apt-get -o DPkg\:\:Lock\:\:Timeout\=600 install -y protobuf-compiler libprotobuf-dev";
         for u in ["runner1", "runner2"] {
-            assert!(s.contains(&format!("{u} ALL=(root) NOPASSWD: {SUDO_COMMAND}\n")));
+            assert!(s.contains(&format!("{u} ALL=(root) NOPASSWD: {escaped}\n")));
         }
         assert_eq!(s.matches("NOPASSWD").count(), 2);
         for line in s.lines().filter(|l| l.contains("NOPASSWD")) {
             let cmd = line.split("NOPASSWD: ").nth(1).unwrap();
+            assert_eq!(cmd, escaped);
+            // Without the escapes it is the command itself.
+            let cmd = cmd.replace('\\', "");
             assert_eq!(cmd, SUDO_COMMAND);
             // one command, no list, no wildcard, no shell metacharacter, no ALL
-            assert!(!cmd.contains([',', '*', '?', '[', '\\', ';', '|', '&', '$', '`']));
+            assert!(!cmd.contains([',', '*', '?', '[', ';', '|', '&', '$', '`']));
             assert!(!cmd.split(' ').any(|w| w == "ALL" || w == "!"));
             assert!(cmd.starts_with("/usr/bin/apt-get "));
             // every argument is a fixed literal; the package names are the config defaults

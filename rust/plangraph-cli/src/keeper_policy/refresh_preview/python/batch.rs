@@ -94,7 +94,7 @@ impl<'py> Python {
         unsafe { (self.0.clear)() };
     }
 
-    fn take_exception(&self) -> Result<(Object<'_>, Object<'_>, Option<Object<'_>>)> {
+    pub(super) fn take_exception(&self) -> Result<(Object<'_>, Object<'_>, Option<Object<'_>>)> {
         let (mut kind, mut error, mut trace) = (ptr::null_mut(), ptr::null_mut(), ptr::null_mut());
         unsafe {
             (self.0.fetch_error)(&mut kind, &mut error, &mut trace);
@@ -349,5 +349,37 @@ where
             let _ = py.raise_runtime_error(&error);
             ptr::null_mut()
         }
+    }
+}
+
+/// Register a CPython callback that forwards optional keyword arguments.
+pub(super) const fn keywords(
+    name: &'static std::ffi::CStr,
+    call: unsafe extern "C" fn(Raw, Raw, Raw) -> Raw,
+) -> MethodDef {
+    MethodDef {
+        name: name.as_ptr(),
+        call: MethodCall { keywords: call },
+        flags: 0x0003,
+        doc: ptr::null(),
+    }
+}
+
+impl<'py> Object<'py> {
+    /// Forward arguments and preserve a Keeper refusal across native cleanup.
+    pub(super) fn forward_keywords_then(
+        &self,
+        args: &Self,
+        kwargs: Raw,
+        cleanup: impl FnOnce() -> Result<()>,
+    ) -> Result<Option<Self>> {
+        let py = self.python;
+        let value = unsafe { (py.0.call)(self.value, args.value, kwargs) };
+        if value.is_null() {
+            return py.preserve_error(cleanup);
+        }
+        let result = py.object(value, "Keeper callback result")?;
+        cleanup()?;
+        Ok(Some(result))
     }
 }

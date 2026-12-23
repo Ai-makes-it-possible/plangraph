@@ -8,6 +8,8 @@ export type Delivery = "confirmed" | "unconfirmed"
 
 export interface Answer {
   options: string[]
+  /** The words of the chosen options as the service stored them; none for an older answer or service. */
+  labels: string[]
   text: string
   login: string
   at: string
@@ -16,8 +18,13 @@ export interface Answer {
   to: string | null
   delivery: Delivery
   /** The item changed after this answer was given. */
-  itemChanged: boolean
+  /** Whether the item changed after it; null where the service has not said. */
+  itemChanged: boolean | null
 }
+
+/** What the owner answered, in the words stored with it; without them a choice is named by its id. */
+export const chosenWords = ({ options, labels, text }: Pick<Answer, "options" | "labels" | "text">) =>
+  [options.map((id, i) => labels[i] || id).join(", "), text].filter(Boolean).join("; ")
 
 export interface Order {
   order: string[]
@@ -25,6 +32,8 @@ export interface Order {
   login: string | null
   at: string | null
   seq: number
+  /** The order in effect cannot be read by the service; `order` is the start value then. */
+  unreadable?: boolean
 }
 
 export interface OwnerState {
@@ -32,15 +41,21 @@ export interface OwnerState {
   login: string | null
   /** The answer in effect, by item key. */
   answers: Map<string, Answer>
+  /** The number of the answer in effect that the service cannot read, by item key. */
+  unreadable: Map<string, number>
   order: Order
   canUndo: boolean
 }
+
+/** The keys an answer is saved for, read or not. */
+export const savedKeys = (state: OwnerState) => new Set([...state.answers.keys(), ...state.unreadable.keys()])
 
 export type Unread = "missing" | "broken" | "refused"
 export type StateRead = { ok: true; data: OwnerState } | { ok: false; reason: Unread }
 
 type Get = (url: string, init?: RequestInit) => Promise<Response>
 
+const flag = (value: unknown) => (typeof value === "boolean" ? value : null)
 const delivery = (value: unknown): Delivery => (value === "confirmed" ? "confirmed" : "unconfirmed")
 
 export function readState(value: unknown): OwnerState {
@@ -54,14 +69,19 @@ export function readState(value: unknown): OwnerState {
     const a = raw(entry)
     const [login, at, seq] = [str(a.login), str(a.at), num(a.seq)]
     if (!login || !at || seq === null) return []
-    const answer = { options: strings(a.options), text: typeof a.text === "string" ? a.text : "", login, at, seq }
-    return [[key, { ...answer, to: str(a.to), delivery: delivery(a.delivery), itemChanged: a.item_changed === true }]]
+    const answer = { options: strings(a.options), labels: strings(a.labels), text: typeof a.text === "string" ? a.text : "", login, at, seq }
+    return [[key, { ...answer, to: str(a.to), delivery: delivery(a.delivery), itemChanged: flag(a.item_changed) }]]
+  })
+  const unreadable = (Array.isArray(file.unreadable) ? file.unreadable : []).flatMap((entry): [string, number][] => {
+    const [key, seq] = [str(raw(entry).key), num(raw(entry).seq)]
+    return key && seq !== null ? [[key, seq]] : []
   })
   return {
     canWrite: file.can_write,
     login: str(file.login),
     answers: new Map(answers),
-    order: { order: strings(order.order), login: str(order.login), at: str(order.at), seq },
+    unreadable: new Map(unreadable),
+    order: { order: strings(order.order), login: str(order.login), at: str(order.at), seq, ...(order.unreadable === true && { unreadable: true }) },
     canUndo: file.can_undo === true,
   }
 }
@@ -76,21 +96,40 @@ export async function loadOwnerState(get: Get = fetch): Promise<StateRead> {
   return !result.ok && refused ? { ok: false, reason: "refused" } : result
 }
 
+/** The number of what is held for a key, read or not; 0 for nothing. */
+const heldFor = (state: Pick<OwnerState, "answers" | "unreadable">, key: string) => state.answers.get(key)?.seq ?? state.unreadable.get(key) ?? 0
+
 /** A read that shows a lower number than one already held is older than it and is ignored there; both are of one viewer. */
 export function merge(held: OwnerState | null, read: OwnerState): OwnerState {
   if (!held) return read
   const older = read.order.seq < held.order.seq
-  const answers = new Map(read.answers)
-  for (const [key, answer] of held.answers) {
-    if (answer.seq > (answers.get(key)?.seq ?? 0)) answers.set(key, answer)
-  }
-  return { ...read, answers, order: older ? held.order : read.order, canUndo: older ? held.canUndo : read.canUndo }
+  let taken = read
+  for (const [key, answer] of held.answers) taken = noteAnswer(taken, key, answer)
+  for (const [key, seq] of held.unreadable) taken = noteUnreadable(taken, key, seq)
+  return { ...taken, order: older ? held.order : read.order, canUndo: older ? held.canUndo : read.canUndo }
+}
+
+/** The service has refused a save because the question changed: what is held was not given to the new one. */
+export function noteChanged(state: OwnerState, key: string): OwnerState {
+  const held = state.answers.get(key)
+  return held ? { ...state, answers: new Map(state.answers).set(key, { ...held, itemChanged: true }) } : state
 }
 
 /** A confirmed save replaces what is held only when its number is higher. */
 export const noteOrder = (state: OwnerState, order: Order): OwnerState => (order.seq > state.order.seq ? { ...state, order } : state)
-export const noteAnswer = (state: OwnerState, key: string, answer: Answer): OwnerState =>
-  answer.seq > (state.answers.get(key)?.seq ?? 0) ? { ...state, answers: new Map(state.answers).set(key, answer) } : state
+export function noteAnswer(state: OwnerState, key: string, answer: Answer): OwnerState {
+  if (answer.seq <= heldFor(state, key)) return state
+  const unreadable = new Map(state.unreadable)
+  unreadable.delete(key)
+  return { ...state, answers: new Map(state.answers).set(key, answer), unreadable }
+}
+/** The service has named an answer that it cannot read; it takes the place of an older one. */
+export function noteUnreadable(state: OwnerState, key: string, seq: number): OwnerState {
+  if (seq <= heldFor(state, key)) return state
+  const answers = new Map(state.answers)
+  answers.delete(key)
+  return { ...state, answers, unreadable: new Map(state.unreadable).set(key, seq) }
+}
 
 export interface AnswerRequest {
   request_id: string
@@ -125,10 +164,14 @@ export interface InEffect {
   seq: number
   to: string | null
   delivery: Delivery
+  /** For an answer: whether the item changed after it; null where the reply does not say. */
+  itemChanged: boolean | null
+  /** The service cannot read what is in effect; `value` is null then. */
+  unreadable: boolean
 }
 
 export type Outcome =
-  | { kind: "saved"; login: string; at: string; seq: number; to: string | null; delivery: Delivery }
+  | { kind: "saved"; login: string; at: string; seq: number; to: string | null; delivery: Delivery; labels: string[] }
   | { kind: "refused"; reason: string }
   /** Something else is in effect by now; the state says what. */
   | { kind: "conflict"; reason: string; inEffect?: InEffect }
@@ -156,7 +199,8 @@ const UNKNOWN: Outcome = { kind: "unknown" }
 function inEffect(reply: Record<string, unknown>): InEffect | undefined {
   const seq = num(reply.seq)
   if (seq === null) return undefined
-  return { value: reply.value, login: str(reply.login), at: str(reply.at), seq, to: str(reply.to), delivery: delivery(reply.delivery) }
+  const known = { itemChanged: flag(reply.item_changed), unreadable: reply.unreadable === true }
+  return { value: reply.value, login: str(reply.login), at: str(reply.at), seq, to: str(reply.to), delivery: delivery(reply.delivery), ...known }
 }
 
 async function once(path: string, body: string, get: Get, unsure: boolean, onShut?: () => void): Promise<Outcome> {
@@ -173,7 +217,8 @@ async function once(path: string, body: string, get: Get, unsure: boolean, onShu
   const reply = raw(await response.json().catch(() => null))
   if (response.ok && reply.saved === true) {
     const [login, at, seq] = [str(reply.login), str(reply.at), num(reply.seq)]
-    return login && at && seq !== null ? { kind: "saved", login, at, seq, to: str(reply.to), delivery: delivery(reply.delivery) } : UNKNOWN
+    const labels = strings(raw(reply.value).labels)
+    return login && at && seq !== null ? { kind: "saved", login, at, seq, to: str(reply.to), delivery: delivery(reply.delivery), labels } : UNKNOWN
   }
   // After an unknown outcome only the service, which says `saved`, can tell that nothing was saved.
   // A login that is not admitted any more is told nothing about the earlier attempt.

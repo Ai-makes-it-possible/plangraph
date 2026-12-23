@@ -3,7 +3,7 @@ use serde_json::Value;
 use std::cell::Cell;
 use std::io::Read;
 use std::process::{Command, Output, Stdio};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub trait Github {
     fn pages(&mut self, endpoint: &str, field: Option<&str>) -> Result<Vec<Value>, String>;
@@ -42,6 +42,17 @@ thread_local!(static DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) }
 /// Bound every later `command` of this thread by one shared deadline.
 pub(crate) fn set_deadline(deadline: Instant) {
     DEADLINE.set(Some(deadline));
+}
+/// Run `call` under its own deadline, then restore the thread's earlier one.
+pub(crate) fn bounded<T>(limit: Duration, call: impl FnOnce() -> T) -> T {
+    let earlier = DEADLINE.replace(Some(Instant::now() + limit));
+    let out = call();
+    DEADLINE.set(earlier);
+    out
+}
+#[cfg(test)]
+pub(crate) fn deadline() -> Option<Instant> {
+    DEADLINE.get()
 }
 
 pub fn command(program: &str, args: &[&str]) -> Result<String, String> {
@@ -134,6 +145,16 @@ fn read_failed_log(command: &mut Command) -> Result<String, String> {
         return Err("failed step log unavailable".into());
     }
     String::from_utf8(output.stdout).map_err(|_| "non-UTF8 failed step log".into())
+}
+
+#[test]
+fn run_verb_past_the_deadline_sends_nothing() {
+    set_deadline(Instant::now());
+    let mut gh = Gh { repo: "o/r".into() };
+    assert_eq!(
+        gh.run_verb(1, "cancel").unwrap_err(),
+        "unknown outcome: gh time limit reached"
+    );
 }
 
 #[cfg(unix)]
@@ -242,10 +263,7 @@ impl Github for Gh {
             "cancel" => vec!["run", "cancel", &run, "--repo", &self.repo],
             _ => return Err("refused: unknown run verb".into()),
         };
-        let out = Command::new("gh")
-            .args(&args)
-            .output()
-            .map_err(|_| "unknown outcome: cannot execute gh".to_owned())?;
+        let out = self::run("gh", &args).map_err(|error| format!("unknown outcome: {error}"))?;
         if out.status.success() {
             return Ok(());
         }
