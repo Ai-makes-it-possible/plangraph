@@ -29,6 +29,10 @@ quick-xml = "0.38.4"
 pyo3 = { version = "0.27", default-features = false, features = ["auto-initialize"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
 getrandom = "0.3"
+# The land App's RS256 token: `ring` signs, both readers are already in the lock file.
+ring = "0.17"
+rustls-pki-types = "1"
+base64 = "0.22"
 gix = { version = "0.90", default-features = false, features = ["revision", "sha1"] }
 
 [target.'cfg(unix)'.dependencies]

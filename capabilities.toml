@@ -256,6 +256,12 @@ documentation = "docs/host-tools.md#rust-host-tools-disk-hygiene"
 ["pg-disk-hygiene host deletion release"]
 documentation = "docs/host-tools.md#host-deletion-release"
 
+["plangraph lane-cleanup delete-gate"]
+documentation = "docs/lane-lifetime.md#authority-rollout-prerequisite"
+
+["plangraph lane-cleanup --apply land App token"]
+documentation = "docs/lane-lifetime.md#the-land-app-token"
+
 ["pg-disk-hygiene hand-writer target cleanup"]
 documentation = "docs/pg-reap.md#hand-writer-target-hygiene"
 
