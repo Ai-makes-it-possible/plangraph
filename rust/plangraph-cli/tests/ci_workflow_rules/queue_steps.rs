@@ -1,6 +1,7 @@
-//! Replays of the steps that hand out the pool and keep a pool run to itself.
+//! Replays of the step that hands out the pool.
 use crate::bindings::git;
-use crate::{load, step_named, steps, workflow};
+use crate::toolchain::quoted;
+use crate::{step_named, steps, workflow};
 use pg_worker_core::executable_test_support::write_ready_script;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -9,17 +10,14 @@ use std::path::Path;
 use std::process::Command;
 
 const RESOLVE: &str = "Resolve the merge-queue runner jobs";
-const SELECT: &str = "Select test suites";
-const ISOLATION: &str = "Pool run isolation";
-const NAMESPACE: &str = "Set up Rust archive namespace";
 const PROGRAM: &str = env!("CARGO_BIN_EXE_plangraph");
 
-fn executable(dir: &Path, name: &str, text: &str) {
+pub(super) fn executable(dir: &Path, name: &str, text: &str) {
     write_ready_script(dir, name, &format!("#!/bin/sh\n{text}\n"));
 }
 
 /// Run one step script the way Actions does, with only the given environment; returns its standard output.
-fn replay(script: &str, cwd: &Path, env: &[(&str, &str)]) -> String {
+pub(super) fn replay(script: &str, cwd: &Path, env: &[(&str, &str)]) -> String {
     let out = Command::new("bash")
         .args(["-e", "-c", script])
         .current_dir(cwd)
@@ -31,18 +29,18 @@ fn replay(script: &str, cwd: &Path, env: &[(&str, &str)]) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
-fn script(job: &str, name: &str) -> String {
+pub(super) fn script(job: &str, name: &str) -> String {
     let wf = workflow();
     let step = step_named(&wf["jobs"][job], name).unwrap_or_else(|| panic!("{job}: {name}"));
     step["run"].as_str().unwrap().to_owned()
 }
 
-fn position(job: &Value, found: impl Fn(&Value) -> bool) -> usize {
+pub(super) fn position(job: &Value, found: impl Fn(&Value) -> bool) -> usize {
     steps(job).iter().position(|step| found(step)).unwrap()
 }
 
 /// The `NAME=value` lines a step appended to its environment or output file.
-fn assignments(file: &Path) -> BTreeMap<String, String> {
+pub(super) fn assignments(file: &Path) -> BTreeMap<String, String> {
     fs::read_to_string(file)
         .unwrap()
         .lines()
@@ -81,6 +79,8 @@ fn queue_hand_out_runs_before_any_checkout_code() {
             "GH_TOKEN": "${{ github.token }}",
             "CI_SELF_HOSTED": "${{ vars.CI_SELF_HOSTED }}",
             "CI_QUEUE_LINUX_POOL": "${{ vars.CI_QUEUE_LINUX_POOL }}",
+            "CI_QUEUE_RUST": "true",
+            "CI_QUEUE_RUST_SPIKE": "true",
         })
     );
     assert_eq!(
@@ -127,37 +127,6 @@ fn candidate(repo: &Path) -> [String; 3] {
     [base, change, git(repo, &["rev-parse", "HEAD"])]
 }
 
-/// The premise of the hand-out: a merge-group run starts every pool job, whatever it changed.
-#[test]
-fn queue_merge_group_selection_starts_every_pool_job() {
-    let temp = tempfile::tempdir().unwrap();
-    let dir = temp.path();
-    let repo = dir.join("repo");
-    let [base, _, head] = candidate(&repo);
-    // `cargo run ... -- ARGS` runs the program of this build.
-    executable(
-        dir,
-        "cargo",
-        &format!(r#"while [ "$1" != -- ]; do shift; done; shift; exec '{PROGRAM}' "$@""#),
-    );
-    let output = dir.join("output");
-    replay(
-        &script("select", SELECT).replace("${{ github.event_name }}", "merge_group"),
-        &repo,
-        &[
-            ("PATH", &format!("{}:/usr/bin:/bin", dir.display())),
-            ("GITHUB_OUTPUT", output.to_str().unwrap()),
-            ("BASE_SHA", &base),
-            ("HEAD_SHA", &head),
-            ("REUSE_FULL", "false"),
-        ],
-    );
-    let selected = assignments(&output);
-    assert_eq!(selected["rust"], "true");
-    assert_eq!(selected["rust-spike"], "true");
-    assert!(!selected.contains_key("affected"), "{selected:?}");
-}
-
 const HOSTED: &str = "label=ubuntu-24.04\njobs=\n";
 
 /// The base program answers with `program`; returns the two outputs the step wrote.
@@ -172,6 +141,15 @@ fn hand_out(program: Option<&str>) -> String {
         ("GITHUB_OUTPUT", output.to_str().unwrap()),
         ("GITHUB_EVENT_PATH", event.to_str().unwrap()),
     ];
+    // The step's constants; its expressions are the event's and the repository's.
+    let wf = workflow();
+    let step = step_named(&wf["jobs"]["select"], RESOLVE).unwrap();
+    for (name, value) in step["env"].as_object().unwrap() {
+        let value = value.as_str().unwrap();
+        if !value.starts_with("${{") {
+            env.push((name, value));
+        }
+    }
     if let Some(program) = program {
         executable(dir, "plangraph", program);
         env.push(("CI_BASE_POLICY", base.to_str().unwrap()));
@@ -205,6 +183,17 @@ echo 'plangraph-queue-linux rust rust-test-1'"#;
     ] {
         assert_eq!(hand_out(Some(bad)), HOSTED, "{bad}");
     }
+}
+
+/// A base program that still reads what the selection chose gets the constants of a full run.
+#[test]
+fn queue_base_that_reads_the_selection_admits_as_well() {
+    let reading = r#"[ "$CI_QUEUE_RUST $CI_QUEUE_RUST_SPIKE" = "true true" ] || { echo ubuntu-24.04; exit 0; }
+echo 'plangraph-queue-linux rust rust-spike'"#;
+    assert_eq!(
+        hand_out(Some(reading)),
+        "label=plangraph-queue-linux\njobs=rust rust-spike\n"
+    );
 }
 
 /// In the merge run that brings in the new subcommand, the base program knows only `select-pool`.
@@ -257,10 +246,8 @@ fn real_hand_out(first_online: bool, stated_runs: u64, jobs: Value) -> String {
         ("actions/runs/9/jobs?filter=latest&per_page=100", "jobs"),
     ]
     .map(|(path, name)| {
-        format!(
-            "'repos/fixture/project/{path}') cat '{}/{name}.json' ;;",
-            dir.display()
-        )
+        let body = quoted(&dir.join(format!("{name}.json")));
+        format!("'repos/fixture/project/{path}') cat {body} ;;")
     });
     executable(
         dir,
@@ -319,185 +306,4 @@ fn queue_real_hand_out_uses_the_idle_runner_beside_an_offline_busy_one() {
         real_hand_out(false, 2, held),
         "label=plangraph-queue-test\njobs=rust\n"
     );
-}
-
-/// A pool run builds, fetches and installs inside its own folder under RUNNER_TEMP.
-#[test]
-fn queue_pool_runs_keep_cargo_and_python_state_to_the_run() {
-    let wf = workflow();
-    let mut scripts = vec![];
-    for id in ["rust", "rust-test", "rust-spike"] {
-        let job = &wf["jobs"][id];
-        let step = step_named(job, ISOLATION).unwrap_or_else(|| panic!("{id}"));
-        assert_eq!(
-            step["if"],
-            "github.event_name == 'merge_group' && env.CI_SELF_HOSTED_RUN == '1'"
-        );
-        scripts.push(step["run"].as_str().unwrap().to_owned());
-        let at = position(job, |step| step["name"] == ISOLATION);
-        // Only the checkout, the system packages and the toolchain come first.
-        for earlier in &steps(job)[..at] {
-            let uses = earlier["uses"].as_str().unwrap_or_default();
-            assert!(
-                uses.starts_with("actions/checkout@")
-                    || uses == "./.github/actions/setup-rust"
-                    || earlier["name"] == "Install protobuf compiler"
-                    || earlier["name"] == "Hosted cargo build settings"
-                    || earlier["name"] == "Self-hosted cargo build settings",
-                "{id}: {earlier}"
-            );
-        }
-        for step in steps(job) {
-            if step["uses"]
-                .as_str()
-                .is_some_and(|uses| uses.contains("cache"))
-            {
-                // The pool test must be a term the whole condition requires, not one branch of it.
-                let condition = step["if"].as_str().unwrap_or_default();
-                let bare = condition.trim_start_matches("${{").trim_end_matches("}}");
-                assert!(
-                    !bare.contains("||")
-                        && bare
-                            .split("&&")
-                            .any(|term| term.trim() == "env.CI_SELF_HOSTED_RUN != '1'"),
-                    "{id}: {step}"
-                );
-            }
-        }
-    }
-    assert!(scripts.windows(2).all(|pair| pair[0] == pair[1]));
-
-    let temp = tempfile::tempdir().unwrap();
-    let written = |name: &str| {
-        let env = temp.path().join(name);
-        replay(
-            &scripts[0],
-            temp.path(),
-            &[
-                ("PATH", "/usr/bin:/bin"),
-                ("RUNNER_TEMP", temp.path().to_str().unwrap()),
-                ("GITHUB_ENV", env.to_str().unwrap()),
-            ],
-        );
-        assignments(&env)
-    };
-    let (first, second) = (written("first"), written("second"));
-    for name in ["CARGO_HOME", "PIP_CACHE_DIR", "PYTHONUSERBASE"] {
-        let folder = Path::new(&first[name]);
-        assert!(folder.starts_with(temp.path()), "{name}");
-        assert_ne!(first[name], second[name], "{name}");
-    }
-    assert_eq!(first["RUSTC_WRAPPER"], "");
-    assert_eq!(first["CARGO_INCREMENTAL"], "0");
-
-    let nextest = load(".github/actions/setup-nextest/action.yml");
-    let caches: Vec<_> = steps(&nextest["runs"])
-        .into_iter()
-        .filter(|step| {
-            step["uses"]
-                .as_str()
-                .is_some_and(|uses| uses.starts_with("actions/cache"))
-        })
-        .collect();
-    assert_eq!(caches.len(), 1);
-    assert_eq!(
-        caches[0]["if"],
-        "github.event_name != 'merge_group' || env.CI_SELF_HOSTED_RUN != '1'"
-    );
-}
-
-/// The archive is built in `rust` and run by shards that may be on another computer: `env!("CARGO")` must
-/// name the same file in both.
-#[test]
-fn queue_archive_namespace_gives_the_toolchain_one_path() {
-    for (job, users) in [
-        ("rust", &["cargo nextest archive"][..]),
-        (
-            "rust-test",
-            &[
-                "Extract Rust test archive",
-                "cargo nextest run",
-                "Native writer lifecycle (Python 3.14)",
-            ][..],
-        ),
-    ] {
-        let temp = tempfile::tempdir().unwrap();
-        let dir = temp.path();
-        executable(dir, "bwrap", r#"printf '%s\n' "$@""#);
-        // Only the namespace may run cargo; the fake one above starts nothing.
-        executable(dir, "cargo", "exit 9");
-        let sysroot = dir.join("toolchains/pinned");
-        fs::create_dir_all(sysroot.join("bin")).unwrap();
-        executable(dir, "rustc", &format!("echo {}", sysroot.display()));
-        fs::create_dir(dir.join(".config")).unwrap();
-        fs::write(dir.join(".config/nextest.toml"), "").unwrap();
-        let env_file = dir.join("env");
-        let path = format!("{}:/usr/bin:/bin", dir.display());
-        let base = [
-            ("PATH", path.as_str()),
-            ("CI_SELF_HOSTED_RUN", "1"),
-            ("RUNNER_TEMP", dir.to_str().unwrap()),
-            ("RUST_SHARD_DIR", dir.to_str().unwrap()),
-            ("RUST_PACKAGES", ""),
-            ("GITHUB_ENV", env_file.to_str().unwrap()),
-            ("GITHUB_WORKSPACE", dir.to_str().unwrap()),
-        ];
-        replay(&script(job, NAMESPACE), dir, &base);
-        let exported = assignments(&env_file);
-        let mut env = base.to_vec();
-        env.extend(exported.iter().map(|(k, v)| (k.as_str(), v.as_str())));
-        let mount = format!(
-            "--ro-bind\n{}\n/.plangraph-ci/toolchain\n--setenv\nPATH\n/.plangraph-ci/toolchain/bin:{path}\n",
-            sysroot.display()
-        );
-        for name in users {
-            let script = script(job, name).replace("${{ matrix.shard }}", "1");
-            let args = replay(&script, dir, &env);
-            assert!(args.contains(&mount), "{job} {name}: {args}");
-            assert!(args.contains("\ncargo\nnextest\n"), "{job} {name}: {args}");
-        }
-    }
-}
-
-/// The canary is where a runner earns its label, so it refuses one that could not run a pool job.
-#[test]
-fn queue_canary_refuses_a_runner_without_the_archive_prerequisites() {
-    let support = load(".github/workflows/ci-queue-support.yml");
-    let script = steps(&support["jobs"]["runner-canary"])[0]["run"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    let admits = |os: &str, uid: u32, bwrap: Option<i32>, glibc: &str, pythons: &[&str]| {
-        let temp = tempfile::tempdir().unwrap();
-        let dir = temp.path();
-        executable(dir, "id", &format!("echo {uid}"));
-        executable(dir, "getconf", &format!("echo '{glibc}'"));
-        if let Some(status) = bwrap {
-            executable(dir, "bwrap", &format!("exit {status}"));
-        }
-        for python in pythons {
-            let installed = dir.join("Python").join(python);
-            fs::create_dir_all(&installed).unwrap();
-            fs::write(installed.join("x64.complete"), "").unwrap();
-        }
-        Command::new("/bin/bash")
-            .args(["-e", "-c", &script])
-            .env_clear()
-            .env("PATH", dir)
-            .env("RUNNER_OS", os)
-            .env("RUNNER_TOOL_CACHE", dir)
-            .status()
-            .unwrap()
-            .success()
-    };
-    let both = &["3.12.9", "3.14.2"][..];
-    assert!(admits("Linux", 1000, Some(0), "glibc 2.39", both));
-    assert!(!admits("macOS", 1000, Some(0), "glibc 2.39", both));
-    assert!(!admits("Linux", 0, Some(0), "glibc 2.39", both));
-    assert!(!admits("Linux", 1000, None, "glibc 2.39", both));
-    assert!(!admits("Linux", 1000, Some(1), "glibc 2.39", both));
-    assert!(!admits("Linux", 1000, Some(0), "glibc 2.35", both));
-    for one in both {
-        assert!(!admits("Linux", 1000, Some(0), "glibc 2.39", &[one]));
-    }
 }

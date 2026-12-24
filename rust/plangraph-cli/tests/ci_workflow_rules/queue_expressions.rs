@@ -9,7 +9,7 @@ pub(super) enum Value {
 }
 
 impl Value {
-    fn truthy(&self) -> bool {
+    pub(super) fn truthy(&self) -> bool {
         match self {
             Value::Text(text) => !text.is_empty(),
             Value::Flag(flag) => *flag,
@@ -120,15 +120,19 @@ impl Parser<'_> {
         if !self.take("(") {
             return self.lookup(&token);
         }
-        let mut arguments = vec![self.or()];
-        while self.take(",") {
+        let mut arguments = vec![];
+        if !self.take(")") {
             arguments.push(self.or());
+            while self.take(",") {
+                arguments.push(self.or());
+            }
+            assert!(self.take(")"), "unclosed call of {token}");
         }
-        assert!(self.take(")"), "unclosed call of {token}");
         if self.skipped > 0 {
             return Value::Flag(false);
         }
         match (token.as_str(), arguments.as_slice()) {
+            ("success", []) => Value::Flag(true),
             ("contains", [all, part]) => Value::Flag(all.text().contains(&part.text())),
             ("startsWith", [all, start]) => Value::Flag(all.text().starts_with(&start.text())),
             ("format", [Value::Text(form), Value::Text(value)]) => {

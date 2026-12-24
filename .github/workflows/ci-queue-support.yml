@@ -46,7 +46,7 @@ jobs:
           printf 'runner-label=%s\n' "$label" >> "$GITHUB_OUTPUT"
 
   runner-canary:
-    name: Queue Linux runner canary
+    name: Queue Linux runner canary (prerequisites 2)
     needs: resolve-canary
     if: needs.resolve-canary.result == 'success' && needs.resolve-canary.outputs.runner-label != ''
     runs-on: ${{ needs.resolve-canary.outputs.runner-label }}

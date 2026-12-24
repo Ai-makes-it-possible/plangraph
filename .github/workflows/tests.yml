@@ -174,6 +174,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CI_SELF_HOSTED: ${{ vars.CI_SELF_HOSTED }}
           CI_QUEUE_LINUX_POOL: ${{ vars.CI_QUEUE_LINUX_POOL }}
+          # A merge-group run selects with --full, so both suites are always selected. A base program that still
+          # reads these admits as one that does not; they can go when no base reads them.
+          CI_QUEUE_RUST: 'true'
+          CI_QUEUE_RUST_SPIKE: 'true'
         run: |
           answer=
           if [ -n "${CI_BASE_POLICY:-}" ]; then

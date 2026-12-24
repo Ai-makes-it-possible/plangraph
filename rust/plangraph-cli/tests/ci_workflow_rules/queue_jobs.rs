@@ -6,6 +6,9 @@ use std::collections::BTreeMap;
 #[path = "queue_expressions.rs"]
 mod expressions;
 #[cfg(target_os = "linux")]
+#[path = "queue_pool_runs.rs"]
+mod pool_runs;
+#[cfg(target_os = "linux")]
 #[path = "queue_steps.rs"]
 mod steps;
 
@@ -119,6 +122,16 @@ impl Run {
     }
 }
 
+/// Every job of the hand-out runs on exactly the label it was given.
+fn assert_all_on_the_pool(run: &Run) {
+    let places = run.places();
+    let jobs: Vec<_> = places.iter().map(|(job, _)| job.as_str()).collect();
+    assert_eq!(jobs, ALL.split(' ').collect::<Vec<_>>());
+    for (job, runner) in places {
+        assert_eq!(runner, Value::Text(POOL.into()), "{job}");
+    }
+}
+
 #[test]
 fn queue_pool_labels_are_reachable_only_from_a_merge_group() {
     for variable in [
@@ -141,7 +154,7 @@ fn queue_pool_labels_are_reachable_only_from_a_merge_group() {
             assert!(run.on_pool().is_empty(), "{event} {head} {variable}");
         }
     }
-    assert_eq!(Run::queued().on_pool(), ALL.split(' ').collect::<Vec<_>>());
+    assert_all_on_the_pool(&Run::queued());
 }
 
 /// Other events keep the runners they had: the legacy labels for trusted code, hosted for a fork.
@@ -220,7 +233,7 @@ fn queue_placement_works_with_the_legacy_labels_cleared() {
         variable: "",
         ..Run::queued()
     };
-    assert_eq!(queued.on_pool(), ALL.split(' ').collect::<Vec<_>>());
+    assert_all_on_the_pool(&queued);
 }
 
 /// A repeat of failed jobs reuses the first attempt's outputs, so the expression itself asks for the attempt.

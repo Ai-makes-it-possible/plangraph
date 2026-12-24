@@ -231,6 +231,11 @@ fn self_hosted_rust_jobs_use_local_target_and_skip_cache() {
 
 const PLACEMENT: &str = "pg-placement-rules";
 
+/// `path` as one word of a shell script.
+pub(super) fn quoted(path: &std::path::Path) -> String {
+    format!("'{}'", path.display().to_string().replace('\'', "'\\''"))
+}
+
 /// The shared job, the fallback build, the staging and the action's check handle one set of binaries, and the
 /// placement helper lands where the Python fixture looks before it starts its own build.
 #[cfg(target_os = "linux")]
@@ -260,12 +265,13 @@ fn the_fleet_helper_hands_every_built_binary_to_its_users() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let ran = dir.join("helper-ran");
-    // The stubs name their source, so a swapped one is seen.
-    let stub = |source: &str| format!("#!/bin/sh\necho {source} >> '{}'\n", ran.display());
+    // The stubs name their source and their binary, so a swapped one is seen.
+    let marker = quoted(&ran);
+    let stub = |source: &str, name: &str| format!("#!/bin/sh\necho {source}:{name} >> {marker}\n");
     let build = |release: &std::path::Path, source: &str| {
         std::fs::create_dir_all(release).unwrap();
         for name in &built {
-            write_ready_script(release, name, &stub(source));
+            write_ready_script(release, name, &stub(source, name));
         }
         std::fs::write(release.join("libpg_spawnd.so"), "routing library").unwrap();
     };
@@ -327,7 +333,8 @@ fn the_fleet_helper_hands_every_built_binary_to_its_users() {
             let exposed = target.join("debug").join(PLACEMENT);
             let written = |path: &std::path::Path| path.metadata().unwrap().modified().unwrap();
             assert!(written(&exposed) >= written(&source), "{exposed:?}");
-            assert_eq!(std::fs::read_to_string(&exposed).unwrap(), stub(from));
+            let held = std::fs::read_to_string(&exposed).unwrap();
+            assert_eq!(held, stub(from, PLACEMENT));
             assert!(Command::new(&exposed).status().unwrap().success());
             std::fs::remove_file(exposed).unwrap();
         }
@@ -347,7 +354,8 @@ fn the_fleet_helper_hands_every_built_binary_to_its_users() {
     let bin = dir.join("bin");
     std::fs::create_dir(&bin).unwrap();
     let cargo = dir.join("cargo-ran");
-    let log = format!("#!/bin/sh\necho \"$@\" >> '{}'\nexit 9\n", cargo.display());
+    let log = quoted(&cargo);
+    let log = format!("#!/bin/sh\necho \"$@\" >> {log}\nexit 9\n");
     write_ready_script(&bin, "cargo", &log);
     // Publishing a fixture runs it once.
     std::fs::remove_file(&cargo).unwrap();
@@ -359,12 +367,16 @@ fn the_fleet_helper_hands_every_built_binary_to_its_users() {
         .unwrap()
         .to_owned();
     let path = std::iter::once(bin).chain(std::env::split_paths(&inherited));
+    // A CI run selects and reorders tests through these; the probe runs the one it names.
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("PYTEST_") {
+            python.env_remove(name);
+        }
+    }
     let out = python
         .current_dir(root())
         .env("PATH", std::env::join_paths(path).unwrap())
         .env("CARGO_TARGET_DIR", &configured)
-        .env_remove("PYTEST_ADDOPTS")
-        .env_remove("PYTEST_SHARD")
         .args(["-m", "pytest", "-q", "-p", "no:cacheprovider", "--basetemp"])
         .arg(dir.join("pytest"))
         .args([
@@ -374,11 +386,9 @@ fn the_fleet_helper_hands_every_built_binary_to_its_users() {
         ])
         .output()
         .unwrap();
-    // The stub answers no request, so only what ran counts here, not the verdict of that test.
-    assert_eq!(
-        std::fs::read_to_string(&ran).unwrap_or_default(),
-        "local\n",
-        "{out:?}"
-    );
+    // The stub answers no request, so that test fails; an interrupted or empty run ends with another status.
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let called = std::fs::read_to_string(&ran).unwrap_or_default();
+    assert_eq!(called, format!("local:{PLACEMENT}\n"), "{out:?}");
     assert!(!cargo.exists(), "{out:?}");
 }

@@ -236,6 +236,22 @@ fn queue_refresh_reads_the_system_of_a_registration_without_default_labels() {
     }
 }
 
+/// A green run from before a check was added renews no place. The workflow states the version the verifier reads.
+#[test]
+fn queue_refresh_accepts_only_the_present_canary_version() {
+    let workflow = include_str!("../../../../.github/workflows/ci-queue-support.yml");
+    let stated = format!("    name: {CANARY_JOB}");
+    assert!(workflow.lines().any(|line| line == stated), "{stated}");
+    let labels = canary_labels(&json!({"first": LABEL}).to_string()).unwrap();
+    for (name, accepted) in [("Queue Linux runner canary", false), (CANARY_JOB, true)] {
+        let mut api = forge();
+        api.jobs[0]["name"] = json!(name);
+        let observed = refresh(&mut api, 42, POOL, &labels, &[11], || 100);
+        assert_eq!(observed.is_ok(), accepted, "{name}");
+        assert_eq!(api.reads.contains_key(POOL_VARIABLE), accepted, "{name}");
+    }
+}
+
 /// Multi-label, wrong event, and incorrect runner readbacks never confer qualification.
 #[test]
 fn queue_refresh_rejects_untrusted_canary_readback() {
