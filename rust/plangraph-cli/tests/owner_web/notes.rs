@@ -159,8 +159,12 @@ fn the_commands_of_answers_list_an_open_request_apart_and_no_reminder() {
     let (code, said) = command(&web, &["answers", "--take", &seq.to_string()]);
     assert_eq!(code, 0, "{said}");
     assert!(said.contains("What does it cost?"), "{said}");
-    assert_eq!(web.keeper().acks, 1, "--take acknowledges the request");
-    // The stub only counts an acknowledgement; the keeper then says the row is confirmed.
+    assert_eq!(
+        web.keeper().acks,
+        [json!(seq)],
+        "--take acknowledges the request"
+    );
+    // The stub only notes an acknowledgement; the keeper then says the row is confirmed.
     web.keeper().rows.last_mut().unwrap()["delivery"] = json!("confirmed");
     assert_eq!(listed(&web, &[]), none);
     assert_eq!(command(&web, &["answers"]), (0, String::new()));
