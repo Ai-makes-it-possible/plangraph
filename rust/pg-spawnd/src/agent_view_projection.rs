@@ -256,6 +256,12 @@ pub(super) fn project_view(data: &Value) -> Value {
             view["last_contact_at"] =
                 json!(entry["last_contact_at"].as_str().filter(|s| valid_stamp(s)));
             view["resources"] = entry["resources"].clone();
+            // The drive, as `D:`, that limits the disk of a Linux inside Windows.
+            if let Some(drive) = entry["limited_by_drive"].as_str() {
+                if matches!(drive.as_bytes(), [b'A'..=b'Z', b':']) {
+                    view["limited_by_drive"] = json!(drive);
+                }
+            }
             view
         })
         .collect();
