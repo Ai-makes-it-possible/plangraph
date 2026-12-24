@@ -68,6 +68,10 @@ pub(super) trait Body: Serialize + DeserializeOwned + PartialEq {
     const KIND: &'static str;
     /// Answers chain per item key; the order has one chain under the empty key.
     const KEYED: bool;
+    /// What tells one chain of rows from another: the key, for a test row also who wrote it.
+    fn chain(key: &str, _login: &str) -> String {
+        key.into()
+    }
     /// `v`, `kind` and `source`.
     fn header(&self) -> (u8, &str, &str);
     fn replaces(&self) -> i64;
@@ -292,10 +296,11 @@ impl<B: Body> Chains<B> {
     /// A row takes effect only when it replaces the row in effect before it, so a late or
     /// second write changes nothing.
     fn take(&mut self, row: Row<B>, took: &mut impl FnMut(&Row<B>)) {
-        if row.body.replaces() == self.head(&row.key) {
+        let chain = B::chain(&row.key, row.body.saved_by().0);
+        if row.body.replaces() == self.head(&chain) {
             took(&row);
-            self.hidden.remove(&row.key);
-            self.rows.insert(row.key.clone(), row);
+            self.hidden.remove(&chain);
+            self.rows.insert(chain, row);
         }
     }
 
@@ -303,13 +308,14 @@ impl<B: Body> Chains<B> {
     fn cannot_read(&mut self, row: &Value, seq: i64) {
         let key = row["key"].as_str().unwrap_or_default();
         self.unreadable.push(json!({"seq": seq, "key": key}));
-        let chain = if B::KEYED { key } else { "" };
+        let login = row["body"]["login"].as_str().unwrap_or_default();
+        let chain = B::chain(if B::KEYED { key } else { "" }, login);
         let replaced = row["body"]["replaces"].as_i64();
-        if (B::KEYED && chain.is_empty()) || replaced.is_some_and(|old| old != self.head(chain)) {
+        if (B::KEYED && key.is_empty()) || replaced.is_some_and(|old| old != self.head(&chain)) {
             return;
         }
-        self.rows.remove(chain);
-        self.hidden.insert(chain.into(), seq);
+        self.rows.remove(&chain);
+        self.hidden.insert(chain, seq);
     }
 }
 

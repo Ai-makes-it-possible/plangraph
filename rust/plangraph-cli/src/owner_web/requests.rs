@@ -207,9 +207,10 @@ impl Session<'_> {
         let filter = B::KEYED.then_some(key);
         let mut chains = in_effect::<B>(self.keeper, filter, Some(self.deadline))?;
         note_unreadable(&chains.unreadable);
+        let chain = B::chain(key, self.login);
         Ok(Head {
-            seq: chains.head(key),
-            row: chains.rows.remove(key),
+            seq: chains.head(&chain),
+            row: chains.rows.remove(&chain),
         })
     }
 

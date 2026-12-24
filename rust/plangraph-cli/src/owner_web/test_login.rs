@@ -36,6 +36,10 @@ impl Body for TestBody {
     const TRACE: &'static str = "owner-test";
     const KIND: &'static str = "test";
     const KEYED: bool = true;
+    /// Another login that is set for the same item starts its own chain and sees none of this one.
+    fn chain(key: &str, login: &str) -> String {
+        format!("{key}\n{login}")
+    }
     fn header(&self) -> (u8, &str, &str) {
         (self.v, &self.kind, &self.source)
     }
@@ -63,8 +67,9 @@ impl Session<'_> {
     pub(super) fn test_state(&self, key: &str) -> Result<Reply, Reply> {
         let chains = in_effect::<TestBody>(self.keeper, Some(key), Some(self.deadline))?;
         note_unreadable(&chains.unreadable);
+        let chain = TestBody::chain(key, self.login);
         let mut answers = Map::new();
-        if let Some(row) = chains.rows.get(key) {
+        if let Some(row) = chains.rows.get(&chain) {
             let changed = self.items(self.deadline)?.get(key) != row.body.asked().as_ref();
             let mut answer = row.body.value();
             answer["login"] = json!(row.body.login);
@@ -78,7 +83,7 @@ impl Session<'_> {
         let order = json!({"order": [], "login": null, "at": null, "seq": 0});
         let mut state = json!({"can_write": true, "login": self.login, "answers": answers,
             "order": order, "can_undo": false, "test_key": key});
-        if let Some(seq) = chains.hidden.get(key) {
+        if let Some(seq) = chains.hidden.get(&chain) {
             state["unreadable"] = json!([{"key": key, "seq": seq}]);
         }
         Ok(Reply(200, state))
@@ -92,19 +97,20 @@ impl Session<'_> {
         if request.key != key {
             return Err(refuse(422, ONE_ITEM));
         }
+        // Before a repeat too. Moved, the name stands for another item than the one that is set.
+        let (item, found, epoch) = self.named(key)?;
+        if found != key {
+            return Err(refuse(422, ONE_ITEM));
+        }
         let same = |row: &Row<TestBody>| {
             Ok(row.key == key
+                && row.body.login == self.login
                 && row.body.options == request.options
                 && row.body.words == request.text
                 && row.body.replaces == request.replaces)
         };
         if let Some(reply) = self.repeat(&id, &same).map_err(shown_to_nobody)? {
             return Ok(shown_to_nobody(reply));
-        }
-        let (item, found, epoch) = self.named(key)?;
-        // Moved, the name stands for another item than the one that is set.
-        if found != key {
-            return Err(refuse(422, ONE_ITEM));
         }
         let write = Write {
             key,

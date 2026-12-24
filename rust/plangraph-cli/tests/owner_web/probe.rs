@@ -18,9 +18,13 @@ fn web() -> Web {
 
 /// One more service on the same keeper with these lines in its configuration.
 fn service(web: &Web, extra: &str) -> Result<PathBuf, String> {
+    service_at(web, extra, "probe")
+}
+
+fn service_at(web: &Web, extra: &str, name: &str) -> Result<PathBuf, String> {
     let dir = web.dir.path();
-    let socket = dir.join("probe.sock");
-    let file = dir.join("probe.toml");
+    let socket = dir.join(format!("{name}.sock"));
+    let file = dir.join(format!("{name}.toml"));
     let text = config_text(dir, web.url(), &socket, "[\"demo\", \"tools\"]");
     std::fs::write(&file, format!("{extra}{text}")).unwrap();
     let config = Config::load(&file, dir)?;
@@ -245,6 +249,51 @@ fn the_same_request_id_as_the_owners_stands_apart() {
     let (status, saved) = call(&socket, &save(1, "demo:TRY", "a", 0));
     assert_eq!((status, &saved["login"]), (200, &json!(PROBE)), "{saved}");
     assert_eq!(web.keeper().rows.len(), 2);
+}
+
+#[test]
+fn another_test_login_sees_nothing_of_the_one_before_it() {
+    let web = web();
+    let socket = service(&web, SET).unwrap();
+    assert_eq!(call(&socket, &save(1, "demo:TRY", "a", 0)).0, 200);
+    let set = "test_login = \"trial\"\ntest_key = \"demo:TRY\"\n";
+    let next = service_at(&web, set, "trial").unwrap();
+    let as_trial = |request: Request| request.with("Remote-User", "trial");
+
+    let (status, state) = call(&next, &as_trial(Request::get("/next/api/state")));
+    assert_eq!((status, &state["answers"]), (200, &json!({})), "{state}");
+    // Neither a save that names the other's row nor its repeated request shows that row.
+    for request in [save(2, "demo:TRY", "b", 1), save(1, "demo:TRY", "a", 0)] {
+        let (status, body) = call(&next, &as_trial(request));
+        assert_eq!(status, 409, "{body}");
+        assert!(!body.to_string().contains(PROBE), "{body}");
+        assert!(body["at"].is_null(), "{body}");
+    }
+    assert_eq!(web.keeper().rows.len(), 1);
+
+    let (status, saved) = call(&next, &as_trial(save(3, "demo:TRY", "b", 0)));
+    assert_eq!((status, &saved["login"]), (200, &json!("trial")), "{saved}");
+    let (_, state) = call(&next, &as_trial(Request::get("/next/api/state")));
+    assert_eq!(state["answers"]["demo:TRY"]["login"], "trial", "{state}");
+    let tested = printed(&command(&web, &["answers", "--test", "--json"]));
+    let logins: Vec<&Value> = tested["answers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| &row["login"])
+        .collect();
+    assert_eq!(logins, [PROBE, "trial"], "{tested}");
+}
+
+#[test]
+fn a_repeated_request_for_a_test_item_that_has_moved_is_refused() {
+    let web = web();
+    let socket = service(&web, SET).unwrap();
+    assert_eq!(call(&socket, &save(1, "demo:TRY", "a", 0)).0, 200);
+    web.keeper().rename("demo:TRY", "demo:ASK2");
+    let (status, body) = call(&socket, &save(1, "demo:TRY", "a", 0));
+    assert_eq!(status, 422, "{body}");
+    assert_eq!(web.keeper().rows.len(), 1);
 }
 
 #[test]
