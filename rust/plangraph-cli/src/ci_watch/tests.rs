@@ -364,6 +364,27 @@ fn paginated_gh_json_supports_older_gh_without_slurp() {
 }
 
 #[test]
+fn an_inventory_holding_fewer_rows_than_it_states_is_an_error() {
+    let page =
+        |total: u64, id: u64| format!("{{\"total_count\":{total},\"jobs\":[{{\"id\":{id}}}]}}");
+    let both = format!("{}\n{}", page(2, 1), page(2, 2));
+    assert_eq!(github::parse_inventory(&both, "jobs").unwrap().len(), 2);
+    let empty = "{\"total_count\":0,\"jobs\":[]}";
+    assert!(github::parse_inventory(empty, "jobs").unwrap().is_empty());
+    for short in [
+        page(2, 1),
+        // A row repeated across pages hides another one.
+        format!("{}\n{}", page(2, 1), page(2, 1)),
+        format!("{}\n{}", page(2, 1), page(3, 2)),
+        "{\"jobs\":[]}".to_owned(),
+        "{\"total_count\":1,\"jobs\":[{}]}".to_owned(),
+        String::new(),
+    ] {
+        assert!(github::parse_inventory(&short, "jobs").is_err(), "{short}");
+    }
+}
+
+#[test]
 fn outages_do_not_starve_other_local_tasks_and_pending_delivery_retries() {
     let temp = tempfile::tempdir().unwrap();
     let mut gh = Fixture::new();

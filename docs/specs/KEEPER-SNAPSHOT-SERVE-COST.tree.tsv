@@ -5,14 +5,30 @@ rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache.rs	wr
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache/cache.rs	write	yes	E1 E2 E4 B1 B2 B4	new, one capture per head, immutable artifacts and prepared publication
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache/views.rs	write	yes	E3 B3	new, parked S2a validation and bounded S1 derived views
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache/timing.rs	write	yes	E5 B5	new, per-call timing and body cost metrics
-rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests.rs	write	yes	E1 B1 X6	changed, declare snapshot_cache with #[path = "daemon_tests/snapshot_cache.rs"] and make interpreter selection caller-aware
-rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests/snapshot_cache.rs	write	yes	E1 E2 E3 E4 E5 E6 B1 B2 B3 B4 B5 B6 X1 X2 X3 X4 X5 X6 X7 X8	new, X1 new keeper_snapshot_cache_coalesces_one_head; X2 new keeper_snapshot_cache_advances_on_committed_head; X3 new keeper_snapshot_cache_serves_s1_projections; X4 new keeper_snapshot_cache_checks_permissions_on_hits; X5 new keeper_snapshot_cache_retries_failed_generations; X6 new keeper_snapshot_cache_keeps_file_lifecycle; X7 new keeper_snapshot_cache_reports_per_call_cost; X8 new keeper_snapshot_cache_keeps_idle_consumers_coherent
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests.rs	write	yes	B1 X6	changed, keep caller-aware interpreter tests and remove library snapshot fixture
 docs/keeper-operations.md	write	yes	E1 E5 E6 B1 B5 B6	changed, installed cache behavior, timing fields and idle-head evidence
 docs/keeper-snapshot-staleness.md	write	yes	E1 E2 E4 E6 B1 B2 B4 B6	changed, head freshness and per-consumer idle-head semantics
 docs/contract/keeper-contract-v1.md	write	yes	E2 E4 E6 B2 B4 B6	changed, HTTP body and signed file lifecycle
 docs/contract/keeper-contract-v1-routes.md	write	yes	E3 B3	changed, HTTP snapshot query and validation contract
 docs/contract/keeper-contract-v1.json	write	yes	E3 B3	changed, snapshot selector fields and filtered response shape
 changelog.d/KEEPER-SNAPSHOT-SERVE-COST.md	write	yes	E1 E2 E3 E4 E5 E6	new, signed snapshot service changelog
+rust/plangraph-cli/src/keeper_policy.rs	write	yes	E1 E2 E3 E4 E5 E6 B1 B2 B3 B4 B5 B6 X1 X2 X3 X4 X5 X6 X7 X8	changed, native bridge or daemon integration coverage
+rust/plangraph-cli/src/keeper_policy/refresh_preview.rs	write	yes	E1 E2 E3 E4 E5 E6 B1 B2 B3 B4 B5 B6 X1 X2 X3 X4 X5 X6 X7 X8	changed, native bridge or daemon integration coverage
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/batch.rs	write	yes	E1 E2 B1 B2	changed, preserve typed interpreter failures
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache/bridge.rs	write	yes	E1 E2 E3 E4 E5 E6 B1 B2 B3 B4 B5 B6 X1 X2 X3 X4 X5 X6 X7 X8	changed, native bridge or daemon integration coverage
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache/projection.rs	write	yes	E1 E2 E3 E4 E5 E6 B1 B2 B3 B4 B5 B6 X1 X2 X3 X4 X5 X6 X7 X8	changed, native bridge or daemon integration coverage
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests/messages_wait.rs	write	yes	E1 E2 E3 E4 E5 E6 B1 B2 B3 B4 B5 B6 X1 X2 X3 X4 X5 X6 X7 X8	changed, native bridge or daemon integration coverage
+rust/plangraph-cli/tests/keeper_snapshot_cache/mod.rs	write	yes	E1 E2 E3 E4 E5 E6 B1 B2 B3 B4 B5 B6 X1 X2 X3 X4 X5 X6 X7 X8	changed, native bridge or daemon integration coverage
+rust/plangraph-cli/tests/keeper_snapshot_cache/fixture.rs	write	yes	E1 E2 E3 E4 E5 E6 B1 B2 B3 B4 B5 B6 X1 X2 X3 X4 X5 X6 X7 X8	changed, native bridge or daemon integration coverage
+rust/plangraph-cli/tests/keeper_snapshot_cache/hooks.rs	write	yes	E1 E2 E3 E4 E5 E6 B1 B2 B3 B4 B5 B6 X1 X2 X3 X4 X5 X6 X7 X8	changed, native bridge or daemon integration coverage
+rust/plangraph-cli/tests/keeper_snapshot_cache/consumers.rs	write	yes	E1 E2 E3 E4 E5 E6 B1 B2 B3 B4 B5 B6 X1 X2 X3 X4 X5 X6 X7 X8	changed, native bridge or daemon integration coverage
+rust/plangraph-cli/tests/keeper_snapshot_cache/lifecycle.rs	write	yes	E1 E2 E3 E4 E5 E6 B1 B2 B3 B4 B5 B6 X1 X2 X3 X4 X5 X6 X7 X8	changed, native bridge or daemon integration coverage
+rust/plangraph-cli/tests/keeper_snapshot_cache/protocol.rs	write	yes	E1 E2 E3 E4 E5 E6 B1 B2 B3 B4 B5 B6 X1 X2 X3 X4 X5 X6 X7 X8	changed, native bridge or daemon integration coverage
+docs-map.d/939ae214dc908f2ffbbdef60c1bf704c87c3a7dea40ad749cd5e7dc35cd783be.map	write	yes	E1 E2 E3 E4 E5 E6 B1 B2 B3 B4 B5 B6 X1 X2 X3 X4 X5 X6 X7 X8	changed, native bridge or daemon integration coverage
+rust/plangraph-cli/tests/keeper_storage_schema.rs	write	yes	X1 X2 X3 X4 X5 X6 X7 X8	changed, include the snapshot module in the archived integration target
+docs/keeper-postgres.md	write	yes	X1 X2 X3 X4 X5 X6 X7 X8	changed, describe snapshot fixture selection
+rust/plangraph-cli/src/ci_select/rust-inputs.txt	write	yes	E6 B6 X8	changed, select Rust tests when the page timestamp input changes
+docs/ci-gate.md	write	yes	E6 B6 X8	changed, document the snapshot rehearsal input
 src/plangraph/keeper/anchor.py	read	yes	E1 E2 B1 B2	base reference
 src/plangraph/keeper/api.py	read	yes	E1 E2 B1 B2	base reference
 src/plangraph/keeper/api_routes.py	read	yes	E1 E2 B1 B2	base reference
@@ -43,7 +59,6 @@ docs/specs/LE-KEEPER-SNAPSHOT-REBUILD-HOLDS-THE-GLOBAL-LOCK-CLIENTS-TIME-OUT.md	
 docs/specs/KEEPER-SNAPSHOT-SERVE-IMPORT-BROKEN.md	read	yes	E1 E4 B1 B4	base reference
 deploy/systemd/plangraph-keeper.service	read	yes	E1 E2 E4 B1 B2 B4	base reference
 deploy/systemd/pg-snapshot-pull.service	read	yes	E1 E4 B1 B4	base reference
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python/batch.rs	read	yes	E1 E2 B1 B2	base reference
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	read	yes	E1 E2 B1 B2	base reference
 rust/worker-core/src/test_postgres.rs	read	yes	E1 E2 E6 B1 B2 B6	base reference
 rust/test_support/keeper_postgres.rs	read	yes	E1 E2 E6 B1 B2 B6	base reference
@@ -64,3 +79,19 @@ tools/md_sync.py	read	yes	E6 B6 X8	base reference
 tools/md_sync_archive.py	read	yes	E6 B6 X8	base reference
 tests/test_keeper_api.py	read	yes	E1 E2 E6 B1 B2 B6	base reference
 tests/test_render_stamp.py	read	yes	E6 B6 X8	base reference
+src/plangraph/keeper/oversight_policy.py	read	yes	E1 E2 E3 E4 E5 E6	base reference
+src/plangraph/keeper/worker_policy.py	read	yes	E1 E2 E3 E4 E5 E6	base reference
+src/plangraph/keeper/errors.py	read	yes	E1 E2 E3 E4 E5 E6	base reference
+src/plangraph/keeper/evidence_decisions.py	read	yes	E1 E2 E3 E4 E5 E6	base reference
+src/plangraph/keeper/config.py	read	yes	E1 E2 E3 E4 E5 E6	base reference
+src/plangraph/keeper/cli.py	read	yes	E1 E2 E3 E4 E5 E6	base reference
+rust/test_support/python.rs	read	yes	E1 E2 E3 E4 E5 E6	base reference
+rust/plangraph-cli/src/throughput/completions.rs	read	yes	E1 E2 E3 E4 E5 E6	base reference
+rust/plangraph-cli/src/site/resume.rs	read	yes	E1 E2 E3 E4 E5 E6	base reference
+.github/workflows/tests.yml	read	yes	E1 E2 E6 B1 B2 B6 X1 X2 X3 X4 X5 X6 X7 X8	base reference
+rust/.config/nextest.toml	read	yes	E1 E2 E6 B1 B2 B6 X1 X2 X3 X4 X5 X6 X7 X8	base reference
+rust/worker-core/src/test_process.rs	read	yes	E1 E2 E6 B1 B2 B6 X1 X2 X3 X4 X5 X6 X7 X8	base reference
+src/plangraph/keeper/evidence.py	read	yes	E1 E2 E6 B1 B2 B6 X1 X2 X3 X4 X5 X6 X7 X8	base reference
+src/plangraph/keeper/messages_schema.py	read	yes	E1 E2 E6 B1 B2 B6 X1 X2 X3 X4 X5 X6 X7 X8	base reference
+src/plangraph/keeper/schema_pg_baseline.py	read	yes	E1 E2 E6 B1 B2 B6 X1 X2 X3 X4 X5 X6 X7 X8	base reference
+src/plangraph/keeper/store_oversight.py	read	yes	E1 E2 E6 B1 B2 B6 X1 X2 X3 X4 X5 X6 X7 X8	base reference

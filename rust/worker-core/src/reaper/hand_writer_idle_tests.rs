@@ -1,0 +1,189 @@
+//! Build output leaves an idle clone by age; the clone itself waits longer.
+use super::*;
+use std::time::SystemTime;
+
+const HOUR: u64 = 3600;
+
+/// One applying pass `later` than now, with an open PR on `topic-open` and merged ones elsewhere.
+fn pass_after(
+    fixture: &Fixture,
+    later: u64,
+    in_use: &dyn Fn(&Path, Instant) -> io::Result<bool>,
+) -> Report {
+    pass_with(fixture, later, in_use, true)
+}
+
+/// As `pass_after`, saying whether an origin that is a local path is accepted.
+fn pass_with(
+    fixture: &Fixture,
+    later: u64,
+    in_use: &dyn Fn(&Path, Instant) -> io::Result<bool>,
+    allow_local_origins: bool,
+) -> Report {
+    let cleanup = fixture.cleanup(in_use);
+    let mut report = Report::default();
+    hand_writer::Pass {
+        cleanup: &cleanup,
+        pulls: &|_, branch, _| {
+            let mut pull = closed();
+            pull[0].state = if branch == "topic-open" {
+                "OPEN".into()
+            } else {
+                "MERGED".into()
+            };
+            Ok(pull)
+        },
+        config: Some(&fixture.config),
+        apply: true,
+        allow_local_origins,
+        now: SystemTime::now() + Duration::from_secs(later),
+    }
+    .inspect(&fixture.roots, Mode::ClonesAndTargets, &mut report);
+    report
+}
+
+/// A published clone with both kinds of ignored build output.
+fn built(fixture: &Fixture, name: &str) -> (PathBuf, [PathBuf; 2]) {
+    let clone = fixture.clone(name);
+    fs::write(
+        clone.join(".git/info/exclude"),
+        "node_modules/\n__pycache__/\n*.plangraph-lock\n",
+    )
+    .unwrap();
+    let target = cache(&clone);
+    let modules = clone.join("ui/node_modules");
+    fs::create_dir_all(modules.join("package")).unwrap();
+    fs::write(modules.join("package/index.js"), [0; 512]).unwrap();
+    (clone, [target, modules])
+}
+
+#[test]
+fn hand_writer_idle_build_output_goes_and_the_clone_stays() {
+    let fixture = Fixture::new();
+    let (clone, outputs) = built(&fixture, "open");
+    fs::create_dir(clone.join("__pycache__")).unwrap();
+    fs::write(clone.join("__pycache__/a.pyc"), "ignored").unwrap();
+
+    let report = pass_after(&fixture, 3 * HOUR, &|_, _| Ok(false));
+    for output in &outputs {
+        assert!(!output.exists(), "{output:?}: {report:?}");
+    }
+    assert!(clone.join("source").exists() && clone.join("__pycache__/a.pyc").exists());
+    kept(&report, &clone, "open PR");
+    assert_eq!(report.actions.len(), 2, "{report:?}");
+}
+
+#[test]
+fn hand_writer_idle_output_stays_with_a_named_reason() {
+    for (case, reason) in [
+        ("process", "in use by a live process"),
+        ("lock", "Cargo target is leased"),
+        ("young", "changed too recently"),
+        ("edited", "dirty checkout"),
+        ("untracked", "dirty checkout"),
+        ("unpushed", "unpushed commits"),
+    ] {
+        let fixture = Fixture::new();
+        let (clone, outputs) = built(&fixture, "open");
+        let mut lease = None;
+        match case {
+            "lock" => lease = Some(crate::cargo_cache::writer_lease(&outputs[0]).unwrap()),
+            "edited" => fs::write(clone.join("source"), "in progress").unwrap(),
+            "untracked" => fs::write(clone.join("new.rs"), "in progress").unwrap(),
+            "unpushed" => git(&clone, &["commit", "--allow-empty", "-m", "local"]),
+            _ => {}
+        }
+        let later = if case == "young" { HOUR } else { 3 * HOUR };
+        let busy = |path: &Path, _| Ok(case == "process" && clone.starts_with(path));
+        let report = pass_after(&fixture, later, &busy);
+        for output in &outputs {
+            assert!(output.exists(), "{case}: {report:?}");
+            kept(&report, output, reason);
+        }
+        drop(lease);
+    }
+}
+
+#[test]
+fn hand_writer_idle_output_of_a_local_origin_clone_stays() {
+    let fixture = Fixture::new();
+    let (clone, outputs) = built(&fixture, "open");
+    let report = pass_with(&fixture, 3 * HOUR, &|_, _| Ok(false), false);
+    assert!(outputs.iter().all(|output| output.exists()), "{report:?}");
+    kept(&report, &clone, "origin has no hosted pull requests");
+}
+
+#[test]
+fn hand_writer_idle_output_written_after_its_age_was_read_stays() {
+    // A build may write into its output folder or anywhere else in the checkout.
+    for in_output in [true, false] {
+        let fixture = Fixture::new();
+        let (clone, outputs) = built(&fixture, "open");
+        fs::create_dir(clone.join("__pycache__")).unwrap();
+        // The process scan follows the age scan, so this write is one the first look missed.
+        let build = |_: &Path, _| {
+            let folders = if in_output {
+                outputs.to_vec()
+            } else {
+                vec![clone.join("__pycache__")]
+            };
+            for folder in folders {
+                let file = fs::File::create(folder.join("late"))?;
+                file.set_modified(SystemTime::now() + Duration::from_secs(3 * HOUR))?;
+            }
+            Ok(false)
+        };
+        let report = pass_after(&fixture, 3 * HOUR, &build);
+        for output in &outputs {
+            assert!(output.exists(), "{in_output}: {report:?}");
+            kept(&report, output, "changed too recently");
+        }
+    }
+}
+
+#[test]
+fn hand_writer_idle_age_is_shorter_while_the_disk_is_held() {
+    use std::os::unix::fs::MetadataExt;
+    let fixture = Fixture::new();
+    let (_, outputs) = built(&fixture, "open");
+    let report = pass_after(&fixture, HOUR / 2, &|_, _| Ok(false));
+    assert!(outputs.iter().all(|output| output.exists()), "{report:?}");
+
+    let device = fs::metadata(&fixture.roots[0]).unwrap().dev();
+    let limits = crate::disk_pressure::Limits::new(1, 2, 3).unwrap();
+    crate::disk_pressure::record(
+        &fixture.state,
+        1,
+        std::collections::BTreeMap::from([(device, 0)]),
+        limits,
+    )
+    .unwrap();
+    let report = pass_after(&fixture, HOUR / 6, &|_, _| Ok(false));
+    assert!(outputs.iter().all(|output| output.exists()), "{report:?}");
+    let report = pass_after(&fixture, HOUR / 2, &|_, _| Ok(false));
+    assert!(outputs.iter().all(|output| !output.exists()), "{report:?}");
+}
+
+#[test]
+fn hand_writer_idle_clone_itself_waits_two_days() {
+    let fixture = Fixture::new();
+    let (clone, outputs) = built(&fixture, "merged");
+    let report = pass_after(&fixture, 47 * HOUR, &|_, _| Ok(false));
+    assert!(outputs.iter().all(|output| !output.exists()), "{report:?}");
+    assert!(clone.exists(), "{report:?}");
+    kept(&report, &clone, "changed too recently");
+    let report = pass_after(&fixture, 49 * HOUR, &|_, _| Ok(false));
+    assert!(!clone.exists(), "{report:?}");
+}
+
+#[test]
+fn hand_writer_idle_output_that_git_tracks_stays() {
+    let fixture = Fixture::new();
+    let (clone, outputs) = built(&fixture, "open");
+    git(&clone, &["add", "-f", "ui/node_modules/package/index.js"]);
+    git(&clone, &["commit", "-qm", "vendored package"]);
+    git(&clone, &["push", "-q", "origin", "HEAD"]);
+    let report = pass_after(&fixture, 3 * HOUR, &|_, _| Ok(false));
+    assert!(outputs[1].join("package/index.js").exists(), "{report:?}");
+    assert!(!outputs[0].exists(), "{report:?}");
+}

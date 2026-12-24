@@ -1,5 +1,9 @@
 use super::*;
 use std::{fmt, path::Path};
+
+pub(super) use super::launch_text::spawn_card;
+use super::launch_text::{batch_brief, batch_card, status_path};
+
 #[derive(Debug)]
 pub enum ClaimError {
     Refused(String),
@@ -26,6 +30,14 @@ impl fmt::Display for SpawnError {
         }
     }
 }
+/// A batch that may not go on, as the tick's row without its item.
+fn stopped(reason: String, error: bool) -> Value {
+    json!({"decision":"refused","reason":reason,"refusals":[reason],"error":error})
+}
+/// A claim step that failed and left nothing to retry in this tick.
+fn failed(reason: String) -> Value {
+    json!({"decision":"refused","reason":reason,"error":true})
+}
 /// Claim every member of `batch` in order, then keep the claims that hold their files against
 /// every other claimed item. Only claims this host holds count as its own batch: a member
 /// another host holds is a rival like any other item. A refused claim or a yielded reservation
@@ -36,9 +48,15 @@ fn claim_batch(
     batch: &[Task],
     launch: &mut impl Launch,
     dropped: &mut Vec<Value>,
-) -> Result<Vec<(Task, u64)>, SpawnError> {
+) -> Result<Vec<(Task, u64)>, Value> {
     let mut claimed: Vec<(Task, u64)> = Vec::new();
     for item in batch {
+        // The switch and the limits are read again before each claim.
+        if let Some((reason, fault)) = launch.start_hold() {
+            let failures = release_held(&claimed, launch, dropped);
+            let error = fault || !failures.is_empty();
+            return Err(stopped(with_failures(reason, &failures), error));
+        }
         match launch.claim(&item.key) {
             Ok(epoch) => claimed.push((item.clone(), epoch)),
             Err(ClaimError::Refused(reason)) => {
@@ -50,7 +68,7 @@ fn claim_batch(
             }
             Err(e) => {
                 let failures = release_held(&claimed, launch, dropped);
-                return Err(SpawnError::Start(with_failures(e.to_string(), &failures)));
+                return Err(failed(with_failures(e.to_string(), &failures)));
             }
         }
     }
@@ -75,7 +93,7 @@ fn claim_batch(
                 let mut pending = held.clone();
                 pending.extend(claimed[at..].iter().cloned());
                 let failures = release_held(&pending, launch, dropped);
-                return Err(SpawnError::Start(with_failures(
+                return Err(failed(with_failures(
                     format!("reservation check failed: {e}"),
                     &failures,
                 )));
@@ -115,150 +133,7 @@ fn with_failures(reason: String, failures: &[(String, String)]) -> String {
         format!("{reason}; release of {key} failed: {error}")
     })
 }
-/// The status file of one launch, directly inside the review directory: the file-safe slug of
-/// the first key, a digest of every raw key (so `FOO.BAR-1` and `FOO_BAR-1` differ) and the
-/// first claim's epoch (so a retry of the same items differs). The card carries it as
-/// `writer_status_path` (the native writer host records it) and the brief quotes the same path
-/// as STATUS_FILE, so a run never reads or writes another run's DONE lines. A dry run has no
-/// claim and uses epoch 0.
-fn status_path(items: &[Task], epoch: u64, reviews: &str) -> String {
-    use sha2::{Digest, Sha256};
-    let slug: String = items[0]
-        .key
-        .rsplit(':')
-        .next()
-        .unwrap_or("batch")
-        .to_ascii_lowercase()
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '-' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    let mut digest = Sha256::new();
-    for item in items {
-        digest.update(item.key.as_bytes());
-        digest.update([0]);
-    }
-    let digest: String = digest.finalize()[..4]
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    let slug = if slug.is_empty() { "batch" } else { &slug };
-    format!(
-        "{}/status-{slug}-{digest}-e{epoch}/status.txt",
-        reviews.trim_end_matches('/')
-    )
-}
-/// The card and brief of one writer run for `items`: the plain item card for one item, the
-/// first item's card with every key and the union of the files for a batch.
-/// The run name, and with it the lane, of a feeder batch: `feeder-<first item slug>`.
-fn run_name(first_key: &str) -> String {
-    let slug = first_key
-        .rsplit(':')
-        .next()
-        .unwrap_or("batch")
-        .to_ascii_lowercase();
-    format!("feeder-{slug}")
-}
-
-fn batch_card(items: &[Task], repo: &str, reviews: &str, status: &str, policy: &Policy) -> Value {
-    let mut c = spawn_card(items, repo, reviews, policy);
-    c["writer_status_path"] = json!(status);
-    c["review_dir"] = json!(std::path::Path::new(status).parent());
-    // The native host pushes the accepted head with its receipt to this lane (nothing is pushed
-    // without a target); the brief's run name and this ref name the same lane.
-    c["push_ref"] = json!(format!("refs/heads/lane/{}", run_name(&items[0].key)));
-    c
-}
-
-/// The spawn card and write set shared by feeder launches and batch proposals.
-pub(super) fn spawn_card(items: &[Task], repo: &str, reviews: &str, policy: &Policy) -> Value {
-    let mut c = card(&items[0], repo, reviews, policy);
-    if items.len() > 1 {
-        let mut files: Vec<&String> = items.iter().flat_map(|t| &t.files).collect();
-        files.sort();
-        files.dedup();
-        c["files"] = json!(files);
-        c["item_keys"] = json!(items.iter().map(|t| &t.key).collect::<Vec<_>>());
-        if items.len() < super::batch_admission::MIN_ITEMS {
-            c["batch_reason"] = json!("no-related-ready-item");
-        }
-    }
-    c
-}
-/// The native-codex identity every commit of a feeder run carries (deploy/feeder/house-rules.md);
-/// the commit gate refuses a commit without a Writer trailer.
-const WRITER_TRAILER: &str = "Writer: codex/gpt-6.2-sol-high (native-codex spawner run)";
-/// The shared batch writer input (`PLANGRAPH-BATCH-INPUT-V1`) that pg-spawnd renders into the
-/// `# Items` and `# Run values` sections, so a batch gets the batch-writer skill. The native
-/// worker enforces its own fast-check and review policy; the values here are the brief's text.
-fn batch_brief(items: &[Task], rules: &str, status: &str) -> String {
-    if items.len() == 1 {
-        return format!(
-            "{}\nLane branch: lane/{} - the native worker pushes your accepted head there; commit on the run worktree's detached HEAD and push nothing yourself.\n",
-            brief(&items[0], rules).trim_end(),
-            run_name(&items[0].key)
-        );
-    }
-    let named: Vec<Value> = items
-        .iter()
-        .map(|t| {
-            let title = t.title.lines().next().unwrap_or("").trim();
-            json!({"key":t.key, "title":if title.is_empty() { &t.key } else { title },
-                "brief":brief(t, rules)})
-        })
-        .collect();
-    let mut trailers: Vec<String> = items
-        .iter()
-        .map(|t| format!("Plan-Item: {}", t.key))
-        .collect();
-    trailers.push(WRITER_TRAILER.into());
-    trailers.push("Changelog: a changelog.d/<ITEM>.md fragment, or a Changelog: skip (<reason>) trailer on every commit without one".into());
-    let input = json!({"items":named, "run":{
-        "name":run_name(&items[0].key), "worktree":"the run worktree (the current directory)",
-        "base":"origin/main at launch", "writer_family":"gpt",
-        "status_file":status,
-        // The native host pushes the accepted head and its receipt itself: no writer push line.
-        "push":false,
-        "review_cmd":"the native worker starts the review of another family on the exact head",
-        "review_wait_seconds":1800, "round_cap":8, "trailers":trailers}});
-    format!("{}{input}", pg_worker_core::writer_batch_input::PREFIX)
-}
-/// Keep eligible work in order and record fixture refusals before forming a batch.
-fn filter_postgres(items: &mut Vec<Value>, skipped: &mut Vec<Value>, repo: &Path, host: &str) {
-    use pg_worker_core::test_postgres::{local_status, Requirements, Status, UNAVAILABLE};
-    if items.is_empty() {
-        return;
-    }
-    let specs = Requirements::new(repo);
-    let mut fixture = None;
-    items.retain(|item| {
-        let key = item["key"].as_str().expect("validated key");
-        let (required, project) = match &specs {
-            Ok(specs) => (specs.required(key), specs.repo()),
-            Err(error) => (Err(*error), repo),
-        };
-        let reason = match required {
-            Ok(true) => {
-                let status = *fixture.get_or_insert_with(|| local_status(project));
-                (status != Status::Present)
-                    .then(|| format!("{UNAVAILABLE}: {host}: {}", status.label()))
-            }
-            Ok(false) => None,
-            Err(error) => Some(format!("invalid fixture requirement: {error}")),
-        };
-        let Some(reason) = reason else { return true };
-        skipped.push(json!({"item_key":key,"reason":reason}));
-        false
-    });
-}
-
-/// One bounded tick. Refused claims are decisions about that item, not a reason
-/// to starve the rest of the order. Infrastructure/start failures stop the tick.
+/// Run a bounded tick, continuing past item claim refusals and reporting drive faults on the tick.
 #[allow(clippy::too_many_arguments)]
 pub fn tick(
     ready: &Value,
@@ -275,7 +150,7 @@ pub fn tick(
         Ok(v) => v,
         Err(e) => return json!({"decision":"refused","reason":e,"error":true,"refusals":[]}),
     };
-    filter_postgres(
+    super::specs::filter_postgres(
         ready["items"].as_array_mut().expect("validated items"),
         &mut skipped,
         Path::new(repo),
@@ -288,12 +163,29 @@ pub fn tick(
     }
     let mut rows = Vec::new();
     let mut parked = Vec::new();
+    // A drive that cannot be read fails the tick, whatever it had listed before.
+    let mut drive_fault = None;
     let stop = loop {
-        let reasons = refusals(&sim_facts, policy, None);
+        let mut reasons = refusals(&sim_facts, policy, None);
         let batch = pick_batch(&ready, &sim_runs, policy);
         let Some(seed) = batch.first() else {
             break json!({"decision":"idle","reason":"no_eligible_item","refusals":reasons});
         };
+        // The drives are asked before every start, with the writers this tick already started,
+        // and only while the tick may still start one.
+        if reasons.is_empty() {
+            if !launch.time_left() {
+                break json!({"decision":"idle","reason":"tick_budget"});
+            }
+            match launch.may_start(&sim_runs, policy) {
+                Ok(()) => {}
+                Err(NoStart::Full(reason)) => reasons.push(reason),
+                Err(NoStart::Fault(reason)) => {
+                    drive_fault = Some(reason.clone());
+                    reasons.push(reason);
+                }
+            }
+        }
         if let Some(reason) = reasons.first() {
             let mut row = json!({"decision":"refused","item_key":seed.key,"reason":reason,"refusals":reasons});
             if dry {
@@ -303,6 +195,17 @@ pub fn tick(
         }
         if !launch.time_left() {
             break json!({"decision":"idle","reason":"tick_budget"});
+        }
+        // A dry tick proposes no more batches than a real one may still start this hour.
+        let hold = if dry {
+            policy.dry_starts.and_then(|(used, limit)| {
+                super::live::hourly_hold((used.saturating_add(rows.len()), limit))
+            })
+        } else {
+            launch.start_hold()
+        };
+        if let Some((reason, fault)) = hold {
+            break json!({"decision":"refused","item_key":seed.key,"reason":reason,"refusals":[reason],"error":fault});
         }
         let (items, mut row) = if dry {
             let status = status_path(&batch, 0, reviews);
@@ -320,8 +223,9 @@ pub fn tick(
             skipped.extend(dropped);
             let held = match claimed {
                 Ok(held) => held,
-                Err(e) => {
-                    break json!({"decision":"refused","item_key":seed.key,"reason":e.to_string(),"error":true});
+                Err(mut row) => {
+                    row["item_key"] = json!(seed.key);
+                    break row;
                 }
             };
             if held.is_empty() {
@@ -380,16 +284,47 @@ pub fn tick(
                     break json!({"decision":"refused","item_key":items[0].key,"reason":reason,"error":true});
                 }
             };
+            if let Err((reason, fault)) = launch.record_start(&items, &status) {
+                // A local fault after the reservation is a failed start; a hold gives it back.
+                if fault {
+                    launch.abandon(&claims, &reason);
+                } else {
+                    launch.stand_down(&claims, &reason);
+                }
+                let failures = release_held(&held, launch, &mut skipped);
+                let error = fault || !failures.is_empty();
+                let reason = with_failures(reason, &failures);
+                break json!({"decision":"refused","item_key":items[0].key,"reason":reason,"refusals":[reason],"error":error});
+            }
             let card = batch_card(&items, repo, reviews, &status, policy);
-            match launch.start_with_ownership(&card, &batch_brief(&items, rules, &status), &claims)
-            {
-                Ok(run) => (items, decided(run)),
+            let brief = batch_brief(&items, rules, &status);
+            let answer = launch.start_with_ownership(&card, &brief, &claims);
+            let written = answer.as_ref().map_err(|(error, _)| error.as_str());
+            let unwritten = launch.record_result(&status, written);
+            // A result that could not be written is named whatever the spawner answered.
+            let noted = |mut row: Value| {
+                if let Some(error) = &unwritten {
+                    row["start_record_error"] = json!(error);
+                }
+                row
+            };
+            match answer {
+                Ok(run) => (items, noted(decided(run))),
                 Err((e, true)) => {
                     let reason = format!("spawn outcome uncertain; claims retained: {e}");
-                    break json!({"decision":"refused","item_key":items[0].key,"reason":reason,"error":true});
+                    break noted(
+                        json!({"decision":"refused","item_key":items[0].key,"reason":reason,"error":true}),
+                    );
                 }
                 Err((e, false)) => {
                     let failures = release_held(&held, launch, &mut skipped);
+                    // A hold that stopped the spawn is reported as that hold.
+                    if let Some((reason, fault)) = launch.revoked() {
+                        let error = fault || !failures.is_empty();
+                        let mut row = stopped(with_failures(reason, &failures), error);
+                        row["item_key"] = json!(items[0].key);
+                        break noted(row);
+                    }
                     let reason = if failures.is_empty() {
                         format!("spawn failed; claim released: {e}")
                     } else {
@@ -400,20 +335,30 @@ pub fn tick(
                             },
                         )
                     };
-                    break json!({"decision":"refused","item_key":items[0].key,"reason":reason,"error":true});
+                    break noted(
+                        json!({"decision":"refused","item_key":items[0].key,"reason":reason,"error":true}),
+                    );
                 }
             }
         };
+        row["category"] = json!(items.first().and_then(|item| item.fields.get("category")));
         let keys: Vec<String> = items.iter().map(|item| item.key.clone()).collect();
         row["refusals"] = json!([]);
         row["item_key"] = json!(keys[0]);
         if dry || keys.len() > 1 {
             row["item_keys"] = json!(keys);
         }
+        // A start counts on the drives of its receipt; without them, on every drive, as every
+        // simulated start does.
+        let [cwd, cargo_build] = ["cwd", "cargo_build"].map(|field| row["run"][field].clone());
         rows.push(row);
         // Every accepted or simulated run consumes the same RAM and holds its scope until
         // the next tick resamples the host. A queued launch still owns its claims.
         sim_facts.running_writers += 1;
+        sim_facts.fleet.tokens_last_hour = sim_facts
+            .fleet
+            .tokens_last_hour
+            .saturating_add(policy.estimate_tokens);
         sim_facts.free_ram_bytes = sim_facts
             .free_ram_bytes
             .saturating_sub(policy.ram_per_run_bytes);
@@ -423,6 +368,9 @@ pub fn tick(
             files: items.into_iter().flat_map(|item| item.files).collect(),
             status: "running".into(),
             role: "implement".into(),
+            host: facts.host.clone(),
+            cwd,
+            cargo_build,
             ..Run::default()
         });
     };
@@ -431,6 +379,9 @@ pub fn tick(
         let mut result = first.clone();
         result["slots"] = json!(rows.len());
         result["stopped"] = stop["reason"].clone();
+        if let Some(error) = stop.get("start_record_error") {
+            result["start_record_error"] = error.clone();
+        }
         result[if dry { "would_start" } else { "started" }] = json!(rows);
         if let Some(candidate) = stop.get("first_refused") {
             result["first_refused"] = candidate.clone();
@@ -444,6 +395,10 @@ pub fn tick(
     };
     result["refusals"] = reasons;
     result["skipped"] = json!(skipped);
+    if let Some(reason) = drive_fault {
+        result["reason"] = json!(reason);
+        result["error"] = json!(true);
+    }
     if !parked.is_empty() {
         result["parked"] = json!(parked);
     }

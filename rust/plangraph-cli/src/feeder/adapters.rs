@@ -1,7 +1,7 @@
 use super::deadline::{
     deadlines, release_until, request_limit, source_deadline, work_deadline, Deadlines, DEADLINE,
 };
-use super::{backoff, receipts, *};
+use super::{backoff, live, receipts, *};
 use pg_worker_core::host_command::capture_until;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Seek, Write};
@@ -81,9 +81,41 @@ pub(super) fn quota_snapshot_history(env: &Env, repo: &Path) -> Result<Value, St
 
 /// Publish history under an export-specific cap. The pool keeps its caller's deadline.
 pub(crate) fn quota_export_history(env: &Env, repo: &Path) -> Result<Value, String> {
-    let cap = Instant::now() + Duration::from_secs(20);
+    output_within(snapshot_rows(env, repo, "all"), EXPORT_CAP)
+}
+/// The publisher's rows, under the same cap: a standalone command has no caller deadline.
+pub(super) fn quota_export_snapshots(env: &Env, repo: &Path) -> Result<Value, String> {
+    output_within(snapshot_rows(env, repo, "id"), EXPORT_CAP)
+}
+const EXPORT_CAP: Duration = Duration::from_secs(20);
+
+/// Read an adapter reply under its own cap, inside the caller's deadline.
+pub(super) fn output_within(mut cmd: Command, cap: Duration) -> Result<Value, String> {
+    let cap = Instant::now() + cap;
     let deadline = source_deadline().map_or(cap, |end| end.min(cap));
-    output_before(&mut snapshot_rows(env, repo, "all"), Some(deadline))
+    output_before(&mut cmd, Some(deadline))
+}
+
+/// Keeper items in review that no live review run of the spawner listing holds.
+pub(crate) fn waiting_reviews(env: &Env, repo: &Path, snapshot: &Value) -> Result<usize, String> {
+    if !snapshot["items"].is_array() {
+        return Err("keeper snapshot has no items".into());
+    }
+    let listing = output_within(spawner_listing(env, repo), Duration::from_secs(60))?;
+    waiting_in(snapshot, listing)
+}
+
+/// The count of one listing. A listing that misses a host's runs gives none, and a stale row is a
+/// dead process that holds no review.
+fn waiting_in(snapshot: &Value, mut listing: Value) -> Result<usize, String> {
+    if let Some(rows) = listing.get_mut("runs").and_then(Value::as_array_mut) {
+        if rows.iter().any(|row| row["status"] == "unknown") {
+            return Err("a host did not list all of its runs".into());
+        }
+        rows.retain(|row| row["stale"] != true);
+    }
+    let runs = super::sources::read_runs(&listing)?;
+    Ok(super::pool::ready_reviews(snapshot, &runs))
 }
 
 /// Construct the existing read-only quota adapter for the requested projection.
@@ -294,6 +326,8 @@ pub(super) struct Adapters<'a, T> {
     pub repo: PathBuf,
     pub state: PathBuf,
     pub host: String,
+    /// The limits and the record of real starts; `None` for mechanics without a setting.
+    pub gate: Option<live::Gate>,
 }
 
 /// One cleanup share for settlement, so the claim releases that follow keep their time.
@@ -309,6 +343,10 @@ fn batch_call_deadline() -> Instant {
 }
 
 impl<T: Transport> Launch for Adapters<'_, T> {
+    fn may_start(&mut self, runs: &[Run], policy: &Policy) -> Result<(), NoStart> {
+        super::start_disk::may_start_here(self.env, &self.host, runs, policy)
+    }
+
     /// Admit another attempt only while the tick work window is open.
     fn time_left(&self) -> bool {
         work_deadline().is_none_or(|end| Instant::now() < end)
@@ -364,6 +402,32 @@ impl<T: Transport> Launch for Adapters<'_, T> {
     fn reserve(&mut self, claims: &BTreeMap<String, u64>) -> Result<Vec<Value>, String> {
         let end = Some(batch_call_deadline());
         backoff::reserve(&self.keeper, &self.state, &self.host, claims, end)
+    }
+    fn start_hold(&mut self) -> Option<(String, bool)> {
+        self.gate.as_ref().and_then(live::Gate::hold)
+    }
+    fn record_start(&mut self, items: &[Task], status: &str) -> Result<(), (String, bool)> {
+        let written = self
+            .gate
+            .as_ref()
+            .map_or(Ok(()), |g| g.record_start(items, status));
+        if written.is_err() {
+            // No writer can have the reserved status file yet.
+            let _ = fs::remove_file(status);
+        }
+        written
+    }
+    fn revoked(&mut self) -> Option<(String, bool)> {
+        self.gate.as_ref().and_then(|gate| gate.stopped.take())
+    }
+    fn record_result(&mut self, status: &str, answer: Result<&Value, &str>) -> Option<String> {
+        self.gate.as_ref()?.record_result(status, answer)
+    }
+    fn stand_down(&mut self, claims: &BTreeMap<String, u64>, reason: &str) {
+        // A held start is not a failed start of its items.
+        let held = ("capacity", backoff::redacted(reason));
+        let end = Some(settle_deadline(claims.len()));
+        backoff::abandon(&self.keeper, &self.state, claims, held, end);
     }
     fn abandon(&mut self, claims: &BTreeMap<String, u64>, reason: &str) {
         let failed = ("failure", backoff::redacted(reason));
@@ -574,6 +638,10 @@ impl<T: Transport> Adapters<'_, T> {
         .arg(prompt_path)
         .args(["--wait", "0"]);
         pg_worker_core::priority::apply(&mut cmd, pg_worker_core::priority::Class::AGENT);
+        // The dispatch grant above can take long: a hold set meanwhile still stops the start.
+        if let Some(reason) = self.gate.as_ref().and_then(live::Gate::stop_before_spawn) {
+            return Err(io::Error::other(receipts::NotSent(reason)));
+        }
         let window = deadlines().map(|d| (d.launch, d.launch));
         let receipt = capture_until(cmd.stdin(Stdio::null()), window, spawner_ran, true, |out| {
             receipts::parse_launch(&out.stdout, out.status.code())

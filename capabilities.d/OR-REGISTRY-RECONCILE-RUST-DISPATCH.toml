@@ -1,0 +1,17 @@
+["plangraph routing-policy review-seats"]
+documentation = "docs/REVIEW-METHOD.md#routed-seat-coverage"
+
+["plangraph routing-policy review-weak-pair"]
+documentation = "docs/REVIEW-METHOD.md#routed-seat-coverage"
+
+["plangraph routing-policy review-uncovered"]
+documentation = "docs/REVIEW-METHOD.md#routed-seat-coverage"
+
+["plangraph routing-policy benchmark-rows"]
+documentation = "docs/operations/spawner-card-routing.md#card-driven-routing-core"
+
+["plangraph routing-policy phase-plan"]
+documentation = "docs/operations/spawner-card-routing.md#card-driven-routing-core"
+
+["plangraph routing-policy phase-startable"]
+documentation = "docs/operations/spawner-card-routing.md#card-driven-routing-core"

@@ -27,6 +27,8 @@ mod publication;
 use publication::{publish_release, InstallHost};
 #[path = "host_sync_release/readback.rs"]
 mod readback;
+#[path = "host_sync_release/receipt_health.rs"]
+pub(crate) mod receipt_health;
 use build::publish;
 pub(super) use readback::check;
 use readback::{readback, Readback};
@@ -99,6 +101,28 @@ fn explicit_target(repo: &Path) -> io::Result<PathBuf> {
 
 pub(crate) fn binary_dir(home: &Path) -> PathBuf {
     home.join(".local/bin")
+}
+
+/// Whether the release of the host under `home` holds `pg-keeper-backup`. The `keeper` role
+/// decides, as `deploy/manifest.toml` places that binary there; a `requested` release adds it to
+/// another host. A keeper host refuses `false`: its installed unit would run an old program.
+fn keeper_backup(home: &Path, requested: Option<bool>) -> Result<bool, String> {
+    let config = crate::deploy_manifest::report::config(home);
+    // The unit plan refuses unreadable roles before any install. Here they must not stop a
+    // readback or the recovery of an interrupted rollout.
+    let keeper = match crate::deploy_manifest::this_host_roles(&config) {
+        Ok(roles) => roles.contains("keeper"),
+        Err(error) => {
+            eprintln!("WARN release roles: {error}");
+            false
+        }
+    };
+    if keeper && requested == Some(false) {
+        return Err("keeper_backup_required: this host holds the keeper role; \
+                    remove with_keeper_backup=false from host-sync.json"
+            .into());
+    }
+    Ok(keeper || requested == Some(true))
 }
 
 /// Stage the candidate for direct installation and preserve binary-only release support.
@@ -271,8 +295,8 @@ pub(super) fn run(args: &[OsString]) -> i32 {
         .as_deref()
         .ok_or_else(|| io::Error::other("HOME is not set"))
         .and_then(|home| {
-            let repo = Path::new(repo);
-            install(repo, home, keeper)
+            let keeper = keeper_backup(home, keeper.then_some(true)).map_err(io::Error::other)?;
+            install(Path::new(repo), home, keeper)
         });
     match result {
         Ok(()) => {

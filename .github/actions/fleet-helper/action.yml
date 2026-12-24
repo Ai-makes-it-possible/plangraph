@@ -1,9 +1,12 @@
 name: Fleet projection helper
-description: Expose the release pg-spawnd, plangraph and pg-policy binaries for this exact tree, building them locally when the shared artifact is unavailable
+description: Expose the release pg-spawnd, plangraph, pg-policy and pg-placement-rules binaries for this exact tree, building them locally when the shared artifact is unavailable
 inputs:
   shared:
     description: "true when the full run's helper job builds the binaries"
     required: true
+  saves-cache:
+    description: "true when the calling job saves the build directory: it then restores no older cache (docs/ci-base-policy.md)"
+    default: 'false'
 outputs:
   cache-hit:
     description: Whether the fallback build restored the exact Rust cache key
@@ -40,10 +43,10 @@ runs:
       shell: bash
       run: |
         dir="$RUNNER_TEMP/fleet-helper"
-        if [ -s "$dir/pg-spawnd" ] && [ -s "$dir/plangraph" ] && [ -s "$dir/pg-policy" ] && [ -s "$dir/libpg_spawnd.so" ] && [ -s "$dir/tree" ]; then
+        if [ -s "$dir/pg-spawnd" ] && [ -s "$dir/plangraph" ] && [ -s "$dir/pg-policy" ] && [ -s "$dir/pg-placement-rules" ] && [ -s "$dir/libpg_spawnd.so" ] && [ -s "$dir/tree" ]; then
           if [ "$(cat "$dir/tree")" = "$(git rev-parse 'HEAD^{tree}')" ]; then
-            chmod +x "$dir/pg-spawnd" "$dir/plangraph" "$dir/pg-policy"
-            if "$dir/pg-spawnd" --help >/dev/null && "$dir/plangraph" --version >/dev/null && "$dir/pg-policy" --check-changelog-docs --help >/dev/null; then
+            chmod +x "$dir/pg-spawnd" "$dir/plangraph" "$dir/pg-policy" "$dir/pg-placement-rules"
+            if "$dir/pg-spawnd" --help >/dev/null && "$dir/plangraph" --version >/dev/null && "$dir/pg-policy" --check-changelog-docs --help >/dev/null && "$dir/pg-placement-rules" <<<'{"op":"specs"}' >/dev/null; then
               echo "ready=true" >> "$GITHUB_OUTPUT"
               exit 0
             fi
@@ -64,13 +67,13 @@ runs:
           ~/.cargo/git
           rust/target
         key: rust-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
-        restore-keys: rust-${{ runner.os }}-
+        restore-keys: ${{ inputs.saves-cache != 'true' && format('rust-{0}-', runner.os) || '' }}
     - name: Build fleet projection helper
       if: steps.take.outputs.ready != 'true'
       uses: ./.github/actions/bounded-step
       with:
         seconds: 465
-        command: cargo build -j 2 --release -p pg-spawnd -p plangraph-cli -p pg-policy --lib --bin pg-spawnd --bin plangraph --bin pg-policy --manifest-path rust/Cargo.toml
+        command: cargo build -j 4 --release -p pg-spawnd -p plangraph-cli -p pg-policy -p pg-worker-core --lib --bin pg-spawnd --bin plangraph --bin pg-policy --bin pg-placement-rules --manifest-path rust/Cargo.toml
 
     - name: Expose the fleet helper
       shell: bash
@@ -87,6 +90,9 @@ runs:
         test -x "$dir/plangraph"
         test -x "$dir/pg-policy"
         test -s "$dir/libpg_spawnd.so"
+        # It lies under debug because the placement rules fixture of pytest looks there, and a file newer than
+        # the sources spares that fixture a cold build.
+        install -D -m 0755 "$dir/pg-placement-rules" "${CARGO_TARGET_DIR:-$GITHUB_WORKSPACE/rust/target}/debug/pg-placement-rules"
         echo "PLANGRAPH_ROUTING_LIB=$dir/libpg_spawnd.so" >> "$GITHUB_ENV"
         echo "PG_CHANGELOG_DOCS_BIN=$dir/pg-policy" >> "$GITHUB_ENV"
         echo "PLANGRAPH_TEST_FLEET_SPAWND=$dir/pg-spawnd" >> "$GITHUB_ENV"

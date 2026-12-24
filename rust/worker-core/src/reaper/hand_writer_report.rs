@@ -117,6 +117,7 @@ pub(super) fn keep_reason(error: &io::Error) -> &'static str {
         "local stash" => "local_stash",
         "no advertised origin refs" | "unpushed commits" => "unpublished",
         "in use by a live process" => "live_process",
+        "changed too recently" => "recently_changed",
         "pinned or referenced by a run or user unit" => "pinned_run_or_unit",
         "Cargo target is leased" => "leased_cache",
         "clone owns or uses another checkout" => "linked_checkout",

@@ -78,3 +78,4 @@ pub mod wait_ci;
 pub mod wait_files;
 pub mod wait_pid;
 pub mod watchers;
+mod writer_gates;

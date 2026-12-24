@@ -7,7 +7,8 @@ export type OrderStatus =
   | { kind: "saving" }
   | { kind: "unconfirmed" }
   | { kind: "refused"; reason: string }
-  | { kind: "conflict"; order: Order }
+  /** A newer order than the one replaced is in force; which one, the state of the owner says. */
+  | { kind: "conflict" }
   | { kind: "notUndone" }
   | { kind: "undoneUnread" }
 
@@ -51,6 +52,15 @@ export function useOrderEdit(owner: Owner) {
     return () => hold(false)
   }, [editing, hold])
 
+  // A draft aims at the order that the last reading cannot read, and such a reading ends an older conflict. A
+  // request whose outcome is open, or that is under way, stays as it was sent.
+  const order = owner.state?.order
+  useEffect(() => {
+    if (!order?.unreadable || !draft || draft.unsure || busy) return
+    if (status?.kind !== "conflict" && (draft.request?.replaces ?? draft.base) === order.seq) return
+    update(n, { draft: { ...draft, base: order.seq, request: null, unsure: false }, status: null })
+  }, [order, draft, status, busy])
+
   /** Changes the work of viewer `of`, and of no later one. */
   const update = (of: number, change: Partial<Work>) => setWork((old) => (old.n === of ? { ...old, ...change } : old))
 
@@ -69,10 +79,11 @@ export function useOrderEdit(owner: Owner) {
       const newer = orderOf(outcome.inEffect)
       if (newer && newer.seq !== request.replaces) {
         service.note((state) => noteOrder(state, newer))
-        update(n, { draft: { ...sent, unsure: false }, status: { kind: "conflict", order: newer }, busy: false })
+        update(n, { draft: { ...sent, unsure: false }, status: { kind: "conflict" }, busy: false })
       } else {
         const draft = { ...from, base: outcome.inEffect?.seq ?? from.base, request: null, unsure: false }
-        update(n, { draft, status: { kind: "refused", reason: outcome.reason }, busy: false })
+        const reason = outcome.inEffect?.unreadable ? "a saved order is there that this page cannot read; save again to replace it" : outcome.reason
+        update(n, { draft, status: { kind: "refused", reason }, busy: false })
       }
     } else if (outcome.kind === "refused") {
       update(n, { draft: { ...sent, unsure: false }, status: { kind: "refused", reason: outcome.reason }, busy: false })
@@ -119,7 +130,7 @@ export function useOrderEdit(owner: Owner) {
       })
     }, []),
     save: () => save(draft!),
-    saveAnyway: () => status?.kind === "conflict" && save({ order: draft!.order, base: status.order.seq, request: null, unsure: false }),
+    saveAnyway: () => status?.kind === "conflict" && save({ order: draft!.order, base: owner.state!.order.seq, request: null, unsure: false }),
     undo,
   }
 }

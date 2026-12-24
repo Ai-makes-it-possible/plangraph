@@ -107,12 +107,17 @@ fn hand_writer_keeps_configured_projects_nested_under_a_candidate() {
     fs::write(artifact_target.join("fixture-project"), "compiled binary").unwrap();
     let cleanup = fixture.cleanup(&|_, _| Ok(false));
     let mut report = Report::default();
-    cleanup.hand_writers(
-        &fixture.roots,
-        Mode::ClonesAndTargets,
-        &|_, _, _| Ok(closed()),
-        &mut report,
-    );
+    // The fixtures' origins are local paths, which the production entry point leaves alone.
+    let site = PathBuf::from(env::var_os("XDG_CONFIG_HOME").unwrap());
+    hand_writer::Pass {
+        cleanup: &cleanup,
+        pulls: &|_, _, _| Ok(closed()),
+        config: Some(&site.join("plangraph/protected-projects.json")),
+        apply: true,
+        allow_local_origins: true,
+        now: aged(),
+    }
+    .inspect(&fixture.roots, Mode::ClonesAndTargets, &mut report);
     assert!(report.error.is_none(), "{report:?}");
     for path in [&source, &target] {
         assert!(path.exists(), "{report:?}");

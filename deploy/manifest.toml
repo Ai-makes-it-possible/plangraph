@@ -107,7 +107,7 @@ enable = "ctx-watchdog.timer"
 [[unit]]
 name = "pg-feeder"
 files = ["pg-feeder.service", "pg-feeder.timer"]
-hosts = ["keeper"]
+hosts = ["keeper", "worker"]
 env_files = ["plangraph.env"]
 first_run = "journalctl --user -u pg-feeder shows a dry-run shadow pass; feeder.off holds the timer"
 
@@ -139,7 +139,7 @@ files = ["pg-disk-hygiene.service", "pg-disk-hygiene.timer"]
 hosts = ["all"]
 env_files = ["plangraph.env", "host-link.env", "hand-writer-reaper.env", "disk-hygiene-service.env|disk-hygiene.env"]
 env_family = "disk-hygiene"
-first_run = "pg-disk-hygiene --repo REPO --root WORKTREES --pins PINS (dry run) lists candidates, then the service exits 0"
+first_run = "pg-disk-hygiene --repo REPO --root WORKTREES --pins PINS (dry run) prints one line naming the report with the candidates, then the service exits 0"
 
 [[unit]]
 name = "pg-disk-pressure"
@@ -340,6 +340,22 @@ env_files = ["host-links/%i.env"]
 first_run = "enable one instance per configured worker; its service exits 0 and writes outage evidence"
 
 [[unit]]
+name = "pg-quota-facts"
+files = ["pg-quota-facts@.service", "pg-quota-facts@.timer"]
+enable = "pg-quota-facts@.timer"
+hosts = ["keeper"]
+env_files = ["host-links/%i.env", "quota-alarms.env"]
+first_run = "not enabled while the feeder is dry; later enable one instance per worker: its service exits 0 and the worker holds a new quota-facts.json"
+
+[[unit]]
+name = "plangraph-claim-heartbeat"
+files = ["plangraph-claim-heartbeat@.service", "plangraph-claim-heartbeat@.timer"]
+enable = "plangraph-claim-heartbeat@.timer"
+hosts = ["keeper"]
+env_files = ["plangraph.env", "claim-heartbeat/%i.env"]
+first_run = "not enabled while the feeder is dry; later enable one instance per orchestrator profile: its service exits 0 and reports each held claim"
+
+[[unit]]
 name = "plangraph-state-shadow"
 files = ["plangraph-state-shadow@.service"]
 hosts = ["keeper"]
@@ -423,7 +439,7 @@ first_run = "pg-run-watch is on PATH and prints its usage"
 package = "pg-worker-core"
 bin = "pg-disk-hygiene"
 hosts = ["all"]
-first_run = "pg-disk-hygiene dry run lists candidates"
+first_run = "pg-disk-hygiene dry run writes its report with the candidates"
 
 [[binary]]
 package = "pg-worker-core"

@@ -1,7 +1,9 @@
 use super::*;
 use std::collections::BTreeSet;
 
+mod choice;
 mod prerequisites;
+pub(super) use choice::{bound_open_pulls, drop_never_taken, started};
 pub(super) use prerequisites::Prerequisites;
 
 /// Current keeper folds unknown create fields into `note` as `name: JSON/value`.
@@ -45,6 +47,7 @@ pub fn decode_task(v: &Value) -> Result<Task, String> {
                 | "ci_fix"
                 | "in_merge_batch"
                 | "merge_batch"
+                | "category"
         ) {
             continue;
         }
@@ -235,6 +238,7 @@ pub(super) fn eligible(ready: &Value, runs: &[Run]) -> Option<Vec<Task>> {
         !excluded.contains(i.key.as_str())
             && i.fields.get("merged_on_default") != Some(&Value::Bool(true))
             && !reconcile(i)
+            && choice::never_taken(i).is_none()
             && i.state.as_deref().is_none_or(|s| s == "open")
             && !runs.iter().any(|r| r.active() && r.holds(&i.key))
             && !runs.iter().any(|r| r.writer() && overlap(i, r))
@@ -243,9 +247,11 @@ pub(super) fn eligible(ready: &Value, runs: &[Run]) -> Option<Vec<Task>> {
         class(a)
             .cmp(&class(b))
             .then(effective(b).cmp(&effective(a)))
+            .then(choice::speed(b).cmp(&choice::speed(a)))
             .then(age(a).cmp(&age(b)))
             .then(a.key.cmp(&b.key))
     });
+    choice::started_first(&mut items);
     Some(items)
 }
 pub fn pick(ready: &Value, runs: &[Run], _policy: &Policy) -> Option<Task> {

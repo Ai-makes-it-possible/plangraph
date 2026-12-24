@@ -119,6 +119,9 @@ fn readback_with(
             }
         },
     )?;
+    // The fleet's read is the one Keeper closes on.
+    let unit_health = matches!(scope, Readback::Artifacts)
+        .then(|| super::receipt_health::observe_host(repo, receipt.activated_head()));
     Ok(serde_json::json!({
         "status": "current",
         "schema": 1,
@@ -130,6 +133,7 @@ fn readback_with(
         "process_reader_current": process_reader_current,
         "process_reader_artifact_current": process_reader_artifact_current,
         "units": receipt.units,
+        "unit_health": unit_health,
         "binaries": receipt.binaries.into_iter().map(|(name, artifact)| (name, artifact.sha256)).collect::<BTreeMap<_, _>>(),
     }))
 }
@@ -163,6 +167,8 @@ pub(in crate::host_sync) fn check(args: &[OsString]) -> i32 {
         .ok_or_else(|| io::Error::other("HOME and a full checkout commit ID are required"))
         .and_then(|(home, head)| {
             let repo = Path::new(repo);
+            let keeper =
+                super::keeper_backup(&home, keeper.then_some(true)).map_err(io::Error::other)?;
             let receipt = if head == "--current" {
                 current_readback(repo, &home, keeper, scope)
             } else {

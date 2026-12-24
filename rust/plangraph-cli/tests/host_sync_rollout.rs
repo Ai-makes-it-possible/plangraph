@@ -13,6 +13,8 @@ mod false_alarm;
 mod first_cycle;
 #[path = "host_sync_rollout/hooks.rs"]
 mod hooks;
+#[path = "host_sync_rollout/keeper_backup.rs"]
+mod keeper_backup;
 #[path = "../../test_support/keeper_schema.rs"]
 mod keeper_schema_fixture;
 #[path = "host_sync_rollout/manifest_units.rs"]

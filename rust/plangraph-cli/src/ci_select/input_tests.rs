@@ -174,7 +174,7 @@ fn ci_select_registered_input_cases() {
         ),
         (
             "src/plangraph/web/agents_schema.json",
-            &["pytest", "pytest-postgres", "rust", "browser"][..],
+            &["pytest", "pytest-postgres", "rust", "browser", "ui"][..],
         ),
         (
             "tools/check_changelog_docs.py",
@@ -182,7 +182,7 @@ fn ci_select_registered_input_cases() {
         ),
         (
             "tools/new_code_allowlist.txt",
-            &["pytest", "pytest-postgres", "rust"][..],
+            &["pytest", "pytest-postgres", "rust", "ui"][..],
         ),
         (
             "tools/probe_admission_policy_guard.py",

@@ -41,6 +41,7 @@ fn scan(proc: &Path) -> Option<Vec<Alert>> {
             active: format!("deleted-cwd-review-processes host={host}"),
             message: format!("deleted-cwd-review-processes host={host} count={review_processes}"),
             recipient: None,
+            since: None,
         });
     }
     alerts.sort_by(|a, b| a.active.cmp(&b.active));
@@ -64,6 +65,8 @@ impl StaleProcess {
             age,
         } = self;
         Alert {
+            // The process age says when the shell started, not when its directory went.
+            since: None,
             active: format!("deleted-cwd-shell pid={pid} start_ticks={start}"),
             message: format!(
                 "deleted-cwd-shell pid={pid} shell={name} age_seconds={}",

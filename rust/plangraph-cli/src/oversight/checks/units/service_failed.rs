@@ -144,3 +144,7 @@ fn last_error(probe: &dyn Probe, scope: Scope, unit: &str) -> Option<String> {
 #[cfg(test)]
 #[path = "service_failed_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "service_failed_cases_tests.rs"]
+mod cases;

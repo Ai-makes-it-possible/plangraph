@@ -1,5 +1,6 @@
 mod card;
 pub mod cli;
+pub mod context_watch;
 pub mod lifecycle;
 #[cfg(test)]
 mod lifecycle_tests;

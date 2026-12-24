@@ -41,7 +41,9 @@ jobs:
       rust-worker: ${{ steps.sel.outputs.rust-worker }}
       rust-spike: ${{ steps.sel.outputs.rust-spike }}
       queue-linux-runner: ${{ steps.spike-runner.outputs.label }}
+      queue-linux-jobs: ${{ steps.spike-runner.outputs.jobs }}
       browser: ${{ steps.sel.outputs.browser }}
+      ui: ${{ steps.sel.outputs.ui }}
       full: ${{ steps.sel.outputs.full }}
       affected: ${{ steps.sel.outputs.affected }}
       duplicate: ${{ steps.sel.outputs.duplicate }}
@@ -164,21 +166,45 @@ jobs:
           overwrite: true
           retention-days: 1
       - id: spike-runner
-        name: Resolve the merge-queue Rust replay runner
+        name: Resolve the merge-queue runner jobs
+        # Runs before any step executes a file of the checkout, so only base code holds the token. A merge-group
+        # run selects every suite (--full), so no selection output is needed; a runner placed for a job that then
+        # does not start is only a lost place.
         if: github.event_name == 'merge_group' && steps.docs-only.outputs.head == ''
         env:
           GH_TOKEN: ${{ github.token }}
           CI_SELF_HOSTED: ${{ vars.CI_SELF_HOSTED }}
           CI_QUEUE_LINUX_POOL: ${{ vars.CI_QUEUE_LINUX_POOL }}
+          # A merge-group run selects with --full, so both suites are always selected. A base program that still
+          # reads these admits as one that does not; they can go when no base reads them.
+          CI_QUEUE_RUST: 'true'
+          CI_QUEUE_RUST_SPIKE: 'true'
         run: |
-          label=ubuntu-24.04
-          # An older base without the runner policy keeps the hosted route.
-          if [ -n "${CI_BASE_POLICY:-}" ] && selected=$(timeout 40s "$CI_BASE_POLICY" runner select-pool "$GITHUB_EVENT_PATH"); then
-            label="$selected"
-          else
-            echo "::notice title=Queue runner placement::Rust replay uses the hosted runner because the protected placement policy is unavailable"
+          answer=
+          if [ -n "${CI_BASE_POLICY:-}" ]; then
+            status=0
+            answer=$(timeout 40s "$CI_BASE_POLICY" runner select-jobs "$GITHUB_EVENT_PATH") || status=$?
+            if [ "$status" = 2 ]; then
+              # An older base program refuses the subcommand; it places the replay job alone.
+              if answer=$(timeout 40s "$CI_BASE_POLICY" runner select-pool "$GITHUB_EVENT_PATH"); then
+                answer="$answer rust-spike"
+              else
+                answer=
+              fi
+            elif [ "$status" != 0 ]; then
+              answer=
+            fi
           fi
-          printf 'label=%s\n' "$label" >> "$GITHUB_OUTPUT"
+          label=ubuntu-24.04
+          jobs=
+          line='^(plangraph-queue-[a-z0-9-]+)(( (rust|rust-test-[1-3]|rust-spike))+)$'
+          if [[ $answer =~ $line ]]; then
+            label=${BASH_REMATCH[1]}
+            jobs=${BASH_REMATCH[2]# }
+          else
+            echo "::notice title=Queue runner placement::Every pool job of this run uses the hosted runner"
+          fi
+          printf 'label=%s\njobs=%s\n' "$label" "$jobs" >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/setup-rust
         if: steps.docs-only.outputs.head == ''
         with: &ci-policy-toolchain
@@ -206,12 +232,13 @@ jobs:
           PR_ACTION: ${{ github.event.action }}
           # The current Rust cache keys; the restore and save steps of the Rust jobs alias these lines.
           # Whoever changes the path list of a cache changes its key: the push skip checks keys only.
-          CACHE_KEY_RUST_DEV: &cache-key-rust-dev rust-dev-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
+          CACHE_KEY_RUST_DEV: &cache-key-rust-dev rust-deps-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
           CACHE_KEY_RUST_WORKER_DEV: &cache-key-rust-worker-dev rust-worker-dev-${{ runner.os }}-${{ hashFiles('rust/worker/Cargo.lock', 'rust/worker/Cargo.toml', 'rust/worker-core/Cargo.toml', 'rust/pg-spawnd/Cargo.toml', 'rust/Cargo.lock', 'rust/Cargo.toml') }}
           CACHE_KEY_RUST: &cache-key-rust rust-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
           CACHE_KEY_RUST_LINT: &cache-key-rust-lint rust-lint-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
           CACHE_KEY_RUST_CROSS: &cache-key-rust-cross rust-cross-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
         run: |
+          trap 'echo "Select test suites ran ${SECONDS}s" >&2' EXIT
           # A historical Python gate still needs the legacy Windows legs.
           if [ -z "${CI_BASE_POLICY:-}" ] && [ "${{ github.event_name }}" != workflow_dispatch ] &&
             [ -n "$BASE_SHA" ] && [[ ! "$BASE_SHA" =~ ^0+$ ]]; then
@@ -235,6 +262,7 @@ jobs:
             python3 -I .git/workflow_archive_reuse.py "$BASE_SHA"; then
             printf '%s\n' "$proof" >> "$GITHUB_OUTPUT"
             printf 'base=%s\ntree-guard-mode=reused\n' "$BASE_SHA" >> "$GITHUB_OUTPUT"
+            echo "suite selection: a verified dispatch covers this tree" >&2
             exit 0
           fi
           extra=()
@@ -266,7 +294,14 @@ jobs:
               --base-ref "$PR_BASE_REF" --head-ref "$PR_HEAD_REF" --labels "$PR_LABELS"
               --base "$BASE_SHA" --head "$HEAD_SHA" "${extra[@]}")
           fi
-          env -u GH_TOKEN cargo run --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- ci select "${args[@]}"
+          # The base program selects without a build; it runs this command too only for a changed selector.
+          route=()
+          if [ -n "${CI_BASE_POLICY:-}" ] && git cat-file -e "$BASE_SHA:rust/plangraph-cli/src/ci_select/by_base.rs" 2>/dev/null; then
+            route=("$CI_BASE_POLICY" ci select-by-base)
+          else
+            echo "suite selection: the pull request's program, as before (no base program that can select)" >&2
+          fi
+          env -u GH_TOKEN "${route[@]}" cargo run --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- ci select "${args[@]}"
       # Resolve the source once so every shard uses the same weights even if another train lands mid-run.
       - name: Select timings from the latest green full run landed on main
         id: durations
@@ -295,7 +330,7 @@ jobs:
             for suite in general postgres; do
               files=("$source"/pytest-durations-"$suite"-"$attempt"-*-of-*/pytest-durations.json)
               count=${#files[@]}
-              if [ "$count" -lt 3 ] || [ "$count" -gt 4 ]; then continue 2; fi
+              if [ "$count" -lt 3 ] || [ "$count" -gt 6 ]; then continue 2; fi
               for ((shard=0; shard<count; shard++)); do
                 [ -s "$source/pytest-durations-$suite-$attempt-$shard-of-$count/pytest-durations.json" ] || continue 3
               done
@@ -442,7 +477,7 @@ jobs:
             ~/.cargo/git
             rust/target
           key: *cache-key-rust-dev
-          restore-keys: rust-dev-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+          restore-keys: rust-deps-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
       - name: Require MIGRATION on a keeper schema rise
         if: ${{ github.event_name == 'pull_request' && needs.select.outputs.full == 'true' }}
         env:
@@ -588,12 +623,12 @@ jobs:
         uses: ./.github/actions/bounded-step
         with:
           seconds: 465
-          command: cargo build -j 4 --release -p pg-spawnd -p plangraph-cli -p pg-policy --lib --bin pg-spawnd --bin plangraph --bin pg-policy --manifest-path rust/Cargo.toml
+          command: cargo build -j 4 --release -p pg-spawnd -p plangraph-cli -p pg-policy -p pg-worker-core --lib --bin pg-spawnd --bin plangraph --bin pg-policy --bin pg-placement-rules --manifest-path rust/Cargo.toml
       - name: Stage the helper with its tree id
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/fleet-helper"
-          cp "${CARGO_TARGET_DIR:-rust/target}/release/"{pg-spawnd,plangraph,pg-policy,libpg_spawnd.so} "$RUNNER_TEMP/fleet-helper/"
+          cp "${CARGO_TARGET_DIR:-rust/target}/release/"{pg-spawnd,plangraph,pg-policy,pg-placement-rules,libpg_spawnd.so} "$RUNNER_TEMP/fleet-helper/"
           git rev-parse 'HEAD^{tree}' > "$RUNNER_TEMP/fleet-helper/tree"
       - uses: actions/upload-artifact@v4
         with:
@@ -613,8 +648,8 @@ jobs:
         include: ${{ fromJSON(needs.select.outputs.full == 'true' && '[{"shard":3}]' || '[]') }}
     env:
       PYTEST_SHARD: ${{ matrix.shard }}/${{ vars.CI_SELF_HOSTED == '1' && vars.CI_LINUX_RUNNER_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 4 || 3 }}
-    needs: select
-    if: needs.select.outputs.pytest == 'true'
+    needs: [select, helper]
+    if: ${{ !cancelled() && needs.select.result == 'success' && (needs.helper.result == 'success' || needs.helper.result == 'skipped') && needs.select.outputs.pytest == 'true' }}
     runs-on: ${{ vars.CI_SELF_HOSTED == '1' && vars.CI_LINUX_RUNNER_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.CI_LINUX_RUNNER_LABELS) || 'ubuntu-24.04' }}
     timeout-minutes: 35
     steps:
@@ -723,6 +758,7 @@ jobs:
         uses: ./.github/actions/fleet-helper
         with:
           shared: ${{ needs.select.outputs.full == 'true' }}
+          saves-cache: ${{ matrix.shard == 0 && github.event_name == 'push' }}
       - name: Build the language policy before pytest workers start
         timeout-minutes: 9
         shell: bash
@@ -773,6 +809,8 @@ jobs:
           PYTEST_SHARD_DURATIONS_OUT: ${{ runner.temp }}/pytest-durations.json
           SHARD_DURATIONS_INPUT: ${{ github.workspace }}/deploy/ci-watch/pytest-durations-general.json
           DURATIONS_ARTIFACT: ${{ needs.select.outputs.pytest-durations }}
+          # Skipped tests are listed by location and reason (D-7598); fE keeps pytest's failure lines.
+          PYTEST_ADDOPTS: -rfEs
         uses: ./.github/actions/bounded-step
         with:
           seconds: 1485
@@ -801,7 +839,7 @@ jobs:
               python tools/affected_tests.py --base "$BASE_SHA" --local --files-only --keep-local-bound --skip-postgres --within "${general_files[@]}" --run -n auto --maxfail 10
             else
               printf -v ignores ' --ignore=%s' "${keeper_files[@]}"
-              export PYTEST_ADDOPTS="--ignore=tests/contract$ignores$deselect"
+              export PYTEST_ADDOPTS="${PYTEST_ADDOPTS:-} --ignore=tests/contract$ignores"
               python tools/affected_tests.py --base "$BASE_SHA" --full --run -n auto --maxfail 10 --require-tests
             fi
       - name: Upload general Python shard telemetry
@@ -838,11 +876,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         timeout-minutes: 3
-      - name: Set up Python 3.12
+      - &browser-python
+        name: Set up Python 3.12
         timeout-minutes: 3
         uses: actions/setup-python@v5
         with: {python-version: "3.12"}
-      - name: Install test deps
+      - &browser-test-deps
+        name: Install test deps
         timeout-minutes: 5
         uses: ./.github/actions/bounded-step
         with:
@@ -850,18 +890,20 @@ jobs:
           command: 'python -m pip install --quiet --require-hashes --only-binary=:all: -r requirements-ci.txt'
       # The Chromium download gets its own cache, restored here and saved right after a good install
       # (also when the tests then fail), so the timed test step never downloads a browser.
-      - name: Restore Playwright browser cache
+      - &browser-cache-restore
+        name: Restore Playwright browser cache
         id: playwright-cache
         timeout-minutes: 3
         uses: actions/cache/restore@v4
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('requirements-ci.txt') }}
+          key: playwright-${{ runner.os }}-${{ hashFiles(env.PLAYWRIGHT_PIN || 'requirements-ci.txt') }}
       # Chromium's system packages come from apt on a mirror that can be slow. The package list
       # comes from Playwright's own dry run, the downloaded .deb files are cached by that list,
       # and the install runs apt directly: as root, with the whole process group killed on a
       # timeout and dpkg repaired before each of at most 3 tries. The third failure fails the job.
-      - name: List Chromium system dependencies
+      - &browser-system-list
+        name: List Chromium system dependencies
         timeout-minutes: 4
         uses: ./.github/actions/bounded-step
         with:
@@ -884,14 +926,16 @@ jobs:
               echo "install-deps --dry-run failed without a package list"
               exit 1
             fi
-      - name: Restore apt package cache
+      - &browser-apt-restore
+        name: Restore apt package cache
         id: apt-cache
         timeout-minutes: 3
         uses: actions/cache/restore@v4
         with:
           path: ~/apt-archives/*.deb
           key: apt-chromium-${{ runner.os }}-${{ hashFiles('.ci-apt-packages.txt') }}
-      - name: Install Chromium system dependencies
+      - &browser-apt-install
+        name: Install Chromium system dependencies
         timeout-minutes: 17
         uses: ./.github/actions/bounded-step
         with:
@@ -915,14 +959,16 @@ jobs:
               echo "apt-get install try $try failed"
             done
             exit 1
-      - name: Save apt package cache
+      - &browser-apt-save
+        name: Save apt package cache
         if: always() && steps.apt-cache.outputs.cache-hit != 'true'
         timeout-minutes: 3
         uses: actions/cache/save@v4
         with:
           path: ~/apt-archives/*.deb
           key: apt-chromium-${{ runner.os }}-${{ hashFiles('.ci-apt-packages.txt') }}
-      - name: Install Chromium
+      - &browser-chromium
+        name: Install Chromium
         timeout-minutes: 8
         uses: ./.github/actions/bounded-step
         with:
@@ -930,19 +976,20 @@ jobs:
           command: |
             limits=(200 110 110)
             for try in 1 2 3; do
-              if timeout -k 10s "${limits[$((try - 1))]}" python -m playwright install chromium; then
+              if timeout -k 10s "${limits[$((try - 1))]}" ${CHROMIUM_INSTALL:-python -m playwright install chromium}; then
                 exit 0
               fi
               echo "playwright install chromium try $try failed"
             done
             exit 1
-      - name: Save Playwright browser cache
+      - &browser-cache-save
+        name: Save Playwright browser cache
         if: steps.playwright-cache.outputs.cache-hit != 'true'
         timeout-minutes: 3
         uses: actions/cache/save@v4
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('requirements-ci.txt') }}
+          key: playwright-${{ runner.os }}-${{ hashFiles(env.PLAYWRIGHT_PIN || 'requirements-ci.txt') }}
       - name: browser tests
         timeout-minutes: 10
         uses: ./.github/actions/bounded-step
@@ -958,14 +1005,42 @@ jobs:
           path: out/ui-shots/*.png
           if-no-files-found: warn
 
+  # Builds the PostgreSQL test programs of the Rust crates and runs them against its own service, so the
+  # Python shards beside it wait for no Rust build. ci-gate requires it whenever pytest-postgres is selected.
   postgres-fixtures:
     name: 'Build PostgreSQL integration fixtures'
     needs: select
     if: needs.select.outputs.pytest-postgres == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 22
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: keeper
+        ports:
+          - 5432
+        # Per-test schemas grow PG16 shared statistics beyond Docker's 64 MiB default.
+        options: >-
+          --shm-size=256m
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PG_KEEPER_BACKEND: postgres
+      # One target list for the build and both test steps, so the tests run what the build step made.
+      FIXTURE_TARGETS: >-
+        -p plangraph-cli -p pg-spawnd -p pg-worker-core --lib --bin pg-spawnd --test landing_stages
+        --test landing_consumed --test landing_report --test landing_settlement --test inbox_watermark
+        --test keeper_define_check --test keeper_priority_range --test host_link_bridge --test hand_run
+        --test keeper_events --test keeper_storage_schema --test keeper_placement_report
+        --test keeper_commit_map --test keeper_commit_remap --test owner_web
+        --test keeper_decision_reads
     steps:
       - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
       - uses: ./.github/actions/setup-rust
       - uses: ./.github/actions/setup-nextest
       - name: Build PostgreSQL fixtures
@@ -976,32 +1051,81 @@ jobs:
           command: |
             cd rust
             cargo build --locked -p pg-spawnd --lib
-            cargo nextest archive --locked --profile postgres -p plangraph-cli -p pg-spawnd -p pg-worker-core \
-              --lib --bin pg-spawnd \
-              --test landing_stages --test landing_consumed --test landing_report --test landing_settlement \
-              --test inbox_watermark \
-              --test keeper_define_check --test keeper_priority_range --test host_link_bridge --test hand_run \
-              --test inbox_watermark --test keeper_events --test keeper_storage_schema --test keeper_placement_report \
-              --test keeper_commit_map --test keeper_commit_remap --test owner_web --test keeper_decision_reads \
-              --archive-file "$RUNNER_TEMP/postgres-fixtures.tar.zst"
-      - uses: actions/upload-artifact@v4
+            read -ra targets <<< "$FIXTURE_TARGETS"
+            cargo nextest run --locked "${targets[@]}" --no-run
+      - name: Set up Python 3.12
+        timeout-minutes: 3
+        uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      # D-1393: pip wheel cache keyed on the requirements hash.
+      - name: Restore pip cache
+        timeout-minutes: 3
+        uses: actions/cache@v4
         with:
-          name: postgres-fixtures
-          overwrite: true
-          path: ${{ runner.temp }}/postgres-fixtures.tar.zst
-          if-no-files-found: error
-          retention-days: 1
-          compression-level: 0
+          path: ~/.cache/pip
+          key: pip-${{ runner.os }}-py3.12-${{ hashFiles('requirements-ci.txt') }}
+      - name: Resolve Postgres service host
+        timeout-minutes: 3
+        env:
+          PG_PORT: ${{ job.services.postgres.ports['5432'] }}
+        # On GitHub-hosted runners the service container is published on localhost.
+        run: echo "PG_DSN=postgresql://postgres@localhost:$PG_PORT/keeper" >> "$GITHUB_ENV"
+      - name: Install test deps
+        timeout-minutes: 5
+        uses: ./.github/actions/bounded-step
+        with:
+          seconds: 285
+          command: 'python -m pip install --quiet --require-hashes --only-binary=:all: -r requirements-ci.txt'
+      - name: Git identity for tests that commit
+        timeout-minutes: 3
+        run: |
+          git config --global user.name "plangraph-ci"
+          git config --global user.email "ci@example.invalid"
+          git config --global init.defaultBranch main
+      - name: Keeper integration fixture on PostgreSQL
+        timeout-minutes: 12
+        uses: ./.github/actions/bounded-step
+        with:
+          seconds: '705'
+          command: |
+            export PLANGRAPH_TEST_PG_DSN="${PG_DSN:?PostgreSQL fixture DSN is required}"
+            cd rust
+            export PATH="$PWD/target/debug:$PATH"
+            read -ra targets <<< "$FIXTURE_TARGETS"
+            cargo nextest run --locked "${targets[@]}" --no-tests=fail \
+              -E 'kind(test) & (package(plangraph-cli) | binary(=keeper_placement_report))'
+      # A database of its own: the keeper tests above leave their tables in the first one.
+      - name: Spawner integration fixture on PostgreSQL
+        timeout-minutes: 10
+        uses: ./.github/actions/bounded-step
+        with:
+          seconds: '585'
+          command: |
+            : "${PG_DSN:?PostgreSQL fixture DSN is required}"
+            psql "$PG_DSN" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE spawner'
+            export PG_DSN="${PG_DSN%/keeper}/spawner"
+            export PLANGRAPH_TEST_PG_DSN="$PG_DSN"
+            export PLANGRAPH_TEST_WORK_COPY_DSN="$PG_DSN"
+            cd rust
+            export PATH="$PWD/target/debug:$PATH"
+            read -ra targets <<< "$FIXTURE_TARGETS"
+            cargo nextest run --locked "${targets[@]}" --no-tests=fail \
+              -E '(package(pg-spawnd) & kind(test))
+                  | (package(pg-spawnd) & kind(bin) & test(=review_retry::cargo_tests::postgres_review_checkout_lifecycle))
+                  | (package(pg-worker-core) & kind(lib) & (
+                    test(=work_copies::store::alpha_regression_registry_waits_past_sql_timeouts_for_checkout_lock)
+                    | test(=work_copies::tests::postgres_tracks_creation_use_removal_and_vanishing_across_connections)
+                    | test(=work_copies::tests::round2_postgres_ends_a_checkout_with_unborn_head)))'
 
   pytest-postgres:
-    name: "Python tests, Postgres keeper: contract and storage (shard ${{ fromJSON('[1,2,3,4]')[matrix.shard] }} of ${{ strategy.job-total }})"
+    name: "Python tests, Postgres keeper: contract and storage (shard ${{ fromJSON('[1,2,3,4,5,6]')[matrix.shard] }} of ${{ strategy.job-total }})"
     strategy:
       fail-fast: false
       matrix:
         shard: [0, 1, 2]
-        include: ${{ fromJSON(needs.select.outputs.full == 'true' && '[{"shard":3}]' || '[]') }}
-    needs: [select, postgres-fixtures]
-    if: needs.select.outputs.pytest-postgres == 'true'
+        include: ${{ fromJSON(needs.select.outputs.full == 'true' && '[{"shard":3},{"shard":4},{"shard":5}]' || '[]') }}
+    needs: [select, helper]
+    if: ${{ !cancelled() && needs.select.result == 'success' && (needs.helper.result == 'success' || needs.helper.result == 'skipped') && needs.select.outputs.pytest-postgres == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     services:
@@ -1064,48 +1188,6 @@ jobs:
           git config --global user.name "plangraph-ci"
           git config --global user.email "ci@example.invalid"
           git config --global init.defaultBranch main
-      - uses: ./.github/actions/setup-nextest
-        if: matrix.shard < 2
-        timeout-minutes: 3
-      - uses: actions/download-artifact@v4
-        if: matrix.shard < 2
-        timeout-minutes: 3
-        with:
-          name: postgres-fixtures
-          path: ${{ runner.temp }}
-      # Both hosted jobs check out the same workspace path used to build the fixtures.
-      - name: Keeper integration fixture on PostgreSQL
-        if: matrix.shard == 0
-        timeout-minutes: 12
-        uses: ./.github/actions/bounded-step
-        with:
-          seconds: '705'
-          command: |
-            export PLANGRAPH_TEST_PG_DSN="${PG_DSN:?PostgreSQL fixture DSN is required}"
-            cd rust
-            export PATH="$PWD/target/debug:$PATH"
-            cargo nextest run --archive-file "$RUNNER_TEMP/postgres-fixtures.tar.zst" \
-              --extract-to "$PWD" --workspace-remap "$PWD" --no-tests=fail \
-              -E 'kind(test) & (package(plangraph-cli) | binary(=keeper_placement_report))'
-      - name: Spawner integration fixture on PostgreSQL
-        if: matrix.shard == 1
-        timeout-minutes: 10
-        uses: ./.github/actions/bounded-step
-        with:
-          seconds: '585'
-          command: |
-            export PLANGRAPH_TEST_PG_DSN="${PG_DSN:?PostgreSQL fixture DSN is required}"
-            export PLANGRAPH_TEST_WORK_COPY_DSN="$PG_DSN"
-            cd rust
-            export PATH="$PWD/target/debug:$PATH"
-            cargo nextest run --archive-file "$RUNNER_TEMP/postgres-fixtures.tar.zst" \
-              --extract-to "$PWD" --workspace-remap "$PWD" --no-tests=fail \
-              -E '(package(pg-spawnd) & kind(test))
-                  | (package(pg-spawnd) & kind(bin) & test(=review_retry::cargo_tests::postgres_review_checkout_lifecycle))
-                  | (package(pg-worker-core) & kind(lib) & (
-                    test(=work_copies::store::alpha_regression_registry_waits_past_sql_timeouts_for_checkout_lock)
-                    | test(=work_copies::tests::postgres_tracks_creation_use_removal_and_vanishing_across_connections)
-                    | test(=work_copies::tests::round2_postgres_ends_a_checkout_with_unborn_head)))'
       # The pg-telemetry keeper queries against this job's Postgres: schema or parity drift fails here.
       - name: pg-telemetry Postgres parity
         if: matrix.shard == 0
@@ -1150,6 +1232,7 @@ jobs:
         uses: ./.github/actions/fleet-helper
         with:
           shared: ${{ needs.select.outputs.full == 'true' }}
+          saves-cache: ${{ matrix.shard == 0 && github.event_name == 'push' }}
       - uses: ./.github/actions/cache-save
         timeout-minutes: 3
         if: ${{ matrix.shard == 0 && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.fleet.outputs.cache-hit != 'true' }}
@@ -1204,12 +1287,12 @@ jobs:
     name: 'Rust workspace on Linux: fmt, clippy, tests'
     needs: select
     if: needs.select.outputs.rust == 'true'
-    runs-on: &rust-linux-runner ${{ vars.CI_SELF_HOSTED == '1' && vars.CI_LINUX_RUNNER_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.CI_LINUX_RUNNER_LABELS) || 'ubuntu-24.04' }}
+    runs-on: ${{ github.event_name == 'merge_group' && (github.run_attempt == '1' && contains(format(' {0} ', needs.select.outputs.queue-linux-jobs), ' rust ') && startsWith(needs.select.outputs.queue-linux-runner, 'plangraph-queue-') && needs.select.outputs.queue-linux-runner || 'ubuntu-24.04') || (vars.CI_SELF_HOSTED == '1' && vars.CI_LINUX_RUNNER_LABELS != '' && !contains(vars.CI_LINUX_RUNNER_LABELS, 'plangraph-queue-') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.CI_LINUX_RUNNER_LABELS) || 'ubuntu-24.04') }}
     defaults:
       run:
         working-directory: rust
-    env: &rust-linux-env
-      CI_SELF_HOSTED_RUN: ${{ (vars.CI_SELF_HOSTED == '1' && vars.CI_LINUX_RUNNER_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && '1' || '0' }}
+    env:
+      CI_SELF_HOSTED_RUN: ${{ (github.event_name == 'merge_group' && github.run_attempt == '1' && contains(format(' {0} ', needs.select.outputs.queue-linux-jobs), ' rust ') && startsWith(needs.select.outputs.queue-linux-runner, 'plangraph-queue-') || github.event_name != 'merge_group' && vars.CI_SELF_HOSTED == '1' && vars.CI_LINUX_RUNNER_LABELS != '' && !contains(vars.CI_LINUX_RUNNER_LABELS, 'plangraph-queue-') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && '1' || '0' }}
       CI_CARGO_TARGET_CAP_GB: ${{ vars.CI_CARGO_TARGET_CAP_GB || '40' }}
     steps:
       - uses: actions/checkout@v4
@@ -1247,6 +1330,15 @@ jobs:
           # Test threads stay capped: one thread per CPU on a large runner makes the pg-spawnd launch tests flake.
           echo "RUST_TEST_THREADS=8" >> "$GITHUB_ENV"
           echo "CARGO_TARGET_DIR=$target" >> "$GITHUB_ENV"
+      - &rust-pool-isolation
+        name: Pool run isolation
+        # A pool runner outlives the run: what this run fetches or installs stays in a folder of the run.
+        if: github.event_name == 'merge_group' && env.CI_SELF_HOSTED_RUN == '1'
+        run: |
+          set -euo pipefail
+          run=$(mktemp -d "$RUNNER_TEMP/queue-run.XXXXXX")
+          printf '%s\n' "CARGO_HOME=$run/cargo-home" "PIP_CACHE_DIR=$run/pip" "PYTHONUSERBASE=$run/python" \
+            RUSTC_WRAPPER= CARGO_INCREMENTAL=0 >> "$GITHUB_ENV"
       # Restore only. The cache is saved at the end of the job and only by a push to the default branch: an entry
       # saved on a pull request ref can be restored by that pull request alone, and every train is a new one.
       - uses: actions/cache/restore@v4
@@ -1260,7 +1352,9 @@ jobs:
           # The dev profile lives in rust/Cargo.toml: a profile change must not reuse a target directory built with the old one.
           # A changed lock file restores the newest cache of the same toolchain: only changed dependencies rebuild.
           key: *cache-key-rust-dev
-          restore-keys: rust-dev-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+          # A push to main saves its target directory, so it starts without an older one: a cache built on a
+          # restored one keeps both sets of artifacts and doubles with each changed lock file.
+          restore-keys: ${{ github.event_name != 'push' && format('rust-deps-{0}-{1}-', runner.os, hashFiles('rust-toolchain.toml')) || '' }}
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
       - &rust-pytest
@@ -1315,6 +1409,11 @@ jobs:
               mounts+=(--bind "$path" "$path")
             fi
           done
+          # env! also embeds the cargo that built the tests: give the toolchain one path on every computer.
+          if command -v rustc >/dev/null; then
+            sysroot=$(rustc --print sysroot)
+            mounts+=(--ro-bind "$sysroot" "$RUST_ARCHIVE_ROOT/toolchain" --setenv PATH "$RUST_ARCHIVE_ROOT/toolchain/bin:$PATH")
+          fi
           if [ -n "${RUST_ARCHIVE_CACHE:-}" ]; then
             mounts+=(--unshare-pid --proc /proc --bind "$RUST_ARCHIVE_CACHE" "$RUST_ARCHIVE_ROOT/cache"
               --setenv SCCACHE_DIR "$RUST_ARCHIVE_ROOT/cache/data"
@@ -1376,17 +1475,20 @@ jobs:
             rust/target
           key: *cache-key-rust-dev
           prune: ${{ github.workspace }}/rust/target/debug/incremental
+          clean-workspace: ${{ github.workspace }}/rust/Cargo.toml
 
   # fmt and clippy of the Linux workspace: a job of its own, so the test archive does not wait for them.
   rust-lint:
     name: 'Rust lint: fmt and clippy'
     needs: select
     if: needs.select.outputs.rust == 'true'
-    runs-on: *rust-linux-runner
+    runs-on: &rust-linux-runner ${{ vars.CI_SELF_HOSTED == '1' && vars.CI_LINUX_RUNNER_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.CI_LINUX_RUNNER_LABELS) || 'ubuntu-24.04' }}
     defaults:
       run:
         working-directory: rust
-    env: *rust-linux-env
+    env: &rust-linux-env
+      CI_SELF_HOSTED_RUN: ${{ (vars.CI_SELF_HOSTED == '1' && vars.CI_LINUX_RUNNER_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && '1' || '0' }}
+      CI_CARGO_TARGET_CAP_GB: ${{ vars.CI_CARGO_TARGET_CAP_GB || '40' }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-rust
@@ -1407,7 +1509,7 @@ jobs:
           # The dev profile lives in rust/Cargo.toml: a profile change must not reuse a target directory built with the old one.
           # A changed lock file restores the newest cache of the same toolchain: only changed dependencies rebuild.
           key: *cache-key-rust-lint
-          restore-keys: rust-lint-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+          restore-keys: ${{ github.event_name != 'push' && format('rust-lint-{0}-{1}-', runner.os, hashFiles('rust-toolchain.toml')) || '' }}
       - name: cargo fmt --check
         run: cargo fmt --check
       # RUST_PACKAGES names the changed crates and their dependents; empty runs the whole workspace.
@@ -1457,7 +1559,7 @@ jobs:
           # The dev profile lives in rust/Cargo.toml: a profile change must not reuse a target directory built with the old one.
           # A changed lock file restores the newest cache of the same toolchain: only changed dependencies rebuild.
           key: *cache-key-rust-cross
-          restore-keys: rust-cross-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+          restore-keys: ${{ github.event_name != 'push' && format('rust-cross-{0}-{1}-', runner.os, hashFiles('rust-toolchain.toml')) || '' }}
       - name: cargo check (windows-gnu)
         if: needs.select.outputs.rust-packages == '' || contains(format(' {0} ', needs.select.outputs.rust-packages), ' pg-spawnd ') || contains(format(' {0} ', needs.select.outputs.rust-packages), ' pg-worker-core ')
         run: cargo check --target x86_64-pc-windows-gnu -p pg-worker-core -p pg-spawnd --all-targets
@@ -1492,17 +1594,18 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2, 3]
-    runs-on: ${{ vars.CI_SELF_HOSTED == '1' && vars.CI_LINUX_RUNNER_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.CI_LINUX_RUNNER_LABELS) || 'ubuntu-24.04' }}
+    runs-on: ${{ github.event_name == 'merge_group' && (github.run_attempt == '1' && contains(format(' {0} ', needs.select.outputs.queue-linux-jobs), format(' rust-test-{0} ', matrix.shard)) && startsWith(needs.select.outputs.queue-linux-runner, 'plangraph-queue-') && needs.select.outputs.queue-linux-runner || 'ubuntu-24.04') || (vars.CI_SELF_HOSTED == '1' && vars.CI_LINUX_RUNNER_LABELS != '' && !contains(vars.CI_LINUX_RUNNER_LABELS, 'plangraph-queue-') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.CI_LINUX_RUNNER_LABELS) || 'ubuntu-24.04') }}
     timeout-minutes: 30
     defaults:
       run:
         working-directory: rust
     env:
-      CI_SELF_HOSTED_RUN: ${{ (vars.CI_SELF_HOSTED == '1' && vars.CI_LINUX_RUNNER_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && '1' || '0' }}
+      CI_SELF_HOSTED_RUN: ${{ (github.event_name == 'merge_group' && github.run_attempt == '1' && contains(format(' {0} ', needs.select.outputs.queue-linux-jobs), format(' rust-test-{0} ', matrix.shard)) && startsWith(needs.select.outputs.queue-linux-runner, 'plangraph-queue-') || github.event_name != 'merge_group' && vars.CI_SELF_HOSTED == '1' && vars.CI_LINUX_RUNNER_LABELS != '' && !contains(vars.CI_LINUX_RUNNER_LABELS, 'plangraph-queue-') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && '1' || '0' }}
       RUST_PACKAGES: ${{ needs.select.outputs.rust-packages }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-rust
+      - *rust-pool-isolation
       - uses: ./.github/actions/setup-nextest
       - name: Test settings
         id: shard
@@ -1614,7 +1717,7 @@ jobs:
             rust/target
           # The dev profile lives in rust/Cargo.toml: a profile change must not reuse a target directory built with the old one.
           key: rust-dev-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
-          restore-keys: rust-dev-${{ runner.os }}-
+          restore-keys: ${{ github.event_name != 'push' && format('rust-dev-{0}-', runner.os) || '' }}
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
       - name: Install pinned Python dependencies for Windows Rust tests
@@ -1685,7 +1788,7 @@ jobs:
             rust/target
           # The dev profile lives in rust/Cargo.toml: a profile change must not reuse a target directory built with the old one.
           key: rust-dev-${{ runner.os }}-core-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
-          restore-keys: rust-dev-${{ runner.os }}-core-
+          restore-keys: ${{ github.event_name != 'push' && format('rust-dev-{0}-core-', runner.os) || '' }}
       - name: Build the disk test projection helper
         if: needs.select.outputs.rust-packages == '' || contains(format(' {0} ', needs.select.outputs.rust-packages), ' pg-worker-core ')
         run: *windows-disk-test-helper
@@ -1766,7 +1869,7 @@ jobs:
             ~/.cargo/git
             rust/worker/target
           key: *cache-key-rust-worker-dev
-          restore-keys: rust-worker-dev-${{ runner.os }}-
+          restore-keys: ${{ (matrix.partition != 1 || github.event_name != 'push') && format('rust-worker-dev-{0}-', runner.os) || '' }}
       - uses: ./.github/actions/setup-temporal
       - name: cargo fmt --check
         if: matrix.partition == 1
@@ -1839,7 +1942,7 @@ jobs:
             ~/.cargo/git
             rust/worker/target
           key: rust-worker-guard-${{ runner.os }}-${{ hashFiles('rust/worker/Cargo.lock', 'rust/worker/Cargo.toml', 'rust/worker-core/Cargo.toml', 'rust/pg-spawnd/Cargo.toml', 'rust/Cargo.lock', 'rust/Cargo.toml') }}
-          restore-keys: rust-worker-guard-${{ runner.os }}-
+          restore-keys: ${{ github.event_name != 'push' && format('rust-worker-guard-{0}-', runner.os) || '' }}
       - name: cargo test (admission policy guard)
         env:
           PG_JAIL: "off"
@@ -1861,10 +1964,10 @@ jobs:
     name: 'Rust replay spike tests'
     needs: select
     if: needs.select.outputs.rust-spike == 'true'
-    runs-on: ${{ github.event_name == 'merge_group' && (needs.select.outputs.queue-linux-runner || 'ubuntu-24.04') || (vars.CI_SELF_HOSTED == '1' && vars.CI_LINUX_RUNNER_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.CI_LINUX_RUNNER_LABELS) || 'ubuntu-24.04') }}
+    runs-on: ${{ github.event_name == 'merge_group' && (github.run_attempt == '1' && contains(format(' {0} ', needs.select.outputs.queue-linux-jobs), ' rust-spike ') && startsWith(needs.select.outputs.queue-linux-runner, 'plangraph-queue-') && needs.select.outputs.queue-linux-runner || 'ubuntu-24.04') || (vars.CI_SELF_HOSTED == '1' && vars.CI_LINUX_RUNNER_LABELS != '' && !contains(vars.CI_LINUX_RUNNER_LABELS, 'plangraph-queue-') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.CI_LINUX_RUNNER_LABELS) || 'ubuntu-24.04') }}
     timeout-minutes: 30
     env:
-      CI_SELF_HOSTED_RUN: ${{ (github.event_name == 'merge_group' && needs.select.outputs.queue-linux-runner != '' && needs.select.outputs.queue-linux-runner != 'ubuntu-24.04' || github.event_name != 'merge_group' && vars.CI_SELF_HOSTED == '1' && vars.CI_LINUX_RUNNER_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && '1' || '0' }}
+      CI_SELF_HOSTED_RUN: ${{ (github.event_name == 'merge_group' && github.run_attempt == '1' && contains(format(' {0} ', needs.select.outputs.queue-linux-jobs), ' rust-spike ') && startsWith(needs.select.outputs.queue-linux-runner, 'plangraph-queue-') || github.event_name != 'merge_group' && vars.CI_SELF_HOSTED == '1' && vars.CI_LINUX_RUNNER_LABELS != '' && !contains(vars.CI_LINUX_RUNNER_LABELS, 'plangraph-queue-') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && '1' || '0' }}
       CI_CARGO_TARGET_CAP_GB: ${{ vars.CI_CARGO_TARGET_CAP_GB || '40' }}
     steps:
       - uses: actions/checkout@v4
@@ -1900,6 +2003,7 @@ jobs:
           # Test threads stay capped: one thread per CPU on a large runner makes the pg-spawnd launch tests flake.
           echo "RUST_TEST_THREADS=8" >> "$GITHUB_ENV"
           echo "CARGO_TARGET_DIR=$target" >> "$GITHUB_ENV"
+      - *rust-pool-isolation
       - uses: actions/cache@v4
         if: env.CI_SELF_HOSTED_RUN != '1'
         with:
@@ -1923,10 +2027,87 @@ jobs:
         if: needs.select.outputs.affected != 'true'
         run: cargo test --manifest-path rust/spikes/temporal-spike/Cargo.toml --test replay
 
+  # The interface's type check, unit tests, build and browser tests. npm and the code of its
+  # packages run only in the build jail (plangraph ci ui-check); there is no other way here.
+  # The steps of the job browser bring the browser's system packages, cache and download retry.
+  ui:
+    name: 'Interface checks in the npm jail (shard ${{ matrix.shard }} of 2)'
+    needs: select
+    if: needs.select.outputs.ui == 'true'
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    env:
+      # The lock file names the Chromium of ui/, so the browser cache is keyed on it.
+      PLAYWRIGHT_PIN: ui/package-lock.json
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        timeout-minutes: 3
+        with: {persist-credentials: false}
+      - *browser-python
+      - *browser-test-deps
+      - uses: actions/setup-node@v4
+        timeout-minutes: 3
+        with: {node-version: "22"}
+      - uses: ./.github/actions/setup-rust
+        timeout-minutes: 3
+        with: *ci-policy-toolchain
+      - name: Restore Rust cache
+        timeout-minutes: 5
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            rust/target
+          key: *cache-key-rust-dev
+          restore-keys: rust-deps-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+      - name: Build the jail command
+        timeout-minutes: 20
+        run: cargo build --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph
+      - *rust-userns-hosted
+      - name: Prepare the jail
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          if ! command -v bwrap >/dev/null; then
+            sudo apt-get -o DPkg::Lock::Timeout=120 -o Acquire::Retries=3 update
+            sudo apt-get -o DPkg::Lock::Timeout=120 -o Acquire::Retries=3 install -y bubblewrap
+          fi
+          check=$(realpath "${CARGO_TARGET_DIR:-rust/target}/debug/plangraph")
+          {
+            echo "PLANGRAPH_UI_CHECK=$check"
+            echo "PLANGRAPH_UI_WORK=$RUNNER_TEMP/ui-check"
+            echo "PLANGRAPH_UI_BROWSERS=$HOME/.cache/ms-playwright"
+            echo "CHROMIUM_INSTALL=$check ci ui-check browser"
+          } >> "$GITHUB_ENV"
+      - name: Install the interface's packages
+        timeout-minutes: 6
+        uses: ./.github/actions/bounded-step
+        with:
+          seconds: 300
+          command: '"$PLANGRAPH_UI_CHECK" ci ui-check install'
+      - *browser-cache-restore
+      - *browser-system-list
+      - *browser-apt-restore
+      - *browser-apt-install
+      - *browser-apt-save
+      - *browser-chromium
+      - *browser-cache-save
+      - name: Interface tests
+        timeout-minutes: 12
+        uses: ./.github/actions/bounded-step
+        with:
+          seconds: 660
+          command: '"$PLANGRAPH_UI_CHECK" ci ui-check test --shard ${{ matrix.shard }}/2'
+
   ci-gate:
     name: ${{ github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title) && 'ci-pr-description' || github.event_name == 'workflow_dispatch' && github.ref_name == 'main' && needs.select.result != 'success' && needs.select.outputs.base == '' && 'ci-dispatch-refused' || 'ci-gate' }}
     runs-on: ubuntu-24.04
-    needs: [select, scrub, file-size, new-code-lang, changelog-docs, helper, pytest, postgres-fixtures, pytest-postgres, rust, rust-lint, rust-cross, rust-test, rust-worker, rust-worker-guard, rust-spike, rust-windows, rust-windows-core, browser]
+    needs: [select, scrub, file-size, new-code-lang, changelog-docs, helper, pytest, postgres-fixtures, pytest-postgres, rust, rust-lint, rust-cross, rust-test, rust-worker, rust-worker-guard, rust-spike, rust-windows, rust-windows-core, browser, ui]
     if: ${{ always() }}
     permissions:
       actions: read
@@ -2029,6 +2210,7 @@ jobs:
           RUST_WORKER: ${{ needs.select.outputs.rust-worker }}
           PYTEST: ${{ needs.select.outputs.pytest }}
           PYTEST_PG: ${{ needs.select.outputs.pytest-postgres }}
+          UI: ${{ needs.select.outputs.ui }}
           WINDOWS_REQUIRED: ${{ needs.select.outputs.windows-required }}
         run: |
           set -euo pipefail
@@ -2046,6 +2228,7 @@ jobs:
           fi
           if [ "$RUST_WORKER" = true ] && [ "$AFFECTED" != true ]; then require rust-worker-guard; fi
           if [ "$PYTEST_PG" = true ]; then require postgres-fixtures; fi
+          if [ "$UI" = true ]; then require ui; fi
           if [ "$FULL" = true ] && { [ "$PYTEST" = true ] || [ "$PYTEST_PG" = true ]; }; then require helper; fi
           exit "$status"
       # Use BASE: a PR cannot weaken the gate that judges it; L1 needs green ci-gate at merge.

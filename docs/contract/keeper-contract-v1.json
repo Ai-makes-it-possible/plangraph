@@ -18,7 +18,7 @@
     {"method": "GET", "path": "/v1/percent", "roles": "any", "response": "Percent", "query": ["fmt", "project", "by"]},
     {"method": "GET", "path": "/v1/alerts", "roles": "any", "response": "Alerts", "query": ["fmt", "project"], "text_default": true},
     {"method": "GET", "path": "/v1/digest", "roles": ["router"], "response": "Digest", "query": ["fmt"]},
-    {"method": "GET", "path": "/v1/snapshot", "roles": "any", "response": "Snapshot", "query": ["fmt"]},
+    {"method": "GET", "path": "/v1/snapshot", "roles": "any", "response": "Snapshot", "filtered_response": "FilteredSnapshot", "query": ["fmt", "open", "closed", "since", "fields", "blocks"]},
     {"method": "GET", "path": "/v1/aliases", "roles": "any", "response": "Aliases", "query": ["fmt"], "text_default": true},
     {"method": "GET", "path": "/v1/needs_you", "roles": "any", "response": "NeedsYou", "query": ["fmt", "project"]},
     {"method": "GET", "path": "/v1/answers", "roles": "any", "response": "Answers", "query": ["fmt", "project"]},
@@ -89,6 +89,26 @@
     "Digest": {"type": "object", "properties": {"projects": {"type": "object", "additionalProperties": {"type": "object", "properties": {"open": {"type": "integer"}, "claimed": {"type": "integer"}, "in_review": {"type": "integer"}, "done": {"type": "integer"}, "cancelled": {"type": "integer"}, "stalled": {"type": "boolean"}}, "required": ["open", "claimed", "in_review", "done", "cancelled", "stalled"]}}, "done": {"type": "array", "items": {"type": "object", "properties": {"key": {"type": "string"}, "title": {"type": "string"}, "evidence_kinds": {"type": "array", "items": {"type": "string"}}}, "required": ["key"]}}, "waivers": {"type": "array", "items": {"type": "object", "properties": {"key": {"type": "string"}, "decision_id": {"type": "string"}}, "required": ["key", "decision_id"]}}}, "required": ["projects", "done", "waivers"]},
     "SnapshotItem": {"type": "object", "properties": {"depends_on_deployed": {"type": "array", "items": {"type": "string"}}, "effective_state": {"type": "string"}, "deployment": {"$ref": "#/$defs/DeploymentState"}, "key": {"type": "string"}, "project": {"type": "string"}, "id": {"type": "string"}, "title": {"type": "string"}, "kind": {"enum": ["lane", "gate", "goal", "question", "decision", "operator_task"]}, "state": {"enum": ["open", "claimed", "in_review", "done", "cancelled"]}, "epoch": {"type": "integer"}, "round": {"type": "integer"}, "priority": {"type": "integer"}, "depends_on": {"type": "array", "items": {"type": "string"}}, "evidence_kinds": {"type": "array", "items": {"type": "string"}}, "review_tier": {"enum": ["standard", "high", "none"]}, "claimed_by": {"type": ["string", "null"]}, "delegate": {"type": ["string", "null"]}, "lease_until": {"type": ["string", "null"]}, "reviewer": {"type": ["string", "null"]}, "operator": {"type": "boolean"}, "owner": {"type": ["string", "null"]}, "track": {"type": ["string", "null"]}, "done_criteria": {"type": ["string", "null"]}, "description": {"type": ["string", "null"]}, "host": {"type": ["string", "null"]}, "wait": {"type": ["string", "null"]}, "estimate_h": {"type": ["number", "null"]}, "corrects": {"type": ["string", "null"]}, "fixes": {"type": ["string", "null"]}, "note": {"type": ["string", "null"]}, "reviews": {"type": "array", "items": {"$ref": "#/$defs/Review"}}, "created_at": {"type": ["string", "null"]}, "done_at": {"type": ["string", "null"]}, "reviewed": {"type": "boolean"}, "merged": {"type": "boolean"}, "evidence": {"type": "array", "items": {"type": "object", "properties": {"kind": {"type": "string"}, "verified": {"type": "boolean"}}, "required": ["kind", "verified"]}}, "answer": {"type": ["object", "null"]}}, "required": ["key", "project", "id", "title", "kind", "state", "epoch", "priority", "depends_on", "evidence_kinds", "review_tier", "claimed_by", "lease_until", "operator", "reviews", "reviewed", "merged", "evidence", "answer"]},
     "Snapshot": {"type": "object", "properties": {"effective_counts": {"type": "object"}, "generated": {"type": "string"}, "head": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$"}, "head_seq": {"type": "integer", "minimum": 0}, "items": {"type": "array", "items": {"$ref": "#/$defs/SnapshotItem"}}, "aliases": {"type": "object", "additionalProperties": {"type": "string"}}, "activity": {"type": "array", "items": {"type": "object", "properties": {"ts": {"type": "string"}, "key": {"type": ["string", "null"]}, "type": {"type": "string"}, "actor": {"type": ["string", "null"]}}, "required": ["ts", "type"]}}, "decision_text": {"type": "object", "additionalProperties": {"type": "string"}}, "progress": {"type": "object"}}, "required": ["generated", "head", "head_seq", "items", "aliases", "activity", "decision_text", "progress"]},
+    "FilteredSnapshot": {
+      "type": "object",
+      "properties": {
+        "generated": {"type": "string"}, "head": {"type": ["string", "null"]}, "head_seq": {"type": "integer"},
+        "items": {"type": "array", "items": {"type": "object", "properties": {"key": {"type": "string"}}, "required": ["key"]}},
+        "aliases": {"type": "object"}, "activity": {"type": "array"}, "decision_text": {"type": "object"}, "progress": {"type": "object"},
+        "effective_counts": {"type": "object"},
+        "filter": {
+          "type": "object",
+          "properties": {
+            "open": {"enum": [1, null]}, "closed": {"enum": [1, null]}, "since": {"type": ["string", "null"]},
+            "fields": {"type": ["array", "null"], "items": {"type": "string"}},
+            "blocks": {"type": ["array", "null"], "items": {"enum": ["items", "aliases", "activity", "decision_text", "progress"]}},
+            "total": {"type": "integer", "minimum": 0}, "returned": {"type": "integer", "minimum": 0}
+          },
+          "required": ["open", "closed", "since", "fields", "blocks", "total", "returned"]
+        }
+      },
+      "required": ["generated", "head", "head_seq", "filter"]
+    },
     "Alias": {"type": "object", "properties": {"old": {"type": "string"}, "new": {"type": "string"}, "ts": {"type": ["string", "null"]}, "actor": {"type": ["string", "null"]}, "reason": {"type": ["string", "null"]}}, "required": ["old", "new"]},
     "Aliases": {"type": "array", "items": {"$ref": "#/$defs/Alias"}},
     "NeedsYou": {"type": "array", "items": {"type": "object", "properties": {"key": {"type": "string"}, "project": {"type": "string"}, "title": {"type": "string"}, "kind": {"type": "string"}, "state": {"type": "string"}, "wait": {"type": ["string", "null"]}, "priority": {"type": "integer"}, "unblocks": {"type": "integer"}}, "required": ["key", "project", "kind", "state", "unblocks"]}},

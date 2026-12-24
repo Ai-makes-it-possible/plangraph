@@ -123,7 +123,11 @@ fn http_error_body(
     {
         return Err("keeper decisions unavailable".into());
     }
-    if matches!(
+    if status == 409 && route == "claim" && matches!(code, "needs_spec" | "unknown") {
+        // The list of dropped items keeps what is missing, or why main could not be read.
+        let message = scrubbed_message(body["msg"].as_str().unwrap_or(""));
+        Err(format!("item_refused:{code}: {message}"))
+    } else if matches!(
         code,
         "bad_state" | "conflict" | "epoch_stale" | "stale" | "not_ready" | "locked"
     ) {
@@ -178,6 +182,24 @@ mod http_response_tests {
             assert!(error.contains("merge_index_failed"));
             assert!(error.contains("scan unavailable retry later"));
             assert!(!error.contains('\n'));
+        }
+    }
+
+    #[test]
+    fn a_spec_gate_refusal_keeps_what_is_missing() {
+        for code in ["needs_spec", "unknown"] {
+            let raw = format!(
+                "{{\"error\":\"{code}\",\"msg\":\"demo:A: docs/specs/A.md is not on main\"}}\n409"
+            );
+            assert_eq!(
+                http_response(raw.as_bytes(), "claim?fmt=json").unwrap_err(),
+                format!("item_refused:{code}: demo:A: docs/specs/A.md is not on main")
+            );
+        }
+        for (raw, route) in [("404", "claim?fmt=json"), ("409", "release?fmt=json")] {
+            let raw = format!("{{\"error\":\"unknown\"}}\n{raw}");
+            let error = http_response(raw.as_bytes(), route).unwrap_err();
+            assert!(!error.starts_with("item_refused:"), "{error}");
         }
     }
 

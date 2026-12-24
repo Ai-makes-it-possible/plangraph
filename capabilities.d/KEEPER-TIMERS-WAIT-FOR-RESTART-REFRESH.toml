@@ -1,0 +1,2 @@
+["plangraph merge-close --keeper-scope refresh wait"]
+documentation = "docs/keeper/merged-close.md#scheduled-close-during-a-refresh"

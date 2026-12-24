@@ -2,18 +2,22 @@ import { ArrowLeft } from "lucide-react"
 import { useEffect, useRef } from "react"
 import type { GroupsFile } from "@/data/groups"
 import type { PlanFile } from "@/data/plan"
-import type { Answers } from "@/data/useAnswers"
+import { changeOf, type Answers } from "@/data/useAnswers"
 import type { Owner } from "@/data/useOwner"
 import { plural } from "@/lib/format"
 import { hrefOf } from "@/lib/route"
 import type { ItemIndex } from "@/model/details"
-import { waitsForOwner } from "@/model/counts"
+import { isClosed, waitsForOwner } from "@/model/counts"
 import { jumpTo } from "@/model/jump"
 import { answerable, checked, projectOf, type Question } from "@/model/questions"
+import { historyOf } from "@/model/history"
 import { textParts, type TextPart } from "@/model/steps"
 import { AnswerForm } from "./AnswerForm"
+import { ProjectMark } from "./ProjectMark"
 import { age, Checked, Deadline } from "./questionWords"
+import { PastAnswer } from "./PastAnswer"
 import { References } from "./References"
+import { GuideSummary, GuideText, NO_GUIDE } from "./TaskGuide"
 
 const IMPORTANT = 3
 const LINK = "rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
@@ -29,27 +33,29 @@ interface Props {
 }
 
 export function QuestionView({ question, index, plan, groups, owner, answers, now }: Props) {
-  const { item, parts, blocked, unsaid } = question
+  const { item, parts, blocked, unsaid, guide } = question
   const here = { page: "questions", key: item.key } as const
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => heading.current?.focus(), [])
-  // A changed question is to be read again from its top, not from where "Save answer" is.
-  const draft = answers.draft(item.key)
-  const changed = draft?.changed
+  const changed = changeOf(answers.draft(item.key), item.description)
+  // A refused save is to be read again from the top of the question, not from where "Save answer" is.
+  const refused = answers.draft(item.key)?.changed
   useEffect(() => {
-    if (changed) heading.current?.parentElement?.scrollIntoView()
-  }, [changed])
+    if (refused) heading.current?.parentElement?.scrollIntoView()
+  }, [refused])
   // Text of its own that the description had before the change and no longer has.
   const removed = !parts.body && !!changed?.hadText
   const check = checked(parts.live, now)
-  const holds = item.choices?.blocks
-  const text = textParts(parts.body)
+  const holds = isClosed(item) ? null : item.choices?.blocks
+  const text = guide ? <GuideText guide={guide} /> : <Text parts={textParts(parts.body)} />
   const answer = owner.state?.answers.get(item.key)
-  // He reads it before he chooses; folded once it needs no answer, and where a change of it is to be shown.
-  const upfront = !!parts.body && waitsForOwner(item) && !(answer && !answer.itemChanged) && !changed?.differed
+  // It is read before a choice; folded once it needs no answer, and where a change of it is to be shown.
+  // What is over is read as it was asked: its text, its options and what was answered.
+  const over = isClosed(item)
+  const past = over || !item.waitsOnOperator ? historyOf([item], owner.state?.answers, owner.state?.unreadable ?? new Map()).find((each) => each.key === item.key) : undefined
+  const upfront = !!parts.body && (over || waitsForOwner(item)) && answer?.itemChanged !== false && !changed?.differed
   // Nothing is saved against a text that was not open since it changed: until a save, it cannot be folded.
-  const stale = (!!draft && draft.begun !== item.description) || !!answer?.itemChanged
-  const unread = !!changed?.differed || (answerable(item) && stale)
+  const unread = !!changed?.differed || (answerable(item) && !!answer && answer.itemChanged !== false)
   return (
     <article data-testid="question-view" className="mx-auto flex w-full max-w-2xl flex-col gap-5 px-3 py-4 sm:px-6 sm:py-8">
       <a href={hrefOf({ page: "questions", key: null })} className={`${LINK} flex min-h-10 items-center gap-1.5 self-start text-sm text-muted-foreground hover:underline`}>
@@ -57,7 +63,10 @@ export function QuestionView({ question, index, plan, groups, owner, answers, no
       </a>
       <header className="flex flex-col gap-1.5">
         <p className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
-          <span>{projectOf(question, groups)}</span>
+          <span className="flex items-center gap-1.5">
+            <ProjectMark project={item.project} />
+            {projectOf(question, groups)}
+          </span>
           <span>{age(item.createdAt, now)}</span>
           <Deadline day={item.choices?.deadline ?? null} now={now} />
           <span className="font-mono text-[11px] [overflow-wrap:anywhere]">{item.key}</span>
@@ -93,9 +102,32 @@ export function QuestionView({ question, index, plan, groups, owner, answers, no
         </section>
       )}
 
+      {guide && <GuideSummary guide={guide} />}
+      {guide && !guide.steps && !isClosed(item) && (
+        <p data-testid="no-guide" className="text-sm font-medium">
+          {NO_GUIDE}
+        </p>
+      )}
+
       {upfront && (
         <section data-testid="question-text" className="flex flex-col gap-2">
-          <Text parts={text} />
+          {text}
+        </section>
+      )}
+
+      {past && (
+        <section className="flex flex-col gap-2">
+          {!!item.choices?.options.length && (
+            <ul aria-label="Options as they were" data-testid="past-options" className="flex flex-col gap-1">
+              {item.choices.options.map((option) => (
+                <li key={option.id} className="rounded-lg border px-3 py-2 text-sm [overflow-wrap:anywhere]">
+                  <span className="font-medium">{option.label}</span>
+                  {option.consequence && <span className="block text-muted-foreground">{option.consequence}</span>}
+                </li>
+              ))}
+            </ul>
+          )}
+          <PastAnswer past={past} planOnly />
         </section>
       )}
 
@@ -112,7 +144,7 @@ export function QuestionView({ question, index, plan, groups, owner, answers, no
             Full description
           </summary>
           <div className="mt-2 flex flex-col gap-2">
-            {parts.body ? <Text parts={text} /> : <p className="text-sm">The description was removed.</p>}
+            {parts.body ? text : <p className="text-sm">The description was removed.</p>}
           </div>
         </details>
       )}

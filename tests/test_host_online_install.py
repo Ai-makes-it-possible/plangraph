@@ -211,7 +211,7 @@ def _install_sweep_stubs(bin_dir: Path, merged_sha: str) -> None:
         "head = args[args.index('--head') + 1] if '--head' in args else ''\n"
         f'sha = {merged_sha!r}\n'
         "if head == 'merged-topic':\n"
-        "    print(json.dumps([{'number': 7, 'state': 'MERGED', 'headRefOid': sha}]))\n"
+        "    print(json.dumps([{'number': 7, 'state': 'MERGED', 'headRefOid': sha, 'isCrossRepository': False}]))\n"
         'else:\n'
         "    print('[]')\n",
         encoding='utf-8',

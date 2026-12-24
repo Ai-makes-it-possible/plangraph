@@ -1,6 +1,8 @@
 #![cfg(target_os = "linux")]
 
 mod batch_steps_cli_fixture;
+#[path = "batch_steps_cli_fixture/work_root.rs"]
+mod work_root;
 
 use batch_steps_cli_fixture::{Fixture, BASE, ITEMS};
 use serde_json::json;
@@ -165,6 +167,12 @@ fn native_batch_steps_refuses_legacy_target_without_configured_build_drive() {
     assert!(!fixture.steps().exists());
     assert!(!fixture.root().join("repo/fixture-keeper-calls").exists());
     assert!(!fixture.request().with_file_name("worktree").exists());
+    // The refused start is ended, so its record holds no room for a later one.
+    let record = fixture.request().with_file_name("record.json");
+    let row: serde_json::Value = serde_json::from_slice(&fs::read(record).unwrap()).unwrap();
+    assert_eq!(row["status"], "refused", "{row}");
+    assert_eq!(row["exit_code"], 8, "{row}");
+    assert!(row["ended"].is_number(), "{row}");
 }
 
 #[test]

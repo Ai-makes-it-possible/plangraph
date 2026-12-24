@@ -259,16 +259,16 @@ function relabel() {
   return item
 }
 
-test("a saved choice is not given the words its option has since: it is named by its id", async ({ app, page }) => {
+test("a saved choice is not given the words its option has since: it keeps its own", async ({ app, page }) => {
   service.answerElsewhere(COLOUR, ["green"])
   relabel()
   app.files["plan.json"] = plan(structuredClone(service.items), extra)
   await open(app, page)
-  await expect(yours(page)).toHaveText("Your answer: green")
+  await expect(yours(page)).toHaveText("Your answer: Green")
   await expect(page.getByTestId("changed")).toHaveText(`${CHANGED} You can answer it again below.`)
   await expect(page.locator("input:checked")).toHaveCount(0)
   await page.getByRole("link", { name: "All questions" }).click()
-  await expect(page.getByRole("list", { name: "Answered, not closed yet" })).toContainText(CHANGED)
+  await expect(page.getByRole("list", { name: "Answered" })).toContainText(CHANGED)
 })
 
 test("a closed question that changed after the answer offers no second answer", async ({ app, page }) => {
@@ -276,11 +276,11 @@ test("a closed question that changed after the answer offers no second answer", 
   relabel().state = "done"
   app.files["plan.json"] = plan(structuredClone(service.items), extra)
   await open(app, page)
-  await expect(yours(page)).toHaveText("Your answer: green")
+  await expect(yours(page)).toHaveText("Your answer: Green")
   await expect(page.getByTestId("changed")).toHaveText(CHANGED)
 })
 
-test("after a save is refused for a change, the answer saved before is named by its id, also while the state cannot be read", async ({ app, page }) => {
+test("after a save is refused for a change, the answer saved before keeps its words, also while the state cannot be read", async ({ app, page }) => {
   await open(app, page)
   await radio(page, "Green").click()
   await button(page, "Save answer").click()
@@ -291,11 +291,11 @@ test("after a save is refused for a change, the answer saved before is named by 
   await button(page, "Save answer").click()
   await expect(status(page)).toContainText(SENTENCE)
   await expect(radio(page, "Bright red")).toBeVisible()
-  await expect(yours(page)).toHaveText("Your answer: green")
+  await expect(yours(page)).toHaveText("Your answer: Green")
   await expect(page.getByTestId("changed")).toContainText(CHANGED)
 })
 
-test("a newer answer that the question has changed since is named by its id", async ({ app, page }) => {
+test("a newer answer that the question has changed since keeps its words", async ({ app, page }) => {
   await open(app, page)
   await words(page).fill("a dark one")
   service.answerElsewhere(COLOUR, ["green"])
@@ -303,7 +303,7 @@ test("a newer answer that the question has changed since is named by its id", as
   await button(page, "Save answer").click()
   await expect(status(page)).toContainText("A newer answer is saved.")
   await page.evaluate(() => dispatchEvent(new Event("focus")))
-  await expect(status(page)).toContainText(`: green. ${CHANGED} Replace it with yours?`)
+  await expect(status(page)).toContainText(`: Green. ${CHANGED} Replace it with yours?`)
   await expect(yours(page)).toHaveCount(0)
 })
 

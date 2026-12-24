@@ -51,7 +51,9 @@ Create a writable `plangraph/worktrees` directory on each mount offered for
 worktrees and put those colon-separated paths in `PLANGRAPH_WORKTREE_MOUNTS`.
 Keep the spawner environment and the feeder's `plangraph.env` (or the file
 named by `PLANGRAPH_ENV_FILE`) in sync. Admission chooses the eligible
-filesystem with the most free bytes. The default floor is 5 GiB and 10% free. Set
+filesystem with the most free bytes. The default floor is 5 GiB and 10% free.
+A new writer's default percentage is capped at 60 GB, and its start also meets the
+[start demand](../writer-feeder.md#free-disk-for-a-new-start). Set
 `PLANGRAPH_DISK_MIN_FREE_PERCENT` to adjust the percentage. Size each virtual
 disk to leave headroom on its backing Windows drive and check usage on both
 layers so neither reaches 100%.
@@ -92,7 +94,7 @@ Keeper acknowledges the event ID.
 The timer records `started_at`, `time_to_first_removal`, and
 `first_removal_deadline_missed` alongside the device report. The first-removal
 timestamp covers a cache unlink or Git worktree removal attempt. Use the matching
-invocation's NDJSON row to assess the 60-second first-removal deadline during
+invocation's NDJSON row (in `disk-hygiene.ndjson` or `disk-hygiene.ndjson.1`) to assess the 240-second first-removal deadline during
 an observed overlapping build. Keep the live evidence gate open until a
 pressured overlapping invocation is measured.
 
@@ -188,15 +190,17 @@ directories, separated by colons, and set a positive
 roots reports that the pass is disabled. The example age is one hour.
 Protected project paths are excluded from root enrollment and candidate
 selection, including reserved names and entries in `protected-projects.json`.
+The feeder reads the reserved names too and
+[never starts a writer](../writer-feeder.md#what-is-taken-first) for those
+projects. Entries in `protected-projects.json` apply to cleanup.
 
 Read the first scheduled tick with `journalctl --user -u pg-disk-hygiene.service`.
 The `ended-run-process-reap` JSON rows record mode and disposition, plus the PID,
 monotonic age in seconds, executable basename and proven run ID for each candidate.
 Review those rows before setting `PG_ENDED_RUN_PROCESS_APPLY=1` on the host.
-The process gate is independent of filesystem apply. An incomplete process pass
-is logged and the service continues with filesystem hygiene. A process that ends
-while its `/proc` files are read is left out; a living process that cannot be
-read stays an error.
+The process gate is independent of filesystem apply. A process that ends while the pass reads it counts as gone and does not stop the pass. It is gone whether the open of its `/proc` file answers that no such file exists or the read answers that no such process exists.
+An incomplete process pass
+is logged and the service continues with filesystem hygiene.
 The age is 0 when the start tick lies after the sampled uptime, which is rounded down to a tick.
 
 An ended local run requires a terminal record, departed writer identities and
@@ -209,6 +213,26 @@ through the final readback and sends signals through Linux pidfds. An unavailabl
 supervisor lock defers the run. TERM gets a shared five-second grace period.
 A surviving member gets KILL only after the group and ownership are checked
 again. The pass has a 30-second budget.
+
+The same pass also looks after the folders of leg probes, the direct folders
+`plangraph-leg-probe-*` of its temporary folder (`TMPDIR`, normally `/tmp`) that
+belong to its user. A process group is an orphan of a probe only when every
+member works inside that folder, started within the minimum age after the folder
+was made, is older than the minimum age, and was adopted by init or the user's
+service manager. A live launcher, a terminal session, a service's own control
+group, a protected path of any member or a run record that still owns the folder
+keeps the group. Orphans are stopped like other candidates, also a detached one
+whose probe folder is already gone.
+A probe folder is removed once it is older than the minimum age, no live process
+works in it or names it, and no run that still owns it points there. The removal
+is refused when a process holds a file under it, when it holds a mount, a
+protected project or a repository of one, or when anything in the folder changed
+since the pass listed it (inode, size or change time, so a kept old time counts). A report names the same refusal instead of
+`would-remove`. The rows
+carry `probe_folder` with `would-remove`, `removed`, `protected` and its reason,
+or `removal-error`. Probe cleanup runs under the same two settings as the rest of
+the pass: roots enable it and `PG_ENDED_RUN_PROCESS_APPLY=1` allows signals and
+removal.
 
 For one supervised tick, the operator may put boot-scoped legacy orphan
 evidence in the private service environment as `PG_ENDED_RUN_PROCESS_ORPHANS`.

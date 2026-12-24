@@ -25,7 +25,8 @@ fn run(root: &std::path::Path, mode: &str, args: &[&str]) -> Output {
     command(root).args(args).output().unwrap()
 }
 
-/// A fake `curl` covering the locked, running, ready, timed-out and broken keeper.
+/// A fake `curl` covering the locked, running, ready, pending, timed-out and broken keeper.
+/// Refresh control requests are answered apart and only the other requests are counted.
 fn fixture() -> tempfile::TempDir {
     let root = tempfile::tempdir().unwrap();
     fs::write(root.path().join("token"), "fixture").unwrap();
@@ -34,11 +35,21 @@ fn fixture() -> tempfile::TempDir {
         root.path().join("curl"),
         r#"#!/bin/sh
 /bin/cat >/dev/null
+mode="$(/bin/cat "$MODE")"
+case "$*" in
+  *'"refresh":"'*)
+    case "$mode:$*" in
+      running:*) printf '{"scan":"running","generation":1}\n200' ;;
+      timeout:*'"refresh":"start"'*) exit 28 ;;
+      *) printf '{"scan":"idle","generation":1}\n200' ;;
+    esac
+    exit 0 ;;
+esac
 printf 'call\n' >> "$MODE.calls"
 locked='{"scan":"failed","within_budget":false,"reason":"merge close pass already running"}\n200'
-case "$(/bin/cat "$MODE")" in
+case "$mode" in
   locked) printf "$locked" ;;
-  running) printf '{"scan":"running"}\n200' ;;
+  pending) printf '{"scan":"pending","phase":"refresh","reason":"merge_index_running","generation":1,"apply_started":false}\n200' ;;
   timeout) exit 28 ;;
   ready) printf '{"scan":"ready","closed":[],"merged_not_done":0}\n200' ;;
   once) printf 'ready' > "$MODE"; printf "$locked" ;;
@@ -79,6 +90,19 @@ fn keeper_scope_skips_twice_then_fails_and_a_ready_pass_resets() {
     assert_eq!(run(root.path(), "ready", &args).status.code(), Some(0));
     let again = run(root.path(), "running", &args);
     assert!(String::from_utf8_lossy(&again.stderr).starts_with("skip: refresh running count=1/3"));
+}
+
+/// A refresh that began after the status request is answered as pending to the marked timer apply.
+#[test]
+fn a_marked_apply_the_keeper_did_not_start_is_a_counted_skip() {
+    let root = fixture();
+    let args = ["merge-close", "--keeper-scope", "--scheduled"];
+    for code in [0, 0, 1] {
+        let output = run(root.path(), "pending", &args);
+        assert_eq!(output.status.code(), Some(code), "{output:?}");
+        assert_eq!(requests(root.path()), 1);
+        assert!(String::from_utf8_lossy(&output.stdout).contains("disposition=skipped-refresh"));
+    }
 }
 
 /// A lost apply answer or a failure that only quotes a busy marker fails at once, without a retry.

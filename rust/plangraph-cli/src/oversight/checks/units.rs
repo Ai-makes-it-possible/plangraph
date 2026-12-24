@@ -13,8 +13,9 @@ mod manager;
 mod oversight;
 pub(super) mod service_failed;
 use inventory::monitored;
+use manager::scope_label;
+pub(super) use manager::systemctl;
 pub(in crate::oversight) use manager::{failed_in_scope, failed_units};
-use manager::{scope_label, systemctl};
 pub(super) use oversight::oversight_health;
 
 pub(super) const MANIFEST: &str = include_str!("../../../../../deploy/manifest.toml");
@@ -181,7 +182,7 @@ pub(super) fn failed(
 }
 
 /// Parse the systemd trigger time for a timer.
-fn trigger(value: &str) -> Result<Option<i64>, String> {
+pub(super) fn trigger(value: &str) -> Result<Option<i64>, String> {
     match value {
         "" | "n/a" | "0" => Ok(None),
         _ => {

@@ -1,4 +1,6 @@
-//! A running refresh or pass is waited for, then skipped; three skips in a row fail.
+//! A pass that a busy Keeper took is a skip, and a scheduled unit fails on the third in a row.
+//! `preflight` and `refresh` wait for a running refresh; `retry` covers the refusals they do not
+//! see: another pass holding the lock and a busy merge index.
 use crate::feeder::{Env, KEEPER_TIMEOUT, MERGE_INDEX_RUNNING};
 use std::{
     fs,
@@ -10,11 +12,9 @@ use std::{
 const SKIP_LIMIT: u32 = 3;
 const RETRY_WAIT_SECS: u64 = 30;
 
-/// Whether the keeper said that a refresh or pass is occupied, so nothing was applied.
+/// Whether the keeper said that a pass or its merge index is occupied, so nothing was applied.
 pub(super) fn running(error: &str) -> bool {
-    error == super::REFRESH_STILL_RUNNING
-        || error == super::PASS_RUNNING
-        || error.split_whitespace().next() == Some(MERGE_INDEX_RUNNING)
+    error == super::PASS_RUNNING || error.split_whitespace().next() == Some(MERGE_INDEX_RUNNING)
 }
 
 /// The skip counter of a scheduled unit; a hand run has no state directory and counts nothing.

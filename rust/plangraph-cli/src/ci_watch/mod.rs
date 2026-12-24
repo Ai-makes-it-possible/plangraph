@@ -20,6 +20,7 @@ mod main_freeze_gh_tests;
 #[cfg(test)]
 mod main_freeze_tests;
 pub(crate) mod open_heads;
+mod queue_runs;
 mod recurrence;
 mod scan;
 mod sweep;
@@ -238,6 +239,17 @@ pub fn run(home: &Path, env: &BTreeMap<String, String>, args: &[String]) -> Resu
         });
     }
     let now = chrono::Utc::now().timestamp();
+    // First, so that a failing scan never leaves a gone run holding its places for jobs.
+    for row in queue_runs::cancel_gone(
+        &mut Gh { repo: repo.clone() },
+        &repo,
+        &dir,
+        dry,
+        now,
+        std::thread::sleep,
+    ) {
+        println!("{row}");
+    }
     let mut rows = watch_scan(
         &mut Gh { repo: repo.clone() },
         &repo,

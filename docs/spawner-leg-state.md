@@ -208,3 +208,22 @@ Probe inventory consumes the original request timeout. If it spends the deadline
 The inventory-timeout fixture supplies an admitted Cargo target and a local
 clock. It records whether execution crosses the same dispatch fence used by
 the runner.
+
+## Evidence age
+
+Usage-limit and capacity evidence may drive a decision only for six hours
+(`rust/worker-core/src/usage_evidence.rs`). A missing, future or older measurement is unknown.
+
+- The route adapter stamps a review plan's `seat_admission` policy with `routed_at`. Seat admission
+  refuses an older plan as `seat_evidence_stale`, which sends the seat to the fallback seats and
+  so to a new route.
+- The feeder ignores a Codex booking made more than six hours ago and rejects a configured quota age
+  above six hours.
+- Every limit in `catalog/ai-registry.json` (`providers.*.limits.*`, `policy.free_concurrency.*`)
+  carries `measured_at`, and a `probe` source once it is older than six hours: `response-headers`,
+  `vendor-console`, `vendor-document` or `operator-decision`. These say where a person or a probe
+  reads the value again; no automated probe re-measures them. The policy gate (`pg-policy`) checks
+  this and that no other catalog value holds a date.
+
+The Python route readers (`routing_support/liveness.py`, `routing_support/quota_snapshots.py` and
+`routing_support/leg_state.py`) do not apply the six-hour limit.

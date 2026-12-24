@@ -35,3 +35,10 @@ timed-out MCP handshake. One timeout followed by success keeps the host ready.
 Two timeouts make the host unready. The readiness record lists each timed-out
 probe's name, error and time limit in seconds under `doctor_timeouts`.
 Other failing checks still make the host unready immediately.
+
+## Age limit of route evidence
+
+A route that carries a seat policy records `routed_at`. Admission, the slot write
+and the receiving launch refuse the seat as `seat_evidence_stale` when that time
+is missing or older than six hours, so the fallback seats apply. The built-in
+pinned-family policy of a split review comes from no route and has no age.

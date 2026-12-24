@@ -1,1 +1,2 @@
 - Keeper can audit and import a filter-repo commit map and check ancestry against rewritten Git object names.
+- A `commit+ci` evidence row that names a commit from before a history rewrite now verifies through the loaded commit map.

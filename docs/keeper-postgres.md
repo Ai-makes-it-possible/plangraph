@@ -35,8 +35,10 @@ Evidence rows keep their original references.
 `plangraph keeper commit-remap resolve --schema keeper --project demo SHA`
 reads back an alias. Use `after-main --schema keeper --project demo --repo DIR SHA MAIN_SHA`
 in place of `resolve` to verify ancestry against a pinned main commit.
-Keep production history intact until the Keeper server's evidence and closure
-verifiers also resolve those aliases.
+The Keeper service also reads the map for a refused `commit+ci` evidence row, see
+[commit ids after a history rewrite](keeper/merged-close.md#commit-ids-after-a-history-rewrite).
+The other readers of commit ids listed there do not, so keep production history
+intact until you have checked them.
 
 ## Seam
 
@@ -258,6 +260,10 @@ Set `PG_TELEMETRY_TEST_DSN` to a disposable PostgreSQL database for fixture
 setup. The fixture switches to a restricted reader to run the report.
 
 Native PostgreSQL schema tests cover locked-row upserts, runtime DDL denial, advisory lock contention in a disposable schema, and placement ledger column types and nullability.
+
+The PostgreSQL storage test target also runs the snapshot cache daemon
+acceptance tests. Those tests use a private schema and print a named skip
+when the PostgreSQL fixture DSN is absent.
 
 The PostgreSQL storage contract checks that the retired administrative
 scaffolding table is absent.

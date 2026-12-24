@@ -1,5 +1,5 @@
 //! Process-specific Linux inventory and exact identity evidence for signalling.
-use super::{arguments, Policy};
+use super::{arguments, probes, Policy};
 use crate::disk_runtime::vanished;
 use crate::run::{
     group_member::Member,
@@ -198,11 +198,7 @@ pub(super) fn inventory(end: Instant) -> io::Result<Snapshot> {
             output_pipe: None,
         };
         if !stat.exited() && pid > 1 {
-            let own_user = match fs::metadata(&dir) {
-                Ok(meta) => meta.uid() == uid,
-                Err(error) if vanished(&error) => continue,
-                Err(_) => false,
-            };
+            let own_user = fs::metadata(&dir).is_ok_and(|meta| meta.uid() == uid);
             if own_user {
                 let _ = inspect(&dir, &namespace, uid, &mut row);
                 let Some(current) = read_stat(&dir, pid)? else {
@@ -235,13 +231,13 @@ pub(super) fn inventory(end: Instant) -> io::Result<Snapshot> {
     })
 }
 
-/// Read one process identity; `None` when the process is gone.
+/// Distinguish definite disappearance from an unreadable identity or partial proc mount.
 fn read_stat(dir: &Path, pid: u32) -> io::Result<Option<ProcStat>> {
-    decode_stat(fs::read(dir.join("stat")), pid)
+    stat_from(fs::read(dir.join("stat")), pid)
 }
 
-/// Distinguish definite disappearance from an unreadable identity or partial proc mount.
-pub(super) fn decode_stat(read: io::Result<Vec<u8>>, pid: u32) -> io::Result<Option<ProcStat>> {
+/// Read the outcome of one stat read: a process that ended is no row, any other error stops the pass.
+fn stat_from(read: io::Result<Vec<u8>>, pid: u32) -> io::Result<Option<ProcStat>> {
     match read {
         Ok(stat) => parse_process_stat(&String::from_utf8_lossy(&stat))
             .filter(|stat| stat.pid == pid)
@@ -296,10 +292,11 @@ fn inspect(dir: &Path, namespace: &fs::Metadata, uid: u32, row: &mut Process) ->
         .map(|arg| OsString::from_vec(arg.to_vec()))
         .collect();
     let cwd = fs::read_link(dir.join("cwd"))?;
-    if !cwd.is_absolute() || cwd.canonicalize()? != cwd {
-        return Err(io::Error::other("noncanonical working directory"));
-    }
-    row.cwd = Some(cwd);
+    row.cwd = Some(match probes::removed_cwd(&std::env::temp_dir(), &cwd) {
+        Some(probe) => probe,
+        None if cwd.is_absolute() && cwd.canonicalize()? == cwd => cwd,
+        None => return Err(io::Error::other("noncanonical working directory")),
+    });
     let env = read_vector(&dir.join("environ"))?;
     row.owner = inherited_owner(&env)?;
     row.cgroup = fs::read_to_string(dir.join("cgroup"))?
@@ -366,4 +363,30 @@ fn pipe(dir: &Path, fd: &str) -> Option<PathBuf> {
         .strip_prefix("pipe:[")?
         .strip_suffix(']')?;
     name.parse::<u64>().ok().map(|_| path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The kernel answers ESRCH for a process that ends between the open and the read.
+    #[test]
+    fn a_process_that_ends_during_the_read_is_no_row() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .unwrap();
+        let mut stat = File::open(format!("/proc/{}/stat", child.id())).unwrap();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let mut bytes = Vec::new();
+        let read = stat.read_to_end(&mut bytes).map(|_| bytes);
+        assert_eq!(read.as_ref().unwrap_err().raw_os_error(), Some(libc::ESRCH));
+        assert!(stat_from(read, child.id()).unwrap().is_none());
+        // Gone before the open answers ENOENT.
+        let gone = Err(io::Error::from_raw_os_error(libc::ENOENT));
+        assert!(stat_from(gone, child.id()).unwrap().is_none());
+        let denied = Err(io::Error::from_raw_os_error(libc::EACCES));
+        assert!(stat_from(denied, child.id()).is_err());
+    }
 }

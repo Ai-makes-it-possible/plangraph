@@ -230,17 +230,3 @@ fn bounded_metadata_reader_requires_a_regular_descriptor() {
     assert!(read(&link, 6).is_err());
     assert!(read(&fifo, 6).is_err());
 }
-
-/// A process that ended after its file was opened is gone; any other read error stays one.
-#[test]
-fn a_process_that_ends_during_the_read_is_left_out() {
-    for errno in [libc::ESRCH, libc::ENOENT] {
-        let read = Err(io::Error::from_raw_os_error(errno));
-        assert!(
-            processes::decode_stat(read, 7).unwrap().is_none(),
-            "{errno}"
-        );
-    }
-    let denied = Err(io::Error::from_raw_os_error(libc::EACCES));
-    assert!(processes::decode_stat(denied, 7).is_err());
-}

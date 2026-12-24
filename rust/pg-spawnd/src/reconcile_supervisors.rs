@@ -156,7 +156,7 @@ mod tests {
         });
         std::fs::write(&path, record.to_string()).unwrap();
 
-        let policy = json!({"legs":{"fixture":1}});
+        let policy = json!({"legs":{"fixture":1},"routed_at":crate::seat_admission::clock()});
         let slot = crate::seat_admission::reserve_now(state.path(), &leg, &policy)
             .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
         assert!(slot.is_some());

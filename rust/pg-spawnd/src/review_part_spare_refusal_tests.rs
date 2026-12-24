@@ -17,7 +17,7 @@ fn review_part_spare_reports_latest_refusal_for_one_scope() {
         .clone();
     let first = json!({"id":"fixture-first"});
     let fallback = json!({"id":"fixture-fallback"});
-    let policy = json!({"legs":{"fixture-first":1,"fixture-fallback":1}});
+    let policy = json!({"legs":{"fixture-first":1,"fixture-fallback":1},"routed_at":crate::seat_admission::clock()});
     let route = json!({"first_leg":first,"legs":[first,fallback],"seat_admission":policy});
     let _held = crate::seat_admission::reserve_now(state.path(), &fallback, &policy)
         .ok()

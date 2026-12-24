@@ -128,6 +128,19 @@ case "$2" in
     if [ -e "$HOME/enabled" ]; then printf 'enabled\n'; else printf 'disabled\n'; exit 1; fi ;;
   is-active)
     if [ -e "$HOME/active" ]; then printf 'active\n'; else printf 'inactive\n'; exit 3; fi ;;
+  show)
+    # Answer only what is asked, for the one unit of the fixture, in the precision asked for.
+    case " $* " in *" --timestamp=us+utc "*) fraction=.000000 ;; *) fraction= ;; esac
+    while [ "$1" != -p ]; do shift; done
+    asked=",$2,"
+    printf '%s\n' Id=fixture.service LoadState=loaded ActiveState=active UnitFileState=enabled \
+      Type=simple Result=success NeedDaemonReload=no \
+      "FragmentPath=$HOME/.config/systemd/user/fixture.service" \
+      "ExecStart={ path=$HOME/.local/bin/plangraph ; argv[]=plangraph serve ; }" \
+      "ExecMainStartTimestamp=Thu 2099-01-01 00:00:00$fraction UTC" |
+      while IFS= read -r line; do
+        case "$asked" in *",${line%%=*},"*) printf '%s\n' "$line" ;; esac
+      done ;;
 esac
 exit 0
 "#,
@@ -197,6 +210,8 @@ done
         Path::new("/bin"),
     ])
     .unwrap();
+    // The host role of the following commands.
+    let role = std::cell::Cell::new("worker");
     let run_mode = |mode: &str, options: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_host-sync"))
             .env_clear()
@@ -208,7 +223,7 @@ done
             .env("FIXTURE_METADATA", &metadata)
             .env("FIXTURE_CANDIDATE", if candidate { "1" } else { "0" })
             .env("FIXTURE_RELEASE_CLI", env!("CARGO_BIN_EXE_plangraph"))
-            .env("PG_HOST_ROLES", "worker")
+            .env("PG_HOST_ROLES", role.get())
             .arg(mode)
             .arg(&repo)
             .args(options)
@@ -222,7 +237,7 @@ done
             .env_clear()
             .env("HOME", home)
             .env("PATH", &path)
-            .env("PG_HOST_ROLES", "worker")
+            .env("PG_HOST_ROLES", role.get())
             .arg("--check-release")
             .arg(&repo)
             .arg(head)
@@ -325,7 +340,15 @@ done
                 .output()
                 .unwrap()
         };
-        assert!(artifacts().status.success());
+        let fleet = artifacts();
+        assert!(fleet.status.success());
+        let fleet: serde_json::Value = serde_json::from_slice(&fleet.stdout).unwrap();
+        assert_eq!(
+            fleet["unit_health"]["fixture.service"],
+            serde_json::json!({"state": "ok", "on": true, "failed": false,
+                               "current": true, "run": "proven"})
+        );
+        assert!(receipt["unit_health"].is_null());
         fs::write(home.join(".config/systemd/user/fixture.service"), "drift\n").unwrap();
         assert!(!run_mode("--check-release", &[&head]).status.success());
         assert!(artifacts().status.success());
@@ -461,6 +484,21 @@ done
         records["binaries"]["pg-keeper-backup"]["sha256"],
         receipt["binaries"]["pg-keeper-backup"]
     );
+
+    // The keeper role alone selects the backup, and a stale one fails the readback.
+    role.set("keeper");
+    fs::remove_file(&backup).unwrap();
+    let output = run(&[]);
+    assert!(output.status.success(), "{output:?}");
+    assert!(backup.is_file());
+    assert!(check_release(&head, &[]).status.success());
+    fs::write(&backup, "an older program").unwrap();
+    let stale = check_release(&head, &[]);
+    assert_eq!(stale.status.code(), Some(1), "{stale:?}");
+    assert!(String::from_utf8_lossy(&stale.stderr).contains("pg-keeper-backup"));
+    assert!(run(&[]).status.success());
+    assert!(check_release(&head, &[]).status.success());
+    role.set("worker");
 
     let heads = repo.join(".git/plangraph/train-manifests/land/train-fixture.heads");
     let part = git(&["rev-parse", "HEAD"]);

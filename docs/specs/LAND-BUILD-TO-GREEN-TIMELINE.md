@@ -2,8 +2,8 @@
 
 plan_source: Keeper digest for plangraph:LAND-BUILD-TO-GREEN-TIMELINE, Plan T1 and I-04, D-6585, D-6677 and D-6912. Imported from a91ec295f and rechecked on the base.
 base commit: e75569ca387213a86155c6c1a8727b4f225d4b9a
-card SHA-256: 98dd5284dcd83bc227f888ce889048b3a653494bd5c835c32c124ab52a2fe786
-tree SHA-256: 735fad57b58eb80ed7b2d2a941584e55c7b76aefd921b2120727e9c1a732c1b5
+card SHA-256: f7684bf7f6fe95bd1a60245389f8c17195298023ca72ec80ca2411d546183cf4
+tree SHA-256: 1d837283c28ba3796da62644d0bd2d969a52495ac8e1c21bf915efc00e11d443
 evidence_after_deploy: Archive one batch trace and one piecewise trace from stored records, plus the three historical attempt replays and one deployed read receipt with source identity, coverage and measured waits.
 
 ## Objective
@@ -27,13 +27,20 @@ Set `PG_TELEMETRY_TOKEN_FILE` for that reader. A missing setting or a rejected r
 
 Offline form `plangraph landing report OWNER/REPO --telemetry --fixture` reads only stdin and rejects `--trace`. Its version-1 envelope is `{version:1,repo,index,landing,attempts,receipts}`. The embedded index has the same schema as FILE. Landing maps batch keys to raw timeline responses and optional train PRs to show responses. Attempts contains the telemetry response object with rows. Receipts contains the captured normalized writer, alert and stage receipts keyed by the index's kind/source/id. Reject repository or identity mismatch, and parse both modes into that same envelope. Both render the same report. Keep batch and day JSON compatible. Derive ready from actual ready or acceptance evidence for the mode and green from exact main success. Report the bounds, included parts, known stage milliseconds, measured idle and unresolved coverage separately. Compute overlaps as interval unions, and report the named CI critical path, decision wait, deploy timing and alert outcome where observed. Report elapsed as null when either bound is missing. Compute the slowest measured stage per trace and over the latest ten landed traces in scope, ordered by recorded landing time and stable identity.
 
+The envelope accepts an optional `receipt_issues` array of
+`{reference,reason}` objects, where `reference` is the index's kind/source/id
+triple. Preserve acquisition reasons from live input for offline replay. Accept
+`reference_not_found`, `source_missing`, `source_unreadable`,
+`source_too_large`, `source_invalid_json` and `source_contains_invalid_rows`.
+An unresolved reference without a captured diagnostic uses `reference_not_found`.
+
 ## Reuse
 
 Use `src/plangraph/keeper/store_merge_locks.py::_landing_timing`, `src/plangraph/keeper/store_card_updates.py::spawn_attempts`, and the identity in `rust/plangraph-cli/src/landing_ci.rs::import`. The existing `rust/plangraph-cli/src/land/timeline.rs::critical_path` provides the ordering for complete timing fixtures. Current report fixtures already exercise green-on-exact-merge. The imported design's technical requirement for a durable scoped query is served by the existing Keeper and normalized collector projections. New producers remain with LAND-STAGE-HOST-RESULT-COLUMNS.
 
 ## Tests
 
-- `telemetry_replays_historical_attempts_and_both_current_work_modes` invokes the report with sanitized train 1303 and 1304 facts plus one actual batch and one piecewise trace. Pin historical CI identity from the D-6912 handover before fixture capture. Match expected ready and green times, failed/recovered attempts, known waits, critical path, actual alert outcome and source receipts. Overlapping stages cannot double count.
+- `telemetry_replays_historical_attempts_and_both_current_work_modes` invokes the report with sanitized train 1303 and 1304 facts plus one synthetic batch trace and one synthetic piecewise trace. Read the three original CI exports at replay time. Assert their observed job identities and gate results independently. The checked-in CI exports contain no job intervals, ready timestamps, landing stage times, owner receipts or alert outcomes. Assert explicit missing coverage for those fields. The current-mode fixture supplies distinct ready and green times, observed waits, critical path and alert outcomes with receipts. Deployment evidence must come from recorded launches in both modes. Overlapping stages cannot double count.
 - `telemetry_replays_duplicate_pending_and_terminal_observations_once` supplies duplicated source windows, a valid pending progression and a conflicting terminal value. Assert one current projection per identity, explicit conflict/null coverage and unchanged totals.
 - `telemetry_scopes_live_reads_and_last_ten_landed_traces` uses the existing fixture transport to verify authorized repo-scoped queries and the same offline rendering. Test mismatched repo/attempt/head, absent usage and alert receipts and deterministic last-ten selection. The base has no telemetry mode.
 

@@ -393,6 +393,7 @@ fn advance_good(repo: &Path, head: &str) -> Result<(), String> {
 
 /// Push only the named integration ref, preserving the repository's normal hooks.
 fn push(repo: &Path, reference: &str) -> Result<(), String> {
+    pg_worker_core::writer_hooks::require(repo, &pg_worker_core::writer_hooks::host_registry())?;
     origin_git(repo, &["push", "origin", reference]).map(drop)
 }
 
