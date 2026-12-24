@@ -89,7 +89,7 @@ pub const MAX_BATCH_ITEMS: usize = batch_admission::MAX_ITEMS;
 pub const TICK_WORK_SECS: u64 = 60;
 pub const TICK_LAUNCH_SECS: u64 = 80;
 pub const TICK_DEADLINE_SECS: u64 = 100;
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Policy {
     pub max_writers: BTreeMap<String, usize>,

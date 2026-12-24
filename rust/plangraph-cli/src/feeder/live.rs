@@ -4,22 +4,21 @@
 //! The kill switch `feeder.off` is read before both and wins over them.
 
 use super::capacity::Cpu;
-use super::deadline::{deadlines, source_deadline, Deadlines};
-use super::runtime::{judge, Options};
+use super::deadline::{deadlines, Deadlines};
+use super::runtime::{decision, hold_unpermitted, Options, OwnStart};
 use super::start_record::{append, records, starts_last_hour};
-use super::{
-    attempts, backlog, canonical_host, grant, places, same_host, sources, start_disk,
-    with_spec_write_sets, Env, HostFacts, NoStart, Policy, Run, Task, Transport,
-};
+use super::{canonical_host, places, same_host, sources, Env, HostFacts, Policy, Run, Task};
 use pg_worker_core::host_launch::feeder_off;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 const SETTING: &str = ".config/plangraph/feeder-live.toml";
-/// The oldest first read the last gate still decides on.
-const SNAPSHOT_SECONDS: i64 = 60;
+/// How long after its first read the second decision may still start a writer.
+const DECISION_LIFE: Duration = Duration::from_secs(60);
 
 /// What a person allows on this computer.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -177,12 +176,14 @@ pub(super) struct Gate {
     pub(super) options: Options,
     pub(super) setting: Setting,
     pub(super) computer: String,
+    /// The policy the tick decided under.
+    pub(super) limits: Policy,
     pub(super) estimate_tokens: u64,
     /// The free CPU, memory and disk read for this tick.
     pub(super) resources: Value,
     pub(super) env: Env,
-    /// The status file and items of the start that is being made.
-    pub(super) batch: RefCell<(String, Vec<Task>)>,
+    /// Items this tick tried and could not take.
+    pub(super) passed_over: RefCell<BTreeSet<String>>,
     /// The hold that stopped the last start right before the spawner process.
     pub(super) stopped: RefCell<Option<(String, bool)>>,
 }
@@ -213,146 +214,101 @@ impl Gate {
 
     /// The repository policy of now, while it still names this computer.
     fn policy(&self) -> Result<Policy, (String, bool)> {
-        let name = sources::host_override(&self.env).unwrap_or(&self.computer);
-        match this_computer(&self.options.policy, &self.home, Some(name)) {
+        let name = sources::host_override(&self.env);
+        match this_computer(&self.options.policy, &self.home, name) {
             Ok((computer, policy)) if computer == self.computer => Ok(policy),
             Ok(_) => Err(held("computer_changed")),
             Err(reason) => Err(held(reason)),
         }
     }
 
-    /// The last gate before the spawner process. It judges one snapshot with the tick's own
-    /// rules; a snapshot too old says neither that the start may happen nor why not.
-    fn last_gate(&self, keeper: &dyn Transport) -> Result<(), (String, bool)> {
-        let clock = self.options.clock;
-        let first_read = clock();
-        let judged = self.judge_snapshot(keeper);
-        if clock().saturating_sub(first_read) > SNAPSHOT_SECONDS {
+    /// The last gate before the spawner process: the tick's own decision, computed again under
+    /// the spawner's admission lock. Returns the instant after which nothing starts, one minute
+    /// after the second decision's first read.
+    fn last_gate(
+        &self,
+        claims: &BTreeMap<String, u64>,
+        status: &str,
+    ) -> Result<Instant, (String, bool)> {
+        let life = (self.options.monotonic)() + DECISION_LIFE;
+        let end = deadlines().map_or(life, |d| d.launch.min(life));
+        // Every read ends here, so the claims can still be given back.
+        let _bounded = Deadlines {
+            work: end,
+            launch: end,
+            hard: end,
+        }
+        .install();
+        let _lock = places::admission_lock(&self.env, &self.home)
+            .ok_or_else(|| held("writer_admission_busy"))?;
+        let chosen = self.choose_again(claims, status);
+        if Instant::now() >= life {
             return Err(held("facts_too_old"));
         }
-        judged
+        chosen.map(|()| life)
     }
 
-    /// Read every source and judge: writers and attempts first, then the other slow sources and
-    /// the open pull requests, the grant row as the last remote one and the local files last.
-    /// Nothing the tick judged is taken over. What cannot be read is the error, with whether it
-    /// is a fault of this computer.
-    fn judge_snapshot(&self, keeper: &dyn Transport) -> Result<(), (String, bool)> {
-        let (o, env, home) = (&self.options, &self.env, &self.home);
-        // These names and bounds say only what to read; the judgement uses the policy read last.
-        let names = self.policy()?;
-        let _lock =
-            places::admission_lock(env, home).ok_or_else(|| held("writer_admission_busy"))?;
-        let writers = places::writers(env, home, &o.repo, &self.computer, &names);
-        // After the writers, so that an attempt that ended during their count is seen.
-        let answer = attempts::fetch(keeper, source_deadline(), true);
-        let runs = writers.as_deref().unwrap_or_default();
-        let observed = judge::observe(
-            o,
-            home,
-            env,
-            &self.state,
-            &names,
-            Some(&self.computer),
-            runs,
-            (o.clock)(),
-            false,
-        );
-        let waiting = (o.landing_backlog)(&o.repo, env, names.landing_backlog_max);
-        let open = names.open_pr_bound.map(|_| (o.open_pulls)(&o.repo, env));
-        let principal = judge::principal_refusal(o, keeper, source_deadline());
-        let decision = self.setting.decision();
-        let granted = grant::check(env, home, &o.repo, decision, &self.computer, &names);
-
-        if feeder_off(home) {
-            return Err(held("kill_switch"));
-        }
-        if Setting::read(home).map_err(held)? != self.setting {
+    /// Run the tick's decision again, read-only, then its permission reads and switches, which
+    /// come last. Only a start of the same batch on this computer under the same limits passes.
+    fn choose_again(
+        &self,
+        claims: &BTreeMap<String, u64>,
+        status: &str,
+    ) -> Result<(), (String, bool)> {
+        let setting = Setting::read(&self.home).map_err(held)?;
+        if setting != self.setting {
             return Err(held("setting_changed"));
         }
-        let mut policy = self.policy()?;
-        granted.map_err(held)?;
-        writers.as_ref().map_err(|_| fault("writers_unreadable"))?;
-        let now = (o.clock)();
-        let answer = answer.map_err(fault)?;
-        let fleet = answer.judged(&self.computer, &policy, now);
-        if let Some(error) = &fleet.error {
-            return Err(fault(format!("attempts_unavailable: {error}")));
+        let mut options = self.options.clone();
+        options.started = None;
+        options.dry = true;
+        options.setting = Some(setting);
+        options.own = Some(OwnStart {
+            claims: claims.clone(),
+            status: status.into(),
+            passed_over: self.passed_over.borrow().clone(),
+        });
+        let row = decision(&self.home, &self.env, &options, &self.state).map_err(fault)?;
+
+        let mut permit = self.options.clone();
+        permit.dry = false;
+        if let Some(reason) = hold_unpermitted(&self.home, &self.env, &mut permit) {
+            return Err(held(reason));
         }
-        let mut observed = observed.map_err(fault)?;
-        observed.facts.now = now;
-        let batch = self.batch.borrow();
-        let (status, items) = (&batch.0, &batch.1);
-        let mut starts = records(&self.state).ok_or_else(|| fault("start_record_unreadable"))?;
-        // The record already holds this start, which does not count against itself.
-        starts.retain(|row| row["status_path"] != status.as_str());
-        let (mut ready, unspecified) = with_spec_write_sets(&json!({ "items": items }), &o.repo);
-        let judged = judge::judge(
-            o,
-            home,
-            env,
-            &self.state,
-            &mut policy,
-            judge::Readings {
-                observed: &observed,
-                runs,
-                fleet: Some(fleet),
-                starts: Some(&starts),
-                budget: None,
-                principal: principal.map_err(fault)?,
-                now,
-            },
-            &mut ready,
-            || open.unwrap_or_else(|| Err("not read".into())),
-            |limit| match limit {
-                Some(limit) if waiting.limit != Some(limit) => {
-                    backlog::project(limit, waiting.pending.ok_or_else(|| "not read".into()))
-                }
-                Some(_) => waiting,
-                None => Default::default(),
-            },
-        )
-        .map_err(fault)?;
-        // A missing or open specification, a paused family, or new work above the bound of open
-        // pull requests.
-        let mut out = unspecified
-            .iter()
-            .chain(&judged.family_skips)
-            .chain(&judged.withheld);
-        if let Some(skip) = out.next() {
-            return Err(held(skip["reason"].as_str().unwrap_or("item_withheld")));
+        if let Some(held) = self.switched_off() {
+            return Err(held);
         }
-        // A full computer is named before the canary it also is.
-        let full = judged
-            .reasons
-            .iter()
-            .find(|reason| *reason == "max_writers");
-        if let Some(reason) = full.or_else(|| judged.reasons.first()) {
-            let broken = judged.lost || reason.starts_with("token_total_unknown");
-            return Err((reason.clone(), broken));
+        same_start(&row, claims, &self.computer)?;
+        let mut limits = super::runtime::load_policy(&self.options.policy).map_err(fault)?;
+        sources::registry_policy(&self.home, &mut limits).map_err(fault)?;
+        if limits != self.limits {
+            return Err(held("limits_changed"));
         }
-        match start_disk::may_start_here(env, &self.computer, runs, &policy) {
-            Ok(()) => Ok(()),
-            Err(NoStart::Full(reason)) => Err(held(reason)),
-            Err(NoStart::Fault(reason)) => Err(fault(reason)),
-        }
+        Ok(())
     }
 
-    /// Why a claimed start may no longer happen, read right before the spawner process runs.
-    /// The cause stays in `stopped`.
-    pub(super) fn stop_before_spawn(&self, keeper: &dyn Transport) -> Option<String> {
-        // Every read ends with the launch window, so the claims can still be given back.
-        let _bounded = deadlines().map(|d| {
-            Deadlines {
-                hard: d.launch,
-                ..d
-            }
-            .install()
-        });
-        let cause = self.last_gate(keeper).err();
-        let reason = cause.as_ref().map(|(reason, _)| reason.clone());
-        self.stopped.replace(cause);
-        reason
+    /// Why a claimed start may no longer happen, decided right before the spawner process runs,
+    /// else the instant after which it may not run. The cause stays in `stopped`.
+    pub(super) fn stop_before_spawn(
+        &self,
+        claims: &BTreeMap<String, u64>,
+        status: &str,
+    ) -> Result<Instant, String> {
+        self.last_gate(claims, status).map_err(|cause| {
+            let reason = cause.0.clone();
+            self.stopped.replace(Some(cause));
+            reason
+        })
+    }
+
+    /// The second decision outlived its bound before the spawner process could run.
+    pub(super) fn expired(&self) {
+        self.stopped.replace(Some(held("facts_too_old")));
+    }
+
+    /// The tick tried `key` and could not take it.
+    pub(super) fn pass_over(&self, key: &str) {
+        self.passed_over.borrow_mut().insert(key.into());
     }
 
     /// Why no further writer may start now, and whether that is a fault of this computer.
@@ -391,7 +347,6 @@ impl Gate {
         row["decision"] = json!(self.setting.decision);
         row["status_path"] = json!(status);
         row["estimate_tokens"] = json!(self.estimate_tokens);
-        self.batch.replace((status.to_owned(), items.to_vec()));
         append(&self.state, row).map_err(|error| (error, true))
     }
 
@@ -427,6 +382,49 @@ impl Gate {
         eprintln!("cannot record the feeder start result: {error}");
         Some(error)
     }
+}
+
+/// Whether the second decision starts exactly the claimed batch on this computer; else why not.
+fn same_start(
+    row: &Value,
+    claims: &BTreeMap<String, u64>,
+    computer: &str,
+) -> Result<(), (String, bool)> {
+    let claimed: BTreeSet<&str> = claims.keys().map(String::as_str).collect();
+    let chosen: BTreeSet<&str> = row["would_start"][0]["item_keys"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let starts = row["decision"] == "would_spawn";
+    if starts && chosen == claimed && row["host"] == computer {
+        return Ok(());
+    }
+    // What the decision says against one of the claimed items.
+    let member = ["skipped", "parked"]
+        .iter()
+        .filter_map(|list| row[*list].as_array())
+        .flatten()
+        .find(|skip| {
+            skip["item_key"]
+                .as_str()
+                .is_some_and(|key| claimed.contains(key))
+        })
+        .and_then(|skip| skip["reason"].as_str());
+    let general = row["reason"]
+        .as_str()
+        .filter(|reason| !starts && *reason != "no_eligible_item");
+    // A full computer is named before the canary it also is.
+    let full = row["refusals"]
+        .as_array()
+        .is_some_and(|reasons| reasons.iter().any(|reason| reason == "max_writers"));
+    let general = match general {
+        Some("canary_in_progress") if full => Some("max_writers"),
+        other => other,
+    };
+    let reason = general.or(member).unwrap_or("batch_changed");
+    Err((reason.into(), row["error"] == true))
 }
 
 /// The free CPU, memory and disk a start of this tick is decided on.

@@ -1,24 +1,17 @@
-//! The reads before a start end with the launch window, so the claims can still be given back.
+//! The reads before a start end with the launch window, so the claims can still be given back,
+//! and within a minute of the second decision's first read.
 
 use super::super::deadline::Deadlines;
 use super::super::runtime::options;
-use super::super::{live, places, Env, Transport};
+use super::super::{live, places, Env, Policy};
 use pg_worker_core::executable_test_support::write_private_executable;
-use serde_json::{json, Value};
+use serde_json::json;
+use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicI64, Ordering::SeqCst};
 use std::time::{Duration, Instant};
 
-struct Silent;
-
-impl Transport for Silent {
-    fn call(&self, _: &str, _: Option<Value>) -> Result<Value, String> {
-        Err("not asked".into())
-    }
-}
-
-/// A gate whose interpreter stalls, so that no listing and no quota read answers in time.
-fn stalled_gate(home: &Path, clock: fn() -> i64) -> live::Gate {
+/// A gate whose Keeper stalls, so that the first read of the second decision does not answer.
+fn stalled_gate(home: &Path, monotonic: fn() -> Instant) -> live::Gate {
     let at = |name: &str| home.join(name);
     std::fs::create_dir_all(at(".config/plangraph")).unwrap();
     std::fs::write(
@@ -27,33 +20,38 @@ fn stalled_gate(home: &Path, clock: fn() -> i64) -> live::Gate {
     )
     .unwrap();
     std::fs::write(at("policy.toml"), "live_host = \"fixture\"\n").unwrap();
+    std::fs::write(at("token"), "fixture-token").unwrap();
+    std::fs::create_dir_all(at("bin")).unwrap();
     write_private_executable(
-        at("stall"),
+        at("bin/curl"),
         "#!/bin/sh\n: > \"$STALL_MARK\"\nexec /bin/sleep 12\n",
     );
     let mut options = options(home, &["--once".into()]).unwrap();
     options.policy = at("policy.toml");
     options.repo = home.into();
-    options.clock = clock;
+    options.monotonic = monotonic;
     live::Gate {
         home: home.into(),
         state: at("state"),
         options,
         setting: live::Setting::read(home).unwrap(),
         computer: "fixture".into(),
+        limits: Policy::default(),
         estimate_tokens: 0,
         resources: json!({}),
         env: Env::from([
-            ("PLANGRAPH_PYTHON".into(), at("stall").display().to_string()),
+            ("PATH".into(), at("bin").display().to_string()),
+            ("PG_URL".into(), "http://fixture.invalid".into()),
+            ("PG_TOKEN_FILE".into(), at("token").display().to_string()),
             ("PLANGRAPH_HOST_NAME".into(), "fixture".into()),
-            ("STALL_MARK".into(), at("listed").display().to_string()),
+            ("STALL_MARK".into(), at("asked").display().to_string()),
         ]),
-        batch: Default::default(),
+        passed_over: Default::default(),
         stopped: Default::default(),
     }
 }
 
-/// The gate's reads, with a launch window two seconds long.
+/// Why the gate, with a launch window two seconds long, lets no spawner run.
 fn stopped_after_dispatch(gate: &live::Gate) -> Option<String> {
     let now = Instant::now();
     let _installed = Deadlines {
@@ -62,21 +60,20 @@ fn stopped_after_dispatch(gate: &live::Gate) -> Option<String> {
         hard: now + Duration::from_secs(60),
     }
     .install();
-    gate.stop_before_spawn(&Silent)
+    gate.stop_before_spawn(&BTreeMap::new(), "status").err()
 }
 
-/// A listing that stalls near the launch cutoff is given up at that cutoff.
+/// A read that stalls near the launch cutoff is given up at that cutoff.
 #[test]
-fn a_stalled_listing_ends_with_the_launch_window() {
+fn a_stalled_read_ends_with_the_launch_window() {
     let home = tempfile::tempdir().unwrap();
-    let gate = stalled_gate(home.path(), || 0);
+    let gate = stalled_gate(home.path(), Instant::now);
     let now = Instant::now();
     let reason = stopped_after_dispatch(&gate);
-    // No decision log is configured here: the grant is the first source that forbids the start.
-    assert_eq!(reason.as_deref(), Some("decision_log_unconfigured"));
+    assert_eq!(reason.as_deref(), Some("tick_deadline"));
     assert!(
-        home.path().join("listed").exists(),
-        "the listing was not asked"
+        home.path().join("asked").exists(),
+        "the Keeper was not asked"
     );
     assert!(
         now.elapsed() < Duration::from_secs(8),
@@ -85,18 +82,15 @@ fn a_stalled_listing_ends_with_the_launch_window() {
     );
 }
 
-/// A snapshot whose first read is over 60 seconds old decides nothing; at 60 it still does.
+/// A second decision whose first read is over 60 seconds old starts nothing; before that the
+/// age is not what stops it.
 #[test]
-fn a_snapshot_older_than_a_minute_starts_nothing() {
-    static SLOW: AtomicI64 = AtomicI64::new(0);
-    static EDGE: AtomicI64 = AtomicI64::new(0);
-    // The first read takes the time zero; every later one says how old the snapshot is.
-    let late: fn() -> i64 = || SLOW.fetch_add(1, SeqCst).min(1) * 61;
-    let in_time: fn() -> i64 = || EDGE.fetch_add(1, SeqCst).min(1) * 60;
-    for (clock, expected) in [
-        (late, "facts_too_old"),
-        (in_time, "decision_log_unconfigured"),
-    ] {
+fn a_decision_older_than_a_minute_starts_nothing() {
+    let ago = |seconds| Instant::now().checked_sub(Duration::from_secs(seconds));
+    assert!(ago(61).is_some(), "the monotonic clock is too young");
+    let late: fn() -> Instant = || Instant::now() - Duration::from_secs(61);
+    let in_time: fn() -> Instant = || Instant::now() - Duration::from_secs(30);
+    for (clock, expected) in [(late, "facts_too_old"), (in_time, "tick_deadline")] {
         let home = tempfile::tempdir().unwrap();
         let reason = stopped_after_dispatch(&stalled_gate(home.path(), clock));
         assert_eq!(reason.as_deref(), Some(expected));

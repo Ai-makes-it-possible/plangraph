@@ -15,6 +15,8 @@ pub struct Fleet {
     pub tokens_last_hour: u64,
     /// Why that sum is not the total; only a token budget asks.
     pub total_unknown: Option<String>,
+    /// Why the rows may not be the whole history, so no count of failures holds either.
+    pub history_unknown: Option<String>,
     /// Run ids of ended attempts that report their tokens; their start estimate no longer counts.
     pub reported_runs: BTreeSet<String>,
 }
@@ -37,7 +39,7 @@ fn ask(keeper: &dyn Transport, verb: &str, end: Option<Instant>) -> Result<Value
 
 /// The Keeper answers a login that is held to some projects with their attempts only; only a
 /// login without such a list sees what every project used.
-fn total_unknown(keeper: &dyn Transport, end: Option<Instant>) -> Result<Option<String>, String> {
+fn history_unknown(keeper: &dyn Transport, end: Option<Instant>) -> Result<Option<String>, String> {
     match ask(keeper, "whoami?fmt=json", end) {
         Ok(principal) => Ok(
             (!principal["projects"].as_array().is_some_and(Vec::is_empty))
@@ -61,20 +63,21 @@ impl Answer {
             Ok(rows) => reduce(rows, host, policy, now),
             Err(error) => unavailable(error.clone()),
         };
+        fleet.history_unknown = self.unknown.clone();
         fleet.total_unknown = self.unknown.clone().or(fleet.total_unknown);
         fleet
     }
 }
 
 /// Let the tick report its deadline while retaining other failures as unavailable history.
-/// `budgeted` asks also whether the token sum is the total.
+/// `complete` asks also whether the rows are the whole history.
 pub(super) fn fetch(
     keeper: &dyn Transport,
     end: Option<Instant>,
-    budgeted: bool,
+    complete: bool,
 ) -> Result<Answer, String> {
-    let unknown = match budgeted {
-        true => total_unknown(keeper, end)?,
+    let unknown = match complete {
+        true => history_unknown(keeper, end)?,
         false => None,
     };
     // The Keeper selects by start time, so the window reaches past the longest running attempt.
@@ -92,9 +95,9 @@ pub(super) fn read(
     policy: &Policy,
     now: i64,
     end: Option<Instant>,
-    budgeted: bool,
+    complete: bool,
 ) -> Result<Fleet, String> {
-    Ok(fetch(keeper, end, budgeted)?.judged(host, policy, now))
+    Ok(fetch(keeper, end, complete)?.judged(host, policy, now))
 }
 
 /// Keep local health history and per-family failure counts across writer hosts.
@@ -163,6 +166,7 @@ fn reduce(rows: &Value, host: &str, policy: &Policy, now: i64) -> Fleet {
         error: None,
         tokens_last_hour,
         total_unknown,
+        history_unknown: None,
         reported_runs,
         host_ok_24h: local.clone().filter(|row| row.2 == "ok").count(),
         host_recent: local

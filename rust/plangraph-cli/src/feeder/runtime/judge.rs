@@ -86,7 +86,7 @@ pub(in crate::feeder) fn principal_refusal(
             let accepted = match role {
                 "l1" | "worker" => true,
                 // A recorded dry tick only lists; a computer may log in as its spawner.
-                "spawner" => o.dry && o.record_shadow,
+                "spawner" => o.lists_only() && o.record_shadow,
                 _ => false,
             };
             Ok((!accepted).then(|| format!("keeper_principal:{name}:{role}")))
@@ -103,9 +103,11 @@ pub(in crate::feeder) struct Readings<'a> {
     pub(in crate::feeder) fleet: Option<attempts::Fleet>,
     /// The start record; `None` when it cannot be read.
     pub(in crate::feeder) starts: Option<&'a [Value]>,
-    /// The Keeper's start budgets; the last gate leaves them to the Keeper's dispatch grant.
+    /// The Keeper's start budgets.
     pub(in crate::feeder) budget: Option<&'a Result<Value, String>>,
     pub(in crate::feeder) principal: Option<String>,
+    /// The strict list of this computer's writers could not be read.
+    pub(in crate::feeder) writers_unread: bool,
     pub(in crate::feeder) now: i64,
 }
 
@@ -152,6 +154,7 @@ pub(in crate::feeder) fn judge(
         starts,
         budget,
         principal,
+        writers_unread,
         now,
     } = readings;
     let mut facts = observed.facts.clone();
@@ -256,11 +259,16 @@ pub(in crate::feeder) fn judge(
         *reason = factor.into();
     }
     reasons.extend(principal);
+    // A host pause counted on a part of the history pauses too late.
+    if let (Some(_), Some(why)) = (&o.setting, &facts.fleet.history_unknown) {
+        reasons.push(format!("attempt_history_unknown: {why}"));
+    }
     if let Some(Err(error)) = budget {
         reasons.push(format!("feeder_backoff_unavailable: {error}"));
     }
     let budgeted = policy.token_budget_per_hour.is_some();
-    let lost = live::unreadable(env, home, state, o.setting.is_some(), budgeted);
+    let lost = live::unreadable(env, home, state, o.setting.is_some(), budgeted)
+        .or(writers_unread.then_some("writers_unreadable"));
     if let Some(reason) = lost {
         reasons.insert(0, reason.into());
     }

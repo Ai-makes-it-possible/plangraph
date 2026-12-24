@@ -365,6 +365,9 @@ impl<T: Transport> Launch for Adapters<'_, T> {
             )
             .map_err(|e| {
                 if let Some(code) = e.strip_prefix("item_refused:") {
+                    if let Some(gate) = &self.gate {
+                        gate.pass_over(key);
+                    }
                     ClaimError::Refused(code.into())
                 } else {
                     ClaimError::Unavailable(e)
@@ -515,6 +518,9 @@ impl<T: Transport> Launch for Adapters<'_, T> {
                 Err(_) => true,
             };
             if note_conflict || spec_conflict {
+                if let Some(gate) = &self.gate {
+                    gate.pass_over(key);
+                }
                 return Ok(Some(name.to_owned()));
             }
         }
@@ -646,18 +652,25 @@ impl<T: Transport> Adapters<'_, T> {
         .arg(prompt_path)
         .args(["--wait", "0"]);
         pg_worker_core::priority::apply(&mut cmd, pg_worker_core::priority::Class::AGENT);
-        // The dispatch grant above can take long: a hold set meanwhile still stops the start.
-        let stopped = self
+        // The dispatch grant above can take long: the whole decision is computed once more.
+        let status = card["writer_status_path"].as_str().unwrap_or_default();
+        let fresh = self
             .gate
             .as_ref()
-            .and_then(|gate| gate.stop_before_spawn(&self.keeper));
-        if let Some(reason) = stopped {
-            return Err(io::Error::other(receipts::NotSent(reason)));
-        }
-        let window = deadlines().map(|d| (d.launch, d.launch));
+            .map(|gate| gate.stop_before_spawn(claims, status))
+            .transpose()
+            .map_err(|reason| io::Error::other(receipts::NotSent(reason)))?;
+        let launch = deadlines().map(|d| d.launch);
+        let window = launch.into_iter().chain(fresh).min().map(|end| (end, end));
         let receipt = capture_until(cmd.stdin(Stdio::null()), window, spawner_ran, true, |out| {
             receipts::parse_launch(&out.stdout, out.status.code())
         });
+        if let (Some(gate), Some(end), false) = (&self.gate, fresh, *spawner_ran) {
+            if Instant::now() >= end {
+                gate.expired();
+                return Err(io::Error::other(receipts::NotSent("facts_too_old".into())));
+            }
+        }
         let mut run = match receipt {
             Ok(run) => run,
             Err(error) if *spawner_ran && !receipts::definitive(&error) => {

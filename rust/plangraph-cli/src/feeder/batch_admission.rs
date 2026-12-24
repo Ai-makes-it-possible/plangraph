@@ -131,14 +131,33 @@ fn only_started(
             .iter()
             .find(|row| row["key"].as_str() == Some(key.as_str()))
             .ok_or_else(|| format!("Keeper snapshot missing {key}"))?;
-        let shown = keeper.call(&format!("show?fmt=json&key={key}"), None)?;
-        let facts = serde_json::json!({"key":key,"state":shown["state"],"epoch":row["epoch"],
-            "evidence":row["evidence"],"context":{"work_exists":shown["work_exists"]}});
-        if !selection::started(&selection::decode_task(&facts)?) {
+        if !selection::started(&selection::decode_task(&item_facts(keeper, key, row)?)?) {
             return Ok(false);
         }
     }
     Ok(true)
+}
+
+/// The facts of one item: its row of the snapshot, which holds the state, the claim epoch and the
+/// evidence of one instant, with the work on record that only `show` says. `show` gives no epoch
+/// per evidence row, so it is taken only while it names the state and epoch of the row.
+pub(super) fn item_facts(keeper: &impl Transport, key: &str, row: &Value) -> Result<Value, String> {
+    let shown = keeper.call(&format!("show?fmt=json&key={key}"), None)?;
+    if shown["state"] != row["state"] || shown["epoch"] != row["epoch"] {
+        return Err(format!("{key} changed while it was read"));
+    }
+    let mut item = row.clone();
+    item["context"] = [
+        "work_exists",
+        "newer_decisions",
+        "superseded_premises",
+        "superseded_contract",
+    ]
+    .iter()
+    .map(|name| ((*name).to_owned(), shown[*name].clone()))
+    .collect::<serde_json::Map<_, _>>()
+    .into();
+    Ok(item)
 }
 
 /// Read authoritative roster members, then use feeder scope matching on eligible Keeper rows.

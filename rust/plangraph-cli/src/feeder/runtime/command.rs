@@ -23,6 +23,8 @@ pub(in crate::feeder) fn options(home: &Path, args: &[String]) -> Result<Options
         open_pulls: backlog::open_pulls,
         setting: None,
         policy_by_hand: false,
+        own: None,
+        monotonic: Instant::now,
     };
     let mut once = false;
     let mut explicit_facts = false;
@@ -73,7 +75,11 @@ pub fn run_mechanical_tick(home: &Path, env: &Env, args: &[String]) -> i32 {
 /// own setting allows it and the decision that setting names grants it. A real tick without all
 /// three runs dry and is recorded; the kill switch is stronger than all of them. Returns why the
 /// tick was held.
-fn hold_unpermitted(home: &Path, env: &Env, o: &mut Options) -> Option<String> {
+pub(in crate::feeder) fn hold_unpermitted(
+    home: &Path,
+    env: &Env,
+    o: &mut Options,
+) -> Option<String> {
     let setting = live::Setting::read(home);
     let held_by = if o.dry {
         None

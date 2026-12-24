@@ -604,18 +604,20 @@ which part is missing: `decision_log_unconfigured`, `decision_unreadable`, `deci
 ### Right before each start
 
 The switch, `live_host` and the file are read again before every claim. After the Keeper's dispatch
-grant, right before the spawner process runs, one last gate reads one snapshot and keeps no limit,
-count or grant from earlier in the tick. It reads the writers and the attempts first, then the other
-slow sources and the open pull requests, then the decision row, and the local files last. A start
-stopped there gives its claims back, and the hour and the token budget do not count it (a
+grant, right before the spawner process runs, the last gate is the decision of the tick itself,
+computed a second time under the spawner's `native-writer-admission.lock`. The same function reads
+every source afresh: the computer's name, the policy, the setting, the grant, the attempts, the
+writers and their scopes, the open pull requests, and the items with their state, claim epoch and
+evidence. The writer starts only if the second decision is a start of the same batch on the same
+computer under the same limits. Anything else, or a source that cannot be read, stops it: the claims
+are given back with the reason, and neither the hour nor the token budget counts the start (a
 `withdrawn` row in the start record). If that row cannot be written, the start stays counted and the
 tick is an error.
 
-The gate judges the snapshot with the functions the tick itself uses, so it has every hold the tick
-has: the switches, the grant, the specification of each item, the writer limit, the canary, the token budget and an unknown total,
-the pauses of a host and of an item family, the bound of open pull requests (started work stays
-allowed), the landing backlog, the hourly start limit, memory and disk, provider quota, the shared
-placement and the Keeper login.
+The second decision leaves out only what this tick added itself: the claims, the start's row in the
+start record, its reservation of the start budget and the items the tick tried and could not take. A
+claimed item is judged as it was before the claim: open, one claim epoch earlier, with the work now
+on record.
 
 * Writer places. The limit is the smallest of `writers`, the policy cap of this computer
   (`[max_writers]`), the ceiling of its host profile and what free memory allows. `writers` counts
@@ -628,15 +630,18 @@ placement and the Keeper login.
   any other record that cannot be read, a session roster that is needed and not answered, or a run
   of unknown state counts as a full computer (`writers_unreadable`); such a record also stops a
   tick before it claims.
-* The snapshot is at most 60 seconds old when the writer starts: an older one is not used
-  (`facts_too_old`). A change made after its source was read, for example a grant withdrawn or a
-  writer started by hand in those seconds, does not stop this start; the next tick reads it and
-  decides on it.
+* The second decision has 60 seconds from its first read, on a clock that only moves forward. The
+  spawner process and its retries get that moment or the tick's launch cutoff, whichever comes first;
+  after it nothing starts (`facts_too_old`). A change made after its source was read, for example a
+  grant withdrawn or a writer started by hand in those seconds, does not stop this start; the next
+  tick reads it and decides on it.
 * The lock is given back before the spawner runs, because the spawner takes it itself. The spawner
   counts native writers against the host profile, not against the feeder's cap, and a hand launch
   takes no lock.
-* All reads of this gate end with the tick's launch cutoff, so the time to give claims back
-  stays.
+* All reads of this gate end with the tick's launch cutoff or after those 60 seconds, so the time
+  to give claims back stays.
+* The host pause counts failed attempts of every project. With a usable setting, a login that sees
+  only some projects leaves the history unknown, and nothing starts (`attempt_history_unknown`).
 
 Every start is written to `feeder/starts.jsonl` before the spawner is asked: items, computer,
 reason, decision, status file, estimated tokens and the CPU, memory and disk that were read. A
@@ -653,7 +658,8 @@ an error: it exits 2, oversight counts it and the shadow history records it as u
 A dry tick, a readback and a held tick list the runs without finishing abandoned ones, on this
 computer and on those asked over SSH: the listing names a publisher that cannot run
 (`PLANGRAPH_LIFECYCLE_PUBLISHER=/dev/null/read-only`), and the feeder puts itself before `ssh` so
-that the command sent to another computer names it too.
+that the command sent to another computer names it too. That command also sets
+`PYTHONDONTWRITEBYTECODE=1`, so a listing writes no bytecode into a checkout there.
 
 ## What is taken first
 

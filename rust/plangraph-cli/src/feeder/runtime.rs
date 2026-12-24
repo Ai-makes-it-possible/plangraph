@@ -9,13 +9,16 @@ use std::fs;
 mod capacity_line;
 use capacity_line::capacity_line;
 mod command;
+pub(super) use command::hold_unpermitted;
 pub(super) mod judge;
+mod own_start;
 #[cfg(test)]
 pub(super) use command::options;
 pub use command::{run, run_mechanical_tick};
+pub(super) use own_start::OwnStart;
 mod placement_record;
 mod reads;
-use reads::decision;
+pub(super) use reads::decision;
 mod state;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -25,7 +28,7 @@ pub(super) struct Options {
     pub(super) dry: bool,
     pub(super) readback: bool,
     pub(super) record_shadow: bool,
-    started: Option<Instant>,
+    pub(super) started: Option<Instant>,
     live: bool,
     pub(super) policy: PathBuf,
     /// `--policy` named it; such a policy never makes this computer live.
@@ -44,6 +47,17 @@ pub(super) struct Options {
     pub(super) open_pulls: backlog::OpenPulls,
     /// This computer's setting when it permits real starts; its limits bind every tick.
     pub(super) setting: Option<live::Setting>,
+    /// Set while the decision is computed a second time, right before a spawn: it writes nothing
+    /// and chooses as a real tick does, leaving out only this start.
+    pub(super) own: Option<OwnStart>,
+    /// The clock the age of that second decision is bounded by.
+    pub(super) monotonic: fn() -> Instant,
+}
+impl Options {
+    /// A dry, readback or held tick, which only lists what it would start.
+    fn lists_only(&self) -> bool {
+        self.dry && self.own.is_none()
+    }
 }
 /// Load the configured feeder policy for both launches and manual proposals.
 pub(super) fn load_policy(path: &Path) -> Result<Policy, String> {
@@ -68,16 +82,24 @@ fn decide(
     keeper: Option<&dyn Transport>,
 ) -> Result<Value, String> {
     let now = (o.clock)();
+    // The limits as this decision read them, which its second run must find unchanged.
+    let limits = policy.clone();
     let mut observed = judge::observe(o, home, env, state, &policy, local, running, now, off)?;
-    let kill_switch_ignored = o.dry && observed.facts.kill_switch;
-    if o.dry {
+    let kill_switch_ignored = o.lists_only() && observed.facts.kill_switch;
+    if o.lists_only() {
         observed.facts.kill_switch = false;
     }
     let host = canonical_host(&observed.facts.host, &policy);
+    // What the listing leaves out of a record or cannot say of a writer counts as a full
+    // computer. Read before the attempts, so that one that ends during this list is counted.
+    let writers_unread = o.setting.is_some()
+        && !o.lists_only()
+        && places::writers(env, home, &o.repo, &host, &policy).is_err();
     let fleet = match keeper {
         Some(keeper) => {
-            let budgeted = policy.token_budget_per_hour.is_some();
-            let fleet = attempts::read(keeper, &host, &policy, now, None, budgeted)?;
+            // A start needs the whole history, for the host pause as for a token budget.
+            let complete = policy.token_budget_per_hour.is_some() || o.setting.is_some();
+            let fleet = attempts::read(keeper, &host, &policy, now, None, complete)?;
             check_source()?;
             Some(fleet)
         }
@@ -91,16 +113,22 @@ fn decide(
         .filter_map(|item| item["key"].as_str().map(str::to_owned))
         .collect();
     // Dry and live ticks judge the start budget from the same Keeper projection.
-    let budget = match keeper.map(backoff::inspect) {
+    let mut budget = match keeper.map(backoff::inspect) {
         Some(Err(error)) if error == DEADLINE => return Err(error),
         budget => budget,
     };
+    if let (Some(own), Some(Ok(view))) = (&o.own, &mut budget) {
+        own.leave_out_budget(view);
+    }
     check_source()?;
     let principal = match keeper {
         Some(keeper) => judge::principal_refusal(o, keeper, work_deadline())?,
         None => None,
     };
-    let starts = start_record::records(state);
+    let mut starts = start_record::records(state);
+    if let (Some(own), Some(rows)) = (&o.own, &mut starts) {
+        own.leave_out_start(rows);
+    }
     let mut filtered = ready.clone();
     let judged = judge::judge(
         o,
@@ -115,6 +143,7 @@ fn decide(
             starts: starts.as_deref(),
             budget: budget.as_ref(),
             principal,
+            writers_unread,
             now,
         },
         &mut filtered,
@@ -262,10 +291,11 @@ fn decide(
             options: o.clone(),
             setting,
             computer: facts.host.clone(),
+            limits,
             estimate_tokens: policy.estimate_tokens,
             resources,
             env: env.clone(),
-            batch: Default::default(),
+            passed_over: Default::default(),
             stopped: Default::default(),
         });
     let row = tick(

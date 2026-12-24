@@ -90,12 +90,19 @@ case "$verb" in
             for epoch in 11 22; do
                 if [ -f "$HOME/held-$epoch" ]; then state=claimed; else state=open; fi
                 key=${epoch%?}
-                printf '%s{"key":"plangraph:AAA-%s","state":"%s","epoch":%s}' "$comma" "$key" "$state" "$epoch"
+                # The priorities of the fixture's ready list.
+                if [ "$epoch" = 11 ]; then priority=20; else priority=10; fi
+                printf '%s{"key":"plangraph:AAA-%s","state":"%s","epoch":%s,"priority":%s}' "$comma" "$key" "$state" "$epoch" "$priority"
                 comma=,
             done
             printf ']}'
         fi ;;
-    show\?*) if [ -f "$HOME/show-${verb##*key=}" ]; then /bin/cat "$HOME/show-${verb##*key=}"; else printf '{"state":"claimed","evidence":[],"work_exists":{"commits":[],"lanes":[]}}'; fi ;;
+    show\?*) if [ -f "$HOME/show-${verb##*key=}" ]; then /bin/cat "$HOME/show-${verb##*key=}"
+        else
+            case "${verb##*key=}" in *BBB-1) epoch=33 ;; *AAA-2) epoch=22 ;; *) epoch=11 ;; esac
+            if [ -f "$HOME/held-$epoch" ]; then state=claimed; else state=open; fi
+            printf '{"state":"%s","epoch":%s,"evidence":[],"work_exists":{"commits":[],"lanes":[]}}' "$state" "$epoch"
+        fi ;;
     whoami\?*) if [ -f "$HOME/whoami.json" ]; then /bin/cat "$HOME/whoami.json"; else printf '{"name":"fixture","role":"worker","projects":[]}'; fi ;;
     claim\?*)
         printf '%s\n' "$data" >> "$HOME/claims"
@@ -108,6 +115,8 @@ case "$verb" in
             *) exit 1 ;;
         esac
         printf '%s\n' "$epoch" > "$HOME/held-$epoch"
+        # The Keeper lists a claimed item as ready no longer.
+        if [ -f "$HOME/ready-after-claim-$epoch" ]; then /bin/cp "$HOME/ready-after-claim-$epoch" "$HOME/ready.json"; fi
         printf '{"epoch":%s}' "$epoch" ;;
     release\?*)
         printf '%s\n' "$data" >> "$HOME/releases"

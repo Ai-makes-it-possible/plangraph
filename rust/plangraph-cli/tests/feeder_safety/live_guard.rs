@@ -35,7 +35,7 @@ fn a_hold_set_during_dispatch_stops_the_spawn() {
         ),
         (
             "printf 'broken' > runs.json\n".to_owned(),
-            "writers_unreadable",
+            "adapter returned invalid JSON",
         ),
     ] {
         let feeder = live_computer();

@@ -2,7 +2,12 @@
 use super::*;
 
 /// Read the ready work and the runs, decide, and add the rows the reads held back.
-pub(super) fn decision(home: &Path, env: &Env, o: &Options, state: &Path) -> Result<Value, String> {
+pub(in crate::feeder) fn decision(
+    home: &Path,
+    env: &Env,
+    o: &Options,
+    state: &Path,
+) -> Result<Value, String> {
     let off = feeder_off(home);
     let mut policy = load_policy(&o.policy)?;
     if !(1..TICK_LAUNCH_SECS).contains(&policy.tick_budget_seconds) {
@@ -31,6 +36,9 @@ pub(super) fn decision(home: &Path, env: &Env, o: &Options, state: &Path) -> Res
     let mut ready = super::form::ready(&keeper)?;
     validate_ready(&ready)?;
     let (running, snapshot) = sources::runs(env, &o.repo, &ready, state, home, o.dry || off)?;
+    if let Some(own) = &o.own {
+        own.reopen(&keeper, &mut ready, &snapshot)?;
+    }
     let parked = selection::prepare_prerequisites(&mut ready, &snapshot, "plangraph")?;
     let (admitted, no_spec) = super::with_spec_write_sets(&ready, &o.repo);
     let mut row = decide(

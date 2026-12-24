@@ -1,7 +1,7 @@
 //! A listing that may write nothing. The spawner's listing finishes abandoned runs through the
 //! program `PLANGRAPH_LIFECYCLE_PUBLISHER` names, here and on every computer it asks over SSH. A
 //! tick that starts nothing names a publisher that cannot run, and puts this program before `ssh`
-//! so that the command sent to another computer names it too.
+//! so that the command sent to another computer names it too and writes no bytecode there.
 
 use super::Env;
 use pg_worker_core::host_projection_cli::NO_PUBLISHER;
@@ -67,13 +67,16 @@ pub fn run_as_ssh(mut args: Vec<std::ffi::OsString>) -> i32 {
     255
 }
 
-/// `command` as the other computer is to run it: a POSIX shell exports the publisher, a WSL guest
-/// gets it before the program `wsl.exe --exec` starts. A listing finishes no runs on Windows.
+/// `command` as the other computer is to run it: a POSIX shell exports the two names, a WSL guest
+/// gets them before the program `wsl.exe --exec` starts. A listing finishes no runs on Windows, so
+/// its Python query there only writes no bytecode; a bare source probe runs no Python.
 fn switched(command: &str) -> String {
-    let named = format!("{PUBLISHER}={NO_PUBLISHER}");
+    let named = format!("{PUBLISHER}={NO_PUBLISHER} PYTHONDONTWRITEBYTECODE=1");
     if command.starts_with("wsl.exe ") {
         command.replacen(" --exec ", &format!(" --exec /usr/bin/env {named} "), 1)
-    } else if command.starts_with("if not exist ") || command.starts_with("(if not exist ") {
+    } else if command.starts_with("(if not exist ") {
+        format!("set \"PYTHONDONTWRITEBYTECODE=1\" & {command}")
+    } else if command.starts_with("if not exist ") {
         command.into()
     } else {
         format!("export {named}; {command}")
@@ -87,7 +90,7 @@ mod tests {
     /// Each form of remote command the spawner sends.
     #[test]
     fn the_publisher_is_named_in_the_command_of_the_other_computer() {
-        let named = "PLANGRAPH_LIFECYCLE_PUBLISHER=/dev/null/read-only";
+        let named = "PLANGRAPH_LIFECYCLE_PUBLISHER=/dev/null/read-only PYTHONDONTWRITEBYTECODE=1";
         assert_eq!(
             switched("test -d src || exit 44; python3 -m x"),
             format!("export {named}; test -d src || exit 44; python3 -m x")
@@ -98,11 +101,12 @@ mod tests {
                 "wsl.exe --distribution d --exec /usr/bin/env {named} /usr/bin/env PATH=/bin pg-spawnd steps"
             )
         );
-        for windows in [
-            "if not exist \"C:\\src\\\" exit /b 44",
-            "(if not exist \"C:\\src\\\" exit /b 44) & python -m x",
-        ] {
-            assert_eq!(switched(windows), windows);
-        }
+        let probe = "if not exist \"C:\\src\\\" exit /b 44";
+        assert_eq!(switched(probe), probe);
+        let query = "(if not exist \"C:\\src\\\" exit /b 44) & python -m x";
+        assert_eq!(
+            switched(query),
+            format!("set \"PYTHONDONTWRITEBYTECODE=1\" & {query}")
+        );
     }
 }

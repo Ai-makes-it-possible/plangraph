@@ -67,16 +67,18 @@ fn a_token_total_of_one_project_is_unknown() {
     }
 }
 
-/// Without a budget the login's scope does not matter.
+/// Without a budget too: the host pause needs the attempts of every project.
 #[test]
-fn a_scoped_login_starts_when_no_token_budget_is_set() {
+fn a_scoped_login_starts_nothing_without_a_token_budget_either() {
     let feeder = with_policy("");
     feeder.write(
         "whoami.json",
         r#"{"name":"fixture","role":"worker","projects":["plangraph"]}"#,
     );
     let (_, row) = scheduled(&feeder);
-    assert_eq!(row["decision"], "spawned", "{row}");
+    let reason = row["reason"].as_str().unwrap();
+    assert!(reason.starts_with("attempt_history_unknown: "), "{row}");
+    assert!(!feeder.at("claims").exists() && !feeder.at("spawns").exists());
 }
 
 /// A review that ends during the dispatch and takes the total over the budget stops the start.
@@ -261,7 +263,9 @@ fn a_batch_of_started_work_passes_the_public_admission() {
         let branch = format!("lane/{}", key.to_ascii_lowercase());
         feeder.write(
             &format!("show-plangraph:{key}"),
-            json!({"state":"claimed","evidence":[],"work_exists":{"lanes":[branch]}}).to_string(),
+            json!({"state":"claimed","epoch":if key == "AAA-1" { 11 } else { 22 },
+                "evidence":[],"work_exists":{"lanes":[branch]}})
+            .to_string(),
         );
     }
     let (_, row) = scheduled(&feeder);
