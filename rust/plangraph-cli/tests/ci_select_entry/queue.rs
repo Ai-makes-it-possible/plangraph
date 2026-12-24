@@ -120,6 +120,54 @@ fn ci_select_queue_pins_the_range_and_the_required_package_closure() {
             "{refused:?}"
         );
     }
+    // The workflow publishes a union of two selections, so more than the range demands is accepted.
+    let mut union = needs.clone();
+    for suite in ["rust-worker", "rust-spike"] {
+        union["select"]["outputs"][suite] = json!("true");
+        union[suite] = json!({"result":"success"});
+    }
+    for packages in ["client owner prior", ""] {
+        union["select"]["outputs"]["rust-packages"] = json!(packages);
+        let accepted = gate(&union);
+        assert!(accepted.status.success(), "{packages:?} {accepted:?}");
+    }
+    // A full claim feeds the receipt that lets the scheduled run skip every suite: workspace scope only.
+    let mut full = union.clone();
+    full["select"]["outputs"]["full"] = json!("true");
+    for suite in SUITES {
+        full["select"]["outputs"][suite] = json!("true");
+        full[suite] = json!({"result":"success"});
+    }
+    for (packages, workspace) in [
+        ("client owner prior", false),
+        ("client owner", false),
+        ("", true),
+    ] {
+        full["select"]["outputs"]["rust-packages"] = json!(packages);
+        let judged = gate(&full);
+        assert_eq!(
+            judged.status.success(),
+            workspace,
+            "{packages:?} {judged:?}"
+        );
+    }
+    // A partial list that covers the demand passes as the selected run it is.
+    union["select"]["outputs"]["rust-packages"] = json!("client owner");
+    assert_eq!(union["select"]["outputs"]["full"], "false");
+    assert!(gate(&union).status.success());
+    // The range does not reach the interface, so `ui` is not demanded.
+    for key in ["pytest-postgres", "rust", "browser"] {
+        for value in [json!("false"), json!(null)] {
+            let mut lacking = union.clone();
+            lacking["select"]["outputs"][key] = value;
+            let refused = gate(&lacking);
+            assert!(!refused.status.success(), "{key} {refused:?}");
+            assert!(
+                String::from_utf8_lossy(&refused.stderr).contains(&format!("{key} must be true")),
+                "{refused:?}"
+            );
+        }
+    }
     write(root, "src/invalid\npath.py", "# unreadable comparison\n");
     super::git(root, &["add", "src"]);
     super::git(root, &["commit", "-qm", "invalid path"]);
@@ -169,6 +217,21 @@ fn ci_select_queue_runs_the_database_suite_for_code_and_the_workspace_for_regist
             false,
         ),
         (&["docs/a-page-no-test-reads.md"], false, false, "", false),
+        // Only Python database tests read the first; a Rust test reads the second too.
+        (
+            &["docs/contract/keeper-contract-v1.md"],
+            true,
+            false,
+            "",
+            false,
+        ),
+        (
+            &["docs/contract/keeper-contract-v1.json"],
+            true,
+            true,
+            "",
+            false,
+        ),
         (
             &["docs/contract/keeper-contract-v1-routes.md"],
             true,
@@ -209,6 +272,14 @@ fn ci_select_queue_runs_the_database_suite_for_code_and_the_workspace_for_regist
         assert_eq!(scope, packages, "{paths:?}");
         base = head;
     }
+    // A registered text of the browser tests' assets keeps the browser suite.
+    let head = commit(&["tests/browser/assets/LICENSE.md"]);
+    let outputs = select(
+        root,
+        &["--event", "merge_group", "--base", &base, "--head", &head],
+    );
+    assert_eq!(outputs["browser"], "true", "{outputs:?}");
+    assert_eq!(outputs["full"], "false", "{outputs:?}");
 }
 
 /// Only a matching completed full attempt can suppress the six-hour baseline.
@@ -259,5 +330,56 @@ fn ci_select_schedule_requires_full_attempt_evidence_for_this_head() {
             .iter()
             .chain([&"full"])
             .all(|job| output[*job] == (!idle).to_string()));
+    }
+}
+
+/// An idle scheduled run has no suite to answer for. `ci-gate` still runs and reports it, and fails
+/// when a job ran and did not succeed or when the selection contradicts itself.
+#[test]
+fn ci_select_gate_accepts_an_idle_scheduled_run_and_nothing_else_in_its_form() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut idle = json!({"select": {"result": "success",
+        "outputs": {"schedule-idle": "true", "full": "false"}}});
+    for suite in SUITES {
+        idle["select"]["outputs"][suite] = json!("false");
+    }
+    for job in [
+        "scrub",
+        "file-size",
+        "new-code-lang",
+        "changelog-docs",
+        "rust",
+    ] {
+        idle[job] = json!({"result": "skipped"});
+    }
+    let gate = |event: &str, needs: &serde_json::Value| {
+        Command::new(env!("CARGO_BIN_EXE_plangraph"))
+            .current_dir(temp.path())
+            .args([
+                "ci",
+                "gate",
+                "--event",
+                event,
+                "--needs",
+                &needs.to_string(),
+            ])
+            .output()
+            .unwrap()
+    };
+    let accepted = gate("schedule", &idle);
+    assert!(accepted.status.success(), "{accepted:?}");
+    for event in ["pull_request", "merge_group", "workflow_dispatch"] {
+        assert!(!gate(event, &idle).status.success(), "{event}");
+    }
+    for (path, value) in [
+        ("/rust/result", "failure"),
+        ("/scrub/result", "cancelled"),
+        ("/select/result", "skipped"),
+        ("/select/outputs/full", "true"),
+        ("/select/outputs/ui", "true"),
+    ] {
+        let mut wrong = idle.clone();
+        *wrong.pointer_mut(path).unwrap() = json!(value);
+        assert!(!gate("schedule", &wrong).status.success(), "{path} {value}");
     }
 }

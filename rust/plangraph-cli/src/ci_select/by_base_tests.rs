@@ -34,7 +34,12 @@ fn a_run_stays_narrowed_only_when_both_narrow_it() {
     let both = union(narrow, other);
     assert_eq!(fields(&both)["affected"], "true");
     assert_eq!(fields(&both)["rust-packages"], "a b c");
-    for wide in ["rust=true\n", "rust=true\nfull=true\n"] {
+    // A blank list is no list: the whole workspace.
+    for wide in [
+        "rust=true\n",
+        "rust=true\nfull=true\n",
+        "rust=true\nrust-packages= \t\n",
+    ] {
         for (one, other) in [(narrow, wide), (wide, narrow)] {
             let both = union(one, other);
             assert!(!fields(&both).contains_key("affected"), "{both}");

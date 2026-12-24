@@ -37,7 +37,7 @@ and Rust input registry as inputs of the CLI, worker core, policy binary and sta
   `state_unknown` or `ref_not_forward_only`. A push whose suites its selection skipped, matrix jobs listed under their
   `${{ }}` name template included (`main_skipped.rs`), is green when its `select` and `ci-gate` jobs succeeded.
   A failed scheduled baseline on the current tip enters the same red-main verdict and CI Watch alarm.
-  A successful select-only schedule leaves that tip's verdict unchanged.
+  A successful idle schedule, in which only `select` and `ci-gate` ran, leaves that tip's verdict unchanged.
 
 - **Resolution by request** (`resolve.rs`, conflict note V12 to V15): the append rules of the keeper's resolve events as
   a state machine. A request (unique per build position, deadline 30 minutes) has at most one open submission; a

@@ -85,13 +85,13 @@ fn state_with_schedule(jobs: Vec<Job>, schedule: Option<(Vec<Job>, &str)>) -> St
     evaluate(&matrix_from_toml(MATRIX).unwrap(), &runs, 0, 100, 1800)
 }
 
-/// A select-only baseline provides no coverage, and a red full run still triggers red main.
+/// An idle baseline provides no coverage, and a red full run still triggers red main.
 #[test]
 fn an_unchanged_schedule_is_neutral_but_a_red_baseline_blocks_admission() {
     let idle = skipped_push_jobs()
         .into_iter()
         .map(|mut job| {
-            if job.name != "Select suites for this change" {
+            if !["Select suites for this change", "ci-gate"].contains(&job.name.as_str()) {
                 job.conclusion = Some("skipped".into());
             }
             job
