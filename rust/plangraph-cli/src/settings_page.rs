@@ -431,7 +431,7 @@ fn models(host: &Value, reviewing: bool) -> Report {
         return Err(("the computer did not report its agents".into(), Some(at)));
     };
     let mut models = BTreeSet::new();
-    let (mut roleless, mut modelless) = (0, 0);
+    let (mut roleless, mut modelless, mut unproven) = (0, 0, 0);
     for agent in agents {
         let counted = match agent["role"].as_str() {
             Some("review") => reviewing,
@@ -442,19 +442,26 @@ fn models(host: &Value, reviewing: bool) -> Report {
                 false
             }
         };
-        if counted {
+        if counted && agent["state"] == "unknown" {
+            unproven += 1;
+        } else if counted {
             match agent["model"].as_str() {
                 Some(model) => _ = models.insert(model),
                 None => modelless += 1,
             }
         }
     }
-    let mut gaps: Vec<String> = [(roleless, "role"), (modelless, "model")]
+    let counts = [
+        (roleless, "without a role"),
+        (modelless, "without a model"),
+        (unproven, "not known to be running"),
+    ];
+    let mut gaps: Vec<String> = counts
         .into_iter()
         .filter(|(count, _)| *count > 0)
         .map(|(count, what)| {
             let agents = if count == 1 { "agent" } else { "agents" };
-            format!("{count} listed {agents} without a {what}")
+            format!("{count} listed {agents} {what}")
         })
         .collect();
     let mut failed = host["failed_sources"].as_array().into_iter().flatten();

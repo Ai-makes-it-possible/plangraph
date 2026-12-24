@@ -4,6 +4,7 @@
 mod agents_view_support;
 
 use agents_view_support::{computer, put, ssh_to, view};
+use pg_worker_core::run::group_unix::proc_start_time;
 use plangraph_cli::settings_page::{document, words, Inputs};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, fs, path::Path};
@@ -59,9 +60,12 @@ fn models(document: &Value) -> [(String, String); 2] {
     })
 }
 
+/// A native run whose process is this test, so the collector knows it is alive.
 fn run(home: &Path, id: &str, role: &str, model: Option<&str>) {
+    let pid = std::process::id();
+    let start = proc_start_time(Path::new("/proc"), pid).unwrap();
     let record = json!({"run_id":id,"run_kind":"native-codex","role":role,
-        "requested_model":model,"status":"running"});
+        "requested_model":model,"status":"running","pid":pid,"pid_start":start});
     put(home, &format!("state/runs/{id}/record.json"), record);
 }
 
@@ -182,6 +186,27 @@ fn a_computer_that_answers_without_agent_rows_still_reports_its_places() {
     let places = found(&document, "agents.json#far.places");
     assert_eq!(places["running"], "3", "{places}");
     assert_eq!(places["answered_at"], host["last_contact_at"], "{places}");
+}
+
+/// A record that says "running" without the identity of its process proves no life.
+#[test]
+fn a_run_not_known_to_be_running_is_a_gap_and_no_model_at_work() {
+    let home = tempfile::tempdir().unwrap();
+    let home = home.path();
+    computer(home, "here", "");
+    let record = json!({"run_id":"run-writer","run_kind":"native-codex","role":"implement",
+        "requested_model":"model-writes","status":"running"});
+    put(home, "state/runs/run-writer/record.json", record);
+    let gap = "1 listed agent not known to be running";
+    assert_eq!(
+        models(&settings(home)),
+        [pair("unknown", gap), pair("yes", "none at work")]
+    );
+    run(home, "run-second", "implement", Some("model-second"));
+    assert_eq!(
+        models(&settings(home))[0],
+        pair("yes", &format!("model-second; {gap}"))
+    );
 }
 
 #[test]
