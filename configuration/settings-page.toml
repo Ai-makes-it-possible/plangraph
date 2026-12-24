@@ -14,6 +14,29 @@ excluded = [
   { path = "configuration/retired.toml", reason = "the record of what is retired, no setting" },
   { path = "configuration/benchmark_data_pending.json", reason = "data: models without a measurement" },
   { path = "configuration/opencode/", reason = "client configuration of OpenCode, set by its own deploy" },
+  { path = "catalog/ai-registry.schema.json", reason = "the form of the model registry, no value" },
+  { path = "catalog/ide-models.json", reason = "generated from the model registry for editors" },
+  { path = "deploy/ci-watch/matrix.toml", reason = "the CI workflow's jobs by suite, kept equal to the workflow by a test" },
+  { path = "deploy/ci-watch/flakes.toml", reason = "data: the known flaky tests and their items" },
+  { path = "deploy/earlyoom/", reason = "patterns of process names for the memory killer, no keys" },
+  { path = "deploy/keeper-proxy/", reason = "deployment of the keeper's reverse proxy, mostly addresses" },
+  { path = "deploy/nginx/", reason = "example of the web server, addresses and folders" },
+  { path = "deploy/manifest.toml", reason = "the units and programs a role installs" },
+  { path = "deploy/requirements-host.json", reason = "what a computer's setup installs" },
+  { path = "deploy/site.env.example", reason = "an address and a token file" },
+  { path = "deploy/systemd/keeper-backup.env.example", reason = "database credentials; the export does not read them" },
+  { path = "deploy/systemd/fleet-wake.service.example", reason = "the command of a unit" },
+  { path = "deploy/systemd/plangraph-kg-check.service.example", reason = "the command of a unit" },
+  { path = "deploy/systemd/plangraph-render.service.d/", reason = "fallbacks for names of render.env, which is listed" },
+  { path = "deploy/omniroute/api-keys.example.yml", reason = "secrets" },
+  { path = "deploy/omniroute/clients/", reason = "client configuration, set by its own deploy" },
+  { path = "deploy/omniroute/combo-set/", reason = "generated from the model registry" },
+  { path = "deploy/omniroute/combos.json", reason = "generated from the model registry" },
+  { path = "deploy/omniroute/custom-models.json", reason = "data: models added to the gateway" },
+  { path = "deploy/omniroute/live/", reason = "a snapshot of the gateway, compared by its drift check" },
+  { path = "deploy/omniroute/probes/", reason = "data: measurements" },
+  { path = "deploy/omniroute/vertex-failover-knobs.json", reason = "a proposal that is not applied" },
+  { path = "deploy/watchdog/watchdog.xml", reason = "the Windows task that starts the watchdog" },
 ]
 
 [[source]]
@@ -338,6 +361,137 @@ hosts = "this computer"
 projects = "all, unless the repository sets its own"
 setting = [
   { key = "work_mode", subject = "Models", name = "Work mode of this computer", default = "batch" },
+]
+
+[[source]]
+file = "examples/site.toml.example"
+installed = ".config/plangraph/site.toml"
+format = "toml"
+hosts = "this computer"
+projects = "all"
+setting = [
+  { key = "paths.*", subject = "Computers", name = "Site path: {1}", hidden = true },
+  { key = "host_run.host", subject = "Builds", name = "Computer that takes a remote build", hidden = true },
+  { key = "host_run.repo", subject = "Builds", name = "Repository a remote build checks out" },
+  { key = "host_run.base", subject = "Builds", name = "Branch a pushed head is compared with" },
+  { key = "host_run.jobs", subject = "Builds", name = "Jobs of a remote build" },
+  { key = "host_run.tail_lines", subject = "Builds", name = "Output lines a remote build returns" },
+  { key = "host_run.target_dir", subject = "Builds", name = "Build folder of a remote build", hidden = true },
+  { key = "host_run.work_dir", subject = "Builds", name = "Work folder of a remote build", hidden = true },
+  { key = "host_run.path_prepend", subject = "Builds", name = "Folders a remote build finds programs in", hidden = true },
+  { key = "keeper.timeout_s", subject = "Time spans", name = "Time a keeper call may take, seconds" },
+  { key = "keeper.url", subject = "Computers", name = "Address of the keeper", hidden = true },
+  { key = "keeper.python", subject = "Computers", name = "Interpreter of the keeper client", hidden = true },
+  { key = "keeper.profiles.**", subject = "Who may write", name = "Keeper principals of this computer", hidden = true },
+  { key = "resume.stale_minutes", subject = "Time spans", name = "Age from which a handoff is old, minutes" },
+  { key = "resume.projects.*", subject = "Computers", name = "Project whose ready list role {1} is shown" },
+  { key = "resume.role_aliases.*", subject = "Computers", name = "Role of session name {1}" },
+  { key = "site_check.**", subject = "Computers", name = "Folders checked for programs from elsewhere", hidden = true },
+  { key = "lane_cleanup.protected_branches", subject = "Places and limits", name = "Branches never deleted", hidden = true },
+  { key = "lane_cleanup.max_deletes", subject = "Places and limits", name = "Branches one cleanup run may delete" },
+  { key = "land_app.**", subject = "Who may write", name = "The app that signs branch deletes", hidden = true },
+  { key = "lab.**", subject = "Computers", name = "Lab settings", hidden = true },
+]
+
+[[source]]
+file = "deploy/ctx-watchdog/config.example.json"
+installed = ".config/plangraph/ctx-watchdog.json"
+format = "json"
+hosts = "this computer"
+projects = "all"
+setting = [
+  { key = "router_sha", subject = "Computers", name = "Pinned commit of the router the watchdog runs" },
+  { key = "router_repo", subject = "Computers", name = "Repository of the router", hidden = true },
+  { key = "router_dir", subject = "Computers", name = "Folder of the router checkout", hidden = true },
+]
+
+[[source]]
+file = "deploy/systemd/disk-hygiene.env.example"
+installed = ".config/plangraph/disk-hygiene.env"
+format = "env"
+hosts = "this computer"
+projects = "all"
+setting = [
+  { key = "PG_CTX_SYNTAX_CACHE_BYTES", subject = "Places and limits", name = "Size of the syntax cache of a repository, bytes" },
+  { key = "PG_CTX_INDEX_CACHE_BYTES", subject = "Places and limits", name = "Size of the index cache of a repository, bytes" },
+  { key = "PG_ENDED_RUN_PROCESS_MIN_AGE_SECS", subject = "Time spans", name = "Age from which a process of an ended run is reported, seconds" },
+  { key = "PG_ENDED_RUN_PROCESS_APPLY", subject = "Places and limits", name = "Processes of ended runs are signalled" },
+  { key = "PG_ENDED_RUN_PROCESS_ROOTS", subject = "Places and limits", name = "Folders searched for processes of ended runs", hidden = true },
+  { key = "PG_ENDED_RUN_PROCESS_ORPHANS", subject = "Places and limits", name = "Orphaned processes enrolled for signals", hidden = true },
+  { key = "PG_REPO", subject = "Computers", name = "Checkout disk hygiene works on", hidden = true },
+  { key = "PG_WORKTREES", subject = "Computers", name = "Folder of worktrees", hidden = true },
+  { key = "PG_CLAUDE_WORKTREES", subject = "Computers", name = "Folder of session worktrees", hidden = true },
+  { key = "PG_RUNS", subject = "Computers", name = "Folder of run records", hidden = true },
+  { key = "PG_RUN_WORKTREES", subject = "Computers", name = "Folder of run worktrees", hidden = true },
+  { key = "PG_PINS", subject = "Computers", name = "File of pinned folders", hidden = true },
+  { key = "PLANGRAPH_WORKTREE_MOUNTS", subject = "Computers", name = "Drives that hold worktrees", hidden = true },
+  { key = "PG_SWEEP_CLAIMS_READER", subject = "Computers", name = "Command that reads the claims", hidden = true },
+  { key = "PG_URL", subject = "Computers", name = "Address of the keeper", hidden = true },
+  { key = "PG_TOKEN_FILE", subject = "Computers", name = "Token file of disk hygiene", hidden = true },
+]
+
+[[source]]
+file = "deploy/systemd/hand-writer-reaper.env.example"
+installed = ".config/plangraph/hand-writer-reaper.env"
+format = "env"
+hosts = "this computer"
+projects = "all"
+setting = [
+  { key = "PLANGRAPH_HAND_WRITER_APPLY", subject = "Places and limits", name = "Finished hand-writer clones are deleted" },
+  { key = "PLANGRAPH_HAND_WRITER_ROOTS", subject = "Computers", name = "Folders of hand-writer clones", hidden = true },
+]
+
+[[source]]
+file = "deploy/systemd/lane-cleanup.env.example"
+installed = ".config/plangraph/lane-cleanup.env"
+format = "env"
+hosts = "the computer that cleans up lanes"
+projects = "all"
+setting = [
+  { key = "PG_LANE_DELETE_REMOTE", subject = "Places and limits", name = "Git remote that deletes merged branches" },
+  { key = "PG_GH_REPO", subject = "Computers", name = "Repository whose branches are cleaned up", hidden = true },
+  { key = "PG_LANE_STATE", subject = "Computers", name = "State folder of the lane cleanup", hidden = true },
+  { key = "PG_SWEEP_STATE", subject = "Computers", name = "State folder of the spawner", hidden = true },
+]
+
+[[source]]
+file = "deploy/systemd/plangraph-kg-check.timer.example"
+installed = ".config/systemd/user/plangraph-kg-check.timer"
+format = "unit"
+hosts = "the publishing computer"
+projects = "all"
+setting = [
+  { key = "Timer.OnUnitActiveSec", subject = "Time spans", name = "Time between two checks of the knowledge graph export", running = { systemd = "OnUnitActiveUSec", unit = "plangraph-kg-check.timer" } },
+  { key = "Timer.OnBootSec", subject = "Time spans", name = "First check of the knowledge graph export after the start", running = { systemd = "OnBootUSec", unit = "plangraph-kg-check.timer" } },
+  { key = "Timer.Unit", not_a_setting = "names the service" },
+  { key = "Unit.**", not_a_setting = "description of the unit" },
+  { key = "Install.**", not_a_setting = "how the unit is enabled" },
+]
+
+[[source]]
+file = "deploy/omniroute/context-overrides.json"
+format = "json"
+hosts = "the gateway"
+projects = "all"
+setting = [
+  { key = "overrides.*.context", subject = "Models", name = "Context window set at the gateway for {1}" },
+  { key = "overrides.*.target", not_a_setting = "names the row" },
+  { key = "overrides.*.$comment", not_a_setting = "a note for readers" },
+  { key = "$comment", not_a_setting = "a note for readers" },
+]
+
+[[source]]
+file = "deploy/omniroute/capability-overrides.json"
+format = "json"
+hosts = "the gateway"
+projects = "all"
+setting = [
+  { key = "overrides", subject = "Models", name = "Output caps set at the gateway" },
+  { key = "overrides.*.value", subject = "Models", name = "Output cap set at the gateway for {1}" },
+  { key = "overrides.*.key", not_a_setting = "names the field" },
+  { key = "overrides.*.target", not_a_setting = "names the row" },
+  { key = "overrides.*.$comment", not_a_setting = "a note for readers" },
+  { key = "$comment", not_a_setting = "a note for readers" },
 ]
 
 [[source]]

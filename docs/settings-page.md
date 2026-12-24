@@ -24,7 +24,8 @@ and the file is removed from every release that still holds one. An empty list i
 `configuration/settings-page.toml` names each source file and each key once: the words, the subject and,
 where a running service reports the value, where to read it. A tree without the list publishes no settings.
 A key that the list does not name is shown as hidden. Tests fail when a key of a listed repository file is
-missing from the list, and when a configuration, policy or limits file is neither listed nor excluded.
+missing from the list, and when a file is neither listed nor excluded with a reason: every file under
+`configuration/`, `deploy/` and `catalog/` that is not code, a document or a unit, and the site file's example.
 
 The host profile is read as admission reads it: `configuration/hosts/<this computer>.toml` in the checkout
 that the registry's `self` names, else in the published tree.

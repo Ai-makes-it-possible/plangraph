@@ -8,8 +8,24 @@ pub(super) fn of(file: &str, key: &[String]) -> Option<String> {
         "deploy/systemd/render.env.example" => {
             (key == "PLANGRAPH_ALARM_ITEM").then(|| crate::live_page::STUCK_ITEM.into())
         }
+        "examples/site.toml.example" => site(&key),
         _ => None,
     }
+}
+
+/// The default of one key of the site file.
+fn site(key: &str) -> Option<String> {
+    let site = crate::site::config::SiteConfig::default();
+    Some(match key {
+        "host_run.repo" => site.host_run.repo,
+        "host_run.base" => site.host_run.base,
+        "host_run.jobs" => site.host_run.jobs.to_string(),
+        "host_run.tail_lines" => site.host_run.tail_lines.to_string(),
+        "keeper.timeout_s" => site.keeper.timeout_s.to_string(),
+        "resume.stale_minutes" => site.resume.stale_minutes.to_string(),
+        "lane_cleanup.max_deletes" => site.lane_cleanup.max_deletes.to_string(),
+        _ => return None,
+    })
 }
 
 /// The default of one key of the feeder policy.

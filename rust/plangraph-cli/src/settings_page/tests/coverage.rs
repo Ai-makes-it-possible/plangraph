@@ -51,15 +51,31 @@ fn every_entry_says_what_it_is() {
     }
 }
 
+/// Code, documents and unit files; every other file there holds, or may hold, settings.
+const NOT_SETTINGS: [&str; 11] = [
+    "gitignore",
+    "in",
+    "md",
+    "mjs",
+    "patch",
+    "ps1",
+    "psm1",
+    "py",
+    "service",
+    "sh",
+    "timer",
+];
+
 fn files(folder: &Path, found: &mut Vec<String>) {
     for entry in std::fs::read_dir(folder).unwrap() {
         let path = entry.unwrap().path();
         if path.is_dir() {
             files(&path, found);
-        } else if path
-            .extension()
-            .is_some_and(|end| end == "toml" || end == "json")
-        {
+            continue;
+        }
+        let name = path.file_name().unwrap().to_string_lossy();
+        let kind = name.rsplit('.').next().unwrap();
+        if !NOT_SETTINGS.contains(&kind) && kind != "socket" {
             let relative = path.strip_prefix(repository()).unwrap();
             found.push(relative.to_string_lossy().replace('\\', "/"));
         }
@@ -68,25 +84,24 @@ fn files(folder: &Path, found: &mut Vec<String>) {
 
 #[test]
 fn every_configuration_policy_and_limits_file_is_listed_or_excluded() {
-    let mut found = Vec::new();
-    files(&repository().join("configuration"), &mut found);
-    for folder in ["deploy", "catalog"] {
-        let mut all = Vec::new();
-        files(&repository().join(folder), &mut all);
-        found.extend(all.into_iter().filter(|name| {
-            let file = name.rsplit('/').next().unwrap();
-            file.contains("policy") || file.contains("limit")
-        }));
+    // The site file is named by the item and lies outside the three folders.
+    let mut found = vec!["examples/site.toml.example".to_owned()];
+    for folder in ["configuration", "deploy", "catalog"] {
+        files(&repository().join(folder), &mut found);
     }
     let list = listed();
-    for name in found {
-        let listed = list.source.iter().any(|source| source.file == name);
-        let excluded = list.excluded.iter().any(|row| {
-            name == row.path || (row.path.ends_with('/') && name.starts_with(&row.path))
-        });
-        assert!(
-            listed != excluded,
-            "{name}: list it as a source or exclude it with a reason"
-        );
-    }
+    let missing: Vec<&String> = found
+        .iter()
+        .filter(|name| {
+            let listed = list.source.iter().any(|source| source.file == **name);
+            let excluded = list.excluded.iter().any(|row| {
+                **name == row.path || (row.path.ends_with('/') && name.starts_with(&row.path))
+            });
+            listed == excluded
+        })
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "list each as a source or exclude it with a reason: {missing:#?}"
+    );
 }
