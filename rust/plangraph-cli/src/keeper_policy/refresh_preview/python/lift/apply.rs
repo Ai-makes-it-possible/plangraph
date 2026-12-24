@@ -5,6 +5,8 @@ use crate::keeper_policy::refresh_preview::python::delivery::refused;
 use crate::owner_web::{answer_head, stored_digest, ANSWER_TRACE, SENDER};
 use serde_json::{json, Value};
 
+/// The trace of the row that keeps what the first lift of an answer found marked.
+const DONE: &str = "lift-done";
 /// A row of `messages` in the shape that `GET messages` returns, as far as an answer needs it.
 const ROW: &str = "SELECT seq, \"from\" AS sender, \"to\" AS recipient, body, trace_id, key, \
     posted_by FROM messages";
@@ -125,7 +127,6 @@ pub(super) fn lift<'py>(
         }
         chosen.push(key);
     }
-    listed.retain(|key| chosen.is_empty() || chosen.contains(key));
     let mut items = Vec::new();
     for key in listed {
         let found = item(py, store, &key)?;
@@ -134,10 +135,69 @@ pub(super) fn lift<'py>(
         }
         items.push((key, found));
     }
-    take_marks(py, store, principal, seq, question, &items)
+    let held = match held_before(py, store, question, seq)? {
+        Some(held) => held,
+        None => {
+            let held: Vec<String> = items
+                .iter()
+                .filter(|(_, found)| open(found) && marked(found))
+                .map(|(key, _)| key.clone())
+                .collect();
+            let body = json!({"v": 1, "answer": seq, "marked": held});
+            if list::append(py, store, principal, DONE, question, &body)?.is_none() {
+                return Ok(None);
+            }
+            held
+        }
+    };
+    items.retain(|(key, _)| chosen.is_empty() || chosen.contains(key));
+    take_marks(py, store, principal, seq, question, &items, &held)
 }
 
-/// Clear the mark of each open item that still has it, with one `kind_set` event each.
+/// The live keys that were open and marked when the answer `seq` was first lifted; `None`
+/// before that. An answer takes no other mark: one set later is a new one.
+fn held_before<'py>(
+    py: &'py Python,
+    store: &Object<'py>,
+    question: &str,
+    seq: i64,
+) -> Result<Option<Vec<String>>> {
+    let rows = select(
+        py,
+        store,
+        "SELECT body FROM messages WHERE trace_id = ? AND \"to\" = ? AND key = ? ORDER BY seq",
+        json!([DONE, list::RECIPIENT, question]),
+        &["body"],
+    )?;
+    for row in rows {
+        let body: Value = row[0]
+            .as_str()
+            .and_then(|body| serde_json::from_str(body).ok())
+            .unwrap_or_default();
+        // A row that cannot be read may be the one of this answer: nothing is taken.
+        if body["v"] != 1 {
+            return Ok(Some(Vec::new()));
+        }
+        if body["answer"] == seq {
+            let mut held = Vec::new();
+            for key in body["marked"].as_array().into_iter().flatten() {
+                held.push(resolve(py, store, key.as_str().unwrap_or_default())?);
+            }
+            return Ok(Some(held));
+        }
+    }
+    Ok(None)
+}
+
+fn open(item: &Value) -> bool {
+    item["state"] != "done" && item["state"] != "cancelled"
+}
+
+fn marked(item: &Value) -> bool {
+    item["operator"] == true || item["operator"] == 1
+}
+
+/// Clear the mark of each open item of `held` that still has it, with one `kind_set` event each.
 fn take_marks<'py>(
     py: &'py Python,
     store: &Object<'py>,
@@ -145,18 +205,18 @@ fn take_marks<'py>(
     seq: i64,
     question: &str,
     items: &[(String, Value)],
+    held: &[String],
 ) -> Result<Option<Value>> {
     let now = store.raising("now", &[])?;
     let updated: Value = store.raising("_iso", &[&now])?.decode_json()?;
     let (mut lifted, mut unchanged, mut closed) = (Vec::new(), Vec::new(), Vec::new());
     for (key, found) in items {
-        if found["state"] == "done" || found["state"] == "cancelled" {
+        if !open(found) {
             closed.push(key);
             continue;
         }
         // A mark set again after this answer lifted it is a new one, which it does not take.
-        let marked = found["operator"] == true || found["operator"] == 1;
-        if !marked || lifted_by(py, store, key, seq)? {
+        if !marked(found) || !held.contains(key) || lifted_by(py, store, key, seq)? {
             unchanged.push(key);
             continue;
         }

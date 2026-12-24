@@ -1,9 +1,9 @@
 //! `lift`: take the owner's mark off the items of a list that he answered on his own page.
 //!
 //! The router writes the list of a question with `lift-list`, the owner service reads it with
-//! `lift_list` and stores its hash with the answer, and `lift --answer SEQ` takes exactly those
-//! items. The verbs exist only with `lift.owner_login` in the Keeper configuration.
-//! Reference: `docs/KEEPER.md`.
+//! `lift_list` and stores its hash with the answer through `lift-answer`, and
+//! `lift --answer SEQ` takes exactly those items. The verbs exist only with `lift.owner_login` in the Keeper configuration.
+//! Reference: `docs/keeper/lift.md`.
 mod apply;
 mod list;
 #[cfg(test)]
@@ -20,12 +20,14 @@ use serde_json::{json, Value};
 const READ: &str = "lift_list";
 const WRITE: &str = "lift-list";
 const LIFT: &str = "lift";
+const ANSWER: &str = "lift-answer";
 static WRITE_ENDPOINT: MethodDef = method(c"lift_list_write", write_endpoint);
 static LIFT_ENDPOINT: MethodDef = method(c"lift", lift_endpoint);
+static ANSWER_ENDPOINT: MethodDef = method(c"lift_answer", answer_endpoint);
 static READ_ROUTE: MethodDef = method(c"lift_list_route", read_route);
 static READ_AUDITED: MethodDef = method(c"lift_list", read_audited);
 
-/// Register the three verbs, when the configuration names the login of the owner.
+/// Register the four verbs, when the configuration names the login of the owner.
 pub(super) fn install(py: &Python, config: &Value) -> Result<()> {
     let Some(owner) = config["lift"]["owner_login"]
         .as_str()
@@ -49,6 +51,7 @@ pub(super) fn install(py: &Python, config: &Value) -> Result<()> {
     for (verb, endpoint, data) in [
         (WRITE, &WRITE_ENDPOINT, &none),
         (LIFT, &LIFT_ENDPOINT, &login),
+        (ANSWER, &ANSWER_ENDPOINT, &none),
     ] {
         let key = py.text(verb)?;
         let handler = py.scoped_callable(endpoint, data)?;
@@ -149,6 +152,34 @@ unsafe extern "C" fn lift_endpoint(owner: Raw, arguments: Raw) -> Raw {
         let owner = py.decode(&owner)?;
         transaction(py, &store, || {
             apply::lift(py, &store, &principal, &owner, answer, &named)
+        })
+    })
+}
+
+/// Arguments: store, principal, body, need. Who may post is `post_message`'s rule.
+unsafe extern "C" fn answer_endpoint(data: Raw, arguments: Raw) -> Raw {
+    invoke(data, arguments, |py, _, args| {
+        let store = args.tuple_at(0)?;
+        let principal = args.tuple_at(1)?;
+        let body: Value = args.tuple_at(2)?.decode_json()?;
+        let message = &body["message"];
+        let only_message_fields = message.as_object().is_some_and(|fields| {
+            let known = ["from", "to", "trace_id", "key", "body", "msg_id"];
+            fields.keys().all(|name| known.contains(&name.as_str()))
+        });
+        let (true, Some(key), Some(shown)) = (
+            only_message_fields,
+            message["key"].as_str(),
+            message["body"]["lift_sha256"].as_str(),
+        ) else {
+            return refused(
+                py,
+                "validation",
+                "an answer with a key and a list hash is needed",
+            );
+        };
+        transaction(py, &store, || {
+            list::answer(py, &store, &principal, message, key, shown)
         })
     })
 }

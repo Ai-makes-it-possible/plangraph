@@ -5,7 +5,7 @@ use super::store::{
     is_item_name, note_unreadable, question_digest, refuse, remaining, stored_digest, unknown,
     words, AnswerBody, Body, OrderBody, Reply, Row, BODY_MAX, ORDER_TO, SENDER,
 };
-use super::Config;
+use super::{lists, Config};
 use crate::fleet_msg::endpoint::Keeper;
 use crate::fleet_msg::{rows, Failure};
 use chrono::{SecondsFormat, Utc};
@@ -99,6 +99,8 @@ struct Write<'a> {
     key: &'a str,
     to: &'a str,
     replaces: i64,
+    /// The question of an answer that carries the hash of its lift list.
+    lift: Option<&'a Value>,
 }
 
 /// What is in effect for one key: `seq` 0 for nothing, no `row` for one that cannot be read.
@@ -265,7 +267,7 @@ impl Session<'_> {
         let message = json!({"from": SENDER, "to": write.to, "trace_id": B::TRACE,
             "key": write.key, "body": sent, "msg_id": id});
         let limit = remaining(Some(self.deadline))?;
-        let refused = match self.keeper.post("post_message", &message, limit) {
+        let refused = match lists::post(self.keeper, write.lift, &message, limit) {
             Ok(_) => None,
             Err(Failure::Refused(reason)) => Some(reason),
             Err(lost) => return Err(lost.into()),
@@ -274,7 +276,7 @@ impl Session<'_> {
             // Two requests with one id can race; the keeper refuses the second writer.
             (Some(Some(row)), Some(_)) if same(&row)? => self.judge(row),
             (Some(_), Some(_)) => Err(used()),
-            (None, Some(reason)) => Err(Failure::Refused(reason).into()),
+            (None, Some(reason)) => Err(lists::refusal(write.lift, reason)),
             (Some(Some(row)), None)
                 if row.to == write.to && row.key == write.key && row.body == body =>
             {
@@ -386,6 +388,7 @@ impl Session<'_> {
             key,
             to: self.config.receiver(key),
             replaces: request.replaces,
+            lift: request.lift_shown.is_some().then_some(&item),
         };
         self.write(&id, write, same, |_| {
             let refused = |reason| refuse(422, reason);
@@ -446,6 +449,7 @@ impl Session<'_> {
             key: "",
             to: ORDER_TO,
             replaces: request.replaces,
+            lift: None,
         };
         let same = |row: &Row<OrderBody>| {
             Ok(row.body.undo_of.is_none()
@@ -470,6 +474,7 @@ impl Session<'_> {
             key: "",
             to: ORDER_TO,
             replaces: request.replaces,
+            lift: None,
         };
         let same = |row: &Row<OrderBody>| {
             Ok(row.body.undo_of.is_some() && row.body.replaces == request.replaces)

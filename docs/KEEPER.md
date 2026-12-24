@@ -427,7 +427,6 @@ their wait window. If the Keeper restarts after a scan has started and reports
 tick, it logs `refresh_pending` with elapsed seconds, exits successfully, and
 keeps the last proposal file for routing.
 
-
 The writer families a seat may not share (`close_merged`, the automatic merge close and the `claude-seat` verifier) are the recorded writers: commit evidence, the `Writer` trailers of the commits that landed the item's `Plan-Item` work, the item's `owner_family`, `writer_model` and the writers of recorded runs. The claimant and delegate principals (an orchestrator such as an L1) count only when no writer is on record at all, so a claude-seat on a diff written by another family closes, a claude-written diff stays refused (`claude_seat_writer_family`) and an unrecorded writer behind a Claude claimant stays refused. `claude-seat` evidence for any merged head of the item counts as that part's seat (`claude_seat_head` only when the head is no merged head of the item), and a high-tier item closes on one claude-seat plus one seat of another family.
 
 The legacy timer and land job use `plangraph merge-close`. The client starts a background scan with `{"refresh":"start"}`, checks `{"refresh":"status"}`, and sends subsequent close requests one project at a time. The scanner reuses parsed history from previous ref tips and cached deployment diffs for unchanged deliveries. A close checks the scanned tip against the locally observed default ref and reports unavailable repositories in `scan_errors`. HTTP close requests return `merge_index_running` while the scan builds and `merge_index_expired` five minutes after it started. Both codes use HTTP 409. The client refreshes an expired scan, reports remaining work if expiry interrupts an apply pass after a close, and exits nonzero if it cannot reach the keeper. Pages contain at most 25 candidates by default and return a `next_after` key when more work remains. Send that key as `after` on the next request. Preview requests use `apply: false`. A scan has a 180 s budget shared by the git, lane, PR and CI lookups; one that exceeds it ends `failed` (`scan` in the status reply), publishes nothing, and close requests return `merge_index_failed` (HTTP 409) until a new `start` or `resume`. `{"refresh":"resume"}` is `start` that keeps a fresh completed scan another caller already used. The timer runs `plangraph merge-close --scheduled --state PATH`: it waits 150 s (`PG_MERGE_CLOSE_REFRESH_WAIT_SECS`) for the scan, and a scan still running ends the pass as a `refresh_pending` line with exit 0. The state file counts consecutive pending passes. The third and subsequent pending passes warn in the journal and still exit 0. Any other outcome resets the streak. A failed scan exits nonzero and writes the Keeper reason and any other failure fields to the journal. `pg-merge-close-continue.timer` re-runs a pending pass within 240 s (`--continue`) so the finished scan is read inside its five minutes. Both scheduled runs take one lock beside the state file. A continuation that finds it held prints `merge_close_waiting` and waits up to 420 s before reading the pending streak. A regular scheduled run that finds the lock held prints `merge_close_busy` and exits 0. The land step runs plain `merge-close` and still fails on a running scan.
@@ -888,53 +887,7 @@ absent or malformed block -> live choices untouched (malformed also warns); clai
 reported (`choices-skipped <key>: <state>` line, status file `choices_skipped`).
 `tools/qa_backfill.py --questions F --out DIR` proposes choices for rows without a valid block
 (`DIR/proposed-rows.md` + `DIR/review.md`, writes nothing else, routing applies what it accepts).
-
-## Lift the owner's mark by an answer
-
-The owner frees items by choosing an option of a question on his page. Spec:
-`docs/specs/LIFT-GATE-VERB-CORE.md`. Code: `rust/plangraph-cli/src/keeper_policy/refresh_preview/python/lift.rs`.
-The verbs exist only when the Keeper configuration names the owner's login:
-
-```json
-{"lift": {"owner_login": "LOGIN"}}
-```
-
-| Verb | Who | Effect |
-| --- | --- | --- |
-| `lift-list` `{key, option, keys}` | router | Writes the list of the question `key`: the option that lifts and 1 to 200 distinct existing items, in order. No keys and no option removes it. |
-| `lift_list` `?key=` (GET) | any reader with access to every key | `{lists: [{key, option, sha256, items: [{key, title}]}]}`; old names are followed. One key outside the caller's limit refuses the whole read with `key_not_readable`, which names nothing. |
-| `lift` `{answer, keys}` | router | Takes the mark off the listed items of the stored owner answer number `answer`; `keys` narrows it to some of them. |
-
-A list is a row of `messages` with trace `lift-list` to the recipient `bus-ack`, which no
-posted message may name; its number is the revision, and the newest row of a question is its
-list. Its hash is SHA-256 of revision, option and keys joined by U+001F, so a list written
-again has another hash. The owner service stores the hash the page showed as `lift_sha256`.
-
-`lift` runs in one transaction and refuses, changing nothing, with the first cause that holds:
-
-| Code | Cause |
-| --- | --- |
-| `not_owner` | The row is no answer posted by `owner-web` under the configured login. |
-| `replaced` | It is not the answer in effect for its question, or that one cannot be read. |
-| `withdrawn` | The question is cancelled or moved, or its list was removed. |
-| `no_list` | The question never had a list. |
-| `question_changed` | The question is not the one that was listed and answered. |
-| `list_changed` | The answer was not given to the list as it is now. |
-| `other_option` | The chosen options are not exactly the lifting one. |
-| `has_text` | The answer holds free text, which is never read. |
-| `not_in_list` | A named key is not in the list. |
-| `unknown_key` | A listed key names no item. |
-
-Each open item that has the mark gets `operator=false` and one `kind_set` event
-`{kind, was, wait, operator: false, answer_seq}`. The reply names `lifted`, `unchanged`
-(no mark, or this answer has lifted it before) and `closed` (done or cancelled). A second run
-writes no event. An answer such as "some" is another option and lifts nothing: write the
-remaining list as a new question for the owner to confirm.
-
-Update every computer that runs `plangraph owner` first, then the owner service, then the
-page, then the Keeper with the verbs: an older program cannot read an answer with
-`lift_sha256`. Against a Keeper without the verbs the service shows no list and refuses a save
-that carries the hash of a shown one with 409.
+An option can also free items from the owner's mark: [lift by the owner's answer](keeper/lift.md).
 
 ## Knowledge refs (PG-KG-REFS, D-879)
 

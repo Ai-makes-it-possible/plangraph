@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const TRACE: &str = "lift-list";
 /// The recipient that no posted message may name.
-const RECIPIENT: &str = "bus-ack";
+pub(super) const RECIPIENT: &str = "bus-ack";
 const MOST: usize = 200;
 
 pub(super) struct List {
@@ -108,33 +108,13 @@ pub(super) fn write<'py>(
         }
         live.push(key);
     }
-    let now: f64 = store.raising("now", &[])?.decode_json()?;
     let body = json!({"v": 1, "option": option, "keys": live,
         "question_sha256": stored_digest(&asked)});
-    let name = principal.attr("name")?;
-    let row = store
-        .attr("_insert_message")?
-        .call_with_keywords_preserving(
-            &[],
-            &[
-                ("from", &name),
-                ("to", &py.text(RECIPIENT)?),
-                ("trace_id", &py.text(TRACE)?),
-                ("key", &py.text(&question)?),
-                ("run_id", &py.text("")?),
-                ("attempt_n", &py.int(0)?),
-                ("ts", &py.json(&json!((now * 1000.0) as i64))?),
-                ("ack_state", &py.text("delivered")?),
-                ("posted_by", &name),
-                ("body", &py.json(&body)?),
-            ],
-        )?;
-    let Some(row) = row else {
+    let Some(revision) = append(py, store, principal, TRACE, &question, &body)? else {
         return Ok(None);
     };
-    let revision = row.method("__getitem__", &[&py.text("seq")?])?;
     let list = List {
-        revision: revision.decode_json()?,
+        revision,
         option: option.into(),
         keys: live,
         question_sha256: String::new(),
@@ -143,6 +123,70 @@ pub(super) fn write<'py>(
         json!({"key": question, "option": list.option, "keys": list.keys,
         "revision": list.revision, "sha256": list.sha256()}),
     ))
+}
+
+/// Append a row that `post_message` refuses to everybody, and give back its number.
+pub(super) fn append<'py>(
+    py: &'py Python,
+    store: &Object<'py>,
+    principal: &Object<'py>,
+    trace: &str,
+    key: &str,
+    body: &Value,
+) -> Result<Option<i64>> {
+    let now: f64 = store.raising("now", &[])?.decode_json()?;
+    let name = principal.attr("name")?;
+    let row = store
+        .attr("_insert_message")?
+        .call_with_keywords_preserving(
+            &[],
+            &[
+                ("from", &name),
+                ("to", &py.text(RECIPIENT)?),
+                ("trace_id", &py.text(trace)?),
+                ("key", &py.text(key)?),
+                ("run_id", &py.text("")?),
+                ("attempt_n", &py.int(0)?),
+                ("ts", &py.json(&json!((now * 1000.0) as i64))?),
+                ("ack_state", &py.text("delivered")?),
+                ("posted_by", &name),
+                ("body", &py.json(body)?),
+            ],
+        )?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let seq = row.method("__getitem__", &[&py.text("seq")?])?;
+    seq.decode_json().map(Some)
+}
+
+/// Post the answer `message` while the list of `key` with the hash `shown` is in effect, inside
+/// the caller's transaction.
+pub(super) fn answer<'py>(
+    py: &'py Python,
+    store: &Object<'py>,
+    principal: &Object<'py>,
+    message: &Value,
+    key: &str,
+    shown: &str,
+) -> Result<Option<Value>> {
+    let current = latest(py, store)?.remove(&resolve(py, store, key)?);
+    if !current.is_some_and(|list| !list.keys.is_empty() && list.sha256() == shown) {
+        return refused(py, "list_changed", "the shown list is not in effect").map(|_| None);
+    }
+    // While `_batch` is set, the write block of `post_message` joins this transaction.
+    let batch = store.attr("_batch")?;
+    store.set("_batch", &py.dict()?)?;
+    let none = py.module("builtins")?.attr("None")?;
+    let row = store
+        .attr("post_message")?
+        .call_preserving_error(&[principal, &none, &py.json(message)?], || {
+            store.set("_batch", &batch)
+        })?;
+    match row {
+        Some(row) => Ok(Some(json!({ "row": row.decode_json::<Value>()? }))),
+        None => Ok(None),
+    }
 }
 
 /// The lists with their keys and titles, all or one question's. Every key is resolved before

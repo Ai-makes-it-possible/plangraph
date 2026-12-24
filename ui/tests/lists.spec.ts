@@ -66,3 +66,20 @@ test("a list changed meanwhile is shown anew and nothing is saved", async ({ app
   await expect(status(page)).toContainText("Saved under your login")
   expect(service.posts.map((p) => p.body.lift_shown)).toEqual(["one", "two"])
 })
+
+test("a choice saved before the list is selected again for the list", async ({ app, page }) => {
+  service.answerElsewhere(COLOUR, ["green"], "a note")
+  await open(app, page)
+  await expect(page.getByTestId("your-answer")).toContainText("a note")
+  await expect(radio(page, "Green")).not.toBeChecked()
+  // Taking the words back leaves no choice behind, so there is nothing to save.
+  await page.getByLabel("In your own words").fill("")
+  await expect(radio(page, "Green")).not.toBeChecked()
+  await expect(save(page)).toBeDisabled()
+  expect(service.posts).toEqual([])
+
+  await radio(page, "Green").click()
+  await save(page).click()
+  await expect(status(page)).toContainText("Saved under your login")
+  expect(service.posts.map((p) => [p.body.options, p.body.lift_shown])).toEqual([[["green"], "one"]])
+})

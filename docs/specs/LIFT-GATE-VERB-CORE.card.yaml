@@ -54,10 +54,14 @@
         "rust/plangraph-cli/src/site/mod.rs",
         "rust/plangraph-cli/tests/owner_web/stub.rs",
         "ui/src/data/useAnswers.ts",
-        "ui/src/pages/LiftList.tsx"
+        "ui/src/pages/LiftList.tsx",
+        "docs/keeper/lift.md",
+        "docs-map.d/ac596d8b91df7c9ff05af3985946e7f7e001dae1be1feba74d190daecf08e3e0.map",
+        "docs-map.d/f650c1367e6cd2aae7c7672b2b92def06ae9d23aa113d34663e7e87d76f496ab.map",
+        "docs/host-tools.md"
       ],
       "exports": [
-        "keeper verbs lift-list, lift_list and lift",
+        "keeper verbs lift-list, lift_list, lift-answer and lift",
         "list rows of `messages` with trace lift-list",
         "answer field lift_sha256"
       ],

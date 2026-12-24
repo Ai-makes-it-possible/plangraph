@@ -32,6 +32,10 @@ rust/plangraph-cli/src/site/mod.rs	write	yes	E1 E3 X1	dispatch (changed)
 rust/plangraph-cli/tests/owner_web/stub.rs	write	yes	E2 X6	stub with lists (changed)
 ui/src/data/useAnswers.ts	write	yes	E4	send the hash (changed)
 ui/src/pages/LiftList.tsx	write	yes	E4	the list (new)
+docs/keeper/lift.md	write	yes	E1 E2 E3	lift reference (new)
+docs-map.d/ac596d8b91df7c9ff05af3985946e7f7e001dae1be1feba74d190daecf08e3e0.map	write	yes	E1 E3	docs-map entry of lift.rs (new)
+docs-map.d/f650c1367e6cd2aae7c7672b2b92def06ae9d23aa113d34663e7e87d76f496ab.map	write	yes	E1 E3	docs-map entry of lift/** (new)
+docs/host-tools.md	write	yes	E3	shared transaction (changed)
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/review_return.rs	read	yes	E1	read
 rust/plangraph-cli/src/owner_web/store.rs	read	yes	E1	read
 rust/plangraph-cli/src/owner_web/requests.rs	read	yes	E1	read

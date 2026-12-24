@@ -303,6 +303,22 @@ impl<'py> Keeper<'py> {
             .collect()
     }
 
+    /// The whole payloads of the `kind_set` events of one item.
+    pub fn payloads(&self, key: &str) -> Vec<Value> {
+        let rows =
+            self.rows("SELECT key, payload FROM events WHERE type = 'kind_set' ORDER BY seq");
+        rows.iter()
+            .filter(|row| row[0] == key)
+            .map(|row| serde_json::from_str(row[1].as_str().unwrap()).unwrap())
+            .collect()
+    }
+
+    /// How many answers are stored.
+    pub fn answers(&self) -> usize {
+        self.rows("SELECT seq, key FROM messages WHERE trace_id = 'owner-answer'")
+            .len()
+    }
+
     /// How many `kind_set` events there are.
     pub fn events(&self) -> usize {
         self.rows("SELECT seq, key FROM events WHERE type = 'kind_set'")

@@ -27,7 +27,7 @@ plangraph keeper --as router lift --answer SEQ
 ```
 
 The Keeper configuration needs `lift.owner_login`; causes of a refusal and the release order are in
-the [Keeper contract](KEEPER.md#lift-the-owners-mark-by-an-answer).
+the [lift reference](keeper/lift.md).
 
 ## Keeper rules in Rust
 

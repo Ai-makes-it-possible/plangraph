@@ -33,10 +33,12 @@ option in the item's order its id, label and consequence. A missing value is the
 list ends after the default. It is compared after the lookup of `request_id`, `replaces` and the state of the
 item, and before the options; it is not stored.
 A question may have a lift list: the items that one of its options frees from the owner's mark
-([Keeper contract](KEEPER.md#lift-the-owners-mark-by-an-answer)). The page shows exactly the keys and
+([lift by the owner's answer](keeper/lift.md)). The page shows exactly the keys and
 titles of `lists` and keeps no list of its own; a chosen lifting option is dropped when the list
 changes. A save is stored only when `lift_shown` is the `sha256` of the list in effect, or both are
 absent; otherwise it is answered like a changed question, also when the keeper does not know the verb.
+A save with a hash is written by the keeper verb `lift-answer`, which checks the list and appends in one
+step; a keeper that lacks it stores nothing and the save is answered the same way.
 An order without a saved one has `seq` 0, `login` and `at` null and the configured `start_order`.
 
 | Status | Body | Meaning |

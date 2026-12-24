@@ -157,6 +157,11 @@ fn each_wrong_answer_is_refused_with_its_cause() {
         refuses(keeper, 1_000_000, "not_owner");
 
         keeper.list(&ALL).unwrap();
+        // An answer of a service that stores no hash lifts nothing once a list exists.
+        let mut legacy = keeper.body(&["yes"], "");
+        legacy.as_object_mut().unwrap().remove("lift_sha256");
+        let legacy = keeper.post(&keeper.service, "owner-web", legacy);
+        refuses(keeper, legacy, "list_changed");
         // The body of an answer of the owner, posted by someone else.
         let forged = keeper.post(&keeper.router, "lift-router", keeper.body(&["yes"], ""));
         refuses(keeper, forged, "not_owner");
@@ -205,6 +210,9 @@ fn one_event_per_item_and_integrity_holds() {
             assert!(!keeper.marked(key), "{key}");
             assert_eq!(keeper.kind_sets(key), vec![json!(seq)], "{key}");
         }
+        let payload = json!({"kind": "lane", "was": "lane", "wait": keeper.show("tools:T")["wait"],
+            "operator": false, "answer_seq": seq});
+        assert_eq!(keeper.payloads("tools:T"), vec![payload]);
         assert_eq!(keeper.show("tools:T")["waits_on_operator"], false);
         assert_eq!(keeper.lift(seq, &[]).unwrap()["lifted"], json!([]));
         assert_eq!(keeper.events(), 3);
@@ -213,6 +221,60 @@ fn one_event_per_item_and_integrity_holds() {
         assert_eq!(keeper.lift(seq, &[]).unwrap()["lifted"], json!([]));
         assert!(keeper.marked("demo:A"));
         assert_eq!(keeper.integrity(), json!([]));
+    });
+}
+
+#[test]
+fn a_replay_takes_no_mark_set_after_the_first_lift() {
+    with_keeper(
+        "a_replay_takes_no_mark_set_after_the_first_lift",
+        |keeper| {
+            // D has no mark when the answer is lifted first.
+            let seq = listed_and_answered(keeper, &["demo:A", "demo:D"]);
+            let first = keeper.lift(seq, &[]).unwrap();
+            assert_eq!(first["lifted"], json!(["demo:A"]));
+            assert_eq!(first["unchanged"], json!(["demo:D"]));
+            keeper.mark_again("demo:D");
+            let again = keeper.lift(seq, &[]).unwrap();
+            assert_eq!(again["lifted"], json!([]));
+            assert_eq!(again["unchanged"], json!(["demo:A", "demo:D"]));
+            assert!(keeper.marked("demo:D"));
+            assert_eq!(keeper.kind_sets("demo:A"), vec![json!(seq)]);
+            // The one event of D is the new mark itself, which names no answer.
+            assert_eq!(keeper.kind_sets("demo:D"), vec![Value::Null]);
+            // A new answer is a new word of the owner.
+            let next = keeper.answer(&["yes"], "");
+            assert_eq!(keeper.lift(next, &[]).unwrap()["lifted"], json!(["demo:D"]));
+        },
+    );
+}
+
+#[test]
+fn an_answer_with_a_hash_is_stored_only_over_the_list_in_effect() {
+    let name = "an_answer_with_a_hash_is_stored_only_over_the_list_in_effect";
+    with_keeper(name, |keeper| {
+        let save = |from: &str, body: &Value, id: &str| {
+            let message = json!({"from": from, "to": "desk", "trace_id": "owner-answer",
+                "key": "demo:Q", "body": body, "msg_id": id});
+            keeper.verb(&keeper.service, "lift-answer", json!({"message": message}))
+        };
+        keeper.list(&ALL).unwrap();
+        let stale = keeper.body(&["yes"], "");
+        keeper.list(&["tools:T"]).unwrap();
+        let refused = save("owner-web", &stale, "one").unwrap_err();
+        assert!(refused.starts_with("list_changed:"), "{refused}");
+        assert_eq!(keeper.answers(), 0);
+        // What `post_message` refuses stays refused, and the transaction is over after it.
+        let fresh = keeper.body(&["yes"], "");
+        let refused = save("somebody", &fresh, "two").unwrap_err();
+        assert!(refused.starts_with("forbidden:"), "{refused}");
+        assert_eq!(keeper.answers(), 0);
+
+        let row = save("owner-web", &fresh, "three").unwrap();
+        assert_eq!(save("owner-web", &fresh, "three").unwrap(), row);
+        assert_eq!(keeper.answers(), 1);
+        let seq = row["row"]["seq"].as_i64().unwrap();
+        assert_eq!(keeper.lift(seq, &[]).unwrap()["lifted"], json!(["tools:T"]));
     });
 }
 

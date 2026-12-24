@@ -54,6 +54,8 @@ pub struct Keeper {
     pub after_read: Option<fn(&mut Keeper)>,
     /// Runs once, right after the next `messages` was answered.
     pub after_rows: Option<fn(&mut Keeper)>,
+    /// Runs once, right after the next `lift_list` was answered.
+    pub after_lists: Option<fn(&mut Keeper)>,
     hold: bool,
     append_held: bool,
     parked: Vec<Value>,
@@ -197,18 +199,42 @@ impl Keeper {
                 self.read_done();
                 reply
             }
-            "/v1/lift_list" => match &self.lists {
-                Some(lists) => {
-                    let asked =
-                        |list: &&Value| query.get("key").is_none_or(|key| list["key"] == *key);
-                    let lists: Vec<&Value> = lists.iter().filter(asked).collect();
-                    found(json!({ "lists": lists }))
+            "/v1/lift_list" => {
+                let reply = match &self.lists {
+                    Some(lists) => {
+                        let asked =
+                            |list: &&Value| query.get("key").is_none_or(|key| list["key"] == *key);
+                        let lists: Vec<&Value> = lists.iter().filter(asked).collect();
+                        found(json!({ "lists": lists }))
+                    }
+                    None => Some((
+                        404,
+                        json!({"error": "not_found", "msg": "no route GET /lift_list"}),
+                    )),
+                };
+                if let Some(then) = self.after_lists.take() {
+                    then(self);
                 }
-                None => Some((
-                    404,
-                    json!({"error": "not_found", "msg": "no route GET /lift_list"}),
-                )),
-            },
+                reply
+            }
+            "/v1/lift-answer" => {
+                let message = body["message"].clone();
+                let in_effect = |list: &Value| {
+                    list["key"] == message["key"]
+                        && list["sha256"] == message["body"]["lift_sha256"]
+                };
+                match &self.lists {
+                    None => Some((
+                        404,
+                        json!({"error": "not_found", "msg": "no route POST /lift-answer"}),
+                    )),
+                    Some(lists) if !lists.iter().any(in_effect) => Some((
+                        400,
+                        json!({"error": "list_changed", "msg": "not in effect"}),
+                    )),
+                    Some(_) => self.post(message),
+                }
+            }
             "/v1/ack_message" => found(json!({})),
             "/v1/snapshot" => {
                 self.snapshots += 1;

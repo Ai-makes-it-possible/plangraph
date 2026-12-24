@@ -157,7 +157,7 @@ Keeper evidence reply as JSON and refuses other profiles with `router_profile_re
 question (without `--option` and keys it removes the list), and
 `plangraph keeper --as router lift --answer SEQ [KEY...]` takes the owner's mark off the listed
 items of that answer. Other profiles are refused with `router_profile_required`. Verbs and causes:
-[Keeper contract](KEEPER.md#lift-the-owners-mark-by-an-answer).
+[lift by the owner's answer](keeper/lift.md).
 
 ### Plain merge evidence
 

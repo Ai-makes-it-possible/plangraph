@@ -1,5 +1,6 @@
 //! LIFT-GATE-VERB-CORE: the lift list of a question as the page gets it, and the hash that an
 //! answer keeps of the list that was shown.
+use super::stub::Keeper;
 use super::support::{answer, Web};
 use serde_json::{json, Value};
 
@@ -63,4 +64,20 @@ fn a_keeper_without_the_verb_shows_no_list_and_takes_no_shown_list() {
     assert_eq!(status, 200, "{reply}");
     let body = web.keeper().rows[0]["body"].clone();
     assert!(body.get("lift_sha256").is_none(), "{body}");
+}
+
+/// The list or the keeper changes after the service has looked and before it writes: the one
+/// write that checks and appends refuses, and nothing is stored.
+#[test]
+fn a_list_or_a_keeper_changed_before_the_write_stores_nothing() {
+    let rolled_back: fn(&mut Keeper) = |keeper| keeper.lists = None;
+    let rewritten: fn(&mut Keeper) = |keeper| keeper.lists = Some(vec![listed(&"0".repeat(64))]);
+    for then in [rolled_back, rewritten] {
+        let web = Web::new();
+        web.keeper().lists = Some(vec![listed(SHOWN)]);
+        web.keeper().after_lists = Some(then);
+        let (status, reply) = save(&web, 1, Some(SHOWN));
+        assert_eq!((status, &reply["changed"]), (409, &json!(true)), "{reply}");
+        assert!(web.keeper().rows.is_empty());
+    }
 }
