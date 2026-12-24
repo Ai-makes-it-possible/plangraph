@@ -22,7 +22,7 @@ const ASK_CHANGE: Duration = Duration::from_secs(1);
 const REPLY_RESERVE: Duration = Duration::from_secs(1);
 
 /// 409 with the question as it is now, for the page to show in place of its own.
-fn changed(item: &Value) -> Reply {
+pub(super) fn changed(item: &Value) -> Reply {
     let question = json!({"title": item["title"], "description": item["description"],
         "choices": item["choices"]});
     Reply(
@@ -70,6 +70,9 @@ struct AnswerRequest {
     text: String,
     replaces: i64,
     shown: String,
+    /// The hash of the lift list the page showed, if it showed one.
+    #[serde(default)]
+    lift_shown: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -112,7 +115,7 @@ pub(super) struct Session<'a> {
 }
 
 impl Session<'_> {
-    fn get(&self, verb: &str, query: &[(&str, &str)]) -> Result<Value, Failure> {
+    pub(super) fn get(&self, verb: &str, query: &[(&str, &str)]) -> Result<Value, Failure> {
         let query: Vec<_> = query
             .iter()
             .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
@@ -351,6 +354,7 @@ impl Session<'_> {
         if !unreadable.is_empty() {
             state["unreadable"] = json!(unreadable);
         }
+        self.show_lists(&mut state)?;
         Ok(Reply(200, state))
     }
 
@@ -365,6 +369,7 @@ impl Session<'_> {
             Ok(row.body.options == request.options
                 && row.body.text == request.text
                 && row.body.replaces == request.replaces
+                && row.body.lift_sha256 == request.lift_shown
                 && self.one_item(&request.key, &row.key)?)
         };
         if let Some(reply) = self.repeat(&id, &same)? {
@@ -388,6 +393,7 @@ impl Session<'_> {
             if request.shown != question_digest(&item) {
                 return Err(changed(&item));
             }
+            self.check_list(&item, request.lift_shown.as_deref())?;
             check_choice(&item, &request.options, &request.text).map_err(refused)?;
             let mut body = AnswerBody {
                 v: 1,
@@ -401,6 +407,7 @@ impl Session<'_> {
                 replaces: request.replaces,
                 epoch,
                 question_sha256: stored_digest(&item),
+                lift_sha256: request.lift_shown.clone(),
             };
             // The words may not cost an answer that the keeper takes without them.
             let whole = serde_json::to_value(&body).expect("a message body is JSON");

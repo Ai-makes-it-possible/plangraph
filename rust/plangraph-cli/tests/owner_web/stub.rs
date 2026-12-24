@@ -44,6 +44,8 @@ pub struct Keeper {
     pub snapshot_delay: Option<Duration>,
     pub show_delay: Option<Duration>,
     pub snapshots: usize,
+    /// The lift lists of `lift_list`; `None` is a keeper that does not know the verb.
+    pub lists: Option<Vec<Value>>,
     /// `messages` ignores the message id it is asked for.
     pub blind: bool,
     /// The parked rows arrive right after the next lookup of a message id.
@@ -195,6 +197,18 @@ impl Keeper {
                 self.read_done();
                 reply
             }
+            "/v1/lift_list" => match &self.lists {
+                Some(lists) => {
+                    let asked =
+                        |list: &&Value| query.get("key").is_none_or(|key| list["key"] == *key);
+                    let lists: Vec<&Value> = lists.iter().filter(asked).collect();
+                    found(json!({ "lists": lists }))
+                }
+                None => Some((
+                    404,
+                    json!({"error": "not_found", "msg": "no route GET /lift_list"}),
+                )),
+            },
             "/v1/ack_message" => found(json!({})),
             "/v1/snapshot" => {
                 self.snapshots += 1;
