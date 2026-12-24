@@ -190,7 +190,7 @@ pub fn run(args: &[String]) -> i32 {
             return 2;
         }
     };
-    let env = std::env::vars_os()
+    let env: BTreeMap<String, String> = std::env::vars_os()
         .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
         .collect();
     #[cfg(unix)]
