@@ -23,7 +23,9 @@ worker-core. The command runs the test-source guard, language and retirement
 policy, and Class-Search validation for the supplied range.
 
 The `select` job normally uses `plangraph ci select` to map changed paths to
-`pytest`, `pytest-postgres`, `rust`, `rust-worker`, `rust-spike`, `browser` and `ui`.
+`pytest`, `pytest-postgres`, `rust`, `rust-worker`, `rust-spike`, `browser` and `ui`. The base
+commit's program does this without a build; the pull request's program joins when the change
+touches the selector itself (docs/ci-base-policy.md, "Who selects the suites").
 The normal affected tier also runs `scrub`, `file-size`, `new-code-lang` and
 `changelog-docs`. The hosted workflow runs Windows legs only for historical
 bases whose Python gate requires them. Unknown paths and shared CI inputs
@@ -130,6 +132,8 @@ that `origin/main` already holds has nothing to gate. Each Cargo command has 90
 minutes for waiting in the build queue and running together, and each other
 command 2 minutes. A failure names the gate, and the output above it names the
 rule, path and line. `--worktree DIR` before `--base` names another checkout.
+
+The general Python job runs pytest with `-rfEs`, so its log names each skipped test's location and reason.
 
 ### Test-loss notice
 
