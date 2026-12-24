@@ -34,7 +34,8 @@ reader gets only the projects given to them.
 - E2 `rights.rs` names who asks. A reader and the owner may `POST /next/api/profile`; a reader may write
   nothing else. Every other login reads nothing and writes nothing, as before.
 - E3 `GET state` of a reader: `can_write: false`, no answers, reminders, requests or history, the projects
-  given (`reader.projects`), their order by the profile, and their own profile. A profile that names a
+  given (`reader.projects`), their order by the profile (with the profile's `seq`, without which the page
+  takes no order), and their own profile. A profile that names a
   project not given is refused, and a project taken back leaves the order. The service gives a reader no
   content of an item: the owner's answers are not given, and the page words them as "Your answer".
 - E1 The state names `sign_out`; the page adds its own address as `rd`, so that the login comes back.
