@@ -270,7 +270,9 @@ release stops the cycle. The controller copies binaries from a matching receipt.
 
 Only the exact main tip with green required checks can roll out. The canary
 publishes a shared receipt after health passes. Every follower's timer cycle
-checks that receipt for the same candidate revision before installing. Each failed binary, Keeper
+checks that receipt for the same candidate revision before installing. A
+`host-sync.json` without `canary` is refused with the name of the missing
+setting and nothing is installed. Each failed binary, Keeper
 whoami, or dry-run spawn probe gets one retry after a short pause. The installed
 `pg-spawnd` runs a read-only state-directory probe within the command timeout.
 Host sync counts a unit failure against rollout health when the unit was running,
@@ -287,6 +289,8 @@ An indeterminate unit produces a `NOT VERIFIED` finding and is checked read-only
 on the next live cycle. If the follow-up journal cannot be saved, host sync
 logs the write failure and still sends the finding to the inbox. Release
 failure, recovery and re-probe inbox edits wait up to ten seconds for the lock.
+A configuration refusal that still finds it held prints
+`WAIT host-sync inbox: busy` and keeps its error and exit status.
 
 Local activation errors restore the previous files and checkout for retry.
 Rollback restores the previous symlink when a unit lived in a checkout. A
