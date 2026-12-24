@@ -379,8 +379,8 @@ fn only_the_expected_jobs_may_run_on_a_workstation_runner() {
         let runner = job["runs-on"].as_str().unwrap();
         if expected.contains(&id.as_str()) {
             seen.push(id.as_str());
-            if id == "rust-spike" {
-                assert_eq!(runner, runner_routing::SPIKE_RUNNER);
+            if let Some((want, _)) = runner_routing::queue_jobs::expected(id) {
+                assert_eq!(runner, want, "{id}");
                 continue;
             }
             let windows = id.starts_with("rust-windows");

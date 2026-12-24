@@ -33,6 +33,10 @@ pub trait Github {
     fn value(&mut self, _endpoint: &str) -> Result<Value, String> {
         Err("single-object reads are not supported here".into())
     }
+    /// Every row of a listing that states `total_count`; an answer holding fewer distinct rows is an error.
+    fn inventory(&mut self, _endpoint: &str, _field: &str) -> Result<Vec<Value>, String> {
+        Err("complete listings are not supported here".into())
+    }
 }
 pub struct Gh {
     pub repo: String,
@@ -133,6 +137,23 @@ pub(super) fn parse_pages(raw: &str, field: Option<&str>) -> Result<Vec<Value>, 
     Ok(result)
 }
 
+/// Decode every page of a listing that states its size: the distinct rows must reach the largest stated total.
+pub(super) fn parse_inventory(raw: &str, field: &str) -> Result<Vec<Value>, String> {
+    let mut rows = std::collections::BTreeMap::new();
+    for row in parse_pages(raw, Some(field))? {
+        rows.insert(row["id"].as_u64().ok_or("unknown gh row")?, row);
+    }
+    let mut total = 0;
+    for page in serde_json::Deserializer::from_str(raw).into_iter::<Value>() {
+        let page = page.map_err(|_| "invalid gh JSON")?;
+        total = total.max(page["total_count"].as_u64().ok_or("missing gh total")?);
+    }
+    if (rows.len() as u64) < total {
+        return Err("incomplete gh listing".into());
+    }
+    Ok(rows.into_values().collect())
+}
+
 /// Read the larger failed-step excerpt within the forge request deadline.
 fn read_failed_log(command: &mut Command) -> Result<String, String> {
     let output = pg_worker_core::host_command::capture_with_stdout_limit(
@@ -176,6 +197,11 @@ impl Github for Gh {
             ],
         )?;
         parse_pages(&raw, field)
+    }
+    fn inventory(&mut self, endpoint: &str, field: &str) -> Result<Vec<Value>, String> {
+        let endpoint = format!("repos/{}/{endpoint}", self.repo);
+        let raw = command("gh", &["api", "--paginate", &endpoint])?;
+        parse_inventory(&raw, field)
     }
     fn page(&mut self, endpoint: &str, field: Option<&str>) -> Result<Vec<Value>, String> {
         let raw = command("gh", &["api", &format!("repos/{}/{endpoint}", self.repo)])?;

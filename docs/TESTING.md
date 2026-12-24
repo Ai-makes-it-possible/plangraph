@@ -36,8 +36,8 @@ The shared replay uses real Git commits to check queue selection and the full
 fallback. Gate tests reject a narrower suite or package list and cover the
 first landing with a comparison base that still requires full coverage. These jobs install the pinned
 Rust toolchain without loading compiler-cache settings from the PR checkout.
-The shared-helper test stages `pg-spawnd`, `plangraph`, and `pg-policy` from the configured
-release target. The exposure test verifies that the Python jobs receive the staged
+The shared-helper test stages `pg-spawnd`, `plangraph`, `pg-policy` and `pg-placement-rules` from the
+configured release target. The exposure test verifies that the Python jobs receive the staged
 `plangraph` and `pg-policy` paths. The B15 priority replay checks stable batch selection
 and compile admission against saved records.
 The job `ui` runs the tests of `ui/` through `plangraph ci ui-check`

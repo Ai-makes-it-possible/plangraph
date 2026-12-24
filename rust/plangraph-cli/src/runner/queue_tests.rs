@@ -2,6 +2,9 @@ use super::*;
 use serde_json::json;
 use std::collections::HashMap;
 
+#[path = "queue/hand_out_tests.rs"]
+mod hand_out_cases;
+
 const LABEL: &str = "plangraph-linux-dell";
 const POOL: &str = "plangraph-queue-pool-test";
 const COMMIT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -11,6 +14,7 @@ const PR_HEAD: &str = "cccccccccccccccccccccccccccccccccccccccc";
 /// A trusted test record with one admitted runner.
 fn pool(online: bool) -> Pool {
     Pool {
+        canary_version: CANARY_VERSION,
         repository_id: 42,
         label: POOL.into(),
         observed_at: 100,
@@ -37,6 +41,12 @@ fn queue_record_falls_back_for_all_ineligible_states() {
     invalid.expires_at -= 1;
     invalid.runners.push(invalid.runners[0].clone());
     assert!(invalid.placement(42, 100).is_err());
+    let mut older = pool(true);
+    older.canary_version -= 1;
+    assert_eq!(older.placement(42, 100), Err("other_canary_version"));
+    let mut unstated = serde_json::to_value(pool(true)).unwrap();
+    unstated.as_object_mut().unwrap().remove("canary_version");
+    assert!(serde_json::from_value::<Pool>(unstated).is_err());
     let mut record = serde_json::to_value(pool(true)).unwrap();
     record["label"] = json!([POOL, LABEL]);
     assert!(serde_json::from_value::<Pool>(record).is_err());
@@ -98,6 +108,14 @@ struct Fake {
     reads: HashMap<String, Value>,
     runners: Vec<Value>,
     jobs: Vec<Value>,
+    lists: HashMap<(String, String), Vec<Value>>,
+}
+
+impl Fake {
+    /// Serve one listing under exactly this endpoint and response field.
+    fn list(&mut self, path: &str, field: &str, rows: Vec<Value>) {
+        self.lists.insert((path.into(), field.into()), rows);
+    }
 }
 
 impl Github for Fake {
@@ -115,6 +133,13 @@ impl Github for Fake {
             ("actions/runs/11/attempts/2/jobs?per_page=100", Some("jobs")) => Ok(self.jobs.clone()),
             _ => Err(format!("unexpected page {path}")),
         }
+    }
+    /// Read one complete listing of the capacity check.
+    fn inventory(&mut self, path: &str, field: &str) -> Result<Vec<Value>, String> {
+        self.lists
+            .get(&(path.into(), field.into()))
+            .cloned()
+            .ok_or_else(|| format!("unexpected listing {path} {field}"))
     }
     /// Pool policy uses the complete inventory.
     fn page(&mut self, _: &str, _: Option<&str>) -> Result<Vec<Value>, String> {
@@ -215,6 +240,23 @@ fn queue_refresh_reads_the_system_of_a_registration_without_default_labels() {
         let observed = refresh(&mut api, 42, POOL, &labels, &[11], || 100).unwrap();
         assert_eq!(observed.pool.runners.len(), usize::from(admitted), "{os}");
         assert_eq!(observed.pool.placement(42, 100).is_ok(), admitted, "{os}");
+    }
+}
+
+/// A green run from before a check was added renews no place. The workflow states the version the verifier reads.
+#[test]
+fn queue_refresh_accepts_only_the_present_canary_version() {
+    let workflow = include_str!("../../../../.github/workflows/ci-queue-support.yml");
+    assert!(CANARY_JOB.ends_with(&format!("(prerequisites {CANARY_VERSION})")));
+    let stated = format!("    name: {CANARY_JOB}");
+    assert!(workflow.lines().any(|line| line == stated), "{stated}");
+    let labels = canary_labels(&json!({"first": LABEL}).to_string()).unwrap();
+    for (name, accepted) in [("Queue Linux runner canary", false), (CANARY_JOB, true)] {
+        let mut api = forge();
+        api.jobs[0]["name"] = json!(name);
+        let observed = refresh(&mut api, 42, POOL, &labels, &[11], || 100);
+        assert_eq!(observed.is_ok(), accepted, "{name}");
+        assert_eq!(api.reads.contains_key(POOL_VARIABLE), accepted, "{name}");
     }
 }
 
