@@ -556,6 +556,9 @@ pub(crate) fn published(
     found: &[(&str, Option<Vec<u8>>)],
 ) -> Result<Option<Vec<u8>>, &'static str> {
     let Some(words) = words(env) else {
+        // The list may have been readable when this publication began.
+        withdraw(out)
+            .map_err(|_| "the settings kept by earlier releases could not be withdrawn")?;
         return match tree.join(list::PATH).exists() {
             true => Err(UNMASKED),
             false => Ok(None),
@@ -582,13 +585,27 @@ pub(crate) fn withdraw_unmasked(out: &Path, env: &BTreeMap<String, String>) -> i
     if words(env).is_some() {
         return Ok(());
     }
-    let releases = match fs::read_dir(out.join("site/releases")) {
-        Ok(releases) => releases,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error),
-    };
-    for release in releases {
-        match fs::remove_file(release?.path().join(NAME)) {
+    withdraw(out)
+}
+
+/// Remove the settings of every release folder. A link may lead into a folder that is not the
+/// publisher's, so none is followed.
+fn withdraw(out: &Path) -> io::Result<()> {
+    let site = out.join("site");
+    for folder in [&site, &site.join("releases")] {
+        match fs::symlink_metadata(folder) {
+            Ok(found) if found.is_dir() => {}
+            Ok(_) => return Err(io::Error::other("a release path is not a real folder")),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        }
+    }
+    for release in fs::read_dir(site.join("releases"))? {
+        let release = release?;
+        if !release.file_type()?.is_dir() {
+            continue;
+        }
+        match fs::remove_file(release.path().join(NAME)) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
             _ => {}
         }

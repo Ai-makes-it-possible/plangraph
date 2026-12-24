@@ -320,3 +320,52 @@ fn the_name_of_a_computer_that_is_an_address_is_published_nowhere() {
     let reported = published_row(&site, "deploy/feeder/policy.toml#landing_backlog_max");
     assert_eq!(reported["seen_on"], "hidden", "{reported}");
 }
+
+#[test]
+fn withdrawal_removes_nothing_outside_the_release_folders() {
+    for linked in ["site/releases/stale", "site/releases"] {
+        let site = receivers();
+        site.write("scrub-words", "");
+        assert_eq!(site.publish("one"), 0);
+        let releases = site.cfg.out.join("site/releases");
+        // What the link leads to holds a file of this name that is someone else's.
+        let other = if linked == "site/releases" {
+            fs::rename(&releases, site.path("aside")).unwrap();
+            site.write("other/held/settings.json", "mine");
+            symlink(site.path("other"), &releases).unwrap();
+            site.path("other/held/settings.json")
+        } else {
+            site.write("other/settings.json", "mine");
+            symlink(site.path("other"), releases.join("stale")).unwrap();
+            site.path("other/settings.json")
+        };
+        fs::remove_file(site.path("scrub-words")).unwrap();
+        publish(&site.cfg, &site.web(), &site.path("absent.html"), &|_| true);
+        assert_eq!(fs::read_to_string(other).unwrap(), "mine", "{linked}");
+        if linked != "site/releases" {
+            let held = fs::read_dir(&releases).unwrap().filter(|release| {
+                let release = release.as_ref().unwrap();
+                release.file_type().unwrap().is_dir()
+                    && release.path().join("settings.json").exists()
+            });
+            assert_eq!(held.count(), 0);
+        }
+    }
+}
+
+#[test]
+fn a_word_list_lost_during_a_publication_withdraws_the_kept_settings_too() {
+    let site = receivers();
+    site.write("scrub-words", "");
+    site.write(AGENTS, r#"{"hosts":[]}"#);
+    assert_eq!(site.publish("one"), 0);
+    assert_eq!(releases_with_settings(&site), 1);
+    // The publication step of the agent list runs after the first read of the words.
+    pg_worker_core::executable_test_support::write_executable(
+        site.path("bin/pg-spawnd"),
+        "#!/bin/sh\nrm -f \"$PLANGRAPH_SCRUB_WORDS\"\nprintf '%s\\n' '{\"hosts\":[]}'\n",
+    );
+    assert_eq!(site.publish("two"), 0);
+    assert_eq!(site.served("settings.json"), None);
+    assert_eq!(releases_with_settings(&site), 0);
+}

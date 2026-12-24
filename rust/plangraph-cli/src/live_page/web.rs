@@ -97,6 +97,15 @@ impl Alerts<'_> {
     }
 }
 
+/// Withdraw what a lost word list leaves behind, before any step that can stop a publication.
+pub(super) fn withdraw(out: &Path, env: &BTreeMap<String, String>) -> io::Result<()> {
+    if crate::settings_page::words(env).is_some() || !out.join("site").exists() {
+        return Ok(());
+    }
+    let _held = crate::atomic::lock_for(&out.join("web-release"), LOCK_WAIT)?;
+    crate::settings_page::withdraw_unmasked(out, env)
+}
+
 /// Publish `site/` beside `plan-cdn.html`. A fault leaves the old release served.
 pub(super) fn publish(cfg: &Config, web: &Web, page: &Path, alert: &dyn Fn(&str) -> bool) -> i32 {
     let path = cfg.state.with_file_name("web-alerts.json");

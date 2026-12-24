@@ -193,6 +193,14 @@ pub fn run(args: &[String]) -> i32 {
     let env = std::env::vars_os()
         .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
         .collect();
+    #[cfg(unix)]
+    if command == "publish" {
+        if let Some(out) = env.get("PLANGRAPH_OUT").filter(|out| !out.is_empty()) {
+            if let Err(error) = web::withdraw(std::path::Path::new(out), &env) {
+                eprintln!("live-page: warning: kept settings were not withdrawn: {error}");
+            }
+        }
+    }
     let cfg = match Config::read(&env) {
         Ok(cfg) => cfg,
         Err(error) => {
