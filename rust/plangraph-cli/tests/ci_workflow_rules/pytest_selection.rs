@@ -247,7 +247,9 @@ fn landing_journal_fixture_reports_when_postgres_is_unconfigured() {
 }
 
 /// Run the timing selection of the workflow against one landed run whose PostgreSQL shards are `present` of `total`.
-/// Returns the published PostgreSQL timings, or nothing when the step names no artifact.
+/// Returns the published PostgreSQL timings, or nothing when the step names no artifact. The step runs on Linux
+/// and calls its `timeout`.
+#[cfg(target_os = "linux")]
 fn published_postgres_timings(present: usize, total: usize) -> Option<Value> {
     use std::os::unix::fs::PermissionsExt;
     let wf = super::workflow();
@@ -299,6 +301,7 @@ if [ "$1" = api ]; then printf '7\t2\tlanded\n'; else cp -r "$SHARDS"/. "${@: -1
 }
 
 /// A run split as the full matrix is split supplies the weights of every PostgreSQL shard; a missing shard supplies none.
+#[cfg(target_os = "linux")]
 #[test]
 fn six_postgres_shards_publish_their_timings() {
     let pin = published_postgres_timings(6, 6).expect("six complete shards publish a pin");
