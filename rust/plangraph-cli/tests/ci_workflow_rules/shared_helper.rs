@@ -168,7 +168,9 @@ fn a_saved_build_cache_starts_from_no_older_one() {
                     "{id}"
                 );
                 saving.push(id.as_str());
-            } else if step["id"] == "rust-cache" {
+            } else if step["uses"] == "actions/cache/restore@v4"
+                && step["with"]["path"].as_str().unwrap().contains("rust/")
+            {
                 // Only the partition that saves goes without an older cache.
                 let own = if saves.contains("matrix.partition == 1") {
                     "${{ (matrix.partition != 1 || github.event_name != 'push') && format('"
