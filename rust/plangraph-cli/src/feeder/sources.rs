@@ -1,10 +1,9 @@
 use super::adapters::{output, spawner_listing, Env, Keeper, Transport};
 use super::deadline::{check_source, source_deadline};
 use super::lanes;
+use super::start_disk::{disk_limit, drives_here, DiskSample};
 use super::*;
-use pg_worker_core::work_disks;
 use std::collections::BTreeSet;
-use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 pub(super) fn read_json(path: &Path) -> Result<Value, String> {
@@ -24,24 +23,7 @@ pub(super) fn registry_policy(home: &Path, p: &mut Policy) -> Result<Option<Stri
         Err(_) if !path.exists() => return Ok(None),
         Err(e) => return Err(e),
     };
-    for host in r["hosts"].as_array().ok_or("invalid host registry")? {
-        let id = host["id"]
-            .as_str()
-            .ok_or("invalid registry host id")?
-            .to_ascii_lowercase();
-        p.host_aliases.entry(id.clone()).or_insert(id.clone());
-        if let Some(aliases) = host["aliases"].as_array() {
-            for a in aliases {
-                p.host_aliases
-                    .entry(
-                        a.as_str()
-                            .ok_or("invalid registry alias")?
-                            .to_ascii_lowercase(),
-                    )
-                    .or_insert(id.clone());
-            }
-        }
-    }
+    super::host_names::add_names(&r, &mut p.host_aliases)?;
     Ok(r["self"]
         .as_str()
         .filter(|host| !host.trim().is_empty())
@@ -271,16 +253,6 @@ fn apply_facts(
     Ok(f)
 }
 pub(super) type LocalQuota = fn(&Env, &Path) -> Result<Value, String>;
-/// Read the space of one configured work mount.
-pub(super) type DiskSample =
-    fn(&Env, &Path) -> std::io::Result<pg_worker_core::disk_runtime::DiskSpace>;
-
-pub(super) fn mounted_sample(
-    env: &Env,
-    mount: &Path,
-) -> std::io::Result<pg_worker_core::disk_runtime::DiskSpace> {
-    work_disks::mounted_space_before(mount, source_deadline(), env.get("PATH").map(OsStr::new))
-}
 
 #[derive(Debug)]
 pub(super) struct TickFacts {
@@ -305,9 +277,9 @@ pub(super) fn facts(
     sample: DiskSample,
 ) -> Result<TickFacts, String> {
     check_source()?;
-    let disk = placeable_disk(env, f.free_disk_bytes, |mount| sample(env, mount));
+    let drives = drives_here(env, &f.host, runs, p, sample);
     check_source()?;
-    f.free_disk_bytes = disk?;
+    f.free_disk_bytes = disk_limit(f.free_disk_bytes, drives)?;
     let center = env
         .get("PLANGRAPH_QUOTA_FACTS")
         .filter(|path| !path.is_empty())
@@ -379,34 +351,5 @@ fn finish_facts(
     }
 }
 
-/// The disk a new placement may count on: no more than the work drive has free. A host whose
-/// work drives are all above the high-water mark has none, and gets no new placement.
-fn placeable_disk(
-    env: &Env,
-    reported: u64,
-    sample: impl Fn(&Path) -> std::io::Result<pg_worker_core::disk_runtime::DiskSpace>,
-) -> Result<u64, String> {
-    let disk = work_disks::placement_disk_with_policy(
-        env.get(work_disks::WORKTREE_MOUNTS).map(OsStr::new),
-        env.get("PLANGRAPH_DISK_MIN_FREE_PERCENT").map(OsStr::new),
-        env.get(pg_worker_core::host_profile::WORKTREE_POLICY)
-            .map(OsStr::new),
-        sample,
-    );
-    disk_limit(reported, disk)
-}
-
-fn disk_limit(
-    reported: u64,
-    work_disk: std::io::Result<Option<(PathBuf, pg_worker_core::disk_runtime::DiskSpace)>>,
-) -> Result<u64, String> {
-    let disk = work_disk.map_err(|error| error.to_string())?;
-    Ok(disk.map_or(reported, |(_, space)| reported.min(space.free)))
-}
-
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-#[path = "sources/high_water_tests.rs"]
-mod high_water_tests;

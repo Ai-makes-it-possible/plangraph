@@ -23,8 +23,9 @@ open_pr_bound = 10
 # The one computer that may start writers; every other one stays dry. Exactly one name.
 live_host = "tower-1"
 
-# Match full configured host names first, then their first DNS label.
+# The names are the ids of the host registry. Former names are read as these ids.
 [max_writers]
-coding = 3
-dell = 5
-workstation = 8
+coding-vm = 3
+dell-build = 5
+ws-build = 8
+tower-1 = 2

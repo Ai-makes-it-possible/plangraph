@@ -8,6 +8,7 @@ const GIB: u64 = 1 << 30;
 struct Drives {
     paths: [PathBuf; 2],
     free: Cell<[u64; 2]>,
+    total: u64,
 }
 
 impl MountProbe for Drives {
@@ -26,7 +27,7 @@ impl MountProbe for Drives {
     fn sample(&self, path: &Path) -> io::Result<DiskSpace> {
         Ok(DiskSpace {
             free: self.free.get()[usize::from(path == self.paths[1])] * GIB,
-            total: 100 * GIB,
+            total: self.total * GIB,
         })
     }
 }
@@ -45,16 +46,68 @@ fn fixture(home: &Path, first: &str, rule: &str) -> (BuildConfig, Drives) {
             mounts: generated.remove(BUILD_MOUNTS).map(Into::into),
             policy: generated.remove(BUILD_POLICY).map(Into::into),
             managed_writer: true,
+            selection: None,
+            state: crate::cleanup_policy::site_state().ok(),
         },
         Drives {
             paths,
             free: Cell::new([20, 30]),
+            total: 100,
         },
     )
 }
 
+/// A saved writer can resume on the large unprofiled mount that admitted its start.
+#[test]
+fn a_large_build_mount_keeps_a_saved_writer_with_the_writer_floor() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().canonicalize().unwrap().join("home");
+    fs::create_dir(&home).unwrap();
+    let (mut config, mut drives) = fixture(&home, home.to_str().unwrap(), "ordered");
+    config.policy = None;
+    drives.total = 2000;
+    drives.free.set([100, 100]);
+    let lookup = |key: &str| match key {
+        BUILD_MOUNTS => config.mounts.clone(),
+        _ => None,
+    };
+    let pin = start_build(&lookup, None, "fixture", true, &drives)
+        .unwrap()
+        .unwrap();
+    assert_eq!(pin.mount.as_deref(), Some(home.as_path()));
+    let resume = |percent| {
+        resolve_native_with(
+            &config,
+            Some(&pin),
+            Admission {
+                resume: true,
+                ..Admission::default()
+            },
+            "fixture",
+            percent,
+            &drives,
+        )
+    };
+    assert_eq!(resume(None).unwrap(), pin);
+    assert_eq!(
+        resume(Some(OsStr::new("10"))).unwrap_err().kind(),
+        io::ErrorKind::StorageFull
+    );
+    assert_eq!(
+        config
+            .resolve_with(None, Admission::default(), None, &drives)
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::StorageFull,
+    );
+}
+
 fn resolve_profile(config: &BuildConfig, drives: &Drives, advance: bool) -> io::Result<PathBuf> {
-    let chosen = config.resolve_with(None, !advance, Some(OsStr::new("10")), drives)?;
+    let admission = Admission {
+        preview: !advance,
+        ..Admission::default()
+    };
+    let chosen = config.resolve_with(None, admission, Some(OsStr::new("10")), drives)?;
     Ok(chosen.mount.unwrap())
 }
 
@@ -65,12 +118,22 @@ fn fresh_native_pin_rechecks_current_headroom() {
     fs::create_dir(&home).unwrap();
     let (config, drives) = fixture(&home, home.to_str().unwrap(), "ordered");
     let percent = Some(OsStr::new("18"));
-    let pin = config.resolve_with(None, true, percent, &drives).unwrap();
+    let question = Admission {
+        preview: true,
+        ..Admission::default()
+    };
+    let pin = config
+        .resolve_with(None, question, percent, &drives)
+        .unwrap();
     let admit = |resume, floor| {
+        let admission = Admission {
+            resume,
+            ..Admission::default()
+        };
         resolve_native_with(
             &config,
             Some(&pin),
-            resume,
+            admission,
             "fixture",
             Some(OsStr::new(floor)),
             &drives,
