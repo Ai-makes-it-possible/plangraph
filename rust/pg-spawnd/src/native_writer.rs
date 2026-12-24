@@ -474,7 +474,7 @@ impl DiskSample {
 }
 
 /// Apply the start floor to the writer's limiting filesystem.
-fn admit_disk(driver: &mut impl Driver) -> Result<(), (i32, String)> {
+pub(super) fn admit_disk(driver: &mut impl Driver) -> Result<(), (i32, String)> {
     driver
         .disk_free()
         .and_then(|sample| sample.require(DISK_FLOOR_GB))
@@ -505,6 +505,7 @@ fn lifecycle(
     driver.save(record).map_err(|e| (6, e))?;
     if saved_session.is_none() {
         driver.prepare_hooks().map_err(|error| (5, error))?;
+        admit_disk(driver)?;
         nav::admit(driver, record, 5)?;
     }
     let skill = driver.skill(crate::role_header::skill_name(brief)).ok();

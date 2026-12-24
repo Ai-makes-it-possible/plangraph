@@ -159,6 +159,7 @@ pub(super) mod tests {
     type Installer = fn(&Host) -> Result<(), String>;
     thread_local! {
         static INSTALLER: Cell<Option<Installer>> = const { Cell::new(None) };
+        static FIXTURE_DISK_GB: Cell<u64> = const { Cell::new(native_writer::DISK_FLOOR_GB) };
     }
 
     /// Use the fixture installer when a test owns this thread.
@@ -170,7 +171,7 @@ pub(super) mod tests {
     pub(in super::super) fn fixture_disk() -> Option<DiskSample> {
         INSTALLER
             .get()
-            .map(|_| DiskSample::fixture(native_writer::DISK_FLOOR_GB))
+            .map(|_| DiskSample::fixture(FIXTURE_DISK_GB.get()))
     }
 
     /// Make a native writer with a local pinned base and a saved initial record.
@@ -204,11 +205,12 @@ pub(super) mod tests {
         INSTALLER.set(Some(installer));
         let result = native_writer::run(&mut host, record, "fixture");
         INSTALLER.set(None);
+        FIXTURE_DISK_GB.set(native_writer::DISK_FLOOR_GB);
         result
     }
 
     /// Read the saved admission while the installer is still running.
-    fn refuse_after_observing_admission(host: &Host) -> Result<(), String> {
+    fn observe_admission(host: &Host) -> Result<(), String> {
         let record = commands::read_record(&host.record_path)?;
         assert_eq!(record["base_admitted"], true);
         assert_eq!(
@@ -216,7 +218,31 @@ pub(super) mod tests {
             host.git(&["rev-parse", "HEAD"])?
         );
         assert!(record["writer_turns"].is_null());
+        Ok(())
+    }
+
+    /// Refuse after seeing the early admission receipt.
+    fn refuse_after_observing_admission(host: &Host) -> Result<(), String> {
+        observe_admission(host)?;
         Err("fixture install stopped after admission".into())
+    }
+
+    /// Simulate the installer using the space that was available at admission.
+    fn install_with_disk_pressure(host: &Host) -> Result<(), String> {
+        observe_admission(host)?;
+        FIXTURE_DISK_GB.set(native_writer::DISK_FLOOR_GB - 1);
+        Ok(())
+    }
+
+    /// Native launch refuses post-install disk pressure before starting the first turn.
+    #[test]
+    fn native_hook_install_rechecks_disk_before_a_turn() {
+        let _turn = super::super::test_seam::install(Some(vec!["false".into()]), None);
+        let record = run_fixture(install_with_disk_pressure);
+        assert_eq!(record["status"], "failed");
+        assert!(record["reason"].as_str().unwrap().starts_with("disk_low:"));
+        assert_eq!(record["base_admitted"], true);
+        assert!(record["writer_turns"].is_null());
     }
 
     /// The base and second disk check are published before installation returns.
@@ -259,5 +285,52 @@ pub(super) mod tests {
         assert_eq!(saved["reason"], error.1);
         assert_eq!(saved["base_admitted"], true);
         assert!(saved["writer_turns"].is_null());
+    }
+
+    /// Batch launch checks space after hooks and retries a refused write with a clean receipt.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn native_batch_hook_install_rechecks_disk_before_a_turn() {
+        use super::super::{batch_steps_actions::tests as batch, test_seam};
+        use pg_spawnd::step_runner::StepActions;
+
+        let (temp, run, tools) = batch::fixture();
+        let repo = temp.path().join("repo");
+        let brief = temp.path().join("brief.md");
+        std::fs::write(&brief, "fixture").unwrap();
+        let mut host = batch::host(temp.path(), &run, &repo, &tools);
+        host.cwd = temp.path().join("worktree");
+        let base = host.repo_git(&["rev-parse", "HEAD"]).unwrap();
+        let args = batch::args(&run, &repo, &brief, &tools.join("provider"), &base);
+        let record = json!({"run_id":host.run_id,"status":"running","host":"fixture",
+            "batch_steps_file":args.steps,"reason":"previous hook refusal"});
+        host.save(&record).unwrap();
+        let mut actions = super::super::batch_steps_actions::Actions::new(
+            host,
+            record,
+            batch::services(temp.path(), &run, &tools, &base),
+            &args,
+            "lane/fixture".into(),
+        );
+        let _turn = test_seam::install(Some(batch::node("turn_stand_in")), None);
+        let claim = actions.claim(&args.items).unwrap();
+        INSTALLER.set(Some(install_with_disk_pressure));
+        let worktree = actions.worktree(&claim.claim, &base).unwrap();
+        let path = run.join("record.json");
+        let error = actions.write(&worktree.worktree, "").unwrap_err();
+        assert!(error.starts_with("disk_low:"), "{error}");
+        let saved = commands::read_record(&path).unwrap();
+        assert_eq!(saved["base_admitted"], true);
+        assert_eq!(saved["reason"], error);
+        assert!(saved["writer_turns"].is_null());
+        assert!(!temp.path().join("turn-count").exists());
+
+        FIXTURE_DISK_GB.set(native_writer::DISK_FLOOR_GB);
+        INSTALLER.set(Some(observe_admission));
+        actions.write(&worktree.worktree, "").unwrap();
+        INSTALLER.set(None);
+        let saved = commands::read_record(&path).unwrap();
+        assert!(saved["reason"].is_null());
+        assert_eq!(saved["writer_turns"].as_array().unwrap().len(), 1);
     }
 }

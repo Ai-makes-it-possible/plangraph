@@ -637,20 +637,20 @@ impl Driver for Host {
     }
     /// Provision a new batch's hooks and finish build admission before opening a writer turn.
     fn prepare_turn(&mut self, record: &mut Value) -> Result<(), String> {
-        #[cfg(test)]
-        if test_seam::turn().is_some() {
-            return Ok(());
-        }
         // The batch worktree step already saved admission before dispatching its first turn.
         if record["batch_steps_file"].is_string()
             && record["writer_turns"].as_array().is_none_or(Vec::is_empty)
         {
-            let installation = self.prepare_hooks();
-            if let Err(reason) = &installation {
-                record["reason"] = json!(reason);
-                self.save(record)?;
-            }
-            installation?;
+            let prepared = self
+                .prepare_hooks()
+                .and_then(|()| native_writer::admit_disk(self).map_err(|(_, reason)| reason));
+            record["reason"] = json!(prepared.as_ref().err());
+            self.save(record)?;
+            prepared?;
+        }
+        #[cfg(test)]
+        if test_seam::turn().is_some() {
+            return Ok(());
         }
         if record["nav_index"].is_null() {
             native_writer::nav::admit(self, record, 5).map_err(|(_, error)| error)?;
