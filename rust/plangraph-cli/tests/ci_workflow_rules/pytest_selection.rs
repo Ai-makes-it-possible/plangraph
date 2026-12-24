@@ -251,7 +251,6 @@ fn landing_journal_fixture_reports_when_postgres_is_unconfigured() {
 /// and calls its `timeout`.
 #[cfg(target_os = "linux")]
 fn published_postgres_timings(present: usize, total: usize) -> Option<Value> {
-    use std::os::unix::fs::PermissionsExt;
     let wf = super::workflow();
     let name = "Select timings from the latest green full run landed on main";
     let script = super::step_named(&wf["jobs"]["select"], name).unwrap()["run"].clone();
@@ -270,9 +269,7 @@ fn published_postgres_timings(present: usize, total: usize) -> Option<Value> {
 if [ "$1" = api ]; then printf '7\t2\tlanded\n'; else cp -r "$SHARDS"/. "${@: -1}"; fi
 "#;
     for (tool, body) in [("gh", gh), ("git", "#!/bin/bash\nexit 0\n")] {
-        let path = bin.join(tool);
-        std::fs::write(&path, body).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        pg_worker_core::executable_test_support::write_ready_script(&bin, tool, body);
     }
     let output = temp.path().join("output");
     std::fs::write(&output, "").unwrap();
