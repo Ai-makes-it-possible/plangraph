@@ -112,9 +112,9 @@ fn an_unchanged_selector_is_the_base_program_alone() {
     assert_eq!(ran.outputs["rust-packages"], "plangraph-cli");
     assert!(ran.log.contains("the base program alone"), "{}", ran.log);
     // The list the base program decides by is printed.
-    assert!(ran
-        .log
-        .contains("selector sources: rust/plangraph-cli/Cargo.toml rust/plangraph-cli/src/ci_select/"));
+    assert!(ran.log.contains(
+        "selector sources: rust/plangraph-cli/Cargo.toml rust/plangraph-cli/src/ci_select/"
+    ));
     assert_timed(&ran);
 }
 
