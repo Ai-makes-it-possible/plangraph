@@ -17,8 +17,11 @@ export interface Agent {
   signS: number | null
   /** Silent for longer than the watchdog allows its role. */
   quiet: boolean
-  /** The name of the agent that started it. */
+  /** Tells two agents of one name apart. */
+  id: string | null
+  /** The name of the agent that started it, and its id where the collector saw it. */
   parent: string | null
+  parentId: string | null
   /** A code for what it waits for. */
   wait: string | null
 }
@@ -135,7 +138,9 @@ export function readAgents(value: unknown): AgentsFile {
               folder: str(a.folder),
               signS: measured(a.sign_s),
               quiet: a.quiet === true,
+              id: str(a.id),
               parent: str(a.parent),
+              parentId: str(a.parent_id),
               wait: str(a.wait),
             })),
     }

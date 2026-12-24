@@ -20,6 +20,9 @@ export interface Run {
   quiet: boolean
   /** Its computer did not answer: this is what was last known of it. */
   old: boolean
+  /** Tells runs of one name apart; a parent is named by it where the collector saw the parent. */
+  id: string | null
+  parentId: string | null
   parent: string | null
   /** What it waits for, in words. */
   wait: string | null
@@ -137,6 +140,8 @@ function run(agent: Agent, index: ItemIndex, old: boolean): Run {
     signS: agent.signS,
     quiet: agent.quiet,
     old,
+    id: agent.id,
+    parentId: agent.parentId,
     parent: agent.parent,
     wait: agent.wait === null ? null : (WAITS[agent.wait] ?? words(agent.wait)),
   }

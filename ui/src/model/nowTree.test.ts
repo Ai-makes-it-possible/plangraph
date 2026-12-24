@@ -48,3 +48,37 @@ describe("who started whom", () => {
     })
   })
 })
+
+describe("which of two agents of one name is meant", () => {
+  const under = (nodes: TreeNode[]) => nodes.map((n) => [n.host, n.unsure, n.children.map((c) => `${c.host}/${c.name}`)])
+
+  test("a name that two computers use points to neither of them", () => {
+    const found = forest(
+      host("one", [{ name: "lead", id: "run-a" }]),
+      host("two", [{ name: "lead", id: "run-b" }, { name: "writer", id: "run-c", parent: "lead" }]),
+    )
+    expect(under(found)).toEqual([[null, true, ["two/writer"]]])
+  })
+
+  test("the id of the parent picks one of two namesakes on the same computer", () => {
+    const found = forest(
+      host("one", [
+        { name: "x", id: "1-10", state: "first" },
+        { name: "x", id: "2-20", wait: "agents" },
+        { name: "kid", id: "3-30", parent: "x", parent_id: "2-20" },
+      ]),
+    )
+    expect(found.map((n) => [n.name, n.wait, n.unsure, n.children.map((c) => c.name)])).toEqual([["x", "its agents", false, ["kid"]]])
+  })
+
+  test("a parent that is named by an id and no longer runs is not mistaken for a namesake", () => {
+    const found = forest(host("one", [{ name: "x", id: "9-90" }, { name: "kid", id: "3-30", parent: "x", parent_id: "2-20" }]))
+    expect(found.map((n) => [n.name, n.ended, n.children.map((c) => c.name)])).toEqual([["x", true, ["kid"]]])
+  })
+
+  test("a run of a computer that stopped answering is marked old in the tree", () => {
+    const silent = { host: "two", readable: false, reason: "timeout", agents: [{ name: "writer", parent: "lead", wait: "tests" }] }
+    const found = forest(host("one", [{ name: "lead" }]), silent)
+    expect(found.map((n) => [n.old, n.children.map((c) => [c.name, c.old])])).toEqual([[false, [["writer", true]]]])
+  })
+})
