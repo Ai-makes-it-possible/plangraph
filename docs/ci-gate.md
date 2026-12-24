@@ -80,8 +80,14 @@ their existing fast path.
 
 The required `ci-gate` runs the comparison-base policy. That policy recomputes the
 suite flags and package scope before accepting the job results. A base that
-predates range selection still requires full coverage on the code path. A
-missing comparison base forces full selection and withholds the queue verdict.
+predates range selection still requires full coverage on the code path. The
+version marker lives with the selector, so folding capability fragments does
+not change the base's coverage rules. A missing comparison base forces full
+selection and withholds the queue verdict.
+The queue's affected pytest run has no local file limit. The independent tree
+guards still run when the affected plan contains no general Python test files.
+When the queue selects Postgres, its shards run the complete Postgres test
+partition because Python tests can call Rust programs indirectly.
 
 Every six hours the schedule runs every suite on the default branch. If a
 successful attempt already recorded full coverage of that exact main commit,
@@ -91,8 +97,8 @@ groups and scheduled baselines record `full` or `selected` in
 the trusted status and a successful matching attempt. Pushes can still skip
 suites using a successful queue attempt when the cache keys exist. A push that
 reuses coverage publishes no full receipt or full-run timing artifacts.
-The scheduled changelog guard compares the scheduled main commit to itself
-because the landing checks already covered its changed range.
+The scheduled changelog job skips its range check because the landing checks
+already covered the changed range.
 
 ### Writer gates
 

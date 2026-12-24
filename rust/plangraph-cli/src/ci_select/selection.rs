@@ -197,6 +197,7 @@ fn queue_shared(path: &str) -> bool {
         )
 }
 
+// Queue coverage policy version 1.
 /// Read the exact stacked range and compute the same plan for selection and the protected gate.
 pub(super) fn queue(root: &Path, base: &str, head: &str) -> ([bool; 7], Vec<String>) {
     narrowed_queue(root, base, head).unwrap_or(([true; 7], Vec::new()))

@@ -1,4 +1,6 @@
-use super::{json, run_gate, selector_replay, step_named, workflow, Path, SUITES, TIER_OUTPUTS};
+use super::{
+    gate_command, json, run_gate, selector_replay, step_named, workflow, Path, SUITES, TIER_OUTPUTS,
+};
 
 /// The scheduled baseline runs against the default branch every six hours.
 #[test]
@@ -124,6 +126,165 @@ fn queue_uses_pr_suite_rules_and_policy_changes_still_run_full() {
         let (outputs, _) =
             selector_replay::replay_with(&selector, cli, "merge_group", "queue/fixture", path, &[]);
         selector_replay::assert_fresh_full(&outputs);
+    }
+}
+
+/// A rollout marker in the base lets the Gate step accept a validated narrowed candidate.
+#[test]
+fn queue_gate_accepts_narrowed_coverage_only_on_a_rollout_base() {
+    use super::super::bindings::{git, write};
+    let wf = workflow();
+    let gate = step_named(&wf["jobs"]["ci-gate"], "Gate").unwrap();
+    let cli = env!("CARGO_BIN_EXE_plangraph");
+    for (marker, accepted) in [
+        (None, false),
+        (
+            Some((
+                "capabilities.d/CI-MERGE-GROUP-WITHIN-25-MIN-1.toml",
+                "# rollout\n",
+            )),
+            true,
+        ),
+        (
+            Some((
+                "rust/plangraph-cli/src/ci_select/selection.rs",
+                "// Queue coverage policy version 1.\n",
+            )),
+            true,
+        ),
+    ] {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path();
+        git(root, &["init", "-q"]);
+        if let Some((path, contents)) = marker {
+            write(&root.join(path), contents);
+        }
+        git(root, &["add", "."]);
+        git(root, &["commit", "--allow-empty", "-qm", "base"]);
+        let base = git(root, &["rev-parse", "HEAD"]);
+        let head = super::super::bindings::commit(root, &[("guide.md", "documentation\n")]);
+        let mut select = std::process::Command::new(cli);
+        let output = select
+            .current_dir(root)
+            .args([
+                "ci",
+                "select",
+                "--event",
+                "merge_group",
+                "--base",
+                &base,
+                "--head",
+                &head,
+            ])
+            .env_remove("GITHUB_OUTPUT")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let selected = String::from_utf8(output.stdout).unwrap();
+        let outputs = selected
+            .lines()
+            .map(|line| line.split_once('=').unwrap())
+            .map(|(key, value)| (key.into(), json!(value)))
+            .collect::<serde_json::Map<_, _>>();
+        assert_eq!(outputs["full"], "false");
+        let result = gate_command(
+            gate,
+            "merge_group",
+            "queue/demo",
+            &json!(outputs),
+            "skipped",
+            cli,
+        )
+        .current_dir(root)
+        .env("HEAD_SHA", head)
+        .output()
+        .unwrap();
+        assert_eq!(result.status.success(), accepted, "{marker:?}: {result:?}");
+        if !accepted {
+            assert!(
+                String::from_utf8_lossy(&result.stderr).contains("Wrong CI tier"),
+                "{result:?}"
+            );
+        }
+    }
+}
+
+/// Exercise the exact coverage status written by the workflow against the scheduled selector.
+#[test]
+fn main_coverage_receipt_round_trips_from_the_workflow() {
+    let wf = workflow();
+    let step = step_named(&wf["jobs"]["ci-gate"], "Record main coverage").unwrap();
+    let tier = step["env"]["COVERAGE"].as_str().unwrap();
+    assert_eq!(
+        tier,
+        "${{ needs.select.outputs.full == 'true' && 'full' || 'selected' }}"
+    );
+    assert!(step["if"]
+        .as_str()
+        .unwrap()
+        .contains("github.event_name == 'merge_group'"));
+    let script = step["run"].as_str().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let head = "a".repeat(40);
+    let write = |file, value: serde_json::Value| {
+        std::fs::write(root.path().join(file), value.to_string()).unwrap()
+    };
+    write(
+        "runs",
+        json!({"workflow_runs":[{"id":42,"run_attempt":2,"event":"merge_group",
+        "head_sha":head,"repository":{"id":7},"head_repository":{"id":7},
+        "status":"completed","conclusion":"success","path":".github/workflows/tests.yml"}]}),
+    );
+    for (full, coverage) in [(false, "selected"), (true, "full")] {
+        let result = std::process::Command::new("bash")
+            .args([
+                "-ec",
+                &format!("gh() {{ printf '%s\\n' \"$@\"; }}\n{script}"),
+            ])
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("COVERAGE", coverage)
+            .env("GITHUB_REPOSITORY", "fixture/repo")
+            .env("GITHUB_SHA", &head)
+            .env("GITHUB_RUN_ID", "42")
+            .env("GITHUB_RUN_ATTEMPT", "2")
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        let call = String::from_utf8(result.stdout).unwrap();
+        let fields = call
+            .lines()
+            .filter_map(|line| line.split_once('='))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        assert_eq!(
+            call.lines().nth(1),
+            Some(format!("repos/fixture/repo/statuses/{head}").as_str())
+        );
+        assert_eq!(
+            fields["description"],
+            format!("{coverage} run 42 attempt 2")
+        );
+        write(
+            "statuses",
+            json!([{"context":fields["context"],"state":fields["state"],
+            "creator":{"id":41898282},"description":fields["description"]}]),
+        );
+        let args = "ci select --event schedule --head-ref main --statuses statuses --runs runs --repo-id 7 --head";
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_plangraph"))
+            .current_dir(root.path())
+            .env_remove("GITHUB_OUTPUT")
+            .env_remove("PLANGRAPH_CI_APP_ID")
+            .args(args.split_ascii_whitespace())
+            .arg(&head)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        assert_eq!(
+            String::from_utf8(output.stdout)
+                .unwrap()
+                .contains("schedule-idle=true"),
+            full
+        );
     }
 }
 

@@ -491,8 +491,9 @@ jobs:
       - name: Fetch main for a manual dispatch
         if: ${{ github.event_name == 'workflow_dispatch' }}
         run: git fetch origin main:refs/remotes/origin/main
-      - env:
-          CHANGELOG_BASE: ${{ github.event_name == 'workflow_dispatch' && github.ref_name == 'main' && needs.select.outputs.base || github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before || github.event.merge_group.base_sha || github.event_name == 'schedule' && github.sha || '' }}
+      - if: github.event_name != 'schedule'
+        env:
+          CHANGELOG_BASE: ${{ github.event_name == 'workflow_dispatch' && github.ref_name == 'main' && needs.select.outputs.base || github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before || github.event.merge_group.base_sha || '' }}
           DOCS_ONLY_BASE: ${{ needs.select.outputs.docs-only-head != '' && needs.select.outputs.base || '' }}
           PRECHECK_BASE: ${{ github.event.pull_request.base.sha }}
           PRECHECK_HEAD: ${{ github.event.pull_request.head.sha }}
@@ -713,6 +714,11 @@ jobs:
           seconds: 165
           command: |
             if [ "${{ needs.select.outputs.full }}" != "true" ]; then
+              if [ "${GITHUB_EVENT_NAME:-}" = merge_group ]; then
+                # The independent tree guards supply coverage even when there are no affected files.
+                python tools/affected_tests.py --base "$BASE_SHA"
+                exit $?
+              fi
               python tools/affected_tests.py --base "$BASE_SHA" --local --files-only --keep-local-bound > "$RUNNER_TEMP/plan.json"
             else
               echo '{"tests": ["tests"]}' > "$RUNNER_TEMP/plan.json"
@@ -806,7 +812,11 @@ jobs:
               mapfile -t general_files < <(comm -23 \
                 <(git ls-files 'tests/**/test_*.py' 'tests/test_*.py' | grep -vE '^tests/(browser|contract)/' | sort -u) \
                 <(printf '%s\n' "${keeper_files[@]}"))
-              python tools/affected_tests.py --base "$BASE_SHA" --local --files-only --keep-local-bound --skip-postgres --within "${general_files[@]}" --run -n auto --maxfail 10
+              local_flags=()
+              if [ "${GITHUB_EVENT_NAME:-}" != merge_group ]; then
+                local_flags=(--local --files-only --keep-local-bound --skip-postgres)
+              fi
+              python tools/affected_tests.py --base "$BASE_SHA" "${local_flags[@]}" --within "${general_files[@]}" --run -n auto --maxfail 10
             else
               printf -v ignores ' --ignore=%s' "${keeper_files[@]}"
               export PYTEST_ADDOPTS="--ignore=tests/contract$ignores$deselect"
@@ -1140,7 +1150,7 @@ jobs:
               printf '%s\n' tests/test_keeper_*.py tests/test_projector_ddl.py tests/test_worker_claim.py tests/test_claim_parity_dispatch.py tests/test_apply_batch_queue.py tests/test_md_sync_item_skip.py
               grep -lE "keeper_util|door_util|plangraph\.keeper|from plangraph import" tests/test_*.py
             } | sort -u)
-            if [ "${{ needs.select.outputs.full }}" != "true" ]; then
+            if [ "${{ needs.select.outputs.full }}" != "true" ] && [ "${GITHUB_EVENT_NAME:-}" != merge_group ]; then
               PYTEST_SHARD= python tools/affected_tests.py --base "$BASE_SHA" --within tests/contract "${FILES[@]}" --run --collect-only
             else
               PYTEST_SHARD= python -m pytest -q --collect-only tests/contract "${FILES[@]}"
@@ -1190,7 +1200,8 @@ jobs:
               printf '%s\n' tests/test_keeper_*.py tests/test_projector_ddl.py tests/test_worker_claim.py tests/test_claim_parity_dispatch.py tests/test_apply_batch_queue.py tests/test_md_sync_item_skip.py
               grep -lE "keeper_util|door_util|plangraph\.keeper|from plangraph import" tests/test_*.py
             } | sort -u)
-            if [ "${{ needs.select.outputs.full }}" != "true" ]; then
+            # Queue Python tests can reach Rust binaries through setup and subprocesses.
+            if [ "${{ needs.select.outputs.full }}" != "true" ] && [ "${GITHUB_EVENT_NAME:-}" != merge_group ]; then
               python tools/affected_tests.py --base "$BASE_SHA" --within tests/contract "${FILES[@]}" --run -n auto --maxfail 10
               exit $?
             fi
@@ -2022,6 +2033,7 @@ jobs:
           fi
           # Before the comparison base understands queue selection, its rollup must still be full.
           if [[ "$EVENT" == merge_group ]] &&
+            ! git --no-replace-objects grep -q '^// Queue coverage policy version 1\.$' "$BASE_SHA" -- rust/plangraph-cli/src/ci_select/selection.rs &&
             ! git cat-file -e "$BASE_SHA:capabilities.d/CI-MERGE-GROUP-WITHIN-25-MIN-1.toml" 2>/dev/null &&
             [[ "$SELECT_FULL" != true || -n "$SELECT_AFFECTED$SELECT_TESTED$SELECT_DUPLICATE$SELECT_RUST_PACKAGES" ]]; then
             printf 'Wrong CI tier for %s: full=%s affected=%s tested=%s duplicate=%s rust-packages=%s\n' \

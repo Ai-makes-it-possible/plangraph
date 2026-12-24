@@ -26,6 +26,20 @@ fn run_gate(
     archive: &str,
     policy: &str,
 ) -> std::process::Output {
+    gate_command(gate, event, head_ref, outputs, archive, policy)
+        .output()
+        .unwrap()
+}
+
+/// Configure the real Gate step, including the base-free Cargo route on schedule.
+fn gate_command(
+    gate: &Value,
+    event: &str,
+    head_ref: &str,
+    outputs: &Value,
+    archive: &str,
+    policy: &str,
+) -> Command {
     let mut outputs = outputs.clone();
     if outputs["base"].is_null() {
         outputs["base"] = json!("base");
@@ -46,19 +60,38 @@ fn run_gate(
         needs[job] = json!({"result": "success"});
     }
     needs["rust-test"] = json!({"result": archive});
+    let run = gate["run"].as_str().unwrap();
+    let run = if event == "schedule" {
+        format!(
+            "cargo() {{ while [[ $1 != -- ]]; do shift; done; shift; \"$POLICY\" \"$@\"; }}\n{run}"
+        )
+    } else {
+        run.to_owned()
+    };
     let mut command = Command::new("bash");
     command
-        .args(["-c", gate["run"].as_str().unwrap()])
+        .args(["-c", &run])
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
-        .env("CI_BASE_POLICY", policy)
+        .env("POLICY", policy)
+        .env(
+            "CI_BASE_POLICY",
+            if event == "schedule" { "" } else { policy },
+        )
         .env("EVENT", event)
         .env("PR_BASE_REF", "main")
         .env("PR_HEAD_REF", head_ref)
         .env("PR_LABELS", "[]")
-        .env("BASE_SHA", "base")
+        .env(
+            "BASE_SHA",
+            if event == "schedule" {
+                ""
+            } else {
+                outputs["base"].as_str().unwrap()
+            },
+        )
         .env("SELECT_BASE", outputs["base"].as_str().unwrap())
-        .env("HEAD_SHA", "head")
+        .env("HEAD_SHA", if event == "schedule" { "" } else { "head" })
         .env(
             "SELECT_TREE_GUARD_MODE",
             outputs["tree-guard-mode"].as_str().unwrap(),
@@ -68,7 +101,7 @@ fn run_gate(
     for (output, variable) in TIER_OUTPUTS {
         command.env(variable, outputs[output].as_str().unwrap_or(""));
     }
-    command.output().unwrap()
+    command
 }
 
 /// A new full run trusts only a terminal result from the recorded current attempt.
