@@ -11,30 +11,6 @@ from plangraph.planner.routing import USABLE_FRACTION_PCT, plan_spawn
 pytestmark = pytest.mark.usefixtures("fixed_catalog_rows")
 
 
-def assert_review_seat_safety(estimate):
-    """Check the diff/no-diff seats and writer-family fence under the shipped policy."""
-    from plangraph.planner.route_policy import DEFAULT_POLICY_PATH, load_route_policy
-    for diff in ({"diff_ref": {"repo": "/repo", "base": "HEAD~1", "head": "HEAD"}}, {}):
-        review = plan_spawn({"estimate_tokens": estimate, **diff}, role="review",
-                            writer_families=("gpt",), policy=load_route_policy(DEFAULT_POLICY_PATH), catalog_rows=())
-        assert len({leg.family for leg in review.review_seats}) == 2
-        assert all(leg.family != "gpt" for leg in review.review_seats)
-        # D-6652 starts with the two required OpenCode seats, then Hydrogen. Mimo Pro is parked for tool denial, and every
-        # seat must fit its own request limit and contribute a distinct family.
-        limit = {leg.id: leg.max_request_tokens for leg in DEFAULT_LEGS}
-        fits = lambda leg_id: estimate * 100 <= USABLE_FRACTION_PCT * limit[leg_id]
-        order = [("opencode-go-muse-ember", "muse"), ("opencode-go-subq-savant", "subq"),
-                 ("opencode-go-deepseek-v4-flash", "deepseek"),
-                 ("agy-gemini-4-hydrogen-high", "gemini"), ("opencode-deepseek-v4.1-flash-free", "deepseek")]
-        expected, families = [], set()
-        for leg_id, family in order:
-            if fits(leg_id) and family not in families and len(expected) < 2:
-                expected.append(leg_id)
-                families.add(family)
-        assert [leg.id for leg in review.review_seats] == expected
-
-
-
 def test_review_same_family_table_order():
     base = next(l for l in DEFAULT_LEGS if l.id == "mimo-v2.6-flash")
     legs = (replace(base, id="first", roles=("review",)),
@@ -105,11 +81,6 @@ def test_each_role_falls_through_failed_and_limited():
             plan = plan_spawn({"estimate_tokens": 1000}, role=role, legs=legs,
                               policy=RoutePolicy(), leg_reader=reader, writer_families=("gpt",))
             assert [leg.id for leg in plan.legs] == ["second"]
-
-
-@pytest.mark.parametrize("estimate", [100000, 110000, 110001, 300000])
-def test_review_seats_follow_each_legs_request_limit(estimate):
-    assert_review_seat_safety(estimate)
 
 
 def test_spawn_uses_declared_request_bound_for_a_1m_leg():

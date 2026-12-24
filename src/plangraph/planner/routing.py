@@ -645,7 +645,7 @@ def plan_spawn(card, *, role, writer_families=(), exclude_families=(), leg_reade
         if leg.id in blocked and (status.get("evidence") or {}).get("kind") == "auth_refused":
             state_reason = "auth_refused"
         reason = policy.skip_reason(leg, role) or state_reason or credential_skip_reason(leg)
-        if not reason and primary_available and leg.claude_family:
+        if not reason and role != "review" and primary_available and leg.claude_family:
             reason = "claude_requires_gpt_and_hydrogen_limits"
         if reason == 'limited' and leg.harness == 'agy':
             reason = agy_limit_reason(leg_key(leg), states[leg.id]) or reason

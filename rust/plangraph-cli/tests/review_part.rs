@@ -223,6 +223,12 @@ fn paired_item_review_refuses_family_reuse() {
 /// Check which ordinary planner pairs satisfy the required GO chain.
 #[test]
 fn item_review_plans_pass_go_or_refuse_for_all_writer_combinations() {
+    const CHAIN: [&str; 4] = [
+        "claude-sonnet-5-5-high",
+        "opencode-go-muse-ember",
+        "opencode-go-subq-savant",
+        "opencode-go-deepseek-v4-flash",
+    ];
     let head = "a".repeat(40);
     let args = parse_args(&[
         "--head".into(),
@@ -345,7 +351,7 @@ print(json.dumps(results))
         if picks.is_empty() {
             continue;
         }
-        let without_muse = picks == ["opencode-go-subq-savant", "opencode-go-deepseek-v4-flash"];
+        let without_muse = picks == ["claude-sonnet-5-5-high", "opencode-go-deepseek-v4-flash"];
         picked_controls[0] |= without_muse
             && case["unavailable"]
                 .as_array()
@@ -380,25 +386,21 @@ print(json.dumps(results))
                 .args(["router", "go-row", "go.json"])
                 .output()
                 .unwrap();
-            match picks.as_slice() {
-                ["opencode-go-muse-ember", "opencode-go-subq-savant" | "opencode-go-deepseek-v4-flash"]
-                | ["opencode-go-subq-savant", "opencode-go-deepseek-v4-flash"] => {
-                    assert!(go.status.success(), "{case}: {go:?}");
-                    let row = String::from_utf8(go.stdout).unwrap();
-                    for leg in &picks {
-                        assert!(row.contains(&format!(" leg {leg} reviewer ")), "{row}");
-                    }
+            if picks.iter().all(|leg| CHAIN.contains(leg)) {
+                assert!(go.status.success(), "{case}: {go:?}");
+                let row = String::from_utf8(go.stdout).unwrap();
+                for leg in &picks {
+                    assert!(row.contains(&format!(" leg {leg} reviewer ")), "{row}");
                 }
-                _ => {
-                    assert!(!go.status.success(), "{case}: {go:?}");
-                    let diagnostic = String::from_utf8(go.stderr).unwrap();
-                    assert!(
-                        diagnostic.contains(&format!(
-                            "part {writer}: required review seat missing from the chain"
-                        )),
-                        "{case}: {diagnostic}"
-                    );
-                }
+            } else {
+                assert!(!go.status.success(), "{case}: {go:?}");
+                let diagnostic = String::from_utf8(go.stderr).unwrap();
+                assert!(
+                    diagnostic.contains(&format!(
+                        "part {writer}: required review seat missing from the chain"
+                    )),
+                    "{case}: {diagnostic}"
+                );
             }
         }
     }

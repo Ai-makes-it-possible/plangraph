@@ -1,7 +1,9 @@
 //! The fallback review pair uses the ordered required-review chain and returns one seat group.
 use crate::errors::{RefusalKind, ToolError};
 use crate::placement::Args;
-use pg_worker_core::review_split::{REQUIRED_LEGS, REQUIRED_SEATS};
+#[cfg(test)]
+use pg_worker_core::review_split::REQUIRED_LEGS;
+use pg_worker_core::review_split::{chain_seat_legs, REQUIRED_SEATS};
 use pg_worker_core::run::supervisor::Supervisor;
 use serde_json::{json, Value};
 use std::{
@@ -109,26 +111,13 @@ fn refused(message: String) -> ToolError {
 
 /// Project the chain onto the admitted route before reserving any seats.
 pub(crate) fn seat_plans(open_route: &Value) -> Result<Vec<Value>, ToolError> {
-    let legs = open_route["legs"].as_array().map_or(&[][..], Vec::as_slice);
-    let plans: Vec<_> = REQUIRED_LEGS
-        .iter()
-        .filter_map(|seat| {
-            let mut leg = legs
-                .iter()
-                .find(|leg| {
-                    leg["id"] == seat.id
-                        && leg["family"]
-                            .as_str()
-                            .is_some_and(|family| seat.matches_family(family))
-                })?
-                .clone();
-            if let Some(effort) = seat.effort {
-                leg["effort"] = json!(effort);
-            }
+    let plans: Vec<_> = chain_seat_legs(open_route)
+        .into_iter()
+        .map(|leg| {
             let mut plan = open_route.clone();
             plan["first_leg"] = leg.clone();
             plan["legs"] = json!([leg]);
-            Some(plan)
+            plan
         })
         .collect();
     if plans.len() < REQUIRED_SEATS {

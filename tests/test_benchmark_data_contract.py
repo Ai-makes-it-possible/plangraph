@@ -212,13 +212,11 @@ def _assert_contract(rows, models, legs, pending=()):
     # D-5966 / D-6310: new review/implement registrations have no measured benchmark scores.
     operator_admitted |= {('missing_row', subject, effort) for subject, effort in (
         ('leg:agy-gemini-4-neon-medium@agy/gemini-4-neon-medium', 'medium'),
-        ('leg:gpt-6.2-sol-medium@codex/gpt-6.2-sol-medium', 'medium'),   # D-6481 rule 3.61 native Codex review leg
         ('leg:gpt-6.2-astra-high@codex/gpt-6.2-astra-high', 'high'),     # explicit native review pin only
         ('leg:agy-gemini-4-argon-low@agy/gemini-4-argon-low', 'low'),
         ('leg:agy-gemini-4-argon-medium@agy/gemini-4-argon-medium', 'medium'),
         ('leg:console-deepseek-flash@console-deepseek/deepseek-flash', None),
         ('leg:opencode-go-beam-free@opencode-go/beam-free', None),
-        ('leg:claude-sonnet-5-5-high@claude/claude-sonnet-5-5-high', 'high'),
         ('leg:claude-sonnet-5-5-xhigh@claude/claude-sonnet-5-5-xhigh', 'xhigh'),   # D-6652 hard-card writer
         ('catalog:opencode/deepseek-v4.1-flash-free', None),
         ('catalog:opencode-go/glm-5.3-flash', None),
@@ -228,6 +226,7 @@ def _assert_contract(rows, models, legs, pending=()):
         ('leg:cx-gpt-6.2-astra@omniroute/cx-gpt-6.2-astra', None),
         ('leg:cx-gpt-6.2-sol@omniroute/cx-gpt-6.2-sol', None),
         *((f'leg:cx-gpt-6.2-sol-{e}@omniroute/cx-gpt-6.2-sol-{e}', e) for e in CX_EFFORTS))}
+    operator_admitted |= {('missing_row', f'leg:{seat}', 'high') for seat in ('gpt-6.2-sol-medium@codex/gpt-6.2-sol-high', 'claude-sonnet-5-5-high@claude/claude-sonnet-5-6')}  # D-7461 names
     # D-6054: corrected gateway identity remains explicitly unmeasured.
     # Retire its obsolete pending entry without rebaselining the frozen ceiling.
     operator_admitted.add(('missing_row',

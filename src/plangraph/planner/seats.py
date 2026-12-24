@@ -39,14 +39,6 @@ def required_review_pair(legs, skipped, writers):
     return ordered, seats, coverage
 
 
-def muse_seat(legs):
-    """The Muse seat of a review path (go leg, Meta leg as fallback), or none when no Muse leg is routed (D-7192)."""
-    from .legs import REVIEW_MUSE, REVIEW_SEAT_SUBSTITUTES
-
-    by_id = {leg.id: leg for leg in legs}
-    return tuple(by_id[i] for i in (REVIEW_MUSE, *REVIEW_SEAT_SUBSTITUTES[REVIEW_MUSE]) if i in by_id)[:1]
-
-
 def uses_smart_review(card, writers, *, protected):
     """Keep the other GPT-head policy and the protected review paths in force."""
     return (not protected and not card.get("witness_required")
@@ -54,29 +46,8 @@ def uses_smart_review(card, writers, *, protected):
 
 
 def pick_native_review_seats(ordered, writers, *, high, smart_first):
-    """Select the (f10) smart seat or pair after route admission has fenced the writers."""
-    from .legs import CLAUDE_FALLBACKS, REVIEW_HYDROGEN
-
-    if smart_first:
-        by_id = {leg.id: leg for leg in ordered}
-        primary = (REVIEW_HYDROGEN if "anthropic" in writers
-                   else next((i for i in CLAUDE_FALLBACKS if i in by_id), CLAUDE_FALLBACKS[0]))
-        smart = tuple(by_id[i] for i in dict.fromkeys((primary, *smart_review_legs())) if i in by_id)
-        pair = complete_weak_review_pair(ordered)
-        selected = (smart[:1] + muse_seat(ordered) if smart else ()) if primary in by_id or not pair else pair
-        if selected:
-            order = tuple(dict.fromkeys(leg.id for leg in (*selected, *smart, *ordered)))
-            coverage = tuple({"leg": leg.id, "covers": sorted(writers)} for leg in selected)
-            return [by_id[i] for i in order], list(selected), coverage, (), (
-                "smart_review_weak_pair" if selected == pair
-                else "smart_review_seat" if len(selected) == 1 else "smart_review_muse_seat")
-
-    seats, coverage, open_parts = pick_seats(ordered, writers, high=high)
-    required = {leg.id for leg in complete_weak_review_pair(ordered)}
-    missing = [leg for leg in ordered if leg.id in required and leg not in seats
-               and seat_family(leg.family) not in {seat_family(s.family) for s in seats}]
-    return ordered, [*seats, *missing], (*coverage, *(
-        {"leg": leg.id, "covers": sorted(writers - {seat_family(leg.family)})} for leg in missing)), open_parts, None
+    order = sorted(ordered, key=lambda leg: high and seat_family(leg.family) == "anthropic")  # D-7461: one seat
+    return order, order[:1], tuple({"leg": leg.id, "covers": sorted(writers)} for leg in order[:1]), sorted(writers) if high and order and seat_family(order[0].family) == "anthropic" else [], "smart_review_seat"
 
 def _valid_diff_path(path):
     """Repo-relative diff pathspec with no option injection or traversal."""

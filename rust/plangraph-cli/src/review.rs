@@ -5,7 +5,8 @@ use crate::review_git::{
     measure_diff_files, review_python, with_review_range, writer_groups, ResolvedRange, WriterGroup,
 };
 use pg_worker_core::review_split::{
-    group_banner, plan_groups_from_measured, SeatVerdict, TestGaming,
+    chain_seat_legs, group_banner, plan_groups_from_measured, SeatVerdict, TestGaming,
+    REQUIRED_SEATS,
 };
 use serde_json::{json, Value};
 use std::fs;
@@ -280,6 +281,73 @@ fn family_exclusions(writers: &[String], additional: &[String]) -> Vec<String> {
     exclusions
 }
 
+/// Ask the live supervisor for the review route, else the spawner CLI; say which one answered.
+fn review_route(
+    source_root: &Path,
+    state_dir: Option<&Path>,
+    card: &Value,
+    families: &[String],
+    work: &Path,
+) -> Result<(Value, bool), String> {
+    let route_card_path = work.join("route-card.json");
+    fs::write(
+        &route_card_path,
+        serde_json::to_string_pretty(card).map_err(|e| format!("serialize card: {e}"))?,
+    )
+    .map_err(|e| format!("write route card: {e}"))?;
+
+    let supervisor_route = if std::env::var_os("PLANGRAPH_SPAWNER_CMD").is_none()
+        && pg_worker_core::muse::executable().is_some()
+        && pg_worker_core::env_check::has_cli("pg-spawnd")
+    {
+        pg_worker_core::review_split::supervisor_review_route(card, families).unwrap_or_else(
+            |error| {
+                eprintln!("review: supervisor route unavailable: {error}");
+                None
+            },
+        )
+    } else {
+        None
+    };
+    Ok(match supervisor_route {
+        Some(route) => (route, true),
+        None => (
+            run_route(source_root, state_dir, &route_card_path, families)?,
+            false,
+        ),
+    })
+}
+
+/// Name the seats a live split dispatch starts first; its object preview routes nothing.
+fn name_split_seats(
+    group: &mut Value,
+    source_root: &Path,
+    state_dir: Option<&Path>,
+    mut card: Value,
+    exclusions: &[String],
+) {
+    card["review_parts"] = json!(true);
+    let routed = tempfile::tempdir()
+        .map_err(|e| format!("tempdir failed: {e}"))
+        .and_then(|work| review_route(source_root, state_dir, &card, exclusions, work.path()));
+    let mut route = match routed {
+        Ok((route, _)) => route,
+        Err(error) => {
+            group["seat_refusal"] = json!(error);
+            return;
+        }
+    };
+    if let Some(legs) = route["legs"].as_array_mut() {
+        legs.retain(|leg| leg["tool_mode"] == "tools");
+    }
+    let mut seats = chain_seat_legs(&route);
+    seats.truncate(REQUIRED_SEATS);
+    if seats.len() < REQUIRED_SEATS {
+        group["seat_refusal"] = json!("verdict=MISSING second family");
+    }
+    group["seats"] = json!(seats);
+}
+
 /// One review pass: route and spawn seats outside the writer and caller exclusions.
 /// `group` names the commits this pass covers when the range has several writer families.
 fn review_group(
@@ -303,31 +371,8 @@ fn review_group(
     if args.seats {
         base_card["required_review_pair"] = json!(true);
     }
-    let route_card_path = work.join("route-card.json");
-    fs::write(
-        &route_card_path,
-        serde_json::to_string_pretty(&base_card).map_err(|e| format!("serialize card: {e}"))?,
-    )
-    .map_err(|e| format!("write route card: {e}"))?;
-
-    let supervisor_route = if std::env::var_os("PLANGRAPH_SPAWNER_CMD").is_none()
-        && pg_worker_core::muse::executable().is_some()
-        && pg_worker_core::env_check::has_cli("pg-spawnd")
-    {
-        pg_worker_core::review_split::supervisor_review_route(&base_card, families).unwrap_or_else(
-            |error| {
-                eprintln!("review: supervisor route unavailable: {error}");
-                None
-            },
-        )
-    } else {
-        None
-    };
-    let supervisor_selected = supervisor_route.is_some();
-    let route_json = match supervisor_route {
-        Some(route) => route,
-        None => run_route(&resolved.source_root, state_dir, &route_card_path, families)?,
-    };
+    let (route_json, supervisor_selected) =
+        review_route(&resolved.source_root, state_dir, &base_card, families, work)?;
     let first_leg = route_json
         .get("first_leg")
         .filter(|v| !v.is_null())
@@ -527,14 +572,19 @@ fn execute_range(
         );
         let exclusions = family_exclusions(&families, &args.excluded_families);
         reserve()?;
-        let group = pg_worker_core::review_split::dispatch_review_parts(
+        let mut group = pg_worker_core::review_split::dispatch_review_parts(
             &resolved.repo_root,
-            card,
+            card.clone(),
             &prompt,
             &exclusions,
             args.wait_s,
             args.dry_run,
         )?;
+        if args.dry_run && args.seats {
+            let state = resolve_state_dir(args.state.as_deref());
+            let state = state.as_deref();
+            name_split_seats(&mut group, &resolved.source_root, state, card, &exclusions);
+        }
         return crate::review_join::write_approval(args, resolved, &families, &group);
     }
 

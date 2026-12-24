@@ -168,13 +168,13 @@ pub fn add_integration_parts(
     let mut fallback = false;
     let mut edges = BTreeSet::new();
     let mut unresolved = BTreeSet::new();
-    for (symbol, definitions) in targets {
+    for (symbol, definitions) in &targets {
         let references = (!fallback)
-            .then(|| indexed(repo, head, &symbol, deadline))
+            .then(|| indexed(repo, head, symbol, deadline))
             .flatten()
             .unwrap_or_else(|| {
                 fallback = true;
-                text_references(repo, head, &symbol, deadline)
+                text_references(repo, head, symbol, deadline)
             });
         if fallback && references.is_empty() {
             unresolved.extend(definitions.iter().cloned());
@@ -188,7 +188,7 @@ pub fn add_integration_parts(
             if definitions.contains(&caller) {
                 continue;
             }
-            for definition in &definitions {
+            for definition in definitions {
                 if !parts
                     .iter()
                     .any(|part| part.paths.contains(definition) && part.paths.contains(&caller))
@@ -248,6 +248,13 @@ pub fn add_integration_parts(
                     digest(&serde_json::to_vec(&bindings).expect("dependency bindings serialize"));
             }
         }
+    }
+    // A contract with very many readers would cost more scopes than its contracts do.
+    let changed: BTreeSet<_> = targets.values().flatten().collect();
+    if scope.is_none() && edges.len().div_ceil(INTEGRATION_EDGE_LIMIT) > changed.len().div_ceil(12)
+    {
+        add_contract_scopes(plan, targets, criteria);
+        return;
     }
     let mut scopes = Vec::new();
     let chunks = edges.chunks(INTEGRATION_EDGE_LIMIT);

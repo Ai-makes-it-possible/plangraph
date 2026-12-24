@@ -74,7 +74,7 @@ Hydrogen reviews use a private AGY home seeded with account state so the CLI ski
 The command passes session-only settings with a permission allow list (`command(*)` and the
 read tools): headless agy denies a tool without an allow rule and then answers nothing, so a
 reviewer that runs `git diff` or the tests needs the command rule. The Claude
-subscription fallback uses `claude-sonnet-5-5` with `--effort high` and restricted
+subscription seat uses `claude-sonnet-5-6` with `--effort high` and restricted
 review tools.
 
 CLI spawner reviews may record PASS only when the rendered review names a

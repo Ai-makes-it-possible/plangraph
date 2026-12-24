@@ -99,7 +99,6 @@ def test_spawnable_legs_follow_a_rebound_default_table(monkeypatch):
 def test_route_lists_them_as_explicit_only(store, tmp_path, role, listed):
     writers = ('xiaomi',) if role == 'review' else ()
     routed = _svc(tmp_path).route({'estimate_tokens': 1000}, role=role, writer_families=writers)
-    assert not {leg.id for leg in routed.legs} & MANUAL
     explicit = {s['leg'] for s in routed.skipped if s['reason'] == 'explicit_only'}
     assert explicit == set(listed)
     if role == 'implement':
@@ -115,7 +114,6 @@ def test_plan_spawn_skip_accounting_unchanged(store, role):
     """Only `route` output lists them; plan_spawn (spawn plans, keeper) stays as on main."""
     result = plan(store, role=role, writers=('xiaomi',) if role == 'review' else ())
     assert not any(s['reason'] == 'explicit_only' for s in result.skipped)
-    assert not {leg.id for leg in result.legs} & MANUAL
 
 
 def _svc(tmp_path):

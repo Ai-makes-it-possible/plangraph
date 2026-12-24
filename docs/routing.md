@@ -349,8 +349,8 @@ Missing models and inactive or unreachable providers keep their own skip reasons
 and cannot satisfy the quota fallback.
 D-6952 pools the Antigravity Argon and Hydrogen quota across effort variants.
 Neon, Antigravity Sonnet, and Antigravity Opus each have a separate quota pool.
-D-7209 makes Claude a fallback for implementation, research, review, and orchestration.
-While GPT Sol or Gemini Hydrogen is available, the default route skips Claude.
+D-7209 makes Claude a fallback for implementation, research and orchestration.
+While GPT Sol or Gemini Hydrogen is available, those routes skip Claude.
 When both are unavailable, Antigravity Sonnet and Opus precede the direct Claude
 subscription. For hard implementation cards, the direct subscription tries
 Sonnet xhigh before Sonnet high. A booked Codex quota remains visible as
@@ -358,13 +358,23 @@ Sonnet xhigh before Sonnet high. A booked Codex quota remains visible as
 writer family regardless of the serving subscription. `opencode-go-subq-savant`
 (`opencode-go/subq-savant-1.4-free`, family `subq`, 4,194,304-token window, `benchmark_optional=True`)
 routes `research` and `review` only (never `implement` or `REVIEW_REQUIRED`); cards whose
-estimate exceeds the `1m` window class prefer it first while smaller cards do not. Rule 3.66(f10), D-6738 and D-6787,
-route ordinary Claude heads to Hydrogen-high and use eligible smart legs for other heads.
-When the preferred smart seat is limited or its native admission slots are full, the
-two weak seats launch as a group. A smart run with no verdict tries eligible smart
-alternates first. The protected credential, train, and separate GPT-head policies keep their own routes.
-For an exact GPT-head diff, Hydrogen-high and MiMo Pro (bounded repository tools)
-precede eligible Claude fallbacks.
+estimate exceeds the `1m` window class prefer it first while smaller cards do not.
+
+### One review seat by writer family (D-7461)
+
+A review seats one reviewer from a family outside every writer family of the head.
+Claude Sonnet 5.6 at high effort in the Claude harness leads. When a writer of the head
+is Claude, `gpt-6.2-sol` at high effort in Codex leads. The leg ids stay
+`claude-sonnet-5-5-high` and `gpt-6.2-sol-medium`. The other admitted legs follow in
+their earlier order, SubQ comes last and Kimi serves no review. The D-7209 Claude lock
+does not apply to review. A card with risk `high` or `critical` or with risk tags keeps
+its seat outside the Anthropic family, with the Claude legs as later fallbacks.
+
+A card with `required_review_pair` seats two families. `plangraph review --seats` and the
+review of a native writer run set that field. When the seat's admission slots are full,
+the two weak seats launch as a group. A run with no verdict tries the smart alternates
+first. A leg with health alerts moves behind the healthy seat and smart legs.
+
 A review route that cannot seat its families refuses before any run is queued, base admission or context pack, with `two distinct review families unavailable: seated <families>; missing <family> (<leg>: <skip reason>), ...` (`planner.seats.plan_refusal_reason`).
 An ordinary required review pair takes the first two distinct canonical families
 from the admitted route, outside the writer and caller exclusions. A shortage
@@ -380,7 +390,7 @@ checkout and records the served model as Anthropic.
 `plangraph router go-row` accepts a part only with two seats that each ACCEPT its head with a
 `FILES READ` line naming files, and the keeper reads a required-seat record without
 `FILES READ` as no seat.
-GPT implement and review routes default to medium effort (D-6397). On gateway legs, elevated
+GPT implement routes default to medium effort (D-6397); the GPT review seat runs high (D-7461). On gateway legs, elevated
 effort requires matching `card.effort` and an operator `card.effort_decision`
 of the form `D-<number>`. Native Codex writer sessions pass
 `model_reasoning_effort=high` by default (D-7223).
@@ -396,9 +406,8 @@ invalid limit refuses that leg. Launch preparation checks the provider file agai
 passes the bound to the daemon for diff assembly and final prompt admission.
 Sol and Astra declare 1,000,000 tokens, including effort variants and native sessions.
 Smaller spawn routes use 55% of declared leg context. Legs without a bound and keeper budgets use the 55% class share.
-After the required OpenCode seats, the standard review order prefers
-`agy-gemini-4-hydrogen-high` and then `gpt-6.2-sol-medium` in Codex. The Mimo and OpenCode legs remain
-available in their configured order, and the Argon review legs stay last. Neon medium is on operator cost hold (D-6957). Repository-required reviews admit OpenCode Go DeepSeek and GLM tools legs, which get checkout reads and scoped test commands.
+After the two D-7461 legs, the review order lists the OpenCode Muse and DeepSeek seats,
+`agy-gemini-4-hydrogen-high` and the other configured legs, with the Argon review legs late. Neon medium is on operator cost hold (D-6957). Repository-required reviews admit OpenCode Go DeepSeek and GLM tools legs, which get checkout reads and scoped test commands.
 A missing verdict or a diff-only acceptance cannot complete a repository review. The reviewer's family differs from the writer's (a gpt writer skips the gpt leg, a gemini writer skips argon).
 `opencode-flint-40b-free`, `opencode-big-pickle`, and `opencode-go-beam-free` are restricted
 to low-risk job routes (`low_risk_only` otherwise, never HIGH reviews). `opencode/glm-5.3-flash-free`
@@ -478,6 +487,8 @@ families in order. Split review fills each uncovered scope, including integratio
 with two distinct eligible families. Candidate admission still supplies the
 available legs and enforces the writer-family and host fences. The order lives in
 `rust/worker-core/src/review_part_acceptance.rs::REQUIRED_LEGS`.
+An integration plan also assigns groups of changed contracts to seats when a contract
+has so many readers that edge scopes would outnumber those groups.
 Selected and fallback review dispatch share the same host and queue refusal
 checks when advancing to another leg.
 

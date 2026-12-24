@@ -4,11 +4,12 @@ pub(crate) fn tests_line(text: &str) -> Option<&str> {
 }
 
 pub(crate) fn required(leg: &serde_json::Value) -> bool {
-    use crate::cli_review::{eligible, SONNET_HIGH_MODEL};
+    use crate::cli_review::{eligible, DIRECT_SONNET_MODEL, SONNET_HIGH_MODEL};
     matches!(
         leg["id"].as_str(),
         Some(SONNET_HIGH_MODEL | "agy-claude-sonnet-5-5-high")
-    ) || (leg["model"] == SONNET_HIGH_MODEL && eligible(leg))
+    ) || ((leg["model"] == SONNET_HIGH_MODEL || leg["model"] == DIRECT_SONNET_MODEL)
+        && eligible(leg))
 }
 
 fn test_report(text: &str) -> Option<(std::ops::Range<usize>, &str)> {
@@ -116,6 +117,9 @@ mod tests {
                 "{harness}"
             );
         }
+        assert!(required(
+            &json!({"harness":"claude","model":"claude-sonnet-5-6"})
+        ));
         assert!(!required(
             &json!({"harness":"agy","model":"gemini-4-hydrogen-high"})
         ));

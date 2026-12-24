@@ -85,24 +85,24 @@ print(json.dumps({
 }))
 "#,
     );
-    let seats = json!(["opencode-go-muse-ember", "opencode-go-subq-savant"]);
-    for stage in ["hydrogen", "both", "pair"] {
-        assert_eq!(output[stage]["seats"], seats, "{stage}");
+    let one = json!(["claude-sonnet-5-5-high"]);
+    let two = json!(["claude-sonnet-5-5-high", "opencode-go-muse-ember"]);
+    for (stage, seats) in [("hydrogen", &one), ("both", &one), ("pair", &two)] {
+        assert_eq!(&output[stage]["seats"], seats, "{stage}");
         assert!(output[stage]["error"].is_null(), "{stage}");
+        assert_eq!(
+            output[stage]["claude"],
+            json!([
+                "claude-sonnet-5-5-high",
+                "agy-claude-sonnet-5-5-high",
+                "agy-claude-opus-5-5-high"
+            ]),
+            "{stage}"
+        );
     }
-    assert_eq!(output["hydrogen"]["claude"], json!([]));
-    assert_eq!(
-        output["both"]["claude"],
-        json!([
-            "agy-claude-sonnet-5-5-high",
-            "agy-claude-opus-5-5-high",
-            "claude-sonnet-5-5-high"
-        ])
-    );
-    assert_eq!(output["pair"]["claude"], output["both"]["claude"]);
     assert_eq!(
         output["required_out"]["seats"],
-        json!(["agy-gemini-4-hydrogen-high", "mimo-v2.6-pro"])
+        json!(["claude-sonnet-5-5-high", "agy-gemini-4-hydrogen-high"])
     );
     assert!(output["required_out"]["error"].is_null());
 }

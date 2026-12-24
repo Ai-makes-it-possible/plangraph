@@ -22,7 +22,7 @@ pub(crate) use pg_worker_core::review_completion::cleanup_owner_can_finish;
 
 #[path = "review_route.rs"]
 mod route;
-pub(crate) use route::{eligible, kind, select, NO_LEG, SONNET_HIGH_MODEL};
+pub(crate) use route::{eligible, kind, select, DIRECT_SONNET_MODEL, NO_LEG, SONNET_HIGH_MODEL};
 pub(crate) fn cwd(
     args: &Args,
     fallback: std::path::PathBuf,
@@ -309,7 +309,7 @@ pub(crate) fn finish(record: &mut RunRecord, status: Status, leg: &Value, card: 
             return;
         }
         let model = models.into_iter().next().unwrap();
-        if !model.starts_with("claude-sonnet-5-5") {
+        if !model.starts_with("claude-sonnet-5-5") && model != DIRECT_SONNET_MODEL {
             return;
         }
         Some(model)

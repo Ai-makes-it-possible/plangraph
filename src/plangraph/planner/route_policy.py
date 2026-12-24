@@ -214,7 +214,7 @@ def codex_leg_effort(leg, card):
     """Apply the card's effort to a gateway GPT leg, or refuse unapproved escalation."""
     from plangraph.planner.legs import CX_EFFORTS
     from plangraph.routing_errors import SpawnRefused
-    if not leg.model.startswith('omniroute/cx-gpt-'):
+    if leg.id == 'gpt-6.2-sol-medium' or not leg.model.startswith('omniroute/cx-gpt-'):  # D-7461: review runs high
         return leg
     suffix = leg.model.rsplit('-', 1)[-1]
     pinned = suffix if suffix in CX_EFFORTS else None

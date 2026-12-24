@@ -8,6 +8,8 @@ use serde_json::{json, Value};
 
 const NEON_MEDIUM: &str = "gemini-4-neon-medium";
 pub(crate) const SONNET_HIGH_MODEL: &str = "claude-sonnet-5-5-high";
+/// The model of the direct Claude seat; its seat id keeps the older name.
+pub(crate) const DIRECT_SONNET_MODEL: &str = "claude-sonnet-5-6";
 
 /// Read a native CLI review harness selector from the requested leg.
 pub(crate) fn kind(args: &Args) -> Option<&str> {
@@ -22,6 +24,7 @@ pub(crate) fn eligible(leg: &Value) -> bool {
         (leg["harness"].as_str(), leg["model"].as_str()),
         (Some("agy"), Some("gemini-4-hydrogen-high" | NEON_MEDIUM))
             | (Some("agy" | "claude"), Some(SONNET_HIGH_MODEL))
+            | (Some("claude"), Some(DIRECT_SONNET_MODEL))
     )
 }
 

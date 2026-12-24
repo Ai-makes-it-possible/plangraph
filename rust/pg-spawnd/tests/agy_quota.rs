@@ -34,7 +34,7 @@ store.record_harness_limit('agy/gemini-4-argon-medium',
 argon = route()
 store.record_harness_limit('agy/gemini-4-hydrogen-medium',
     'RESOURCE_EXHAUSTED (code 429): Per-model quota reached. Resets in 10h40m26s.', 'fixture')
-store.record_harness_limit('claude-sonnet-5-5-high',
+store.record_harness_limit('claude-sonnet-5-6',
     'Individual quota reached. Resets in 1h.', 'fixture')
 store.record_harness_limit('agy/claude-sonnet-5-5-high',
     'Per-model quota reached. Resets in 1h.', 'fixture')
@@ -66,23 +66,23 @@ print(json.dumps(dict(snapshot=snapshot, legacy=legacy_state, gemini_only=gemini
             .map(|leg| leg["model"].as_str().unwrap())
             .collect()
     };
-    // D-6652 / D-7190 / D-7192: the two required OpenCode seats (Muse, SubQ) lead, so a Hydrogen or Argon limit never changes the first leg.
+    // D-7461: a GPT-written head gets the native Sonnet first, so a Hydrogen or Argon limit never changes the first leg.
     for stage in ["initial", "hydrogen", "argon"] {
-        assert_eq!(
-            result[stage]["first_leg"]["model"],
-            "opencode-go/muse-ember-1.1-free"
-        );
+        assert_eq!(result[stage]["first_leg"]["model"], "claude-sonnet-5-6");
     }
     let initial = models_of("initial");
     assert_eq!(
         initial,
         [
+            "claude-sonnet-5-6",
             "opencode-go/muse-ember-1.1-free",
-            "opencode-go/subq-savant-1.4-free",
             "opencode-go/deepseek-v4.1-flash",
             "gemini-4-hydrogen-high",
             "mimo/mimo-v2.6-pro", // the MiMo Pro review leg with read-only tools
             "opencode/deepseek-v4.1-flash-free",
+            "claude-sonnet-5-5-high",
+            "claude-opus-5-5-high",
+            "opencode-go/subq-savant-1.4-free", // D-7461: SubQ is a last resort
             "gemini-4-argon-low",
             "gemini-4-argon-medium"
         ]
@@ -119,17 +119,14 @@ print(json.dumps(dict(snapshot=snapshot, legacy=legacy_state, gemini_only=gemini
         .as_array()
         .unwrap()
         .iter()
-        .any(|l| l["model"] == "claude-sonnet-5-5-high"));
+        .any(|l| l["model"] == "claude-sonnet-5-6" || l["model"] == "claude-sonnet-5-5-high"));
     assert_eq!(result["legacy"]["state"], "limited");
     assert_eq!(
         result["gemini_only"]["first_leg"]["model"],
         "gemini-4-hydrogen-high"
     );
-    // D-6652: every head needs two seats from distinct families.
-    assert_eq!(
-        result["gemini_only"]["error"],
-        "two distinct review families unavailable"
-    );
+    // D-7461: one family outside the writer families is enough.
+    assert!(result["gemini_only"]["error"].is_null());
     let gemini_keys = ["agy:gemini-4-argon", "agy:gemini-4-hydrogen"];
     for (stage, sonnet_state) in [("hydrogen", "ok"), ("argon", "ok"), ("final", "limited")] {
         let states = result[stage]["agy_quota_states"].as_object().unwrap();
@@ -207,7 +204,7 @@ plan = plan_spawn(dict(estimate_tokens=1000), role='review', writer_families=['o
 assert plan.to_dict()['agy_quota_states']['agy:claude-sonnet-5-5']['state'] == 'ok'
 assert not plan.legs
 assert any(row['leg'] == native.id and row['reason'] == 'limited' for row in plan.skipped)
-agy_leg = replace(native, id='agy-sonnet-fixture', harness='agy')
+agy_leg = replace(native, id='agy-sonnet-fixture', harness='agy', model='claude-sonnet-5-5-high')
 plan = plan_spawn(dict(estimate_tokens=1000), role='review', writer_families=['openai'],
                   legs=(native, agy_leg), leg_reader=DispatchReader(store, None), catalog_rows=[])
 assert plan.legs == (agy_leg,), plan.to_dict()

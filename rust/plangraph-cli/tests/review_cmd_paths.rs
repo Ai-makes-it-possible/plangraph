@@ -434,3 +434,62 @@ fn writer_run_seats_pin_the_recorded_head_in_the_same_object_store() {
         .contains("--run supplies the repository, base and head"));
     assert_eq!(fs::read_to_string(&log).unwrap(), logged);
 }
+
+/// A split dry run with `--seats` names the seats a dispatch would start.
+#[test]
+fn split_dry_run_names_the_seats_a_dispatch_would_start() {
+    for writer in ["claude-sonnet-5-6", "gpt-6.2-sol"] {
+        let (tmp, work, _bare, base) = init_repo_with_origin();
+        git(&work, &["checkout", "-b", "feat"]);
+        let bytes: Vec<u8> = (0..2000u32)
+            .map(|i| (i.wrapping_mul(2654435761) >> 13) as u8)
+            .collect();
+        fs::write(work.join("blob.bin"), bytes).unwrap();
+        git(&work, &["add", "-A"]);
+        let message = format!("bin\n\nWriter: {writer} run-1");
+        git(&work, &["commit", "-m", &message]);
+        let head = git(&work, &["rev-parse", "HEAD"]);
+        pg_worker_core::executable_test_support::write_private_executable(
+            tmp.path().join("pg-spawnd"),
+            "#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '{\"status\":\"dry_run\",\"seats\":[]}'\n",
+        );
+        let leg = |id: &str, family: &str, mode: &str| serde_json::json!({"id":id,"family":family,"tool_mode":mode});
+        let route = serde_json::json!({"legs":[
+            leg("opencode-go-muse-ember", "muse", "inline"),
+            leg("claude-sonnet-5-5-high", "claude", "tools"),
+            leg("opencode-go-deepseek-v4-flash", "deepseek", "tools"),
+        ]});
+        let spawner = tmp.path().join("route-mock");
+        pg_worker_core::executable_test_support::write_private_executable(
+            spawner.clone(),
+            format!("#!/bin/sh\nprintf '%s\\n' '{route}'\n"),
+        );
+        let path = std::env::join_paths(
+            std::iter::once(tmp.path().to_path_buf())
+                .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+        )
+        .unwrap();
+        let out = Command::new(plangraph_bin())
+            .args(["review", "--base", &base, "--head", &head])
+            .args(["--no-fetch", "--dry-run", "--seats", "--repo"])
+            .arg(&work)
+            .env("PATH", path)
+            .env("PLANGRAPH_SPAWNER_CMD", &spawner)
+            .env("XDG_STATE_HOME", tmp.path().join("state"))
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let printed: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        let seats: Vec<_> = printed["seats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|seat| seat["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            seats,
+            ["opencode-go-deepseek-v4-flash", "claude-sonnet-5-5-high"],
+            "{printed}"
+        );
+    }
+}

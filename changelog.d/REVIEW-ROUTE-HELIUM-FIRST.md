@@ -1,0 +1,1 @@
+The review route seats one reviewer outside the writer families: Claude Sonnet 5.6 high for a GPT-written head, gpt-6.2-sol high for a Claude-written head, two seats only for a card with `required_review_pair`; a split review adds one integration scope per group of changed contracts when a contract has very many readers (D-7461).

@@ -182,6 +182,7 @@ pub(crate) fn demote(state: &Path, plan: &mut Value, records: &[Value]) {
     let weak_pair = plan["reasons"]
         .as_array()
         .is_some_and(|tags| tags.iter().any(|tag| tag == "smart_review_weak_pair"));
+    let seat = plan["first_leg"]["id"].clone();
     let Some(legs) = plan.get_mut("legs").and_then(Value::as_array_mut) else {
         return;
     };
@@ -206,8 +207,11 @@ pub(crate) fn demote(state: &Path, plan: &mut Value, records: &[Value]) {
         }
     }
     if !alerts.is_empty() && !weak_pair {
+        // The selected seat need not be a smart alternate (D-7461); it ranks with them.
         legs.sort_by_key(|leg| {
-            let other = smart.as_ref().is_some_and(|ids| !ids.contains(&leg["id"]));
+            let other = smart
+                .as_ref()
+                .is_some_and(|ids| !ids.contains(&leg["id"]) && leg["id"] != seat);
             let unhealthy = leg["id"].as_str().is_some_and(|id| alerts.contains_key(id));
             (other, unhealthy)
         });
@@ -287,6 +291,25 @@ mod tests {
             json!({"reviews":2, "no_verdict":1,
             "runs":[{"run_id":"run-missing", "cause":"missing_verdict"}]})
         );
+    }
+
+    #[test]
+    fn keeps_a_healthy_selected_seat_first_when_another_leg_alerts() {
+        let records: Vec<_> = (0..10)
+            .map(|i| {
+                json!({
+                    "role":"review", "status":"completed", "ended":i + 1,
+                    "run_id":format!("run-{i}"), "chosen_leg":{"id":"a"},
+                    "stdout_tail":if i < 4 { "" } else { "VERDICT: PASS" }
+                })
+            })
+            .collect();
+        let mut plan = json!({
+            "first_leg":{"id":"seat"}, "legs":[{"id":"seat"},{"id":"a"},{"id":"b"}],
+            "smart_review_candidates":["a","b"],
+        });
+        demote(Path::new(""), &mut plan, &records);
+        assert_eq!(plan["first_leg"]["id"], "seat");
     }
 
     #[test]
