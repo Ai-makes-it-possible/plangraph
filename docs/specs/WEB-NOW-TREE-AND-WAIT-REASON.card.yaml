@@ -1,0 +1,43 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "WEB-NOW-TREE-AND-WAIT-REASON": {
+      "outcome": "Page Now shows which orchestrator started which agent, and why an agent waits.",
+      "read_set": [
+        "rust/pg-spawnd/src/session/external_run.rs"
+      ],
+      "write_set": [
+        "capabilities.d/WEB-NOW-TREE-AND-WAIT-REASON.toml",
+        "changelog.d/WEB-NOW-TREE-AND-WAIT-REASON.md",
+        "rust/pg-spawnd/src/agent_view.rs",
+        "rust/pg-spawnd/src/agent_view_inventory.rs",
+        "rust/pg-spawnd/src/agent_view_processes.rs",
+        "rust/pg-spawnd/src/agent_view_projection_tests.rs",
+        "rust/pg-spawnd/src/agent_view_waits.rs",
+        "rust/pg-spawnd/src/agent_view_waits_tests.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "src/plangraph/web/agents_schema.json",
+        "ui/src/data/agents.ts",
+        "ui/src/model/now.ts",
+        "ui/src/model/nowTree.ts",
+        "ui/src/model/nowTree.test.ts",
+        "ui/src/pages/NowPage.tsx",
+        "ui/src/pages/NowTrees.tsx",
+        "ui/tests/now.spec.ts"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/",
+        "rust/plangraph-cli/src/owner_web/",
+        "ui/src/shell/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd && npm --prefix ui run check",
+      "window_class": "256k",
+      "risk_tags": [],
+      "estimate_tokens": 60000
+    }
+  }
+}

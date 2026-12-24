@@ -17,6 +17,10 @@ export interface Agent {
   signS: number | null
   /** Silent for longer than the watchdog allows its role. */
   quiet: boolean
+  /** The name of the agent that started it. */
+  parent: string | null
+  /** A code for what it waits for. */
+  wait: string | null
 }
 
 /** A null number was not measured. */
@@ -131,6 +135,8 @@ export function readAgents(value: unknown): AgentsFile {
               folder: str(a.folder),
               signS: measured(a.sign_s),
               quiet: a.quiet === true,
+              parent: str(a.parent),
+              wait: str(a.wait),
             })),
     }
   })

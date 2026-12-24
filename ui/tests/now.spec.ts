@@ -188,3 +188,39 @@ test("WEB-NEXT-NOW: a run gives its role and last sign of life, a silent one is 
   await expect(run("kept").getByTestId("old")).toHaveText("Old: last known before the computer stopped answering")
   await noSidewaysOverflow(page)
 })
+
+test("WEB-NOW-TREE-AND-WAIT-REASON: the page draws who started whom across computers and why each waits", async ({ app, page }) => {
+  app.files = {
+    "plan.json": plan(items),
+    "agents.json": {
+      generated_at: stamp(60),
+      hosts: [
+        host("host-one", { agents: [row("host-one", { name: "lane-lead", wait: "agents" })] }),
+        host("host-two", {
+          agents: [
+            row("host-two", { name: "lane-writer", parent: "lane-lead", wait: "tests" }),
+            row("host-two", { name: "lane-left", parent: "lane-gone", wait: "owner" }),
+            row("host-two", { name: "lane-alone" }),
+          ],
+        }),
+      ],
+    },
+  }
+  await app.open("#/now")
+  const trees = page.getByTestId("tree")
+  await expect(trees).toHaveCount(2)
+  const led = trees.filter({ hasText: "lane-lead" })
+  await expect(led.getByTestId("node")).toHaveCount(2)
+  await expect(led.getByTestId("node").nth(1)).toContainText("lane-writer")
+  await expect(led.getByTestId("node").nth(1)).toContainText("host-two")
+  await expect(led.getByTestId("node").nth(1)).toContainText("Waits for tests")
+  const ended = trees.filter({ hasText: "lane-gone" })
+  await expect(ended.getByTestId("node").nth(0)).toContainText("no longer running")
+  await expect(ended.getByTestId("node").nth(1)).toContainText("Waits for an answer of the owner")
+  const run = (name: string) => page.getByTestId("run").filter({ hasText: name })
+  await expect(run("lane-writer")).toContainText("Parent: lane-lead")
+  await expect(run("lane-writer")).toContainText("Waits for tests")
+  await expect(run("lane-alone")).not.toContainText("Parent:")
+  await expect(run("lane-alone")).not.toContainText("Waits for")
+  await noSidewaysOverflow(page)
+})

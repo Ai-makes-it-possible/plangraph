@@ -3,9 +3,10 @@
 //! A command line is read and dropped: only the fields of `Running` leave this module.
 use crate::agent_view_programs::{classify, item_key, Agent};
 use crate::agent_view_signs::session_sign;
+use crate::agent_view_waits::{rank, started_in, wait_of, Wait};
 use serde_json::Value;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     io::{self, Read},
     path::{Path, PathBuf},
@@ -35,6 +36,11 @@ pub(super) struct Running {
     pub(super) session: Option<String>,
     /// Its last sign of life, in seconds since the epoch.
     pub(super) sign: Option<f64>,
+    /// The nearest process above it that is an agent.
+    pub(super) above: Option<u32>,
+    /// The session in which it was started, as its environment says.
+    pub(super) started_in: Option<String>,
+    pub(super) wait: Option<Wait>,
 }
 
 struct Process {
@@ -42,6 +48,8 @@ struct Process {
     start: u64,
     agent: Option<Agent>,
     item: Option<String>,
+    /// What its command line says that an agent above it waits for.
+    wait: Option<Wait>,
 }
 
 /// The first bytes of a regular file or of a process table entry, as text.
@@ -89,6 +97,7 @@ fn table(proc: &Path) -> io::Result<HashMap<u32, Process>> {
         let process = Process {
             parent,
             start,
+            wait: agent.is_none().then(|| wait_of(&argv)).flatten(),
             agent,
             item,
         };
@@ -199,6 +208,41 @@ fn above(table: &HashMap<u32, Process>, pid: u32) -> (Option<u32>, Vec<(u32, u64
     (None, between)
 }
 
+/// What the processes below the agent `top` say that it waits for. What another agent below
+/// it runs is that agent's; that there is one is a wait of its own.
+fn below(
+    table: &HashMap<u32, Process>,
+    children: &HashMap<u32, Vec<u32>>,
+    top: u32,
+) -> Option<Wait> {
+    let mut found: Option<Wait> = None;
+    let mut seen = HashSet::from([top]);
+    let mut open = children.get(&top).cloned().unwrap_or_default();
+    while let Some(pid) = open.pop() {
+        let Some(process) = table.get(&pid).filter(|_| seen.insert(pid)) else {
+            continue;
+        };
+        let wait = if process.agent.is_some() {
+            Some(Wait::Code("agents"))
+        } else {
+            open.extend(children.get(&pid).into_iter().flatten().copied());
+            process.wait.clone()
+        };
+        let better = |new: &Wait| found.as_ref().is_none_or(|old| rank(new) < rank(old));
+        if wait.as_ref().is_some_and(better) {
+            found = wait;
+        }
+    }
+    found
+}
+
+/// Whether the owner has to answer: Claude says that it waits, or a session that a person
+/// attends is idle with nothing running for it.
+fn asks(session: &Value, wait: &Option<Wait>) -> bool {
+    let attended = session["kind"] == "interactive" && session["entrypoint"] == "cli";
+    session["status"] == "waiting" || (session["status"] == "idle" && attended && wait.is_none())
+}
+
 /// The agents in the process table below `proc`, for the user whose home is `home`.
 pub(super) fn scan(proc: &Path, home: &Path) -> io::Result<Vec<Running>> {
     let table = table(proc)?;
@@ -216,6 +260,10 @@ pub(super) fn scan(proc: &Path, home: &Path) -> io::Result<Vec<Running>> {
         .collect();
     let mut pids: Vec<_> = table.keys().copied().collect();
     pids.sort_unstable();
+    let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
+    for &pid in &pids {
+        children.entry(table[&pid].parent).or_default().push(pid);
+    }
     let mut found = Vec::new();
     for pid in pids {
         let process = &table[&pid];
@@ -231,7 +279,8 @@ pub(super) fn scan(proc: &Path, home: &Path) -> io::Result<Vec<Running>> {
         if let Some((pid, outer)) = outer {
             identities.push((pid, outer.start));
         }
-        identities.extend(above(&table, top).1);
+        let (parent, between) = above(&table, top);
+        identities.extend(between);
         let folder = proc.join(pid.to_string());
         let cwd = fs::read_link(folder.join("cwd")).ok().map(|cwd| {
             let cwd = cwd.to_string_lossy().into_owned();
@@ -245,6 +294,11 @@ pub(super) fn scan(proc: &Path, home: &Path) -> io::Result<Vec<Running>> {
             .or_else(|| first.item.clone())
             .or_else(|| brief_item(&folder))
             .or_else(|| cwd.as_deref().and_then(branch_item));
+        let mut wait = below(&table, &children, pid);
+        if asks(&session, &wait) {
+            wait = Some(Wait::Code("owner"));
+        }
+        let own = session["sessionId"].as_str();
         found.push(Running {
             program: agent.program,
             name: session_name(&session, folder_name.as_deref())
@@ -257,7 +311,12 @@ pub(super) fn scan(proc: &Path, home: &Path) -> io::Result<Vec<Running>> {
             folder: folder_name,
             started: boot.map(|boot| boot + first.start as f64 / ticks),
             identities,
-            session: session["sessionId"].as_str().map(str::to_owned),
+            session: own.map(str::to_owned),
+            above: parent,
+            started_in: text(&folder.join("environ"))
+                .and_then(|environ| started_in(&environ))
+                .filter(|started| Some(started.as_str()) != own),
+            wait,
             sign: session_sign(home, cwd.as_deref(), &session),
         });
     }
@@ -285,3 +344,6 @@ mod signs_tests;
 #[cfg(all(test, target_os = "linux"))]
 #[path = "agent_view_processes_tests.rs"]
 mod tests;
+#[cfg(all(test, target_os = "linux"))]
+#[path = "agent_view_waits_tests.rs"]
+mod waits_tests;

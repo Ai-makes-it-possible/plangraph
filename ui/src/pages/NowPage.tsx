@@ -11,7 +11,9 @@ import { waitsForOwner } from "@/model/counts"
 import { indexItems } from "@/model/details"
 import { jumpTo } from "@/model/jump"
 import { hostCards, meters, type HostCard, type Meter, type Run } from "@/model/now"
+import { trees } from "@/model/nowTree"
 import { Note } from "@/shell/Note"
+import { NowTrees } from "./NowTrees"
 import { OwnerMark } from "./OwnerMark"
 import { ProjectMark } from "./ProjectMark"
 
@@ -43,6 +45,7 @@ export function NowPage({ plan, agents, groups }: { plan: PlanFile | null; agent
       )}
       {plan?.fleetUnread && <p className="text-sm text-warn">The hosts named in plan.json could not be read.</p>}
       {file && !cards.length && <Note>No host is named in the data.</Note>}
+      <NowTrees trees={trees(cards)} />
       <div className="grid grid-cols-[repeat(auto-fill,minmax(min(21rem,100%),1fr))] items-start gap-3">
         {cards.map((card) => (
           <Host
@@ -185,6 +188,7 @@ function RunRow({ run, groups }: { run: Run; groups: GroupsFile }) {
         <span>{run.ageS === null ? "running time unknown" : `running ${duration(run.ageS)}`}</span>
         {run.signS !== null && !run.quiet && <span>sign of life {duration(run.signS)} before this data</span>}
         {run.byHand && <span>Started by hand</span>}
+        {run.parent && <span className="min-w-0 [overflow-wrap:anywhere]">Parent: {run.parent}</span>}
         {run.folder && <span className="min-w-0 [overflow-wrap:anywhere]">Folder {run.folder}</span>}
         {run.name && <span className="min-w-0 font-mono [overflow-wrap:anywhere]">{run.name}</span>}
       </p>
@@ -193,6 +197,7 @@ function RunRow({ run, groups }: { run: Run; groups: GroupsFile }) {
           No sign of life for {duration(run.signS)}
         </p>
       )}
+      {run.wait && <p className="text-xs font-medium">Waits for {run.wait}</p>}
       {run.old && (
         <p data-testid="old" className="text-xs text-warn">
           Old: last known before the computer stopped answering

@@ -20,6 +20,9 @@ export interface Run {
   quiet: boolean
   /** Its computer did not answer: this is what was last known of it. */
   old: boolean
+  parent: string | null
+  /** What it waits for, in words. */
+  wait: string | null
 }
 
 export interface HostCard {
@@ -100,6 +103,18 @@ const REASONS: Record<string, string> = {
 }
 const RUNTIMES: Record<string, string> = { claude: "Claude session", codex: "Codex", opencode: "OpenCode", gemini: "Gemini", agy: "agy", "spawner-run": "Spawned run" }
 
+const WAITS: Record<string, string> = {
+  owner: "an answer of the owner",
+  place: "a free place",
+  review: "a review",
+  run: "a run that it started",
+  tests: "tests",
+  build: "a build",
+  ci: "CI of a pull request",
+  merge_queue: "the merge queue",
+  agents: "its agents",
+}
+
 const words = (code: string) => code.replaceAll("_", " ")
 export const reasonWords = (code: string | null) => (code === null ? "No reason is given." : (REASONS[code] ?? `Reason: ${code}`))
 export const stateWords = (state: string) => {
@@ -122,6 +137,8 @@ function run(agent: Agent, index: ItemIndex, old: boolean): Run {
     signS: agent.signS,
     quiet: agent.quiet,
     old,
+    parent: agent.parent,
+    wait: agent.wait === null ? null : (WAITS[agent.wait] ?? words(agent.wait)),
   }
 }
 

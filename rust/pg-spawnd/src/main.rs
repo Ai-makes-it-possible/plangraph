@@ -18,6 +18,7 @@ mod agent_view_remote;
 mod agent_view_resources;
 mod agent_view_signs;
 mod agent_view_ssh;
+mod agent_view_waits;
 mod attempt_coverage;
 mod attempt_outcome;
 mod card_sandbox;

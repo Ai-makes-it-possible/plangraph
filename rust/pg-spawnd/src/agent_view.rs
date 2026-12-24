@@ -167,6 +167,7 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
     if broken_config || !seen.contains("--local") {
         carry(&mut data, &previous);
     }
+    crate::agent_view_waits::keep_parents(&mut data, &previous);
     mark_stale(&mut data, now);
     // Whatever is derived from a row or a host is derived first; the mask comes last.
     let mut data = project_view(&data);

@@ -4,6 +4,7 @@ use crate::agent_view_liveness::{ended, life, Found, Life, Roster, Source};
 use crate::agent_view_processes::Running;
 use crate::agent_view_projection::project;
 use crate::agent_view_signs::{mark, newer, record_age};
+use crate::agent_view_waits::{relate, Relation};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
@@ -58,6 +59,8 @@ pub(super) struct Inventory<'a> {
     claims: Vec<Claim>,
     /// The row of each session id that a record other than a job lists.
     sessions: HashMap<String, usize>,
+    /// The role of each run id.
+    roles: HashMap<String, String>,
     failed: BTreeSet<(&'static str, &'static str)>,
     read: bool,
 }
@@ -71,6 +74,7 @@ impl<'a> Inventory<'a> {
             seen: HashMap::new(),
             claims: vec![],
             sessions: HashMap::new(),
+            roles: HashMap::new(),
             failed: BTreeSet::new(),
             read: false,
         }
@@ -165,6 +169,15 @@ impl<'a> Inventory<'a> {
         });
         row["started_by"] = json!(if own { "claude" } else { "spawner" });
         row["sign_s"] = json!(record_age(&record, self.now));
+        row["parent"] = json!(record["parent_session"].as_str());
+        row["wait"] = json!(match row["state"].as_str() {
+            _ if record["status"] == "queued" => Some("place"),
+            Some("blocked") if own => Some("owner"),
+            _ => None,
+        });
+        let role = record["run_id"].as_str().zip(record["role"].as_str());
+        self.roles
+            .extend(role.map(|(id, role)| (id.to_owned(), role.to_owned())));
         if let Some(&first) = ids.iter().find_map(|id| self.seen.get(id)) {
             self.claims.push(Claim::of(&record, Some(first)));
             newer(&mut self.agents[first], record_age(&record, self.now));
@@ -186,7 +199,8 @@ impl<'a> Inventory<'a> {
     /// Join each running agent to the row of its record, or give it a row of its own.
     fn join(&mut self, running: Vec<Running>) {
         let mut joined = HashSet::new();
-        for process in running {
+        let mut related = Vec::new();
+        for mut process in running {
             self.read = true;
             let by_pid = |claim: &&Claim| {
                 process
@@ -199,7 +213,17 @@ impl<'a> Inventory<'a> {
             let claim = (self.claims.iter().find(|c| c.row.is_some() && by_pid(c)))
                 .or_else(|| self.claims.iter().find(by_session))
                 .or_else(|| self.claims.iter().find(by_pid));
-            match claim.map(|claim| claim.row) {
+            let claimed = claim.map(|claim| claim.row);
+            let at = claimed.flatten().unwrap_or(self.agents.len());
+            related.push(Relation {
+                at,
+                pids: process.identities.iter().map(|(pid, _)| *pid).collect(),
+                session: process.session.clone(),
+                above: process.above,
+                started_in: process.started_in.take(),
+                wait: process.wait.take(),
+            });
+            match claimed {
                 // Further processes of one record are parts of that run.
                 Some(Some(at)) => {
                     if joined.insert(at) {
@@ -209,6 +233,7 @@ impl<'a> Inventory<'a> {
                 over => self.add(process, if over.is_some() { "spawner" } else { "hand" }),
             }
         }
+        relate(&mut self.agents, &related, &self.roles);
     }
     /// What only the process of a record's run says, put into its row.
     fn fill(&mut self, at: usize, process: Running) {

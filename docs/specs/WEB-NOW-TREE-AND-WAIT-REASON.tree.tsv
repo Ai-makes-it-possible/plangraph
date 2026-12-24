@@ -1,0 +1,19 @@
+path	disposition	required	row IDs	label
+capabilities.d/WEB-NOW-TREE-AND-WAIT-REASON.toml	write	yes	E1	new
+changelog.d/WEB-NOW-TREE-AND-WAIT-REASON.md	write	yes	E1	new
+rust/pg-spawnd/src/agent_view.rs	write	yes	E1	changed
+rust/pg-spawnd/src/agent_view_inventory.rs	write	yes	E1	changed
+rust/pg-spawnd/src/agent_view_processes.rs	write	yes	E1	changed
+rust/pg-spawnd/src/agent_view_projection_tests.rs	write	yes	E1	row length
+rust/pg-spawnd/src/agent_view_waits.rs	write	yes	E1	new
+rust/pg-spawnd/src/agent_view_waits_tests.rs	write	yes	E1	new
+rust/pg-spawnd/src/main.rs	write	yes	E1	changed
+src/plangraph/web/agents_schema.json	write	yes	E1	changed
+ui/src/data/agents.ts	write	yes	E1	changed
+ui/src/model/now.ts	write	yes	E1	changed
+ui/src/model/nowTree.ts	write	yes	E1	new
+ui/src/model/nowTree.test.ts	write	yes	E1	new
+ui/src/pages/NowPage.tsx	write	yes	E1	changed
+ui/src/pages/NowTrees.tsx	write	yes	E1	new
+ui/tests/now.spec.ts	write	yes	E1	changed
+rust/pg-spawnd/src/session/external_run.rs	read	yes	E1	base reference
