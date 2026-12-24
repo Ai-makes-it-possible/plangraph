@@ -4,10 +4,13 @@ use super::{local_host, CopyState, Registry, WorkCopy};
 use crate::{
     cleanup_policy,
     disk_hygiene::Report,
-    git::{git, git_stdin},
     work_disks::{self, CheckoutKind},
     workspace_launch::git_worktree_path,
 };
+use reap_proof::verify_disposable_until;
+use reap_record::record_removals;
+#[cfg(test)]
+use reap_record::removal_unrecorded;
 use serde::Serialize;
 use std::{
     cell::RefCell,
@@ -16,6 +19,11 @@ use std::{
     path::{Path, PathBuf},
     time::Instant,
 };
+
+#[path = "reap_proof.rs"]
+mod reap_proof;
+#[path = "reap_record.rs"]
+mod reap_record;
 
 #[derive(Debug, Serialize)]
 pub struct ProjectUsage {
@@ -42,6 +50,19 @@ pub fn project_usage(rows: &[WorkCopy]) -> Vec<ProjectUsage> {
             bytes,
         })
         .collect()
+}
+
+/// The checkouts the registry records for a run on this host.
+pub fn run_checkouts() -> io::Result<Vec<PathBuf>> {
+    let Some(mut registry) = super::Registry::configured()? else {
+        return Ok(vec![]);
+    };
+    let copies = registry.local_copies(&super::local_host()?)?;
+    Ok(copies
+        .into_iter()
+        .filter(|copy| copy.present && copy.run_id.is_some())
+        .map(|copy| copy.path)
+        .collect())
 }
 
 /// Reconcile the local drives and reclaim terminal clones within the hygiene budget.
@@ -109,42 +130,6 @@ pub fn reap_disposable(
         ));
     }
     Ok(report)
-}
-
-/// An ended checkout that is gone while the directory that held it still stands: its removal
-/// was done and not recorded. A drive that is not mounted has no such directory.
-fn removal_unrecorded(row: &WorkCopy) -> bool {
-    row.present
-        && matches!(row.state, CopyState::Ended | CopyState::Merged)
-        && row
-            .path
-            .symlink_metadata()
-            .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
-        && row.path.parent().is_some_and(Path::is_dir)
-}
-
-/// Record the removals that a process stopped between the delete and its commit left out.
-fn record_removals(registry: &mut Registry, host: &str) -> io::Result<()> {
-    for row in registry.local_copies(host)? {
-        if removal_unrecorded(&row) {
-            // Asked again under the lock: a new checkout can stand at the path by now.
-            let recorded = registry.reap_ended(host, &row.path, |fresh| {
-                let gone = removal_unrecorded(fresh);
-                gone.then_some(()).ok_or_else(|| {
-                    io::Error::new(io::ErrorKind::NotFound, "a checkout stands there again")
-                })
-            });
-            match recorded {
-                // The row changed before the lock: its new holder keeps it.
-                Err(error) if error.kind() == io::ErrorKind::NotFound => eprintln!(
-                    "work-copy removal of {} not recorded: {error}",
-                    row.path.display()
-                ),
-                other => other?,
-            }
-        }
-    }
-    Ok(())
 }
 
 /// One pass over this computer's rows: end the reviewed copies, then remove what has ended.
@@ -224,14 +209,24 @@ fn reap_candidates(
         dry_run: remove.is_none(),
         ..Report::default()
     };
-    for row in rows
+    let mut order: Vec<_> = rows
         .iter()
         .filter(|row| row.present && row.kind != CheckoutKind::Runs)
-    {
+        .collect();
+    // Largest first: what the stage's time does not cover is the least to gain.
+    order.sort_by_key(|row| std::cmp::Reverse(row.size_bytes));
+    for (index, row) in order.iter().copied().enumerate() {
         if Instant::now() >= end {
             report
                 .skipped
                 .push("work-copy reaper budget exhausted".into());
+            report.budget_exhausted = true;
+            let ended = order[index..]
+                .iter()
+                .filter(|row| matches!(row.state, CopyState::Ended | CopyState::Merged));
+            report
+                .timed_out
+                .extend(ended.map(|row| (row.path.clone(), Some(row.size_bytes))));
             break;
         }
         let result = verify_disposable_until(row, roots, Some(end)).and_then(|()| {
@@ -271,146 +266,6 @@ fn verify_disposable(row: &WorkCopy, roots: &[PathBuf]) -> io::Result<()> {
     verify_disposable_until(row, roots, None)
 }
 
-/// Require a terminal managed clone with no unique commits or working changes.
-fn verify_disposable_until(
-    row: &WorkCopy,
-    roots: &[PathBuf],
-    end: Option<Instant>,
-) -> io::Result<()> {
-    if row.state == CopyState::Live {
-        return Err(io::Error::other("checkout is still live"));
-    }
-    if !matches!(row.state, CopyState::Ended | CopyState::Merged) || row.kind == CheckoutKind::Runs
-    {
-        return Err(io::Error::other("checkout has no verified end state"));
-    }
-    let path = &row.path;
-    let canonical = git_worktree_path(&path.canonicalize()?);
-    if &canonical != path
-        || !path.join(".git").symlink_metadata()?.is_dir()
-        || !roots.iter().any(|root| {
-            work_disks::project_root(root, &row.project, row.kind)
-                .is_ok_and(|parent| path.parent() == Some(parent.as_path()))
-        })
-    {
-        return Err(io::Error::other(
-            "checkout does not match the managed clone identity",
-        ));
-    }
-    let repo = row
-        .repository
-        .as_deref()
-        .ok_or_else(|| io::Error::other("checkout source unknown"))?;
-    if git_worktree_path(&repo.canonicalize()?) == canonical {
-        return Err(io::Error::other("checkout is the source repository"));
-    }
-    cleanup_policy::Policy::load()?.check_until(path, Some(repo), end)?;
-    #[cfg(target_os = "linux")]
-    crate::reap_journal::check_mounts(path)?;
-    match row.creation_head.as_deref() {
-        Some(base) => verify_published_clone(repo, path, base)?,
-        None => verify_empty_clone(path)?,
-    }
-    if !git(
-        path,
-        &[
-            "--no-optional-locks",
-            "status",
-            "--porcelain=v1",
-            "--untracked-files=all",
-        ],
-    )
-    .map_err(io::Error::other)?
-    .is_empty()
-    {
-        return Err(io::Error::other("checkout has working changes"));
-    }
-    Ok(())
-}
-
-/// Refuse a partial clone that has acquired any commits or local objects.
-fn verify_empty_clone(path: &Path) -> io::Result<()> {
-    git(path, &["symbolic-ref", "HEAD"]).map_err(io::Error::other)?;
-    let refs = git(
-        path,
-        &[
-            "--no-replace-objects",
-            "rev-list",
-            "--max-count=1",
-            "--all",
-            "--reflog",
-        ],
-    )
-    .map_err(io::Error::other)?;
-    let objects = git(path, &["count-objects", "-v"]).map_err(io::Error::other)?;
-    if !refs.is_empty()
-        || !["count: 0", "in-pack: 0"]
-            .iter()
-            .all(|expected| objects.lines().any(|line| line == *expected))
-    {
-        return Err(io::Error::other(
-            "checkout creation head unknown and Git data exists",
-        ));
-    }
-    Ok(())
-}
-
-/// Require the source to retain any commits created after the checkout was registered.
-fn verify_published_clone(repo: &Path, path: &Path, base: &str) -> io::Result<()> {
-    crate::git::check_rev(base).map_err(io::Error::other)?;
-    let unique = git(
-        path,
-        &[
-            "--no-replace-objects",
-            "rev-list",
-            "--max-count=1",
-            "HEAD",
-            "--all",
-            "--reflog",
-            "--not",
-            base,
-        ],
-    )
-    .map_err(io::Error::other)?;
-    if !unique.is_empty() && !source_retains_refs(repo, path, base)? {
-        return Err(io::Error::other("checkout contains unpushed commits"));
-    }
-    Ok(())
-}
-
-/// Require the source repository to retain clone refs and reflog tips under a published ref.
-fn source_retains_refs(repo: &Path, clone: &Path, base: &str) -> io::Result<bool> {
-    let tips = git(
-        clone,
-        &[
-            "--no-replace-objects",
-            "rev-list",
-            "--no-walk",
-            "HEAD",
-            "--all",
-            "--reflog",
-        ],
-    )
-    .map_err(io::Error::other)?;
-    let revisions = format!("{tips}\n^{base}\n");
-    // An object absent from the source also fails the publication check.
-    Ok(git_stdin(
-        repo,
-        &[
-            "--no-replace-objects",
-            "rev-list",
-            "--max-count=1",
-            "--not",
-            "--branches",
-            "--tags",
-            "--remotes=origin",
-            "--stdin",
-        ],
-        &revisions,
-    )
-    .is_ok_and(|commits| commits.is_empty()))
-}
-
 /// Remove a clone owned by this operation; a stage deadline bounds its last read.
 pub(super) fn delete_clone(
     path: &Path,
@@ -442,7 +297,8 @@ fn remove_disposable(
         || {
             verify_disposable_until(row, roots, Some(end))?;
             if Instant::now() >= end {
-                return Err(io::Error::other("cleanup budget protects checkout"));
+                let message = "cleanup budget protects checkout";
+                return Err(io::Error::new(io::ErrorKind::TimedOut, message));
             }
             delete_clone(&row.path, Some(end), unlink)
         },
@@ -455,17 +311,24 @@ fn check_removal_evidence(
     end: Instant,
     can_remove: impl FnOnce(&Path) -> io::Result<bool>,
 ) -> io::Result<()> {
-    if Instant::now() >= end || !can_remove(path)? || Instant::now() >= end {
-        return Err(io::Error::other(
-            "cleanup budget or process inventory protects checkout",
-        ));
+    let late = || Instant::now() >= end;
+    if !late() && can_remove(path)? && !late() {
+        return Ok(());
     }
-    Ok(())
+    let kind = match late() {
+        true => io::ErrorKind::TimedOut,
+        false => io::ErrorKind::Other,
+    };
+    let message = "cleanup budget or process inventory protects checkout";
+    Err(io::Error::new(kind, message))
 }
 
 #[cfg(test)]
 #[path = "reap_kinds_tests.rs"]
 mod kinds_tests;
+#[cfg(test)]
+#[path = "reap_order_tests.rs"]
+mod order_tests;
 #[cfg(test)]
 #[path = "reap_tests.rs"]
 mod tests;

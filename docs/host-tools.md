@@ -200,12 +200,15 @@ last and checked at removal. Each repository identity read has the 30 s Git
 limit of the cleaner and ends by the deadline of its stage, 180 s, 240 s or
 900 s. Every probe before a removal ends by that deadline too. The last step
 asks it again, notes the first removal and removes. A read that runs out of time
-is `run_budget` in every stage, maintenance included.
+is `run_budget` in every stage, maintenance included. The order of a pass, its
+partial result and the scan it keeps are in
+[disk hygiene under its time limit](disk-hygiene-scan.md).
 
 What no limit of a call ends, one hard stop ends. The run that the unit manager
 starts itself (`SYSTEMD_EXEC_PID`) and that applies removals starts a watchdog
 with its pass deadline; a preview or a run by hand does not. 30 s after the
-deadline it writes one row to the journal and stdout, with
+deadline it writes one row to the journal and then to stdout, also when stdout is
+closed, with
 `budget_exhausted: true`, `hard_stop: true`, the `stage` it stopped in and the
 freed bytes counted so far, a lower bound. `disk-hygiene.json` keeps the last
 complete report. Only one of the pass and the stop writes a row; a row that
@@ -268,7 +271,8 @@ interrupted or unconfirmed removal. A removal also first drops the stored
 every directory holding the path.
 
 The disk hygiene timer checks terminal native worktrees in run state and on
-configured worktree mounts. A clean checkout registered to its recorded
+configured worktree mounts. A clean checkout (ignored files inside `__pycache__/`
+and `.pytest_cache/` aside) registered to its recorded
 repository can be removed after three idle days if its HEAD is reachable
 from a local origin tracking branch, including a pushed lane. A recorded
 ended or merged work copy can skip the idle window. So can an ended native

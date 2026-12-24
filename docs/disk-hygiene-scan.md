@@ -1,0 +1,65 @@
+# Disk hygiene under its time limit
+
+One Linux pass of `pg-disk-hygiene` has a fixed time budget (`disk_hygiene_plan.rs::Budget`).
+The pass spends it on the largest things first, ends with a named partial result when the time
+is over, and keeps what it measured for the next pass.
+
+## Order of a pass
+
+1. Discovery.
+2. Ended and merged clones of the work-copy registry, largest stored size first.
+3. Build targets, by the size the last pass stored, then by their measured size.
+4. Checkouts of finished runs, once, before the first candidate that is not a build target.
+5. The other candidates, then the cache sweep of worktrees.
+
+A build target is a pool slot, a per-run target, a hand-writer `rust/target`, a folder named
+`target` or a recognized Cargo target.
+
+A run folder is one entry. It lies below the state folder `runs`, or the registry records its
+checkout for a run. Its `__pycache__` and `.pytest_cache` folders are no candidates and the
+cache sweep leaves its tree alone. The finished-run stage removes it whole: ignored files inside
+those two folders do not block its proof. Any other ignored, untracked or changed entry blocks
+it, also a file or link that itself has one of these names. The merged-worktree sweep keeps the
+strict proof.
+
+## Partial result
+
+A probe, inventory, Git read or scan that ran out of time keeps its path as `run_budget` (in
+discovery `discovery_budget`). It is no failure: it sets no error and no process-reader fault,
+and the pass goes on with what it can. Every other error behaves as a fault. An item whose final
+check did not finish is not removed.
+
+The report row has:
+
+| Field | Meaning |
+| --- | --- |
+| `partial` | a time or listing limit left work for the next pass |
+| `not_reached` | at most 50 of those paths with their reason, largest known first |
+| `not_reached_count` | how many there are |
+
+A partial pass exits 0 unless a real error occurred. A partial pass that freed nothing below the
+cleanup floor queues its alert as a complete one does, without the zero-progress error. A
+complete pass with zero progress fails.
+
+## What is kept between passes
+
+An apply pass writes `disk-hygiene-scan.json` in its state folder: per measured candidate the
+device, inode, modification time, bytes, whether the measurement was complete and when it was
+made; and the cursor, the last path of the other candidates it began to measure. A dry run reads
+the file and writes nothing. A file that cannot be read counts as empty and is replaced.
+
+- A complete size is reused while device, inode and modification time are unchanged and it is
+  younger than 24 hours. An older stored size only orders the targets.
+- The next pass measures the other candidates from after the cursor, in path order, and wraps.
+- Entries of paths that are gone are dropped. Concurrent passes keep the last write.
+
+Stored sizes only order the work. A removal needs the full proof, the lease and the process
+check, as without the file.
+
+Run records are listed once per pass for ranking. The check at the removal boundary reads them
+again.
+
+## The clone proof
+
+The proof of a clone ends at the pass deadline and within the 30 s limit of one Git read; a read
+past it is `TimedOut` and the clone stays.

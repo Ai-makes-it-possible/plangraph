@@ -1,0 +1,94 @@
+//! What a pass ended with: whether it was partial, what it did not reach and its pressure alerts.
+#[cfg(target_os = "linux")]
+use super::display_path;
+use super::{HygieneReport, KeptPath};
+#[cfg(target_os = "linux")]
+use crate::host_link::{DISK_HYGIENE_BELOW_ALARM, DISK_HYGIENE_ZERO_PROGRESS};
+use serde_json::{json, Value};
+
+/// The most unreached paths a report row lists by name.
+const NAMED: usize = 50;
+
+impl HygieneReport {
+    /// Whether the pass left work for the next one because a time or listing limit ended it.
+    pub fn partial(&self) -> bool {
+        self.budget_exhausted || self.kept.iter().any(unreached)
+    }
+
+    /// Add the partial result to a report row: the unreached paths, the largest known first.
+    pub(super) fn add_partial(&self, row: &mut Value) {
+        let mut rows: Vec<_> = self.kept.iter().filter(|row| unreached(row)).collect();
+        rows.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.path.cmp(&b.path)));
+        row["partial"] = self.partial().into();
+        row["not_reached_count"] = rows.len().into();
+        rows.truncate(NAMED);
+        row["not_reached"] = json!(rows);
+    }
+
+    /// Keep what a stage named as not reached; a path the pass already keeps stays one row.
+    pub fn keep_timed_out(&mut self) {
+        for (path, bytes) in std::mem::take(&mut self.summary.timed_out) {
+            self.budget_exhausted = true;
+            if self.kept.iter().any(|row| row.path == path) {
+                continue;
+            }
+            self.keep_boundary(path, "run_budget");
+            self.kept.last_mut().expect("kept above").bytes = bytes;
+        }
+    }
+
+    /// Detect and route real pressure regardless of the filesystem mutation policy.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn pressure_events(&mut self) -> Vec<Value> {
+        let partial = self.partial();
+        let mut alerts = vec![];
+        for row in self.devices.values() {
+            let Some(free) = row.end_free_bytes else {
+                continue;
+            };
+            let below_cleanup = free < row.cleanup_floor_bytes;
+            let below_alarm = free < row.alarm_floor_bytes;
+            self.summary.alarm |= below_alarm;
+            let rule = match (below_cleanup, below_alarm, row.freed_bytes) {
+                (true, _, 0) => Some((DISK_HYGIENE_ZERO_PROGRESS, row.cleanup_floor_bytes)),
+                (_, true, 1..) => Some((DISK_HYGIENE_BELOW_ALARM, row.alarm_floor_bytes)),
+                _ => None,
+            };
+            let mut kept: Vec<_> = self
+                .kept
+                .iter()
+                .filter(|path| path.device == Some(row.device))
+                .collect();
+            if kept.is_empty() && (below_cleanup || rule.is_some()) {
+                self.kept.push(KeptPath {
+                    device: Some(row.device),
+                    path: row.root.clone(),
+                    bytes: None,
+                    bytes_is_lower_bound: false,
+                    reason: "no_candidates",
+                });
+                kept = self.kept.last().into_iter().collect();
+            }
+            if let Some((rule, floor)) = rule {
+                self.summary.alarm = true;
+                if rule == DISK_HYGIENE_ZERO_PROGRESS && !self.summary.dry_run && !partial {
+                    self.summary.error.get_or_insert_with(|| {
+                        self.process_reader.clone().unwrap_or_else(|| {
+                            format!("disk hygiene zero progress on {}", display_path(&row.mount))
+                        })
+                    });
+                }
+                kept.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.path.cmp(&b.path)));
+                kept.truncate(5);
+                alerts.push(json!({"rule": rule, "device": row.device, "mount": display_path(&row.mount), "end_free_bytes": free,
+                    "floor_bytes": floor, "freed_bytes": row.freed_bytes, "observed_at": row.observed_at, "kept": kept, "process_reader": self.process_reader}));
+            }
+        }
+        alerts
+    }
+}
+
+/// Whether a kept path was left because the pass ran out of time or listing room.
+fn unreached(row: &KeptPath) -> bool {
+    matches!(row.reason, "run_budget" | "discovery_budget")
+}
