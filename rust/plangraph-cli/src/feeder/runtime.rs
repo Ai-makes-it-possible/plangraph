@@ -273,6 +273,7 @@ fn decide(
             options: o.clone(),
             setting,
             computer: facts.host.clone(),
+            names: policy.clone(),
             estimate_tokens: policy.estimate_tokens,
             resources,
             env: env.clone(),
