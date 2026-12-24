@@ -1,13 +1,14 @@
 //! Read-only Keeper deployment and graph rehearsal.
 use super::super as refresh;
-use super::admin::{admin_python, migration_dsn};
+use super::admin::{admin_python, backup_database, load_config, MigrationDatabase};
 use std::path::Path;
 
-/// Run read-only close and readiness rehearsal against the authorized copy.
+/// Verify a backup before reporting close and readiness deltas from the authorized copy.
 pub(crate) fn rehearse(
     config_path: &Path,
     close_keys: &Path,
     dsn_file: &Path,
+    backup_dsn_file: &Path,
 ) -> refresh::Result<serde_json::Value> {
     use crate::merge_close::named::Request;
     use refresh::{daemon::named, repos, Session};
@@ -33,7 +34,17 @@ pub(crate) fn rehearse(
     let scratch = tempfile::tempdir().map_err(|_| "cannot create rehearsal Git workspace")?;
     repos::Repositories::new(scratch.path()).project(&mut raw)?;
     let py = admin_python()?;
-    migration_dsn(&py, dsn_file)?;
+    let cfg = load_config(&py, config_path)?;
+    let database = MigrationDatabase::connect(&py, &cfg, dsn_file, backup_dsn_file)?;
+    let destination =
+        tempfile::tempdir().map_err(|_| "cannot create rehearsal backup directory")?;
+    let verified = backup_database(&database, destination.path());
+    let cleanup = destination
+        .close()
+        .map_err(|_| "cannot remove rehearsal backup directory");
+    verified?;
+    cleanup?;
+    drop(database);
     py.bind_claim_landings()?;
     py.bind_delivery_gate()?;
     let session = Session::new(&py, config_path, &raw)?;

@@ -8,7 +8,8 @@ use pg_worker_core::git::{git, git_bytes};
 use serde_json::Value;
 
 use super::{
-    affected, args::Args, dispatch, entry, evidence, facts, gate, guards, merge_only, selection,
+    affected, args::Args, by_base, dispatch, entry, evidence, facts, gate, guards, merge_only,
+    selection,
 };
 
 /// Append a GitHub Actions output or environment record.
@@ -25,7 +26,7 @@ pub(super) fn append(variable: &str, data: &str) -> Result<(), String> {
 }
 
 /// Normalize a NUL-separated Git path listing.
-fn paths(bytes: &[u8]) -> Vec<String> {
+pub(super) fn paths(bytes: &[u8]) -> Vec<String> {
     String::from_utf8_lossy(bytes)
         .split_terminator('\0')
         .map(str::to_owned)
@@ -89,9 +90,9 @@ pub(super) fn write_selection(
     output
 }
 
-/// Select from explicit paths, a diff, or the event's required full coverage.
-fn select(root: &Path, argv: &[String]) -> Result<(), String> {
-    let args = Args::parse(
+/// Parse the options of `ci select`.
+pub(super) fn select_args(argv: &[String]) -> Result<Args<'_>, String> {
+    Args::parse(
         argv,
         &["affected", "full", "files", "json"],
         &[
@@ -112,7 +113,12 @@ fn select(root: &Path, argv: &[String]) -> Result<(), String> {
             "caches",
             "cache-keys",
         ],
-    )?;
+    )
+}
+
+/// Select from explicit paths, a diff, or the event's required full coverage.
+pub(super) fn select(root: &Path, argv: &[String]) -> Result<(), String> {
+    let args = select_args(argv)?;
     let resolved = dispatch::comparison_base(root, &args);
     let base = resolved.as_deref().unwrap_or(args.get("base"));
     let base_line = if args.has("base") || !base.is_empty() {
@@ -352,7 +358,7 @@ fn landing_fixture_executable(args: &[String]) -> Result<(), String> {
 /// Dispatch CI workflow commands and preserve their pass or fail exit status.
 pub(super) fn run(argv: &[String]) -> i32 {
     let Some((command, args)) = argv.split_first() else {
-        eprintln!("usage: plangraph ci select|ui-check|gate|repository-guards|writer-gates|ci-full|reuse-full|run-affected-rust|entry-set|part-cost");
+        eprintln!("usage: plangraph ci select|select-by-base|ui-check|gate|repository-guards|writer-gates|ci-full|reuse-full|run-affected-rust|entry-set|part-cost");
         return 1;
     };
     let root = Path::new(".");
@@ -360,6 +366,7 @@ pub(super) fn run(argv: &[String]) -> i32 {
         "preflight-process" => return super::preflight_cargo::process(args),
         "preflight-policy-check" => return super::preflight_cargo::policy_check(args),
         "select" => select(root, args),
+        "select-by-base" => by_base::run(root, args),
         "ui-check" => return crate::live_page::ui_check(args),
         "gate" => gate::run(root, args),
         "run-tree-guards" | "tree-guard-ids" | "verify-tree-guard-receipt" => {
