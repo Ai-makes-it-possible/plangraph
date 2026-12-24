@@ -72,3 +72,14 @@ test("WEB-NEXT-SETTINGS: without the file the page says so", async ({ app, page 
   await app.open("#/settings")
   await expect(page.locator("main")).toContainText("No data about settings yet.")
 })
+
+test("WEB-NEXT-SETTINGS: opening the page again reads the file again", async ({ app, page }) => {
+  await app.open("#/settings")
+  await expect(page.locator("main")).toContainText("No data about settings yet.")
+  // The next publication puts the file there.
+  app.files["settings.json"] = settings()
+  const nav = (name: string) => page.getByRole("link", { name, exact: true }).filter({ visible: true }).click()
+  await nav("Now")
+  await nav("Settings")
+  await expect(page.getByTestId("setting").filter({ hasText: "Writers on alpha" })).toBeVisible()
+})

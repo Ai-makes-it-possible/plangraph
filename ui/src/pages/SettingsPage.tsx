@@ -6,14 +6,11 @@ import { useNow } from "@/lib/useNow"
 import { CLOSED, groupSettings, stateOf } from "@/model/settings"
 import { Note } from "@/shell/Note"
 
-/** The file is fetched when the page is opened first, not with the other files. */
-let started: Promise<Loaded<SettingsFile>> | undefined
-
+/** Each opening of the page reads the file, so a later publication and a failed read are not kept. */
 function useSettings() {
   const [file, setFile] = useState<Loaded<SettingsFile>>()
   useEffect(() => {
-    started ??= loadFile("./settings.json", readSettings)
-    void started.then(setFile)
+    void loadFile("./settings.json", readSettings).then(setFile)
   }, [])
   return file
 }
