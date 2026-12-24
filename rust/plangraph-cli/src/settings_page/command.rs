@@ -28,6 +28,15 @@ fn export(args: &[String]) -> Result<(), String> {
         .map(|path| fs::read(path).map_err(|e| format!("agents: {}", e.kind())))
         .transpose()?;
     let env = std::env::vars().collect();
+    let Some(words) = super::words(&env) else {
+        // An earlier export may name what the list can no longer mask.
+        match fs::remove_file(out) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err(format!("out: {}", error.kind()))
+            }
+            _ => return Err("the private word list cannot be read; nothing is written".into()),
+        }
+    };
     let previous = fs::read(out).ok();
     let document = document(&Inputs {
         tree: Path::new(tree),
@@ -35,6 +44,7 @@ fn export(args: &[String]) -> Result<(), String> {
         agents: agents.as_deref(),
         previous: previous.as_deref(),
         now: chrono::Utc::now(),
+        words: &words,
     })
     .ok_or("the tree has no list of settings")?;
     crate::atomic::write(Path::new(out), document.to_string().as_bytes())

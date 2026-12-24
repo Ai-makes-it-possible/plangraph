@@ -12,6 +12,13 @@ plangraph settings-export --tree DIR --out FILE [--agents FILE]
 
 `DIR` is a checkout, `FILE` the document; `--agents` takes the output of `pg-spawnd agents-view --publish`.
 
+## Private words
+
+Every text of the document passes the mask of `agents.json`: the computer's private word list
+(`PLANGRAPH_SCRUB_WORDS`, else `scrub-words.txt` in the plangraph configuration folder) and the secret
+redactor. Where the list cannot be read, no `settings.json` is published, the publication raises an alarm,
+and the file is removed from every release that still holds one. An empty list is a list.
+
 ## The list
 
 `configuration/settings-page.toml` names each source file and each key once: the words, the subject and,

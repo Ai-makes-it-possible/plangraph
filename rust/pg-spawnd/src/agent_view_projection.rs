@@ -1,83 +1,17 @@
 //! Public scalar-only projection for the independent agent inventory.
-use regex::RegexBuilder;
+use pg_worker_core::private_words::PrivateWords;
 use serde_json::{json, Value};
 use std::path::Path;
 
 // Never expose private patterns or source strings in diagnostics.
 pub(super) fn mask_words(data: &mut Value, path: &Path) {
-    let patterns = std::fs::read_to_string(path).ok().and_then(|text| {
-        text.lines()
-            .filter_map(|line| {
-                let word = line.trim();
-                if word.is_empty() || word.starts_with('#') {
-                    return None;
-                }
-                let (pattern, token) = match word.strip_prefix("re:") {
-                    Some(pattern) => (pattern.to_owned(), false),
-                    None => (regex::escape(word), true),
-                };
-                Some(
-                    RegexBuilder::new(&pattern)
-                        .case_insensitive(true)
-                        .build()
-                        .map(|regex| (regex, token)),
-                )
-            })
-            .collect::<Result<Vec<_>, _>>()
-            .ok()
-    });
-    let word_spans = |text: &str| {
-        let mut spans = Vec::new();
-        for (regex, token) in patterns.as_ref().into_iter().flatten() {
-            for hit in regex.find_iter(text) {
-                if *token
-                    && (text[..hit.start()]
-                        .chars()
-                        .next_back()
-                        .is_some_and(char::is_alphanumeric)
-                        || text[hit.end()..]
-                            .chars()
-                            .next()
-                            .is_some_and(char::is_alphanumeric))
-                {
-                    continue;
-                }
-                spans.push((hit.start(), hit.end()));
-            }
+    let Some(words) = PrivateWords::read(path) else {
+        for host in data["hosts"].as_array_mut().into_iter().flatten() {
+            *host = unavailable("[redacted]", "scrub_words_unavailable");
         }
-        spans.sort_unstable();
-        let mut merged: Vec<(usize, usize)> = Vec::new();
-        for (start, end) in spans {
-            if let Some(last) = merged.last_mut().filter(|last| start < last.1) {
-                last.1 = last.1.max(end);
-            } else {
-                merged.push((start, end));
-            }
-        }
-        merged
+        return;
     };
-    let apply = |text: &str, spans: Vec<(usize, usize)>| {
-        let mut result = text.to_owned();
-        for (start, end) in spans.into_iter().rev() {
-            result.replace_range(start..end, "[redacted]");
-        }
-        result
-    };
-    // Both policies read the original text. When a secret and a private word are both
-    // present their spans cannot be combined from the redactor's output, so the whole
-    // string is withheld rather than letting one replacement break the other's match.
-    let mask = |text: &str| {
-        let redacted = pg_worker_core::redact::redact(text);
-        let own = word_spans(text);
-        if own.is_empty() {
-            let spans = word_spans(&redacted);
-            apply(&redacted, spans)
-        } else if redacted == text {
-            apply(text, own)
-        } else {
-            "[redacted]".to_owned()
-        }
-    };
+    let mask = |text: &str| words.mask(text);
     // An item key is withheld whole when the word list or the redactor changes it or its
     // project part, and when it already holds a mask: no part of such a key is kept.
     let mask_item = |key: &str| {
@@ -89,10 +23,6 @@ pub(super) fn mask_words(data: &mut Value, path: &Path) {
         }
     };
     for host in data["hosts"].as_array_mut().into_iter().flatten() {
-        if patterns.is_none() {
-            *host = unavailable("[redacted]", "scrub_words_unavailable");
-            continue;
-        }
         if let Some(name) = host["host"].as_str() {
             host["host"] = json!(mask(name));
         }

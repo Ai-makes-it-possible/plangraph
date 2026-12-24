@@ -81,6 +81,7 @@ fn the_release_holds_the_settings_of_a_tree_that_lists_them() {
     let mut site = Fixture::new();
     // The old page needs no build, so this also runs where no jail starts.
     site.env.insert("PLANGRAPH_WEB_MAIN".into(), "old".into());
+    site.write("scrub-words", "");
     assert_eq!(site.publish("one"), 0);
     assert_eq!(site.served("settings.json"), None);
     site.write(
@@ -97,4 +98,81 @@ fn the_release_holds_the_settings_of_a_tree_that_lists_them() {
     assert_eq!(site.publish("three"), 0);
     let served = site.served("settings.json").unwrap();
     assert!(!served.contains("quiet-falcon"), "{served}");
+}
+
+/// The repository's own list, over an installed receivers table that names private projects.
+fn receivers() -> Fixture {
+    let mut site = Fixture::new();
+    // The old page needs no build, so this also runs where no jail starts.
+    site.env.insert("PLANGRAPH_WEB_MAIN".into(), "old".into());
+    site.write(
+        "private/render-tree/configuration/settings-page.toml",
+        include_str!("../../../../configuration/settings-page.toml"),
+    );
+    site.write(
+        "home/.config/plangraph/owner-web.toml",
+        "default_receiver = \"quiet-falcon-lead\"\nstart_order = [\"silent-otter\"]\n\
+         [receivers]\nquiet-falcon = \"quiet-falcon-lead\"\nsilent-otter = \"silent-otter-lead\"\n",
+    );
+    site
+}
+
+/// Whether any release folder holds settings, served or kept.
+fn releases_with_settings(site: &Fixture) -> usize {
+    fs::read_dir(site.cfg.out.join("site/releases"))
+        .unwrap()
+        .filter(|release| {
+            let release = release.as_ref().unwrap().path();
+            release.join("settings.json").exists()
+        })
+        .count()
+}
+
+#[test]
+fn a_private_receiver_name_stands_nowhere_in_the_published_settings() {
+    let site = receivers();
+    site.write("scrub-words", "quiet-falcon\nsilent-otter\n");
+    assert_eq!(site.publish("one"), 0);
+    let served = site.served("settings.json").unwrap();
+    for word in ["quiet-falcon", "silent-otter"] {
+        assert!(!served.contains(word), "{served}");
+    }
+    assert!(served.contains("Who takes the answers of project [redacted]"));
+    let document: serde_json::Value = serde_json::from_str(&served).unwrap();
+    let ids: Vec<&str> = document["settings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["id"].as_str().unwrap())
+        .collect();
+    let unique: std::collections::BTreeSet<&str> = ids.iter().copied().collect();
+    assert_eq!(unique.len(), ids.len(), "{ids:?}");
+}
+
+#[test]
+fn without_a_readable_word_list_no_settings_are_published_and_old_ones_are_withdrawn() {
+    for broken in [None, Some("re:[\n")] {
+        let site = receivers();
+        site.write("scrub-words", "# nothing private yet\n");
+        assert_eq!(site.publish("one"), 0);
+        assert!(site
+            .served("settings.json")
+            .unwrap()
+            .contains("quiet-falcon"));
+        match broken {
+            Some(text) => site.write("scrub-words", text),
+            None => fs::remove_file(site.path("scrub-words")).unwrap(),
+        }
+        // A publication that stops before it composes a release withdraws them all the same.
+        let code = publish(&site.cfg, &site.web(), &site.path("absent.html"), &|_| true);
+        assert_eq!((code, releases_with_settings(&site)), (1, 0), "{broken:?}");
+        assert_eq!(site.publish("two"), 0);
+        assert_eq!(site.served("settings.json"), None, "{broken:?}");
+        assert_eq!(releases_with_settings(&site), 0, "{broken:?}");
+        let alerts = site.alerts();
+        assert!(
+            alerts.iter().any(|alert| alert.contains("settings.json")),
+            "{alerts:?}"
+        );
+    }
 }

@@ -2,12 +2,14 @@
 //! and whether the running service uses it. It reads only and changes no setting.
 use chrono::{DateTime, Utc};
 use list::{Entry, Format, List, Source};
+use pg_worker_core::private_words::PrivateWords;
 use running::{Report, Services};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
+    ffi::OsStr,
+    fs, io,
     path::{Path, PathBuf},
 };
 
@@ -21,6 +23,8 @@ mod running;
 pub use command::run;
 
 const UNREPORTED: &str = "no running service reports this value";
+const UNMASKED: &str = "the private word list cannot be read";
+const NAME: &str = "settings.json";
 
 /// What one document is made from.
 pub struct Inputs<'a> {
@@ -33,6 +37,16 @@ pub struct Inputs<'a> {
     /// The document published before, for the time of a silent service's last answer.
     pub previous: Option<&'a [u8]>,
     pub now: DateTime<Utc>,
+    /// The mask of the published agent list; without one there is no document.
+    pub words: &'a PrivateWords,
+}
+
+/// The mask of a program with these variables; `None` where its word list cannot be read.
+pub fn words(env: &BTreeMap<String, String>) -> Option<PrivateWords> {
+    let get = |name: &str| env.get(name).map(OsStr::new);
+    let home = get("HOME").filter(|home| !home.is_empty()).map(Path::new);
+    let named = get("PLANGRAPH_SCRUB_WORDS");
+    PrivateWords::read(&PrivateWords::path(named, home, get("XDG_CONFIG_HOME"))?)
 }
 
 #[derive(Debug, Serialize)]
@@ -68,6 +82,33 @@ impl Row {
         }
     }
 
+    /// Apply the mask of private words and secrets.
+    fn mask(&mut self, words: &PrivateWords) {
+        // Every field is named, so that a new one cannot pass unmasked by omission.
+        let Row {
+            id,
+            subject,
+            name,
+            value,
+            default,
+            hidden: _,
+            file,
+            line: _,
+            hosts,
+            projects,
+            in_force: _,
+            running,
+            reason,
+            answered_at: _,
+        } = self;
+        for text in [id, subject, name, file, hosts, projects] {
+            *text = words.mask(text);
+        }
+        for text in [value, default, running, reason].into_iter().flatten() {
+            *text = words.mask(text);
+        }
+    }
+
     /// Leave out every text that may not be published.
     fn hide(&mut self, always: bool) {
         let texts = [&self.value, &self.default, &self.running];
@@ -91,7 +132,7 @@ pub fn document(inputs: &Inputs) -> Option<Value> {
         Ok(list) => list?,
         Err(fault) => {
             return Some(json!({"schema":1,"generated_at":running::stamp(inputs.now),
-                "settings":[],"faults":[fault]}))
+                "settings":[],"faults":[inputs.words.mask(&fault)]}))
         }
     };
     let services = Services::new(
@@ -109,9 +150,24 @@ pub fn document(inputs: &Inputs) -> Option<Value> {
             faults.insert(format!("{}: could not be read", source.shown()));
         }
     }
+    rows.iter_mut().for_each(|row| row.mask(inputs.words));
+    number_repeats(&mut rows);
     remember(&mut rows, inputs.previous);
+    let faults: Vec<String> = faults.iter().map(|f| inputs.words.mask(f)).collect();
     Some(json!({"schema":1,"generated_at":running::stamp(inputs.now),
         "settings":rows,"faults":faults}))
+}
+
+/// Rows whose names were masked may share an id; the page needs each to be its own.
+fn number_repeats(rows: &mut [Row]) {
+    let mut seen = BTreeMap::<String, usize>::new();
+    for row in rows {
+        let count = seen.entry(row.id.clone()).or_default();
+        *count += 1;
+        if *count > 1 {
+            row.id = format!("{} ({count})", row.id);
+        }
+    }
 }
 
 /// The file the values are read from, or `None` for a computer's file without a home.
@@ -340,14 +396,20 @@ fn remember(rows: &mut [Row], previous: Option<&[u8]>) {
     }
 }
 
-/// The publisher's data file; `None` where the tree has no list.
+/// The publisher's data file; `None` where the tree has no list. Why there is none otherwise.
 pub(crate) fn published(
     tree: &Path,
     out: &Path,
     env: &BTreeMap<String, String>,
     found: &[(&str, Option<Vec<u8>>)],
-) -> Option<Vec<u8>> {
-    let previous = fs::read(out.join("site/current/settings.json")).ok();
+) -> Result<Option<Vec<u8>>, &'static str> {
+    let Some(words) = words(env) else {
+        return match tree.join(list::PATH).exists() {
+            true => Err(UNMASKED),
+            false => Ok(None),
+        };
+    };
+    let previous = fs::read(out.join("site/current").join(NAME)).ok();
     let agents = found
         .iter()
         .find_map(|(name, bytes)| bytes.as_deref().filter(|_| *name == "agents.json"));
@@ -357,8 +419,29 @@ pub(crate) fn published(
         agents,
         previous: previous.as_deref(),
         now: Utc::now(),
-    })?;
-    Some(document.to_string().into_bytes())
+        words: &words,
+    });
+    Ok(document.map(|document| document.to_string().into_bytes()))
+}
+
+/// Without a readable word list no release, served or kept, may hold settings: they were
+/// masked with a list that may no longer be complete.
+pub(crate) fn withdraw_unmasked(out: &Path, env: &BTreeMap<String, String>) -> io::Result<()> {
+    if words(env).is_some() {
+        return Ok(());
+    }
+    let releases = match fs::read_dir(out.join("site/releases")) {
+        Ok(releases) => releases,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    for release in releases {
+        match fs::remove_file(release?.path().join(NAME)) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

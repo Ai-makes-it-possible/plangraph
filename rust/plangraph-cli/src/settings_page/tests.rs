@@ -79,6 +79,7 @@ impl Fixture {
             previous: None,
         };
         fixture.tree("configuration/settings-page.toml", list);
+        fixture.home(".config/plangraph/scrub-words.txt", "");
         fixture
     }
 
@@ -129,7 +130,9 @@ impl Fixture {
     }
 
     pub fn document(&self) -> Value {
+        let words = words(&self.env).expect("the fixture holds a word list");
         document(&Inputs {
+            words: &words,
             tree: &self.root.path().join("tree"),
             env: &self.env,
             agents: self.agents.as_deref(),
@@ -328,7 +331,11 @@ fn the_agent_list_gives_places_and_models_per_computer() {
 fn a_tree_without_the_list_publishes_no_settings() {
     let empty = tempfile::tempdir().unwrap();
     let env = BTreeMap::new();
+    let list = empty.path().join("words");
+    fs::write(&list, "").unwrap();
+    let words = pg_worker_core::private_words::PrivateWords::read(&list).unwrap();
     let inputs = Inputs {
+        words: &words,
         tree: empty.path(),
         env: &env,
         agents: None,

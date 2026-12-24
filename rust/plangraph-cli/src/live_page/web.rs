@@ -124,6 +124,8 @@ pub(super) fn publish(cfg: &Config, web: &Web, page: &Path, alert: &dyn Fn(&str)
 
 /// Compose and switch one release, under the publication lock.
 fn release(cfg: &Config, web: &Web, page: &Path, alerts: &mut Alerts) -> io::Result<i32> {
+    // First: a release that stops below leaves the served one as it is.
+    crate::settings_page::withdraw_unmasked(&cfg.out, &web.env)?;
     let html = fs::read_to_string(page)?;
     let mut files = Files::new();
     if web.old {
@@ -249,8 +251,10 @@ fn data(cfg: &Config, web: &Web, html: &str, files: &mut Files) -> io::Result<Ve
             }
         }
     }
-    let settings = crate::settings_page::published(&cfg.export(), &cfg.out, &web.env, &found);
-    found.push(("settings.json", settings));
+    match crate::settings_page::published(&cfg.export(), &cfg.out, &web.env, &found) {
+        Ok(settings) => found.push(("settings.json", settings)),
+        Err(reason) => faults.push(format!("settings.json: left out, {reason}")),
+    }
     for (name, path) in [
         ("groups.json", web.groups.clone()),
         (
