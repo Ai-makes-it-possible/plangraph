@@ -31,27 +31,77 @@ fn running_host(units: &[(&str, &str)], flags: &[String]) -> Host {
     host
 }
 
-/// Without the host's setting nothing is restarted, recorded or failed; the dry run still lists.
+/// Run one cycle on a host that has not opted in to restarts.
+fn run_without_setting(host: &Host) -> Output {
+    let config = host.fixture.config.to_str().unwrap();
+    host.fixture
+        .command_with(&[], &["host-sync", "run", config])
+}
+
+/// Without the host's setting a stale service of a healthy host is listed and left running: no
+/// failure and no sighting, also past the limit; a dry run still shows the restart.
 #[test]
-fn host_sync_leaves_replaced_files_running_on_a_host_that_has_not_opted_in() {
-    let host = running_host(&[(IDLE, "plangraph")], &[]);
+fn host_sync_lists_replaced_files_without_restarting_on_a_host_that_has_not_opted_in() {
+    let units = [(SPAWND, "pg-spawnd"), (IDLE, "plangraph")];
+    let host = running_host(&units, &[]);
     host.install("plangraph");
-    let before = host.pid(IDLE);
+    host.install("pg-spawnd");
+    let before = units.map(|(unit, _)| host.pid(unit));
     let config = host.fixture.config.to_str().unwrap().to_owned();
     for extra in [&[][..], &[("PLANGRAPH_RESTART_STALE_SERVICES", "0")][..]] {
         let run = host
             .fixture
             .command_with(extra, &["host-sync", "run", &config]);
         assert!(run.status.success(), "{run:?}");
-        assert!(not_live(&run).is_empty(), "{run:?}");
-        assert_eq!(host.pid(IDLE), before);
+        assert_eq!(not_live(&run), [SPAWND, IDLE]);
+        assert_eq!(units.map(|(unit, _)| host.pid(unit)), before);
         assert!(!host.sightings().exists());
     }
+    let old_sighting = json!({ IDLE: 1 }).to_string();
+    fs::write(host.sightings(), &old_sighting).unwrap();
+    let later = run_without_setting(&host);
+    assert!(later.status.success(), "{later:?}");
+    assert!(host.findings("open").is_empty());
+    assert_eq!(fs::read_to_string(host.sightings()).unwrap(), old_sighting);
     let preview = host
         .fixture
         .command_with(&[], &["host-sync", "run", "--dry-run", &config]);
     let log = text(&preview.stdout);
     assert!(log.contains(&format!("PLAN restart {IDLE}")), "{log}");
+}
+
+/// Without the host's setting an enabled spawner that is not ready still fails the run with its
+/// finding, on a current file and on a replaced one, and nothing is restarted.
+#[test]
+fn host_sync_without_the_setting_fails_on_an_unready_spawner() {
+    let units = [(SPAWND, "pg-spawnd"), (IDLE, "plangraph")];
+    let host = running_host(&units, &[]);
+    let unready = receipt("unready", "pg-spawnd 0.1.0", "ok", "missing");
+    fs::write(host.path("ready-reply"), unready).unwrap();
+    let before = units.map(|(unit, _)| host.pid(unit));
+    for stale in [false, true] {
+        if stale {
+            host.install("plangraph");
+            host.install("pg-spawnd");
+        }
+        let run = run_without_setting(&host);
+        assert_eq!(run.status.code(), Some(1), "{stale} {run:?}");
+        assert!(text(&run.stderr).contains("not ready"), "{run:?}");
+        assert_eq!(host.findings("open").len(), 1, "{stale}");
+        assert_eq!(units.map(|(unit, _)| host.pid(unit)), before);
+    }
+}
+
+/// Without the host's setting a spawner that is not enabled is not held to readiness.
+#[test]
+fn host_sync_without_the_setting_ignores_a_spawner_that_is_not_enabled() {
+    let host = running_host(&[(SPAWND, "pg-spawnd")], &[]);
+    host.manager(&["disable", SPAWND]);
+    let unready = receipt("unready", "pg-spawnd 0.1.0", "ok", "missing");
+    fs::write(host.path("ready-reply"), unready).unwrap();
+    let run = run_without_setting(&host);
+    assert!(run.status.success(), "{run:?}");
+    assert!(host.findings("open").is_empty());
 }
 
 /// Idle services restart, a busy one is retried by a run that installs nothing, Keeper is only

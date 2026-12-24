@@ -316,16 +316,21 @@ an operator investigates a missing drive or an environment mismatch.
 
 #### Installed is what runs
 
-This step runs on a host whose `host-sync.env` sets
-`PLANGRAPH_RESTART_STALE_SERVICES=1`. Every other host installs and enables the
-units and leaves the running services alone; there `host-sync run --dry-run`
-still lists what the step would restart.
+Only a host whose `host-sync.env` sets `PLANGRAPH_RESTART_STALE_SERVICES=1`
+restarts a service because its executable was replaced, and replaces a
+hand-started spawner unit. Every other host lists such a service without failing
+for it or recording it; `host-sync run --dry-run` there still shows what the
+setting would restart. On every host the spawner is checked for readiness and an
+interrupted replacement of its unit is finished; without the setting a spawner
+that is not enabled is not checked. The host profile still restarts services
+whose environment changed.
 
 After every timer run, including one that installs nothing, `host-sync run`
 lists the running user services that `deploy/manifest.toml` names and whose
 unit files are installed. A service whose main process executes a deleted file,
 or another copy of a manifest binary than the one in `~/.local/bin`, goes
-through the apply step of `--apply-release-restart`:
+on a host with the setting through the apply step of
+`--apply-release-restart`:
 
 - An idle service is restarted. A service with a child process in its own
   control group is busy: it is left alone and tried again on the next run. Seat
@@ -342,11 +347,11 @@ through the apply step of `--apply-release-restart`:
   System-scope units are out of reach of the user timer.
 
 The first rollout of this behaviour still runs in the old program; the next
-timer run does the restarts and the readiness check.
+timer run does the readiness check and, with the setting, the restarts.
 
 Each service left on a replaced file is printed as `installed, not live: <unit>`.
-Its first sighting is kept in
-`~/.local/state/plangraph/installed-not-live.json`; after 60 minutes the run
+On a host with the setting its first sighting is kept in
+`~/.local/state/plangraph/installed-not-live.json`, and after 60 minutes the run
 fails. `host-sync run --dry-run` lists the same without restarting or recording.
 A failing run holds one `installed-not-live` finding open until a passing run
 closes it. On a host, `readlink /proc/<MainPID>/exe` shows the file a service
@@ -374,9 +379,9 @@ run; a ready one is logged as
 The unit reads `plangraph.env` and `hand-writer-reaper.env`. It stops with
 `KillMode=process`, so seat runs outlive a restart and startup reconciles them.
 
-A hand-started transient unit of the same name is replaced without a manual
-step. Installation stops nothing: it installs, reloads and enables the unit file
-beside the transient one (`systemctl --user enable <path>`). Before the first
+On a host with the setting, a hand-started transient unit of the same name is
+replaced without a manual step. Installation stops nothing: it installs, reloads
+and enables the unit file beside the transient one (`systemctl --user enable <path>`). Before the first
 change the restart step keeps a copy of the running program as
 `~/.local/state/plangraph/spawnd-previous` and saves the transient definition,
 pointed at that copy, in `~/.local/state/plangraph/spawnd-handover.json`. It

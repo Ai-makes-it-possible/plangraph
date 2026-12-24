@@ -156,16 +156,17 @@ fn run_cycle(args: &[OsString]) -> i32 {
 }
 
 impl Cycle<'_> {
-    /// Restart what still runs a replaced file, also after a run that installed nothing. Only a host
-    /// that opts in does so; a dry run lists on every host.
+    /// Check what runs, also after a run that installed nothing. Every host lists replaced files,
+    /// finishes an interrupted spawner switch and checks the spawner; only one that opts in restarts
+    /// what runs a replaced file.
     fn sweep_services(&mut self) -> i32 {
         #[cfg(target_os = "linux")]
         let opted_in = std::env::var("PLANGRAPH_RESTART_STALE_SERVICES").is_ok_and(|v| v == "1");
         #[cfg(target_os = "linux")]
-        if (opted_in || self.dry_run) && self.config.validate().is_ok() {
+        if self.config.validate().is_ok() {
             let sweep = |dry_run| {
-                let config = self.config;
-                super::super::live_services::sweep(&config.repo, self.home, &config.host, dry_run)
+                let (repo, host) = (&self.config.repo, &self.config.host);
+                super::super::live_services::sweep(repo, self.home, host, dry_run, opted_in)
             };
             // A dry run only reads, so it takes no lock.
             let mut _held = None;

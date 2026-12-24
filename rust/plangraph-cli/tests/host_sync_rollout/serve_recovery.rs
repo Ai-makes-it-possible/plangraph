@@ -22,6 +22,23 @@ fn spawnd_host_unit_finishes_a_switch_cut_short() {
     assert_switched(&host, &previous);
 }
 
+/// A switch cut short is finished on a host that has not opted in to restarts any more.
+#[test]
+fn spawnd_host_unit_finishes_a_switch_after_the_setting_is_withdrawn() {
+    let host = releasing_host(&[]);
+    let previous = host.pid(SPAWND);
+    host.touch("kill-at-start");
+    let killed = host.fixture.run();
+    assert_eq!(killed.status.code(), None, "{killed:?}");
+    assert!(record(&host).exists());
+    let config = host.fixture.config.to_str().unwrap();
+    let next = host
+        .fixture
+        .command_with(&[], &["host-sync", "run", config]);
+    assert!(next.status.success(), "{next:?}");
+    assert_switched(&host, &previous);
+}
+
 /// A run killed after the start, before any answer, keeps the way back for the next one.
 #[test]
 fn spawnd_host_unit_keeps_the_way_back_until_the_daemon_answers() {

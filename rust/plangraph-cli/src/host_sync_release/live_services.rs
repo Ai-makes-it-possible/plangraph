@@ -27,10 +27,17 @@ use spawnd::SPAWND;
 
 /// Keeper has its own restart rule, so it is only reported here.
 const KEEPER: &str = "plangraph-keeper.service";
-/// Restart idle services on replaced files. Fails on an unready spawner, on a service that cannot
-/// be checked and on one stale past the limit; one service's error does not end the sweep. A dry
-/// run only reports. Returns false when this host ships no service, so nothing was checked.
-pub(super) fn sweep(repo: &Path, home: &Path, host: &str, dry_run: bool) -> Result<bool, String> {
+/// List services on replaced files and, with `restarts`, restart the idle ones. Fails on an unready
+/// spawner, on a service that cannot be checked and, with `restarts`, on one stale past the limit;
+/// one service's error does not end the sweep. A dry run only reports. Returns false when this host
+/// ships no service, so nothing was checked.
+pub(super) fn sweep(
+    repo: &Path,
+    home: &Path,
+    host: &str,
+    dry_run: bool,
+    restarts: bool,
+) -> Result<bool, String> {
     let manifest = Manifest::load_from_repo(repo)?;
     let dir = unit_dir(home);
     if !has_shipped_unit_file(&manifest, &dir)? {
@@ -42,6 +49,8 @@ pub(super) fn sweep(repo: &Path, home: &Path, host: &str, dry_run: bool) -> Resu
         dir,
         manifest,
         dry_run,
+        restarts,
+        spawner_disabled: false,
         spawner: None,
         not_live: BTreeMap::new(),
         errors: Vec::new(),
@@ -51,7 +60,9 @@ pub(super) fn sweep(repo: &Path, home: &Path, host: &str, dry_run: bool) -> Resu
             found.errors.push(format!("{SPAWND}: {error}"));
         }
     }
-    let (units, unread) = candidates(&found.manifest, &found.dir)?;
+    let (units, enabled) = candidates(&found.manifest, &found.dir)?;
+    found.spawner_disabled = matches!(enabled, Some(Ok(false)));
+    let unread = enabled.and_then(Result::err);
     for unit in &units {
         if let Err(error) = found.unit(unit) {
             found.errors.push(format!("{unit}: {error}"));
@@ -68,9 +79,12 @@ pub(super) fn sweep(repo: &Path, home: &Path, host: &str, dry_run: bool) -> Resu
     for (unit, why) in &found.not_live {
         println!("installed, not live: {unit} ({why})");
     }
-    found
-        .errors
-        .extend(overdue(home, &found.not_live, kept, dry_run)?);
+    // Only a host that restarts holds a replaced file against the limit.
+    if restarts {
+        found
+            .errors
+            .extend(overdue(home, &found.not_live, kept, dry_run)?);
+    }
     if found.errors.is_empty() {
         Ok(true)
     } else {
@@ -85,6 +99,8 @@ struct Sweep<'a> {
     dir: PathBuf,
     manifest: Manifest,
     dry_run: bool,
+    restarts: bool,
+    spawner_disabled: bool,
     spawner: Option<String>,
     not_live: BTreeMap<String, String>,
     errors: Vec<String>,
@@ -94,6 +110,8 @@ impl Sweep<'_> {
     /// Check one service and restart it when it is stale and idle.
     fn unit(&mut self, unit: &str) -> Result<(), String> {
         let pid = main_pid(unit)?;
+        // Without the host's setting only an enabled spawner is held to readiness.
+        let unchecked = !self.restarts && self.spawner_disabled;
         let transient = unit == SPAWND && spawnd::transient_now()?;
         let stale = (pid != 0)
             .then(|| replaced(pid, self.home, &self.manifest))
@@ -102,7 +120,7 @@ impl Sweep<'_> {
         let (name, why) = match stale {
             Some((name, why)) => (Some(name), why),
             None if transient => (None, "is the hand-started transient unit".to_owned()),
-            None if unit == SPAWND => return self.settle(unit, None, ""),
+            None if unit == SPAWND && !unchecked => return self.settle(unit, None, ""),
             None => return Ok(()),
         };
         if unit == KEEPER {
@@ -121,7 +139,7 @@ impl Sweep<'_> {
             return self.settle(unit, name.as_deref(), " after its restart");
         }
         // Only the restart waits: an unready spawner fails this run.
-        if unit == SPAWND {
+        if unit == SPAWND && !unchecked {
             let end = Limit::new().end();
             spawnd::ready(self.home, end).map_err(|unready| unready.why)?;
         }
@@ -144,6 +162,9 @@ impl Sweep<'_> {
     /// stop, because an earlier restart of this run can have given it some. Returns false when it
     /// waits.
     fn restart(&self, unit: &str, transient: bool) -> Result<bool, String> {
+        if !self.restarts && !self.dry_run {
+            return Ok(false);
+        }
         let pid = main_pid(unit)?;
         let work = if pid == 0 && transient {
             Some(Vec::new())
@@ -212,12 +233,12 @@ fn has_shipped_unit_file(manifest: &Manifest, dir: &Path) -> Result<bool, String
     }))
 }
 
+/// Whether the spawner is enabled, as far as its installed unit can be asked.
+type Enablement = Option<Result<bool, String>>;
+
 /// Running shipped services, plus an enabled spawner that should be running.
-/// Also returns why the spawner's enablement could not be read.
-fn candidates(
-    manifest: &Manifest,
-    dir: &Path,
-) -> Result<(BTreeSet<String>, Option<String>), String> {
+/// Also returns the spawner's enablement.
+fn candidates(manifest: &Manifest, dir: &Path) -> Result<(BTreeSet<String>, Enablement), String> {
     let listed = systemctl(&[
         "list-units",
         "--type=service",
@@ -230,18 +251,12 @@ fn candidates(
         .filter_map(|line| line.split_whitespace().next())
         .map(str::to_owned)
         .collect();
-    let mut unread = None;
-    if dir.join(SPAWND).exists() {
-        match spawner_enabled() {
-            Ok(true) => {
-                units.insert(SPAWND.into());
-            }
-            Ok(false) => {}
-            Err(error) => unread = Some(error),
-        }
+    let enabled = dir.join(SPAWND).exists().then(spawner_enabled);
+    if matches!(enabled, Some(Ok(true))) {
+        units.insert(SPAWND.into());
     }
     units.retain(|unit| shipped(manifest, unit) && installed(dir, unit));
-    Ok((units, unread))
+    Ok((units, enabled))
 }
 
 fn spawner_enabled() -> Result<bool, String> {
