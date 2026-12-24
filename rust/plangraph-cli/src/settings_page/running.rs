@@ -194,6 +194,11 @@ impl<'a> Services<'a> {
         else {
             return silent("the spawner's agent list does not name this computer");
         };
+        self.places_of(host)
+    }
+
+    /// The writer places that one computer's part of the agent list reports.
+    pub fn places_of(&self, host: &Value) -> Report {
         // The numbers are those of the computer's last answer, whatever the age of its rows.
         let Some(at) = host["last_contact_at"].as_str().map(str::to_owned) else {
             return silent("the computer has not answered the spawner");

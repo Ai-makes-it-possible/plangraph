@@ -183,3 +183,25 @@ fn a_computer_that_answers_without_agent_rows_still_reports_its_places() {
     assert_eq!(places["running"], "3", "{places}");
     assert_eq!(places["answered_at"], host["last_contact_at"], "{places}");
 }
+
+#[test]
+fn two_computers_masked_to_one_name_keep_their_own_places() {
+    let near = tempfile::tempdir().unwrap();
+    let far = tempfile::tempdir().unwrap();
+    let (near, far) = (near.path(), far.path());
+    computer(near, "here", "writer_places = 5\n");
+    computer(far, "far", "writer_places = 3\n");
+    put(near, "words.txt", "here\nfar\n");
+    let document = made(near, Some(&published(near, &ssh_to(near, far, ""))), None);
+    let places: Vec<&str> = document["settings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| {
+            let id = row["id"].as_str().unwrap();
+            id.starts_with("agents.json#") && id.contains(".places")
+        })
+        .map(|row| row["running"].as_str().unwrap_or("unread"))
+        .collect();
+    assert_eq!(places, ["5", "3"], "{document:#}");
+}

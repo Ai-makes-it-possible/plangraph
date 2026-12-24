@@ -394,7 +394,8 @@ fn computers(source: &Source, services: &Services, words: &PrivateWords, rows: &
                 continue;
             };
             let report = match kind {
-                "places" => services.places(host),
+                // Of this row's own computer: two may be masked to one name.
+                "places" => services.places_of(entry),
                 _ => models(entry, kind == "reviewer_model"),
             };
             let mut row = row(source, setting, &key, &[host], None, services, words);
