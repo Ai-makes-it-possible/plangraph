@@ -41,6 +41,7 @@ jobs:
       rust-worker: ${{ steps.sel.outputs.rust-worker }}
       rust-spike: ${{ steps.sel.outputs.rust-spike }}
       queue-linux-runner: ${{ steps.spike-runner.outputs.label }}
+      queue-linux-jobs: ${{ steps.spike-runner.outputs.jobs }}
       browser: ${{ steps.sel.outputs.browser }}
       ui: ${{ steps.sel.outputs.ui }}
       full: ${{ steps.sel.outputs.full }}
@@ -165,21 +166,45 @@ jobs:
           overwrite: true
           retention-days: 1
       - id: spike-runner
-        name: Resolve the merge-queue Rust replay runner
+        name: Resolve the merge-queue runner jobs
+        # Runs before any step executes a file of the checkout, so only base code holds the token. A merge-group
+        # run selects every suite (--full), so no selection output is needed; a runner placed for a job that then
+        # does not start is only a lost place.
         if: github.event_name == 'merge_group' && steps.docs-only.outputs.head == ''
         env:
           GH_TOKEN: ${{ github.token }}
           CI_SELF_HOSTED: ${{ vars.CI_SELF_HOSTED }}
           CI_QUEUE_LINUX_POOL: ${{ vars.CI_QUEUE_LINUX_POOL }}
+          # A merge-group run selects with --full, so both suites are always selected. A base program that still
+          # reads these admits as one that does not; they can go when no base reads them.
+          CI_QUEUE_RUST: 'true'
+          CI_QUEUE_RUST_SPIKE: 'true'
         run: |
-          label=ubuntu-24.04
-          # An older base without the runner policy keeps the hosted route.
-          if [ -n "${CI_BASE_POLICY:-}" ] && selected=$(timeout 40s "$CI_BASE_POLICY" runner select-pool "$GITHUB_EVENT_PATH"); then
-            label="$selected"
-          else
-            echo "::notice title=Queue runner placement::Rust replay uses the hosted runner because the protected placement policy is unavailable"
+          answer=
+          if [ -n "${CI_BASE_POLICY:-}" ]; then
+            status=0
+            answer=$(timeout 40s "$CI_BASE_POLICY" runner select-jobs "$GITHUB_EVENT_PATH") || status=$?
+            if [ "$status" = 2 ]; then
+              # An older base program refuses the subcommand; it places the replay job alone.
+              if answer=$(timeout 40s "$CI_BASE_POLICY" runner select-pool "$GITHUB_EVENT_PATH"); then
+                answer="$answer rust-spike"
+              else
+                answer=
+              fi
+            elif [ "$status" != 0 ]; then
+              answer=
+            fi
           fi
-          printf 'label=%s\n' "$label" >> "$GITHUB_OUTPUT"
+          label=ubuntu-24.04
+          jobs=
+          line='^(plangraph-queue-[a-z0-9-]+)(( (rust|rust-test-[1-3]|rust-spike))+)$'
+          if [[ $answer =~ $line ]]; then
+            label=${BASH_REMATCH[1]}
+            jobs=${BASH_REMATCH[2]# }
+          else
+            echo "::notice title=Queue runner placement::Every pool job of this run uses the hosted runner"
+          fi
+          printf 'label=%s\njobs=%s\n' "$label" "$jobs" >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/setup-rust
         if: steps.docs-only.outputs.head == ''
         with: &ci-policy-toolchain
@@ -589,12 +614,12 @@ jobs:
         uses: ./.github/actions/bounded-step
         with:
           seconds: 465
-          command: cargo build -j 4 --release -p pg-spawnd -p plangraph-cli -p pg-policy --lib --bin pg-spawnd --bin plangraph --bin pg-policy --manifest-path rust/Cargo.toml
+          command: cargo build -j 4 --release -p pg-spawnd -p plangraph-cli -p pg-policy -p pg-worker-core --lib --bin pg-spawnd --bin plangraph --bin pg-policy --bin pg-placement-rules --manifest-path rust/Cargo.toml
       - name: Stage the helper with its tree id
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/fleet-helper"
-          cp "${CARGO_TARGET_DIR:-rust/target}/release/"{pg-spawnd,plangraph,pg-policy,libpg_spawnd.so} "$RUNNER_TEMP/fleet-helper/"
+          cp "${CARGO_TARGET_DIR:-rust/target}/release/"{pg-spawnd,plangraph,pg-policy,pg-placement-rules,libpg_spawnd.so} "$RUNNER_TEMP/fleet-helper/"
           git rev-parse 'HEAD^{tree}' > "$RUNNER_TEMP/fleet-helper/tree"
       - uses: actions/upload-artifact@v4
         with:
@@ -1214,12 +1239,12 @@ jobs:
     name: 'Rust workspace on Linux: fmt, clippy, tests'
     needs: select
     if: needs.select.outputs.rust == 'true'
-    runs-on: &rust-linux-runner ${{ vars.CI_SELF_HOSTED == '1' && vars.CI_LINUX_RUNNER_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.CI_LINUX_RUNNER_LABELS) || 'ubuntu-24.04' }}
+    runs-on: ${{ github.event_name == 'merge_group' && (github.run_attempt == '1' && contains(format(' {0} ', needs.select.outputs.queue-linux-jobs), ' rust ') && startsWith(needs.select.outputs.queue-linux-runner, 'plangraph-queue-') && needs.select.outputs.queue-linux-runner || 'ubuntu-24.04') || (vars.CI_SELF_HOSTED == '1' && vars.CI_LINUX_RUNNER_LABELS != '' && !contains(vars.CI_LINUX_RUNNER_LABELS, 'plangraph-queue-') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.CI_LINUX_RUNNER_LABELS) || 'ubuntu-24.04') }}
     defaults:
       run:
         working-directory: rust
-    env: &rust-linux-env
-      CI_SELF_HOSTED_RUN: ${{ (vars.CI_SELF_HOSTED == '1' && vars.CI_LINUX_RUNNER_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && '1' || '0' }}
+    env:
+      CI_SELF_HOSTED_RUN: ${{ (github.event_name == 'merge_group' && github.run_attempt == '1' && contains(format(' {0} ', needs.select.outputs.queue-linux-jobs), ' rust ') && startsWith(needs.select.outputs.queue-linux-runner, 'plangraph-queue-') || github.event_name != 'merge_group' && vars.CI_SELF_HOSTED == '1' && vars.CI_LINUX_RUNNER_LABELS != '' && !contains(vars.CI_LINUX_RUNNER_LABELS, 'plangraph-queue-') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && '1' || '0' }}
       CI_CARGO_TARGET_CAP_GB: ${{ vars.CI_CARGO_TARGET_CAP_GB || '40' }}
     steps:
       - uses: actions/checkout@v4
@@ -1257,6 +1282,15 @@ jobs:
           # Test threads stay capped: one thread per CPU on a large runner makes the pg-spawnd launch tests flake.
           echo "RUST_TEST_THREADS=8" >> "$GITHUB_ENV"
           echo "CARGO_TARGET_DIR=$target" >> "$GITHUB_ENV"
+      - &rust-pool-isolation
+        name: Pool run isolation
+        # A pool runner outlives the run: what this run fetches or installs stays in a folder of the run.
+        if: github.event_name == 'merge_group' && env.CI_SELF_HOSTED_RUN == '1'
+        run: |
+          set -euo pipefail
+          run=$(mktemp -d "$RUNNER_TEMP/queue-run.XXXXXX")
+          printf '%s\n' "CARGO_HOME=$run/cargo-home" "PIP_CACHE_DIR=$run/pip" "PYTHONUSERBASE=$run/python" \
+            RUSTC_WRAPPER= CARGO_INCREMENTAL=0 >> "$GITHUB_ENV"
       # Restore only. The cache is saved at the end of the job and only by a push to the default branch: an entry
       # saved on a pull request ref can be restored by that pull request alone, and every train is a new one.
       - uses: actions/cache/restore@v4
@@ -1325,6 +1359,11 @@ jobs:
               mounts+=(--bind "$path" "$path")
             fi
           done
+          # env! also embeds the cargo that built the tests: give the toolchain one path on every computer.
+          if command -v rustc >/dev/null; then
+            sysroot=$(rustc --print sysroot)
+            mounts+=(--ro-bind "$sysroot" "$RUST_ARCHIVE_ROOT/toolchain" --setenv PATH "$RUST_ARCHIVE_ROOT/toolchain/bin:$PATH")
+          fi
           if [ -n "${RUST_ARCHIVE_CACHE:-}" ]; then
             mounts+=(--unshare-pid --proc /proc --bind "$RUST_ARCHIVE_CACHE" "$RUST_ARCHIVE_ROOT/cache"
               --setenv SCCACHE_DIR "$RUST_ARCHIVE_ROOT/cache/data"
@@ -1392,11 +1431,13 @@ jobs:
     name: 'Rust lint: fmt and clippy'
     needs: select
     if: needs.select.outputs.rust == 'true'
-    runs-on: *rust-linux-runner
+    runs-on: &rust-linux-runner ${{ vars.CI_SELF_HOSTED == '1' && vars.CI_LINUX_RUNNER_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.CI_LINUX_RUNNER_LABELS) || 'ubuntu-24.04' }}
     defaults:
       run:
         working-directory: rust
-    env: *rust-linux-env
+    env: &rust-linux-env
+      CI_SELF_HOSTED_RUN: ${{ (vars.CI_SELF_HOSTED == '1' && vars.CI_LINUX_RUNNER_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && '1' || '0' }}
+      CI_CARGO_TARGET_CAP_GB: ${{ vars.CI_CARGO_TARGET_CAP_GB || '40' }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-rust
@@ -1502,17 +1543,18 @@ jobs:
       fail-fast: false
       matrix:
         shard: [1, 2, 3]
-    runs-on: ${{ vars.CI_SELF_HOSTED == '1' && vars.CI_LINUX_RUNNER_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.CI_LINUX_RUNNER_LABELS) || 'ubuntu-24.04' }}
+    runs-on: ${{ github.event_name == 'merge_group' && (github.run_attempt == '1' && contains(format(' {0} ', needs.select.outputs.queue-linux-jobs), format(' rust-test-{0} ', matrix.shard)) && startsWith(needs.select.outputs.queue-linux-runner, 'plangraph-queue-') && needs.select.outputs.queue-linux-runner || 'ubuntu-24.04') || (vars.CI_SELF_HOSTED == '1' && vars.CI_LINUX_RUNNER_LABELS != '' && !contains(vars.CI_LINUX_RUNNER_LABELS, 'plangraph-queue-') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.CI_LINUX_RUNNER_LABELS) || 'ubuntu-24.04') }}
     timeout-minutes: 30
     defaults:
       run:
         working-directory: rust
     env:
-      CI_SELF_HOSTED_RUN: ${{ (vars.CI_SELF_HOSTED == '1' && vars.CI_LINUX_RUNNER_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && '1' || '0' }}
+      CI_SELF_HOSTED_RUN: ${{ (github.event_name == 'merge_group' && github.run_attempt == '1' && contains(format(' {0} ', needs.select.outputs.queue-linux-jobs), format(' rust-test-{0} ', matrix.shard)) && startsWith(needs.select.outputs.queue-linux-runner, 'plangraph-queue-') || github.event_name != 'merge_group' && vars.CI_SELF_HOSTED == '1' && vars.CI_LINUX_RUNNER_LABELS != '' && !contains(vars.CI_LINUX_RUNNER_LABELS, 'plangraph-queue-') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && '1' || '0' }}
       RUST_PACKAGES: ${{ needs.select.outputs.rust-packages }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-rust
+      - *rust-pool-isolation
       - uses: ./.github/actions/setup-nextest
       - name: Test settings
         id: shard
@@ -1871,10 +1913,10 @@ jobs:
     name: 'Rust replay spike tests'
     needs: select
     if: needs.select.outputs.rust-spike == 'true'
-    runs-on: ${{ github.event_name == 'merge_group' && (needs.select.outputs.queue-linux-runner || 'ubuntu-24.04') || (vars.CI_SELF_HOSTED == '1' && vars.CI_LINUX_RUNNER_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.CI_LINUX_RUNNER_LABELS) || 'ubuntu-24.04') }}
+    runs-on: ${{ github.event_name == 'merge_group' && (github.run_attempt == '1' && contains(format(' {0} ', needs.select.outputs.queue-linux-jobs), ' rust-spike ') && startsWith(needs.select.outputs.queue-linux-runner, 'plangraph-queue-') && needs.select.outputs.queue-linux-runner || 'ubuntu-24.04') || (vars.CI_SELF_HOSTED == '1' && vars.CI_LINUX_RUNNER_LABELS != '' && !contains(vars.CI_LINUX_RUNNER_LABELS, 'plangraph-queue-') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.CI_LINUX_RUNNER_LABELS) || 'ubuntu-24.04') }}
     timeout-minutes: 30
     env:
-      CI_SELF_HOSTED_RUN: ${{ (github.event_name == 'merge_group' && needs.select.outputs.queue-linux-runner != '' && needs.select.outputs.queue-linux-runner != 'ubuntu-24.04' || github.event_name != 'merge_group' && vars.CI_SELF_HOSTED == '1' && vars.CI_LINUX_RUNNER_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && '1' || '0' }}
+      CI_SELF_HOSTED_RUN: ${{ (github.event_name == 'merge_group' && github.run_attempt == '1' && contains(format(' {0} ', needs.select.outputs.queue-linux-jobs), ' rust-spike ') && startsWith(needs.select.outputs.queue-linux-runner, 'plangraph-queue-') || github.event_name != 'merge_group' && vars.CI_SELF_HOSTED == '1' && vars.CI_LINUX_RUNNER_LABELS != '' && !contains(vars.CI_LINUX_RUNNER_LABELS, 'plangraph-queue-') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)) && '1' || '0' }}
       CI_CARGO_TARGET_CAP_GB: ${{ vars.CI_CARGO_TARGET_CAP_GB || '40' }}
     steps:
       - uses: actions/checkout@v4
@@ -1910,6 +1952,7 @@ jobs:
           # Test threads stay capped: one thread per CPU on a large runner makes the pg-spawnd launch tests flake.
           echo "RUST_TEST_THREADS=8" >> "$GITHUB_ENV"
           echo "CARGO_TARGET_DIR=$target" >> "$GITHUB_ENV"
+      - *rust-pool-isolation
       - uses: actions/cache@v4
         if: env.CI_SELF_HOSTED_RUN != '1'
         with:
