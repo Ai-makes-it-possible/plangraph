@@ -166,9 +166,10 @@ Act without being asked; the operator expects the overseer to see a bottleneck f
   replaced tests: the review names every such path and every removed test and says "no check became
   weaker"; when it cannot, a third family decides, not a session. D-7658 stands in every Gate-Edit and
   Test-Removal trailer of such a head. A MED is repaired, refuted with evidence, or accepted under D-7733
-  (HIGH is 0, the fault only stops or delays, the next run or a person repairs it, and it is not on login,
-  secrets or the close decision) before the head enters the queue; the recovery condition is recorded in
-  one line. A head with an unresolved MED outside D-7733 stays out of the queue. Only money, secrets, anything public, real personal data, root steps and live servers
+  before the head enters the queue: at most one MED, only after the last repair round, HIGH is 0, the fault
+  only stops or delays, the next run or a person repairs it, and it is not on login, secrets or the close
+  decision; the recovery condition is recorded in one line. A head with any other unresolved MED stays out
+  of the queue. Only money, secrets, anything public, real personal data, root steps and live servers
   go to the operator. A question to you that stopped a session is a defect of the process: answer it,
   then remove the reason for asking.
 

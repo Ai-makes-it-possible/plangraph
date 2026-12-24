@@ -117,7 +117,7 @@ Write the count into the checkpoint line: sessions running, sessions waiting, li
 ## 9a. Hand steps and hosts
 
 Evidence: operator tasks closed since the last beat, shell commands in the operator's messages and in session handoffs or command records, `plangraph setup check` and every explicit component check per host.
-Finding: a recurring host step without a setup component (a step with its recorded one-time reason is no finding), a check that reads fewer components than the host-setup guide names, a program that
+Finding: a host step, also on its first run, with neither a setup component nor a recorded one-time reason, a check that reads fewer components than the host-setup guide names, a program that
 the guide requires and a running host lacks. Action: item, and the step joins the installer; the hand script is deleted after it.
 
 ## 10. Changes on the same path

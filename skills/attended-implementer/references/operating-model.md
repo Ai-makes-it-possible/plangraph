@@ -176,8 +176,9 @@ session owns admission to the GitHub merge queue. Coordinators return bound head
 and blockers. Review and check independent pull requests in parallel. Once a pull request has
 the required review and checks, queue it. GitHub merges it automatically when the required
 queue checks are green. The plan item is the approval (D-7658): a head naming a prior plan item lands
-with another family's vote without HIGH on exactly this head and green CI; a MED is repaired, refuted
-with evidence or accepted under D-7733 with its recovery condition before the head is queued. For guarded
+with another family's vote on exactly this head, no HIGH, no unresolved blocking verdict and green CI. Each
+finding is repaired or refuted with evidence first; D-7733 may accept one MED after the last repair round,
+its recovery condition recorded. A verdict refused for a reason other than findings (test gaming) blocks. For guarded
 paths and removed tests the vote lists each and says "no check became weaker", else a third family decides,
 never a session. Gate-Edit and Test-Removal trailers cite D-7658 only then; the same holds for a merge that
 resolves a conflict in a gate path. Only money, secrets, public, real personal data, root steps and live
