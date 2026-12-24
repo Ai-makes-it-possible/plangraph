@@ -6,10 +6,6 @@
       "key": "plangraph:OWNER-ANSWER-REACHES-THE-AGENT-BY-ITSELF"
     },
     {
-      "kind": "item",
-      "key": "plangraph:OWNER-QUESTIONS-TASKS-DECISIONS-NEVER-ONLY-IN-A-CHAT"
-    },
-    {
       "kind": "held_at_dispatch",
       "value": false
     }
@@ -28,7 +24,6 @@
       "write_set": [
         "rust/plangraph-cli/src/owner_web/store.rs",
         "rust/plangraph-cli/src/owner_web/deliver.rs",
-        "rust/plangraph-cli/src/owner_web/ask.rs",
         "rust/plangraph-cli/tests/owner_web/words.rs",
         "rust/plangraph-cli/tests/owner_web/deliver.rs",
         "ui/src/model/questions.ts",
@@ -41,8 +36,6 @@
         "ui/tests/later.spec.ts",
         "ui/tests/questions.spec.ts",
         "ui/tests/support/owner.ts",
-        "rust/plangraph-cli/tests/owner_ask.rs",
-        "skills/keeper-item/references/question-form.md",
         "skills/keeper-item/SKILL.md",
         "docs/owner-web.md",
         "rust/plangraph-cli/src/owner_web/requests.rs",
@@ -60,7 +53,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test owner_web --test owner_ask && npm --prefix ui ci --ignore-scripts && npm --prefix ui run check",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test owner_web && npm --prefix ui ci --ignore-scripts && npm --prefix ui run check",
       "heldout_check": null,
       "window_class": "256k",
       "risk_tags": [
