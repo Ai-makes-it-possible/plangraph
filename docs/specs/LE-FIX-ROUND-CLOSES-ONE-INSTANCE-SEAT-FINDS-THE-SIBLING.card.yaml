@@ -1,0 +1,68 @@
+{
+  "project": "plangraph",
+  "prerequisites": [
+    {
+      "kind": "held_at_dispatch",
+      "value": false
+    }
+  ],
+  "cards": {
+    "LE-FIX-ROUND-CLOSES-ONE-INSTANCE-SEAT-FINDS-THE-SIBLING": {
+      "outcome": "A fix round needs a class line per finding, a lane with sibling findings stops with a planner card, and plangraph replan turns the answer into slice items and started writers.",
+      "read_set": [
+        "rust/pg-spawnd/src/pre_review.rs",
+        "rust/pg-spawnd/src/round_replan_ports.rs",
+        "rust/pg-spawnd/src/native_writer_blocked.rs",
+        "rust/worker-core/src/review_text.rs",
+        "rust/plangraph-cli/src/ci_watch/keeper.rs",
+        "rust/plangraph-cli/src/feeder/adapters.rs",
+        "rust/plangraph-cli/src/feeder/launch.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/fix_round.rs",
+        "rust/pg-spawnd/src/fix_round_tests.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/native_writer.rs",
+        "rust/pg-spawnd/src/native_writer_flow.rs",
+        "rust/pg-spawnd/src/native_writer_timing.rs",
+        "rust/pg-spawnd/src/native_writer_slices.rs",
+        "rust/pg-spawnd/src/native_writer_host.rs",
+        "rust/pg-spawnd/src/native_batch_steps_actions.rs",
+        "rust/pg-spawnd/src/native_writer_tests.rs",
+        "rust/pg-spawnd/src/native_writer_stop_tests.rs",
+        "rust/pg-spawnd/tests/native_writer.rs",
+        "rust/plangraph-cli/src/feeder/replan.rs",
+        "rust/plangraph-cli/src/feeder/replan_tests.rs",
+        "rust/plangraph-cli/src/feeder/mod.rs",
+        "rust/plangraph-cli/src/main.rs",
+        "rust/plangraph-cli/src/slices.rs",
+        "docs/native-codex-writer.md",
+        "docs/keeper-operations.md",
+        "docs-map.d/3d63d362c94494e5a5c83e42c60b2fc259ea42479623363ddb4a31fed846bb89.map",
+        "docs-map.d/2a688b9bf7eb1d7acbe5c0bd37f4149a0b101e53fc7bbc48b3ce87aadf6dc835.map",
+        "docs-map.d/f6423ac86a3da99084392d72f9ed6c763fbf90eb203469ed05db845a95f13968.map",
+        "docs-map.d/019cdc668a39c7c741176069d002008bc3618080c0ae1b473a2dc01debced469.map",
+        "changelog.d/LE-FIX-ROUND-CLOSES-ONE-INSTANCE-SEAT-FINDS-THE-SIBLING.md"
+      ],
+      "exports": [
+        "plangraph replan CARD [--answer FILE] [--out DIR] [--no-launch]",
+        "round answer file classes.txt",
+        "round_stop sibling_churn and class_line_missing"
+      ],
+      "forbid_paths": [
+        "src/",
+        "tools/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd -p plangraph-cli -- fix_round replan stop batch_steps_actions native_writer",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 90000
+    }
+  }
+}

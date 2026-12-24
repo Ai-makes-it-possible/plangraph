@@ -1,0 +1,32 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/fix_round.rs	write	yes	E1 E2	S1: findings, prompt, answer check, churn (new)
+rust/pg-spawnd/src/fix_round_tests.rs	write	yes	E1 E2 X1 X3	S1: fix_round tests (new)
+rust/pg-spawnd/src/main.rs	write	yes	E1	S1: module declaration (changed)
+rust/pg-spawnd/src/native_writer.rs	write	yes	E1 E2	S2: Driver::round_answer, reopen fields (changed)
+rust/pg-spawnd/src/native_writer_flow.rs	write	yes	E1 E2	S2: verdict branch (changed)
+rust/pg-spawnd/src/native_writer_timing.rs	write	yes	E1	S2: resume_review_fix (changed)
+rust/pg-spawnd/src/native_writer_slices.rs	write	yes	E1 E2	S2: Host answer file and card path (changed)
+rust/pg-spawnd/src/native_writer_host.rs	write	yes	E1	S2: Driver method of Host; a short delegation only, the file is at 994 lines (changed)
+rust/pg-spawnd/src/native_batch_steps_actions.rs	write	yes	E1 E2 X5	S3: fix and save_review; stays under 1000 lines (changed)
+rust/pg-spawnd/src/native_writer_tests.rs	write	yes	E1 X2 X4	S2: fake driver answers (changed)
+rust/pg-spawnd/src/native_writer_stop_tests.rs	write	yes	E1 E2 X2 X4	S2: stop tests (changed)
+rust/pg-spawnd/tests/native_writer.rs	write	yes	E1	S2: fix-round assertions, Rust lines only (changed)
+rust/plangraph-cli/src/feeder/replan.rs	write	yes	E3 E4	S4: replan verb (new)
+rust/plangraph-cli/src/feeder/replan_tests.rs	write	yes	E3 X6 X7	S4: replan tests (new)
+rust/plangraph-cli/src/feeder/mod.rs	write	yes	E3 E4	S4: module and export (changed)
+rust/plangraph-cli/src/main.rs	write	yes	E3	S4: verb and usage line (changed)
+rust/plangraph-cli/src/slices.rs	write	yes	E3	S4: read made pub(crate) (changed)
+docs/native-codex-writer.md	write	yes	E1 E2	S2: answer file and stops (changed)
+docs/keeper-operations.md	write	yes	E3	S4: verb (changed)
+docs-map.d/3d63d362c94494e5a5c83e42c60b2fc259ea42479623363ddb4a31fed846bb89.map	write	yes	E1 E3	S1/S4: map rule of a new source (new)
+docs-map.d/2a688b9bf7eb1d7acbe5c0bd37f4149a0b101e53fc7bbc48b3ce87aadf6dc835.map	write	yes	E1 E3	S1/S4: map rule of a new source (new)
+docs-map.d/f6423ac86a3da99084392d72f9ed6c763fbf90eb203469ed05db845a95f13968.map	write	yes	E1 E3	S1/S4: map rule of a new source (new)
+docs-map.d/019cdc668a39c7c741176069d002008bc3618080c0ae1b473a2dc01debced469.map	write	yes	E1 E3	S1/S4: map rule of a new source (new)
+changelog.d/LE-FIX-ROUND-CLOSES-ONE-INSTANCE-SEAT-FINDS-THE-SIBLING.md	write	yes	E1	S1: entry line (new)
+rust/pg-spawnd/src/pre_review.rs	read	yes	E1	finding_description
+rust/pg-spawnd/src/round_replan_ports.rs	read	yes	E3	how slices are described today
+rust/pg-spawnd/src/native_writer_blocked.rs	read	yes	E1	artifact reading
+rust/worker-core/src/review_text.rs	read	yes	E1	finding_head
+rust/plangraph-cli/src/ci_watch/keeper.rs	read	yes	E3	SliceKeeper
+rust/plangraph-cli/src/feeder/adapters.rs	read	yes	E4	Adapters and launch
+rust/plangraph-cli/src/feeder/launch.rs	read	yes	E4	Launch trait

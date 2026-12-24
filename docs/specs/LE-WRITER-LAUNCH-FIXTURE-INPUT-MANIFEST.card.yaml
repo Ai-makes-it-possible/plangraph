@@ -1,0 +1,33 @@
+{
+  "project": "plangraph",
+  "prerequisites": [{"kind": "held_at_dispatch", "value": false}],
+  "cards": {
+    "LE-WRITER-LAUNCH-FIXTURE-INPUT-MANIFEST": {
+      "outcome": "Native writer admission refuses a launch whose listed inputs or procedure fixtures are absent, changed or not sanitized.",
+      "read_set": [
+        "rust/pg-spawnd/src/lane_admit.rs",
+        "rust/pg-spawnd/src/lane_admit_tests.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/worker-core/src/redact.rs",
+        "src/plangraph/spawner/overflow.py"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/launch_inputs.rs",
+        "rust/pg-spawnd/src/lane_admit.rs",
+        "rust/pg-spawnd/src/lane_admit_tests.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "docs/placement-rules.md",
+        "docs-map.d/c5cb50b79c7e10788b0c0ac8bf1033467b0308f996413bcbb07be82d3da8cf79.map",
+        "changelog.d/LE-WRITER-LAUNCH-FIXTURE-INPUT-MANIFEST.md"
+      ],
+      "exports": ["launch card field required_inputs"],
+      "forbid_paths": ["src/", "tools/"],
+      "smoke_checks": ["git diff --check"],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd lane_admit",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": ["public-contract"],
+      "estimate_tokens": 35000
+    }
+  }
+}

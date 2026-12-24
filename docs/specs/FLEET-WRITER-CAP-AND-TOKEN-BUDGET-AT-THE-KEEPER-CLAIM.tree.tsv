@@ -1,0 +1,24 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/writer_budget.rs	write	yes	E1	S1: bind_token_budget, commit wrapper (new)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/writer_budget/tests.rs	write	yes	E1 X1 X2 X3 X4	S1: budget at the claim (new)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim.rs	write	yes	E1	S1: module declaration (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate/tests.rs	write	yes	E1	S1: fixture visibility (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	yes	E1	S1: run_daemon binds the budget (changed)
+rust/plangraph-cli/src/feeder/adapters/http.rs	write	yes	E2	S1: http_error_body (changed)
+rust/plangraph-cli/src/feeder/adapters.rs	write	yes	E2	S1: Adapters::claim (changed)
+rust/plangraph-cli/src/feeder/workflow.rs	write	yes	E2	S1: ClaimError::Held, claim_batch (changed)
+rust/plangraph-cli/tests/feeder_safety/live.rs	write	yes	E2 X5	S1: live feeder pass (changed)
+rust/plangraph-cli/tests/feeder_safety_support/mod.rs	write	yes	E2 X5	S1: claim refusal switch (changed)
+docs/keeper-operations.md	write	yes	E1	S1: the setting (changed)
+docs/writer-feeder.md	write	yes	E2	S1: keeper hold reason (changed)
+changelog.d/FLEET-WRITER-CAP-AND-TOKEN-BUDGET-AT-THE-KEEPER-CLAIM.md	write	yes	E1	S1: entry line (new)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate.rs	read	yes	E1	read
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate/tests.rs	read	yes	E1	read
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	read	yes	E1	read
+src/plangraph/keeper/store_verbs.py	read	yes	E1	read
+src/plangraph/keeper/store.py	read	yes	E1	read
+src/plangraph/keeper/schema_pg_baseline.py	read	yes	E1	read
+rust/plangraph-cli/src/feeder/workflow.rs	read	yes	E2	read
+rust/plangraph-cli/src/feeder/adapters.rs	read	yes	E2	read
+rust/plangraph-cli/src/feeder/adapters/http.rs	read	yes	E2	read
+rust/plangraph-cli/tests/feeder_safety/live.rs	read	yes	E2	read

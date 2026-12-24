@@ -1,0 +1,1 @@
+- Specifications for the token budget at the keeper claim, package claims, merge-close without delivered code, the docs-map check at spec render, writer briefs, the launch fixture manifest, fix rounds that close a class, keeper cleanup, attempt outcomes, the waiting state, the release-row port and the empty snapshot projection. No deploy needed.

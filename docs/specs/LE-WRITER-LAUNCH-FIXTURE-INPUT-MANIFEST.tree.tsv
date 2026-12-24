@@ -1,0 +1,13 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/launch_inputs.rs	write	yes	E1	S1: required input check (new)
+rust/pg-spawnd/src/lane_admit.rs	write	yes	E1	S1: admit_with, REASONS (changed)
+rust/pg-spawnd/src/lane_admit_tests.rs	write	yes	E1 X1 X2 X3	S1: lane-admit (changed)
+rust/pg-spawnd/src/main.rs	write	yes	E1	S1: module declaration (changed)
+docs/placement-rules.md	write	yes	E1	S1: card field (changed)
+docs-map.d/c5cb50b79c7e10788b0c0ac8bf1033467b0308f996413bcbb07be82d3da8cf79.map	write	yes	E1	S1: map rule of the new source (new)
+changelog.d/LE-WRITER-LAUNCH-FIXTURE-INPUT-MANIFEST.md	write	yes	E1	S1: entry line (new)
+rust/pg-spawnd/src/lane_admit.rs	read	yes	E1	read
+rust/pg-spawnd/src/lane_admit_tests.rs	read	yes	E1	read
+rust/pg-spawnd/src/main.rs	read	yes	E1	read
+rust/worker-core/src/redact.rs	read	yes	E1	read
+src/plangraph/spawner/overflow.py	read	yes	E1	read

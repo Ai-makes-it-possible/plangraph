@@ -1,0 +1,44 @@
+{
+  "project": "plangraph",
+  "prerequisites": [{"kind": "held_at_dispatch", "value": false}],
+  "cards": {
+    "FLEET-WRITER-CAP-AND-TOKEN-BUDGET-AT-THE-KEEPER-CLAIM": {
+      "outcome": "The keeper refuses a writer claim beyond the configured hourly token budget, inside the claim transaction, and the feeder reports that refusal.",
+      "read_set": [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate/tests.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "src/plangraph/keeper/store_verbs.py",
+        "src/plangraph/keeper/store.py",
+        "src/plangraph/keeper/schema_pg_baseline.py",
+        "rust/plangraph-cli/src/feeder/workflow.rs",
+        "rust/plangraph-cli/src/feeder/adapters.rs",
+        "rust/plangraph-cli/src/feeder/adapters/http.rs",
+        "rust/plangraph-cli/tests/feeder_safety/live.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/writer_budget.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/writer_budget/tests.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate/tests.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "rust/plangraph-cli/src/feeder/adapters/http.rs",
+        "rust/plangraph-cli/src/feeder/adapters.rs",
+        "rust/plangraph-cli/src/feeder/workflow.rs",
+        "rust/plangraph-cli/tests/feeder_safety/live.rs",
+        "rust/plangraph-cli/tests/feeder_safety_support/mod.rs",
+        "docs/keeper-operations.md",
+        "docs/writer-feeder.md",
+        "changelog.d/FLEET-WRITER-CAP-AND-TOKEN-BUDGET-AT-THE-KEEPER-CLAIM.md"
+      ],
+      "exports": ["keeper config key writer_token_budget", "refusal code token_budget"],
+      "forbid_paths": ["src/", "tests/"],
+      "smoke_checks": ["git diff --check"],
+      "check_cmd": "sh -ec 'cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib keeper_policy::refresh_preview::python::claim; cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_safety'",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": ["public-contract", "live-step"],
+      "estimate_tokens": 70000
+    }
+  }
+}

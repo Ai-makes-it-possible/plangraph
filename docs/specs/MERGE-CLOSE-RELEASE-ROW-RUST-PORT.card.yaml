@@ -1,0 +1,47 @@
+{
+  "project": "plangraph",
+  "prerequisites": [
+    {
+      "kind": "held_at_dispatch",
+      "value": false
+    }
+  ],
+  "cards": {
+    "MERGE-CLOSE-RELEASE-ROW-RUST-PORT": {
+      "outcome": "The Python tests of #1678 are Rust tests, their copies are deleted, and the release-row rule is pinned.",
+      "read_set": [
+        "rust/plangraph-cli/src/keeper_policy/deploy_pending.rs",
+        "rust/plangraph-cli/src/keeper_policy.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon/named_tests/deploy_scope.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/release.rs",
+        "rust/plangraph-cli/tests/keeper_deploy_pending/close.rs",
+        "src/plangraph/keeper/store_close.py",
+        "src/plangraph/keeper/store_waiver.py",
+        "tests/test_keeper_close_merged_review_fixes.py",
+        "tests/test_keeper_deploy_gate_paths.py"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon/named_tests/deploy_scope.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/release.rs",
+        "tests/test_keeper_close_merged_review_fixes.py",
+        "tests/test_keeper_deploy_gate_paths.py",
+        "docs/keeper-delivery-evidence.md",
+        "changelog.d/MERGE-CLOSE-RELEASE-ROW-RUST-PORT.md"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        "src/",
+        "tools/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "sh -ec 'cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib keeper_policy::refresh_preview::daemon::named_tests::deploy_scope; cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib keeper_policy::refresh_preview::scope::tests'",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [],
+      "estimate_tokens": 30000
+    }
+  }
+}

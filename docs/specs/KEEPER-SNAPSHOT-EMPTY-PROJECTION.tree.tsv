@@ -1,0 +1,22 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache.rs	write	yes	E1 E2	S1: bind (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache/views.rs	write	yes	E1 E2	S1: blank fields and native validate (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment/read.rs	write	yes	E2	S1: empty list is a projection (changed)
+rust/plangraph-cli/tests/keeper_snapshot_cache/protocol.rs	write	yes	E1 E2 X1 X2	S1: cases (changed)
+tests/test_snapshot_filter.py	write	yes	E2	S1: delete one test
+docs/KEEPER.md	write	yes	E1	S1: line 3 in place (changed)
+docs/keeper-operations.md	write	yes	E1	S1: rule (changed)
+docs/keeper-snapshot-staleness.md	write	yes	E1	S1: note (changed)
+docs/contract/keeper-contract-v1-routes.md	write	yes	E2	S1: route contract (changed)
+changelog.d/KEEPER-SNAPSHOT-EMPTY-PROJECTION.md	write	yes	E1	S1: entry line (new)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache.rs	read	yes	E1	read
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache/views.rs	read	yes	E1	read
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache/projection.rs	read	yes	E1	read
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment/read.rs	read	yes	E1	read
+rust/plangraph-cli/tests/keeper_snapshot_cache/protocol.rs	read	yes	E1	read
+rust/plangraph-cli/tests/keeper_snapshot_cache/fixture.rs	read	yes	E1	read
+rust/plangraph-cli/tests/keeper_snapshot_cache/deployment.rs	read	yes	E1	read
+rust/plangraph-cli/tests/keeper_snapshot_cache/mod.rs	read	yes	E1	read
+src/plangraph/keeper/snapshot_filter.py	read	yes	E1	read
+src/plangraph/keeper/api.py	read	yes	E1	read
+tests/test_snapshot_filter.py	read	yes	E1	read

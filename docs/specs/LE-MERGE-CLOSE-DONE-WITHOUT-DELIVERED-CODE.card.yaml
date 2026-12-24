@@ -1,0 +1,35 @@
+{
+  "project": "plangraph",
+  "prerequisites": [{"kind": "held_at_dispatch", "value": false}],
+  "cards": {
+    "LE-MERGE-CLOSE-DONE-WITHOUT-DELIVERED-CODE": {
+      "outcome": "The automatic close refuses a landing whose commits with the item's trailer touch none of the files of its spec card.",
+      "read_set": [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/classify.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/claim_landings.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/report.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/delivery.rs",
+        "rust/plangraph-cli/src/spec/prerequisite_git.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/classify.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/claim_landings.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/report.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/delivery.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/delivery/item_paths.rs",
+        "docs/keeper-operations.md",
+        "changelog.d/LE-MERGE-CLOSE-DONE-WITHOUT-DELIVERED-CODE.md"
+      ],
+      "exports": ["refusal reason delivery_outside_item_paths"],
+      "forbid_paths": ["src/", "tests/"],
+      "smoke_checks": ["git diff --check"],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib keeper_policy::refresh_preview",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": ["public-contract"],
+      "estimate_tokens": 60000
+    }
+  }
+}

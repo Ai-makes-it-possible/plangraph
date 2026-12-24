@@ -1,0 +1,17 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon/named_tests/deploy_scope.rs	write	yes	E1 X1 X2	S1: dated rows (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/release.rs	write	yes	E2 X3	S1: release row without a live clause (changed)
+tests/test_keeper_close_merged_review_fixes.py	write	yes	E1	S1: deletions only
+tests/test_keeper_deploy_gate_paths.py	write	yes	E1	S1: deletions only
+docs/keeper-delivery-evidence.md	write	yes	E2	S1: the record rule (changed)
+changelog.d/MERGE-CLOSE-RELEASE-ROW-RUST-PORT.md	write	yes	E1	S1: entry line (new)
+rust/plangraph-cli/src/keeper_policy/deploy_pending.rs	read	yes	E1	read
+rust/plangraph-cli/src/keeper_policy.rs	read	yes	E1	read
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon/named_tests/deploy_scope.rs	read	yes	E1	read
+rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests.rs	read	yes	E1	read
+rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/release.rs	read	yes	E1	read
+rust/plangraph-cli/tests/keeper_deploy_pending/close.rs	read	yes	E1	read
+src/plangraph/keeper/store_close.py	read	yes	E1	read
+src/plangraph/keeper/store_waiver.py	read	yes	E1	read
+tests/test_keeper_close_merged_review_fixes.py	read	yes	E1	read
+tests/test_keeper_deploy_gate_paths.py	read	yes	E1	read

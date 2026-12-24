@@ -1,0 +1,10 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/batch_writer_brief.rs	write	yes	E1	S1: render_run contradiction check (changed)
+rust/pg-spawnd/src/batch_writer_brief_tests.rs	write	yes	E1 X1 X2 X3	S1: batch writer input rendering (changed)
+skills/batch-writer/SKILL.md	write	yes	E1	S1: precedence sentences (changed)
+docs/operations/spawner-admission-contracts.md	write	yes	E1	S1: refusal note (changed)
+docs/SPAWNER.md	write	yes	E1	S1: brief test note (changed)
+changelog.d/LE-WRITER-BRIEF-RENDER-AND-FOLLOW-UP.md	write	yes	E1	S1: entry line (new)
+rust/pg-spawnd/src/batch_writer_brief.rs	read	yes	E1	read
+rust/pg-spawnd/src/batch_writer_brief_tests.rs	read	yes	E1	read
+skills/batch-writer/SKILL.md	read	yes	E1	read
