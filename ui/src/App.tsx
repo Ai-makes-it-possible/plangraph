@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react"
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react"
 import { noGroups, phaseKey, projectName, resolvePhase, type GroupsFile } from "@/data/groups"
 import type { Failure, Loaded } from "@/data/load"
 import type { Item, PlanFile } from "@/data/plan"
@@ -29,10 +29,13 @@ import { Note } from "@/shell/Note"
 import { Search } from "@/shell/Search"
 import { Shell, type Crumb } from "@/shell/Shell"
 
+const SettingsPage = lazy(() => import("@/pages/SettingsPage").then((page) => ({ default: page.SettingsPage })))
+
 /** Projects › project › group › phase › item; every part but the last is a link. */
 function pathOf(route: Route, groups: GroupsFile, items: Item[]): Crumb[] {
   if (route.page === "now") return [{ label: "Now" }]
   if (route.page === "pulls") return [{ label: "Pull requests" }]
+  if (route.page === "settings") return [{ label: "Settings" }]
   if (route.page === "questions") {
     if (route.key === null && route.history) return [{ label: "Questions", route: { page: "questions", key: null } }, { label: "History" }]
     if (route.key === null) return [{ label: "Questions" }]
@@ -186,6 +189,16 @@ interface PageProps {
 function Page({ route, address, picked, data, plan, groups, owner, answers, questions, now, cameFrom, view, pastView }: PageProps) {
   const planNote = !data.plan ? "Loading the plan…" : data.plan.ok ? null : unavailable(data.plan, "the plan", "plan.json")
   const unread = plan && plan.unreadable > 0 && <Note>{plan.unreadable} entries of plan.json could not be read and are not shown.</Note>
+  // The settings come from their own file.
+  if (route.page === "settings") {
+    return (
+      <div className="min-h-0 flex-1 overflow-auto">
+        <Suspense fallback={<Note>Loading the settings…</Note>}>
+          <SettingsPage />
+        </Suspense>
+      </div>
+    )
+  }
   // The pages of agents and pull requests stand without the plan; only the links to items need it.
   if (route.page === "now" || route.page === "pulls") {
     return (

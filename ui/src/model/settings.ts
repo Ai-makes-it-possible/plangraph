@@ -1,0 +1,45 @@
+import type { Setting } from "@/data/settings"
+import { duration, secondsSince } from "@/lib/format"
+
+/** The subjects the owner asks about first; others follow by name. */
+const ORDER = ["Places and limits", "Models", "Time spans", "Who may write", "Computers", "Builds", "Page", "Routes", "Not in the list"]
+/** Groups with many rows that are seldom read. */
+export const CLOSED = new Set(["Routes", "Not in the list"])
+
+export interface SettingGroup {
+  subject: string
+  settings: Setting[]
+}
+
+/** Every word of the query stands somewhere in the setting. */
+function matches(setting: Setting, words: string[]) {
+  const { subject, name, value, running, hosts, projects, file, id } = setting
+  const text = [subject, name, value, running, hosts, projects, file, id].join("\n").toLowerCase()
+  return words.every((word) => text.includes(word))
+}
+
+const place = (subject: string) => (ORDER.includes(subject) ? ORDER.indexOf(subject) : ORDER.length)
+
+export function groupSettings(settings: Setting[], query: string, onlyDiffers: boolean): SettingGroup[] {
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean)
+  const groups = new Map<string, Setting[]>()
+  for (const setting of settings) {
+    if ((onlyDiffers && setting.inForce !== "no") || !matches(setting, words)) continue
+    const group = groups.get(setting.subject)
+    if (group) group.push(setting)
+    else groups.set(setting.subject, [setting])
+  }
+  const marked = (setting: Setting) => (setting.inForce === "no" ? 0 : 1)
+  return [...groups]
+    .sort(([a], [b]) => place(a) - place(b) || a.localeCompare(b))
+    .map(([subject, rows]) => ({ subject, settings: rows.sort((a, b) => marked(a) - marked(b)) }))
+}
+
+/** Whether the running service uses the setting, in one line. */
+export function stateOf(setting: Setting, now: number): string {
+  if (setting.inForce === "yes") return "In force"
+  if (setting.inForce === "no") return `Differs: the service runs with ${setting.running ?? "another value"}`
+  const age = secondsSince(setting.answeredAt, now)
+  const answered = age === null ? "Never answered." : `Last answer ${duration(age)} ago.`
+  return `Unknown: ${setting.reason ?? "no report"}. ${answered}`
+}
