@@ -534,6 +534,9 @@ success message goes to stderr so the train receives the invocation ID on stdout
 
 ## Feeder live starts
 
+`deploy/manifest.toml` lists `pg-feeder` for `keeper` and `worker` hosts: every writer
+computer gets its own timer. Which one of them may start a writer is said below.
+
 The shipped unit is dry: scheduled ticks run
 `plangraph feed --once --dry-run --record-shadow --live-facts`, and such a tick
 starts nothing. Live starts need a separate change of the unit's command, which

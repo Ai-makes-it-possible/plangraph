@@ -114,6 +114,44 @@ fn feeder_error_requires_the_error_flag_even_for_a_routine_reason() {
     );
 }
 
+/// Registry failure leaves the independent feeder observations available.
+#[test]
+fn malformed_registry_preserves_errors_silence_and_holds() {
+    let config = tempfile::tempdir().unwrap();
+    let registry = config.path().join("plangraph/hosts.json");
+    std::fs::create_dir_all(registry.parent().unwrap()).unwrap();
+    std::fs::write(registry, "{").unwrap();
+    let env = [(
+        "XDG_CONFIG_HOME".into(),
+        config.path().display().to_string(),
+    )]
+    .into();
+    let mut probe = FakeProbe::default();
+    probe.file(
+        EVENTS,
+        7,
+        100,
+        "{\"decision\":\"refused\",\"error\":true,\"reason\":\"registry unreadable\"}\n",
+    );
+    probe.file("/fixture/.local/state/plangraph/quota-pause", 1, 100, "");
+    probe.commands.insert(
+        "systemctl --user is-enabled pg-feeder.timer".into(),
+        (0, "enabled".into()),
+    );
+    let errors = check_with_env("feeder.error", &probe, 100, Value::Null, &env);
+    assert!(errors
+        .signals
+        .iter()
+        .any(|signal| signal.severity == Severity::Warn));
+    assert!(!errors.complete);
+    assert!(errors.blind.is_some());
+    let prior = serde_json::json!({"offset":0,"streak":0,"watching_since":100});
+    let silent = check_with_env("feeder.silent", &probe, 100_000, prior, &env);
+    assert_eq!(silent.signals[0].severity, Severity::Urgent);
+    let held = check_with_env("hold.unowned", &probe, 100, Value::Null, &env);
+    assert_eq!(held.signals[0].subject, "quota-pause");
+}
+
 #[test]
 fn feeder_error_cursor_drains_rotated_file_with_a_torn_row() {
     let mut probe = FakeProbe::default();
@@ -127,4 +165,82 @@ fn feeder_error_cursor_drains_rotated_file_with_a_torn_row() {
     assert!(check("feeder.error", &probe, 10_240, second.data)
         .signals
         .is_empty());
+}
+
+/// A cursor stored under a former name is cleared by the computer's event under its id.
+#[test]
+fn a_stored_idle_row_under_a_former_name_is_cleared_under_the_id() {
+    let mut probe = FakeProbe::default();
+    let [_, (former, id), ..] = crate::feeder::FORMER_HOST_NAMES;
+    let now = 100_000;
+    let at = chrono::DateTime::from_timestamp(now, 0)
+        .unwrap()
+        .to_rfc3339();
+    let event = serde_json::json!({"host":id,"at":at,"decision":"idle",
+        "capacity":{"new_writers_allowed":0}});
+    probe.file(EVENTS, 7, now, format!("{event}\n"));
+    let prior = serde_json::json!({"offset":0,"streak":0,"idle_places":{
+        (former):{"at":now - 10,"since":now - 1_000,"ready":true,"free":2,"host":former}}});
+    let result = check("feeder.error", &probe, now, prior);
+    assert!(result.signals.is_empty(), "{:?}", result.signals);
+    assert_eq!(result.data["idle_places"], serde_json::json!({}));
+}
+
+/// Idle places a computer records under its former name extend the span of its id.
+#[test]
+fn idle_places_of_a_former_host_name_belong_to_the_current_computer() {
+    let row = |host, at| {
+        serde_json::json!({"host":host,"at":at,"decision":"refused",
+            "capacity":{"new_writers_allowed":2}})
+    };
+    let mut cursor = super::feeder::Cursor::default();
+    let [_, (former, id), ..] = crate::feeder::FORMER_HOST_NAMES;
+    let known = crate::feeder::KnownNames::new();
+    let mut observe = |row| super::feeder::observe_idle_places(&mut cursor, &row, &known);
+    observe(row(former, "2026-01-01T00:00:00Z"));
+    observe(row(id, "2026-01-01T00:04:00Z"));
+    assert_eq!(cursor.idle_places.len(), 1);
+    let span = &cursor.idle_places[id];
+    assert_eq!(
+        span["at"].as_i64().unwrap() - span["since"].as_i64().unwrap(),
+        240
+    );
+}
+
+/// The span under the current name starts soon after the last sample under the former one, so it
+/// continues that span, however long it has run since.
+#[test]
+fn an_idle_span_continues_across_a_change_of_name() {
+    let [_, (former, id), ..] = crate::feeder::FORMER_HOST_NAMES;
+    let row = |since, at| serde_json::json!({"since":since,"at":at});
+    let stored = [
+        (id.to_owned(), row(10_120, 10_480)),
+        (former.to_owned(), row(9_000, 10_000)),
+    ];
+    let known = crate::feeder::KnownNames::new();
+    let rows = super::alpha::current_idle_rows(stored, &known);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[id]["since"], 9_000);
+}
+
+/// A measured shortage of a drive is a routine disk refusal, one streak whatever it measured.
+#[test]
+fn a_disk_shortage_counts_toward_the_stall_and_not_as_a_refusal() {
+    let events: String = (0..30)
+        .map(|free| {
+            format!(
+                "{}\n",
+                serde_json::json!({"decision":"refused","capacity":{"running_writers":0},
+                    "reason":format!("disk_low: no work mount ({free} GB free, 60 GB asked)")})
+            )
+        })
+        .collect();
+    let mut probe = FakeProbe::default();
+    probe.file(EVENTS, 1, 100, &events);
+    let stuck = check("feeder.stuck", &probe, 100, Value::Null);
+    assert_eq!(stuck.signals.len(), 1, "{:?}", stuck.signals);
+    assert_eq!(stuck.signals[0].subject, "disk_low");
+    assert_eq!(stuck.signals[0].evidence["consecutive"], 30);
+    let refusal = check("feeder.refusal", &probe, 100, Value::Null);
+    assert!(refusal.signals.is_empty(), "{:?}", refusal.signals);
 }

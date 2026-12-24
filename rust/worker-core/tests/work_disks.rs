@@ -370,3 +370,4 @@ fn a_registered_project_with_dots_uses_a_single_work_root_component() {
 }
 
 include!("work_disks/admission.rs");
+include!("work_disks/start_demand.rs");

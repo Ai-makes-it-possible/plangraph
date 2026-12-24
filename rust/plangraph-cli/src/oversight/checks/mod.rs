@@ -120,6 +120,14 @@ pub(super) struct Context<'a> {
     pub heartbeat_age: Option<i64>,
 }
 
+impl Context<'_> {
+    /// The names this computer's host registry knows.
+    fn known_names(&self) -> Result<crate::feeder::KnownNames, String> {
+        let config = crate::paths::config_from_env(self.home, self.env);
+        crate::feeder::known_names(&config.join("hosts.json"))
+    }
+}
+
 pub(super) struct Observation {
     pub signals: Vec<Signal>,
     pub data: Value,

@@ -263,15 +263,23 @@ pub fn require_capacity(state: &Path) -> io::Result<()> {
         .into_iter()
         .find(|(_, sample)| sample.held_since.is_some())
     {
-        return Err(io::Error::other(format!(
-            "disk_low: build hold on device {device}, {} bytes free",
-            sample.free
-        )));
+        return Err(io::Error::new(
+            io::ErrorKind::StorageFull,
+            format!(
+                "disk_low: build hold on device {device}, {} bytes free",
+                sample.free
+            ),
+        ));
     }
     Ok(())
 }
 
 /// Apply local pressure admission to build launches using the configured state directory.
 pub(crate) fn admit() -> io::Result<()> {
-    crate::cleanup_policy::site_state().map_or(Ok(()), |state| require_capacity(&state))
+    admit_with(&|key| env::var_os(key))
+}
+
+/// [`admit`] on the state directory of the environment that `lookup` reads.
+pub(crate) fn admit_with(lookup: &dyn Fn(&str) -> Option<std::ffi::OsString>) -> io::Result<()> {
+    crate::cleanup_policy::site_state_from(lookup).map_or(Ok(()), |state| require_capacity(&state))
 }

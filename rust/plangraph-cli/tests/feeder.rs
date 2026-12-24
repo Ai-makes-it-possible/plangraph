@@ -15,11 +15,16 @@ fn run(key: &str, files: &[&str]) -> Run {
         host: "dell".into(),
         status: "running".into(),
         role: "implement".into(),
+        run_kind: String::new(),
         leg_id: String::new(),
         files: files.iter().map(|s| (*s).into()).collect(),
         item_keys: vec![],
         writer_place_released: false,
         capacity_wait: Value::Null,
+        cwd: Value::Null,
+        fast_checks: Value::Null,
+        first_check_ended: Value::Null,
+        cargo_build: Value::Null,
     }
 }
 
@@ -436,11 +441,11 @@ fn invalid_policy_refuses_before_resource_checks() {
 #[test]
 fn shipped_policy_preserves_host_caps_and_admission_floors() {
     let p: Policy = toml::from_str(include_str!("../../../deploy/feeder/policy.toml")).unwrap();
-    assert_eq!(p.max_writers["dell"], 5);
-    assert_eq!(p.max_writers["coding"], 3);
-    // The workstation is listed, so its limit comes from the policy file; any other host
-    // refuses by name.
-    assert_eq!(p.max_writers["workstation"], 8);
+    assert_eq!(p.max_writers["dell-build"], 5);
+    assert_eq!(p.max_writers["coding-vm"], 3);
+    // Each computer is listed under its registry id, so its limit comes from the policy file;
+    // a former name finds the same limit and any other host refuses by name.
+    assert_eq!(p.max_writers["ws-build"], 8);
     assert_eq!(writer_limit("workstation", &p), Some(8));
     assert_eq!(writer_limit("workstation.example", &p), Some(8));
     assert_eq!(

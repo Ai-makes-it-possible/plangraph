@@ -107,7 +107,7 @@ enable = "ctx-watchdog.timer"
 [[unit]]
 name = "pg-feeder"
 files = ["pg-feeder.service", "pg-feeder.timer"]
-hosts = ["keeper"]
+hosts = ["keeper", "worker"]
 env_files = ["plangraph.env"]
 first_run = "journalctl --user -u pg-feeder shows a dry-run shadow pass; feeder.off holds the timer"
 

@@ -146,16 +146,20 @@ fn reap_checks_live_state_and_refuses_an_unpushed_commit() {
 
 #[test]
 fn a_placement_skips_hot_drives_in_order_and_refuses_an_all_hot_host() {
-    use crate::{disk_runtime::DiskSpace, work_disks};
-    use std::ffi::OsStr;
+    use crate::{disk_runtime::DiskSpace, work_disks, writer_start};
 
     let mounts = std::env::join_paths(["/preferred", "/fallback"]).unwrap();
     let select = |fallback_free| {
-        work_disks::placement_disk_with_policy(
-            Some(&mounts),
-            None,
-            Some(OsStr::new("ordered:8:8")),
-            |drive| {
+        let lookup = |key: &str| match key {
+            work_disks::WORKTREE_MOUNTS => Some(mounts.clone()),
+            "PLANGRAPH_WORKTREE_DRIVE_POLICY" => Some("ordered:8:8".into()),
+            _ => None,
+        };
+        writer_start::next_work_drive(
+            &lookup,
+            &[],
+            writer_start::Intent::Ask,
+            |drive: &std::path::Path| {
                 Ok(DiskSpace {
                     free: (if drive.ends_with("preferred") {
                         14

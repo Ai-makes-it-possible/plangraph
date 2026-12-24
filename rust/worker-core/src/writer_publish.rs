@@ -156,12 +156,12 @@ pub type Lease = Option<Box<dyn std::any::Any>>;
 pub type Checks = (String, Vec<crate::fast_check_stamp::Check>);
 type Environment = Vec<(std::ffi::OsString, Option<std::ffi::OsString>)>;
 
-/// Lease the host's shared Cargo target while the checkout's policy is prepared.
+/// Lease the host's shared Cargo target under the writer's build floor for policy preparation.
 pub fn policy_lease(checkout: &Path, command: &mut Command) -> Result<Lease, String> {
     #[cfg(target_os = "linux")]
     if checkout.join(MANIFEST).is_file() {
         use crate::{cargo_build_target, cargo_cache};
-        let build = cargo_build_target::resolve(None).map_err(|error| error.to_string())?;
+        let build = cargo_build_target::resolve_writer().map_err(|error| error.to_string())?;
         command
             .env("CARGO_TARGET_DIR", &build.primary)
             .env("CARGO_BUILD_BUILD_DIR", &build.primary);

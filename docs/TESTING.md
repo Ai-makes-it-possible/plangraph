@@ -278,6 +278,8 @@ read repository files resolve their checkout from the runner's
 `CARGO_MANIFEST_DIR`. Plain Cargo test runs can use the paths provided at
 compilation.
 
+The fast-check wrapper prints a line of its own once the check program has started. Only a run with that line
+counts as a check that ran; a refusal before it, such as a held cache lease, leaves the writer unbuilt.
 Fleet fast-check dispatch applies the registry's `env.PATH` to capacity probes
 and check commands on remote WSL hosts. The WSL launcher accepts a
 colon-separated list of absolute guest directories.
