@@ -8,6 +8,7 @@ docs/writer-feeder.md	write	yes	E1 E2	the third short reason (changed)
 docs/keeper-operations.md	write	yes	E2	the count command (changed)
 capabilities.d/BATCH-SIZE-EXCEPTION-FOR-OWNER-NAMED-INCIDENTS.toml	write	yes	E1 E2 X3	capability declarations (new)
 changelog.d/BATCH-SIZE-EXCEPTION-FOR-OWNER-NAMED-INCIDENTS.md	write	yes	E1	entry line (new)
+rust/plangraph-cli/tests/fixtures/batch_exception_runs.json	write	yes	E2 X3	saved run folders (new)
 rust/plangraph-cli/src/decisions.rs	read	yes	E1	read
 rust/plangraph-cli/src/review.rs	read	yes	E1	read
 rust/plangraph-cli/src/feeder/selection.rs	read	yes	E1	read

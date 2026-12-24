@@ -30,7 +30,8 @@
         "docs/writer-feeder.md",
         "docs/keeper-operations.md",
         "capabilities.d/BATCH-SIZE-EXCEPTION-FOR-OWNER-NAMED-INCIDENTS.toml",
-        "changelog.d/BATCH-SIZE-EXCEPTION-FOR-OWNER-NAMED-INCIDENTS.md"
+        "changelog.d/BATCH-SIZE-EXCEPTION-FOR-OWNER-NAMED-INCIDENTS.md",
+        "rust/plangraph-cli/tests/fixtures/batch_exception_runs.json"
       ],
       "exports": [
         "batch_reason owner_incident:D-<n>",
