@@ -2,8 +2,8 @@
 
 - plan_source. Batch brief ui-14, part 1. No keeper item holds it; its commits cite `plangraph:PG-ANSWER-UI`.
 - base commit. cfe252b6b449883fa748e2d63a37e3bb1f5846eb
-- card SHA-256. b2bfaa356d173dd56e1f6199d9d4dc7aeb1d6c740a3a083036f87e47c0a3a0a4
-- tree SHA-256. bb544ef82fcc2e663131dbb8fceb0362e4ae079ac194cb5df62b1c39ff8f8ba8
+- card SHA-256. 7d474b47798df0aa1decf95ad7e50aedd5051510801866de2b9c58740b5162be
+- tree SHA-256. 2b3a865e66d1da649e0f0c59d7459f8b68ecce6eb0211095ca0b6f32fdfefe1b
 - evidence_after_deploy. One answer of the test login on the test item, saved on the live page, printed by
   `plangraph owner answers --test` and absent from `plangraph owner answers`.
 
@@ -45,7 +45,7 @@ second body type; the item rules of `store.rs` (`check_open`, `check_choice`, `q
 
 ## Tests
 
-- E3, E4 `rust/plangraph-cli/tests/owner_web/test_login.rs`, against the stub keeper, in CI: each refusal
+- E3, E4 `rust/plangraph-cli/tests/owner_web/probe.rs`, against the stub keeper, in CI: each refusal
   (another item, an old name, order, undo, later, more, history, missing, double and joined `Remote-User`,
   foreign origin), what the test login sees, the commands, the two configuration refusals.
 - E1, E2 `rust/plangraph-cli/tests/owner_web/kept.rs`, run by hand:

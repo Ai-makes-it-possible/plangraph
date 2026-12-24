@@ -39,7 +39,8 @@ fn state(socket: &Path, login: &str) -> Value {
 fn profile(id: u64, login: &str, name: &str, order: &[&str], replaces: i64) -> Request {
     let body = json!({"request_id": uuid(id), "name": name, "colours": "dark", "order": order,
         "replaces": replaces});
-    Request::post("/next/api/profile", &body).with("Remote-User", login)
+    let request = Request::post("/next/api/profile", &body);
+    request.with("Remote-User", login)
 }
 
 fn nothing(login: &str) -> Value {

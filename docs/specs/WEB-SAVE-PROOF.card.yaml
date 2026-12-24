@@ -18,7 +18,7 @@
         "rust/plangraph-cli/src/owner_web/requests.rs",
         "rust/plangraph-cli/src/owner_web/test_login.rs",
         "rust/plangraph-cli/tests/owner_web.rs",
-        "rust/plangraph-cli/tests/owner_web/test_login.rs",
+        "rust/plangraph-cli/tests/owner_web/probe.rs",
         "rust/plangraph-cli/tests/owner_web/kept.rs",
         "rust/plangraph-cli/tests/owner_web/kept_parts.rs",
         "ui/e2e/kept.spec.ts",

@@ -17,6 +17,8 @@ mod kept;
 mod kept_parts;
 #[path = "owner_web/notes.rs"]
 mod notes;
+#[path = "owner_web/probe.rs"]
+mod probe;
 #[path = "owner_web/profiles.rs"]
 mod profiles;
 #[path = "owner_web/repeats.rs"]
@@ -33,8 +35,6 @@ mod stub;
 mod support;
 #[path = "owner_web/taken.rs"]
 mod taken;
-#[path = "owner_web/test_login.rs"]
-mod test_login;
 #[cfg(test)]
 #[path = "../../test_support/python.rs"]
 mod test_python;

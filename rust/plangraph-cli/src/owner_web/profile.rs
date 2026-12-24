@@ -120,7 +120,8 @@ impl Session<'_> {
     /// Save the profile of this login; `given` are the projects it may put in an order.
     pub(super) fn save_profile(&self, given: &[String], body: &[u8]) -> Result<Reply, Reply> {
         let request: ProfileRequest = parse(body)?;
-        let path = format!("/next/api/profile#{}", self.login);
+        let who = self.login;
+        let path = format!("/next/api/profile#{who}");
         let id = self.id(&path, &request.request_id)?;
         check(&request, given).map_err(|reason| refuse(422, reason))?;
         let same = |row: &Row<ProfileBody>| {

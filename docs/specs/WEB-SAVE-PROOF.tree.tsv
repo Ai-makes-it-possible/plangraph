@@ -9,7 +9,7 @@ rust/plangraph-cli/src/owner_web/store.rs	write	yes	E4	changed: handle by who as
 rust/plangraph-cli/src/owner_web/requests.rs	write	yes	E3	changed: visibility of shared helpers (10 lines)
 rust/plangraph-cli/src/owner_web/test_login.rs	write	yes	E3,E4	new: the test login's state and save (130 lines)
 rust/plangraph-cli/tests/owner_web.rs	write	yes	E1,E3	changed: two modules (4 lines)
-rust/plangraph-cli/tests/owner_web/test_login.rs	write	yes	E3,E4	new (190 lines)
+rust/plangraph-cli/tests/owner_web/probe.rs	write	yes	E3,E4	new (190 lines)
 rust/plangraph-cli/tests/owner_web/kept.rs	write	yes	E1,E2	new: the hand-run test (120 lines)
 rust/plangraph-cli/tests/owner_web/kept_parts.rs	write	yes	E1,E2	new: keeper, service, proxy of that test (300 lines)
 ui/e2e/kept.spec.ts	write	yes	E1,E2	new: the browser's part (120 lines)
