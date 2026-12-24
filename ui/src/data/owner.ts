@@ -333,6 +333,8 @@ export type Outcome =
 
 export interface Sending {
   get?: Get
+  /** The login the write is made for; the service takes it from no other. */
+  login?: string | null
   /** Called after every attempt whose outcome is not known. */
   onUnknown?: () => void
   pauseMs?: number
@@ -354,10 +356,10 @@ function inEffect(reply: Record<string, unknown>): InEffect | undefined {
   return { value: reply.value, login: str(reply.login), at: str(reply.at), seq, to: str(reply.to), delivery: delivery(reply.delivery), ...known }
 }
 
-async function once(path: string, body: string, get: Get, unsure: boolean, onShut?: () => void): Promise<Outcome> {
+async function once(path: string, body: string, get: Get, unsure: boolean, { login, onShut }: Sending): Promise<Outcome> {
   let response: Response
   try {
-    const headers = { "Content-Type": "application/json" }
+    const headers = { "Content-Type": "application/json", ...(login ? { "Plangraph-Login": login } : {}) }
     // A redirect could lead to another server, so none is followed.
     response = await get(`${API}/${path}`, { method: "POST", headers, body, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(LIMIT_MS) })
   } catch {
@@ -398,11 +400,12 @@ const pause = (ms: number, signal?: AbortSignal) =>
   })
 
 /** Sends a request and repeats it unchanged, with its `request_id`, while the outcome is not known. */
-async function send(path: string, request: object, { get = fetch, onUnknown, onShut, signal, pauseMs = 1000, unsure = false }: Sending): Promise<Outcome> {
+async function send(path: string, request: object, sending: Sending): Promise<Outcome> {
+  const { get = fetch, onUnknown, signal, pauseMs = 1000, unsure = false } = sending
   const body = JSON.stringify(request)
   for (let attempt = 0; ; attempt++) {
     if (signal?.aborted) return UNKNOWN
-    const outcome = await once(path, body, get, unsure || attempt > 0, onShut)
+    const outcome = await once(path, body, get, unsure || attempt > 0, sending)
     if (outcome.kind !== "unknown") return outcome
     onUnknown?.()
     if (attempt === REPEATS) return outcome

@@ -2,3 +2,5 @@
   profile per login: shown name, colours and, for a reader, the order of the projects
   (`sign_out_url` and `[readers]` in `owner-web.toml`). The publisher writes data files of each reader
   (`PLANGRAPH_WEB_READERS`); serving a reader only those files needs the web container's configuration.
+  Every write names the login it was made for and is refused for another one; the sidecar of the login proxy
+  passes that header, so it is updated together with the service.

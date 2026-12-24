@@ -166,9 +166,11 @@ impl Request {
     }
 
     pub fn post(path: &str, body: &Value) -> Self {
+        // The page names the login it made the write for.
         let mut request = Self::get(path)
             .add("Origin", ORIGIN)
-            .add("Content-Type", "application/json");
+            .add("Content-Type", "application/json")
+            .add("Plangraph-Login", OWNER);
         request.method = "POST".into();
         request.body = body.to_string();
         request
@@ -184,7 +186,13 @@ impl Request {
         self
     }
 
-    pub fn with(self, name: &str, value: &str) -> Self {
+    /// With `Remote-User` also the login the write names, as a page of that login does; a test
+    /// for another name sets `Plangraph-Login` after it.
+    pub fn with(mut self, name: &str, value: &str) -> Self {
+        let names = self.headers.iter().any(|(n, _)| n == "Plangraph-Login");
+        if name == "Remote-User" && names {
+            self = self.with("Plangraph-Login", value);
+        }
         self.without(name).add(name, value)
     }
 }

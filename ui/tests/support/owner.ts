@@ -120,8 +120,8 @@ export class Stub {
   heldReads: { status: number | null; after: Promise<void> }[] = []
   /** The items as the keeper holds them now; an answer is checked against them. */
   items: FixtureItem[] = []
-  /** Every write as it arrived. */
-  posts: { path: string; text: string; body: Record<string, unknown> }[] = []
+  /** Every write as it arrived, with the login it names. */
+  posts: { path: string; text: string; body: Record<string, unknown>; login?: string }[] = []
   reads = 0
   /** Writes that did not have the form of the spec; a test expects none. */
   wrong: string[] = []
@@ -207,8 +207,11 @@ export class Stub {
   private state(): Sent {
     // Another login than the owner's gets the same fields, all empty; a reader also their projects.
     if (!this.canWrite) {
-      const saved = this.profile?.order.length ? this.profile : null
-      const order = this.reader && { order: { order: saved?.order ?? this.reader, login: null, at: null, seq: saved?.seq ?? 0 } }
+      // Of the saved order only what is still given counts, and only that gives the order its number.
+      const given = this.reader ?? []
+      const kept = (this.profile?.order ?? []).filter((project) => given.includes(project))
+      const all = [...kept, ...given.filter((project) => !kept.includes(project))]
+      const order = this.reader && { order: { order: all, login: null, at: null, seq: kept.length ? this.profile!.seq : 0 } }
       return say("state_guest", { login: this.login, ...order, ...this.signedIn() })
     }
     const { login, order } = this
@@ -256,13 +259,19 @@ export class Stub {
     if (request.method() !== "POST" || !FIELDS[path]) return reply([404, { saved: false, reason: "unknown path" }])
     const text = request.postData() ?? ""
     const body = JSON.parse(text) as Record<string, unknown>
-    this.posts.push({ path, text, body })
-    const type = (await request.allHeaders())["content-type"]
+    const post: Stub["posts"][number] = { path, text, body }
+    this.posts.push(post)
+    const headers = await request.allHeaders()
+    const type = headers["content-type"]
+    post.login = headers["plangraph-login"]
     if (type !== "application/json" || String(Object.keys(body).sort()) !== String(FIELDS[path]) || !UUID.test(String(body.request_id))) {
       this.wrong.push(`${path} ${type} ${text}`)
       return reply(say("bad_request"))
     }
     if (this.shut !== null) return reply([this.shut, REPLIES.not_allowed!.body])
+    // By the rule of the service: a write is made for one login and is taken for no other.
+    if (post.login === undefined) this.wrong.push(`${path} names no login`)
+    if (post.login !== this.login) return reply(say("not_allowed"))
     // The service admits a request by the login it arrives with, however long the reply takes.
     const admitted = this.canWrite || (path === "profile" && this.reader) ? this.login : null
     await this.gate
@@ -312,6 +321,8 @@ export class Stub {
     if (stored && this.silent) return say("unknown")
     if (stored) return stored.text === text ? stored.reply : say("used")
     if (path === "profile") {
+      const held = this.profile?.seq ?? 0
+      if (body.replaces !== held) return [409, { saved: false, reason: "another value is in effect", value: this.profile ?? null, seq: held }]
       const seq = ++this.seq
       const value = { name: String(body.name), colours: String(body.colours), order: body.order as string[] }
       this.profile = { ...value, seq }

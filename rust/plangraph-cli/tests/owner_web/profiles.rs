@@ -270,6 +270,42 @@ fn a_wrong_reader_or_sign_out_address_stops_the_start() {
 }
 
 #[test]
+fn a_write_names_the_login_it_was_made_for() {
+    let web = Web::new();
+    let socket = readers(&web);
+    let made_for_guest = |request: Request, proxy: &str| {
+        request
+            .with("Remote-User", proxy)
+            .with("Plangraph-Login", "guest")
+    };
+    let good = profile(1, "guest", "Gee", &[], 0);
+    let order = json!({"request_id": uuid(2), "order": ["demo"], "replaces": 0});
+    let order = Request::post("/next/api/order", &order);
+    for (case, request) in [
+        // The proxy's session changed between the edit and the save.
+        ("another reader", made_for_guest(good.clone(), "other")),
+        ("the owner", made_for_guest(good.clone(), OWNER)),
+        ("the owner's order", made_for_guest(order.clone(), OWNER)),
+        (
+            "an answer",
+            made_for_guest(answer(3, "demo:ASK", &["a"], "", 0), OWNER),
+        ),
+        ("no name", good.clone().without("Plangraph-Login")),
+        ("two names", good.clone().add("Plangraph-Login", "guest")),
+        (
+            "another case",
+            good.clone().with("Plangraph-Login", "Guest"),
+        ),
+        ("an order without a name", order.without("Plangraph-Login")),
+    ] {
+        let (status, body) = call(&socket, &request);
+        assert_eq!(status, 403, "{case}: {body}");
+    }
+    assert_eq!(web.keeper().posts, 0);
+    assert_eq!(call(&socket, &good).0, 200);
+}
+
+#[test]
 fn a_conflict_leaves_out_a_project_that_is_not_given_any_more() {
     let web = Web::new();
     let socket = readers(&web);

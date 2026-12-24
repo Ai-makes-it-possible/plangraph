@@ -58,12 +58,12 @@ export class Session {
 
   /** What the present viewer sends and takes in with; `ended` is told when a reply ends it. */
   service(ended?: () => void) {
-    const { n } = this.viewer
+    const { n, login } = this.viewer
     const { signal } = this.over
     const onShut = () => {
       if (this.end(n)) ended?.()
     }
-    const sending = (given: Sending): Sending => ({ get: this.get, ...given, signal, onShut })
+    const sending = (given: Sending): Sending => ({ get: this.get, ...given, login, signal, onShut })
     return {
       current: () => n === this.viewer.n,
       answer: (request: AnswerRequest, given: Sending = {}) => saveAnswer(request, sending(given)),

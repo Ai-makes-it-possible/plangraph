@@ -16,13 +16,17 @@ Way of a request: browser, login proxy (login and second factor), mutual TLS sid
   request is read in 10 seconds and answered in 15.
 - A write is a `POST` of JSON by `owner_login`, with the page's `Origin` and, when sent,
   `Sec-Fetch-Site: same-origin`. A refusal says `not allowed`; the journal names the failed check.
+- Every write, also of the test login and of a reader, names in `Plangraph-Login` the login the page made it
+  for. Without that header, or with another login than `Remote-User`, nothing is written: the session of the
+  login proxy may have changed since the edit. The sidecar and the login proxy have to pass the header.
 
 ## The test login
 
 `test_login` and `test_key`, both set or neither (the default), let the way of a save be tried in
 production without the owner's name. That login may `POST answer` for the one item `test_key` and nothing
 else: no other item, order, undo, reminder, request for information or history. It reads its own answer of
-that item only, never the owner's answers, order, names or times. `test_login` may not be the owner's name
+that item only, never the owner's answers, order, names or times, and a test login that is set in place of
+another sees none of its rows. `test_login` may not be the owner's name
 in any case of letters, or the service does not start. Its rows have the trace `owner-test`, go to
 `owner-log` and are printed by `plangraph owner answers --test` only: they are no answers, reach no
 receiver, cannot be taken and close or change no item.

@@ -256,6 +256,10 @@ fn admit(
         if !may {
             return Err((403, "the login may not write this"));
         }
+        // The page names the login it made the write for; the proxy's session may be another one by now.
+        if one(headers, "plangraph-login") != Some(login) {
+            return Err((403, "the write was made for another login"));
+        }
         if one(headers, ORIGIN) != Some(config.origin.as_str()) {
             return Err((403, "the origin is not the page's"));
         }

@@ -56,7 +56,8 @@ On this host, in this order:
    `OWNER_WEB_SOCKET_DIR` set when `socket` is not in the default folder; then
    `docker exec plangraph-keeper-proxy ls -l /run/owner-web` shows the socket. `nginx.conf` is mounted as a single
    file, so a sidecar that already runs takes a changed one only when it is created again; do the same after every
-   later change of the file.
+   later change of the file. The sidecar passes the `Plangraph-Login` header that the service asks of every
+   write: bring the two up together, since a new service behind a sidecar of before refuses every write.
 
 Request to the owner of the login proxy, for the vhost of the page (`plan.example.invalid` here):
 - Send exactly `GET /next/api/state`, `GET /next/api/history`, `POST /next/api/answer`, `POST /next/api/order`,
@@ -64,6 +65,8 @@ Request to the owner of the login proxy, for the vhost of the page (`plan.exampl
   (`https://keeper.example.invalid:8788`, the mutual TLS client of step PG-PROXY-VHOST), after the login check
   with second factor. Keep the request's `Host`.
 - Remove any `Remote-User` the browser sends before the login check; set it only from the login check.
+- Pass the request's `Plangraph-Login` header on unchanged. The page names there the login it made a write
+  for, and the service refuses a write that names another login than `Remote-User`, or none.
 - Answer 404 for every other path below `/next/api/`.
 - On the vhost of the keeper's address, answer 404 for every path below `/next/api/`.
 
@@ -74,13 +77,14 @@ Live checks after the step. The writes are `POST /next/api/answer`, `POST /next/
 `POST /next/api/undo`, `POST /next/api/later`, `POST /next/api/more` and `POST /next/api/profile`. Each of them must be refused:
 1. without a login;
 2. with another login than `owner_login` (`profile` is also open to a login of `[readers]`, with its own name in
-   the request's `login`);
+   the header `Plangraph-Login`);
 3. with a header `Remote-User` sent by the browser, without a login;
 4. by the keeper's address;
 5. by the clear-text port of the static page;
 6. with a foreign `Origin`;
 7. by a signed-in guest who sends a `Remote-User` header with the owner's name themselves. The guest is answered
-   as the guest: `GET /next/api/state` names the guest with `can_write: false`, and the write gets 403.
+   as the guest: `GET /next/api/state` names the guest with `can_write: false`, and the write gets 403;
+8. as the owner, with another name than the owner's in the header `Plangraph-Login`, and without that header.
 
 Evidence that nothing was written is the keeper's raw message list, the same before and after:
 `GET /v1/messages?trace_id=owner-answer` and the same with `owner-order`, `owner-later`, `owner-more` and

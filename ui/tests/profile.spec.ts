@@ -125,3 +125,30 @@ test("on a phone the way to the user is there and nothing overflows", async ({ a
   expect(box.x + box.width).toBeLessThanOrEqual(390)
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 })
+
+/** The tab hears who is signed in now. */
+const focus = async (page: Page) => {
+  const read = page.waitForResponse(/next\/api\/state/)
+  await page.evaluate(() => dispatchEvent(new Event("focus")))
+  await read
+}
+/** A reader takes the tab over: the login proxy's session is theirs now. */
+function becomes(login: string, given: string[], profile?: Stub["profile"]) {
+  service.become(login)
+  Object.assign(service, { canWrite: false, reader: given, profile })
+}
+const shownName = (page: Page) => panel(page).getByLabel("Shown name")
+const rows = (page: Page) => page.getByRole("table", { name: "Projects", exact: true }).getByTestId("project-row")
+
+test("a save made for one login is not stored under the next", async ({ app, page }) => {
+  becomes("guest", ["harbour"])
+  await app.open()
+  await user(page, "guest").click()
+  await shownName(page).fill("Gee")
+  // The session changes and the tab has not heard of it.
+  becomes("other", ["quarry"])
+  await panel(page).getByRole("button", { name: "Save profile" }).click()
+  await expect(user(page, "other")).toBeVisible()
+  expect(service.posts.map((post) => [post.path, post.login])).toEqual([["profile", "guest"]])
+  expect(service.profile).toBeUndefined()
+})

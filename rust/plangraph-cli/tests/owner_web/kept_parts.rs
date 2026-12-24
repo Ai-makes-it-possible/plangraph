@@ -15,7 +15,13 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 /// The headers the sidecar passes on; `doors.rs` holds the same list against `nginx.conf`.
-const PASSED: [&str; 4] = ["Host", "Origin", "Sec-Fetch-Site", "Content-Type"];
+const PASSED: [&str; 5] = [
+    "Host",
+    "Origin",
+    "Sec-Fetch-Site",
+    "Content-Type",
+    "Plangraph-Login",
+];
 /// The service started by this test reads its configuration from here.
 pub const CONFIG_ENV: &str = "OWNER_WEB_KEPT_CONFIG";
 
