@@ -234,3 +234,27 @@ fn a_request_can_be_taken_back() {
     let taken_back = format!("#{second} {KEY} takes the request back");
     assert!(said.contains(&taken_back), "{said}");
 }
+
+#[test]
+fn the_take_of_a_request_names_an_unreadable_row_of_its_item_and_fails() {
+    let web = Web::new();
+    let (_, reply) = more(&web, 1, "Which of the two?", 0);
+    let seq = reply["seq"].as_i64().unwrap();
+    // It replaced nothing, so the request stays in effect beside it.
+    let mut newer = web.keeper().rows[0].clone();
+    newer["msg_id"] = json!(uuid(90));
+    newer["body"]["replaces"] = json!(0);
+    newer["body"]["added_later"] = json!(true);
+    let unread = web.keeper().add_row("owner-web", newer);
+    let (code, said) = command(&web, &["answers", "--json", "--take", &seq.to_string()]);
+    assert_eq!(code, 2, "{said}");
+    let named = format!("#{unread} {KEY}: written by a newer program");
+    assert!(said.contains(&named), "{said}");
+    let taken: Value = serde_json::from_str(said.lines().next().unwrap()).unwrap();
+    assert_eq!(taken["requests"][0]["seq"], seq, "{taken}");
+    assert_eq!(
+        taken["unreadable"],
+        json!([{"seq": unread, "key": KEY, "request": true}])
+    );
+    assert_eq!(web.keeper().acks, [json!(seq)], "the request is taken");
+}
