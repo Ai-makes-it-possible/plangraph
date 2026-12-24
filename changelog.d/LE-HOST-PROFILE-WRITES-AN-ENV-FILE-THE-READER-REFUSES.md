@@ -1,0 +1,1 @@
+The host profile installer keeps only the operator line for a key, refuses to write a `plangraph.env` the reader refuses, `host-profile drift` reports such a file, and a feeder whose ticks only fail for 15 minutes raises one finding.

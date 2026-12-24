@@ -18,6 +18,7 @@ name = "pg-feeder"
 files = ["pg-feeder.service", "pg-feeder.timer"]
 dir = "{directory}"
 hosts = ["keeper"]
+hold_file = "observer.off"
 first_run = "observer runs"
 "#
         ),
@@ -148,34 +149,37 @@ fn release_installs_and_enables_a_missing_manifest_unit() {
     );
 }
 
-/// The owner marker overrides timer activation while both dry-run feeder files ship.
+/// `feeder.off` stops live starts only: the release keeps the timer on and lifts an old hold.
 #[test]
-fn release_installs_a_held_feeder_without_enabling_it() {
-    let fixture = with_units();
-    fs::write(fixture.home.join(".config/plangraph/feeder.off"), "").unwrap();
-    let output = fixture.run();
-    assert!(output.status.success(), "{output:?}");
-    let receipt = receipt(&fixture);
-    let timer = &receipt["units"]["pg-feeder"]["pg-feeder.timer"];
-    assert_eq!(timer["installed"], true);
-    assert_eq!(timer["enabled"], false);
-    assert_eq!(timer["skipped"], "owner_hold");
-    let service =
-        fs::read_to_string(fixture.home.join(".config/systemd/user/pg-feeder.service")).unwrap();
-    assert!(service.contains("feed --once --dry-run --record-shadow --live-facts"));
-    let commands = fs::read_to_string(fixture.home.join("commands")).unwrap();
-    assert!(
-        commands.contains("disable --now pg-feeder.timer\n"),
-        "{commands}"
-    );
-    assert!(
-        !commands.contains("--user enable pg-feeder.timer"),
-        "{commands}"
-    );
-    assert!(
-        !commands.contains("--user start --no-block pg-feeder.timer"),
-        "{commands}"
-    );
+fn release_keeps_the_feeder_timer_on_under_feeder_off() {
+    for old_hold in [false, true] {
+        let fixture = with_units();
+        fs::write(fixture.home.join(".config/plangraph/feeder.off"), "").unwrap();
+        let record = fixture
+            .home
+            .join(".local/state/plangraph/unit-holds/pg-feeder.timer");
+        if old_hold {
+            let units = fixture.home.join(".config/systemd/user");
+            fs::create_dir_all(&units).unwrap();
+            fs::write(units.join("pg-feeder.timer"), "held timer").unwrap();
+            fs::create_dir_all(record.parent().unwrap()).unwrap();
+            fs::write(&record, "enabled").unwrap();
+        }
+        let output = fixture.run();
+        assert!(output.status.success(), "{old_hold}: {output:?}");
+        let timer = &receipt(&fixture)["units"]["pg-feeder"]["pg-feeder.timer"];
+        assert_eq!(timer["enabled"], true, "{old_hold}: {timer}");
+        assert!(fixture.home.join("enabled").exists(), "{old_hold}");
+        assert!(fixture.home.join("active").exists(), "{old_hold}");
+        assert!(!record.exists(), "{old_hold}");
+        let commands = fs::read_to_string(fixture.home.join("commands")).unwrap();
+        assert!(!commands.contains("disable"), "{old_hold}: {commands}");
+        let service =
+            fs::read_to_string(fixture.home.join(".config/systemd/user/pg-feeder.service"));
+        assert!(service
+            .unwrap()
+            .contains("feed --once --dry-run --record-shadow --live-facts"));
+    }
 }
 
 /// Remove newly installed definitions and undo activation when release health fails.
@@ -254,16 +258,22 @@ fn non_enableable_manifest_timer_has_consistent_install_and_readback() {
 #[test]
 fn preview_names_manifest_activation_and_hold_without_mutation() {
     let fixture = with_units();
+    let preview = || {
+        let output = fixture.command(&[
+            "host-sync",
+            "run",
+            "--dry-run",
+            fixture.config.to_str().unwrap(),
+        ]);
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    };
     fs::write(fixture.home.join(".config/plangraph/feeder.off"), "").unwrap();
-    let output = fixture.command(&[
-        "host-sync",
-        "run",
-        "--dry-run",
-        fixture.config.to_str().unwrap(),
-    ]);
-    assert!(output.status.success(), "{output:?}");
-    let output = String::from_utf8_lossy(&output.stdout);
+    let output = preview();
     assert!(output.contains("pg-feeder.service"), "{output}");
+    assert!(!output.contains("owner_hold"), "{output}");
+    fs::write(fixture.home.join(".config/plangraph/observer.off"), "").unwrap();
+    let output = preview();
     assert!(output.contains("disable --now pg-feeder.timer"), "{output}");
     assert!(output.contains("owner_hold"), "{output}");
     assert!(!fixture

@@ -374,3 +374,37 @@ fn feeder_shadow_reports_a_noticed_source_gap_as_a_failed_tick() {
     );
     assert!(!observed.complete);
 }
+
+/// Only an unbroken run of failed ticks over 15 minutes counts, and only once.
+#[test]
+fn feeder_ticks_that_all_fail_for_fifteen_minutes_are_one_finding() {
+    let shadow = |ticks: &[(i64, bool)]| {
+        let rows = ticks.iter().map(|&(at, error)| {
+            serde_json::json!({"at":at, "host":"fixture", "batches":[], "idle_slots":0,
+                "reason":"source down", "refusals":[], "error":error})
+        });
+        Value::Array(rows.collect()).to_string()
+    };
+    let path = format!("{HOME}/.local/state/plangraph/feeder/shadow.json");
+    for (ticks, now, found) in [
+        (&[(9_100, true), (10_000, true)][..], 10_000, 1),
+        (&[(9_101, true), (10_000, true)], 10_000, 0),
+        (
+            &[(8_000, true), (9_000, false), (9_500, true), (10_000, true)],
+            10_000,
+            0,
+        ),
+        (&[(9_000, true), (10_000, true)], 10_601, 0),
+    ] {
+        let mut probe = FakeProbe::default();
+        probe.file(&path, 7, now, shadow(ticks));
+        let observed = check("feeder.error", &probe, now, Value::Null);
+        assert_eq!(observed.signals.len(), found, "{ticks:?} at {now}");
+    }
+    let mut probe = FakeProbe::default();
+    probe.file(&path, 7, 10_000, shadow(&[(9_000, true), (10_000, true)]));
+    probe.file(EVENTS, 8, 10_000, ERROR);
+    let live = check("feeder.error", &probe, 10_000, Value::Null);
+    assert_eq!(live.signals.len(), 1, "{:?}", live.signals);
+    assert_ne!(live.signals[0].subject, "every-tick-failed");
+}

@@ -641,7 +641,7 @@ Keeper's structured fields show work: landed commits, a pull request, or a branc
 exactly that item (`lane/<id>` or `lane/feeder-<id>`, locally or on `origin`). The text of a note
 does not count. Then pull request work, CI fixes and other work follow, by priority; among equal
 priorities `category: speed` goes first. With `open_pr_bound` set, more open pull requests than the
-bound, or a count that cannot be read, leave only started items; a list of 1000 or more is no
+bound (drafts and those labelled `parked` do not count), or a count that cannot be read, leave only started items; a list of 1000 or more is no
 count. The count has ten seconds, so a stalled `gh` leaves the tick the time to take them. A card
 of such a tick carries `only_started_items`, so the batch admission of its spawn does not refuse a
 short batch for an item the tick held back.

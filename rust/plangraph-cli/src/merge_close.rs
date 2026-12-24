@@ -12,7 +12,6 @@ use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
 mod daemon;
-pub(crate) mod deploy_scan;
 pub(crate) mod named;
 mod preflight;
 mod refresh;
@@ -146,8 +145,7 @@ impl ClosePass {
             body["project"] = json!(project);
         }
         loop {
-            let mut result = page(body.clone())?;
-            deploy_scan::classify(&mut result);
+            let result = page(body.clone())?;
             self.merged_not_done += result["merged_not_done"]
                 .as_u64()
                 .ok_or("keeper reply has no merged_not_done count")?;
@@ -204,7 +202,7 @@ impl ClosePass {
     }
 }
 
-/// Render the item-level reason and identify held members of mixed deployment rows.
+/// Render the item-level reason of a deployment row.
 fn deployment_text(text: &mut String, row: &Value) {
     let age = row["age_hours"]
         .as_u64()
@@ -218,13 +216,6 @@ fn deployment_text(text: &mut String, row: &Value) {
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-        .map(|pair| {
-            if label != "owner_hold" && deploy_scan::held_pair(row, pair) {
-                format!("{pair} (owner_hold)")
-            } else {
-                pair.to_owned()
-            }
-        })
         .collect::<Vec<_>>()
         .join(",");
     let _ = writeln!(
@@ -646,8 +637,7 @@ pub fn reconcile_with(
     if let Some(required) = seats {
         request["require_seats"] = json!(required);
     }
-    let mut report = keeper.call("close_merged_auto", Some(request))?;
-    deploy_scan::classify(&mut report);
+    let report = keeper.call("close_merged_auto", Some(request))?;
     let count = report["merged_not_done"]
         .as_u64()
         .ok_or("missing merged count")?;

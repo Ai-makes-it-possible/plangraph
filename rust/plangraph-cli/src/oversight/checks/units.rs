@@ -7,8 +7,10 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod late;
 mod manager;
 mod oversight;
+pub(super) use late::late;
 pub(super) use manager::systemctl;
 pub(in crate::oversight) use manager::{failed_in_scope, failed_units};
 use manager::{installed_units, scope_label};
@@ -92,7 +94,8 @@ pub(super) fn evaluate_units(
         }
         let sampled = show(ctx.probe, unit).and_then(|snapshot| match ctx.check.id.as_str() {
             "timer.failed" => failed(ctx.check, ctx.host, unit, &snapshot, &mut counters),
-            "timer.late" => late(ctx.check, ctx.host, unit, &snapshot, ctx.now),
+            "timer.late" => late(ctx.check, ctx.host, unit, &snapshot, ctx.now)
+                .and_then(|rows| late::name_reason(ctx, unit, &snapshot, rows)),
             "timer.noisy" => noisy(ctx.probe, unit, &snapshot, ctx.check.limit),
             _ => Err("unknown unit check".into()),
         });
@@ -257,41 +260,6 @@ pub(super) fn trigger(value: &str) -> Result<Option<i64>, String> {
                 .map_err(|_| "unreadable timer LastTriggerUSec".into())
         }
     }
-}
-
-/// Report a timer that missed its configured cadence.
-pub(super) fn late(
-    check: &Check,
-    host: &str,
-    unit: &Unit,
-    snapshot: &Properties,
-    now: i64,
-) -> Result<Vec<Signal>, String> {
-    let period = unit
-        .period
-        .ok_or("timer period missing from oversight configuration")?;
-    let enabled = snapshot
-        .get("UnitFileState")
-        .ok_or("timer has no UnitFileState")?;
-    let disabled = unit.expected
-        && !matches!(
-            enabled.as_str(),
-            "enabled" | "enabled-runtime" | "linked" | "linked-runtime"
-        );
-    let last = trigger(snapshot.get("LastTriggerUSec").map_or("", String::as_str))?;
-    let late = (unit.expected || enabled.starts_with("enabled"))
-        && last.is_none_or(|last| now.saturating_sub(last) > check.limit.saturating_mul(period));
-    if !disabled && !late {
-        return Ok(Vec::new());
-    }
-    let mut signal = Signal::new(
-        &unit.name,
-        Severity::Warn,
-        &format!("{} is disabled or has not triggered on schedule", unit.name),
-    );
-    signal.key = Some(format!("timer.late:{}:{host}", unit.key()));
-    signal.evidence = json!({"unit": unit.name, "last_trigger": last, "enabled_state": enabled, "period_seconds": period});
-    Ok(vec![signal])
 }
 
 /// Report recurring journal warnings in a successful service run.

@@ -187,10 +187,12 @@ pub(super) fn run_checks(
                     }
                     let mut dropped = 0;
                     // A pass without signals still clears what it observed as absent.
-                    let absent = if id == checks::feeder_shadow::ID {
-                        checks::feeder_shadow::known_absences(&observation.data)
-                    } else {
-                        Vec::new()
+                    let absent = match id.as_str() {
+                        checks::feeder_shadow::ID => {
+                            checks::feeder_shadow::known_absences(&observation.data)
+                        }
+                        "feeder.error" => checks::feeder_error_absences(&observation.data),
+                        _ => Vec::new(),
                     };
                     if observation.complete || !observation.signals.is_empty() || !absent.is_empty()
                     {

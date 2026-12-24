@@ -135,3 +135,54 @@ fn unit_failure_preserves_other_units() {
     assert_eq!(observation.signals[0].evidence["consecutive"], 3);
     assert_eq!(observation.data["user/unreadable.service"], 1);
 }
+
+/// A timer that is off says which marker or hold keeps it off, or that none is recorded.
+#[test]
+fn a_timer_that_is_off_names_its_marker_or_hold() {
+    use crate::oversight::{checks::Context, config};
+    let timer = "pg-merge-close.timer";
+    let home = std::path::Path::new("/fixture");
+    let record = crate::host_sync::release::hold_record(home, timer);
+    let marker = home.join(".config/plangraph/merge-close.off");
+    let off = "UnitFileState=disabled\nActiveState=inactive\nLastTriggerUSec=\n";
+    let late = "UnitFileState=enabled\nActiveState=active\nLastTriggerUSec=1000\n";
+    let masked = "UnitFileState=masked\nActiveState=inactive\nLastTriggerUSec=\n";
+    for (snapshot, file, expected) in [
+        (off, None, Some("no reason is recorded")),
+        (
+            off,
+            Some(&marker),
+            Some("the marker merge-close.off holds it"),
+        ),
+        (off, Some(&record), Some("a host-sync hold record holds it")),
+        (masked, Some(&record), Some("it is masked")),
+        (late, Some(&marker), None),
+    ] {
+        let mut probe = FakeProbe::default();
+        probe.commands.insert(
+            format!("systemctl --user show {timer} --property=Result,ExecMainStatus,ActiveState,LastTriggerUSec,UnitFileState,LoadState"),
+            (0, snapshot.into()),
+        );
+        if let Some(file) = file {
+            probe.file(file, 1, 1, "");
+        }
+        let ctx = Context {
+            check: &Check::test("timer.late", 300),
+            config: &config::Config::parse(config::BUILTIN).unwrap(),
+            probe: &probe,
+            env: &Default::default(),
+            home,
+            host: "fixture",
+            roles: &Default::default(),
+            prior: serde_json::Value::Null,
+            now: 100_000,
+            heartbeat_age: None,
+        };
+        let observed = evaluate_units(&ctx, &[monitored(timer, Some(120))], Vec::new()).unwrap();
+        let signal = &observed.signals[0];
+        assert_eq!(signal.evidence["reason"].as_str(), expected, "{snapshot}");
+        if let Some(expected) = expected {
+            assert!(signal.summary.ends_with(expected), "{}", signal.summary);
+        }
+    }
+}

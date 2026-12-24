@@ -4,7 +4,7 @@ use super::{manifest_units, unit_regressions::release_units, *};
 #[test]
 fn masked_timer_with_owner_marker_preserves_family_and_activation() {
     let fixture = manifest_units::with_units();
-    fs::write(fixture.home.join(".config/plangraph/feeder.off"), "").unwrap();
+    fs::write(fixture.home.join(".config/plangraph/observer.off"), "").unwrap();
     let dir = fixture.home.join(".config/systemd/user");
     fs::create_dir_all(&dir).unwrap();
     let timer = dir.join("pg-feeder.timer");
@@ -160,7 +160,7 @@ case "$2" in
     let state = fixture.home.join("initial-enable-state");
     fs::write(&state, "enabled-runtime\n").unwrap();
     fs::write(fixture.home.join("active"), "").unwrap();
-    let marker = fixture.home.join(".config/plangraph/feeder.off");
+    let marker = fixture.home.join(".config/plangraph/observer.off");
     fs::write(&marker, "").unwrap();
     let held = fixture.run();
     assert!(held.status.success(), "{held:?}");

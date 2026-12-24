@@ -15,8 +15,10 @@ const UNITS: [&str; 3] = [
     "pg-disk-hygiene.service",
 ];
 const ENV_FILE: &str = ".config/plangraph/host-profile.env";
-const START: &str = "# BEGIN plangraph host profile";
-const END: &str = "# END plangraph host profile";
+
+#[path = "host_sync_profile/env_file.rs"]
+mod env_file;
+use env_file::{assigned_keys, projected_env, readable};
 
 /// Store the drop-in in the same user unit directory as the release installer.
 fn drop_in(home: &Path, unit: &str) -> PathBuf {
@@ -77,29 +79,6 @@ fn write_changed(path: &Path, text: &str) -> io::Result<bool> {
     }
     atomic_write_private(path, text.as_bytes())?;
     Ok(true)
-}
-
-/// Replace the generated block while preserving the operator's other assignments.
-fn projected_env(original: &str, generated: &str) -> io::Result<String> {
-    let mut output = format!("{START}\n{generated}{END}\n");
-    let mut inside = false;
-    for line in original.split_inclusive('\n') {
-        match (line.trim_end_matches(['\n', '\r']), inside) {
-            (START, false) => inside = true,
-            (END, true) => inside = false,
-            (START | END, _) => {
-                return Err(io::Error::other("invalid host profile environment block"))
-            }
-            (_, true) => {}
-            (_, false) => output.push_str(line),
-        }
-    }
-    if inside {
-        return Err(io::Error::other(
-            "unterminated host profile environment block",
-        ));
-    }
-    Ok(output)
 }
 
 /// Run a bounded systemd user-manager operation.
@@ -171,12 +150,7 @@ fn operator_keys(home: &Path, unit: &str) -> io::Result<std::collections::BTreeS
             text.push_str(&read_optional(&config.join(file))?);
         }
     }
-    Ok(text
-        .lines()
-        .filter(|line| !line.trim_start().starts_with(['#', ';']))
-        .filter_map(|line| line.split_once('='))
-        .map(|(key, _)| key.trim().to_owned())
-        .collect())
+    Ok(assigned_keys(&text))
 }
 
 /// Apply and read back the profile for the installed worker units.
@@ -197,7 +171,9 @@ fn apply(
     let pending = env_path.with_extension("pending");
     let recovering = pending.try_exists()?;
     let base = home.join(".config/plangraph/plangraph.env");
-    let projected = projected_env(&read_optional(&base)?, &generated)?;
+    let present = read_optional(&base)?;
+    let projected = projected_env(&present, &generated)?;
+    readable(&present, &projected)?;
     let drop_in_text = drop_in_contents(&expected);
     let checks: Vec<_> = UNITS
         .into_iter()
@@ -322,6 +298,9 @@ pub(crate) fn drift(home: &Path, profile: &HostProfile) -> io::Result<Vec<String
         findings.push("generated host-profile.env differs from the profile".into());
     }
     let base = read_optional(&home.join(".config/plangraph/plangraph.env"))?;
+    if let Err(error) = crate::env::parse(&base) {
+        findings.push(format!("plangraph.env is refused by the reader: {error}"));
+    }
     if projected_env(&base, &generated)? != base {
         findings.push("generated block in plangraph.env differs from the profile".into());
     }

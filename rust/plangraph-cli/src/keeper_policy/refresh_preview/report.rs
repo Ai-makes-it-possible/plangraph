@@ -153,15 +153,9 @@ impl Proposals {
         }
         for item in entries(report, "deployment_pending") {
             for reason in entries(item, "missing").filter_map(Value::as_str) {
-                let (disposition, gate) =
-                    if crate::merge_close::deploy_scan::held_pair(item, reason) {
-                        ("owner_hold", "owner_hold")
-                    } else {
-                        ("deployment_pending", deployment_gate(reason))
-                    };
                 self.dispositions.push(json!({
                     "key": item["key"], "project": null, "pr": null, "merge_sha": null,
-                    "disposition": disposition, "gate": gate,
+                    "disposition": "deployment_pending", "gate": deployment_gate(reason),
                     "reason": pg_worker_core::redact::redact(reason), "merged_at": item["merged_at"]
                 }));
             }
@@ -298,7 +292,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// A mixed row contributes separate hold and deploy dispositions.
+    /// Every missing pair of a deployment row gets its own disposition.
     #[test]
     fn report_classifies_each_missing_pair_on_a_mixed_row() {
         let report = json!({
@@ -306,15 +300,14 @@ mod tests {
             "listed": [{"key":"demo:A", "reason":"evidence_unverified: owner_hold: fixture"}],
             "deployment_pending": [{
                 "key":"demo:B",
-                "missing":["fixture:pg-feeder.timer","remote:pg-snapshot-pull.timer","live_evidence_missing"],
-                "owner_holds":["fixture:pg-feeder.timer"]
+                "missing":["fixture:pg-feeder.timer","remote:pg-snapshot-pull.timer","live_evidence_missing"]
             }]
         });
         let mut proposals = Proposals::default();
         proposals.add(&report).unwrap();
         assert_eq!(proposals.dispositions[0]["gate"], "owner_hold");
         for (row, disposition, gate) in [
-            (1, "owner_hold", "owner_hold"),
+            (1, "deployment_pending", "deployment_pending"),
             (2, "deployment_pending", "deployment_pending"),
             (3, "deployment_pending", "live_evidence"),
         ] {

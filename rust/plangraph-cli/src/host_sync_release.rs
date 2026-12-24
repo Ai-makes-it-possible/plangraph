@@ -43,6 +43,7 @@ mod unit_plan;
 #[path = "host_sync_release/unit_preconditions.rs"]
 mod unit_preconditions;
 pub(crate) use unit_preconditions::entry_exists as hold_entry_exists;
+pub(crate) use unit_preconditions::hold_state as hold_record;
 #[path = "host_sync_release/units.rs"]
 mod units;
 use rollout_artifacts::BuildRelease;

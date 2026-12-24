@@ -569,6 +569,12 @@ If the host registry is unreadable, `feeder.error` still reports failure events
 and flags incomplete idle-place coverage. `feeder.silent` and `hold.unowned`
 continue to check the local timer and hold state.
 
+`feeder.error` also reads the recorded ticks in `feeder/shadow.json`, dry ticks
+included. When every recorded tick has ended in an error for 15 minutes it raises
+one urgent finding with the last reason; one tick that decides again clears it.
+A `feed --once` that stops at a refused `plangraph.env` is recorded there too, and
+`oversight` still runs on the lines of that file that the reader accepts.
+
 `plangraph oversight run --check feeder.shadow` also reads the start record
 `feeder/starts.jsonl`. A live feeder writer whose status file is on no start row
 is an urgent finding. A `pg-feeder.timer` active for ten minutes without a shadow
@@ -830,6 +836,13 @@ The generated environment carries the ordered build and worktree mount lists,
 the drive policies, and the configured writer cap. An eligible build drive
 also supplies the default Cargo target. Host sync preserves other assignments
 and verifies the environment of any active service it restarts.
+
+A line the operator wrote in `plangraph.env` wins over the profile: the generated
+block leaves out its key, so no key stands twice. Before the installer replaces
+the file it reads the new text with the program's own reader. A text the reader
+refuses leaves the old file in place, and the message names the line number and
+the key, never the value. `host-profile drift` reports a `plangraph.env` that the
+reader refuses.
 
 Worktree drive admission reads `PLANGRAPH_WORKTREE_MOUNTS`,
 `PLANGRAPH_WORKTREE_DRIVE_POLICY`, `PLANGRAPH_WORKTREE_MOUNT_SELECTION` and

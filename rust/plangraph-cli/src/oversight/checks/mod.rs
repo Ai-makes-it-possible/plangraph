@@ -20,6 +20,7 @@ mod disk;
 #[cfg(test)]
 mod disk_tests;
 mod feeder;
+pub(super) use feeder::known_absences as feeder_error_absences;
 mod feeder_notice;
 #[cfg(test)]
 mod feeder_schedule_tests;
