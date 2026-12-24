@@ -176,10 +176,10 @@ session owns admission to the GitHub merge queue. Coordinators return bound head
 and blockers. Review and check independent pull requests in parallel. Once a pull request has
 the required review and checks, queue it. GitHub merges it automatically when the required
 queue checks are green. The plan item is the approval (D-7658): a head naming a prior plan item lands
-by itself with another family's vote without HIGH on exactly this head and green CI, guarded paths and
-removed tests included when the vote names each and says "no check became weaker" (else a third family
-decides). Gate-Edit and Test-Removal trailers cite D-7658; routing is asked only for what stays with the
-owner: money, secrets, public, real personal data, root steps, live servers.
+with another family's vote without HIGH on exactly this head and green CI; for guarded paths and removed
+tests the vote names each and says "no check became weaker", else a third family decides. Gate-Edit and
+Test-Removal trailers cite D-7658. Only money, secrets, public, real personal data, root steps and live
+servers stay with the owner.
 
 - Follow the branch, review and conflict rules in AGENTS.md under “Branches and landing.”
   Use the D-7266 ledger to keep each legacy tranche scoped to its keys and paths.
