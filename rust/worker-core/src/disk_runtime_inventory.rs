@@ -54,9 +54,10 @@ pub fn hygiene_references_direct() -> io::Result<HygieneInventory> {
 
 /// Read and validate a versioned hygiene reply from an absolute user binary path.
 pub fn read_hygiene_processes(reader: &Path, deadline: Instant) -> io::Result<HygieneInventory> {
-    let output = crate::host_command::capture(
+    let output = crate::host_command::capture_before(
         process_reader_command(reader)?.arg("--hygiene-references"),
-        remaining(deadline)?.min(Duration::from_secs(30)),
+        Duration::from_secs(30),
+        Some(deadline),
     )?;
     if !output.status.success() {
         return Err(hygiene_reader_exit(&output));

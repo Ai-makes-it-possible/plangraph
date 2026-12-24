@@ -1,0 +1,1 @@
+- **Idle writer clones give back their build output**: the scheduled hand-writer pass removes `rust/target` and ignored `node_modules` from a clean, pushed clone with no process or lock after two hours without a change (15 minutes while its disk is held), without waiting for its pull request; a clone itself now also waits 48 hours (docs/pg-reap.md).

@@ -5,6 +5,26 @@ mod warming;
 use super::*;
 use crate::keeper_policy::refresh_preview::{daemon::test_support::interpreter_with, Python};
 
+/// Install the same combination of native Store hooks as the Keeper daemon.
+#[test]
+fn deployment_and_spec_prerequisites_share_original_store_signatures() {
+    let Some(py) = interpreter_with(
+        module_path!(),
+        "deployment_and_spec_prerequisites_share_original_store_signatures",
+        |_| {},
+    ) else {
+        return;
+    };
+    let class = py
+        .module("plangraph.keeper.store")
+        .unwrap()
+        .attr("Store")
+        .unwrap();
+    let store = class.attr("__new__").unwrap().call(&[&class], &[]).unwrap();
+    py.bind_deployment().unwrap();
+    py.bind_spec_prerequisites(&store).unwrap();
+}
+
 /// Exercise the scope, observation and daemon adapters in a single Keeper interpreter.
 #[test]
 fn scoped_preview_pages_only_current_eligible_keys_and_reuses_prefetch() {
@@ -137,6 +157,7 @@ fn scoped_preview_pages_only_current_eligible_keys_and_reuses_prefetch() {
     release::exercise_host_sync_close(&py);
     release::exercise_legacy_frozen_close(&py);
     delivery::exercise_spec_only_landings(&py);
+    super::super::python::review_return::exercise_return_verb(&py);
     trace::exercise_caught_worker_trace(&py);
     super::super::writer_tests::exercise_native_control(&py);
     super::super::python::budget_test::exercise_cold_scheduled_refresh(&py);

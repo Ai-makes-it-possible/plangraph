@@ -1,6 +1,8 @@
 //! Run the existing Keeper refresh and close preview in a private, read-only view.
 mod claim_landings;
 mod daemon;
+pub(crate) mod deployment;
+mod deployment_graph;
 mod installation;
 mod lanes;
 mod observations;
@@ -27,7 +29,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     os::unix::fs::PermissionsExt,
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 pub(super) use daemon::serve;
@@ -145,6 +147,42 @@ struct Session<'py> {
     refresh: Object<'py>,
     none: Object<'py>,
     no: Object<'py>,
+}
+
+/// Run the existing Keeper client with the native graph and display adapters.
+pub(super) fn client(args: &[String]) -> Result<i32> {
+    let (executable, rest) = match args {
+        [flag, python, separator, rest @ ..] if flag == "--python" && separator == "--" => {
+            (Some(PathBuf::from(python)), rest)
+        }
+        [separator, rest @ ..] if separator == "--" => (None, rest),
+        _ => (None, args),
+    };
+    let executable = installation::executable(executable)?;
+    let py = match installation::load(&executable) {
+        Ok(py) => py,
+        Err(reason) if crate::site::keeper_as::deployment_read_verb(rest) => {
+            use std::os::unix::process::CommandExt;
+            eprintln!(
+                "warning: using the Keeper compatibility client: {}",
+                pg_worker_core::redact::redact(&reason.replace(['\r', '\n'], " "))
+            );
+            let error = std::process::Command::new(executable)
+                .args(["-m", "plangraph.keeper.cli"])
+                .args(rest)
+                .exec();
+            return Err(format!(
+                "{reason}. Cannot start the Keeper compatibility client: {error}"
+            ));
+        }
+        Err(reason) => return Err(reason),
+    };
+    let status = py.deployment_client(rest)?;
+    let sys = py.module("sys")?;
+    for stream in ["stdout", "stderr"] {
+        sys.attr(stream)?.method("flush", &[])?;
+    }
+    Ok(status)
 }
 
 impl<'py> Session<'py> {
@@ -371,4 +409,10 @@ impl<'py> Session<'py> {
         }
         Ok(landings)
     }
+}
+
+/// Install the daemon's snapshot bindings in the currently attached Keeper interpreter.
+#[doc(hidden)]
+pub fn bind_embedded_snapshot_cache(_python: pyo3::Python<'_>) -> Result<()> {
+    python::bind_embedded_snapshot_cache()
 }

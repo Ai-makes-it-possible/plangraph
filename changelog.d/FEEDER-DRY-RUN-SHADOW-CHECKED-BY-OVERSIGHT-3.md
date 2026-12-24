@@ -1,0 +1,1 @@
+- The `feeder.shadow` check reports a running feeder unit that writes no shadow record as its own finding, and raises the live feeder alarm only for writers without a permitted start on record.

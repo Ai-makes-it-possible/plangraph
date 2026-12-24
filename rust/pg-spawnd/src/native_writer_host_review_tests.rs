@@ -293,6 +293,8 @@ fn fast_checks_stand_in() {
         return;
     }
     let cwd = std::env::current_dir().unwrap();
+    // The harness leaves the test name on an open line, so the launch line starts its own.
+    println!("\n{}", pg_worker_core::fast_check_stamp::CHECK_LAUNCHED);
     if cwd.join("fixture-red").exists() {
         let [node, panic, stderr] = RED_LINES;
         println!("test {node} ... FAILED\n{panic}");

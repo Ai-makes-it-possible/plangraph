@@ -10,7 +10,7 @@ fn retry_reaches_mimo_when_other_legs_are_spent() {
     let first = json!({"id":"primary"});
     let mimo = json!({"id":"mimo","model":"mimo-v2.6-pro"});
     let last = json!({"id":"last"});
-    let policy = json!({"legs":{"mimo":1},"queue_wait_seconds":0.0});
+    let policy = json!({"legs":{"mimo":1},"queue_wait_seconds":0.0,"routed_at":crate::seat_admission::clock()});
     // A held reservation lets the real dispatcher record its choice without launching a seat.
     let _held = crate::seat_admission::reserve_now(state.path(), &mimo, &policy)
         .ok()
@@ -171,7 +171,7 @@ fn a_retry_into_a_saturated_leg_is_skipped_without_taking_its_slot() {
     let hydrogen =
         json!({"id":"agy-gemini-4-hydrogen-high","harness":"agy","model":"gemini-4-hydrogen-high"});
     let weak = json!({"id":"opencode-go-deepseek-v4-flash","harness":"opencode"});
-    let policy = json!({"legs":{"agy-gemini-4-hydrogen-high":1},"queue_wait_seconds":900.0});
+    let policy = json!({"legs":{"agy-gemini-4-hydrogen-high":1},"queue_wait_seconds":900.0,"routed_at":crate::seat_admission::clock()});
     // Another seat holds the one hydrogen slot.
     let held = crate::seat_admission::reserve_now(state.path(), &hydrogen, &policy)
         .ok()
@@ -220,7 +220,7 @@ fn advance_with_slot(break_save: bool) -> (tempfile::TempDir, Value, bool) {
     let run_id = new_run_id();
     let previous = json!({"id":"first","harness":"opencode","family":"muse"});
     let leg = json!({"id":"fixture-fallback","harness":"opencode","family":"claude"});
-    let policy = json!({"legs":{"fixture-fallback":1},"queue_wait_seconds":0.0});
+    let policy = json!({"legs":{"fixture-fallback":1},"queue_wait_seconds":0.0,"routed_at":crate::seat_admission::clock()});
     let coverage = json!({"seat_group":"fixture-group","leg":"first","family":"muse",
         "keeper_family":"meta","eligible_families":["anthropic","meta"],
         "eligible_leg_families":{"first":"meta","fixture-fallback":"anthropic"}});

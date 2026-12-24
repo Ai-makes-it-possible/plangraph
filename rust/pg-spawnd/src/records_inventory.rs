@@ -1,5 +1,6 @@
 use super::{read_local_record_at, supervisors, valid_item, valid_run_id, Path, Value};
 use crate::native_writer_policy::may_hold_place;
+use pg_worker_core::writer_start::{self, Unbuilt};
 
 /// Iterate durable run record paths without materializing the run inventory.
 pub(crate) fn run_record_paths(state: &Path) -> impl Iterator<Item = std::path::PathBuf> {
@@ -107,6 +108,52 @@ pub(crate) fn checked_runs(state: &Path) -> Result<Vec<Value>, String> {
     listed_runs(state, Listing::Checked, |path, raw| {
         Some(supervisors::refresh(state, path, raw))
     })
+}
+
+/// The builds still to come of the writers on this computer, beside the run `own` that is
+/// about to take its drives, or the refusal that names a record which cannot be read: it may
+/// be a writer's, so it is not left out. A record that names no drive yet is a start in
+/// progress; `own` counts it only when it started earlier, by time and then run id, so that of
+/// two starts at once the earlier one goes on.
+pub(crate) fn unbuilt_writers(state: &Path, own: Option<&Value>) -> Result<Vec<Unbuilt>, String> {
+    let runs = listed_runs(state, Listing::Checked, |path, raw| {
+        (!supervisors::abandoned(path, &raw)).then_some(raw)
+    })
+    .map_err(|record| format!("disk_low: run record {record} cannot be read"))?;
+    let order = |run: &Value| {
+        let started = run["started"].as_f64().unwrap_or(0.0);
+        (
+            started,
+            run["run_id"].as_str().unwrap_or_default().to_owned(),
+        )
+    };
+    let own = own.map(order);
+    let here = |run: &&Value| {
+        own.as_ref().is_none_or(|(_, id)| run["run_id"] != **id)
+            && run["origin_receipt"] != true
+            && run["overflow_remote"] != true
+    };
+    let counted = |run: &Value| {
+        let to_come = writer_start::build_to_come(
+            run["role"].as_str().unwrap_or_default(),
+            run["run_kind"].as_str().unwrap_or_default(),
+            run["status"].as_str().unwrap_or_default(),
+            &run["first_check_ended"],
+            &run["fast_checks"],
+            &run["cwd"],
+            &run["cargo_build"],
+        )?;
+        let starting = to_come == Unbuilt::default();
+        let later = own.as_ref().is_some_and(|own| {
+            let (started, id) = order(run);
+            started
+                .total_cmp(&own.0)
+                .then_with(|| id.cmp(&own.1))
+                .is_gt()
+        });
+        (!(starting && later)).then_some(to_come)
+    };
+    Ok(runs.iter().filter(here).filter_map(counted).collect())
 }
 
 /// Require a recorded end and release of worktree and process ownership before restart.

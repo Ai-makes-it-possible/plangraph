@@ -1,0 +1,2 @@
+["plangraph ci-watch cancel of a gone merge run"]
+documentation = "docs/ci-watch.md#merge-runs-without-a-queue-branch"

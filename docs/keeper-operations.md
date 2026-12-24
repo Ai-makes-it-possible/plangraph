@@ -22,7 +22,8 @@ The owner's saves from the web page are keeper messages of the principal `owner-
 Keeper resolves `Deploy-Hosts:` against the host-sync roster. If the line
 contains no registered host, every registered host must be covered. A registered
 host with an unreadable or missing receipt still belongs to the roster and
-blocks closure if the item requires it.
+blocks closure if the item requires it. [The deploy gate](keeper-deploy-gate.md)
+says which units each host owes and what proves them.
 
 Receipts come from `plangraph host-sync run`. A `--dry-run` preview and the
 handoff child that a rollout starts write no line to the site command log; the
@@ -36,6 +37,13 @@ code commit, and only with a D-row naming the key in `Closes:`; md-sync then clo
 audited: the hash-chained `item_defined` event records `"while": "<state>"` and the new tier
 (the keeper `events` table; the activity page shows recent events), so a retier during review is visible. `withdraw_review` stays the path for items
 that are decision-closable by their own definition.
+
+## Reviewed head of an item in review
+
+The commit that an item in review waits on is the newest `commit` or `commit+ci` evidence row of its current epoch that
+holds a full commit ID (40 or 64 hex digits), read as Keeper verifies it: `ref.sha` before `ref.commit` for `commit`,
+`ref.commit` for `commit+ci`. The `item.review` check and the `review_return` verb read it the same way. Without such a
+row the check also takes the `Closes <key>@<sha>` of the note ([items in review](host-tools.md#items-in-review)).
 
 ## Next item for a heartbeat (PG-READY-OWNER, D-953)
 
@@ -289,6 +297,57 @@ change is a `priority_set` event with `was` and `reason`. `digest` carries `prio
 items per level) and `level10_warning` when level 10 holds more open items than lanes closed in
 the last 7 days.
 
+## Snapshot cache timing
+
+The installed Keeper serves one canonical capture per committed head and
+retains up to 64 derived views and 64 MiB of view bodies for that head.
+Concurrent readers share a build. HTTP followers wait up to 12 seconds for the
+build in flight and receive 503 on expiry. No client repeats that 503, so the
+wait ends below the CLI's 15 second request timeout. See the
+[snapshot staleness contract](keeper-snapshot-staleness.md) for file
+publication, idle inputs and render age.
+
+Each configured HTTP snapshot request emits `snapshot_serve_timing`. Each
+file attempt emits `snapshot_file_timing`. Both include `outcome`, `view`,
+`cache`, `serve_ms`, `hold_ms`, `build_ms`, `encode_ms` and `bytes`.
+The new records contain fixed labels and numeric fields. Skipped work
+contributes zero. The existing writer and request timings still attribute
+capture, encoding, signing and file replacement when those steps run.
+An isolated snapshot reader that loses its database session returns 503
+and records the usual request failure line. On a file write it fails only
+that attempt and Keeper stays up. A failed background write is
+tried again by itself after a short wait. A failed write at startup waits for
+the next change of the plan; a Keeper without a snapshot debounce tries again
+on the next reaper pass.
+For the controller rollout retain at least 65 minutes and
+232 authenticated calls. Include misses, filtered calls, failures, timeouts
+and workstation fallbacks. Require all-request p95 below 2,000 ms and no
+snapshot-build lock hold of 10 seconds or longer.
+
+## Decisions reads of a write request
+
+The native daemon reads the decisions document (`origin/main` of its repository) once per write
+request. It reads before it takes the request lock when the request names a D-id or holds a
+`close_on_decision` or an `add_evidence` of kind `decision` (`apply_ops` and its dry run,
+`add_evidence`, `close_on_decision` with a `batch_ref`, `close_merged`, `reopen`, `answer`,
+`withdraw_review`, `waive_second_family`); `submit` and any other batch read when a check first
+needs the document. A row that reaches `main` after that read is not seen by the request's checks.
+So before a request that used the document commits, the Keeper asks the remote for the head of
+`main` once more (`git ls-remote`). That question runs under the lock and has a limit of its own,
+5 seconds, whatever the read limit is; over it the request is rolled back and refused with
+`the decisions could not be checked, send it again`. When the head moved, nothing is committed:
+the document is read again outside the lock and the request runs again; after the third move it is
+refused with `the decisions changed three times while this request ran, send it again`. When the
+database session ends during that roll back, the request is answered with 503 and does not run
+again. A head that
+cannot be read refuses like an unreadable origin. A request that did not use the document, and a
+dry run, do not ask. A refusal rolls back the batch's changes; the record of an oversight refusal
+is still committed, except over the cap on refusals, where none is written. A row that lands
+between this question and the commit itself is still not seen. A failed early read is not kept: the
+verb tries once more when it needs the document, which is then under the lock. Requests never share
+a document. Keep a batch to at most 20 ops; its author cuts a larger one before sending it (the
+Keeper itself refuses only above 500).
+
 ## Merge refresh readback
 
 Keeper uses `plangraph keeper-policy refresh-merged-default-ref` to fetch
@@ -310,9 +369,16 @@ subprocess call and the total within the Rust policy. Rows with the same
 `fetch_pid` in one invocation can represent aliases of the same fetch.
 A failed fetch leaves that repository unavailable to the close pass. Items
 whose own or explicitly named repository failed retain the per-project refusal.
+
 The `deploy_snapshot_ms` counter measures repository deployment history and
 diff work. The `merge_refresh_release_snapshot` record reports the duration
 of the fleet receipt read and coverage indexing, including unavailable hosts.
+When one train part adds a binary entry point and another edits it, the
+snapshot combines their `Deploy:` hosts under one key: `bin:<folder>` for
+`src/main.rs` and the file's path for a `src/bin` file, so packages that share a
+file name keep their own hosts. The compatibility close path sends each part's
+changed paths and declared hosts to `plangraph keeper-policy deploy-part-hosts`
+and uses the same scope.
 
 Keeper parses GO rows with the installed Rust `plangraph` binary at
 `~/.local/bin/plangraph`. Service deployments can set `PG_KEEPER_POLICY_BIN`
@@ -332,6 +398,9 @@ directory and verifies the item, commit, host, successful check steps and spawne
 output fingerprint. The evidence records the run coordinates. The local evidence
 integration test clears the executable search path and uses `PG_KEEPER_POLICY_BIN`
 to exercise the Python entry point with the checkout-built policy binary.
+
+A run of `plangraph ci writer-gates` is no such evidence: it gates a writer's head on
+its own host and writes nothing to Keeper; see [Writer gates](ci-gate.md#writer-gates).
 
 For a production readback, save the queries and their exact UTC bounds.
 Collect the preceding six hours of unit receipts before the approved restart.
@@ -386,6 +455,15 @@ inconclusive.
 The local review-evidence fixture uses the shared Rust PostgreSQL test setup.
 The temporary database stays available while the fixture verifies Keeper's
 review gate.
+
+## Spec gate on claims
+
+The native Keeper daemon asks, for each claim of an open lane, whether the
+item's spec packet is on the project's main. Set `repos.<project>.spec_gate` in
+the `--config` file of the daemon to `refuse` to refuse such a claim; the default
+`notice` records it. The daemon also serves `POST /v1/spec_gate` for a claim to
+write a spec and for the report. See
+[the spec gate](spec-tools.md#require-a-spec-on-main-before-a-claim).
 
 ## Read-only Keeper merge refresh
 
@@ -468,6 +546,10 @@ The deploy smoke requires `keeper: native merge refresh installed` in the journa
 for the restarted invocation. Verify that record before comparing scan counts.
 
 `pg-merge-close.service` calls `plangraph merge-close --keeper-scope` with the Keeper system credential.
+Its apply waits out a refresh of the merge index, see
+[scheduled close during a refresh](keeper/merged-close.md#scheduled-close-during-a-refresh).
+After a history rewrite, see
+[commit ids after a history rewrite](keeper/merged-close.md#commit-ids-after-a-history-rewrite).
 It warms the range, selects candidates and prepares their Git evidence on a
 committed reader. The existing Store transaction borrows the writer connection
 for current-item, pinned-ref and review checks and writes. It reuses the merge
@@ -527,13 +609,14 @@ key as ineligible. Named passes leave the scheduler's cursor and watcher state
 alone. Keeper records the request, mode, decision, elapsed time and outcome
 in a `merge_close_named` journal entry.
 
-The deployment scan reports `owner_hold` for missing feeder units on the local
-host while `feeder.off` is present. It uses the deploy role map for missing
-host and unit pairs, so a keeper-only host has no snapshot-pull requirement.
+The deployment scan reports `owner_hold` for missing feeder units that a
+receipt reads as inactive on the local host while `feeder.off` is present. A
+pair without that reading stays deployment pending. The pairs it lists are the ones
+[the deploy gate](keeper-deploy-gate.md) still misses.
 When a row contains additional missing evidence, the row stays deployment
 pending without a row-level reason, and the feeder pairs carry their own hold
 disposition. The listed refusal retains `deploy_pending`.
-The hold and role exclusions explain the refusal in the report. Closing an
+The hold explains the refusal in the report. Closing an
 item still requires Keeper's deployment evidence.
 
 Run `plangraph merge-close --keeper-scope --full` to rebuild the historical
@@ -576,6 +659,32 @@ Check for a `closed` row or a nonzero exit with the Keeper's refresh failure
 reason. If the scan is healthy but no item qualifies, the report lists the
 remaining dispositions. Compare the installed unit's `ExecStart` with the
 scoped service definition above when the controller still invokes `--scheduled`.
+
+### Named merge close and deployment duties
+
+A named close with a recorded grant evaluates each exact key on the pinned
+default branch. Review, checks and per-item delivery evidence still apply.
+Preview the approved list using `plangraph merge-close --dry-run --key PROJECT:ITEM
+--decision D-NNNN`. Repeat `--key` for each approved key. Use `--apply` with the
+same grant and key list after the overseer approves the report and verifies the
+reaper dependency requirements.
+
+`plangraph merge-close --undeployed --json` returns known outstanding
+`project`, `key`, `host` and `unit` pairs visible to the authenticated caller.
+Use `--project`, `--host` and `--unit` to narrow the report. The response includes
+a distinct item count, a pair count and a holds list. Historical unknowns and
+work classified as nothing to deploy are absent from the outstanding pairs.
+
+The native Keeper reads the preceding schema during deployment rollout. The
+deployment-duty endpoint becomes available once the protected migration
+installs its projection. A follow-up pull request will require the migrated
+schema in the Keeper unit after the live migration.
+
+On Unix, `plangraph keeper --as ROLE show KEY` displays a completed item's
+deployment disposition. The same launcher uses explicit deployed edges in
+offline ready, blocked, critical, alerts and digest reads. For local administration,
+`plangraph keeper-policy client --config FILE admin export DIR` and the
+corresponding `admin import` preserve deployed edges in YAML.
 
 ## Feeder start budget
 
@@ -653,3 +762,31 @@ on exact replay. Retryable delivery failures remain pending for their item.
 The native service also accepts `--ready-file PATH` and writes the bound host
 and port after its authenticated routes are installed. Bind port zero to
 let the operating system allocate a fixture port without a handoff race.
+
+## Claim heartbeat
+
+`plangraph claim-heartbeat --once` renews the claims that the Keeper shows under the principal of
+`PG_URL` and `PG_TOKEN_FILE` in the projects of its allowlist, and only those with proof of life: a running or queued spawner run
+that is not stale and not a mirror of another host's run, or a writer session of this host with a
+live process, a live roster entry or a `working` job state from the last 45 minutes. An open pull
+request or a branch alone is no proof. A lapsed claim is never taken again.
+
+`PLANGRAPH_CLAIM_HEARTBEAT_CONFIG` names a TOML file whose `[projects]` table maps each Keeper
+project the profile renews to its forge `owner/repo`:
+
+```toml
+[projects]
+plangraph = "example/plangraph"
+```
+
+Without that file or with an empty table the command renews nothing and exits 1.
+
+The command prints one JSON report with the time, the principal and each held key, epoch and
+outcome: `renewed`, `inactive`, `unproven` (a source could not be read), `lapsed`, a Keeper refusal
+code, `unknown` (the renewal got no usable reply) or `unattempted`. Renewals go in groups of 200.
+The exit status is 1 when a source or a whole renewal call failed.
+
+`plangraph-claim-heartbeat@.timer` (one instance per profile) runs it every 45 minutes with
+`~/.config/plangraph/claim-heartbeat/PROFILE.env`, which sets `PG_URL`, `PG_TOKEN_FILE` and
+`PLANGRAPH_CLAIM_HEARTBEAT_CONFIG`. Writer sessions are read from the host the unit
+runs on. No instance is enabled by host sync.

@@ -40,13 +40,19 @@ export function plan(items: FixtureItem[] = defaultItems(), extra: Record<string
   return { generated: new Date().toISOString(), head_seq: 41, items, fleet: { hosts: [] }, ...extra }
 }
 
+/** What makes an item of the owner one that waits for the owner. */
+export const asked = {
+  waits_on_operator: true,
+  choices: { options: [{ id: "yes", label: "Yes", consequence: "It is done." }, { id: "no", label: "No", consequence: "It stays." }] },
+}
+
 export function defaultItems(): FixtureItem[] {
   return [
     item("alpha", "SCREEN-1", "done", "SCREENS"),
     item("alpha", "SCREEN-2", "open", "SCREENS", ["SCREEN-1", "LOCK-1"], { priority: 8 }),
     item("alpha", "LOCK-1", "in_review", "LOCKS", ["STORE-1"]),
     item("alpha", "STORE-1", "done", "STORE"),
-    item("alpha", "STORE-2", "open", null, ["STORE-1"], { waits_on_operator: true }),
+    item("alpha", "STORE-2", "open", null, ["STORE-1"], asked),
     item("field-notes", "NOTE-1", "open", "NOTES", ["alpha:STORE-1"]),
     item("paper-trail", "PAPER-1", "done", "PAPER"),
   ]
@@ -61,7 +67,7 @@ export function harbourItems(): FixtureItem[] {
     item(p, "INDEX-1", "open", "INDEX", ["STORE-1"]),
     item(p, "INDEX-2", "claimed", "INDEX", ["INDEX-1"]),
     item(p, "CACHE-1", "open", "CACHE"),
-    item(p, "SCREEN-1", "open", "SCREENS", ["STORE-1", "INDEX-1"], { priority: 8, waits_on_operator: true }),
+    item(p, "SCREEN-1", "open", "SCREENS", ["STORE-1", "INDEX-1"], { priority: 8, ...asked }),
     item(p, "SCREEN-2", "open", "SCREENS", ["SCREEN-1"]),
     item(p, "THEME-1", "done", "THEME"),
     item(p, "PHONE-1", "in_review", "PHONE", ["SCREEN-1", "THEME-1"]),
@@ -122,3 +128,20 @@ export const pullsFile = (pull_requests: unknown[], over: Record<string, unknown
   pull_requests,
   ...over,
 })
+
+/** Groups whose phases depend on one another in a row, so that each open group needs the worker. */
+export function chained(ids: string[], phases: number, each = 1) {
+  const items = ids.flatMap((_, g) =>
+    Array.from({ length: phases }, (_, p) =>
+      Array.from({ length: each }, (_, i) =>
+        item("harbour", `G${g}P${p}-${i}`, "open", `G${g}P${p}`, i ? [`G${g}P${p}-${i - 1}`] : p ? [`G${g}P${p - 1}-0`] : []),
+      ),
+    ).flat(),
+  )
+  const table = {
+    schema: 1,
+    groups: ids.map((id, g) => ({ id, name: `Group number ${g}`, order: g + 1 })),
+    phases: ids.flatMap((group, g) => Array.from({ length: phases }, (_, p) => ({ project: "harbour", phase: `G${g}P${p}`, group }))),
+  }
+  return { "plan.json": plan(items), "groups.json": table }
+}

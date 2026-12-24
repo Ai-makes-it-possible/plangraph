@@ -5,7 +5,7 @@
 use sha2::{Digest, Sha256};
 
 /// Larger files are retained-blocked: recall reads every record of a project in
-/// one response capped at 1 MiB, so one oversized fact would hide all others.
+/// one bounded response, so oversized facts would hide all others.
 pub const MAX_FILE_BYTES: usize = 256 * 1024;
 /// The Claude index file lists the facts; it is not a fact itself.
 pub const INDEX_FILE: &str = "MEMORY.md";

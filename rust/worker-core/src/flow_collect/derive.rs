@@ -219,3 +219,16 @@ pub(super) fn closes(now: u64, keeper: &Keeper) -> Evidence<Value> {
     }
     Ok(json!({"closes_recent":recent,"closes_previous":previous}))
 }
+
+/// The window figures of the quota pool beside the count of items that wait for a review. The
+/// collector counts them: an item with a live review run does not wait.
+pub(super) fn pool_use(now: u64, waiting: u64, windows: Vec<Value>) -> Evidence<Value> {
+    let windows: Vec<Value> = windows
+        .iter()
+        .map(|w| {
+            json!({"pool":w["pool"],"window":w["window"],"used_pct":w["used_pct"],
+                "pace_pct":w["pace_pct"],"reset_at":w["reset_at"]})
+        })
+        .collect();
+    Ok(json!({"pool_use":{"observed_at":now,"waiting_reviews":waiting,"windows":windows}}))
+}

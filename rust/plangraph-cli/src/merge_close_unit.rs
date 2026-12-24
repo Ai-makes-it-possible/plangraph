@@ -114,7 +114,7 @@ pub fn run_unit(env: &Env, state: &Path, continue_only: bool, project: Option<&s
             return 1;
         }
     };
-    let mut timing = ScheduleTiming::new(wait, PASS_BUDGET);
+    let mut timing = ScheduleTiming::new(wait, PASS_BUDGET).riding_out_restarts();
     if streak.pending > 0 {
         timing = timing.resuming();
     }

@@ -1,0 +1,5 @@
+["plangraph quota --export"]
+documentation = "docs/writer-feeder.md#publishing-the-quota-snapshot"
+
+["plangraph quota --push"]
+documentation = "docs/writer-feeder.md#publishing-the-quota-snapshot"

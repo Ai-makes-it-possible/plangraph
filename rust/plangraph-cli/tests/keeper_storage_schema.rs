@@ -2,8 +2,11 @@
 
 #[path = "../src/keeper_policy/refresh_preview/python/feeder_backoff/attempt_filter.rs"]
 mod attempt_filter;
+#[path = "keeper_storage_schema/examples_inputs.rs"]
+mod examples_inputs;
 #[path = "../../test_support/keeper_postgres.rs"]
 mod keeper_postgres;
+mod keeper_snapshot_cache;
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
@@ -229,6 +232,9 @@ with closing(open_db(sys.argv[1], create=True)) as conn:
 
 #[path = "keeper_storage_schema/locking.rs"]
 mod locking;
+
+#[path = "keeper_storage_schema/deployment.rs"]
+mod deployment;
 
 /// Another record's escaped NUL does not break the feeder's attempt lookup on PostgreSQL.
 #[test]

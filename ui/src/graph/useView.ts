@@ -201,5 +201,10 @@ export function useView({ sceneKey, open, nodes, selected, readable, floor }: Pr
     [viewportStore, current, move],
   )
 
-  return { ready, fit, show, showReturned }
+  /** The reader moves the view: a running move has ended where the view is, not at its goal. */
+  const takeOver = useCallback(() => {
+    goal.current = null
+  }, [])
+
+  return { ready, fit, show, showReturned, takeOver }
 }

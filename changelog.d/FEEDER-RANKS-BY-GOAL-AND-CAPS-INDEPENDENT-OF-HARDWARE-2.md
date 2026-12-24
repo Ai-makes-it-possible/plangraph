@@ -1,0 +1,1 @@
+- Among work of equal priority the feeder takes speed work first, refuses a start once the hourly token budget of the policy is used up, and names the category of each start in its decision.

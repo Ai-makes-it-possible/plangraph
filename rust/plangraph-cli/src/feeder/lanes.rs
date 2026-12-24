@@ -15,7 +15,7 @@ use std::time::{Duration, SystemTime};
 /// `run_id` prefix of a lane run: lets decoding tell a lane from a spawner run.
 pub(super) const LANE_RUN_PREFIX: &str = "lane:";
 /// A job state file this old no longer proves its session is alive; the Claude roster decides.
-const STATE_FRESH: Duration = Duration::from_secs(6 * 3600);
+pub(super) const STATE_FRESH: Duration = Duration::from_secs(6 * 3600);
 const ROSTER_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The launcher's session records, `$ROUTING_STATE_DIR/launch/sessions` like the launcher itself.
@@ -133,6 +133,8 @@ pub(super) struct Evidence<'a> {
     pub listed: &'a BTreeSet<String>,
     pub roster: &'a dyn Fn() -> Option<Vec<Value>>,
     pub pid_alive: &'a dyn Fn(u64) -> bool,
+    /// How old a `working` job state file may be and still prove its session alive.
+    pub state_fresh: Duration,
 }
 
 /// A fresh working job file, a live roster entry or a live PID is sufficient evidence.
@@ -183,7 +185,7 @@ pub(super) fn live_lane_runs(ev: &Evidence) -> Vec<Value> {
                 .and_then(|f| fs::metadata(f).ok())
                 .and_then(|m| m.modified().ok())
                 .and_then(|at| ev.now.duration_since(at).ok())
-                .is_some_and(|age| age <= STATE_FRESH);
+                .is_some_and(|age| age <= ev.state_fresh);
         let live = fresh
             || record["pid"]
                 .as_u64()

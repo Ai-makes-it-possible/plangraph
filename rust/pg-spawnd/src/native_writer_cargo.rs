@@ -156,6 +156,14 @@ impl Host {
         {
             return Ok(());
         }
+        // A tracked done gate lints these crates inside the head gate that ran just before.
+        let gate = pg_spawnd::head_gate::WRITER_GATES;
+        if !self
+            .git(&["ls-tree", "--name-only", "HEAD", "--", gate])?
+            .is_empty()
+        {
+            return Ok(());
+        }
         let base = self.base_pin();
         let paths = self.committed_paths(&base, "HEAD")?;
         let plan = super::output(
@@ -316,6 +324,18 @@ mod tests {
             "{args}"
         );
         assert!(cwd.join("reviews/status.txt").is_file());
+
+        let gate = cwd.join(pg_spawnd::head_gate::WRITER_GATES);
+        fs::create_dir_all(gate.parent().unwrap()).unwrap();
+        fs::write(gate, "").unwrap();
+        fs::remove_file(cwd.join("plan-args")).unwrap();
+        // Only a head that tracks the entry ran its gate.
+        host.pre_review_lints().unwrap();
+        fs::remove_file(cwd.join("plan-args")).unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-qm", "track the gate"]);
+        host.pre_review_lints().unwrap();
+        assert!(!cwd.join("plan-args").exists());
     }
 
     #[test]

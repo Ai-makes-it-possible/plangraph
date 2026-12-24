@@ -179,22 +179,21 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
             "native batch origin or tool repository differs from the admitted repository".into(),
         );
     }
-    let worktree = if resume {
-        Path::new(text(&record, "cwd")?).to_path_buf()
+    // A resumed run stays on its drives; a new one takes the drives that have room for it.
+    let (worktree, placement) = if resume {
+        let placement = commands::cargo_admission(record.get("cargo_build"), true, &record)?;
+        (Path::new(text(&record, "cwd")?).to_path_buf(), placement)
     } else {
-        pg_worker_core::work_disks::worktree_disk()
-            .map_err(|error| error.to_string())?
-            .map_or_else(|| directory.join("worktree"), |(root, _)| root.join(id))
+        let pin = request.get("cargo_build");
+        let default = directory.join("worktree");
+        match super::start_drives::start_drives(&state, &record, pin, default) {
+            Ok(drives) => drives,
+            Err(reason) => {
+                commands::refuse_start(record, &path, 8, reason.clone())?;
+                return Err(reason);
+            }
+        }
     };
-    let placement = commands::cargo_admission(
-        if resume {
-            record.get("cargo_build")
-        } else {
-            request.get("cargo_build")
-        },
-        resume,
-        &record,
-    )?;
     record["cargo_build"] = json!(placement);
     record["cwd"] = json!(worktree);
     record["review_dir"] = json!(directory.join("reviews"));

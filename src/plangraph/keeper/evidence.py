@@ -32,7 +32,6 @@ from .evidence_types import (
     Result,
     as_epoch,
     oneshot_timer,
-    proven_pairs,
     valid_commit_ref,
 )
 __all__ = [
@@ -44,7 +43,6 @@ __all__ = [
     "DeployVerifier",
     "deploy_targets",
     "deploy_hosts",
-    "deploy_missing",
     "VERIFIERS",
     "default_context",
     "verify",
@@ -668,16 +666,6 @@ def release_coverage(history, reports):
 def host_sync_deploy_ref(item, coverage, landings, targets):
     """Return the release proof only when each required host includes every landing."""
     return __import__("json").loads(__import__("subprocess").run([__import__("os").path.abspath(__import__("os").environ.get("PG_KEEPER_POLICY_BIN", __import__("os").path.expanduser("~/.local/bin/plangraph"))), "keeper-policy", "host-sync-proof"], input=__import__("json").dumps(dict(named=deploy_hosts(item), coverage={host: (release[0], sorted(set(landings).intersection(release[1])), sorted(release[2])) if release else None for host, release in coverage.items()}, landings=sorted(landings), targets=sorted(targets))), encoding="utf-8", capture_output=True, check=True, timeout=5, env={}).stdout) if coverage and landings else None
-
-
-def deploy_missing(targets, hosts, rows) -> list[str]:
-    """``host:unit`` pairs with no verified ``deploy`` evidence; ``(hosts unnamed)`` when none are named."""
-    if not hosts:
-        return ["(hosts unnamed)"]
-    verified = [r["ref"] for r in rows if r.get("kind") == "deploy" and r.get("verified")]
-    have = proven_pairs(verified)
-    return [f"{host}:{unit}" for host in hosts for unit in targets
-            if (host, unit) not in have]
 
 
 def _deploy_commit_time(item, ctx, unit, timer):

@@ -1,0 +1,1 @@
+- **HANDOFF-MSG-CARRY:** `plangraph resume-digest` shows the successor every message other sessions sent to its predecessor since the predecessor's card, and earlier ones that no turn took.

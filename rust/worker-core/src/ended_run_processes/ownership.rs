@@ -1,7 +1,7 @@
 //! Run and watcher ownership, group protection, and orphan admission.
 use super::orphan::{orphan, watcher_unit};
 use super::{
-    check_time,
+    check_time, probes,
     processes::{Process, Snapshot},
     Policy,
 };
@@ -105,7 +105,7 @@ impl Run {
     }
 
     /// A terminal row releases process ownership only after all recorded writers exited.
-    fn released(&self, snapshot: &Snapshot) -> bool {
+    pub(super) fn released(&self, snapshot: &Snapshot) -> bool {
         self.terminal
             && self.activation.is_some_and(|(_, ended)| {
                 ended
@@ -332,6 +332,9 @@ pub(super) fn select(
         .iter()
         .filter(|run| members.iter().any(|p| touches(run, p, snapshot, policy)))
         .collect();
+    if let Some(folder) = policy.probe_of(&members) {
+        return probes::select(policy, snapshot, &members, &relevant, folder);
+    }
     let watcher = watcher_unit(first);
     if watcher.is_none()
         && first

@@ -17,6 +17,10 @@ private launch request is malformed. The writer-place count of `agents-view` rea
 every record but parses only open ones in full (`running` or `waiting`, no `ended`),
 several files at once. Admission's own count reads each record in full.
 
+A writer start also counts the builds that other writers on this computer have still
+to make. A run record that cannot be read refuses the start as `disk_low`, because it may be a
+writer's. Of two starts at once, the one that started earlier does not count the later one.
+
 The explicit Python compatibility collector needs `python3` and plangraph
 available to the SSH shell on each POSIX host.
 Windows entries use `win_src`, for example `C:/source space/plangraph/src`;
@@ -75,6 +79,9 @@ The check reads the saved records without reconciling or rewriting them.
 PS and writer admission reconcile the records they list: a run whose supervisor
 has exited is ended on disk. The agent inventory only reads them for its writer
 places. It leaves such a run out of the count and its record as it is.
+
+Standalone affected tests and check runs remain visible in PS. They contribute
+no unbuilt-writer disk reservation to the next writer's admission.
 
 ### B16 bundle replay
 

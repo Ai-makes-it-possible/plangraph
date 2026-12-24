@@ -383,6 +383,7 @@ fn hand_writer_refresh_keeps_a_pin_or_unit_added_at_unlink() {
             config: Some(&state.join("protected-projects.json")),
             apply: true,
             allow_local_origins: true,
+            now: super::aged(),
         }
         .inspect(&roots, mode, report);
     })

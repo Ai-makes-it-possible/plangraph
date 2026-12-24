@@ -1,9 +1,13 @@
 //! Opt a peer's trailed plain merges into frozen automatic close.
 use super::{classify::Delivery, Object, Python, Result};
-use crate::keeper_policy::{deploy_snapshot::Commit, refresh_observations::item_id};
+use crate::keeper_policy::{
+    deploy_snapshot::{Commit, History},
+    refresh_observations::item_id,
+    refresh_preview::claim_landings::names_item,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 const PROJECTS: &str = "_plain_merge_landing_projects";
 
@@ -12,6 +16,7 @@ pub(super) struct PlainLanding {
     head: String,
     date: String,
     names: Vec<String>,
+    early: BTreeSet<String>,
 }
 
 impl PlainLanding {
@@ -19,6 +24,7 @@ impl PlainLanding {
     pub(super) fn from_commit(
         row: &(Vec<String>, Option<Commit>),
         names: &[String],
+        early: BTreeSet<String>,
     ) -> Option<Self> {
         let [_, head] = row.0.as_slice() else {
             return None;
@@ -31,13 +37,63 @@ impl PlainLanding {
             head: head.clone(),
             date: commit.date.clone()?,
             names: names.to_vec(),
+            early,
         })
     }
 
-    /// Match only a trailer from this merge commit, using Keeper's key spellings.
-    fn names(&self, key: &str) -> bool {
+    /// Match this merge's own trailer, or that of a commit below a merge before the fixed commit.
+    fn names(&self, key: &str, local: bool) -> bool {
         item_id(key).is_some_and(|bare| self.names.iter().any(|name| name == key || name == bare))
+            || names_item(self.early.iter(), key, local)
     }
+}
+
+/// The pinned main commits up to and including `fixed`.
+pub(super) fn ancestors<'a>(history: &'a History, fixed: &str) -> HashSet<&'a str> {
+    let mut seen = HashSet::new();
+    let mut pending: Vec<_> = history.get_key_value(fixed).into_iter().collect();
+    while let Some((sha, row)) = pending.pop() {
+        if seen.insert(sha.as_str()) {
+            pending.extend(
+                row.0
+                    .iter()
+                    .filter_map(|parent| history.get_key_value(parent)),
+            );
+        }
+    }
+    seen
+}
+
+/// Read the fixed commit; a value that is no full commit ID on main cannot be used.
+pub(super) fn fixed_commit(
+    setting: &Value,
+    history: &History,
+) -> std::result::Result<Option<String>, ()> {
+    if setting.is_null() {
+        return Ok(None);
+    }
+    setting
+        .as_str()
+        .map(str::to_ascii_lowercase)
+        .filter(|sha| history.contains_key(sha))
+        .map(Some)
+        .ok_or(())
+}
+
+/// Say in the item's refusal that an unusable fixed commit leaves the setting off.
+pub(super) fn name_unusable_setting(py: &Python) -> Result<()> {
+    let (kind, error, _) = py.take_exception()?;
+    let refused = py.module("plangraph.keeper.errors")?.attr("Refused")?;
+    if kind.value == refused.value && py.decode(&error.attr("msg")?)? == "merged_pr_missing" {
+        super::refused(
+            py,
+            "evidence_unverified",
+            "merged_pr_missing: plain_merge_landing_until is not a commit on main, so it is off",
+        )?;
+    } else {
+        unsafe { (py.0.set_exception)(kind.value, error.value) };
+    }
+    Ok(())
 }
 
 impl Python {
@@ -51,23 +107,37 @@ impl Python {
             .as_object()
             .into_iter()
             .flatten()
-            .filter_map(|(project, settings)| {
-                (project != "plangraph"
-                    && settings["allow_plain_merge_landing"].as_bool() == Some(true))
-                .then_some(project)
+            .filter(|(project, settings)| {
+                *project != "plangraph"
+                    && settings["allow_plain_merge_landing"].as_bool() == Some(true)
             })
-            .collect::<Vec<_>>();
+            .map(|(project, settings)| {
+                (
+                    project.clone(),
+                    settings["plain_merge_landing_until"].clone(),
+                )
+            })
+            .collect::<serde_json::Map<_, _>>();
         store.set(PROJECTS, &self.json(&names)?)
     }
 }
 
-/// Check the resolved repository's configured opt-in.
-pub(super) fn enabled(py: &Python, store: &Object<'_>, project: &Object<'_>) -> Result<bool> {
-    let selected = store.attr("__dict__")?.method(
-        "get",
-        &[&py.text(PROJECTS)?, &py.json(&Vec::<String>::new())?],
-    )?;
-    selected.method("__contains__", &[project])?.truth()
+/// The resolved repository's opt-in: its `plain_merge_landing_until` value, or `None` when off.
+pub(super) fn enabled(
+    py: &Python,
+    store: &Object<'_>,
+    project: &Object<'_>,
+) -> Result<Option<Value>> {
+    let selected = store
+        .attr("__dict__")?
+        .method("get", &[&py.text(PROJECTS)?, &py.dict()?])?;
+    if !selected.method("__contains__", &[project])?.truth()? {
+        return Ok(None);
+    }
+    selected
+        .method("__getitem__", &[project])?
+        .decode_json()
+        .map(Some)
 }
 
 /// Keep the established proof builder for everything but verified plain merges.
@@ -78,7 +148,7 @@ pub(super) fn proofs<'py>(
     item: &Object<'py>,
     project: &Object<'py>,
     classes: &Object<'py>,
-    key: &str,
+    (key, local): (&str, bool),
 ) -> Result<Option<Object<'py>>> {
     let Some(work) = store
         .attr("_merged_work_commits")?
@@ -87,22 +157,27 @@ pub(super) fn proofs<'py>(
         return Ok(None);
     };
     let commits: Vec<Value> = work.decode_json()?;
-    let mut plain = BTreeMap::new();
+    let mut plain = Vec::<Value>::new();
     let mut remaining = Vec::new();
-    for commit in commits {
+    // Where each landing stands among the work commits, newest first.
+    let mut order = BTreeMap::new();
+    let mut landed = BTreeSet::new();
+    for (place, commit) in commits.into_iter().enumerate() {
         let sha = commit["merge"]["sha"]
             .as_str()
             .or_else(|| commit["sha"].as_str());
+        if let Some(sha) = sha {
+            order.entry(sha.to_owned()).or_insert(place);
+        }
         if let Some((sha, landing)) =
-            qualifying_landing(py, store, item, project, classes, &commit, sha, key)?
+            qualifying_landing(py, store, item, project, classes, &commit, sha, key, local)?
         {
-            plain.insert(
-                sha.to_owned(),
-                json!({
+            if landed.insert(sha.to_owned()) {
+                plain.push(json!({
                     "pr": null, "decision_id": null, "merge_sha": sha,
                     "head": landing.head, "merged_at": landing.date, "plain_merge": true
-                }),
-            );
+                }));
+            }
         } else {
             remaining.push(commit);
         }
@@ -123,7 +198,14 @@ pub(super) fn proofs<'py>(
         };
         normal = proofs.decode_json()?;
     }
-    normal.extend(plain.into_values());
+    normal.extend(plain);
+    // The first proof is recorded as the item's head, whichever way the newest work landed.
+    normal.sort_by_key(|proof| {
+        proof["merge_sha"]
+            .as_str()
+            .and_then(|sha| order.get(sha))
+            .copied()
+    });
     py.json(&normal).map(Some)
 }
 
@@ -138,6 +220,7 @@ fn qualifying_landing<'a>(
     commit: &Value,
     sha: Option<&'a str>,
     key: &str,
+    local: bool,
 ) -> Result<Option<(&'a str, PlainLanding)>> {
     let Some(sha) = sha else {
         return Ok(None);
@@ -148,7 +231,7 @@ fn qualifying_landing<'a>(
         .decode_json::<Option<Delivery>>()?;
     let Some(landing) = delivery
         .and_then(|delivery| delivery.plain)
-        .filter(|landing| landing.names(key))
+        .filter(|landing| landing.names(key, local))
     else {
         return Ok(None);
     };

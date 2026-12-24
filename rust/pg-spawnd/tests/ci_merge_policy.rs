@@ -101,8 +101,9 @@ fn full_tier_needs_every_workflow_job() {
         needed,
         names
             .into_iter()
-            // readme-clean is an optional job, outside the required set (e9ba72555).
-            .filter(|name| *name != "ci-gate" && *name != "readme-clean")
+            // readme-clean is an optional job, outside the required set (e9ba72555). The policy
+            // publisher only saves later runs a build, so the gate never waits for it (D-7478).
+            .filter(|name| !["ci-gate", "readme-clean", "base-policy"].contains(name))
             .collect()
     );
     let browser = jobs
@@ -187,7 +188,7 @@ sys.path.insert(0, 'tools')
 import merge_batch_land as land
 head = 'a' * 40
 run = {'id': 7, 'head_sha': head, 'head_branch': 'batch/test', 'event': 'pull_request', 'status': 'completed', 'conclusion': 'success', 'run_attempt': 1}
-names = ['select', 'scrub', 'file-size', 'new-code-lang', 'changelog-docs', 'readme-clean', 'pytest (0)', 'pytest (1)', 'pytest (2)', 'pytest-postgres (0)', 'pytest-postgres (1)', 'pytest-postgres (2)', 'browser', 'rust', 'rust-test (0)', 'rust-test (1)', 'rust-test (2)', 'rust-worker', 'rust-spike', 'ci-gate']
+names = ['select', 'scrub', 'file-size', 'new-code-lang', 'changelog-docs', 'readme-clean', 'pytest (0)', 'pytest (1)', 'pytest (2)', 'pytest-postgres (0)', 'pytest-postgres (1)', 'pytest-postgres (2)', 'browser', 'ui (0)', 'ui (1)', 'rust', 'rust-test (0)', 'rust-test (1)', 'rust-test (2)', 'rust-worker', 'rust-spike', 'ci-gate']
 steps = [{'name': s, 'status': 'completed', 'conclusion': 'success'} for s in land.PUSH_PYTEST_STEP.values()]
 jobs = [{'name': n, 'status': 'completed', 'conclusion': 'success', 'steps': steps} for n in names]
 def api(*args):

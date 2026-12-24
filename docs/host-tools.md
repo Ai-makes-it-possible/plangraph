@@ -32,7 +32,9 @@ pg-disk-hygiene --bin pg-process-cwds --release`, using the environment's shared
 
 `pg-disk-hygiene --repo PATH --root WORKTREES --pins PINS.json --dry-run`
 reports an alarm at 75% used or below 5 GiB available. At 80% used or below
-10 GB available, `--apply`
+10 GB available (each absolute limit counts up to half of the size of the
+filesystem, and on a filesystem below 64 GB neither of the two built-in byte
+figures counts for more than a tenth of it), `--apply`
 reclaims ignored `target/`, `rust/target/`, `node_modules/`, and nested
 `__pycache__/` / `.pytest_cache/` in registered clean worktrees
 idle over 24 hours. The timer can also remove clean linked worktrees from
@@ -160,7 +162,9 @@ family needs the test layout. The scratch walk keeps Git repositories,
 including nested ones. Selector scratch with a lease must pass the producer's
 lease checks. Every scheduled
 removal has a 24-hour minimum idle window, measured across the removal tree.
-The built-in project protections include `basic-analysis`.
+The built-in project protections include `basic-analysis`. The feeder reads the
+same built-in names and [never starts a writer](writer-feeder.md#what-is-taken-first)
+for them.
 
 ### Host deletion release
 
@@ -175,7 +179,37 @@ pressure alerts for the affected mounts.
 Every invocation with a usable state destination replaces
 `~/.local/state/plangraph/disk-hygiene.json` and appends `disk-hygiene.ndjson`.
 Collection failures write `alarm:true` and `error` and exit nonzero, replacing
-stale healthy reports. `--state DIR` overrides the destination. An unwritable
+stale healthy reports. A row that would take `disk-hygiene.ndjson` past 50 MB
+first renames it to `disk-hygiene.ndjson.1`, replacing the previous one; read
+both files. A row goes out in one write that starts on a line of its own.
+Nothing is cut from the journal: a row that ends short stays as a broken line,
+followed by a line break where that byte still fits, and whoever reads the
+journal skips and counts such a line. The next row written after that stands on
+its own line. The command prints, and so the unit
+journals, one JSON line: `started_at`, `dry_run`, the counts `actions`,
+`skipped` and `kept`, `freed_bytes`, `would_free_bytes`, `error` and `report`,
+the path of `disk-hygiene.json`. Read the paths and reasons from that file.
+A pass ranks candidates until 180 s, starts its first removal before 240 s and
+ends by 900 s. A check that meets its deadline keeps that one candidate as
+`run_budget`; candidates whose turn comes after the ranking deadline are ranked
+last and checked at removal. Each repository identity read has the 30 s Git
+limit of the cleaner and ends by the deadline of its stage, 180 s, 240 s or
+900 s. Every probe before a removal ends by that deadline too. The last step
+asks it again, notes the first removal and removes. A read that runs out of time
+is `run_budget` in every stage, maintenance included.
+
+What no limit of a call ends, one hard stop ends. The run that the unit manager
+starts itself (`SYSTEMD_EXEC_PID`) and that applies removals starts a watchdog
+with its pass deadline; a preview or a run by hand does not. 30 s after the
+deadline it writes one row to the journal and stdout, with
+`budget_exhausted: true`, `hard_stop: true`, the `stage` it stopped in and the
+freed bytes counted so far, a lower bound. `disk-hygiene.json` keeps the last
+complete report. Only one of the pass and the stop writes a row; a row that
+cannot be written within another 30 s is given up. It then exits 0. The unit's control
+group (`KillMode=control-group`, the default) ends the Git children, and locks
+end with the process. The next run continues a half removed build output and
+records an ended work copy whose directory is already gone. `--state DIR` overrides the
+destination. An unwritable
 state directory is a hard error. `--apply --dry-run` is refused.
 The report lists active remote receipts and local runs with no checkout in
 `skipped`. A pathless local run still protects its own run directory.
@@ -225,7 +259,9 @@ Dry runs report eligible paths. Actual filesystem removals write to
 for unassigned shared caches), `rule`, `time`, and `event`. A
 `removal-started` row is written before the operation, followed by
 `removed` or `removal-failed`. A start row without a result marks an
-interrupted or unconfirmed removal.
+interrupted or unconfirmed removal. A removal also first drops the stored
+[Cargo target size](operations/spawner-disk-admission.md#cargo-target-size) of
+every directory holding the path.
 
 The disk hygiene timer checks terminal native worktrees in run state and on
 configured worktree mounts. A clean checkout registered to its recorded
@@ -264,6 +300,8 @@ outside the default state directory.
 Threshold options are `--alarm-free-bytes` (default `5368709120`, 5 GiB) and
 `--cleanup-free-bytes` (default `10000000000`, 10 GB). Use
 `--shared-target-cap-bytes` to override the configured cap for one invocation.
+On a filesystem below 64 GB the default of an option that is not given counts for
+at most a tenth of its size; a given value stands, also when it equals the default.
 These options take byte counts. Alarm must be positive and no larger than
 cleanup. JSON reports `free_bytes`, never a usage percentage.
 Rule 7.1 requires at least 5 GiB free to start any writer/run on every host and
@@ -527,6 +565,15 @@ covers schedules, collection, acknowledgements and the failed-unit baseline.
 On workers, `plangraph oversight run --check feeder.notice` reads persisted feeder
 counters and warns when a current host and notice kind spans 24 hours. See the
 [feeder state and recovery rules](writer-feeder.md#scheduled-shadow-decisions).
+If the host registry is unreadable, `feeder.error` still reports failure events
+and flags incomplete idle-place coverage. `feeder.silent` and `hold.unowned`
+continue to check the local timer and hold state.
+
+`plangraph oversight run --check feeder.shadow` also reads the start record
+`feeder/starts.jsonl`. A live feeder writer whose status file is on no start row
+is an urgent finding. A `pg-feeder.timer` active for ten minutes without a shadow
+record in the last ten is a warning. An unreadable start record or timer state
+makes the pass incomplete.
 
 On the keeper host, `plangraph oversight run --due` evaluates local spawner run
 records, native writer push refusals, failed jobs on open main-bound PR heads,
@@ -592,11 +639,17 @@ A green PR remains pending while the forge computes mergeability.
 files `approval-<sha>.txt` in the folder `reviews` of the common Git directory. An unreadable record does not end it.
 `oversight/timers.toml` lists `plangraph-pull-requests.timer`,
 so `timer.failed` and `timer.late` cover it.
+It also lists the templates `pg-quota-facts@.timer`, with a period of 5 minutes,
+and `plangraph-claim-heartbeat@.timer`, with a period of 45 minutes. On the keeper
+host the same two checks cover each instance of them that the service manager lists.
+A template without an instance reports nothing, and host sync enables none.
 
 The legacy `alpha.intake` check reports writer heads that have waited 15 minutes outside alpha,
 merge conflicts immediately, and red joined checks. Malformed rows make the
 observation incomplete while valid rows still produce findings. The feeder check reports writer places
-that have sat idle alongside ready work for 15 minutes.
+that have sat idle alongside ready work for 15 minutes. Idle spans under
+different names for one host are joined through any intervening spans. Ticks
+consumed while the registry is unreadable interrupt idle coverage.
 
 Owned fast checks wait up to 900 seconds for a warm slot by default. Set
 `PG_FAST_CHECK_SLOT_WAIT_S` to 0 through 7200 whole seconds. Interactive checks
@@ -616,6 +669,32 @@ records after seven days and preserve usable samples alongside unreadable rows.
 
 The `run.priority` oversight check lists processes of running runs above agent priority
 ([run priority](operations/run-priority.md)).
+
+### Items in review
+
+The `item.review` oversight check reads the items in review every ten minutes on
+the keeper host, whichever way they entered that state. The head of an item is the
+newest commit that the evidence of its current epoch records, else the
+`Closes <key>@<sha>` that its note names. An imported decision that moves an item into review
+records no commit evidence, so the Keeper keeps its `Closes` line in the note
+(`Legacy move (epoch N): ...`); items imported before that hook lack it. For a lane with a head and a review tier
+other than `none`, the check starts `plangraph review` once per head, in its own
+user unit, in the first registered checkout of the project or its track that holds
+the commit. A start marker under `~/.local/state/plangraph/item-review/` keeps a
+killed pass from starting it twice. It starts at most six reviews in one pass.
+
+A lane goes back to open when it has no head, or when it has been in review for 30
+minutes without a running or finished review for its head. The 30 minutes start again after a
+started or observed review, and an item waiting for a start slot is not overdue in that pass. An
+orphaned run and a
+review that names no item do not count. The `review_return` Keeper verb (roles
+router and system) refuses when the item's update time, head or verdicts changed
+since the check read it. Else it writes `Back to open (epoch N): <reason>` into
+the note and releases the claim as an ordinary release does. The check raises one
+urgent finding to the attended implementer, also when the answer to the return was
+lost. One pass returns at most ten items. Questions, operator tasks and goals are
+left alone. When run records cannot be read, the check starts and returns nothing
+and reports that it is blind.
 
 The scheduled oversight observer runs independently of the Keeper service
 check. Friction sources have independent deadlines and an unreadable source
@@ -639,6 +718,11 @@ and source are inspected. The check reports remaining matches after seven UTC
 days and items with a verified operator decision and no recorded start after
 48 hours. If either source fails, the other source still contributes its findings.
 
+### Keeper dumps on several hosts
+
+The keeper host's `keeper.backup` check reads the dumps of this host and of the registry hosts
+that name a Keeper dump folder; see [Keeper schema backup](keeper-backup.md#alarms).
+
 ### Managed worker checkouts
 
 Host profiles can order build, worktree and temporary drives separately. Drive
@@ -654,6 +738,10 @@ registered host ID in `PLANGRAPH_WORK_COPY_HOST` or `HOST_LINK_ID`. Use a
 local PostgreSQL socket or protected tunnel. Disk hygiene uses registry entries,
 Git publication and process inventory to decide which terminal copies it can
 reap. Native review clones record completion when their owner releases them.
+A review copy whose owner is gone also ends once its run record holds a finished
+`pass` or `fail` verdict for that exact checkout. The reaper records the end and
+removes the copy once the usual checks, the idle window among them, allow it. A
+review without a stored verdict keeps its copy.
 Hygiene checks both flat native run paths and project-specific run paths. A
 terminal run with a stale live registry row still needs the normal idle,
 ownership, publication and process checks. A clone with incomplete process
@@ -691,6 +779,13 @@ block replacement. The daemon verifies its user service manager, saves the decis
 instances continue serving and report the reason. On the first enabled host, read back a
 healthy new instance and compare it with the persisted restart decision before enabling another host.
 
+### Host load counters
+
+`pg-spawnd host-load` prints one reading of this computer's load counters as JSON. The
+`host.load` oversight check takes such a reading from every work host of the registry each
+five minutes. What it reads and when it warns is in
+[Why a computer is loaded](operations/oversight-inbox.md#why-a-computer-is-loaded).
+
 ### Host work root
 
 `plangraph work-root --project PROJECT --kind runs|clones|trains|review` prints
@@ -699,6 +794,21 @@ and prepares the checkout parent on the selected host work filesystem.
 repository's managed `trains` directory on hosts with a configured work root.
 `--outside DIRECTORY...` lists Git work copies outside the configured roots.
 It exits 1 when it finds a copy and 2 when the scan cannot complete.
+
+A new native writer or batch-steps run gets its checkout at
+`<work root>/<project>/runs/<run id>`, and an agy review copy goes under
+`<work root>/<project>/review/`. The project is the name of the repository's
+origin. A host that names work drives never falls back to the run folder or the
+temporary folder: when no drive can take the copy, the run is refused with
+`disk_low`. A host that names no work drive keeps the writer checkout in the
+run folder and the review copy in the temporary folder.
+
+The feeder and native starts use the same drive chooser. It applies the configured
+drive order to the eligible mounts. With no outstanding reservations, the start
+needs the smaller of 60 GB and 15 percent of the drive. Configured floors and room
+reserved for unbuilt writers also apply. A feeder question reads the chosen mount's
+free space without advancing the round-robin cursor. Native starts prepare the
+checkout parent on the selected mount without choosing another drive.
 
 Host-run uses `plangraph work-root --attach REPO PATH REV` and
 `--detach REPO PATH` for temporary linked checkouts. The commands use the
@@ -725,6 +835,11 @@ Worktree drive admission reads `PLANGRAPH_WORKTREE_MOUNTS`,
 `PLANGRAPH_DISK_MIN_FREE_PERCENT`. The agent inventory's unit and an SSH
 session do not carry them. A collector with none of them reads these names, and
 no other, from `systemctl --user show-environment`.
+
+A new start has its own demand in free bytes, and an unset percentage asks for no
+more than 60 GB: [free disk for a new start](writer-feeder.md#free-disk-for-a-new-start).
+The oversight checks of the feeder and of writer places read a former computer
+name as its registry id ([computer names](writer-feeder.md#one-name-per-computer)).
 
 `plangraph host-profile drift PROFILE` checks the generated files, active
 services, and drive floors. A missing WSL mount finding names its logon task.
@@ -754,6 +869,26 @@ readback verifies the installed candidate executable against the release
 receipt before asking it to verify units and hooks. A docs-only revision can
 reuse that receipt when the release inputs still match. Candidate rollback
 uses the last saved installation progress if the primary journal is damaged.
+
+A candidate install compiles everything before the rollout snapshot. One build
+holds the marked host binaries and the Claude hook programs that the candidate's
+settings register; the receipt lists both, and activation only publishes. A
+build-host receipt without a hook program gets it built in the same stage. The
+candidate CLI refuses a staged set that lacks a registered hook program, names
+it and changes no file. A hook whose binary name a release mark gives to another
+package is refused the same way, naming both packages: a receipt records names
+only. These marks are those of the workspace members that `rust/Cargo.toml` lists
+at the release commit, each written as a folder name: a pattern such as `*` in
+its members or exclude list is refused, as is a member without a manifest, and a
+folder that is no member is not read. Each registered hook program also carries a
+`host-binaries` mark, so a controller installed earlier stages it too. A
+controller that cannot read a newer candidate's hook settings prints `WARN` and
+leaves that check to the candidate CLI.
+
+Each call of the candidate CLI has a time budget: 540 seconds for activation,
+120 seconds for planning, readback and owner lookup. A call that runs out of
+time names the step, the budget and, on Linux, the last child command seen
+under the candidate CLI.
 
 Release recovery and failure observations wait up to ten seconds for inbox
 contention. A timeout leaves the previous findings intact and reports the inbox
@@ -787,3 +922,9 @@ For provisioning from another directory, pass `--project PATH` to
 `host-sync --install-env writer-test-postgres`. Deployment passes the selected
 checkout so provisioning can use its test interpreter. An explicit `PG_BIN`
 must identify a complete PostgreSQL 16 tool directory.
+
+## Branch cleanup credentials
+
+`plangraph lane-cleanup --apply` signs the land App's token itself, so a host needs no separate
+GitHub tool for it: the site config's `land_app.issuer` and the App's private key file (mode 0600,
+`land_app.key_file`). The dry run needs neither. Setup and refusals: [lane lifetime](lane-lifetime.md#the-land-app-token).

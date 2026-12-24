@@ -55,6 +55,7 @@ fn ci_select_selection_golden() {
             path.as_str(),
             "deploy/omniroute/clients/models.md"
                 | "deploy/omniroute/README.md" // The central gateway cutover test reads this guide.
+                | "deploy/README.md" // The render file hygiene test reads this guide.
                 | "docs/specs/TRAIN-SELECTION-MODEL.tree.tsv"
                 | "AGENTS.md"
                 | "skills/fleet-handoff/SKILL.md"
@@ -106,6 +107,7 @@ fn ci_select_selection_golden() {
                 | "src/plangraph/web/page_boot.js"
                 | "src/plangraph/web/page_graph_ext.js"
                 | "src/plangraph/web/page_store.js"
+                | "src/plangraph/web/page_stamp.js"
                 | "src/plangraph/web/page_template.html"
                 | "tests/browser/assets/LICENSE.md"
                 | "tests/browser/assets/elk.bundled.js"
@@ -115,9 +117,19 @@ fn ci_select_selection_golden() {
             // These paths gained Rust coverage after the Python snapshot.
             expected[2] = true;
         }
+        // The interface's column stands before "full": set for a full row, its workflow and the
+        // files its tests read.
+        let ui = matches!(
+            path.as_str(),
+            ".github/workflows/tests.yml"
+                | "src/plangraph/web/agents_schema.json"
+                | "tools/new_code_allowlist.txt"
+        );
+        let mut row = expected.to_vec();
+        row.insert(6, expected[6] || ui);
         assert_eq!(
-            selection::select(std::slice::from_ref(&path)),
-            expected,
+            selection::select(std::slice::from_ref(&path))[..],
+            row[..],
             "{path}"
         );
     }
@@ -127,53 +139,53 @@ fn ci_select_selection_golden() {
 #[test]
 fn ci_select_mixed_paths() {
     for (files, expected) in [
-        (vec![], [true; 7]),
-        (vec!["docs/change.md"], [false; 7]),
-        (vec!["rust/pg-worker/README.md"], [false; 7]),
+        (vec![], [true; 8]),
+        (vec!["docs/change.md"], [false; 8]),
+        (vec!["rust/pg-worker/README.md"], [false; 8]),
         (
             vec!["skills/fix/SKILL.md"],
-            [true, false, false, false, false, false, false],
+            [true, false, false, false, false, false, false, false],
         ),
         (
             vec!["skills/fix/evals/evals.json", "docs/change.md"],
-            [true, false, false, false, false, false, false],
+            [true, false, false, false, false, false, false, false],
         ),
         (
             vec!["skills/fix/evals/evals.json", "src/module.py"],
-            [true; 7],
+            [true; 8],
         ),
         (
             vec![".github/workflows/tests.yml"],
-            [true, false, true, false, false, false, false],
+            [true, false, true, false, false, false, true, false],
         ),
         (
             vec![".github/workflows/tests.yml", "docs/change.md"],
-            [true; 7],
+            [true; 8],
         ),
         (
             vec!["./docs\\schemas\\config.json"],
-            [false, false, true, false, false, false, false],
+            [false, false, true, false, false, false, false, false],
         ),
         (
             vec!["rust/worker/src/main.rs"],
-            [true, true, false, true, false, false, false],
+            [true, true, false, true, false, false, false, false],
         ),
         (
             vec!["rust/spikes/temporal-spike/src/main.rs"],
-            [true, true, false, false, true, false, false],
+            [true, true, false, false, true, false, false, false],
         ),
         (
             vec!["rust/worker-core/src/lib.rs"],
-            [true, true, true, true, false, false, false],
+            [true, true, true, true, false, false, false, false],
         ),
-        (vec!["unknown", "docs/change.md"], [true; 7]),
+        (vec!["unknown", "docs/change.md"], [true; 8]),
     ] {
         let files = files.into_iter().map(str::to_owned).collect::<Vec<_>>();
         assert_eq!(selection::select(&files), expected, "{files:?}");
     }
     assert_eq!(
-        selection::budget(None, [true; 7]),
-        [true, false, true, false, false, false, false]
+        selection::budget(None, [true; 8]),
+        [true, false, true, false, false, false, false, false]
     );
 }
 
@@ -181,6 +193,7 @@ fn ci_select_mixed_paths() {
 #[test]
 fn ci_select_gate_requires_linux_archive_for_full_rust() {
     let mut needs = needs(json!({"full": "true"}), &selection::SUITES);
+    needs["postgres-fixtures"] = json!({"result": "success"});
     assert_eq!(gate::problems(&needs, true), ["rust-test: missing"]);
     needs["rust-test"] = json!({"result": "success"});
     assert!(gate::problems(&needs, true).is_empty());
@@ -196,6 +209,72 @@ fn ci_select_gate_requires_linux_archive_for_full_rust() {
     needs["select"]["outputs"]["affected"] = json!("true");
     needs.as_object_mut().unwrap().remove("rust-test");
     assert!(gate::problems(&needs, false).is_empty());
+}
+
+/// The gate for the PostgreSQL fixture job of a run whose shards are green: `full`, `affected`, whether
+/// PostgreSQL is selected, and how the fixture job ended.
+fn postgres_fixture_problems(
+    full: bool,
+    affected: bool,
+    selected: bool,
+    result: Option<&str>,
+) -> Vec<String> {
+    let mut outputs = json!({"full": full.to_string()});
+    for suite in selection::SUITES {
+        outputs[suite] = json!(full.to_string());
+    }
+    outputs["pytest-postgres"] = json!(selected.to_string());
+    if affected {
+        outputs["affected"] = json!("true");
+    }
+    let mut needs = needs(outputs, &selection::SUITES);
+    needs["rust-test"] = json!({"result": "success"});
+    if let Some(result) = result {
+        needs["postgres-fixtures"] = json!({"result": result});
+    }
+    gate::problems(&needs, full)
+}
+
+/// Every form of a run that selects PostgreSQL: full, pull request, and affected.
+fn selected_postgres_runs_fail_with(result: Option<&str>) {
+    let expected = format!("postgres-fixtures: {}", result.unwrap_or("missing"));
+    for (full, affected) in [(true, false), (false, false), (false, true)] {
+        assert_eq!(
+            postgres_fixture_problems(full, affected, true, result),
+            [expected.as_str()],
+            "full {full} affected {affected}"
+        );
+    }
+}
+
+#[test]
+fn ci_select_gate_is_red_when_the_postgres_fixtures_failed() {
+    selected_postgres_runs_fail_with(Some("failure"));
+}
+
+#[test]
+fn ci_select_gate_is_red_when_the_postgres_fixtures_were_cancelled() {
+    selected_postgres_runs_fail_with(Some("cancelled"));
+}
+
+#[test]
+fn ci_select_gate_is_red_when_the_postgres_fixtures_were_skipped() {
+    selected_postgres_runs_fail_with(Some("skipped"));
+}
+
+#[test]
+fn ci_select_gate_is_red_when_the_postgres_fixtures_are_missing() {
+    selected_postgres_runs_fail_with(None);
+}
+
+#[test]
+fn ci_select_gate_accepts_green_or_unselected_postgres_fixtures() {
+    for (full, affected) in [(true, false), (false, false), (false, true)] {
+        assert!(postgres_fixture_problems(full, affected, true, Some("success")).is_empty());
+    }
+    for affected in [false, true] {
+        assert!(postgres_fixture_problems(false, affected, false, Some("skipped")).is_empty());
+    }
 }
 
 /// Reused runs still require today's fast checks.
@@ -254,7 +333,9 @@ fn ci_select_full_candidate() {
         );
     }
     let mut needs = needs(json!({"full": "false"}), &selection::SUITES);
-    needs["rust-test"] = json!({"result": "success"});
+    for job in ["rust-test", "postgres-fixtures"] {
+        needs[job] = json!({"result": "success"});
+    }
     assert_eq!(
         gate::problems(&needs, true),
         ["select: merge candidate ran the affected selection, not the full suite"]
@@ -361,7 +442,9 @@ fn ci_select_temporal_and_browser_paths() {
     }
     assert!(!selection::select(&["src/plangraph/keeper/store.py".into()])[5]);
     let mut needs = needs(json!({"full": "true"}), &selection::SUITES);
-    needs["rust-test"] = json!({"result": "success"});
+    for job in ["rust-test", "postgres-fixtures"] {
+        needs[job] = json!({"result": "success"});
+    }
     needs["browser"]["result"] = json!("failure");
     assert_eq!(gate::problems(&needs, true), ["browser: failure"]);
 }

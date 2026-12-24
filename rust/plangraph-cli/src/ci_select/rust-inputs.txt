@@ -165,6 +165,7 @@ docs/setup.md
 setup/manifest.toml
 setup/placement-rules.schema.toml
 src/plangraph/web/agents_schema.json
+src/plangraph/web/page_stamp.js
 src/plangraph/config/prompt_transport_v1.json
 docs/operations/ci-runners.example.toml
 src/plangraph/spawner/**
@@ -259,3 +260,6 @@ tests/browser/assets/elk.bundled.js
 vendor/cytoscape.min.js
 tests/browser/assets/LICENSE.md
 vendor/LICENSE.cytoscape
+# live_page tests read the plan page nginx example, the render unit examples and the deploy guide.
+deploy/README.md
+deploy/systemd/plangraph-render.service.d/kg.conf.example

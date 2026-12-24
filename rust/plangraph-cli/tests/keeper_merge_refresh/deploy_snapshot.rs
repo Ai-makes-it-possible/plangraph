@@ -2,6 +2,35 @@ use super::{git, policy};
 use serde_json::{json, Value};
 use std::fs;
 
+/// The compatibility command combines host trailers even when a later part only edits the binary.
+#[test]
+fn keeper_deploy_part_hosts_preserves_later_binary_hosts() {
+    let output = policy(
+        "deploy-part-hosts",
+        json!([
+            [
+                [
+                    ["A", "rust/fixture/src/main.rs"],
+                    ["M", "deploy/systemd/fixture.service"]
+                ],
+                ["first-node"]
+            ],
+            [
+                [["M", "rust/fixture/src/main.rs"]],
+                ["second-node", "first-node"]
+            ]
+        ]),
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+        json!({
+            "bin:fixture": ["first-node", "second-node"],
+            "fixture.service": ["first-node"]
+        })
+    );
+}
+
 /// Two candidates introduced together share the same immutable tree comparison.
 #[test]
 fn keeper_deploy_batch_reuses_one_repository_read_for_shared_landing() {
@@ -69,7 +98,11 @@ fn keeper_deploy_batch_keeps_train_units_scoped_to_their_item() {
         git(repo, &["checkout", "-qb", &topic]);
         fs::create_dir_all(repo.join("deploy/systemd")).unwrap();
         fs::write(repo.join("deploy/systemd").join(unit), "content").unwrap();
-        git(repo, &["add", "deploy/systemd"]);
+        // Both packages add a file of one name: the part hosts stay apart by path.
+        let binaries = repo.join("rust").join(item).join("src/bin");
+        fs::create_dir_all(&binaries).unwrap();
+        fs::write(binaries.join("agent.rs"), "fn main() {}").unwrap();
+        git(repo, &["add", "deploy/systemd", "rust"]);
         let key = format!("demo:{item}");
         git(
             repo,
@@ -133,11 +166,13 @@ fn keeper_deploy_batch_keeps_train_units_scoped_to_their_item() {
     );
     assert!(result.status.success(), "{result:?}");
     let result: Value = serde_json::from_slice(&result.stdout).unwrap();
-    for (key, part, _, unit, host) in parts {
+    for ((key, part, _, unit, host), package) in parts.into_iter().zip(["A", "B"]) {
+        let binary = format!("rust/{package}/src/bin/agent.rs");
         assert_eq!(
             result["proofs"][&key],
             json!([
-                [head, [part], {unit: [host]}], [["A", format!("deploy/systemd/{unit}")]],
+                [head, [part], {unit: [host], binary.as_str(): [host]}],
+                [["A", format!("deploy/systemd/{unit}")], ["A", binary]],
             ])
         );
     }

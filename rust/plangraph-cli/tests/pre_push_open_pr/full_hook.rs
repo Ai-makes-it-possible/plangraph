@@ -19,6 +19,8 @@ fn run_hook_with_remote(
     let repo = fixture.dir.path();
     let bin = repo.join("bin");
     write_ready_script(&bin, "gh", "#!/bin/sh\nexit 1\n");
+    // The changelog check only warns here; without a program it compiles one, for longer than the hook waits.
+    let changelog_check = write_ready_script(&bin, "changelog-check", "#!/bin/sh\nexit 0\n");
     let path = std::env::join_paths(
         std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
     )
@@ -29,6 +31,7 @@ fn run_hook_with_remote(
         .env_clear()
         .env("PATH", path)
         .env("HOME", repo)
+        .env("PG_CHANGELOG_DOCS_BIN", changelog_check)
         .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .env("GIT_CONFIG_NOSYSTEM", "1")
         .envs(extra_env.iter().copied())

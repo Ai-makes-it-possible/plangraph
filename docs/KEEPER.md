@@ -16,7 +16,7 @@ Builds on docs/SPEC.md (item shape, views) and docs/PROPOSAL.md §3. The keeper 
 | `store.py` | the verbs (below) as methods of `Store(conn, clock=time.time, verifiers=…, ctx=…, batch_roots=…)`, mixed in from `store_create`/`store_verbs`/`store_review`/`store_waiver`/`store_close`/`store_read`/`store_reap`/`store_support`; every verb takes `(principal, …)`; Postgres-only host samples (`store_host_samples`, `host_samples_rollup`): [KEEPER-HOST-SAMPLES.md](KEEPER-HOST-SAMPLES.md) |
 | `store_close.py` | `CloseMixin`: the router-only `close_on_decision` verb for tier-`none` items and the automatic merge-close scan and paging |
 | `evidence.py` | pluggable verifiers (below) |
-| `importer.py` | YAML dir → router-attributed batch; `export_yaml(conn, dir)` for round trip |
+| `importer.py` | YAML dir → router-attributed batch. The [native client](keeper-operations.md#named-merge-close-and-deployment-duties) preserves deployed dependencies in YAML. |
 | `api.py` | HTTP JSON server around `Store` |
 | `cli.py` (`python -m plangraph.keeper.cli` / entry `pg`) | thin client of the API; `cli_admin` and oversight's `db` import are lazy, so remote `whoami` works without POSIX `fcntl` on Windows; local DB commands still require the keeper host; `oversight-check` and `oversight-audit --out-dir DIR --cursor FILE --router-log FILE` live in `cli_oversight.py` |
 | `mcp.py` | stdio MCP server (hand-written JSON-RPC 2.0: `initialize`, `tools/list`, `tools/call`; no SDK), same verbs, calls the API; on Linux startup filters drvfs and 9p entries from subprocess PATH; unchanged by the [Rust schema-only slice](keeper/mcp-rust.md) |
@@ -72,8 +72,10 @@ idempotent. Imports refuse ambiguous or cyclic alias graphs.
 `plangraph keeper commit-map ancestor --project NAME --repo DIR --ancestor SHA --descendant SHA`
 resolves both full object names through the imported maps before comparing
 them in Git. Its JSON result records the resolved names and whether the
-ancestor is reachable. Keep production history intact until the Keeper server's
-evidence and closure verifiers also resolve those aliases.
+ancestor is reachable. The Keeper service also reads the map for a refused `commit+ci` evidence
+row, see [commit ids after a history rewrite](keeper/merged-close.md#commit-ids-after-a-history-rewrite).
+The other readers listed there do not: keep production history intact until you have checked them.
+The CI job `postgres-fixtures` runs the tests of both commands on PostgreSQL.
 
 Committed snapshot readers use an independent PostgreSQL read-only transaction
 at repeatable-read isolation. Oversight checks inspect the PostgreSQL catalog for
@@ -182,6 +184,8 @@ A store inside its own open write transaction reads uncommitted rows without the
 view. The clock is now shared by the store and its read views (keyed by its own event stamp).
 The decisions book is cached per document content in origin mode as well (keyed by a hash of the text read once from the origin).
 Each `request_timing` log line ends with `principal=<name>` (whitespace in the name becomes `_`).
+
+Completed rows retain legacy state `done` and expose `effective_state` and versioned `deployment` metadata. Setting `depends_on_deployed` at define or edit requires those keys to occur in the final ordinary dependency list. The explicit edge is satisfied only by effective state `deployed`.
 
 ## Verbs (Store) — role rules, state machine, errors
 Every verb: authenticate → authorise → validate → one transaction (event + cache + edges) → audit_log row (ok or refused).
@@ -441,7 +445,7 @@ up to 200 characters of its scrubbed message.
 
 Keeper rejects malformed or redacted item IDs at define time. Merge close lists a malformed legacy key with `evidence_unverified: malformed_key` and continues scanning other items. Unexpected scan failures report the exception type, source filename and line in the reply and keeper journal.
 
-When Keeper has `PG_LANDING_HOSTS`, each merge index generation queries each registered Plangraph checkout once with the fleet reader used by `plangraph host-sync --release-receipts REGISTRY`. A receipt proves the installed build revision and binary digests. Keeper logs an unavailable receipt by host and holds items requiring that host. `Deploy-Hosts:` selects exact registered host names. An item without a recognized host name requires every host in the roster. Each required release revision must include all the item's landings in the default-branch index.
+When Keeper has `PG_LANDING_HOSTS`, each merge index generation queries each registered Plangraph checkout once with the fleet reader used by `plangraph host-sync --release-receipts REGISTRY`. A receipt proves the installed build revision and binary digests. Keeper logs an unavailable receipt by host and holds items requiring that host. `Deploy-Hosts:` selects exact registered host names. An item without a recognized host name requires every host in the roster. Each required release revision must include all the item's landings in the default-branch index. The receipt also reports unit health; [the deploy gate](keeper-deploy-gate.md) proves each `host:unit` pair per host with it and asks no pair of a host whose roles do not hold the unit. An item with all its pairs proven gets no further refusal from the receipt gate.
 
 The fleet queries its hosts concurrently within 12 seconds after repository warming in Keeper. For the local host it resolves the installed `plangraph` from the registered PATH and then the release bin directory. It uses the process PATH when the registry supplies none. On Linux, `process_reader_artifact_current` confirms that the privileged reader matches the receipted artifact, ownership, mode and capability. Explicit `host-sync --check-release` also probes the versioned disk-hygiene inventory and reports `process_reader_current`.
 

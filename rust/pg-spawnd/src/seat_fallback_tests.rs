@@ -10,7 +10,8 @@ fn leg(id: &str) -> Value {
 }
 fn route(ids: &[&str]) -> Value {
     json!({"first_leg": leg(ids[0]), "legs": ids.iter().map(|i| leg(i)).collect::<Vec<_>>(),
-        "seat_admission": {"legs": {HYDROGEN: 1}, "queue_wait_seconds": 600.0, "poll_seconds": 5.0}})
+        "seat_admission": {"legs": {HYDROGEN: 1}, "queue_wait_seconds": 600.0, "poll_seconds": 5.0,
+            "routed_at": crate::seat_admission::clock()}})
 }
 
 /// Admission ports whose every route answer is the one given.
@@ -69,13 +70,16 @@ fn a_refused_queue_starts_muse_and_deepseek_seats() {
     let _held = admit(
         state.path(),
         route(&[HYDROGEN]),
-        &mut Routes(Ok(route(&[HYDROGEN])), 0.0),
+        &mut Routes(Ok(route(&[HYDROGEN])), crate::seat_admission::clock()),
     )
     .ok()
     .unwrap()
     .1;
     // The leg booked a 429 while the seat queued; with `leg: agy-cli` no agy leg is left to route.
-    let mut ports = Routes(Err(crate::cli_review::NO_LEG.into()), 0.0);
+    let mut ports = Routes(
+        Err(crate::cli_review::NO_LEG.into()),
+        crate::seat_admission::clock(),
+    );
     let error = match admit(state.path(), route(&[HYDROGEN]), &mut ports) {
         Err(error) => error,
         Ok(_) => panic!("a full leg must not admit"),

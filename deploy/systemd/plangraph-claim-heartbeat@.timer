@@ -1,0 +1,10 @@
+[Unit]
+Description=Renew the claims of orchestrator profile %i every 45 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=45min
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

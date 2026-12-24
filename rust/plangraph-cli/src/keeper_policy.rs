@@ -1,5 +1,6 @@
 //! Policy for verified evidence assembled by Keeper.
 
+mod deploy_pending;
 mod deploy_snapshot;
 mod lane_ancestry;
 mod local;
@@ -8,16 +9,51 @@ mod merge_scope;
 pub(crate) mod merged_pr_batch;
 mod refresh_observations;
 #[cfg(unix)]
-mod refresh_preview;
+pub(crate) mod refresh_preview;
+#[cfg(unix)]
+mod spec_gate;
+#[cfg(unix)]
+#[doc(hidden)]
+pub use refresh_preview::deployment::selected_snapshot;
 
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
+#[cfg(unix)]
+pub use refresh_preview::bind_embedded_snapshot_cache;
+
 pub(crate) const NATIVE_REFRESH_READY: &str = "keeper: native merge refresh installed";
 
 type Release = (String, BTreeSet<String>, BTreeSet<String>);
+
+/// Keeper's full commit ID: 40 or 64 lowercase hex digits.
+pub(crate) fn is_commit_id(value: &str) -> bool {
+    matches!(value.len(), 40 | 64)
+        && value
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+/// The newest commit that the evidence of the item's epoch records, read as Keeper verifies it.
+pub(crate) fn evidence_head<'a>(evidence: &'a Value, epoch: &Value) -> Option<&'a str> {
+    evidence
+        .as_array()?
+        .iter()
+        .rev()
+        .filter(|row| &row["epoch"] == epoch)
+        .find_map(|row| {
+            let reference = &row["ref"];
+            let commit = reference["commit"].as_str();
+            match row["kind"].as_str()? {
+                "commit" => reference["sha"].as_str().or(commit),
+                "commit+ci" => commit,
+                _ => None,
+            }
+            .filter(|sha| is_commit_id(sha))
+        })
+}
 
 #[derive(Deserialize)]
 struct HostScope {
@@ -87,6 +123,13 @@ impl Deployment {
 /// Read internal Keeper facts on stdin and return the JSON policy result.
 pub fn run(args: &[String]) -> i32 {
     #[cfg(unix)]
+    if args.first().is_some_and(|action| action == "client") {
+        return refresh_preview::client(&args[1..]).unwrap_or_else(|error| {
+            eprintln!("keeper client: {error}");
+            1
+        });
+    }
+    #[cfg(unix)]
     if args
         .first()
         .is_some_and(|action| action == "serve-merge-refresh")
@@ -99,8 +142,20 @@ pub fn run(args: &[String]) -> i32 {
     }
     let input = io::stdin().lock();
     let result = match args.first().map(String::as_str).filter(|_| args.len() == 1) {
-        Some("required-deploy-hosts") => {
-            serde_json::from_reader::<_, HostScope>(input).map(|scope| json!(scope.required()))
+        Some("deploy-pending") => {
+            return match serde_json::from_reader::<_, deploy_pending::Request>(input)
+                .map_err(io::Error::other)
+                .and_then(deploy_pending::Request::missing)
+            {
+                Ok(missing) => {
+                    println!("{}", json!(missing));
+                    0
+                }
+                Err(error) => {
+                    eprintln!("keeper-policy deploy-pending: {error}");
+                    1
+                }
+            };
         }
         Some("host-sync-proof") => serde_json::from_reader::<_, Deployment>(input)
             .map(|deployment| json!(deployment.proof())),
@@ -145,6 +200,8 @@ pub fn run(args: &[String]) -> i32 {
         }
         Some("batch-merged-prs") => serde_json::from_reader::<_, merged_pr_batch::Request>(input)
             .map(merged_pr_batch::Request::read),
+        Some("deploy-part-hosts") => serde_json::from_reader(input)
+            .map(|parts| json!(deploy_snapshot::part_host_scopes(parts))),
         Some("batch-deploy-snapshot") => {
             return match serde_json::from_reader::<_, deploy_snapshot::Request>(input) {
                 Ok(request) => match request.read() {
@@ -164,7 +221,7 @@ pub fn run(args: &[String]) -> i32 {
             };
         }
         _ => {
-            eprintln!("usage: plangraph keeper-policy required-deploy-hosts|host-sync-proof|local-ref|local-check|refresh-merged-default-ref|order-merge-refresh-projects|close-scan-projects|batch-deploy-snapshot|batch-lane-ancestry|batch-refresh-observations|batch-merged-prs|merge-refresh|merge-scope");
+            eprintln!("usage: plangraph keeper-policy deploy-pending|host-sync-proof|local-ref|local-check|refresh-merged-default-ref|order-merge-refresh-projects|close-scan-projects|batch-deploy-snapshot|deploy-part-hosts|batch-lane-ancestry|batch-refresh-observations|batch-merged-prs|merge-refresh|merge-scope");
             return 2;
         }
     };

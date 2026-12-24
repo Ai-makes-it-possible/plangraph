@@ -62,9 +62,9 @@ async function nothingOfAlex(page: Page) {
   await expect(status(page).getByText("Not confirmed yet")).toHaveCount(0)
   await expect(button(page, "Try again")).toHaveCount(0)
   await go(page, "#/questions")
-  await expect(page.getByRole("list", { name: "Answered, not closed yet" })).toHaveCount(0)
-  // The owner's number of waiting questions is 1.
-  await expect(count(page).filter({ hasText: "1" })).toHaveCount(0)
+  await expect(page.getByRole("list", { name: "Answered" })).toHaveCount(0)
+  // The owner's number of waiting questions is 2.
+  await expect(count(page).filter({ hasText: "2" })).toHaveCount(0)
   await go(page, "#/projects")
   await expect.poll(() => names(page)).toEqual(PLANNED)
   await expect(page.getByTestId("move-up")).toHaveCount(0)

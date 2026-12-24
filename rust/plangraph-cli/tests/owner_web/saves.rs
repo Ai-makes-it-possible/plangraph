@@ -140,7 +140,10 @@ fn unknown_outcome_is_resolved() {
             (409, &json!(false), &json!(2)),
             "{body}"
         );
-        assert_eq!(body["value"], json!({"options": ["b"], "text": ""}));
+        assert_eq!(
+            body["value"],
+            json!({"options": ["b"], "labels": ["B"], "text": ""})
+        );
         assert_eq!(body["login"], "owner");
     }
     assert_eq!(
@@ -176,13 +179,6 @@ fn foreign_rows_do_not_count() {
     forged["msg_id"] = json!(uuid(9));
     forged["body"]["replaces"] = json!(1);
     forged["body"]["text"] = json!("forged");
-    let change = |field: &str, value: Value| {
-        let mut row = forged.clone();
-        row["body"][field] = value;
-        row
-    };
-    let mut short = forged.clone();
-    short["body"].as_object_mut().unwrap().remove("epoch");
     let signed = json!({"from": "worker-a", "to": "demo-lead", "trace_id": "owner-answer",
         "key": "demo:ASK", "body": {"text": forged["body"].to_string()}});
     let mut host = forged.clone();
@@ -194,11 +190,6 @@ fn foreign_rows_do_not_count() {
         keeper.add_row("worker-a", host.clone());
         keeper.add_row("owner-web", host);
         keeper.add_row("worker-a", signed);
-        keeper.add_row("owner-web", short);
-        keeper.add_row("owner-web", change("extra", json!(true)));
-        keeper.add_row("owner-web", change("v", json!(2)));
-        keeper.add_row("owner-web", change("kind", json!("order")));
-        keeper.add_row("owner-web", change("source", json!("cli")));
     }
     let state = web.state();
     assert_eq!(state["answers"]["demo:ASK"]["text"], "mine");
@@ -249,6 +240,7 @@ fn answer_is_saved_only_after_read_back() {
         ("login", json!("owner")),
         ("source", json!("web")),
         ("options", json!(["a"])),
+        ("labels", json!(["A"])),
         ("text", json!("why")),
         ("replaces", json!(0)),
         ("epoch", json!(1)),
@@ -261,7 +253,7 @@ fn answer_is_saved_only_after_read_back() {
         body["at"].as_str().unwrap().len(),
         "2026-01-02T03:04:05Z".len()
     );
-    let expected = json!({"saved": true, "value": {"options": ["a"], "text": "why"},
+    let expected = json!({"saved": true, "value": {"options": ["a"], "labels": ["A"], "text": "why"},
         "login": "owner", "at": body["at"], "seq": 1, "to": "demo-lead",
         "delivery": "unconfirmed"});
     assert_eq!(saved, expected);

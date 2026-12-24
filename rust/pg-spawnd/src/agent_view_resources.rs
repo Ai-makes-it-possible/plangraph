@@ -132,6 +132,7 @@ fn memory(from: &Sources, _: &Early) -> Value {
 /// both; without a drive list the worktrees stay on the filesystem of the state directory. A
 /// process without drive variables takes those of the user manager, else of the host profile.
 fn work_drive(from: &Sources) -> io::Result<(DiskSpace, u64)> {
+    let writers = crate::records::unbuilt_writers(&from.state, None).map_err(io::Error::other)?;
     let drive = work_disks::next_writer_drive(
         || {
             let held = work_disks::manager_drive_variables(from.until);
@@ -141,6 +142,7 @@ fn work_drive(from: &Sources) -> io::Result<(DiskSpace, u64)> {
                 held
             }
         },
+        &writers,
         |mount| work_disks::mounted_space_before(mount, Some(from.until), None),
     )?;
     if let Some(drive) = drive {

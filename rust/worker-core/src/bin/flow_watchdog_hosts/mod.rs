@@ -84,26 +84,34 @@ pub fn retained(line: &str, rows: &[Row]) -> bool {
     }
 }
 
-/// Pairs of (`active` key, message). A hot filesystem queues its measured alert once, optionally
+/// (`active` key, message, measured age in seconds). A hot filesystem queues its measured alert once, optionally
 /// after a bare one; the measured key then stays for the whole crossing, so a measurement that
 /// comes and goes queues nothing more. Samples that name no filesystem share one aggregate alert.
-pub fn messages(hosts: &[Host], rows: &[Row], previous_active: &str) -> Vec<(String, String)> {
+pub fn messages(
+    hosts: &[Host],
+    rows: &[Row],
+    previous_active: &str,
+) -> Vec<(String, String, Option<u64>)> {
     let mut messages = Vec::new();
     for (host, row) in hosts.iter().zip(rows) {
         for (device, group) in row.groups.iter().filter(|(_, group)| group.hot()) {
             let measured = key::Key::disk(&row.host, Some(device), true).render();
             if !group.consumers.is_empty() {
-                messages.push((measured.clone(), format!("{measured} top={}", group.top())));
+                messages.push((
+                    measured.clone(),
+                    format!("{measured} top={}", group.top()),
+                    None,
+                ));
             } else if previous_active.lines().any(|line| line == measured) {
-                messages.push((measured.clone(), measured));
+                messages.push((measured.clone(), measured, None));
             } else {
                 let bare = key::Key::disk(&row.host, Some(device), false).render();
-                messages.push((bare.clone(), bare));
+                messages.push((bare.clone(), bare, None));
             }
         }
         if row.anonymous_hot {
             let bare = key::Key::disk(&row.host, None, false).render();
-            messages.push((bare.clone(), bare));
+            messages.push((bare.clone(), bare, None));
         }
         if host.checkout_head != host.origin_main_head
             && host.behind_commits > 0
@@ -111,7 +119,8 @@ pub fn messages(hosts: &[Host], rows: &[Row], previous_active: &str) -> Vec<(Str
                 || host.age_hours > CHECKOUT_AGE_HOURS)
         {
             let code = key::Key::code(&row.host).render();
-            messages.push((code.clone(), code));
+            let age_s = (host.age_hours > 0.0).then_some((host.age_hours * 3600.0) as u64);
+            messages.push((code.clone(), code, age_s));
         }
     }
     messages.sort();

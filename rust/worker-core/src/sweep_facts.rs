@@ -185,13 +185,6 @@ pub(crate) fn origin_branch_pulls(
     branch: &str,
     fetch_url: &[u8],
 ) -> io::Result<Vec<Pull>> {
-    #[derive(Deserialize)]
-    struct OriginPull {
-        #[serde(flatten)]
-        pull: Pull,
-        #[serde(rename = "isCrossRepository")]
-        cross_repository: bool,
-    }
     let expected = crate::lane_repo::parse_at(repo, &String::from_utf8_lossy(fetch_url))
         .ok_or_else(|| io::Error::other("origin repository identity unavailable"))?;
     if expected.host.is_empty() {
@@ -203,10 +196,21 @@ pub(crate) fn origin_branch_pulls(
         return Err(io::Error::other("origin repository identity changed"));
     }
     let target = origin.gh_target();
-    let rows: Vec<OriginPull> =
-        serde_json::from_str(&pull_json(repo, Some(branch), Some(&target))?)?;
+    origin_rows(&pull_json(repo, Some(branch), Some(&target))?)
+}
+
+/// A fork's pull request vetoes while it is open. Finished, it says nothing about origin's own
+/// branch of the same name, so it releases nothing here.
+fn origin_rows(json: &str) -> io::Result<Vec<Pull>> {
+    #[derive(Deserialize)]
+    struct Row {
+        #[serde(flatten)]
+        pull: Pull,
+        #[serde(rename = "isCrossRepository")]
+        cross_repository: bool,
+    }
+    let rows: Vec<Row> = serde_json::from_str(json)?;
     validate_pulls(rows.iter().map(|row| &row.pull))?;
-    // A fork's finished branch does not release a branch in the origin repository.
     Ok(rows
         .into_iter()
         .filter(|row| !row.cross_repository || row.pull.state == "OPEN")
@@ -216,10 +220,7 @@ pub(crate) fn origin_branch_pulls(
 
 /// Read the complete pull inventory used by the approved sweep.
 pub(crate) fn pull_inventory(repo: &Path, branch_name: Option<&str>) -> io::Result<Vec<Pull>> {
-    let rows: Vec<Pull> =
-        serde_json::from_str(&pull_json(repo, branch_name, None)?).map_err(io::Error::other)?;
-    validate_pulls(rows.iter())?;
-    Ok(rows)
+    origin_rows(&pull_json(repo, branch_name, None)?)
 }
 
 /// Request the same bounded GitHub inventory for both sweep modes.
@@ -234,13 +235,15 @@ fn pull_json(repo: &Path, branch_name: Option<&str>, origin: Option<&str>) -> io
     if let Some(name) = branch_name {
         command.args(["--head", name]);
     }
-    let fields = if let Some(origin) = origin {
+    if let Some(origin) = origin {
         command.args(["--repo", origin]);
-        "number,state,headRefOid,isCrossRepository"
-    } else {
-        "number,state,headRefOid"
-    };
-    command.args(["--limit", "1000", "--json", fields]);
+    }
+    command.args([
+        "--limit",
+        "1000",
+        "--json",
+        "number,state,headRefOid,isCrossRepository",
+    ]);
     output(&mut command)
 }
 

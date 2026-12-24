@@ -145,6 +145,7 @@ API has no target. This holds whether keeper transport is configured or absent.
 The scheduled Windows watchdog runs the stall tick. The Windows work-copy
 reaper requires readable working directories for processes in its session.
 When that evidence is incomplete, it retains the checkout and records the reason.
+A process inventory that runs out of the pass's time records `run_budget`.
 
 ### Orphaned shell keepalives on Windows
 

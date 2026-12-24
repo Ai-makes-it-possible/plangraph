@@ -197,6 +197,7 @@ pub(crate) fn route(state: &Path, args: &Args) -> Result<String, ToolError> {
         text
     };
     let text = resolve_work_mode(mode, &text)?;
+    let text = crate::seat_admission::stamp_route(text, crate::seat_admission::clock())?;
     if args.get("role").and_then(Value::as_str) != Some("review") || args.contains_key("leg") {
         return Ok(text);
     }
