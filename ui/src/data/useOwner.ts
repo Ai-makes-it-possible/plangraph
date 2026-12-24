@@ -2,10 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { dropStored, readStored, writeStored } from "@/lib/useStored"
 import { num, raw, str } from "./check"
 import { loadOwnerState, type OwnerState, type Unread, type UndoRequest } from "./owner"
+import { forgetQuestions } from "./useNewerQuestions"
 import { keptUnder, Session, type Viewer } from "./viewer"
 
 const EVERY_MS = 60_000
 const UNDO = "plangraph-ui.undo"
+/** The login the tab last showed, also over a reload. */
+const WHO = "plangraph-ui.who"
 
 interface Undo {
   request: UndoRequest
@@ -32,6 +35,11 @@ export type Service = ReturnType<Session["service"]> & {
 
 export interface Owner {
   viewer: Viewer
+  /**
+   * Rises when a state names another login than the last one, also after a refusal or a reload. What
+   * the page read, showed or had open for the former one is dropped with it.
+   */
+  person: number
   /** The last state that was read for the viewer; null while none is known. */
   state: OwnerState | null
   /** Why the latest read failed; null when it worked. */
@@ -56,24 +64,25 @@ export interface Owner {
   pendingUndo: UndoRequest | null
 }
 
-type View = Pick<Owner, "viewer" | "state" | "failure" | "known" | "readAt">
+type View = Pick<Owner, "viewer" | "person" | "state" | "failure" | "known" | "readAt">
 
 /** The state of the service, read at the start, every 60 seconds and when the window gets the focus. */
 export function useOwner(): Owner {
   const [session] = useState(() => new Session())
-  const [view, setView] = useState<View>({ viewer: session.viewer, state: null, failure: null, known: false, readAt: null })
+  const [view, setView] = useState<View>({ viewer: session.viewer, person: 0, state: null, failure: null, known: false, readAt: null })
   const started = useRef(0)
   const applied = useRef(0)
   /** How many readings have been answered with a state. */
   const answered = useRef(0)
   const paused = useRef(false)
+  const person = useRef(0)
   const writable = useRef(false)
   // Kept in the tab, so that an undo without a known outcome is the same one after a reload.
   const [undo, setUndo] = useState(readUndo)
   const show = useCallback(
     (over: Partial<View> = {}) =>
       setView((old) => {
-        const next = { ...old, ...over, viewer: session.viewer, state: session.state }
+        const next = { ...old, ...over, viewer: session.viewer, person: person.current, state: session.state }
         return { ...next, readAt: session.state?.canWrite ? next.readAt : null }
       }),
     [session],
@@ -95,6 +104,15 @@ export function useOwner(): Owner {
     } else if (afterReply || answered.current !== before) {
       // Any other failure says nothing against a reply that came while this one was under way.
       return null
+    }
+    const login = result.ok ? result.data.login : null
+    if (login) {
+      const former = readStored(WHO)
+      if (former !== null && former !== login) {
+        forgetQuestions()
+        person.current++
+      }
+      writeStored(WHO, login)
     }
     if (result.ok) session.read(result.data)
     else if (refused) session.end(session.viewer.n)

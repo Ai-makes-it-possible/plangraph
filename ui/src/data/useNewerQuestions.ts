@@ -18,9 +18,14 @@ function load(): Map<string, Raw> {
   )
 }
 
+/** What was learned for one login is not kept for another. */
+export const forgetQuestions = () => storedKeys(PREFIX).forEach(dropStored)
+
 /** Questions that the service has shown to be newer than the plan file, each until the file holds the same text. */
-export function useNewerQuestions(items: Item[]) {
+export function useNewerQuestions(items: Item[], person: number) {
   const [newer, setNewer] = useState(load)
+  // Another `person` starts from what storage still holds.
+  useEffect(() => setNewer(load()), [person])
   useEffect(() => {
     const caughtUp = items.filter((item) => {
       const question = newer.get(item.key)

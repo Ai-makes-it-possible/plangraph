@@ -152,3 +152,46 @@ test("a save made for one login is not stored under the next", async ({ app, pag
   expect(service.posts.map((post) => [post.path, post.login])).toEqual([["profile", "guest"]])
   expect(service.profile).toBeUndefined()
 })
+
+test("an open form is dropped when another reader takes the tab", async ({ app, page }) => {
+  becomes("guest", ["harbour", "quarry"])
+  await app.open()
+  await user(page, "guest").click()
+  await shownName(page).fill("Gee’s own words")
+  becomes("other", ["quarry"], { name: "Oz", colours: "light", order: [], seq: 7 })
+  await focus(page)
+  await expect(user(page, "Oz")).toBeVisible()
+  await expect(panel(page)).toHaveCount(0)
+  await user(page, "Oz").click()
+  await expect(shownName(page)).toHaveValue("Oz")
+  await save(page, "light")
+  expect(posted()).toEqual([{ name: "Oz", colours: "light", order: ["quarry"], replaces: 7 }])
+})
+
+test("the files of the former login are dropped before the next is shown", async ({ app, page }) => {
+  await app.open("#/projects")
+  await expect(rows(page)).toHaveCount(3)
+  // The web server gives each login its own files.
+  app.files = { ...app.files, "plan.json": plan([item("quarry", "Q-STONE", "open", "STONE")], extra) }
+  becomes("guest", ["quarry"])
+  await focus(page)
+  await expect(rows(page)).toHaveCount(1)
+  await expect(rows(page)).toHaveAttribute("data-project", "quarry")
+  await expect(page.locator("body")).not.toContainText("harbour")
+})
+
+test("a question learned by one login is not kept for the next, also over a reload", async ({ app, page }) => {
+  const learned = () => page.evaluate(() => Object.keys(sessionStorage).filter((key) => key.startsWith("plangraph-ui.question:")))
+  await app.open("#/questions/harbour:Q-COLOUR")
+  await expect(page.getByTestId("question-view")).toBeVisible()
+  // The keeper holds a newer question than the plan file; the refused save shows it to the page.
+  service.items.find((i) => i.key === "harbour:Q-COLOUR")!.title = "Only the owner may see this wording"
+  await page.getByLabel("In your own words").fill("My answer")
+  await page.getByRole("button", { name: "Save answer", exact: true }).click()
+  await expect.poll(learned).toHaveLength(1)
+  becomes("guest", ["quarry"])
+  await page.reload()
+  await expect(user(page, "guest")).toBeVisible()
+  await expect.poll(learned).toEqual([])
+  await expect(page.locator("body")).not.toContainText("Only the owner may see this wording")
+})

@@ -12,6 +12,8 @@ export interface Data {
   pulls?: Loaded<PullsFile>
 }
 
+const NONE: Data = {}
+
 const files = {
   plan: () => loadFile("./plan.json", readPlan),
   groups: () => loadFile("./groups.json", readGroups),
@@ -19,16 +21,24 @@ const files = {
   pulls: () => loadFile("./pull-requests.json", readPulls),
 }
 
-let started: { [K in keyof Data]-?: Promise<NonNullable<Data[K]>> } | undefined
+let started: { person: number; files: { [K in keyof Data]-?: Promise<NonNullable<Data[K]>> } } | undefined
 
-/** Each file is fetched once per page load. */
-export function useData(): Data {
-  const [data, setData] = useState<Data>({})
+/** Each file is fetched once per page load and login: what was read for another `person` is not given. */
+export function useData(person: number): Data {
+  const [held, setHeld] = useState<{ person: number; data: Data }>({ person, data: {} })
   useEffect(() => {
-    started ??= { plan: files.plan(), groups: files.groups(), agents: files.agents(), pulls: files.pulls() }
-    for (const [name, promise] of Object.entries(started)) {
-      void promise.then((value) => setData((old) => ({ ...old, [name]: value })))
+    if (started?.person !== person) {
+      started = { person, files: { plan: files.plan(), groups: files.groups(), agents: files.agents(), pulls: files.pulls() } }
     }
-  }, [])
-  return data
+    let live = true
+    for (const [name, promise] of Object.entries(started.files)) {
+      void promise.then((value) => {
+        if (live) setHeld((old) => ({ person, data: { ...(old.person === person ? old.data : {}), [name]: value } }))
+      })
+    }
+    return () => {
+      live = false
+    }
+  }, [person])
+  return held.person === person ? held.data : NONE
 }
