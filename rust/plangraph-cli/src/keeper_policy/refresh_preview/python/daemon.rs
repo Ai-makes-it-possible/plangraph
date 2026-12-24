@@ -21,13 +21,14 @@ impl Python {
         self.scoped_callable(&READY, settings)
     }
 
-    /// Run the Keeper with the spec gate on its Store class, installed here because the daemon
-    /// serves requests before it calls `ready`.
+    /// Run the installed daemon. Its `ready` callback comes after the HTTP thread started, so
+    /// the Store rules and the spec gate are bound on the Store class before.
     pub(in super::super) fn run_daemon(
         &self,
         config: &Object<'_>,
         settings: &Object<'_>,
     ) -> Result<i32> {
+        self.bind_store_rules()?;
         let store = self.module("plangraph.keeper.store")?.attr("Store")?;
         self.bind_spec_gate(&store, &config.attr("_data")?)?;
         let ready = self.daemon_ready(settings)?;
@@ -115,6 +116,7 @@ unsafe extern "C" fn ready(settings: Raw, args: Raw) -> Raw {
         py.bind_delivery_gate()?;
         let store = server.attr("store")?;
         py.bind_spec_prerequisites(&store)?;
+        py.bind_keeper_rules(&store)?;
         let builtins = py.module("builtins")?;
         let none = builtins.attr("None")?;
         let config = builtins.method("getattr", &[&server, &py.text("config")?, &none])?;

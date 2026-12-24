@@ -2,6 +2,7 @@
 
 mod affected;
 mod args;
+mod by_base;
 mod command;
 mod dispatch;
 mod entry;
