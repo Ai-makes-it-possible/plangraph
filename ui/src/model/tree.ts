@@ -1,6 +1,7 @@
 import { phaseKey, resolvePhase, type GroupsFile } from "@/data/groups"
 import type { Item } from "@/data/plan"
-import { count, noCounts, type Counts } from "./counts"
+import type { ProjectRoute } from "@/lib/route"
+import { count, isFinished, noCounts, type Counts } from "./counts"
 
 export const NO_PHASE = "no phase"
 /** The group of every phase that groups.json does not name, and of the items not sorted yet. */
@@ -35,7 +36,7 @@ export interface GroupNode {
   id: string
   name: string
   longName: string | null
-  /** Place in the palette, by the group's order; -1 is grey. */
+  /** Place in the palette, by the group's order; -1 is grey, also for a finished group. */
   hue: number
   counts: Counts
   phases: PhaseNode[]
@@ -48,6 +49,9 @@ export interface Place {
 
 export interface Tree {
   project: string
+  /** Of all items that are not cancelled. */
+  counts: Counts
+  /** The finished ones behind the others, "other" last. */
   groups: GroupNode[]
   /** The one home of each item that is not cancelled, by key. */
   place: Map<string, Place>
@@ -58,6 +62,16 @@ export function placeOf(item: Item, groups: GroupsFile): Place {
   const group = groups.phases.get(phaseKey(item.project, phase)) ?? OTHER
   if (group === OTHER || !groups.unsorted.has(item.key)) return { phase, group }
   return { phase: UNSORTED, group: OTHER }
+}
+
+/**
+ * The address with only the groups that have phases in its project. Pages and links start from it,
+ * so that no address that is written names another one.
+ */
+export function ofProject(route: ProjectRoute, items: Item[], file: GroupsFile): ProjectRoute {
+  const has = new Set(items.filter((i) => i.project === route.project && i.state !== "cancelled").map((i) => placeOf(i, file).group))
+  const kept = (ids: string[]) => ids.filter((id) => has.has(id))
+  return { ...route, open: kept(route.open), ...(route.unfolded && { unfolded: kept(route.unfolded) }) }
 }
 
 /** What the page calls a phase; `own` is the title of the item of the phase's name. */
@@ -75,6 +89,7 @@ export function buildTree(items: Item[], project: string, file: GroupsFile): Tre
   const place = new Map<string, Place>()
   const byId = new Map<string, GroupNode>()
   const phases = new Map<string, PhaseNode>()
+  const counts = noCounts()
   const given = file.groups
     .filter((g) => g.id !== OTHER)
     .map((g, i) => ({ id: g.id, name: g.name, longName: g.longName, hue: i % HUES }))
@@ -96,8 +111,23 @@ export function buildTree(items: Item[], project: string, file: GroupsFile): Tre
     phase.items.push(item)
     count(phase.counts, item)
     count(group.counts, item)
+    count(counts, item)
   }
   const used = [...byId.values()].filter((g) => g.phases.length > 0)
   for (const group of used) group.phases.sort((a, b) => a.label.localeCompare(b.label))
-  return { project, groups: used, place }
+  const rank = (group: GroupNode) => (group.id === OTHER ? 2 : Number(isFinished(group.counts)))
+  for (const group of used) if (rank(group) === 1) group.hue = -1
+  used.sort((a, b) => rank(a) - rank(b))
+  return { project, counts, groups: used, place }
+}
+
+/** The groups that are drawn: what no group holds is one list, not a box. */
+export const boxedOf = (tree: Tree): Tree => ({ ...tree, groups: tree.groups.filter((g) => g.id !== OTHER) })
+
+/** Everything that no group holds, as one list; null where there is nothing. */
+export function unsortedOf(tree: Tree): PhaseNode | null {
+  const other = tree.groups.find((g) => g.id === OTHER)
+  if (!other) return null
+  const items = other.phases.flatMap((p) => p.items)
+  return { name: UNSORTED, label: OTHER_NAME, title: null, full: null, group: OTHER, counts: other.counts, items }
 }
