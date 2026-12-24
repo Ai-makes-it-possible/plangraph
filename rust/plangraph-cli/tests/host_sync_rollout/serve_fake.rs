@@ -12,7 +12,11 @@ fn main() {
     let home = env::var("HOME").unwrap_or_default();
     let flag = |name: &str| fs::metadata(format!("{home}/{name}")).is_ok();
     match env::args().nth(1).as_deref() {
-        Some("--version") => println!("pg-spawnd 0.1.0"),
+        Some("--version") => {
+            let own = fs::read("/proc/self/exe").unwrap();
+            let older = own.ends_with(b"an older version");
+            println!("pg-spawnd {}", if older { "0.0.9" } else { "0.1.0" });
+        }
         Some("serve") => {
             let unit = env::var("UNIT").unwrap_or_default();
             if unit == "pg-spawnd-serve.service" {
@@ -308,6 +312,8 @@ case "$verb" in
     if [ -f "$transient/$unit" ]; then echo transient; exit 1
     elif [ -e "$units/$unit.runtime" ]; then echo enabled-runtime
     elif [ -L "$link" ]; then echo enabled
+    elif [ -L "${XDG_RUNTIME_DIR:-/nonexistent}/systemd/user/default.target.wants/$unit" ]; then
+      echo enabled-runtime
     else echo disabled; exit 1; fi ;;
   is-active) if alive "$unit"; then echo active; else echo inactive; exit 3; fi ;;
 esac

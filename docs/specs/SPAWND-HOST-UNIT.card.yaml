@@ -81,7 +81,15 @@
         "CONTRIBUTING.md",
         "docs/TESTING.md",
         "docs/placement-rules.md",
-        "tools/split/scrub_ci.toml"
+        "tools/split/scrub_ci.toml",
+        "rust/pg-spawnd/src/worker_delivery.rs",
+        "docs-map.d/1e738091895858f322eaf158f7e8ad088f4540963fd8ef3ee7a13d92b373a462.map",
+        "rust/pg-spawnd/tests/common/watch.rs",
+        "docs-map.d/1f6e3dc58f2cbf2d1a2c0e7fa4b5fc21c795fa054bef88472457871c2e8a65e7.map",
+        "rust/plangraph-cli/src/host_sync_release/live_verdict.rs",
+        "docs-map.d/8b57b571e6ab8646db858c4093025c170d5ecf90af90bc1cd0c06862d60b4673.map",
+        "rust/plangraph-cli/tests/host_sync_rollout/serve_table.rs",
+        "docs-map.d/51e769edb32294709a37d28feb20dc594f19d10eee6df347602efb7a3d6ff860.map"
       ],
       "exports": [
         "pg-spawnd-serve.service",

@@ -20,6 +20,8 @@ mod process;
 mod sightings;
 #[path = "live_spawnd.rs"]
 pub(super) mod spawnd;
+#[path = "live_verdict.rs"]
+mod verdict;
 use limit::{rest, wait, Limit, QUERY_LIMIT};
 use process::{file_name, replaced, work};
 use sightings::overdue;
@@ -110,8 +112,8 @@ impl Sweep<'_> {
     /// Check one service and restart it when it is stale and idle.
     fn unit(&mut self, unit: &str) -> Result<(), String> {
         let pid = main_pid(unit)?;
-        // Without the host's setting only an enabled spawner is held to readiness.
-        let unchecked = !self.restarts && self.spawner_disabled;
+        // A disabled spawner is a candidate only while it runs.
+        let asked = unit == SPAWND && verdict::held(self.restarts, self.spawner_disabled, true);
         let transient = unit == SPAWND && spawnd::transient_now()?;
         let stale = (pid != 0)
             .then(|| replaced(pid, self.home, &self.manifest))
@@ -120,7 +122,7 @@ impl Sweep<'_> {
         let (name, why) = match stale {
             Some((name, why)) => (Some(name), why),
             None if transient => (None, "is the hand-started transient unit".to_owned()),
-            None if unit == SPAWND && !unchecked => return self.settle(unit, None, ""),
+            None if asked => return self.settle(unit, None, ""),
             None => return Ok(()),
         };
         if unit == KEEPER {
@@ -129,6 +131,11 @@ impl Sweep<'_> {
             return Ok(());
         }
         self.not_live.insert(unit.into(), why);
+        // Asked of the running program, before a restart can end it.
+        let previous = name.as_deref().filter(|_| asked).and_then(|name| {
+            let end = Limit::new().end();
+            verdict::previous(pid, name, end)
+        });
         if self.restart(unit, transient)? {
             println!("RESTARTED {unit}");
             self.not_live.remove(unit);
@@ -139,13 +146,10 @@ impl Sweep<'_> {
             return self.settle(unit, name.as_deref(), " after its restart");
         }
         // Only the restart waits: an unready spawner fails this run.
-        if unit == SPAWND && !unchecked {
+        if asked {
             let end = Limit::new().end();
-            match spawnd::ready(self.home, end) {
-                // Without the host's setting a replaced executable alone is no failure.
-                Err(unready) if self.restarts || !unready.replaced => return Err(unready.why),
-                _ => {}
-            }
+            verdict::ready(self.home, end, self.restarts, previous.as_deref())
+                .map_err(|unready| unready.why)?;
         }
         Ok(())
     }
@@ -334,7 +338,8 @@ fn settle(
             Err(why) | Ok(Some((_, why))) => ControlFlow::Continue(Settled::Unready(why)),
             Ok(None) if launching => absent("has not started the installed program".to_owned()),
             Ok(None) if unit != SPAWND => ControlFlow::Break(Settled::Live(None)),
-            Ok(None) => match spawnd::ready(home, end) {
+            // A current program has no previous version to be held to.
+            Ok(None) => match verdict::ready(home, end, true, None) {
                 Ok(version) => ControlFlow::Break(Settled::Live(Some(version))),
                 Err(unready) if unready.absent => absent(unready.why),
                 Err(unready) => ControlFlow::Break(Settled::Unready(unready.why)),

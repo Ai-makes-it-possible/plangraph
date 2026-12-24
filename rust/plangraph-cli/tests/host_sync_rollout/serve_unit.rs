@@ -9,6 +9,8 @@ mod limit;
 mod recovery;
 #[path = "serve_restart.rs"]
 mod restart;
+#[path = "serve_table.rs"]
+mod table;
 use host::{alive, wait_for, Host};
 
 const SPAWND: &str = "pg-spawnd-serve.service";

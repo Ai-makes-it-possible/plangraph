@@ -312,11 +312,12 @@ restarts a service because its executable was replaced, and replaces a
 hand-started spawner unit. Every other host lists such a service without failing
 for it or recording it; `host-sync run --dry-run` there still shows what the
 setting would restart. On every host the spawner is checked for readiness and an
-interrupted replacement of its unit is finished. Without the setting, a spawner
-whose only fault is its replaced executable is no failure, and one whose
-installed unit is not enabled is not checked; a hand-started transient unit of
-that name is no enablement. The host profile still restarts services whose
-environment changed.
+interrupted replacement of its unit is finished. Without the setting, one spawner
+fault is listed and is no failure: a daemon whose only fault is its replaced
+executable and whose version is the one that was running before. A spawner whose
+installed unit is not enabled is asked for readiness only while it runs on a host
+with the setting; a hand-started transient unit of that name is no enablement.
+The host profile still restarts services whose environment changed.
 
 After every timer run, including one that installs nothing, `host-sync run`
 lists the running user services that `deploy/manifest.toml` names and whose
@@ -352,7 +353,8 @@ runs.
 
 `pg-spawnd-serve.service` is also checked for readiness on every run, also while
 its restart waits for the daemon to be idle. A spawner enabled with or without
-`--runtime` that is not running fails the run.
+`--runtime` that is not running fails the run. Beside a hand-started transient
+unit, either enablement link of the installed unit counts.
 `pg-spawnd ready [--socket PATH] [--receipt]` asks the serving daemon whether it
 would start a launch: its executable, its state directory, the route adapter
 (`PG_SPAWND_ADAPTER`, asked for its help), the launch adapter (the default one
@@ -365,8 +367,15 @@ user, and one 10 s deadline covers the exchange. The adapter questions leave no
 bytecode in the checkout. The receipt on stdout holds a
 status, check names, states and the running version. It exits 0 when `ready`, 1
 when `unready` and 2 when no daemon answers (`absent`); `--receipt` exits 0 for
-every printed receipt. An unready daemon or another version fails the host-sync
-run; a ready one is logged as
+every printed receipt.
+
+Host sync fails the run on an unready daemon and on another version than the
+installed one. The one exemption is for a host without the setting whose daemon
+still runs a replaced program: `binary` is its only failed check, or none where
+the replaced file still exists, and it answers the version that this program
+itself reports (`/proc/<MainPID>/exe --version`). Such a daemon is listed, also
+after a release that changes the version. A program that cannot be asked for its
+version gets no exemption. A ready daemon of the installed program is logged as
 `RELEASE UNIT pg-spawnd-serve.service host=<id> version=<version>`.
 
 The unit reads `plangraph.env` and `hand-writer-reaper.env`. It stops with
@@ -401,10 +410,12 @@ running version of a daemon that answered, `ready` only without a failed check,
 and no daemon only as `absent` with the check `daemon` `absent`. Host sync reads
 the same receipt. Anything else is a fault of the connection. It raises
 `worker-host-daemon-unavailable` or `worker-host-daemon-stale` once per change of
-that state, then `worker-host-daemon-recovered`. A tick starts no alert delivery
-after 40 s, so it ends inside the service's 55 s; the rest stays queued, and a
-failed delivery goes behind those not tried since. The host that runs the timer
-is covered by its own host-sync run.
+that state, then `worker-host-daemon-recovered`; `stale` means that `binary` is
+the only failed check. A tick starts no alert delivery after 40 s, so it ends
+inside the service's 55 s; the rest stays queued, and a failed delivery goes
+behind those not tried since. An outbox entry with an alert name that is no
+regular file is moved to `watchdog/rejected` before the deliveries and reported
+once. The host that runs the timer is covered by its own host-sync run.
 
 #### Clearing a rollout marker
 

@@ -4,7 +4,7 @@ use super::*;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// A host that runs `units` from the shipped manifest while nothing new is installed.
-fn running_host(units: &[(&str, &str)], flags: &[String]) -> Host {
+pub(super) fn running_host(units: &[(&str, &str)], flags: &[String]) -> Host {
     let host = Host::new();
     fs::write(
         host.fixture.repo.join("deploy/manifest.toml"),
@@ -32,7 +32,7 @@ fn running_host(units: &[(&str, &str)], flags: &[String]) -> Host {
 }
 
 /// Run one cycle on a host that has not opted in to restarts.
-fn run_without_setting(host: &Host) -> Output {
+pub(super) fn run_without_setting(host: &Host) -> Output {
     let config = host.fixture.config.to_str().unwrap();
     host.fixture
         .command_with(&[], &["host-sync", "run", config])
@@ -120,6 +120,21 @@ fn host_sync_without_the_setting_counts_the_installed_units_link_beside_a_transi
     let unlinked = run_without_setting(&host);
     assert!(unlinked.status.success(), "{unlinked:?}");
     assert!(host.findings("open").is_empty());
+
+    // `enable --runtime` enables the installed unit just as well.
+    let runtime = host.path("runtime");
+    let wants = runtime.join("systemd/user/default.target.wants");
+    fs::create_dir_all(&wants).unwrap();
+    std::os::unix::fs::symlink(&installed, wants.join(SPAWND)).unwrap();
+    let config = host.fixture.config.to_str().unwrap();
+    let env = [("XDG_RUNTIME_DIR", runtime.to_str().unwrap())];
+    let until_reboot = host
+        .fixture
+        .command_with(&env, &["host-sync", "run", config]);
+    assert_eq!(until_reboot.status.code(), Some(1), "{until_reboot:?}");
+    assert_eq!(host.findings("open").len(), 1);
+    fs::remove_file(wants.join(SPAWND)).unwrap();
+    assert!(run_without_setting(&host).status.success());
 
     host.manager(&["enable", installed.to_str().unwrap()]);
     let linked = run_without_setting(&host);

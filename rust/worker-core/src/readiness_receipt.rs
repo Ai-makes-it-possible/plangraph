@@ -12,6 +12,7 @@ pub enum Receipt {
         version: String,
     },
     Unready {
+        version: String,
         stale: bool,
         failed: Vec<String>,
     },
@@ -43,6 +44,7 @@ pub fn parse(bytes: &[u8]) -> Option<Receipt> {
             version: version.to_owned(),
         }),
         ("unready", false) => Some(Receipt::Unready {
+            version: version.to_owned(),
             stale: reply["checks"]["binary"] == "stale",
             failed,
         }),
@@ -66,6 +68,7 @@ fn only_complete_receipts_are_an_answer() {
     };
     assert_eq!(read(&whole("ready", "ok")), Some(ready));
     let unready = Receipt::Unready {
+        version: "v".into(),
         stale: false,
         failed: vec!["codex".into()],
     };

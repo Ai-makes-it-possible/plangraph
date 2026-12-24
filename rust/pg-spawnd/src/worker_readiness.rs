@@ -30,7 +30,12 @@ pub(super) fn readiness(host: &HostEntry) -> Option<Readiness> {
 fn receipt(bytes: &[u8]) -> Option<Readiness> {
     Some(match parse(bytes)? {
         Receipt::Ready { .. } => Readiness::Ready,
-        Receipt::Unready { stale: true, .. } => Readiness::Stale,
+        // Stale only: another failed check must not be hidden behind the replaced file.
+        Receipt::Unready {
+            stale: true,
+            failed,
+            ..
+        } if failed == ["binary"] => Readiness::Stale,
         Receipt::Unready { failed, .. } => Readiness::Unavailable(failed),
         Receipt::Absent => Readiness::Unavailable(vec!["daemon".into()]),
     })

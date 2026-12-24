@@ -2,24 +2,21 @@
 //! of the same name to the installed one. Installation stops nothing: it enables the installed
 //! unit beside the transient one, and the restart step switches once the daemon is idle.
 use super::super::{
-    binary_dir,
     rollout::restore::{unit_dir, Snapshot},
     state_path,
     units::{query, systemctl},
 };
 use super::{
     limit::{rest, wait, Limit},
-    main_pid, output, settle, systemctl_within, work, Settled,
+    main_pid, settle, systemctl_within, work, Settled,
 };
 use crate::deploy_manifest::Manifest;
 use crate::land::deploy_host::{RealSys, Sys};
-use pg_worker_core::readiness_receipt::{parse, Receipt};
 use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
     ops::ControlFlow,
     path::{Path, PathBuf},
-    process::Command,
     time::Instant,
 };
 
@@ -38,56 +35,6 @@ struct WayBack {
     files: Vec<(PathBuf, String)>,
 }
 
-pub(super) struct Unready {
-    pub(super) why: String,
-    /// No daemon answered, so a starting one may still do so.
-    pub(super) absent: bool,
-    /// The daemon's only fault is that its executable was replaced.
-    pub(super) replaced: bool,
-}
-
-/// Ask the running daemon whether it can launch and that it is the installed version. Only a
-/// complete receipt is an answer.
-pub(super) fn ready(home: &Path, deadline: Instant) -> Result<String, Unready> {
-    let unanswered = |why: String| Unready {
-        why,
-        absent: true,
-        replaced: false,
-    };
-    let answered = |why: String| Unready {
-        why,
-        absent: false,
-        replaced: false,
-    };
-    let bin = binary_dir(home).join("pg-spawnd");
-    let run = |arg: &str| output(Command::new(&bin).arg(arg), rest(deadline)).map_err(unanswered);
-    let version = String::from_utf8_lossy(&run("--version")?.stdout)
-        .trim()
-        .to_owned();
-    let reply = run("ready")?;
-    let said = String::from_utf8_lossy(&reply.stderr);
-    match parse(&reply.stdout) {
-        Some(Receipt::Ready { version: running }) if reply.status.success() => {
-            if running == version {
-                Ok(version)
-            } else {
-                Err(answered(format!(
-                    "ready answered version {running} instead of {version}"
-                )))
-            }
-        }
-        Some(Receipt::Unready { stale, failed }) => Err(Unready {
-            replaced: stale && failed == ["binary"],
-            ..answered(format!("not ready: {}", said.trim()))
-        }),
-        _ => Err(unanswered(format!(
-            "not ready: no readiness answer ({}) {}",
-            reply.status,
-            said.trim()
-        ))),
-    }
-}
-
 fn transient(sys: &dyn Sys) -> io::Result<bool> {
     let (_, shown) = query(sys, &["show", SPAWND, "--property=Transient"])?;
     Ok(shown.lines().any(|line| line.trim() == "Transient=yes"))
@@ -101,9 +48,18 @@ fn wants_link(dir: &Path) -> PathBuf {
     dir.join("default.target.wants").join(SPAWND)
 }
 
+/// Whether the installed unit under `dir` has an enablement link, persistent or until reboot
+/// (`enable --runtime`).
+fn linked(dir: &Path) -> bool {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR")
+        .filter(|value| !value.is_empty())
+        .map(|value| PathBuf::from(value).join("systemd/user"));
+    wants_link(dir).is_symlink() || runtime.is_some_and(|dir| wants_link(&dir).is_symlink())
+}
+
 /// Whether the installed unit is enabled while its name still means the transient one.
 pub(in crate::host_sync::release) fn enabled_beside_transient(home: &Path, unit: &str) -> bool {
-    unit == SPAWND && wants_link(&unit_dir(home)).is_symlink()
+    unit == SPAWND && linked(&unit_dir(home))
 }
 
 /// `enable` takes the file's path, because the name still means the transient unit.
@@ -112,11 +68,11 @@ pub(in crate::host_sync::release) fn enable_beside_transient(
     dir: &Path,
     snapshot: Option<&mut Snapshot>,
 ) -> io::Result<()> {
-    let link = wants_link(dir);
-    if link.is_symlink() || !transient(sys)? {
+    if linked(dir) || !transient(sys)? {
         return Ok(());
     }
     if let Some(snapshot) = snapshot {
+        let link = wants_link(dir);
         snapshot.capture_paths(&[link]).map_err(io::Error::other)?;
     }
     systemctl(sys, &["enable", &dir.join(SPAWND).to_string_lossy()])

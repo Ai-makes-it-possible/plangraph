@@ -2,18 +2,21 @@
 
 #[path = "worker_readiness.rs"]
 mod daemon;
+#[path = "worker_delivery.rs"]
+mod delivery;
 
 use daemon::readiness;
+use delivery::deliver;
 use pg_worker_core::{
     host_command, host_link,
     hosts::{HostClass, HostEntry, HostRegistry, Transport},
-    run::{record::valid_run_id, record_io::ensure_private_dir},
+    run::record::valid_run_id,
     worker_host::{Observation, Store},
 };
 use serde_json::{json, Value};
 use std::{
     collections::BTreeSet,
-    env, fs, io,
+    env, io,
     io::Write,
     path::{Path, PathBuf},
     process::Command,
@@ -210,124 +213,6 @@ fn check(host: &HostEntry, registry: &HostRegistry, state: &Path) -> Result<Valu
         "inventory_available":inventory_available,"phase":phase}))
 }
 
-/// Deliver queued alerts until `until`; the rest stay queued for the next tick.
-fn deliver(state: &Path, out: &mut dyn Write, until: Instant) -> Result<(), String> {
-    let outbox = state.join("watchdog/outbox");
-    let entries = match fs::read_dir(outbox) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(format!("worker alert outbox unavailable: {error}")),
-    };
-    let mut paths: Vec<_> = entries
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| format!("could not read worker alert outbox: {error}"))?
-        .into_iter()
-        .filter(|entry| {
-            entry
-                .file_name()
-                .to_str()
-                .is_some_and(host_link::worker_alert_filename)
-        })
-        .map(|entry| {
-            let queued = entry.metadata().and_then(|meta| meta.modified()).ok();
-            (queued, entry.path())
-        })
-        .collect();
-    // Oldest first; a failed delivery renews its file, so it cannot hold back the ones behind it.
-    paths.sort();
-    let rejected = state.join("watchdog/rejected");
-    let mut failed = Vec::new();
-    for (_, path) in paths {
-        let name = path.file_name().expect("outbox entry has a name");
-        if Instant::now() >= until {
-            break;
-        }
-        // A pipe or another special file is left alone: opening it could block. A folder cannot, and
-        // is delivered so that its failed removal is reported.
-        if !path
-            .metadata()
-            .is_ok_and(|meta| meta.is_file() || meta.is_dir())
-        {
-            continue;
-        }
-        let result = host_command::capture(
-            Command::new("plangraph")
-                .arg("host-link-deliver")
-                .arg(&path),
-            Duration::from_secs(12),
-        );
-        let cause = delivery_cause(&result);
-        let (reason, permanent, action) = match result.ok().and_then(|reply| reply.status.code()) {
-            Some(0) => (
-                "could not acknowledge delivered worker alert locally",
-                false,
-                Some(fs::remove_file(&path)),
-            ),
-            Some(host_link::WORKER_ALERT_REFUSED_EXIT) => (
-                "Keeper refused worker alert",
-                true,
-                Some(
-                    ensure_private_dir(&rejected)
-                        .and_then(|()| fs::rename(&path, rejected.join(name))),
-                ),
-            ),
-            _ => ("Keeper did not acknowledge worker alert", false, None),
-        };
-        let local = match action {
-            Some(Err(error)) if error.kind() == io::ErrorKind::NotFound && !path.exists() => {
-                continue
-            }
-            Some(Ok(())) if !permanent => continue,
-            Some(Err(error)) => Some(error),
-            _ => None,
-        };
-        // A quarantined file is gone, and an unrenewed one only keeps its place.
-        let mut renew = fs::File::options();
-        // A pipe put in the file's place must not hold the tick.
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::custom_flags(&mut renew, libc::O_NONBLOCK);
-        let _ = renew
-            .write(true)
-            .open(&path)
-            .and_then(|file| file.set_modified(SystemTime::now()));
-        let quarantined = permanent && local.is_none();
-        let step = if permanent { "quarantine" } else { "remove" };
-        let local = local.map_or_else(String::new, |error| format!("; cannot {step}: {error}"));
-        failed.push(format!(
-            "{} {reason} ({cause}){local}",
-            name.to_string_lossy()
-        ));
-        writeln!(
-            out,
-            "{}",
-            json!({"outbox_file":name.to_string_lossy(), "error":reason,
-            "quarantined":quarantined})
-        )
-        .map_err(|error| error.to_string())?;
-    }
-    if failed.is_empty() {
-        Ok(())
-    } else {
-        Err(format!(
-            "one or more worker alerts failed delivery: {}",
-            failed.join("; ")
-        ))
-    }
-}
-
-/// How the delivery command ended: its exit code. Its output is not passed on.
-fn delivery_cause(result: &io::Result<std::process::Output>) -> String {
-    let reply = match result {
-        Ok(reply) => reply,
-        Err(error) => return format!("host-link-deliver did not run: {error}"),
-    };
-    let exit = reply
-        .status
-        .code()
-        .map_or_else(|| "signal".into(), |code| code.to_string());
-    format!("host-link-deliver exit {exit}")
-}
-
 pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String> {
     let deliver_alerts = match args {
         [] => false,
@@ -382,17 +267,6 @@ mod tests {
             "session_mb": 512, "roles": ["implement"]
         }))
         .unwrap()
-    }
-
-    #[test]
-    fn a_tick_past_its_delivery_window_keeps_the_alerts_queued() {
-        let state = tempfile::tempdir().unwrap();
-        let outbox = state.path().join("watchdog/outbox");
-        fs::create_dir_all(&outbox).unwrap();
-        let queued = outbox.join("00000000000000000001-worker-host-guest-1.json");
-        fs::write(&queued, "{}").unwrap();
-        deliver(state.path(), &mut Vec::new(), Instant::now()).unwrap();
-        assert!(queued.exists());
     }
 
     #[test]
