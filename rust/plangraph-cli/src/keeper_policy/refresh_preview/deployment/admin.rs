@@ -34,7 +34,8 @@ fn privately<T>(
         Ok(done) => return Ok(done),
         Err(failure) => failure,
     };
-    if !failure.starts_with("Keeper Python failed to ") {
+    // A failed method call puts its name in front.
+    if !failure.contains("Keeper Python failed to ") {
         return Err(failure);
     }
     let printed = py.decode(&sink.method("getvalue", &[])?)?;
