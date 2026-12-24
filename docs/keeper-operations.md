@@ -17,6 +17,18 @@ emits one `request_timing` record with `verb=messages` and the authenticated pri
 The owner's saves from the web page are keeper messages of the principal `owner-web`. Read them with
 `plangraph owner answers` and `plangraph owner order`; see [owner web](owner-web.md).
 
+To free items by one answer of the owner, write the list of the question, wait for the owner to
+choose its option on the page, then lift with the number of that answer:
+
+```
+plangraph keeper --as router lift-list QUESTION --option ID KEY...
+plangraph owner answers --key QUESTION
+plangraph keeper --as router lift --answer SEQ
+```
+
+The Keeper configuration needs `lift.owner_login`; causes of a refusal and the release order are in
+the [lift reference](keeper/lift.md).
+
 ## Keeper rules in Rust
 
 `plangraph keeper-policy serve-merge-refresh` installs these rules on the Keeper it starts:

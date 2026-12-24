@@ -704,7 +704,9 @@ router and system) refuses when the item's update time, head or verdicts changed
 since the check read it. Else it writes `Back to open (epoch N): <reason>` into
 the note and releases the claim as an ordinary release does. The check raises one
 urgent finding to the attended implementer, also when the answer to the return was
-lost. One pass returns at most ten items. Questions, operator tasks and goals are
+lost. The verb's one-transaction write is shared with the
+[lift verbs](keeper/lift.md). One pass returns at most ten items.
+Questions, operator tasks and goals are
 left alone. When run records cannot be read, the check starts and returns nothing
 and reports that it is blind.
 
