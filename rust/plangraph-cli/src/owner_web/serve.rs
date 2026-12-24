@@ -1,5 +1,7 @@
 //! The doors: who reaches the service, and which request may write. Nothing behind them
 //! checks the caller again.
+use super::history::History;
+use super::requests::Memory;
 use super::store::{self, Action, Reply};
 use super::Config;
 use crate::fleet_msg::endpoint::Keeper;
@@ -31,6 +33,7 @@ struct Service {
     keeper: Keeper,
     /// One write at a time, so a repeat never runs beside the request it repeats.
     writes: Arc<Mutex<()>>,
+    memory: Memory,
 }
 
 /// Listen on the configured socket. The peer check, not the file mode, admits the sidecar,
@@ -63,11 +66,16 @@ pub fn serve(
     allow_peer: impl Fn(u32) -> bool,
 ) -> Result<(), String> {
     let keeper = Keeper::direct(&config.keeper_url, &config.token);
+    let memory = Memory::new(History::new(Keeper::direct(
+        &config.keeper_url,
+        &config.token,
+    )));
     let writes = Arc::default();
     let service = Arc::new(Service {
         config,
         keeper,
         writes,
+        memory,
     });
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -142,11 +150,13 @@ async fn respond(
     // The work ends before the connection does, so a blocked worker still gets an answer.
     let limit = started + REQUEST_LIMIT - SEND_TIME;
     let deadline = limit.into_std();
-    let writes = (!matches!(action, Action::State)).then(|| service.writes.clone());
+    let reads = matches!(action, Action::State | Action::History);
+    let writes = (!reads).then(|| service.writes.clone());
     let work = move || {
         store::handle(
             &service.config,
             &service.keeper,
+            &service.memory,
             deadline,
             &login,
             action,
@@ -213,10 +223,13 @@ fn admit(
         "/next/api/answer" => Action::Answer,
         "/next/api/order" => Action::Order,
         "/next/api/undo" => Action::Undo,
+        "/next/api/later" => Action::Later,
+        "/next/api/more" => Action::More,
+        "/next/api/history" => Action::History,
         _ => return Err((404, "unknown path")),
     };
     let expected = match action {
-        Action::State => Method::GET,
+        Action::State | Action::History => Method::GET,
         _ => Method::POST,
     };
     if *method != expected {

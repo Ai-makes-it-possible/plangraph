@@ -5,10 +5,14 @@
 mod commands;
 #[path = "owner_web/doors.rs"]
 mod doors;
+#[path = "owner_web/history.rs"]
+mod history;
 #[path = "owner_web/keeper.rs"]
 mod keeper;
 #[path = "../../test_support/keeper_postgres.rs"]
 mod keeper_postgres;
+#[path = "owner_web/notes.rs"]
+mod notes;
 #[path = "owner_web/repeats.rs"]
 mod repeats;
 #[path = "owner_web/replies.rs"]
@@ -21,6 +25,8 @@ mod shown;
 mod stub;
 #[path = "owner_web/support.rs"]
 mod support;
+#[path = "owner_web/taken.rs"]
+mod taken;
 #[cfg(test)]
 #[path = "../../test_support/python.rs"]
 mod test_python;

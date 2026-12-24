@@ -88,7 +88,13 @@ fn writes_need_the_owner_through_the_proxy() {
             assert_ne!(body["saved"], true, "{name}");
         }
     }
-    for path in ["/next/api/answer", "/next/api/order", "/next/api/undo"] {
+    for path in [
+        "/next/api/answer",
+        "/next/api/order",
+        "/next/api/undo",
+        "/next/api/later",
+        "/next/api/more",
+    ] {
         let mut get = save();
         get.method = "GET".into();
         get.path = path.into();

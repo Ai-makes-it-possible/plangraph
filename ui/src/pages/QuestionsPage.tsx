@@ -2,12 +2,13 @@ import { ChevronDown, ChevronRight } from "lucide-react"
 import { useEffect, useState, type Dispatch, type RefObject, type SetStateAction } from "react"
 import { Button } from "@/components/ui/button"
 import { projectName, type GroupsFile } from "@/data/groups"
-import { chosenWords, savedKeys } from "@/data/owner"
+import { chosenWords, reminding, savedKeys } from "@/data/owner"
 import type { Owner } from "@/data/useOwner"
-import { changeNote, cut, plural, UNREADABLE } from "@/lib/format"
+import { changeNote, cut, plural, stamp, UNREADABLE } from "@/lib/format"
 import { hrefOf } from "@/lib/route"
+import { wayLine } from "@/model/answerWay"
 import { isClosed, isTask } from "@/model/counts"
-import { checked, projectOf, sections, unanswered, type Question } from "@/model/questions"
+import { checked, projectOf, reminders, sections, unanswered, type Question } from "@/model/questions"
 import { Parts } from "./Parts"
 import { ProjectFilter } from "./ProjectFilter"
 import { ProjectMark, useColour } from "./ProjectMark"
@@ -49,14 +50,24 @@ interface Props {
 }
 
 export function QuestionsPage({ questions, groups, owner, now, cameFrom, view: [view, setView] }: Props) {
-  const all = sections(questions, owner.state ? savedKeys(owner.state) : undefined)
-  const listed = [...[...all.waiting, ...all.unguided, ...all.answered, ...all.later].map((q) => q.item.project), ...all.gone.map(projectIn)]
+  const days = reminders(owner.state ? reminding(owner.state) : undefined, now)
+  const all = sections(questions, owner.state ? savedKeys(owner.state) : undefined, days)
+  const listed = [...[...all.waiting, ...all.unguided, ...all.answered, ...all.later, ...all.reminded].map((q) => q.item.project), ...all.gone.map(projectIn)]
   const counts = new Map(listed.map((name) => [name, all.waiting.filter((q) => q.item.project === name && shows(view.show, q)).length]))
   const project = view.project !== null && counts.has(view.project) ? view.project : null
   const of = (name: string) => project === null || project === name
   const narrowed = (found: Question[]) => found.filter((q) => of(q.item.project) && shows(view.show, q))
   const inProject = all.waiting.filter((q) => of(q.item.project))
   const [waiting, unguided, answered, later] = [narrowed(all.waiting), narrowed(all.unguided), narrowed(all.answered), narrowed(all.later)]
+  const reminded = narrowed(all.reminded)
+  /** That more information was asked for, while the question is open. */
+  const askedFor = ({ item }: Question) => {
+    const asked = owner.state?.asked?.get(item.key)
+    if (asked?.unreadable) return "You asked for more information; this page cannot read it."
+    const request = asked?.request
+    if (!request) return undefined
+    return request.itemChanged === false ? `You asked for more information on ${stamp(request.at)}` : "The text was changed since"
+  }
   const bare = all.unguided.length
   // What the plan no longer holds cannot be told to be a question or a task.
   const gone = view.show === "all" ? all.gone.filter((key) => of(projectIn(key))) : []
@@ -71,7 +82,7 @@ export function QuestionsPage({ questions, groups, owner, now, cameFrom, view: [
         const answer = owner.state?.answers.get(question.item.key)
         const settled = isClosed(question.item) || owner.state?.unreadable.has(question.item.key) || answer?.itemChanged === false
         const otherwise = settled ? null : unanswered(question, answer ? null : owner.readAt)
-        return <Row key={question.item.key} question={question} groups={groups} now={now} otherwise={otherwise?.short} line={line?.(question)} />
+        return <Row key={question.item.key} question={question} groups={groups} now={now} otherwise={otherwise?.short} line={line ? line(question) : askedFor(question)} />
       })}
       {more}
     </ul>
@@ -119,7 +130,7 @@ export function QuestionsPage({ questions, groups, owner, now, cameFrom, view: [
               const answer = owner.state!.answers.get(q.item.key)
               const note = answer ? changeNote(answer.itemChanged) : UNREADABLE
               if (!answer || note) return <span className="text-warn">{note}</span>
-              return answer.to && (answer.delivery === "confirmed" ? `Taken by ${answer.to}` : `Not read by ${answer.to} yet`)
+              return wayLine(answer)
             },
             gone.map((key) => {
               const answer = owner.state!.answers.get(key)
@@ -128,6 +139,9 @@ export function QuestionsPage({ questions, groups, owner, now, cameFrom, view: [
           )}
         </section>
       )}
+      <Folded name="Later" found={reminded} cameFrom={cameFrom}>
+        {list("Later", reminded, (q) => `Remind me on ${days.get(q.item.key)}`)}
+      </Folded>
       <Folded name="Tasks without a guide yet" found={unguided} cameFrom={cameFrom}>
         {list("Tasks without a guide yet", unguided)}
       </Folded>

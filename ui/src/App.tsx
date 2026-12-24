@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, ty
 import { noGroups, phaseKey, projectName, resolvePhase, type GroupsFile } from "@/data/groups"
 import type { Failure, Loaded } from "@/data/load"
 import type { Item, PlanFile } from "@/data/plan"
-import { chosenWords, savedKeys } from "@/data/owner"
+import { chosenWords, reminding, savedKeys } from "@/data/owner"
 import { UNREADABLE } from "@/lib/format"
 import { useData, type Data } from "@/data/useData"
 import { useNewerQuestions } from "@/data/useNewerQuestions"
@@ -14,7 +14,7 @@ import { projectColours } from "@/model/colours"
 import { indexItems } from "@/model/details"
 import { jumpTo } from "@/model/jump"
 import { projectOrder } from "@/model/order"
-import { describeQuestion, questionsOf, sections, type Question } from "@/model/questions"
+import { describeQuestion, questionsOf, reminders, sections, type Question } from "@/model/questions"
 import { ofProject, OTHER, OTHER_NAME, phaseLabel, phaseTitle, placeOf, plainTitle } from "@/model/tree"
 import { NowPage } from "@/pages/NowPage"
 import { ALL_PAST, HistoryPage, type PastView } from "@/pages/HistoryPage"
@@ -116,7 +116,7 @@ export function App() {
   )
   const answers = useAnswers(owner, learn)
   // Until the saved answers have been read once, the number would count answered questions too.
-  const waiting = questions && owner.state?.canWrite ? sections(questions, saved).waiting.length : null
+  const waiting = questions && owner.state?.canWrite ? sections(questions, saved, reminders(reminding(owner.state), now)).waiting.length : null
   /** The question that was open last, while the pages of the questions are. */
   const cameFrom = useRef<string | null>(null)
   useEffect(() => {
