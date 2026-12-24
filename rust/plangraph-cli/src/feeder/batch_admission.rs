@@ -104,10 +104,13 @@ fn check_prerequisites(snapshot: &Value, keys: &BTreeSet<String>) -> Result<(), 
 }
 
 /// Read authoritative roster members, then use feeder scope matching on eligible Keeper rows.
+/// `only_started` is a card of a feeder tick that took started items only: an item that tick held
+/// back is not one the batch left out.
 fn related_ready(
     keeper: &impl Transport,
     repo: &Path,
     keys: &BTreeSet<String>,
+    only_started: bool,
 ) -> Result<bool, String> {
     let project = keys
         .first()
@@ -146,7 +149,10 @@ fn related_ready(
         selection::decode_task(row)?;
     }
     for item in selection::eligible(&ready, &[]).expect("validated ready response") {
-        if !keys.contains(item.key.as_str()) && selection::related(&scope(item)?, &batch) {
+        if !keys.contains(item.key.as_str())
+            && (!only_started || selection::started(&item))
+            && selection::related(&scope(item)?, &batch)
+        {
             return Ok(true);
         }
     }
@@ -172,7 +178,8 @@ pub fn run(env: &Env, args: &[String]) -> i32 {
         }
         let card: Value = serde_json::from_slice(&input).map_err(|_| "invalid batch card JSON")?;
         check(&card, |keys| {
-            related_ready(&Keeper { env }, repo, keys)
+            let only_started = card["only_started_items"] == true;
+            related_ready(&Keeper { env }, repo, keys, only_started)
                 .map_err(|error| format!("batch_size: cannot verify related ready items: {error}"))
         })?;
         check_prerequisites(
@@ -248,12 +255,23 @@ mod tests {
         ] {
             let keeper = KeeperFixture(json!({"items":[row]}));
             assert_eq!(
-                check(&card, |keys| related_ready(&keeper, repo.path(), keys)),
+                check(&card, |keys| related_ready(
+                    &keeper,
+                    repo.path(),
+                    keys,
+                    false
+                )),
                 Err("batch_size: 1 items, 5 to 20 required".into())
             );
         }
         let keeper = KeeperFixture(json!({"items":[]}));
-        assert!(check(&card, |keys| related_ready(&keeper, repo.path(), keys)).is_ok());
+        assert!(check(&card, |keys| related_ready(
+            &keeper,
+            repo.path(),
+            keys,
+            false
+        ))
+        .is_ok());
     }
 
     #[test]
@@ -263,7 +281,7 @@ mod tests {
             {"key":"demo:BATCH-1","merged_on_default":true}
         ]}));
         let keys = BTreeSet::from(["demo:BATCH-0".to_owned()]);
-        assert!(!related_ready(&keeper, repo.path(), &keys).unwrap());
+        assert!(!related_ready(&keeper, repo.path(), &keys, false).unwrap());
     }
 }
 

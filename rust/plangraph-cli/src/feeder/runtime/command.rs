@@ -69,9 +69,10 @@ pub fn run_mechanical_tick(home: &Path, env: &Env, args: &[String]) -> i32 {
     command(home, env, args, false)
 }
 
-/// Read what permits this computer to start: the repository policy names it as the live host and
-/// its own setting allows it. A real tick without both runs dry and is recorded; the kill switch
-/// is stronger than both. Returns why the tick was held.
+/// Read what permits this computer to start: the repository policy names it as the live host, its
+/// own setting allows it and the decision that setting names grants it. A real tick without all
+/// three runs dry and is recorded; the kill switch is stronger than all of them. Returns why the
+/// tick was held.
 fn hold_unpermitted(home: &Path, env: &Env, o: &mut Options) -> Option<String> {
     let setting = live::Setting::read(home);
     let held_by = if o.dry {
@@ -83,8 +84,12 @@ fn hold_unpermitted(home: &Path, env: &Env, o: &mut Options) -> Option<String> {
     } else if o.policy_by_hand {
         Some("policy_given_by_hand".into())
     } else {
-        live::host_hold(&o.policy, home, sources::host_override(env))
-            .or_else(|| setting.as_ref().err().map(|reason| (*reason).into()))
+        live::this_computer(&o.policy, home, sources::host_override(env))
+            .and_then(|(computer, names)| {
+                let setting = setting.as_ref().map_err(|reason| (*reason).to_string())?;
+                grant::check(env, home, &o.repo, setting.decision(), &computer, &names)
+            })
+            .err()
     };
     if held_by.is_some() {
         o.dry = true;
@@ -108,6 +113,11 @@ fn command(home: &Path, env: &Env, args: &[String], public: bool) -> i32 {
                     2
                 }
             };
+        }
+    }
+    if let [verb, id] = args {
+        if verb == grant::VERB {
+            return grant::print_row(env, id);
         }
     }
     let start = Instant::now();

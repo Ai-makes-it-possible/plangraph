@@ -1,0 +1,1 @@
+The feeder starts a writer live only when the decision row its setting names grants this computer and the installed release with `Feeder-Live: <host id> <full commit id>`, keeps the smaller of the local and policy writer limits and the token budget of all projects up to the spawn, and no longer treats open approvals as decided or note text as started work.

@@ -557,7 +557,7 @@ The initial Keeper ready request uses the configured [tick work budget](feeder-d
 ## Live starts
 
 The shipped unit is dry. Live starts need a separate change of the unit's command, which drops
-`--dry-run`, and the setting below; `feeder.off` is stronger than both.
+`--dry-run`, the setting below and the decision it names; `feeder.off` is stronger than all three.
 
 Only one computer may start writers. `live_host` in `deploy/feeder/policy.toml` names it: exactly
 one name, compared with the canonical name of this computer (`PLANGRAPH_HOST_NAME`, else `self` of
@@ -571,7 +571,7 @@ On that computer, `~/.config/plangraph/feeder-live.toml` permits the starts:
 
 ```toml
 live = true
-decision = "D-<number>"        # the decision row that permits the first real start
+decision = "D-<number>"        # the decision whose row permits live starts here
 starts_per_hour = 2
 writers = 2                    # at the same time, parked writers included
 projects = ["plangraph"]
@@ -579,38 +579,84 @@ projects = ["plangraph"]
 
 The file is off by default. A missing, unreadable or invalid file, `live = false` or a missing
 decision number keep the tick dry, and so does a tick without `--live-facts`; the row says why in
-`live.held_by`. The kill switch `feeder.off` is stronger than the file. The switch, `live_host` and
-the file are read again before every claim, and once more right before the spawner process runs,
-after the Keeper's dispatch grant. That last check also counts, against `writers`, the writers of
-this computer that started since the tick began, from the spawner's records of this computer and
-from the launcher's session records; when the spawner's records cannot be read, the start is
-stopped (`writers_unreadable`). A start stopped there gives its claims and its reserved start back.
+`live.held_by`. The kill switch `feeder.off` is stronger than the file.
+
+### The decision that permits it
+
+The number in the file permits nothing by itself. Every live tick fetches the origin main of the
+decision log that `PLANGRAPH_BASE_DECISIONS_FILE` names (the log the spawner reads its waivers
+from) and reads that one row with the Keeper's decision reader. The decision cell of the row must
+hold exactly one token of this form, with single spaces and the full 40 digit commit id:
+
+```text
+Feeder-Live: <host id> <full commit id>
+```
+
+The host must be this computer, which is the one `live_host` names. The installed release (the
+release receipt whose binaries are the installed ones) must be that commit or a later one, and
+must be on `origin/main` of the checkout. Otherwise the tick stays dry and `live.held_by` says
+which part is missing: `decision_log_unconfigured`, `decision_unreadable`, `decision_missing`,
+`decision_ambiguous`, `decision_withdrawn` (a later row retires it, or its cell opens with
+`withdrawn`, `superseded`, `replaced` or `corrected`), `decision_grants_no_start`,
+`decision_grants_more_than_once`, `decision_names_another_host`, `installed_release_unknown`,
+`granted_commit_not_in_release` or `installed_release_not_on_main`.
+
+### Right before each start
+
+The switch, `live_host` and the file are read again before every claim, and once more right before
+the spawner process runs, after the Keeper's dispatch grant. A start stopped there gives its claims
+back, and the hour and the token budget do not count it (a `withdrawn` row in the start record).
+
+* Writer places. The limit is the smaller one of `writers` and the policy cap of this computer
+  (`[max_writers]`, lowered by the measured capacity). `writers` counts parked writers; the policy
+  cap counts those that hold a place. The last check counts both again from the spawner's records
+  of this computer and the launcher's session records, under the spawner's
+  `native-writer-admission.lock`; while another start holds that lock the feeder does not start
+  (`writer_admission_busy`). A run record or session record that cannot be read, a session roster
+  that is needed and not answered, or a run of unknown state counts as a full computer
+  (`writers_unreadable`); such a record also stops a tick before it claims.
+* The lock is given back before the spawner runs, because the spawner takes it itself. A writer
+  that registers in the seconds between the count and the spawner's own admission is not seen: the
+  spawner counts native writers against the host profile, not against the feeder's cap, and a hand
+  launch takes no lock.
+* All reads of this check end with the tick's launch cutoff, so the time to give claims back
+  stays.
 
 Every start is written to `feeder/starts.jsonl` before the spawner is asked: items, computer,
 reason, decision, status file, estimated tokens and the CPU, memory and disk that were read. A
-second row holds the spawner's answer. A record that cannot be read stops all starts. A start that
-cannot be written is not launched and counts as a failed start of its items; an answer that cannot
-be written appears in the tick row as `start_record_error`. A dry or readback decision on a
-computer with a usable setting refuses once `starts_per_hour` is used up, and proposes no more
-batches than the hour still allows.
+second row holds the spawner's answer. The record keeps 5000 rows; the status files of older
+starts stay in `feeder/permitted-starts.txt`, so oversight still knows their writers as permitted.
+A start that cannot be written is not launched and counts as a failed start of its items; an answer
+that cannot be written appears in the tick row as `start_record_error`. A record that cannot be
+read refuses with `start_record_unreadable`, as an error, in live, dry and readback ticks. A dry or
+readback decision on a computer with a usable setting refuses once `starts_per_hour` is used up,
+proposes no more batches than the hour still allows and names the batch it held back in
+`first_refused`. A tick that started a batch and then failed carries `partial_error`, and the
+shadow history records it as unavailable.
 
 ## What is taken first
 
-Among the items of one project a started item goes before a new one. An item is started when it
-has a landed part, a pull request, a branch named for exactly that item (`lane/<id>` or
-`lane/feeder-<id>`, locally or on `origin`), or a note `Missing (...)`. Then pull request
-work, CI fixes and other work follow, by priority; among equal priorities `category: speed` goes
-first. With `open_pr_bound` set, more open pull requests than the bound, or a count that cannot be
-read, leave only started items. The count has ten seconds, so a stalled `gh` leaves the tick the
-time to take them.
+Among the items of one project a started item goes before a new one. An item is started when the
+Keeper's structured fields show work: landed commits, a pull request, or a branch named for
+exactly that item (`lane/<id>` or `lane/feeder-<id>`, locally or on `origin`). The text of a note
+does not count. Then pull request work, CI fixes and other work follow, by priority; among equal
+priorities `category: speed` goes first. With `open_pr_bound` set, more open pull requests than the
+bound, or a count that cannot be read, leave only started items; a list of 1000 or more is no
+count. The count has ten seconds, so a stalled `gh` leaves the tick the time to take them. A card
+of such a tick carries `only_started_items`, so the batch admission of its spawn does not refuse a
+short batch for an item the tick held back.
 
 Never taken: items of `basic-analysis`, items of the owner or the operator, questions and
 decisions, items without a specification, and items of review tier high whose specification has
-an open question (a section headed `Open questions`, `Open points` or `Questions`).
+an open question: a section headed `Open questions`, `Open points` or `Questions`, its
+subsections included, that says something other than none, or an entry under
+`spec_facts.open_approvals` of its card.
 
 `token_budget_per_hour` in the policy refuses a start once the tokens of the attempts that ended
 in the last hour, plus the estimates of the last hour's starts that have not reported their own,
-reach that number. It is unset until a person sets it.
+reach that number. The total is read again right before each start. It needs a login that sees the
+attempts of all projects (`whoami` shows an empty `projects` list); otherwise the total is unknown
+and nothing starts (`token_total_unknown`). The budget is unset until a person sets it.
 
 ## Windows task samples
 

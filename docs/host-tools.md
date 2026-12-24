@@ -572,7 +572,8 @@ continue to check the local timer and hold state.
 `plangraph oversight run --check feeder.shadow` also reads the start record
 `feeder/starts.jsonl`. A live feeder writer whose status file is on no start row
 is an urgent finding. A `pg-feeder.timer` active for ten minutes without a shadow
-record in the last ten is a warning. An unreadable start record or timer state
+record in the last ten is a warning. A shadow history that cannot be read does
+not show that the unit writes none. An unreadable start record or timer state
 makes the pass incomplete.
 
 On the keeper host, `plangraph oversight run --due` evaluates local spawner run

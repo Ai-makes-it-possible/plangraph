@@ -1,7 +1,8 @@
-//! One read of the Keeper's ended attempts for feeder admission.
+//! The Keeper's ended attempts for feeder admission, and whether this login sees all of them.
 use super::{deadline::DEADLINE, same_host, selection::family, Policy, Transport};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Instant;
 
 #[derive(Clone, Debug, Default)]
 pub struct Fleet {
@@ -12,6 +13,8 @@ pub struct Fleet {
     pub barren_families: BTreeMap<String, usize>,
     /// Tokens of the attempts that ended within the last hour.
     pub tokens_last_hour: u64,
+    /// Why that sum is not the total of all projects; only read under a token budget.
+    pub total_unknown: Option<String>,
     /// Run ids of ended attempts that report their tokens; their start estimate no longer counts.
     pub reported_runs: BTreeSet<String>,
 }
@@ -24,19 +27,49 @@ fn unavailable(error: String) -> Fleet {
     }
 }
 
+/// One Keeper read under `end`, or else under the tick's own cutoff.
+fn ask(keeper: &dyn Transport, verb: &str, end: Option<Instant>) -> Result<Value, String> {
+    match end {
+        Some(end) => keeper.call_before(verb, None, Some(end)),
+        None => keeper.call(verb, None),
+    }
+}
+
+/// The Keeper answers a login that is held to some projects with their attempts only; only a
+/// login without such a list sees what every project used.
+fn total_unknown(keeper: &dyn Transport, end: Option<Instant>) -> Result<Option<String>, String> {
+    match ask(keeper, "whoami?fmt=json", end) {
+        Ok(principal) => Ok(
+            (!principal["projects"].as_array().is_some_and(Vec::is_empty))
+                .then(|| "this login does not see the attempts of all projects".into()),
+        ),
+        Err(error) if error == DEADLINE => Err(error),
+        Err(error) => Ok(Some(error)),
+    }
+}
+
 /// Let the tick report its deadline while retaining other failures as unavailable history.
+/// `budgeted` asks also whether the token sum is the total.
 pub(super) fn read(
     keeper: &dyn Transport,
     host: &str,
     policy: &Policy,
     now: i64,
+    end: Option<Instant>,
+    budgeted: bool,
 ) -> Result<Fleet, String> {
+    let unknown = match budgeted {
+        true => total_unknown(keeper, end)?,
+        false => None,
+    };
     // The Keeper selects by start time, so the window reaches past the longest running attempt.
-    match keeper.call("attempts?fmt=json&since=7d", None) {
-        Ok(rows) => Ok(reduce(&rows, host, policy, now)),
-        Err(error) if error == DEADLINE => Err(error),
-        Err(error) => Ok(unavailable(error)),
-    }
+    let mut fleet = match ask(keeper, "attempts?fmt=json&since=7d", end) {
+        Ok(rows) => reduce(&rows, host, policy, now),
+        Err(error) if error == DEADLINE => return Err(error),
+        Err(error) => unavailable(error),
+    };
+    fleet.total_unknown = unknown;
+    Ok(fleet)
 }
 
 /// Keep local health history and per-family failure counts across writer hosts.
@@ -99,6 +132,7 @@ fn reduce(rows: &Value, host: &str, policy: &Policy, now: i64) -> Fleet {
         known: true,
         error: None,
         tokens_last_hour,
+        total_unknown: None,
         reported_runs,
         host_ok_24h: local.clone().filter(|row| row.2 == "ok").count(),
         host_recent: local
@@ -254,7 +288,7 @@ mod tests {
             }
         }
         let p = policy();
-        let fleet = read(&Offline, HOST, &p, 1000).unwrap();
+        let fleet = read(&Offline, HOST, &p, 1000, None, false).unwrap();
         assert_eq!(refusals(&facts(fleet), &p, None), ["attempts_unavailable"]);
     }
     /// A host with no recent success waits for its first writer before admitting another.

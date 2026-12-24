@@ -3,30 +3,27 @@
 //! `~/.config/plangraph/feeder-live.toml`, and a missing or unusable one is off.
 //! The kill switch `feeder.off` is read before both and wins over them.
 
-use super::adapters::{output_within, spawner_listing};
 use super::capacity::Cpu;
-use super::{canonical_host, lanes, same_host, sources, Env, HostFacts, Policy, Run, Task};
+use super::deadline::{deadlines, source_deadline, Deadlines};
+use super::start_record::{append, outstanding_tokens, records, starts_last_hour};
+use super::{
+    attempts, canonical_host, places, same_host, Env, HostFacts, Policy, Run, Task, Transport,
+};
 use pg_worker_core::host_launch::feeder_off;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 const SETTING: &str = ".config/plangraph/feeder-live.toml";
-const RECORD: &str = "starts.jsonl";
-const ROW_CAP: usize = 5000;
-const HOUR: i64 = 3600;
-/// The spawner's records of this host are read once more before each start.
-const LISTING_CAP: Duration = Duration::from_secs(20);
 
 /// What a person allows on this computer.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Setting {
     live: bool,
-    /// The decision row that permits the first real start of this computer.
+    /// The decision whose row permits real starts of this computer.
     decision: Option<String>,
     starts_per_hour: usize,
     /// Writers at the same time, parked ones included.
@@ -55,6 +52,11 @@ impl Setting {
             return Err("no_decision");
         }
         Ok(setting)
+    }
+
+    /// The id of the decision this setting names.
+    pub(super) fn decision(&self) -> &str {
+        self.decision.as_deref().unwrap_or_default()
     }
 
     /// The starts of the last hour and how many an hour may hold.
@@ -106,82 +108,49 @@ pub(super) fn hourly_hold((used, limit): (usize, usize)) -> Option<(String, bool
     (used >= limit).then(|| (format!("starts_per_hour:{used}/{limit}"), false))
 }
 
-/// Why this computer is not the one that may start writers. `live_host` of the repository policy
-/// names exactly one; `name` is this computer's own name, else the host registry's.
-pub(super) fn host_hold(policy: &Path, home: &Path, name: Option<&str>) -> Option<String> {
-    let mut policy = match super::runtime::load_policy(policy) {
-        Ok(policy) => policy,
-        Err(error) => return Some(error.replace(' ', "_")),
-    };
+/// This computer's one name and the policy's host names, when it is the computer that may start
+/// writers: `live_host` of the repository policy names exactly one. `name` is this computer's own
+/// name, else the host registry's.
+pub(super) fn this_computer(
+    policy: &Path,
+    home: &Path,
+    name: Option<&str>,
+) -> Result<(String, Policy), String> {
+    let mut policy =
+        super::runtime::load_policy(policy).map_err(|error| error.replace(' ', "_"))?;
     let live_host = policy.live_host.take().unwrap_or_default();
     let live_host = live_host.trim();
     if live_host.is_empty() {
-        return Some("no_live_host".into());
+        return Err("no_live_host".into());
     }
     let Ok(local) = super::sources::registry_policy(home, &mut policy) else {
-        return Some("host_registry_unreadable".into());
+        return Err("host_registry_unreadable".into());
     };
     let named = canonical_host(live_host, &policy);
     let here = name
         .or(local.as_deref())
         .map(|name| canonical_host(name, &policy));
-    (here != Some(named)).then(|| format!("not_the_live_host:{live_host}"))
+    if here.as_ref() != Some(&named) {
+        return Err(format!("not_the_live_host:{live_host}"));
+    }
+    Ok((named, policy))
 }
 
-/// The start record, oldest row first; `None` when it cannot be read as a whole.
-pub(crate) fn records(state: &Path) -> Option<Vec<Value>> {
-    let text = match std::fs::read_to_string(state.join(RECORD)) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Some(Vec::new()),
-        Err(_) => return None,
-    };
-    text.lines()
-        .map(|line| {
-            serde_json::from_str::<Value>(line)
-                .ok()
-                .filter(|row| row["at"].is_i64() && row["event"].is_string())
-        })
-        .collect()
-}
-
-/// The start rows of the hour before `now`.
-fn last_hour(rows: &[Value], now: i64) -> impl Iterator<Item = &Value> {
-    rows.iter()
-        .filter(|row| row["event"] == "start")
-        .filter(move |row| {
-            row["at"]
-                .as_i64()
-                .is_some_and(|at| now.saturating_sub(at) < HOUR)
-        })
-}
-
-/// Starts written down in the hour before `now`.
-pub(super) fn starts_last_hour(rows: &[Value], now: i64) -> usize {
-    last_hour(rows, now).count()
-}
-
-/// The estimated tokens of the last hour's starts whose run has not reported its own.
-pub(super) fn outstanding_tokens(rows: &[Value], now: i64, reported: &BTreeSet<String>) -> u64 {
-    let has_reported = |start: &Value| {
-        rows.iter()
-            .filter(|row| row["event"] == "result" && row["status_path"] == start["status_path"])
-            .filter_map(|row| row["run_id"].as_str())
-            .any(|run| reported.contains(run))
-    };
-    last_hour(rows, now)
-        .filter(|start| !has_reported(start))
-        .filter_map(|row| row["estimate_tokens"].as_u64())
-        .fold(0, u64::saturating_add)
-}
-
-/// Add one row. The caller holds the feeder's tick lock.
-fn append(state: &Path, row: Value) -> Result<(), String> {
-    let mut rows = records(state).ok_or("start_record_unreadable")?;
-    rows.push(row);
-    rows.drain(..rows.len().saturating_sub(ROW_CAP));
-    let text: String = rows.iter().map(|row| format!("{row}\n")).collect();
-    crate::atomic::write(&state.join(RECORD), text.as_bytes())
-        .map_err(|_| "start_record_unwritable".into())
+/// What of this computer's own records cannot be read; a dry tick reports it as a live one does.
+pub(super) fn unreadable(
+    env: &Env,
+    home: &Path,
+    state: &Path,
+    with_setting: bool,
+    budgeted: bool,
+) -> Option<&'static str> {
+    if (with_setting || budgeted) && records(state).is_none() {
+        Some("start_record_unreadable")
+    } else if with_setting && places::records_unreadable(env, home) {
+        Some("writers_unreadable")
+    } else {
+        None
+    }
 }
 
 /// What every tick of the public command reports: why it may not start, and the limits.
@@ -218,42 +187,67 @@ pub(super) struct Gate {
     pub(super) listed: RefCell<BTreeSet<String>>,
     /// Writers of this computer in that inventory, parked ones included, and those started since.
     pub(super) writers: Cell<usize>,
+    /// Those of them that hold their place, which the policy cap counts.
+    pub(super) occupying: Cell<usize>,
+    /// The writer cap the tick was admitted under.
+    pub(super) cap: usize,
+    pub(super) token_budget: Option<u64>,
     /// The hold that stopped the last start right before the spawner process.
     pub(super) stopped: RefCell<Option<(String, bool)>>,
 }
 
 impl Gate {
-    /// Writers of this computer that were started after the tick's inventory: its launcher
-    /// sessions, then the spawner's records, which hold a launch before its session is published.
-    fn new_writers(&self) -> Result<usize, String> {
+    /// Why the writers of this computer, read now, leave no place for one more.
+    fn places_taken(&self) -> Option<(String, bool)> {
         let listed = self.listed.borrow();
-        let here = |host: &str| same_host(host, &self.computer, &self.names);
-        let roster = || lanes::claude_roster(&self.env).ok().flatten();
-        let mut new: BTreeSet<String> = lanes::live_lane_runs(&lanes::Evidence {
-            sessions: &lanes::sessions_dir(&self.home, &self.env),
-            jobs: &lanes::jobs_dir(&self.home, &self.env),
-            now: std::time::SystemTime::now(),
-            listed: &listed,
-            roster: &roster,
-            pid_alive: &lanes::pid_alive,
-            state_fresh: lanes::STATE_FRESH,
-        })
-        .iter()
-        .filter(|row| row["host"].as_str().is_some_and(here))
-        .filter_map(|row| row["run_id"].as_str().map(str::to_owned))
-        .collect();
-        let mut listing = spawner_listing(&self.env, &self.repo);
-        listing.arg("--local");
-        let runs = sources::read_runs(&output_within(listing, LISTING_CAP)?)?;
-        // The spawner's row decides for a run it lists: an ended one's open session holds no place.
-        new.retain(|id| runs.iter().all(|run| run.run_id != *id));
-        new.extend(
-            runs.into_iter()
-                .filter(|run| run.writer() && !listed.contains(&run.run_id))
-                .filter(|run| run.host.is_empty() || here(&run.host))
-                .map(|run| run.run_id),
+        let Ok(now) = places::writers(
+            &listed,
+            &self.env,
+            &self.home,
+            &self.repo,
+            &self.computer,
+            &self.names,
+        ) else {
+            return Some(("writers_unreadable".into(), true));
+        };
+        let new = now.listed.iter().filter(|(id, _)| !listed.contains(*id));
+        let (new_all, new_occupying) = new.fold((0, 0), |(all, occupying), (_, parked)| {
+            (all + 1, occupying + usize::from(!parked))
+        });
+        let occupying_now = now.listed.values().filter(|parked| !**parked).count();
+        let all = (self.writers.get() + new_all).max(now.listed.len());
+        let occupying = (self.occupying.get() + new_occupying).max(occupying_now);
+        (all >= self.setting.writers || occupying >= self.cap)
+            .then(|| ("max_writers".into(), false))
+    }
+
+    /// Why the hour's tokens, read again now, leave no start. The record already holds the
+    /// estimate of the start being made, which does not count against itself.
+    fn tokens_spent(&self, keeper: &dyn Transport) -> Option<(String, bool)> {
+        let budget = self.token_budget?;
+        let now = (self.now)();
+        let fleet = attempts::read(
+            keeper,
+            &self.computer,
+            &self.names,
+            now,
+            source_deadline(),
+            true,
         );
-        Ok(new.len())
+        let fleet = match fleet {
+            Ok(fleet) => fleet,
+            Err(error) => return Some((error, true)),
+        };
+        if let Some(reason) = fleet.total_unknown.or(fleet.error) {
+            return Some((format!("token_total_unknown: {reason}"), true));
+        }
+        let Some(rows) = records(&self.state) else {
+            return Some(("start_record_unreadable".into(), true));
+        };
+        let used = outstanding_tokens(&rows, now, &fleet.reported_runs)
+            .saturating_sub(self.estimate_tokens)
+            .saturating_add(fleet.tokens_last_hour);
+        (used >= budget).then(|| (format!("token_budget:{used}/{budget}"), false))
     }
 
     /// The switch, the live host and the setting, as they are now.
@@ -261,7 +255,7 @@ impl Gate {
         if feeder_off(&self.home) {
             return Some(("kill_switch".into(), false));
         }
-        if let Some(held) = host_hold(&self.policy, &self.home, Some(&self.computer)) {
+        if let Err(held) = this_computer(&self.policy, &self.home, Some(&self.computer)) {
             return Some((held, false));
         }
         match Setting::read(&self.home) {
@@ -272,15 +266,25 @@ impl Gate {
     }
 
     /// Why a claimed start may no longer happen, read right before the spawner process runs: a
-    /// hold, or a writer place that was taken since the tick began. The cause stays in `stopped`.
-    pub(super) fn stop_before_spawn(&self) -> Option<String> {
-        let new = self.new_writers();
-        // The switches are read last: the listings above can take seconds.
-        let cause = self.switched_off().or_else(|| match new {
-            Ok(new) => (self.writers.get().saturating_add(new) >= self.setting.writers)
-                .then(|| ("max_writers".into(), false)),
-            Err(_) => Some(("writers_unreadable".into(), true)),
+    /// hold, a writer place or a token total that was taken since the tick began. The cause stays
+    /// in `stopped`.
+    pub(super) fn stop_before_spawn(&self, keeper: &dyn Transport) -> Option<String> {
+        // Every read ends with the launch window, so the claims can still be given back.
+        let _bounded = deadlines().map(|d| {
+            Deadlines {
+                hard: d.launch,
+                ..d
+            }
+            .install()
         });
+        let lock = places::admission_lock(&self.env, &self.home);
+        let full = match &lock {
+            Some(_) => self.places_taken(),
+            None => Some(("writer_admission_busy".into(), false)),
+        };
+        let spent = self.tokens_spent(keeper);
+        // The switches are read last: the listings above can take seconds.
+        let cause = self.switched_off().or(full).or(spent);
         let reason = cause.as_ref().map(|(reason, _)| reason.clone());
         self.stopped.replace(cause);
         reason
@@ -290,6 +294,9 @@ impl Gate {
     pub(super) fn hold(&self) -> Option<(String, bool)> {
         if let Some(held) = self.switched_off() {
             return Some(held);
+        }
+        if places::records_unreadable(&self.env, &self.home) {
+            return Some(("writers_unreadable".into(), true));
         }
         let Some(rows) = records(&self.state) else {
             return Some(("start_record_unreadable".into(), true));
@@ -322,6 +329,14 @@ impl Gate {
         append(&self.state, row).map_err(|error| (error, true))
     }
 
+    /// Take back the start with this status file: the spawner never ran for it.
+    pub(super) fn record_withdrawn(&self, status: &str) {
+        let row = json!({"at":(self.now)(),"event":"withdrawn","status_path":status});
+        if let Err(error) = append(&self.state, row) {
+            eprintln!("cannot take back the feeder start: {error}");
+        }
+    }
+
     /// Write down what the spawner answered for the start with this status file; returns why the
     /// answer could not be written.
     pub(super) fn record_result(
@@ -333,6 +348,7 @@ impl Gate {
         match answer {
             Ok(run) => {
                 self.writers.set(self.writers.get().saturating_add(1));
+                self.occupying.set(self.occupying.get().saturating_add(1));
                 let id = run["run_id"].as_str().map(str::to_owned);
                 self.listed.borrow_mut().extend(id);
                 row["run_id"] = run["run_id"].clone();

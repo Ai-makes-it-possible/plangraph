@@ -37,18 +37,22 @@ pub(super) fn python(env: &Env, repo: &Path) -> Command {
         .unwrap_or("python3");
     let mut cmd = Command::new(executable);
     cmd.current_dir(repo).envs(env);
-    // Use the adapter revision from this checkout, not an unrelated editable
-    // installation. Preserve additional caller module paths after that source.
-    if repo.join("src/plangraph").is_dir() {
-        let mut paths = vec![repo.join("src")];
-        if let Some(extra) = env.get("PYTHONPATH") {
-            paths.extend(std::env::split_paths(extra));
-        }
-        let path =
-            std::env::join_paths(paths).unwrap_or_else(|_| repo.join("src").into_os_string());
+    if let Some(path) = module_path(env, repo) {
         cmd.env("PYTHONPATH", path);
     }
     cmd
+}
+/// The adapter revision of this checkout, not an unrelated editable installation, with the
+/// caller's own module paths after it; `None` for a checkout without the sources.
+pub(super) fn module_path(env: &Env, repo: &Path) -> Option<std::ffi::OsString> {
+    if !repo.join("src/plangraph").is_dir() {
+        return None;
+    }
+    let mut paths = vec![repo.join("src")];
+    if let Some(extra) = env.get("PYTHONPATH") {
+        paths.extend(std::env::split_paths(extra));
+    }
+    Some(std::env::join_paths(paths).unwrap_or_else(|_| repo.join("src").into_os_string()))
 }
 /// Construct the spawner's read-only run listing command.
 pub(super) fn spawner_listing(env: &Env, repo: &Path) -> Command {
@@ -561,6 +565,10 @@ impl<T: Transport> Launch for Adapters<'_, T> {
         if result.is_err() && !spawner_ran {
             if let Some(path) = card["writer_status_path"].as_str() {
                 let _ = fs::remove_file(path);
+                // No spawner ran: the hour and the token budget get the start back.
+                if let Some(gate) = &self.gate {
+                    gate.record_withdrawn(path);
+                }
             }
         }
         match result {
@@ -639,7 +647,11 @@ impl<T: Transport> Adapters<'_, T> {
         .args(["--wait", "0"]);
         pg_worker_core::priority::apply(&mut cmd, pg_worker_core::priority::Class::AGENT);
         // The dispatch grant above can take long: a hold set meanwhile still stops the start.
-        if let Some(reason) = self.gate.as_ref().and_then(live::Gate::stop_before_spawn) {
+        let stopped = self
+            .gate
+            .as_ref()
+            .and_then(|gate| gate.stop_before_spawn(&self.keeper));
+        if let Some(reason) = stopped {
             return Err(io::Error::other(receipts::NotSent(reason)));
         }
         let window = deadlines().map(|d| (d.launch, d.launch));

@@ -63,9 +63,12 @@ lapsing claims, quota runway, duplicate work, stale waits and changes on the sam
 11. **Feeder starts and shadow.** Only the computer that `live_host` in
     `deploy/feeder/policy.toml` names starts writers, and only while its
     `~/.config/plangraph/feeder-live.toml` names a decision row and `feeder.off` is absent;
-    every other tick is dry. Check that the row it names is the owner's lift of the D-7220
-    hold for that computer and its installed release; a setting whose row is missing or says
-    something else is a finding. The shipped unit runs `plangraph feed --once --dry-run
+    every other tick is dry. A rollout is authorized only with all three of these: the
+    owner's lift of the D-7220 hold; a separate scoped GO that names the host, the release
+    and the live step (spec `LE-FEEDER-AUTHORIZED-HOST-ROLL-OUT`); and a readback of the
+    installed release taken while `feeder.off` is still present. The row the setting names
+    carries `Feeder-Live: <host id> <full commit id>`; the feeder checks that token, not the
+    GO. A missing part is a finding. The shipped unit runs `plangraph feed --once --dry-run
     --record-shadow --live-facts`; only a separate change of the command on the named computer
     drops `--dry-run`. Verify each effective `pg-feeder.service` ExecStart, including drop-ins.
     Read `plangraph oversight run --check feeder.shadow` and `plangraph oversight inbox --hosts all`

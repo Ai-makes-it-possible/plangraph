@@ -49,7 +49,7 @@ fn a_hold_set_during_dispatch_stops_the_spawn() {
 }
 
 /// No spawner ran, both claims are gone and the reserved start went back.
-fn assert_stopped(feeder: &Feeder, row: &Value, reason: &str) {
+pub(super) fn assert_stopped(feeder: &Feeder, row: &Value, reason: &str) {
     assert_eq!(row["reason"], reason, "{row}");
     assert!(!feeder.at("spawns").exists(), "{reason}");
     assert!(!feeder.at("held-11").exists() && !feeder.at("held-22").exists());
@@ -263,6 +263,38 @@ fn a_dry_decision_proposes_no_more_than_the_hour_allows() {
         let row = tick_row(&output);
         assert_eq!(row["slots"], proposed, "{row}");
     }
+}
+
+/// A start already on record leaves room for one batch of the two eligible ones.
+#[test]
+fn a_dry_decision_counts_the_starts_on_record() {
+    let feeder = live_computer();
+    let policy = fs::read_to_string(feeder.at(POLICY)).unwrap();
+    feeder.write(
+        POLICY,
+        policy.replace("fixture-writer = 1", "fixture-writer = 2"),
+    );
+    feeder.write(
+        SETTING,
+        ON.replace("starts_per_hour = 4", "starts_per_hour = 2"),
+    );
+    let ended = chrono::Utc::now().to_rfc3339();
+    let ok = json!([{"role":"implement","host":"fixture-writer","exit_class":"ok",
+        "started_at":ended,"ended_at":ended}]);
+    feeder.write("attempts.json", ok.to_string());
+    let ready = json!({"items":[{"key":"plangraph:AAA-1","state":"open","priority":20},
+        {"key":"plangraph:BBB-1","state":"open","priority":10}]});
+    feeder.write("ready.json", ready.to_string());
+    let start = json!({"at":chrono::Utc::now().timestamp(),"event":"start"});
+    feeder.write(RECORD, format!("{start}\n"));
+    let output = feeder
+        .command()
+        .args(["feed", "--once", "--house-rules", "rules.md"])
+        .args(["--live-facts", "--readback"])
+        .output()
+        .unwrap();
+    let row = tick_row(&output);
+    assert_eq!(row["slots"], 1, "{row}");
 }
 
 /// A readback says what the live tick would: the hourly starts are used up.

@@ -5,24 +5,16 @@ use pg_worker_core::cleanup_policy::DEFAULT_PROJECTS;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
-/// A started item has a landed part, an open branch or pull request, or a `Missing (...)` note.
+/// A started item has landed commits, an open branch or a pull request, as the Keeper's
+/// structured fields say. The text of a note proves nothing.
 pub(in crate::feeder) fn started(item: &Task) -> bool {
-    let note = item
-        .fields
-        .get("note")
-        .and_then(Value::as_str)
-        .unwrap_or("");
     let work = |name: &str| {
         item.fields
             .get("context")
             .and_then(|context| context["work_exists"][name].as_array())
             .is_some_and(|rows| !rows.is_empty())
     };
-    note.contains("Merged part:")
-        || note.contains("Missing (")
-        || ["commits", "prs"].into_iter().any(work)
-        || named_lane(item)
-        || class(item) == 0
+    ["commits", "prs"].into_iter().any(work) || named_lane(item) || class(item) == 0
 }
 
 /// Whether an open branch is `lane/<id>` or `lane/feeder-<id>` of exactly this item, locally or
@@ -151,7 +143,7 @@ mod tests {
         let mut items: Vec<Task> = [
             json!({"key":"one:NEW-1"}),
             json!({"key":"two:NEW-1"}),
-            json!({"key":"one:LANDED-1","note":"Merged part: one PR #1 at abc"}),
+            json!({"key":"one:LANDED-1","context":{"work_exists":{"prs":[1]}}}),
             json!({"key":"one:BRANCH-1","context":{"work_exists":{"lanes":["lane/branch-1"]}}}),
             json!({"key":"two:PR-1","pr":7}),
         ]
@@ -239,4 +231,18 @@ fn speed_work_goes_before_other_work_of_the_same_priority() {
         .map(|item| item.key)
         .collect();
     assert_eq!(keys, ["one:HIGH-1", "one:FAST-1", "one:OLD-1"]);
+}
+
+/// A note that quotes a label is text, not landed work.
+#[cfg(test)]
+#[test]
+fn a_phrase_in_a_note_does_not_start_an_item() {
+    for note in ["Merged part: one PR #1 at abc", "Missing (the second half)"] {
+        let item = decode_task(&json!({"key":"one:AAA-1","note":note})).unwrap();
+        assert!(!started(&item), "{note}");
+    }
+    for work in [json!({"prs":[1]}), json!({"commits":["abc"]})] {
+        let item = json!({"key":"one:AAA-1","context":{"work_exists":work}});
+        assert!(started(&decode_task(&item).unwrap()), "{item}");
+    }
 }

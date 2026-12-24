@@ -2,6 +2,7 @@
 use super::{Context, Observation};
 use crate::deploy_manifest::Scope;
 use crate::feeder::shadow::{item_keys, Outcome, Shadow, WINDOW_SECONDS};
+use crate::feeder::start_record::{PERMITTED, RECORD};
 use crate::feeder::{host_id, KnownNames};
 use crate::oversight::finding::{Severity, Signal};
 use serde_json::{json, Value};
@@ -29,9 +30,15 @@ pub(in crate::oversight) fn known_absences(data: &Value) -> Vec<&'static str> {
     .collect()
 }
 
-/// The status files of the writers this computer was permitted to start.
+/// The status files of the writers this computer was permitted to start: the start record and
+/// the permissions kept from rows that aged out of it.
 fn permitted_starts(ctx: &Context<'_>) -> Result<BTreeSet<String>, String> {
-    let path = ctx.home.join(".local/state/plangraph/feeder/starts.jsonl");
+    let state = ctx.home.join(".local/state/plangraph/feeder");
+    let kept = ctx
+        .probe
+        .read_file(&state.join(PERMITTED))?
+        .unwrap_or_default();
+    let path = state.join(RECORD);
     let text = ctx.probe.read_file(&path)?.unwrap_or_default();
     let rows: Vec<Value> = String::from_utf8_lossy(&text)
         .lines()
@@ -41,7 +48,9 @@ fn permitted_starts(ctx: &Context<'_>) -> Result<BTreeSet<String>, String> {
     Ok(rows
         .iter()
         .filter(|row| row["event"] == "start")
-        .filter_map(|row| row["status_path"].as_str().map(str::to_owned))
+        .filter_map(|row| row["status_path"].as_str())
+        .chain(String::from_utf8_lossy(&kept).lines())
+        .map(str::to_owned)
         .collect())
 }
 
@@ -80,7 +89,10 @@ pub(super) fn read(probe: &dyn super::Probe, home: &Path) -> Result<Option<Vec<S
 
 /// Read shadow history and the native records used by the writer health checks.
 pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
-    let (samples, sample_error) = match read(ctx.probe, ctx.home) {
+    let history = read(ctx.probe, ctx.home);
+    // A history that cannot be read says nothing about how old its last record is.
+    let unread = history.is_err();
+    let (samples, sample_error) = match history {
         Ok(Some(rows)) => (rows, None),
         Ok(None) => (Vec::new(), Some("feeder shadow history missing".into())),
         Err(error) => (Vec::new(), Some(error)),
@@ -102,7 +114,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         ctx.host,
         ctx.now,
     );
-    let records = unit_records(ctx, &samples);
+    let records = unit_records(ctx, &samples).filter(|recording| *recording || !unread);
     let has_rows = |field: &str| data[field].as_array().is_some_and(|rows| !rows.is_empty());
     let live_inventory_complete =
         run_error.is_none() && record_error.is_none() && !has_rows("unattributed_runs");
@@ -176,7 +188,7 @@ fn placed_writer(row: &Value) -> bool {
         && row["dry_run"] != true
         && !matches!(
             row["status"].as_str(),
-            Some("dry_run" | "refused" | "queued" | "planned" | "skipped")
+            Some("dry_run" | "refused" | "queued" | "queue_claimed" | "planned" | "skipped")
         )
         && row["overflow_remote"] != true
         && row["origin_receipt"] != true
@@ -186,7 +198,10 @@ fn placed_writer(row: &Value) -> bool {
 fn waiting_writer(row: &Value) -> bool {
     row["role"] == "implement"
         && row["dry_run"] != true
-        && matches!(row["status"].as_str(), Some("queued" | "planned"))
+        && matches!(
+            row["status"].as_str(),
+            Some("queued" | "queue_claimed" | "planned")
+        )
         && row["overflow_remote"] != true
         && row["origin_receipt"] != true
 }

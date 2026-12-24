@@ -310,7 +310,7 @@ pub(super) fn run(args: &[OsString]) -> i32 {
     }
 }
 
-fn verify_installed(bin: &Path, receipt: &ReleaseReceipt) -> io::Result<()> {
+pub(crate) fn verify_installed(bin: &Path, receipt: &ReleaseReceipt) -> io::Result<()> {
     for (name, artifact) in &receipt.binaries {
         let path = bin.join(name);
         if !fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file())

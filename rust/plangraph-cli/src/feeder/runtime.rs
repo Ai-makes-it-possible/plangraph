@@ -132,13 +132,14 @@ fn decide(
         facts.kill_switch = false;
     }
     if let Some(keeper) = keeper {
-        facts.fleet = attempts::read(keeper, &facts.host, &policy, now)?;
+        let budgeted = policy.token_budget_per_hour.is_some();
+        facts.fleet = attempts::read(keeper, &facts.host, &policy, now, None, budgeted)?;
         check_source()?;
     }
     // A start counts its estimate until its attempt ends and reports what it used.
-    let starts = live::records(state);
+    let starts = start_record::records(state);
     if let Some(rows) = &starts {
-        let booked = live::outstanding_tokens(rows, now, &facts.fleet.reported_runs);
+        let booked = start_record::outstanding_tokens(rows, now, &facts.fleet.reported_runs);
         facts.fleet.tokens_last_hour = facts.fleet.tokens_last_hour.saturating_add(booked);
     }
     // Every ready item reports its budget, a family-paused one included.
@@ -170,6 +171,9 @@ fn decide(
         withheld.extend(skipped);
         report
     });
+    policy.only_started_items = open_pulls
+        .as_ref()
+        .is_some_and(|report| report["only_started_items"] == true);
     let ready = &filtered;
     let candidate = pick_batch(ready, running, &policy);
     let eligible = !candidate.is_empty();
@@ -265,6 +269,11 @@ fn decide(
     if let Some(Err(error)) = &budget {
         reasons.push(format!("feeder_backoff_unavailable: {error}"));
     }
+    let budgeted = policy.token_budget_per_hour.is_some();
+    let lost = live::unreadable(env, home, state, o.setting.is_some(), budgeted);
+    if let Some(reason) = lost {
+        reasons.insert(0, reason.into());
+    }
     // A dry decision states the hourly start limit a real one would meet, and proposes no more.
     let limit = o.setting.as_ref().zip(starts.as_ref());
     reasons.extend(limit.and_then(|(setting, rows)| setting.used_up(rows, now)));
@@ -345,6 +354,9 @@ fn decide(
         let mut row = json!({
             "decision":if eligible {"refused"} else {"idle"},"reason":reason,"refusals":reasons
         });
+        if lost.is_some() {
+            row["error"] = json!(true);
+        }
         if o.dry && eligible {
             row["first_refused"] = dry_decision::refused(&candidate, &facts.host, reason);
         }
@@ -375,6 +387,13 @@ fn decide(
             names: policy.clone(),
             listed: std::cell::RefCell::new(placed.iter().map(|run| run.run_id.clone()).collect()),
             writers: placed.len().into(),
+            occupying: placed
+                .iter()
+                .filter(|run| !run.writer_place_released)
+                .count()
+                .into(),
+            cap: writer_limit(&facts.host, &policy).unwrap_or(usize::MAX),
+            token_budget: policy.token_budget_per_hour,
             stopped: Default::default(),
         });
     let row = tick(

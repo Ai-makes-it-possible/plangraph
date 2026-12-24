@@ -13,6 +13,7 @@ mod claim_heartbeat;
 mod deadline;
 mod dry_decision;
 mod form;
+mod grant;
 mod host_names;
 mod kill_switch;
 mod lanes;
@@ -20,6 +21,7 @@ mod launch;
 mod launch_text;
 mod live;
 pub(crate) mod notices;
+mod places;
 pub(crate) mod pool;
 pub(crate) mod quota;
 mod quota_publish;
@@ -32,6 +34,7 @@ pub(crate) mod shadow;
 mod sources;
 mod specs;
 mod start_disk;
+pub(crate) mod start_record;
 mod windows_ram;
 mod workflow;
 pub(crate) use adapters::{
@@ -115,6 +118,9 @@ pub struct Policy {
     /// Set by a dry tick of a computer that may start: starts of the last hour and their limit.
     #[serde(skip)]
     pub dry_starts: Option<(usize, usize)>,
+    /// Set by a tick that takes started items only, for the cards it writes.
+    #[serde(skip)]
+    pub only_started_items: bool,
 }
 impl Default for Policy {
     fn default() -> Self {
@@ -146,6 +152,7 @@ impl Default for Policy {
             token_budget_per_hour: None,
             live_host: None,
             dry_starts: None,
+            only_started_items: false,
         }
     }
 }
@@ -256,7 +263,9 @@ pub fn refusals(f: &HostFacts, p: &Policy, quota_stale: Option<&str>) -> Vec<Str
     }
     if let Some(budget) = p.token_budget_per_hour {
         let used = f.fleet.tokens_last_hour;
-        if used >= budget {
+        if let Some(why) = &f.fleet.total_unknown {
+            reasons.push(format!("token_total_unknown: {why}"));
+        } else if used >= budget {
             reasons.push(format!("token_budget:{used}/{budget}"));
         }
     }
