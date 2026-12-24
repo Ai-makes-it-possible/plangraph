@@ -238,6 +238,7 @@ jobs:
           CACHE_KEY_RUST_LINT: &cache-key-rust-lint rust-lint-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
           CACHE_KEY_RUST_CROSS: &cache-key-rust-cross rust-cross-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
         run: |
+          trap 'echo "Select test suites ran ${SECONDS}s" >&2' EXIT
           # A historical Python gate still needs the legacy Windows legs.
           if [ -z "${CI_BASE_POLICY:-}" ] && [ "${{ github.event_name }}" != workflow_dispatch ] &&
             [ -n "$BASE_SHA" ] && [[ ! "$BASE_SHA" =~ ^0+$ ]]; then
@@ -261,6 +262,7 @@ jobs:
             python3 -I .git/workflow_archive_reuse.py "$BASE_SHA"; then
             printf '%s\n' "$proof" >> "$GITHUB_OUTPUT"
             printf 'base=%s\ntree-guard-mode=reused\n' "$BASE_SHA" >> "$GITHUB_OUTPUT"
+            echo "suite selection: a verified dispatch covers this tree" >&2
             exit 0
           fi
           extra=()
@@ -292,7 +294,14 @@ jobs:
               --base-ref "$PR_BASE_REF" --head-ref "$PR_HEAD_REF" --labels "$PR_LABELS"
               --base "$BASE_SHA" --head "$HEAD_SHA" "${extra[@]}")
           fi
-          env -u GH_TOKEN cargo run --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- ci select "${args[@]}"
+          # The base program selects without a build; it runs this command too only for a changed selector.
+          route=()
+          if [ -n "${CI_BASE_POLICY:-}" ] && git cat-file -e "$BASE_SHA:rust/plangraph-cli/src/ci_select/by_base.rs" 2>/dev/null; then
+            route=("$CI_BASE_POLICY" ci select-by-base)
+          else
+            echo "suite selection: the pull request's program, as before (no base program that can select)" >&2
+          fi
+          env -u GH_TOKEN "${route[@]}" cargo run --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- ci select "${args[@]}"
       # Resolve the source once so every shard uses the same weights even if another train lands mid-run.
       - name: Select timings from the latest green full run landed on main
         id: durations
@@ -799,6 +808,8 @@ jobs:
           PYTEST_SHARD_DURATIONS_OUT: ${{ runner.temp }}/pytest-durations.json
           SHARD_DURATIONS_INPUT: ${{ github.workspace }}/deploy/ci-watch/pytest-durations-general.json
           DURATIONS_ARTIFACT: ${{ needs.select.outputs.pytest-durations }}
+          # Every skipped test is named with its reason (D-7598); fE keeps pytest's failure lines.
+          PYTEST_ADDOPTS: -rfEs
         uses: ./.github/actions/bounded-step
         with:
           seconds: 1485
@@ -827,7 +838,7 @@ jobs:
               python tools/affected_tests.py --base "$BASE_SHA" --local --files-only --keep-local-bound --skip-postgres --within "${general_files[@]}" --run -n auto --maxfail 10
             else
               printf -v ignores ' --ignore=%s' "${keeper_files[@]}"
-              export PYTEST_ADDOPTS="--ignore=tests/contract$ignores$deselect"
+              export PYTEST_ADDOPTS="${PYTEST_ADDOPTS:-} --ignore=tests/contract$ignores"
               python tools/affected_tests.py --base "$BASE_SHA" --full --run -n auto --maxfail 10 --require-tests
             fi
       - name: Upload general Python shard telemetry
