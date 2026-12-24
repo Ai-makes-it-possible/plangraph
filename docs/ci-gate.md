@@ -101,9 +101,15 @@ it; the step `Gate (jobs added beside the suites)` requires it there.
 selector input tests, executable-fixture tests, changelog and docs-map policy,
 and the `SPAWNER.md` size and prompt-rules test. The `changelog-docs` job invokes
 the command and restores the PR migration cache on regular PRs. Spec-only
-PRs and merge groups use the native changelog check directly. Changes under
-`docs/specs/` also run the tree-wide skill link test through `changelog-docs`
-and local `plangraph fast-checks`.
+PRs and merge groups use the native changelog check directly.
+
+The tree-wide skill link test runs in `changelog-docs` and in local
+`plangraph fast-checks` whenever the changed files can leave a link dead: any
+Markdown file, any file under `docs/specs/` or `changelog.d/`, or
+`tools/new_code_decisions_index.txt`. The answer does not depend on whether the
+change is docs only. The workflow asks
+`pg-policy --skill-links-can-break BASE`, which reads the names changed between
+`BASE` and `HEAD` with rename detection off; an unreadable range ends the step red.
 `ci-gate` requires that job's success independently of affected suite selection.
 Each Cargo test guard must report at least one passing test.
 
@@ -121,26 +127,45 @@ outside `capabilities.d/` that is no page, such as a Python file that Rust tests
 read, is such a shared input. Spec-only changes retain their existing fast path.
 
 The required `ci-gate` runs the comparison-base policy. That policy recomputes the
-suite flags and package scope before accepting the job results. A base that
-predates range selection still requires full coverage on the code path. The
+suite flags and package scope and refuses a run that lacks one of them. A run may
+hold more, because its selection is the union of the base program's and the pull
+request program's. A base that predates range selection still requires full
+coverage on the code path, so the selector passes `--full` for such a base. The
 version marker lives with the selector, so folding capability fragments does
 not change the base's coverage rules. A missing comparison base forces full
-selection and withholds the queue verdict.
+selection and withholds the queue verdict. In a full run every suite must
+succeed; only a full merge group may leave out the interface checks, when its
+range does not reach the interface. A full selection has workspace scope: the gate
+refuses `full=true` beside a `rust-packages` list, because its receipt lets the
+scheduled run skip every suite.
 The queue's affected pytest run has no local file limit. The independent tree
 guards still run when the affected plan contains no general Python test files.
 That plan leaves documentation pages out, so the first general shard of a narrowed
-queue run also runs every Python test file that names a changed page.
+queue run also runs every Python test file of the general suite, in every folder,
+that names a changed page. When a fragment changed it also runs each such file that
+names `changelog.d` and lists a folder. It deselects the tree guards as the step
+before it does, and accepts "no tests collected" only when the same files collect
+tests without that deselection. Every list the step builds goes through a file: a failed
+listing, comparison or search ends it red, and only a search that finds nothing is not a
+failure. The pytest run steps and the Postgres collection check build their file lists
+the same way.
 The queue runs the Postgres suite for every code path outside `ui/`, and its shards run
 the complete Postgres test partition, because Python tests can call Rust programs
 indirectly. A page that Rust tests read, a file in `docs-map.d/` and a declaration in
 `capabilities.d/` select the whole Rust workspace instead of every suite; a page also
-selects the Postgres suite, because some of its tests read pages. The Rust
+selects the Postgres suite, because some of its tests read pages. A page that only
+Python database tests read has a `postgres` line in
+`rust/plangraph-cli/src/ci_select/rust-inputs.txt`; it selects the Postgres suite in a
+queue run and is no Rust input, and a change of it is not docs only. A registered text that the browser tests, the interface
+checks or the standalone worker use also runs that suite. A test refuses a page that a
+database test names and the registry does not list. The Rust
 workflow replay checks that the host-install test stays in this partition,
 so the host-install test is registered as a Rust input.
 
 Every six hours the schedule runs every suite on the default branch. If a
 successful attempt already recorded full coverage of that exact main commit,
-the workflow reports this in `select` and skips the remaining jobs. Code merge
+the workflow reports this in `select` and skips the suite jobs. `ci-gate` still
+runs, reports the idle run and records no coverage. Code merge
 groups and scheduled baselines record `full` or `selected` in
 `ci-main-coverage`, bound to the workflow run and attempt. Proof requires both
 the trusted status and a successful matching attempt. Pushes can still skip
@@ -177,7 +202,8 @@ A nonempty PR or merge-group diff confined to `.md`, `.tsv` and `.card.yaml` und
 fragments under `changelog.d/` and `tools/new_code_decisions_index.txt` runs `scrub`, `file-size`, `new-code-lang` (which reads that index), `changelog-docs` and `ci-gate`.
 Under D-7453 (A), its changelog job runs only `pg-policy --check-changelog-docs` and the spec skill-link check,
 including changelog-only heads. Writer fast checks run both. Regular PRs run the Cargo-test repository guards.
-`changelog.d/README.md` and registered Rust inputs, including `.docs-map` and `docs-map.d/`, take the regular suite path.
+`changelog.d/README.md` and every path in `rust-inputs.txt`, under any prefix, including `.docs-map` and `docs-map.d/`,
+take the regular suite path.
 
 Before setting up Rust, the selector compares the PR merge base to the PR head or the queue base to the group head.
 Rename detection is disabled so both names count. The shortcut requires shared file rules and the `rust-inputs.txt`
@@ -185,7 +211,7 @@ registry at the base. The workflow reads the registry the Rust selector embeds. 
 including spec cards and deploy templates read with `include_str!`, must register those inputs. The tests of the plan
 page and its publisher read page files, graph libraries with their licences, the render examples and
 `docs/keeper-operations.md` this way, so a change to one of them selects Rust. Entries support literal paths, one `*`,
-or a literal prefix ending in `/**`. Entries prefixed with `worker ` use literal paths.
+or a literal prefix ending in `/**`. Entries prefixed with `worker ` or `postgres ` use literal paths.
 
 The verdict uses the base's [prebuilt policy binary](ci-base-policy.md) when one can be trusted; else it builds `pg-policy` from the event base and calls `--docs-only-gate EVENT BASE HEAD NEEDS_JSON`.
 That command recomputes classification and checks the coordinates and always-on results. Older bases use their
@@ -213,7 +239,8 @@ The affected tier uses the PR diff or the push to `main` from
 `tools/affected_tests.py --base <select base>`, and `rust-lint` applies Clippy
 to the packages named by `rust-packages`. The `rust` job replays affected
 tests or builds the full-run nextest archive. An empty package list uses the
-whole workspace. Historical bases retain separate Windows jobs for
+whole workspace. A blank one counts as empty: the selection step publishes it as
+empty, and the gate and the union of two selections read it so. Historical bases retain separate Windows jobs for
 `pg-spawnd` and `pg-worker-core`.
 
 The Omnigraph deployment tests embed `deploy/bootstrap.sh` and

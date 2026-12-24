@@ -1,6 +1,8 @@
 use super::{
     gate_command, json, run_gate, selector_replay, step_named, workflow, Path, SUITES, TIER_OUTPUTS,
 };
+#[path = "base_rollout.rs"]
+mod base_rollout;
 
 /// The scheduled baseline runs against the default branch every six hours.
 #[test]
@@ -17,7 +19,6 @@ fn scheduled_full_baseline_has_its_own_concurrency_group() {
         "new-code-lang",
         "changelog-docs",
         "readme-clean",
-        "ci-gate",
     ] {
         assert!(
             jobs[job]["if"]
@@ -27,6 +28,13 @@ fn scheduled_full_baseline_has_its_own_concurrency_group() {
             "{job}"
         );
     }
+    // The required check reports on every run; the Rust gate judges an idle scheduled run itself.
+    assert_eq!(jobs["ci-gate"]["if"], "${{ always() }}");
+    let record = step_named(&jobs["ci-gate"], "Record main coverage").unwrap();
+    assert!(record["if"]
+        .as_str()
+        .unwrap()
+        .contains("needs.select.outputs.schedule-idle != 'true'"));
     let spike_pool = step_named(&jobs["select"], "Resolve the merge-queue runner jobs").unwrap();
     assert_eq!(
         spike_pool["if"],
@@ -360,39 +368,5 @@ fn queue_gate_with_a_legacy_base_requires_fresh_full_coverage() {
             gate["env"][variable],
             format!("${{{{ needs.select.outputs.{output} }}}}")
         );
-    }
-}
-
-/// Missing queue coordinates cannot fall back to an executable from the candidate.
-#[test]
-fn queue_gate_refuses_a_missing_base_without_running_candidate_policy() {
-    let wf = workflow();
-    let gate = step_named(&wf["jobs"]["ci-gate"], "Gate").unwrap();
-    let script = gate["run"].as_str().unwrap();
-    for base in ["", &"0".repeat(40)] {
-        let output = std::process::Command::new("bash")
-            .args([
-                "-ec",
-                &format!("cargo() {{ echo candidate-policy-ran; }}\n{script}"),
-            ])
-            .env_clear()
-            .env("PATH", "/usr/bin:/bin")
-            .env("EVENT", "merge_group")
-            .env("BASE_SHA", base)
-            .env("PR_BASE_REF", "main")
-            .env("PR_HEAD_REF", "queue/demo")
-            .env("PR_LABELS", "[]")
-            .env("NEEDS_JSON", "{}")
-            .env("SELECT_FULL", "true")
-            .env("SELECT_AFFECTED", "")
-            .env("SELECT_TESTED", "")
-            .env("SELECT_DUPLICATE", "")
-            .env("SELECT_RUST_PACKAGES", "")
-            .output()
-            .unwrap();
-        assert!(!output.status.success(), "{output:?}");
-        assert!(output.stdout.is_empty(), "{output:?}");
-        assert!(String::from_utf8_lossy(&output.stderr)
-            .contains("merge-group comparison base is unavailable"));
     }
 }

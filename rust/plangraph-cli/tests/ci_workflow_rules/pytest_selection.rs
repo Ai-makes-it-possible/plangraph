@@ -1,6 +1,8 @@
 #![cfg(unix)]
 
 use super::{json, root, steps, workflow, Command, Value};
+#[path = "changed_page.rs"]
+mod changed_page;
 
 /// The scheduled changelog job succeeds without comparing a commit to itself.
 #[test]
@@ -115,75 +117,6 @@ fn merge_group_pytest_has_no_local_file_cap() {
         !args.contains("--local") && !args.contains("--files-only"),
         "{args}"
     );
-}
-
-/// A narrowed queue run executes the Python test files that name a changed page. The page, the two test
-/// files that read it and the one that does not are copies of the real ones.
-#[test]
-fn a_changed_page_runs_the_python_tests_that_read_it() {
-    let wf = workflow();
-    let step = super::step_named(
-        &wf["jobs"]["pytest"],
-        "Python tests that read a changed page",
-    );
-    let step = step.unwrap();
-    assert_eq!(
-        step["if"],
-        "${{ matrix.shard == 0 && github.event_name == 'merge_group' && needs.select.outputs.full != 'true' }}"
-    );
-    // A shard value would drop most of the selected tests.
-    assert_eq!(step["env"]["PYTEST_SHARD"], "");
-    let dir = tempfile::tempdir().unwrap();
-    let git = |args: &[&str]| {
-        let out = Command::new("git")
-            .args(["-c", "user.name=ci", "-c", "user.email=ci@example.invalid"])
-            .args(args)
-            .current_dir(dir.path())
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{out:?}");
-        String::from_utf8(out.stdout).unwrap().trim().to_owned()
-    };
-    git(&["init", "-q"]);
-    for name in ["docs", "tests"] {
-        std::fs::create_dir(dir.path().join(name)).unwrap();
-    }
-    let page = "docs/SPAWNER.md";
-    let by_path = "tests/test_quota_pause_target.py";
-    let by_parts = "tests/test_spawner_docs_contract.py";
-    let other = "tests/test_turn_budget_fallback_docs.py";
-    for name in [page, by_path, by_parts, other, "docs/turn-budget-hook.md"] {
-        let text = std::fs::read_to_string(root().join(name)).unwrap();
-        std::fs::write(dir.path().join(name), text).unwrap();
-    }
-    let run = |change: &str| {
-        git(&["add", "."]);
-        git(&["commit", "--allow-empty", "-qm", "base"]);
-        let base = git(&["rev-parse", "HEAD"]);
-        let file = dir.path().join(change);
-        std::fs::write(&file, std::fs::read_to_string(&file).unwrap() + "\n").unwrap();
-        git(&["commit", "-qam", "change"]);
-        let command = step["with"]["command"].as_str().unwrap();
-        let out = Command::new("bash")
-            .args(["-euo", "pipefail", "-c"])
-            .arg(format!(
-                "python() {{ printf 'ran %s\\n' \"$@\"; }}\n{command}"
-            ))
-            .current_dir(dir.path())
-            .env("BASE_SHA", base)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{change}: {out:?}");
-        String::from_utf8(out.stdout).unwrap()
-    };
-    let ran = |output: &str, file: &str| output.lines().any(|line| line == format!("ran {file}"));
-    let output = run(page);
-    assert!(ran(&output, by_path) && ran(&output, by_parts), "{output}");
-    assert!(!ran(&output, other), "{output}");
-    let output = run("docs/turn-budget-hook.md");
-    assert!(ran(&output, other) && !ran(&output, by_path), "{output}");
-    // A change without a page starts no Python.
-    assert_eq!(run(by_path), "No page changed.\n");
 }
 
 /// Pytest splits PYTEST_ADDOPTS with shell quoting on both workflow routes.

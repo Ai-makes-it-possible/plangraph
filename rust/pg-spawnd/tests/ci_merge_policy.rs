@@ -176,10 +176,7 @@ fn draft_lane_admission_keeps_the_required_check_without_suite_selection() {
     let lane = "github.event.pull_request.draft && startsWith(github.head_ref, 'lane/') && !github.event.changes.base";
     assert!(select.contains(&format!("&& {lane})")), "{select}");
     let gate = &jobs["ci-gate"];
-    assert_eq!(
-        gate["if"].as_str(),
-        Some("${{ always() && needs.select.outputs.schedule-idle != 'true' }}")
-    );
+    assert_eq!(gate["if"].as_str(), Some("${{ always() }}"));
     assert!(gate["name"].as_str().unwrap().ends_with("|| 'ci-gate' }}"));
     let step = gate["steps"]
         .as_sequence()

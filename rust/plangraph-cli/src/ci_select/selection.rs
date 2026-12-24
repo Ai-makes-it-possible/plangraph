@@ -6,7 +6,7 @@ pub(super) use pg_worker_core::ci_docs_only::{committed_paths, KEYS, SUITES};
 use pg_worker_core::git::{git, git_bytes};
 use regex::Regex;
 
-use super::inputs::{contains as rust_input, worker_input};
+use super::inputs::{contains as rust_input, database_page, worker_input};
 use crate::deploy_manifest::scan::UNIT_EXTENSIONS;
 use crate::fast_check_packages::{packages as affected_packages, workspace_wide};
 
@@ -248,8 +248,8 @@ fn narrowed_queue(root: &Path, base: &str, head: &str) -> Option<([bool; 8], Vec
         }
         selected = pr_suites(Some(&paths), reached);
         // The database tests start Rust programs and import the Python sources, so any code path
-        // runs them. Only a pull request leaves them to the queue.
-        selected[1] |= reached[1];
+        // runs them, and so does a page that they read. Only a pull request leaves them to the queue.
+        selected[1] |= reached[1] || paths.iter().any(|path| database_page(path));
     }
     // Code and non-spec text still need the queue's independent tree-guard receipt.
     selected[0] = true;
@@ -288,10 +288,15 @@ fn narrowed_queue(root: &Path, base: &str, head: &str) -> Option<([bool; 8], Vec
         // Which crate reads the text is not recorded: an empty scope is the whole workspace.
         selected[2] = true;
         packages.clear();
-        selected[1] |= texts.iter().any(|path| {
-            !path.starts_with("capabilities.d/")
-                && !pg_worker_core::writer_docs_map::is_policy_path(path)
-        });
+        for path in &texts {
+            selected[1] |= !path.starts_with("capabilities.d/")
+                && !pg_worker_core::writer_docs_map::is_policy_path(path);
+            // A text that another suite is made of or reads runs that suite too.
+            selected[3] |= worker_input(path);
+            selected[4] |= path.starts_with("rust/spikes/");
+            selected[5] |= page_input(path);
+            selected[6] |= reaches_ui(path);
+        }
     }
     Some((selected, packages))
 }

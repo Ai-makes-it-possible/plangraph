@@ -1,13 +1,17 @@
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
+
+use pg_worker_core::git::git_bytes;
+use regex::Regex;
 
 #[path = "input_inventory.rs"]
 mod inventory;
 use inventory::repo_inputs;
 
 use super::{
-    inputs::contains as rust_input,
-    selection::{select, KEYS},
+    inputs::{contains as rust_input, database_page},
+    selection::{paths, select, KEYS},
 };
 
 /// Find the checkout used by Cargo or by a remapped nextest archive.
@@ -258,4 +262,82 @@ fn ci_select_registered_input_cases() {
         }
     }
     assert!(found_payload, "missing operator-turn text fixture");
+}
+
+/// A queue run selects the database suite for a page only through the registry, so every page that a
+/// test of that suite names in a string literal is registered. The general shards find their readers by
+/// name when they run.
+#[test]
+fn ci_select_pages_that_database_tests_read_are_registered() {
+    let checkout = root();
+    let workflow = fs::read_to_string(checkout.join(".github/workflows/tests.yml")).unwrap();
+    // The partition is the workflow's own: its listed files, its keeper names and its content pattern.
+    let between = |start: &str, end: &str| {
+        let rest = workflow.split_once(start).unwrap().1;
+        rest.split_once(end).unwrap().0.to_owned()
+    };
+    let listed = between("explicit_pg=(", ")");
+    let content = Regex::new(&between("grep -lE \"", "\" tests/test_*.py")).unwrap();
+    let tracked = paths(&git_bytes(&checkout, &["ls-files", "-z"]).unwrap());
+    let pages = tracked
+        .iter()
+        .filter(|path| path.ends_with(".md") || path.starts_with("docs/"))
+        .collect::<Vec<_>>();
+    // One literal, or several joined by `/`.
+    let chain = Regex::new(r#"["'][\w.\-/]+["'](?:\s*/\s*["'][\w.\-/]+["'])*"#).unwrap();
+    let literal = Regex::new(r#"["']([\w.\-/]+)["']"#).unwrap();
+    let mut read = BTreeSet::new();
+    for file in tracked.iter().filter(|file| file.ends_with(".py")) {
+        let contract = file.starts_with("tests/contract/");
+        let top = file
+            .strip_prefix("tests/")
+            .is_some_and(|name| name.starts_with("test_") && !name.contains('/'));
+        if !contract && !top {
+            continue;
+        }
+        let text = fs::read_to_string(checkout.join(file)).unwrap();
+        if !contract
+            && !file.starts_with("tests/test_keeper_")
+            && !listed.split_whitespace().any(|name| name == file)
+            && !content.is_match(&text)
+        {
+            continue;
+        }
+        for found in chain.find_iter(&text) {
+            let joined = literal
+                .captures_iter(found.as_str())
+                .map(|part| part[1].to_owned())
+                .collect::<Vec<_>>()
+                .join("/");
+            // A bare name after a folder variable names its page when only one docs or fixture page has it.
+            let named = pages
+                .iter()
+                .filter(|page| {
+                    (page.starts_with("docs/") || page.starts_with("tests/fixtures/"))
+                        && page.rsplit('/').next() == Some(joined.as_str())
+                })
+                .collect::<Vec<_>>();
+            let exact = pages.iter().find(|page| ***page == joined);
+            if let Some(page) = exact.or(match named[..] {
+                [only] => Some(only),
+                _ => None,
+            }) {
+                read.insert((page.to_string(), file.clone()));
+            }
+        }
+    }
+    for witness in [
+        "docs/contract/keeper-contract-v1.md",
+        "tests/fixtures/md_sync/sample_answers.md",
+    ] {
+        assert!(read.iter().any(|(page, _)| page == witness), "{witness}");
+    }
+    let missing = read
+        .iter()
+        .filter(|(page, _)| !rust_input(page) && !database_page(page))
+        .collect::<Vec<_>>();
+    assert!(
+        missing.is_empty(),
+        "add a `postgres` line to rust-inputs.txt: {missing:?}"
+    );
 }

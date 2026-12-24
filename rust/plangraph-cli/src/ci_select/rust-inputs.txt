@@ -1,4 +1,6 @@
-# One path or path glob per line. A worker prefix also selects the standalone worker job.
+# One path or path glob per line. A worker prefix also selects the standalone worker job. A postgres
+# prefix names one page that only Python database tests read: a queue run selects their suite for it,
+# and the page is no Rust input. Under any tag, a change of a listed path is never docs only.
 worker src/plangraph/config/secret_paths.json
 worker tools/probe_admission_policy_guard.py
 worker rust/test_support/python.rs
@@ -265,3 +267,21 @@ vendor/LICENSE.cytoscape
 # live_page tests read the plan page nginx example, the render unit examples and the deploy guide.
 deploy/README.md
 deploy/systemd/plangraph-render.service.d/kg.conf.example
+# The contract schema: a keeper refresh test and the Python contract tests read it.
+docs/contract/keeper-contract-v1.json
+# Pages that Python database tests read.
+postgres CHANGELOG.md
+postgres CONTRIBUTING.md
+postgres changelog.d/KEEPER-MERGED-OPEN-RECONCILE-1.md
+postgres changelog.d/SEAT-VERDICT-TO-KEEPER-r2.md
+postgres deploy/keeper-proxy/README.md
+postgres docs/BATCH.md
+postgres docs/KEEPER.md
+postgres docs/REVIEW-METHOD.md
+postgres docs/adr-exec-ownership.md
+postgres docs/contract/keeper-contract-v1.md
+postgres docs/decisions/0001-jev-qc-scope.md
+postgres docs/keeper/keeper-decision-close.md
+postgres tests/fixtures/md_sync/decisions-log.md
+postgres tests/fixtures/md_sync/sample_answers.md
+postgres tests/fixtures/md_sync/sample_questions.md
