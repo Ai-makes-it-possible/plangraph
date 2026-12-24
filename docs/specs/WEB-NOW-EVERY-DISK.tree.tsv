@@ -1,4 +1,6 @@
 path	disposition	required	row IDs	label
+rust/pg-spawnd/tests/agents_view_rows_cli.rs	write	yes	E1	new
+rust/pg-spawnd/tests/agents_view_cli.rs	write	yes	E1	changed
 capabilities.d/WEB-NOW-EVERY-DISK.toml	write	yes	E1	new
 changelog.d/WEB-NOW-EVERY-DISK.md	write	yes	E1	new
 rust/pg-spawnd/src/agent_view_disks.rs	write	yes	E1	new

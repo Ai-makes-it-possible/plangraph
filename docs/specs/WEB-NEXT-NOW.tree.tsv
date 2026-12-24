@@ -1,4 +1,12 @@
 path	disposition	required	row IDs	label
+rust/pg-spawnd/tests/agents_view_rows_cli.rs	write	yes	E1	new
+rust/pg-spawnd/src/context_usage.rs	write	yes	E1	changed
+rust/pg-spawnd/src/session/restart/context_watch/machine.rs	write	yes	E1	changed
+docs/rust-hooks.md	write	yes	E1	changed
+docs/SESSION-LIFECYCLE.md	write	yes	E1	changed
+ui/src/model/nowTree.ts	write	yes	E1	changed
+ui/src/model/nowTree.test.ts	write	yes	E1	changed
+ui/src/pages/NowTrees.tsx	write	yes	E1	changed
 changelog.d/WEB-NEXT-NOW-silent-runs.md	write	yes	E1	new
 src/plangraph/web/agents_schema.json	write	yes	E1	changed
 rust/pg-spawnd/src/agent_view_inventory.rs	write	yes	E1	changed

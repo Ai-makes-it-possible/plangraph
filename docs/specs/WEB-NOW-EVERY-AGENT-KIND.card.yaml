@@ -8,6 +8,9 @@
         "rust/pg-spawnd/src/agent_view_projection.rs"
       ],
       "write_set": [
+        "rust/pg-spawnd/tests/agents_view_rows_cli.rs",
+        "rust/pg-spawnd/src/agent_view_measure.rs",
+        "rust/pg-spawnd/tests/agents_view_resources_cli.rs",
         "capabilities.d/WEB-NOW-EVERY-AGENT-KIND.toml",
         "changelog.d/WEB-NOW-EVERY-AGENT-KIND.md",
         "rust/pg-spawnd/src/agent_view.rs",
@@ -39,7 +42,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd && npm --prefix ui run check",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd && npm --prefix ui ci --ignore-scripts && npm --prefix ui run check",
       "window_class": "256k",
       "risk_tags": [],
       "estimate_tokens": 60000

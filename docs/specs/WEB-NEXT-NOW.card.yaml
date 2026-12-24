@@ -7,6 +7,14 @@
         "ui/src/data/plan.ts"
       ],
       "write_set": [
+        "rust/pg-spawnd/tests/agents_view_rows_cli.rs",
+        "rust/pg-spawnd/src/context_usage.rs",
+        "rust/pg-spawnd/src/session/restart/context_watch/machine.rs",
+        "docs/rust-hooks.md",
+        "docs/SESSION-LIFECYCLE.md",
+        "ui/src/model/nowTree.ts",
+        "ui/src/model/nowTree.test.ts",
+        "ui/src/pages/NowTrees.tsx",
         "changelog.d/WEB-NEXT-NOW-silent-runs.md",
         "src/plangraph/web/agents_schema.json",
         "rust/pg-spawnd/src/agent_view_inventory.rs",
@@ -33,7 +41,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd && npm --prefix ui run check",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd && npm --prefix ui ci --ignore-scripts && npm --prefix ui run check",
       "window_class": "256k",
       "risk_tags": [],
       "estimate_tokens": 60000

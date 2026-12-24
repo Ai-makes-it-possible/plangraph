@@ -5,6 +5,8 @@
       "outcome": "Page Now shows every disk of each computer with used and free space.",
       "read_set": [],
       "write_set": [
+        "rust/pg-spawnd/tests/agents_view_rows_cli.rs",
+        "rust/pg-spawnd/tests/agents_view_cli.rs",
         "capabilities.d/WEB-NOW-EVERY-DISK.toml",
         "changelog.d/WEB-NOW-EVERY-DISK.md",
         "rust/pg-spawnd/src/agent_view_disks.rs",
@@ -32,7 +34,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd && npm --prefix ui run check",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd && npm --prefix ui ci --ignore-scripts && npm --prefix ui run check",
       "window_class": "256k",
       "risk_tags": [],
       "estimate_tokens": 60000

@@ -2,8 +2,8 @@
 
 - plan_source. Batch brief ui-15, item WEB-NOW-EVERY-DISK. SHA-256 of the item key c973b6067d7b617fbb0019c04e513ffd3e5883036da9c7b6cd3de73496777f6d
 - base commit. cfe252b6b449883fa748e2d63a37e3bb1f5846eb
-- card SHA-256. 76eb8e23ad30f5005e1747d947df2a2c53ab5378c3bad08718062f360898082d
-- tree SHA-256. d5d084f4d5585a9b3fb0025e08a71a0301b3026c95296fdc389992a5b1c3caa6
+- card SHA-256. 8c2fad78d6fa2cc83d9b11881462f819dbe8b23ba18e68dbe9b53d62566f95bb
+- tree SHA-256. 847cfbd61ff2510543a0a0a198643f85222fdb88f2cce01c0438278bbc971ea8
 - evidence_after_deploy. On each of the four computers, compare the disks of the Now page with df.
 
 ## Objective
@@ -28,7 +28,7 @@ The measurement process and its time limit; the drive lookup of `work_drive`.
 
 ## Decisions
 
-A disk is a mount of a file system that stores data (local, Windows drive of a WSL computer, network). Left out: temporary and system file systems, system images and boot partitions, and disks below 1 GiB. A disk mounted twice counts once. Used and free are those of df. Each disk has its own time limit; one that does not answer keeps its row with the reason.
+A disk is a mount of a file system that stores data (local, Windows drive of a WSL computer, network). Left out: temporary and system file systems, system images and boot partitions, and disks below 1 GiB. A disk mounted twice counts once, shows at its shortest mount point and is watched when admission writes below any of them. A mount in a home or on a removable medium is named by its last folder, or `home` or `media` where that would be a user's name, with a number for a second of the same name. Used and free are those of df. Each disk has its own time limit; one that does not answer keeps its row with the reason.
 
 ## Tests
 

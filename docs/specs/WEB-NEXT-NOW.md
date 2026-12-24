@@ -2,8 +2,8 @@
 
 - plan_source. Batch brief ui-15, item WEB-NEXT-NOW. SHA-256 of the item key e11425e08c0d456739d7627cd4a493aca11c60308a8ba65298469b604f5ac68b
 - base commit. cfe252b6b449883fa748e2d63a37e3bb1f5846eb
-- card SHA-256. 05428c9df75a8f57b5c32775d68a120dae4710532584ca9142d0dc6510f8a538
-- tree SHA-256. f6c72e5513dab4585e88bef63edd478c2bf30f2eb348579fb034093d54679c4a
+- card SHA-256. ba5e1bcfe2d76b6247c66a0f2e227312ba37d2326cee15e7191ee3635bfdfec0
+- tree SHA-256. 46bb98f547ed969944e0d3b9f8c82e6c94dae9e12f4198a656ddb6d2579fa73b
 - evidence_after_deploy. Open the Now page of the live data and compare one host with the spawner's list.
 
 ## Objective
@@ -28,7 +28,7 @@ No state is stored. `agents.json` owns the runs; without it `plan.json.agents_vi
 
 ## Silent runs
 
-Added in batch ui-15: the collector publishes the role, the age of the last sign of life and whether it is older than the watchdog limit of that role (`src/plangraph/spawner/run_watchdog_limits.py`: 25 minutes for implement and fix, else 20). The sign is the last activity of the record, or for a Claude session the later of its status and its transcript. A host that was not read keeps its last runs, marked as old.
+Added in batch ui-15: the collector publishes the role, the age of the last sign of life and whether it is older than the limit that the watchdog holds that run to (`src/plangraph/spawner/run_watchdog_limits.py`: the minutes of its card when set, else 25 minutes for implement and fix and 20 for the rest, widened by its route leg and by the measured table of its card class). The sign is the last activity of the record; a running writer that has printed nothing is silent since its launch; for a Claude session it is the later of its status and its newest transcript in any project folder. A host that was not read keeps its last runs, marked as old, on its card and in the tree.
 
 ## Tests
 

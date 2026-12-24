@@ -1,4 +1,7 @@
 path	disposition	required	row IDs	label
+rust/pg-spawnd/tests/agents_view_rows_cli.rs	write	yes	E1	new
+rust/pg-spawnd/src/agent_view_measure.rs	write	yes	E1	changed
+rust/pg-spawnd/tests/agents_view_resources_cli.rs	write	yes	E1	test setup
 capabilities.d/WEB-NOW-EVERY-AGENT-KIND.toml	write	yes	E1	new
 changelog.d/WEB-NOW-EVERY-AGENT-KIND.md	write	yes	E1	new
 rust/pg-spawnd/src/agent_view.rs	write	yes	E1	changed

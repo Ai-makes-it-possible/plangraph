@@ -2,8 +2,8 @@
 
 - plan_source. Batch brief ui-15, item WEB-NOW-TREE-AND-WAIT-REASON. SHA-256 of the item key eb343ebeaa852e9e93b0679bcc60800be4530d19eac846d0fe88e48c7c5a9f71
 - base commit. cfe252b6b449883fa748e2d63a37e3bb1f5846eb
-- card SHA-256. 2a3ed3c45ab76fc54813317249eadb962e672fa5631858267c9a6851a30a2acd
-- tree SHA-256. 6d7a0be8787a0bad446a8c5332ec65f1bb2227198ec7c94ccd829b2dd302890f
+- card SHA-256. dc1ac6c666d6c172815d17e2d8a3604040f2df4c52b8ff92f50fbe1f139e80c4
+- tree SHA-256. 4348254b88223af06d77726e4f744257f20c21fec0db51ba38eeb6dddecf282f
 - evidence_after_deploy. On the live page the running sessions show their writers and seats below them, each waiting one with a reason.
 
 ## Objective
@@ -16,11 +16,11 @@ The item text of batch ui-15.
 
 ## State and ownership
 
-The parent is the `parent_session` of a record (spawner card, hand-registered session), else the nearest agent above the process, else the listed session that `CLAUDE_CODE_SESSION_ID` of the process names (a start detached from its session). Of an environment only that variable is read, and only its matching parent's name is published. A parent seen once is kept from the last published file, so it is known after it ended. No new record field.
+The parent is the `parent_session` of a record (spawner card, hand-registered session), else the nearest agent above the process, else the listed session that `CLAUDE_CODE_SESSION_ID` of the process names (a start detached from its session). Of an environment only that variable is read, and only the matching parent's name and id are published. An id is a short digest of the run or session id, or of the process number with its start time, so two agents of one name stay apart and a number used again is another agent. A parent seen once is kept from the last published file for the agent with that id, so it is known after it ended. No new record field.
 
 ## Call paths
 
-The scan of `agent_view_processes.rs` gives ancestors and descendants; `agent_view_waits.rs` turns them into one wait word, beside the record's own; `ui/src/model/nowTree.ts` draws the tree from the parent names of all computers.
+The scan of `agent_view_processes.rs` gives ancestors and descendants; `agent_view_waits.rs` turns them into one wait word, beside the record's own; `ui/src/model/nowTree.ts` draws the tree over all computers: a parent is found by its id on the child's computer, else by its name where one listed agent has it. Where several have it the child stands below an entry that says so. A run of a computer that was not read says that it is old.
 
 ## Reuse
 
