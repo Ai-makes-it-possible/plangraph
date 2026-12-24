@@ -499,7 +499,9 @@ cleanup roots before enabling the disk hygiene timer.
 
 
 On the keeper host, the release install includes the Keeper backup binary by the
-host role; run `host-sync --install-env keeper-backup`. It creates the mode-0600 env file
+host role. The first such release is still staged by the older installed program:
+[opt in for it](../../docs/keeper-backup.md#install-keeper-host-after-the-merge).
+Run `host-sync --install-env keeper-backup`. It creates the mode-0600 env file
 from the empty connection fields in `keeper-backup.env.example`. The approved
 key-placement session supplies the database credentials before the backup
 unit is verified or enabled.

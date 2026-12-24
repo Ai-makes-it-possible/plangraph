@@ -343,6 +343,15 @@ fn plan_candidate(
     receipt: &ReleaseReceipt,
 ) -> io::Result<()> {
     let (repo, head, home) = (&request.repo, &request.head, &request.home);
+    // An older launcher leaves the backup out unless its policy asks for it. A keeper host takes
+    // no such release: its backup unit would run a missing or old program.
+    if !request.keeper && super::super::keeper_backup(home, None).map_err(io::Error::other)? {
+        return Err(io::Error::other(
+            "keeper_backup_required: this release was staged without pg-keeper-backup and this \
+             host holds the keeper role; set \"with_keeper_backup\": true in host-sync.json, or \
+             pass --with-keeper-backup, until the installed program selects it by role",
+        ));
+    }
     claude_hooks::require_covered(repo, head, home, request.keeper, receipt)?;
     unit_plan::preflight(&request.repo, &request.head, &request.home, explicit)
 }

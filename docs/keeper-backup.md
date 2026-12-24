@@ -68,9 +68,15 @@ binary) always builds, installs and checks it: the rollout, `host-sync --install
 `--refresh-main`, `--check-release` and the restart plan need no flag there, and `--check-release`
 reports a stale program. A keeper host refuses `with_keeper_backup: false` in `host-sync.json`
 (`keeper_backup_required`); without the field the role decides. `--with-keeper-backup` or
-`with_keeper_backup: true` adds the binary on another host. The first release with this rule is
-still staged by the older installed program; the next cycle finds no keeper receipt and installs
-the binary.
+`with_keeper_backup: true` adds the binary on another host.
+
+The first release with this rule is still staged by the older installed program, which leaves the
+binary out without the opt-in. Set `with_keeper_backup: true` in the keeper host's `host-sync.json`
+before that cycle (by hand: `--with-keeper-backup`). Without it the new release refuses itself with
+`keeper_backup_required`: nothing is installed, no receipt is published, and hosts that wait for
+this one as their canary wait. To prove the opt-in worked, run
+`plangraph host-sync --check-release REPO FULL_HEAD` afterwards: it exits 0 and its `binaries` list
+`pg-keeper-backup`.
 
 Step 1, install the files (nothing runs yet):
 
