@@ -3,6 +3,7 @@ use super::agent_view::why;
 use super::agent_view_resources::{gib, watched, Early, Sources};
 use serde_json::{json, Value};
 use std::{
+    collections::HashMap,
     fs, io,
     path::{Path, PathBuf},
     sync::{mpsc, Arc},
@@ -49,6 +50,32 @@ struct Mount {
     source: String,
     point: PathBuf,
     name: String,
+    /// Every place that this disk is mounted at.
+    all: Vec<PathBuf>,
+}
+
+/// The name of a mount in a home or on a removable medium: its last folder. Where that would
+/// be a user's name, the place alone names it.
+fn personal(point: &Path) -> Option<String> {
+    let last = point.file_name()?;
+    let places = [
+        ("/home", "home"),
+        ("/Users", "home"),
+        ("/run/media", "media"),
+        ("/media", "media"),
+    ];
+    for (root, place) in places {
+        if let Ok(below) = point.strip_prefix(root) {
+            let user = below.iter().next()?;
+            let own = below.iter().count() == 1 || last == user;
+            return Some(if own {
+                place.to_owned()
+            } else {
+                last.to_string_lossy().into_owned()
+            });
+        }
+    }
+    Some(last.to_string_lossy().into_owned())
 }
 
 /// The octal escapes of the mount table, as `\040` for a space.
@@ -84,50 +111,79 @@ fn mount(line: &str) -> Option<Mount> {
         return None;
     }
     // A mount below a home or a removable medium holds a user's name in its path.
-    let personal = ["/home", "/Users", "/root", "/media", "/run/media"]
+    let below_a_user = ["/home", "/Users", "/root", "/media", "/run/media"]
         .iter()
         .any(|root| point.starts_with(root) && point != Path::new(root));
     let name = match source.get(..2) {
         Some(letter) if drive && letter.ends_with(':') => letter.to_owned(),
-        _ if personal => point.file_name()?.to_string_lossy().into_owned(),
+        _ if below_a_user => personal(&point)?,
         _ => point.to_string_lossy().into_owned(),
     };
     Some(Mount {
         source,
+        all: vec![point.clone()],
         point,
         name,
     })
 }
 
-/// The disks of a mount table, each once, at its shortest mount point.
+/// The disks of a mount table, each once, at its shortest mount point, under names that
+/// tell them apart.
 fn mounts(table: &str) -> Vec<Mount> {
     let mut found: Vec<Mount> = Vec::new();
     for new in table.lines().filter_map(mount) {
         match found.iter_mut().find(|old| old.source == new.source) {
-            Some(old) if new.point.as_os_str().len() < old.point.as_os_str().len() => *old = new,
-            Some(_) => {}
+            Some(old) => {
+                let mut all = std::mem::take(&mut old.all);
+                all.extend(new.all.iter().cloned());
+                if new.point.as_os_str().len() < old.point.as_os_str().len() {
+                    *old = new;
+                }
+                old.all = all;
+            }
             None => found.push(new),
+        }
+    }
+    let mut named = HashMap::new();
+    for disk in &mut found {
+        let alike = named.entry(disk.name.clone()).or_insert(0);
+        *alike += 1;
+        if *alike > 1 {
+            disk.name = format!("{} {alike}", disk.name);
         }
     }
     found
 }
 
-/// One row per disk of `table`. `watched` gives the folders that admission writes to; it is
-/// called once the disks have been asked, so that a slow answer costs no disk its numbers. A
-/// disk that does not answer by `until` keeps its row and says why.
+/// `read_early` without the rows that go ahead.
+#[cfg(test)]
 pub(super) fn read(
     table: &str,
-    watched: impl FnOnce() -> Vec<PathBuf>,
+    watched: impl FnOnce() -> Vec<PathBuf> + Send,
     until: Instant,
     sizes: Sizes,
+) -> Vec<Value> {
+    read_early(table, watched, until, sizes, &|_| {})
+}
+
+/// One row per disk of `table`. `watched` gives the folders that admission writes to; it is
+/// asked beside the disks, and the rows go to `early` before its answer, which may never come.
+/// A disk that does not answer by `until` keeps its row and says why.
+fn read_early(
+    table: &str,
+    watched: impl FnOnce() -> Vec<PathBuf> + Send,
+    until: Instant,
+    sizes: Sizes,
+    early: &dyn Fn(&[Value]),
 ) -> Vec<Value> {
     let found = mounts(table);
     let holder = |folder: &PathBuf| {
         found
             .iter()
-            .filter(|disk| folder.starts_with(&disk.point))
-            .max_by_key(|disk| disk.point.as_os_str().len())
-            .map(|disk| disk.point.clone())
+            .flat_map(|disk| disk.all.iter().map(move |at| (at, disk)))
+            .filter(|(at, _)| folder.starts_with(at))
+            .max_by_key(|(at, _)| at.as_os_str().len())
+            .map(|(_, disk)| disk.point.clone())
     };
     let asked: Vec<_> = found
         .iter()
@@ -140,26 +196,36 @@ pub(super) fn read(
             answer
         })
         .collect();
-    let marked: Vec<_> = watched().iter().filter_map(holder).collect();
-    found
-        .iter()
-        .zip(asked)
-        .filter_map(|(disk, answer)| {
-            let size = answer
-                .recv_timeout(until.saturating_duration_since(Instant::now()))
-                .unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()));
-            if size.as_ref().is_ok_and(|size| size.total < SMALLEST) {
-                return None;
-            }
-            let number = |bytes: fn(&Size) -> u64| size.as_ref().ok().map(|s| gib(bytes(s)));
-            Some(json!({"name":disk.name,
-                "used_gb":number(|s| s.total.saturating_sub(s.free)),
-                "free_gb":number(|s| s.available),
-                "total_gb":number(|s| s.total),
-                "watched":marked.contains(&disk.point),
-                "reason":size.as_ref().err().map(why)}))
-        })
-        .collect()
+    thread::scope(|scope| {
+        let marked = scope.spawn(watched);
+        let (points, mut rows): (Vec<_>, Vec<_>) = found
+            .iter()
+            .zip(asked)
+            .filter_map(|(disk, answer)| {
+                let size = answer
+                    .recv_timeout(until.saturating_duration_since(Instant::now()))
+                    .unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()));
+                if size.as_ref().is_ok_and(|size| size.total < SMALLEST) {
+                    return None;
+                }
+                let number = |bytes: fn(&Size) -> u64| size.as_ref().ok().map(|s| gib(bytes(s)));
+                let row = json!({"name":disk.name,
+                    "used_gb":number(|s| s.total.saturating_sub(s.free)),
+                    "free_gb":number(|s| s.available),
+                    "total_gb":number(|s| s.total),
+                    "watched":false,
+                    "reason":size.as_ref().err().map(why)});
+                Some((&disk.point, row))
+            })
+            .unzip();
+        early(&rows);
+        let folders = marked.join().unwrap_or_default();
+        let marked: Vec<_> = folders.iter().filter_map(holder).collect();
+        for (point, row) in points.into_iter().zip(&mut rows) {
+            row["watched"] = marked.contains(point).into();
+        }
+        rows
+    })
 }
 
 #[cfg(unix)]
@@ -189,12 +255,20 @@ fn statvfs(_: &Path) -> io::Result<Size> {
 
 /// The disks as one section of a measurement; `used` counts them, so it is never cut off for
 /// lack of a number.
-pub(super) fn section(from: &Sources, _: &Early) -> Value {
+pub(super) fn section(from: &Sources, early: &Early) -> Value {
     let Ok(table) = fs::read_to_string("/proc/self/mounts") else {
         return json!({"used":0,"rows":null});
     };
-    let rows = read(&table, || watched(from), from.until, Arc::new(statvfs));
-    json!({"used":rows.len(),"rows":rows})
+    let part = |rows: &[Value]| json!({"used":rows.len(),"rows":rows});
+    let ahead = |rows: &[Value]| early(part(rows));
+    let folders = || watched(from);
+    part(&read_early(
+        &table,
+        folders,
+        from.until,
+        Arc::new(statvfs),
+        &ahead,
+    ))
 }
 
 #[cfg(test)]

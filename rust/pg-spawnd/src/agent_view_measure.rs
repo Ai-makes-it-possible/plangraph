@@ -19,8 +19,8 @@ use std::{
 const LIMIT: Duration = Duration::from_secs(3);
 
 /// The time of one measurement: never more than a quarter of what the caller of the collection
-/// gives one computer.
-fn budget() -> Duration {
+/// gives one computer. The scan of the process table has the same limit.
+pub(super) fn budget() -> Duration {
     LIMIT.min(super::agent_view_remote::time_limit() / 4)
 }
 
@@ -207,12 +207,12 @@ impl Measurement {
             Some(_) => "timeout",
             None => "unreadable",
         };
-        let late = SECTIONS
+        let late: Vec<_> = MEASURED
             .iter()
-            .filter(|(name, _)| {
-                found
-                    .get(*name)
-                    .is_none_or(|section| section["cut"] == true)
+            .filter(|(name, _)| match found.get(*name) {
+                // Rows of disks may have come ahead; a list that never came is named by `enter`.
+                Some(part) => part["cut"] == true && part.get("rows") != Some(&Value::Null),
+                None => SECTIONS.iter().any(|(number, _)| number == name),
             })
             .map(|(name, _)| json!({"source":source(name),"reason":why}))
             .collect();

@@ -108,4 +108,6 @@ What production showed after the first install, and what holds since:
 
 - A measurement also lists the disks of its computer (`disks`, beside `resources`). The list is carried, kept and dated with the numbers, and a list that is missing is the failed source `disks`. Two sections now use the drive variables, which one measurement asks for once. See `docs/specs/WEB-NOW-EVERY-DISK.md`.
 - Each host also lists agent processes that have no record (`docs/specs/WEB-NOW-EVERY-AGENT-KIND.md`), and each row gives its last sign of life, its parent and its wait (`WEB-NEXT-NOW`, `WEB-NOW-TREE-AND-WAIT-REASON`).
+- A process table that was read makes its host readable also when it holds no agent, so an agent that ended leaves the list. The scan of that table has the time limit of the measurement, so one that hangs costs a remote host only its process rows.
+- An answer that was read or holds numbers but no `disks`, as a collector from before them gives, names the failed source `disks`.
 - The tests of the built command set `PLANGRAPH_AGENTS_PROC` to a folder without processes, so the agents of the machine that runs them are not rows of their made computer.

@@ -39,7 +39,7 @@ pub(super) fn why(error: &io::Error) -> &'static str {
 /// The records alone, on a computer where no agent runs.
 #[cfg(test)]
 fn local(home: &Path, state: &Path, host: &str, now: f64) -> Value {
-    inventory::local(home, state, host, now, Ok(Vec::new()))
+    inventory::local(home, state, host, now, None)
 }
 /// Resolve the explicit inventory vocabulary or the shared host default.
 fn scrub_words(home: &Path) -> PathBuf {
@@ -134,7 +134,13 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
     // The measurement runs while the rows are collected, here and on the other hosts.
     let measurement = super::agent_view_measure::start(&state);
     let running = super::agent_view_processes::running(&home);
-    let mut hosts = vec![inventory::local(&home, &state, &me.name, now, running)];
+    let mut hosts = vec![inventory::local(
+        &home,
+        &state,
+        &me.name,
+        now,
+        Some(running),
+    )];
     let listed = std::thread::scope(|scope| {
         // Only a run that lists the configured hosts reads the configuration, once.
         let others = scope.spawn(|| {

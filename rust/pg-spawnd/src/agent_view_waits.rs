@@ -126,9 +126,14 @@ pub(super) fn relate(rows: &mut [Value], found: &[Relation], roles: &HashMap<Str
         let above = one.above.and_then(|pid| by_pid.get(&pid));
         let started = || by_session.get(one.started_in.as_deref()?);
         let parent = above.or_else(started).filter(|at| **at != one.at);
-        if let Some(name) = parent.map(|&at| rows[at]["name"].clone()) {
+        if let Some(&at) = parent {
+            let (name, id) = (rows[at]["name"].clone(), rows[at]["id"].clone());
             if rows[one.at]["parent"].is_null() {
-                rows[one.at]["parent"] = name;
+                rows[one.at]["parent"] = name.clone();
+            }
+            // A record may name another parent than the one seen: the id is of the seen one.
+            if rows[one.at]["parent"] == name {
+                rows[one.at]["parent_id"] = id;
             }
         }
         if rows[one.at]["wait"].is_null() {
@@ -141,25 +146,30 @@ pub(super) fn relate(rows: &mut [Value], found: &[Relation], roles: &HashMap<Str
     }
 }
 
+/// Which agent a row is: its id, since a name may pass to another, else its name.
+fn which(row: &Value) -> Option<(bool, String)> {
+    let id = row["id"].as_str().map(|id| (true, id.to_owned()));
+    id.or_else(|| Some((false, row["name"].as_str()?.to_owned())))
+}
+
 /// A parent that was once seen stays: the parent's process may end before the agent it
 /// started, and then nothing else names it.
 pub(super) fn keep_parents(data: &mut Value, previous: &Value) {
     let mut known = HashMap::new();
     for host in previous["hosts"].as_array().into_iter().flatten() {
         for row in host["agents"].as_array().into_iter().flatten() {
-            if let (Some(name), Some(parent)) = (row["name"].as_str(), row["parent"].as_str()) {
-                known.insert((host["host"].as_str(), name), parent);
+            if let (Some(agent), Some(parent)) = (which(row), row["parent"].as_str()) {
+                known.insert((host["host"].as_str(), agent), (parent, &row["parent_id"]));
             }
         }
     }
     for host in data["hosts"].as_array_mut().into_iter().flatten() {
         let on = host["host"].as_str().map(str::to_owned);
         for row in host["agents"].as_array_mut().into_iter().flatten() {
-            let found = row["name"]
-                .as_str()
-                .and_then(|name| known.get(&(on.as_deref(), name)));
-            if let Some(parent) = found.filter(|_| row["parent"].is_null()) {
+            let found = which(row).and_then(|agent| known.get(&(on.as_deref(), agent)));
+            if let Some(&(parent, id)) = found.filter(|_| row["parent"].is_null()) {
                 row["parent"] = json!(parent);
+                row["parent_id"] = id.clone();
             }
         }
     }

@@ -1,9 +1,10 @@
 use super::tests::{Computer, Sleeper, HERE, NOW};
-use crate::agent_view_signs::limit_s;
+use crate::agent_view::inventory::local;
+use crate::agent_view_signs::{limit_s, LEG_STALL_MIN};
 use serde_json::{json, Value};
 use std::{
     fs,
-    time::{Duration, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 const TREE: &str = "home/trees/build";
@@ -30,6 +31,22 @@ fn the_limits_are_those_of_the_watchdog() {
         assert_eq!(limit_s(Some(role)), minutes * 60.0, "{role}");
     }
     assert_eq!(limit_s(None), 1200.0);
+}
+
+#[test]
+fn the_legs_that_get_longer_are_those_of_the_watchdog() {
+    let watchdog = include_str!("../../../src/plangraph/spawner/run_watchdog_limits.py");
+    let table = watchdog.split_once("LEG_LIMIT_OVERRIDES = {\n").unwrap().1;
+    let table = table.split_once("\n}").unwrap().0;
+    let legs: Vec<_> = table
+        .lines()
+        .map(|line| {
+            let (leg, limits) = line.trim().split_once("': {'stall_min': ").unwrap();
+            let minutes = limits.split_once(',').unwrap().0.parse::<f64>().unwrap();
+            (leg.trim_start_matches('\''), minutes)
+        })
+        .collect();
+    assert_eq!(legs, LEG_STALL_MIN);
 }
 
 #[test]
@@ -92,4 +109,90 @@ fn a_process_without_any_sign_is_not_marked() {
     assert_eq!(rows[0]["sign_s"], Value::Null);
     assert_eq!(rows[0]["quiet"], false);
     assert_eq!(rows[0]["host"], HERE);
+}
+
+#[test]
+fn a_writer_that_never_printed_is_silent_since_its_launch() {
+    use pg_worker_core::run::record::{new_job_id, new_run_id};
+    use pg_worker_core::run::supervise::{start, Config, RunSpec, Runtime};
+    let computer = Computer::new();
+    let state = computer.path("state");
+    let id = new_run_id();
+    let handle = start(
+        &Runtime::new(Config {
+            state_dir: state.clone(),
+            ..Config::default()
+        }),
+        RunSpec {
+            run_id: id.clone(),
+            job_id: new_job_id(),
+            program: "/bin/sleep".into(),
+            args: vec!["60".into()],
+            cwd: state.clone(),
+            env: vec![("PATH".into(), "/usr/bin:/bin".into())],
+            stdin: None,
+            base: json!({"role":"implement"}).as_object().unwrap().clone(),
+            events: vec![],
+            finish: None,
+            allow_shas: Default::default(),
+        },
+    )
+    .unwrap();
+    // The record as the supervisor writes it once the writer is launched.
+    let record = state.join("runs").join(&id).join("record.json");
+    let until = Instant::now() + Duration::from_secs(20);
+    while !fs::read_to_string(&record).is_ok_and(|text| text.contains("\"running\"")) {
+        assert!(Instant::now() < until, "the writer did not start");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    let later = |minutes: f64| {
+        let now = now.as_secs_f64() + minutes * 60.0;
+        let view = local(
+            &computer.path("home"),
+            &state,
+            HERE,
+            now,
+            Some(Ok(Vec::new())),
+        );
+        view["agents"][0].clone()
+    };
+    let (early, late) = (later(10.0), later(26.0));
+    handle.cancel();
+    handle.join().unwrap();
+    assert_eq!(early["quiet"], false, "{early}");
+    assert_eq!(late["quiet"], true, "{late}");
+    assert!(late["sign_s"].as_f64().unwrap() >= 25.0 * 60.0, "{late}");
+}
+
+/// A worktree switch moves the transcript of a session into another project folder.
+#[test]
+fn a_transcript_in_another_project_folder_is_a_sign_of_life() {
+    let computer = Computer::new();
+    computer.process(21, 1, 100, &["claude"], TREE);
+    computer.put(
+        "home/.claude/sessions/21.json",
+        json!({"pid":21,"procStart":"10000","sessionId":"abc","status":"busy",
+            "updatedAt":((NOW - 3000.0) * 1000.0) as u64}),
+    );
+    let at = "home/.claude/projects/-elsewhere-worktree/abc.jsonl";
+    computer.put(at, "{}\n");
+    let file = fs::File::options()
+        .write(true)
+        .open(computer.path(at))
+        .unwrap();
+    file.set_modified(UNIX_EPOCH + Duration::from_secs_f64(NOW - 50.0))
+        .unwrap();
+    assert_eq!(computer.rows()[0]["sign_s"], 50.0);
+    assert_eq!(computer.rows()[0]["quiet"], false);
+}
+
+#[test]
+fn a_folder_that_is_a_users_own_has_no_name() {
+    let computer = Computer::new();
+    computer.process(31, 1, 100, &["codex", "exec"], "media/carol");
+    computer.process(32, 1, 100, &["codex", "exec"], "run/media/dave");
+    for row in computer.rows() {
+        assert_eq!(row["folder"], Value::Null, "{row}");
+    }
 }

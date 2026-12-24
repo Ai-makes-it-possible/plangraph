@@ -3,9 +3,10 @@ use super::{read, why};
 use crate::agent_view_liveness::{ended, life, Found, Life, Roster, Source};
 use crate::agent_view_processes::Running;
 use crate::agent_view_projection::project;
-use crate::agent_view_signs::{mark, newer, record_age};
+use crate::agent_view_signs::{limit_of, mark, newer, record_age};
 use crate::agent_view_waits::{relate, Relation};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     fs, io,
@@ -61,6 +62,9 @@ pub(super) struct Inventory<'a> {
     joined: HashMap<String, String>,
     /// The role of each run id.
     roles: HashMap<String, String>,
+    /// The stall limit of each row that a record gave, and the measured table that widens them.
+    limits: HashMap<usize, f64>,
+    table: Option<Value>,
     failed: BTreeSet<(&'static str, &'static str)>,
     read: bool,
 }
@@ -75,6 +79,9 @@ impl<'a> Inventory<'a> {
             claims: vec![],
             joined: HashMap::new(),
             roles: HashMap::new(),
+            limits: HashMap::new(),
+            table: std::env::var_os("PLANGRAPH_SPAWN_P90_TABLE")
+                .and_then(|path| read(Path::new(&path)).ok()),
             failed: BTreeSet::new(),
             read: false,
         }
@@ -184,6 +191,8 @@ impl<'a> Inventory<'a> {
             _ => "unknown",
         });
         row["started_by"] = json!(if own { "claude" } else { "spawner" });
+        let id = record["run_id"].as_str().or_else(|| record[key].as_str());
+        row["id"] = json!(id.or(job.filter(|_| own)).map(tag));
         row["sign_s"] = json!(record_age(&record, self.now));
         row["parent"] = json!(record["parent_session"].as_str());
         row["wait"] = json!(match row["state"].as_str() {
@@ -201,12 +210,15 @@ impl<'a> Inventory<'a> {
             // the job proves nothing.
             if own && !of_job && row["state"] != "unknown" {
                 self.agents[first]["state"] = row["state"].take();
+                self.agents[first]["wait"] = row["wait"].take();
             }
             return;
         }
         let at = self.agents.len();
         self.claims.push(Claim::of(&record, Some(at)));
         self.seen.extend(ids.into_iter().map(|id| (id, (at, own))));
+        self.limits
+            .insert(at, limit_of(&record, self.table.as_ref()));
         self.agents.push(row);
     }
     /// Join each running agent to the row of its record, or give it a row of its own.
@@ -214,7 +226,6 @@ impl<'a> Inventory<'a> {
         let mut joined = HashSet::new();
         let mut related = Vec::new();
         for mut process in running {
-            self.read = true;
             let by_pid = |claim: &&Claim| {
                 process
                     .identities
@@ -268,7 +279,9 @@ impl<'a> Inventory<'a> {
     }
     fn add(&mut self, process: Running, by: &str) {
         let age = process.started.map(|started| (self.now - started).max(0.0));
-        let source = json!({"name":process.name,"model":process.model,"item":process.item,
+        let id = process.identities.first();
+        let id = id.map(|(pid, start)| tag(&format!("{pid}-{start}")));
+        let source = json!({"id":id,"name":process.name,"model":process.model,"item":process.item,
             "state":"running","age_s":age,"started_by":by,"folder":process.folder,
             "sign_s":process.sign.map(|sign| (self.now - sign).max(0.0))});
         let row = project(&source, self.host, Some(process.program), None);
@@ -306,17 +319,23 @@ impl<'a> Inventory<'a> {
         }
     }
 }
+/// A short stable form of an id, which tells two agents of one name apart. A run id itself
+/// would be masked as a secret.
+fn tag(id: &str) -> String {
+    format!("{:x}", Sha256::digest(id.as_bytes()))[..16].to_owned()
+}
 /// The name of the folder that holds `path`: for a job, its id.
 fn folder(path: &Path) -> Option<&str> {
     path.parent()?.file_name()?.to_str()
 }
 /// The rows of this computer: one per live record and one per agent process without one.
+/// `running` is what a scan of the process table found, `None` where there was no scan.
 pub(crate) fn local(
     home: &Path,
     state: &Path,
     host: &str,
     now: f64,
-    running: io::Result<Vec<Running>>,
+    running: Option<io::Result<Vec<Running>>>,
 ) -> Value {
     let (roster, roster_error) = Roster::read(home);
     let mut inventory = Inventory::new(host, now, roster);
@@ -356,10 +375,15 @@ pub(crate) fn local(
         }
     }
     match running {
-        Ok(running) => inventory.attach(running),
-        Err(error) => inventory.fail("processes", &error),
+        // A process table that was read says which agents run, also when none does.
+        Some(Ok(running)) => {
+            inventory.read = true;
+            inventory.attach(running);
+        }
+        Some(Err(error)) => inventory.fail("processes", &error),
+        None => {}
     }
-    mark(&mut inventory.agents);
+    mark(&mut inventory.agents, &inventory.limits);
     let failed: Vec<_> = inventory
         .failed
         .iter()

@@ -57,7 +57,7 @@ impl Computer {
     pub(super) fn view(&self) -> Value {
         let home = self.path("home");
         let found = scan(&self.path("proc"), &home);
-        local(&home, &self.path("state"), HERE, NOW, found)
+        local(&home, &self.path("state"), HERE, NOW, Some(found))
     }
     pub(super) fn rows(&self) -> Vec<Value> {
         let mut rows = self.view()["agents"].as_array().unwrap().clone();
@@ -296,7 +296,7 @@ fn a_process_table_that_cannot_be_read_fails_only_its_own_part() {
     );
     let home = computer.path("home");
     let found = scan(&computer.path("no-such-folder"), &home);
-    let view = local(&home, &computer.path("state"), HERE, NOW, found);
+    let view = local(&home, &computer.path("state"), HERE, NOW, Some(found));
     assert_eq!(view["agents"].as_array().unwrap().len(), 1);
     assert_eq!(
         view["failed_sources"],

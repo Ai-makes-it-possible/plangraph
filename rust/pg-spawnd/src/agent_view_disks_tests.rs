@@ -143,3 +143,41 @@ fn a_mount_in_a_home_is_named_without_its_path() {
         .collect();
     assert_eq!(names, ["big", "stick", "card"]);
 }
+
+#[test]
+fn a_disk_is_watched_at_whichever_of_its_mounts_admission_writes() {
+    let mounts = "/dev/sdb /mnt/data ext4 rw 0 0
+/dev/sdb /srv/work/data ext4 rw 0 0
+/dev/sda / ext4 rw 0 0
+";
+    let found = rows(mounts, &["/srv/work/data/trees"], |_| Ok(size(100, 10, 90)));
+    assert_eq!(
+        found,
+        [
+            row("/mnt/data", 10.0, 90.0, 100.0, true),
+            row("/", 10.0, 90.0, 100.0, false),
+        ]
+    );
+}
+
+#[test]
+fn a_disk_mounted_as_a_home_is_not_named_after_its_user() {
+    let under = |root: &str, rest: &str| format!("{}/{rest}", ["/", root].concat());
+    let mounts = format!(
+        "/dev/sda {} ext4 rw 0 0
+/dev/sdb {} ext4 rw 0 0
+/dev/sdc {} vfat rw 0 0
+/dev/sdd {} ext4 rw 0 0
+",
+        under("home", "carol"),
+        under("home", "dave"),
+        under("media", "carol"),
+        under("home", "erin/erin"),
+    );
+    let found = rows(&mounts, &[], |_| Ok(size(100, 10, 90)));
+    let names: Vec<_> = found
+        .iter()
+        .map(|row| row["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["home", "home 2", "media", "home 3"]);
+}

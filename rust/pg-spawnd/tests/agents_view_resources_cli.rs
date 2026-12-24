@@ -226,6 +226,12 @@ fn the_numbers_of_another_host_come_from_that_host() {
 
     // A host that answers but cannot read its agent sources has still answered.
     fs::remove_dir_all(far.path().join("state/runs")).unwrap();
+    let table = far.path().join("5");
+    fs::create_dir(&table).unwrap();
+    let pipe = std::process::Command::new("mkfifo")
+        .arg(table.join("stat"))
+        .status();
+    assert!(pipe.unwrap().success());
     let data = view(path, &search, &["--json"]);
     let answered = &data["hosts"][1];
     assert_eq!(answered["readable"], false, "{data}");

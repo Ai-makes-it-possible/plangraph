@@ -12,11 +12,9 @@ use std::{
     path::{Path, PathBuf},
     sync::mpsc,
     thread,
-    time::Duration,
 };
 
 /// The measurement beside the scan has the same limit.
-const LIMIT: Duration = Duration::from_secs(3);
 /// Of a command line, a brief or a registry file, as much as is read.
 const BYTES: u64 = 262_144;
 
@@ -158,7 +156,7 @@ fn branch_item(folder: &Path) -> Option<String> {
 fn named(folder: &Path, home: &Path) -> Option<String> {
     let above = folder.parent()?.file_name();
     let is_home = folder == home
-        || above.is_some_and(|above| above == "home" || above == "Users")
+        || above.is_some_and(|above| ["home", "Users", "media"].iter().any(|own| above == *own))
         || folder == Path::new("/root");
     let name = folder.file_name()?.to_str()?;
     (!is_home).then(|| name.to_owned())
@@ -317,7 +315,7 @@ pub(super) fn scan(proc: &Path, home: &Path) -> io::Result<Vec<Running>> {
                 .and_then(|environ| started_in(&environ))
                 .filter(|started| Some(started.as_str()) != own),
             wait,
-            sign: session_sign(home, cwd.as_deref(), &session),
+            sign: session_sign(home, &session),
         });
     }
     Ok(found)
@@ -334,7 +332,7 @@ pub(super) fn running(home: &Path) -> io::Result<Vec<Running>> {
         let _ = sent.send(scan(&proc, &home));
     });
     scanned
-        .recv_timeout(LIMIT)
+        .recv_timeout(crate::agent_view_measure::budget())
         .unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()))
 }
 

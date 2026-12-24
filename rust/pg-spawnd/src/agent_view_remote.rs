@@ -43,6 +43,7 @@ pub(super) fn response(host: &str, bytes: &[u8]) -> Value {
         unread["resources"] = resources;
         unread["disks"] = entry["disks"].clone();
         keep_drive(&mut unread, entry);
+        name_missing_disks(&mut unread, entry);
         return unread;
     }
     let Some(rows) = entry["agents"]
@@ -56,7 +57,17 @@ pub(super) fn response(host: &str, bytes: &[u8]) -> Value {
         "failed_sources":failed_sources(entry),"collected_at":null,"stale":false,
         "resources":resources,"disks":entry["disks"]});
     keep_drive(&mut read, entry);
+    name_missing_disks(&mut read, entry);
     read
+}
+/// A collector from before the list of disks sends none: a missing list like any other, named
+/// for an answer that was read or holds numbers.
+fn name_missing_disks(listed: &mut Value, answer: &Value) {
+    let measured = answer["readable"] == true || answer.get("resources").is_some();
+    let failed = listed["failed_sources"].as_array_mut();
+    if let Some(failed) = failed.filter(|_| measured && answer.get("disks").is_none()) {
+        failed.push(json!({"source":"disks","reason":"unreadable"}));
+    }
 }
 /// Date the answer of a host that gave rows or numbers by the time it arrived.
 pub(super) fn dated(mut entry: Value) -> Value {
