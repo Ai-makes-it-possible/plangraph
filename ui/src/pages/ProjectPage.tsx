@@ -86,11 +86,18 @@ export function ProjectPage({ items, groups, route, address, answers, picked }: 
   const phone = usePhone()
   const [graphOnPhone, setGraphOnPhone] = useState(false)
   const drawn = !phone || graphOnPhone
+  // A panel that lies over the list or the graph takes the focus, and what it covers is inert.
+  const covered = (phase !== undefined && (phone || route.graph)) || (!phase && marked !== null && phone)
+  // The graph of the groups is drawn from when it is first in view; the address of a phase graph opens over it.
+  const [seen, setSeen] = useState(false)
+  if (!seen && !covered) setSeen(true)
+  const inView = seen || !covered
   const [stage, setStage] = useState<HTMLDivElement | null>(null)
   const size = useSize(stage)
   // The width of the phase panel (sm:w-80, xl:w-[26rem]); an opened group leaves room for it.
   const beside = phone || !size ? 0 : size.width >= 1280 ? 416 : 320
-  const shown = useScene(boxes, boxedOpen, unfoldedList, drawn && boxes.groups.length ? size : undefined, beside)
+  const asked = drawn && inView && boxes.groups.length > 0
+  const shown = useScene(boxes, boxedOpen, unfoldedList, asked ? size : undefined, beside)
   const [allLinks, setAllLinks] = useStoredFlag("plangraph-ui.all-links")
   const [arrows, setArrows] = useState(false)
   const fit = useRef<() => void>(null)
@@ -170,7 +177,6 @@ export function ProjectPage({ items, groups, route, address, answers, picked }: 
   }, [name, phase])
 
   // The graph library and the layout are fetched, and its worker started, only for a graph that is asked for.
-  const asked = drawn && boxes.groups.length > 0
   useEffect(() => {
     if (!asked) return
     // On their way while the boxes are measured; a failed load is told where the part is used.
@@ -234,8 +240,6 @@ export function ProjectPage({ items, groups, route, address, answers, picked }: 
     </aside>
   )
 
-  // A panel that lies over the list or the graph takes the focus, and what it covers is inert.
-  const covered = (phase !== undefined && (phone || route.graph)) || (!phase && marked !== null && phone)
   const before = useRef<HTMLElement | null>(null)
   useEffect(() => {
     if (!covered && !entering.current) return
@@ -314,7 +318,7 @@ export function ProjectPage({ items, groups, route, address, answers, picked }: 
             <Note>{tree.counts.total ? "No item of this project is in a group." : NOTHING}</Note>
           ) : !drawn ? (
             list
-          ) : shown?.error ? (
+          ) : !inView ? null : shown?.error ? (
             <>
               <Note>The graph could not be laid out: {shown.error}. The list shows the same groups. <LoadAgain /></Note>
               {list}

@@ -1,6 +1,11 @@
 // What the pages say about files and numbers that are partly there.
-import { harbourGroups, harbourItems, plan } from "./support/fixtures.ts"
+import type { Page } from "@playwright/test"
+import { harbourGroups, harbourItems, item, plan } from "./support/fixtures.ts"
+import { painted } from "./support/painted.ts"
 import { expect, noSidewaysOverflow, test } from "./support/test.ts"
+
+const PROJECT = "#/project/harbour"
+const phone = (page: Page) => (page.viewportSize()?.width ?? 0) < 640
 
 const sample = { cpu_percent: 40, ram_available_bytes: 12e9, disk_free_bytes: 2e11 }
 
@@ -69,4 +74,45 @@ test("UI-FLOW-TESTS: a page's script loads when the page is opened, and a lost o
   await expect(page.getByTestId("project-row").first()).toBeVisible()
   expect(page.url()).toMatch(/#\/$/)
   app.problems.splice(0, app.problems.length, ...app.problems.filter((p) => !p.includes("Failed to load resource")))
+})
+
+test("UI-FLOW-SCALE: the groups under a phase graph that an address opens are drawn once it is closed", async ({ app, page }) => {
+  test.skip(phone(page), "the phone shows the groups as a list")
+  // One long group, its last phase far from where the picture of the group begins.
+  const name = (n: number) => `P${String(n).padStart(2, "0")}`
+  const items = Array.from({ length: 30 }, (_, n) => item("harbour", `I${n}`, "open", name(n), n ? [`I${n - 1}`] : []))
+  app.files = {
+    "plan.json": plan([...items, item("harbour", "LAST", "open", name(29), ["I29"])]),
+    "groups.json": { schema: 1, groups: [{ id: "long", name: "Long", order: 1 }], phases: items.map((_, n) => ({ project: "harbour", phase: name(n), group: "long" })) },
+  }
+  // What each layout that goes to the worker is made of.
+  await page.addInitScript(() => {
+    const laid: string[] = []
+    Object.assign(window, { laid })
+    const post = Worker.prototype.postMessage
+    Worker.prototype.postMessage = function (this: Worker, message: { cmd?: string; graph?: { children?: { id: string }[] } }) {
+      if (message.cmd === "layout") laid.push(message.graph!.children![0]!.id)
+      return post.call(this, message)
+    }
+  })
+  const laid = () => page.evaluate(() => (window as unknown as { laid: string[] }).laid)
+  const asked: string[] = []
+  page.on("request", (request) => asked.push(request.url()))
+  const canvas = () => asked.filter((url) => /GroupCanvas-[^/]*\.js$/.test(url))
+
+  await app.open(`${PROJECT}?open=long&phase=P29&view=graph`)
+  await expect(page.getByTestId("item-node")).toHaveCount(2)
+  await page.waitForLoadState("networkidle")
+  // Only the graph of the phase, which covers the groups, was fetched and laid out.
+  expect(canvas()).toEqual([])
+  expect(await laid()).toEqual(["harbour:I29"])
+
+  await page.getByRole("button", { name: "Close the phase" }).click()
+  await painted(page)
+  expect(canvas()).toHaveLength(1)
+  expect(await laid()).toContain("p:P00")
+  // The picture shows the phase the reader has just left.
+  const left = page.locator('[data-testid="phase-node"][data-phase="P29"]')
+  await expect(left).toBeInViewport()
+  await expect(left).toBeFocused()
 })
