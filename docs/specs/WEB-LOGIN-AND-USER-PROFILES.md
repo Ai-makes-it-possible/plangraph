@@ -2,8 +2,8 @@
 
 - plan_source. keeper item plangraph:WEB-LOGIN-AND-USER-PROFILES. Source digest SHA-256 0cab3b5f8f7ed6be7598f6efeabddc0f5d2ceecc8daab89b4009eafd866b1828 (of the item's block in the writer brief).
 - base commit. 91f6ece84f1b16457aff367514f3404ef5641f70
-- card SHA-256. 968a61197c888def3b665134e204b4f079ae7039ec8388ff9eb50be9ea6d6bd3
-- tree SHA-256. 5952e9d9465f03b538fb55046254dc45e93304720ac81a6ae8db1747f877208c
+- card SHA-256. 256d8014047812c55439b26b4ed03f9501fd4c7e5803b3730e4edf3d14b65ff8
+- tree SHA-256. 03cec4a3c2505dcc024f7ad2b5977c5df8653ed9cd0a877cb4745a2b404ae481
 - evidence_after_deploy. The owner presses "Change user", continues as a second user, returns to the page and saves a profile there; then `plangraph owner profiles` lists both users with their times. All of it runs through the real front proxy, after that proxy was told to forward `POST /next/api/profile` (`deploy/keeper-proxy/README.md`), and the second user reads only the given projects there.
 
 ## Dispatch prerequisites

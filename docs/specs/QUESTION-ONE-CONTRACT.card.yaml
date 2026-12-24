@@ -16,7 +16,8 @@
         "rust/worker/src/question.rs",
         "src/plangraph/keeper/store_card_questions.py",
         "src/plangraph/keeper/store_card_updates.py",
-        "src/plangraph/keeper/schema_pg.py"
+        "src/plangraph/keeper/schema_pg.py",
+        "src/plangraph/keeper/store_verbs.py"
       ],
       "write_set": [
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/question_contract.rs",
@@ -32,7 +33,8 @@
         "rust/worker/src/workflow_regression_2.rs",
         "docs/contract/keeper-contract-v1-inbox.md",
         "capabilities.d/QUESTION-ONE-CONTRACT.toml",
-        "changelog.d/QUESTION-ONE-CONTRACT.md"
+        "changelog.d/QUESTION-ONE-CONTRACT.md",
+        "docs/keeper-operations.md"
       ],
       "exports": [
         "question_ask",

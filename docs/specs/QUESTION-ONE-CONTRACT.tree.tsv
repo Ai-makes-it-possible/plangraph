@@ -13,6 +13,7 @@ rust/worker/src/workflow_regression_2.rs	write	yes	E3 X6 X7 X8	workflow tests (c
 docs/contract/keeper-contract-v1-inbox.md	write	yes	E1 X1	the verbs (changed)
 capabilities.d/QUESTION-ONE-CONTRACT.toml	write	yes	E1	capability declarations (new)
 changelog.d/QUESTION-ONE-CONTRACT.md	write	yes	E1	entry line (new)
+docs/keeper-operations.md	write	yes	E1 E2	the question verbs and hooks (changed)
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/review_return.rs	read	yes	E1	read
 rust/plangraph-cli/src/keeper_commit_map/storage.rs	read	yes	E1	read
 rust/worker/src/workflow.rs	read	yes	E1	read
@@ -20,3 +21,4 @@ rust/worker/src/question.rs	read	yes	E1	read
 src/plangraph/keeper/store_card_questions.py	read	yes	E1	read
 src/plangraph/keeper/store_card_updates.py	read	yes	E1	read
 src/plangraph/keeper/schema_pg.py	read	yes	E1	read
+src/plangraph/keeper/store_verbs.py	read	yes	E1	read

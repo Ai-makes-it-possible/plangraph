@@ -14,6 +14,9 @@ ui/src/pages/AnswerForm.tsx	write	yes	E4	keeps the words (changed)
 ui/src/pages/QuestionsPage.tsx	write	yes	E4	signed-out line (changed)
 capabilities.d/WEB-NEXT-CONNECTED-APPS.toml	write	yes	E1	capability declarations (new)
 changelog.d/WEB-NEXT-CONNECTED-APPS.md	write	yes	E1	entry line (new)
+docs/ci-gate.md	write	yes	E2 X2	the new test inputs (changed)
+rust/plangraph-cli/src/owner_web/mod.rs	write	yes	E1 X3	share the private file check (changed)
+docs/owner-web.md	write	yes	E1	the token file check (changed)
 rust/plangraph-cli/src/live_page.rs	read	yes	E1	read
 rust/plangraph-cli/src/live_page/web.rs	read	yes	E1	read
 rust/plangraph-cli/src/owner_web/serve.rs	read	yes	E1	read

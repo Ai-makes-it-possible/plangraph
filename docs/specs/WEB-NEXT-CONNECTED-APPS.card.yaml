@@ -33,7 +33,10 @@
         "ui/src/pages/AnswerForm.tsx",
         "ui/src/pages/QuestionsPage.tsx",
         "capabilities.d/WEB-NEXT-CONNECTED-APPS.toml",
-        "changelog.d/WEB-NEXT-CONNECTED-APPS.md"
+        "changelog.d/WEB-NEXT-CONNECTED-APPS.md",
+        "docs/ci-gate.md",
+        "rust/plangraph-cli/src/owner_web/mod.rs",
+        "docs/owner-web.md"
       ],
       "exports": [
         "plangraph live-page connected --url URL --auth FILE",

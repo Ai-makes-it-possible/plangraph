@@ -33,7 +33,6 @@
         "rust/pg-hook/src/main.rs",
         "rust/pg-hook/tests/owner_ask_stop.rs",
         "docs-map.d/aaae478ed8e4779973a0e5729e1eac47ddc9666ac0c0394cfe4d304605776a78.map",
-        "tools/hooks/install_hooks.sh",
         "rust/plangraph-cli/src/handoff_form.rs",
         "rust/plangraph-cli/src/handoff_form_tests.rs",
         "rust/plangraph-cli/src/oversight/checks/owner_unasked.rs",
@@ -50,7 +49,10 @@
         ".claude/settings.json",
         "rust/plangraph-cli/src/oversight/checks/sessions.rs",
         "capabilities.d/OWNER-QUESTIONS-TASKS-DECISIONS-NEVER-ONLY-IN-A-CHAT.toml",
-        "changelog.d/OWNER-QUESTIONS-TASKS-DECISIONS-NEVER-ONLY-IN-A-CHAT.md"
+        "changelog.d/OWNER-QUESTIONS-TASKS-DECISIONS-NEVER-ONLY-IN-A-CHAT.md",
+        "docs/rust-hooks.md",
+        "docs/SESSION-LIFECYCLE.md",
+        "docs/host-tools.md"
       ],
       "exports": [
         "plangraph owner ask FILE",

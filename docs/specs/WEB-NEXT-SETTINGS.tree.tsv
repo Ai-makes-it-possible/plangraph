@@ -26,6 +26,13 @@ rust/plangraph-cli/src/ci_select/rust-inputs.txt	write	yes	E1 X1	files the cover
 rust/plangraph-cli/src/feeder/runtime/reads.rs	write	yes	E2 X5	report after accept (changed)
 capabilities.d/WEB-NEXT-SETTINGS.toml	write	yes	E1	capability declarations (new)
 changelog.d/WEB-NEXT-SETTINGS.md	write	yes	E1	entry line (new)
+docs/keeper-operations.md	write	yes	E1 X1	the commands (changed)
+docs/ci-gate.md	write	yes	E1 X1	the new test inputs (changed)
+docs/writer-feeder.md	write	yes	E2 X5	the tick report (changed)
+rust/worker-core/src/redact_words.rs	write	yes	E1 X4	the shared mask (new)
+docs-map.d/647f7a18305d01380a939b075009d4a3002a90c23ea7d06cecf3e2de9ecd8c10.map	write	yes	E1 X4	docs-map entry of worker-core/src/redact_words.rs (new)
+rust/worker-core/src/lib.rs	write	yes	E1 X4	module line (changed)
+rust/pg-spawnd/src/agent_view_projection.rs	write	yes	E1 X4	call the shared mask (changed)
 rust/plangraph-cli/src/live_page/web.rs	read	yes	E1	read
 rust/plangraph-cli/src/feeder/mod.rs	read	yes	E1	read
 rust/plangraph-cli/src/feeder/runtime.rs	read	yes	E1	read
@@ -35,3 +42,4 @@ configuration/rust_build.toml	read	yes	E1	read
 configuration/hosts/example-host.toml	read	yes	E1	read
 deploy/site.env.example	read	yes	E1	read
 ui/src/App.tsx	read	yes	E1	read
+deploy/systemd/pg-feeder.service	read	yes	E1	read

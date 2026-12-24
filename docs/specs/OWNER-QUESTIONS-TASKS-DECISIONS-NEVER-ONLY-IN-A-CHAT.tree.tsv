@@ -13,7 +13,6 @@ docs-map.d/367804f1869c947980256c99df1688046eb4d319dd4d3d16b37ecf719cfbf2cd.map	
 rust/pg-hook/src/main.rs	write	yes	E2 X6	dispatch (changed)
 rust/pg-hook/tests/owner_ask_stop.rs	write	yes	E2 X6	hook test (new)
 docs-map.d/aaae478ed8e4779973a0e5729e1eac47ddc9666ac0c0394cfe4d304605776a78.map	write	yes	E2 X6	docs-map entry of pg-hook/tests/owner_ask_stop.rs (new)
-tools/hooks/install_hooks.sh	write	yes	E2	registration comment only (changed)
 rust/plangraph-cli/src/handoff_form.rs	write	yes	E3 X7	key in open entries (changed)
 rust/plangraph-cli/src/handoff_form_tests.rs	write	yes	E3 X7	test (changed)
 rust/plangraph-cli/src/oversight/checks/owner_unasked.rs	write	yes	E4 X8	hourly check (new)
@@ -31,6 +30,9 @@ docs/owner-web.md	write	yes	E1	two commands (changed)
 rust/plangraph-cli/src/oversight/checks/sessions.rs	write	yes	E4	session record paths (changed)
 capabilities.d/OWNER-QUESTIONS-TASKS-DECISIONS-NEVER-ONLY-IN-A-CHAT.toml	write	yes	E1 E2 E4	capability declarations (new)
 changelog.d/OWNER-QUESTIONS-TASKS-DECISIONS-NEVER-ONLY-IN-A-CHAT.md	write	yes	E1	entry line (new)
+docs/rust-hooks.md	write	yes	E2	the Stop hook (changed)
+docs/SESSION-LIFECYCLE.md	write	yes	E3	keys in open entries (changed)
+docs/host-tools.md	write	yes	E4	the hourly check (changed)
 rust/plangraph-cli/src/handoff_form.rs	read	yes	E1	read
 rust/plangraph-cli/src/owner_web/store.rs	read	yes	E1	read
 rust/plangraph-cli/src/fleet_msg/endpoint.rs	read	yes	E1	read

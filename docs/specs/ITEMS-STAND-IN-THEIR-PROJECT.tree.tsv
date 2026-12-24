@@ -8,6 +8,7 @@ skills/keeper-item/SKILL.md	write	yes	E1 X1	how to answer the refusal (changed)
 docs/KEEPER.md	write	yes	E1 X1	refusal and terms file (changed)
 capabilities.d/ITEMS-STAND-IN-THEIR-PROJECT.toml	write	yes	E2	capability declarations (new)
 changelog.d/ITEMS-STAND-IN-THEIR-PROJECT.md	write	yes	E1	entry line (new)
+docs/keeper-operations.md	write	yes	E1 E2	the refusal and the list command (changed)
 rust/plangraph-cli/src/lib.rs	read	yes	E1	read
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	read	yes	E1	read
 docs/KEEPER.md	read	yes	E1	read

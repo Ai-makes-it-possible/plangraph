@@ -24,6 +24,7 @@ deploy/systemd/owner-web.toml.example	write	yes	E1	two settings (changed)
 docs/owner-web.md	write	yes	E1	delivery and pass commands (changed)
 capabilities.d/OWNER-ANSWER-REACHES-THE-AGENT-BY-ITSELF.toml	write	yes	E2	capability declarations (new)
 changelog.d/OWNER-ANSWER-REACHES-THE-AGENT-BY-ITSELF.md	write	yes	E1	entry line (new)
+docs/keeper-operations.md	write	yes	E1 X1 X2 X5 X6 X7	the commands (changed)
 rust/plangraph-cli/src/owner_web/store.rs	read	yes	E1	read
 rust/plangraph-cli/src/owner_web/requests.rs	read	yes	E1	read
 rust/plangraph-cli/src/owner_web/serve.rs	read	yes	E1	read

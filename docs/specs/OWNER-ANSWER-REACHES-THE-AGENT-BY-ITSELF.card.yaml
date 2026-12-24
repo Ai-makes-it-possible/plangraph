@@ -44,7 +44,8 @@
         "deploy/systemd/owner-web.toml.example",
         "docs/owner-web.md",
         "capabilities.d/OWNER-ANSWER-REACHES-THE-AGENT-BY-ITSELF.toml",
-        "changelog.d/OWNER-ANSWER-REACHES-THE-AGENT-BY-ITSELF.md"
+        "changelog.d/OWNER-ANSWER-REACHES-THE-AGENT-BY-ITSELF.md",
+        "docs/keeper-operations.md"
       ],
       "exports": [
         "plangraph pass run --role ROLE",

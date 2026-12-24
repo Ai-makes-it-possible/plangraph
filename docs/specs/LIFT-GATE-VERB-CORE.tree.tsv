@@ -21,6 +21,8 @@ docs/KEEPER.md	write	yes	E1 E3	verbs and causes (changed)
 docs/owner-web.md	write	yes	E2	state, hash and release order (changed)
 capabilities.d/LIFT-GATE-VERB-CORE.toml	write	yes	E1 E3	capability declarations (new)
 changelog.d/LIFT-GATE-VERB-CORE.md	write	yes	E1	entry line (new)
+docs/keeper-operations.md	write	yes	E1 E3 X1 X2 X3 X4 X5	the lift verb (changed)
+docs/site-config.md	write	yes	E1 E3 X1 X2 X3 X4 X5	the router identity (changed)
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/review_return.rs	read	yes	E1	read
 rust/plangraph-cli/src/owner_web/store.rs	read	yes	E1	read
 rust/plangraph-cli/src/owner_web/requests.rs	read	yes	E1	read

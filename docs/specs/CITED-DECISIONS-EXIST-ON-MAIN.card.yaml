@@ -35,7 +35,13 @@
         "rust/plangraph-cli/src/fast_check_lane_gate.rs",
         "rust/worker-core/src/writer_changelog.rs",
         "capabilities.d/CITED-DECISIONS-EXIST-ON-MAIN.toml",
-        "changelog.d/CITED-DECISIONS-EXIST-ON-MAIN.md"
+        "changelog.d/CITED-DECISIONS-EXIST-ON-MAIN.md",
+        "rust/worker-core/src/lib.rs",
+        "docs/keeper-operations.md",
+        "docs/landing-train.md",
+        "docs/host-tools.md",
+        "CONTRIBUTING.md",
+        "docs/SPAWNER.md"
       ],
       "exports": [
         "plangraph decisions cited",

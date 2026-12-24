@@ -18,7 +18,8 @@
         "configuration/rust_build.toml",
         "configuration/hosts/example-host.toml",
         "deploy/site.env.example",
-        "ui/src/App.tsx"
+        "ui/src/App.tsx",
+        "deploy/systemd/pg-feeder.service"
       ],
       "write_set": [
         "configuration/settings_index.toml",
@@ -47,7 +48,14 @@
         "rust/plangraph-cli/src/ci_select/rust-inputs.txt",
         "rust/plangraph-cli/src/feeder/runtime/reads.rs",
         "capabilities.d/WEB-NEXT-SETTINGS.toml",
-        "changelog.d/WEB-NEXT-SETTINGS.md"
+        "changelog.d/WEB-NEXT-SETTINGS.md",
+        "docs/keeper-operations.md",
+        "docs/ci-gate.md",
+        "docs/writer-feeder.md",
+        "rust/worker-core/src/redact_words.rs",
+        "docs-map.d/647f7a18305d01380a939b075009d4a3002a90c23ea7d06cecf3e2de9ecd8c10.map",
+        "rust/worker-core/src/lib.rs",
+        "rust/pg-spawnd/src/agent_view_projection.rs"
       ],
       "exports": [
         "plangraph settings report --json",
@@ -62,7 +70,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test settings_view && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- live_page feeder oversight && npm --prefix ui ci --ignore-scripts && npm --prefix ui run check",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test settings_view && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- live_page feeder oversight && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd -- agent_view && npm --prefix ui ci --ignore-scripts && npm --prefix ui run check",
       "heldout_check": null,
       "window_class": "1m",
       "risk_tags": [

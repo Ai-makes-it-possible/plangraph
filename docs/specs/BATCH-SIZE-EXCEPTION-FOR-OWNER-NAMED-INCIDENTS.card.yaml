@@ -17,6 +17,7 @@
         "rust/plangraph-cli/src/decisions.rs",
         "rust/plangraph-cli/src/review.rs",
         "rust/plangraph-cli/src/feeder/selection.rs",
+        "rust/pg-spawnd/src/native_writer_commands.rs",
         "src/plangraph/spawner/seat_spawn.py",
         "src/plangraph/spawner/base_fresh.py"
       ],
@@ -26,16 +27,14 @@
         "rust/plangraph-cli/src/feeder/batch_admission.rs",
         "rust/plangraph-cli/src/feeder/mod.rs",
         "rust/plangraph-cli/src/main.rs",
-        "rust/pg-spawnd/src/lane_guard.rs",
-        "rust/pg-spawnd/src/lane_guard_tests.rs",
         "docs/writer-feeder.md",
+        "docs/keeper-operations.md",
         "capabilities.d/BATCH-SIZE-EXCEPTION-FOR-OWNER-NAMED-INCIDENTS.toml",
         "changelog.d/BATCH-SIZE-EXCEPTION-FOR-OWNER-NAMED-INCIDENTS.md"
       ],
       "exports": [
         "batch_reason owner_incident:D-<n>",
-        "plangraph batch exceptions",
-        "run record field batch_exception"
+        "plangraph batch exceptions"
       ],
       "forbid_paths": [
         "src/",
@@ -45,13 +44,13 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- feeder && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd -- lane_guard",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- feeder",
       "heldout_check": null,
       "window_class": "256k",
       "risk_tags": [
         "public-contract"
       ],
-      "estimate_tokens": 55000
+      "estimate_tokens": 50000
     }
   }
 }

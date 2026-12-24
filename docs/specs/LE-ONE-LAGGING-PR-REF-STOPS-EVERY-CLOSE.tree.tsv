@@ -9,6 +9,8 @@ rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests.rs	write	yes	E1
 rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/lagging_ref.rs	write	yes	E1 E2 X1 X2 X3	production path tests (new)
 docs-map.d/943f081d95e0332df6419d5ab5f0670b7654f3f8ed61c63e905ea7694de343c7.map	write	yes	E1 E2 X1 X2 X3	docs-map entry of plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/lagging_ref.rs (new)
 changelog.d/LE-ONE-LAGGING-PR-REF-STOPS-EVERY-CLOSE.md	write	yes	E1	entry line (new)
+docs/keeper-operations.md	write	yes	E1 E2	the unread list and the refusal (changed)
+docs/KEEPER.md	write	yes	E1	what stale still stops (changed)
 rust/plangraph-cli/src/keeper_policy/refresh_preview/scan.rs	read	yes	E1	read
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs	read	yes	E1	read
 rust/plangraph-cli/src/keeper_policy/merge_refresh.rs	read	yes	E1	read

@@ -27,7 +27,8 @@
         "skills/keeper-item/SKILL.md",
         "docs/KEEPER.md",
         "capabilities.d/ITEMS-STAND-IN-THEIR-PROJECT.toml",
-        "changelog.d/ITEMS-STAND-IN-THEIR-PROJECT.md"
+        "changelog.d/ITEMS-STAND-IN-THEIR-PROJECT.md",
+        "docs/keeper-operations.md"
       ],
       "exports": [
         "plangraph projects strays",

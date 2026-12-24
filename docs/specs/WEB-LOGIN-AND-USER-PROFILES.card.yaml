@@ -56,7 +56,8 @@
         "ui/tests/support/owner.ts",
         "ui/src/data/useData.ts",
         "capabilities.d/WEB-LOGIN-AND-USER-PROFILES.toml",
-        "changelog.d/WEB-LOGIN-AND-USER-PROFILES.md"
+        "changelog.d/WEB-LOGIN-AND-USER-PROFILES.md",
+        "docs/ci-gate.md"
       ],
       "exports": [
         "GET /next/api/state",

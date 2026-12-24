@@ -24,6 +24,10 @@ rust/plangraph-cli/src/ci_watch/keeper.rs	write	yes	E4 X3	holding phase (changed
 rust/plangraph-cli/src/ci_watch/keeper/tests.rs	write	yes	E4 X3	definition track (changed)
 capabilities.d/ITEMS-STAND-IN-LOGICAL-GROUPS.toml	write	yes	E2 E3	capability declarations (new)
 changelog.d/ITEMS-STAND-IN-LOGICAL-GROUPS.md	write	yes	E1	entry line (new)
+docs/keeper-operations.md	write	yes	E1 X1 X2	the refusal and commands (changed)
+docs/host-tools.md	write	yes	E1 X1 X2	the hourly checks (changed)
+docs/ci-gate.md	write	yes	E1 X1 X2	the new test inputs (changed)
+docs/landing-train.md	write	yes	E1 X1 X2	the docs audit (changed)
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/spec_prerequisites.rs	read	yes	E1	read
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs	read	yes	E1	read
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	read	yes	E1	read

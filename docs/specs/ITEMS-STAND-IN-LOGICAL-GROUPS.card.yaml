@@ -43,7 +43,11 @@
         "rust/plangraph-cli/src/ci_watch/keeper.rs",
         "rust/plangraph-cli/src/ci_watch/keeper/tests.rs",
         "capabilities.d/ITEMS-STAND-IN-LOGICAL-GROUPS.toml",
-        "changelog.d/ITEMS-STAND-IN-LOGICAL-GROUPS.md"
+        "changelog.d/ITEMS-STAND-IN-LOGICAL-GROUPS.md",
+        "docs/keeper-operations.md",
+        "docs/host-tools.md",
+        "docs/ci-gate.md",
+        "docs/landing-train.md"
       ],
       "exports": [
         "plangraph phases sort",

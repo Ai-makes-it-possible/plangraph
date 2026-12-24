@@ -2,8 +2,8 @@
 
 - plan_source. keeper item plangraph:ITEMS-STAND-IN-LOGICAL-GROUPS. Source digest SHA-256 6e891d18506f89b9e40df6597b5a7a9b97a5732613211d1fc2ca73ab84e0f67d (of the item's block in the writer brief).
 - base commit. b104277d467de7baade5c1a3908a0dd94350da79
-- card SHA-256. 91dfd780c3b1a238edf32adbe1e63bbb6a670ecba21af5b42a9a024d2acbb533
-- tree SHA-256. e28e2efdff30b32f8dbe29b5b5ac684e035f1fb3d5b0287feb6d20181aea0843
+- card SHA-256. 1b9ab62471b783fca919f5b89297691f93f2e5b7e55987892591f416150f59ec
+- tree SHA-256. 65afae438e8de2285cdc279b25dd874941486eaa2f7733e4e27319c107e43382
 - evidence_after_deploy. On the served release, `plangraph phases count --site <release folder>` exits 0: no unsorted open item in any visible project and under 2 percent of finished ones. Screenshots of each project before and after are kept outside the repository.
 
 ## Dispatch prerequisites

@@ -2,8 +2,8 @@
 
 - plan_source. keeper item plangraph:QUESTION-ONE-CONTRACT. Source digest SHA-256 75f1a81d1196ceed53c4689b1bcca55f24e9f5cc805a22f2c0ae9056e5089611 (of the item's block in the writer brief).
 - base commit. 91f6ece84f1b16457aff367514f3404ef5641f70
-- card SHA-256. 018a53e24c395caaf1db57d9fec9a9f98b77358e6c6e53c9b26711513e3172e6
-- tree SHA-256. 1dd02b743eda2f1a60a31734d3e090b71ebe43e0cda1402db5a5c0e150c34d71
+- card SHA-256. 9ea94a58fb6ed1a11fa5d6bf4d7beb005076e397b0024dbfd3710d3c6837ff07
+- tree SHA-256. b9ef9425d21bd39f5885287f086bbb546f3f662c60720259d448585f2353863f
 - evidence_after_deploy. A card question asked twice has one row; with its signal made to fail, the card still takes the answer within one poll period and `question_outcome` shows it acknowledged once.
 
 ## Dispatch prerequisites
@@ -26,7 +26,7 @@ Decided:
 4. **The answer** (hook on `Store._answer_question`): in the same commit the outcome becomes `answered` and `revision` rises. Refused `stale` when the item's epoch differs or the question is superseded.
 5. **`question_outcome`** `{question_id, park?}` decides in one transaction with the row locked and returns `{outcome, revision, text}`: answered; else past the deadline with a default and no sensitive tag, `defaulted`; else past the deadline or `park`, `parked`; else `open`. `defaulted` is provisional and kept only here: `questions.state` stays `open`, so the inbox shows it and a human answer takes the normal path and wins. `parked` moves the card to `parked` in this same transaction, and the workflow that receives it calls no `park` of its own.
 6. **A late answer to a parked question** puts the card back to open, with the transition of `requeue`, in the answer's commit, once (`resumed_at`).
-7. **`question_ack`** `{question_id, revision, consumer}` consumes exactly the outcome that was read. An older revision is refused `outcome_changed` and the caller reads again. For the current one, `first` is true for the first consumer and again for the same `consumer` (workflow id, attempt, round), so a lost reply is simply retried; another consumer gets false. Acknowledging a default records it in the same commit through the existing `question_timeout` path; from then an answer is refused `default_taken`. `question_pending {key}` lists final, unacknowledged outcomes of a card.
+7. **`question_ack`** `{question_id, revision, consumer}` consumes exactly the outcome that was read. An older revision is refused `outcome_changed` and the caller reads again. For the current one, `first` is true for the first consumer and again for the same `consumer` (workflow id, attempt, round), so a lost reply is simply retried; another consumer gets false. Acknowledging a default records it in the same commit through the existing `question_timeout` path; from then an answer is refused `default_taken`. `question_pending {key}` lists final, unacknowledged outcomes of a card. `question_outcome`, `question_ack` and `question_pending` see only rows of the item's current epoch (another is refused `stale` or not listed), so an answer from before a reopen or a redefinition reaches no prompt. A claim is no redefinition: a hook on `Store._commit_claim` moves the unacknowledged rows of the epoch it ends to the new one, which is how a parked card's late answer reaches its next attempt.
 8. **Redelivery** is by reading: the workflow signal stays, and the waiting workflow also calls `question_outcome` every 5 minutes. A new attempt of a card reads `question_pending` at its start, puts the answers into its prompt and acknowledges them.
 9. **One deadline owner**: the Keeper. The workflow timer only wakes. New workflow calls stand behind `ctx.patched("question-contract-v1")`, so histories replay.
 10. `ask_question` without a contract row behaves as today. Risk tags and the linked operator item are unchanged.
@@ -38,7 +38,7 @@ The Keeper owns the outcome and the delivery state. The workflow owns only its w
 ## Call paths
 
 - E1. The verbs `question_ask`, `question_outcome`, `question_ack`, `question_pending`.
-- E2. `answer_question` with the hook.
+- E2. `answer_question` with the hook, and the claim hook.
 - E3. The card workflow's question step and the start of an attempt.
 
 ## Reuse
@@ -52,7 +52,7 @@ The Keeper tests start a test Keeper with the hooks. They skip without PostgreSQ
 - X1. E1, changed. cargo target plangraph-cli::keeper_policy::refresh_preview::python::question_contract::tests::a_repeated_ask_creates_one_question. Asserts B1's one row for a retry made later with a rebuilt deadline, and the refusal of other text.
 - X2. E2, changed. cargo target plangraph-cli::keeper_policy::refresh_preview::python::question_contract::tests::an_answer_racing_the_timeout_wins. Asserts B3's two concurrent transactions and an answer between `defaulted` and its acknowledgement, which wins while the old revision is refused.
 - X3. E2, changed. cargo target plangraph-cli::keeper_policy::refresh_preview::python::question_contract::tests::an_answer_racing_or_after_parking_resumes_the_card_once. Asserts B4's both orders and a repeat, with the card parked by the decision itself.
-- X4. E2, changed. cargo target plangraph-cli::keeper_policy::refresh_preview::python::question_contract::tests::a_stale_epoch_or_superseded_answer_is_refused. Asserts B5's codes.
+- X4. E2, changed. cargo target plangraph-cli::keeper_policy::refresh_preview::python::question_contract::tests::a_stale_epoch_or_superseded_answer_is_refused. Asserts B5's codes, and that an answer committed before a reopen is neither listed, read nor acknowledged while one of a parked card stays listed after the next claim.
 - X5. E1, changed. cargo target plangraph-cli::keeper_policy::refresh_preview::python::question_contract::tests::an_ack_repeats_for_its_consumer_only. Asserts B6's `first` for a retry after a lost reply, not for another consumer.
 - X6. E3, changed. cargo target pg-worker::workflow::tests::a_lost_answer_signal_is_redelivered_by_the_poll. Asserts B2's answer without a signal.
 - X7. E3, changed. cargo target pg-worker::workflow::tests::a_repeated_answer_signal_repeats_no_action. Asserts B6's single further attempt, also when the first `question_ack` reply is lost.

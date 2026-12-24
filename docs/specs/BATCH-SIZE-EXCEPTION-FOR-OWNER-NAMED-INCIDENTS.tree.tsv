@@ -1,16 +1,16 @@
 path	disposition	required	row IDs	label
-rust/plangraph-cli/src/feeder/batch_exception.rs	write	yes	E1 E3 X1 X2 X4	exception check, record and count (new)
-docs-map.d/d361a5de69b551aa3fa89821bd82434737f23e07e9df5be39f042d95e9c39cb9.map	write	yes	E1 E3 X1 X2 X4	docs-map entry of plangraph-cli/src/feeder/batch_exception.rs (new)
+rust/plangraph-cli/src/feeder/batch_exception.rs	write	yes	E1 E2 X1 X2 X3	exception check and count (new)
+docs-map.d/d361a5de69b551aa3fa89821bd82434737f23e07e9df5be39f042d95e9c39cb9.map	write	yes	E1 E2 X1 X2 X3	docs-map entry of plangraph-cli/src/feeder/batch_exception.rs (new)
 rust/plangraph-cli/src/feeder/batch_admission.rs	write	yes	E1 X1 X2	call the exception (changed)
-rust/plangraph-cli/src/feeder/mod.rs	write	yes	E1 E3	module and export (changed)
-rust/plangraph-cli/src/main.rs	write	yes	E3 X4	batch exceptions dispatch (changed)
-rust/pg-spawnd/src/lane_guard.rs	write	yes	E2 X3	record field (changed)
-rust/pg-spawnd/src/lane_guard_tests.rs	write	yes	E2 X3	X3 (changed)
-docs/writer-feeder.md	write	yes	E1 E3	the third short reason (changed)
-capabilities.d/BATCH-SIZE-EXCEPTION-FOR-OWNER-NAMED-INCIDENTS.toml	write	yes	E1 E3 X4	capability declarations (new)
+rust/plangraph-cli/src/feeder/mod.rs	write	yes	E1 E2	module and export (changed)
+rust/plangraph-cli/src/main.rs	write	yes	E2 X3	batch exceptions dispatch (changed)
+docs/writer-feeder.md	write	yes	E1 E2	the third short reason (changed)
+docs/keeper-operations.md	write	yes	E2	the count command (changed)
+capabilities.d/BATCH-SIZE-EXCEPTION-FOR-OWNER-NAMED-INCIDENTS.toml	write	yes	E1 E2 X3	capability declarations (new)
 changelog.d/BATCH-SIZE-EXCEPTION-FOR-OWNER-NAMED-INCIDENTS.md	write	yes	E1	entry line (new)
 rust/plangraph-cli/src/decisions.rs	read	yes	E1	read
 rust/plangraph-cli/src/review.rs	read	yes	E1	read
 rust/plangraph-cli/src/feeder/selection.rs	read	yes	E1	read
+rust/pg-spawnd/src/native_writer_commands.rs	read	yes	E1	read
 src/plangraph/spawner/seat_spawn.py	read	yes	E1	read
 src/plangraph/spawner/base_fresh.py	read	yes	E1	read

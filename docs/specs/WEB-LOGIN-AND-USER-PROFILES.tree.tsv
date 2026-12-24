@@ -37,6 +37,7 @@ ui/tests/support/owner.ts	write	yes	E5	stub of the service (changed)
 ui/src/data/useData.ts	write	yes	E5	data bound to the viewer (changed)
 capabilities.d/WEB-LOGIN-AND-USER-PROFILES.toml	write	yes	E1 E2	capability declarations (new)
 changelog.d/WEB-LOGIN-AND-USER-PROFILES.md	write	yes	E1	entry line (new)
+docs/ci-gate.md	write	yes	E1 E3 X1 X6	the new test inputs (changed)
 rust/plangraph-cli/src/owner_web/serve.rs	read	yes	E1	read
 rust/plangraph-cli/src/owner_web/store.rs	read	yes	E1	read
 rust/plangraph-cli/src/live_page/web.rs	read	yes	E1	read

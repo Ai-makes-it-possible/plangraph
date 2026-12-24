@@ -43,7 +43,9 @@
         "docs/KEEPER.md",
         "docs/owner-web.md",
         "capabilities.d/LIFT-GATE-VERB-CORE.toml",
-        "changelog.d/LIFT-GATE-VERB-CORE.md"
+        "changelog.d/LIFT-GATE-VERB-CORE.md",
+        "docs/keeper-operations.md",
+        "docs/site-config.md"
       ],
       "exports": [
         "keeper verbs lift-list, lift_list and lift",

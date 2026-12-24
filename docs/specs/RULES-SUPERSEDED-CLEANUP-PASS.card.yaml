@@ -32,11 +32,16 @@
         "rust/og-memory/src/http.rs",
         "rust/og-memory/src/mock_transport.rs",
         "deploy/systemd/og-memory-project.service",
+        "docs-map.d/df743b82d52c4364ba970aaab4dd65ed2bc93ef5ac50a3cd53a2b719e74fae6e.map",
         "deploy/systemd/og-memory-project.timer",
+        "docs-map.d/a0f5f55352e6e256fbb8477693eca340932b1b4833a858bbf6ce04e8d1c39bb5.map",
         "docs/rules-cleanup.md",
         "deploy/manifest.toml",
         "capabilities.d/RULES-SUPERSEDED-CLEANUP-PASS.toml",
-        "changelog.d/RULES-SUPERSEDED-CLEANUP-PASS.md"
+        "changelog.d/RULES-SUPERSEDED-CLEANUP-PASS.md",
+        "docs/keeper-operations.md",
+        "docs/og-memory-contract.md",
+        "deploy/systemd/README.md"
       ],
       "exports": [
         "plangraph rules tidy",

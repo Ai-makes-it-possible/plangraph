@@ -2,8 +2,8 @@
 
 - plan_source. keeper item plangraph:MERGE-NAMES-THE-PROOF-OF-EVERY-DONE-POINT. Source digest SHA-256 2f2e496f819d5bf164852ce8e1750233e6b18d7fb3e74a575053740a03b888d1 (of the item's block in the writer brief).
 - base commit. 91f6ece84f1b16457aff367514f3404ef5641f70
-- card SHA-256. dd6d5d9932e2fd958217cc84128db46703cba6ace2ef7b3c83429a0b4b4d9e1c
-- tree SHA-256. 9436368d6825e3a2de657f51c807dff8bdd9625d4ea2e30ce770dafbb19dabde
+- card SHA-256. 23a71af2972f739da3c566b184c174a2f8aafb3d1b2320a6fb87ef5c21563717
+- tree SHA-256. 29d35bf9fb7fbbf43289a69da038f933ca351e31c2af7dc9bad8ae681bf307fd
 - evidence_after_deploy. The first ten merges after the rollout leave no item that was named complete and is still open without a `Live:` point or a `Missing after PR` line in its note.
 
 ## Dispatch prerequisites
@@ -26,7 +26,7 @@ Decided, to close the ways past that stopped the first version:
 2. **No source parser.** Drop `done_proofs/definitions.rs`. A proof `path::name` holds when the file exists in the commit and, after comments are blanked (`//` and `/* */`, nested in Rust, not inside string literals; `#` and triple-quoted strings in Python), one of its trimmed lines: in `.rs`, starts a `fn name(` or `fn name<` after optional `pub`, `pub(..)`, `async`, `unsafe`, `const`; in `.py`, starts `def name(` or `async def name(`; in `.ts` or `.tsx`, starts `test("name"` or `it("name"` with either quote. Of `a::b::name` only `name` is looked up. Any other file type is refused. The gate guards against mistakes; a forged proof is the reviewer's finding, and the reviewer gets the file.
 3. **No date.** Drop `REQUIRED_SINCE`. The rule is on when the base commit (for Keeper: the first parent of the merge commit) holds `done.d/README.md`. A range cannot switch it off.
 4. **Keeper reads no Git under its lock.** `done_proofs::judge(text, read)` is one pure function over a closure that reads a file of the commit. The gate passes `git show`; Keeper passes the object reader and keeps, per landing and claimed key, the point texts that hold. On the frozen path `observations.rs::warm_landings` fills them after `_warm_landings`, for the delivery commits and those found through pull request metadata. On the other path the `delivery_proofs` hook reads them for the commits `_merged_work_commits` returns, before it hands them on to the write transaction. A landing without facts is unavailable and is tried again.
-5. `trailer_values` moves back to `pg_worker_core::done_proofs`; the copy in `deploy_snapshot/objects.rs` is deleted.
+5. `trailer_values` moves back to `pg_worker_core::done_proofs`, declared `pub mod` so the other crates reach it; the copy in `deploy_snapshot/objects.rs` is deleted.
 6. A point marked `live` holds only when it stands at or after the `Live:` clause of the item's done text (`evidence_types.py::_LIVE_CLAUSE_RE`); elsewhere it is unproved. Keeper's existing rule for that clause keeps the item open until its live row; no new probe.
 
 ## State and ownership

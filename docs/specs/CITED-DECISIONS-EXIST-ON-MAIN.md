@@ -2,9 +2,9 @@
 
 - plan_source. keeper item plangraph:CITED-DECISIONS-EXIST-ON-MAIN. Source digest SHA-256 01d527aea10b2fa6dd4dad9facb9cab265e1393676c8c9b531f960333adfb5ed (of the item's block in the writer brief).
 - base commit. 91f6ece84f1b16457aff367514f3404ef5641f70
-- card SHA-256. 9873d7d393d13c2658f5eb87bd3794e7ca7a810ecc7d6a2852f3bbebcf2a421a
-- tree SHA-256. 88420f5f650f0f9c445ff7b55c3bce70ca300bf718ea6dc1904a649d4b5347b3
-- evidence_after_deploy. `plangraph land-train arm --pr N --data-repo DIR` refuses a pull request whose trailer cites an id without a row and names it, and the finding `decisions.pr-stuck` appears for a data pull request held open for an hour.
+- card SHA-256. 3804337df64815edd812842889e2be99e683214b1ad7dbd7ed172871c0204a4d
+- tree SHA-256. 6e197168220eade89941fda8fab75339113c1c27171ed71a29f02daa677045e6
+- evidence_after_deploy. `plangraph land-train arm --pr N --repo DIR --data-repo DIR` refuses a pull request whose trailer cites an id without a row and names it, and the finding `decisions.pr-stuck` appears for a data pull request held open for an hour.
 
 ## Dispatch prerequisites
 
@@ -20,7 +20,7 @@ At the base: the commit gate checks `Gate-Edit` and `Test-Removal` ids for their
 
 Decided:
 
-1. **Cited ids** are the `D-<n>` in the values of `Gate-Edit`, `Python-Edit`, `Test-Removal` and `GO` in the trailer block of each commit of a range. The block is what `tools/ci_commit_gate.py::_trailer_block_lines` reads; its Rust twin `writer_changelog.rs::trailers` is made public and used, so body prose cites nothing. A `Python-Edit: port ...` value without an id cites nothing.
+1. **Cited ids** are the `D-<n>` in the values of `Gate-Edit`, `Python-Edit`, `Test-Removal` and `GO` in the trailer block of each commit of a range. The block is what `tools/ci_commit_gate.py::_trailer_block_lines` reads; its Rust twin `writer_changelog.rs::trailers` is made `pub` and its private module `pub mod` in `worker-core/src/lib.rs`, so body prose cites nothing. A `Python-Edit: port ...` value without an id cites nothing.
 2. **One lookup**, `decisions.rs::row`: a row exists when a line of any `router/docs/decisions-log*.md` at the forge's main of the data repository starts with `| D-<n> |`. Every reader of rows uses it. Rows are append-only: a correction or supersession is a new row that names the old id.
 3. `plangraph decisions cited --repo DIR --base REV --head REV --data-repo DIR` exits 0, or 1 naming each missing id with its commit and trailer, or 2 when a revision does not resolve to a commit, the range cannot be listed or the log cannot be read. A failed step is never empty.
 4. **Two paths admit a pull request**, both through that one function. (a) By hand: `plangraph land-train arm --pr N --repo DIR --data-repo DIR` takes `OWNER/NAME` from DIR's `origin`, reads target, base and head with `gh pr view`, fetches both commits and checks `base..head`. It refuses a target other than `main` and required checks that are not green, so no auto-merge stays pending; then it runs `gh pr merge N --repo OWNER/NAME --merge --match-head-commit <head>`. A head moved before that is refused by the forge, and a queued pull request leaves the queue when its head changes. (b) The batch merge of `tools/merge_batch_land.py:696` already calls `plangraph fast-checks --require-merge-candidate HEAD` before it merges; that Rust check now runs the lookup on `origin/main..HEAD` with `PLANGRAPH_DECISIONS_REPO`, and refuses a cited id without a readable row. The operating model names both. Public CI gets no check.

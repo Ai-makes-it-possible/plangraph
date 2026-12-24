@@ -2,8 +2,8 @@
 
 - plan_source. keeper item plangraph:OWNER-ANSWER-REACHES-THE-AGENT-BY-ITSELF. Source digest SHA-256 c1cd15d27e66e1857b3cec4487230d17c585d1a221e0f1b58ffe8d90b8cb14e2 (of the item's block in the writer brief).
 - base commit. 91f6ece84f1b16457aff367514f3404ef5641f70
-- card SHA-256. 7913f24e0f4fc9671d83f3404b3f511aab56cc22703594d03f1f81f7de9e9df5
-- tree SHA-256. 7484abc5d6c724e8f0f421189fb275d1832604d9bca621e95df5792c6aa1b78a
+- card SHA-256. ed778562bb6d48bd294f8d49899535d7548d254eaf46e4423ca94089880a17c4
+- tree SHA-256. 04d7445139f6e900784667cb160e9393f70eb76fe11f688c7fd37eb381bc9dcb
 - evidence_after_deploy. One real answer shows saved, delivered to NAME and taken on the page without a hand. Then the attended session disables and removes `fleet-bus-claude-wake.timer`, its service and its files.
 
 ## Dispatch prerequisites
