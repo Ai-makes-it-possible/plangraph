@@ -111,6 +111,8 @@ watchdog reads these rows locally (see `docs/flow-watchdog.md`).
 
 The sampler integration fixture supplies a temporary runtime and build root
 and uses a fixture `systemctl` to observe cleanup requests.
+The in-process hygiene pass tests that need a cleanup feed it a disk sample with
+nothing free, so the free space of the test computer does not decide them.
 
 The manifest ships `pg-disk-pressure.timer` as a user unit. Every 20 seconds it
 runs `pg-disk-hygiene --sample-pressure`, which samples the root and configured
