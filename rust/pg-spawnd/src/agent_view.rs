@@ -39,9 +39,10 @@ struct Inventory<'a> {
     now: f64,
     roster: Roster,
     agents: Vec<Value>,
-    seen: HashSet<(Option<String>, Option<PathBuf>)>,
-    /// The row of each session id that a record other than a job lists.
-    sessions: HashMap<String, usize>,
+    /// The row of each id and nameless record that is listed; `None` for the row of a job.
+    seen: HashMap<(Option<String>, Option<PathBuf>), Option<usize>>,
+    /// Ids that one record names together: they are one session.
+    joined: HashMap<String, String>,
     failed: BTreeSet<(&'static str, &'static str)>,
     read: bool,
 }
@@ -52,8 +53,8 @@ impl<'a> Inventory<'a> {
             now,
             roster,
             agents: vec![],
-            seen: HashSet::new(),
-            sessions: HashMap::new(),
+            seen: HashMap::new(),
+            joined: HashMap::new(),
             failed: BTreeSet::new(),
             read: false,
         }
@@ -103,6 +104,23 @@ impl<'a> Inventory<'a> {
             life,
         })
     }
+    /// The one id that stands for `id` and every id joined to it.
+    fn root<'id>(&'id self, mut id: &'id str) -> String {
+        while let Some(next) = self.joined.get(id) {
+            id = next;
+        }
+        id.to_owned()
+    }
+    /// Join the run id and the session id that one record names. All records are joined before
+    /// any gets a row, so the order of reading them says nothing.
+    fn join(&mut self, record: &Value) {
+        let id = |key: &str| record[key].as_str().map(|id| self.root(id));
+        if let (Some(run), Some(session)) = (id("run_id"), id("session_id")) {
+            if run != session {
+                self.joined.insert(session, run);
+            }
+        }
+    }
     /// Give the record its row, unless its session has one. Of the records other than jobs the
     /// live ones come first (`Life`), so one of them counts before one that proves nothing.
     fn enter(&mut self, found: Found) {
@@ -115,11 +133,10 @@ impl<'a> Inventory<'a> {
         let job = folder(&path);
         let own = matches!(kind, Source::ClaudeJob);
         let key = if own { "sessionId" } else { "session_id" };
-        let session = record[key].as_str();
         let ids: Vec<_> = ["run_id", key]
             .into_iter()
             .filter_map(|key| record[key].as_str())
-            .map(|id| (Some(id.to_owned()), None))
+            .map(|id| (Some(self.root(id)), None))
             .collect();
         let ids = if ids.is_empty() {
             vec![(None, Some(path.clone()))]
@@ -142,18 +159,16 @@ impl<'a> Inventory<'a> {
             (Life::Alive, _) => "running",
             _ => "unknown",
         });
-        if ids.iter().any(|id| self.seen.contains(id)) {
-            // One session is one row: the job's own state wins over a record's word.
-            let listed = session.and_then(|id| self.sessions.get(id));
-            if let (true, Some(&at)) = (own, listed) {
+        if let Some(&listed) = ids.iter().find_map(|id| self.seen.get(id)) {
+            // One session is one row: the job's own state wins over a record's word, unless
+            // the job proves nothing.
+            if let Some(at) = listed.filter(|_| own && row["state"] != "unknown") {
                 self.agents[at]["state"] = row["state"].take();
             }
             return;
         }
-        self.seen.extend(ids);
-        if let (false, Some(id)) = (own, session) {
-            self.sessions.insert(id.to_owned(), self.agents.len());
-        }
+        let at = (!own).then_some(self.agents.len());
+        self.seen.extend(ids.into_iter().map(|id| (id, at)));
         self.agents.push(row);
     }
     fn lanes(&mut self, home: &Path, records: &mut Vec<Found>) {
@@ -215,6 +230,9 @@ fn local(home: &Path, state: &Path, host: &str, now: f64) -> Value {
     }
     inventory.lanes(home, &mut records);
     records.sort_by_key(|found| found.life);
+    for found in &records {
+        inventory.join(&found.record);
+    }
     for found in records {
         inventory.enter(found);
     }
