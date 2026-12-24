@@ -7,6 +7,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+#[path = "deploy_status/debt.rs"]
+mod debt;
+
 struct Fixture {
     root: tempfile::TempDir,
     repo: PathBuf,
