@@ -1064,8 +1064,6 @@ jobs:
         with:
           seconds: 285
           command: 'python -m pip install --quiet --require-hashes --only-binary=:all: -r requirements-ci.txt'
-      - uses: ./.github/actions/setup-temporal
-        timeout-minutes: 3
       - name: Git identity for tests that commit
         timeout-minutes: 3
         run: |
