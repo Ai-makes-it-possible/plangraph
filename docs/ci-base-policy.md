@@ -57,6 +57,18 @@ current Rust caches (see Limits). `ci-gate` prints a line
 naming that run after its verdict. The line comes from the workflow itself, so it appears from the
 first such push, whatever the base binary can do.
 
+## Size of the build caches
+
+A pull request or merge run whose lock file changed restores the newest older cache and rebuilds only what
+differs. On a push to `main` a job that saves a cache restores one only under its exact key, also through
+the `fleet-helper` action (input `saves-cache`): it saves what it built, and a cache
+built on an older one would keep both sets of artifacts, grow with a changed lock file and push the
+other caches out of the repository's 10 GB.
+
+The job `rust` removes the build products of the workspace's own crates before it saves `rust-deps`
+(input `clean-workspace` of `cache-save`). A new checkout gives every source file a new time, so Cargo
+rebuilds these crates in any case, and unpacking them cost each job minutes.
+
 ## Limits
 
 Push runs on `main` share one concurrency group: a push run waits for the previous one, and a
@@ -65,10 +77,10 @@ compiled. The publisher is an optional job of the red-main matrix.
 
 Only push runs on `main` save the build caches that other runs can read; a merge group's caches are
 visible to no other ref. A passed push therefore skips only when `main` lists a cache under each
-current key of `rust-dev`, `rust-worker-dev`, `rust`, `rust-lint` and `rust-cross`, as the selection
+current key of `rust-deps`, `rust-worker-dev`, `rust`, `rust-lint` and `rust-cross`, as the selection
 step computes them. With one missing, or a list the run cannot read, the suites run and the step's
 log names the missing keys. A landing receipt skips under the same condition; a text-only merge
 skips without it, because it changes no input of a cache. A push saves only the caches of the suites it selects, so a key stays
-missing until a push selects its suite. Self-hosted Linux runners save no `rust-dev`,
+missing until a push selects its suite. Self-hosted Linux runners save no `rust-deps`,
 `rust-worker-dev`, `rust-lint` or `rust-cross` cache, so their pushes keep running suites. The
 check does not cover the `rust-worker-guard`, pip, browser or apt caches.
