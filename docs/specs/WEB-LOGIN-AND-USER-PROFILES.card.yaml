@@ -42,6 +42,7 @@
         "ui/src/data/useData.ts",
         "ui/src/data/useNewerQuestions.ts",
         "ui/src/data/useOwner.ts",
+        "ui/src/data/viewer.test.ts",
         "ui/src/data/viewer.ts",
         "ui/src/shell/Shell.tsx",
         "ui/src/shell/UserMenu.tsx",

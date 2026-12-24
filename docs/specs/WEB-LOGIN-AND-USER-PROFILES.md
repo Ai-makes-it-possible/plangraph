@@ -2,8 +2,8 @@
 
 - plan_source. Keeper item `plangraph:WEB-LOGIN-AND-USER-PROFILES`; batch brief ui-14, part 2.
 - base commit. cfe252b6b449883fa748e2d63a37e3bb1f5846eb
-- card SHA-256. b254158565d06c858156dc1e2f041777369d22ea86204d049863595a0fdcf789
-- tree SHA-256. 782a768a1d4de38076153b473c303bf7425e3d21753f13c62b8a5ee4832afb3c
+- card SHA-256. 32079385d1783785896273239fde587d059c6f677067043091448f6e7ef1da81
+- tree SHA-256. 3b12e92918811fd21c3446231a976d4c02257e2605b158cab7c128034cda1973
 - evidence_after_deploy. On the live page: the signed-in name is shown, "Change user" ends at the sign-in
   of the login proxy and comes back to the page; a reader's browser gets only the files of their projects.
 
@@ -47,9 +47,10 @@ reader gets only the projects given to them.
   `Remote-User`, the door refuses it. The sidecar and the login proxy pass the header.
 - E3 The profile is read before the look-ups of a take, and a state whose profile cannot be read is given without
   it. A conflict names no project that is not given any more.
-- E1 A state for another login than the last one the tab named, also after a refusal or a reload, drops the
-  data files, the learned questions, the pages and the open forms of the former one before anything is shown.
-  Drafts stay stored under their own login and are shown to it only.
+- E1 A state for another login than the last one the tab named, also after a refusal, drops the data files,
+  the learned questions, the pages and the open forms of the former one before anything is shown; learned
+  questions say for whom they were stored, so that a reload drops them too. Drafts stay stored under their own
+  login and are shown to it only.
 - E1 The state names `sign_out`; the page adds its own address as `rd`, so that the login comes back.
 - E4 The colours of the profile are set on the page by switching its `prefers-color-scheme` rules.
 - E5 The publisher reads `[readers]` of the file that `PLANGRAPH_WEB_READERS` names (the same

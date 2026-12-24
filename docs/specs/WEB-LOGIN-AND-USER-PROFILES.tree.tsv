@@ -33,6 +33,7 @@ ui/src/data/profile.test.ts	write	yes	E3	new (60 lines)
 ui/src/data/useData.ts	write	yes	E1	changed: files per login
 ui/src/data/useNewerQuestions.ts	write	yes	E1	changed: learned questions per login
 ui/src/data/useOwner.ts	write	yes	E1	changed: notices another login
+ui/src/data/viewer.test.ts	write	yes	E3	changed: every write names its login
 ui/src/data/viewer.ts	write	yes	E3	changed: sends the profile (2 lines)
 ui/src/shell/Shell.tsx	write	yes	E1	changed: a place for the user menu (4 lines)
 ui/src/shell/UserMenu.tsx	write	yes	E1,E3	new (170 lines)
