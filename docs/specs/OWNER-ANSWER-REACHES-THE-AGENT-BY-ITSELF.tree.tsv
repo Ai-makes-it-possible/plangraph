@@ -1,0 +1,33 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/owner_web/deliver.rs	write	yes	E1 X1 X2 X5 X6 X7	delivery pass (new)
+docs-map.d/8f902a0db4426a6a4ade3c005c4eee56da3119f0a3bdd366ee55b82c425cdbba.map	write	yes	E1 X1 X2 X5 X6 X7	docs-map entry of plangraph-cli/src/owner_web/deliver.rs (new)
+rust/plangraph-cli/src/pass.rs	write	yes	E2 X3 X4	pass run and wait (new)
+docs-map.d/2c48d43782cea1b2f2c8f8cb711aeb97c729b0663584f449c6159ef5bed80ad5.map	write	yes	E2 X3 X4	docs-map entry of plangraph-cli/src/pass.rs (new)
+rust/plangraph-cli/src/owner_web/mod.rs	write	yes	E1 X6	pass_dir and overseer settings, module (changed)
+rust/plangraph-cli/src/owner_web/serve.rs	write	yes	E1 X1	delivery thread (changed)
+rust/plangraph-cli/src/owner_web/requests.rs	write	yes	E3 X8	state reply fields (changed)
+rust/plangraph-cli/src/lib.rs	write	yes	E2 X3	module line (changed)
+rust/plangraph-cli/src/main.rs	write	yes	E2 X3	pass dispatch and usage (changed)
+rust/plangraph-cli/tests/owner_web.rs	write	yes	E1 X1	module line (changed)
+rust/plangraph-cli/tests/owner_web/deliver.rs	write	yes	E1 X1 X2 X5 X6 X7 X8	delivery tests (new)
+docs-map.d/f4ea5c757fefbfadb37d4b60245c8791afcf68d7b97c6200b1f377d88077d49b.map	write	yes	E1 X1 X2 X5 X6 X7 X8	docs-map entry of plangraph-cli/tests/owner_web/deliver.rs (new)
+rust/plangraph-cli/tests/owner_web/support.rs	write	yes	E1 X1	pass folder in the config (changed)
+rust/plangraph-cli/tests/owner_web/replies.json	write	yes	E3 X8	state reply sample (changed)
+rust/plangraph-cli/tests/pass_cmd.rs	write	yes	E2 X3 X4	command tests (new)
+docs-map.d/37a15d784e2b9357672e326e85464417abefd1bced58aeadb859d451e183bd11.map	write	yes	E2 X3 X4	docs-map entry of plangraph-cli/tests/pass_cmd.rs (new)
+ui/src/data/owner.ts	write	yes	E4	new fields (changed)
+ui/src/pages/AnswerForm.tsx	write	yes	E4	three states (changed)
+ui/src/pages/QuestionsPage.tsx	write	yes	E4	three states (changed)
+ui/tests/questions.spec.ts	write	yes	E4	page test (changed)
+ui/tests/support/owner.ts	write	yes	E4	fake service fields (changed)
+deploy/systemd/owner-web.toml.example	write	yes	E1	two settings (changed)
+docs/owner-web.md	write	yes	E1	delivery and pass commands (changed)
+changelog.d/OWNER-ANSWER-REACHES-THE-AGENT-BY-ITSELF.md	write	yes	E1	entry line (new)
+rust/plangraph-cli/src/owner_web/store.rs	read	yes	E1	read
+rust/plangraph-cli/src/owner_web/requests.rs	read	yes	E1	read
+rust/plangraph-cli/src/owner_web/serve.rs	read	yes	E1	read
+rust/plangraph-cli/src/owner_web/mod.rs	read	yes	E1	read
+rust/plangraph-cli/src/atomic.rs	read	yes	E1	read
+rust/plangraph-cli/src/state_shadow/wake.rs	read	yes	E1	read
+ui/src/data/owner.ts	read	yes	E1	read
+deploy/systemd/pg-owner-web.service	read	yes	E1	read

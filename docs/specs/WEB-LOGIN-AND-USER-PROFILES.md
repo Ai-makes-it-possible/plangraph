@@ -1,0 +1,78 @@
+# WEB-LOGIN-AND-USER-PROFILES
+
+- plan_source. keeper item plangraph:WEB-LOGIN-AND-USER-PROFILES. Source digest SHA-256 0cab3b5f8f7ed6be7598f6efeabddc0f5d2ceecc8daab89b4009eafd866b1828 (of the item's block in the writer brief).
+- base commit. 91f6ece84f1b16457aff367514f3404ef5641f70
+- card SHA-256. b71a36dbc86cd51fe064b7de29f97e29438e5dbc7c3494efeeb3d31374d5f51a
+- tree SHA-256. 4e0f34c80f76bc28133d22665e2e83974e85d2dd786fc23e2af4efc1a3628117
+- evidence_after_deploy. The owner presses "Change user", signs in as a second user, returns to the page, saves a profile there; then `plangraph owner profiles` lists both login names with their times.
+
+## Dispatch prerequisites
+
+- Held at dispatch false
+
+## Objective
+
+The page names the signed-in user and lets that user change; each login has a profile; the owner writes, and every other listed user reads only the projects given to them, in the service and in the published data.
+
+## Decision sources
+
+At the base: the login stands before the page and the owner service reads its name from `Remote-User` (`owner_web/serve.rs::admit`); `requests.rs::state` gives another login an empty state with `can_write: false`; the data files are static and complete for every signed-in user (`deploy/nginx/plan-page.conf.example`, `live_page/web.rs::data`); the page shows no user name.
+
+Decided:
+
+1. **Users file** `web-users.toml`, table `[users.<login>]` with `projects = [..]`. A login is `[a-z0-9._-]{1,64}` and does not start with a dot. The owner is `owner_login` of `owner-web.toml`, needs no entry and sees all. The owner service reads the file named by its new key `users_file`, the renderer the one named by `PLANGRAPH_WEB_USERS`. Every other login has the role `none`.
+2. **Published data.** For every listed user the release holds `users/<login>/plan.json` and `groups.json`. `plan.json` keeps `generated`, `head_seq` and the items of the given projects, each with these fields only: key, project, id, title, description, state, track, priority, depends_on (keys of given projects only), done_criteria, kind, waits_on_operator, created_at, updated_at, done_at. Nothing about agents, hosts, pull requests, knowledge, answers or claims is written for a reader. `groups.json` keeps only the given projects. A users file that cannot be read gives no reader folder and one alert; the owner's files are published as before.
+3. **Web server.** Data files are served by the viewer's login: the owner gets the release root, any other well-formed login `users/<login>/`, anything else a folder that does not exist. This is a `map` in a new `plan-page-map.conf.example` for the `http` block, so it works with basic auth and with a sign-in service; a data location of the example then reads from `current$plan_view/`. The old single-file page is served to the owner only. A `Remote-User` header of the browser has no effect.
+4. **Service.** `GET state` adds `login`, `role` (`owner`, `reader`, `none`), `projects`, `profile` and `logout_url`. A reader still gets no answers, no order and no names of the owner. `POST profile` `{request_id, replaces, name, language, colours, order}` saves the profile of the login in the header, never of a login in the body, for the owner and readers; a role `none` gets 403. Rows are stored like orders (`trace_id` `owner-profile`, `key` = login). `name` is at most 80 characters, `language` `en` or `de`, `colours` `system`, `light` or `dark`, `order` a list of the user's projects (empty for the owner, whose project order is the saved order that exists).
+5. **Change user** opens `logout_url` (new optional key of `owner-web.toml`) with `rd=<this page>`. Without the key the button is not shown.
+6. The service gets `plangraph owner profiles [--json]`, a read command.
+7. A reader's page shows Projects and read-only Questions; Now and Pull requests are not offered. No password, session or cookie of our own.
+
+## Open points
+
+- O1. What does "language" mean? Options: (a) the profile stores it and the page uses it for dates, numbers and `lang`; the page text stays English and translating it is its own item. (b) This item also translates every page text into German. Default: (a).
+- O2. May a reader save a profile? Options: (a) yes, only their own. (b) Only the owner saves; readers get the defaults. Default: (a).
+
+## State and ownership
+
+The owner service owns the profile rows; it keeps no state of its own. The renderer owns the reader folders, rebuilt in every release, so a removed user disappears with the next one. The operator owns the users file and the web server configuration; a change in the Server repository goes through its own session.
+
+## Call paths
+
+- E1. `GET /next/api/state`.
+- E2. `POST /next/api/profile` and `plangraph owner profiles`.
+- E3. The publisher writes the release (new `live_page/reader_view.rs`, called from `web.rs::release`).
+- E4. The web server answers a request for a data file.
+- E5. The page: header, profile page, reader view.
+
+## Reuse
+
+`store.rs` (the row chain with `replaces`), `requests.rs` (request ids and repeats), `web_release::publish` (nested files), the nginx harness of `deploy_nginx_tests.rs`, `lib/useStored.ts`.
+
+## Tests
+
+- X1. E1, changed. cargo target plangraph-cli::owner_web::profiles::the_state_names_the_login_and_its_role. Asserts B1's login, role, profile and `logout_url`.
+- X2. E2, changed. cargo target plangraph-cli::owner_web::profiles::a_profile_is_stored_under_the_login_that_sent_it. Asserts B2's row, read back and listed by the command.
+- X3. E2, changed. cargo target plangraph-cli::owner_web::profiles::an_unknown_login_and_a_doubled_header_write_nothing. Asserts B3's refusals and unchanged rows.
+- X4. E1, changed. cargo target plangraph-cli::owner_web::profiles::a_reader_gets_only_its_projects_and_nothing_of_the_owner. Asserts B3's state of a reader.
+- X5. E3, changed. cargo target plangraph-cli::live_page::reader_view::tests::a_reader_folder_holds_only_the_given_projects. Asserts B4's items, fields and dependencies with invented names.
+- X6. E3, changed. cargo target plangraph-cli::live_page::reader_view::tests::a_broken_users_file_gives_no_folder_and_one_alert. Asserts B4's failure rule.
+- X7. E4, changed. cargo target plangraph-cli::live_page::publish::tests::deploy_nginx::each_viewer_reads_only_their_own_data. Asserts B5's owner, reader, unknown user and forged header against a real nginx.
+
+Page tests, each failing today: `ui/tests/profile.spec.ts` "names the user and offers the change", "saves and applies a profile", "a reader sees only the given projects and cannot answer"; the state reply file `tests/owner_web/replies.json` is updated with the service.
+
+## Non-goals
+
+No password store, no user management on the page, no role between owner and reader, no translation of page text (O1), no filtering of the keeper API.
+
+## Acceptance
+
+| Row | Entry | Observable result | Evidence |
+| --- | --- | --- | --- |
+| B1 | E1 E5 | The page names the user and Change user leaves for the sign-out address. | X1<br>judged E5: the check format takes no TypeScript test / the named page tests pass / `npm --prefix ui run check` |
+| B2 | E2 | A profile is stored by login name and comes back. | X2 |
+| B3 | E1 E2 | A user without rights gets no data and writes nothing; a reader gets only the given projects. | X3 X4 |
+| B4 | E3 | A reader folder holds only the given projects. | X5 X6 |
+| B5 | E4 | The web server gives each viewer only their own data. | X7 |
+
+The card's `check_cmd` passes. Live: `evidence_after_deploy`.

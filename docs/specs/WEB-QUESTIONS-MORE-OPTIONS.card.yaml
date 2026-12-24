@@ -1,0 +1,71 @@
+{
+  "project": "plangraph",
+  "prerequisites": [
+    {
+      "kind": "item",
+      "key": "plangraph:OWNER-ANSWER-REACHES-THE-AGENT-BY-ITSELF"
+    },
+    {
+      "kind": "item",
+      "key": "plangraph:OWNER-QUESTIONS-TASKS-DECISIONS-NEVER-ONLY-IN-A-CHAT"
+    },
+    {
+      "kind": "held_at_dispatch",
+      "value": false
+    }
+  ],
+  "cards": {
+    "WEB-QUESTIONS-MORE-OPTIONS": {
+      "outcome": "A question can be put off to a day or sent back for more information, stays open, and offers up to six options with several answers.",
+      "read_set": [
+        "rust/plangraph-cli/src/owner_web/store.rs",
+        "rust/plangraph-cli/src/owner_web/requests.rs",
+        "ui/src/model/questions.ts",
+        "ui/src/model/counts.ts",
+        "ui/src/pages/AnswerForm.tsx",
+        "src/plangraph/keeper/item_fields.py"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/owner_web/store.rs",
+        "rust/plangraph-cli/src/owner_web/deliver.rs",
+        "rust/plangraph-cli/src/owner_web/ask.rs",
+        "rust/plangraph-cli/tests/owner_web/words.rs",
+        "rust/plangraph-cli/tests/owner_web/deliver.rs",
+        "ui/src/model/questions.ts",
+        "ui/src/model/questions.test.ts",
+        "ui/src/model/history.ts",
+        "ui/src/data/owner.ts",
+        "ui/src/App.tsx",
+        "ui/src/pages/AnswerForm.tsx",
+        "ui/src/pages/QuestionsPage.tsx",
+        "ui/tests/later.spec.ts",
+        "ui/tests/questions.spec.ts",
+        "ui/tests/support/owner.ts",
+        "rust/plangraph-cli/tests/owner_ask.rs",
+        "skills/keeper-item/references/question-form.md",
+        "skills/keeper-item/SKILL.md",
+        "docs/owner-web.md",
+        "changelog.d/WEB-QUESTIONS-MORE-OPTIONS.md"
+      ],
+      "exports": [
+        "option ids x-later and x-more"
+      ],
+      "forbid_paths": [
+        "src/",
+        "tools/",
+        ".github/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test owner_web --test owner_ask && npm --prefix ui ci --ignore-scripts && npm --prefix ui run check",
+      "heldout_check": null,
+      "window_class": "256k",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 80000
+    }
+  }
+}

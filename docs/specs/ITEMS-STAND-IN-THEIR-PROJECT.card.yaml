@@ -1,0 +1,53 @@
+{
+  "project": "plangraph",
+  "prerequisites": [
+    {
+      "kind": "item",
+      "key": "plangraph:ITEMS-STAND-IN-LOGICAL-GROUPS"
+    },
+    {
+      "kind": "held_at_dispatch",
+      "value": false
+    }
+  ],
+  "cards": {
+    "ITEMS-STAND-IN-THEIR-PROJECT": {
+      "outcome": "Open items of other projects are listed and moved, and a new one that names only another project's services is refused.",
+      "read_set": [
+        "rust/plangraph-cli/src/lib.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "docs/KEEPER.md"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/strays.rs",
+        "docs-map.d/5e504d295dc628357c081be976f22c8a438a41cde511e9dec1c9f87e6e480eb4.map",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/create_gate.rs",
+        "rust/plangraph-cli/src/lib.rs",
+        "rust/plangraph-cli/src/main.rs",
+        "skills/keeper-item/SKILL.md",
+        "docs/KEEPER.md",
+        "changelog.d/ITEMS-STAND-IN-THEIR-PROJECT.md"
+      ],
+      "exports": [
+        "plangraph projects strays",
+        "Keeper refusal wrong_project"
+      ],
+      "forbid_paths": [
+        "src/",
+        "tools/",
+        ".github/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- create_gate strays",
+      "heldout_check": null,
+      "window_class": "256k",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 50000
+    }
+  }
+}

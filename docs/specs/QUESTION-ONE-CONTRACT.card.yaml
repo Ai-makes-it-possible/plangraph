@@ -1,0 +1,61 @@
+{
+  "project": "plangraph",
+  "prerequisites": [
+    {
+      "kind": "held_at_dispatch",
+      "value": false
+    }
+  ],
+  "cards": {
+    "QUESTION-ONE-CONTRACT": {
+      "outcome": "A card question has a stable id, its answer and delivery commit together, and the Keeper alone decides between answer, default and parking.",
+      "read_set": [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/review_return.rs",
+        "rust/plangraph-cli/src/keeper_commit_map/storage.rs",
+        "rust/worker/src/workflow.rs",
+        "rust/worker/src/question.rs",
+        "src/plangraph/keeper/store_card_questions.py",
+        "src/plangraph/keeper/store_card_updates.py",
+        "src/plangraph/keeper/schema_pg.py"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/question_contract.rs",
+        "docs-map.d/9f18b0b637ee3189fa65fcc2fa152225490831aea15331db462098e2c8ed7d60.map",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "rust/worker/src/keeper.rs",
+        "rust/worker/src/activities.rs",
+        "rust/worker/src/activities_types.rs",
+        "rust/worker/src/workflow.rs",
+        "rust/worker/src/workflow_question.rs",
+        "rust/worker/src/workflow_state.rs",
+        "rust/worker/src/workflow_regression_2.rs",
+        "docs/contract/keeper-contract-v1-inbox.md",
+        "changelog.d/QUESTION-ONE-CONTRACT.md"
+      ],
+      "exports": [
+        "question_ask",
+        "question_outcome",
+        "question_ack",
+        "question_pending",
+        "table question_contract"
+      ],
+      "forbid_paths": [
+        "src/",
+        "tools/",
+        ".github/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- question_contract && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker",
+      "heldout_check": null,
+      "window_class": "1m",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 200000
+    }
+  }
+}

@@ -1,0 +1,21 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/question_contract.rs	write	yes	E1 E2 X1 X2 X3 X4 X5	verbs, hook and table (new)
+docs-map.d/9f18b0b637ee3189fa65fcc2fa152225490831aea15331db462098e2c8ed7d60.map	write	yes	E1 E2 X1 X2 X3 X4 X5	docs-map entry of plangraph-cli/src/keeper_policy/refresh_preview/python/question_contract.rs (new)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	yes	E1 X1	module line (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	yes	E1 X1	install (changed)
+rust/worker/src/keeper.rs	write	yes	E3 X6	new calls and mock (changed)
+rust/worker/src/activities.rs	write	yes	E3 X6	activities (changed)
+rust/worker/src/activities_types.rs	write	yes	E3 X6	inputs and replies (changed)
+rust/worker/src/workflow.rs	write	yes	E3 X6 X7	question step (changed)
+rust/worker/src/workflow_question.rs	write	yes	E3 X8	pending answers of an attempt (changed)
+rust/worker/src/workflow_state.rs	write	yes	E3 X7	one consumption per answer (changed)
+rust/worker/src/workflow_regression_2.rs	write	yes	E3 X6 X7 X8	workflow tests (changed)
+docs/contract/keeper-contract-v1-inbox.md	write	yes	E1 X1	the verbs (changed)
+changelog.d/QUESTION-ONE-CONTRACT.md	write	yes	E1	entry line (new)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/review_return.rs	read	yes	E1	read
+rust/plangraph-cli/src/keeper_commit_map/storage.rs	read	yes	E1	read
+rust/worker/src/workflow.rs	read	yes	E1	read
+rust/worker/src/question.rs	read	yes	E1	read
+src/plangraph/keeper/store_card_questions.py	read	yes	E1	read
+src/plangraph/keeper/store_card_updates.py	read	yes	E1	read
+src/plangraph/keeper/schema_pg.py	read	yes	E1	read

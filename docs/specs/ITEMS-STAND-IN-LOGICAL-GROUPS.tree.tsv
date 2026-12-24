@@ -1,0 +1,34 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/create_gate.rs	write	yes	E1 X1 X2	the create rule (new)
+docs-map.d/065a7fa5dcef5e55625603ee57583905a834aea691a5cb6f732274d0c86101a3.map	write	yes	E1 X1 X2	docs-map entry of plangraph-cli/src/keeper_policy/refresh_preview/python/create_gate.rs (new)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	yes	E1 X1	module line (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	yes	E1 X1	install the rule (changed)
+rust/plangraph-cli/src/slices.rs	write	yes	E1 X3	phase of the parent (changed)
+rust/plangraph-cli/src/oversight/checks/run_failures.rs	write	yes	E1 X3	phase of the goal (changed)
+rust/plangraph-cli/src/phases.rs	write	yes	E2 X4 X5 X6	placement, sort and count (new)
+docs-map.d/1b0cf4104626788fd7bb072742bb59f40fbf776d6d4ae6c951445d5268ffb5bb.map	write	yes	E2 X4 X5 X6	docs-map entry of plangraph-cli/src/phases.rs (new)
+rust/plangraph-cli/src/lib.rs	write	yes	E2 X4	module line (changed)
+rust/plangraph-cli/src/main.rs	write	yes	E2 X5	phases dispatch and usage (changed)
+rust/plangraph-cli/src/oversight/checks/unsorted.rs	write	yes	E3 X7	hourly check (new)
+docs-map.d/a6c6e698c7422232309cf1f89beeff5a8cd9e28bd8561f0f87f1e957ef299eb8.map	write	yes	E3 X7	docs-map entry of plangraph-cli/src/oversight/checks/unsorted.rs (new)
+rust/plangraph-cli/src/oversight/checks/mod.rs	write	yes	E3 X7	register the check (changed)
+rust/plangraph-cli/src/oversight/checks.toml	write	yes	E3 X7	check entry (changed)
+rust/plangraph-cli/src/ci_select/rust-inputs.txt	write	yes	E2 X4	shared cases as input (changed)
+ui/tests/support/placement.json	write	yes	E2 X4	shared cases (new)
+ui/src/model/place.test.ts	write	yes	E4	shared cases test (new)
+ui/src/model/tree.ts	write	yes	E4	unsorted count (changed)
+ui/src/model/counts.ts	write	yes	E4	waiting and missing (changed)
+ui/src/graph/nodes.tsx	write	yes	E4	four counts (changed)
+ui/src/graph/PhasePanel.tsx	write	yes	E4	four counts (changed)
+ui/src/pages/ProjectPage.tsx	write	yes	E4	unsorted line (changed)
+ui/tests/sorted.spec.ts	write	yes	E4	page tests (new)
+ui/README.md	write	yes	E4	counts and line (changed)
+docs/KEEPER.md	write	yes	E1	refusal and groups_file (changed)
+changelog.d/ITEMS-STAND-IN-LOGICAL-GROUPS.md	write	yes	E1	entry line (new)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/spec_prerequisites.rs	read	yes	E1	read
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs	read	yes	E1	read
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	read	yes	E1	read
+rust/plangraph-cli/src/oversight/checks/feeder_notice.rs	read	yes	E1	read
+src/plangraph/keeper/store_create.py	read	yes	E1	read
+ui/src/model/tree.ts	read	yes	E1	read
+ui/src/data/groups.ts	read	yes	E1	read

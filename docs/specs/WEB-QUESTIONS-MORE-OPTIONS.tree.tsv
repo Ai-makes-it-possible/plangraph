@@ -1,0 +1,27 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/owner_web/store.rs	write	yes	E1 X1 X2	check_choice and words (changed)
+rust/plangraph-cli/src/owner_web/deliver.rs	write	yes	E1 X3	skip x-later (changed)
+rust/plangraph-cli/src/owner_web/ask.rs	write	yes	E3	six options, no x- ids (changed)
+rust/plangraph-cli/tests/owner_web/words.rs	write	yes	E1 X1 X2	reply tests (changed)
+rust/plangraph-cli/tests/owner_web/deliver.rs	write	yes	E1 X3	delivery test (changed)
+ui/src/model/questions.ts	write	yes	E2	sections with replies (changed)
+ui/src/model/questions.test.ts	write	yes	E2	unit tests (changed)
+ui/src/model/history.ts	write	yes	E2	leave replies out (changed)
+ui/src/data/owner.ts	write	yes	E2	reply kinds (changed)
+ui/src/App.tsx	write	yes	E2	pass answers to sections (changed)
+ui/src/pages/AnswerForm.tsx	write	yes	E2	two buttons (changed)
+ui/src/pages/QuestionsPage.tsx	write	yes	E2	groups and words (changed)
+ui/tests/later.spec.ts	write	yes	E2	page test (changed)
+ui/tests/questions.spec.ts	write	yes	E2	six options (changed)
+ui/tests/support/owner.ts	write	yes	E2	fake service takes replies (changed)
+rust/plangraph-cli/tests/owner_ask.rs	write	yes	E3 X4	form test (changed)
+skills/keeper-item/references/question-form.md	write	yes	E3	every real alternative (changed)
+skills/keeper-item/SKILL.md	write	yes	E3	the rule (changed)
+docs/owner-web.md	write	yes	E1	two reserved options (changed)
+changelog.d/WEB-QUESTIONS-MORE-OPTIONS.md	write	yes	E1	entry line (new)
+rust/plangraph-cli/src/owner_web/store.rs	read	yes	E1	read
+rust/plangraph-cli/src/owner_web/requests.rs	read	yes	E1	read
+ui/src/model/questions.ts	read	yes	E1	read
+ui/src/model/counts.ts	read	yes	E1	read
+ui/src/pages/AnswerForm.tsx	read	yes	E1	read
+src/plangraph/keeper/item_fields.py	read	yes	E1	read

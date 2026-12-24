@@ -1,0 +1,76 @@
+{
+  "project": "plangraph",
+  "prerequisites": [
+    {
+      "kind": "held_at_dispatch",
+      "value": false
+    }
+  ],
+  "cards": {
+    "OWNER-QUESTIONS-TASKS-DECISIONS-NEVER-ONLY-IN-A-CHAT": {
+      "outcome": "Every question, task or decision of the owner that a session leaves outside the plan is filed or reported within the hour.",
+      "read_set": [
+        "rust/plangraph-cli/src/handoff_form.rs",
+        "rust/plangraph-cli/src/owner_web/store.rs",
+        "rust/plangraph-cli/src/fleet_msg/endpoint.rs",
+        "rust/pg-hook/src/lesson_gate.rs",
+        "ui/src/model/decisionParts.ts",
+        "ui/src/model/guide.ts",
+        "src/plangraph/keeper/store_answer.py"
+      ],
+      "write_set": [
+        "rust/worker-core/src/owner_asks.rs",
+        "docs-map.d/8e516d3a78ebb6bc2469b88056ef457edbb9f663856b3b54ae0b98073e5acf30.map",
+        "rust/worker-core/src/lib.rs",
+        "rust/worker-core/tests/data/owner_asks.jsonl",
+        "rust/plangraph-cli/src/owner_web/ask.rs",
+        "docs-map.d/a9d8efaf26406bec8b4969d5fef6d6e94eaeea4e7773c186b5d93a0991e0cc64.map",
+        "rust/plangraph-cli/src/owner_web/mod.rs",
+        "rust/plangraph-cli/tests/owner_ask.rs",
+        "docs-map.d/b802f21869be9123f535a714e9af621c071403d3db7c3b374d9f27da7c1c839c.map",
+        "rust/pg-hook/src/owner_ask_stop.rs",
+        "docs-map.d/367804f1869c947980256c99df1688046eb4d319dd4d3d16b37ecf719cfbf2cd.map",
+        "rust/pg-hook/src/main.rs",
+        "rust/pg-hook/tests/owner_ask_stop.rs",
+        "docs-map.d/aaae478ed8e4779973a0e5729e1eac47ddc9666ac0c0394cfe4d304605776a78.map",
+        "tools/hooks/install_hooks.sh",
+        "rust/plangraph-cli/src/handoff_form.rs",
+        "rust/plangraph-cli/src/handoff_form_tests.rs",
+        "rust/plangraph-cli/src/oversight/checks/owner_unasked.rs",
+        "docs-map.d/ecd9265b7c1423be0598938845ca8dd64daa6b9a4db3dbbc37303a283e0f3a09.map",
+        "rust/plangraph-cli/src/oversight/checks/mod.rs",
+        "rust/plangraph-cli/src/oversight/checks.toml",
+        "rust/plangraph-cli/src/oversight/checks/sessions/local.rs",
+        "rust/pg-spawnd/src/role_header.rs",
+        "AGENTS.md",
+        "skills/keeper-item/SKILL.md",
+        "skills/keeper-item/references/question-form.md",
+        "skills/fleet-handoff/SKILL.md",
+        "docs/owner-web.md",
+        "changelog.d/OWNER-QUESTIONS-TASKS-DECISIONS-NEVER-ONLY-IN-A-CHAT.md"
+      ],
+      "exports": [
+        "plangraph owner ask FILE --role ROLE",
+        "plangraph owner decided --session ID --words FILE",
+        "pg-hook owner-ask-stop",
+        "oversight check owner.unasked"
+      ],
+      "forbid_paths": [
+        "src/",
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib owner_asks && cargo test --locked --manifest-path rust/Cargo.toml -p pg-hook && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test owner_ask && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- handoff_form owner_unasked && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --lib role_header",
+      "heldout_check": null,
+      "window_class": "1m",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 150000
+    }
+  }
+}

@@ -1,0 +1,34 @@
+path	disposition	required	row IDs	label
+configuration/settings_index.toml	write	yes	E1 X1	the index (new)
+rust/plangraph-cli/src/settings_view.rs	write	yes	E1 X1 X2 X3 X4	report and publish (new)
+docs-map.d/7208b2e8e05b297d359f1757eef31a2dab7d0dacc212d6c72bbcedd126795a74.map	write	yes	E1 X1 X2 X3 X4	docs-map entry of plangraph-cli/src/settings_view.rs (new)
+rust/plangraph-cli/src/lib.rs	write	yes	E1 X1	module line (changed)
+rust/plangraph-cli/src/main.rs	write	yes	E1 X1	settings dispatch and usage (changed)
+rust/plangraph-cli/tests/settings_view.rs	write	yes	E1 X1 X2 X3 X4 X5	command tests (new)
+docs-map.d/d97e0ac4178ee281122f64c8a0068adc88a9463e2ccb1dce6a4d6035b95a4e8b.map	write	yes	E1 X1 X2 X3 X4 X5	docs-map entry of plangraph-cli/tests/settings_view.rs (new)
+rust/plangraph-cli/src/feeder/runtime.rs	write	yes	E2 X5	write the report (changed)
+rust/plangraph-cli/src/oversight/runner.rs	write	yes	E2 X5	write the report (changed)
+rust/plangraph-cli/src/oversight/collect.rs	write	yes	E1 X2	share targets and remote_command (changed)
+rust/plangraph-cli/src/live_page/web.rs	write	yes	E3 X6	settings.json in the release (changed)
+rust/plangraph-cli/src/live_page/web_tests.rs	write	yes	E3 X6	release test (changed)
+ui/src/data/settings.ts	write	yes	E4	read the file (new)
+ui/src/data/settings.test.ts	write	yes	E4	unit test (new)
+ui/src/pages/SettingsPage.tsx	write	yes	E4	the page (new)
+ui/src/lib/route.ts	write	yes	E4	route settings (changed)
+ui/src/shell/Shell.tsx	write	yes	E4	menu entry (changed)
+ui/src/App.tsx	write	yes	E4	show the page (changed)
+ui/tests/settings.spec.ts	write	yes	E4	page test (new)
+ui/tests/support/fixtures.ts	write	yes	E4	settings fixture (changed)
+deploy/README.md	write	yes	E3	data file row (changed)
+ui/README.md	write	yes	E4	page (changed)
+docs/host-tools.md	write	yes	E1	the commands (changed)
+changelog.d/WEB-NEXT-SETTINGS.md	write	yes	E1	entry line (new)
+rust/plangraph-cli/src/live_page/web.rs	read	yes	E1	read
+rust/plangraph-cli/src/feeder/mod.rs	read	yes	E1	read
+rust/plangraph-cli/src/feeder/runtime.rs	read	yes	E1	read
+rust/plangraph-cli/src/oversight/collect.rs	read	yes	E1	read
+deploy/feeder/policy.toml	read	yes	E1	read
+configuration/rust_build.toml	read	yes	E1	read
+configuration/hosts/example-host.toml	read	yes	E1	read
+deploy/site.env.example	read	yes	E1	read
+ui/src/App.tsx	read	yes	E1	read

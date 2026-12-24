@@ -1,0 +1,37 @@
+path	disposition	required	row IDs	label
+rust/worker-core/src/owner_asks.rs	write	yes	E2 E4 X1	the one detector (new)
+docs-map.d/8e516d3a78ebb6bc2469b88056ef457edbb9f663856b3b54ae0b98073e5acf30.map	write	yes	E2 E4 X1	docs-map entry of worker-core/src/owner_asks.rs (new)
+rust/worker-core/src/lib.rs	write	yes	E2 X1	module line (changed)
+rust/worker-core/tests/data/owner_asks.jsonl	write	yes	E2 X1	December messages, scrubbed (new)
+rust/plangraph-cli/src/owner_web/ask.rs	write	yes	E1 X2 X3 X4 X5	owner ask and decided (new)
+docs-map.d/a9d8efaf26406bec8b4969d5fef6d6e94eaeea4e7773c186b5d93a0991e0cc64.map	write	yes	E1 X2 X3 X4 X5	docs-map entry of plangraph-cli/src/owner_web/ask.rs (new)
+rust/plangraph-cli/src/owner_web/mod.rs	write	yes	E1 X2	subcommands and usage (changed)
+rust/plangraph-cli/tests/owner_ask.rs	write	yes	E1 X2 X3 X4 X5	command tests (new)
+docs-map.d/b802f21869be9123f535a714e9af621c071403d3db7c3b374d9f27da7c1c839c.map	write	yes	E1 X2 X3 X4 X5	docs-map entry of plangraph-cli/tests/owner_ask.rs (new)
+rust/pg-hook/src/owner_ask_stop.rs	write	yes	E2 X6	Stop hook (new)
+docs-map.d/367804f1869c947980256c99df1688046eb4d319dd4d3d16b37ecf719cfbf2cd.map	write	yes	E2 X6	docs-map entry of pg-hook/src/owner_ask_stop.rs (new)
+rust/pg-hook/src/main.rs	write	yes	E2 X6	dispatch (changed)
+rust/pg-hook/tests/owner_ask_stop.rs	write	yes	E2 X6	hook test (new)
+docs-map.d/aaae478ed8e4779973a0e5729e1eac47ddc9666ac0c0394cfe4d304605776a78.map	write	yes	E2 X6	docs-map entry of pg-hook/tests/owner_ask_stop.rs (new)
+tools/hooks/install_hooks.sh	write	yes	E2	registration comment only (changed)
+rust/plangraph-cli/src/handoff_form.rs	write	yes	E3 X7	key in open entries (changed)
+rust/plangraph-cli/src/handoff_form_tests.rs	write	yes	E3 X7	test (changed)
+rust/plangraph-cli/src/oversight/checks/owner_unasked.rs	write	yes	E4 X8	hourly check (new)
+docs-map.d/ecd9265b7c1423be0598938845ca8dd64daa6b9a4db3dbbc37303a283e0f3a09.map	write	yes	E4 X8	docs-map entry of plangraph-cli/src/oversight/checks/owner_unasked.rs (new)
+rust/plangraph-cli/src/oversight/checks/mod.rs	write	yes	E4 X8	register (changed)
+rust/plangraph-cli/src/oversight/checks.toml	write	yes	E4 X8	check row (changed)
+rust/plangraph-cli/src/oversight/checks/sessions/local.rs	write	yes	E4 X8	expose the live session reader (changed)
+rust/pg-spawnd/src/role_header.rs	write	yes	E5 X9	rule sentence in packs (changed)
+AGENTS.md	write	yes	E5	rule sentence (changed)
+skills/keeper-item/SKILL.md	write	yes	E1	rule and form pointer (changed)
+skills/keeper-item/references/question-form.md	write	yes	E1 X2	the form (new)
+skills/fleet-handoff/SKILL.md	write	yes	E3	rule and keys in open entries (changed)
+docs/owner-web.md	write	yes	E1	two commands (changed)
+changelog.d/OWNER-QUESTIONS-TASKS-DECISIONS-NEVER-ONLY-IN-A-CHAT.md	write	yes	E1	entry line (new)
+rust/plangraph-cli/src/handoff_form.rs	read	yes	E1	read
+rust/plangraph-cli/src/owner_web/store.rs	read	yes	E1	read
+rust/plangraph-cli/src/fleet_msg/endpoint.rs	read	yes	E1	read
+rust/pg-hook/src/lesson_gate.rs	read	yes	E1	read
+ui/src/model/decisionParts.ts	read	yes	E1	read
+ui/src/model/guide.ts	read	yes	E1	read
+src/plangraph/keeper/store_answer.py	read	yes	E1	read

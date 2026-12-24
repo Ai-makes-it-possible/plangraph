@@ -1,0 +1,56 @@
+{
+  "project": "plangraph",
+  "prerequisites": [
+    {
+      "kind": "held_at_dispatch",
+      "value": false
+    }
+  ],
+  "cards": {
+    "WEB-NEXT-CONNECTED-APPS": {
+      "outcome": "Each application connected to the new interface is listed with a test and a live check, and the old page cannot be removed while one is red.",
+      "read_set": [
+        "rust/plangraph-cli/src/live_page.rs",
+        "rust/plangraph-cli/src/live_page/web.rs",
+        "rust/plangraph-cli/src/owner_web/serve.rs",
+        "deploy/keeper-proxy/nginx.conf",
+        "deploy/nginx/plan-page.conf.example",
+        "ui/tests/support/test.ts",
+        "ui/tests/support/owner.ts"
+      ],
+      "write_set": [
+        "docs/ui/CONNECTED.md",
+        "rust/plangraph-cli/src/live_page/connected.rs",
+        "docs-map.d/0bc97cbc1760fe4f2beb16a23189e4a86025b22e6a6a9e1069fb241d3d76d2ff.map",
+        "rust/plangraph-cli/src/live_page/connected_tests.rs",
+        "docs-map.d/178697d8e2a88611a20bfca064f5e1593834e1a7fdf7557f0ba0cb551a5f65a3.map",
+        "rust/plangraph-cli/src/live_page.rs",
+        "rust/plangraph-cli/src/ci_select/rust-inputs.txt",
+        "ui/tests/connected.spec.ts",
+        "deploy/README.md",
+        "changelog.d/WEB-NEXT-CONNECTED-APPS.md"
+      ],
+      "exports": [
+        "plangraph live-page connected --url URL --auth FILE",
+        "docs/ui/CONNECTED.md",
+        "docs/ui/connected-receipt.json"
+      ],
+      "forbid_paths": [
+        "src/",
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- live_page ci_select && npm --prefix ui ci --ignore-scripts && npm --prefix ui run check",
+      "heldout_check": null,
+      "window_class": "256k",
+      "risk_tags": [
+        "secrets",
+        "live-step"
+      ],
+      "estimate_tokens": 90000
+    }
+  }
+}
