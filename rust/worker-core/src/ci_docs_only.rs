@@ -116,6 +116,18 @@ pub fn spec_only_paths(paths: &[String]) -> bool {
         })
 }
 
+/// Whether a change can leave a skill link dead: any Markdown page, every file of the spec and
+/// changelog folders and the decision index. CI and writer fast checks share it, and it does not
+/// depend on whether the change is docs only.
+pub fn skill_links_can_break(paths: &[String]) -> bool {
+    paths.iter().any(|path| {
+        path.ends_with(".md")
+            || path.starts_with("docs/specs/")
+            || path.starts_with("changelog.d/")
+            || path == "tools/new_code_decisions_index.txt"
+    })
+}
+
 /// Decode the exact committed diff, including both names of renames and requiring an ancestral queue base.
 pub fn committed_paths(
     root: &Path,

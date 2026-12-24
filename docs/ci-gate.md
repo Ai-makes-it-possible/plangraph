@@ -101,9 +101,15 @@ it; the step `Gate (jobs added beside the suites)` requires it there.
 selector input tests, executable-fixture tests, changelog and docs-map policy,
 and the `SPAWNER.md` size and prompt-rules test. The `changelog-docs` job invokes
 the command and restores the PR migration cache on regular PRs. Spec-only
-PRs and merge groups use the native changelog check directly. Changes under
-`docs/specs/` also run the tree-wide skill link test through `changelog-docs`
-and local `plangraph fast-checks`.
+PRs and merge groups use the native changelog check directly.
+
+The tree-wide skill link test runs in `changelog-docs` and in local
+`plangraph fast-checks` whenever the changed files can leave a link dead: any
+Markdown file, any file under `docs/specs/` or `changelog.d/`, or
+`tools/new_code_decisions_index.txt`. The answer does not depend on whether the
+change is docs only. The workflow asks
+`pg-policy --skill-links-can-break BASE`, which reads the names changed between
+`BASE` and `HEAD` with rename detection off; an unreadable range ends the step red.
 `ci-gate` requires that job's success independently of affected suite selection.
 Each Cargo test guard must report at least one passing test.
 
@@ -139,7 +145,10 @@ queue run also runs every Python test file of the general suite, in every folder
 that names a changed page. When a fragment changed it also runs each such file that
 names `changelog.d` and lists a folder. It deselects the tree guards as the step
 before it does, and accepts "no tests collected" only when the same files collect
-tests without that deselection. A failed listing of the test files ends it red.
+tests without that deselection. Every list the step builds goes through a file: a failed
+listing, comparison or search ends it red, and only a search that finds nothing is not a
+failure. The pytest run steps and the Postgres collection check build their file lists
+the same way.
 The queue runs the Postgres suite for every code path outside `ui/`, and its shards run
 the complete Postgres test partition, because Python tests can call Rust programs
 indirectly. A page that Rust tests read, a file in `docs-map.d/` and a declaration in
@@ -230,7 +239,8 @@ The affected tier uses the PR diff or the push to `main` from
 `tools/affected_tests.py --base <select base>`, and `rust-lint` applies Clippy
 to the packages named by `rust-packages`. The `rust` job replays affected
 tests or builds the full-run nextest archive. An empty package list uses the
-whole workspace. Historical bases retain separate Windows jobs for
+whole workspace. A blank one counts as empty: the selection step publishes it as
+empty, and the gate and the union of two selections read it so. Historical bases retain separate Windows jobs for
 `pg-spawnd` and `pg-worker-core`.
 
 The Omnigraph deployment tests embed `deploy/bootstrap.sh` and

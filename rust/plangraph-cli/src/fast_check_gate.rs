@@ -186,12 +186,8 @@ impl Gate {
                     argv.extend(cargo_args(guard));
                     steps.push(step(&format!("early-ci/{name}/test"), &argv));
                 }
-                // Fragments alone keep the link check, also one that a test reads and so is not spec only.
-                if pg_worker_core::ci_docs_only::spec_only_paths(paths)
-                    || paths.iter().any(|path| path.starts_with("docs/specs/"))
-                    || (!paths.is_empty()
-                        && paths.iter().all(|path| path.starts_with("changelog.d/")))
-                {
+                // The same rule as the workflow's skill-link step, whatever else the change holds.
+                if pg_worker_core::ci_docs_only::skill_links_can_break(paths) {
                     steps.push(step(
                         "spec-skill-links",
                         &[
@@ -265,31 +261,51 @@ fn native_selector_fixture() -> TempDir {
 #[test]
 fn spec_changes_run_the_skill_link_guard_in_local_fast_checks() {
     let root = native_selector_fixture();
-    for path in [
-        "docs/specs/example.card.yaml",
-        "changelog.d/EXAMPLE.md",
-        // Database tests read it, so it is not spec only.
-        "changelog.d/SEAT-VERDICT-TO-KEEPER-r2.md",
-    ] {
-        let plan = Gate::Selector
-            .plan(root.path(), "base", &[path.into()], false)
-            .unwrap();
+    let fragment = "changelog.d/SEAT-VERDICT-TO-KEEPER-r2.md";
+    let index = "tools/new_code_decisions_index.txt";
+    let plan = |paths: &[&str]| {
+        let paths: Vec<String> = paths.iter().map(|path| (*path).to_owned()).collect();
+        Gate::Selector
+            .plan(root.path(), "base", &paths, false)
+            .unwrap()
+    };
+    // Spec-only changes, and the fragment that database tests read and so is not spec only.
+    let alone: [&[&str]; 3] = [
+        &["docs/specs/example.card.yaml"],
+        &["changelog.d/EXAMPLE.md"],
+        &[fragment],
+    ];
+    let mixed: [&[&str]; 3] = [
+        &[fragment, index],
+        &[fragment, "src/lib.rs"],
+        &["skills/example/SKILL.md", "src/lib.rs"],
+    ];
+    for paths in alone.into_iter().chain(mixed) {
+        let plan = plan(paths);
         let guard = plan
             .steps
             .iter()
             .find(|step| step.label == "spec-skill-links");
         assert_eq!(
-            guard.unwrap().args,
+            guard.map(|step| step.args.clone()).unwrap_or_default(),
             [
                 "python3",
                 "tests/test_skill_mcpsetup_split.py",
                 "McpSetupSplitTests.test_no_dead_skill_paths_in_tracked_files",
-            ]
+            ],
+            "{paths:?}"
         );
+    }
+    for paths in alone {
+        let plan = plan(paths);
         assert!(plan.steps.iter().any(|step| step.label == "changelog-docs"));
         assert!(!plan.steps.iter().any(Step::is_test));
         assert!(!plan.steps.iter().any(|step| step.label == "affected-tests"));
     }
+    assert!(!plan(&["src/lib.rs"])
+        .steps
+        .iter()
+        .any(|step| step.label == "spec-skill-links"));
 }
 
 /// The writer reads added gate patterns from the checkout and fails closed on unreadable input.

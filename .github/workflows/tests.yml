@@ -316,6 +316,10 @@ jobs:
             echo "suite selection: the pull request's program, as before (no base program that can select)" >&2
           fi
           env -u GH_TOKEN "${route[@]}" cargo run --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- ci select "${args[@]}"
+          # A blank package list means the whole workspace, as in ci-gate. Publish it as empty, because
+          # later conditions compare the raw output with ''. The last line of a key wins.
+          blank=$(grep -c '^rust-packages=[[:space:]]\+$' "$GITHUB_OUTPUT") || [ $? = 1 ]
+          if [ "$blank" != 0 ]; then echo 'rust-packages=' >> "$GITHUB_OUTPUT"; fi
       # Resolve the source once so every shard uses the same weights even if another train lands mid-run.
       - name: Select timings from the latest green full run landed on main
         id: durations
@@ -513,22 +517,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0}
-      - name: Check spec skill links
-        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.select.outputs.base != ''
-        env:
-          SPEC_BASE: ${{ needs.select.outputs.base }}
-          DOCS_ONLY_HEAD: ${{ needs.select.outputs.docs-only-head }}
-        run: |
-          if [ -z "$DOCS_ONLY_HEAD" ]; then
-            if git diff --quiet "$SPEC_BASE" HEAD -- docs/specs/; then exit 0; else test "$?" -eq 1; fi
-          fi
-          python3 tests/test_skill_mcpsetup_split.py McpSetupSplitTests.test_no_dead_skill_paths_in_tracked_files
       - uses: ./.github/actions/setup-rust
         with:
           configure-cache: 'false'
       - uses: actions/cache/restore@v4
         if: ${{ github.event_name == 'pull_request' && needs.select.outputs.docs-only-head == '' }}
         with: *pr-rust-cache
+      - name: Check spec skill links
+        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && needs.select.outputs.base != ''
+        env:
+          SPEC_BASE: ${{ needs.select.outputs.base }}
+        run: |
+          # The changed files decide, never the docs-only answer. Only "false" skips the check.
+          needed=$(cargo run --locked --quiet --manifest-path rust/Cargo.toml -p pg-policy -- --skill-links-can-break "$SPEC_BASE")
+          if [ "$needed" = false ]; then exit 0; fi
+          python3 tests/test_skill_mcpsetup_split.py McpSetupSplitTests.test_no_dead_skill_paths_in_tracked_files
       - name: Fetch main for a manual dispatch
         if: ${{ github.event_name == 'workflow_dispatch' }}
         run: git fetch origin main:refs/remotes/origin/main
@@ -848,14 +851,19 @@ jobs:
             fi
             shopt -s nullglob
             explicit_pg=(tests/test_keeper_pg_unit.py tests/test_keeper_pg_parity.py tests/test_keeper_pg_copy.py tests/test_projector_ddl.py tests/test_worker_claim.py tests/test_claim_parity_dispatch.py tests/test_apply_batch_queue.py tests/test_md_sync_item_skip.py)
-            mapfile -t keeper_files < <({
-              printf '%s\n' "${explicit_pg[@]}" tests/test_keeper_*.py
-              grep -lE "keeper_util|door_util|plangraph\.keeper|from plangraph import" tests/test_*.py
-            } | sort -u)
+            # Lists go through files: a command inside a process substitution loses its status.
+            work=$(mktemp -d)
+            trap 'rm -rf "$work"' EXIT
+            printf '%s\n' "${explicit_pg[@]}" tests/test_keeper_*.py > "$work/keeper"
+            grep -lE "keeper_util|door_util|plangraph\.keeper|from plangraph import" tests/test_*.py >> "$work/keeper" || [ $? = 1 ]
+            sort -u "$work/keeper" -o "$work/keeper"
+            mapfile -t keeper_files < "$work/keeper"
             if [ "${{ needs.select.outputs.full }}" != "true" ]; then
-              mapfile -t general_files < <(comm -23 \
-                <(git ls-files 'tests/**/test_*.py' 'tests/test_*.py' | grep -vE '^tests/(browser|contract)/' | sort -u) \
-                <(printf '%s\n' "${keeper_files[@]}"))
+              git ls-files 'tests/**/test_*.py' 'tests/test_*.py' > "$work/inventory"
+              grep -vE '^tests/(browser|contract)/' "$work/inventory" > "$work/general" || [ $? = 1 ]
+              sort -u "$work/general" -o "$work/general"
+              comm -23 "$work/general" "$work/keeper" > "$work/files"
+              mapfile -t general_files < "$work/files"
               local_flags=()
               if [ "${GITHUB_EVENT_NAME:-}" != merge_group ]; then
                 local_flags=(--local --files-only --keep-local-bound --skip-postgres)
@@ -880,33 +888,39 @@ jobs:
         with:
           seconds: 705
           command: |
-            pages=$(git diff --name-only --no-renames "$BASE_SHA" HEAD -- ':(glob)docs/**/*.md' ':(glob)status/**/*.md' 'changelog.d/*.md' ':(glob)*.md')
-            if [ -z "$pages" ]; then echo 'No page changed.'; exit 0; fi
-            names=$(sed 's|.*/||' <<< "$pages" | sort -u)
+            # Every list goes through a file and every command's status counts: a failed listing,
+            # comparison or search ends the step red and never reads as "no test names the page".
+            work=$(mktemp -d)
+            trap 'rm -rf "$work"' EXIT
+            git diff --name-only --no-renames "$BASE_SHA" HEAD -- ':(glob)docs/**/*.md' ':(glob)status/**/*.md' 'changelog.d/*.md' ':(glob)*.md' > "$work/pages"
+            if [ ! -s "$work/pages" ]; then echo 'No page changed.'; exit 0; fi
+            sed 's|.*/||' "$work/pages" > "$work/paged"
+            sort -u "$work/paged" -o "$work/names"
             # The same partition as the step above: the database shards and the browser job run the rest.
             shopt -s nullglob
             explicit_pg=(tests/test_keeper_pg_unit.py tests/test_keeper_pg_parity.py tests/test_keeper_pg_copy.py tests/test_projector_ddl.py tests/test_worker_claim.py tests/test_claim_parity_dispatch.py tests/test_apply_batch_queue.py tests/test_md_sync_item_skip.py)
-            mapfile -t keeper_files < <({
-              printf '%s\n' "${explicit_pg[@]}" tests/test_keeper_*.py
-              grep -lE "keeper_util|door_util|plangraph\.keeper|from plangraph import" tests/test_*.py
-            } | sort -u)
-            # Its own assignment, so that a failed listing ends the step.
-            inventory=$(git ls-files 'tests/**/test_*.py' 'tests/test_*.py')
-            mapfile -t general_files < <(comm -23 \
-              <(grep -vE '^tests/(browser|contract)/' <<< "$inventory" | sort -u) \
-              <(printf '%s\n' "${keeper_files[@]}"))
-            readers=$(grep -lF -e "$names" -- "${general_files[@]}") || [ $? = 1 ]
+            printf '%s\n' "${explicit_pg[@]}" tests/test_keeper_*.py > "$work/keeper"
+            grep -lE "keeper_util|door_util|plangraph\.keeper|from plangraph import" tests/test_*.py >> "$work/keeper" || [ $? = 1 ]
+            sort -u "$work/keeper" -o "$work/keeper"
+            mapfile -t keeper_files < "$work/keeper"
+            git ls-files 'tests/**/test_*.py' 'tests/test_*.py' > "$work/inventory"
+            grep -vE '^tests/(browser|contract)/' "$work/inventory" > "$work/general" || [ $? = 1 ]
+            sort -u "$work/general" -o "$work/general"
+            comm -23 "$work/general" "$work/keeper" > "$work/files"
+            mapfile -t general_files < "$work/files"
+            grep -lF -f "$work/names" -- "${general_files[@]}" > "$work/readers" || [ $? = 1 ]
             # A test that names the fragment folder and lists a folder can read each fragment without naming it.
-            if grep -q '^changelog\.d/' <<< "$pages"; then
-              naming=$(grep -lF changelog.d -- "${general_files[@]}") || [ $? = 1 ]
-              if [ -n "$naming" ]; then
-                mapfile -t naming <<< "$naming"
-                listing=$(grep -lE '(glob|iterdir|listdir|scandir|walk)\(' -- "${naming[@]}") || [ $? = 1 ]
-                readers=$(printf '%s\n' "$readers" "$listing" | sed '/^$/d' | sort -u)
+            grep '^changelog\.d/' "$work/pages" > "$work/fragments" || [ $? = 1 ]
+            if [ -s "$work/fragments" ]; then
+              grep -lF changelog.d -- "${general_files[@]}" > "$work/naming" || [ $? = 1 ]
+              if [ -s "$work/naming" ]; then
+                mapfile -t naming < "$work/naming"
+                grep -lE '(glob|iterdir|listdir|scandir|walk)\(' -- "${naming[@]}" >> "$work/readers" || [ $? = 1 ]
               fi
             fi
-            if [ -z "$readers" ]; then echo 'No Python test names a changed page.'; exit 0; fi
-            mapfile -t readers <<< "$readers"
+            sort -u "$work/readers" -o "$work/readers"
+            if [ ! -s "$work/readers" ]; then echo 'No Python test names a changed page.'; exit 0; fi
+            mapfile -t readers < "$work/readers"
             if [ "${TREE_GUARD_MODE:-}" = required ]; then
               options=$("$PLANGRAPH_CI_BIN" ci tree-guard-ids --base "$BASE_SHA" --head "$CANDIDATE_SHA" --deselect-options) || exit 1
               export PYTEST_ADDOPTS="${PYTEST_ADDOPTS:-} $options"
@@ -1286,10 +1300,13 @@ jobs:
           seconds: 585
           command: |
             shopt -s nullglob
-            mapfile -t FILES < <({
-              printf '%s\n' tests/test_keeper_*.py tests/test_projector_ddl.py tests/test_worker_claim.py tests/test_claim_parity_dispatch.py tests/test_apply_batch_queue.py tests/test_md_sync_item_skip.py
-              grep -lE "keeper_util|door_util|plangraph\.keeper|from plangraph import" tests/test_*.py
-            } | sort -u)
+            # The list goes through a file: a command inside a process substitution loses its status.
+            listed=$(mktemp)
+            printf '%s\n' tests/test_keeper_*.py tests/test_projector_ddl.py tests/test_worker_claim.py tests/test_claim_parity_dispatch.py tests/test_apply_batch_queue.py tests/test_md_sync_item_skip.py > "$listed"
+            grep -lE "keeper_util|door_util|plangraph\.keeper|from plangraph import" tests/test_*.py >> "$listed" || [ $? = 1 ]
+            sort -u "$listed" -o "$listed"
+            mapfile -t FILES < "$listed"
+            rm -f "$listed"
             if [ "${{ needs.select.outputs.full }}" != "true" ] && [ "${GITHUB_EVENT_NAME:-}" != merge_group ]; then
               PYTEST_SHARD= python tools/affected_tests.py --base "$BASE_SHA" --within tests/contract "${FILES[@]}" --run --collect-only
             else
@@ -1337,10 +1354,13 @@ jobs:
               export PYTEST_SHARD_DURATIONS_FILE="$SHARD_DURATIONS_INPUT"
             fi
             shopt -s nullglob
-            mapfile -t FILES < <({
-              printf '%s\n' tests/test_keeper_*.py tests/test_projector_ddl.py tests/test_worker_claim.py tests/test_claim_parity_dispatch.py tests/test_apply_batch_queue.py tests/test_md_sync_item_skip.py
-              grep -lE "keeper_util|door_util|plangraph\.keeper|from plangraph import" tests/test_*.py
-            } | sort -u)
+            # The list goes through a file: a command inside a process substitution loses its status.
+            listed=$(mktemp)
+            printf '%s\n' tests/test_keeper_*.py tests/test_projector_ddl.py tests/test_worker_claim.py tests/test_claim_parity_dispatch.py tests/test_apply_batch_queue.py tests/test_md_sync_item_skip.py > "$listed"
+            grep -lE "keeper_util|door_util|plangraph\.keeper|from plangraph import" tests/test_*.py >> "$listed" || [ $? = 1 ]
+            sort -u "$listed" -o "$listed"
+            mapfile -t FILES < "$listed"
+            rm -f "$listed"
             # Queue Python tests can reach Rust binaries through setup and subprocesses.
             if [ "${{ needs.select.outputs.full }}" != "true" ]; then
               if [ "${GITHUB_EVENT_NAME:-}" != merge_group ]; then

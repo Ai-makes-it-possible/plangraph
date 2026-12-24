@@ -146,7 +146,7 @@ pub(super) fn run(root: &Path, argv: &[String]) -> Result<(), String> {
                 || outputs["affected"] == "true"
                 || outputs["rust-packages"]
                     .as_str()
-                    .is_some_and(|value| !value.is_empty())
+                    .is_some_and(|value| !value.trim().is_empty())
                 || claims_reuse(outputs))
         {
             return Err("select: a scheduled baseline requires fresh full coverage".into());

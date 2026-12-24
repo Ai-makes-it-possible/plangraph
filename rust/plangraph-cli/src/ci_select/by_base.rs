@@ -88,11 +88,15 @@ fn union(base: &str, candidate: &str) -> String {
         both.retain(|key, _| !reasons.contains(key));
         both.insert("duplicate", "failure".into());
     }
-    // No package list means the whole workspace.
+    // No package list, or a blank one, means the whole workspace.
     let rust: Vec<_> = either
         .iter()
         .filter(|report| report.get("rust").is_some_and(|v| v == "true"))
-        .map(|report| report.get("rust-packages"))
+        .map(|report| {
+            report
+                .get("rust-packages")
+                .filter(|names| !names.trim().is_empty())
+        })
         .collect();
     if rust.len() == 2 {
         match (rust[0], rust[1]) {

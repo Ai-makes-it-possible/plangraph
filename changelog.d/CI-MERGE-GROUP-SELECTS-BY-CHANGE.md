@@ -7,3 +7,4 @@
 - Accept a queue selection that holds more than the comparison base demands, and keep `--full` for bases without range selection.
 - Select the suites that read a changed page or contract file, nested Python test folders included, and report an idle scheduled run in `ci-gate`.
 - Keep a page that any registered test reads off the docs-only route, refuse `full=true` with a partial package list, and end the changed-page step red on a failed test listing or on an empty collection that the tree guards do not explain.
+- Run the skill-link check for every change that can leave a link dead, in CI and in local fast checks, end every step that lists Python test files red when a listing command fails, and read a blank package list as empty.

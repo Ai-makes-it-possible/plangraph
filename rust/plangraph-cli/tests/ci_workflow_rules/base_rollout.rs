@@ -40,6 +40,9 @@ fn merge_group_keeps_full_selection_for_a_base_without_range_selection() {
         git(root, &["add", "."]);
         git(root, &["commit", "-qm", "base"]);
         let base = git(root, &["rev-parse", "HEAD"]);
+        // The step reads its outputs back after the selector wrote them.
+        let outputs = root.join("outputs");
+        write(&outputs, "");
         for event in ["merge_group", "pull_request"] {
             let command = tail.replace("${{ github.event_name }}", event);
             let output = std::process::Command::new("bash")
@@ -56,6 +59,7 @@ fn merge_group_keeps_full_selection_for_a_base_without_range_selection() {
                 .env("PR_HEAD_REF", "queue/demo")
                 .env("PR_LABELS", "[]")
                 .env("CI_BASE_POLICY", "base-policy")
+                .env("GITHUB_OUTPUT", &outputs)
                 .output()
                 .unwrap();
             assert!(output.status.success(), "{output:?}");

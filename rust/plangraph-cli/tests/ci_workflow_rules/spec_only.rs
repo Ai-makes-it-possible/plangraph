@@ -16,33 +16,53 @@ fn replay_changelog(event: &str) {
         "cargo",
         "#!/bin/sh\nprintf '%s|%s\\n' \"$CHANGELOG_BASE\" \"$*\"\n",
     );
-    let out = Command::new("bash")
-        .args(["-ec", command])
-        .env("PATH", format!("{}:/usr/bin:/bin", dir.path().display()))
-        .env("GITHUB_EVENT_NAME", event)
-        .env("DOCS_ONLY_BASE", "spec-base")
-        .env("CHANGELOG_BASE", "other-base")
-        .env("PRECHECK_BASE", "event-base")
-        .env("PRECHECK_HEAD", "event-head")
-        .output()
-        .unwrap();
-    assert!(out.status.success(), "{event}: {out:?}");
-    assert_eq!(String::from_utf8(out.stdout).unwrap(),
-            "spec-base|run --locked --quiet --manifest-path rust/Cargo.toml -p pg-policy -- --check-changelog-docs\n",
-            "{event}");
+    let cargo = "run --locked --quiet --manifest-path rust/Cargo.toml -p";
+    let native = "pg-policy -- --check-changelog-docs";
+    // Any other change, a fragment that a test reads and a mixed one alike, keeps a changelog check:
+    // the repository guards hold it on a pull request.
+    let other = match event {
+        "pull_request" => {
+            "plangraph-cli --bin plangraph -- ci repository-guards --base event-base --head event-head"
+        }
+        _ => native,
+    };
+    for (docs_base, expected) in [
+        ("spec-base", format!("spec-base|{cargo} {native}\n")),
+        ("", format!("other-base|{cargo} {other}\n")),
+    ] {
+        let out = Command::new("bash")
+            .args(["-ec", command])
+            .env("PATH", format!("{}:/usr/bin:/bin", dir.path().display()))
+            .env("GITHUB_EVENT_NAME", event)
+            .env("DOCS_ONLY_BASE", docs_base)
+            .env("CHANGELOG_BASE", "other-base")
+            .env("PRECHECK_BASE", "event-base")
+            .env("PRECHECK_HEAD", "event-head")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{event}: {out:?}");
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), expected, "{event}");
+    }
     let links = super::step_named(
         &workflow["jobs"]["changelog-docs"],
         "Check spec skill links",
     )
     .unwrap();
     let check = links["run"].as_str().unwrap();
-    let script = format!("git() {{ return 0; }}; python3() {{ printf '%s\\n' \"$*\"; }}\n{check}");
-    for (docs_head, expected) in [
-        ("fragment-only-head", "tests/test_skill_mcpsetup_split.py McpSetupSplitTests.test_no_dead_skill_paths_in_tracked_files\n"),
-        ("", ""),
-    ] {
-        let out = Command::new("bash").args(["-ec", &script])
-            .env("SPEC_BASE", "base").env("DOCS_ONLY_HEAD", docs_head).output().unwrap();
+    // The shared rule answers for the step; pg-policy's own test drives it over real ranges.
+    assert!(links["env"]["DOCS_ONLY_HEAD"].is_null(), "{links:?}");
+    let script = format!(
+        "cargo() {{ test \"$*\" = 'run --locked --quiet --manifest-path rust/Cargo.toml -p pg-policy -- --skill-links-can-break base' && echo \"$ANSWER\"; }}\n\
+         python3() {{ printf '%s\\n' \"$*\"; }}\n{check}"
+    );
+    let checked = "tests/test_skill_mcpsetup_split.py McpSetupSplitTests.test_no_dead_skill_paths_in_tracked_files\n";
+    for (answer, expected) in [("true", checked), ("false", "")] {
+        let out = Command::new("bash")
+            .args(["-ec", &script])
+            .env("SPEC_BASE", "base")
+            .env("ANSWER", answer)
+            .output()
+            .unwrap();
         assert!(out.status.success(), "{out:?}");
         assert_eq!(String::from_utf8(out.stdout).unwrap(), expected, "{event}");
     }
@@ -67,6 +87,27 @@ fn spec_only_pull_request_uses_only_native_changelog_guard() {
 #[test]
 fn spec_only_merge_group_uses_only_native_changelog_guard() {
     replay_changelog("merge_group");
+}
+
+/// A docs-only head publishes its own base and the text-only mode and records no main coverage. Every
+/// other change takes the selector's answers.
+#[test]
+fn the_docs_only_answer_picks_the_published_base_mode_and_coverage_record() {
+    let workflow = workflow();
+    let outputs = &workflow["jobs"]["select"]["outputs"];
+    assert_eq!(
+        outputs["base"],
+        "${{ steps.docs-only.outputs.base || steps.sel.outputs.base }}"
+    );
+    assert_eq!(
+        outputs["tree-guard-mode"],
+        "${{ steps.docs-only.outputs.head != '' && 'text-only' || steps.sel.outputs.tree-guard-mode }}"
+    );
+    let record = super::step_named(&workflow["jobs"]["ci-gate"], "Record main coverage").unwrap();
+    assert!(record["if"]
+        .as_str()
+        .unwrap()
+        .contains("needs.select.outputs.docs-only-head == ''"));
 }
 
 /// Build the smaller gate from the real comparison base only after that base carries it.
