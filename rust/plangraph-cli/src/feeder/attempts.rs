@@ -48,8 +48,44 @@ fn total_unknown(keeper: &dyn Transport, end: Option<Instant>) -> Result<Option<
     }
 }
 
+/// What the Keeper answered about ended attempts, not yet judged under a policy.
+pub(super) struct Answer {
+    rows: Result<Value, String>,
+    unknown: Option<String>,
+}
+
+impl Answer {
+    /// The history of `host` as `policy` counts it at `now`.
+    pub(super) fn judged(&self, host: &str, policy: &Policy, now: i64) -> Fleet {
+        let mut fleet = match &self.rows {
+            Ok(rows) => reduce(rows, host, policy, now),
+            Err(error) => unavailable(error.clone()),
+        };
+        fleet.total_unknown = self.unknown.clone().or(fleet.total_unknown);
+        fleet
+    }
+}
+
 /// Let the tick report its deadline while retaining other failures as unavailable history.
 /// `budgeted` asks also whether the token sum is the total.
+pub(super) fn fetch(
+    keeper: &dyn Transport,
+    end: Option<Instant>,
+    budgeted: bool,
+) -> Result<Answer, String> {
+    let unknown = match budgeted {
+        true => total_unknown(keeper, end)?,
+        false => None,
+    };
+    // The Keeper selects by start time, so the window reaches past the longest running attempt.
+    let rows = match ask(keeper, "attempts?fmt=json&since=7d", end) {
+        Err(error) if error == DEADLINE => return Err(error),
+        rows => rows,
+    };
+    Ok(Answer { rows, unknown })
+}
+
+/// One read judged at once.
 pub(super) fn read(
     keeper: &dyn Transport,
     host: &str,
@@ -58,18 +94,7 @@ pub(super) fn read(
     end: Option<Instant>,
     budgeted: bool,
 ) -> Result<Fleet, String> {
-    let unknown = match budgeted {
-        true => total_unknown(keeper, end)?,
-        false => None,
-    };
-    // The Keeper selects by start time, so the window reaches past the longest running attempt.
-    let mut fleet = match ask(keeper, "attempts?fmt=json&since=7d", end) {
-        Ok(rows) => reduce(&rows, host, policy, now),
-        Err(error) if error == DEADLINE => return Err(error),
-        Err(error) => unavailable(error),
-    };
-    fleet.total_unknown = unknown.or(fleet.total_unknown);
-    Ok(fleet)
+    Ok(fetch(keeper, end, budgeted)?.judged(host, policy, now))
 }
 
 /// Keep local health history and per-family failure counts across writer hosts.

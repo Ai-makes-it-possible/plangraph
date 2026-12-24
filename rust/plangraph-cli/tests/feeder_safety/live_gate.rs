@@ -1,11 +1,12 @@
 //! The last gate before the spawner process reads every source again: what changes or cannot be
 //! read after the claims still stops the start.
 
-use super::feeder_safety_support::{Feeder, STATE};
+use super::feeder_safety_support::{Feeder, MARKER, STATE};
 use super::grant::{self, git, row};
 use super::live::{assert_stays_dry, live_computer, scheduled, starts, ON, POLICY, SETTING};
 use super::live_findings::{attempt, put, with_policy};
 use super::live_guard::assert_stopped;
+use serde_json::json;
 use std::fs;
 
 const SESSIONS: &str = ".local/state/routing/launch/sessions/hand.json";
@@ -37,6 +38,52 @@ fn a_grant_withdrawn_during_the_dispatch_stops_the_spawn() {
     );
     let (_, row) = scheduled(&feeder);
     assert_stopped(&feeder, &row, "decision_withdrawn");
+}
+
+/// What changes while the gate lists the writers, or counts the open pull requests, is read after.
+#[test]
+fn what_changes_while_the_gate_reads_is_seen() {
+    let inventory = "/bin/cp \"$HOME/later.sh\" \"$HOME/on-inventory\"\n";
+
+    // The grant row is withdrawn during the writer inventory, then during the pull request count.
+    for (lines, during, later) in [
+        ("", inventory, "later.sh"),
+        (
+            "open_pr_bound = 1\n",
+            ": > \"$HOME/dispatched\"\n",
+            "on-pulls",
+        ),
+    ] {
+        let feeder = with_policy(lines);
+        feeder.script(
+            "gh",
+            "if [ -f \"$HOME/dispatched\" ]; then . \"$HOME/on-pulls\"; fi\nprintf '[]'",
+        );
+        let origin = feeder.at("log-origin.git");
+        let granting = git(&origin, &["rev-parse", "main"]);
+        grant::publish(&feeder, &row("D-7711", "Withdrawn."));
+        let withdrawn = git(&origin, &["rev-parse", "main"]);
+        git(&origin, &["update-ref", "refs/heads/main", &granting]);
+        feeder.write(
+            later,
+            format!("printf '%s\\n' {withdrawn} > \"$HOME/log-origin.git/refs/heads/main\"\n"),
+        );
+        feeder.write("on-dispatch", during);
+        let (_, row) = scheduled(&feeder);
+        assert_stopped(&feeder, &row, "decision_withdrawn");
+    }
+
+    // An attempt ends during the writer inventory and passes the hour's budget.
+    let feeder = with_policy("token_budget_per_hour = 1000000\n");
+    feeder.write("attempts.json", attempt(0));
+    feeder.write("later.json", attempt(2_000_000));
+    feeder.write(
+        "later.sh",
+        "/bin/cp \"$HOME/later.json\" \"$HOME/attempts.json\"\n",
+    );
+    feeder.write("on-dispatch", inventory);
+    let (_, row) = scheduled(&feeder);
+    assert_stopped(&feeder, &row, "token_budget:2000000/1000000");
 }
 
 /// Without a recent success one writer runs, a hand writer that appeared meanwhile included,
@@ -238,6 +285,20 @@ fn a_card_cannot_claim_the_started_only_exception_for_new_items() {
     assert!(!refused.status.success(), "{refused:?}");
     let said = String::from_utf8_lossy(&refused.stderr);
     assert!(said.contains("batch_size: 1 items"), "{said}");
+    // A failed check and a row of an earlier claim are no work of this one.
+    let proven = |epoch: u64, verified: bool| {
+        let row = json!({"kind":"commit","epoch":epoch,"verified":verified});
+        let item = json!({"key":"plangraph:AAA-1","state":"claimed","epoch":11,"evidence":[row]});
+        feeder.write("snapshot.json", json!({"items":[item]}).to_string());
+        admit()
+    };
+    for (epoch, verified) in [(11, false), (10, true)] {
+        let refused = proven(epoch, verified);
+        assert!(!refused.status.success(), "{epoch} {verified}: {refused:?}");
+    }
+    let admitted = proven(11, true);
+    assert!(admitted.status.success(), "{admitted:?}");
+    fs::remove_file(feeder.at("snapshot.json")).unwrap();
     // With work on record for the member, the same card passes.
     feeder.write(
         "show-plangraph:AAA-1",
@@ -245,4 +306,255 @@ fn a_card_cannot_claim_the_started_only_exception_for_new_items() {
     );
     let admitted = admit();
     assert!(admitted.status.success(), "{admitted:?}");
+}
+
+/// Attempts of the last minute, as `(host, item, exit class, output tokens)`.
+fn attempts(rows: &[(&str, &str, &str, Option<u64>)]) -> String {
+    let ended = chrono::Utc::now().to_rfc3339();
+    let rows: Vec<_> = rows
+        .iter()
+        .enumerate()
+        .map(|(n, (host, item, class, tokens))| {
+            json!({"role":"implement","host":host,"item":item,"exit_class":class,
+                "attempt_id":format!("run-{n}"),"started_at":ended,"ended_at":ended,
+                "tokens_in":0,"tokens_out":tokens})
+        })
+        .collect();
+    json!(rows).to_string()
+}
+
+/// Copy `name` of the home over `target` while the Keeper answers the dispatch.
+fn swap(name: &str, target: &str) -> String {
+    format!("/bin/cp \"$HOME/{name}\" \"$HOME/{target}\"\n")
+}
+
+/// Every source the tick holds a start for changes during the dispatch: the last gate judges it
+/// again, so no rule is the tick's alone.
+#[test]
+fn every_source_that_changes_during_the_dispatch_holds_the_start() {
+    let later = |name: &str, body: &str| {
+        let body = body.to_owned();
+        let name = name.to_owned();
+        move |feeder: &Feeder| feeder.write(&name, &body)
+    };
+    let changed_policy = |from: &'static str, to: &'static str| {
+        move |feeder: &Feeder| {
+            let policy = fs::read_to_string(feeder.at(POLICY)).unwrap();
+            assert!(policy.contains(from), "{from}");
+            feeder.write("later.toml", policy.replacen(from, to, 1));
+        }
+    };
+    let policy = swap("later.toml", POLICY);
+    let history = swap("later.json", "attempts.json");
+    let fail = ("fixture-writer", "plangraph:ZZZ-1", "timeout", Some(0));
+    let away = ("fixture-other", "plangraph:AAA-9", "timeout", Some(0));
+    let start = json!({"at":chrono::Utc::now().timestamp(),"event":"start","status_path":"/other"});
+    let unnamed = r#"{"runs":[{"role":"implement","status":"running","host":"fixture-writer"}]}"#;
+
+    type Setup<'a> = Box<dyn Fn(&Feeder) + 'a>;
+    let cases: Vec<(&str, Setup<'_>, String, &str)> = vec![
+        (
+            "",
+            Box::new(|_| ()),
+            format!(": > \"$HOME/{MARKER}\"\n"),
+            "kill_switch",
+        ),
+        (
+            "",
+            Box::new(later("later.toml", &ON.replace("true", "false"))),
+            swap("later.toml", SETTING),
+            "setting_off",
+        ),
+        (
+            "",
+            Box::new(changed_policy("\"fixture-writer\"", "\"other\"")),
+            policy.clone(),
+            "not_the_live_host:other",
+        ),
+        (
+            "",
+            Box::new(changed_policy("ram_per_run_bytes = 1", "ram_per_run_bytes = 900000000000000")),
+            policy.clone(),
+            "no_writer_place: memory",
+        ),
+        (
+            "",
+            Box::new(|_| ()),
+            "/bin/rm \"$HOME/docs/specs/AAA-1.md\"\n".to_owned(),
+            "no_spec",
+        ),
+        (
+            "",
+            Box::new(|_| ()),
+            put(SESSIONS, SESSION),
+            "max_writers",
+        ),
+        (
+            "",
+            Box::new(|_| ()),
+            put(SESSIONS, r#"{"name":"writer","session_name":"hand","pid":1}"#),
+            "writers_unreadable",
+        ),
+        (
+            "",
+            Box::new(later("later.json", unnamed)),
+            swap("later.json", "runs.json"),
+            "writers_unreadable",
+        ),
+        (
+            "",
+            Box::new(later("later.json", &attempts(&[fail; 4]))),
+            history.clone(),
+            "barren_rate:4/4",
+        ),
+        (
+            "",
+            Box::new(later("later.json", &attempts(&[away; 3]))),
+            history.clone(),
+            "barren_family:",
+        ),
+        (
+            "token_budget_per_hour = 1000\n",
+            Box::new(later(
+                "later.json",
+                &attempts(&[("fixture-writer", "plangraph:ZZZ-1", "ok", Some(1000))]),
+            )),
+            history.clone(),
+            "token_budget:1000/1000",
+        ),
+        (
+            "token_budget_per_hour = 1000\n",
+            Box::new(later(
+                "later.json",
+                &attempts(&[("fixture-writer", "plangraph:ZZZ-1", "ok", None)]),
+            )),
+            history.clone(),
+            "token_total_unknown: ",
+        ),
+        (
+            "token_budget_per_hour = 1000\n",
+            Box::new(later(
+                "later.json",
+                r#"{"name":"fixture","role":"worker","projects":["plangraph"]}"#,
+            )),
+            swap("later.json", "whoami.json"),
+            "token_total_unknown: ",
+        ),
+        (
+            "",
+            Box::new(later(
+                "later.json",
+                r#"{"name":"fixture","role":"spawner","projects":[]}"#,
+            )),
+            swap("later.json", "whoami.json"),
+            "keeper_principal:fixture:spawner",
+        ),
+        (
+            "",
+            Box::new(later("later.json", "1")),
+            swap("later.json", "quota-left"),
+            "provider_quota",
+        ),
+        (
+            "open_pr_bound = 1\n",
+            Box::new(later("later.json", "[0,0]")),
+            swap("later.json", "pulls"),
+            "only_started_items: 2 pull requests open, bound 1",
+        ),
+        (
+            "landing_backlog_max = 5\n",
+            Box::new(|feeder: &Feeder| {
+                fs::create_dir(feeder.at("accepts")).unwrap();
+                let accepts = feeder.at("accepts");
+                feeder.write(
+                    "fixture.env",
+                    format!("PG_LAND_ACCEPT_DIR={}\n", accepts.display()),
+                );
+            }),
+            "/bin/rmdir \"$HOME/accepts\" && : > \"$HOME/accepts\"\n".to_owned(),
+            "landing_backlog_unavailable: ",
+        ),
+        (
+            "",
+            Box::new(|_| ()),
+            format!("printf '%s\\n' '{start}' '{start}' '{start}' '{start}' >> \"$HOME/{STATE}/starts.jsonl\"\n"),
+            "starts_per_hour:4/4",
+        ),
+    ];
+    let mut passed = Vec::new();
+    for (lines, setup, during, reason) in cases {
+        let feeder = with_policy(lines);
+        feeder.script(
+            "gh",
+            "if [ -f \"$HOME/pulls\" ]; then /bin/cat \"$HOME/pulls\"; else printf '[]'; fi",
+        );
+        setup(&feeder);
+        feeder.write("on-dispatch", during);
+        let (_, row) = scheduled(&feeder);
+        let held = row["reason"]
+            .as_str()
+            .is_some_and(|said| said.starts_with(reason));
+        let claimed = feeder.at("held-11").exists() || feeder.at("held-22").exists();
+        if !held || claimed || feeder.at("spawns").exists() {
+            passed.push(format!("{reason}: {}", row["reason"]));
+        }
+    }
+    assert!(passed.is_empty(), "{passed:#?}");
+}
+
+/// Above the bound of open pull requests an item with work on record still starts.
+#[test]
+fn started_work_stays_allowed_above_the_bound_of_open_pull_requests() {
+    let feeder = with_policy("open_pr_bound = 1\n");
+    feeder.script("gh", "printf '[0,0]'");
+    feeder.write(
+        "ready.json",
+        r#"{"items":[{"key":"plangraph:AAA-1","state":"open","priority":20,"context":{"work_exists":{"prs":[1]}}}]}"#,
+    );
+    let (exit, row) = scheduled(&feeder);
+    assert_eq!(exit, 0, "{row}");
+    assert_eq!(row["decision"], "spawned", "{row}");
+}
+
+/// A dry or readback tick names a publisher that cannot run in the command it sends to another
+/// computer too; a live tick sends the command as it is.
+#[test]
+fn a_tick_that_starts_nothing_sends_no_reconcile_to_other_computers() {
+    let named = "PLANGRAPH_LIFECYCLE_PUBLISHER=/dev/null/read-only";
+    let posix = "test -d src || exit 44; python3 -m plangraph.spawner.remote_ps";
+    let guest = "wsl.exe --distribution Fixture --exec pg-spawnd steps";
+    let run = |feeder: &Feeder, command: &str, mode: &str| {
+        feeder.write("remote-query", command);
+        let output = feeder
+            .command()
+            .args(["feed", "--once", "--house-rules", "rules.md"])
+            .args(["--live-facts", mode])
+            .env(
+                "FIXTURE_RECEIPT",
+                r#"{"run_id":"run-live","status":"running"}"#,
+            )
+            .output()
+            .unwrap();
+        assert!(!output.stdout.is_empty(), "{output:?}");
+        let sent = fs::read_to_string(feeder.at("ssh-sent")).unwrap();
+        fs::remove_file(feeder.at("ssh-sent")).unwrap();
+        sent.lines().next().unwrap().to_owned()
+    };
+    let feeder = live_computer();
+    feeder.script(
+        "ssh",
+        "for last do :; done\nprintf '%s\\n' \"$last\" >> \"$HOME/ssh-sent\"",
+    );
+    for mode in ["--dry-run", "--readback"] {
+        assert_eq!(
+            run(&feeder, posix, mode),
+            format!("export {named}; {posix}")
+        );
+        assert_eq!(
+            run(&feeder, guest, mode),
+            format!("wsl.exe --distribution Fixture --exec /usr/bin/env {named} pg-spawnd steps")
+        );
+    }
+    feeder.write(SETTING, ON);
+    assert_eq!(run(&feeder, posix, "--record-shadow"), posix);
 }

@@ -3,12 +3,13 @@
 //! `~/.config/plangraph/feeder-live.toml`, and a missing or unusable one is off.
 //! The kill switch `feeder.off` is read before both and wins over them.
 
-use super::capacity::{self, Cpu};
+use super::capacity::Cpu;
 use super::deadline::{deadlines, source_deadline, Deadlines};
-use super::start_record::{append, outstanding_tokens, records, starts_last_hour};
+use super::runtime::{judge, Options};
+use super::start_record::{append, records, starts_last_hour};
 use super::{
-    attempts, canonical_host, grant, places, same_host, sources, writer_limit, Env, HostFacts,
-    Policy, Run, Task, Transport,
+    attempts, backlog, canonical_host, grant, places, same_host, sources, start_disk,
+    with_spec_write_sets, Env, HostFacts, NoStart, Policy, Run, Task, Transport,
 };
 use pg_worker_core::host_launch::feeder_off;
 use serde::{Deserialize, Serialize};
@@ -17,6 +18,8 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 
 const SETTING: &str = ".config/plangraph/feeder-live.toml";
+/// The oldest first read the last gate still decides on.
+const SNAPSHOT_SECONDS: i64 = 60;
 
 /// What a person allows on this computer.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -169,115 +172,170 @@ pub(super) fn report(
 /// The checks and the record around each real start of one tick.
 pub(super) struct Gate {
     pub(super) home: PathBuf,
-    /// The repository policy, read again for its `live_host`.
-    pub(super) policy: PathBuf,
     pub(super) state: PathBuf,
+    /// The tick's command: its repository policy, checkout, clock and probes.
+    pub(super) options: Options,
     pub(super) setting: Setting,
-    pub(super) now: fn() -> i64,
     pub(super) computer: String,
     pub(super) estimate_tokens: u64,
     /// The free CPU, memory and disk read for this tick.
     pub(super) resources: Value,
     pub(super) env: Env,
-    /// The checkout whose spawner lists this computer's runs.
-    pub(super) repo: PathBuf,
+    /// The status file and items of the start that is being made.
+    pub(super) batch: RefCell<(String, Vec<Task>)>,
     /// The hold that stopped the last start right before the spawner process.
     pub(super) stopped: RefCell<Option<(String, bool)>>,
+}
+
+fn held(reason: impl Into<String>) -> (String, bool) {
+    (reason.into(), false)
+}
+
+fn fault(reason: impl Into<String>) -> (String, bool) {
+    (reason.into(), true)
 }
 
 impl Gate {
     /// The switch, the live host and the setting, as they are now.
     fn switched_off(&self) -> Option<(String, bool)> {
         if feeder_off(&self.home) {
-            return Some(("kill_switch".into(), false));
+            return Some(held("kill_switch"));
         }
-        if let Err(held) = this_computer(&self.policy, &self.home, Some(&self.computer)) {
-            return Some((held, false));
+        if let Err(reason) = self.policy() {
+            return Some(reason);
         }
         match Setting::read(&self.home) {
             Ok(current) if current == self.setting => None,
-            Ok(_) => Some(("setting_changed".into(), false)),
-            Err(reason) => Some((reason.into(), false)),
+            Ok(_) => Some(held("setting_changed")),
+            Err(reason) => Some(held(reason)),
         }
     }
 
-    /// The last gate before the spawner process. It reads every source again and takes no limit,
-    /// count or grant the tick judged earlier: the grant row, the attempts, the writers and then
-    /// the switch, the setting and the policy. What forbids the start or cannot be read is the
-    /// error, with whether it is a fault of this computer.
-    fn last_gate(&self, keeper: &dyn Transport) -> Result<(), (String, bool)> {
-        let held = |reason: &str| (reason.to_owned(), false);
-        let fault = |reason: String| (reason, true);
-        let policy = || {
-            let here = sources::host_override(&self.env);
-            match this_computer(&self.policy, &self.home, here) {
-                Ok((computer, policy)) if computer == self.computer => Ok(policy),
-                Ok(_) => Err(held("computer_changed")),
-                Err(reason) => Err((reason, false)),
-            }
-        };
-        let names = policy()?;
-        let setting = Setting::read(&self.home).map_err(held)?;
-        let granted = grant::check(
-            &self.env,
-            &self.home,
-            &self.repo,
-            setting.decision(),
-            &self.computer,
-            &names,
-        );
-        let now = (self.now)();
-        let end = source_deadline();
-        let fleet = attempts::read(keeper, &self.computer, &names, now, end, true);
-        // Counted last and under the spawner's lock, which it needs to admit a native writer.
-        let _lock = places::admission_lock(&self.env, &self.home)
-            .ok_or_else(|| held("writer_admission_busy"))?;
-        let writers = places::writers(&self.env, &self.home, &self.repo, &self.computer, &names);
+    /// The repository policy of now, while it still names this computer.
+    fn policy(&self) -> Result<Policy, (String, bool)> {
+        let name = sources::host_override(&self.env).unwrap_or(&self.computer);
+        match this_computer(&self.options.policy, &self.home, Some(name)) {
+            Ok((computer, policy)) if computer == self.computer => Ok(policy),
+            Ok(_) => Err(held("computer_changed")),
+            Err(reason) => Err(held(reason)),
+        }
+    }
 
-        // The switches are judged first and read last: the reads above take seconds.
-        if feeder_off(&self.home) {
+    /// The last gate before the spawner process. It judges one snapshot with the tick's own
+    /// rules; a snapshot too old says neither that the start may happen nor why not.
+    fn last_gate(&self, keeper: &dyn Transport) -> Result<(), (String, bool)> {
+        let clock = self.options.clock;
+        let first_read = clock();
+        let judged = self.judge_snapshot(keeper);
+        if clock().saturating_sub(first_read) > SNAPSHOT_SECONDS {
+            return Err(held("facts_too_old"));
+        }
+        judged
+    }
+
+    /// Read every source and judge: writers and attempts first, then the other slow sources and
+    /// the open pull requests, the grant row as the last remote one and the local files last.
+    /// Nothing the tick judged is taken over. What cannot be read is the error, with whether it
+    /// is a fault of this computer.
+    fn judge_snapshot(&self, keeper: &dyn Transport) -> Result<(), (String, bool)> {
+        let (o, env, home) = (&self.options, &self.env, &self.home);
+        // These names and bounds say only what to read; the judgement uses the policy read last.
+        let names = self.policy()?;
+        let _lock =
+            places::admission_lock(env, home).ok_or_else(|| held("writer_admission_busy"))?;
+        let writers = places::writers(env, home, &o.repo, &self.computer, &names);
+        // After the writers, so that an attempt that ended during their count is seen.
+        let answer = attempts::fetch(keeper, source_deadline(), true);
+        let runs = writers.as_deref().unwrap_or_default();
+        let observed = judge::observe(
+            o,
+            home,
+            env,
+            &self.state,
+            &names,
+            Some(&self.computer),
+            runs,
+            (o.clock)(),
+            false,
+        );
+        let waiting = (o.landing_backlog)(&o.repo, env, names.landing_backlog_max);
+        let open = names.open_pr_bound.map(|_| (o.open_pulls)(&o.repo, env));
+        let principal = judge::principal_refusal(o, keeper, source_deadline());
+        let decision = self.setting.decision();
+        let granted = grant::check(env, home, &o.repo, decision, &self.computer, &names);
+
+        if feeder_off(home) {
             return Err(held("kill_switch"));
         }
-        let setting = Setting::read(&self.home).map_err(held)?;
-        if setting != self.setting {
+        if Setting::read(home).map_err(held)? != self.setting {
             return Err(held("setting_changed"));
         }
-        let policy = policy()?;
-        granted.map_err(|reason| (reason, false))?;
-        let writers = writers.map_err(|_| fault("writers_unreadable".into()))?;
-        let fleet = fleet.map_err(fault)?;
-        if let Some(error) = fleet.error {
+        let mut policy = self.policy()?;
+        granted.map_err(held)?;
+        writers.as_ref().map_err(|_| fault("writers_unreadable"))?;
+        let now = (o.clock)();
+        let answer = answer.map_err(fault)?;
+        let fleet = answer.judged(&self.computer, &policy, now);
+        if let Some(error) = &fleet.error {
             return Err(fault(format!("attempts_unavailable: {error}")));
         }
-        let ceiling = capacity::live_limits(&self.repo, &self.computer, &policy, &[])
-            .map_err(fault)?
-            .writer_ceiling;
-        let cap = writer_limit(&self.computer, &policy).ok_or_else(|| held("unknown_host"))?;
-        let cap = cap.min(ceiling.unwrap_or(cap));
-        let present = writers.listed.len();
-        let occupying = writers.listed.values().filter(|parked| !**parked).count();
-        if present >= setting.writers || occupying >= cap {
-            return Err(held("max_writers"));
+        let mut observed = observed.map_err(fault)?;
+        observed.facts.now = now;
+        let batch = self.batch.borrow();
+        let (status, items) = (&batch.0, &batch.1);
+        let mut starts = records(&self.state).ok_or_else(|| fault("start_record_unreadable"))?;
+        // The record already holds this start, which does not count against itself.
+        starts.retain(|row| row["status_path"] != status.as_str());
+        let (mut ready, unspecified) = with_spec_write_sets(&json!({ "items": items }), &o.repo);
+        let judged = judge::judge(
+            o,
+            home,
+            env,
+            &self.state,
+            &mut policy,
+            judge::Readings {
+                observed: &observed,
+                runs,
+                fleet: Some(fleet),
+                starts: Some(&starts),
+                budget: None,
+                principal: principal.map_err(fault)?,
+                now,
+            },
+            &mut ready,
+            || open.unwrap_or_else(|| Err("not read".into())),
+            |limit| match limit {
+                Some(limit) if waiting.limit != Some(limit) => {
+                    backlog::project(limit, waiting.pending.ok_or_else(|| "not read".into()))
+                }
+                Some(_) => waiting,
+                None => Default::default(),
+            },
+        )
+        .map_err(fault)?;
+        // A missing or open specification, a paused family, or new work above the bound of open
+        // pull requests.
+        let mut out = unspecified
+            .iter()
+            .chain(&judged.family_skips)
+            .chain(&judged.withheld);
+        if let Some(skip) = out.next() {
+            return Err(held(skip["reason"].as_str().unwrap_or("item_withheld")));
         }
-        // A computer without a recent success runs one writer, however it was started.
-        if fleet.host_ok_24h == 0 && present > 0 {
-            return Err(held("canary_in_progress"));
+        // A full computer is named before the canary it also is.
+        let full = judged
+            .reasons
+            .iter()
+            .find(|reason| *reason == "max_writers");
+        if let Some(reason) = full.or_else(|| judged.reasons.first()) {
+            let broken = judged.lost || reason.starts_with("token_total_unknown");
+            return Err((reason.clone(), broken));
         }
-        let rows = records(&self.state).ok_or_else(|| fault("start_record_unreadable".into()))?;
-        let Some(budget) = policy.token_budget_per_hour else {
-            return Ok(());
-        };
-        if let Some(why) = fleet.total_unknown {
-            return Err(fault(format!("token_total_unknown: {why}")));
+        match start_disk::may_start_here(env, &self.computer, runs, &policy) {
+            Ok(()) => Ok(()),
+            Err(NoStart::Full(reason)) => Err(held(reason)),
+            Err(NoStart::Fault(reason)) => Err(fault(reason)),
         }
-        // The record already holds the estimate of this start, which does not count against it.
-        let used = outstanding_tokens(&rows, now, &fleet.reported_runs)
-            .saturating_sub(self.estimate_tokens)
-            .saturating_add(fleet.tokens_last_hour);
-        if used >= budget {
-            return Err((format!("token_budget:{used}/{budget}"), false));
-        }
-        Ok(())
     }
 
     /// Why a claimed start may no longer happen, read right before the spawner process runs.
@@ -308,7 +366,7 @@ impl Gate {
         let Some(rows) = records(&self.state) else {
             return Some(("start_record_unreadable".into(), true));
         };
-        let used_up = self.setting.used_up(&rows, (self.now)());
+        let used_up = self.setting.used_up(&rows, (self.options.clock)());
         used_up.map(|reason| (reason, false))
     }
 
@@ -325,7 +383,7 @@ impl Gate {
             "ready item"
         };
         let mut row = self.resources.clone();
-        row["at"] = json!((self.now)());
+        row["at"] = json!((self.options.clock)());
         row["event"] = json!("start");
         row["computer"] = json!(self.computer);
         row["items"] = json!(items.iter().map(|item| &item.key).collect::<Vec<_>>());
@@ -333,12 +391,13 @@ impl Gate {
         row["decision"] = json!(self.setting.decision);
         row["status_path"] = json!(status);
         row["estimate_tokens"] = json!(self.estimate_tokens);
+        self.batch.replace((status.to_owned(), items.to_vec()));
         append(&self.state, row).map_err(|error| (error, true))
     }
 
     /// Take back the start with this status file: the spawner never ran for it.
     pub(super) fn record_withdrawn(&self, status: &str) {
-        let row = json!({"at":(self.now)(),"event":"withdrawn","status_path":status});
+        let row = json!({"at":(self.options.clock)(),"event":"withdrawn","status_path":status});
         if let Err(error) = append(&self.state, row) {
             eprintln!("cannot take back the feeder start: {error}");
             // The start stays counted against the hour: this is a fault, not an ordinary hold.
@@ -356,7 +415,7 @@ impl Gate {
         status: &str,
         answer: Result<&Value, &str>,
     ) -> Option<String> {
-        let mut row = json!({"at":(self.now)(),"event":"result","status_path":status});
+        let mut row = json!({"at":(self.options.clock)(),"event":"result","status_path":status});
         match answer {
             Ok(run) => {
                 row["run_id"] = run["run_id"].clone();

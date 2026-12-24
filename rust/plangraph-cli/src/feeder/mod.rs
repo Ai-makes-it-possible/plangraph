@@ -25,6 +25,7 @@ mod places;
 pub(crate) mod pool;
 pub(crate) mod quota;
 mod quota_publish;
+mod read_only_ssh;
 mod receipts;
 mod run;
 mod runtime;
@@ -50,6 +51,8 @@ pub use host_names::{
 pub use launch::Launch;
 use pg_worker_core::usage_evidence;
 pub use quota::run_status as quota_status;
+#[cfg(unix)]
+pub use read_only_ssh::run_as_ssh;
 pub use run::Run;
 pub use runtime::{run, run_mechanical_tick};
 pub use selection::{decode_task, pick, pick_batch, prepare_ready, validate_ready};

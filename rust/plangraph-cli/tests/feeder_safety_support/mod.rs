@@ -204,6 +204,10 @@ printf '%s\n%s\n%s\n%s' "$body" "$status" "$content_type" "${#body}"
             r#"
 case "$*" in
     *'cli ps'*)
+        # What a test changes while the writers of this computer are listed.
+        if [ "$4" = --local ] && [ -f "$HOME/on-inventory" ]; then . "$HOME/on-inventory"; /bin/rm "$HOME/on-inventory"; fi
+        # The real listing asks other computers over SSH.
+        if [ -f "$HOME/remote-query" ]; then ssh -o BatchMode=yes -o ConnectTimeout=2 -- fixture "$(/bin/cat "$HOME/remote-query")" >/dev/null; fi
         # The real listing finishes abandoned runs through this program, when it can run it.
         if [ -n "$PLANGRAPH_LIFECYCLE_PUBLISHER" ]; then "$PLANGRAPH_LIFECYCLE_PUBLISHER" reconcile-supervisors 2>/dev/null; fi
         if [ -f "$HOME/spawns" ] && [ -f "$HOME/list-after-spawn" ]; then
@@ -223,7 +227,9 @@ case "$*" in
         printf '%s\n' "$FIXTURE_RECEIPT"
         exit 2 ;;
     *fetch_snapshot_rows*)
-        printf '[{"provider":"codex","window_key":"w","remaining_percentage":80,"created_at":%s}]' "$FIXTURE_TIME" ;;
+        left=80
+        if [ -f "$HOME/quota-left" ]; then left=$(/bin/cat "$HOME/quota-left"); fi
+        printf '[{"provider":"codex","window_key":"w","remaining_percentage":%s,"created_at":%s}]' "$left" "$FIXTURE_TIME" ;;
     *) printf '%s\n' "$*" >> "$HOME/unexpected"; exit 1 ;;
 esac
 "#,

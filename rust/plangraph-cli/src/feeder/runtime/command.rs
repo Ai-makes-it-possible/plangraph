@@ -3,7 +3,7 @@ use super::*;
 use state::{append_event, exit_code, lock, raise_no_progress};
 
 /// Parse the feeder's command line over its production defaults.
-pub(super) fn options(home: &Path, args: &[String]) -> Result<Options, String> {
+pub(in crate::feeder) fn options(home: &Path, args: &[String]) -> Result<Options, String> {
     let mut o = Options {
         dry: false,
         readback: false,

@@ -199,11 +199,10 @@ pub(super) fn runs(
     read_only: bool,
 ) -> Result<(Vec<Run>, Value), String> {
     let mut listing = spawner_listing(env, repo);
-    if read_only {
-        // The listing finishes abandoned runs through this program; one that cannot run leaves
-        // every run record as it is.
-        listing.env("PLANGRAPH_LIFECYCLE_PUBLISHER", "/dev/null/read-only");
-    }
+    let _read_only = match read_only {
+        true => super::read_only_ssh::apply(&mut listing, env)?,
+        false => None,
+    };
     let mut data = output(listing)?;
     pg_worker_core::run::roster::deduplicate(data["runs"].as_array_mut().ok_or("ps missing runs")?);
     merge_hand_lanes(&mut data, home, env)?;

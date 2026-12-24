@@ -6,8 +6,9 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
 /// A started item has work on record in the Keeper's current facts: it is in review, holds
-/// evidence, has landed commits, an open pull request or a branch named for it. A claim alone is
-/// no work. Note text, the labels `decode_task` reads from it included, proves nothing.
+/// verified evidence of its current claim, has landed commits, an open pull request or a branch
+/// named for it. A claim alone is no work. Note text, the labels `decode_task` reads from it
+/// included, proves nothing.
 pub(in crate::feeder) fn started(item: &Task) -> bool {
     let rows = |value: Option<&Value>| {
         value
@@ -18,11 +19,22 @@ pub(in crate::feeder) fn started(item: &Task) -> bool {
     let work = |name: &str| rows(context.map(|context| &context["work_exists"][name]));
     item.state.as_deref() == Some("in_review")
         || item.fields.get("merged_on_default") == Some(&Value::Bool(true))
-        || ["evidence", "prs"]
-            .into_iter()
-            .any(|name| rows(item.fields.get(name)))
+        || proven(item)
+        || rows(item.fields.get("prs"))
         || ["commits", "prs"].into_iter().any(work)
         || named_lane(item)
+}
+
+/// Whether an evidence row of the current claim passed its check. A failed row and a row of an
+/// earlier claim, or one that does not say its claim, prove nothing.
+fn proven(item: &Task) -> bool {
+    let current = item.fields.get("epoch").and_then(Value::as_u64);
+    item.fields
+        .get("evidence")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .any(|row| current.is_some() && row["epoch"].as_u64() == current && row["verified"] == true)
 }
 
 /// Whether an open branch is `lane/<id>` or `lane/feeder-<id>` of exactly this item, locally or
@@ -265,7 +277,7 @@ fn a_phrase_in_a_note_does_not_start_an_item() {
     for fact in [
         json!({"state":"in_review"}),
         json!({"merged_on_default":true}),
-        json!({"evidence":[{"kind":"commit"}]}),
+        json!({"epoch":3,"evidence":[{"kind":"commit","epoch":3,"verified":true}]}),
         json!({"prs":[1]}),
         json!({"context":{"work_exists":{"prs":[1]}}}),
         json!({"context":{"work_exists":{"commits":["abc"]}}}),
@@ -273,5 +285,15 @@ fn a_phrase_in_a_note_does_not_start_an_item() {
         let mut item = fact.clone();
         item["key"] = json!("one:AAA-1");
         assert!(started(&decode_task(&item).unwrap()), "{fact}");
+    }
+    // A failed check, an earlier claim or a row that does not say either is no work.
+    for row in [
+        json!({"kind":"commit","epoch":3,"verified":false}),
+        json!({"kind":"commit","epoch":2,"verified":true}),
+        json!({"kind":"commit","verified":true}),
+        json!({"kind":"commit","epoch":3}),
+    ] {
+        let item = json!({"key":"one:AAA-1","epoch":3,"evidence":[row]});
+        assert!(!started(&decode_task(&item).unwrap()), "{row}");
     }
 }

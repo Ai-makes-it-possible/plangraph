@@ -121,10 +121,19 @@ fn only_started(
     if backlog::open_pulls(repo, env).is_ok_and(|open| open <= bound) {
         return Ok(false);
     }
+    // Only the snapshot says which claim each evidence row belongs to.
+    let snapshot = keeper.call("snapshot?fmt=json", None)?;
+    let rows = snapshot["items"]
+        .as_array()
+        .ok_or("Keeper snapshot missing items")?;
     for key in keys {
+        let row = rows
+            .iter()
+            .find(|row| row["key"].as_str() == Some(key.as_str()))
+            .ok_or_else(|| format!("Keeper snapshot missing {key}"))?;
         let shown = keeper.call(&format!("show?fmt=json&key={key}"), None)?;
-        let facts = serde_json::json!({"key":key,"state":shown["state"],
-            "evidence":shown["evidence"],"context":{"work_exists":shown["work_exists"]}});
+        let facts = serde_json::json!({"key":key,"state":shown["state"],"epoch":row["epoch"],
+            "evidence":row["evidence"],"context":{"work_exists":shown["work_exists"]}});
         if !selection::started(&selection::decode_task(&facts)?) {
             return Ok(false);
         }

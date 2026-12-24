@@ -604,29 +604,37 @@ which part is missing: `decision_log_unconfigured`, `decision_unreadable`, `deci
 ### Right before each start
 
 The switch, `live_host` and the file are read again before every claim. After the Keeper's dispatch
-grant, right before the spawner process runs, one last gate reads every source again and keeps no
-limit, count or grant from earlier in the tick. A start stopped there gives its claims back, and
-the hour and the token budget do not count it (a `withdrawn` row in the start record). If that row
-cannot be written, the start stays counted and the tick is an error.
+grant, right before the spawner process runs, one last gate reads one snapshot and keeps no limit,
+count or grant from earlier in the tick. It reads the writers and the attempts first, then the other
+slow sources and the open pull requests, then the decision row, and the local files last. A start
+stopped there gives its claims back, and the hour and the token budget do not count it (a
+`withdrawn` row in the start record). If that row cannot be written, the start stays counted and the
+tick is an error.
 
-* Permission. The decision row and the installed release are read again, as are the switch, the
-  file (any change stops the start, `setting_changed`), `live_host` and the policy.
+The gate judges the snapshot with the functions the tick itself uses, so it has every hold the tick
+has: the switches, the grant, the specification of each item, the writer limit, the canary, the token budget and an unknown total,
+the pauses of a host and of an item family, the bound of open pull requests (started work stays
+allowed), the landing backlog, the hourly start limit, memory and disk, provider quota, the shared
+placement and the Keeper login.
+
 * Writer places. The limit is the smallest of `writers`, the policy cap of this computer
-  (`[max_writers]`) and the ceiling of its host profile. `writers` counts parked writers; the cap
-  counts those that hold a place. The spawner's own admission judges free memory and disk. Until
-  the computer has a successful writer in the last day, any writer present, a parked or hand
-  started one included, stops the start (`canary_in_progress`). The writers are counted from the
-  spawner's records of this computer and the launcher's session records, under the spawner's
-  `native-writer-admission.lock`; while another start holds that lock the feeder does not start
-  (`writer_admission_busy`). A run record or session record that cannot be read, a session roster
-  that is needed and not answered, or a run of unknown state counts as a full computer
-  (`writers_unreadable`); such a record also stops a tick before it claims.
-* Tokens. The attempts are read again (`attempts_unavailable` when they cannot be) and compared
-  with the budget the policy holds now.
-* The lock is given back before the spawner runs, because the spawner takes it itself. A writer
-  that registers in the seconds between the count and the spawner's own admission is not seen: the
-  spawner counts native writers against the host profile, not against the feeder's cap, and a hand
-  launch takes no lock.
+  (`[max_writers]`), the ceiling of its host profile and what free memory allows. `writers` counts
+  parked writers; the cap counts those that hold a place. Until the computer has a successful writer
+  in the last day, any writer present, a parked or hand started one included, stops the start
+  (`canary_in_progress`). The writers are counted from the spawner's records of this computer and
+  the launcher's session records, under the spawner's `native-writer-admission.lock`; while another
+  start holds that lock the feeder does not start (`writer_admission_busy`). A run record without
+  its `run_id` or `status`, a writer's session record without its `name`, `session_name` or `host`,
+  any other record that cannot be read, a session roster that is needed and not answered, or a run
+  of unknown state counts as a full computer (`writers_unreadable`); such a record also stops a
+  tick before it claims.
+* The snapshot is at most 60 seconds old when the writer starts: an older one is not used
+  (`facts_too_old`). A change made after its source was read, for example a grant withdrawn or a
+  writer started by hand in those seconds, does not stop this start; the next tick reads it and
+  decides on it.
+* The lock is given back before the spawner runs, because the spawner takes it itself. The spawner
+  counts native writers against the host profile, not against the feeder's cap, and a hand launch
+  takes no lock.
 * All reads of this gate end with the tick's launch cutoff, so the time to give claims back
   stays.
 
@@ -642,15 +650,16 @@ proposes no more batches than the hour still allows and names the batch it held 
 `first_refused`. A tick that started a batch and then failed still lists what it started, and is
 an error: it exits 2, oversight counts it and the shadow history records it as unavailable.
 
-A dry tick, a readback and a held tick list the runs without finishing abandoned ones, so they
-leave the run records of this computer as they are. Other computers listed over SSH still finish
-their own.
+A dry tick, a readback and a held tick list the runs without finishing abandoned ones, on this
+computer and on those asked over SSH: the listing names a publisher that cannot run
+(`PLANGRAPH_LIFECYCLE_PUBLISHER=/dev/null/read-only`), and the feeder puts itself before `ssh` so
+that the command sent to another computer names it too.
 
 ## What is taken first
 
 Among the items of one project a started item goes before a new one. An item is started when the
-Keeper's current facts show work: it is in review, holds evidence, has landed commits or an open
-pull request, or has a branch named for exactly that item (`lane/<id>` or `lane/feeder-<id>`,
+Keeper's current facts show work: it is in review, holds verified evidence of its current claim,
+has landed commits or an open pull request, or has a branch named for exactly that item (`lane/<id>` or `lane/feeder-<id>`,
 locally or on `origin`). A claim alone is no work, and neither is the text of a note. Then pull
 request work, CI fixes and other work follow, by priority; among equal priorities
 `category: speed` goes first. The pull request labels of a note still move an item forward in that
@@ -670,7 +679,7 @@ subsections included, that says something other than none, or an entry under
 
 `token_budget_per_hour` in the policy refuses a start once the tokens of the attempts that ended
 in the last hour, plus the estimates of the last hour's starts that have not reported their own,
-reach that number. The total is read again right before each start. It needs a login that sees the
+reach that number. It needs a login that sees the
 attempts of all projects (`whoami` shows an empty `projects` list) and both usage counters of every
 attempt that ended in that hour; otherwise the total is unknown and nothing starts
 (`token_total_unknown`). The budget is unset until a person sets it.
