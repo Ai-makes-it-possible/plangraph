@@ -9,6 +9,8 @@ use pg_worker_core::executable_test_support::{write_executable, write_ready_scri
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[path = "base_policy_queue.rs"]
+mod queue;
 #[path = "base_policy_wiring.rs"]
 mod wiring;
 
@@ -47,6 +49,7 @@ struct Fixture {
     bare: String,
     base: String,
     head: String,
+    event: &'static str,
 }
 
 struct Outcome {
@@ -135,6 +138,7 @@ impl Fixture {
             bare,
             base,
             head,
+            event: "pull_request",
         }
     }
 
@@ -208,6 +212,7 @@ impl Fixture {
             ("GITHUB_REPOSITORY", "owner/name"),
             ("GITHUB_REPOSITORY_ID", "77"),
             ("GITHUB_RUN_ID", "900"),
+            ("GITHUB_EVENT_NAME", self.event),
             ("RUNNER_TEMP", temp.to_str().unwrap()),
             ("GITHUB_ENV", env_file.to_str().unwrap()),
             ("GITHUB_OUTPUT", output_file.to_str().unwrap()),

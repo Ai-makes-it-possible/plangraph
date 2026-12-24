@@ -9,7 +9,6 @@ there is none they can trust (D-7478).
 1. **Hand-over inside one run** (`ci-gate` only). `select` uploads its base binary, in `plangraph.tar`, as the artifact
    `ci-policy-run` and publishes its SHA-256 as the job output `base-policy-sha256`. `ci-gate`
    compares the download with that output; a digest file beside the artifact has no authority.
-   This also serves a queue entry whose base is the previous entry, which no push has published.
 2. **Published by a push to main.** The job `Publish the CI policy binary` builds the pushed commit
    from an exported copy and uploads `plangraph.tar` (the binary; tar keeps the execute bit an artifact drops) with
    `plangraph.tar.sha256` as `ci-policy-main`
@@ -19,17 +18,53 @@ there is none they can trust (D-7478).
    The publisher is scheduled only for a push to `main`, never for a pull request or a merge group.
    `ci-gate` does not depend on it. When it fails it prints a notice, the run stays green and later
    runs on that commit compile. It starts after `select`.
-3. **Build.** Any refusal, a missing artifact or a wrong or missing digest prints a warning and
+3. **The entry ahead in the merge queue** (merge runs only, when no push has published). See
+   [the program of the entry ahead](#the-program-of-the-entry-ahead).
+4. **Build.** Any refusal, a missing artifact or a wrong or missing digest prints a warning and
    compiles the base as before. The policy is never skipped.
 
 Artifacts are used, not the Actions cache: a pull request can write a cache entry under any key.
+
+## The program of the entry ahead
+
+A pull request behind another one in the merge queue has that entry's merge commit as its base. No
+push has published a program for it. The run takes the program that the entry ahead handed to its
+own `ci-gate` (`ci-policy-run`). The entry ahead built that program for its own base, or took it in
+this same way from the entry before it. A program from the head of a pull request never selects for
+that pull request: it was built for the base of an entry ahead.
+
+The fetcher takes it only when all of this holds:
+
+- The base of this run is a merge commit. Its first parent is the base of the entry ahead.
+- The entry ahead changed no path the program is built from. That is `SOURCES` in the fetcher (the
+  selector, the runner placement, the fetcher and the `tests` workflow) and, by file name, any
+  `Cargo.toml`, `Cargo.lock` or toolchain pin and anything under `.cargo`.
+- The run is a `merge_group` run of the `tests` workflow of this repository. Its head commit is the
+  base of this run, and its queue ref names the base of the entry ahead.
+- In that run the select job finished its build step and its hand-over step with success.
+- The run has one `ci-policy-run` artifact. It belongs to that run, repository and commit, has not
+  expired, and was created and finished within the hand-over step. Every other job of a run waits
+  for select, so no file of the entry's change has run by then. A later upload under the same name
+  has a later time and is refused.
+- The SHA-256 of the downloaded zip is the one GitHub records for the artifact.
+
+The fetcher asks once. It does not wait or retry: when the entry ahead has not handed over yet, the
+base is compiled. The log of the step "Build the base CI policy" shows which way a run went:
+
+```
+Base CI policy binary: handed on by the queue entry ahead, run <run>, for its base <commit>
+::warning title=Base CI policy binary::<reason>; the queue entry ahead: <reason>; compiling the base policy
+```
+
+The run that takes a program hands it to its own `ci-gate` and to the entry behind it, as if it had
+built it.
 
 ## Where the fetcher comes from
 
 The fetch and the checks are `rust/worker-core/src/ci_base_policy.rs`. The workflow reads that one
 file from the **base commit** (`git show`), compiles it alone with the runner image's `rustc` in an
-empty directory, and runs it before any Cargo build. It uses only the standard library, `gh`,
-`sha256sum`, `tar` and `timeout`. A candidate's copy of the file never runs; a change to it takes effect
+empty directory, and runs it before any Cargo build. It uses only the standard library, `git`, `gh`,
+`sha256sum`, `unzip`, `tar`, `date` and `timeout`. A candidate's copy of the file never runs; a change to it takes effect
 after it has merged. A base without the file compiles as before, so the first pull request with
 this route, and every run against an older base, gain nothing.
 
@@ -40,8 +75,9 @@ runs before the base binary is in place. The step reads the base commit's Git ob
 folders under the runner's temporary folder, and rustup installs the toolchain that the base
 export's `rust-toolchain.toml` names. `select` records the digest and uploads the archive in the
 same stretch; the candidate's toolchain setup follows. All steps of a job share one runner user,
-so later steps can still write that folder: what they cannot change is the digest output and the
-uploaded artifact, and `ci-gate` gives its verdict before its own candidate setup.
+so later steps can still write that folder. What they cannot change is the digest output, and
+`ci-gate` gives its verdict before its own candidate setup. They can replace the uploaded artifact:
+the digest catches that inside the run, and the upload time catches it for the entry behind.
 
 ## Who selects the suites
 
@@ -53,7 +89,7 @@ and the job takes the union: a suite either names runs, and a run stays affected
 packages or skipped for an earlier result only when both say so. The tree guard mode is the base
 program's, the one its `ci-gate` expects, as long as the base program selects. When it cannot
 select, every suite runs and the mode is the pull request program's. The list of paths is `SOURCES` in
-`rust/plangraph-cli/src/ci_select/by_base.rs`; the base program prints it. `Cargo.lock` and the
+`rust/worker-core/src/ci_base_policy.rs`; the base program prints it. `Cargo.lock` and the
 toolchain pin are not on it: the selector matches their names and never reads them. Without a base
 program that has this command, the pull request's program selects alone.
 
