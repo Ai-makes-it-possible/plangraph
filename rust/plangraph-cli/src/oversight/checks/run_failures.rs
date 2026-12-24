@@ -128,7 +128,7 @@ fn daily(rows: &[Value], now: i64, host: &str) -> (Vec<Daily>, usize) {
 }
 
 /// A structured reason code stays stable when its diagnostic detail changes.
-fn reason(raw: &str) -> String {
+pub(super) fn reason(raw: &str) -> String {
     let head = raw
         .split_once(':')
         .map(|(head, _)| head.trim())
@@ -139,7 +139,7 @@ fn reason(raw: &str) -> String {
 }
 
 /// Match declarations in descriptions and notes using the same normalization as counts.
-fn tracks(item: &Value, name: &str) -> bool {
+pub(super) fn tracks(item: &Value, name: &str) -> bool {
     ["description", "note"]
         .into_iter()
         .filter_map(|field| item[field].as_str())

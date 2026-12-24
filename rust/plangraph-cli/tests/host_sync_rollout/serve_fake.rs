@@ -60,6 +60,15 @@ fn main() {
                             r#""state":"ok","adapter":"ok","claude":"ok","codex":"ok","agy":"ok","#,
                             r#""opencode":"ok","gateway":"ok"}}"#).into()
                     });
+                    // As the real daemon: once its own file is replaced it is stale and unready.
+                    let exe = fs::read_link("/proc/self/exe").unwrap();
+                    let reply = if exe.to_string_lossy().ends_with(" (deleted)") {
+                        reply
+                            .replace(r#""binary":"ok""#, r#""binary":"stale""#)
+                            .replace(r#""status":"ready""#, r#""status":"unready""#)
+                    } else {
+                        reply
+                    };
                     let _ = client.write_all(reply.as_bytes());
                 }
                 if !up {

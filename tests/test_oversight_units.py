@@ -34,7 +34,6 @@ from keeper_util import World, seed, to_claimed
 from plangraph.keeper.events import append_event
 
 ROOT = Path(__file__).resolve().parents[1]
-SYSTEMD = ROOT / "deploy" / "systemd"
 OVERSIGHT_SRC = ROOT / "src" / "plangraph" / "keeper" / "oversight.py"
 BANNED = re.compile(r"anthropic|openai|requests|urllib|http\.client|socket")
 FINDING_KEYS = {"rule", "kind", "key", "reason", "detail", "ts"}
@@ -202,24 +201,6 @@ def test_rules_probing_tables_return_no_findings_when_the_probe_raises():
     conn = _NoCatalogue("postgres")
     assert oversight.r6_projector(conn, 0.0) == []
     assert oversight.r7_burn(conn, "2026-10-22", 0.0) == []
-
-
-# ------------------------------------------------------------- systemd units
-def test_oversight_timer_fires_every_30_minutes():
-    timer = SYSTEMD / "plangraph-oversight-check.timer"
-    assert timer.is_file(), f"missing {timer}"
-    text = timer.read_text(encoding="utf-8")
-    assert re.search(r"(?m)^OnCalendar=.*\*:0/30", text), \
-        "the oversight timer must fire on the every-30-minute mark (*:0/30)"
-
-
-def test_oversight_service_execstart_names_oversight_check():
-    service = SYSTEMD / "plangraph-oversight-check.service"
-    assert service.is_file(), f"missing {service}"
-    text = service.read_text(encoding="utf-8")
-    assert re.search(r"(?m)^ExecStart=.*\boversight-check\b", text), \
-        "ExecStart must run the `oversight-check` cli verb"
-    assert re.search(r"(?m)^Type=oneshot\s*$", text), "a scheduled check is oneshot"
 
 
 # ---------------------------------------------------------- oversight-check

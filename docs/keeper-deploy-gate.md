@@ -30,7 +30,8 @@ can mean also owes the release roster.
 - A host whose roles cannot be read keeps its pairs, marked `roles unreadable`.
 
 A repository without a readable manifest, or with nothing at its configured path,
-narrows nothing, except that retired units never count. A path that holds
+narrows nothing, except that retired units never count. The retired
+units are the list in `rust/plangraph-cli/src/deploy_manifest/retired.rs`. A path that holds
 something else, or cannot be read, is an error, and the close is refused. With no
 host to require, the answer is `(hosts unnamed)`.
 

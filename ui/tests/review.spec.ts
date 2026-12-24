@@ -242,7 +242,7 @@ test("8, 9: clicks made while the layout is held end in the last one", async ({ 
   release()
   await painted(page)
   await expect(page.getByTestId("graph")).toHaveAttribute("data-open", "data,interface")
-  await expect(page.getByTestId("phase-node")).toHaveCount(6)
+  await expect(page.getByTestId("phase-node")).toHaveCount(5)
 })
 
 test("14: coming back from a late item of a large phase draws one page of the list", async ({ app, page }) => {
@@ -391,8 +391,9 @@ test("35, 36: with 6000 items every step is done within 1.5 s, also without grou
   await app.open()
   await page.reload()
   await expect(page.getByTestId("project-row")).toHaveCount(1)
-  await step("project without groups", '[data-project="harbour"] a', '[data-testid="graph"]|')
-  await step("group without groups", '[data-testid="group-node"][data-group="other"]', '[data-testid="graph"]|other')
+  // Without groups there is no box, only the line of what is not sorted.
+  await step("project without groups", '[data-project="harbour"] a', '[data-testid="unsorted"]')
+  await step("list without groups", '[data-testid="unsorted"]', '[data-testid="item-row"]')
   console.log("steps with 6000 items, ms:", JSON.stringify(times))
   expect(Object.entries(times).filter(([, ms]) => ms >= 1500)).toEqual([])
 })

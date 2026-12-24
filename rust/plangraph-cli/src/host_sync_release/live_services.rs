@@ -60,7 +60,7 @@ pub(super) fn sweep(
             found.errors.push(format!("{SPAWND}: {error}"));
         }
     }
-    let (units, enabled) = candidates(&found.manifest, &found.dir)?;
+    let (units, enabled) = candidates(&found.manifest, home, &found.dir)?;
     found.spawner_disabled = matches!(enabled, Some(Ok(false)));
     let unread = enabled.and_then(Result::err);
     for unit in &units {
@@ -141,7 +141,11 @@ impl Sweep<'_> {
         // Only the restart waits: an unready spawner fails this run.
         if unit == SPAWND && !unchecked {
             let end = Limit::new().end();
-            spawnd::ready(self.home, end).map_err(|unready| unready.why)?;
+            match spawnd::ready(self.home, end) {
+                // Without the host's setting a replaced executable alone is no failure.
+                Err(unready) if self.restarts || !unready.replaced => return Err(unready.why),
+                _ => {}
+            }
         }
         Ok(())
     }
@@ -238,7 +242,11 @@ type Enablement = Option<Result<bool, String>>;
 
 /// Running shipped services, plus an enabled spawner that should be running.
 /// Also returns the spawner's enablement.
-fn candidates(manifest: &Manifest, dir: &Path) -> Result<(BTreeSet<String>, Enablement), String> {
+fn candidates(
+    manifest: &Manifest,
+    home: &Path,
+    dir: &Path,
+) -> Result<(BTreeSet<String>, Enablement), String> {
     let listed = systemctl(&[
         "list-units",
         "--type=service",
@@ -251,7 +259,7 @@ fn candidates(manifest: &Manifest, dir: &Path) -> Result<(BTreeSet<String>, Enab
         .filter_map(|line| line.split_whitespace().next())
         .map(str::to_owned)
         .collect();
-    let enabled = dir.join(SPAWND).exists().then(spawner_enabled);
+    let enabled = dir.join(SPAWND).exists().then(|| spawner_enabled(home));
     if matches!(enabled, Some(Ok(true))) {
         units.insert(SPAWND.into());
     }
@@ -259,7 +267,7 @@ fn candidates(manifest: &Manifest, dir: &Path) -> Result<(BTreeSet<String>, Enab
     Ok((units, enabled))
 }
 
-fn spawner_enabled() -> Result<bool, String> {
+fn spawner_enabled(home: &Path) -> Result<bool, String> {
     let mut command = Command::new("systemctl");
     command.args(["--user", "is-enabled", SPAWND]);
     let reply = output(&mut command, QUERY_LIMIT)?;
@@ -271,8 +279,10 @@ fn spawner_enabled() -> Result<bool, String> {
             reply.status
         ));
     }
-    // "transient": the installed unit sits beside a hand-started one of the same name.
-    Ok(enabled(state) || state == "transient")
+    // "transient" speaks of a hand-started unit of the same name, not of the installed one:
+    // there only the installed unit's enablement link counts.
+    let beside = || state == "transient" && spawnd::enabled_beside_transient(home, SPAWND);
+    Ok(enabled(state) || beside())
 }
 
 fn main_pid(unit: &str) -> Result<u32, String> {

@@ -104,6 +104,29 @@ fn host_sync_without_the_setting_ignores_a_spawner_that_is_not_enabled() {
     assert!(host.findings("open").is_empty());
 }
 
+/// `transient` is no enablement of the installed unit: without the setting a hand-started daemon
+/// is held to readiness only once the installed unit's own link exists.
+#[test]
+fn host_sync_without_the_setting_counts_the_installed_units_link_beside_a_transient_one() {
+    let host = running_host(&[], &[]);
+    let program = host.path(".local/bin/pg-spawnd");
+    let definition = format!("[Service]\nExecStart={} serve\n", program.display());
+    fs::write(host.transient(SPAWND), definition).unwrap();
+    let installed = host.unit_file(SPAWND);
+    fs::write(&installed, "[Service]\n").unwrap();
+    host.start(SPAWND);
+    let unready = receipt("unready", "pg-spawnd 0.1.0", "ok", "missing");
+    fs::write(host.path("ready-reply"), unready).unwrap();
+    let unlinked = run_without_setting(&host);
+    assert!(unlinked.status.success(), "{unlinked:?}");
+    assert!(host.findings("open").is_empty());
+
+    host.manager(&["enable", installed.to_str().unwrap()]);
+    let linked = run_without_setting(&host);
+    assert_eq!(linked.status.code(), Some(1), "{linked:?}");
+    assert_eq!(host.findings("open").len(), 1);
+}
+
 /// Idle services restart, a busy one is retried by a run that installs nothing, Keeper is only
 /// reported, and a service left on a replaced file for an hour fails the run.
 #[test]

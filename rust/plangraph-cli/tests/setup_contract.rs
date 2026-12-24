@@ -310,7 +310,7 @@ fn setup_oversight_enables_and_starts_installed_units() {
     );
     let setup = |options: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_plangraph"))
-            .args(["setup", "apply", "--component", "plangraph-oversight-check"])
+            .args(["setup", "apply", "--component", "pg-oversight"])
             .args(options)
             .env("HOME", home.path())
             .env("XDG_CONFIG_HOME", home.path().join(".config"))
@@ -327,12 +327,8 @@ fn setup_oversight_enables_and_starts_installed_units() {
     assert!(applied.status.success(), "{applied:?}");
     for (unit, source) in [
         (
-            "plangraph-oversight-check.timer",
-            include_str!("../../../deploy/systemd/plangraph-oversight-check.timer"),
-        ),
-        (
-            "plangraph-oversight-check.service",
-            include_str!("../../../deploy/systemd/plangraph-oversight-check.service"),
+            "pg-oversight.timer",
+            include_str!("../../../deploy/systemd/pg-oversight.timer"),
         ),
         (
             "pg-oversight.service",
@@ -343,5 +339,5 @@ fn setup_oversight_enables_and_starts_installed_units() {
         assert_eq!(fs::read_to_string(path).unwrap(), source);
     }
     assert_eq!(fs::read_to_string(log).unwrap(),
-        "--user daemon-reload\n--user enable --now plangraph-oversight-check.timer\n--user start plangraph-oversight-check.service\n");
+        "--user daemon-reload\n--user enable --now pg-oversight.timer\n--user start pg-oversight.service\n");
 }

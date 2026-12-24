@@ -128,12 +128,15 @@ fn delivery_continues_past_failed_events_and_quarantines_permanent_refusals() {
     for name in &names {
         fs::write(outbox.join(name), "{}").unwrap();
     }
+    // A delivered alert that cannot be removed: a directory refuses the unlink, also for root.
+    let stuck = format!("{:020}-worker-host-stuck.json", 4);
+    fs::create_dir(outbox.join(&stuck)).unwrap();
     let bridge = root.join("plangraph-bridge");
     fs::create_dir(&bridge).unwrap();
     let executable = bridge.join("plangraph");
     pg_worker_core::executable_test_support::write_private_executable(
         &executable,
-        "#!/bin/sh\ncase \"$2\" in\n*-retry.json) exit 1;;\n*-refused.json) exit 3;;\nesac\n",
+        "#!/bin/sh\ncase \"$2\" in\n*-retry.json) echo 'keeper unreachable' >&2; exit 1;;\n*-refused.json) exit 3;;\nesac\n",
     );
     let result = Command::new(binary::spawnd())
         .args(["worker-liveness", "--deliver"])
@@ -143,6 +146,19 @@ fn delivery_continues_past_failed_events_and_quarantines_permanent_refusals() {
         .output()
         .unwrap();
     assert!(!result.status.success());
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    let retried = format!(
+        "{} Keeper did not acknowledge worker alert (host-link-deliver exit 1)",
+        names[0]
+    );
+    assert!(stderr.contains(&retried), "{stderr}");
+    assert!(!stderr.contains("keeper unreachable"), "{stderr}");
+    assert!(stderr.contains(&format!("{} Keeper refused worker alert", names[1])));
+    let kept = format!(
+        "{stuck} could not acknowledge delivered worker alert locally \
+         (host-link-deliver exit 0); cannot remove: "
+    );
+    assert!(stderr.contains(&kept), "{stderr}");
     assert!(outbox.join(&names[0]).exists());
     assert!(state.join("watchdog/rejected").join(&names[1]).exists());
     assert!(!outbox.join(&names[1]).exists());

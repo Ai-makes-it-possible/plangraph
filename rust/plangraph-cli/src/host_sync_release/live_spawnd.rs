@@ -42,13 +42,23 @@ pub(super) struct Unready {
     pub(super) why: String,
     /// No daemon answered, so a starting one may still do so.
     pub(super) absent: bool,
+    /// The daemon's only fault is that its executable was replaced.
+    pub(super) replaced: bool,
 }
 
 /// Ask the running daemon whether it can launch and that it is the installed version. Only a
 /// complete receipt is an answer.
 pub(super) fn ready(home: &Path, deadline: Instant) -> Result<String, Unready> {
-    let unanswered = |why: String| Unready { why, absent: true };
-    let answered = |why: String| Unready { why, absent: false };
+    let unanswered = |why: String| Unready {
+        why,
+        absent: true,
+        replaced: false,
+    };
+    let answered = |why: String| Unready {
+        why,
+        absent: false,
+        replaced: false,
+    };
     let bin = binary_dir(home).join("pg-spawnd");
     let run = |arg: &str| output(Command::new(&bin).arg(arg), rest(deadline)).map_err(unanswered);
     let version = String::from_utf8_lossy(&run("--version")?.stdout)
@@ -66,7 +76,10 @@ pub(super) fn ready(home: &Path, deadline: Instant) -> Result<String, Unready> {
                 )))
             }
         }
-        Some(Receipt::Unready { .. }) => Err(answered(format!("not ready: {}", said.trim()))),
+        Some(Receipt::Unready { stale, failed }) => Err(Unready {
+            replaced: stale && failed == ["binary"],
+            ..answered(format!("not ready: {}", said.trim()))
+        }),
         _ => Err(unanswered(format!(
             "not ready: no readiness answer ({}) {}",
             reply.status,

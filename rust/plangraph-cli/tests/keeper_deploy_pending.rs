@@ -18,15 +18,13 @@ const BUILD: &str = "fixture-build";
 const WSL: &str = "fixture-wsl";
 
 /// The units the blocked items waited for.
-const WAITED: [&str; 15] = [
+const WAITED: [&str; 13] = [
     "plangraph-review-probe.service",
     "pg-land-train-tick.service",
     "og-memory-copy.service",
     "og-memory-copy.timer",
     "pg-snapshot-pull.service",
     "pg-snapshot-pull-health.service",
-    "plangraph-oversight-check.service",
-    "plangraph-oversight-check.timer",
     "pg-feeder.service",
     "pg-oversight.service",
     "pg-oversight.timer",
@@ -181,8 +179,6 @@ fn each_unit_is_required_only_on_the_hosts_that_hold_its_role() {
             "pg-merge-close.service",
             "pg-oversight.service",
             "pg-oversight.timer",
-            "plangraph-oversight-check.service",
-            "plangraph-oversight-check.timer",
             "plangraph-review-probe.service",
         ],
     );

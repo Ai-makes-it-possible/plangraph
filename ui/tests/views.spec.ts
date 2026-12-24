@@ -174,6 +174,7 @@ test("closing the panel with the keyboard brings the phase into view, no further
   if (!phone(page)) expect(Math.min(...gaps)).toBeLessThan(48)
 })
 
+// The unsorted are a list, not a box; the name is older.
 test("the box of the unsorted opens itself, also where a phase of its old name stands for another", async ({ app, page }) => {
   app.files = {
     "plan.json": plan([item("harbour", "STORE-1", "open", "STORE"), item("harbour", "UNSURE-1", "open", "STORE")]),
@@ -185,15 +186,13 @@ test("the box of the unsorted opens itself, also where a phase of its old name s
     },
   }
   await app.open(`${PROJECT}?open=other`)
-  if (!phone(page)) await painted(page)
-  await page.getByRole("button", { name: /to be placed/ }).click()
   const panel = page.getByTestId("panel")
-  await expect(panel.getByRole("heading", { level: 2 })).toHaveText("to be placed")
+  await expect(panel.getByRole("heading", { level: 2 })).toHaveText("Not sorted yet")
   await expect(panel.getByTestId("item-row")).toContainText(["UNSURE-1"])
-  await expect(page.getByTestId("path")).toContainText("Not sorted yet›to be placed")
+  await expect(page.getByTestId("path")).toContainText("Not sorted yet")
   await page.reload()
-  await expect(panel.getByRole("heading", { level: 2 })).toHaveText("to be placed")
-  await expect(page).toHaveTitle(/^to be placed/)
+  await expect(panel.getByRole("heading", { level: 2 })).toHaveText("Not sorted yet")
+  await expect(page).toHaveTitle(/^Not sorted yet/)
 })
 
 test("with all links, a group of more than 40 phases shows its arrows as simple curves", async ({ app, page }) => {
@@ -217,7 +216,8 @@ test("phases whose item keys read the same when joined keep their own graphs", a
     keyed("TWO", "harbour:a", 5),
     keyed("TWO", "harbour:b harbour:c", 3),
   ]
-  app.files = { "plan.json": plan(items), "groups.json": { schema: 1, groups: [] } }
+  const phases = ["ONE", "TWO"].map((phase) => ({ project: "harbour", phase, group: "both" }))
+  app.files = { "plan.json": plan(items), "groups.json": { schema: 1, groups: [{ id: "both", name: "Both" }], phases } }
   const panel = page.getByTestId("panel")
   await app.open(`${PROJECT}?phase=ONE&view=graph`)
   await expect(panel.getByTestId("item-node")).toHaveCount(2)
