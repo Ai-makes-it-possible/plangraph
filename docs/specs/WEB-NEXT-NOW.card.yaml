@@ -7,6 +7,7 @@
         "ui/src/data/plan.ts"
       ],
       "write_set": [
+        "docs-map.d/b204d92357200c0a7a29a310e8a61248110c5c658f54f2bee100441ee6a84071.map",
         "rust/pg-spawnd/tests/agents_view_rows_cli.rs",
         "rust/pg-spawnd/src/context_usage.rs",
         "rust/pg-spawnd/src/session/restart/context_watch/machine.rs",
