@@ -24,7 +24,7 @@ excluded = [
   { path = "deploy/manifest.toml", reason = "the units and programs a role installs" },
   { path = "deploy/requirements-host.json", reason = "what a computer's setup installs" },
   { path = "deploy/site.env.example", reason = "an address and a token file" },
-  { path = "deploy/systemd/keeper-backup.env.example", reason = "database credentials; the export does not read them" },
+  { path = "deploy/systemd/keeper-backup.env.example", reason = "the environment of the keeper backup, which the export does not read" },
   { path = "deploy/systemd/fleet-wake.service.example", reason = "the command of a unit" },
   { path = "deploy/systemd/plangraph-kg-check.service.example", reason = "the command of a unit" },
   { path = "deploy/systemd/plangraph-render.service.d/", reason = "fallbacks for names of render.env, which is listed" },
