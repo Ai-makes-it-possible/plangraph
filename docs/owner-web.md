@@ -26,6 +26,8 @@ that item only, never the owner's answers, order, names or times. `test_login` m
 in any case of letters, or the service does not start. Its rows have the trace `owner-test`, go to
 `owner-log` and are printed by `plangraph owner answers --test` only: they are no answers, reach no
 receiver, cannot be taken and close or change no item.
+An answer of the test login for another item is refused with 422, so that the page says why; every other
+write of it with 403.
 
 To prove the way in production: add a second user at the login proxy; define an open question that waits
 for the owner and is only there for this; set both settings and restart `pg-owner-web.service`; sign in as
