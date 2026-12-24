@@ -89,6 +89,23 @@ function Bar({ meter }: { meter: Meter }) {
   )
 }
 
+function Disks({ disks }: { disks: NonNullable<HostCard["disks"]> }) {
+  return (
+    <div className="flex flex-col gap-0.5 text-xs">
+      <p className="text-muted-foreground">{plural(disks.length, "disk")}</p>
+      <ul>
+        {disks.map((disk) => (
+          <li key={disk.name} data-testid="disk" className="flex flex-wrap gap-x-2 [overflow-wrap:anywhere]">
+            <span className="min-w-0 font-mono">{disk.name}</span>
+            <span className="font-medium">{disk.text}</span>
+            {disk.watched && <span className="text-muted-foreground">watched by admission</span>}
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
 function Host({ card, age, contact, groups }: { card: HostCard; age: number | null; contact: number | null; groups: GroupsFile }) {
   return (
     <section data-testid="host-card" className="min-w-0 rounded-xl border bg-card">
@@ -124,6 +141,7 @@ function Host({ card, age, contact, groups }: { card: HostCard; age: number | nu
             ))}
           </dl>
         )}
+        {card.disks && <Disks disks={card.disks} />}
         {card.limit && <p className="text-sm text-warn">{card.limit}</p>}
         {card.reason && <p className="text-sm text-warn [overflow-wrap:anywhere]">{card.reason}</p>}
         <p className="text-xs text-muted-foreground">

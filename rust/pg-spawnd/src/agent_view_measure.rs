@@ -2,7 +2,7 @@
 //! file system or a program that hangs costs neither the agent rows nor the answer of this
 //! computer. The measuring process leads a session of its own, and the collector ends every
 //! process of that session before it goes on, however the measurement ended.
-use super::agent_view_resources::{Configured, Section, Sources, SECTIONS};
+use super::agent_view_resources::{Configured, Section, Sources, MEASURED, SECTIONS};
 use pg_worker_core::host_probe::{probe_load_optional, HostProbe};
 use serde_json::{json, Map, Value};
 use std::{
@@ -49,7 +49,7 @@ pub(super) fn report(
         Instant::now() + left,
         Configured::read,
         || probe_load_optional("local", Path::new("/proc")).ok(),
-        &SECTIONS,
+        &MEASURED,
         out,
     )
 }
@@ -138,7 +138,7 @@ fn source(section: &str) -> &str {
 
 /// Whether a failed source is about a number of the computer, not about its agent rows.
 pub(super) fn about_a_number(failed: &Value) -> bool {
-    SECTIONS
+    MEASURED
         .iter()
         .any(|(name, _)| failed["source"] == source(name))
 }
@@ -215,8 +215,33 @@ impl Measurement {
             })
             .map(|(name, _)| json!({"source":source(name),"reason":why}))
             .collect();
+        let disks = found.get_mut("disks").map(|section| section["rows"].take());
         let found = Value::Object(found);
-        (super::agent_view_projection::resources(&found), late)
+        let mut numbers = super::agent_view_projection::resources(&found);
+        if let Some(disks) = disks {
+            numbers["disks"] = disks;
+        }
+        (numbers, late)
+    }
+}
+
+/// Put what one measurement found into the entry of this computer. Disks that are missing
+/// are named like a number that is.
+pub(super) fn enter(host: &mut Value, mut numbers: Value, mut late: Vec<Value>) {
+    let disks = numbers
+        .as_object_mut()
+        .and_then(|numbers| numbers.remove("disks"))
+        .unwrap_or_default();
+    if disks.is_null() {
+        let why = late
+            .first()
+            .map_or_else(|| json!("unreadable"), |late| late["reason"].clone());
+        late.push(json!({"source":"disks","reason":why}));
+    }
+    host["resources"] = numbers;
+    host["disks"] = disks;
+    if let Some(failed) = host["failed_sources"].as_array_mut() {
+        failed.extend(late);
     }
 }
 

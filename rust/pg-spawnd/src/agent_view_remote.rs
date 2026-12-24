@@ -41,6 +41,7 @@ pub(super) fn response(host: &str, bytes: &[u8]) -> Value {
         let mut unread = unavailable(host, "source_unreadable");
         unread["failed_sources"] = failed_sources(entry);
         unread["resources"] = resources;
+        unread["disks"] = entry["disks"].clone();
         return unread;
     }
     let Some(rows) = entry["agents"]
@@ -52,7 +53,7 @@ pub(super) fn response(host: &str, bytes: &[u8]) -> Value {
     json!({"host":host,"readable":true,"reason":null,
         "agents":rows.iter().map(|r| project(r,host,None,None)).collect::<Vec<_>>(),
         "failed_sources":failed_sources(entry),"collected_at":null,"stale":false,
-        "resources":resources})
+        "resources":resources,"disks":entry["disks"]})
 }
 /// Date the answer of a host that gave rows or numbers by the time it arrived.
 pub(super) fn dated(mut entry: Value) -> Value {
@@ -276,6 +277,7 @@ pub(super) fn carry(data: &mut Value, previous: &Value) {
         // A host that answered, whatever it could read, has newer numbers than the file.
         if entry["resources"].is_null() {
             entry["resources"] = old["resources"].clone();
+            entry["disks"] = old["disks"].clone();
             // A file from before `last_contact_at` dates the answer by its rows.
             entry["last_contact_at"] = match &old["last_contact_at"] {
                 Value::Null => old["collected_at"].clone(),

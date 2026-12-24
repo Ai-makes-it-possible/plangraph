@@ -139,3 +139,21 @@ test("WEB-NOW-EVERY-AGENT-KIND: an agent started by hand says so and its place i
   await expect(card.getByTestId("load")).toContainText("2 of 5 places, and 1 agent started by hand")
   await noSidewaysOverflow(page)
 })
+
+test("WEB-NOW-EVERY-DISK: a computer with five disks lists them with their number", async ({ app, page }) => {
+  const disk = (name: string, over: Record<string, unknown> = {}) => ({ name, used_gb: 400, free_gb: 550.5, total_gb: 1007, watched: false, reason: null, ...over })
+  const unread = { used_gb: null, free_gb: null, total_gb: null, reason: "denied" }
+  const disks = [disk("/", { watched: true }), disk("C:"), disk("D:"), disk("/mnt/a-very-long-mount-point-name/that-goes-on-and-on-and-on"), disk("H:", unread)]
+  app.files = { "plan.json": plan(items), "agents.json": { generated_at: stamp(60), hosts: [host("host-one", { disks }), host("host-two")] } }
+  await app.open("#/now")
+  const card = page.getByTestId("host-card").filter({ has: page.getByRole("heading", { name: "host-one" }) })
+  await expect(card).toContainText("5 disks")
+  const rows = card.getByTestId("disk")
+  await expect(rows).toHaveCount(5)
+  await expect(rows.nth(0)).toContainText("400 GB used, 550.5 GB free of 1007 GB")
+  await expect(rows.nth(0)).toContainText("watched by admission")
+  await expect(rows.nth(1)).not.toContainText("watched")
+  await expect(rows.nth(4)).toContainText("Reading a file or folder of it is not allowed.")
+  await expect(page.getByTestId("host-card").filter({ hasText: "host-two" }).getByTestId("disk")).toHaveCount(0)
+  await noSidewaysOverflow(page)
+})

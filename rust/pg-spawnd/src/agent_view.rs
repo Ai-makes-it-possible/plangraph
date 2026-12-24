@@ -145,11 +145,8 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
                     .then(|| local_run_hosts(&config, &me))
             }
         });
-        let (resources, late) = measurement.finish();
-        hosts[0]["resources"] = resources;
-        if let Some(failed) = hosts[0]["failed_sources"].as_array_mut() {
-            failed.extend(late);
-        }
+        let (numbers, late) = measurement.finish();
+        super::agent_view_measure::enter(&mut hosts[0], numbers, late);
         hosts[0]["last_contact_at"] = json!(stamp(clock()?)?);
         others
             .join()

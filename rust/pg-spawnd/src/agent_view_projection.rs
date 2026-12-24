@@ -96,6 +96,11 @@ pub(super) fn mask_words(data: &mut Value, path: &Path) {
         if let Some(name) = host["host"].as_str() {
             host["host"] = json!(mask(name));
         }
+        for disk in host["disks"].as_array_mut().into_iter().flatten() {
+            if let Some(name) = disk["name"].as_str() {
+                disk["name"] = json!(mask(name));
+            }
+        }
         for row in host["agents"].as_array_mut().into_iter().flatten() {
             for (key, value) in row
                 .as_object_mut()
@@ -227,6 +232,24 @@ pub(super) fn project(
 fn holds_mask(text: &str) -> bool {
     text.to_ascii_lowercase().contains("[redacted]")
 }
+/// Disks in the schema's shape: a name, its numbers, the watched mark and why it was not read.
+fn disks(found: &Value) -> Value {
+    let schema = schema();
+    let Some(rows) = found.as_array() else {
+        return Value::Null;
+    };
+    rows.iter()
+        .filter(|row| row["name"].is_string())
+        .map(|row| {
+            let number = |key: &str| row[key].as_f64();
+            let reason = row["reason"]
+                .as_str()
+                .filter(|reason| listed(&schema, "source_reasons", reason));
+            json!({"name":row["name"],"used_gb":number("used_gb"),"free_gb":number("free_gb"),
+                "total_gb":number("total_gb"),"watched":row["watched"] == true,"reason":reason})
+        })
+        .collect()
+}
 /// The stored and published form of an inventory: known fields only, in their own shapes.
 pub(super) fn project_view(data: &Value) -> Value {
     let hosts: Vec<_> = data["hosts"]
@@ -256,6 +279,7 @@ pub(super) fn project_view(data: &Value) -> Value {
             view["last_contact_at"] =
                 json!(entry["last_contact_at"].as_str().filter(|s| valid_stamp(s)));
             view["resources"] = entry["resources"].clone();
+            view["disks"] = disks(&entry["disks"]);
             // The drive, as `D:`, that limits the disk of a Linux inside Windows.
             if let Some(drive) = entry["limited_by_drive"].as_str() {
                 if matches!(drive.as_bytes(), [b'A'..=b'Z', b':']) {
@@ -299,6 +323,7 @@ pub(super) fn complete(data: &mut Value) {
         entry["host_id"] = entry["host"].clone();
         entry["last_contact_at"] = entry["last_contact_at"].clone();
         entry["resources"] = resources(&entry["resources"]);
+        entry["disks"] = disks(&entry["disks"]);
     }
 }
 /// The failed source that names a broken host configuration.

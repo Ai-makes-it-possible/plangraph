@@ -1,4 +1,4 @@
-import type { Agent, AgentsFile, Amount, Resources } from "@/data/agents"
+import type { Agent, AgentsFile, Amount, Disk, Resources } from "@/data/agents"
 import type { Item, HostSample } from "@/data/plan"
 import { bytes, plural } from "@/lib/format"
 import type { ItemIndex } from "./details"
@@ -34,6 +34,7 @@ export interface HostCard {
   /** What limits its disk, in words. */
   limit: string | null
   runs: Run[]
+  disks: { name: string; text: string; watched: boolean }[] | null
 }
 
 export interface Meter {
@@ -46,7 +47,7 @@ export interface Meter {
 const figure = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1))
 
 /** A source named after a number stands for its measurement, not for runs. */
-const NUMBERS = ["cores", "memory", "disk", "places"]
+const NUMBERS = ["cores", "memory", "disk", "places", "disks"]
 
 /** `sample` is what the fleet sample says of this number; it stands in where the use is not measured. `cut` says that the measurement did not end: what is missing then was not read. */
 function meter(label: string, unit: string, { used, allowed, total }: Amount, machine: boolean, sample: string | null = null, cut = false): Meter {
@@ -117,6 +118,12 @@ function run(agent: Agent, index: ItemIndex): Run {
   }
 }
 
+function disk({ name, usedGb, freeGb, totalGb, watched, reason }: Disk) {
+  const known = usedGb !== null && freeGb !== null && totalGb !== null
+  const text = known ? `${figure(usedGb)} GB used, ${figure(freeGb)} GB free of ${figure(totalGb)} GB` : reasonWords(reason)
+  return { name, text, watched }
+}
+
 /**
  * One card per host that the agent file names; the fleet part of the plan then only gives their
  * load, by id. Where no agent file names a host, the hosts of the fleet part stand.
@@ -147,13 +154,14 @@ export function hostCards(file: AgentsFile | null, fleet: HostSample[], index: I
       load: load(id),
       resources: h.resources,
       limit: h.limitedByDrive && `Limited by drive ${h.limitedByDrive}`,
+      disks: h.disks?.map(disk) ?? null,
       runs: (h.agents ?? []).map((a) => run(a, index)).sort((a, b) => (a.ageS ?? Infinity) - (b.ageS ?? Infinity)),
     }
   })
   // The fleet part may still use older names, which would show one computer twice.
   for (const { host } of cards.length ? [] : fleet) {
     const reason = file ? "No data about its agents." : "No list of agents."
-    cards.push({ host, readable: false, reason, collectedAt: null, lastContactAt: null, failed: [], partial: false, load: load(host), resources: null, limit: null, runs: [] })
+    cards.push({ host, readable: false, reason, collectedAt: null, lastContactAt: null, failed: [], partial: false, load: load(host), resources: null, limit: null, runs: [], disks: null })
   }
   return cards.sort((a, b) => Number(b.readable) - Number(a.readable) || a.host.localeCompare(b.host))
 }

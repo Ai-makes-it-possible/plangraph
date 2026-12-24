@@ -29,6 +29,16 @@ export interface Resources {
   places: Amount
 }
 
+export interface Disk {
+  name: string
+  usedGb: number | null
+  freeGb: number | null
+  totalGb: number | null
+  /** Admission writes its work there. */
+  watched: boolean
+  reason: string | null
+}
+
 export interface AgentHost {
   host: string
   /** The name of the host in the fleet part of the plan. */
@@ -41,6 +51,8 @@ export interface AgentHost {
   /** The drive, as `D:`, that limits the disk of a computer whose Linux runs inside Windows. */
   limitedByDrive: string | null
   failedSources: { source: string; reason: string | null }[]
+  /** Null where the computer has not listed them. */
+  disks: Disk[] | null
   /** Null where the file says that they are not known. */
   agents: Agent[] | null
 }
@@ -92,6 +104,13 @@ export function readAgents(value: unknown): AgentsFile {
         const source = str(f.source)
         return source ? { source, reason: str(f.reason) } : null
       }),
+      disks: Array.isArray(h.disks)
+        ? entries(h.disks, (d) => {
+            const name = str(d.name)
+            const numbers = { usedGb: measured(d.used_gb), freeGb: measured(d.free_gb), totalGb: measured(d.total_gb) }
+            return name ? { name, ...numbers, watched: d.watched === true, reason: str(d.reason) } : null
+          })
+        : null,
       agents:
         h.agents === null
           ? null
