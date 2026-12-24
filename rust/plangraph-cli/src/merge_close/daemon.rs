@@ -75,7 +75,7 @@ pub(super) fn run(env: &Env, args: &[String]) -> i32 {
     let marked = request["refresh"]["scheduled"] == true;
     let waited = begun.elapsed().as_secs();
     // The wait above does not see another pass or an index refusal; these are retried once.
-    let report = busy::retry(env, || {
+    let report = busy::retry(env, (!full).then(|| begun + super::PASS_BUDGET), || {
         let keeper = SlowKeeper {
             env,
             max_time_secs: close_limit(full, begun.elapsed()),

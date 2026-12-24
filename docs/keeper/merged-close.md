@@ -30,7 +30,9 @@ ticks and exits 1 on the third in a row, see
 
 The job still fails on a `failed` refresh status, a refused request, a rejected
 token, a lost reply of the apply request, or a Keeper that does not answer and
-shows no restart. The full rebuild and the preview do not wait.
+shows no restart. A request timeout of the scheduled `reconcile-merged` is the
+exception: it applies nothing, so it counts as a skipped tick, with or without a
+restart. The full rebuild and the preview do not wait.
 
 ## Commit ids after a history rewrite
 

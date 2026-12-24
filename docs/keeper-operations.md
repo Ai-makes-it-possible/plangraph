@@ -561,7 +561,9 @@ takes the lock briefly to record the alert observation.
 Keeper took: a refresh still running at the end of the
 [wait](keeper/merged-close.md#scheduled-close-during-a-refresh), another close
 pass (`merge close pass already running`) or HTTP 409 `merge_index_running`. The
-last two are retried once after 30 seconds (`PG_MERGE_CLOSE_BUSY_WAIT_SECS`). A
+last two are retried once after 30 seconds (`PG_MERGE_CLOSE_BUSY_WAIT_SECS`),
+unless less than twice that wait is left of the 400-second pass limit; the
+refusal is then counted at once. A full rebuild has no pass limit. A
 counted pass exits 0 with a `skip:` line and adds to `skipped-passes` in the
 unit's state directory. The third skip in a row exits 1; a completed pass starts
 the count over. A timed-out `reconcile-merged` request is counted the same way,

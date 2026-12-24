@@ -715,17 +715,23 @@ pub fn reconcile(env: &Env, args: &[String]) -> i32 {
         eprintln!("usage: plangraph reconcile-merged --dry-run --state PATH");
         return 2;
     }
-    let keeper = SlowKeeper {
-        env,
-        max_time_secs: MAX_TIME_SECS,
-    };
     let control = SlowKeeper {
         env,
         max_time_secs: 10,
     };
     let result = require_seats(env).and_then(|seats| {
         let wait = refresh_wait(env, REFRESH_TIMEOUT)?;
-        busy::retry(env, || {
+        // One deadline for both attempts, so a retry ends before the unit's start timeout does.
+        let deadline = Instant::now() + PASS_BUDGET;
+        let keeper = DeadlineKeeper {
+            keeper: SlowKeeper {
+                env,
+                max_time_secs: MAX_TIME_SECS,
+            },
+            deadline,
+        };
+        busy::retry(env, Some(deadline), || {
+            let wait = wait.min(deadline.saturating_duration_since(Instant::now()));
             reconcile_with(&keeper, &control, seats, state.as_ref(), wait)
         })
     });
@@ -743,8 +749,12 @@ pub fn reconcile(env: &Env, args: &[String]) -> i32 {
                 }
             }
         }
-        // The proposal run applies nothing, so a busy keeper's timeout is safe to skip.
-        Err(error) if busy::running(&error) || error == KEEPER_TIMEOUT => {
+        // The proposal run applies nothing, so a busy keeper's timeout is safe to skip. A request
+        // that times out at the pass deadline reads as expired.
+        Err(error)
+            if busy::running(&error)
+                || [KEEPER_TIMEOUT, MERGE_INDEX_EXPIRED].contains(&error.as_str()) =>
+        {
             busy::skip("reconcile-merged", counter.as_deref(), &error)
         }
         Err(error) => {

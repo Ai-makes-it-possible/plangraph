@@ -6,7 +6,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 const SKIP_LIMIT: u32 = 3;
@@ -23,9 +23,11 @@ pub(super) fn counter(env: &Env) -> Option<PathBuf> {
         .map(|directory| Path::new(directory).join("skipped-passes"))
 }
 
-/// Retry once after a bounded wait while the keeper is occupied.
+/// Retry once after a bounded wait while the keeper is occupied. A pass with an `end` retries
+/// only with as long again as that wait left for the request; else the refusal stands.
 pub(super) fn retry<T>(
     env: &Env,
+    end: Option<Instant>,
     mut pass: impl FnMut() -> Result<T, String>,
 ) -> Result<T, String> {
     match pass() {
@@ -34,7 +36,12 @@ pub(super) fn retry<T>(
                 .get("PG_MERGE_CLOSE_BUSY_WAIT_SECS")
                 .and_then(|value| value.parse().ok())
                 .unwrap_or(RETRY_WAIT_SECS);
-            thread::sleep(Duration::from_secs(seconds));
+            let pause = Duration::from_secs(seconds);
+            let left = end.map(|end| end.saturating_duration_since(Instant::now()));
+            if left.is_some_and(|left| left <= pause.saturating_mul(2)) {
+                return Err(error);
+            }
+            thread::sleep(pause);
             pass()
         }
         result => result,

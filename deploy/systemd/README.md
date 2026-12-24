@@ -434,8 +434,9 @@ stamp with the build commit and the SHA-256 digest of every published binary.
 On Unix, the installer sets executable permissions on the staged file before
 replacing the installed binary.
 Run `plangraph host-sync --check-release REPO FULL_HEAD` on the target host
-to check the pinned checkout and installed files in one read-only invocation. Use
-`--with-keeper-backup` for the optional keeper release. The check reads the
+to check the pinned checkout and installed files in one read-only invocation. A
+host with the `keeper` role checks the Keeper backup binary without a flag;
+`--with-keeper-backup` adds it on another host. The check reads the
 receipt under the release lock and requires neither Cargo nor the build cache.
 It exits nonzero for a missing or stale receipt, an install in progress, or
 different binary bytes. For an older install with only the tree stamp, retry
@@ -495,8 +496,8 @@ on the host where it ran. Check `plangraph-disk-clean.timer` for overlapping
 cleanup roots before enabling the disk hygiene timer.
 
 
-On the keeper host, include `--with-keeper-backup` in the release install and
-run `host-sync --install-env keeper-backup`. It creates the mode-0600 env file
+On the keeper host, the release install includes the Keeper backup binary by the
+host role; run `host-sync --install-env keeper-backup`. It creates the mode-0600 env file
 from the empty connection fields in `keeper-backup.env.example`. The approved
 key-placement session supplies the database credentials before the backup
 unit is verified or enabled.

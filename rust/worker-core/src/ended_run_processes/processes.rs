@@ -198,7 +198,9 @@ pub(super) fn inventory(end: Instant) -> io::Result<Snapshot> {
             output_pipe: None,
         };
         if !stat.exited() && pid > 1 {
-            let own_user = fs::metadata(&dir).is_ok_and(|meta| meta.uid() == uid);
+            let Some(own_user) = owned_by(fs::metadata(&dir), uid) else {
+                continue;
+            };
             if own_user {
                 let _ = inspect(&dir, &namespace, uid, &mut row);
                 let Some(current) = read_stat(&dir, pid)? else {
@@ -229,6 +231,14 @@ pub(super) fn inventory(end: Instant) -> io::Result<Snapshot> {
         uptime_ticks: (uptime * hz as f64) as u64,
         ticks_per_second: hz,
     })
+}
+
+/// Whether the process folder belongs to `uid`; `None` when the process ended since its stat.
+pub(super) fn owned_by(read: io::Result<fs::Metadata>, uid: u32) -> Option<bool> {
+    match read {
+        Err(error) if vanished(&error) => None,
+        read => Some(read.is_ok_and(|meta| meta.uid() == uid)),
+    }
 }
 
 /// Distinguish definite disappearance from an unreadable identity or partial proc mount.

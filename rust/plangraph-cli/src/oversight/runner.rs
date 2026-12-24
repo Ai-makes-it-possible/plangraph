@@ -258,6 +258,10 @@ pub(super) fn run_checks(
             prior.last_run = Some(now);
             checkpoints.push((path, prior));
         }
+        // The diagnostic files no overflow finding and takes up no line to send.
+        if forced == Some(checks::HOST_LOAD_ID) {
+            return Ok(checkpoints);
+        }
         let dropped = if report.dropped > 0 {
             vec![Signal::new(
                 "",
