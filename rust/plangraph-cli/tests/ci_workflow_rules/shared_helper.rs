@@ -74,7 +74,7 @@ fn full_run(workflow: &Value, results: &[(&str, &str)]) -> Value {
     needs["select"]["outputs"] = json!({
         "full": "true", "pytest": "true", "pytest-postgres": "true", "rust": "true",
         "rust-worker": "true", "rust-spike": "true", "browser": "true",
-        "tree-guard-mode": "required",
+        "ui": "true", "tree-guard-mode": "required",
     });
     for (job, result) in results {
         needs[*job]["result"] = json!(result);
@@ -109,6 +109,7 @@ fn verdicts(workflow: &Value, needs: &Value) -> (bool, bool) {
             ("RUST_WORKER", "true"),
             ("PYTEST", "true"),
             ("PYTEST_PG", "true"),
+            ("UI", "true"),
             ("WINDOWS_REQUIRED", "false"),
         ])
         .output()
