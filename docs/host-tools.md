@@ -576,7 +576,8 @@ A `feed --once` that stops at a refused `plangraph.env` is recorded there too, a
 `oversight` still runs on the lines of that file that the reader accepts.
 
 `plangraph oversight run --check feeder.shadow` also reads the start record
-`feeder/starts.jsonl`. A live feeder writer whose status file is on no start row
+`feeder/starts.jsonl` and the status files kept from aged-out rows in
+`feeder/permitted-starts.txt`. A live feeder writer whose status file is in neither
 is an urgent finding. A `pg-feeder.timer` active for ten minutes without a shadow
 record in the last ten is a warning. A shadow history that cannot be read does
 not show that the unit writes none. An unreadable start record or timer state

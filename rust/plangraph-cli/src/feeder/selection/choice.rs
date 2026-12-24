@@ -5,16 +5,36 @@ use pg_worker_core::cleanup_policy::DEFAULT_PROJECTS;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
-/// A started item has landed commits, an open branch or a pull request, as the Keeper's
-/// structured fields say. The text of a note proves nothing.
+/// A started item has work on record in the Keeper's current facts: it is in review, holds
+/// verified evidence of its current claim, has landed commits, an open pull request or a branch
+/// named for it. A claim alone is no work. Note text, the labels `decode_task` reads from it
+/// included, proves nothing.
 pub(in crate::feeder) fn started(item: &Task) -> bool {
-    let work = |name: &str| {
-        item.fields
-            .get("context")
-            .and_then(|context| context["work_exists"][name].as_array())
+    let rows = |value: Option<&Value>| {
+        value
+            .and_then(Value::as_array)
             .is_some_and(|rows| !rows.is_empty())
     };
-    ["commits", "prs"].into_iter().any(work) || named_lane(item) || class(item) == 0
+    let context = item.fields.get("context");
+    let work = |name: &str| rows(context.map(|context| &context["work_exists"][name]));
+    item.state.as_deref() == Some("in_review")
+        || item.fields.get("merged_on_default") == Some(&Value::Bool(true))
+        || proven(item)
+        || rows(item.fields.get("prs"))
+        || ["commits", "prs"].into_iter().any(work)
+        || named_lane(item)
+}
+
+/// Whether an evidence row of the current claim passed its check. A failed row and a row of an
+/// earlier claim, or one that does not say its claim, prove nothing.
+fn proven(item: &Task) -> bool {
+    let current = item.fields.get("epoch").and_then(Value::as_u64);
+    item.fields
+        .get("evidence")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .any(|row| current.is_some() && row["epoch"].as_u64() == current && row["verified"] == true)
 }
 
 /// Whether an open branch is `lane/<id>` or `lane/feeder-<id>` of exactly this item, locally or
@@ -55,7 +75,8 @@ pub(super) fn started_first(items: &mut Vec<Task>) {
         queues.entry(project(&item)).or_default().push(item);
     }
     for queue in queues.values_mut() {
-        queue.sort_by_key(|item| !started(item));
+        // The order also follows the pull request labels of a note, which admit nothing.
+        queue.sort_by_key(|item| !(started(item) || class(item) == 0));
         queue.reverse();
     }
     items.extend(
@@ -241,8 +262,38 @@ fn a_phrase_in_a_note_does_not_start_an_item() {
         let item = decode_task(&json!({"key":"one:AAA-1","note":note})).unwrap();
         assert!(!started(&item), "{note}");
     }
-    for work in [json!({"prs":[1]}), json!({"commits":["abc"]})] {
-        let item = json!({"key":"one:AAA-1","context":{"work_exists":work}});
-        assert!(started(&decode_task(&item).unwrap()), "{item}");
+    // Labels that are read from a note order the work and prove none.
+    for note in [
+        "pr: 7",
+        "pr_url: https://fixture.invalid/pull/7",
+        "open_pr: 7",
+    ] {
+        let item = decode_task(&json!({"key":"one:AAA-1","note":note})).unwrap();
+        assert!(!started(&item), "{note}");
+    }
+    let claimed = json!({"key":"one:AAA-1","state":"claimed","evidence":[],
+        "context":{"work_exists":{"commits":[],"lanes":[]}}});
+    assert!(!started(&decode_task(&claimed).unwrap()));
+    for fact in [
+        json!({"state":"in_review"}),
+        json!({"merged_on_default":true}),
+        json!({"epoch":3,"evidence":[{"kind":"commit","epoch":3,"verified":true}]}),
+        json!({"prs":[1]}),
+        json!({"context":{"work_exists":{"prs":[1]}}}),
+        json!({"context":{"work_exists":{"commits":["abc"]}}}),
+    ] {
+        let mut item = fact.clone();
+        item["key"] = json!("one:AAA-1");
+        assert!(started(&decode_task(&item).unwrap()), "{fact}");
+    }
+    // A failed check, an earlier claim or a row that does not say either is no work.
+    for row in [
+        json!({"kind":"commit","epoch":3,"verified":false}),
+        json!({"kind":"commit","epoch":2,"verified":true}),
+        json!({"kind":"commit","verified":true}),
+        json!({"kind":"commit","epoch":3}),
+    ] {
+        let item = json!({"key":"one:AAA-1","epoch":3,"evidence":[row]});
+        assert!(!started(&decode_task(&item).unwrap()), "{row}");
     }
 }

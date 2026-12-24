@@ -53,6 +53,12 @@ rule = "credential-shape"
 value_sha256 = "af896a5f354b5297fb7dde9efe8f2b1de11e2fc5315fe28ce1d7468c1953b7ab"
 why = "path of a system file, bound read-only into the build jail"
 
+[[scrub.allow_value]]
+path = "rust/plangraph-cli/tests/feeder_safety_support/mod.rs"
+rule = "credential-shape"
+value_sha256 = "d4e128d0573cb38bf59cadbba62198c207e92f30731ca455c8c4dd1fc1afe156"
+why = "name of the log file of a test stub, no value"
+
 # Vendored third-party code: minified JS trips entropy/IP/e-mail heuristics.
 [[scrub.allow]]
 path = "vendor/**"

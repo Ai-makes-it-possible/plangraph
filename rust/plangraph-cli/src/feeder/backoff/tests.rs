@@ -109,7 +109,7 @@ fn done(run_id: &str, key: &str, status: &str) -> Value {
 /// The settlements reconciliation sends for this inventory.
 fn settlements(state: &Path, runs: &[Value]) -> Vec<Value> {
     let settled = keeper(json!({"settled":true}));
-    reconcile(&settled, state, runs, None);
+    reconcile(&settled, state, runs, None, None);
     settled.1.take()
 }
 

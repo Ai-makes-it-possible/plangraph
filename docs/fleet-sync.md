@@ -89,7 +89,8 @@ name, alias, and SSH target. The Python `ps` collector finds the `plangraph`
 wrapper on `PATH`, in the user installation, or in the checkout release directory. It runs
 `pg-spawnd genconfig sources-or-empty --registry PATH` and validates the two
 route maps. It resolves the lifecycle publisher, then `pg-spawnd` on `PATH`,
-then the user installation and checkout release directories. The configured
+then the user installation and checkout release directories; the name a read-only listing gives,
+`/dev/null/read-only`, counts as no publisher. The configured
 remote query paths stay in use when the helper or registry is unavailable,
 the reply is rejected, or the command exceeds 30 seconds. An unavailable or
 rejected placement projection disables registry-derived overflow placement.

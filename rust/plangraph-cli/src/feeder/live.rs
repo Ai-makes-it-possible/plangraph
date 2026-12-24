@@ -2,21 +2,25 @@
 //! each start. The repository policy names that computer in `live_host`; its setting is
 //! `~/.config/plangraph/feeder-live.toml`, and a missing or unusable one is off.
 //! The kill switch `feeder.off` is read before both and wins over them.
+//!
+//! A tick decides once, on one set of readings, and starts what it decided. The spawner starts at
+//! most [`AGE_LIMIT`] after the first of those readings. A change in the world within that time is
+//! accepted: the Keeper reservation, the cap of one start per tick and the next tick bound it.
 
 use super::capacity::Cpu;
-use super::deadline::{deadlines, source_deadline, Deadlines};
-use super::start_record::{append, outstanding_tokens, records, starts_last_hour};
-use super::{
-    attempts, canonical_host, places, same_host, Env, HostFacts, Policy, Run, Task, Transport,
-};
+use super::runtime::Options;
+use super::start_record::{append, records, starts_last_hour};
+use super::{canonical_host, places, same_host, sources, Env, HostFacts, Policy, Run, Task};
 use pg_worker_core::host_launch::feeder_off;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::cell::{Cell, RefCell};
-use std::collections::BTreeSet;
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 const SETTING: &str = ".config/plangraph/feeder-live.toml";
+/// How long after the first reading of a tick the spawner may still be started.
+const AGE_LIMIT: Duration = Duration::from_secs(60);
 
 /// What a person allows on this computer.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -169,122 +173,56 @@ pub(super) fn report(
 /// The checks and the record around each real start of one tick.
 pub(super) struct Gate {
     pub(super) home: PathBuf,
-    /// The repository policy, read again for its `live_host`.
-    pub(super) policy: PathBuf,
     pub(super) state: PathBuf,
+    /// The tick's command: its repository policy, checkout, clock and first reading.
+    pub(super) options: Options,
     pub(super) setting: Setting,
-    pub(super) now: fn() -> i64,
     pub(super) computer: String,
     pub(super) estimate_tokens: u64,
     /// The free CPU, memory and disk read for this tick.
     pub(super) resources: Value,
     pub(super) env: Env,
-    /// The checkout whose spawner lists this computer's runs.
-    pub(super) repo: PathBuf,
-    /// Host aliases, to match the writer sessions of this computer.
-    pub(super) names: Policy,
-    /// Run ids of the writers holding a place: the tick's inventory and its own starts.
-    pub(super) listed: RefCell<BTreeSet<String>>,
-    /// Writers of this computer in that inventory, parked ones included, and those started since.
-    pub(super) writers: Cell<usize>,
-    /// Those of them that hold their place, which the policy cap counts.
-    pub(super) occupying: Cell<usize>,
-    /// The writer cap the tick was admitted under.
-    pub(super) cap: usize,
-    pub(super) token_budget: Option<u64>,
     /// The hold that stopped the last start right before the spawner process.
     pub(super) stopped: RefCell<Option<(String, bool)>>,
 }
 
+fn held(reason: impl Into<String>) -> (String, bool) {
+    (reason.into(), false)
+}
+
 impl Gate {
-    /// Why the writers of this computer, read now, leave no place for one more.
-    fn places_taken(&self) -> Option<(String, bool)> {
-        let listed = self.listed.borrow();
-        let Ok(now) = places::writers(
-            &listed,
-            &self.env,
-            &self.home,
-            &self.repo,
-            &self.computer,
-            &self.names,
-        ) else {
-            return Some(("writers_unreadable".into(), true));
-        };
-        let new = now.listed.iter().filter(|(id, _)| !listed.contains(*id));
-        let (new_all, new_occupying) = new.fold((0, 0), |(all, occupying), (_, parked)| {
-            (all + 1, occupying + usize::from(!parked))
-        });
-        let occupying_now = now.listed.values().filter(|parked| !**parked).count();
-        let all = (self.writers.get() + new_all).max(now.listed.len());
-        let occupying = (self.occupying.get() + new_occupying).max(occupying_now);
-        (all >= self.setting.writers || occupying >= self.cap)
-            .then(|| ("max_writers".into(), false))
-    }
-
-    /// Why the hour's tokens, read again now, leave no start. The record already holds the
-    /// estimate of the start being made, which does not count against itself.
-    fn tokens_spent(&self, keeper: &dyn Transport) -> Option<(String, bool)> {
-        let budget = self.token_budget?;
-        let now = (self.now)();
-        let fleet = attempts::read(
-            keeper,
-            &self.computer,
-            &self.names,
-            now,
-            source_deadline(),
-            true,
-        );
-        let fleet = match fleet {
-            Ok(fleet) => fleet,
-            Err(error) => return Some((error, true)),
-        };
-        if let Some(reason) = fleet.total_unknown.or(fleet.error) {
-            return Some((format!("token_total_unknown: {reason}"), true));
-        }
-        let Some(rows) = records(&self.state) else {
-            return Some(("start_record_unreadable".into(), true));
-        };
-        let used = outstanding_tokens(&rows, now, &fleet.reported_runs)
-            .saturating_sub(self.estimate_tokens)
-            .saturating_add(fleet.tokens_last_hour);
-        (used >= budget).then(|| (format!("token_budget:{used}/{budget}"), false))
-    }
-
     /// The switch, the live host and the setting, as they are now.
     fn switched_off(&self) -> Option<(String, bool)> {
         if feeder_off(&self.home) {
-            return Some(("kill_switch".into(), false));
+            return Some(held("kill_switch"));
         }
-        if let Err(held) = this_computer(&self.policy, &self.home, Some(&self.computer)) {
-            return Some((held, false));
+        if let Err(reason) = self.policy() {
+            return Some(reason);
         }
         match Setting::read(&self.home) {
             Ok(current) if current == self.setting => None,
-            Ok(_) => Some(("setting_changed".into(), false)),
-            Err(reason) => Some((reason.into(), false)),
+            Ok(_) => Some(held("setting_changed")),
+            Err(reason) => Some(held(reason)),
+        }
+    }
+
+    /// The repository policy of now, while it still names this computer.
+    fn policy(&self) -> Result<Policy, (String, bool)> {
+        let name = sources::host_override(&self.env);
+        match this_computer(&self.options.policy, &self.home, name) {
+            Ok((computer, policy)) if computer == self.computer => Ok(policy),
+            Ok(_) => Err(held("computer_changed")),
+            Err(reason) => Err(held(reason)),
         }
     }
 
     /// Why a claimed start may no longer happen, read right before the spawner process runs: a
-    /// hold, a writer place or a token total that was taken since the tick began. The cause stays
-    /// in `stopped`.
-    pub(super) fn stop_before_spawn(&self, keeper: &dyn Transport) -> Option<String> {
-        // Every read ends with the launch window, so the claims can still be given back.
-        let _bounded = deadlines().map(|d| {
-            Deadlines {
-                hard: d.launch,
-                ..d
-            }
-            .install()
-        });
-        let lock = places::admission_lock(&self.env, &self.home);
-        let full = match &lock {
-            Some(_) => self.places_taken(),
-            None => Some(("writer_admission_busy".into(), false)),
-        };
-        let spent = self.tokens_spent(keeper);
-        // The switches are read last: the listings above can take seconds.
-        let cause = self.switched_off().or(full).or(spent);
+    /// stop switch set meanwhile, or readings older than [`AGE_LIMIT`]. The cause stays in
+    /// `stopped`.
+    pub(super) fn stop_before_spawn(&self) -> Option<String> {
+        let too_old =
+            || (self.options.read_at.elapsed() >= AGE_LIMIT).then(|| held("facts_too_old"));
+        let cause = self.switched_off().or_else(too_old);
         let reason = cause.as_ref().map(|(reason, _)| reason.clone());
         self.stopped.replace(cause);
         reason
@@ -301,7 +239,7 @@ impl Gate {
         let Some(rows) = records(&self.state) else {
             return Some(("start_record_unreadable".into(), true));
         };
-        let used_up = self.setting.used_up(&rows, (self.now)());
+        let used_up = self.setting.used_up(&rows, (self.options.clock)());
         used_up.map(|reason| (reason, false))
     }
 
@@ -318,7 +256,7 @@ impl Gate {
             "ready item"
         };
         let mut row = self.resources.clone();
-        row["at"] = json!((self.now)());
+        row["at"] = json!((self.options.clock)());
         row["event"] = json!("start");
         row["computer"] = json!(self.computer);
         row["items"] = json!(items.iter().map(|item| &item.key).collect::<Vec<_>>());
@@ -331,9 +269,14 @@ impl Gate {
 
     /// Take back the start with this status file: the spawner never ran for it.
     pub(super) fn record_withdrawn(&self, status: &str) {
-        let row = json!({"at":(self.now)(),"event":"withdrawn","status_path":status});
+        let row = json!({"at":(self.options.clock)(),"event":"withdrawn","status_path":status});
         if let Err(error) = append(&self.state, row) {
             eprintln!("cannot take back the feeder start: {error}");
+            // The start stays counted against the hour: this is a fault, not an ordinary hold.
+            if let Some((reason, fault)) = self.stopped.borrow_mut().as_mut() {
+                reason.push_str(&format!("; start not taken back: {error}"));
+                *fault = true;
+            }
         }
     }
 
@@ -344,13 +287,9 @@ impl Gate {
         status: &str,
         answer: Result<&Value, &str>,
     ) -> Option<String> {
-        let mut row = json!({"at":(self.now)(),"event":"result","status_path":status});
+        let mut row = json!({"at":(self.options.clock)(),"event":"result","status_path":status});
         match answer {
             Ok(run) => {
-                self.writers.set(self.writers.get().saturating_add(1));
-                self.occupying.set(self.occupying.get().saturating_add(1));
-                let id = run["run_id"].as_str().map(str::to_owned);
-                self.listed.borrow_mut().extend(id);
                 row["run_id"] = run["run_id"].clone();
                 row["status"] = run["status"].clone();
             }

@@ -93,6 +93,11 @@ done
 exit 1
 "#,
     );
+    // The tick lists the runs before it asks the Keeper.
+    write_private_executable(
+        dir.path().join("python3"),
+        "#!/bin/sh\nprintf '{\"runs\":[]}'\n",
+    );
     let env = Env::from([
         ("PG_URL".into(), "http://fixture.invalid".into()),
         ("PG_TOKEN_FILE".into(), token.to_string_lossy().into_owned()),

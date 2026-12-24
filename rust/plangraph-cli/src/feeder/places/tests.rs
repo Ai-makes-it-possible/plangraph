@@ -1,63 +1,37 @@
-//! The reads before a start end with the launch window, so the claims can still be given back.
+//! Which records of writers on this computer are read as unreadable.
 
-use super::super::deadline::Deadlines;
-use super::super::{live, Env, Policy, Transport};
-use pg_worker_core::executable_test_support::write_private_executable;
-use serde_json::{json, Value};
-use std::time::{Duration, Instant};
+use super::super::{places, Env};
 
-struct Silent;
-
-impl Transport for Silent {
-    fn call(&self, _: &str, _: Option<Value>) -> Result<Value, String> {
-        Err("not asked".into())
-    }
-}
-
-/// A listing that stalls near the launch cutoff is given up at that cutoff.
+/// Valid JSON without a field its reader needs is as unreadable as a torn file.
 #[test]
-fn a_stalled_listing_ends_with_the_launch_window() {
-    let home = tempfile::tempdir().unwrap();
-    let at = |name: &str| home.path().join(name);
-    std::fs::create_dir_all(at(".config/plangraph")).unwrap();
-    std::fs::write(
-        at(".config/plangraph/feeder-live.toml"),
-        "live = true\ndecision = \"D-1\"\nstarts_per_hour = 1\nwriters = 1\nprojects = []\n",
-    )
-    .unwrap();
-    std::fs::write(at("policy.toml"), "live_host = \"fixture\"\n").unwrap();
-    write_private_executable(at("stall"), "#!/bin/sh\nexec /bin/sleep 12\n");
-    let gate = live::Gate {
-        home: home.path().into(),
-        policy: at("policy.toml"),
-        state: at("state"),
-        setting: live::Setting::read(home.path()).unwrap(),
-        now: || 0,
-        computer: "fixture".into(),
-        estimate_tokens: 0,
-        resources: json!({}),
-        env: Env::from([("PLANGRAPH_PYTHON".into(), at("stall").display().to_string())]),
-        repo: home.path().into(),
-        names: Policy::default(),
-        listed: Default::default(),
-        writers: Default::default(),
-        occupying: Default::default(),
-        cap: 1,
-        token_budget: None,
-        stopped: Default::default(),
-    };
-    let now = Instant::now();
-    let _installed = Deadlines {
-        work: now,
-        launch: now + Duration::from_secs(2),
-        hard: now + Duration::from_secs(60),
+fn a_record_without_a_needed_field_is_unreadable() {
+    let run = ".local/state/plangraph/runs/run-a/record.json";
+    let session = ".local/state/routing/launch/sessions/hand.json";
+    for (path, record, unreadable) in [
+        (run, r#"{"run_id":"run-a","status":"running"}"#, false),
+        (run, r#"{"status":"running"}"#, true),
+        (run, r#"{"run_id":"run-a"}"#, true),
+        (run, "[]", true),
+        (
+            session,
+            r#"{"name":"writer","session_name":"hand","host":"a"}"#,
+            false,
+        ),
+        (session, r#"{"name":"router"}"#, false),
+        (session, r#"{"name":"writer","session_name":"hand"}"#, true),
+        (session, r#"{"name":"writer","host":"a"}"#, true),
+        (session, r#"{"session_name":"hand","host":"a"}"#, true),
+        (
+            session,
+            r#"{"role":"writer","session_name":"hand","host":"a"}"#,
+            true,
+        ),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let file = home.path().join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, record).unwrap();
+        let said = places::records_unreadable(&Env::new(), home.path());
+        assert_eq!(said, unreadable, "{record}");
     }
-    .install();
-    let reason = gate.stop_before_spawn(&Silent);
-    assert_eq!(reason.as_deref(), Some("writers_unreadable"));
-    assert!(
-        now.elapsed() < Duration::from_secs(8),
-        "{:?}",
-        now.elapsed()
-    );
 }

@@ -3,7 +3,7 @@
 
 use super::adapters::{output_within, spawner_listing};
 use super::{lanes, same_host, sources, Env, Policy};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
@@ -44,19 +44,47 @@ pub(super) fn admission_lock(
     pg_worker_core::lockfile::lock_private(&state.join(ADMISSION_LOCK), Duration::ZERO).ok()
 }
 
-/// Whether `path` holds something other than one whole JSON value. A file that is gone does not.
-fn torn(path: &Path) -> bool {
+fn text(row: &Value, name: &str) -> bool {
+    row[name].as_str().is_some_and(|value| !value.is_empty())
+}
+
+/// Without its id the spawner's listing leaves a run out; without its state it says nothing.
+fn whole_run(row: &Value) -> bool {
+    text(row, "run_id") && text(row, "status")
+}
+
+/// The lane reader leaves out a writer session without its name or its host.
+fn whole_session(row: &Value) -> bool {
+    match row["name"].as_str().or_else(|| row["role"].as_str()) {
+        Some("writer") => ["name", "session_name", "host"]
+            .iter()
+            .all(|name| text(row, name)),
+        Some(role) => !role.is_empty(),
+        None => false,
+    }
+}
+
+/// Whether `path` holds something other than one JSON record with the fields its readers need.
+/// A file that is gone does not.
+fn torn(path: &Path, whole: fn(&Value) -> bool) -> bool {
     match std::fs::read(path) {
-        Ok(bytes) => serde_json::from_slice::<Value>(&bytes).is_err(),
+        Ok(bytes) => !serde_json::from_slice::<Value>(&bytes).is_ok_and(|row| whole(&row)),
         Err(error) => error.kind() != ErrorKind::NotFound,
     }
 }
 
 /// Whether any of the files `pick` names in `dir` cannot be read; an unreadable `dir` counts.
-fn any_torn(dir: &Path, pick: impl Fn(PathBuf) -> Option<PathBuf>) -> bool {
+fn any_torn(
+    dir: &Path,
+    whole: fn(&Value) -> bool,
+    pick: impl Fn(PathBuf) -> Option<PathBuf>,
+) -> bool {
     match std::fs::read_dir(dir) {
-        Ok(mut entries) => entries
-            .any(|entry| entry.map_or(true, |entry| pick(entry.path()).is_some_and(|p| torn(&p)))),
+        Ok(mut entries) => entries.any(|entry| {
+            entry.map_or(true, |entry| {
+                pick(entry.path()).is_some_and(|path| torn(&path, whole))
+            })
+        }),
         Err(error) => error.kind() != ErrorKind::NotFound,
     }
 }
@@ -65,69 +93,79 @@ fn any_torn(dir: &Path, pick: impl Fn(PathBuf) -> Option<PathBuf>) -> bool {
 /// spawner's listing and the lane reader leave such a record out without saying so.
 pub(super) fn records_unreadable(env: &Env, home: &Path) -> bool {
     let runs = spawner_state(env, home).join("runs");
-    any_torn(&runs, |run| run.is_dir().then(|| run.join("record.json")))
-        || any_torn(&lanes::sessions_dir(home, env), |path| {
-            path.extension()
-                .is_some_and(|extension| extension == "json")
-                .then_some(path)
-        })
+    let record = |run: PathBuf| run.is_dir().then(|| run.join("record.json"));
+    let session = |path: PathBuf| {
+        path.extension()
+            .is_some_and(|extension| extension == "json")
+            .then_some(path)
+    };
+    any_torn(&runs, whole_run, record)
+        || any_torn(&lanes::sessions_dir(home, env), whole_session, session)
 }
 
-/// Writers of one computer at one moment, as ids and whether each gave its place back.
-pub(super) struct Writers {
-    pub(super) listed: BTreeMap<String, bool>,
-}
-
-/// Read the writers of `computer` now: the launcher's sessions, then the spawner's records,
-/// which hold a launch before its session is published. The sessions of `counted` writers are
-/// not read again.
+/// Read every writer of `computer` now: the launcher's sessions, then the spawner's records,
+/// which hold a launch before its session is published. A writer that gave its place back is
+/// listed with that mark. The rows are those of a run listing, each with its host.
 pub(super) fn writers(
-    counted: &BTreeSet<String>,
     env: &Env,
     home: &Path,
     repo: &Path,
-    computer: &str,
-    names: &Policy,
-) -> Result<Writers, String> {
-    let here = |host: &str| same_host(host, computer, names);
+    (computer, names): (&str, &Policy),
+    read_only: bool,
+) -> Result<Vec<Value>, String> {
     let roster_failed = Cell::new(false);
     let roster = || {
         let rows = lanes::claude_roster(env).ok().flatten();
         roster_failed.set(rows.is_none());
         rows
     };
+    let sessions = lanes::sessions_dir(home, env);
     let lanes = lanes::live_lane_runs(&lanes::Evidence {
-        sessions: &lanes::sessions_dir(home, env),
+        sessions: &sessions,
         jobs: &lanes::jobs_dir(home, env),
         now: std::time::SystemTime::now(),
-        listed: counted,
+        listed: &BTreeSet::new(),
         roster: &roster,
         pid_alive: &lanes::pid_alive,
         state_fresh: lanes::STATE_FRESH,
     });
     let mut listing = spawner_listing(env, repo);
     listing.arg("--local");
-    let runs = sources::read_runs(&output_within(listing, LISTING_CAP)?)?;
+    let _read_only = match read_only {
+        true => super::read_only_ssh::apply(&mut listing, env)?,
+        false => None,
+    };
+    let mut listing = output_within(listing, LISTING_CAP)?;
+    lanes::mark_lane_cards(&mut listing, &lanes::lane_cards(&sessions));
+    let runs = sources::read_runs(&listing)?;
     if roster_failed.get() || records_unreadable(env, home) {
         return Err("writer records unreadable".into());
     }
     if runs.iter().any(|run| run.status == "unknown") {
         return Err("the spawner does not know the state of every run".into());
     }
-    let mut listed: BTreeMap<String, bool> = lanes
-        .iter()
-        .filter(|row| row["host"].as_str().is_some_and(here))
-        .filter_map(|row| row["run_id"].as_str().map(|id| (id.to_owned(), false)))
-        .collect();
+    let rows = listing["runs"].as_array().ok_or("ps missing runs")?;
+    if !rows.iter().all(whole_run) {
+        return Err("the spawner lists a run without its id or state".into());
+    }
     // The spawner's row decides for a run it lists: an ended one's open session holds no place.
-    listed.retain(|id, _| runs.iter().all(|run| run.run_id != *id));
-    listed.extend(
-        runs.into_iter()
-            .filter(|run| run.writer())
-            .filter(|run| run.host.is_empty() || here(&run.host))
-            .map(|run| (run.run_id, run.writer_place_released)),
-    );
-    Ok(Writers { listed })
+    let listed: BTreeSet<&str> = runs.iter().map(|run| run.run_id.as_str()).collect();
+    let mut here: BTreeMap<String, Value> = lanes
+        .into_iter()
+        .filter_map(|row| Some((row["run_id"].as_str()?.to_owned(), row)))
+        .filter(|(id, _)| !listed.contains(id.as_str()))
+        .collect();
+    for (row, run) in rows.iter().zip(&runs).filter(|(_, run)| run.writer()) {
+        let mut row = row.clone();
+        if run.host.is_empty() {
+            row["host"] = json!(computer);
+        }
+        here.insert(run.run_id.clone(), row);
+    }
+    Ok(here
+        .into_values()
+        .filter(|row| same_host(row["host"].as_str().unwrap_or_default(), computer, names))
+        .collect())
 }
 
 #[cfg(all(test, unix))]

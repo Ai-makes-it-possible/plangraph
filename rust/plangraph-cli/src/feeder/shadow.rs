@@ -50,7 +50,7 @@ pub(crate) enum Outcome {
 
 /// Give scheduled failures stable codes independent of adapter error details.
 fn classification(decision: &Value, reason: &str) -> (Outcome, String) {
-    let failed = decision["error"] == true || decision["partial_error"].is_string();
+    let failed = decision["error"] == true;
     let (class, code) = if failed {
         (
             Outcome::Unavailable,

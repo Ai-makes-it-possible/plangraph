@@ -25,6 +25,7 @@ mod places;
 pub(crate) mod pool;
 pub(crate) mod quota;
 mod quota_publish;
+mod read_only_ssh;
 mod receipts;
 mod run;
 mod runtime;
@@ -50,6 +51,8 @@ pub use host_names::{
 pub use launch::Launch;
 use pg_worker_core::usage_evidence;
 pub use quota::run_status as quota_status;
+#[cfg(unix)]
+pub use read_only_ssh::run_as_ssh;
 pub use run::Run;
 pub use runtime::{run, run_mechanical_tick};
 pub use selection::{decode_task, pick, pick_batch, prepare_ready, validate_ready};
@@ -119,9 +122,9 @@ pub struct Policy {
     /// Set by a dry tick of a computer that may start: starts of the last hour and their limit.
     #[serde(skip)]
     pub dry_starts: Option<(usize, usize)>,
-    /// Set by a tick that takes started items only, for the cards it writes.
+    /// Set by a tick of a computer that may start: it starts one batch and no more.
     #[serde(skip)]
-    pub only_started_items: bool,
+    pub one_start: bool,
 }
 impl Default for Policy {
     fn default() -> Self {
@@ -153,7 +156,7 @@ impl Default for Policy {
             token_budget_per_hour: None,
             live_host: None,
             dry_starts: None,
-            only_started_items: false,
+            one_start: false,
         }
     }
 }
@@ -397,7 +400,7 @@ pub(crate) fn settle_unstarted(
     if killed {
         backoff::dispatch(&keeper, state, claims, "status", None, &mut false).unwrap_err();
         before_settling();
-        backoff::reconcile(&keeper, state, &[], None);
+        backoff::reconcile(&keeper, state, &[], None, None);
     } else {
         let launch = std::time::Instant::now() + std::time::Duration::from_secs(2);
         let hard = launch + std::time::Duration::from_secs(60);
