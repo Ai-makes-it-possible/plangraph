@@ -154,6 +154,9 @@ fn repository_runner_accepts_each_approved_label() {
     for (label, approved) in [
         ("plangraph-linux-dell", true),
         ("plangraph-linux-ws", true),
+        ("plangraph-linux-ws-2", true),
+        ("plangraph-linux-ws-3", true),
+        ("plangraph-linux-ws-4", false),
         ("plangraph-linux-tower", true),
         ("plangraph-linux-unknown", false),
     ] {
