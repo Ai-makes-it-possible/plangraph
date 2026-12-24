@@ -1,1 +1,1 @@
-- Specifications for named proofs at merge, lifting owner marks by the owner's answer, replies that put a question off, item grouping, the check of cited decisions, and the rule file cleanup. No deploy needed.
+- Specifications for named proofs at merge, replies that put a question off, item grouping, the check of cited decisions, and the rule file cleanup. No deploy needed.
