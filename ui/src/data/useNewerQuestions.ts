@@ -18,11 +18,19 @@ function load(): Map<string, Raw> {
   )
 }
 
+/** The login the stored questions were learned for; kept only while there are some. */
+const BY = "plangraph-ui.learned-by"
+
+export const learnedBy = () => readStored(BY)
+
 /** What was learned for one login is not kept for another. */
-export const forgetQuestions = () => storedKeys(PREFIX).forEach(dropStored)
+export function forgetQuestions() {
+  storedKeys(PREFIX).forEach(dropStored)
+  dropStored(BY)
+}
 
 /** Questions that the service has shown to be newer than the plan file, each until the file holds the same text. */
-export function useNewerQuestions(items: Item[], person: number) {
+export function useNewerQuestions(items: Item[], person: number, login: string | null) {
   const [newer, setNewer] = useState(load)
   // Another `person` starts from what storage still holds.
   useEffect(() => setNewer(load()), [person])
@@ -39,9 +47,13 @@ export function useNewerQuestions(items: Item[], person: number) {
     () => (newer.size ? items.map((item) => (newer.has(item.key) ? withQuestion(item, newer.get(item.key)!) : item)) : items),
     [items, newer],
   )
-  const learn = useCallback((key: string, question: Raw) => {
-    writeStored(PREFIX + key, JSON.stringify(question))
-    setNewer((old) => new Map(old).set(key, question))
-  }, [])
+  const learn = useCallback(
+    (key: string, question: Raw) => {
+      writeStored(PREFIX + key, JSON.stringify(question))
+      if (login) writeStored(BY, login)
+      setNewer((old) => new Map(old).set(key, question))
+    },
+    [login],
+  )
   return { items: asked, learn }
 }

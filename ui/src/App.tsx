@@ -86,7 +86,7 @@ export function App() {
   const owner = useOwner()
   const data = useData(owner.person)
   const published = data.plan?.ok ? data.plan.data : null
-  const { items, learn } = useNewerQuestions(published?.items ?? NO_ITEMS, owner.person)
+  const { items, learn } = useNewerQuestions(published?.items ?? NO_ITEMS, owner.person, owner.viewer.login)
   // A question that the service has shown to be newer replaces its item here, before anything reads it.
   const plan = useMemo(() => published && { ...published, items }, [published, items])
   const groups = useMemo(() => (data.groups?.ok ? data.groups.data : noGroups()), [data.groups])

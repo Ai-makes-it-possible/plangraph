@@ -269,9 +269,9 @@ export class Stub {
       return reply(say("bad_request"))
     }
     if (this.shut !== null) return reply([this.shut, REPLIES.not_allowed!.body])
-    // By the rule of the service: a write is made for one login and is taken for no other.
-    if (post.login === undefined) this.wrong.push(`${path} names no login`)
-    if (post.login !== this.login) return reply(say("not_allowed"))
+    // As the service: a write made for one login is taken for no other. A write that names none passes
+    // here, since a test sends one by hand; `viewer.test.ts` holds that the page names it on each.
+    if (post.login !== undefined && post.login !== this.login) return reply(say("not_allowed"))
     // The service admits a request by the login it arrives with, however long the reply takes.
     const admitted = this.canWrite || (path === "profile" && this.reader) ? this.login : null
     await this.gate
