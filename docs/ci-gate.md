@@ -119,8 +119,11 @@ not change the base's coverage rules. A missing comparison base forces full
 selection and withholds the queue verdict.
 The queue's affected pytest run has no local file limit. The independent tree
 guards still run when the affected plan contains no general Python test files.
-When the queue selects Postgres, its shards run the complete Postgres test
-partition because Python tests can call Rust programs indirectly. The Rust
+The queue runs the Postgres suite for every code path outside `ui/`, and its shards run
+the complete Postgres test partition, because Python tests can call Rust programs
+indirectly. A page that Rust tests read, a file in `docs-map.d/` and a declaration in
+`capabilities.d/` select the whole Rust workspace instead of every suite; a page also
+selects the Postgres suite, because some of its tests read pages. The Rust
 workflow replay checks that the host-install test stays in this partition,
 so the host-install test is registered as a Rust input.
 

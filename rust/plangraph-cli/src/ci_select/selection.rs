@@ -205,6 +205,13 @@ pub(super) fn pr_suites(paths: Option<&[String]>, selected: [bool; 8]) -> [bool;
     selected
 }
 
+/// Text that only the Rust tests read beside its own checks: a capability declaration, a mapping of
+/// changed files to documents, a registered page. A page can also be read by a database test.
+fn rust_text(path: &str) -> bool {
+    (path.starts_with("capabilities.d/") && path.ends_with(".toml"))
+        || (is_docs(path) && rust_input(path) && !is_ci_dependency(path))
+}
+
 /// A queue comparison may narrow coverage only for known, suite-specific inputs.
 fn queue_shared(path: &str) -> bool {
     is_ci_dependency(path)
@@ -229,11 +236,21 @@ pub(super) fn queue(root: &Path, base: &str, head: &str) -> ([bool; 8], Vec<Stri
 /// Validate the comparison and compute the affected package closure from the checkout.
 fn narrowed_queue(root: &Path, base: &str, head: &str) -> Option<([bool; 8], Vec<String>)> {
     let paths = committed_paths(root, "merge_group", base, head).ok()?;
-    let selected = select(&paths);
-    if selected[7] || paths.iter().any(|path| queue_shared(path)) {
+    let (texts, paths): (Vec<_>, Vec<_>) = paths.into_iter().partition(|path| rust_text(path));
+    if texts.is_empty() && paths.is_empty() {
         return None;
     }
-    let mut selected = pr_suites(Some(&paths), selected);
+    let mut selected = [false; 8];
+    if !paths.is_empty() {
+        let reached = select(&paths);
+        if reached[7] || paths.iter().any(|path| queue_shared(path)) {
+            return None;
+        }
+        selected = pr_suites(Some(&paths), reached);
+        // The database tests start Rust programs and import the Python sources, so any code path
+        // runs them. Only a pull request leaves them to the queue.
+        selected[1] |= reached[1];
+    }
     // Code and non-spec text still need the queue's independent tree-guard receipt.
     selected[0] = true;
     let mut packages = Vec::new();
@@ -266,6 +283,15 @@ fn narrowed_queue(root: &Path, base: &str, head: &str) -> Option<([bool; 8], Vec
             return None;
         }
         selected[2] |= !packages.is_empty();
+    }
+    if !texts.is_empty() {
+        // Which crate reads the text is not recorded: an empty scope is the whole workspace.
+        selected[2] = true;
+        packages.clear();
+        selected[1] |= texts.iter().any(|path| {
+            !path.starts_with("capabilities.d/")
+                && !pg_worker_core::writer_docs_map::is_policy_path(path)
+        });
     }
     Some((selected, packages))
 }

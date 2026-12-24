@@ -85,6 +85,8 @@ fn ci_select_selection_golden() {
                 | "tests/_split_ci_environment.py"
                 | "tests/merge_batch_env.py"
                 | "tests/test_spawner_overflow.py"
+                // The replay of the queue's database partition names this file.
+                | "tests/test_host_online_install.py"
                 | "tests/test_fleet_snapshot.py"
                 | "tests/fixtures/go_row_prefixes.json"
                 | "tools/sync-openhands-profiles.py"

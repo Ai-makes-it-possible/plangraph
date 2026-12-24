@@ -125,6 +125,87 @@ fn ci_select_queue_pins_the_range_and_the_required_package_closure() {
     assert_eq!(choose(&head, &sha("HEAD"))["full"], "true");
 }
 
+/// A code path runs the database suite; a text that Rust tests read runs the whole Rust workspace and
+/// no other suite for itself; a shared input still runs everything.
+#[test]
+fn ci_select_queue_runs_the_database_suite_for_code_and_the_workspace_for_registered_text() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    super::git(root, &["init", "-q"]);
+    write(
+        root,
+        "rust/Cargo.toml",
+        "[workspace]\nmembers = ['owner']\n",
+    );
+    write(root, "rust/owner/Cargo.toml", "[package]\nname = 'owner'\n");
+    let commit = |paths: &[&str]| {
+        for path in paths {
+            write(root, path, paths[0]);
+        }
+        super::git(root, &["add", "."]);
+        super::git(root, &["commit", "-qm", "change"]);
+        let out = super::git_command(root)
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    let mut base = commit(&["README.md"]);
+    for (paths, postgres, rust, packages, full) in [
+        (&["rust/owner/src/lib.rs"][..], true, true, "owner", false),
+        (&["src/plangraph/keeper/store.py"], true, false, "", false),
+        (&["docs/ci-gate.md"], true, true, "", false),
+        (&["docs-map.d/one.map"], false, true, "", false),
+        (&["capabilities.d/ITEM.toml"], false, true, "", false),
+        (
+            &["docs/ci-gate.md", "rust/owner/src/lib.rs"],
+            true,
+            true,
+            "",
+            false,
+        ),
+        (&["docs/a-page-no-test-reads.md"], false, false, "", false),
+        (
+            &["docs/contract/keeper-contract-v1-routes.md"],
+            true,
+            true,
+            "",
+            false,
+        ),
+        (
+            &["docs/ci-gate.md", ".github/workflows/tests.yml"],
+            true,
+            true,
+            "",
+            true,
+        ),
+        (
+            &["capabilities.d/ITEM.toml", "unknown.file"],
+            true,
+            true,
+            "",
+            true,
+        ),
+    ] {
+        let head = commit(paths);
+        let outputs = select(
+            root,
+            &["--event", "merge_group", "--base", &base, "--head", &head],
+        );
+        assert_eq!(
+            outputs["pytest-postgres"],
+            postgres.to_string(),
+            "{paths:?}"
+        );
+        assert_eq!(outputs["rust"], rust.to_string(), "{paths:?}");
+        assert_eq!(outputs["full"], full.to_string(), "{paths:?}");
+        assert_eq!(outputs["browser"], full.to_string(), "{paths:?}");
+        let scope = outputs.get("rust-packages").map_or("", String::as_str);
+        assert_eq!(scope, packages, "{paths:?}");
+        base = head;
+    }
+}
+
 /// Only a matching completed full attempt can suppress the six-hour baseline.
 #[test]
 fn ci_select_schedule_requires_full_attempt_evidence_for_this_head() {
