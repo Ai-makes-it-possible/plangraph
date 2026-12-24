@@ -203,6 +203,7 @@ is logged and the service continues with filesystem hygiene. A process that ends
 while its `/proc` files are read is left out; a living process that cannot be
 read stays an error. The same holds for a process that ends between the read of
 its `stat` file and of its owner.
+An owner lookup that is refused (EACCES) keeps the process listed, ineligible for cleanup.
 The age is 0 when the start tick lies after the sampled uptime, which is rounded down to a tick.
 
 An ended local run requires a terminal record, departed writer identities and

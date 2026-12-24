@@ -55,6 +55,9 @@ pub(super) struct Told {
 }
 
 const REMIND_SECONDS: i64 = 86_400;
+/// How long healthy samples leave a finding open whose line has no receipt.
+const HELD_SECONDS: i64 = 86_400;
+const RECOVERED: &str = "recovered: ";
 
 impl Told {
     /// Whether this receipt is newer than `kept`: a later line, or the full one of the same
@@ -133,11 +136,11 @@ pub(super) struct Finding {
     /// Kept in the finding's own record, so that it cannot outlast or fall behind the finding.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) told: Option<Told>,
-    /// An urgent line went out that no run has recorded as handed over.
+    /// A sending run took up an urgent line that no run has recorded as handed over.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(super) owed: bool,
-    /// What `told` becomes once the line of this pass has been handed over.
-    #[serde(skip)]
+    /// What `told` becomes once the line of the last pass has been handed over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) unsent: Option<Told>,
 }
 
@@ -187,8 +190,8 @@ impl Finding {
     }
 
     /// Whether this pass sends an urgent line: new urgency, a reopening, or a due reminder.
-    /// `opened` says that the finding is new or reopened. A line stays due until it has been
-    /// handed over: this only notes in `owed` and `unsent` what to record then.
+    /// `opened` says that the finding is new or reopened. A reminder stays due until its line
+    /// has been handed over: this only notes in `unsent` what to record then.
     pub(super) fn pushes(
         &mut self,
         previous: Severity,
@@ -205,15 +208,31 @@ impl Finding {
             && self.told.is_none_or(|told| {
                 now.saturating_sub(told.at) >= REMIND_SECONDS || told.partial && !partial
             });
-        let owed = self.owed && self.ack.is_none();
-        let again = opened || previous != Severity::Urgent || due || owed;
+        let again = opened || previous != Severity::Urgent || due || self.still_due();
         let push = self.severity == Severity::Urgent && again;
-        self.owed |= push;
         self.unsent = (push && remind.is_some()).then(|| Told {
             at: now,
             partial: partial && self.told.is_none_or(|told| told.partial),
         });
         push
+    }
+
+    /// Whether a line of this finding still waits for its receipt.
+    pub(super) fn still_due(&self) -> bool {
+        self.owed && self.ack.is_none()
+    }
+
+    /// Whether the end of the condition may not close the finding yet: its line is still due.
+    pub(super) fn awaits_receipt(&self, now: i64) -> bool {
+        let gone = now.saturating_sub(self.last_seen.timestamp());
+        self.still_due() && gone < HELD_SECONDS
+    }
+
+    /// Say in the line still to be sent that the condition is gone.
+    pub(super) fn say_recovered(&mut self) {
+        if !self.summary.starts_with(RECOVERED) {
+            self.summary = format!("{RECOVERED}{}", self.summary);
+        }
     }
 
     pub(super) fn is_open(&self) -> bool {

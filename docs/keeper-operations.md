@@ -567,8 +567,9 @@ takes the lock briefly to record the alert observation.
 `pg-merge-close` and `pg-reconcile-merged` skip a scheduled pass when the Keeper
 says that a refresh or another close pass is running: `scan: "running"`, the
 scoped reason `merge close pass already running` or HTTP 409
-`merge_index_running`. The pass is retried once after 30 seconds
-(`PG_MERGE_CLOSE_BUSY_WAIT_SECS`) if its 400 s budget has room, then exits 0 with a `skip:` line and counts in
+`merge_index_running`. A refresh still running at the end of the preflight wait is counted at once.
+A refused request is retried once after 30 seconds (`PG_MERGE_CLOSE_BUSY_WAIT_SECS`) if the 400 s
+budget has room. A skipped pass exits 0 with a `skip:` line and counts in
 `skipped-passes` in the unit's state directory. The third skip in a row exits 1;
 a completed pass starts the count over. Both commands measure that room from the
 start of their own pass. A timed-out proposal request of

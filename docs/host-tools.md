@@ -571,7 +571,7 @@ covers schedules, collection, acknowledgements and the failed-unit baseline.
 The same guide describes `units.service-failed` (one line per failed manifest
 unit) and `keeper.waiting`, which replaced the Python oversight-check unit.
 A failed unit of the manifest is named also when its file is gone, and a forced
-`oversight run --check host.load` neither files nor clears the overflow finding.
+`oversight run --check host.load` neither files nor clears the overflow finding and takes up no line to send.
 On workers, `plangraph oversight run --check feeder.notice` reads persisted feeder
 counters and warns when a current host and notice kind spans 24 hours. See the
 [feeder state and recovery rules](writer-feeder.md#scheduled-shadow-decisions).

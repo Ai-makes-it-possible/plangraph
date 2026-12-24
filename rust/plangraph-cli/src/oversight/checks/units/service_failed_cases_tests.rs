@@ -54,6 +54,23 @@ fn a_failed_unit_whose_file_is_gone_is_named() {
     );
 }
 
+/// A dump service that ended with exit 2 is named with systemd's result and that number.
+#[test]
+fn a_unit_that_ended_with_an_exit_code_is_named() {
+    let mut probe = host(
+        "pg-keeper-backup.service loaded failed failed Keeper dump\n",
+        "",
+    );
+    probe.commands.insert(
+        "systemctl --user show pg-keeper-backup.service --property=Result --property=ExecMainCode --property=ExecMainStatus".into(),
+        (0, "Result=exit-code\nExecMainCode=1\nExecMainStatus=2\n".into()),
+    );
+    assert_eq!(
+        alarms(&probe, "keeper", Path::new("/fixture")),
+        ["pg-keeper-backup.service failed: result exit-code, exit status 2"]
+    );
+}
+
 /// An owner who holds the merge close stops its timer; its service did not fail.
 #[test]
 fn a_service_whose_timer_the_owner_holds_is_not_named() {

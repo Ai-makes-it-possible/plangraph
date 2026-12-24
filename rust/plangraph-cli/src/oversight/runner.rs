@@ -256,7 +256,7 @@ pub(super) fn run_checks(
             prior.last_run = Some(now);
             checkpoints.push((path, prior));
         }
-        // The diagnostic neither files nor clears the overflow finding.
+        // The diagnostic files no overflow finding and takes up no line to send.
         if forced == Some(checks::HOST_LOAD_ID) {
             return Ok(checkpoints);
         }
@@ -269,7 +269,7 @@ pub(super) fn run_checks(
         } else {
             Vec::new()
         };
-        inbox.observe(
+        let flood = inbox.observe(
             &Reading {
                 host: &runtime.host,
                 check: "oversight.flood",
@@ -282,6 +282,11 @@ pub(super) fn run_checks(
             },
             dropped,
         );
+        report.urgent.extend(flood.urgent);
+        // Due from here on, in the same write as the findings; then what earlier runs left due.
+        inbox.owe(&report.urgent);
+        let left = inbox.still_owed(&runtime.host, &report.urgent);
+        report.urgent.extend(left);
         Ok(checkpoints)
     })?;
     for (path, state) in checkpoints {
@@ -356,7 +361,9 @@ pub(super) fn record_unrecorded(
     store.edit(|inbox| {
         let period = RUNNER_PERIOD;
         let reading = reading(&runtime.host, blind, Some("delivery"), now, period);
-        inbox.observe(&reading, signals.into_iter().collect());
+        let change = inbox.observe(&reading, signals.into_iter().collect());
+        // The next run sends it: this one's delivery is over.
+        inbox.owe(&change.urgent);
         Ok(())
     })
 }
