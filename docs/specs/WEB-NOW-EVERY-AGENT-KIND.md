@@ -2,8 +2,8 @@
 
 - plan_source. Batch brief ui-15, item WEB-NOW-EVERY-AGENT-KIND. SHA-256 of the item key 78d1c6ae5f2abb2c4736c659477ba477c68699169e743680abb85891127098c7
 - base commit. cfe252b6b449883fa748e2d63a37e3bb1f5846eb
-- card SHA-256. f8dd3ee112e062c3ac014418681f4899fdb0297f38e3179cbbcb260b1cda0aef
-- tree SHA-256. f0b03603cfa3e0abe52f5530cbe95e360eb61a8f707c04816b9e041e35e71d8e
+- card SHA-256. 50ed59d612665d035a00f5c5265de368ce6d2e4bbba611ad76fd734b90bff6a4
+- tree SHA-256. 2609cafa346b505253934a001fa89ea370a368c91e438258b594ddc98b763147
 - evidence_after_deploy. On each of the four computers, compare the rows of the Now page with the agent processes of that computer.
 
 ## Objective
