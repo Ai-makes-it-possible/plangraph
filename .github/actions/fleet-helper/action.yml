@@ -4,6 +4,9 @@ inputs:
   shared:
     description: "true when the full run's helper job builds the binaries"
     required: true
+  saves-cache:
+    description: "true when the calling job saves the build directory: it then restores no older cache (docs/ci-base-policy.md)"
+    default: 'false'
 outputs:
   cache-hit:
     description: Whether the fallback build restored the exact Rust cache key
@@ -64,8 +67,7 @@ runs:
           ~/.cargo/git
           rust/target
         key: rust-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
-        # The jobs that restore here on a push to main save the directory: no older cache then (docs/ci-base-policy.md).
-        restore-keys: ${{ github.event_name != 'push' && format('rust-{0}-', runner.os) || '' }}
+        restore-keys: ${{ inputs.saves-cache != 'true' && format('rust-{0}-', runner.os) || '' }}
     - name: Build fleet projection helper
       if: steps.take.outputs.ready != 'true'
       uses: ./.github/actions/bounded-step

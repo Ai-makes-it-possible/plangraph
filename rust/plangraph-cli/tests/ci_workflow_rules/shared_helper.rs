@@ -144,33 +144,44 @@ fn a_saved_build_cache_starts_from_no_older_one() {
     let workflow = workflow();
     let action = super::load(".github/actions/fleet-helper/action.yml");
     let helper = action["runs"]["steps"].as_array().unwrap();
+    let restore = helper.iter().find(|step| step["id"] == "restore").unwrap();
+    let keys = restore["with"]["restore-keys"].as_str().unwrap();
+    assert!(
+        keys.starts_with("${{ inputs.saves-cache != 'true' && format('")
+            && keys.ends_with(") || '' }}"),
+        "{keys}"
+    );
     let mut saving = Vec::new();
     for (id, job) in jobs(&workflow) {
         let steps = super::steps(job);
-        let saves = steps
+        let save = steps
             .iter()
-            .any(|step| step["uses"] == "./.github/actions/cache-save");
-        if !saves {
-            continue;
-        }
-        let taken = steps
-            .iter()
-            .any(|step| step["uses"] == "./.github/actions/fleet-helper");
-        let shared = helper.iter().filter(|_| taken);
-        let restores = steps
-            .iter()
-            .copied()
-            .chain(shared)
-            .filter(|step| step["uses"] == "actions/cache/restore@v4")
-            .filter(|step| step["with"]["path"].as_str().unwrap().contains("rust/"));
-        for restore in restores {
-            let older = restore["with"]["restore-keys"].as_str().unwrap();
-            assert!(
-                older.starts_with("${{ github.event_name != 'push' && format('")
-                    && older.ends_with(") || '' }}"),
-                "{id}: {older}"
-            );
-            saving.push(id.as_str());
+            .find(|step| step["uses"] == "./.github/actions/cache-save");
+        let Some(save) = save else { continue };
+        let saves = save["if"].as_str().unwrap();
+        for step in &steps {
+            if step["uses"] == "./.github/actions/fleet-helper" {
+                assert!(saves.contains("matrix.shard == 0 && github.event_name == 'push'"));
+                let told = &step["with"]["saves-cache"];
+                assert_eq!(
+                    told, "${{ matrix.shard == 0 && github.event_name == 'push' }}",
+                    "{id}"
+                );
+                saving.push(id.as_str());
+            } else if step["id"] == "rust-cache" {
+                // Only the partition that saves goes without an older cache.
+                let own = if saves.contains("matrix.partition == 1") {
+                    "${{ (matrix.partition != 1 || github.event_name != 'push') && format('"
+                } else {
+                    "${{ github.event_name != 'push' && format('"
+                };
+                let older = step["with"]["restore-keys"].as_str().unwrap();
+                assert!(
+                    older.starts_with(own) && older.ends_with(") || '' }}"),
+                    "{id}: {older}"
+                );
+                saving.push(id.as_str());
+            }
         }
     }
     for id in [
