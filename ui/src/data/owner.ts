@@ -1,4 +1,4 @@
-import { isRaw, num, raw, str, strings } from "./check"
+import { isRaw, list, num, raw, str, strings } from "./check"
 import { LIMIT_MS, loadFile } from "./load"
 
 /** The paths of the service that saves under the owner's login (docs/specs/PG-ANSWER-UI.md). */
@@ -54,6 +54,14 @@ export interface Asked {
   withdrawn?: boolean
 }
 
+/** The items that one option of a question frees. */
+export interface LiftList {
+  option: string
+  /** Returned with an answer: the service stores it only while this list is in effect. */
+  sha256: string
+  items: { key: string; title: string }[]
+}
+
 export interface OwnerState {
   /** The reminders by item key, and the requests for more information; neither answers anything. */
   later?: Map<string, Reminder>
@@ -66,6 +74,18 @@ export interface OwnerState {
   unreadable: Map<string, number>
   order: Order
   canUndo: boolean
+  /** By question key; absent when the service names no list. */
+  lists?: Map<string, LiftList>
+}
+
+/** A list with an entry that cannot be read is left out whole: it is never shown in part. */
+function readList(value: unknown): LiftList | null {
+  const { option, sha256, items } = raw(value)
+  const read = list(items).flatMap((entry): LiftList["items"] => {
+    const { key, title } = raw(entry)
+    return str(key) ? [{ key: str(key)!, title: str(title) ?? "" }] : []
+  })
+  return str(option) && str(sha256) && read.length && read.length === list(items).length ? { option: str(option)!, sha256: str(sha256)!, items: read } : null
 }
 
 /** The reminders that count, by item key: a later answer ends one, without a second write. */
@@ -115,6 +135,10 @@ export function readState(value: unknown): OwnerState {
     const [key, seq] = [str(raw(entry).key), num(raw(entry).seq)]
     return key && seq !== null ? [[key, seq]] : []
   })
+  const lists = Object.entries(raw(file.lists)).flatMap(([key, entry]): [string, LiftList][] => {
+    const read = readList(entry)
+    return read ? [[key, read]] : []
+  })
   return {
     canWrite: file.can_write,
     login: str(file.login),
@@ -124,6 +148,7 @@ export function readState(value: unknown): OwnerState {
     canUndo: file.can_undo === true,
     ...(later.length && { later: new Map(later) }),
     ...(asked.length && { asked: new Map(asked) }),
+    ...(lists.length && { lists: new Map(lists) }),
   }
 }
 
@@ -229,6 +254,8 @@ export interface AnswerRequest {
   replaces: number
   /** The digest of the question that was on the page. */
   shown: string
+  /** The hash of the lift list that was on the page, if one was. */
+  lift_shown?: string
 }
 
 export async function digest(parts: string[]): Promise<string> {

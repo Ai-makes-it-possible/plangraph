@@ -1,0 +1,78 @@
+{
+  "project": "plangraph",
+  "prerequisites": [
+    {
+      "kind": "held_at_dispatch",
+      "value": false
+    }
+  ],
+  "cards": {
+    "ITEMS-STAND-IN-LOGICAL-GROUPS": {
+      "outcome": "Each item stands in a logical group, a new one outside a known phase is refused, and a day with unsorted items raises an alarm.",
+      "read_set": [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/spec_prerequisites.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "rust/plangraph-cli/src/oversight/checks/feeder_notice.rs",
+        "src/plangraph/keeper/store_create.py",
+        "ui/src/model/tree.ts",
+        "ui/src/data/groups.ts"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/create_gate.rs",
+        "docs-map.d/065a7fa5dcef5e55625603ee57583905a834aea691a5cb6f732274d0c86101a3.map",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "rust/plangraph-cli/src/slices.rs",
+        "rust/plangraph-cli/src/oversight/checks/run_failures.rs",
+        "rust/plangraph-cli/src/phases.rs",
+        "docs-map.d/1b0cf4104626788fd7bb072742bb59f40fbf776d6d4ae6c951445d5268ffb5bb.map",
+        "rust/plangraph-cli/src/lib.rs",
+        "rust/plangraph-cli/src/main.rs",
+        "rust/plangraph-cli/src/oversight/checks/unsorted.rs",
+        "docs-map.d/a6c6e698c7422232309cf1f89beeff5a8cd9e28bd8561f0f87f1e957ef299eb8.map",
+        "rust/plangraph-cli/src/oversight/checks/mod.rs",
+        "rust/plangraph-cli/src/oversight/checks.toml",
+        "rust/plangraph-cli/src/ci_select/rust-inputs.txt",
+        "ui/tests/support/placement.json",
+        "ui/src/model/place.test.ts",
+        "docs/KEEPER.md",
+        "rust/plangraph-cli/src/slices_tests.rs",
+        "rust/plangraph-cli/src/land/docs_audit.rs",
+        "rust/plangraph-cli/src/land/docs_audit_tests.rs",
+        "rust/plangraph-cli/src/ci_watch/keeper.rs",
+        "rust/plangraph-cli/src/ci_watch/keeper/tests.rs",
+        "capabilities.d/ITEMS-STAND-IN-LOGICAL-GROUPS.toml",
+        "changelog.d/ITEMS-STAND-IN-LOGICAL-GROUPS.md",
+        "docs/keeper-operations.md",
+        "docs/host-tools.md",
+        "docs/ci-gate.md",
+        "docs/landing-train.md"
+      ],
+      "exports": [
+        "plangraph phases sort",
+        "plangraph phases count",
+        "Keeper refusal phase_unknown",
+        "check items.unsorted",
+        "track UPKEEP",
+        "Keeper refusal placement_unavailable"
+      ],
+      "forbid_paths": [
+        "src/",
+        ".github/",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "log=$(mktemp) && { cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- create_gate phases slices oversight docs_audit ci_watch --nocapture >\"$log\" 2>&1 || { cat \"$log\"; false; }; } && ! grep -q \"SKIP keeper fixture\" \"$log\" && npm --prefix ui ci --ignore-scripts && npm --prefix ui run check",
+      "heldout_check": null,
+      "window_class": "1m",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 200000
+    }
+  }
+}

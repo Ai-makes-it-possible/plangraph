@@ -1,0 +1,13 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/lane_guard.rs	write	yes	E1 X1 X2 X3 X4 X5	S1: branch lanes of Observed (changed)
+rust/pg-spawnd/src/lane_launch.rs	write	yes	E1 E2	S2: pass repository and own branches (changed)
+rust/pg-spawnd/src/lane_keeper.rs	write	yes	E1	S2: share the current branch read (changed)
+rust/pg-spawnd/src/lane_admit.rs	write	yes	E1 X6	S2: pass push_ref (changed)
+rust/pg-spawnd/src/session/external_run.rs	write	yes	E2	S2: new argument (changed)
+rust/pg-spawnd/src/session/lane_tests.rs	write	yes	E2	S2: new argument (changed)
+rust/pg-spawnd/src/lane_guard_branch_tests.rs	write	yes	X1 X2 X3 X4 X5	S3: tests (new)
+docs-map.d/368ce7948d4338df01c562340de658934ef1ade6ecd2498d597f12cc3ca1f728.map	write	yes	X1 X2 X3 X4 X5	docs map of lane_guard_branch_tests.rs (new)
+rust/pg-spawnd/src/lane_admit_tests.rs	write	yes	X6	S3: test (changed)
+changelog.d/LANE-GUARD-REMOTE-BRANCH-LANES.md	write	yes	E1	S3: changelog with the restart step (new)
+rust/pg-spawnd/src/native_writer_host.rs	read	yes	E1	push_ref form
+rust/pg-spawnd/src/lane_guard_tests.rs	read	yes	B1	existing guard cases

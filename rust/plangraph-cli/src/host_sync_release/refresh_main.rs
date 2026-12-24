@@ -191,6 +191,8 @@ pub(in crate::host_sync) fn run(args: &[OsString]) -> i32 {
         .as_deref()
         .ok_or_else(|| io::Error::other("HOME is not set"))
         .and_then(|home| {
+            let keeper =
+                super::keeper_backup(home, keeper.then_some(true)).map_err(io::Error::other)?;
             refresh(
                 Path::new(repo),
                 home,

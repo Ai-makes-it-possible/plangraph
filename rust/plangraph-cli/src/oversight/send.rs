@@ -107,6 +107,9 @@ fn push(
     end: Instant,
 ) -> Result<(), String> {
     let staging = spool.join(STAGING);
+    if displaced(&staging) {
+        return Err("the staging folder is not a directory".into());
+    }
     private_dirs(&staging)?;
     let reply = client(home, &staging, &["send", role, message], limit, end);
     give_back(&staging, spool);
@@ -144,7 +147,7 @@ fn drain(home: &Path, spool: &Path, end: Instant) {
         else {
             continue;
         };
-        if unreached.contains(to) || private_dirs(&staging).is_err() {
+        if unreached.contains(to) || displaced(&staging) || private_dirs(&staging).is_err() {
             continue;
         }
         let args = ["send", "--msg-id", id, "--", to, text];
@@ -159,6 +162,12 @@ fn drain(home: &Path, spool: &Path, end: Instant) {
     }
 }
 
+/// Whether something else stands in place of the staging folder: a link would lead the moves and
+/// deletes of a delivery into another folder.
+fn displaced(staging: &Path) -> bool {
+    std::fs::symlink_metadata(staging).is_ok_and(|found| !found.is_dir())
+}
+
 fn is_message(path: &Path) -> bool {
     path.extension().is_some_and(|ext| ext == "json")
 }
@@ -166,6 +175,9 @@ fn is_message(path: &Path) -> bool {
 /// Move the queued messages of the staging folder into the shared spool; one that does not move
 /// now is tried again at the next delivery.
 fn give_back(staging: &Path, shared: &Path) {
+    if displaced(staging) {
+        return;
+    }
     for path in entries(staging, false).unwrap_or_default() {
         if let Some(name) = path.file_name().filter(|_| is_message(&path)) {
             let _ = std::fs::rename(&path, shared.join(name));

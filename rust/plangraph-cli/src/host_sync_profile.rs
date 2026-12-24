@@ -162,8 +162,16 @@ fn operator_keys(home: &Path, unit: &str) -> io::Result<std::collections::BTreeS
     let config = home.join(".config/plangraph");
     let base = projected_env(&read_optional(&config.join("plangraph.env"))?, "")?;
     let mut text = base;
-    if unit == "pg-disk-hygiene.service" {
-        let service = include_str!("../../../deploy/systemd/pg-disk-hygiene.service");
+    let shipped = match unit {
+        "pg-disk-hygiene.service" => Some(include_str!(
+            "../../../deploy/systemd/pg-disk-hygiene.service"
+        )),
+        "pg-spawnd-serve.service" => Some(include_str!(
+            "../../../deploy/systemd/pg-spawnd-serve.service"
+        )),
+        _ => None,
+    };
+    if let Some(service) = shipped {
         for (file, _) in crate::deploy_manifest::scan::environment_files(service)
             .filter(|(file, _)| *file != "plangraph.env")
         {
@@ -376,6 +384,21 @@ fn disk_hygiene_profile_honors_hand_writer_site_settings() {
     )
     .unwrap();
     let keys = operator_keys(home.path(), "pg-disk-hygiene.service").unwrap();
+    assert!(keys.contains("PLANGRAPH_BUILD_MOUNTS"), "{keys:?}");
+}
+
+/// The spawner daemon reads the same shared hand-writer settings.
+#[test]
+fn serve_profile_honors_hand_writer_site_settings() {
+    let home = tempfile::tempdir().unwrap();
+    let config = home.path().join(".config/plangraph");
+    fs::create_dir_all(&config).unwrap();
+    fs::write(
+        config.join("hand-writer-reaper.env"),
+        "PLANGRAPH_BUILD_MOUNTS=fixture\n",
+    )
+    .unwrap();
+    let keys = operator_keys(home.path(), "pg-spawnd-serve.service").unwrap();
     assert!(keys.contains("PLANGRAPH_BUILD_MOUNTS"), "{keys:?}");
 }
 
