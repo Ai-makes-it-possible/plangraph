@@ -15,8 +15,14 @@ fn publish_requires_the_terminal_commit_and_preserves_the_previous_copy() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path().join("state");
     // All inputs and the storage budget are fixtures, including the clock.
-    let publish =
-        |bytes: Vec<u8>, now| pull(&dir, || now, |_| Ok(MAX_BYTES), || Ok(Cursor::new(bytes)));
+    let publish = |bytes: Vec<u8>, now| {
+        pull(
+            &dir,
+            || now,
+            |_, _| Ok(MAX_BYTES),
+            || Ok(Cursor::new(bytes)),
+        )
+    };
     assert_eq!(publish(baseline("first"), 10).unwrap().commit, "first");
     let path = dir.join(FILE);
     assert_eq!(
@@ -33,7 +39,7 @@ fn publish_requires_the_terminal_commit_and_preserves_the_previous_copy() {
         pull(
             &dir,
             || 21,
-            |_| Ok(1),
+            |_, _| Ok(1),
             || Ok(Cursor::new(baseline("large")))
         ),
         Err(CopyError::SizeLimit { .. })
@@ -48,16 +54,16 @@ fn publish_requires_the_terminal_commit_and_preserves_the_previous_copy() {
 #[test]
 fn the_copy_reserves_a_fixed_floor_not_a_quarter_of_the_disk() {
     const GB: u64 = 1 << 30;
-    assert!(room(246 * GB, 57 * GB, None).is_ok());
+    assert!(room(246 * GB, 57 * GB, None, MAX_HEADER + 1).is_ok());
     assert!(matches!(
-        room(246 * GB, 4 * GB, None),
-        Err(CopyError::DiskFloor)
+        room(246 * GB, 4 * GB, None, MAX_HEADER + 1),
+        Err(CopyError::DiskFloor { .. })
     ));
     // A small disk reserves a tenth of its size.
-    assert!(room(20 * GB, 3 * GB, None).is_ok());
+    assert!(room(20 * GB, 3 * GB, None, MAX_HEADER + 1).is_ok());
     assert!(matches!(
-        room(20 * GB, 2 * GB, None),
-        Err(CopyError::DiskFloor)
+        room(20 * GB, 2 * GB, None, MAX_HEADER + 1),
+        Err(CopyError::DiskFloor { .. })
     ));
 }
 
@@ -70,12 +76,73 @@ fn rejects_records_after_the_terminal_marker() {
         pull(
             temp.path(),
             || 1,
-            |_| Ok(MAX_BYTES),
+            |_, _| Ok(MAX_BYTES),
             || Ok(Cursor::new(data))
         ),
         Err(CopyError::Invalid)
     ));
     assert!(!temp.path().join(FILE).exists());
+}
+
+/// A full disk names what is free and what reserve plus copy need.
+#[test]
+fn disk_floor_names_free_and_needed_bytes() {
+    let temp = tempfile::tempdir().unwrap();
+    let floor = NonZeroU64::new(u64::MAX - 10);
+    let Err(error) = available(temp.path(), floor, 4) else {
+        panic!("an impossible floor must refuse");
+    };
+    let needed = u64::MAX - 6;
+    assert!(error.to_string().starts_with("DiskFloor { free_bytes: "));
+    assert!(error
+        .to_string()
+        .ends_with(&format!("needed_bytes: {needed} }}")));
+    assert!(matches!(available(temp.path(), NonZeroU64::new(1), 1), Ok(room) if room > 0));
+}
+
+/// A copy that outgrows the room above the reserve is a disk refusal, not a size limit.
+#[test]
+fn a_copy_larger_than_the_free_room_names_the_disk_figures() {
+    let temp = tempfile::tempdir().unwrap();
+    let room = MAX_HEADER + 1;
+    let capacity = |_: &Path, need: u64| {
+        (need <= room).then_some(room).ok_or(CopyError::DiskFloor {
+            free_bytes: room,
+            needed_bytes: need,
+        })
+    };
+    let result = pull(
+        temp.path(),
+        || 1,
+        capacity,
+        || Ok(Cursor::new(baseline("large"))),
+    );
+    assert!(matches!(
+        result,
+        Err(CopyError::DiskFloor { needed_bytes, .. }) if needed_bytes == MAX_HEADER + 2
+    ));
+}
+
+/// Room freed while the body arrives is used instead of refusing with the old figure.
+#[test]
+fn room_freed_during_the_download_lets_the_pull_finish() {
+    let temp = tempfile::tempdir().unwrap();
+    let asked = std::cell::Cell::new(0);
+    let capacity = |_: &Path, _: u64| {
+        asked.set(asked.get() + 1);
+        Ok(if asked.get() == 1 {
+            MAX_HEADER + 1
+        } else {
+            MAX_BYTES
+        })
+    };
+    let result = pull(
+        temp.path(),
+        || 1,
+        capacity,
+        || Ok(Cursor::new(baseline("freed"))),
+    );
+    assert_eq!(result.unwrap().commit, "freed");
 }
 
 /// A fallback can only serve the graph that produced the copy.
@@ -90,7 +157,7 @@ fn central_copy_is_unavailable_to_other_graphs() {
     pull(
         &directory,
         || 1,
-        |_| Ok(MAX_BYTES),
+        |_, _| Ok(MAX_BYTES),
         || Ok(Cursor::new(baseline("central-copy"))),
     )
     .unwrap();
@@ -130,7 +197,7 @@ fn killing_a_pull_leaves_the_previous_commit_readable() {
     pull(
         temp.path(),
         || 1,
-        |_| Ok(MAX_BYTES),
+        |_, _| Ok(MAX_BYTES),
         || Ok(Cursor::new(baseline("previous"))),
     )
     .unwrap();
@@ -180,7 +247,7 @@ fn killed_pull_worker() {
     let _ = pull(
         Path::new(&directory),
         || 2,
-        |_| Ok(MAX_BYTES),
+        |_, _| Ok(MAX_BYTES),
         || Ok(Paused(Cursor::new(b"{\"type\":\"Project\",\"data\":{}}\n"))),
     );
     panic!("snapshot pull exited before the fixture killed it");

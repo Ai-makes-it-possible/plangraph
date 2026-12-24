@@ -18,7 +18,9 @@ than its pass limit of 400 seconds).
 
 At the end of the wait the job prints
 `refresh_pending	<seconds>	disposition=skipped-refresh` and exits 0 when it saw a
-refresh or a restart. A restart is seen when `plangraph-keeper.service` has a
+refresh or a restart. The unit counts such skips and exits 1 on the third in a
+row; `merge-close --keeper-scope` started by hand, without `--scheduled`, exits 1
+on the first. A restart is seen when `plangraph-keeper.service` has a
 new `InvocationID`. A Keeper that was not restarted since the upgrade names no
 generation: the scheduled close fails on its `running` reply at once, and the
 reconciler fails at the end of its wait unless it saw a restart. The next timer

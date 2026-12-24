@@ -186,7 +186,7 @@ pub(crate) const KEEPER_TIMEOUT: &str = "keeper request timed out (curl_exit=28)
 const KEEPER_CALL_SECONDS: u32 = 20;
 mod http;
 use http::http_response;
-pub use http::MERGE_INDEX_EXPIRED;
+pub use http::{MERGE_INDEX_EXPIRED, MERGE_INDEX_RUNNING};
 impl Transport for Keeper<'_> {
     /// Discovery uses the policy cutoff. Admitted work supplies its own bound via call_before.
     fn call(&self, verb: &str, body: Option<Value>) -> Result<Value, String> {

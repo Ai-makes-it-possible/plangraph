@@ -223,7 +223,13 @@ fn scan<T: Transport>(
             lag_seconds,
         } => Ok(Output {
             code: manifest.exit_code(),
-            stdout: format!("{} lag_s={lag_seconds}\n", manifest.summary()),
+            stdout: format!(
+                "{} lag_s={lag_seconds}{}\n",
+                manifest.summary(),
+                manifest
+                    .first_failure()
+                    .map_or_else(String::new, |why| format!(" first_failure={why}"))
+            ),
             stderr: String::new(),
         }),
     }

@@ -2,6 +2,7 @@
 use super::{
     callback, definitions, kw_method, prepare, MethodDef, Object, Prepared, Python, Raw, Result,
 };
+use crate::keeper_policy::refresh_preview::python::keeper_rules::question::Observed;
 use std::{cell::RefCell, collections::BTreeSet, rc::Rc};
 
 pub(super) static WRITE: MethodDef = kw_method(c"native_spec_write", write);
@@ -12,6 +13,8 @@ static EXIT: MethodDef = super::super::batch::method(c"native_spec_write_exit", 
 pub(super) struct WriteScope {
     pub(super) prepared: Prepared,
     pub(super) touched: BTreeSet<String>,
+    /// References of the questions in the running batch, read before it took the writer.
+    pub(super) observed: Observed,
 }
 
 thread_local! {
@@ -21,6 +24,13 @@ thread_local! {
 /// Borrow the current thread's transactional preflight without keeping a thread-local borrow.
 pub(super) fn scope() -> Option<Rc<RefCell<WriteScope>>> {
     WRITE_SCOPE.with(|slot| slot.borrow().clone())
+}
+
+/// What the running batch read about outside references; empty for a single verb.
+pub(super) fn observed() -> Observed {
+    scope()
+        .map(|scope| scope.borrow().observed.clone())
+        .unwrap_or_default()
 }
 
 /// Keep preflight local to the original call, including on refusal or replay.
@@ -35,6 +45,7 @@ pub(super) fn scoped<T>(prepared: Prepared, work: impl FnOnce() -> T) -> T {
         slot.replace(Some(Rc::new(RefCell::new(WriteScope {
             prepared,
             touched: BTreeSet::new(),
+            observed: Observed::new(),
         }))))
     });
     let _reset = Reset;

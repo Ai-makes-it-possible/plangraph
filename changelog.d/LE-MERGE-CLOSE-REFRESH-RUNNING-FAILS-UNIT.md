@@ -1,0 +1,1 @@
+`pg-merge-close` and `pg-reconcile-merged` skip a pass when a refresh is running or the Keeper is too busy to answer (exit 0, counted); the third skip in a row fails. A Keeper that does not answer and shows no refresh or restart stays a failure, a retry never outlives the 400 s pass budget, and `merge-close --keeper-scope` started by hand exits 1 when it could not close.
