@@ -36,6 +36,6 @@ Editing items; rendering markup in descriptions; asking another server for names
 
 ## Acceptance
 
-State, waits, description, done criteria, priority, dates, dependencies both ways with state, evidence and reviews are shown without object dumps and without sideways overflow at 390 px; a link to a commit or pull request only with a known repository; an unknown key is named; Escape steps from item to list to graph.
+State, waits, description, done criteria, priority, dates, dependencies both ways with state (a cancelled one stands among them as cancelled and is not waited for), evidence and reviews are shown without object dumps and without sideways overflow at 390 px; a link to a commit or pull request only with a known repository; an unknown key is named; Escape steps from item to list to graph.
 
 Written by the implementer together with the change; no separate design review ran.

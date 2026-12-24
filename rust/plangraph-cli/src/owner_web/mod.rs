@@ -1,5 +1,6 @@
 //! The owner's write path of the web interface: the service behind `/next/api/`.
 //! Every write is a keeper message of the principal `owner-web`; reference: `docs/owner-web.md`.
+mod history;
 mod requests;
 mod serve;
 mod store;
@@ -146,13 +147,23 @@ fn all_read(unreadable: &[serde_json::Value]) -> Result<(), Failure> {
 /// With `--take`, print the answer first and then acknowledge it to the keeper.
 fn print_answers(keeper: &Keeper, flags: &Flags) -> Result<(), Failure> {
     let (mut answers, mut unreadable, newer) =
-        store::answers(keeper, flags.key.as_deref(), flags.take)?;
+        store::answers(keeper, flags.key.as_deref(), flags.take, None)?;
+    // Every answer in effect, to show the one that replaced a number.
+    let in_effect = answers.clone();
     answers.retain(|answer| {
         let seq = answer["seq"].as_i64().unwrap_or_default();
         flags.take.map_or(seq > flags.since, |take| seq == take)
     });
+    let mut taken = false;
     if let Some(take) = flags.take {
         let Some(answer) = answers.first_mut() else {
+            let (requests, unread, newer_request) =
+                store::requests(keeper, None, Some(take), None)?;
+            if let Some(request) = requests.iter().find(|row| row["seq"] == take) {
+                return take_request(keeper, request.clone(), flags.json);
+            }
+            unreadable.extend(unread);
+            let newer = newer.or(newer_request);
             if let Some(row) = unreadable.iter().find(|row| row["seq"] == take) {
                 return all_read(std::slice::from_ref(row));
             }
@@ -162,29 +173,116 @@ fn print_answers(keeper: &Keeper, flags: &Flags) -> Result<(), Failure> {
                         "message {take} was replaced by {}",
                         store::unreadable_line(row)
                     ),
-                    None => format!("message {take} was replaced by {newer}; take that one"),
+                    None => {
+                        let said = format!("message {take} was replaced by {newer}; take that one");
+                        let answer = in_effect.iter().find(|row| row["seq"] == newer);
+                        let request = requests.iter().find(|row| row["seq"] == newer);
+                        let row = answer
+                            .map(answer_text)
+                            .or_else(|| request.map(request_text));
+                        match row {
+                            Some(row) => format!("{said}\nin force now:\n{row}"),
+                            None => said,
+                        }
+                    }
                 },
                 None => format!("message {take} is not an answer in effect"),
             };
             return Err(Failure::Refused(said));
         };
         answer["item_changed"] = store::item_changed(keeper, answer)?.into();
+        taken = taken_already(answer);
         // A take concerns one item.
         unreadable.retain(|row| row["key"] == answer["key"]);
     }
+    let mut open = Vec::new();
+    if flags.take.is_none() {
+        let (requests, unread, _) = store::requests(keeper, flags.key.as_deref(), None, None)?;
+        unreadable.extend(unread.into_iter().map(|mut row| {
+            row["request"] = true.into();
+            row
+        }));
+        open.extend(requests.into_iter().filter(|request| {
+            let seq = request["seq"].as_i64().unwrap_or_default();
+            seq > flags.since && request["withdrawn"] != true && request["delivery"] != "confirmed"
+        }));
+    }
     if flags.json {
         let mut listed = serde_json::json!({ "answers": answers });
+        // Never among the answers, which a reader acts on as decided.
+        if !open.is_empty() {
+            listed["requests"] = open.into();
+        }
         if !unreadable.is_empty() {
             listed["unreadable"] = unreadable.clone().into();
         }
         println!("{listed}");
     } else {
         print!("{}", answers.iter().map(answer_text).collect::<String>());
+        print!("{}", open.iter().map(request_text).collect::<String>());
     }
-    if let Some(take) = flags.take {
+    if let Some(take) = flags.take.filter(|_| !taken) {
         keeper.post("ack_message", &serde_json::json!({ "seq": take }), None)?;
     }
     all_read(&unreadable)
+}
+
+/// Whether the row was taken before; said on stderr, so the printed row stays as it is.
+fn taken_already(row: &serde_json::Value) -> bool {
+    let taken = row["delivery"] == "confirmed";
+    if taken {
+        eprintln!("message {} is taken already", row["seq"]);
+    }
+    taken
+}
+
+/// Print a request for more information and acknowledge it, as an answer is.
+fn take_request(
+    keeper: &Keeper,
+    mut request: serde_json::Value,
+    json: bool,
+) -> Result<(), Failure> {
+    if request["withdrawn"] == true {
+        let seq = &request["seq"];
+        let said = format!("message {seq} takes a request for more information back");
+        return Err(Failure::Refused(said));
+    }
+    request["item_changed"] = store::text_changed(keeper, &request)?.into();
+    let seq = request["seq"].clone();
+    let taken = taken_already(&request);
+    if json {
+        println!(
+            "{}",
+            serde_json::json!({"answers": [], "requests": [request]})
+        );
+    } else {
+        print!("{}", request_text(&request));
+    }
+    if !taken {
+        keeper.post("ack_message", &serde_json::json!({ "seq": seq }), None)?;
+    }
+    Ok(())
+}
+
+/// A request in effect as the commands print it.
+fn request_text(request: &serde_json::Value) -> String {
+    let (seq, key) = (&request["seq"], printable(&request["key"]));
+    if request["withdrawn"] == true {
+        return format!("#{seq} {key} takes the request back\n");
+    }
+    let mut text = format!(
+        "#{seq} {key} by {} at {} to {} ({}) asks for more information\n  text: {}\n",
+        printable(&request["login"]),
+        printable(&request["at"]),
+        printable(&request["to"]),
+        printable(&request["delivery"]),
+        printable(&request["text"]),
+    );
+    if let Some(changed) = request["item_changed"].as_bool() {
+        let changed = if changed { "yes" } else { "no" };
+        text.push_str(&format!("  item changed since: {changed}\n"));
+    }
+    text
 }
 
 /// Stored text on a terminal: no control character but the line break, which stays indented.

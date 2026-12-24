@@ -116,6 +116,21 @@ fn unavailable_reasons_and_timestamps_are_allowlisted() {
     assert_eq!(kept["generated_at"], "2026-11-21T06:30:00Z");
 }
 #[test]
+fn the_drive_that_limits_a_disk_is_published_as_a_drive_and_nothing_else() {
+    let shown = |drive: Value| {
+        let host = json!({"host":"local","readable":true,"agents":[],"limited_by_drive":drive});
+        project_view(&json!({"hosts":[host]}))["hosts"][0].clone()
+    };
+    assert_eq!(shown(json!("D:"))["limited_by_drive"], "D:");
+    for other in ["", "d:", "D", "DD:", "D:\\data", "/srv"] {
+        assert!(
+            shown(json!(other)).get("limited_by_drive").is_none(),
+            "{other}"
+        );
+    }
+    assert!(shown(json!(4)).get("limited_by_drive").is_none());
+}
+#[test]
 fn a_private_phrase_spanning_a_secret_is_withheld_whole() {
     let path = std::env::temp_dir().join(format!("pg-span-words-{}", std::process::id()));
     std::fs::write(&path, "re:private-prefix Bearer [A-Za-z0-9]+\n").unwrap();

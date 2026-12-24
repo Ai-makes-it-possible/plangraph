@@ -1,48 +1,73 @@
-import { List, Network, X } from "lucide-react"
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { ChevronDown, ChevronRight, List, Network, X } from "lucide-react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { Progress } from "@/components/Progress"
 import { Button } from "@/components/ui/button"
 import { projectName, type GroupsFile } from "@/data/groups"
 import type { Item } from "@/data/plan"
 import { Canvas, FitButton, nodeTypesOf, type CanvasNode } from "@/graph/Canvas"
 import { GroupList } from "@/graph/GroupList"
-import { PHASE_VIEWS } from "@/graph/nodes"
+import { Needs, PHASE_VIEWS } from "@/graph/nodes"
 import { PhasePanel } from "@/graph/PhasePanel"
 import { useScene } from "@/graph/useScene"
 import { indexItems } from "@/model/details"
 import { warmUp } from "@/model/engine"
 import { plural } from "@/lib/format"
-import { navigate, useHash, type ProjectRoute } from "@/lib/route"
+import { navigate, redirect, type ProjectRoute } from "@/lib/route"
 import { usePhone } from "@/lib/useMedia"
 import { useSize } from "@/lib/useSize"
 import { useStoredFlag } from "@/lib/useStored"
+import { isFinished } from "@/model/counts"
 import { groupBox, linkPath, linksOf, phaseBox, restLinks, type Link } from "@/model/scene"
-import { buildTree, type PhaseNode } from "@/model/tree"
+import { boxedOf, buildTree, OTHER, UNSORTED, unsortedOf, type PhaseNode } from "@/model/tree"
 import { READABLE_ZOOM } from "@/model/view"
 import { Legend } from "@/shell/Legend"
 import { Note } from "@/shell/Note"
 import { ItemDetails } from "./ItemDetails"
 
 const nodeTypes = nodeTypesOf(PHASE_VIEWS)
+const NOTHING = "There is nothing to show for this project in the plan."
 
 interface Props {
   items: Item[]
   groups: GroupsFile
   route: ProjectRoute
+  /** The address `route` was read from. */
+  address: string
   /** The item keys an answer is saved for, once read. */
   answers: ReadonlySet<string> | undefined
+  /** The card of the search result chosen last. */
+  picked: { box: string } | null
 }
 
-export function ProjectPage({ items, groups, route, answers }: Props) {
+export function ProjectPage({ items, groups, route, address, answers, picked }: Props) {
   const index = useMemo(() => indexItems(items), [items])
   const tree = useMemo(() => buildTree(items, route.project, groups), [items, route.project, groups])
-  const phase = useMemo(
-    () => tree.groups.flatMap((g) => g.phases).find((p) => p.name === route.phase),
-    [tree, route.phase],
-  )
+  const boxes = useMemo(() => boxedOf(tree), [tree])
+  const unsorted = useMemo(() => unsortedOf(tree), [tree])
+  const named = useMemo(() => boxes.groups.flatMap((g) => g.phases).find((p) => p.name === route.phase), [boxes, route.phase])
+  // The list of the unsorted is open by its own line, and for an address of anything in it.
+  const listed =
+    !named &&
+    unsorted !== null &&
+    (route.phase === null
+      ? route.open.includes(OTHER)
+      : route.phase === UNSORTED || tree.groups.some((g) => g.id === OTHER && g.phases.some((p) => p.name === route.phase)))
+  const phase = named ?? (listed ? unsorted : undefined)
   const openList = [...new Set([...route.open, ...(phase ? [phase.group] : [])])].filter((id) => tree.groups.some((g) => g.id === id))
+  const boxedOpen = openList.filter((id) => id !== OTHER)
   const openKey = JSON.stringify(openList)
   const open = useMemo(() => new Set<string>(openList), [openKey])
+  // A finished phase that the address names shows the finished ones of its group.
+  const unfoldedList = [...new Set([...(route.unfolded ?? []), ...(named && isFinished(named.counts) ? [named.group] : [])])]
+  const unfoldedKey = JSON.stringify(unfoldedList)
+  const unfolded = useMemo(() => new Set<string>(unfoldedList), [unfoldedKey])
   const marked = route.item === null ? null : `${route.project}:${route.item}`
+
+  // The address holds every group and finished fold that is seen open, so that the next jump or a reload keeps them.
+  const unsaid = boxedOpen.some((id) => !route.open.includes(id)) || unfoldedList.some((id) => !route.unfolded?.includes(id))
+  useLayoutEffect(() => {
+    if (unsaid) redirect({ ...route, open: [...new Set([...route.open, ...boxedOpen])], unfolded: unfoldedList })
+  }, [unsaid, route])
 
   const phone = usePhone()
   const [graphOnPhone, setGraphOnPhone] = useState(false)
@@ -51,7 +76,7 @@ export function ProjectPage({ items, groups, route, answers }: Props) {
   const size = useSize(stage)
   // The width of the phase panel (sm:w-80, xl:w-[26rem]); an opened group leaves room for it.
   const beside = phone || !size ? 0 : size.width >= 1280 ? 416 : 320
-  const shown = useScene(tree, openList, drawn ? size : undefined, beside)
+  const shown = useScene(boxes, boxedOpen, unfoldedList, drawn && boxes.groups.length ? size : undefined, beside)
   const [allLinks, setAllLinks] = useStoredFlag("plangraph-ui.all-links")
   const [arrows, setArrows] = useState(false)
   const fit = useRef<() => void>(null)
@@ -59,17 +84,23 @@ export function ProjectPage({ items, groups, route, answers }: Props) {
 
   // The box to focus after a step.
   const [wanted, setWanted] = useState<{ box: string } | null>(null)
-  const address = useHash()
 
-  const go = (over: Partial<ProjectRoute>) => navigate({ ...route, open: openList, ...over })
+  const go = (over: Partial<ProjectRoute>) => navigate({ ...route, open: openList, unfolded: unfoldedList, ...over })
+  const noPhase = { phase: null, item: null, graph: false }
+  const without = (list: string[], id: string) => list.filter((other) => other !== id)
   const toggle = (group: string) => {
     setWanted({ box: groupBox(group) })
     if (open.has(group)) {
       const keeps = phase?.group !== group
-      go({ open: openList.filter((g) => g !== group), ...(keeps ? {} : { phase: null, item: null, graph: false }) })
+      go({ open: without(openList, group), unfolded: without(unfoldedList, group), ...(keeps ? {} : noPhase) })
     } else {
       go({ open: [...openList, group] })
     }
+  }
+  const toggleFinished = (group: string) => {
+    if (!unfolded.has(group)) return go({ unfolded: [...unfoldedList, group] })
+    const hides = named?.group === group && isFinished(named.counts)
+    go({ unfolded: without(unfoldedList, group), ...(hides ? noPhase : {}) })
   }
   // The reader who opens a phase goes on in its panel.
   const entering = useRef(false)
@@ -78,20 +109,38 @@ export function ProjectPage({ items, groups, route, answers }: Props) {
       return stage?.querySelector<HTMLElement>('[data-testid="panel"]')?.focus({ preventScroll: true })
     }
     entering.current = true
-    go({ phase: next.name, item: null, graph: false })
+    go({ open: without(openList, OTHER), phase: next.name, item: null, graph: false })
   }
+  // The line of the unsorted gets the focus back once its list is closed.
+  const line = useRef<HTMLButtonElement>(null)
+  const returning = useRef(false)
+  useEffect(() => {
+    if (listed || !returning.current) return
+    returning.current = false
+    line.current?.focus({ preventScroll: true })
+  }, [listed])
   const closePanel = () => {
+    if (listed) {
+      returning.current = true
+      go({ open: without(openList, OTHER), ...noPhase })
+      return
+    }
     if (phase) setWanted({ box: phaseBox(phase.name) })
-    go({ phase: null, item: null, graph: false })
+    go(noPhase)
   }
-  const closeAll = () => go({ open: [], phase: null, item: null, graph: false })
+  const toggleUnsorted = () => {
+    if (listed) return closePanel()
+    entering.current = true
+    go({ open: [...openList, OTHER], ...noPhase })
+  }
+  const closeAll = () => go({ open: [], unfolded: [], ...noPhase })
 
   const closeItem = () => go({ item: null })
 
   const escape = useRef(() => {})
   escape.current = () => {
     if (marked !== null && !route.graph) closeItem()
-    else if (route.phase !== null) closePanel()
+    else if (phase || route.phase !== null) closePanel()
     else if (open.size) closeAll()
   }
   useEffect(() => {
@@ -109,8 +158,8 @@ export function ProjectPage({ items, groups, route, answers }: Props) {
   useEffect(warmUp, [])
 
   const scene = shown?.scene
-  const actions = useRef({ toggle, openPhase })
-  actions.current = { toggle, openPhase }
+  const actions = useRef({ toggle, toggleFinished, openPhase })
+  actions.current = { toggle, toggleFinished, openPhase }
   const nodes = useMemo(
     (): CanvasNode[] =>
       (scene?.boxes ?? []).map((box) => ({
@@ -119,7 +168,9 @@ export function ProjectPage({ items, groups, route, answers }: Props) {
         rect: box.rect,
         data: box.phase
           ? { phase: box.phase, hue: box.group.hue, selected: box.phase.name === route.phase, open: (p: PhaseNode) => actions.current.openPhase(p) }
-          : { group: box.group, toggle: (id: string) => actions.current.toggle(id) },
+          : box.kind === "fold"
+            ? { group: box.group, finished: box.finished, unfolded: box.unfolded, toggle: (id: string) => actions.current.toggleFinished(id) }
+            : { group: box.group, toggle: (id: string) => actions.current.toggle(id) },
       })),
     [scene, route.phase],
   )
@@ -135,15 +186,15 @@ export function ProjectPage({ items, groups, route, answers }: Props) {
     },
     [scene, rects, paths],
   )
-  const heads = useMemo(() => new Map(tree.groups.map((g) => [groupBox(g.id), { name: g.name, hue: g.hue }])), [tree])
-  const arrowsOf = useCallback((box: string) => linksOf(tree, shown?.open ?? new Set(), box), [tree, shown])
+  const heads = useMemo(() => new Map(boxes.groups.map((g) => [groupBox(g.id), { name: g.name, hue: g.hue }])), [boxes])
+  const arrowsOf = useCallback((box: string) => linksOf(boxes, shown?.open ?? new Set(), box, shown?.unfolded), [boxes, shown])
   // At rest only the arrows between the phases of an open group; all of them by the switch.
   const restShown = useMemo(
     () =>
       allLinks && shown?.scene
-        ? restLinks(tree, shown.open, true)
+        ? restLinks(boxes, shown.open, true, shown.unfolded)
         : (scene?.links ?? []).filter((l) => l.source.startsWith("p:") && l.target.startsWith("p:")),
-    [scene, allLinks, tree, shown],
+    [scene, allLinks, boxes, shown],
   )
 
   const details = marked !== null && (
@@ -170,7 +221,7 @@ export function ProjectPage({ items, groups, route, answers }: Props) {
     if (panel.contains(document.activeElement)) return
     if (covered && document.activeElement instanceof HTMLElement && document.activeElement !== document.body) before.current = document.activeElement
     panel.focus({ preventScroll: true })
-  }, [covered, stage, route.phase, route.item])
+  }, [covered, stage, route.phase, route.item, listed])
   useEffect(() => {
     if (covered) return
     const held = before.current
@@ -178,20 +229,41 @@ export function ProjectPage({ items, groups, route, answers }: Props) {
     if (held?.isConnected && (document.activeElement === document.body || document.activeElement === null)) held.focus({ preventScroll: true })
   }, [covered])
 
-  if (!tree.groups.length && marked === null) return <Note>There is nothing to show for this project in the plan.</Note>
+  if (!tree.groups.length && marked === null) return <Note>{NOTHING}</Note>
 
-  const list = <GroupList tree={tree} open={open} selected={route.phase} toggle={toggle} openPhase={openPhase} />
+  const list = (
+    <GroupList
+      tree={boxes}
+      open={open}
+      unfolded={unfolded}
+      selected={route.phase}
+      toggle={toggle}
+      toggleFinished={toggleFinished}
+      openPhase={openPhase}
+    />
+  )
 
   return (
     <div className="flex h-full flex-col">
       {/* On the phone an opened phase is a page of its own. */}
       <div className={`flex flex-wrap items-center gap-2 border-b px-3 py-1 sm:px-4 ${phone && (phase || alone) ? "hidden" : ""}`}>
         <h1 className="sr-only">{name}</h1>
-        <p className="text-xs text-muted-foreground">{plural(tree.groups.length, "group")}</p>
-        <Legend />
-        {/* Keeps its place while hidden, at the end of the line, so that the graph does not move. */}
-        {drawn && <p className={`text-xs text-muted-foreground ${arrows ? "" : "invisible"}`}>Arrows point at what waits · thicker = more</p>}
+        {tree.counts.total > 0 && (
+          <>
+            <p className="text-xs text-muted-foreground">{plural(boxes.groups.length, "group")}</p>
+            <div data-testid="project-counts" className="w-full sm:w-auto">
+              <Legend counts={tree.counts} bar={<Progress counts={tree.counts} label={`${name}: share done`} number />} />
+            </div>
+          </>
+        )}
         <div className="ml-auto flex flex-wrap justify-end gap-2">
+          {unsorted && (
+            <Button ref={line} variant="outline" data-testid="unsorted" className="h-10" aria-expanded={listed} onClick={toggleUnsorted}>
+              {listed ? <ChevronDown /> : <ChevronRight />}
+              {`Not sorted yet: ${unsorted.counts.total}`}
+              <Needs count={unsorted.counts.needs} short />
+            </Button>
+          )}
           {drawn && (
             <>
               <Button variant="outline" className="h-10" role="switch" aria-checked={allLinks} onClick={() => setAllLinks(!allLinks)}>
@@ -214,7 +286,9 @@ export function ProjectPage({ items, groups, route, answers }: Props) {
       </div>
       <div ref={setStage} className="relative flex min-h-0 flex-1">
         <div inert={covered} className="relative min-w-0 flex-1 overflow-auto">
-          {!drawn ? (
+          {!boxes.groups.length ? (
+            <Note>{tree.counts.total ? "No item of this project is in a group." : NOTHING}</Note>
+          ) : !drawn ? (
             list
           ) : shown?.error ? (
             <>
@@ -239,17 +313,24 @@ export function ProjectPage({ items, groups, route, answers }: Props) {
               arrowsOf={arrowsOf}
               selected={route.phase === null ? null : phaseBox(route.phase)}
               wanted={wanted}
+              picked={picked}
               fitRef={fit}
             />
           ) : (
             <Note>Laying out the graph…</Note>
+          )}
+          {/* Lies over the graph, so that the graph does not move when arrows come and go. */}
+          {drawn && arrows && (
+            <p className="pointer-events-none absolute bottom-2 left-2 rounded bg-background/90 px-2 py-0.5 text-xs text-muted-foreground">
+              Arrows point at what waits · thicker = more
+            </p>
           )}
         </div>
         {phase && (
           <PhasePanel
             key={phase.name}
             phase={phase}
-            groupName={tree.groups.find((g) => g.id === phase.group)!.name}
+            groupName={listed ? null : tree.groups.find((g) => g.id === phase.group)!.name}
             hue={tree.groups.find((g) => g.id === phase.group)!.hue}
             marked={marked}
             graph={route.graph}

@@ -35,6 +35,12 @@ describe("host cards", () => {
     expect(cards.map((c) => [c.host, c.readable])).toEqual([["amber", true], ["zed", false]])
   })
 
+  test("a computer whose disk another drive limits says which, by the field of the file alone", () => {
+    const read = (limited_by_drive: unknown) => hostCards(readAgents({ hosts: [{ host: "amber", readable: true, agents: [], limited_by_drive }] }), [], index)[0]!.limit
+    expect(read("D:")).toBe("Limited by drive D:")
+    for (const other of [undefined, null, "", "d:", "D", "DD:", "D:\\data", 4]) expect(read(other)).toBeNull()
+  })
+
   test("the fleet part gives the load of a named host by its id, whatever it is called", () => {
     const named = readAgents({ hosts: [{ host: "amber", host_id: "h-1", readable: true, agents: [] }] })
     const cards = hostCards(named, [{ ...sample("h-1"), cpuPercent: 40 }, sample("amber-old")], index)

@@ -28,6 +28,8 @@ export interface HostCard {
   load: { cpu: string | null; ram: string | null; disk: string | null }
   /** What the agent file says about use and allowance. */
   resources: Resources | null
+  /** What limits its disk, in words. */
+  limit: string | null
   runs: Run[]
 }
 
@@ -136,13 +138,14 @@ export function hostCards(file: AgentsFile | null, fleet: HostSample[], index: I
       partial: h.failedSources.some((f) => !NUMBERS.includes(f.source)),
       load: load(id),
       resources: h.resources,
+      limit: h.limitedByDrive && `Limited by drive ${h.limitedByDrive}`,
       runs: (h.agents ?? []).map((a) => run(a, index)).sort((a, b) => (a.ageS ?? Infinity) - (b.ageS ?? Infinity)),
     }
   })
   // The fleet part may still use older names, which would show one computer twice.
   for (const { host } of cards.length ? [] : fleet) {
     const reason = file ? "No data about its agents." : "No list of agents."
-    cards.push({ host, readable: false, reason, collectedAt: null, lastContactAt: null, failed: [], partial: false, load: load(host), resources: null, runs: [] })
+    cards.push({ host, readable: false, reason, collectedAt: null, lastContactAt: null, failed: [], partial: false, load: load(host), resources: null, limit: null, runs: [] })
   }
   return cards.sort((a, b) => Number(b.readable) - Number(a.readable) || a.host.localeCompare(b.host))
 }

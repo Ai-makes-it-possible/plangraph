@@ -1,1 +1,4 @@
-- **WEB-QUESTIONS-HISTORY:** The page Questions has a part "History" with every answered, done or cancelled question and task of the owner, narrowed by project, time and words.
+- **WEB-QUESTIONS-HISTORY:** The page Questions has a part "History" with every answered, done or cancelled question and task of the owner, narrowed by project, time and words. A row says when it was asked, answered or cancelled and who recorded the answer, from the new `GET history` of the service; an answer of the plan is left out only where its whole text is the one chosen option id. The service reads the change log whole once and then only what is new; the page says while older entries are still loading.
+The service reads the change log at most once in 30 seconds and says when it did.
+- After a review: History says as of when older entries are when they are not from this moment, and says when they could not be read, then asks again after 30 seconds.
+When the latest reading of the past fails, the service says so and the page at once says as of when its entries are; a single missing reply no longer leaves "Older entries are still loading" for good.

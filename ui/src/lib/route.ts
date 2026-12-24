@@ -5,6 +5,8 @@ export type ProjectRoute = {
   project: string
   /** Ids of the opened groups. */
   open: string[]
+  /** Ids of the groups whose finished phases are shown; absent for none. */
+  unfolded?: string[]
   phase: string | null
   /** Id of the marked item within the project. */
   item: string | null
@@ -101,10 +103,13 @@ export function parseHash(hash: string): Route {
     const raw = params.get(name)
     return raw ? decode(raw) : null
   }
+  const listed = (name: string) => (params.get(name) ?? "").split(",").filter(Boolean).map(decode)
+  const unfolded = listed("done")
   return {
     page: "project",
     project: decode(project),
-    open: (params.get("open") ?? "").split(",").filter(Boolean).map(decode),
+    open: listed("open"),
+    ...(unfolded.length && { unfolded }),
     // An empty phase is the name of the box of the unsorted.
     phase: params.has("phase") ? decode(params.get("phase")!) : null,
     item: value("item"),
@@ -125,6 +130,7 @@ export function hrefOf(route: Route): string {
   }
   const query = [
     route.open.length ? `open=${route.open.map(e).join(",")}` : "",
+    route.unfolded?.length ? `done=${route.unfolded.map(e).join(",")}` : "",
     route.phase !== null ? `phase=${e(route.phase)}` : "",
     route.item !== null ? `item=${e(route.item)}` : "",
     route.graph ? "view=graph" : "",
@@ -146,6 +152,31 @@ export function navigate(route: Route) {
 export function redirect(route: Route) {
   history.replaceState(history.state, "", hrefOf(route))
   dispatchEvent(new HashChangeEvent("hashchange"))
+}
+
+const STEP = "plangraph:step"
+
+/**
+ * Tells a step to a new history entry from Back and Forward, by a mark on every entry seen.
+ * `popstate` comes in every browser, and for a step before the code that made it goes on.
+ */
+function markSteps() {
+  const mark = () => history.replaceState({ seen: true }, "")
+  const arrived = () => {
+    const back = history.state?.seen === true
+    if (!back) mark()
+    dispatchEvent(new CustomEvent(STEP, { detail: back }))
+  }
+  mark()
+  addEventListener("popstate", arrived)
+  return () => removeEventListener("popstate", arrived)
+}
+
+/** Calls `step` when the address moves in the history: with true for Back and Forward. */
+export function onStep(step: (back: boolean) => void) {
+  const heard = (event: Event) => step((event as CustomEvent<boolean>).detail)
+  addEventListener(STEP, heard)
+  return () => removeEventListener(STEP, heard)
 }
 
 function subscribe(changed: () => void) {
@@ -177,6 +208,7 @@ export function moveOldQuery() {
 
 export function useHash(): string {
   const hash = useSyncExternalStore(subscribe, () => location.hash)
+  useEffect(markSteps, [])
   useEffect(moveOldQuery, [])
   // Read anew: the step above may have changed the address since `hash` was read.
   useEffect(() => replaceOld(location.hash), [hash])

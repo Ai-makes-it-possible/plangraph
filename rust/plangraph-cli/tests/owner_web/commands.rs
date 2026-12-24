@@ -37,7 +37,25 @@ fn take_of_a_replaced_answer_names_the_one_in_effect() {
         assert!(output.stdout.is_empty(), "{output:?}");
         let said = String::from_utf8_lossy(&output.stderr);
         assert!(said.contains(&message), "{said}");
+        // A replaced number is answered with the row in force.
+        let shown = said.contains("#3 demo:ASK") && said.contains("options: a");
+        assert_eq!(shown, seq < 3, "{said}");
     }
+}
+
+#[test]
+fn take_of_a_taken_answer_says_so_shows_it_and_acknowledges_nothing() {
+    let web = Web::new();
+    assert_eq!(web.answer(1, "demo:ASK", &["a"], "", 0).0, 200);
+    web.keeper().rows[0]["delivery"] = json!("confirmed");
+    let output = take(&web, 1);
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(said.contains("message 1 is taken already"), "{said}");
+    let taken: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        (&taken["answers"][0]["seq"], web.keeper().acks),
+        (&json!(1), 0)
+    );
 }
 
 #[test]

@@ -124,6 +124,7 @@ function Host({ card, age, contact, groups }: { card: HostCard; age: number | nu
             ))}
           </dl>
         )}
+        {card.limit && <p className="text-sm text-warn">{card.limit}</p>}
         {card.reason && <p className="text-sm text-warn [overflow-wrap:anywhere]">{card.reason}</p>}
         <p className="text-xs text-muted-foreground">
           {age !== null ? `Last data ${duration(age)} old` : card.readable ? "" : "Age of its last data unknown"}

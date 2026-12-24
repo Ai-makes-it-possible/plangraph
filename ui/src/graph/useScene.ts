@@ -10,6 +10,7 @@ export interface Shown {
   tree: Tree
   key: string
   open: Set<string>
+  unfolded: Set<string>
   scene?: Scene
   error?: string
 }
@@ -26,12 +27,13 @@ const idOf = (tree: Tree) => ids.get(tree) ?? (ids.set(tree, ++trees), trees)
 export function useScene(
   tree: Tree,
   openGroups: string[],
+  unfoldedGroups: string[],
   view: { width: number; height: number } | undefined,
   beside: number,
 ): (Shown & { pending: boolean }) | null {
   const [shown, setShown] = useState<Shown | null>(null)
   const open = [...openGroups].sort()
-  const key = JSON.stringify([idOf(tree), tree.project, open])
+  const key = JSON.stringify([idOf(tree), tree.project, open, [...unfoldedGroups].sort()])
   // Read when the open groups change: a window that changes its size keeps the picture.
   const space = useRef({ view, beside })
   space.current = { view, beside }
@@ -43,9 +45,10 @@ export function useScene(
     const kept = JSON.stringify([key, view.width, view.height, beside])
     // In the order the groups were opened.
     const set = new Set(openGroups)
+    const unfolded = new Set(unfoldedGroups)
     const hit = scenes.get(kept)
     if (hit) {
-      setShown({ tree, key, open: set, scene: hit })
+      setShown({ tree, key, open: set, unfolded, scene: hit })
       return
     }
     let live = true
@@ -55,13 +58,13 @@ export function useScene(
       job = layoutPicture("scene", JSON.stringify([input.nodes, input.edges, input.aspect, input.maxWidth]), groupLayouts, input)
       return job.done
     }
-    composeScene(tree, set, view, layout, beside, () => !live).then(
+    composeScene(tree, set, view, layout, beside, () => !live, unfolded).then(
       (scene) => {
         scenes.set(kept, scene)
-        if (live) setShown({ tree, key, open: set, scene })
+        if (live) setShown({ tree, key, open: set, unfolded, scene })
       },
       (error: unknown) => {
-        if (live) setShown({ tree, key, open: set, error: error instanceof Error ? error.message : String(error) })
+        if (live) setShown({ tree, key, open: set, unfolded, error: error instanceof Error ? error.message : String(error) })
       },
     )
     return () => {

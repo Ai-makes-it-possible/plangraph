@@ -7,6 +7,8 @@ const API = "/next/api"
 export type Delivery = "confirmed" | "unconfirmed"
 
 export interface Answer {
+  /** When it was taken; null before, or where the service could not look it up. Absent from the reply to a save and from a service of before. */
+  takenAt?: string | null
   options: string[]
   /** The words of the chosen options as the service stored them; none for an older answer or service. */
   labels: string[]
@@ -36,7 +38,26 @@ export interface Order {
   unreadable?: boolean
 }
 
+/** "Remind me on <day>"; no answer. An empty day: it was taken back. */
+export interface Reminder {
+  day: string
+  seq: number
+}
+
+/** The latest of the requests for information of one item, by its number. */
+export interface Asked {
+  seq: number
+  /** Absent where it was taken back or cannot be read; its words are in `text`. */
+  request?: Answer
+  unreadable?: boolean
+  /** It was taken back; the agent may have read it before. */
+  withdrawn?: boolean
+}
+
 export interface OwnerState {
+  /** The reminders by item key, and the requests for more information; neither answers anything. */
+  later?: Map<string, Reminder>
+  asked?: Map<string, Asked>
   canWrite: boolean
   login: string | null
   /** The answer in effect, by item key. */
@@ -45,6 +66,11 @@ export interface OwnerState {
   unreadable: Map<string, number>
   order: Order
   canUndo: boolean
+}
+
+/** The reminders that count, by item key: a later answer ends one, without a second write. */
+export function reminding({ later, answers, unreadable }: Pick<OwnerState, "later" | "answers" | "unreadable">): Map<string, Reminder> {
+  return new Map([...(later ?? [])].filter(([key, { day, seq }]) => day && seq > heldFor({ answers, unreadable }, key)))
 }
 
 /** The keys an answer is saved for, read or not. */
@@ -65,12 +91,25 @@ export function readState(value: unknown): OwnerState {
   if (typeof file.can_write !== "boolean" || !isRaw(file.answers) || !Array.isArray(order.order) || seq === null) {
     throw new Error("not the state")
   }
-  const answers = Object.entries(file.answers).flatMap(([key, entry]): [string, Answer][] => {
+  const sent = ([key, entry]: [string, unknown]): [string, Answer][] => {
     const a = raw(entry)
     const [login, at, seq] = [str(a.login), str(a.at), num(a.seq)]
     if (!login || !at || seq === null) return []
     const answer = { options: strings(a.options), labels: strings(a.labels), text: typeof a.text === "string" ? a.text : "", login, at, seq }
-    return [[key, { ...answer, to: str(a.to), delivery: delivery(a.delivery), itemChanged: flag(a.item_changed) }]]
+    return [[key, { ...answer, to: str(a.to), delivery: delivery(a.delivery), itemChanged: flag(a.item_changed), ...(a.taken_at !== undefined && { takenAt: str(a.taken_at) }) }]]
+  }
+  const answers = Object.entries(file.answers).flatMap(sent)
+  const asked = Object.entries(raw(file.asked)).flatMap(([key, entry]): [string, Asked][] => {
+    const a = raw(entry)
+    const seq = num(a.seq)
+    if (seq === null) return []
+    if (a.unreadable === true) return [[key, { seq, unreadable: true }]]
+    if (a.withdrawn === true) return [[key, { seq, withdrawn: true }]]
+    return sent([key, entry]).map(([, request]) => [key, { seq, request }])
+  })
+  const later = Object.entries(raw(file.later)).flatMap(([key, entry]): [string, Reminder][] => {
+    const [day, seq] = [str(raw(entry).day), num(raw(entry).seq)]
+    return seq !== null ? [[key, { day: day ?? "", seq }]] : []
   })
   const unreadable = (Array.isArray(file.unreadable) ? file.unreadable : []).flatMap((entry): [string, number][] => {
     const [key, seq] = [str(raw(entry).key), num(raw(entry).seq)]
@@ -83,6 +122,8 @@ export function readState(value: unknown): OwnerState {
     unreadable: new Map(unreadable),
     order: { order: strings(order.order), login: str(order.login), at: str(order.at), seq, ...(order.unreadable === true && { unreadable: true }) },
     canUndo: file.can_undo === true,
+    ...(later.length && { later: new Map(later) }),
+    ...(asked.length && { asked: new Map(asked) }),
   }
 }
 
@@ -96,8 +137,53 @@ export async function loadOwnerState(get: Get = fetch): Promise<StateRead> {
   return !result.ok && refused ? { ok: false, reason: "refused" } : result
 }
 
+/** When and by whom the Keeper recorded the end of an item; the page's data file holds neither. */
+export interface Recorded {
+  answered?: { at: string; by: string | null }
+  cancelled?: { at: string }
+}
+
+export function readHistory(value: unknown): Map<string, Recorded> {
+  return new Map(
+    Object.entries(raw(raw(value).items)).map(([key, entry]): [string, Recorded] => {
+      const { answered, cancelled } = raw(entry)
+      const [answeredAt, cancelledAt] = [str(raw(answered).at), str(raw(cancelled).at)]
+      return [key, { ...(answeredAt && { answered: { at: answeredAt, by: str(raw(answered).by) } }), ...(cancelledAt && { cancelled: { at: cancelledAt } }) }]
+    }),
+  )
+}
+
+export interface PastRead {
+  items: Map<string, Recorded>
+  /** The service has not read the whole past yet. */
+  loading: boolean
+  /** When the service read what it holds; null where it does not say. */
+  readAt: string | null
+  /** The last reading did not succeed. */
+  failed: boolean
+}
+
+/** "unread" where the service cannot say the past now; null where there is no service for it. */
+export async function loadHistory(get: Get = fetch): Promise<PastRead | "unread" | null> {
+  const read = (value: unknown): PastRead => {
+    const { loading, read_at, failed } = raw(value)
+    return { items: readHistory(value), loading: loading === true, readAt: str(read_at), failed: failed === true }
+  }
+  const result = await loadFile(`${API}/history`, read, get)
+  if (result.ok) return result.data
+  return result.reason === "missing" ? null : "unread"
+}
+
 /** The number of what is held for a key, read or not; 0 for nothing. */
 const heldFor = (state: Pick<OwnerState, "answers" | "unreadable">, key: string) => state.answers.get(key)?.seq ?? state.unreadable.get(key) ?? 0
+
+/** What is held and read by key, the higher number of the two. */
+function newest<T extends { seq: number }>(held: Map<string, T> | undefined, read: Map<string, T> | undefined) {
+  if (!held) return read
+  const taken = new Map(read)
+  for (const [key, entry] of held) if (entry.seq > (taken.get(key)?.seq ?? 0)) taken.set(key, entry)
+  return taken
+}
 
 /** A read that shows a lower number than one already held is older than it and is ignored there; both are of one viewer. */
 export function merge(held: OwnerState | null, read: OwnerState): OwnerState {
@@ -106,7 +192,9 @@ export function merge(held: OwnerState | null, read: OwnerState): OwnerState {
   let taken = read
   for (const [key, answer] of held.answers) taken = noteAnswer(taken, key, answer)
   for (const [key, seq] of held.unreadable) taken = noteUnreadable(taken, key, seq)
-  return { ...taken, order: older ? held.order : read.order, canUndo: older ? held.canUndo : read.canUndo }
+  const later = newest(held.later, read.later)
+  const asked = newest(held.asked, read.asked)
+  return { ...taken, ...(later && { later }), ...(asked && { asked }), order: older ? held.order : read.order, canUndo: older ? held.canUndo : read.canUndo }
 }
 
 /** The service has refused a save because the question changed: what is held was not given to the new one. */
@@ -144,6 +232,20 @@ export interface AnswerRequest {
 export async function digest(parts: string[]): Promise<string> {
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(parts.join("\u001f")))
   return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("")
+}
+export interface LaterRequest {
+  request_id: string
+  key: string
+  /** `YYYY-MM-DD`, or empty to take the reminder back. */
+  day: string
+  replaces: number
+}
+export interface MoreRequest {
+  request_id: string
+  key: string
+  text: string
+  replaces: number
+  shown: string
 }
 export interface OrderRequest {
   request_id: string
@@ -258,5 +360,7 @@ async function send(path: string, request: object, { get = fetch, onUnknown, onS
 }
 
 export const saveAnswer = (request: AnswerRequest, sending: Sending = {}) => send("answer", request, sending)
+export const saveLater = (request: LaterRequest, sending: Sending = {}) => send("later", request, sending)
+export const saveMore = (request: MoreRequest, sending: Sending = {}) => send("more", request, sending)
 export const saveOrder = (request: OrderRequest, sending: Sending = {}) => send("order", request, sending)
 export const undoOrder = (request: UndoRequest, sending: Sending = {}) => send("undo", request, sending)

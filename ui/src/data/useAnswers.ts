@@ -225,6 +225,8 @@ export function useAnswers(owner: Owner, learn: (key: string, question: Raw) => 
   }, [canWrite])
 
   return {
+    /** Takes in a question that the service sent in place of the page's. */
+    learn,
     draft: (key: string) => draftOf(key, kept.drafts),
     status: (key: string) => kept.statuses.get(live(key)),
     busy: (key: string) => kept.busy.has(live(key)),
