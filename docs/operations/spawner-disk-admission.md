@@ -373,6 +373,11 @@ writer advances it when admitting a new build mount. Maintenance inventory
 uses the configured environment mount list if the registry or profile is
 unreadable.
 
+On an unprofiled build mount, a native writer's start and resume use the default
+free percentage capped at 60 GB. The writer publication policy build uses the
+same floor. An explicit percentage or a generated drive floor still applies.
+Generic build probes and standalone Cargo use the uncapped default percentage.
+
 Seeding a run uses a shared lease on the primary target while Cargo's own
 locks protect active build output. The copy is capped at 4 GiB and admission
 also checks the space above the writer's start floor.

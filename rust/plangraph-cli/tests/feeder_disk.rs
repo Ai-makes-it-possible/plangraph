@@ -220,6 +220,22 @@ fn a_work_drive_that_is_gone_fails_the_tick() {
     assert_eq!(routine["error"], Value::Null, "{routine}");
 }
 
+/// Oversight reads `reason` when a tick reports an error after starting work.
+#[test]
+fn a_drive_fault_after_one_start_names_the_fault_in_live_and_dry_ticks() {
+    for receipt in [None, Some(json!({"status":"running"}))] {
+        let result = tick_on(&["/fixture/only-small", "/fixture/gone"], false, receipt);
+        assert_eq!(result["slots"], 1, "{result}");
+        assert_eq!(result["error"], true, "{result}");
+        let reason = result["reason"].as_str().expect("fault reason");
+        assert!(
+            reason.starts_with("disk_low:") && reason.contains("/fixture/gone"),
+            "{result}"
+        );
+        assert_eq!(result["stopped"], reason, "{result}");
+    }
+}
+
 /// A floor of 75 GB on ordered drives with 79 and 70 GB free: one writer still to build moves the
 /// next start to the second drive, which is below the floor.
 #[test]

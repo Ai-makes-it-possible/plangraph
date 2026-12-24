@@ -63,7 +63,9 @@ fn builds_to_come_are_those_of_this_computer_that_have_not_built() {
          "first_check_ended":true},
         {"host":"fixture-alias","role":"implement","status":"running","fast_checks":{"status":"passed"}},
         {"host":"ws-build","role":"implement","status":"running"},
-        {"host":"fixture-alias","role":"review","status":"running"}
+        {"host":"fixture-alias","role":"review","status":"running"},
+        {"host":"fixture-alias","role":"check","status":"running"},
+        {"host":"fixture-alias","run_kind":"affected-tests","status":"running"}
     ]))
     .unwrap();
     let mut policy = Policy::default();

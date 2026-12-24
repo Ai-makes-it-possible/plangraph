@@ -19,6 +19,8 @@ pub struct Run {
     #[serde(default, deserialize_with = "null_default")]
     pub role: String,
     #[serde(default, deserialize_with = "null_default")]
+    pub run_kind: String,
+    #[serde(default, deserialize_with = "null_default")]
     pub leg_id: String,
     #[serde(default, deserialize_with = "null_default")]
     pub files: Vec<String>,
@@ -69,16 +71,20 @@ impl Run {
             && self.role.is_empty()
             && self.status == "unknown"
     }
+    /// Whether this run represents an active writer, including legacy writer records.
     pub fn writer(&self) -> bool {
-        !self.diagnostic() && self.active() && self.role != "review" && self.role != "research"
+        !self.diagnostic()
+            && self.active()
+            && writer_start::is_writer_record(&self.role, &self.run_kind)
     }
     /// What this run adds to a drive's demand: see [`writer_start::build_to_come`].
     pub fn build_to_come(&self) -> Option<Unbuilt> {
-        if !self.writer() {
+        if self.diagnostic() {
             return None;
         }
         writer_start::build_to_come(
             &self.role,
+            &self.run_kind,
             &self.status,
             &self.first_check_ended,
             &self.fast_checks,

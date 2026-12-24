@@ -458,7 +458,8 @@ A native start counts the writers from the run records of its computer. A record
 that cannot be read may be a writer's: the start refuses and names it. Of two
 starts that have not chosen their drives yet, only the later one, by start time and
 then run id, counts the other, so both cannot refuse each other. A refused start
-closes its record and keeps no room.
+closes its record and keeps no room. Standalone affected tests and check runs
+reserve no writer space.
 
 A writer has two drives: that of its checkout, which counts for the work drive,
 and that of its build, which counts for the build drive. A writer that names no
@@ -482,13 +483,15 @@ A measured shortage is an ordinary refusal of the tick, with `first_refused` on 
 trial tick, and `feeder.stuck` counts it as a disk refusal. A drive that cannot be
 read, a work mount that is gone, or an unreadable host profile or registry is a
 failed source: the tick refuses, carries `error: true`, and the shadow does not
-count it as evaluated. A pinned build drive that is gone or cannot be read is never
-replaced by another one.
+count it as evaluated. If the tick already started work, it records the starts
+and gives the drive fault as its top-level reason for oversight. A pinned build
+drive that is gone or cannot be read is never replaced by another one.
 
 `PLANGRAPH_DISK_MIN_FREE_PERCENT` is a second limit on a mount list without a host
-profile. A set value counts as it stands. Unset, the start of a new writer keeps
-10 percent free and never more than 60 GB. A standalone Cargo preflight and the
-resume of a saved writer keep 10 percent of the drive, whatever its size
+profile. A set value counts as it stands. For a new writer's start, the unset
+limit is 10 percent free capped at 60 GB. A writer's build drive uses the same
+default on resume and when building the publication policy. Generic build
+probes and standalone Cargo preflight use 10 percent of the drive
 ([build pool](specs/WS-WORK-DRIVES-BUILD-POOL.md)). Profile floors apply as before.
 The disk alarm at 85 percent used raises its notice and stops no start.
 

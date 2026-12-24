@@ -133,8 +133,7 @@ fn with_failures(reason: String, failures: &[(String, String)]) -> String {
         format!("{reason}; release of {key} failed: {error}")
     })
 }
-/// One bounded tick. Refused claims are decisions about that item, not a reason
-/// to starve the rest of the order. Infrastructure/start failures stop the tick.
+/// Run a bounded tick, continuing past item claim refusals and reporting drive faults on the tick.
 #[allow(clippy::too_many_arguments)]
 pub fn tick(
     ready: &Value,
@@ -165,7 +164,7 @@ pub fn tick(
     let mut rows = Vec::new();
     let mut parked = Vec::new();
     // A drive that cannot be read fails the tick, whatever it had listed before.
-    let mut drive_fault = false;
+    let mut drive_fault = None;
     let stop = loop {
         let mut reasons = refusals(&sim_facts, policy, None);
         let batch = pick_batch(&ready, &sim_runs, policy);
@@ -182,8 +181,8 @@ pub fn tick(
                 Ok(()) => {}
                 Err(NoStart::Full(reason)) => reasons.push(reason),
                 Err(NoStart::Fault(reason)) => {
+                    drive_fault = Some(reason.clone());
                     reasons.push(reason);
-                    drive_fault = true;
                 }
             }
         }
@@ -396,7 +395,8 @@ pub fn tick(
     };
     result["refusals"] = reasons;
     result["skipped"] = json!(skipped);
-    if drive_fault {
+    if let Some(reason) = drive_fault {
+        result["reason"] = json!(reason);
         result["error"] = json!(true);
     }
     if !parked.is_empty() {

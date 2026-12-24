@@ -89,6 +89,7 @@ pub(crate) fn unbuilt_writers(state: &Path, own: Option<&Value>) -> Result<Vec<U
     let counted = |run: &Value| {
         let to_come = writer_start::build_to_come(
             run["role"].as_str().unwrap_or_default(),
+            run["run_kind"].as_str().unwrap_or_default(),
             run["status"].as_str().unwrap_or_default(),
             &run["first_check_ended"],
             &run["fast_checks"],

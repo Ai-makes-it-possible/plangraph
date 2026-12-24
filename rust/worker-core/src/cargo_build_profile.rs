@@ -29,8 +29,8 @@ pub(super) struct BuildConfig {
 struct Admission {
     /// The saved run of a writer comes back to its drive.
     resume: bool,
-    /// A writer starts for the first time.
-    new_writer: bool,
+    /// Use the writer's default build floor for a start, resume, or publication.
+    writer_floor: bool,
     /// A question, which takes no round-robin turn.
     preview: bool,
 }
@@ -48,6 +48,19 @@ pub fn resolve(pin: Option<&Placement>) -> io::Result<Placement> {
     resolve_local(pin, false)
 }
 
+/// Admit the Cargo build that prepares a writer's publication policy.
+#[cfg(target_os = "linux")]
+pub(crate) fn resolve_writer() -> io::Result<Placement> {
+    crate::disk_pressure::admit()?;
+    resolve_local_with(
+        None,
+        Admission {
+            writer_floor: true,
+            ..Admission::default()
+        },
+    )
+}
+
 /// Read the build placement without advancing the round-robin cursor.
 pub fn preview() -> io::Result<Placement> {
     crate::disk_pressure::admit()?;
@@ -60,6 +73,11 @@ pub(super) fn resolve_local(pin: Option<&Placement>, preview: bool) -> io::Resul
         preview,
         ..Admission::default()
     };
+    resolve_local_with(pin, admission)
+}
+
+/// Resolve local build placement using the requested admission floor.
+fn resolve_local_with(pin: Option<&Placement>, admission: Admission) -> io::Result<Placement> {
     BuildConfig::local()?.resolve_with(
         pin,
         admission,
@@ -102,7 +120,6 @@ pub(crate) fn start_build(
         return Ok(None);
     }
     let admission = Admission {
-        new_writer: true,
         preview,
         ..Admission::default()
     };
@@ -167,6 +184,10 @@ fn resolve_native_with(
     if config.mounts.is_none() {
         return Err(config.missing_mounts(host));
     }
+    let admission = Admission {
+        writer_floor: true,
+        ..admission
+    };
     config.resolve_with(retained, admission, percent, probe)
 }
 
@@ -297,7 +318,7 @@ impl BuildConfig {
     ) -> io::Result<Placement> {
         let selection = self.selection.clone();
         let choice = Choice {
-            new_writer: admission.new_writer,
+            new_writer: admission.writer_floor,
             preview: admission.preview,
             state: self.state.clone(),
         };

@@ -78,6 +78,9 @@ PS and writer admission reconcile the records they list: a run whose supervisor
 has exited is ended on disk. The agent inventory only reads them for its writer
 places. It leaves such a run out of the count and its record as it is.
 
+Standalone affected tests and check runs remain visible in PS. They contribute
+no unbuilt-writer disk reservation to the next writer's admission.
+
 ### B16 bundle replay
 
 Replay an extracted bundle with the daemon from the release under test.

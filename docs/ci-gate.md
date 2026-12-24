@@ -323,6 +323,11 @@ options. A compiler child with an inherited target pin still checks the host's
 disk-pressure hold before using that pin. Managed compilers use the checkout's
 Rust toolchain pin when the caller has no override. Ordinary Windows checks run
 in a job that terminates the tree when its supervisor exits.
+
+The writer publication policy build uses the same unprofiled build-drive floor
+as native writer start and resume. An explicit percentage or generated profile
+still governs the build mount.
+
 Private records are written atomically through the worker-core record helper. A
 caller that manages its own state directory, such as the spawner daemon's RSS
 publisher, uses `atomic_write_private_in_existing_dir`. It gets a write error

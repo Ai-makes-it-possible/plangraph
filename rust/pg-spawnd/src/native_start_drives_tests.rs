@@ -234,3 +234,27 @@ fn a_native_start_counts_an_earlier_start_and_refuses_an_unreadable_record() {
     let refused = unbuilt_writers(&state, Some(&first)).unwrap_err();
     assert_eq!(refused, "disk_low: run record run-ebroken cannot be read");
 }
+
+/// Standalone checks reserve no writer space, even when they started first.
+#[test]
+fn a_native_start_does_not_reserve_space_for_standalone_checks() {
+    let state = tempfile::tempdir().unwrap();
+    for (id, fields) in [
+        ("run-affected", json!({"run_kind":"affected-tests"})),
+        ("run-check", json!({"role":"check"})),
+        ("run-legacy", json!({})),
+    ] {
+        let mut row = json!({"run_id":id,"status":"running","started":10});
+        row.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        let run = state.path().join("runs").join(id);
+        fs::create_dir_all(&run).unwrap();
+        fs::write(run.join("record.json"), row.to_string()).unwrap();
+    }
+    let own = json!({"run_id":"run-own","role":"implement","status":"running","started":20});
+    assert_eq!(
+        unbuilt_writers(state.path(), Some(&own)).unwrap(),
+        [Unbuilt::default()]
+    );
+}

@@ -48,17 +48,23 @@ pub fn keep_built(record: &mut Value) {
     }
 }
 
+/// Identify writer records, including legacy records without an explicit role.
+pub fn is_writer_record(role: &str, run_kind: &str) -> bool {
+    run_kind != "affected-tests" && matches!(role, "" | "implement" | "writer" | "fix")
+}
+
 /// What a run record says of its build: `None` when it adds nothing to a drive's demand (no
 /// writer, an ended run, or a writer that [`is_built`]), else the drives it names.
 pub fn build_to_come(
     role: &str,
+    run_kind: &str,
     status: &str,
     first_check_ended: &Value,
     fast_checks: &Value,
     cwd: &Value,
     cargo_build: &Value,
 ) -> Option<Unbuilt> {
-    let writer = !releases_ownership(status) && !matches!(role, "review" | "research");
+    let writer = !releases_ownership(status) && is_writer_record(role, run_kind);
     let path = |value: &Value| value.as_str().map(PathBuf::from);
     (writer && !is_built(first_check_ended, fast_checks)).then(|| Unbuilt {
         cwd: path(cwd),

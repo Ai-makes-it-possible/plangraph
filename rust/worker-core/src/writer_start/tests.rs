@@ -5,6 +5,46 @@ use std::ffi::OsStr;
 
 const GB: u64 = 1_000_000_000;
 
+/// A recorded pressure hold refuses both the feeder question and the native take.
+#[test]
+fn a_build_pressure_hold_refuses_asking_and_taking_drives() {
+    use crate::disk_pressure::{record, Limits};
+    let temp = tempfile::tempdir().unwrap();
+    let mount = temp.path().canonicalize().unwrap();
+    let state = mount.join("state");
+    let lookup = |key: &str| match key {
+        "PLANGRAPH_SPAWN_STATE" => Some(state.clone().into_os_string()),
+        cargo_build_target::BUILD_MOUNTS => Some(mount.clone().into_os_string()),
+        _ => None,
+    };
+    let probe = Mounts(vec![mount.clone()]);
+    let sample = |_: &Path| unreachable!("the host has no work mount list");
+    for intent in [Intent::Ask, Intent::Take] {
+        assert!(next_start(&lookup, &[], None, "fixture", intent, sample, &probe).is_ok());
+    }
+    record(
+        &state,
+        100,
+        [(7, 4 * GB)].into(),
+        Limits::new(5 * GB, 10 * GB, 15 * GB).unwrap(),
+    )
+    .unwrap();
+    assert!(state.join("disk-build-pressure.json").is_file());
+    for intent in [Intent::Ask, Intent::Take] {
+        let refused =
+            next_start(&lookup, &[], None, "fixture", intent, sample, &probe).unwrap_err();
+        assert_eq!(
+            refused.kind(),
+            io::ErrorKind::StorageFull,
+            "{intent:?}: {refused}"
+        );
+        assert!(
+            refused.to_string().contains("build hold on device 7"),
+            "{intent:?}: {refused}"
+        );
+    }
+}
+
 /// Mounted build drives of 1000 GB each; only the one whose name ends in `-small` has 65 GB free.
 struct Mounts(Vec<PathBuf>);
 
@@ -61,6 +101,7 @@ fn a_writer_is_unbuilt_until_its_record_says_it_built() {
         let older = Value::Null;
         build_to_come(
             role,
+            "",
             status,
             &mark,
             &older,
@@ -74,7 +115,7 @@ fn a_writer_is_unbuilt_until_its_record_says_it_built() {
     assert_eq!(come("review", "running", Value::Null), None);
     assert_eq!(come("implement", "completed", Value::Null), None);
     let null = Value::Null;
-    let unnamed = build_to_come("", "running", &null, &null, &null, &null);
+    let unnamed = build_to_come("", "", "running", &null, &null, &null, &null);
     assert_eq!(unnamed, Some(Unbuilt::default()));
 }
 
