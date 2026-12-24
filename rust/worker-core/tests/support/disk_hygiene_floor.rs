@@ -15,7 +15,8 @@ pub fn full_disk(_: &Path) -> io::Result<DiskSpace> {
 
 /// Put a CLI pass below its cleanup floor. `--cleanup-free-bytes` counts up to half of the
 /// filesystem only, so hold the device in the pressure ledger of `state`: a held device is cleaned
-/// up to the resume line, set here less than 1 GiB under the filesystem's size. A ledger already
+/// up to the resume line, set here less than 1 GiB under the filesystem's size, with the lower lines at
+/// 1 and 2 GiB so that a small filesystem's resume line stays above them. A ledger already
 /// there is replaced.
 #[cfg(target_os = "linux")]
 #[allow(dead_code)]
@@ -37,5 +38,8 @@ pub fn hold_below_floor(command: &mut std::process::Command, state: &Path) {
         space.free < resume_gib << 30,
         "less than 1 GiB of the fixture filesystem is in use: {space:?}"
     );
-    command.env("PG_DISK_RESUME_GIB", resume_gib.to_string());
+    command
+        .env("PG_DISK_FLOOR_GIB", "1")
+        .env("PG_DISK_HOLD_GIB", "2")
+        .env("PG_DISK_RESUME_GIB", resume_gib.to_string());
 }
