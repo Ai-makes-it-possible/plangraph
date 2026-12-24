@@ -14,6 +14,7 @@ pub(super) mod feeder_backoff;
 mod frozen_apply;
 #[cfg(test)]
 pub(super) mod frozen_apply_tests;
+pub(super) mod merged_open;
 pub(super) mod named_close;
 mod part_reconcile;
 mod reconcile;
@@ -22,6 +23,7 @@ pub(super) mod reconcile_tests;
 mod release;
 pub(super) mod request_rss;
 pub(super) mod review_return;
+pub(super) mod scheduled_close;
 pub(super) mod snapshot_cache;
 mod spec_prerequisites;
 mod startup;

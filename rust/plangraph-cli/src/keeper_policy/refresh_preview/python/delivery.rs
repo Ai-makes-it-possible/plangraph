@@ -183,7 +183,7 @@ unsafe extern "C" fn delivery_proofs(original: Raw, args: Raw) -> Raw {
         let index = fields
             .method("get", &[&py.text("_warmed")?, &py.dict()?])?
             .method("get", &[&project, &py.dict()?])?;
-        let classes = index.method("get", &[&py.text(CLASSES)?, &py.dict()?])?;
+        let classes = landing_classes(py, &index)?;
         let key = py.decode(&item.method("__getitem__", &[&py.text("key")?])?)?;
         let local = py.decode(&project)?
             == py.decode(&item.method("__getitem__", &[&py.text("project")?])?)?;
@@ -196,16 +196,9 @@ unsafe extern "C" fn delivery_proofs(original: Raw, args: Raw) -> Raw {
         let mut accepted = Vec::<Value>::new();
         let mut unavailable = false;
         for commit in commits.decode_json::<Vec<Value>>()? {
-            let sha = commit["merge"]["sha"]
-                .as_str()
-                .or_else(|| commit["sha"].as_str())
-                .ok_or("missing landing commit")?;
-            match classes
-                .method("get", &[&py.text(sha)?])?
-                .decode_json::<Option<classify::Delivery>>()?
-            {
-                Some(delivery) if delivery.delivers(&key, local) => accepted.push(commit),
-                Some(_) => (),
+            match delivers(py, &classes, &commit, &key, local)? {
+                Some(true) => accepted.push(commit),
+                Some(false) => (),
                 None => unavailable = true,
             }
         }
@@ -245,6 +238,29 @@ unsafe extern "C" fn delivery_proofs(original: Raw, args: Raw) -> Raw {
             original.call_preserving_error(&[&view, &item], || Ok(()))
         }
     })
+}
+
+/// The landing classes warmed with a pinned index.
+pub(super) fn landing_classes<'py>(py: &'py Python, index: &Object<'py>) -> Result<Object<'py>> {
+    index.method("get", &[&py.text(CLASSES)?, &py.dict()?])
+}
+
+/// Whether the landing of `commit` delivers `key`; `None` when its diff was not read.
+pub(super) fn delivers(
+    py: &Python,
+    classes: &Object<'_>,
+    commit: &Value,
+    key: &str,
+    local: bool,
+) -> Result<Option<bool>> {
+    let sha = commit["merge"]["sha"]
+        .as_str()
+        .or_else(|| commit["sha"].as_str())
+        .ok_or("missing landing commit")?;
+    let delivery = classes
+        .method("get", &[&py.text(sha)?])?
+        .decode_json::<Option<classify::Delivery>>()?;
+    Ok(delivery.map(|delivery| delivery.delivers(key, local)))
 }
 
 /// Let the existing close loop list and audit the refusal for this item.

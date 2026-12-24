@@ -33,6 +33,9 @@ mod keeper;
 #[cfg(test)]
 mod keeper_tests;
 mod memory;
+mod merged_open;
+#[cfg(test)]
+mod merged_open_tests;
 mod operational;
 mod quota;
 #[cfg(test)]
@@ -97,6 +100,7 @@ pub(super) const CHECK_IDS: &[&str] = &[
     backup::ID,
     run_priority::ID,
     item_review::ID,
+    merged_open::ID,
 ];
 #[cfg(test)]
 pub(super) const META_IDS: &[&str] = &["oversight.blind"];
@@ -151,6 +155,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         backup::ID => backup::evaluate(ctx),
         run_priority::ID => run_priority::evaluate(ctx),
         item_review::ID => item_review::evaluate(ctx),
+        merged_open::ID => merged_open::evaluate(ctx),
         feeder_shadow::ID => feeder_shadow::evaluate(ctx),
         feeder_notice::ID => feeder_notice::evaluate(ctx),
         "feeder.error" | "feeder.refusal" | "feeder.stuck" | "feeder.silent" | "hold.unowned" => {

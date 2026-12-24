@@ -589,6 +589,56 @@ qualifying contribution. Unavailable Git evidence has its own refusal.
 Router close applies the same rule to trailer-derived witnesses. A GO can
 independently prove a merged pull request by binding the item and reviewed head.
 
+### What the scheduled pass closes
+
+Done means merged. `plangraph merge-close --keeper-scope` closes an open, claimed
+or in-review item when a commit with its whole `Plan-Item` trailer is on the
+pinned default branch. No decision row is needed. The delivery, review, check and
+reviewed-head rules apply to each item, and the close releases its claim and
+lease. A missing or unhealthy deployment does not hold the item open: the close
+records it as a duty, which `plangraph merge-close --undeployed --json` lists.
+A Keeper whose database has no duty tables yet keeps the deployment gate, so that
+no duty is lost.
+
+These items stay open, each with its reason:
+
+- A commit with `Plan-Item-Part` is reported as `merged-part`.
+- A sensitive item is listed for a router close.
+- An item that depends on an item that is not done is listed as
+  `open_dependency`. A dependency that closes earlier in the same pass no longer
+  counts. A dependant whose key sorts before its dependency closes in the next
+  pass.
+- An item whose evidence cannot be read is listed with what was unreadable.
+
+The older per-project route, `plangraph merge-close --scheduled --state PATH`,
+keeps the deployment gate.
+
+### Check the list, then lift the marker
+
+While `~/.config/plangraph/merge-close.off` stands on the Keeper host, the
+scheduled apply closes nothing and host sync holds both merge-close timers. The
+dry run still works and says in one line that the marker stands. It writes
+nothing. Its standard output holds the keys an apply would close, one per line;
+the reasons, duties and counts go to standard error.
+
+```sh
+plangraph merge-close --keeper-scope --dry-run >would-close.txt 2>reasons.txt
+LC_ALL=C sort -u expected-keys.txt | diff - would-close.txt
+```
+
+`expected-keys.txt` is the overseer's own list of merged items, one qualified key
+per line. Explain every difference from `reasons.txt` before going on. When the
+lists agree, the overseer has the marker removed, runs host sync to restore the
+timers, and compares the `closed` rows of the first apply with `would-close.txt`.
+An item merged between the two runs appears only in the apply.
+
+The oversight check `merge.open-overdue` raises one line per key that is still
+open, claimed or in review 2 hours after its whole `Plan-Item` reached main. A
+commit that only adds a spec, a changelog fragment or a map line starts no clock.
+It reads the `watch.json` of `pg-reconcile-merged` and the Keeper snapshot. It
+reports the source as unreadable when the file is missing, more than 3 hours old
+or lacks evidence for a key, or when the Keeper does not answer.
+
 ### Named merge-close pass
 
 Run `plangraph merge-close --dry-run --key project:ITEM --key project:OTHER` to
@@ -616,8 +666,9 @@ pair without that reading stays deployment pending. The pairs it lists are the o
 When a row contains additional missing evidence, the row stays deployment
 pending without a row-level reason, and the feeder pairs carry their own hold
 disposition. The listed refusal retains `deploy_pending`.
-The hold explains the refusal in the report. Closing an
-item still requires Keeper's deployment evidence.
+The hold explains why the deployment is missing. The scheduled
+pass closes the item anyway and records the duty, and `reconcile-merged` lists the
+row under `deployment_pending`, not among its refusals.
 
 Run `plangraph merge-close --keeper-scope --full` to rebuild the historical
 index, apply eligible items, and repair rewritten cursors. The full

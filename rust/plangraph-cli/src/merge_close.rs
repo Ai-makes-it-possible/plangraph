@@ -15,6 +15,7 @@ mod daemon;
 pub(crate) mod deploy_scan;
 pub(crate) mod named;
 mod preflight;
+mod proposals;
 mod refresh;
 pub mod undeployed;
 
@@ -654,46 +655,7 @@ pub fn reconcile_with(
     let alert = report["alert"]
         .as_bool()
         .ok_or("missing watcher alert state")?;
-    let close = report["would_close"]
-        .as_array()
-        .ok_or("missing close proposals")?;
-    let listed = report["listed"]
-        .as_array()
-        .ok_or("missing refused proposals")?;
-    if count != (close.len() + listed.len()) as u64 {
-        return Err("merged count does not match the proposal rows".into());
-    }
-    let mut proposals = Vec::new();
-    let mut refusals = std::collections::BTreeMap::new();
-    let mut deployment_pending = Vec::new();
-    for row in close {
-        proposals.push(json!({"action": "CLOSE", "item": row}));
-    }
-    for row in listed {
-        let reason = row["reason"].as_str().ok_or("missing refusal reason")?;
-        let (code, detail) = reason.split_once(": ").unwrap_or((reason, ""));
-        let tag = detail.split(':').next().unwrap_or_default();
-        let tag = match code {
-            "coverage" | "same_family" | "family_unknown" => "seats_missing",
-            "evidence_unverified" if detail.starts_with("NO-WITNESS ") => "seats_missing",
-            _ if !tag.is_empty() && tag.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') => tag,
-            _ => code,
-        };
-        *refusals.entry(tag).or_insert(0usize) += 1;
-        let action = match tag {
-            "decision_merge_only" => "CLOSE",
-            "unmerged_work_or_lanes_unknown" => "SLICE-OPEN",
-            "deploy_pending" => {
-                deployment_pending.push(row);
-                continue;
-            }
-            "seats_missing" | "owner_hold" => continue,
-            _ => "RESCOPE",
-        };
-        proposals.push(json!({"action": action, "item": row}));
-    }
-    let batch = json!({"merged_not_done": count, "alert": alert, "refusals": refusals,
-                       "proposals": proposals, "deployment_pending": deployment_pending});
+    let batch = proposals::batch(&report, count, alert)?;
     let text = batch.to_string();
     pg_worker_core::run::record_io::atomic_write_private(state, text.as_bytes())
         .map_err(|err| format!("write watcher state {}: {err}", state.display()))?;

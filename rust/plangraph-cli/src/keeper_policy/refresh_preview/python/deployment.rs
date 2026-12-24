@@ -3,6 +3,7 @@ use super::{
     batch::{invoke, keywords, method},
     delivery::refused,
     named_close::POLICY,
+    scheduled_close::{self, Rules},
     Object, Python, Raw, Result,
 };
 use crate::keeper_policy::refresh_preview::deployment::{Classification, HostScope};
@@ -157,21 +158,16 @@ pub(super) fn put(py: &Python, row: &Object<'_>, key: &str, value: &Object<'_>) 
         .map(|_| ())
 }
 
-/// Apply the merge-only policy only to a private named view and only for its selected row.
+/// Apply the merge-only policy only to a private view: a named one's row, or a scheduled pass.
 unsafe extern "C" fn named_auto_close(original: Raw, args: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
         let store = args.tuple_at(0)?;
         let selected = store.attr_or_none(POLICY)?;
         let item = args.tuple_at(2)?;
-        if !selected.truth()? || py.decode(&selected)? != py.decode(&get(py, &item, "key")?)? {
-            return original.forward_preserving_error(&args, || Ok(()));
-        }
-        if !installed(py, &store)?
-            && !store
-                .attr_or_none("_native_deployment_rehearsal")?
-                .truth()?
-        {
-            return refused(py, "unavailable", "deployment schema migration required");
+        match scheduled_close::rules(py, &store, &selected, &item)? {
+            Rules::Ordinary => return original.forward_preserving_error(&args, || Ok(())),
+            Rules::Refuse(code, reason) => return refused(py, code, &reason),
+            Rules::MergeOnly => {}
         }
         let fields = store.attr("__dict__")?;
         let none = py.module("builtins")?.attr("None")?;
@@ -219,6 +215,7 @@ unsafe extern "C" fn named_auto_close(original: Raw, args: Raw) -> Raw {
             deployment["version"] = json!(1);
             put(py, row, "deployment", &py.json(&deployment)?)?;
             put(py, row, "pinned_main", &pin)?;
+            scheduled_close::closed(py, &selected, &item)?;
         }
         Ok(result)
     })

@@ -670,6 +670,10 @@ records after seven days and preserve usable samples alongside unreadable rows.
 The `run.priority` oversight check lists processes of running runs above agent priority
 ([run priority](operations/run-priority.md)).
 
+The `merge.open-overdue` oversight check names every key that is still open,
+claimed or in review 2 hours after its whole `Plan-Item` reached main
+([how the scheduled pass closes](keeper-operations.md#check-the-list-then-lift-the-marker)).
+
 ### Items in review
 
 The `item.review` oversight check reads the items in review every ten minutes on

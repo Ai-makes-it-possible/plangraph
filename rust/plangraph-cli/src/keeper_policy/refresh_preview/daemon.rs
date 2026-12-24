@@ -1,5 +1,6 @@
 //! Run scoped automatic closes inside Keeper's existing authenticated writer.
-use super::{installation, repos, scope, Ledger, Object, Options, Python, Result, Session};
+use super::{installation, python::scheduled_close, repos, scope};
+use super::{Ledger, Object, Options, Python, Result, Session};
 #[path = "daemon_pages.rs"]
 mod daemon_pages;
 use daemon_pages::{publish_snapshot, Pages};
@@ -8,6 +9,8 @@ use admission::{failed, lock_pass, refreshing, Request};
 pub(super) mod named;
 #[cfg(test)]
 mod named_tests;
+#[cfg(test)]
+mod scheduled_tests;
 #[cfg(test)]
 pub(super) mod test_support;
 #[cfg(test)]
@@ -138,6 +141,11 @@ fn run_pass(
     mut request: Request,
     apply_started: &mut bool,
 ) -> Result<Value> {
+    // The owner's marker stops an unnamed apply; a dry run still lists what it would close.
+    let held = scheduled_close::held(py)?;
+    if held && request.apply {
+        return Err(scheduled_close::HELD.into());
+    }
     let mut options = options(settings, request.full);
     let _run = if request.apply {
         Some(lock_pass(&settings.cursor_state)?)
@@ -241,6 +249,7 @@ fn run_pass(
     }
     crate::merge_close::deploy_scan::classify(&mut response);
     if !request.apply {
+        response["held"] = json!(held);
         super::report::attach_dispositions(&session, &mut response)?;
     }
     Ok(response)

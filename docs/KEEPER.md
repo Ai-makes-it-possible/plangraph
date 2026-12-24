@@ -414,8 +414,10 @@ replaces the watcher state file. Routing reads one `reconcile-merged` JSON
 batch line per pass from `journalctl --user -u pg-reconcile-merged.service`
 or reads the latest batch from `watch.json` in the unit's state directory.
 Each batch contains the merged-open count, refusal counts, and proposed
-actions. Deployment and seat blockers appear under `deploy_pending` and `seats_missing`.
-The `deployment_pending` array keeps each blocked item's reason, including unavailable host-sync receipts, across passes.
+actions. Seat blockers are counted under `seats_missing` in `refusals`.
+A missing deployment is a duty, not a refusal to close: the `deployment_pending`
+array keeps each item's reason, including unavailable host-sync receipts, across
+passes, and `deployment_pending_count` counts those items.
 The Keeper raises `merged_open_reconcile` on the second consecutive nonzero
 pass and clears it after a zero pass. Routing applies any proposed action
 under its own GO decision.

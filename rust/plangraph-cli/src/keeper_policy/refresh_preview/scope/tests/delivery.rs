@@ -1,7 +1,7 @@
 //! Exercise spec and code landings through Keeper's frozen automatic close pass.
 use super::{json, Object, Python};
 use serde_json::Value;
-mod harness;
+pub(in crate::keeper_policy::refresh_preview) mod harness;
 mod plain_until;
 mod trailers;
 use harness::Harness;

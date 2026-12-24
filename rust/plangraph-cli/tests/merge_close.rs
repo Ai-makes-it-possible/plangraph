@@ -487,7 +487,7 @@ fn scheduled_preview_fails_if_the_selected_project_scan_is_incomplete() {
     keeper.assert_finished();
 }
 
-/// Preserve deploy reasons for readback without proposing routing actions for them.
+/// A missing deployment is a duty with its own count, never a refusal to close or a routing action.
 #[test]
 fn completion_batch_reconcile_persists_one_routing_batch_and_only_requests_a_watched_dry_run() {
     use plangraph_cli::merge_close::reconcile_with;
@@ -533,9 +533,10 @@ fn completion_batch_reconcile_persists_one_routing_batch_and_only_requests_a_wat
         batch["deployment_pending"],
         json!([{"key":"demo:C","reason":"evidence_unverified: deploy_pending: host_sync_release_receipt_unavailable: fixture-local"}])
     );
+    assert_eq!(batch["deployment_pending_count"], 1);
     assert_eq!(
         batch["refusals"],
-        json!({"deploy_pending":1,"decision_merge_only":1,"seats_missing":3,
+        json!({"decision_merge_only":1,"seats_missing":3,
                "merge_repo_ambiguous":1,"unmerged_work_or_lanes_unknown":1,
                "owner_hold":1})
     );
