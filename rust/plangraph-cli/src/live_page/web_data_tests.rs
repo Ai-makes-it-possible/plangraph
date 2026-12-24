@@ -176,3 +176,33 @@ fn without_a_readable_word_list_no_settings_are_published_and_old_ones_are_withd
         );
     }
 }
+
+/// The published row of this id.
+fn published_row(site: &Fixture, id: &str) -> serde_json::Value {
+    let served = site.served("settings.json").unwrap();
+    let document: serde_json::Value = serde_json::from_str(&served).unwrap();
+    let rows = document["settings"].as_array().unwrap();
+    let found = rows.iter().find(|row| row["id"] == id);
+    found
+        .unwrap_or_else(|| panic!("no {id} in {served}"))
+        .clone()
+}
+
+#[test]
+fn without_an_alarm_item_the_settings_name_the_one_the_publisher_takes() {
+    let mut site = receivers();
+    site.write("scrub-words", "");
+    // Set to nothing means unset, as the publisher reads it.
+    for value in [None, Some("")] {
+        if let Some(value) = value {
+            site.env.insert("PLANGRAPH_ALARM_ITEM".into(), value.into());
+        }
+        assert_eq!(site.publish("one"), 0);
+        let row = published_row(
+            &site,
+            "deploy/systemd/render.env.example#PLANGRAPH_ALARM_ITEM",
+        );
+        assert_eq!(row["running"], crate::live_page::STUCK_ITEM, "{value:?}");
+        assert_eq!(row["in_force"], "yes", "{value:?}");
+    }
+}

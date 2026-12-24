@@ -120,7 +120,9 @@ impl<'a> Services<'a> {
 
     /// The publisher is a running service: it reports the environment it runs with.
     pub fn env(&self, name: &str, default: Option<&str>) -> Report {
-        let value = self.env.get(name).map(String::as_str).or(default);
+        // Set to nothing means unset, as the publisher reads it.
+        let value = self.env.get(name).map(String::as_str);
+        let value = value.filter(|value| !value.is_empty()).or(default);
         Ok((value.unwrap_or("not set").into(), stamp(self.now)))
     }
 

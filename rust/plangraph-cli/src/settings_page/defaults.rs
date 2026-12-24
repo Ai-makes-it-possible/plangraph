@@ -2,9 +2,14 @@
 
 /// The default of a key of a repository file, where the program that reads it has one.
 pub(super) fn of(file: &str, key: &[String]) -> Option<String> {
-    (file == "deploy/feeder/policy.toml")
-        .then(|| feeder(&key.join(".")))
-        .flatten()
+    let key = key.join(".");
+    match file {
+        "deploy/feeder/policy.toml" => feeder(&key),
+        "deploy/systemd/render.env.example" => {
+            (key == "PLANGRAPH_ALARM_ITEM").then(|| crate::live_page::STUCK_ITEM.into())
+        }
+        _ => None,
+    }
 }
 
 /// The default of one key of the feeder policy.

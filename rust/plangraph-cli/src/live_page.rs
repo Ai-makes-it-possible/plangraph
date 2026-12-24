@@ -46,7 +46,7 @@ pub(crate) fn ui_check(_: &[String]) -> i32 {
     1
 }
 
-const STUCK_ITEM: &str = "plangraph:PH-UI-STABLE";
+pub(crate) const STUCK_ITEM: &str = "plangraph:PH-UI-STABLE";
 const BRANCH: &str = "main";
 
 /// External effects for one live-page invocation.
