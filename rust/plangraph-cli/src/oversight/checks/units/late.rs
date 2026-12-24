@@ -6,6 +6,14 @@ use crate::oversight::config::Check;
 use crate::oversight::finding::{one_line, Severity, Signal};
 use serde_json::json;
 
+/// Unit file states in which systemd still starts an expected timer.
+fn starts_on_its_own(state: &str) -> bool {
+    matches!(
+        state,
+        "enabled" | "enabled-runtime" | "linked" | "linked-runtime"
+    )
+}
+
 /// Report a timer that missed its configured cadence.
 pub(in crate::oversight::checks) fn late(
     check: &Check,
@@ -20,11 +28,7 @@ pub(in crate::oversight::checks) fn late(
     let enabled = snapshot
         .get("UnitFileState")
         .ok_or("timer has no UnitFileState")?;
-    let disabled = unit.expected
-        && !matches!(
-            enabled.as_str(),
-            "enabled" | "enabled-runtime" | "linked" | "linked-runtime"
-        );
+    let disabled = unit.expected && !starts_on_its_own(enabled);
     let last = trigger(snapshot.get("LastTriggerUSec").map_or("", String::as_str))?;
     let late = (unit.expected || enabled.starts_with("enabled"))
         && last.is_none_or(|last| now.saturating_sub(last) > check.limit.saturating_mul(period));
@@ -49,12 +53,10 @@ pub(super) fn name_reason(
     mut signals: Vec<Signal>,
 ) -> Result<Vec<Signal>, String> {
     let state = snapshot.get("UnitFileState").map_or("", String::as_str);
-    let off = !matches!(
-        state,
-        "enabled" | "enabled-runtime" | "linked" | "linked-runtime"
-    ) || snapshot
-        .get("ActiveState")
-        .is_some_and(|active| active == "inactive" || active == "failed");
+    let off = !starts_on_its_own(state)
+        || snapshot
+            .get("ActiveState")
+            .is_some_and(|active| active == "inactive" || active == "failed");
     if !off {
         return Ok(signals);
     }
