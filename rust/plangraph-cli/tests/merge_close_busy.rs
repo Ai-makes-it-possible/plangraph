@@ -63,6 +63,7 @@ case "$(/bin/cat "$MODE")" in
   timeout) exit 28 ;;
   ready) printf "$ready" ;;
   once) printf 'ready' > "$MODE"; printf "$locked" ;;
+  partial) printf '{"scan":"ready","would_close":[{"key":"p:A","deployment":{"duties":[{"host":"h","unit":"u.service"}]}}],"scan_errors":{"peer":"merge_index_tip_changed"},"merged_not_done":1}\n200' ;;
   quoted) printf '{"scan":"failed","reason":"git failed: merge_index_running"}\n200' ;;
   *) printf '{"scan":"failed","error":"broken"}\n200' ;;
 esac
@@ -200,6 +201,25 @@ fn a_pass_that_ends_within_the_wait_completes_the_close() {
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert!(String::from_utf8_lossy(&output.stdout).contains("merged-not-done\t0"));
     assert!(output.stderr.is_empty(), "{output:?}");
+}
+
+/// A list from a partial scan is no list to compare, and the duties of its closes are named.
+#[test]
+fn a_dry_run_with_a_scan_error_fails_and_names_the_duties() {
+    let root = fixture();
+    let args = ["merge-close", "--keeper-scope", "--dry-run"];
+    let output = run(root.path(), "ready", "partial", &args);
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "p:A\n");
+    let said = String::from_utf8_lossy(&output.stderr);
+    for line in [
+        "scan-error\tpeer\tmerge_index_tip_changed\n",
+        "duty\tp:A\th:u.service\n",
+        "merged-not-live\t1\n",
+        "the key list is incomplete",
+    ] {
+        assert!(said.contains(line), "{line}: {said}");
+    }
 }
 
 /// A dry run neither counts a skip nor starts the count over.

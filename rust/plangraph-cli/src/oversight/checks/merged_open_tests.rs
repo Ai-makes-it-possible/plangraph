@@ -30,6 +30,8 @@ impl Probe for Source {
         self.files.file_chunk(path, expected, offset)
     }
     fn stat(&self, path: &Path) -> Result<Option<Metadata>, String> {
+        // The batch and its time must come from the one handle that read it.
+        assert_ne!(path, Path::new(BATCH));
         self.files.stat(path)
     }
     fn list_dir(&self, path: &Path) -> Result<Vec<PathBuf>, String> {
@@ -150,8 +152,17 @@ fn an_unreadable_source_is_reported_as_unreadable() {
         written(
             r#"{"merged_open":[],"merged_open_unread":[]}"#,
             NOW - 4 * 3600,
-            empty,
+            empty.clone(),
         ),
+        written(
+            r#"{"merged_open":[{"key":"demo:A","pr":7,"merged_at":"2026-01-02T03:04:05+00:00"}],"merged_open_unread":[]}"#,
+            NOW - 4 * 3600,
+            json!({"items":[{"key":"demo:A","state":"open"}]}),
+        ),
+        Source {
+            snapshot: None,
+            ..written(r#"{"merged_open":[],"merged_open_unread":[]}"#, NOW, empty)
+        },
         no_snapshot,
         missing_item,
     ];

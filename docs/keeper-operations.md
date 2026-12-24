@@ -607,7 +607,10 @@ Keeper reads the contributing commits introduced by the landing against their fi
 parents and excludes merge commits, including merges from main. A squash or direct
 landing contributes its own diff. The watched report uses this same evidence.
 Keeper reports `spec_only_landing` when it can verify the landing and finds no
-qualifying contribution. Unavailable Git evidence has its own refusal.
+qualifying contribution. It reports `landing_net_diff_without_item_change` when
+the merged diff no longer holds a file or changed line of the item's commit, as
+after a revert inside the pull request. Unavailable Git evidence has its own
+refusal, `landing_diff_unavailable`, also when another landing of the item reads.
 Router close applies the same rule to trailer-derived witnesses. A GO can
 independently prove a merged pull request by binding the item and reviewed head.
 
@@ -619,6 +622,8 @@ pinned default branch. No decision row is needed. The delivery, review, check an
 reviewed-head rules apply to each item, and the close releases its claim and
 lease. A missing or unhealthy deployment does not hold the item open: the close
 records it as a duty, which `plangraph merge-close --undeployed --json` lists.
+When the host registry or the deploy manifest cannot be read, the duty has the
+host and unit `unresolved`, and the next apply pass classifies it again.
 A Keeper whose database has no duty tables yet keeps the deployment gate, so that
 no duty is lost.
 
@@ -631,6 +636,10 @@ These items stay open, each with its reason:
   counts. A dependant whose key sorts before its dependency closes in the next
   pass.
 - An item whose evidence cannot be read is listed with what was unreadable.
+- An item that names a `Merge-Repo` revision which is not verified on the
+  default branch is listed as `merge_repo_revision_unverified`.
+- A reviewed item without a review of the landed head is listed, unless
+  `PG_MERGE_CLOSE_REQUIRE_SEATS` waives it.
 
 The older per-project route, `plangraph merge-close --scheduled --state PATH`,
 keeps the deployment gate.
@@ -641,7 +650,8 @@ While `~/.config/plangraph/merge-close.off` stands on the Keeper host, the
 scheduled apply closes nothing and host sync holds both merge-close timers. The
 dry run still works and says in one line that the marker stands. It writes
 nothing. Its standard output holds the keys an apply would close, one per line;
-the reasons, duties and counts go to standard error.
+the reasons, the duties an apply would record and the counts go to standard
+error. When a repository scan failed, the dry run exits 1: the list is incomplete.
 
 ```sh
 plangraph merge-close --keeper-scope --dry-run >would-close.txt 2>reasons.txt
@@ -659,7 +669,8 @@ open, claimed or in review 2 hours after its whole `Plan-Item` reached main. A
 commit that only adds a spec, a changelog fragment or a map line starts no clock.
 It reads the `watch.json` of `pg-reconcile-merged` and the Keeper snapshot. It
 reports the source as unreadable when the file is missing, more than 3 hours old
-or lacks evidence for a key, or when the Keeper does not answer.
+or lacks evidence for a key, or when the Keeper does not answer. A file more than
+3 hours old raises no line.
 
 ### Named merge-close pass
 
@@ -701,9 +712,10 @@ them without a repository index entry.
 For a read-only controller check use `plangraph merge-close --keeper-scope
 --dry-run`. Only previews accept `--since` with a registered name and full
 commit ID joined by an equals sign. Keeper fetches
-the preview into disposable refs and returns the refresh elapsed time and
-close dispositions. The journal records its refresh stages. Preview calls
-leave the cursor and item state untouched.
+the preview into disposable refs. The command prints the keys an apply would
+close on standard output, and refusal reasons, duties and counts on standard
+error. The journal records its refresh stages. Preview calls leave the cursor
+and item state untouched.
 
 On a controller still using `merge-close --scheduled`, the continuation waits
 up to 420 seconds for the shared state lock and reads the pending streak after

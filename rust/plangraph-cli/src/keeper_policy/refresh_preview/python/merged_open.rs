@@ -3,6 +3,7 @@ use super::{
     delivery::{delivers, landing_classes},
     Object, Python, Result,
 };
+use crate::keeper_policy::merge_refresh::CloseScan;
 use chrono::{DateTime, FixedOffset};
 use serde_json::{json, Value};
 
@@ -45,18 +46,20 @@ fn landing<'py>(py: &'py Python, view: &Object<'py>, key: &str) -> Result<Option
     let none = builtins.attr("None")?;
     let yes = builtins.attr("True")?;
     let name = py.text(key)?;
-    let item = view.method("_item", &[&name])?;
+    let item = view.method("_get_or_refuse", &[&name])?;
     let home = py.decode(&item.method("__getitem__", &[&py.text("project")?])?)?;
-    let projects = view.method("_scan_projects", &[&item])?;
-    let projects = builtins.method("list", &[&projects])?;
+    let projects = repositories(py, view, &item, &home)?;
     let warmed = view.attr("_warmed")?;
     let indexed = py
         .module("plangraph.keeper.context_sources")?
         .attr("indexed_work")?;
     let mut first: Option<Landing> = None;
-    for project in projects.decode_json::<Vec<String>>()? {
+    for project in projects {
         let local = project == home;
         let project = py.text(&project)?;
+        if !warmed.method("__contains__", &[&project])?.truth()? {
+            return Err("repository is not warm".into());
+        }
         let index = warmed.method("get", &[&project])?;
         if !index.truth()? {
             continue;
@@ -87,4 +90,31 @@ fn landing<'py>(py: &'py Python, view: &Object<'py>, key: &str) -> Result<Option
         }
     }
     Ok(first)
+}
+
+/// The repositories the close reads: the item's `Merge-Repo`, else its scan list.
+fn repositories<'py>(
+    py: &'py Python,
+    view: &Object<'py>,
+    item: &Object<'py>,
+    home: &str,
+) -> Result<Vec<String>> {
+    let selected = view.method("_merge_repository", &[item])?;
+    let hinted = py.decode(&selected.tuple_at(0)?)?;
+    if hinted != home || selected.tuple_at(1)?.truth()? {
+        return Ok(vec![hinted]);
+    }
+    let projects = view.method("_scan_projects", &[item])?;
+    let projects = py.module("builtins")?.method("list", &[&projects])?;
+    let errors: Value = view
+        .attr_or_none("_merge_scan_errors")?
+        .decode_json::<Option<Value>>()?
+        .unwrap_or_else(|| json!({}));
+    let scan: CloseScan = serde_json::from_value(json!({
+        "home": home,
+        "projects": projects.decode_json::<Vec<String>>()?,
+        "scan_errors": errors,
+    }))
+    .map_err(|error| error.to_string())?;
+    Ok(scan.projects())
 }

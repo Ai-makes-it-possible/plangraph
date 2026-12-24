@@ -15,15 +15,33 @@ pub(super) fn git(repo: &Path, args: &[&str]) {
     assert!(output.status.success(), "{args:?}: {output:?}");
 }
 
+/// One branch commit: the files it writes or removes, and its message.
+pub(super) type Step<'a> = (&'a [(&'a str, Option<&'a str>)], &'a str);
+
 /// Merge one pull request that adds `file` under the given trailer block.
 pub(super) fn land(repo: &Path, number: u32, file: &str, trailers: &str) {
+    let message = format!("deliver\n\n{trailers}");
+    land_steps(repo, number, &[(&[(file, Some("delivery\n"))], &message)]);
+}
+
+/// Merge one pull request made of the given branch commits.
+pub(super) fn land_steps(repo: &Path, number: u32, steps: &[Step<'_>]) {
     let branch = format!("delivery-{number}");
     git(repo, &["checkout", "-qb", &branch]);
-    let path = repo.join(file);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, "delivery\n").unwrap();
-    git(repo, &["add", "."]);
-    git(repo, &["commit", "-qm", &format!("deliver\n\n{trailers}")]);
+    for (files, message) in steps {
+        for (file, content) in *files {
+            let path = repo.join(file);
+            match content {
+                Some(content) => {
+                    fs::create_dir_all(path.parent().unwrap()).unwrap();
+                    fs::write(path, content).unwrap();
+                }
+                None => fs::remove_file(path).unwrap(),
+            }
+        }
+        git(repo, &["add", "-A"]);
+        git(repo, &["commit", "-qm", message]);
+    }
     git(repo, &["checkout", "-q", "main"]);
     let message = format!("Merge pull request #{number} from fixture/{branch}");
     git(repo, &["merge", "--no-ff", "-qm", &message, &branch]);
@@ -84,7 +102,12 @@ pub(super) struct Pass<'py> {
 impl<'py> Pass<'py> {
     pub(super) fn new(py: &'py Python, repo: &Path, items: Vec<Value>) -> Self {
         let repos = json!({"plangraph":{"path":repo, "allow_plain_merge_landing":true}});
-        let harness = Harness::new(py, repo, &repos, false);
+        Self::over(py, repo, &repos, items)
+    }
+
+    /// The same Store over several registered repositories.
+    pub(super) fn over(py: &'py Python, repo: &Path, repos: &Value, items: Vec<Value>) -> Self {
+        let harness = Harness::new(py, repo, repos, false);
         // The daemon installs these at start; the delivery harness does not.
         py.bind_deployment().unwrap();
         let mock = py.module("unittest.mock").unwrap().attr("Mock").unwrap();
@@ -279,6 +302,38 @@ impl<'py> Pass<'py> {
                 Some((params[5].as_str().unwrap().to_owned(), duties))
             })
             .collect()
+    }
+
+    /// Add the pinned index of another registered repository to the warmed ones.
+    pub(super) fn warm_also(&self, project: &str) {
+        let py = self.harness.py;
+        let store = &self.harness.store;
+        let project = py.text(project).unwrap();
+        let git = store
+            .method("_adapter", &[&py.text("git").unwrap()])
+            .unwrap();
+        let index = py
+            .module("plangraph.keeper.context_sources")
+            .unwrap()
+            .method("work_index", &[&git, &project])
+            .unwrap();
+        let warmed = store.attr("_warmed").unwrap();
+        warmed.method("__setitem__", &[&project, &index]).unwrap();
+        let active = self
+            .items
+            .iter()
+            .map(|item| [&item["key"], &item["project"]])
+            .collect::<Vec<_>>();
+        crate::keeper_policy::refresh_preview::observations::warm(
+            py,
+            store,
+            &git,
+            &project,
+            &index,
+            &py.json(&active).unwrap(),
+            &py.dict().unwrap(),
+        )
+        .unwrap();
     }
 
     /// `(key, keyword arguments)` of every close the Store performed.

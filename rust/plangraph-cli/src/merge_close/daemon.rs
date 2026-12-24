@@ -105,6 +105,13 @@ pub(super) fn run(env: &Env, args: &[String]) -> i32 {
                 eprint!("{}", reasons(&report));
             }
             print!("{}", render(&report, apply));
+            let partial = report["scan_errors"]
+                .as_object()
+                .is_some_and(|errors| !errors.is_empty());
+            if !apply && partial {
+                eprintln!("merge-close: a repository scan failed, the key list is incomplete");
+                return 1;
+            }
             0
         }
         // A timed-out apply may have committed pages, so only a pass that never started is skipped.
@@ -201,11 +208,22 @@ fn reasons(report: &Value) -> String {
             row["reason"].as_str().unwrap_or("?")
         );
     }
-    if let Some(rows) = report["deployment_pending"].as_array() {
-        for row in rows {
-            deployment_text(&mut lines, row);
+    let mut not_live = BTreeSet::new();
+    for row in report["would_close"].as_array().into_iter().flatten() {
+        let key = row["key"].as_str().unwrap_or("?");
+        for duty in row["deployment"]["duties"].as_array().into_iter().flatten() {
+            let text = |field: &str| duty[field].as_str().unwrap_or("?").to_owned();
+            let _ = writeln!(lines, "duty\t{key}\t{}:{}", text("host"), text("unit"));
+            not_live.insert(key);
         }
-        let _ = writeln!(lines, "merged-not-live\t{}", rows.len());
+    }
+    let pending = report["deployment_pending"].as_array();
+    for row in pending.into_iter().flatten() {
+        deployment_text(&mut lines, row);
+        not_live.insert(row["key"].as_str().unwrap_or("?"));
+    }
+    if pending.is_some() || !not_live.is_empty() {
+        let _ = writeln!(lines, "merged-not-live\t{}", not_live.len());
     }
     for (repo, error) in report["scan_errors"].as_object().into_iter().flatten() {
         let _ = writeln!(

@@ -24,19 +24,23 @@ struct Batch {
 
 /// Compare the batch of reconcile-merged with the keeper's present states.
 pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
-    let mut batch = match batch(ctx) {
-        Ok(batch) => batch,
-        Err(reason) => return Ok(observed(Vec::new(), Some(reason))),
-    };
+    let mut batch = batch(ctx).unwrap_or_else(|reason| Batch {
+        merged: Vec::new(),
+        gap: Some(reason),
+    });
     batch
         .merged
         .retain(|row| ctx.now - row.at >= ctx.check.limit);
-    if batch.merged.is_empty() {
-        return Ok(observed(Vec::new(), batch.gap));
-    }
+    // The keeper is asked also with nothing overdue, so its outage is never silence.
     let states = match states(ctx) {
         Ok(states) => states,
-        Err(reason) => return Ok(observed(Vec::new(), Some(reason))),
+        Err(reason) => {
+            let reason = match batch.gap {
+                Some(gap) => format!("{gap}; {reason}"),
+                None => reason,
+            };
+            return Ok(observed(Vec::new(), Some(reason)));
+        }
     };
     let mut signals = Vec::new();
     let mut gap = batch.gap;
@@ -70,10 +74,19 @@ fn batch(ctx: &Context<'_>) -> Result<Batch, String> {
         .map(PathBuf::from)
         .unwrap_or_else(|| ctx.home.join(".local/state"))
         .join("pg-reconcile-merged/watch.json");
-    let bytes = ctx.probe.read_file(&path)?;
-    let bytes = bytes.ok_or("reconcile-merged has written no watch.json")?;
-    let file: Value =
-        serde_json::from_slice(&bytes).map_err(|_| "watch.json of reconcile-merged is not JSON")?;
+    // Content and time come from one open handle, so a replacement cannot mix them.
+    let read = ctx.probe.file_chunk(&path, None, 0);
+    let read = read.map_err(|error| format!("cannot read watch.json: {error}"))?;
+    let read = read.ok_or("reconcile-merged has written no watch.json")?;
+    if read.bytes.len() as u64 != read.meta.len {
+        return Err("watch.json of reconcile-merged exceeds the read limit".into());
+    }
+    // An expired list may name a landing that was since reverted: none of its rows count.
+    if ctx.now - read.meta.modified > STALE {
+        return Err("watch.json of reconcile-merged is more than 3 h old".into());
+    }
+    let file: Value = serde_json::from_slice(&read.bytes)
+        .map_err(|_| "watch.json of reconcile-merged is not JSON")?;
     let rows = file["merged_open"]
         .as_array()
         .ok_or("watch.json has no merged_open list")?;
@@ -85,14 +98,8 @@ fn batch(ctx: &Context<'_>) -> Result<Batch, String> {
         .iter()
         .filter_map(Value::as_str)
         .collect();
-    let age = ctx.probe.stat(&path)?.map(|meta| ctx.now - meta.modified);
-    let gap = if age.is_none_or(|age| age > STALE) {
-        Some("watch.json of reconcile-merged is more than 3 h old".into())
-    } else if !unread.is_empty() {
-        Some(format!("no merge evidence read for {}", unread.join(", ")))
-    } else {
-        None
-    };
+    let gap =
+        (!unread.is_empty()).then(|| format!("no merge evidence read for {}", unread.join(", ")));
     Ok(Batch { merged, gap })
 }
 

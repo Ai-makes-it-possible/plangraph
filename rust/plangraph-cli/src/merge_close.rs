@@ -97,8 +97,8 @@ pub enum Pass {
 }
 
 /// The `require_seats` switch: unset leaves the keeper's own `require_seats` setting in force
-/// (the request omits the field); `1`, `true` or `on` demands seats, `0`, `false` or `off` flags a
-/// missing seat instead.
+/// (the request omits the field, and the keeper-scope pass then demands seats); `1`, `true` or `on`
+/// demands seats, `0`, `false` or `off` flags a missing seat instead.
 pub fn require_seats(env: &Env) -> Result<Option<bool>, String> {
     match env
         .get(SWITCH)

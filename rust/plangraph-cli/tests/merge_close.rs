@@ -502,6 +502,8 @@ fn completion_batch_reconcile_persists_one_routing_batch_and_only_requests_a_wat
     let pending = json!({
         "merged_not_done": 9, "alert": true,
         "would_close": [{"key":"demo:A"}],
+        "merged_open": [{"key":"demo:A","pr":3,"merged_at":"2026-01-02T03:04:05+00:00"}],
+        "merged_open_unread": ["demo:B"],
         "listed": [
             {"key":"demo:B","reason":"evidence_unverified: unmerged_work_or_lanes_unknown"},
             {"key":"demo:C","reason":"evidence_unverified: deploy_pending: host_sync_release_receipt_unavailable: fixture-local"},
@@ -529,6 +531,11 @@ fn completion_batch_reconcile_persists_one_routing_batch_and_only_requests_a_wat
     );
     assert_eq!(batch["alert"], true);
     assert_eq!(batch["merged_not_done"], 9);
+    assert_eq!(
+        batch["merged_open"],
+        json!([{"key":"demo:A","pr":3,"merged_at":"2026-01-02T03:04:05+00:00"}])
+    );
+    assert_eq!(batch["merged_open_unread"], json!(["demo:B"]));
     assert_eq!(
         batch["deployment_pending"],
         json!([{"key":"demo:C","reason":"evidence_unverified: deploy_pending: host_sync_release_receipt_unavailable: fixture-local"}])

@@ -70,6 +70,14 @@ fn exercise(py: &Python, incident: Option<(&str, Incident)>, watched: bool) {
             report["listed"][0]["reason"],
             "evidence_unverified: spec_only_landing"
         );
+        // The route itself sends the alarm's input, with only the delivering landing.
+        let sent = report["merged_open"]
+            .as_array()
+            .expect("merged_open is sent");
+        assert_eq!(sent.len(), 1, "{report}");
+        assert_eq!(sent[0]["key"], "demo:CODE");
+        assert_eq!(sent[0]["pr"], 3);
+        assert_eq!(report["merged_open_unread"], json!([]));
         closed.method("assert_not_called", &[]).unwrap();
         return;
     }

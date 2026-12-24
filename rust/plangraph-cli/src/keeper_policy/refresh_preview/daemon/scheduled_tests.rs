@@ -3,10 +3,11 @@ use super::{daemon_pages, Object, Python, Session};
 use crate::keeper_policy::refresh_preview::{
     daemon::test_support::interpreter_with, python::merged_open,
 };
-use fixture::{fixture, home, item, keys, registry, Pass};
+use fixture::{fixture, home, item, keys, land, registry, Pass};
 use serde_json::{json, Value};
 use std::fs;
 
+mod evidence;
 mod fixture;
 
 /// Merged items close with no decision row; a missing deployment is one recorded duty.
@@ -229,6 +230,37 @@ fn scheduled_pass_apply_is_held_by_the_marker() {
             .contains("merge_close_held"),
         "{applied}"
     );
+}
+
+/// The watcher reads the repository the close reads, not an older landing elsewhere.
+#[test]
+fn watched_preview_reads_the_merge_repository_an_item_names() {
+    let Some(py) = interpreter_with(
+        module_path!(),
+        "watched_preview_reads_the_merge_repository_an_item_names",
+        home,
+    ) else {
+        return;
+    };
+    let (own, peer) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    fixture(own.path(), &[("src/old.rs", "Plan-Item: plangraph:OPEN")]);
+    fixture(peer.path(), &[]);
+    land(peer.path(), 7, "src/new.rs", "Plan-Item: plangraph:OPEN");
+    let repos = json!({
+        "plangraph":{"path":own.path(), "allow_plain_merge_landing":true},
+        "peer":{"path":peer.path(), "allow_plain_merge_landing":true},
+    });
+    let mut named = item("OPEN", "open");
+    named["note"] = json!("Merge-Repo: peer");
+    let pass = Pass::over(&py, own.path(), &repos, vec![named]);
+    pass.harness.warm(&pass.items);
+    pass.warm_also("peer");
+    let preview = json!({"would_close":[{"key":"plangraph:OPEN"}], "listed":[]});
+    let reply = py.json(&preview).unwrap();
+    merged_open::annotate(&py, &pass.harness.store, &reply).unwrap();
+    let reply: Value = reply.decode_json().unwrap();
+    assert_eq!(reply["merged_open_unread"], json!([]), "{reply}");
+    assert_eq!(reply["merged_open"][0]["pr"], 7, "{reply}");
 }
 
 /// The watched preview says when each whole Plan-Item reached main, and through which request.

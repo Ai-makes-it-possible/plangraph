@@ -195,6 +195,12 @@ fn run_pass(
     if let Some(scope) = &mut scope {
         scope.retain_ready(&session)?;
     }
+    // A failed retry leaves the duty owed and never stops the closes.
+    if request.apply {
+        if let Err(error) = py.retry_unresolved_duties(&session.server) {
+            eprintln!("keeper: deployment duty retry failed: {error}");
+        }
+    }
     let report = pages(&session, scope.as_ref(), &request, apply_started);
     // Individual transactions can commit before a later page or cursor settlement fails.
     if *apply_started {
@@ -261,7 +267,8 @@ fn pages(
 ) -> Result<Pages> {
     let py = session.py;
     let apply = request.apply;
-    let seats = py.json(&request.require_seats)?;
+    // A pass with no operator asks for seats unless the request waives them.
+    let seats = py.json(&request.require_seats.unwrap_or(true))?;
     let yes = py.module("builtins")?.attr("True")?;
     let bundle = session.refresh.attr("_bundle")?;
     let principal = if apply {
