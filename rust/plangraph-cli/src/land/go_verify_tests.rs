@@ -130,11 +130,11 @@ fn a_skipped_required_job_and_a_missing_shard_are_refused_by_name() {
     e.ci.jobs.retain(|j| j.name != shard);
     let r = verify(&e, &pins());
     assert_eq!((r[0].code, r[0].detail.as_str()), ("job_missing", shard));
-    // The hosted tier also requires the fourth Postgres shard.
+    // The hosted tier also requires the last Postgres shard.
     let mut e = green();
     e.ci.tier = "hosted".into();
     e.ci.jobs = jobs(&pins(), "hosted", 2);
-    let shard = "Python tests, Postgres keeper: contract and storage (shard 4 of 4)";
+    let shard = "Python tests, Postgres keeper: contract and storage (shard 6 of 6)";
     e.ci.jobs.retain(|j| j.name != shard);
     let r = verify(&e, &pins());
     assert_eq!((r[0].code, r[0].detail.as_str()), ("job_missing", shard));

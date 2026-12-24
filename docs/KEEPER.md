@@ -73,7 +73,8 @@ idempotent. Imports refuse ambiguous or cyclic alias graphs.
 resolves both full object names through the imported maps before comparing
 them in Git. Its JSON result records the resolved names and whether the
 ancestor is reachable. Keep production history intact until the Keeper server's
-evidence and closure verifiers also resolve those aliases.
+evidence and closure verifiers also resolve those aliases. The CI job
+`postgres-fixtures` runs the tests of both commands on PostgreSQL.
 
 Committed snapshot readers use an independent PostgreSQL read-only transaction
 at repeatable-read isolation. Oversight checks inspect the PostgreSQL catalog for

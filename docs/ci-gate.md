@@ -55,7 +55,8 @@ and this run left out, one line each:
 
 The jobs `pytest` and `pytest-postgres` also wait for the job `helper`. A selected
 one runs in a run that is not cancelled when `select` succeeded and the helper
-succeeded or was skipped; `pytest-postgres` also needs its PostgreSQL fixtures built. After a failed helper both are skipped and
+succeeded or was skipped. The Rust tests that need PostgreSQL run in the job `postgres-fixtures` beside the shards, and ci-gate
+requires that job whenever `pytest-postgres` is selected. After a failed helper both are skipped and
 `ci-gate` is red, because a full run needs the helper and every selected suite.
 
 ### Interface checks

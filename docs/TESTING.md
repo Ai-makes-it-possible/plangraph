@@ -125,7 +125,7 @@ Pytest CI environment (read by `tests/conftest.py`, implemented in `tests/_split
   The selector publishes one pair of maps from a green landed run with all timing
   artifacts for both backends from the same attempt. Without a retained pair, the
   shards use the committed maps if present or hash sharding.
-  Full runs use four shards per backend. Affected runs keep their smaller matrices
+  Full runs use four general shards and six on PostgreSQL. Affected runs keep their smaller matrices
   where the hosted or Postgres job already uses three shards.
   The Python shards start after the job that builds the shared release helper,
   so a waiting shard holds no runner. Affected runs skip that job and run their

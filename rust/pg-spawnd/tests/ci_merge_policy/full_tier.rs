@@ -9,10 +9,7 @@ fn fixround_python_artifact_uploads_can_be_retried() {
     let workflow = include_str!("../../../../.github/workflows/tests.yml");
     let documents = Yaml::load_from_str(workflow).unwrap();
     let jobs = documents[0].as_mapping_get("jobs").unwrap();
-    for (job, artifact) in [
-        ("pytest", "pytest-shard-telemetry-${{ matrix.shard }}"),
-        ("postgres-fixtures", "postgres-fixtures"),
-    ] {
+    for (job, artifact) in [("pytest", "pytest-shard-telemetry-${{ matrix.shard }}")] {
         let steps = jobs
             .as_mapping_get(job)
             .unwrap()
@@ -211,12 +208,21 @@ pub(super) fn assert_dependency_installs(workflow: &str) {
     });
     let install_options = "--quiet --require-hashes --only-binary=:all: -r";
     let lock = format!("{install_options} requirements-ci.txt");
-    let mut expected = BTreeMap::from(["browser", "pytest", "pytest-postgres", "ui"].map(|job| {
-        (
-            format!("{job}/steps/Install test deps/with/command"),
-            vec![lock.clone()],
-        )
-    }));
+    let mut expected = BTreeMap::from(
+        [
+            "browser",
+            "postgres-fixtures",
+            "pytest",
+            "pytest-postgres",
+            "ui",
+        ]
+        .map(|job| {
+            (
+                format!("{job}/steps/Install test deps/with/command"),
+                vec![lock.clone()],
+            )
+        }),
+    );
     expected.insert(
         "readme-clean/steps/Run README 15-minute path in a clean Python 3.12 container/run"
             .to_owned(),
@@ -304,9 +310,9 @@ fn shared_python_helper_stages_the_configured_cargo_artifact() {
     assert_eq!(std::fs::read(staged.join("tree")).unwrap(), tree.stdout);
 }
 
-/// Build the Postgres fixtures together and execute only their selected test targets.
+/// One job builds the Postgres fixtures together and executes only their selected test targets.
 #[test]
-fn postgres_archive_limits_shards_to_integration_and_lifecycle_tests() {
+fn postgres_fixtures_run_only_integration_and_lifecycle_tests() {
     let workflow =
         std::fs::read_to_string(super::root().join(".github/workflows/tests.yml")).unwrap();
     let mut fields = BTreeMap::new();
@@ -314,11 +320,12 @@ fn postgres_archive_limits_shards_to_integration_and_lifecycle_tests() {
         fields.insert(path.to_owned(), text.to_owned());
     });
     let command = &fields["postgres-fixtures/steps/Build PostgreSQL fixtures/with/command"];
-    assert_eq!(
-        command.matches("cargo nextest archive").count(),
-        1,
-        "{command}"
-    );
+    // The build and both test steps name the same targets, so a test step finds everything built.
+    let run = "cargo nextest run --locked \"${targets[@]}\"";
+    let read = "read -ra targets <<< \"$FIXTURE_TARGETS\"";
+    assert_eq!(command.matches("cargo nextest").count(), 1, "{command}");
+    assert!(command.contains(read) && command.contains(&format!("{run} --no-run")));
+    let targets = &fields["postgres-fixtures/env/FIXTURE_TARGETS"];
     for argument in [
         "-p plangraph-cli",
         "-p pg-spawnd",
@@ -332,42 +339,42 @@ fn postgres_archive_limits_shards_to_integration_and_lifecycle_tests() {
         "--test hand_run",
         "--test keeper_decision_reads",
     ] {
-        assert!(command.contains(argument), "{argument}: {command}");
+        assert!(targets.contains(argument), "{argument}: {targets}");
     }
-    assert_eq!(fields["pytest-postgres/needs/1"], "postgres-fixtures");
     assert!(fields["pytest-postgres/if"].contains(&fields["postgres-fixtures/if"]));
-    for (step, shard, seconds, package) in [
-        ("Keeper", "0", "705", "plangraph-cli"),
-        ("Spawner", "1", "585", "pg-spawnd"),
+    for (step, seconds, package) in [
+        ("Keeper", "705", "plangraph-cli"),
+        ("Spawner", "585", "pg-spawnd"),
     ] {
-        let path = format!("pytest-postgres/steps/{step} integration fixture on PostgreSQL");
-        assert_eq!(
-            fields[&format!("{path}/if")],
-            format!("matrix.shard == {shard}")
+        let path = format!("postgres-fixtures/steps/{step} integration fixture on PostgreSQL");
+        assert!(
+            !fields.contains_key(&format!("{path}/if")),
+            "{step} always runs"
         );
         assert_eq!(fields[&format!("{path}/with/seconds")], seconds);
         let command = &fields[&format!("{path}/with/command")];
         for argument in [
-            "export PLANGRAPH_TEST_PG_DSN=\"${PG_DSN:?PostgreSQL fixture DSN is required}\"",
+            "${PG_DSN:?PostgreSQL fixture DSN is required}",
+            "export PLANGRAPH_TEST_PG_DSN=",
             "export PATH=\"$PWD/target/debug:$PATH\"",
-            "cargo nextest run",
-            "--archive-file",
+            read,
+            &format!("{run} --no-tests=fail"),
             &format!("package({package})"),
             "kind(test)",
         ] {
             assert!(command.contains(argument), "{argument}: {command}");
         }
     }
-    assert!(command.contains("--lib"));
+    assert!(targets.contains("--lib"));
     let spawner =
-        &fields["pytest-postgres/steps/Spawner integration fixture on PostgreSQL/with/command"];
+        &fields["postgres-fixtures/steps/Spawner integration fixture on PostgreSQL/with/command"];
     let keeper =
-        &fields["pytest-postgres/steps/Keeper integration fixture on PostgreSQL/with/command"];
+        &fields["postgres-fixtures/steps/Keeper integration fixture on PostgreSQL/with/command"];
     assert!(
         keeper.contains("kind(test) & (package(plangraph-cli) | binary(=keeper_placement_report))")
     );
     assert!(spawner.contains("(package(pg-spawnd) & kind(test))"));
-    assert!(command.contains("--bin pg-spawnd"));
+    assert!(targets.contains("--bin pg-spawnd"));
     assert!(spawner.contains(
         "(package(pg-spawnd) & kind(bin) & test(=review_retry::cargo_tests::postgres_review_checkout_lifecycle))"
     ));
@@ -381,18 +388,18 @@ fn postgres_archive_limits_shards_to_integration_and_lifecycle_tests() {
     }
 }
 
-/// The spawner shard runs all archived work-copy fixtures against the Postgres service.
+/// The spawner step runs all work-copy fixtures against the Postgres service.
 #[test]
 fn work_copy_regressions_use_the_postgres_service() {
     let workflow = include_str!("../../../../.github/workflows/tests.yml");
-    let prefix = "pytest-postgres/steps/Spawner integration fixture on PostgreSQL";
+    let prefix = "postgres-fixtures/steps/Spawner integration fixture on PostgreSQL";
     let mut fields = BTreeMap::new();
     visit_jobs(workflow, |path, text| {
         if path.starts_with(prefix) {
             fields.insert(path.to_owned(), text.to_owned());
         }
     });
-    assert_eq!(fields[&format!("{prefix}/if")], "matrix.shard == 1");
+    assert!(!fields.contains_key(&format!("{prefix}/if")));
     let command = &fields[&format!("{prefix}/with/command")];
     for argument in [
         "export PLANGRAPH_TEST_WORK_COPY_DSN=\"$PG_DSN\"",
