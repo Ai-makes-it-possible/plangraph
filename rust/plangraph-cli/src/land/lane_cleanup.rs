@@ -1,13 +1,14 @@
 //! `plangraph lane-cleanup`: judge every remote branch and delete the provably finished ones.
 //!
-//! The classes are in `lane_scope` and `lane_proof`. Dry run is the default. Any unresolved
+//! The classes are in `lane_scope` and `lane_proof`; `--merged-branches` holds the branches outside
+//! `lane/*` to the stricter rule of `merged_branches`. Dry run is the default. Any unresolved
 //! protection (claims, open PRs as head or base, checkout, hold, repository binding) keeps the head.
 use super::lane_guard::load_protection;
 use super::lane_order::Attempts;
-use super::lane_proof::{out, record_replacement, replacements, Class};
+use super::lane_proof::{classify, out, record_replacement, replacements, Class};
 use super::lane_remote::{land_app, refresh, remote_heads, require_sha1, token};
 use super::lane_report::Report;
-use super::lane_scope::Scope;
+use super::lane_scope::{Judgement, Scope};
 use super::{lane_gate, lane_probe};
 use crate::site::config::SiteConfig;
 use pg_worker_core::{
@@ -22,7 +23,11 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-pub(super) const USAGE: &str = "usage:\n  plangraph lane-cleanup delete-gate REMOTE REF SHA\n  plangraph lane-cleanup --repo DIR --state DIR --gh-repo OWNER/NAME [--gh-host HOST] [--remote NAME] [--claims-reader CMD] [--run-state DIR] [--refs REF:SHA,... | --close-probes] [--stale-days N] [--apply]\n  plangraph lane-cleanup record-replacement --repo DIR --state DIR --batch-key KEY --old REF:SHA --new REF:SHA --gh-repo OWNER/NAME [--gh-host HOST] [--remote NAME]\n  plangraph lane-cleanup record-probe --state DIR --gh-repo OWNER/NAME --pr N --head SHA --run-id ID\n  plangraph lane-cleanup close-probes --state DIR --gh-repo OWNER/NAME [--apply]\nHOST defaults to github.com; `local` names a local-path remote (offline fixtures only).\n--apply on a hosted remote needs the land App: site config land_app.issuer and its key file.\nexit: 0 done or kept, 3 a delete was refused (retry), 2 usage or evidence error";
+#[path = "merged_branches.rs"]
+mod merged_branches;
+use merged_branches::Merged;
+
+pub(super) const USAGE: &str = "usage:\n  plangraph lane-cleanup delete-gate REMOTE REF SHA\n  plangraph lane-cleanup --repo DIR --state DIR --gh-repo OWNER/NAME [--gh-host HOST] [--remote NAME] [--claims-reader CMD] [--run-state DIR] [--refs REF:SHA,... | --close-probes] [--merged-branches] [--stale-days N] [--apply]\n  plangraph lane-cleanup record-replacement --repo DIR --state DIR --batch-key KEY --old REF:SHA --new REF:SHA --gh-repo OWNER/NAME [--gh-host HOST] [--remote NAME]\n  plangraph lane-cleanup record-probe --state DIR --gh-repo OWNER/NAME --pr N --head SHA --run-id ID\n  plangraph lane-cleanup close-probes --state DIR --gh-repo OWNER/NAME [--apply]\nHOST defaults to github.com; `local` names a local-path remote (offline fixtures only).\n--apply on a hosted remote needs the land App: site config land_app.issuer and its key file.\nexit: 0 done or kept, 3 a delete was refused (retry), 2 usage or evidence error";
 
 /// Protection data older than this is read again before the next delete.
 const FRESH: Duration = Duration::from_secs(120);
@@ -39,6 +44,8 @@ struct Cfg {
     refs: Option<Vec<(String, String)>>,
     stale_days: u64,
     apply: bool,
+    /// Only merged work goes outside `lane/*`.
+    merged_branches: bool,
 }
 
 impl Cfg {
@@ -141,6 +148,7 @@ fn config(args: &[String]) -> Result<Cfg, String> {
             .and_then(|d| d.parse().ok())
             .unwrap_or(3),
         apply: args.iter().any(|a| a == "--apply"),
+        merged_branches: args.iter().any(|a| a == "--merged-branches"),
     })
 }
 
@@ -172,6 +180,35 @@ fn restore_file(cfg: &Cfg, made: &mut Option<PathBuf>) -> Result<PathBuf, String
         .map_err(|e| e.to_string())?;
     *made = Some(path.clone());
     Ok(path)
+}
+
+/// The `--merged-branches` rule for a branch outside `lane/*`: a merged pull request at exactly
+/// this head, and the head's work on main.
+fn merged_work(scope: &Scope, merged: &Merged, reference: &str, sha: &str) -> Judgement {
+    let keep = |class, why: String| Judgement {
+        class,
+        verdict: Err(why),
+    };
+    if let Some(why) = merged.keeps(reference, sha) {
+        return keep(Class::Unmerged, why.into());
+    }
+    let proof = classify(
+        scope.repo,
+        &scope.main,
+        scope.stale_days,
+        scope.heads,
+        reference,
+        sha,
+        scope.records,
+    );
+    match proof {
+        Ok(class @ (Class::Merged | Class::InMain)) => Judgement {
+            class,
+            verdict: Ok("merged pull request at this tip".into()),
+        },
+        Ok(_) => keep(Class::Unmerged, "its work is not on main".into()),
+        Err(why) => keep(Class::Unproven, why),
+    }
 }
 
 /// Sweep exact lane refs or perform repository-wide scheduled maintenance.
@@ -239,6 +276,10 @@ fn sweep(args: &[String], report: &mut Report) -> Result<i32, String> {
     };
     let mut protection = load();
     let records = replacements(&cfg.state)?;
+    let merged = cfg
+        .merged_branches
+        .then(|| Merged::read(&cfg.repo, &cfg.gh_target()))
+        .transpose()?;
     let scope = Scope {
         repo: &cfg.repo,
         gh_target: cfg.gh_target(),
@@ -256,7 +297,14 @@ fn sweep(args: &[String], report: &mut Report) -> Result<i32, String> {
     attempts.order(&mut heads);
     let (mut tally, mut made) = (Tally::default(), None);
     for (reference, sha) in &heads {
-        let judged = scope.judge(reference, sha);
+        let mut judged = scope.judge(reference, sha);
+        // The protected and evidence names stay kept under the flag too.
+        if let Some(merged) = merged.as_ref().filter(|_| {
+            !lane_delete::is_lane_ref(reference)
+                && !matches!(judged.class, Class::Protected | Class::Evidence)
+        }) {
+            judged = merged_work(&scope, merged, reference, sha);
+        }
         let (label, class) = (judged.class.label(), judged.class);
         *tally.classes.entry(class.kind()).or_default() += 1;
         if class == Class::Stale {

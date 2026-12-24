@@ -1,102 +1,107 @@
 # PLAN-CLAIM-GATE
 
-- plan_source. D-7457 and pipeline-plan-1112/1114, revised by the owner order and pipeline-plan-1116. Source identity SHA-256 fae1a02b71798c07d08c01cdba9af57452bcbd5626359847bcbce0a157e501b2.
-- base commit. b1c4eeed2d161168bef9beb39fb09daee0485c49
-- card SHA-256. efffee538ea48ffd1833975c39f1db1e112f03b8b02780610a7a76a0a1c55d50
-- tree SHA-256. b2bf693d13064917318aa1a2a0b8ba6da04e8159fc41bf7721a7e7cf314993ac
-- evidence_after_deploy. Retain actual project counts on an authorized copy, the rollout decision, one automatic refresh receipt and the refusal of an enforced missing spec.
+- plan_source. D-7503, slice A of plangraph:PLAN-CLAIM-GATE, cut to the claim by attended-impl-1150. Source identity SHA-256 a431e23547dc84d00d63a2a4243d49e3d12564e70d91181906ed65df11302a3e (the six goal points of the slice A brief).
+- base commit. f342ab6d8324f9f3bc5d2ea764f50b90df846bb9
+- card SHA-256. 3b3d5bff62bb6dd07417cc931d24a0e2fe6fd40d98bdab99074b7bc977214aeb
+- tree SHA-256. ca5922b409af93d177814cee352df038e44f4c7a8683ed4bcfbf15ea3b0eda04
+- evidence_after_deploy. On the deployed Keeper, retain the `plangraph spec starts` output of one day and, for one project set to `refuse`, one refused claim on an item without a spec.
 
 ## Objective
 
-Require a current implementation spec with automatic batch refresh, reusable confirmations and continuity for started work.
+Part 1: no claim of an open lane passes for an item whose spec is not on main without the project knowing it. A project counts such claims or refuses them.
 
 ## Decision sources
 
-- D1. D-7457 supersedes D-7291's definition-time spec rule and the full-spec planning rule in LE-ITEMS-ACCEPTED-AND-CLAIMED-WITHOUT-A-SPEC. Define and plan may omit the spec. A light plan records goal, area, done criteria and dependencies.
-- D2. Pipeline-plan-1116 and the owner order of 12-22 at 08:43 UTC govern freshness, automatic refresh and continuation. The earlier any-path comparison found 310 stale of 324 main specs, including 126 of the 134 whose bases were only 12 to 24 hours old. Apply the code-path and confirmation-window rules before judging launch capacity. Keep the original spec-only landing distinction from `25c69d8f7`.
-- D3. Plangraph enforces on first activation only after the overseer text review required by pipeline-plan-1116 and the GO-REQ passes the claimable-count stop rule. Other projects default to notice with one protected Keeper setting per project and may enforce only after their counts are reviewed. The spawner follows Keeper's announced project setting. A reachable older Keeper that does not announce the gate gives notice. An unreachable Keeper, including unset `PG_URL` for an enforcing project, refuses a new keyed writer admission with `spec_gate_unavailable`. A missing URL cannot supply the older-Keeper notice. Existing resume/fix/review entry points continue recorded work under their stock authority and ownership checks. D-7207 requires Rust only.
+- D1. D-7503, slice A: one function answers whether a packet is valid, each project has the modes notice and refuse, the claim asks, and each claim without a packet is counted. No own table, migration or new dependency, and no judgement by age or code paths.
+- D2. D-7457: an item may be defined and planned without a spec.
+- D3. D-7207: Rust only. The Python Store stays as it is.
+- D4. attended-impl-1150: the gate at the claim lands alone. Asking at a launch left this slice.
 
 ## State and ownership
 
-### Freshness and confirmation
-
-An implementation claim is a lease of an item of kind `lane` for implementation work, rather than a Keeper-issued spec-only lease. Enforce on a new implementation claim and its first start. Items of kind `gate`, `goal`, `question`, `decision`, `operator_task` and `loop` keep their ordinary admission and stay outside the spec-policy loss calculation. The native claim binding must use the stored kind and authorized lease purpose because the base claim transaction in `src/plangraph/keeper/store_verbs.py:211` admits eligible items of several kinds. Resolve the project's protected main reference using Keeper's registered Git source. On a full evaluation, read the canonical paths at one pinned tip T and validate the available packet and its base. Only a key with no Markdown spec text is `needs_spec`. A Markdown spec that exists with an old, unreadable or incomplete base line, card or tree is `spec_stale` and goes through existing-spec refresh. A key without spec text is refused at an enforced implementation gate even if an old receipt remains. It becomes eligible only after a complete reviewed spec lands on main. Working-tree text cannot substitute for that landing. Notice projects and reachable older servers report findings without imposing the gate.
-
-Compare only declared code paths from the validated read/write scope. Use Git tree entries, including type and mode, to compare at the recorded base and T. Ignore content changes in shared files, documentation, Markdown, TOML manifests, docs-map fragments, changelog, and files named `main.rs`, `lib.rs` and `mod.rs`. Apply these exclusions before deciding what paths make the spec stale, also within declared directories. A declared path that used to exist and is now gone always makes the spec stale, including excluded file types and renames. A path already declared for creation and absent at both pins is not a disappearance. Require a real base ancestor. A bounded fetch may fill shallow history, otherwise report `spec_stale` with `spec_base_unavailable` or `spec_base_not_ancestor`. Include exact changed code and missing paths, with rename destinations where Git can associate them. Inspect Git objects without treating local checkout contents as evidence.
-
-A validated confirmation stores project, key, T, the identities of the Markdown, card and tree slots on main, recorded base, declared-path presence at T, server confirmation time and provenance. A slot records its Git blob ID or an explicit absent value for a missing legacy companion. A confirmation is valid for at most 24 hours from server confirmation time for a new claim and first start. Within the window compare all three current main slot identities to the recorded identities and check that every previously present declared path still exists. Invalidate immediately on any blob ID change, removal or absent slot becoming present, or any declared path disappearance. Movement of other code does not invalidate a live confirmation and does not trigger a new byte comparison. First launch uses the confirmed packet, scope and claim/session binding through the normal start receipt. On expiry or invalidation run the full evaluation again. An unreadable protected ref, incomplete identity or presence read, or malformed confirmation cannot admit an enforced start. Resolve the tip and perform bounded Git reads outside the writer lock. Recheck project setting, item definition and receipt validity when committing the lease or first-start admission.
-
-### Automatic batch refresh
-
-Keeper keeps a deduplicated `spec refresh due` list by project and canonical key. Emit `needs_spec` or `spec_stale` and add/update the list on an actual preflight finding. Ready remains read-only and displays otherwise-ready work with these findings. Feeder and the hand writer-launch command start one spec-refresh run for the batch and then reattempt admission. Both use Keeper to atomically reserve one refresh run for the affected key set. Overlapping or repeated requests reuse the active run or join its result. Record the parent batch, current request, refresh run and scoped leases; resolve expired ownership through the normal claim/lease mechanism. Run refresh before reserving an implementation lease when possible. A definitive refusal never starts an implementation process. A key still waiting on refresh or a spec PR returns to the ready pool with its finding and stays on `spec refresh due`. When a batch has waiting keys, start with the ready members if at least five are ready or the owner named the item in the authorized order. The owner-named exception waives only the batch-size floor. At least one ready member is needed and waiting keys still cannot start. Below that threshold without the exception, return unstarted work for ordinary selection. A wholly ready batch follows ordinary admission. Release only the unstarted claims acquired for this attempt and keep existing or uncertain-start leases under their ordinary safeguards. Report the started and returned subsets separately from refresh activity.
-
-Any role already authorized to claim the item can obtain the spec-only lease directly from Keeper, with no router or confirmation step. Authorize and fence the lease by key, holder and refresh run. It covers only the canonical spec, card and tree. Use existing scoped write admission so a spec-only lease never admits a code writer or files outside that trio. A user flag cannot assert a valid refresh or override the implementation check. Release the refresh lease after receipt commit, verified spec landing, or a definitive failure. A lost response is reconciled by reading the saved refresh run and its receipts before retry.
-
-The refresh run pins current main at T. Read existing Markdown before strict rendering so a legacy base, card or tree can be repaired or reconstructed. Verify continuity of the substantive contract and work scope against that text and the current source, including newly missing paths. When the design is unchanged, render the repaired trio and record a Keeper receipt with T, the three original main slot identities, the authenticated refresh run ID and server time. Hand off the canonical repaired packet for implementation and apply its metadata patch, including the pinned Markdown base line and regenerated companions or digests, only if the destination preimage agrees. Include the patch in the batch's own pull request. No separate spec landing is needed for format repair, and a stale key becomes eligible on a valid receipt. A substantive design change, including a changed work scope, must land through a reviewed spec PR before that key's implementation claim. A key without Markdown uses the new-spec path. If refresh cannot establish unchanged design and cannot produce a changed design yet, leave the key stale and eligible for retry rather than issuing a receipt. Keep the due entry until a valid receipt or landed packet addresses the finding. Refresh evidence remains distinct from implementation delivery.
-
-### Existing work
-
-At cutover mark every currently live implementation claim as started, even without a saved run record. Persist holder, key, epoch and batch or claim association in the same protected cutover boundary. Existing leases and their expiry stay intact. List existing claims with findings without interrupting them. A new lease after expiry for the same holder on the same already-started batch is continuation. Resolve that association from Keeper and the saved batch identity, or the cutover record when that original claim had no run record. Rebind the new epoch only after ordinary claim checks pass. A different holder, different batch or release unrelated to lapse does not inherit continuation. Preserve the ran/not-started distinction for new claims after cutover, and refuse caller-supplied continuation markers. Resume, fix and review of proven started work never require a new spec confirmation and still use existing authorization and lease rules.
+- Keeper owns the answer, the mode and the record.
+- A packet is valid when `docs/specs/ID.md`, `ID.card.yaml` and `ID.tree.tsv` are regular files in the tree at the tip of the main reference Keeper has for the project and the card parses as one YAML document. The answer is ok, `needs_spec` with the first missing file or the parse error, or `unknown` when the tip or tree cannot be read.
+- The mode is `repos.<project>.spec_gate` of Keeper's config, `notice` or `refuse`, read at start. Absent and every other value mean `notice`; Keeper warns about another value.
+- A record is one `audit_log` row with action `spec_gate`: item key (which names the project), word as code, `mode=`, detail, actor and time. A noticed claim is recorded with its committed lease, a refused one before the refusal is raised.
+- Asked: a claim of an open item of kind `lane`. Not asked: a live claim, a claim through `plangraph spec claim`, every other kind, define and plan.
+- The gate has one deadline, made at its start: ten seconds from then, or the end of the claim's preflight budget when that is earlier. Fetching, pinning main, starting the reader, opening the repository, waiting and accepting the answer each ask it first. Past it nothing more is started and the packet is `unknown`; a reader the system refuses to start is `unknown` too. The time Git may take is counted once the request lock is free, and the reader asks again after opening the repository. A claim past its own budget answers as its own time-out does: the lease is unchanged and no `spec_gate` row is written.
 
 ## Call paths
 
-- E1. Bind the evaluator to Keeper single, batch and phase-worker claims at `src/plangraph/keeper/store_verbs.py:169`, `src/plangraph/keeper/store_verbs.py:192`, `src/plangraph/keeper/store_verbs.py:261` and `src/plangraph/planner/worker_claim.py:110`. Use the native claim binding at `rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim.rs:24` for authenticated admission, due list, spec-only lease and receipt dispatch. Keeper owns the capability announcement, refresh reservation, stored kind and lease purpose. Notify and count findings only for governed implementation lanes. Keep direct define unchanged at `src/plangraph/keeper/store_create.py:138`.
-- E2. Spawner admission at `rust/pg-spawnd/src/lane_admit.rs:107` and `rust/pg-spawnd/src/lane_keeper.rs:39` consumes Keeper's capability and result for all keyed members. With an announced enforced gate require a current confirmation or a verified continuation. A successful older Keeper response with no capability gives notice and preserves older launch behavior. An unreachable Keeper, timeout or malformed reply from a gate-aware server refuses a fresh keyed start. Replace the local-only success at `rust/pg-spawnd/src/lane_keeper.rs:48` for enforcing projects when `PG_URL` is unset. Return `spec_gate_unavailable` before process creation. Use protected project policy, including Plangraph enforcement, to recognize enforcing projects. Missing environment cannot turn enforcement into notice. Existing lane override does not override this result. The legacy wrapper already uses the native admission seam at `src/plangraph/spawner/overflow.py:884`.
-- E3. Native writer first execution in `rust/pg-spawnd/src/native_writer_commands.rs:163` and `rust/pg-spawnd/src/native_writer_commands.rs:274` consumes the same Keeper result. Native batch claim goes through `rust/pg-spawnd/src/native_batch_services.rs:160`. Reuse protected run/claim identity and saved-session resume at `rust/pg-spawnd/src/native_writer_commands.rs:239` for continuations. At the final launch boundary recheck confirmation age, canonical trio identities and declared-path presence using Keeper. Do not recompare other code during a live confirmation. Never admit a fresh process under an invented resume marker.
-- E4. Feeder at `rust/plangraph-cli/src/feeder/workflow.rs:35` and `rust/plangraph-cli/src/feeder/adapters.rs:362` consumes the due list and joins or starts one refresh for all affected batch keys through the same batch operation as the hand launch. Use the existing spec loader at `rust/plangraph-cli/src/feeder/specs.rs:8` for independent write-scope overlap checks. Use the same partial-start rule as hand launch. Atomically admit the ready subset when the floor or owner-named rule allows it, and return the waiting members to the pool and refresh list. Avoid a second freshness evaluator and preserve existing uncertain-launch ownership.
-- E5. Hand launch through `rust/plangraph-cli/src/writer_launch.rs:19` and `rust/plangraph-cli/src/plan_order_launch.rs:28` uses the same refresh result and ready-subset admission before launching implementation. The direct fleet/external entries at `rust/pg-spawnd/src/session/external_run.rs:24` and `rust/pg-spawnd/src/session/external_run.rs:122` must consume announced policy at the trusted start boundary and may return a refresh-due result to the caller.
-- E6. Add `plangraph spec refresh --batch FILE` at `rust/plangraph-cli/src/spec/mod.rs:12`. Accept existing Markdown, including legacy or incomplete metadata, and verify the original slot identities, authorized spec scope, normalized design and work scope, run identity and receipt. Repair and render the trio with the Markdown base pinned to T. Return the patch and Keeper receipt for unchanged design, including reconstructed companions. A changed design goes to reviewed spec changes. A missing Markdown spec uses new-spec creation. The reviewed base dispatcher at `rust/plangraph-cli/src/spec/mod.rs:14` has no batch check. SPEC-BATCH-REFUSES-KEY-WITH-A-SPEC-ON-MAIN-OR-IN-AN-OPEN-PR proposes `plangraph spec batch check` for new work, with an already-specified refusal. Existing-spec refresh will not invoke that proposed check. No interactive confirmation.
-- E7. Bind ready and read-only `plangraph spec claimable-counts --keeper-url COPY_KEEPER_URL --json` at `src/plangraph/keeper/store_read.py:55` and `src/plangraph/keeper/store_read.py:242`. Use identical comparison inputs, fixed clock, confirmation ages and ordinary eligibility on the sanctioned copy. For each project report claimable before, claimable after and the distinct `spec_stale` lane keys in the difference that a refresh run can take. Exempt item kinds are outside all three stop-rule counts. The third count excludes missing specs, keys already counted after, and cases that require a changed design PR or are otherwise ineligible for automatic refresh. Calculate loss = claimable before minus claimable after minus refreshable stale keys. Keep separate counts for missing, stale, confirmed, live claims with findings and refresh due. Do not synthesize successful receipts. The GO-REQ also reports the measured elapsed time of one actual refresh run for a batch of five, from refresh start to receipt results. Stop rollout if Plangraph's adjusted loss is strictly more than one third of its baseline claimable lanes. The overseer decides what follows. Other projects stay on notice pending counts review.
+- E1. `rust/plangraph-cli/src/keeper_policy/spec_gate.rs::packet` is the one answer, `refuses` the mode and `report` the grouping. The card loader is `rust/plangraph-cli/src/spec/packet.rs::load_card`, the tree reader `rust/plangraph-cli/src/spec/prerequisite_git.rs::Inventory`.
+- E2. The claim door: `rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate.rs::bind_spec_gate` wraps `_prepare_claim` and `_commit_claim` of `src/plangraph/keeper/store_verbs.py:192` and `:211`, installed by `rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs::run_daemon` before Keeper serves. Claim, batch claim and phase-worker claim pass it. A refused member of a batch claim gets its own error row.
+- E3. `POST /v1/spec_gate` takes `claim_for_spec` for `plangraph spec claim KEY` and `report_hours` for `plangraph spec starts [--hours N]` in `rust/plangraph-cli/src/spec/mod.rs`. The caller is `rust/worker-core/src/spec_gate.rs`.
+- E4. The feeder: `rust/plangraph-cli/src/feeder/adapters/http.rs` reads a claim refused with `needs_spec` or `unknown` as a refusal of that item, and `feeder/workflow.rs::tick` goes on with the next one.
+- E5. The hand writers: `rust/plangraph-cli/src/main.rs` loads the env file for `spawn-writer` and `launch writer`, which hand `env.rs::keeper_settings` to the spawner.
 
-### Skill wording in the implementation change
+## Part 2
 
-Replace the spec-creation planning requirement with:
-
-> An item can be defined or planned before its spec lands. Describe its goal, area, done criteria and dependencies. Keeper checks new implementation claims and first starts for lanes. A batch with due specs gets one automatic refresh. Start the ready members when at least five are ready or the owner named the item, and return waiting keys to the pool and refresh list. An old packet with Markdown is stale and can be repaired in that run. For unchanged design, use the receipt for up to 24 hours unless a spec blob changes or a declared path vanishes, and carry the repaired packet in the implementation pull request. Changed design and keys lacking spec text require a reviewed spec landing first. Started work continues under the existing claim and session rules.
-
-Add to the oversight skill:
-
-> Read baseline claimable lanes, post-gate claimable lanes and automatically refreshable stale lanes in the difference as separate per-project counts. Report missing and stale specs separately, as well as measured elapsed time for one five-key refresh run. Subtract the post-gate and refreshable counts from baseline. Stop rollout if the adjusted Plangraph loss exceeds one third of baseline and let the overseer decide. Other projects remain on notice until their counts are reviewed. Existing live claims and qualifying same-holder continuation stay eligible under the existing ownership rules.
+- A writer launch does not ask the spec question again.
+- It needs a live claim on the item.
+- That claim has passed the gate.
+- Every launch path that names items checks the claim.
+- The check runs at the computer where the request enters.
 
 ## Reuse
 
-Share the canonical parser with `rust/plangraph-cli/src/spec/render.rs:13`. Keep one Rust evaluator in Keeper for claim, launch, refresh, ready and counts. Reuse the native lease/claim and session boundaries for spec-only purpose and authenticated continuation. Spawner and feeder transport the result. Persist refresh reservations, due entries, spec-only scope, cutover associations and confirmations in a native Keeper relation under the existing write transaction. Register the additive schema through the protected Rust keeper-restart migration path and its effective-version reader. Keep existing run evidence as a read source. The gate has no dependency on deployed status or deployment settlement.
+The card loader and the tree inventory of the spec tools, Keeper's Git adapter and pinned main tip, `audit_log` and the repository entry of `keeper.json`.
+
+## Dispatch prerequisites
+
+- Held at dispatch false
 
 ## Tests
 
-- X1. E1, changed. cargo target keeper_spec_claim_gate::define_and_claim_use_protected_current_spec. Asserts B1's define without spec, new single/batch/phase-worker lane refusals, a gate-kind claim that remains eligible, and spec-only scope for an ordinary claim role.
-- X2. E2, changed. cargo target lane_admit::keeper::first_launch_refuses_each_unready_batch_member. Asserts B2's announced enforcement, older-server notice, unreachable Keeper refusal and enforced keyed refusal with unset PG_URL before process start.
-- X3. E3, changed. cargo target native_writer::fresh_native_writer_checks_spec_but_same_epoch_resume_continues. Asserts B3's first start despite newer code, invalidation for a new blob in each of the three slots within 24 hours, cutover without a run record, proof of same-holder continuation after lapse, and refusal of a different batch or holder.
-- X4. E4, changed. cargo target feeder_specs::feeder_preserves_spec_refusal_and_releases_unstarted_claims. Asserts B4's one refresh per batch including concurrent retry, five-ready and owner-named subset starts, a below-floor refusal, return of waiting keys to pool and due list, and uncertain start lease preservation.
-- X5. E5, changed. cargo target writer_launch::hand_and_external_entry_go_through_writer_admission. Asserts B5's hand launch starts one refresh, applies the same ready-subset rule as feeder, and uses the repaired receipt without waiting for the patch to land.
-- X6. E5, changed. cargo target pg-spawnd::session::lane_tests::external_first_launch_cannot_bypass_spec_policy. Asserts B5's direct/external refusal and trusted start admission.
-- X7. E6, changed. cargo target spec_tools::refresh_existing_spec_from_a_pinned_shallow_repo. Asserts B6's repair of legacy or missing metadata with existing Markdown, absent text classified separately, code-path and shared-file differences, expiry, missing-path refusal, named shallow-history failure, and stable original slot identities and the pinned base in the receipt and repaired packet.
-- X8. E7, changed. cargo target keeper_spec_claim_gate::ready_and_counts_report_spec_findings_without_revoking_leases. Asserts B7's per-project three-term loss including nonrecoverable stale and exempt items, legacy continuation, strict one-third boundary and a measured five-key refresh result in the report fixture.
+- X1. E1, changed. cargo target plangraph-cli::keeper_policy::spec_gate::tests::a_packet_needs_all_three_files_on_main_and_a_card_that_parses. Asserts B1's answer for a whole, missing, unparsable and unreadable packet, and no read without time.
+- X2. E1, changed. cargo target plangraph-cli::keeper_policy::spec_gate::tests::a_project_refuses_only_when_its_setting_says_refuse. Asserts B2's default and the two modes.
+- X3. E2, changed. cargo target plangraph-cli::keeper_policy::refresh_preview::python::claim::spec_gate::tests::claims_ask_for_the_packet_and_leave_one_record. Asserts B3's claim and batch claim in both modes.
+- X4. E2, changed. cargo target plangraph-cli::keeper_policy::refresh_preview::python::claim::spec_gate::tests::daemon::the_daemon_installs_the_gate_before_it_serves. Asserts B3's gate being installed before the first request.
+- X5. E2, changed. cargo target plangraph-cli::keeper_policy::refresh_preview::python::claim::spec_gate::tests::claims_ask_for_the_packet_and_leave_one_record. Asserts B4's live claim and non-lane item that are not refused.
+- X6. E3, changed. cargo target plangraph-cli::spec_gate_cli::spec_starts_and_spec_claim_ask_the_gate. Asserts B4's request of the claim for spec work; that the claim is not refused is X3's scenario.
+- X7. E2, changed. cargo target plangraph-cli::keeper_policy::refresh_preview::python::claim::spec_gate::tests::claims_ask_for_the_packet_and_leave_one_record. Asserts B5's one record per claim without a packet, unknown apart.
+- X8. E3, changed. cargo target plangraph-cli::keeper_policy::spec_gate::tests::the_report_counts_starts_per_project_and_keeps_unknown_apart. Asserts B5's counts and keys per project and word.
+- X9. E3, changed. cargo target plangraph-cli::spec_gate_cli::spec_starts_and_spec_claim_ask_the_gate. Asserts B5's report request and its 24-hour default.
+- X10. E2, changed. cargo target plangraph-cli::keeper_policy::refresh_preview::python::claim::spec_gate::tests::defining_an_item_without_a_spec_writes_no_record. Asserts B6's define by `create_items` without a spec and no record, on PostgreSQL only.
+- X11. E2, changed. cargo target plangraph-cli::keeper_policy::refresh_preview::python::claim::spec_gate::tests::budget::a_read_that_outlasts_the_claim_budget_ends_at_it_and_writes_nothing. Asserts B7's packet read ending with the claim's budget.
+- X12. E2, changed. cargo target plangraph-cli::keeper_policy::refresh_preview::python::claim::spec_gate::tests::budget::a_slow_fetch_leaves_nothing_more_to_start. Asserts B7's gate starting nothing after a fetch that outlasts it.
+- X13. E1, changed. cargo target plangraph-cli::keeper_policy::spec_gate::tests::past_the_deadline_nothing_starts_and_no_answer_is_taken. Asserts B7's late answer not taken and a refused thread.
+- X14. E4, changed. cargo target plangraph-cli::feeder::runtime::tests::a_claim_refused_for_its_spec_leaves_the_next_lane_to_start. Asserts B8's two lanes.
+- X15. E5, changed. cargo target plangraph-cli::writer_launch::a_hand_writer_asks_the_keeper_of_the_env_file_about_the_lane. Asserts B9's refusal of a lane held elsewhere.
+- X16. E2, changed. cargo target plangraph-cli::keeper_policy::refresh_preview::python::claim::spec_gate::tests::budget::the_wait_for_a_free_lock_is_not_given_back_to_git. Asserts B7's Git time limit counted after the lock is free.
+- X17. E1, changed. cargo target plangraph-cli::keeper_policy::spec_gate::tests::an_open_that_outlasts_the_deadline_leaves_the_commit_and_tree_unread. Asserts B7's commit and tree left unread after a slow open.
+- X18. E5, changed. cargo target plangraph-cli::writer_launch::a_hand_writer_with_a_keeper_address_and_no_token_file_starts_nothing. Asserts B9's refusal of an address without a token file.
 
-| Check | Test file | Marker |
-| --- | --- | --- |
-| X1 | `rust/plangraph-cli/tests/keeper_spec_claim_gate.rs` | changed check, new Rust test |
-| X2 | `rust/pg-spawnd/tests/lane_admit/keeper.rs` | changed check, new Rust test |
-| X3 | `rust/pg-spawnd/tests/native_writer.rs` | changed check, new Rust test |
-| X4 | `rust/plangraph-cli/tests/feeder_specs.rs` | changed check, new Rust test |
-| X5 | `rust/plangraph-cli/tests/writer_launch.rs` | changed check, new Rust test |
-| X6 | `rust/pg-spawnd/src/session/lane_tests.rs` | changed check, new Rust test |
-| X7 | `rust/plangraph-cli/tests/spec_tools.rs` | changed check, new Rust test |
-| X8 | `rust/plangraph-cli/tests/keeper_spec_claim_gate.rs` | changed check, new Rust test |
+| Check | Test file |
+| --- | --- |
+| X1 X2 X8 | `rust/plangraph-cli/src/keeper_policy/spec_gate.rs` |
+| X3 X5 X7 X10 | `rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate/tests.rs` |
+| X4 | `rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate/tests/daemon.rs` |
+| X11 X12 | `rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate/tests/budget.rs` |
+| X13 | `rust/plangraph-cli/src/keeper_policy/spec_gate.rs` |
+| X14 | `rust/plangraph-cli/src/feeder/runtime/tests.rs` |
+| X15 X18 | `rust/plangraph-cli/tests/writer_launch.rs` |
+| X16 | `rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate/tests/budget.rs` |
+| X17 | `rust/plangraph-cli/src/keeper_policy/spec_gate.rs` |
+| X6 X9 | `rust/plangraph-cli/tests/spec_gate_cli.rs` |
 
 ## Non-goals
 
-Preserve the pipeline-plan-1116 overseer review condition and existing protected-main, spec-review, ownership and placement authority. Production activation requires the GO-REQ counts comparison. Never patch Python or start a writer for this spec revision.
+Not in this slice:
+
+- Part 2: the claim check of the launch paths.
+- Slice B: one automatic spec refresh per batch.
+- Slice C: freshness of a spec against code changes (`spec_stale`, moved and missing files), a mark in `ready`, confirmations and the continuation of started work.
 
 ## Acceptance
 
 | ID | Entry | Observable result | Evidence |
 | --- | --- | --- | --- |
-| B1 | E1 | Define accepts no spec. Enforcement applies to new implementation lanes. A gate-kind claim passes and a normal claim role can acquire a trio-only lease. | X1 |
-| B2 | E2 | Announced enforcement refuses as instructed. A reachable older Keeper gives notice. Unreachable Keeper and missing PG_URL for an enforcing project refuse a keyed start. | X2 |
-| B3 | E3 | Other code movement leaves a current confirmation valid. Each changed spec blob invalidates it. Cutover and verified same-holder lapse recovery continue started work. | X3 |
-| B4 | E4 | One refresh run serves the batch. Five ready members or an owner-named item permits the ready subset to start. Waiting keys return to the pool and refresh list. | X4 |
-| B5 | E5 | Hand and direct starts use central admission. Hand launch applies the ready-subset rule, and a repaired unchanged packet can admit work before the patch lands. | X5 X6 |
-| B6 | E6 | Existing Markdown with outdated companions is stale and can be repaired with a bound receipt. Only absent spec text is missing. Changed design waits for a spec PR. | X7 |
-| B7 | E7 | Ready retains flagged items. The report shows claimable before, claimable after and refreshable stale separately, plus elapsed time for a five-key refresh. Adjusted loss above one third stops rollout. | X8 |
-| I1 | E7 | The overseer reads the amended spec and receives the GO-REQ counts before activating enforcement. | judged: actual data requires a sanctioned copy / verify code-path and 24-hour classification, per-project adjusted loss and observed five-key refresh duration / reviewed spec and sanitized count output with recorded rollout decision |
+| B1 | E1 | The answer is ok, needs_spec with the missing file or the parse error, or unknown when main or its tree cannot be read. Age and code paths are not compared. | X1 |
+| B2 | E1 | A project is in notice unless its setting is refuse. | X2 |
+| B3 | E2 | Each claim of an open lane asks, from the first request the daemon serves. notice goes on and is recorded. refuse stops the claim and names needs_spec, the item key and what is missing. | X3 X4 |
+| B4 | E2 E3 | A live claim, a claim for spec work and an item that is not a lane are not refused. | X5 X6 |
+| B5 | E2 E3 | Each claim without a packet leaves a record with key, word, mode, actor and time. One command prints numbers and keys per project, unknown apart, 24 hours by default. | X7 X8 X9 |
+| B6 | E2 | Defining and planning an item without a spec stays allowed. | X10 |
+| B7 | E1 E2 | Past the gate's one deadline nothing more is started and the packet is unreadable; a claim past its own budget answers as its time-out does, with the lease unchanged and no gate row. | X11 X12 X13 X16 X17 |
+| B8 | E4 | A claim refused for its spec drops that item, and the feeder starts the next lane. | X14 |
+| B9 | E5 | With the Keeper named only in the env file, a hand writer for a lane held on another host is refused, and an address without a token file starts nothing. | X15 X18 |

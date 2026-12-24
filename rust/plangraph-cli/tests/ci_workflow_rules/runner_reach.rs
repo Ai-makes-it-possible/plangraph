@@ -130,6 +130,10 @@ fn only_behind(expr: &str, guard: &str, sought: &dyn Fn(&str) -> bool) -> bool {
     if all.len() > 1 {
         return all.iter().all(|e| only_behind(e, guard, sought));
     }
+    // A negation is true or false, never a label.
+    if expr.starts_with('!') {
+        return true;
+    }
     expr.strip_prefix('(')
         .and_then(|e| e.strip_suffix(')'))
         .is_some_and(|inner| only_behind(inner.trim(), guard, sought))
@@ -169,14 +173,18 @@ fn pool_runners_are_unreachable_from_outside_pull_requests() {
         assert!(error.starts_with(reason) && error.ends_with(job), "{error}");
     };
     let pool = "pool label reachable from a pull request";
-    let unmerged = SPIKE_RUNNER.replacen(&format!("{MERGE_GROUP} && "), "", 1);
-    assert_ne!(unmerged, SPIKE_RUNNER);
-    refused(plant("rust-spike", json!(unmerged)), pool, "/rust-spike");
+    for job in ["rust", "rust-test", "rust-spike"] {
+        let (runner, _) = queue_jobs::expected(job).unwrap();
+        let unmerged = runner.replacen(&format!("{MERGE_GROUP} && "), "", 1);
+        assert_ne!(unmerged, runner);
+        refused(plant(job, json!(unmerged)), pool, &format!("/{job}"));
+    }
     for runs_on in [
         json!("plangraph-linux-tower"),
         json!(["Plangraph-Queue-test"]),
         json!({"labels": "plangraph-linux-ws"}),
         json!("${{ needs.select.outputs.queue-linux-runner }}"),
+        json!("${{ !contains(vars.LABELS, 'plangraph-queue-') && 'plangraph-linux-tower' || 'ubuntu-24.04' }}"),
         json!(format!(
             "${{{{ {MERGE_GROUP} && 'ubuntu-24.04' || 'plangraph-linux-dell' }}}}"
         )),

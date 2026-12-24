@@ -83,7 +83,7 @@ use std::{
 };
 
 #[derive(Default)]
-struct Signals<'a> {
+struct Signals {
     sent: RefCell<Vec<(u32, i32)>>,
     departed: RefCell<BTreeSet<u32>>,
     immediate_exit: bool,
@@ -92,19 +92,15 @@ struct Signals<'a> {
     reads: Cell<usize>,
     holds_lock: bool,
     report_only: bool,
-    extra_group_member: Option<&'a dyn Fn() -> io::Result<Process>>,
 }
 
-impl Backend for Signals<'_> {
+impl Backend for Signals {
     type Pin = Member;
     type Locks = ();
 
     /// Provide a fresh process snapshot for each authority readback.
     fn snapshot(&self, _: Instant) -> io::Result<Snapshot> {
-        let (_, mut snapshot, runs) = fixture();
-        if let Some(read) = self.extra_group_member {
-            safety::add_veto_group(&mut snapshot, &runs[0], read()?);
-        }
+        let (_, mut snapshot, _) = fixture();
         snapshot
             .processes
             .retain(|pid, _| !self.departed.borrow().contains(pid));
@@ -163,6 +159,15 @@ impl Backend for Signals<'_> {
     /// Let the bounded fixture grace elapse without a real signal.
     fn pause(&self, duration: Duration) {
         std::thread::sleep(duration);
+    }
+
+    /// These fixtures list no probe folder.
+    fn check_folder(&self, _: &probes::ProbeFolder, _: Instant) -> io::Result<()> {
+        unreachable!("no probe folder in this fixture")
+    }
+
+    fn remove_folder(&self, _: &probes::ProbeFolder, _: Instant) -> io::Result<()> {
+        unreachable!("no probe folder in this fixture")
     }
 }
 

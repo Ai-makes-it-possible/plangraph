@@ -21,25 +21,9 @@ pub(super) fn load(path: &Path) -> Option<Value> {
     serde_json::from_slice(&fs::read(path).ok()?).ok()
 }
 
-/// A role's launch record, or its `.pending.json` twin when that is the later launch: ordered
-/// by the record's own `seq`, then `ts` (the pending one wins a tie); by file time only when
-/// either record carries neither. A start that no one promoted yet is still the newest launch.
+/// The newer of a role's launch record and its pending twin.
 pub(super) fn load_newest(record: &Path) -> Option<Value> {
-    let pending_path = record.with_extension("pending.json");
-    let pending = load(&pending_path).filter(Value::is_object);
-    let saved = load(record);
-    let (Some(pending), Some(saved)) = (pending.clone(), saved.clone()) else {
-        return pending.or(saved);
-    };
-    let order = |doc: &Value| Some((doc["seq"].as_u64()?, doc["ts"].as_u64().unwrap_or(0)));
-    let pending_wins = match (order(&pending), order(&saved)) {
-        (Some(p), Some(r)) => p >= r,
-        _ => {
-            let modified = |p: &Path| fs::metadata(p).and_then(|m| m.modified()).ok();
-            modified(&pending_path) > modified(record)
-        }
-    };
-    Some(if pending_wins { pending } else { saved })
+    pg_worker_core::session_live::newest_launch_record(record, &load)
 }
 
 pub(super) fn refused_role<'a>(policy: Option<&'a Value>, role: &str) -> Option<&'a str> {

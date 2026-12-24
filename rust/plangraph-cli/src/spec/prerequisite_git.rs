@@ -10,6 +10,12 @@ use std::{
 const PREFIX: &str = "docs/specs/";
 const EXTENSIONS: [&str; 3] = ["md", "tree.tsv", "card.yaml"];
 
+#[cfg(test)]
+thread_local! {
+    /// How long a test holds the open up, as a slow disk would.
+    pub(crate) static OPEN_STALL: std::cell::Cell<std::time::Duration> = Default::default();
+}
+
 #[derive(Clone)]
 pub(crate) enum Policy {
     Absent,
@@ -65,6 +71,12 @@ impl Inventory {
             return Err("spec revision must be a full Git commit ID".into());
         }
         let repo = open(path)?;
+        #[cfg(test)]
+        std::thread::sleep(OPEN_STALL.get());
+        // A slow open leaves no time for the commit and its tree.
+        if Instant::now() >= deadline {
+            return Err("spec tree inventory unavailable within read budget".into());
+        }
         let id = object_id(rev)?;
         let paths = {
             let root = repo
@@ -113,6 +125,21 @@ impl Inventory {
     /// Enumerate every triplet stem including partial packets.
     pub(super) fn stems(&self) -> impl Iterator<Item = &str> {
         self.paths.keys().map(String::as_str)
+    }
+
+    /// The card of a stem whose three canonical paths are regular files (`Ok(Ok)`), else the
+    /// first path that is not (`Ok(Err)`); an unreadable card is the outer error.
+    pub(crate) fn whole_set_card(&self, stem: &str) -> Result<Result<String, String>, String> {
+        let slots = self.paths.get(stem).cloned().unwrap_or_default();
+        // Named in the order of the packet: text, card, tree.
+        let missing = [0, 2, 1]
+            .into_iter()
+            .find(|&slot| slots[slot].as_deref().is_none_or(str::is_empty));
+        if let Some(slot) = missing {
+            let extension = EXTENSIONS[slot];
+            return Ok(Err(format!("{PREFIX}{stem}.{extension} is not on main")));
+        }
+        self.blob(slots[2].as_deref().unwrap_or_default()).map(Ok)
     }
 
     /// Validate one stem, optionally binding the owner to the caller's project.

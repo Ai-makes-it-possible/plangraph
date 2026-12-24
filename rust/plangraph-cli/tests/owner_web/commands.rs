@@ -1,6 +1,6 @@
 //! What the read commands say.
 use super::stub::Keeper;
-use super::support::Web;
+use super::support::{uuid, Web};
 use serde_json::{json, Value};
 use std::process::{Command, Output};
 
@@ -38,6 +38,27 @@ fn take_of_a_replaced_answer_names_the_one_in_effect() {
         let said = String::from_utf8_lossy(&output.stderr);
         assert!(said.contains(&message), "{said}");
     }
+}
+
+#[test]
+fn take_offers_no_row_that_came_after_the_rows_it_read() {
+    let web = Web::new();
+    assert_eq!(web.answer(1, "demo:ASK", &["a"], "", 0).0, 200);
+    assert_eq!(web.answer(2, "demo:ASK", &["b"], "", 1).0, 200);
+    // A newer program replaces answer 2 right after the command has read the rows.
+    web.keeper().after_rows = Some(|keeper| {
+        let mut row = keeper.rows[1].clone();
+        row["msg_id"] = json!(uuid(99));
+        row["body"]["replaces"] = json!(2);
+        row["body"]["mood"] = json!("new");
+        keeper.add_row("owner-web", row);
+    });
+    let output = take(&web, 1);
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        said.contains("message 1 was replaced by 2; take that one"),
+        "{said}"
+    );
 }
 
 /// `item_changed` of answer 1 as the page state and `answers --take` report it.

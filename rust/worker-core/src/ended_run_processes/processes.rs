@@ -1,5 +1,6 @@
 //! Process-specific Linux inventory and exact identity evidence for signalling.
-use super::{arguments, Policy, ProcDir};
+use super::{arguments, probes, Policy};
+use crate::disk_runtime::vanished;
 use crate::run::{
     group_member::Member,
     group_unix::{parse_process_stat, ProcStat, CGROUP_V2_PREFIX},
@@ -181,9 +182,42 @@ pub(super) fn inventory(end: Instant) -> io::Result<Snapshot> {
         else {
             continue;
         };
-        if let Some(row) = read_process(&ProcDir::new(&entry.path()), pid, &namespace, uid)? {
-            processes.insert(pid, row);
+        let dir = entry.path();
+        let Some(stat) = read_stat(&dir, pid)? else {
+            continue;
+        };
+        let mut row = Process {
+            stat,
+            cwd: None,
+            argv: Vec::new(),
+            owner: None,
+            cgroup: None,
+            eligible_uid_namespace: false,
+            interactive: true,
+            input_pipe: None,
+            output_pipe: None,
+        };
+        if !stat.exited() && pid > 1 {
+            let own_user = fs::metadata(&dir).is_ok_and(|meta| meta.uid() == uid);
+            if own_user {
+                let _ = inspect(&dir, &namespace, uid, &mut row);
+                let Some(current) = read_stat(&dir, pid)? else {
+                    continue;
+                };
+                if current.exited()
+                    || current.start != stat.start
+                    || current.group != stat.group
+                    || current.parent != stat.parent
+                    || current.session != stat.session
+                    || current.tty != stat.tty
+                {
+                    row.stat = current;
+                    row.eligible_uid_namespace = false;
+                    row.interactive = true;
+                }
+            }
         }
+        processes.insert(pid, row);
     }
     if !processes.contains_key(&std::process::id()) || !processes.contains_key(&1) {
         return Err(io::Error::other("incomplete process table"));
@@ -197,70 +231,21 @@ pub(super) fn inventory(end: Instant) -> io::Result<Snapshot> {
     })
 }
 
-/// Skip disappeared processes and keep incomplete inspections as group vetoes.
-pub(super) fn read_process(
-    dir: &ProcDir<'_>,
-    pid: u32,
-    namespace: &fs::Metadata,
-    uid: u32,
-) -> io::Result<Option<Process>> {
-    let stat = match read_stat(dir, pid) {
-        Ok(stat) => stat,
-        Err(error) if process_gone(&error) => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    let mut row = Process {
-        stat,
-        cwd: None,
-        argv: Vec::new(),
-        owner: None,
-        cgroup: None,
-        eligible_uid_namespace: false,
-        interactive: true,
-        input_pipe: None,
-        output_pipe: None,
-    };
-    if stat.exited() || pid <= 1 {
-        return Ok(Some(row));
+/// Distinguish definite disappearance from an unreadable identity or partial proc mount.
+fn read_stat(dir: &Path, pid: u32) -> io::Result<Option<ProcStat>> {
+    stat_from(fs::read(dir.join("stat")), pid)
+}
+
+/// Read the outcome of one stat read: a process that ended is no row, any other error stops the pass.
+fn stat_from(read: io::Result<Vec<u8>>, pid: u32) -> io::Result<Option<ProcStat>> {
+    match read {
+        Ok(stat) => parse_process_stat(&String::from_utf8_lossy(&stat))
+            .filter(|stat| stat.pid == pid)
+            .map(Some)
+            .ok_or_else(|| io::Error::other("invalid process stat")),
+        Err(error) if vanished(&error) => Ok(None),
+        Err(error) => Err(error),
     }
-    match dir.read("", |path| fs::metadata(path)) {
-        Ok(meta) if meta.uid() == uid => (),
-        Err(error) if process_gone(&error) => return Ok(None),
-        _ => return Ok(Some(row)),
-    };
-    let inspected = match inspect(dir, namespace, uid, &mut row) {
-        Ok(()) => true,
-        Err(error) if process_gone(&error) => return Ok(None),
-        Err(_) => false,
-    };
-    let same_identity = match read_stat(dir, pid) {
-        Ok(current) => {
-            row.stat = current;
-            !current.exited()
-                && ProcStat {
-                    state: stat.state,
-                    ..current
-                } == stat
-        }
-        Err(error) if process_gone(&error) => return Ok(None),
-        Err(_) => false,
-    };
-    row.eligible_uid_namespace &= inspected && same_identity;
-    row.interactive |= !row.eligible_uid_namespace;
-    Ok(Some(row))
-}
-
-/// Recognize how the kernel reports a process that has disappeared.
-pub(super) fn process_gone(error: &io::Error) -> bool {
-    error.kind() == io::ErrorKind::NotFound || error.raw_os_error() == Some(libc::ESRCH)
-}
-
-/// Require a valid stat for the directory's PID.
-fn read_stat(dir: &ProcDir<'_>, pid: u32) -> io::Result<ProcStat> {
-    let stat = dir.read("stat", |path| fs::read(path))?;
-    parse_process_stat(&String::from_utf8_lossy(&stat))
-        .filter(|stat| stat.pid == pid)
-        .ok_or_else(|| io::Error::other("invalid process stat"))
 }
 
 /// Require a bounded read before interpreting an argument or environment vector.
@@ -277,17 +262,12 @@ fn read_vector(path: &Path) -> io::Result<Vec<u8>> {
 }
 
 /// Resolve ownership, namespace and session evidence without logging private process data.
-fn inspect(
-    dir: &ProcDir<'_>,
-    namespace: &fs::Metadata,
-    uid: u32,
-    row: &mut Process,
-) -> io::Result<()> {
-    let ns = dir.read("ns/pid", |path| fs::metadata(path))?;
+fn inspect(dir: &Path, namespace: &fs::Metadata, uid: u32, row: &mut Process) -> io::Result<()> {
+    let ns = fs::metadata(dir.join("ns/pid"))?;
     if ns.dev() != namespace.dev() || ns.ino() != namespace.ino() {
-        return Ok(());
+        return Err(io::Error::other("different PID namespace"));
     }
-    let status = dir.read("status", |path| fs::read_to_string(path))?;
+    let status = fs::read_to_string(dir.join("status"))?;
     let ids: Vec<_> = status
         .lines()
         .find_map(|line| line.strip_prefix("Uid:"))
@@ -299,11 +279,11 @@ fn inspect(
             .iter()
             .any(|value| value.parse::<u32>().ok() != Some(uid))
     {
-        return Ok(());
+        return Err(io::Error::other("ambiguous process UID"));
     }
-    let args = dir.read("cmdline", read_vector)?;
+    let args = read_vector(&dir.join("cmdline"))?;
     if args.is_empty() {
-        return Ok(());
+        return Err(io::Error::other("process argument vector unavailable"));
     }
     row.argv = args
         .strip_suffix(&[0])
@@ -311,24 +291,15 @@ fn inspect(
         .split(|byte| *byte == 0)
         .map(|arg| OsString::from_vec(arg.to_vec()))
         .collect();
-    let cwd = dir.read("cwd", |path| fs::read_link(path))?;
-    if !cwd.is_absolute() {
-        return Ok(());
-    }
-    match cwd.canonicalize() {
-        Ok(path) if path == cwd => (),
-        Ok(_) => return Ok(()),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error),
-    }
-    row.cwd = Some(cwd);
-    let env = dir.read("environ", read_vector)?;
-    let Ok(owner) = inherited_owner(&env) else {
-        return Ok(());
-    };
-    row.owner = owner;
-    row.cgroup = dir
-        .read("cgroup", |path| fs::read_to_string(path))?
+    let cwd = fs::read_link(dir.join("cwd"))?;
+    row.cwd = Some(match probes::removed_cwd(&std::env::temp_dir(), &cwd) {
+        Some(probe) => probe,
+        None if cwd.is_absolute() && cwd.canonicalize()? == cwd => cwd,
+        None => return Err(io::Error::other("noncanonical working directory")),
+    });
+    let env = read_vector(&dir.join("environ"))?;
+    row.owner = inherited_owner(&env)?;
+    row.cgroup = fs::read_to_string(dir.join("cgroup"))?
         .lines()
         .find_map(|line| line.strip_prefix(CGROUP_V2_PREFIX))
         .map(PathBuf::from);
@@ -346,8 +317,8 @@ fn inspect(
         || (row.program() == "codex" && !row.argv.get(1).is_some_and(|arg| arg == "exec"))
         || interactive_shell(row)
         || row.argv.iter().any(|arg| arg == "--interactive");
-    row.input_pipe = pipe(dir, "fd/0")?;
-    row.output_pipe = pipe(dir, "fd/1")?;
+    row.input_pipe = pipe(dir, "0");
+    row.output_pipe = pipe(dir, "1");
     row.eligible_uid_namespace = true;
     Ok(())
 }
@@ -384,17 +355,35 @@ fn interactive_shell(row: &Process) -> bool {
 }
 
 /// Return the exact kernel pipe object, with every other descriptor treated as absent.
-fn pipe(dir: &ProcDir<'_>, fd: &str) -> io::Result<Option<PathBuf>> {
-    let path = match dir.read(fd, |path| fs::read_link(path)) {
-        Ok(path) => path,
-        // A live process can close either descriptor. The final stat read checks its identity.
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    let is_pipe = path
-        .to_str()
-        .and_then(|name| name.strip_prefix("pipe:["))
-        .and_then(|name| name.strip_suffix(']'))
-        .is_some_and(|id| id.parse::<u64>().is_ok());
-    Ok(is_pipe.then_some(path))
+fn pipe(dir: &Path, fd: &str) -> Option<PathBuf> {
+    let path = fs::read_link(dir.join("fd").join(fd)).ok()?;
+    let name = path
+        .as_os_str()
+        .to_str()?
+        .strip_prefix("pipe:[")?
+        .strip_suffix(']')?;
+    name.parse::<u64>().ok().map(|_| path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The kernel answers ESRCH for a process that ends between the open and the read.
+    #[test]
+    fn a_process_that_ends_during_the_read_is_no_row() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("60")
+            .spawn()
+            .unwrap();
+        let mut stat = File::open(format!("/proc/{}/stat", child.id())).unwrap();
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let mut bytes = Vec::new();
+        let read = stat.read_to_end(&mut bytes).map(|_| bytes);
+        assert_eq!(read.as_ref().unwrap_err().raw_os_error(), Some(libc::ESRCH));
+        assert!(stat_from(read, child.id()).unwrap().is_none());
+        let denied = Err(io::Error::from_raw_os_error(libc::EACCES));
+        assert!(stat_from(denied, child.id()).is_err());
+    }
 }

@@ -65,6 +65,8 @@ pub(super) struct RunReport {
     elapsed_ms: u64,
     errors: BTreeMap<String, String>,
     pub shadow: Option<Value>,
+    /// The view of a forced read-only check.
+    pub diagnostic: Option<Value>,
     #[serde(skip)]
     pub urgent: Vec<Finding>,
 }
@@ -144,6 +146,7 @@ pub(super) fn run_checks(
         elapsed_ms: 0,
         errors: BTreeMap::new(),
         shadow: None,
+        diagnostic: None,
         urgent: Vec::new(),
     };
     let default_blind = Check::meta_blind();
@@ -157,6 +160,24 @@ pub(super) fn run_checks(
         let mut checkpoints = Vec::new();
         for (id, (check, path, mut prior, started)) in pending {
             let result = results.get(id.as_str());
+            // A forced `host.load` is a diagnostic: it reads the scheduled baseline and changes
+            // neither it, the schedule nor any finding.
+            if forced.is_some() && id == checks::HOST_LOAD_ID {
+                let failed = match result {
+                    Some(Ok(observation)) => {
+                        report.diagnostic = Some(observation.data["hosts"].clone());
+                        observation.blind.clone()
+                    }
+                    Some(Err(error)) => Some(error.clone()),
+                    None => Some("evaluator did not answer".into()),
+                };
+                if let Some(reason) = failed {
+                    report.blind += 1;
+                    let safe = one_line(&pg_worker_core::redact::redact(&reason), 150);
+                    report.errors.insert(id.clone(), safe);
+                }
+                continue;
+            }
             let reason;
             let mut new_state = None;
             match result {

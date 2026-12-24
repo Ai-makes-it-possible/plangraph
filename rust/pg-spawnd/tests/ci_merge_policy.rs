@@ -188,7 +188,7 @@ sys.path.insert(0, 'tools')
 import merge_batch_land as land
 head = 'a' * 40
 run = {'id': 7, 'head_sha': head, 'head_branch': 'batch/test', 'event': 'pull_request', 'status': 'completed', 'conclusion': 'success', 'run_attempt': 1}
-names = ['select', 'scrub', 'file-size', 'new-code-lang', 'changelog-docs', 'readme-clean', 'pytest (0)', 'pytest (1)', 'pytest (2)', 'pytest-postgres (0)', 'pytest-postgres (1)', 'pytest-postgres (2)', 'browser', 'rust', 'rust-test (0)', 'rust-test (1)', 'rust-test (2)', 'rust-worker', 'rust-spike', 'ci-gate']
+names = ['select', 'scrub', 'file-size', 'new-code-lang', 'changelog-docs', 'readme-clean', 'pytest (0)', 'pytest (1)', 'pytest (2)', 'pytest-postgres (0)', 'pytest-postgres (1)', 'pytest-postgres (2)', 'browser', 'ui (0)', 'ui (1)', 'rust', 'rust-test (0)', 'rust-test (1)', 'rust-test (2)', 'rust-worker', 'rust-spike', 'ci-gate']
 steps = [{'name': s, 'status': 'completed', 'conclusion': 'success'} for s in land.PUSH_PYTEST_STEP.values()]
 jobs = [{'name': n, 'status': 'completed', 'conclusion': 'success', 'steps': steps} for n in names]
 def api(*args):

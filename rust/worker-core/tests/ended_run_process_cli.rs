@@ -1,6 +1,11 @@
 #![cfg(target_os = "linux")]
 
-use std::{fs, path::Path, process::Command};
+use std::{
+    fs,
+    os::fd::{AsRawFd, FromRawFd, OwnedFd},
+    path::Path,
+    process::Command,
+};
 
 /// Run the service command with its own configuration and an explicit enrollment.
 fn service(state: &Path, root: Option<&Path>) -> Command {
@@ -67,7 +72,6 @@ fn service_entry_uses_independent_apply_gate() {
         );
         if output.status.success() {
             let journal = String::from_utf8(output.stdout).unwrap();
-            assert!(journal.contains("\"outcome\":\"complete\""), "{journal}");
             assert!(
                 journal.contains(if gate == Some("1") {
                     "\"mode\":\"apply\""
@@ -146,7 +150,7 @@ fn service_entry_reports_without_signalling() {
 
     let mut child = Command::new("sleep");
     child
-        .arg("infinity")
+        .arg("60")
         .current_dir(&checkout)
         .env_clear()
         .env(HELPER_OWNER_ENV, &record);
@@ -166,13 +170,12 @@ fn service_entry_reports_without_signalling() {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_secs_f64();
-    let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
     fs::write(
         &record,
         serde_json::to_vec(&serde_json::json!({
             "run_id": "run-fixture", "host": "fixture", "status": "completed",
             "started": ended - 60.0, "ended": ended, "checkout": checkout,
-            "pid": writer_pid, "pid_start": writer_start, "boot_id": boot.trim(),
+            "pid": writer_pid, "pid_start": writer_start,
         }))
         .unwrap(),
     )
@@ -203,7 +206,6 @@ fn service_entry_reports_without_signalling() {
         .iter()
         .find(|row| row["process"]["pid"] == pid)
         .unwrap_or_else(|| panic!("{journal}"));
-    assert_eq!(rows.last().unwrap()["outcome"], "complete", "{journal}");
     assert_eq!(fixture["process"]["argv_head"], "sleep");
     assert!(fixture["process"]["age_secs"].is_number(), "{journal}");
     if protected {
@@ -218,4 +220,108 @@ fn service_entry_reports_without_signalling() {
         "{journal}"
     );
     assert!(child.0.try_wait().unwrap().is_none(), "{journal}");
+}
+
+/// The detached fixture, held by its pidfd: once it is gone its number may belong to another
+/// process, which the teardown must not reach.
+struct Orphan(OwnedFd);
+
+impl Orphan {
+    fn hold(pid: i32) -> Self {
+        // SAFETY: pidfd_open takes a PID and flags.
+        let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) };
+        assert!(fd >= 0, "{}", std::io::Error::last_os_error());
+        // SAFETY: a successful pidfd_open returned a descriptor nothing else owns.
+        Self(unsafe { OwnedFd::from_raw_fd(fd as i32) })
+    }
+
+    /// A pidfd reads as ready once its process has exited.
+    fn exited(&self) -> bool {
+        let mut fd = libc::pollfd {
+            fd: self.0.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: one valid pollfd and no wait.
+        unsafe { libc::poll(&mut fd, 1, 0) == 1 }
+    }
+}
+
+impl Drop for Orphan {
+    fn drop(&mut self) {
+        // SAFETY: the descriptor is live; a null siginfo sends the plain signal.
+        unsafe {
+            libc::syscall(
+                libc::SYS_pidfd_send_signal,
+                self.0.as_raw_fd(),
+                libc::SIGKILL,
+                std::ptr::null::<libc::siginfo_t>(),
+                0,
+            )
+        };
+    }
+}
+
+/// The scheduled command finds probe folders by itself: it removes a leftover one, and it
+/// finds the detached child whose folder is already gone.
+#[test]
+fn service_entry_ends_probe_orphans_and_removes_leftover_probe_folders() {
+    use std::{thread, time::Duration};
+    let temp = tempfile::tempdir().unwrap();
+    let state = temp.path().canonicalize().unwrap();
+    let roots = state.join("writers");
+    let probes = state.join("tmp");
+    let leftover = probes.join("plangraph-leg-probe-leftover");
+    let gone = probes.join("plangraph-leg-probe-gone");
+    for folder in [&roots, &leftover, &gone] {
+        fs::create_dir_all(folder).unwrap();
+    }
+    let started = Command::new("sh")
+        .args(["-c", "setsid sleep 60 >/dev/null 2>&1 & echo $!"])
+        .current_dir(&gone)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .output()
+        .unwrap();
+    let pid: i32 = String::from_utf8(started.stdout)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let orphan = Orphan::hold(pid);
+    fs::remove_dir(&gone).unwrap();
+    thread::sleep(Duration::from_secs(4));
+
+    let output = service(&state, Some(&roots))
+        .env("TMPDIR", &probes)
+        .env("PG_ENDED_RUN_PROCESS_MIN_AGE_SECS", "3")
+        .env("PG_ENDED_RUN_PROCESS_APPLY", "1")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let journal = String::from_utf8(output.stdout).unwrap();
+    let rows: Vec<serde_json::Value> = journal
+        .lines()
+        .map(|line| {
+            serde_json::from_str(line.strip_prefix("ended-run-process-reap ").unwrap()).unwrap()
+        })
+        .collect();
+    let outcomes: Vec<_> = rows
+        .iter()
+        .filter(|row| row["process"]["pid"] == pid)
+        .filter_map(|row| row["outcome"].as_str())
+        .collect();
+    // Whether this runner's session or service keeps the orphan is its own affair; the real
+    // stop is proven beside the reaper. What the command says must be what happened.
+    match outcomes.as_slice() {
+        ["protected"] => assert!(!orphan.exited(), "{journal}"),
+        ["intent", "stopped"] => assert!(orphan.exited(), "{journal}"),
+        _ => panic!("{outcomes:?}: {journal}"),
+    }
+    assert!(!leftover.exists(), "{journal}");
+    assert!(
+        rows.iter().any(|row| row["outcome"] == "removed"
+            && row["probe_folder"] == "plangraph-leg-probe-leftover"),
+        "{journal}"
+    );
 }

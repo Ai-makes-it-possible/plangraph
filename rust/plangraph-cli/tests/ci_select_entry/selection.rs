@@ -5,13 +5,14 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
-const SUITES: [&str; 6] = [
+const SUITES: [&str; 7] = [
     "pytest",
     "pytest-postgres",
     "rust",
     "rust-worker",
     "rust-spike",
     "browser",
+    "ui",
 ];
 
 /// Decode workflow outputs after requiring a successful CLI exit.
@@ -32,7 +33,7 @@ fn selection(output: Output) -> BTreeMap<String, String> {
 }
 
 /// Run the selector with an isolated output file and no inherited push revision.
-fn select(root: &Path, args: &[&str]) -> BTreeMap<String, String> {
+pub(super) fn select(root: &Path, args: &[&str]) -> BTreeMap<String, String> {
     let output_path = root.join("selection.txt");
     std::fs::write(&output_path, "").unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_plangraph"))

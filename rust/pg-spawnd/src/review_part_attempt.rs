@@ -10,7 +10,10 @@ pub(super) fn seat_policy(route: &Value, pinned_families: bool) -> Value {
     let mut policy = route["seat_admission"]
         .as_object()
         .cloned()
-        .unwrap_or_default();
+        .unwrap_or_else(|| {
+            let built_in = (crate::seat_admission::UNROUTED.to_owned(), json!(true));
+            std::iter::once(built_in).collect()
+        });
     let mut limits = policy
         .remove("legs")
         .and_then(|limits| limits.as_object().cloned())

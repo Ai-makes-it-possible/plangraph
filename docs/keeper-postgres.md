@@ -261,6 +261,10 @@ setup. The fixture switches to a restricted reader to run the report.
 
 Native PostgreSQL schema tests cover locked-row upserts, runtime DDL denial, advisory lock contention in a disposable schema, and placement ledger column types and nullability.
 
+The PostgreSQL storage test target also runs the snapshot cache daemon
+acceptance tests. Those tests use a private schema and print a named skip
+when the PostgreSQL fixture DSN is absent.
+
 The PostgreSQL storage contract checks that the retired administrative
 scaffolding table is absent.
 

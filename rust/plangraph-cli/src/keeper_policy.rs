@@ -11,6 +11,8 @@ mod refresh_observations;
 #[cfg(unix)]
 pub(crate) mod refresh_preview;
 #[cfg(unix)]
+mod spec_gate;
+#[cfg(unix)]
 #[doc(hidden)]
 pub use refresh_preview::deployment::selected_snapshot;
 
@@ -18,6 +20,9 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
+
+#[cfg(unix)]
+pub use refresh_preview::bind_embedded_snapshot_cache;
 
 pub(crate) const NATIVE_REFRESH_READY: &str = "keeper: native merge refresh installed";
 

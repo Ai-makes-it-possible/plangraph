@@ -12,6 +12,8 @@ mod card_fixture;
 mod codex_fixture;
 #[path = "native_writer_fixture/slices.rs"]
 mod slices_fixture;
+#[path = "native_writer_fixture/work_root.rs"]
+mod work_root;
 use std::{fs, path::Path, process::Command};
 
 #[test]

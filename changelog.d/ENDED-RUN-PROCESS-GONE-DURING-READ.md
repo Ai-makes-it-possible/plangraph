@@ -1,0 +1,1 @@
+- The cleanup of ended run processes no longer stops when a process ends while its state is read.

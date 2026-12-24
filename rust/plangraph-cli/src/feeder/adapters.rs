@@ -81,14 +81,41 @@ pub(super) fn quota_snapshot_history(env: &Env, repo: &Path) -> Result<Value, St
 
 /// Publish history under an export-specific cap. The pool keeps its caller's deadline.
 pub(crate) fn quota_export_history(env: &Env, repo: &Path) -> Result<Value, String> {
-    output_within(snapshot_rows(env, repo, "all"), Duration::from_secs(20))
+    output_within(snapshot_rows(env, repo, "all"), EXPORT_CAP)
 }
+/// The publisher's rows, under the same cap: a standalone command has no caller deadline.
+pub(super) fn quota_export_snapshots(env: &Env, repo: &Path) -> Result<Value, String> {
+    output_within(snapshot_rows(env, repo, "id"), EXPORT_CAP)
+}
+const EXPORT_CAP: Duration = Duration::from_secs(20);
 
 /// Read an adapter reply under its own cap, inside the caller's deadline.
 pub(super) fn output_within(mut cmd: Command, cap: Duration) -> Result<Value, String> {
     let cap = Instant::now() + cap;
     let deadline = source_deadline().map_or(cap, |end| end.min(cap));
     output_before(&mut cmd, Some(deadline))
+}
+
+/// Keeper items in review that no live review run of the spawner listing holds.
+pub(crate) fn waiting_reviews(env: &Env, repo: &Path, snapshot: &Value) -> Result<usize, String> {
+    if !snapshot["items"].is_array() {
+        return Err("keeper snapshot has no items".into());
+    }
+    let listing = output_within(spawner_listing(env, repo), Duration::from_secs(60))?;
+    waiting_in(snapshot, listing)
+}
+
+/// The count of one listing. A listing that misses a host's runs gives none, and a stale row is a
+/// dead process that holds no review.
+fn waiting_in(snapshot: &Value, mut listing: Value) -> Result<usize, String> {
+    if let Some(rows) = listing.get_mut("runs").and_then(Value::as_array_mut) {
+        if rows.iter().any(|row| row["status"] == "unknown") {
+            return Err("a host did not list all of its runs".into());
+        }
+        rows.retain(|row| row["stale"] != true);
+    }
+    let runs = super::sources::read_runs(&listing)?;
+    Ok(super::pool::ready_reviews(snapshot, &runs))
 }
 
 /// Construct the existing read-only quota adapter for the requested projection.

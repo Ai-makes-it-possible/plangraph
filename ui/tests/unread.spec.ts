@@ -174,3 +174,61 @@ test("a later reading that cannot read the order ends the conflict with an older
   await expect(page.getByTestId("order-status")).toContainText("Saved under your login")
   expect(service.posts.at(-1)!.body.replaces).toBe(seq)
 })
+
+/** Read the state anew and wait for the reply. */
+const readAndWait = async (page: Page) => {
+  const reply = page.waitForResponse("**/next/api/state")
+  await readAgain(page)
+  await (await reply).finished()
+}
+
+test("after a 409 only a press sends the draft, also after a reload", async ({ app, page }) => {
+  await conflict(app, page)
+  await page.reload()
+  await expect(yours(page)).toHaveText("Your answer: Green")
+  await readAndWait(page)
+  await expect(button(page, "Save answer")).toBeEnabled()
+  await expect(words(page)).toHaveValue("a dark one")
+  expect(service.posts).toHaveLength(1)
+  await button(page, "Save answer").click()
+  await expect(status(page)).toContainText(": Green. Replace it with yours?")
+  expect(service.posts.map((p) => p.body.replaces)).toEqual([0, 0])
+})
+
+test("a draft aims at the unreadable row of the last reading", async ({ app, page }) => {
+  await conflict(app, page)
+  service.unreadableElsewhere(COLOUR)
+  await readAndWait(page)
+  await expect(status(page)).toHaveText(UNREADABLE)
+  const seq = service.unreadableElsewhere(COLOUR)
+  await readAndWait(page)
+  await button(page, "Save answer").click()
+  await expect(status(page)).toContainText("Saved under your login")
+  expect(service.posts.map((p) => p.body.replaces)).toEqual([0, seq])
+})
+
+test("a refused request is not repeated against an older row than the last reading names", async ({ app, page }) => {
+  await open(app, page)
+  await words(page).fill("a dark one")
+  service.fail = ["refuse"]
+  await button(page, "Save answer").click()
+  await expect(status(page)).toContainText("Not saved")
+  const seq = service.unreadableElsewhere(COLOUR)
+  await readAndWait(page)
+  await button(page, "Save answer").click()
+  await expect(status(page)).toContainText("Saved under your login")
+  expect(service.posts.map((p) => p.body.replaces)).toEqual([0, seq])
+})
+
+test("an order draft aims at the unreadable row of the last reading", async ({ app, page }) => {
+  service.saveElsewhere(["harbour"])
+  service.orderUnreadable = true
+  await app.open("#/projects")
+  await button(page, "Change order").click()
+  const seq = service.saveElsewhere(["harbour"])
+  service.orderUnreadable = true
+  await readAndWait(page)
+  await button(page, "Save").click()
+  await expect(page.getByTestId("order-status")).toContainText("Saved under your login")
+  expect(service.posts.map((p) => p.body.replaces)).toEqual([seq])
+})

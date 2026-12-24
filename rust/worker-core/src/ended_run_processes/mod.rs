@@ -1,9 +1,14 @@
 //! Report or stop proven abandoned process groups from the scheduled host hygiene service.
 mod arguments;
 mod backend;
+#[cfg(test)]
+mod live_probe_tests;
 mod orphan;
 mod ownership;
 mod policy;
+#[cfg(test)]
+mod probe_tests;
+mod probes;
 mod processes;
 #[cfg(test)]
 mod tests;
@@ -17,13 +22,12 @@ use ownership::Selection;
 #[cfg(test)]
 use policy::OrphanEnrollment;
 use policy::Policy;
-use processes::{process_gone, Process, Snapshot};
+use processes::{Process, Snapshot};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
-    path::Path,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -31,32 +35,6 @@ use std::{
 const PASS: Duration = Duration::from_secs(30);
 const TERM_GRACE: Duration = Duration::from_secs(5);
 const KILL_READBACK: Duration = Duration::from_millis(500);
-
-struct ProcDir<'a> {
-    path: &'a Path,
-    #[cfg(test)]
-    fault: Option<(&'a str, i32)>,
-}
-
-impl<'a> ProcDir<'a> {
-    /// Bind all reads for a process to its directory.
-    fn new(path: &'a Path) -> Self {
-        Self {
-            path,
-            #[cfg(test)]
-            fault: None,
-        }
-    }
-
-    /// Read one part of the process snapshot, with optional fault injection in tests.
-    fn read<T>(&self, field: &str, read: impl FnOnce(&Path) -> io::Result<T>) -> io::Result<T> {
-        #[cfg(test)]
-        if let Some((_, code)) = self.fault.filter(|(failed, _)| *failed == field) {
-            return Err(io::Error::from_raw_os_error(code));
-        }
-        read(&self.path.join(field))
-    }
-}
 
 /// Keep expensive reads and signalling inside the bounded pass.
 fn check_time(end: Instant) -> io::Result<()> {
@@ -154,7 +132,8 @@ fn pass(
             }
         }
     }
-    apply(policy, backend, end, output, plans)
+    apply(policy, backend, end, output, plans)?;
+    probes::retire(policy, backend, end, output)
 }
 
 /// Refresh full group protection after pinning, before either signal.
@@ -217,7 +196,7 @@ fn apply<B: Backend>(
         }
         let pin = match backend.pin(plan.member) {
             Ok(pin) => pin,
-            Err(error) if process_gone(&error) => {
+            Err(error) if crate::disk_runtime::vanished(&error) => {
                 plan.event.emit(output, "already-exited", None);
                 continue;
             }
@@ -267,7 +246,7 @@ fn send<B: Backend>(
     if let Err(error) = confirm(policy, backend, plan, end) {
         if signal == libc::SIGKILL && backend.exited(pin).is_ok_and(|exited| exited) {
             plan.event.emit(output, "stopped", None);
-        } else if process_gone(&error) {
+        } else if error.kind() == io::ErrorKind::NotFound {
             plan.event.emit(output, "already-exited", None);
         } else {
             plan.event.emit(
@@ -319,7 +298,7 @@ fn wait<B: Backend>(
 pub fn run(mut output: impl FnMut(Value)) -> io::Result<()> {
     let result: io::Result<()> = (|| {
         let end = Instant::now() + PASS;
-        let policy = Policy::load()?;
+        let mut policy = Policy::load()?;
         output(
             json!({"mode": if policy.apply { "apply" } else { "report" },
             "outcome": if policy.roots.is_empty() { "disabled" } else { "started" }}),
@@ -327,6 +306,10 @@ pub fn run(mut output: impl FnMut(Value)) -> io::Result<()> {
         if policy.roots.is_empty() {
             return Ok(());
         }
+        policy.probes = probes::folders(&std::env::temp_dir(), end)?
+            .into_iter()
+            .filter(|folder| !policy.protected(&folder.path))
+            .collect();
         let state = cleanup_policy::site_state()?;
         let _lock = if policy.apply {
             record_io::ensure_private_dir(&state)?;

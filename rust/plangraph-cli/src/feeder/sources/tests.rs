@@ -177,6 +177,7 @@ fn feeder_reads_work_disk_settings_from_its_environment_file() {
             1000,
             false,
             |_, _| panic!("disk failure must precede quota lookup"),
+            mounted_sample,
         )
         .expect_err("configured work disk must constrain the host facts")
     };

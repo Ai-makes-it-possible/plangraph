@@ -3,7 +3,7 @@ use super::super::{
     batch::{invoke, method},
     Object, Python, Raw, Result,
 };
-use super::{get, installed, put, select};
+use super::{get, installed, put, put_counts, select};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -16,6 +16,19 @@ struct Projection {
     duties: Value,
     reason: Option<String>,
     close_seq: i64,
+}
+
+/// Fields this projection adds to an item, in the order it adds them.
+const ADDED: [&str; 3] = ["deployment", "effective_state", "depends_on_deployed"];
+
+/// Let a field-filtered snapshot request the fields this projection adds.
+pub(super) fn name_fields(py: &Python) -> Result<()> {
+    let filter = py.module("plangraph.keeper.snapshot_filter")?;
+    let added = py
+        .module("builtins")?
+        .method("tuple", &[&py.json(&ADDED)?])?;
+    let fields = filter.attr("FIELDS")?.method("__add__", &[&added])?;
+    filter.set("FIELDS", &fields)
 }
 
 /// Read current rows once for a snapshot, or one row for show.
@@ -84,21 +97,19 @@ pub(super) unsafe extern "C" fn snapshot(original: Raw, args: Raw, kwargs: Raw) 
         }
         let items = get(py, &snapshot, "items")?;
         if !items.truth()? {
-            put(
-                py,
-                &snapshot,
-                "effective_counts",
-                &py.json(&json!({
-                    "states": {}, "done": 0, "deployed": 0, "completed": 0
-                }))?,
-            )?;
+            put_counts(py, &snapshot, &BTreeMap::new())?;
             return Ok(Some(snapshot));
         }
         let store = args.tuple_at(0)?;
         let projections = projections(py, &store, None)?;
         let filter = snapshot.method("get", &[&py.text("filter")?])?;
         let projected = filter.truth()? && get(py, &filter, "fields")?.truth()?;
-        let requirements = if projected {
+        let wanted: Vec<String> = if projected {
+            get(py, &filter, "fields")?.decode_json()?
+        } else {
+            Vec::new()
+        };
+        let requirements = if projected && !wanted.iter().any(|name| name == ADDED[2]) {
             Default::default()
         } else {
             super::super::deployment_graph::requirements(py, &store, false, None)?
@@ -133,13 +144,18 @@ pub(super) unsafe extern "C" fn snapshot(original: Raw, args: Raw, kwargs: Raw) 
                 let Some(state) = selected_states.get(&key) else {
                     continue;
                 };
-                if state == "done"
-                    && projection.is_some_and(|entry| entry.disposition == "deployed")
-                {
-                    "deployed".to_owned()
-                } else {
-                    state.clone()
+                let full = py.dict()?;
+                put(py, &full, "state", &py.text(state)?)?;
+                let state = project_row(py, &full, projection)?;
+                super::super::deployment_graph::project(py, &full, requirements.get(&key))?;
+                for name in ADDED {
+                    if wanted.iter().any(|field| field == name)
+                        && full.method("__contains__", &[&py.text(name)?])?.truth()?
+                    {
+                        put(py, &row, name, &get(py, &full, name)?)?;
+                    }
                 }
+                state
             } else {
                 let state = project_row(py, &row, projection)?;
                 super::super::deployment_graph::project(py, &row, requirements.get(&key))?;
@@ -147,16 +163,7 @@ pub(super) unsafe extern "C" fn snapshot(original: Raw, args: Raw, kwargs: Raw) 
             };
             *counts.entry(state).or_default() += 1;
         }
-        let done = counts.get("done").copied().unwrap_or(0);
-        let deployed = counts.get("deployed").copied().unwrap_or(0);
-        put(
-            py,
-            &snapshot,
-            "effective_counts",
-            &py.json(&json!({
-                "states": counts, "done": done, "deployed": deployed, "completed": done + deployed
-            }))?,
-        )?;
+        put_counts(py, &snapshot, &counts)?;
         Ok(Some(snapshot))
     })
 }

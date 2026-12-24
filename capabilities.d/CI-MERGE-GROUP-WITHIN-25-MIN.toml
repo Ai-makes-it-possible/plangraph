@@ -1,2 +1,5 @@
 ["CI base policy binary"]
 documentation = "docs/ci-base-policy.md"
+
+["plangraph runner select-jobs"]
+documentation = "docs/operations/ci-runners.md#which-jobs-use-the-pool"

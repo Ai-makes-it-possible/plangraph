@@ -276,6 +276,18 @@ pub fn assemble(raw: &Value) -> Evidence<Collection> {
         })).collect::<Vec<_>>() }))
         })(),
     );
+    // The watched legs go with their observations, so a leg without one is still counted.
+    if let Ok(keys) = source.read::<Vec<String>>("leg_keys") {
+        out.extend(json!({ "leg_keys": keys }));
+    }
+    if raw.get("pool_windows").is_some() || raw["source_errors"].get("pool_windows").is_some() {
+        out.optional(
+            "pool_use",
+            source.read("pool_windows").and_then(|windows| {
+                derive::pool_use(now, source.read("waiting_reviews")?, windows)
+            }),
+        );
+    }
     for (name, reason) in [
         (
             "ordered_items",

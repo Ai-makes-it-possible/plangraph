@@ -48,6 +48,45 @@ Rendering is a local check. Publication and design approval are separate
 steps. A reviewer verifies that cited decisions are still in force and
 resolves the design points before admission.
 
+## Require a spec on main before a claim
+
+Keeper asks each claim of an open lane one question: are `docs/specs/KEY.md`,
+`KEY.card.yaml` and `KEY.tree.tsv` regular files on main of the item's project
+repository, and does the card parse as one YAML document, the loader
+`spec render` uses? Age and code changes are not compared. The answer is ok,
+`needs_spec` with the missing file or the parse error, or `unknown` when main or
+its tree cannot be read. The whole question has one deadline: ten seconds from
+its start, or the end of the claim's preflight budget when that is earlier.
+Fetching, pinning main and reading the tree each ask it first; past it nothing
+more is started and the packet is `unknown`. A claim past its own budget answers
+as any late claim does: the lease is unchanged and no `spec_gate` row is
+written, while the refusal is audited like that of any late claim.
+
+Set the mode per project in the config file Keeper is started with, the
+`--config` of its unit (`~/.local/share/plangraph/keeper.json` in
+`deploy/systemd/plangraph-keeper.service`), and restart Keeper:
+
+```json
+{"repos": {"demo": {"path": "/srv/demo", "ref": "main", "spec_gate": "refuse"}}}
+```
+
+`notice` is the default, also when the setting is absent. Keeper warns at start
+about any other value, a non-string too, and uses `notice`. With `notice` the
+claim goes on and is recorded. With `refuse` it is refused with `needs_spec` (or
+`unknown`), the item key and what is missing.
+
+`claim`, batch claim and phase-worker claim are asked. The feeder treats a claim
+refused with `needs_spec` or `unknown` as a refusal of that item and goes on with
+the next one. A live claim, an item
+whose kind is not `lane`, and defining or planning an item are never asked. To
+write or refresh a spec, claim the item with `plangraph spec claim PROJECT:KEY`,
+which waits as long as any claim.
+
+`plangraph spec starts [--hours N]` (default 24) prints, per project and word,
+the number of recorded claims (`starts`) and their keys. The records are Keeper's
+`audit_log` rows with action `spec_gate`: item key, word, mode, actor and time.
+A noticed claim is recorded with its lease, a refused one before the refusal.
+
 ## Check a proposed spec batch
 
 Run `plangraph spec batch check KEY...` in the configured origin checkout.

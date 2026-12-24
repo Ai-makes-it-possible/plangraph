@@ -13,12 +13,14 @@
         "rust/plangraph-cli/src/landing.rs",
         "rust/plangraph-cli/src/land/timeline.rs",
         "rust/plangraph-cli/tests/landing_stages.rs",
-        "rust/plangraph-cli/src/land/fixtures",
         "rust/plangraph-cli/src/route_shadow/input.rs",
-        "rust/plangraph-cli/src/keeper_events.rs",
         "rust/pg-spawnd/src/attempt_outcome.rs",
         "rust/pg-spawnd/src/placement.rs",
-        "docs/landing-train.md"
+        "rust/pg-spawnd/src/session/external_run.rs",
+        "src/plangraph/keeper/landing_stages.sql",
+        "rust/plangraph-cli/src/land/fixtures/go-ci-45581988751.json",
+        "rust/plangraph-cli/src/land/fixtures/go-ci-45588099867.json",
+        "rust/plangraph-cli/src/land/fixtures/go-ci-45591011901.json"
       ],
       "write_set": [
         "rust/plangraph-cli/src/landing_report.rs",
@@ -29,8 +31,20 @@
         "rust/plangraph-cli/tests/fixtures/landing_report_work_modes.json",
         "docs/landing-train.md",
         "capabilities.toml",
-        ".docs-map",
-        "changelog.d/LAND-BUILD-TO-GREEN-TIMELINE.md"
+        "changelog.d/LAND-BUILD-TO-GREEN-TIMELINE.md",
+        "rust/plangraph-cli/src/keeper_events.rs",
+        "rust/plangraph-cli/src/landing_report_telemetry/observations.rs",
+        "rust/plangraph-cli/tests/landing_report_telemetry/live.rs",
+        "docs-map.d/246d776b07643fa63bebdfa3867607d4b402200d95aea469f6e2d17b571e7706.map",
+        "docs-map.d/17f1f53f836851eb9358a2911623166ebe35350b668ba3a778657f91f96f6d6a.map",
+        "docs-map.d/bf87b1dcb3afac5ed463c6164de030ebafb893999170d298912f2e5948d322e3.map",
+        "docs-map.d/dfa92830473790d0e6b11b8c856608d564fe14d6ef845fc6a3b3ed64c60b0726.map",
+        "docs-map.d/feb2af0ea12537a4fb93865dd3141e19d163f30d74e400ac66709a1893f1841a.map",
+        "docs-map.d/unmapped.json",
+        "rust/plangraph-cli/src/landing_report_telemetry/exports.rs",
+        "rust/plangraph-cli/tests/landing_report_telemetry/historical.rs",
+        "tools/split/scrub_ci.toml",
+        "CONTRIBUTING.md"
       ],
       "exports": [
         "plangraph landing report OWNER/REPO --telemetry --trace FILE",

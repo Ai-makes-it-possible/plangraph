@@ -5,7 +5,7 @@ Report tests buffer requests before writing stdin, avoiding a broken-pipe race w
 Required facts: `idle_hours` (nonnegative integer), booleans `clean`, `merged_into_main`, `pushed`, `failed`, `has_claim`, `live_run`, `open_pr`, `in_use_by_process`, `in_use_by_unit`, `is_clone_path`.
 Flags cover branch and path; callers provide facts, not live lookups. `merged_into_main` means **all** commits reachable from HEAD are merged into main; `pushed` means **all** are present on a remote, including detached HEADs. `failed` records a failed attempt. Unknown/incomplete fields fail, including missing push state.
 Pure `classify` reason precedence: clone/process/unit/claim/run/PR protections, another worktree on the branch (both protected), bare/locked/prunable, main worktree, unmerged commits, unpushed commits, then age. Bare beats locked, locked beats prunable regardless of field order. The first porcelain entry intrinsically identifies the main worktree; sorting never loses this protection.
-**Unmerged or unpushed commits are never eligible, at any age, clean or dirty.** Only merged-and-pushed worktrees can be eligible: clean at 24 h; dirty at 168 h with `needs_backup=true`. This supersedes the earlier unmerged-clean 72 h and dirty-regardless-of-merge eligibility rules; backup is not a waiver for commit safety.
+**In the report and the merged sweep, unmerged or unpushed commits are never eligible, at any age, clean or dirty.** The one exception is the approved reaper's abandoned head below, which needs a commit on a remote and an approval. Otherwise only merged-and-pushed worktrees can be eligible: clean at 24 h; dirty at 168 h with `needs_backup=true`. This supersedes the earlier unmerged-clean 72 h and dirty-regardless-of-merge eligibility rules; backup is not a waiver for commit safety.
 Pure `state` labels clone/active/duplicate-branch/bare/locked/prunable/main paths `live`; otherwise merged paths `merged`, failed attempts `failed`, unmerged idle paths at 72 h `abandoned`, and younger paths `live`, in that order. These lifecycle labels do not grant eligibility: failed/abandoned paths with unmerged commits stay protected.
 TSV columns: `repo path branch state status reason needs_backup`, sorted by raw repo/path; detached/bare branch is `-` (detached HEADs do not share a branch).
 Backslashes/tabs/LF/CR are escaped. Missing facts label `live` and protect. Empty/blank or malformed porcelain, duplicate repos, duplicate decoded paths (within or across repos), and facts keys absent from their own repo inventory all fail without partial TSV. Foreign facts cannot stand in for missing facts.
@@ -171,12 +171,35 @@ and name when available and continues inspecting the remaining processes.
 The approved quarantine step records the move in a private receipt under
 `STATE/reap-quarantine` and preserves local and remote refs. The source and
 quarantine must share a filesystem. After seven days, request approval for
-the new deletion rows and apply that list. `STATE/reap.ndjson` records the
+the new deletion rows and apply that list under a new approval: the ID that
+moved a worktree does not delete it. `STATE/reap.ndjson` records the
 approval, original path, quarantine path and logical bytes for each deletion.
 The common `STATE/cleanup.ndjson` filesystem journal records those removals
 with their paths, repositories, rules and timestamps.
 A move interrupted before the retention timestamp is recorded stays in
 quarantine for manual inspection. The timer reports quarantine candidates for approval.
+
+### Abandoned heads
+
+A worktree whose head is not merged into main is eligible only when all of these
+hold, and its row carries the reason `abandoned-clean-older-than-7d`:
+
+- The work was given up: a closed pull request of the branch has exactly this
+  head, or every run record that names the checkout ended `failed` or
+  `cancelled`. Age alone is no proof, and an unreadable record counts as none.
+  A finished pull request from a fork is not this branch's pull request.
+- The commit is on a remote, the checkout is clean including ignored files, and
+  it has been idle for more than seven days.
+- No live protection applies (claim, live run, process, unit, pin, lock), no
+  pull request is open on the branch, and no open pull request, from a branch
+  here or in a fork, contains this head. A head that is missing here is fetched
+  by its ID, once in a run; if it still cannot be read, the checkout stays.
+
+The approval names the row, so a routing decision covers each abandoned head.
+Before the move the reaper creates `refs/archive/wt/<head>`, which keeps the
+commit reachable in the repository. An existing ref is accepted only when it is a
+direct ref at that head. The second approval deletes the quarantined checkout
+only while the ref holds; a missing, indirect or different ref keeps it.
 
 Before deleting an approved quarantined worktree, the reaper verifies the
 recorded Git commit and object database. The check has a 30-second operation

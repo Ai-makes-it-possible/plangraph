@@ -36,10 +36,16 @@ shared replay uses real Git commits to verify fresh full selection for ordinary
 merge groups. The queue gate test rejects affected-only results after the
 comparison-base policy accepts the job rollup. These jobs install the pinned
 Rust toolchain without loading compiler-cache settings from the PR checkout.
-The shared-helper test stages `pg-spawnd`, `plangraph`, and `pg-policy` from the configured
-release target. The exposure test verifies that the Python jobs receive the staged
+The shared-helper test stages `pg-spawnd`, `plangraph`, `pg-policy` and `pg-placement-rules` from the
+configured release target. The exposure test verifies that the Python jobs receive the staged
 `plangraph` and `pg-policy` paths. The B15 priority replay checks stable batch selection
 and compile admission against saved records.
+The job `ui` runs the tests of `ui/` through `plangraph ci ui-check`
+([interface checks](ci-gate.md#interface-checks)). It installs the Python test dependencies as the
+browser job does, for the list of Chromium's system packages.
+
+The gateway transport tests judge Windows launcher names by the CLI lookup's
+default `PATHEXT` suffixes, so they run on every platform.
 
 ### PostgreSQL selection
 
@@ -122,7 +128,7 @@ Pytest CI environment (read by `tests/conftest.py`, implemented in `tests/_split
   The selector publishes one pair of maps from a green landed run with all timing
   artifacts for both backends from the same attempt. Without a retained pair, the
   shards use the committed maps if present or hash sharding.
-  Full runs use four shards per backend. Affected runs keep their smaller matrices
+  Full runs use four general shards and six on PostgreSQL. Affected runs keep their smaller matrices
   where the hosted or Postgres job already uses three shards.
   The Python shards start after the job that builds the shared release helper,
   so a waiting shard holds no runner. Affected runs skip that job and run their
@@ -382,6 +388,10 @@ answer one real failure.
 Check a new or changed test by running it alone three times and then once next to
 a CPU-bound process (`taskset`/`stress`), before the head leaves the writer.
 
+A spawner test that writes a seat policy by hand sets `routed_at` to the clock of
+the ports it admits with (the wall clock for `reserve_now`, the fake clock's value
+for injected ports); without it the seat is refused as stale.
+
 `rust/test_support/jail.rs` asks whether a bubblewrap jail starts on this host:
 where none does, a test that needs one prints why and ends, and in a job that sets
 `RUST_ARCHIVE_ROOT` it fails instead.
@@ -514,19 +524,19 @@ inconclusive. The separate stdout and stderr files retain the diagnostics.
 Keeper journal tests use `plangraph ci check-pg-fixture` to detect an absent
 `PG_DSN` before opening the journal. The landing-mode fixture passes the
 checkout-built train CLI to both the test harness and that check.
-The Rust PostgreSQL archive exercises
+The two test steps of the CI job `postgres-fixtures` exercise
 cache integrity, anchoring, CLI administration, and the other migrated keeper
 contracts against disposable schemas. The keeper placement fixture runs in the
-keeper shard. The outbox tests run on PostgreSQL.
+keeper step. The outbox tests run on PostgreSQL.
 
 Rust integration tests hold the disposable cluster open until the fixture
 command exits. When `PLANGRAPH_TEST_PG_DSN` names an authorized database,
 missing Python dependencies are errors. Without that setting, tests can skip
 when the local PostgreSQL tools or `psycopg` are unavailable.
 Without nginx the plan page test of `live_page` prints a `SKIP nginx` line; on a GitHub-hosted runner it fails.
-The PostgreSQL shards select Keeper and Spawner integration tests from the
-archive and require the service DSN. The Spawner shard also selects the
-review-checkout lifecycle case and the worker-core work-copy regressions by
+The `postgres-fixtures` job builds the Keeper and Spawner integration tests and
+runs them in its Keeper and Spawner steps, which require the service DSN. The
+Spawner step also selects the review-checkout lifecycle case and the worker-core work-copy regressions by
 name. The latter cover lock waits, record lifecycle, and cleanup of an unborn
 checkout using the service DSN exported as `PLANGRAPH_TEST_WORK_COPY_DSN`.
 The shared Python fixture uses

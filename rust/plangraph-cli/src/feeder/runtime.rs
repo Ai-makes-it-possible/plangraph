@@ -94,13 +94,14 @@ fn decide(
         now,
         off,
         o.local_quota,
+        sources::mounted_sample,
     )?;
     let (mut facts, stale_quota) = match outcome {
         sources::FactsOutcome::Ready(facts) => (facts, None),
         sources::FactsOutcome::QuotaStale { reason, facts } => (facts, Some(reason)),
     };
     facts.host = canonical_host(&facts.host, &policy);
-    let bookings = quota::booked::active_limits(home, env, now);
+    let bookings = quota::booked::active_limits(home, env, now, policy.quota_max_age_seconds);
     let best_fresh = accounts
         .iter()
         .filter(|(name, _)| {

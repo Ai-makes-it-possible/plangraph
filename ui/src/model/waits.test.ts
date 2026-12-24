@@ -35,7 +35,15 @@ describe("T6: what waits for the owner", () => {
     ["question", true, 0, "open", "Q", "unknown", 0, 0, false, NOT],
     ["question", true, 0, "open", "Q", "both", 0, 0, false, DEP],
     ["question", true, 1, "claimed", "Q", "open", 0, 0, false, DEP],
-    ["operator_task", true, 0, "open", "T", "none", 0, 0, false, NOT],
+    // A task that nothing holds back can be done now, with or without options.
+    ["operator_task", true, 0, "open", "T", "none", 1, 1, true, null],
+    ["operator_task", true, 0, "claimed", "T", "done", 1, 1, true, null],
+    ["operator_task", true, 1, "open", "T", "cancelled", 1, 1, true, null],
+    ["operator_task", true, 0, "open", "T", "unknown", 1, 1, true, null],
+    ["operator_task", true, 0, "open", "T", "open", 0, 0, false, DEP],
+    ["operator_task", true, 0, "in_review", "T", "none", 0, 0, false, "In review"],
+    ["operator_task", true, 0, "done", "T", "none", 0, 0, false, null],
+    ["operator_task", false, 0, "open", "T", "none", 0, 0, false, null],
     [null, true, 0, "claimed", "LANE", "open", 0, 0, false, DEP],
     ["question", false, 2, "open", "Q", "none", 0, 0, false, null],
     ["question", false, 0, "open", "Q", "open", 0, 0, false, null],
@@ -48,7 +56,7 @@ describe("T6: what waits for the owner", () => {
     ["decision", true, 2, "open", "D-REC", "none", 0, 0, false, NOT],
     ["decision", true, 0, "open", "D-REC", "open", 0, 0, false, DEP],
   ] as const)("%s operator %s options %i %s %s depends %s", (kind, operator, options, state, id, depends, red, map, asked, later) => {
-    const under = row(id, state, { kind, waits_on_operator: operator, choices: choices(options), depends_on: DEPENDS[depends].map((d) => `alpha:${d}`) })
+    const under = row(id, state, { description: "1. Do it.", kind, waits_on_operator: operator, choices: choices(options), depends_on: DEPENDS[depends].map((d) => `alpha:${d}`) })
     const items = readPlan({ items: [under, ...OTHERS] }).items
     const found = sections(questionsOf(items, NOW, []), new Map())
     expect([
@@ -57,6 +65,18 @@ describe("T6: what waits for the owner", () => {
       found.waiting.map((q) => q.item.id),
       found.later.map((q) => [q.item.id, q.later]),
     ]).toEqual([red, map, asked ? [id] : [], later ? [[id, later]] : []])
+  })
+
+  test("an item that waits for a task is a task, whatever its kind", () => {
+    const items = readPlan({ items: [row("LANE", "open", { waits_on_operator: true, wait: "task" }), row("ASK", "open", { waits_on_operator: true, wait: "answer" })] }).items
+    const found = sections(questionsOf(items, NOW, []), new Map())
+    expect([found.unguided.map((q) => q.item.id), found.later.map((q) => q.item.id)]).toEqual([["LANE"], ["ASK"]])
+  })
+
+  test("a task without a guide still waits on the map, and stands apart in Questions", () => {
+    const items = readPlan({ items: [row("T", "open", { kind: "operator_task", waits_on_operator: true })] }).items
+    const found = sections(questionsOf(items, NOW, []), new Map())
+    expect([projectRows(items, groups)[0]!.needs, found.waiting.length, found.unguided.map((q) => q.item.id)]).toEqual([1, 0, ["T"]])
   })
 
   test("an item with a saved answer stands under the answered ones, asked or not", () => {

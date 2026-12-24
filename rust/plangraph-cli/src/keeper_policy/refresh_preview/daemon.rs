@@ -66,6 +66,7 @@ pub(in crate::keeper_policy) fn serve(args: &[String]) -> i32 {
         installation::validate_prefix(&py, &py.module("sys")?, &executable)?;
         py.bind_claim_landings()?;
         py.bind_deployment()?;
+        py.bind_snapshot_cache()?;
         let config = py.module("plangraph.keeper.config")?.method(
             "load_config",
             &[&py.text(&settings.config.to_string_lossy())?],
@@ -73,13 +74,8 @@ pub(in crate::keeper_policy) fn serve(args: &[String]) -> i32 {
         super::deployment::verify_startup(&py, &settings.config)?;
         // The server answers requests before `ready`, so the commit map is bound first.
         py.bind_commit_aliases(&config)?;
-        let ready = py.daemon_ready(&py.json(&settings)?)?;
-        let result = py
-            .module("plangraph.keeper.daemon")?
-            .attr("run")?
-            .call(&[&config], &[("ready", &ready)])?
-            .decode_json::<i32>();
-        result
+        let settings = py.json(&settings)?;
+        py.run_daemon(&config, &settings)
     })();
     result.unwrap_or_else(|error| {
         eprintln!("keeper-policy serve-merge-refresh: {error}");

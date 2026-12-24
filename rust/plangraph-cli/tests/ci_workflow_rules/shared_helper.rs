@@ -12,15 +12,9 @@ fn python_shards_wait_for_the_helper_and_run_when_it_is_skipped() {
     let workflow = workflow();
     let jobs = &workflow["jobs"];
     assert_eq!(jobs["helper"]["needs"], "select");
-    for (job, needs, waits_for_fixtures) in [
-        ("pytest", json!(["select", "helper"]), false),
-        (
-            "pytest-postgres",
-            json!(["select", "postgres-fixtures", "helper"]),
-            true,
-        ),
-    ] {
-        assert_eq!(jobs[job]["needs"], needs);
+    for job in ["pytest", "pytest-postgres"] {
+        // The PostgreSQL shards wait for no Rust build either: ci-gate reads the fixture job itself.
+        assert_eq!(jobs[job]["needs"], json!(["select", "helper"]));
         let condition = jobs[job]["if"].as_str().unwrap();
         // Without a status function GitHub adds success(), and a skipped helper then skips the job.
         assert!(condition.starts_with("${{ !cancelled() && "), "{condition}");
@@ -28,34 +22,23 @@ fn python_shards_wait_for_the_helper_and_run_when_it_is_skipped() {
         let outputs = condition.split("needs.select.outputs.").skip(1);
         let outputs = outputs.map(|rest| rest.split(' ').next().unwrap());
         assert_eq!(outputs.collect::<Vec<_>>(), [job], "{condition}");
-        let check = |select: &str, selected: &str, helper: &str, fixtures: &str| {
-            let wanted = select == "success"
-                && selected == "true"
-                && matches!(helper, "success" | "skipped")
-                && (fixtures == "success" || !waits_for_fixtures);
-            let values = [
-                ("select.result", select),
-                (job, selected),
-                ("helper.result", helper),
-                ("postgres-fixtures.result", fixtures),
-            ];
-            // GitHub gives a job the results of its own needs only.
-            let given = values
-                .into_iter()
-                .filter(|(name, _)| waits_for_fixtures || !name.starts_with("postgres-fixtures"));
-            let given = given.map(|(name, value)| (name.to_owned(), value.to_owned()));
-            let runs = holds(condition, &given.collect());
-            assert_eq!(
-                runs, wanted,
-                "{job}: select {select}, selected {selected:?}, helper {helper}, fixtures {fixtures}"
-            );
-        };
         for select in RESULTS {
             for selected in ["true", "false", ""] {
                 for helper in RESULTS {
-                    for fixtures in RESULTS {
-                        check(select, selected, helper, fixtures);
-                    }
+                    let wanted = select == "success"
+                        && selected == "true"
+                        && matches!(helper, "success" | "skipped");
+                    let given = [
+                        ("select.result", select),
+                        (job, selected),
+                        ("helper.result", helper),
+                    ];
+                    let given = given.map(|(name, value)| (name.to_owned(), value.to_owned()));
+                    assert_eq!(
+                        holds(condition, &given.into_iter().collect()),
+                        wanted,
+                        "{job}: select {select}, selected {selected:?}, helper {helper}"
+                    );
                 }
             }
         }
@@ -74,7 +57,7 @@ fn full_run(workflow: &Value, results: &[(&str, &str)]) -> Value {
     needs["select"]["outputs"] = json!({
         "full": "true", "pytest": "true", "pytest-postgres": "true", "rust": "true",
         "rust-worker": "true", "rust-spike": "true", "browser": "true",
-        "tree-guard-mode": "required",
+        "ui": "true", "tree-guard-mode": "required",
     });
     for (job, result) in results {
         needs[*job]["result"] = json!(result);
@@ -109,6 +92,7 @@ fn verdicts(workflow: &Value, needs: &Value) -> (bool, bool) {
             ("RUST_WORKER", "true"),
             ("PYTEST", "true"),
             ("PYTEST_PG", "true"),
+            ("UI", "true"),
             ("WINDOWS_REQUIRED", "false"),
         ])
         .output()
@@ -133,5 +117,13 @@ fn a_failed_helper_or_a_skipped_selected_shard_keeps_the_gate_red() {
     }
     for job in ["pytest", "pytest-postgres"] {
         assert_eq!(judge(&[(job, "skipped")]), (false, true), "{job}");
+    }
+    // The program and the script each refuse a run whose PostgreSQL fixtures did not pass.
+    for result in ["failure", "cancelled", "skipped"] {
+        assert_eq!(
+            judge(&[("postgres-fixtures", result)]),
+            (false, false),
+            "{result}"
+        );
     }
 }

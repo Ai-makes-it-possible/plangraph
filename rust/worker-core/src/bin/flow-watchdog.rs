@@ -1,9 +1,13 @@
+#[path = "flow_watchdog_floor/mod.rs"]
+mod floor;
 #[path = "flow_watchdog_hosts/mod.rs"]
 mod hosts;
 #[path = "flow_watchdog_quiet/mod.rs"]
 mod quiet;
 #[path = "flow_watchdog_review/mod.rs"]
 mod review;
+#[path = "flow_watchdog_rules/mod.rs"]
+mod rules;
 #[cfg(target_os = "linux")]
 #[path = "flow_watchdog_stale_shells/mod.rs"]
 mod stale_shells;
@@ -13,6 +17,7 @@ mod stuck;
 mod writer;
 include!("flow_watchdog_stuck/legacy_tests.rs");
 // Deterministic flow checks; host collectors supply a single JSON snapshot.
+use rules::*;
 use serde::Deserialize;
 use std::{
     fs,
@@ -22,6 +27,11 @@ use std::{
 };
 #[derive(Deserialize)]
 struct Snapshot {
+    /// When the collector observed; ages in the snapshot count back from here.
+    #[serde(default)]
+    collected_at: Option<u64>,
+    #[serde(flatten)]
+    legs: floor::Legs,
     #[serde(default)]
     writer_activity: Option<writer::Activity>,
     #[serde(default)]
@@ -58,6 +68,8 @@ struct Alert {
     message: String,
     active: String,
     recipient: Option<String>,
+    /// When the stall began, where the input measures it.
+    since: Option<u64>,
 }
 impl From<String> for Alert {
     fn from(message: String) -> Self {
@@ -65,50 +77,9 @@ impl From<String> for Alert {
             active: message.clone(),
             message,
             recipient: None,
+            since: None,
         }
     }
-}
-fn pace(s: &Snapshot) -> bool {
-    s.pace > s.budget
-}
-fn ci(s: &Snapshot) -> bool {
-    let total = s.ci_total.saturating_sub(s.infra_failed);
-    total > 0 && s.ci_failed.saturating_sub(s.infra_failed) as f64 / total as f64 > 0.1
-}
-fn age(s: &Snapshot) -> bool {
-    s.review_age_hours > 24.0
-}
-fn rounds(s: &Snapshot) -> bool {
-    s.review_rounds > 3
-}
-fn critical(s: &Snapshot) -> bool {
-    s.critical_idle_hours > 12.0
-}
-fn placement(s: &Snapshot) -> bool {
-    s.coding_vm_runs > 0 && s.worker_idle
-}
-fn drift(s: &Snapshot) -> bool {
-    s.host_drift
-}
-fn closes(s: &Snapshot) -> bool {
-    s.closes_recent < s.closes_previous
-}
-fn findings(s: &Snapshot) -> Vec<&'static str> {
-    type Check = (&'static str, fn(&Snapshot) -> bool);
-    let checks: [Check; 8] = [
-        ("claude-pace", pace),
-        ("ci-fail-rate", ci),
-        ("review-age", age),
-        ("review-rounds", rounds),
-        ("critical-path-idle", critical),
-        ("placement", placement),
-        ("host-drift", drift),
-        ("closes-trend", closes),
-    ];
-    checks
-        .into_iter()
-        .filter_map(|(name, check)| check(s).then_some(name))
-        .collect()
 }
 fn atomic(path: &Path, text: &str) -> std::io::Result<()> {
     let tmp = path.with_extension("tmp");
@@ -195,20 +166,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Err(e) = &validated {
         eprintln!("FLOW-WATCHDOG: invalid snapshot: {e}");
     }
+    let noticed = rules::clock();
+    let observed = validated.as_ref().ok().and_then(|s| s.collected_at);
+    let at = observed.unwrap_or(noticed);
     let mut messages = match &validated {
         Ok(s) => {
-            let mut messages = s.stuck.messages();
+            let mut messages = s.stuck.alerts(at);
             let host_alerts = hosts::messages(&s.hosts, &s.disks, &previous);
             let legacy = findings(s).join(",");
             if !legacy.is_empty() {
-                messages.insert(0, legacy);
+                let since = rules::since(s, at);
+                messages.insert(
+                    0,
+                    Alert {
+                        since,
+                        ..Alert::from(legacy)
+                    },
+                );
             }
-            let mut alerts: Vec<Alert> = messages.into_iter().map(Alert::from).collect();
-            alerts.extend(host_alerts.into_iter().map(|(active, message)| Alert {
-                active,
-                message,
-                recipient: None,
-            }));
+            let mut alerts = messages;
+            alerts.extend(
+                host_alerts
+                    .into_iter()
+                    .map(|(active, message, age_s)| Alert {
+                        active,
+                        message,
+                        recipient: None,
+                        since: age_s.map(|age| at.saturating_sub(age)),
+                    }),
+            );
             alerts.extend(s.idle_capacity.iter().map(|row| {
                 let message = row.message();
                 println!("{message}");
@@ -216,6 +202,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     active: format!("host-idle {}", row.host),
                     message,
                     recipient: None,
+                    since: None,
                 }
             }));
             alerts.extend(s.session_activity.alerts());
@@ -223,8 +210,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             alerts.extend(
                 s.review_leg_activity
                     .as_ref()
-                    .and_then(review::Activity::alert),
+                    .and_then(|activity| activity.alert(at)),
             );
+            alerts.extend(s.legs.alert(at));
             alerts
         }
         Err(_) => vec![Alert::from("invalid snapshot".to_owned())],
@@ -271,6 +259,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     && validated
                         .as_ref()
                         .map_or(true, |s| s.writer_activity.is_none()))
+                || validated
+                    .as_ref()
+                    .map_or(*line == "leg-floor", |s| s.legs.retains(line))
                 || (line.starts_with("review-leg-unserved ")
                     && validated
                         .as_ref()
@@ -337,7 +328,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let line = if message.starts_with("TURN-BUDGET ") {
                 message.clone()
             } else {
-                format!("FLOW-WATCHDOG: {}", alert.message)
+                // Where the input measures no start, the stall dates from the observation.
+                format!(
+                    "FLOW-WATCHDOG: {} {}",
+                    alert.message,
+                    rules::times(alert.since.unwrap_or(at), noticed)
+                )
             };
             let recipient = alert.recipient.as_deref().unwrap_or("routing");
             let mut event = serde_json::json!({"kind":"alert", "recipient":recipient,
