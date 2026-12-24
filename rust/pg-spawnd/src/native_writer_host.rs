@@ -405,6 +405,9 @@ impl Host {
             return Err(format!("worktree is not at {head}").into());
         }
         let stamp = self.stamp(head)?;
+        // A check program that once ran over this head stays marked: a retry that never
+        // launches one must not take that back.
+        let ran = stamp.with_extension("ran");
         match fs::remove_file(&stamp) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -440,7 +443,13 @@ impl Host {
             shared.status, if stdout.ends_with('\n') { "" } else { "\n" });
         log.push_str(&block);
         pg_worker_core::run::record_io::atomic_write_private(&stamp.with_extension("log"), log.as_bytes())?;
-        if let Some(error) = check_host::shared_check_error(&shared.status, remote.map(|_| stdout.as_ref()), &block) {
+        let error = check_host::shared_check_error(&shared.status, remote.map(|_| stdout.as_ref()), &block);
+        // Only the wrapper's launch line says that the check program ran; a host run's exit does not.
+        let launched = stdout.lines().any(|line| line == pg_worker_core::fast_check_stamp::CHECK_LAUNCHED);
+        if launched && error.as_deref().is_none_or(crate::native_writer::check_ran) {
+            fs::write(&ran, "")?;
+        }
+        if let Some(error) = error {
             return Err(error.into());
         }
         let receipt = pg_worker_core::worktree::fast_check_stamp(&self.cwd, head)?;
@@ -757,6 +766,10 @@ impl Driver for Host {
         self.fast_checks_with_scrub_at(head, review::scrub_words().as_deref(), placement)
             .map_err(|error| error.to_string())
     }
+    fn check_ended(&mut self, head: &str) -> bool {
+        self.stamp(head)
+            .is_ok_and(|stamp| stamp.with_extension("ran").is_file())
+    }
     fn stamped(&mut self, head: &str) -> bool {
         let Ok(_guard) = crate::writer_control::mutation_guard(&self.record_path) else {
             return false;
@@ -890,6 +903,8 @@ impl Driver for Host {
 }
 #[path = "native_writer_commands.rs"]
 mod commands;
+#[path = "native_start_drives.rs"]
+mod start_drives;
 pub(crate) use commands::{execute, resume, resume_saved};
 #[cfg(target_os = "linux")]
 #[path = "native_batch_steps.rs"]

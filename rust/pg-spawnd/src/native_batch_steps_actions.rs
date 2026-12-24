@@ -330,7 +330,13 @@ impl StepActions for Actions {
         {
             return Err("native review basis differs from the active batch".into());
         }
-        self.host.fast_checks(head)?;
+        let checked = self.host.fast_checks(head);
+        // A check program that ran and failed has ended too: the writer is no longer unbuilt.
+        if self.host.check_ended(head) {
+            self.record["first_check_ended"] = json!(true);
+            self.host.save(&self.record)?;
+        }
+        checked?;
         let stamp = self.stamp(head, None)?;
         self.record["review_base"] = json!(basis);
         self.record["final_head"] = json!(head);
@@ -449,6 +455,10 @@ impl StepActions for Actions {
 #[cfg(test)]
 #[path = "head_gate_batch_push_tests.rs"]
 mod publication_tests;
+
+#[cfg(test)]
+#[path = "native_batch_steps_marker_tests.rs"]
+mod marker_tests;
 
 #[cfg(test)]
 mod tests {

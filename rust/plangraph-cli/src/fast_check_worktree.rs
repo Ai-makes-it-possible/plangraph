@@ -9,6 +9,7 @@ use pg_worker_core::{
 use receipt::landing_gate::candidate::Candidate;
 use std::{
     fs,
+    io::Write,
     path::{Path, PathBuf},
     process::{Command, ExitStatus},
     time::{Duration, Instant},
@@ -247,7 +248,7 @@ pub(super) fn run_at(
         let status = pin
             .as_ref()
             .map_or(Ok(()), |pin| pin.revalidate())
-            .and_then(|()| check.status());
+            .and_then(|()| run_announced(&mut check, &mut std::io::stdout()));
         verify_checkout(&local_env, &checkout, &identity, checkout_head, &tree)?;
         status.map_err(|error| error.to_string())
     })();
@@ -268,6 +269,16 @@ pub(super) fn run_at(
             .map_err(|error| error.to_string())?;
     }
     settle_at(root, head, &tree, &results, status, candidate, lane_base)
+}
+
+/// Run the check program and say on `out` that it runs. The line is written only once the
+/// program has started, in one write and on a line of its own: the program shares the stream.
+fn run_announced(check: &mut Command, out: &mut impl Write) -> std::io::Result<ExitStatus> {
+    let mut child = check.spawn()?;
+    let line = format!("\n{}\n", receipt::CHECK_LAUNCHED);
+    // A stream nobody reads must not leave the check running without its owner.
+    let _ = out.write_all(line.as_bytes()).and_then(|()| out.flush());
+    child.wait()
 }
 
 /// Publish the check result under the scope and inputs used by the child.
@@ -427,4 +438,18 @@ fn local_diff_keeps_source_edits_and_omits_untracked_writer_outputs() {
         diff_paths(root, &tree).unwrap(),
         ["reviews/tracked.log", "reviews/notes.md", "source.rs"]
     );
+}
+
+/// The launch line says that the check program runs: one that cannot be started gets none.
+#[cfg(test)]
+#[test]
+fn the_launch_line_is_written_only_for_a_started_program() {
+    let fixture = tempfile::tempdir().unwrap();
+    let mut out = Vec::new();
+    assert!(run_announced(&mut Command::new(fixture.path().join("removed")), &mut out).is_err());
+    assert!(out.is_empty(), "{}", String::from_utf8_lossy(&out));
+    let status = run_announced(Command::new("git").arg("--version"), &mut out).unwrap();
+    assert!(status.success());
+    let said = String::from_utf8(out).unwrap();
+    assert!(said.lines().any(|line| line == receipt::CHECK_LAUNCHED));
 }

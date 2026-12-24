@@ -138,15 +138,16 @@ the HTTP API authenticates the principal from that token. The feeder never mints
 tokens and never prints their contents. HTTP headers travel to curl on stdin.
 
 `--policy PATH` defaults to `deploy/feeder/policy.toml`. Defaults are 3 writers on
-the `coding` host alias, 5 on `dell`, 8 on `workstation`, 4 GB available RAM per additional run, a 10 GB disk floor,
+`coding-vm`, 5 on `dell-build`, 8 on `ws-build`, 2 on `tower-1`,
+4 GB available RAM per additional run, a 10 GB disk floor,
 and provider quota strictly above 10%. Byte units are decimal. Existing writers
 started before the sample are already reflected in free RAM. Reserve one run's
 estimate for the next launch, plus a full estimate for each local writer whose
 start is at/after the sample (or unknown). This prevents repeated two-minute ticks
 from reusing a pre-launch measurement to over-admit.
 Unknown hosts refuse. The facts host must be the spawner's configured host name.
-Policy lookup tries that full name, then its first DNS label, so fully qualified
-coding host names use the public `coding` alias. Keep private full-name overrides
+Policy lookup tries that full name, then the computer's id, then the first DNS
+label ([computer names](#one-name-per-computer)). Keep private full-name overrides
 in a local policy file. Counting uses the same case-insensitive DNS/alias identity
 as admission. Registry IDs/aliases from `~/.config/plangraph/hosts.json` and optional
 policy `[host_aliases]` mappings resolve host names; explicit policy aliases win.
@@ -189,8 +190,8 @@ RAM per writer, `slots_by_ram`, `new_writers_allowed`, `load_paced`, `writer_lim
 (null for a host the policy does not list), disk and quota. It also records both
 RAM views and the Windows reading's source on WSL.
 
-The policy lists the hosts that run writers under `[max_writers]` (`coding`, `dell`,
-`workstation`). A host it does not list refuses as `unknown_host:<name>` under both
+The policy lists the hosts that run writers under `[max_writers]` (`coding-vm`,
+`dell-build`, `ws-build`, `tower-1`). A host it does not list refuses as `unknown_host:<name>` under both
 `--live-facts` and `--facts`; the live budget never writes a limit for it. Under
 `--facts` the configured cap is the limit.
 
@@ -201,7 +202,7 @@ host measurements through your host facts collector at least every two minutes
 
 ```json
 {
-  "host": "dell",
+  "host": "dell-build",
   "free_ram_bytes": 12000000000,
   "free_disk_bytes": 30000000000,
   "quota_remaining_percent": 75.0,
@@ -383,6 +384,121 @@ age limit: an old observation arrives unchanged and the worker refuses it as `qu
 `PLANGRAPH_NATIVE_QUOTA_WRITE=1`; without it the push reports them and sends the store rows alone.
 Host sync installs the template and enables no instance; enable one when the
 feeder leaves dry mode, after the site's earlier push timer is stopped.
+
+## One name per computer
+
+A computer is known by its id in the host registry: `coding-vm`, `dell-build`,
+`ws-build` or `tower-1`. `feeder/host_names.rs` holds the only table of former
+names:
+
+| former name | id |
+|---|---|
+| `coding` | `coding-vm` |
+| `dell` | `dell-build` |
+| `workstation`, `ws` | `ws-build` |
+
+A name the host registry knows, as an id or an alias, in full or by its first DNS
+label, is that registry entry, whatever the table says. Only a name the registry
+does not know is read by the table. A former name, also as the first DNS label of
+a longer one, is read as the table's target. If that target is a registry alias,
+the alias resolves to its registered id, so
+the decision, the placement candidates and the shadow record carry the id when a
+computer still calls itself by the former name. A name in neither list stays
+itself and refuses as `unknown_host:<name>` unless the policy lists it.
+
+A policy file may still key `[max_writers]` by former or long names. The entry
+under exactly the name the computer came in with counts, then the entry under its
+id, then an entry under another of its names; of several of those, the smallest.
+Two unaliased fully qualified names in different domains cannot inherit each
+other's limits just because they share the first DNS label.
+
+Stored records are mapped to the ids when they are read: the winner and the
+candidates of a journalled placement, the idle places the oversight cursor holds
+and the feeder's notice streaks, so a span or a streak goes on across the change
+of name. The fold joins ranges in start order so that a range can bridge a gap
+between two other aliases before the latest continuous span is chosen. The
+oversight checks `feeder.stuck`, `feeder.shadow` and `feeder.notice`
+read old records the same way. The writer balance first takes the newest
+readiness record of each computer, under whichever name, and then judges whether
+that record is ready.
+
+An unreadable registry leaves idle-place coverage and shadow comparison incomplete.
+Consuming ticks during the outage restarts idle spans when coverage resumes.
+Oversight still reports feeder failures, silence, unowned holds, unpermitted live
+starts, and an enabled timer that runs without writing a shadow record.
+
+## Free disk for a new start
+
+A new writer asks each work and build drive for 60 GB free, which covers
+20 GB for the start and 40 GB left free afterward. Each unbuilt writer on that
+drive adds 20 GB. The shared chooser caps that demand at 15 percent of the
+drive's size. Configured floors still apply. With no other limits or
+reservations, a 1.8 TB work drive can take a writer at 100 GB free and refuses
+at 59 GB free. `work_disks/demand.rs` holds the rule. A refusal names the drive,
+the free space and the required space in GB.
+
+```text
+disk_low: no work mount meets 5 GiB and the free space a new writer asks for (/mnt/work-a: work drive is above the high-water mark: 55 GB free, 60 GB asked for a new start)
+```
+
+`writer_start.rs` answers whether one more writer may start, and on which drives:
+of each drive list, the drive its order takes among those that meet the demand.
+The feeder asks before every start of a tick, counting the starts the tick has
+already made or, on a trial tick, would make, and stops asking once the work
+cutoff passes. The native writer and the native batch ask the same function when
+they take their work drive and build drive, and refuse when no drive meets the
+demand. The feeder passes them no path. A resumed run stays on its drives.
+
+The feeder's question and a native start are one decision. The feeder reads every
+drive setting from its effective environment, and its question takes no
+round-robin turn. It refuses what a native start refuses, also a held disk
+pressure and a registered writer host that lists no build drive. Only for a
+computer that the registry does not mark as a writer host and that lists no build
+drive does it answer without one. Each drive is read once per question. The policy's `disk_floor_bytes` is held against each drive the
+writer would take, by the reading that drive was chosen by, plus 20 GB for each
+unbuilt writer on it. The inventory page asks the same function for its drive.
+
+A native start counts the writers from the run records of its computer. A record
+that cannot be read may be a writer's: the start refuses and names it. Of two
+starts that have not chosen their drives yet, only the later one, by start time and
+then run id, counts the other, so both cannot refuse each other. Only started,
+nonterminal writers reserve disk space. The writer cap and file-overlap checks
+also account for queued writers and active controllers. Standalone affected
+tests and check runs reserve no writer space.
+
+A writer has two drives: that of its checkout, which counts for the work drive,
+and that of its build, which counts for the build drive. A writer that names no
+drive of a kind counts on every drive of that kind, and on a drive that holds both
+it counts once. A started run counts on the drives its receipt names. A receipt
+without them, and a simulated start of a trial tick, counts on every drive.
+For the disk reservations it simulates, a dry run may refuse more than a live tick,
+never less; the claim, start reservation and launch of a live tick can still refuse
+a start that a dry run lists.
+
+A writer is unbuilt until a check program of it was launched and has ended, green
+or red. The check wrapper prints a line of its own once the check program has started,
+and only that line says so: a host run that reports an exit without it leaves the
+writer unbuilt, and so does a program that could not be started. A record whose
+stored checks passed counts as built too, so an older record without that mark
+does. A retry or a recheck that replaces those checks keeps that. A check that
+found the pool busy, that the build host refused or that failed before the launch
+leaves the writer unbuilt.
+
+A measured shortage is an ordinary refusal of the tick, with `first_refused` on a
+trial tick, and `feeder.stuck` counts it as a disk refusal. A drive that cannot be
+read, a work mount that is gone, or an unreadable host profile or registry is a
+failed source: the tick refuses, carries `error: true`, and the shadow does not
+count it as evaluated. If the tick already started work, it records the starts
+and gives the drive fault as its top-level reason for oversight. A pinned build
+drive that is gone or cannot be read is never replaced by another one.
+
+`PLANGRAPH_DISK_MIN_FREE_PERCENT` is a second limit on a mount list without a host
+profile. A set value counts as it stands. For a new writer's start, the unset
+limit is 10 percent free capped at 60 GB. A writer's build drive uses the same
+default on resume and when building the publication policy. Generic build
+probes and standalone Cargo preflight use 10 percent of the drive
+([build pool](specs/WS-WORK-DRIVES-BUILD-POOL.md)). Profile floors apply as before.
+The disk alarm at 85 percent used raises its notice and stops no start.
 
 ## Batch roster admission
 

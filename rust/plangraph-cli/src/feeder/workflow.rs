@@ -133,8 +133,7 @@ fn with_failures(reason: String, failures: &[(String, String)]) -> String {
         format!("{reason}; release of {key} failed: {error}")
     })
 }
-/// One bounded tick. Refused claims are decisions about that item, not a reason
-/// to starve the rest of the order. Infrastructure/start failures stop the tick.
+/// Run a bounded tick, continuing past item claim refusals and reporting drive faults on the tick.
 #[allow(clippy::too_many_arguments)]
 pub fn tick(
     ready: &Value,
@@ -164,12 +163,29 @@ pub fn tick(
     }
     let mut rows = Vec::new();
     let mut parked = Vec::new();
+    // A drive that cannot be read fails the tick, whatever it had listed before.
+    let mut drive_fault = None;
     let stop = loop {
-        let reasons = refusals(&sim_facts, policy, None);
+        let mut reasons = refusals(&sim_facts, policy, None);
         let batch = pick_batch(&ready, &sim_runs, policy);
         let Some(seed) = batch.first() else {
             break json!({"decision":"idle","reason":"no_eligible_item","refusals":reasons});
         };
+        // The drives are asked before every start, with the writers this tick already started,
+        // and only while the tick may still start one.
+        if reasons.is_empty() {
+            if !launch.time_left() {
+                break json!({"decision":"idle","reason":"tick_budget"});
+            }
+            match launch.may_start(&sim_runs, policy) {
+                Ok(()) => {}
+                Err(NoStart::Full(reason)) => reasons.push(reason),
+                Err(NoStart::Fault(reason)) => {
+                    drive_fault = Some(reason.clone());
+                    reasons.push(reason);
+                }
+            }
+        }
         if let Some(reason) = reasons.first() {
             let mut row = json!({"decision":"refused","item_key":seed.key,"reason":reason,"refusals":reasons});
             if dry {
@@ -332,6 +348,9 @@ pub fn tick(
         if dry || keys.len() > 1 {
             row["item_keys"] = json!(keys);
         }
+        // A start counts on the drives of its receipt; without them, on every drive, as every
+        // simulated start does.
+        let [cwd, cargo_build] = ["cwd", "cargo_build"].map(|field| row["run"][field].clone());
         rows.push(row);
         // Every accepted or simulated run consumes the same RAM and holds its scope until
         // the next tick resamples the host. A queued launch still owns its claims.
@@ -349,6 +368,9 @@ pub fn tick(
             files: items.into_iter().flat_map(|item| item.files).collect(),
             status: "running".into(),
             role: "implement".into(),
+            host: facts.host.clone(),
+            cwd,
+            cargo_build,
             ..Run::default()
         });
     };
@@ -373,6 +395,10 @@ pub fn tick(
     };
     result["refusals"] = reasons;
     result["skipped"] = json!(skipped);
+    if let Some(reason) = drive_fault {
+        result["reason"] = json!(reason);
+        result["error"] = json!(true);
+    }
     if !parked.is_empty() {
         result["parked"] = json!(parked);
     }

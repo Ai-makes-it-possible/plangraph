@@ -94,13 +94,18 @@ fn decide(
         now,
         off,
         o.local_quota,
-        sources::mounted_sample,
+        start_disk::mounted_sample,
     )?;
     let (mut facts, stale_quota) = match outcome {
         sources::FactsOutcome::Ready(facts) => (facts, None),
         sources::FactsOutcome::QuotaStale { reason, facts } => (facts, Some(reason)),
     };
-    facts.host = canonical_host(&facts.host, &policy);
+    // The cap is chosen by the name the facts came with, then held under the computer's one name.
+    let name = canonical_host(&facts.host, &policy);
+    if let Some(cap) = writer_limit(&facts.host, &policy) {
+        policy.max_writers.insert(name.clone(), cap);
+    }
+    facts.host = name;
     let bookings = quota::booked::active_limits(home, env, now, policy.quota_max_age_seconds);
     let best_fresh = accounts
         .iter()

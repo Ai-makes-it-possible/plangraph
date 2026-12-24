@@ -2,6 +2,7 @@ use super::{Context, Observation};
 
 #[path = "feeder_holds.rs"]
 mod feeder_holds;
+use crate::feeder::KnownNames;
 use crate::oversight::finding::{one_line, Severity, Signal};
 use crate::oversight::probe::FileRead;
 use feeder_holds::holds;
@@ -11,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 #[derive(Default, Deserialize, Serialize)]
-struct Cursor {
+pub(super) struct Cursor {
     identity: Option<(u64, u64)>,
     offset: u64,
     streak: i64,
@@ -20,7 +21,7 @@ struct Cursor {
     reason_streaks: BTreeMap<String, i64>,
     watching_since: Option<i64>,
     #[serde(default)]
-    idle_places: BTreeMap<String, Value>,
+    pub(super) idle_places: BTreeMap<String, Value>,
 }
 
 /// Observe the selected feeder check from the stored event cursor.
@@ -32,15 +33,25 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     };
     let id = ctx.check.id.as_str();
     if id == "hold.unowned" {
-        return result(holds(ctx)?, cursor, true);
+        return result(holds(ctx)?, cursor, true, None);
     }
     if id == "feeder.silent" && !enabled(ctx)? {
-        return result(vec![], Cursor::default(), true);
+        return result(vec![], Cursor::default(), true, None);
     }
     let path = ctx.home.join(".local/state/plangraph/feeder/events.jsonl");
     let rows = read_events(ctx, &path, &mut cursor)?;
     if id == "feeder.silent" {
         return silence(ctx, cursor);
+    }
+    let registry = (id == "feeder.error")
+        .then(|| ctx.known_names())
+        .transpose();
+    let known = registry.as_ref().ok().and_then(Option::as_ref);
+    if let Some(known) = known {
+        let stored = std::mem::take(&mut cursor.idle_places);
+        cursor.idle_places = super::alpha::current_idle_rows(stored, known);
+    } else if registry.is_err() && !rows.is_empty() {
+        cursor.idle_places.clear();
     }
     let mut signals = BTreeMap::new();
     let mut complete = !rows.is_empty();
@@ -64,16 +75,21 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
                 *current = signal;
             }
         }
-        if id == "feeder.error" {
-            observe_idle_places(&mut cursor, row);
+        if let Some(known) = known {
+            observe_idle_places(&mut cursor, row, known);
         }
     }
-    if id == "feeder.error" {
+    if known.is_some() {
         signals.extend(cursor.idle_places.values().filter_map(|row| {
             super::alpha::idle_alarm(row, ctx.now).map(|signal| (signal.subject.clone(), signal))
         }));
     }
-    result(signals.into_values().collect(), cursor, complete)
+    result(
+        signals.into_values().collect(),
+        cursor,
+        complete,
+        registry.err(),
+    )
 }
 
 /// Determine whether the feeder is expected to emit periodic events.
@@ -109,11 +125,11 @@ fn silence(ctx: &Context<'_>, mut cursor: Cursor) -> Result<Observation, String>
         signal.evidence = json!({"last_event": last_event, "observed_seconds": elapsed});
         signal
     });
-    result(signal.into_iter().collect(), cursor, true)
+    result(signal.into_iter().collect(), cursor, true, None)
 }
 
 /// Accumulate consecutive feeder samples with free slots and remaining eligible work.
-fn observe_idle_places(cursor: &mut Cursor, row: &Value) {
+pub(super) fn observe_idle_places(cursor: &mut Cursor, row: &Value, known: &KnownNames) {
     let (Some(host), Some(at), Some(slots)) = (
         row["host"].as_str(),
         row["at"]
@@ -123,6 +139,7 @@ fn observe_idle_places(cursor: &mut Cursor, row: &Value) {
     ) else {
         return;
     };
+    let host = crate::feeder::host_id(host, known);
     let at = at.timestamp();
     let free = slots.saturating_sub(row["slots"].as_u64().unwrap_or(0));
     let ready = row["decision"] == "refused"
@@ -130,12 +147,12 @@ fn observe_idle_places(cursor: &mut Cursor, row: &Value) {
             .as_str()
             .is_some_and(|reason| reason != "no_eligible_item");
     if free == 0 || !ready {
-        cursor.idle_places.remove(host);
+        cursor.idle_places.remove(&host);
         return;
     }
     let since = cursor
         .idle_places
-        .get(host)
+        .get(&host)
         .filter(|prior| {
             prior["at"]
                 .as_i64()
@@ -144,18 +161,24 @@ fn observe_idle_places(cursor: &mut Cursor, row: &Value) {
         .and_then(|prior| prior["since"].as_i64())
         .unwrap_or(at);
     cursor.idle_places.insert(
-        host.to_owned(),
+        host.clone(),
         json!({"at":at,"since":since,"ready":ready,"free":free,"host":host}),
     );
 }
 
-fn result(signals: Vec<Signal>, cursor: Cursor, complete: bool) -> Result<Observation, String> {
+/// Publish the observed signals and retain the reason for incomplete coverage.
+fn result(
+    signals: Vec<Signal>,
+    cursor: Cursor,
+    complete: bool,
+    blind: Option<String>,
+) -> Result<Observation, String> {
     let data = serde_json::to_value(cursor).map_err(|e| e.to_string())?;
     Ok(Observation {
         signals,
         data,
-        complete,
-        blind: None,
+        complete: complete && blind.is_none(),
+        blind,
     })
 }
 
@@ -370,6 +393,7 @@ pub(super) fn routine_codes<'a>(
                 | "kill_switch"
                 | "canary_in_progress"
         ) || reason.starts_with("cpu_pressure ")
+            || reason.starts_with("disk_low:")
             || reason.starts_with("no_writer_place: ")
     });
     Some(limits.collect())
@@ -380,6 +404,7 @@ fn refusal_code(reason: &str) -> &str {
     [
         "cpu_pressure ",
         "barren_rate:",
+        "disk_low:",
         "quota_stale:",
         "no_writer_place:",
     ]

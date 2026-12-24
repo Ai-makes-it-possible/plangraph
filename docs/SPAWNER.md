@@ -57,7 +57,7 @@ See [MiMo seats](operations/spawner-mimo-seats.md) for seat timeout retries and 
 A review card with an empty diff fails once with `empty_diff` before any leg.
 
 ### Writer result finalization
-Managed Git attribution and publication are described in the [writer launch guide](operations/spawner-writer-launch.md#managed-git-hooks). Every writer clone also needs its [clone hooks](operations/spawner-writer-launch.md#writer-clone-hooks).
+Managed Git attribution and publication are described in the [writer launch guide](operations/spawner-writer-launch.md#managed-git-hooks). Every writer clone also needs its [clone hooks](operations/spawner-writer-launch.md#writer-clone-hooks). The publication policy build uses the native writer's build-drive floor, including the default cap on an unprofiled mount.
 Terminal saves dispatch review verdicts to the keeper:
 - `verdict.json` audits outcomes; `verdict.delivered` stops replay.
 - Invalid evidence, missing keys, unwitnessed families and unparseable verdicts skip.
@@ -139,7 +139,7 @@ Dry runs launch nothing; a workspace review's dry run still records the `placeme
 Repository-required reviews that use the existing checkout apply orchestration fallback
 health thresholds. In-worker native reviews with a disposable checkout can run locally
 without host registration if worker placement is allowed and the host meets disk and RAM limits.
-Native writer capacity and its queue are described in [placement rules](placement-rules.md). `overflow.py` applies the place limit and the host-profile lookup; `pg-spawnd native-writer-policy places` and `host-profile` are their Rust counterparts, not yet called by it. `agents-view` shows these numbers per computer ([inventory](specs/WEB-DATA-AGENTS-ALL-HOSTS.md#hardware-numbers-per-computer)).
+[Placement rules](placement-rules.md) cover native writer capacity and queues. `overflow.py` checks the place limit and host profile. The Rust counterparts are `pg-spawnd native-writer-policy places` and `host-profile`. `agents-view` reports them [per computer](specs/WEB-DATA-AGENTS-ALL-HOSTS.md#hardware-numbers-per-computer). The feeder, native writer, and native batch use `worker-core` to select drives and refuse starts during pressure holds. A launched check that ends, green or red, records `first_check_ended` and releases the [unbuilt writer’s disk reservation](writer-feeder.md#free-disk-for-a-new-start). Pool and infrastructure refusals keep the reservation. Standalone checks add none.
 An explicit checkout launch validates the requested leg before forwarding it.
 A null checkout field uses normal spawn admission.
 Overflow placements carry the transferred checkout ref when one exists. The launch

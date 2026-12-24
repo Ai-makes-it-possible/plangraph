@@ -221,7 +221,7 @@ impl Cycle<'_> {
                 target
             }
             #[cfg(target_os = "linux")]
-            Err(error) if error.kind() == std::io::ErrorKind::StorageFull => {
+            Err(error) if pg_worker_core::work_disks::has_measured_shortage(&error) => {
                 let configured =
                     super::super::explicit_target(repo).map_err(|error| error.to_string())?;
                 self.trace(

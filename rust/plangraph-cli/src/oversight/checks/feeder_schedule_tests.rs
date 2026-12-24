@@ -59,6 +59,24 @@ fn feeder_notice_alarms_at_twenty_four_hours_only_for_current_streaks() {
         .is_empty());
 }
 
+/// A notice streak that began under a computer's former name goes on under its id.
+#[test]
+fn feeder_notice_streaks_of_a_former_host_name_go_on_under_the_id() {
+    let mut probe = FakeProbe::default();
+    let path = format!("{HOME}/.local/state/plangraph/feeder/notices.json");
+    let now = 100_000;
+    let [_, (former, id), ..] = crate::feeder::FORMER_HOST_NAMES;
+    let history = serde_json::json!({
+        (former): {"quota_stale": {"count":700,"since":now - 86_400,"last_seen":now - 600}},
+        (id): {"quota_stale": {"count":3,"since":now - 300,"last_seen":now}}
+    });
+    probe.file(&path, 7, now, history.to_string());
+    let observed = check("feeder.notice", &probe, now, Value::Null);
+    assert_eq!(observed.signals.len(), 1, "{:?}", observed.signals);
+    assert_eq!(observed.signals[0].subject, format!("{id}:quota_stale"));
+    assert_eq!(observed.signals[0].evidence["count"], 703);
+}
+
 #[test]
 fn feeder_error_requires_the_error_flag_even_for_a_routine_reason() {
     let mut probe = FakeProbe::default();

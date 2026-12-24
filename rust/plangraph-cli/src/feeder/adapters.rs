@@ -343,6 +343,10 @@ fn batch_call_deadline() -> Instant {
 }
 
 impl<T: Transport> Launch for Adapters<'_, T> {
+    fn may_start(&mut self, runs: &[Run], policy: &Policy) -> Result<(), NoStart> {
+        super::start_disk::may_start_here(self.env, &self.host, runs, policy)
+    }
+
     /// Admit another attempt only while the tick work window is open.
     fn time_left(&self) -> bool {
         work_deadline().is_none_or(|end| Instant::now() < end)

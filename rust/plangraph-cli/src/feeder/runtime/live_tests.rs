@@ -815,4 +815,16 @@ esac"
         assert_eq!(row["reason"], "unknown_host:mystery");
         assert!(row.get("capacity").is_none());
     }
+    /// The tick keeps the name the computer came in with long enough to find its own entry.
+    #[test]
+    fn a_tick_takes_the_cap_listed_under_the_name_the_computer_came_in_with() {
+        let policy = "[host_aliases]\nfixture-alias = \"fixture-host\"\n\
+                      [max_writers]\nfixture-host = 1\nfixture-alias = 2\n";
+        let live = Live::new("fixture-alias", policy);
+        fs::write(live.proc("loadavg"), "0.1 0.1 0.1 1/2 3\n").unwrap();
+        let row = live.decide();
+        assert_eq!(row["host"], "fixture-host", "{row}");
+        assert_eq!(row["capacity"]["writer_limit"], 2, "{row}");
+        assert_eq!(row["slots"], 1, "{row}");
+    }
 }

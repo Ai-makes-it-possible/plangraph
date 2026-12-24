@@ -51,7 +51,9 @@ Create a writable `plangraph/worktrees` directory on each mount offered for
 worktrees and put those colon-separated paths in `PLANGRAPH_WORKTREE_MOUNTS`.
 Keep the spawner environment and the feeder's `plangraph.env` (or the file
 named by `PLANGRAPH_ENV_FILE`) in sync. Admission chooses the eligible
-filesystem with the most free bytes. The default floor is 5 GiB and 10% free. Set
+filesystem with the most free bytes. The default floor is 5 GiB and 10% free.
+A new writer's default percentage is capped at 60 GB, and its start also meets the
+[start demand](../writer-feeder.md#free-disk-for-a-new-start). Set
 `PLANGRAPH_DISK_MIN_FREE_PERCENT` to adjust the percentage. Size each virtual
 disk to leave headroom on its backing Windows drive and check usage on both
 layers so neither reaches 100%.

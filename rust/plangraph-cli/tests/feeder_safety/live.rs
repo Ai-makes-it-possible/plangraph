@@ -323,3 +323,32 @@ fn a_decision_names_the_category_and_takes_speed_work_first() {
     assert_eq!(row["item_key"], "plangraph:AAA-2", "{row}");
     assert_eq!(row["category"], "speed", "{row}");
 }
+
+/// A real start asks the drives first: a full one is named, and nothing is claimed or started.
+#[test]
+fn a_live_start_asks_the_drives_before_it_starts() {
+    let feeder = live_computer();
+    feeder.write(SETTING, ON);
+    let drive = feeder.at("drive").join("plangraph/worktrees");
+    fs::create_dir_all(drive).unwrap();
+    let drive = feeder.at("drive").canonicalize().unwrap();
+    feeder.script("mountpoint", "exit 0");
+    let output = feeder
+        .command()
+        .args(["feed", "--once", "--house-rules", "rules.md"])
+        .args(["--record-shadow", "--live-facts"])
+        .env("PLANGRAPH_WORKTREE_MOUNTS", &drive)
+        // A floor in GiB that no drive reaches.
+        .env("PLANGRAPH_WORKTREE_DRIVE_POLICY", "ordered:999999999")
+        .env("FIXTURE_RECEIPT", SPAWNED)
+        .output()
+        .unwrap();
+    let row = tick_row(&output);
+    assert_eq!(row["dry_run"], false, "{row}");
+    assert_eq!(row["decision"], "refused", "{row}");
+    let reason = row["reason"].as_str().unwrap();
+    assert!(reason.starts_with("disk_low:"), "{row}");
+    assert!(reason.contains(drive.to_str().unwrap()), "{row}");
+    assert!(!feeder.at("claims").exists() && !feeder.at("spawns").exists());
+    assert!(starts(&feeder).is_empty());
+}
