@@ -71,9 +71,11 @@ Each Cargo test guard must report at least one passing test.
 ### Queue and scheduled coverage
 
 Merge groups select suites from the exact event range `base_sha..head_sha`,
-including all changes in a stacked group. Known paths use the regular PR suite
-rules. The Rust archive includes the changed workspace packages and their local
-dependents. An empty, unreadable or unclassifiable range selects every suite.
+including all changes in a stacked group. A crate changed only before the event
+base stays outside the selected Rust archive. Known paths use the regular PR
+suite rules. The Rust archive includes the changed workspace packages and
+their local dependents. An empty, unreadable or unclassifiable range selects
+every suite.
 Changes to workflow files, the selector, shared inputs, the Rust toolchain, the
 workspace manifest or lockfile also select every suite. Spec-only changes retain
 their existing fast path.

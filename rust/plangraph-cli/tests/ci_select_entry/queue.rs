@@ -22,13 +22,14 @@ fn ci_select_queue_pins_the_range_and_the_required_package_closure() {
     for (path, contents) in [
         (
             "rust/Cargo.toml",
-            "[workspace]\nmembers = ['owner', 'client']\n",
+            "[workspace]\nmembers = ['owner', 'client', 'prior']\n",
         ),
         ("rust/owner/Cargo.toml", "[package]\nname = 'owner'\n"),
         (
             "rust/client/Cargo.toml",
             "[package]\nname = 'client'\n[dependencies]\nowner = {path = '../owner'}\n",
         ),
+        ("rust/prior/Cargo.toml", "[package]\nname = 'prior'\n"),
         ("rust/owner/src/lib.rs", "// baseline\n"),
     ] {
         write(root, path, contents);
@@ -36,7 +37,9 @@ fn ci_select_queue_pins_the_range_and_the_required_package_closure() {
     super::git(root, &["add", "."]);
     super::git(root, &["commit", "-qm", "base"]);
     let base = sha("HEAD");
-    super::git(root, &["commit", "--allow-empty", "-qm", "preceding group"]);
+    write(root, "rust/prior/src/lib.rs", "// preceding group\n");
+    super::git(root, &["add", "rust/prior"]);
+    super::git(root, &["commit", "-qm", "preceding group"]);
     let preceding = sha("HEAD");
     write(root, "rust/owner/src/lib.rs", "// changed in first part\n");
     super::git(root, &["add", "rust"]);
