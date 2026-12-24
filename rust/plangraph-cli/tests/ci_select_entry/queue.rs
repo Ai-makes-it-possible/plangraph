@@ -131,6 +131,30 @@ fn ci_select_queue_pins_the_range_and_the_required_package_closure() {
         let accepted = gate(&union);
         assert!(accepted.status.success(), "{packages:?} {accepted:?}");
     }
+    // A full claim feeds the receipt that lets the scheduled run skip every suite: workspace scope only.
+    let mut full = union.clone();
+    full["select"]["outputs"]["full"] = json!("true");
+    for suite in SUITES {
+        full["select"]["outputs"][suite] = json!("true");
+        full[suite] = json!({"result":"success"});
+    }
+    for (packages, workspace) in [
+        ("client owner prior", false),
+        ("client owner", false),
+        ("", true),
+    ] {
+        full["select"]["outputs"]["rust-packages"] = json!(packages);
+        let judged = gate(&full);
+        assert_eq!(
+            judged.status.success(),
+            workspace,
+            "{packages:?} {judged:?}"
+        );
+    }
+    // A partial list that covers the demand passes as the selected run it is.
+    union["select"]["outputs"]["rust-packages"] = json!("client owner");
+    assert_eq!(union["select"]["outputs"]["full"], "false");
+    assert!(gate(&union).status.success());
     // The range does not reach the interface, so `ui` is not demanded.
     for key in ["pytest-postgres", "rust", "browser"] {
         for value in [json!("false"), json!(null)] {

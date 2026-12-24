@@ -269,6 +269,8 @@ pub(super) fn replay() {
     let mut rejected = Vec::new();
     for path in include_str!("../../src/ci_select/rust-inputs.txt")
         .lines()
+        // A tag such as `postgres` before the path keeps it an input.
+        .filter_map(|line| line.split(' ').next_back())
         .filter(|path| path.starts_with("docs/specs/") || path.starts_with("changelog.d/"))
         .chain([
             "docs/specs/code.rs",

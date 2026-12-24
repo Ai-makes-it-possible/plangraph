@@ -189,11 +189,18 @@ pub fn registered() -> impl Iterator<Item = &'static str> {
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
 }
 
-/// Match the workflow registry globs against a repository path.
+/// Whether a build or test reads the path, under any tag. Such a change is never docs only.
 pub fn registered_input(path: &str) -> bool {
+    registered_for(path, |_| true)
+}
+
+/// Match the registry globs of the accepted tags; a line without a tag has the empty one.
+pub fn registered_for(path: &str, accepts: impl Fn(&str) -> bool) -> bool {
     registered().any(|line| {
-        let pattern = line.strip_prefix("worker ").unwrap_or(line);
-        if let Some(prefix) = pattern.strip_suffix("/**") {
+        let (tag, pattern) = line.split_once(' ').unwrap_or(("", line));
+        if !accepts(tag) {
+            false
+        } else if let Some(prefix) = pattern.strip_suffix("/**") {
             path.strip_prefix(prefix)
                 .is_some_and(|tail| tail.starts_with('/'))
         } else if let Some((prefix, suffix)) = pattern.split_once('*') {

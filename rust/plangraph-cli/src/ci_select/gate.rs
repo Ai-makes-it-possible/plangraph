@@ -232,6 +232,10 @@ fn check_queue_selection(
         .unwrap_or_default()
         .split_whitespace()
         .collect::<Vec<_>>();
+    // A full run's receipt lets the scheduled baseline skip every suite.
+    if outputs["full"] == "true" && !offered.is_empty() {
+        return Err("select: a full selection cannot narrow rust-packages".into());
+    }
     let covered = offered.is_empty()
         || (!packages.is_empty()
             && packages

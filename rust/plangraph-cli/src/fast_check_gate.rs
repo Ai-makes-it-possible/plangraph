@@ -186,8 +186,11 @@ impl Gate {
                     argv.extend(cargo_args(guard));
                     steps.push(step(&format!("early-ci/{name}/test"), &argv));
                 }
+                // Fragments alone keep the link check, also one that a test reads and so is not spec only.
                 if pg_worker_core::ci_docs_only::spec_only_paths(paths)
                     || paths.iter().any(|path| path.starts_with("docs/specs/"))
+                    || (!paths.is_empty()
+                        && paths.iter().all(|path| path.starts_with("changelog.d/")))
                 {
                     steps.push(step(
                         "spec-skill-links",
@@ -262,7 +265,12 @@ fn native_selector_fixture() -> TempDir {
 #[test]
 fn spec_changes_run_the_skill_link_guard_in_local_fast_checks() {
     let root = native_selector_fixture();
-    for path in ["docs/specs/example.card.yaml", "changelog.d/EXAMPLE.md"] {
+    for path in [
+        "docs/specs/example.card.yaml",
+        "changelog.d/EXAMPLE.md",
+        // Database tests read it, so it is not spec only.
+        "changelog.d/SEAT-VERDICT-TO-KEEPER-r2.md",
+    ] {
         let plan = Gate::Selector
             .plan(root.path(), "base", &[path.into()], false)
             .unwrap();

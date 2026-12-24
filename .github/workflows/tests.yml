@@ -95,8 +95,9 @@ jobs:
               for input in "${inputs[@]}"; do
                 [[ -z "$input" || "$input" == \#* ]] && continue
                 # Registry globs use only stars, which span slashes in this comparison.
+                # A tag before the pattern names who reads it; an input of any tag is not docs only.
                 # shellcheck disable=SC2053
-                [[ "$path" != ${input#worker } ]] || return 1
+                [[ "$path" != ${input##* } ]] || return 1
               done
               changed=true
             done
@@ -889,14 +890,20 @@ jobs:
               printf '%s\n' "${explicit_pg[@]}" tests/test_keeper_*.py
               grep -lE "keeper_util|door_util|plangraph\.keeper|from plangraph import" tests/test_*.py
             } | sort -u)
+            # Its own assignment, so that a failed listing ends the step.
+            inventory=$(git ls-files 'tests/**/test_*.py' 'tests/test_*.py')
             mapfile -t general_files < <(comm -23 \
-              <(git ls-files 'tests/**/test_*.py' 'tests/test_*.py' | grep -vE '^tests/(browser|contract)/' | sort -u) \
+              <(grep -vE '^tests/(browser|contract)/' <<< "$inventory" | sort -u) \
               <(printf '%s\n' "${keeper_files[@]}"))
             readers=$(grep -lF -e "$names" -- "${general_files[@]}") || [ $? = 1 ]
-            # A test that globs the folder of changelog fragments reads each of them without naming it.
+            # A test that names the fragment folder and lists a folder can read each fragment without naming it.
             if grep -q '^changelog\.d/' <<< "$pages"; then
-              globbing=$(grep -lE "changelog\.d[\"']\)\.glob\(" -- "${general_files[@]}") || [ $? = 1 ]
-              readers=$(printf '%s\n' "$readers" "$globbing" | sed '/^$/d' | sort -u)
+              naming=$(grep -lF changelog.d -- "${general_files[@]}") || [ $? = 1 ]
+              if [ -n "$naming" ]; then
+                mapfile -t naming <<< "$naming"
+                listing=$(grep -lE '(glob|iterdir|listdir|scandir|walk)\(' -- "${naming[@]}") || [ $? = 1 ]
+                readers=$(printf '%s\n' "$readers" "$listing" | sed '/^$/d' | sort -u)
+              fi
             fi
             if [ -z "$readers" ]; then echo 'No Python test names a changed page.'; exit 0; fi
             mapfile -t readers <<< "$readers"
@@ -906,8 +913,10 @@ jobs:
             fi
             status=0
             python -m pytest -q -n auto --maxfail 10 "${readers[@]}" || status=$?
-            # Exit 5 with deselected tree guards: these files hold nothing else.
-            if [ "$status" = 5 ] && [ "${TREE_GUARD_MODE:-}" = required ]; then exit 0; fi
+            # Exit 5 is green only when the deselected tree guards are all these files hold: without the
+            # deselection they collect tests.
+            if [ "$status" = 5 ] && [ "${TREE_GUARD_MODE:-}" = required ] &&
+              PYTEST_ADDOPTS= python -m pytest -q --collect-only "${readers[@]}"; then exit 0; fi
             exit "$status"
       - name: Upload general Python shard telemetry
         if: always()

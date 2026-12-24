@@ -6,3 +6,4 @@
 - Require every suite in a full run; only a full merge group may leave out the interface checks.
 - Accept a queue selection that holds more than the comparison base demands, and keep `--full` for bases without range selection.
 - Select the suites that read a changed page or contract file, nested Python test folders included, and report an idle scheduled run in `ci-gate`.
+- Keep a page that any registered test reads off the docs-only route, refuse `full=true` with a partial package list, and end the changed-page step red on a failed test listing or on an empty collection that the tree guards do not explain.

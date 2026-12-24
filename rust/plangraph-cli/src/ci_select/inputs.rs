@@ -1,6 +1,6 @@
 //! Repository files read by Rust builds or tests.
 
-use pg_worker_core::ci_docs_only::{registered, registered_input};
+use pg_worker_core::ci_docs_only::{registered, registered_for};
 
 /// Match an explicit standalone worker input.
 pub(super) fn worker_input(path: &str) -> bool {
@@ -18,7 +18,8 @@ pub(super) fn database_page(path: &str) -> bool {
 /// Match explicit Rust inputs, including glob stars that span directory separators.
 pub(super) fn contains(path: &str) -> bool {
     pg_worker_core::writer_docs_map::is_policy_path(path)
-        || registered_input(path)
+        // A `postgres` page is read by Python alone.
+        || registered_for(path, |tag| tag != "postgres")
         || (path.starts_with("deploy/") && crate::deploy_manifest::scan::is_unit_name(path))
 }
 

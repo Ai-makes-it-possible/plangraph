@@ -1,6 +1,6 @@
 # One path or path glob per line. A worker prefix also selects the standalone worker job. A postgres
 # prefix names one page that only Python database tests read: a queue run selects their suite for it,
-# and the page is no Rust input.
+# and the page is no Rust input. Under any tag, a change of a listed path is never docs only.
 worker src/plangraph/config/secret_paths.json
 worker tools/probe_admission_policy_guard.py
 worker rust/test_support/python.rs
