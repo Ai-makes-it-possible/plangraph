@@ -147,3 +147,27 @@ fn a_private_phrase_spanning_a_secret_is_withheld_whole() {
     assert_eq!(view["hosts"][0]["agents"][0]["name"], "[redacted]");
     assert_eq!(view["hosts"][0]["agents"][0]["model"], "fine");
 }
+/// A source and its reason count as a pair: only what the collector writes is published.
+#[test]
+fn a_failed_source_is_published_only_as_a_pair_the_collector_writes() {
+    let pair = |source: &str, reason: &str| json!({"source":source,"reason":reason});
+    let written = [
+        pair("runs", "denied"),
+        pair("claude-roster", "invalid"),
+        pair("host-config", "missing"),
+        pair("disk", "timeout"),
+        pair("places", "unreadable"),
+    ];
+    let never = [
+        pair("runs", "timeout"),
+        pair("disk", "denied"),
+        pair("cores", "missing"),
+        pair("claude-roster", "missing"),
+        pair("private", "denied"),
+    ];
+    let all: Vec<_> = written.iter().chain(&never).cloned().collect();
+    assert_eq!(
+        failed_sources(&json!({"failed_sources":all})),
+        json!(written)
+    );
+}

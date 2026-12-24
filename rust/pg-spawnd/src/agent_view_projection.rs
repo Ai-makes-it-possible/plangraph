@@ -133,7 +133,8 @@ pub(super) fn unavailable(host: &str, reason: &str) -> Value {
     json!({"host":host,"readable":false,"reason":reason,"agents":[],
         "failed_sources":[],"collected_at":null,"stale":false})
 }
-/// Keep only the schema's source names and reasons: nothing else about a source is published.
+/// Keep only the schema's pairs of a source and its reason: nothing else about a source is
+/// published.
 pub(super) fn failed_sources(entry: &Value) -> Value {
     let schema = schema();
     entry["failed_sources"]
@@ -143,7 +144,7 @@ pub(super) fn failed_sources(entry: &Value) -> Value {
         .filter_map(|failed| {
             let source = failed["source"].as_str()?;
             let reason = failed["reason"].as_str()?;
-            (listed(&schema, "sources", source) && listed(&schema, "source_reasons", reason))
+            listed(&schema["failed_sources"], source, reason)
                 .then(|| json!({"source":source,"reason":reason}))
         })
         .collect()

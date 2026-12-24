@@ -73,7 +73,7 @@ describe("host cards", () => {
   test("every reason that pg-spawnd may publish for a computer or a source is a sentence", () => {
     // The publisher keeps only the reasons of this schema and writes "unreadable" for any other of a host.
     const schema = JSON.parse(readFileSync(new URL("../../../src/plangraph/web/agents_schema.json", import.meta.url), "utf8"))
-    const written: string[] = [...schema.reasons, ...schema.source_reasons, "unreadable"]
+    const written: string[] = [...schema.reasons, ...Object.values(schema.failed_sources).flat() as string[], "unreadable"]
     // Each says only what holds at every place that writes the word.
     const sentences = {
       not_collected: "Its agents have not been collected.",
