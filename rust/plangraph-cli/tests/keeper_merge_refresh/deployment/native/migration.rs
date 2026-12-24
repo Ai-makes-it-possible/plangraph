@@ -351,7 +351,9 @@ fn deployment_migration_apply_uses_a_separate_backup_login() {
     assert!(!refused.status.success());
     let stderr = String::from_utf8_lossy(&refused.stderr);
     assert!(stderr.contains("InsufficientPrivilege: permission denied for schema"));
-    assert!(!stderr.contains(&auth) && !stderr.contains(&runtime.backup_role));
+    for private in [&auth, &runtime.backup_role, &runtime.migration_role] {
+        assert!(!stderr.contains(private.as_str()), "{stderr}");
+    }
     assert!(!stop_log.exists());
     admin.batch_execute(&create("GRANT", "TO")).unwrap();
     let failed = apply("D-42", &backup_dsn_file, false, true);

@@ -74,6 +74,8 @@ pub(super) struct MigrationDatabase<'py> {
     runtime_user: String,
     schema: String,
     backup_env: Vec<(&'static str, String)>,
+    /// Names and passwords of the migration and runtime logins, masked in every printed reason.
+    other_logins: Vec<String>,
 }
 
 const TARGET_FIELDS: [(&str, &str); 3] =
@@ -180,11 +182,18 @@ impl<'py> MigrationDatabase<'py> {
                     .unwrap_or("prefer")
                     .to_owned(),
             ));
+            let mut other_logins = Vec::with_capacity(4);
+            for info in [&admin_info, &runtime_info] {
+                for attr in ["user", "password"] {
+                    other_logins.push(connection_field(py, info, attr)?);
+                }
+            }
             Ok(Self {
                 admin,
                 runtime_user: connection_field(py, &runtime_info, "user")?,
                 schema,
                 backup_env,
+                other_logins,
             })
         })
     }
@@ -413,12 +422,14 @@ pub(super) fn backup_database(
     Ok(receipt)
 }
 
-/// Retain an error text while masking any libpq fields it echoes.
+/// Retain an error text while masking any libpq fields and login names it echoes.
 fn redact_connection(database: &MigrationDatabase<'_>, text: &str) -> String {
     let mut values: Vec<_> = database
         .backup_env
         .iter()
-        .map(|(_, value)| value.as_str())
+        .map(|(_, value)| value)
+        .chain(&database.other_logins)
+        .map(String::as_str)
         .filter(|value| !value.is_empty())
         .collect();
     values.sort_unstable_by_key(|value| std::cmp::Reverse(value.len()));
