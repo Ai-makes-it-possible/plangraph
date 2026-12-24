@@ -194,7 +194,7 @@ fn ci_gate_needs_every_always_job_and_passes_the_ratchet_bases() {
         assert_eq!(job["needs"], "select");
         assert_eq!(
             job["if"],
-            "${{ !cancelled() && needs.select.outputs.duplicate == '' && needs.select.result != 'skipped' }}"
+            "${{ !cancelled() && needs.select.outputs.schedule-idle != 'true' && needs.select.outputs.duplicate == '' && needs.select.result != 'skipped' }}"
         );
     }
     assert!(gate.iter().any(|id| id == "changelog-docs"));
