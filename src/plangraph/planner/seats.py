@@ -34,7 +34,7 @@ def complete_weak_review_pair(legs):
 
 
 def required_review_pair(legs, skipped, writers):
-    seats = list(map((ordered := legs).__getitem__, __import__("json").loads(__import__("subprocess").run([os.environ.get("PLANGRAPH_BIN") or "plangraph", "routing-policy", "required-seats"], input=__import__("json").dumps({"families": [leg.family for leg in ordered], "writers": sorted(writers)}), encoding="utf-8", capture_output=True, check=True, timeout=5).stdout)))
+    seats = list(map((ordered := legs).__getitem__, __import__("json").loads(__import__("subprocess").run([os.environ.get("PLANGRAPH_BIN") or "plangraph", "routing-policy", "required-seats"], input=__import__("json").dumps({"ids": [leg.id for leg in ordered], "families": [leg.family for leg in ordered], "writers": sorted(writers)}), encoding="utf-8", capture_output=True, check=True, timeout=5).stdout)))
     coverage = tuple({'leg': seat.id, 'covers': sorted(writers)} for seat in seats)
     return ordered, seats, coverage
 

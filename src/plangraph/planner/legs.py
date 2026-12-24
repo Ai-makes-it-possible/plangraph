@@ -270,8 +270,7 @@ REVIEW_ORDER = (REVIEW_MUSE, REVIEW_MUSE_META, REVIEW_SUBQ, REVIEW_DEEPSEEK_GO, 
 REVIEW_ORDER = tuple(dict.fromkeys((REVIEW_SONNET, REVIEW_GPT, *(i for i in REVIEW_ORDER if i != REVIEW_SUBQ), REVIEW_SUBQ)))  # D-7461
 LOW_RISK_ONLY_LEGS = frozenset({"opencode-flint-40b-free", "opencode-big-pickle", "opencode-go-beam-free"})
 REVIEW_FALLBACK_LEGS = (
-    Leg(REVIEW_GPT, "subscription", "codex", "gpt-6.2-sol-high", "gpt",
-        ("128k", "256k"), 475000, False, roles=("review",), effort="high", tool_mode="tools",
+    Leg(REVIEW_GPT, "subscription", "codex", "gpt-6.2-sol-high", "gpt", ("128k", "256k"), 475000, False, roles=("review",), effort="high", tool_mode="tools",
         note="D-6481 rule 3.61: native Codex review run with repository access; a gpt-written diff skips it"),
     Leg(REVIEW_ARGON_LOW, "subscription", "agy", "gemini-4-argon-low", "gemini",
         ("128k", "256k", "1m"), 900000, False, roles=("review", "research"), effort="low",

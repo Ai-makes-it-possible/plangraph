@@ -7,7 +7,10 @@ mod review_support;
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
-use pg_worker_core::writer_families::keeper_families;
+use pg_worker_core::{
+    review_split::{chain_seat_legs, REQUIRED_LEGS, REQUIRED_SEATS},
+    writer_families::keeper_families,
+};
 use plangraph_cli::review::parse_args;
 use review_support::*;
 use serde_json::{json, Value};
@@ -220,15 +223,9 @@ fn paired_item_review_refuses_family_reuse() {
     }
 }
 
-/// Check which ordinary planner pairs satisfy the required GO chain.
+/// Seat the GO chain for Claude, Gemini and GPT writers, and exercise degraded routes.
 #[test]
-fn item_review_plans_pass_go_or_refuse_for_all_writer_combinations() {
-    const CHAIN: [&str; 4] = [
-        "claude-sonnet-5-5-high",
-        "opencode-go-muse-ember",
-        "opencode-go-subq-savant",
-        "opencode-go-deepseek-v4-flash",
-    ];
+fn item_review_plans_seat_the_required_go_chain() {
     let head = "a".repeat(40);
     let args = parse_args(&[
         "--head".into(),
@@ -298,23 +295,24 @@ print(json.dumps(results))
         )
         .unwrap();
     }
-    let mut picked_controls = [false; 2];
+    let mut accepted_writers = std::collections::BTreeSet::new();
     for case in cases {
         let plan = &case["plan"];
         let writers = case["writers"].as_array().unwrap();
         let mut seen = std::collections::BTreeSet::new();
-        let mut picks: Vec<_> = plan["legs"]
-            .as_array()
-            .unwrap()
+        let legs = plan["legs"].as_array().unwrap();
+        let chain = chain_seat_legs(plan);
+        let mut picks: Vec<_> = chain
             .iter()
+            .chain(legs)
             .filter(|leg| {
                 let family = &families[leg["family"].as_str().unwrap()];
                 !writers.contains(&json!(family)) && seen.insert(family)
             })
-            .take(2)
+            .take(REQUIRED_SEATS)
             .map(|leg| leg["id"].as_str().unwrap())
             .collect();
-        if picks.len() < 2 {
+        if picks.len() < REQUIRED_SEATS {
             picks.clear();
             assert_eq!(
                 plan["error"], "two distinct review families unavailable",
@@ -351,15 +349,6 @@ print(json.dumps(results))
         if picks.is_empty() {
             continue;
         }
-        let without_muse = picks == ["claude-sonnet-5-5-high", "opencode-go-deepseek-v4-flash"];
-        picked_controls[0] |= without_muse
-            && case["unavailable"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|leg| leg == "opencode-go-muse-ember");
-        picked_controls[1] |= picks == ["agy-gemini-4-hydrogen-high", "mimo-v2.6-pro"]
-            && case["unavailable"].as_array().unwrap().len() == 4;
         let seats: Vec<_> = chosen
             .iter()
             .enumerate()
@@ -386,11 +375,17 @@ print(json.dumps(results))
                 .args(["router", "go-row", "go.json"])
                 .output()
                 .unwrap();
-            if picks.iter().all(|leg| CHAIN.contains(leg)) {
+            if picks
+                .iter()
+                .all(|id| REQUIRED_LEGS.iter().any(|leg| leg.id == *id))
+            {
                 assert!(go.status.success(), "{case}: {go:?}");
                 let row = String::from_utf8(go.stdout).unwrap();
                 for leg in &picks {
                     assert!(row.contains(&format!(" leg {leg} reviewer ")), "{row}");
+                }
+                if writers.len() == 1 && case["unavailable"] == json!([]) {
+                    accepted_writers.insert(writer.to_owned());
                 }
             } else {
                 assert!(!go.status.success(), "{case}: {go:?}");
@@ -404,7 +399,10 @@ print(json.dumps(results))
             }
         }
     }
-    assert_eq!(picked_controls, [true; 2]);
+    assert_eq!(
+        accepted_writers.into_iter().collect::<Vec<_>>(),
+        ["anthropic", "google", "openai"]
+    );
 }
 
 #[test]

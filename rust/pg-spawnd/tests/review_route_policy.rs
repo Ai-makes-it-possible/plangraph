@@ -86,7 +86,7 @@ print(json.dumps({
 "#,
     );
     let one = json!(["claude-sonnet-5-5-high"]);
-    let two = json!(["claude-sonnet-5-5-high", "opencode-go-muse-ember"]);
+    let two = json!(["opencode-go-muse-ember", "opencode-go-subq-savant"]);
     for (stage, seats) in [("hydrogen", &one), ("both", &one), ("pair", &two)] {
         assert_eq!(&output[stage]["seats"], seats, "{stage}");
         assert!(output[stage]["error"].is_null(), "{stage}");
