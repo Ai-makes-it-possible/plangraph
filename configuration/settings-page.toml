@@ -5,6 +5,8 @@
 # excluded. See docs/settings-page.md.
 schema = 1
 feeder_stale_seconds = 600
+# A computer's place counts are its last answer; the agent list ages its rows at the same limit.
+agents_stale_seconds = 900
 
 # Folders end with "/".
 excluded = [

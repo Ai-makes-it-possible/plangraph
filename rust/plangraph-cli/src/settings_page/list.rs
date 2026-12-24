@@ -122,6 +122,9 @@ pub struct List {
     /// Age from which the feeder's last tick row is no running value.
     #[serde(default = "stale_after")]
     pub feeder_stale_seconds: i64,
+    /// Age from which a computer's last answer gives no running place count.
+    #[serde(default = "answer_stale_after")]
+    pub agents_stale_seconds: i64,
     pub source: Vec<Source>,
     #[serde(default)]
     #[allow(dead_code, reason = "the tests hold the list against the files")]
@@ -147,4 +150,9 @@ impl List {
         }
         Ok(Some(list))
     }
+}
+
+/// The age limit of the agent list's own rows, where the list names no age.
+fn answer_stale_after() -> i64 {
+    900
 }

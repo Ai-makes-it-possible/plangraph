@@ -300,6 +300,7 @@ fn the_agent_list_gives_places_and_models_per_computer() {
     let mut fixture = standard();
     fixture.agents = Some(json!({"hosts":[
         {"host":"alpha","readable":true,"stale":false,"collected_at":"2030-01-02T11:59:00Z",
+         "last_contact_at":"2030-01-02T11:59:00Z",
          "resources":{"places":{"used":1,"allowed":4}},
          "agents":[{"role":"implement","model":"writer-a"},{"role":"writer","model":"writer-a"},{"role":"review","model":"reviewer-b"}]},
         {"host":"beta","readable":false,"stale":false,"collected_at":null,"last_contact_at":"2030-01-01T08:00:00Z","agents":[]}

@@ -28,6 +28,7 @@ pub struct Services<'a> {
     feeder: Option<Value>,
     feeder_stale: i64,
     agents: Option<Value>,
+    agents_stale: i64,
     units: RefCell<BTreeMap<String, Unit>>,
 }
 
@@ -73,6 +74,7 @@ impl<'a> Services<'a> {
         agents: Option<&[u8]>,
         now: DateTime<Utc>,
         feeder_stale: i64,
+        agents_stale: i64,
     ) -> Self {
         let home = env.get("HOME").filter(|home| !home.is_empty());
         Self {
@@ -81,6 +83,7 @@ impl<'a> Services<'a> {
             feeder: home.and_then(|home| last_tick(Path::new(home))),
             feeder_stale,
             agents: agents.and_then(|bytes| serde_json::from_slice(bytes).ok()),
+            agents_stale,
             units: RefCell::default(),
         }
     }
@@ -121,6 +124,11 @@ impl<'a> Services<'a> {
         }
     }
 
+    /// Whether an agent list was published.
+    pub fn listed(&self) -> bool {
+        self.agents.is_some()
+    }
+
     /// The agent list's computers, each under its name.
     pub fn computers(&self) -> Vec<(&str, &Value)> {
         self.agents
@@ -140,7 +148,16 @@ impl<'a> Services<'a> {
         else {
             return silent("the spawner's agent list does not name this computer");
         };
-        let at = reached(host)?;
+        // The numbers are those of the computer's last answer, whatever the age of its rows.
+        let Some(at) = host["last_contact_at"].as_str().map(str::to_owned) else {
+            return silent("the computer has not answered the spawner");
+        };
+        let answered = DateTime::parse_from_rfc3339(&at).ok();
+        if answered.is_none_or(|at| (self.now - at.to_utc()).num_seconds() > self.agents_stale) {
+            let minutes = self.agents_stale / 60;
+            let reason = format!("the computer last answered more than {minutes} minutes ago");
+            return Err((reason, Some(at)));
+        }
         match text(&host["resources"]["places"]["allowed"]) {
             Some(places) => Ok((places, at)),
             None => Err((

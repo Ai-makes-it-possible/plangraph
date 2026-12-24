@@ -140,19 +140,26 @@ pub fn document(inputs: &Inputs) -> Option<Value> {
         inputs.agents,
         inputs.now,
         list.feeder_stale_seconds,
+        list.agents_stale_seconds,
     );
+    let previous = previous_rows(inputs.previous);
     let mut rows = Vec::new();
     let mut faults = BTreeSet::new();
     for source in &list.source {
         if source.format == Format::Agents {
-            computers(source, &services, &mut rows);
+            if services.listed() {
+                computers(source, &services, &mut rows);
+            } else {
+                lost(&previous, source, "no agent list was published", &mut rows);
+            }
         } else if file_rows(source, inputs, &services, &mut rows).is_none() {
             faults.insert(format!("{}: could not be read", source.shown()));
+            lost(&previous, source, "the file could not be read", &mut rows);
         }
     }
     rows.iter_mut().for_each(|row| row.mask(inputs.words));
     number_repeats(&mut rows);
-    remember(&mut rows, inputs.previous);
+    remember(&mut rows, &previous);
     let faults: Vec<String> = faults.iter().map(|f| inputs.words.mask(f)).collect();
     Some(json!({"schema":1,"generated_at":running::stamp(inputs.now),
         "settings":rows,"faults":faults}))
@@ -356,39 +363,105 @@ fn computers(source: &Source, services: &Services, rows: &mut Vec<Row>) {
     }
 }
 
-/// The models of the computer's writing or reviewing agents.
+/// The sources of the agent list that name agents.
+const AGENT_SOURCES: [&str; 5] = [
+    "runs",
+    "sessions",
+    "claude-jobs",
+    "opencode-lanes",
+    "claude-roster",
+];
+
+/// The models of the computer's writing or reviewing agents. What the list cannot tell of them
+/// is said beside the models it names, and nothing named with such a gap is no "none".
 fn models(host: &Value, reviewing: bool) -> Report {
     let at = running::reached(host)?;
     let Some(agents) = host["agents"].as_array() else {
         return Err(("the computer did not report its agents".into(), Some(at)));
     };
-    let models: BTreeSet<&str> = agents
-        .iter()
-        .filter(|agent| match agent["role"].as_str() {
+    let mut models = BTreeSet::new();
+    let (mut roleless, mut modelless) = (0, 0);
+    for agent in agents {
+        let counted = match agent["role"].as_str() {
             Some("review") => reviewing,
             Some("implement" | "writer" | "fix") => !reviewing,
-            _ => false,
+            Some(_) => false,
+            None => {
+                roleless += 1;
+                false
+            }
+        };
+        if counted {
+            match agent["model"].as_str() {
+                Some(model) => _ = models.insert(model),
+                None => modelless += 1,
+            }
+        }
+    }
+    let mut gaps: Vec<String> = [(roleless, "role"), (modelless, "model")]
+        .into_iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, what)| {
+            let agents = if count == 1 { "agent" } else { "agents" };
+            format!("{count} listed {agents} without a {what}")
         })
-        .filter_map(|agent| agent["model"].as_str())
         .collect();
-    let value = if models.is_empty() {
-        "none at work".into()
-    } else {
-        models.into_iter().collect::<Vec<_>>().join(", ")
+    let mut failed = host["failed_sources"].as_array().into_iter().flatten();
+    // A folder that is not there holds no agents.
+    let unread = |row: &Value| {
+        row["reason"] != "missing" && AGENT_SOURCES.iter().any(|source| row["source"] == *source)
     };
-    Ok((value, at))
+    if failed.any(unread) {
+        gaps.push("a part of the agent list could not be read".into());
+    }
+    let named = models.into_iter().collect::<Vec<_>>().join(", ");
+    match (named.is_empty(), gaps.is_empty()) {
+        (true, true) => Ok(("none at work".into(), at)),
+        (true, false) => Err((gaps.join("; "), Some(at))),
+        (false, true) => Ok((named, at)),
+        (false, false) => Ok((format!("{named}; {}", gaps.join("; ")), at)),
+    }
+}
+
+/// The rows of the document published before.
+fn previous_rows(previous: Option<&[u8]>) -> Vec<Value> {
+    previous
+        .and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok())
+        .and_then(|mut document| match document["settings"].take() {
+            Value::Array(rows) => Some(rows),
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+/// A source that gives nothing now keeps the rows it had, as unknown and without a value.
+fn lost(previous: &[Value], source: &Source, reason: &str, rows: &mut Vec<Row>) {
+    let own = format!("{}#", source.file);
+    rows.extend(previous.iter().filter_map(|row| {
+        let text = |name: &str| row[name].as_str().map(str::to_owned);
+        Some(Row {
+            id: text("id").filter(|id| id.starts_with(&own))?,
+            subject: text("subject")?,
+            name: text("name")?,
+            value: None,
+            default: None,
+            hidden: row["hidden"] == true,
+            file: text("file")?,
+            line: None,
+            hosts: text("hosts")?,
+            projects: text("projects")?,
+            in_force: "unknown",
+            running: None,
+            reason: Some(reason.into()),
+            answered_at: None,
+        })
+    }));
 }
 
 /// A service that is silent now keeps the time of its last answer.
-fn remember(rows: &mut [Row], previous: Option<&[u8]>) {
-    let Some(previous) = previous.and_then(|bytes| serde_json::from_slice::<Value>(bytes).ok())
-    else {
-        return;
-    };
-    let answered: BTreeMap<&str, &str> = previous["settings"]
-        .as_array()
-        .into_iter()
-        .flatten()
+fn remember(rows: &mut [Row], previous: &[Value]) {
+    let answered: BTreeMap<&str, &str> = previous
+        .iter()
         .filter_map(|row| Some((row["id"].as_str()?, row["answered_at"].as_str()?)))
         .collect();
     for row in rows.iter_mut().filter(|row| row.answered_at.is_none()) {
