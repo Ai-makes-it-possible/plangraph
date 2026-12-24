@@ -171,3 +171,13 @@ fn a_failed_source_is_published_only_as_a_pair_the_collector_writes() {
         json!(written)
     );
 }
+/// The schema names every field that a published computer may carry.
+#[test]
+fn a_computer_with_a_limiting_drive_has_only_fields_of_the_schema() {
+    let host = json!({"host":"local","readable":true,"agents":[],"limited_by_drive":"D:"});
+    let view = project_view(&json!({"hosts":[host]}));
+    let schema = schema();
+    for field in view["hosts"][0].as_object().unwrap().keys() {
+        assert!(listed(&schema, "host_fields", field), "{field}");
+    }
+}

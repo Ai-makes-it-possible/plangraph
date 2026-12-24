@@ -257,12 +257,7 @@ pub(super) fn project_view(data: &Value) -> Value {
             view["last_contact_at"] =
                 json!(entry["last_contact_at"].as_str().filter(|s| valid_stamp(s)));
             view["resources"] = entry["resources"].clone();
-            // The drive, as `D:`, that limits the disk of a Linux inside Windows.
-            if let Some(drive) = entry["limited_by_drive"].as_str() {
-                if matches!(drive.as_bytes(), [b'A'..=b'Z', b':']) {
-                    view["limited_by_drive"] = json!(drive);
-                }
-            }
+            keep_drive(&mut view, entry);
             view
         })
         .collect();
@@ -270,6 +265,15 @@ pub(super) fn project_view(data: &Value) -> Value {
         "hosts":hosts});
     complete(&mut view);
     view
+}
+/// Give `to` the drive, as `D:`, that limits the disk of the Linux inside Windows that `from`
+/// describes; anything else is no drive.
+pub(super) fn keep_drive(to: &mut Value, from: &Value) {
+    if let Some(drive) = from["limited_by_drive"].as_str() {
+        if matches!(drive.as_bytes(), [b'A'..=b'Z', b':']) {
+            to["limited_by_drive"] = json!(drive);
+        }
+    }
 }
 /// The numbers of the schema's resources; a missing, negative or non-numeric one is null.
 pub(super) fn resources(found: &Value) -> Value {

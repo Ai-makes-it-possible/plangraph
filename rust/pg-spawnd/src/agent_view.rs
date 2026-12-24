@@ -357,8 +357,11 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
                     .then(|| local_run_hosts(&config, &me))
             }
         });
-        let (resources, late) = measurement.finish();
+        let (resources, drive, late) = measurement.finish();
         hosts[0]["resources"] = resources;
+        if let Some(drive) = drive {
+            hosts[0]["limited_by_drive"] = json!(drive);
+        }
         if let Some(failed) = hosts[0]["failed_sources"].as_array_mut() {
             failed.extend(late);
         }

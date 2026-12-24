@@ -77,7 +77,10 @@ fn the_schema_accepts_the_real_output_and_a_silent_host_keeps_its_data() {
         let hosts = view["hosts"].as_array().unwrap();
         assert_eq!(hosts.len(), 2);
         for host in hosts {
-            assert_eq!(keys(host), listed(&schema, &["host_fields"]));
+            // No computer here has a drive that limits it, so that field is not there.
+            let mut fields = listed(&schema, &["host_fields"]);
+            fields.retain(|field| *field != "limited_by_drive");
+            assert_eq!(keys(host), fields);
             if let Some(reason) = host["reason"].as_str() {
                 assert!(listed(&schema, &["reasons"]).contains(&reason), "{reason}");
             }
