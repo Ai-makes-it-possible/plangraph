@@ -8,6 +8,8 @@ reader, and bounded subprocesses. The Cargo fixture signals readiness after
 naming its process leader and opening its build output. The fixture reader uses
 observations from that child. Each CLI fixture supplies its own configuration,
 state and user bus settings.
+A fixture that needs a cleanup below the floor holds its device in the pressure
+ledger, because `--cleanup-free-bytes` counts up to half of the filesystem only.
 
 `host-sync --check-protoc` compiles a probe that imports
 `google/protobuf/field_mask.proto` and prints its include status. It uses
@@ -127,6 +129,10 @@ When the configured target moves, hygiene also checks the original
 The timer checks each candidate's owning path against process references and
 rechecks protection under its lease immediately before removal. A live build
 protects its own target while unrelated idle candidates can be reclaimed.
+A pool slot's lease record names the holder's process id and, on Linux, its process namespace.
+A process id from another namespace, for example that of a sandboxed caller, says nothing here,
+so the slot's file lock decides for such a record: while the lock is held the slot stays leased,
+and once it is free the record is removed and hygiene treats the slot as idle.
 Discovery checks marked `preflight-cargo-*` targets beside the configured
 shared target and recognizable test directories under scratch. The selector's in-directory
 lease protects active affected-test runs.
@@ -556,12 +562,18 @@ The versioned `pg-worker-liveness` service and timer use a coordinator
 both updated binaries on the service PATH. The liveness command delivers
 through the host-link watchdog outbox and retries pending events. Events
 with a permanent payload refusal move to `watchdog/rejected`. Use one
-coordinator timer for the fleet to avoid redundant SSH monitors.
+coordinator timer for the fleet to avoid redundant SSH monitors. A failed pass
+names each undelivered alert with the exit code of
+`plangraph host-link-deliver`; its output is not repeated.
 
 ### Oversight handoff
 
 The keeper host runs oversight every minute. The [oversight inbox guide](operations/oversight-inbox.md)
 covers schedules, collection, acknowledgements and the failed-unit baseline.
+The same guide describes `units.service-failed` (one line per failed manifest
+unit) and `keeper.waiting`, which replaced the Python oversight-check unit.
+A failed unit of the manifest is named also when its file is gone, and a forced
+`oversight run --check host.load` neither files nor clears the overflow finding and takes up no line to send.
 On workers, `plangraph oversight run --check feeder.notice` reads persisted feeder
 counters and warns when a current host and notice kind spans 24 hours. See the
 [feeder state and recovery rules](writer-feeder.md#scheduled-shadow-decisions).
@@ -692,7 +704,9 @@ router and system) refuses when the item's update time, head or verdicts changed
 since the check read it. Else it writes `Back to open (epoch N): <reason>` into
 the note and releases the claim as an ordinary release does. The check raises one
 urgent finding to the attended implementer, also when the answer to the return was
-lost. One pass returns at most ten items. Questions, operator tasks and goals are
+lost. The verb's one-transaction write is shared with the
+[lift verbs](keeper/lift.md). One pass returns at most ten items.
+Questions, operator tasks and goals are
 left alone. When run records cannot be read, the check starts and returns nothing
 and reports that it is blind.
 
@@ -829,6 +843,9 @@ The generated environment carries the ordered build and worktree mount lists,
 the drive policies, and the configured writer cap. An eligible build drive
 also supplies the default Cargo target. Host sync preserves other assignments
 and verifies the environment of any active service it restarts.
+An assignment in an environment file that a shipped unit reads, including
+`hand-writer-reaper.env` for `pg-disk-hygiene.service` and
+`pg-spawnd-serve.service`, overrides the profile default.
 
 Worktree drive admission reads `PLANGRAPH_WORKTREE_MOUNTS`,
 `PLANGRAPH_WORKTREE_DRIVE_POLICY`, `PLANGRAPH_WORKTREE_MOUNT_SELECTION` and

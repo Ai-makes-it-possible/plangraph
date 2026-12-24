@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
 import { describe, expect, test } from "vitest"
-import { digest, loadOwnerState, merge, noteAnswer, noteOrder, readState, saveAnswer, saveOrder, undoOrder, type OwnerState } from "./owner"
+import { digest, loadOwnerState, merge, noteAnswer, noteOrder, readState, saveAnswer, saveLater, saveMore, saveOrder, undoOrder, type OwnerState } from "./owner"
 import { shownParts } from "./plan"
 
 const wire = {
@@ -175,6 +175,33 @@ describe("writing", () => {
     const { sent, get } = service("lost", json(saved))
     expect((await saveAnswer(request, { get, pauseMs: 0 })).kind).toBe("saved")
     expect(sent).toHaveLength(2)
+  })
+})
+
+describe("a path that is not passed on yet", () => {
+  const request = { request_id: "0b9d3c52-1111-4222-8333-944455556666", key: "alpha:Q-1", day: "2030-02-01", replaces: 0 }
+
+  // The login proxy, and a service of before, answer 404.
+  test("is said to be not switched on yet", async () => {
+    for (const reply of [new Response("", { status: 404 }), json({ saved: false, reason: "unknown path" }, 404)]) {
+      const off = { kind: "refused", reason: "not switched on yet" }
+      expect(await saveLater(request, { get: service(reply.clone()).get })).toEqual(off)
+      expect(await saveMore({ ...request, text: "Which?", shown: "00" }, { get: service(reply.clone()).get })).toEqual(off)
+    }
+  })
+})
+
+describe("a 404 on a replay", () => {
+  const request = { request_id: "0b9d3c52-1111-4222-8333-944455556666", key: "alpha:Q-1", day: "2030-02-01", replaces: 0 }
+
+  // The first try may have been stored before the service was rolled back.
+  test("says nothing of the first try, whose reply was lost", async () => {
+    for (const reply of [new Response("", { status: 404 }), json({ saved: false, reason: "unknown path" }, 404)]) {
+      const { sent, get } = service("lost", reply)
+      expect(await saveLater(request, { get, pauseMs: 0 })).toEqual({ kind: "unknown" })
+      expect(new Set(sent.map((each) => each.body)).size).toBe(1)
+      expect(await saveLater(request, { get: service(reply.clone()).get, unsure: true, pauseMs: 0 })).toEqual({ kind: "unknown" })
+    }
   })
 })
 

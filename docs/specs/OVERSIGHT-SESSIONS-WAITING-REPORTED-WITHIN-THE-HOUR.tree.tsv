@@ -1,0 +1,20 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/oversight/checks/sessions_waiting.rs	write	yes	E1 X1 X2 X3 X4	S1: the check (new)
+docs-map.d/c48c1a109e908de1732a28d651fefaab8e6ab7820fa03613f3b01188c7b0237a.map	write	yes	E1 X1 X2 X3 X4	docs map of sessions_waiting.rs (new)
+rust/plangraph-cli/src/oversight/checks/sessions_waiting_tests.rs	write	yes	X1 X2 X3 X4	S1: tests (new)
+docs-map.d/7b3a97741f8744daa7e72d008950e5755c206f3ef54d109a456031ab9f0a4247.map	write	yes	X1 X2 X3 X4	docs map of sessions_waiting_tests.rs (new)
+rust/plangraph-cli/src/oversight/checks/sessions.rs	write	yes	E1	S1: Session gets cwd (changed)
+rust/plangraph-cli/src/oversight/checks/sessions/local.rs	write	yes	E1	S1: read cwd (changed)
+rust/plangraph-cli/src/oversight/checks/sessions_tests.rs	write	yes	E1	S1: new field in literals (changed)
+rust/plangraph-cli/src/oversight/checks/mod.rs	write	yes	E1	S1: register (changed)
+rust/plangraph-cli/src/oversight/checks.toml	write	yes	E1	S1: check row (changed)
+rust/plangraph-cli/src/site/config.rs	write	yes	E1 X2	S1: sessions_waiting and projects tables (changed)
+examples/site.toml.example	write	yes	E1	S1: example tables (changed)
+docs/site-config.md	write	yes	E1	S1: the two tables (changed)
+skills/plangraph-oversight/SKILL.md	write	yes	E1 X3	S1: form of a question and its answer (changed)
+capabilities.d/OVERSIGHT-SESSIONS-WAITING-REPORTED-WITHIN-THE-HOUR.toml	write	yes	E1	S1: capability (new)
+changelog.d/OVERSIGHT-SESSIONS-WAITING-REPORTED-WITHIN-THE-HOUR.md	write	yes	E1	S1: fragment (new)
+rust/plangraph-cli/src/oversight/checks/run_failures.rs	read	yes	E1	Keeper snapshot read
+rust/plangraph-cli/src/ci_watch/github.rs	read	yes	E1	repository name
+skills/fleet-handoff/SKILL.md	read	yes	E1	handoff and card form
+src/plangraph/keeper/snapshot_filter.py	read	yes	E1	snapshot fields, not to be edited

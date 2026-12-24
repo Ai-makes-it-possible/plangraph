@@ -1,15 +1,45 @@
-path	disposition	budget	entry points	new or changed
-deploy/systemd/plangraph-oversight-check.service	write	24	installed native digest command	changed
-rust/plangraph-cli/src/oversight/mod.rs	write	60	keeper-digest CLI and flags	changed
-rust/plangraph-cli/src/oversight/keeper_digest.rs	write	320	native orchestration, digest and compatibility output	new
-rust/plangraph-cli/src/oversight/keeper_digest/rules.rs	write	480	parity for Keeper rules R1 through R8	new
-rust/plangraph-cli/src/oversight/keeper_digest/store.rs	write	200	Keeper storage and alarm transaction	new
-rust/plangraph-cli/src/oversight/keeper_digest/audit.rs	write	180	digest and router audit compatibility	new
-src/plangraph/keeper/cli_oversight.py	write	75	one forwarding call and superseded writer deletions	changed
-src/plangraph/keeper/oversight.py	write	440	delete migrated checks and alarm writer	changed
-src/plangraph/keeper/oversight_operator.py	write	120	delete migrated operator check and formatter	changed
-tests/test_oversight_checks.py	write	450	delete only migrated cases after Rust parity	changed
-tests/test_oversight_units.py	write	90	delete only migrated cases after Rust parity	changed
-tests/test_oversight_operator.py	write	120	delete migrated operator cases after Rust parity	changed
-tests/test_oversight_audit.py	write	145	delete migrated audit cases after Rust parity	changed
-rust/plangraph-cli/tests/oversight_keeper_digest.rs	write	350	CLI, storage, manifest and inbox parity	new
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/oversight/checks/waiting.rs	write	yes	E1	new
+rust/plangraph-cli/src/oversight/checks/waiting/confirm.rs	write	yes	E1	new
+rust/plangraph-cli/src/oversight/checks/waiting/items.rs	write	yes	E1	new
+rust/plangraph-cli/src/oversight/checks/waiting/lanes.rs	write	yes	E1	new
+rust/plangraph-cli/src/oversight/checks/waiting/steps.rs	write	yes	E1	new
+rust/plangraph-cli/src/oversight/checks/waiting_tests.rs	write	yes	E1	new
+rust/plangraph-cli/src/oversight/checks/units/service_failed.rs	write	yes	E2	new
+rust/plangraph-cli/src/oversight/checks/units/service_failed_tests.rs	write	yes	E2	new
+rust/plangraph-cli/src/oversight/checks/units/keeper_runner.rs	write	yes	E4	new
+rust/plangraph-cli/src/oversight/checks/units/keeper_runner_tests.rs	write	yes	E4	new
+rust/plangraph-cli/src/oversight/checks/units/oversight.rs	write	yes	E3	changed
+rust/plangraph-cli/src/oversight/checks/units.rs	write	yes	E2 E4	changed
+rust/plangraph-cli/src/oversight/checks/mod.rs	write	yes	E1 E2 E4	registry
+rust/plangraph-cli/src/oversight/checks.toml	write	yes	E1 E2 E4	changed
+rust/plangraph-cli/src/oversight/timers.toml	write	yes	E3	changed
+rust/plangraph-cli/src/oversight/collect.rs	write	yes	E2 E4	changed
+rust/plangraph-cli/src/oversight/finding.rs	write	yes	E2 E4	reminder
+rust/plangraph-cli/src/oversight/inbox.rs	write	yes	E2 E4	reminder
+rust/plangraph-cli/src/oversight/probe.rs	write	yes	E1	read limit
+rust/plangraph-cli/src/keeper_events.rs	write	yes	E1	read limit
+rust/plangraph-cli/tests/deploy_manifest.rs	write	yes	E2	checkout checks
+rust/plangraph-cli/src/oversight/probe_fake.rs	write	yes	E1 E2 E3 E4 E5	fixture
+rust/plangraph-cli/src/oversight/runner_tests.rs	write	yes	E3	changed
+rust/plangraph-cli/src/setup_oversight.rs	write	yes	E5	changed
+rust/plangraph-cli/tests/setup_contract.rs	write	yes	E5	changed
+rust/plangraph-cli/src/deploy_manifest/retired.rs	write	yes	E2	retired files
+deploy/manifest.toml	write	yes	E1 E2 E3 E4 E5	changed
+deploy/systemd/plangraph-oversight-check.service	write	yes	E1	delete
+deploy/systemd/plangraph-oversight-check.timer	write	yes	E1	delete
+deploy/systemd/pg-host-link.service	write	yes	E2	skip without its environment file
+deploy/systemd/README.md	write	yes	E1 E2 E3 E4 E5	changed
+deploy/systemd/pg-snapshot-pull.service	write	yes	E2	fail without the checkout
+deploy/systemd/plangraph-prod-checkout.service	write	yes	E2	fail without the checkout
+docs/setup.md	write	yes	E1 E5	changed
+docs/operations/oversight-inbox.md	write	yes	E1 E2 E4	changed
+docs/KEEPER.md	write	yes	E1	changed
+capabilities.toml	write	yes	E5	changed
+docs-map.d/	write	yes	E1 E2 E3 E4 E5	mappings
+tests/test_oversight_units.py	write	yes	E1	delete the retired unit tests
+changelog.d/	write	yes	E1 E2 E3 E4 E5	fragments of this item
+src/plangraph/keeper/oversight.py	read	yes	E1	rules ported
+src/plangraph/keeper/oversight_operator.py	read	yes	E1	rules ported
+src/plangraph/keeper/cli_oversight.py	read	yes	E1	digest reader
+rust/plangraph-cli/src/oversight/checks/units/manager.rs	read	yes	E2	failed units

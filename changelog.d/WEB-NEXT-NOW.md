@@ -5,3 +5,4 @@
 - **WEB-NEXT-NOW:** Where the agent data names hosts, only these get a card, so a computer under an older name in the fleet data is not shown twice.
 - **WEB-NEXT-NOW:** A host with no runs says "No runs in the spawner's records.", or "No runs in what could be read." when a source could not be read.
 - **WEB-NEXT-NOW:** With a source that could not be read the badge of a host counts "N runs read", and every reason `pg-spawnd` writes for a host or a source is a plain sentence; another one shows as "Reason: <word>".
+- **WEB-NEXT-NOW:** A number from a fleet sample is named "older sample", and after a measurement that was cut off also "not read".

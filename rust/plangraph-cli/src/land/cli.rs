@@ -15,6 +15,7 @@ const USAGE: &str = "usage:\n  plangraph land-train build --repo DIR --base SHA 
   plangraph land-train deploy-plan --repo DIR (--manifest FILE | --base SHA --head SHA) [--role-hosts H=R+R,..] [--hosts FILE] [--authorized-hosts A,B] [--probe-cmd CMD | --probe hosts] [--declared FILE] [--blockers-out FILE] [--plan-out FILE]\n\
   plangraph land-train deploy-apply --plan FILE --landed-head SHA --state FILE [--mode dry-run|apply] [--go-evidence FILE] [--hosts FILE] [--row-cmd TEMPLATE] [--repo DIR] [--repo-id ID]\n\
   plangraph land-train deploy-guard --repo DIR [--base SHA] [--refresh yes|no] [--hosts FILE] [--deploy-ledgers DIR]\n\
+  plangraph land-train queue-admit --repo DIR --pr N --head SHA --base SHA [--hosts FILE] [--deploy-ledgers DIR] [--apply]   (previews without --apply)\n\
   plangraph land-train deploy-host --op check|install|read|disable --unit UNIT --repo CHECKOUT --rev SHA\n\
   plangraph land-train deploy-train --base SHA --merge SHA --train-head SHA [--repo DIR] [--state-dir DIR] [--plan FILE] [--go-evidence FILE] [--rollout-handoff FILE] (PG_LAND_DEPLOY=apply|off)\n\
   plangraph land-train fold-docs --repo-dir DIR [--check 1 | --measure BASE..HEAD | --train PR --base SHA --merge SHA]\n\
@@ -384,6 +385,9 @@ pub(super) fn run_inner(
     if cmd == "finish" {
         // Its own flags: --apply takes no value and --deploy repeats.
         return super::finish_cli::run_cli(rest);
+    }
+    if cmd == "queue-admit" {
+        return super::queue_admit::run_cli(home, rest);
     }
     let flags = paired_flags(cmd, rest)?;
     let need = |k: &str| {

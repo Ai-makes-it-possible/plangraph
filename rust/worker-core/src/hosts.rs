@@ -205,6 +205,11 @@ fn map_serde(err: serde_json::Error) -> HostsError {
     }
 }
 
+/// Whether two host ids or aliases name the same host: the registry's one comparison.
+pub fn same_name(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
 impl HostRegistry {
     /// Parse and validate a registry from its JSON text.
     pub fn from_json_str(s: &str) -> Result<HostRegistry, HostsError> {
@@ -229,10 +234,7 @@ impl HostRegistry {
     /// Map an id or alias (any case) to its canonical entry (V2).
     pub fn resolve(&self, name: &str) -> Option<&HostEntry> {
         self.hosts.iter().find(|h| {
-            h.id.to_lowercase() == name.to_lowercase()
-                || h.aliases
-                    .iter()
-                    .any(|a| a.to_lowercase() == name.to_lowercase())
+            same_name(&h.id, name) || h.aliases.iter().any(|alias| same_name(alias, name))
         })
     }
 

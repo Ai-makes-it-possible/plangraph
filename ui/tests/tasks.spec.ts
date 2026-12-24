@@ -141,9 +141,9 @@ test("a task without a guide says so and still takes words", async ({ app, page 
   await expect(page.getByTestId("your-answer")).toHaveText("Your answer: done on Monday")
   await expect(badge(page)).toHaveText("2")
   await app.open("#/questions")
+  await expect(page.getByRole("list", { name: "Answered" }).getByTestId("question")).toHaveCount(1)
   await expect(unguided(page)).toHaveCount(0)
   await expect(page.getByTestId("unguided-count")).toHaveCount(0)
-  await expect(page.getByRole("list", { name: "Answered" }).getByTestId("question")).toHaveCount(1)
 })
 
 test("with only tasks without a guide nothing waits, and no box stands where nothing is left for it", async ({ app, page }) => {

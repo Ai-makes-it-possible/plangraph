@@ -167,12 +167,13 @@ fn the_configured_shared_target_under_a_legacy_container_is_never_swept() {
         &reader,
         "#!/bin/sh\necho '{\"version\":1,\"cwds\":[],\"open_paths\":[],\"cargo_targets\":[]}'\n",
     );
+    let mut command = hygiene_command(env!("CARGO_BIN_EXE_pg-disk-hygiene"), &home);
+    support::floor::hold_below_floor(&mut command, &state);
     let row = released_apply(
         &state,
-        hygiene_command(env!("CARGO_BIN_EXE_pg-disk-hygiene"), &home)
+        command
             .args(["--apply", "--repo"])
             .arg(&repo)
-            .args(["--cleanup-free-bytes", &u64::MAX.to_string()])
             .arg("--root")
             .arg(&root)
             .arg("--pins")

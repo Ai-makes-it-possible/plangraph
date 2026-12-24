@@ -27,6 +27,14 @@ const button = (page: Page, name: string) => page.getByRole("button", { name, ex
 const row = (page: Page, key: string) => page.locator(`[data-testid="question"][data-key="${key}"]`)
 const dayField = (page: Page) => page.getByLabel("Later, remind me on")
 const count = (page: Page) => page.getByTestId("waiting-count")
+/**
+ * Leaves for the list and waits until it stands: the app reads the address when it hears of the
+ * change, so one that is set back before that leaves the form as it was.
+ */
+const toList = async (app: { open: (hash: string) => Promise<void> }, page: Page) => {
+  await app.open("#/questions")
+  await expect(page.getByRole("heading", { level: 1, name: "Questions" })).toBeVisible()
+}
 const open = async (app: { open: (hash: string) => Promise<void> }, page: Page) => {
   await app.open(`#/questions/${COLOUR}`)
   await expect(page.getByTestId("question-view")).toBeVisible()
@@ -64,10 +72,10 @@ test("a reminder is no answer: it leaves the list until its day and can be taken
   expect(service.answers).toEqual({})
   await app.open("#/questions")
   await expect(count(page)).not.toHaveText(before!)
-  await expect(page.getByRole("list", { name: "Waiting for your answer" }).locator(`[data-key="${COLOUR}"]`)).toHaveCount(0)
   // The part it is in stands open on the way back from it.
   await expect(button(page, "Later (1)")).toHaveAttribute("aria-expanded", "true")
   await expect(row(page, COLOUR)).toContainText("Remind me on 2099-05-04")
+  await expect(page.getByRole("list", { name: "Waiting for your answer" }).locator(`[data-key="${COLOUR}"]`)).toHaveCount(0)
   await row(page, COLOUR).getByRole("link").click()
   await button(page, "Take it back").click()
   await expect(page.getByTestId("reminder")).toHaveCount(0)
@@ -180,6 +188,92 @@ test("a request this page cannot read is named, and the older one is not shown a
   await button(page, "Ask").click()
   await expect(page.getByTestId("asked")).toContainText("Once more")
   expect(service.posts.at(-1)!.body.replaces).toBe(42)
+})
+
+test("what the login proxy does not pass yet is said so, keeps the words, and answers are saved", async ({ app, page }) => {
+  service.unpassed = ["later", "more", "history"]
+  await open(app, page)
+  const status = page.getByTestId("not-yet-status")
+  await dayField(page).fill("2099-05-04")
+  await button(page, "Set reminder").click()
+  await expect(status).toHaveText("Not saved: not switched on yet")
+  await expect(dayField(page)).toHaveValue("2099-05-04")
+  const words = page.getByLabel("I need more information:")
+  await words.fill("Which of the two signs?")
+  await button(page, "Ask").click()
+  await expect(status).toHaveText("Not saved: not switched on yet")
+  await expect(words).toHaveValue("Which of the two signs?")
+  await expect(button(page, "Try again")).toHaveCount(0)
+  await noSidewaysOverflow(page)
+  await page.getByRole("radio", { name: /^Green/ }).click()
+  await button(page, "Save answer").click()
+  await expect(page.getByTestId("your-answer")).toBeVisible()
+})
+
+test("a reminder and a request with no known outcome stay for their item and are sent again unchanged", async ({ app, page }) => {
+  service.silent = true
+  await open(app, page)
+  const status = page.getByTestId("not-yet-status")
+  const words = page.getByLabel("I need more information:")
+  await dayField(page).fill("2099-05-04")
+  await button(page, "Set reminder").click()
+  await expect(button(page, "Try again")).toBeEnabled({ timeout: 15_000 })
+  // Away to another page and back.
+  await toList(app, page)
+  await open(app, page)
+  await expect(status).toHaveText("Not confirmed yet")
+  await expect(dayField(page)).toHaveValue("2099-05-04")
+  await expect(dayField(page)).toBeDisabled()
+  await expect(button(page, "Set reminder")).toBeDisabled()
+  service.silent = false
+  await button(page, "Try again").click()
+  await expect(status).toHaveText("Saved")
+  await expect(button(page, "Try again")).toHaveCount(0)
+
+  service.silent = true
+  await words.fill("Which of the two signs?")
+  await button(page, "Ask").click()
+  await expect(button(page, "Try again")).toBeEnabled({ timeout: 15_000 })
+  // The state cannot be read for a while, so the form goes and comes.
+  service.unread = 503
+  await page.evaluate(() => dispatchEvent(new Event("focus")))
+  await expect(words).toHaveCount(0)
+  service.unread = null
+  await page.evaluate(() => dispatchEvent(new Event("focus")))
+  await expect(words).toHaveValue("Which of the two signs?")
+  await expect(button(page, "Ask")).toBeDisabled()
+  service.silent = false
+  await button(page, "Try again").click()
+  await expect(status).toHaveText("Saved")
+  for (const path of ["later", "more"]) expect(new Set(service.posts.filter((p) => p.path === path).map((p) => p.text)).size).toBe(1)
+})
+
+test("a late reply ends only its own request, and a newer one keeps its words and its id", async ({ app, page }) => {
+  let release!: () => void
+  const late = new Promise<void>((done) => (release = done))
+  // The first send alone gets its reply late.
+  await page.route("**/next/api/later", (route) => late.then(() => route.fallback()), { times: 1 })
+  await open(app, page)
+  await dayField(page).fill("2099-05-04")
+  await button(page, "Set reminder").click()
+  await toList(app, page)
+  await open(app, page)
+  await button(page, "Try again").click()
+  await expect(page.getByTestId("not-yet-status")).toHaveText("Saved")
+  service.silent = true
+  const words = page.getByLabel("I need more information:")
+  await words.fill("Which of the two signs?")
+  await button(page, "Ask").click()
+  await expect(button(page, "Try again")).toBeEnabled({ timeout: 15_000 })
+  service.silent = false
+  const reads = service.reads
+  release()
+  // A saved reply has the state read anew.
+  await expect.poll(() => service.reads).toBeGreaterThan(reads)
+  await toList(app, page)
+  await open(app, page)
+  await expect(words).toHaveValue("Which of the two signs?")
+  await expect(button(page, "Try again")).toBeEnabled()
 })
 
 // East and west of Greenwich, so that a day counted in UTC shows on one side or the other.

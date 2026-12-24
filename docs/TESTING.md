@@ -75,6 +75,8 @@ component appears in its errors with the rustup repair commands. Fast-check
 pytest subprocesses inherit the checkout pin when they invoke Cargo from
 temporary fixture repositories.
 
+`plangraph env check` counts a program only when the current user may start it, not when any execute bit is set.
+
 The selector's optional PostgreSQL pass needs both the server binaries and
 `psycopg` in the test interpreter to start a throwaway cluster. It reports a
 skip when either dependency is missing. An explicit `PLANGRAPH_TEST_PG_DSN`
@@ -386,6 +388,11 @@ answer one real failure.
    Chromium with `playwright install --with-deps` under a 285 s bounded step and
    exits 124 on a cache miss (UI tests in headless Chromium, 16 failed attempts
    in four days); restore the browser from the cache or the runner image.
+9. A fixture that runs `plangraph ci select` for a pull request removes
+   `GITHUB_STEP_SUMMARY` from the child or points it into the fixture. The command
+   appends the jobs the run skips to that file, so an inherited one puts fixture
+   output into the summary of the run that is testing it. Example:
+   plangraph-cli/tests/ci_select_entry/tree_guards.rs.
 
 Check a new or changed test by running it alone three times and then once next to
 a CPU-bound process (`taskset`/`stress`), before the head leaves the writer.
@@ -589,3 +596,9 @@ the private socket query, and readiness outcomes from the preflight command.
 `cargo test -p plangraph-cli --lib settings_page` holds `configuration/settings-page.toml` against the
 repository: it fails when a key of a listed file is missing from the list, and when a configuration,
 policy or limits file is neither listed nor excluded. See [the page Settings](settings-page.md).
+
+## The detached HEAD audit tests
+
+`cargo test -p pg-hook --test prod_audit_detached` covers the detached audit that the Git hooks
+start. A test that reads a process from `/proc` counts both "not found" and "no such process" as an
+ended process: a process can end between the listing and the read.

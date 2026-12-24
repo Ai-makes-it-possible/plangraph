@@ -187,15 +187,10 @@ pub fn can_execute(path: &Path) -> bool {
     }
 }
 
-#[cfg(unix)]
+/// [`can_execute`] under the name the callers in this crate use. The permission of this process's
+/// user counts, as the launch's `shutil.which` asks, not any execute bit.
 pub(crate) fn is_executable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(path).is_ok_and(|m| m.permissions().mode() & 0o111 != 0)
-}
-
-#[cfg(not(unix))]
-pub(crate) fn is_executable(_: &Path) -> bool {
-    true
+    can_execute(path)
 }
 
 /// Run every preflight check over `root`; the caller refuses when the list is nonempty.

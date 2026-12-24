@@ -88,6 +88,9 @@ fn ci_select_selection_golden() {
                 | "tests/test_fleet_snapshot.py"
                 | "tests/fixtures/go_row_prefixes.json"
                 | "tools/sync-openhands-profiles.py"
+                // The detached HEAD audit tests of pg-hook install and run these.
+                | "src/plangraph/fleet_sync/drift.py"
+                | "src/plangraph/fleet_sync/head_audit.py"
                 // Paired native review routing imports the planner's seat family lookup.
                 | "src/plangraph/planner/seats.py"
                 // GO verifier tests exercise the Keeper run and waiver adapters.
@@ -104,6 +107,7 @@ fn ci_select_selection_golden() {
                 | "tools/apply_batch_transport.py"
                 // Tests of the page and its publisher read these files.
                 | "docs/keeper-operations.md"
+                | "deploy/keeper-proxy/README.md"
                 | "src/plangraph/web/page_boot.js"
                 | "src/plangraph/web/page_graph_ext.js"
                 | "src/plangraph/web/page_store.js"

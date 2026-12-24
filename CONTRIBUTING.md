@@ -124,7 +124,7 @@ affected preflight. Other refs refuse the flag. On a train push, a missing
 resolver commit and the invalid trailer.
 Private scrub words come from `PLANGRAPH_SCRUB_WORDS` or `~/.config/plangraph/scrub-words.txt`;
 when neither is present, public rules still run but scrub reports SKIP with a reason.
-A public-scrub hit on a published constant in a test fixture (for example a systemd journal MESSAGE_ID) or on a fixed public system path in the code (for example the path of PowerShell on Windows) is allowed by one `[[scrub.allow_value]]` entry in `tools/split/scrub_ci.toml` or `tools/split/manifest.toml`. The entry names the file, the rule, the value's sha256 from `--hash-hits` and why the value is public; never split or reword a value to hide it from the scrub.
+A public-scrub hit on a published constant in a test fixture (for example a systemd journal MESSAGE_ID or a unit instance name such as `unit@idle`, which has the form of a mail address) or on a fixed public system path in the code (for example the path of PowerShell on Windows) is allowed by one `[[scrub.allow_value]]` entry in `tools/split/scrub_ci.toml` or `tools/split/manifest.toml`. The entry names the file, the rule, the value's sha256 from `--hash-hits` and why the value is public; never split or reword a value to hide it from the scrub.
 `PREFLIGHT_TOOLS_DIR` overrides tool paths in direct preflight runs.
 The revision controls `FILESIZE_REQUIRE_BASE`, `NEWCODE_BASE` and `CHANGELOG_BASE`
 are scoped to policy checks. Other families receive none of these controls,
@@ -511,7 +511,7 @@ public file (`<host>`, `<user-path>`, `<private>` placeholders); the keeper item
 - `plangraph lessons seen <key> --note <text>` sends one incident to Keeper for an active
   item. Use the full key for an item that exists only in Keeper. For a cancelled or done
   item it prints the `pg define` command for a `<ID>-RECUR-<n>` successor. The archive is
-  read-only. Search uses Keeper incident counts where available and archived counts otherwise.
+  read-only. Search uses Keeper incident counts where available and archived counts otherwise. Keeper itself files an incident sent to a done item on a [regression item](docs/keeper/regression-items.md).
 
 Search finds the catalogue by walking up from the working directory, or takes `--catalogue PATH`.
 `rust/plangraph-cli/tests/lessons_catalogue.rs` fails CI when a line misses a required field.

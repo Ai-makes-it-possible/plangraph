@@ -6,10 +6,23 @@ import type { Item } from "@/data/plan"
 import { waitsForOwner } from "@/model/counts"
 import { listOrder } from "@/model/items"
 import { UNSORTED, type PhaseNode } from "@/model/tree"
-import { ItemGraph } from "./ItemGraph"
+import { lazyPart, Unloaded } from "@/shell/lazyPage"
+import { Note } from "@/shell/Note"
 import { STATE } from "./states"
 
 const PAGE = 100
+
+/** The graph of one phase; the graph library and the layout come with it. */
+const ItemGraph = lazyPart(
+  () => import("./ItemGraph").then((m) => m.ItemGraph),
+  <Note>Laying out the graph…</Note>,
+  ({ list }) => (
+    <>
+      <Unloaded what="graph" />
+      {list}
+    </>
+  ),
+)
 
 export interface PanelProps {
   /** A phase, or the list of what no group holds. */

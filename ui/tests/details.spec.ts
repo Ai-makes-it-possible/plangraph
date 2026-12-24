@@ -48,10 +48,10 @@ test("WEB-NEXT-DETAILS: an item address shows its facts, links and reviews", asy
   await expect(details).toContainText("reader-two")
   await expect(details).not.toContainText("[object")
   await expect(details).not.toContainText("deeper")
+  // Beside the panel the graph is drawn too; the page is measured once it is there.
+  if (page.viewportSize()!.width >= 640) await painted(page)
   await noSidewaysOverflow(page)
   expect(await details.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
-  // Beside the panel the graph is drawn too; its controls count once it is there.
-  if (page.viewportSize()!.width >= 640) await painted(page)
   await touchTargets(page)
 
   await details.getByTestId("needed-by").getByRole("link", { name: /PHONE-1/ }).click()

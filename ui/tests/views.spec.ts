@@ -121,7 +121,7 @@ test("of groups opened before either is painted, the last one is shown readably"
   await expect(name("g1")).toBeInViewport()
 })
 
-test("a new order of the same groups during the layout moves the camera to the group named last", async ({ app, page }) => {
+test("a new order of the same groups during the layout keeps the camera on the group opened last", async ({ app, page }) => {
   app.files = chained(["g0", "g1"], 30)
   await watchWorker(page)
   await graph(app, page)
@@ -132,9 +132,10 @@ test("a new order of the same groups during the layout moves the camera to the g
   await release(page)
   await still(page, () => painted(page))
   expect(await zoomOf(page)).toBeGreaterThanOrEqual(READABLE)
-  // The group named last starts inside the view; a part of a neighbour may show beside it.
+  // The new order opens nothing, so g1 stays the target: it starts inside the view, and a part of
+  // a neighbour may show beside it.
   const view = (await page.getByTestId("graph").first().boundingBox())!
-  const area = (await page.locator('[data-testid="group-area"][data-group="g0"]').boundingBox())!
+  const area = (await page.locator('[data-testid="group-area"][data-group="g1"]').boundingBox())!
   expect(area.x).toBeGreaterThanOrEqual(view.x - 1)
   expect(area.x).toBeLessThan(view.x + view.width / 2)
 })
@@ -302,6 +303,7 @@ test("Back to the graph under a resting mouse fades nothing", async ({ app, page
   await pointAt(page, "p:G0P0")
   await expect(page.locator(".box-dim")).not.toHaveCount(0)
   await go(page, "#/now")
+  await expect(page.getByRole("heading", { level: 1, name: "Now" })).toBeAttached()
   await expect(page.getByTestId("graph")).toHaveCount(0)
   await page.goBack()
   await painted(page)

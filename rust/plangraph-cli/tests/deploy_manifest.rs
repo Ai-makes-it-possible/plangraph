@@ -324,43 +324,73 @@ fn deploy_manifest_stall_watchdog_without_its_installer_fails_the_installer_chec
     );
 }
 
-/// Run the Keeper digest after attempting host oversight, even if the observer fails.
+/// A configured host without its checkout fails these units, although an installed plangraph
+/// package would answer in the checkout's place.
+#[cfg(target_os = "linux")]
 #[test]
-fn oversight_service_continues_to_keeper_after_an_observer_failure() {
-    let read = |name| std::fs::read_to_string(repo().join("deploy/systemd").join(name)).unwrap();
-    let unit = read("plangraph-oversight-check.service");
-    let observer = read("pg-oversight.service");
-    let links = |line: &str| {
-        line.split_once('=').is_some_and(|(_, units)| {
-            units
-                .split_whitespace()
-                .any(|unit| unit == "pg-oversight.service")
-        })
+fn a_missing_checkout_fails_a_unit_that_an_installed_package_would_satisfy() {
+    for (unit, config, source) in [
+        (
+            "pg-snapshot-pull.service",
+            "reader.json",
+            "code/plangraph/src/plangraph/keeper/cli.py",
+        ),
+        (
+            "plangraph-prod-checkout.service",
+            "prod-checkout.env",
+            "code/plangraph/src/plangraph/fleet_sync/__init__.py",
+        ),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path();
+        let configured = home.join(".config/plangraph").join(config);
+        std::fs::create_dir_all(configured.parent().unwrap()).unwrap();
+        std::fs::write(configured, "{}").unwrap();
+        assert_eq!(start(unit, home), Start::Failed, "{unit}");
+        let source = home.join(source);
+        std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+        std::fs::write(source, "").unwrap();
+        assert_eq!(start(unit, home), Start::Ran, "{unit}");
+    }
+}
+
+/// How systemd would leave a unit: skipped by a condition, failed, or its program started.
+#[cfg(target_os = "linux")]
+#[derive(Debug, PartialEq)]
+enum Start {
+    Skipped,
+    Failed,
+    Ran,
+}
+
+/// Apply the unit's condition and checks as systemd does, then start a stand-in for the
+/// installed package in place of `ExecStart`.
+#[cfg(target_os = "linux")]
+fn start(unit: &str, home: &std::path::Path) -> Start {
+    let text = std::fs::read_to_string(repo().join("deploy/systemd").join(unit)).unwrap();
+    let lines = |name: &'static str| {
+        let home = home.to_str().unwrap();
+        text.lines()
+            .filter_map(move |line| Some(line.strip_prefix(name)?.replace("%h", home)))
     };
-    assert!(unit
-        .lines()
-        .any(|line| line.starts_with("Wants=") && links(line)));
-    assert!(unit
-        .lines()
-        .any(|line| line.starts_with("After=") && links(line)));
-    assert!(!unit.lines().any(|line| {
-        matches!(
-            line.split('=').next(),
-            Some("Requires" | "Requisite" | "BindsTo")
-        ) && links(line)
-    }));
-    assert_eq!(
-        observer.lines().find(|line| line.starts_with("ExecStart=")),
-        Some("ExecStart=%h/.local/bin/plangraph oversight run --due")
-    );
-    let mut commands = unit
-        .lines()
-        .filter_map(|line| line.strip_prefix("ExecStart="));
-    assert_eq!(
-        commands.next(),
-        Some("/usr/bin/python3 -m plangraph.keeper.cli --config %h/.local/share/plangraph/keeper.json oversight-check --out-dir %h/.local/share/plangraph/oversight")
-    );
-    assert!(commands.next().is_none());
-    assert!(unit.contains("WorkingDirectory=%h/code/plangraph"));
-    assert!(unit.contains("Environment=PYTHONPATH=%h/code/plangraph/src"));
+    let conditions: Vec<String> = lines("ConditionPathExists=").collect();
+    assert!(!conditions.is_empty(), "{unit}");
+    let run = |command: &str| {
+        let mut words = command.split_whitespace();
+        let mut process = std::process::Command::new(words.next().unwrap());
+        process.args(words).status().unwrap().success()
+    };
+    if !conditions
+        .iter()
+        .all(|path| std::path::Path::new(path).exists())
+    {
+        return Start::Skipped;
+    }
+    if !lines("ExecStartPre=").all(|check| run(&check)) {
+        return Start::Failed;
+    }
+    let started = home.join("installed-package-ran");
+    let _ = std::fs::remove_file(&started);
+    assert!(run(&format!("/usr/bin/touch {}", started.display())));
+    Start::Ran
 }

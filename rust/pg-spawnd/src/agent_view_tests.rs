@@ -726,3 +726,21 @@ fn an_unread_remote_names_its_failed_sources_from_the_schema_only() {
     assert_eq!(entry["reason"], "source_unreadable");
     assert_eq!(entry["failed_sources"], failed("runs", "denied"));
 }
+/// The drive of a computer is what that computer answered over SSH, readable or not.
+#[test]
+fn a_remote_answer_keeps_the_drive_that_limits_its_disk() {
+    for readable in [true, false] {
+        let answer = json!({"hosts":[{"readable":readable,"agents":[],"limited_by_drive":"E:"}]});
+        let entry = response("far", answer.to_string().as_bytes());
+        assert_eq!(entry["limited_by_drive"], "E:", "{entry}");
+        // A silent host keeps it with the numbers of its last answer.
+        let mut before = entry.clone();
+        before["last_contact_at"] = json!("2026-11-21T06:00:00Z");
+        before["resources"] = json!({});
+        let mut again = json!({"hosts":[unavailable("far", "ssh_failed")]});
+        carry(&mut again, &json!({"hosts":[before]}));
+        assert_eq!(again["hosts"][0]["limited_by_drive"], "E:", "{again}");
+    }
+    let answer = br#"{"hosts":[{"readable":true,"agents":[]}]}"#;
+    assert!(response("far", answer).get("limited_by_drive").is_none());
+}

@@ -36,7 +36,7 @@ mod start_disk;
 mod windows_ram;
 mod workflow;
 pub(crate) use adapters::{
-    quota_export_history, waiting_reviews, KEEPER_TIMEOUT, MERGE_INDEX_EXPIRED,
+    quota_export_history, waiting_reviews, KEEPER_TIMEOUT, MERGE_INDEX_EXPIRED, MERGE_INDEX_RUNNING,
 };
 pub use adapters::{CallError, Env, SlowKeeper, Transport};
 pub(crate) use deadline::request_limit;

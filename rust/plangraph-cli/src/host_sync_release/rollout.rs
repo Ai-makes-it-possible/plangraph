@@ -18,7 +18,7 @@ mod mirrors;
 #[path = "rollout_restore.rs"]
 pub(super) mod restore;
 pub(super) use health_checks::UnitBaseline;
-use health_checks::{binary_health, health, retry, spawn_health};
+use health_checks::{binary_health, health_within, retry, spawn_health, wait_for, KEEPER_START};
 #[path = "rollout_cli.rs"]
 mod cli;
 #[path = "rollout_markers.rs"]
@@ -141,7 +141,14 @@ impl Cycle<'_> {
         self.step = "binary-health";
         binary_health(repo, bin, names)?;
         self.step = "keeper-whoami";
-        retry(self.step, || health(repo, &config.whoami))?;
+        let started = std::time::Instant::now();
+        wait_for(
+            self.step,
+            KEEPER_START,
+            || started.elapsed(),
+            std::thread::sleep,
+            |budget| health_within(repo, &config.whoami, budget),
+        )?;
         self.step = "dry-run-spawn";
         retry(self.step, || spawn_health(repo, &config.spawn))?;
         self.step = "failed-units-after";
@@ -291,8 +298,17 @@ impl Cycle<'_> {
         if let Err(error) =
             oversight::release_failure(self.home, &self.config.host, &self.sha, step, &error)
         {
-            eprintln!("FAIL host-sync inbox: {error}");
+            inbox_missed(step, &error);
         }
+    }
+}
+
+/// A busy inbox is logged as a wait; the bounded write is not replayed.
+fn inbox_missed(step: &str, error: &str) {
+    if step == "configuration" && error.ends_with("contention deadline expired") {
+        eprintln!("WAIT host-sync inbox: busy ({error})");
+    } else {
+        eprintln!("FAIL host-sync inbox: {error}");
     }
 }
 

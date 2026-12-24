@@ -1,0 +1,1 @@
+Retired the `plangraph-projector-reconcile` unit, which host-sync now removes: its working directory exists on no host and it runs Python, which is frozen (D-7207). The reconcile stays runnable by hand until it is ported.

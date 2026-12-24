@@ -67,7 +67,7 @@ pub(super) fn reclaim_after(root: &Path, gone: &[slots::ActiveSlot]) -> Result<(
     #[cfg(target_os = "linux")]
     release_pre_exec(
         root,
-        &slots::LinuxLiveness::host(),
+        &slots::LinuxLiveness::host().with_tickets(root),
         &crate::reconcile_scope_proof::CgroupScopes::host(),
     )
     .map_err(|_| ReconcileError::Io)?;

@@ -1,0 +1,40 @@
+{
+  "project": "plangraph",
+  "prerequisites": [
+    {
+      "kind": "held_at_dispatch",
+      "value": false
+    }
+  ],
+  "cards": {
+    "LE-SPAWNER-COMPACT-REPLIES-AND-CWD-CHECK": {
+      "outcome": "In pg-spawnd a default run reply is under 2 KB and a cwd without origin/main is refused as no_origin_main.",
+      "read_set": [
+        "rust/pg-spawnd/src/tools.rs",
+        "rust/pg-spawnd/src/empty_diff.rs",
+        "src/plangraph/spawner/base_fresh.py"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/records.rs",
+        "rust/pg-spawnd/src/spawn.rs",
+        "docs/SPAWNER.md",
+        "changelog.d/LE-SPAWNER-COMPACT-REPLIES-AND-CWD-CHECK.md"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        "ui/",
+        "tools/",
+        "src/",
+        "CHANGELOG.md"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [],
+      "estimate_tokens": 20000
+    }
+  }
+}

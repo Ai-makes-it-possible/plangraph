@@ -151,6 +151,14 @@ to attach commit evidence. For other kinds, pass the reference as a JSON object
 with `--ref` or use fields such as `--decision` and `--run`. The CLI returns the
 Keeper evidence reply as JSON and refuses other profiles with `router_profile_required`.
 
+### Router lift
+
+`plangraph keeper --as router lift-list QUESTION --option ID KEY...` writes the lift list of a
+question (without `--option` and keys it removes the list), and
+`plangraph keeper --as router lift --answer SEQ [KEY...]` takes the owner's mark off the listed
+items of that answer. Other profiles are refused with `router_profile_required`. Verbs and causes:
+[lift by the owner's answer](keeper/lift.md).
+
 ### Plain merge evidence
 
 Set `"allow_plain_merge_landing": true` in a peer project's `repos` entry in the
@@ -198,6 +206,8 @@ role holds with lease state (`EXPIRED`), `LAPSED` claims the card lists that the
 does not, the project's ready list, open operator tasks for `routing`, and per tree the
 branch, ahead/behind `--base`, dirty count and commits since `--since`. `--job` adds the
 watcher outcomes of `plangraph resume-digest JOB`.
+The `== Deployment` section prints one line, `deploy-not-live N` with the count per host,
+or `deploy-not-live unknown` when the fleet's deploy record cannot be read.
 It also shows the messages sent to the predecessor that the successor must see. They are found
 through the fleet launch records (`ROUTING_STATE_DIR`), not through the site configuration
 ([session lifecycle](SESSION-LIFECYCLE.md#messages-the-successor-must-see)).

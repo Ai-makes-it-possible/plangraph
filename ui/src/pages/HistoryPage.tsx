@@ -9,24 +9,17 @@ import { day, plural, secondsSince, SKEW_S, stamp } from "@/lib/format"
 import { hrefOf } from "@/lib/route"
 import { historyOf, narrow, type Narrowing, type Past } from "@/model/history"
 import { Parts } from "./Parts"
+import { PORTION, type PastView } from "./pastView"
 import { PastAnswer } from "./PastAnswer"
 import { ProjectFilter } from "./ProjectFilter"
 import { ProjectMark, useColour } from "./ProjectMark"
 
-const PORTION = 50
 const TIMES = [
   [null, "All time"],
   [7, "Last 7 days"],
   [30, "Last 30 days"],
   [90, "Last 90 days"],
 ] as const
-
-export interface PastView extends Narrowing {
-  /** How many rows are shown. */
-  shown: number
-}
-
-export const ALL_PAST: PastView = { project: null, days: null, query: "", shown: PORTION }
 
 interface Props {
   items: Item[]
@@ -41,7 +34,7 @@ interface Props {
 const FIELD = "h-10 rounded-lg border bg-card px-3 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
 
 export function HistoryPage({ items, groups, owner, now, view: [view, setView], cameFrom }: Props) {
-  const { items: recorded, loading, readAt, failed } = useRecorded(!!owner.state?.canWrite)
+  const { items: recorded, loading, readAt, failed, off } = useRecorded(!!owner.state?.canWrite)
   // Older than the two clocks may differ, or left over from before a reading that failed.
   const dated = readAt !== null && (failed || (secondsSince(readAt, now) ?? 0) > SKEW_S)
   const past = useMemo(() => historyOf(items, owner.state?.answers, owner.state?.unreadable ?? new Map(), recorded), [items, owner.state, recorded])
@@ -67,7 +60,7 @@ export function HistoryPage({ items, groups, owner, now, view: [view, setView], 
       )}
       {failed && (
         <p role="status" data-testid="past-failed" className="text-sm text-muted-foreground">
-          Older entries could not be read now.
+          Older entries {off ? "are not switched on yet" : "could not be read now"}.
         </p>
       )}
       {dated && (

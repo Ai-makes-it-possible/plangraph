@@ -41,10 +41,19 @@ An unreadable sample leaves the host's status unknown and preserves pending
 ages for its next successful sample. The landing guard still refuses an
 unverified host.
 
+Both forms of `plangraph resume-digest` and the daily landing report count the
+same debt from the fleet ledger cache, per host: `deploy-not-live 3 (build 2, wsl
+1)`. A host without a current observation makes the total unknown and is named
+with its cause, for example `deploy-not-live unknown (build 2, wsl observation
+stale)`. The causes are a missing, stale or outdated observation, `ledger unreadable`
+and `sample failed:` with the first line of the reason. The daily report carries the total as `deploy_not_live` and the hosts as
+`deploy_not_live_hosts`.
+
 ## 1. Files
 
 | File | Role | Host |
 | --- | --- | --- |
+| pg-spawnd-serve.service | the spawner daemon; `pg-spawnd ready` asks it whether it can launch, see [installed is what runs](#installed-is-what-runs) | every host |
 | pg-snapshot-pull.service | reader-host local plan copy refresh every 5 min | reader host |
 | pg-snapshot-pull-health.service | journal alert when a failed pull leaves a missing or stale local copy | reader host |
 | pg-snapshot-pull.timer | timer driving pg-snapshot-pull.service every 5 min | reader host |
@@ -60,12 +69,9 @@ unverified host.
 | pg-five-numbers.service + .timer | Publish the [weekly landing metrics](../../docs/weekly-five-numbers.md) to telemetry and the evidence directory on Mondays | keeper host |
 | pg-lane-cleanup.service + .timer | daily `plangraph lane-cleanup --apply` (delete finished branches and close ended probes); needs `lane-cleanup.env` (`PG_GH_REPO`, `PG_LANE_STATE`, `PG_LANE_DELETE_REMOTE`), the site config's App issuer and key file and the App remote; enable the timer only after the dry run was read; see [branch lifetime](../../docs/lane-lifetime.md) | land host |
 | pg-owner-web.service | `plangraph owner serve`, the owner's write path of the web page. Not activated yet; see [owner web](../../docs/owner-web.md). Needs `~/.config/plangraph/owner-web.toml` (template `owner-web.toml.example`). | keeper host |
-| plangraph-keeper.service | Persistent daemon launched by `plangraph keeper-policy serve-merge-refresh`. Set `PG_KEEPER_PYTHON` for a matching virtualenv. The [Keeper deployment smoke](keeper-deploy.md) checks the new invocation's startup record. | keeper host |
+| plangraph-keeper.service | Persistent daemon launched by `plangraph keeper-policy serve-merge-refresh`. Set `PG_KEEPER_PYTHON` for a matching virtualenv. The [Keeper deployment smoke](keeper-deploy.md) checks the new invocation's startup record. The unit has `Restart=always`: the Keeper starts again after any exit that nobody ordered, and `systemctl --user stop` still stops it. On SIGTERM or SIGINT the journal gets one line `keeper: SIGTERM from pid N uid N: COMMAND`. | keeper host |
 | pg-keeper-backup.service + .timer | daily keeper schema dump (restore test, ledger, 14 daily and 8 weekly kept, verified copies on the registry hosts that name a Keeper dump folder); see [keeper backup](../../docs/keeper-backup.md); needs `~/.config/plangraph/keeper-backup.env` (mode 0600, template `keeper-backup.env.example`) | keeper host |
 | plangraph-projector.service | continuous projector run loop (30 s poll): attempts reach the keeper | keeper host |
-| plangraph-projector-reconcile.service | one nightly run: reconcile open Temporal workflows vs keeper state | keeper host |
-| plangraph-projector-reconcile.timer | nightly timer (03:30) starting the reconcile service | keeper host |
-| plangraph-oversight-check.service + .timer | Keeper digest and `projector_alarms` every 30 min, after host oversight | keeper host |
 | pg-quota-facts@.service + .timer | push the quota snapshot every 5 min to the worker named by the host-link instance; installed, no instance enabled while the feeder is dry; see [publishing](../../docs/writer-feeder.md#publishing-the-quota-snapshot) | keeper host |
 | plangraph-claim-heartbeat@.service + .timer | renew the claims of one orchestrator profile that have live work every 45 min; installed, no instance enabled; see [claim heartbeat](../../docs/keeper-operations.md#claim-heartbeat) | keeper host |
 | pg-oversight.service + .timer | Host findings and inbox heartbeat every minute | hosts with the timer installed |
@@ -80,44 +86,36 @@ unverified host.
 | plangraph-render.service.d/kg.conf.example | drop-in example: knowledge-graph sidecar endpoints | render host |
 | plangraph-render.service.d/live-tree.conf.example | drop-in example with the live tree path set in `render.env` | render host |
 
-## 2. Install (keeper host)
+## 2. Retired units
 
-```sh
-mkdir -p ~/.config/systemd/user
-cp plangraph-projector-reconcile.service plangraph-projector-reconcile.timer ~/.config/systemd/user/
-systemctl --user daemon-reload
-systemctl --user enable --now plangraph-projector-reconcile.timer
-loginctl enable-linger "$USER"
-```
+`plangraph host-sync` removes these unit files and clears their failed state:
+`pg-land-train-tick` (D-7331); `plangraph-oversight-check`, whose checks run in
+`pg-oversight` (see [oversight](../../docs/setup.md#keeper-oversight-timer)); and
+`plangraph-projector-reconcile`, which needed a checkout directory no host has and
+ran Python (D-7207).
 
-Linger makes the timer fire with no login session. A user timer cannot wake a suspended host; `Persistent=true` runs a missed
-nightly pass at the next start.
+Host-sync runs `systemctl --user reset-failed` for every failed `pg-*` or
+`plangraph-*` unit whose file is gone, so a removed unit leaves no failed state.
 
-## 3. Verify
+Host-sync writes no site inputs. `pg-host-link`, `plangraph-prod-checkout` and
+`pg-snapshot-pull` skip (condition not met) on a host without their environment
+file or `reader.json`. A configured host that lacks the checkout the unit runs
+from fails, and the failed-unit alarm reports it.
 
-```sh
-systemctl --user list-timers plangraph-projector-reconcile.timer
-systemctl --user start plangraph-projector-reconcile.service
-journalctl --user -u plangraph-projector-reconcile.service -n 20
-```
+## 3. Paths
 
-The last stdout line is one JSON object with `raised`, `cleared`, `open_alarms`, `counts`.
-
-## 4. Paths
-
-- Edit `WorkingDirectory`/`PYTHONPATH` if the checkout lives elsewhere.
 - `keeper.json` is the same file the keeper daemon reads.
 - Optional `projector.env` (`%h/.config/plangraph/projector.env`) for `TEMPORAL_ADDRESS`/`TEMPORAL_NAMESPACE`.
 
-## 5. Alarms
+## 4. Alarms
 
 A mismatch becomes an open row in `projector_alarms` (`cleared_at IS NULL`); the next pass clears it when the condition is gone. See `docs/projector.md` "Operations".
 
-## 6. Deploy note
+## 5. Deploy note
 
 This lane ships files only; install on the keeper host is a separate, gated deploy step.
 
-## 7. Projector run loop
+## 6. Projector run loop
 
 Install:
 
@@ -128,7 +126,7 @@ systemctl --user daemon-reload
 systemctl --user enable --now plangraph-projector.service
 ```
 
-Linger is covered in section 2.
+Run `loginctl enable-linger "$USER"` so the service runs with no login session.
 
 Verify:
 
@@ -147,8 +145,8 @@ After `RestartSec` (5 s) status shows active again; `Restart=on-failure` restart
 
 Notes:
 
-- Reads the same `projector.env` (`%h/.config/plangraph/projector.env`) as the reconcile service.
-- Does not replace the nightly reconcile timer.
+- Reads the same `projector.env` (`%h/.config/plangraph/projector.env`) as the projector.
+- Does not replace the hand-run reconcile (see `docs/projector.md`).
 - Production placement stays with the release/deploy item.
 
 ### Worker SSH link
@@ -199,6 +197,8 @@ leg and runs before Cargo admission. The card supplies the spawner's minimum
 positive token estimate because the probe makes no model request. A site-specific
 probe wrapper without the `spawn` subcommand still receives its configured `--dry-run`
 arguments.
+The identity check is asked again every two seconds for up to 45 seconds, the
+time a restarted Keeper needs before it answers.
 Host sync installs the release's eligible manifest files as regular files,
 replacing checkout symlinks atomically. It enables and starts eligible user
 timers and services. The release receipt's `units` map
@@ -233,7 +233,9 @@ suppresses activation of the associated service. An invalid hold record withhold
 its family and names its timer in the receipt. Host sync disarms the old
 landing-train timer before removing its installed definitions.
 The dry run shows unit operations from the candidate revision. The
-`with_keeper_backup` flag includes the Keeper backup binary. Set PATH and the
+`keeper` host role includes the Keeper backup binary, and `with_keeper_backup`
+adds it to another host; see [Keeper backup](../../docs/keeper-backup.md#install-keeper-host-after-the-merge).
+Set PATH and the
 pinned Cargo target in `host-sync.env` for the local build fallback.
 
 If a configured build mount is below the disk floor, a local release build
@@ -268,7 +270,9 @@ release stops the cycle. The controller copies binaries from a matching receipt.
 
 Only the exact main tip with green required checks can roll out. The canary
 publishes a shared receipt after health passes. Every follower's timer cycle
-checks that receipt for the same candidate revision before installing. Each failed binary, Keeper
+checks that receipt for the same candidate revision before installing. A
+`host-sync.json` without `canary` is refused with the name of the missing
+setting and nothing is installed. Each failed binary, Keeper
 whoami, or dry-run spawn probe gets one retry after a short pause. The installed
 `pg-spawnd` runs a read-only state-directory probe within the command timeout.
 Host sync counts a unit failure against rollout health when the unit was running,
@@ -285,6 +289,8 @@ An indeterminate unit produces a `NOT VERIFIED` finding and is checked read-only
 on the next live cycle. If the follow-up journal cannot be saved, host sync
 logs the write failure and still sends the finding to the inbox. Release
 failure, recovery and re-probe inbox edits wait up to ten seconds for the lock.
+A configuration refusal that still finds it held prints
+`WAIT host-sync inbox: busy` and keeps its error and exit status.
 
 Local activation errors restore the previous files and checkout for retry.
 Rollback restores the previous symlink when a unit lived in a checkout. A
@@ -312,6 +318,118 @@ the worker service environment. The profile rollout verifies active service
 processes after restarting units with stale values. Profile findings have
 their own oversight entry so a healthy binary activation can proceed while
 an operator investigates a missing drive or an environment mismatch.
+
+#### Installed is what runs
+
+Only a host whose `host-sync.env` sets `PLANGRAPH_RESTART_STALE_SERVICES=1`
+restarts a service because its executable was replaced, and replaces a
+hand-started spawner unit. Every other host lists such a service without failing
+for it or recording it; `host-sync run --dry-run` there still shows what the
+setting would restart. On every host the spawner is checked for readiness and an
+interrupted replacement of its unit is finished. Without the setting, one spawner
+fault is listed and is no failure: a daemon whose only fault is its replaced
+executable and whose version is the one that was running before. A spawner whose
+installed unit is not enabled is asked for readiness only while it runs on a host
+with the setting; a hand-started transient unit of that name is no enablement.
+The host profile still restarts services whose environment changed.
+
+After every timer run, including one that installs nothing, `host-sync run`
+lists the running user services that `deploy/manifest.toml` names and whose
+unit files are installed. A service whose main process executes a deleted file,
+or another copy of a manifest binary than the one in `~/.local/bin`, goes
+on a host with the setting through the apply step of
+`--apply-release-restart`:
+
+- An idle service is restarted. A service with a child process in its own
+  control group is busy: it is left alone and tried again on the next run. Seat
+  runs in their own scopes do not make the spawner busy. Each service's work is
+  read directly before its own stop.
+- A service whose executable cannot be read is not current. It is not restarted
+  and the run fails.
+- An error on one service is kept and the others are still handled; the run
+  fails with all of them. The result is written while the rollout lock is held.
+  A spawner whose enablement cannot be read keeps its first sighting, also when
+  it runs and answers ready.
+- `plangraph-keeper.service` is never restarted here; it is only reported.
+- Oneshot services are not listed: their next start reads the new file.
+  System-scope units are out of reach of the user timer.
+
+The first rollout of this behaviour still runs in the old program; the next
+timer run does the readiness check and, with the setting, the restarts.
+
+Each service left on a replaced file is printed as `installed, not live: <unit>`.
+On a host with the setting its first sighting is kept in
+`~/.local/state/plangraph/installed-not-live.json`, and after 60 minutes the run
+fails. `host-sync run --dry-run` lists the same without restarting or recording.
+A failing run holds one `installed-not-live` finding open until a passing run
+closes it. On a host, `readlink /proc/<MainPID>/exe` shows the file a service
+runs.
+
+`pg-spawnd-serve.service` is also checked for readiness on every run, also while
+its restart waits for the daemon to be idle. A spawner enabled with or without
+`--runtime` that is not running fails the run. Beside a hand-started transient
+unit, either enablement link of the installed unit counts.
+`pg-spawnd ready [--socket PATH] [--receipt]` asks the serving daemon whether it
+would start a launch: its executable, its state directory, the route adapter
+(`PG_SPAWND_ADAPTER`, asked for its help), the launch adapter (the default one
+must import the launch module and refuse an empty request;
+`PG_SPAWND_LAUNCH_CMD` is asked for its help), the `claude`, `codex`, `agy` and
+`opencode` files (`PLANGRAPH_<NAME>_BIN`, absolute after `~`, or `PATH`, each
+executable by the daemon's user) and the gateway URL and a nonblank management
+credential. It reaches only a socket in a private folder served by the same
+user, and one 10 s deadline covers the exchange. The adapter questions leave no
+bytecode in the checkout. The receipt on stdout holds a
+status, check names, states and the running version. It exits 0 when `ready`, 1
+when `unready` and 2 when no daemon answers (`absent`); `--receipt` exits 0 for
+every printed receipt.
+
+Host sync fails the run on an unready daemon and on another version than the
+installed one. The one exemption is for a host without the setting whose daemon
+still runs a replaced program: `binary` is its only failed check, or none where
+the replaced file still exists, and it answers the version that this program
+itself reports (`/proc/<MainPID>/exe --version`). Such a daemon is listed, also
+after a release that changes the version. A program that cannot be asked for its
+version gets no exemption. A ready daemon of the installed program is logged as
+`RELEASE UNIT pg-spawnd-serve.service host=<id> version=<version>`.
+
+The unit reads `plangraph.env` and `hand-writer-reaper.env`. It stops with
+`KillMode=process`, so seat runs outlive a restart and startup reconciles them.
+
+On a host with the setting, a hand-started transient unit of the same name is
+replaced without a manual step. Installation stops nothing: it installs, reloads
+and enables the unit file beside the transient one (`systemctl --user enable <path>`). Before the first
+change the restart step keeps a copy of the running program as
+`~/.local/state/plangraph/spawnd-previous` and saves the transient definition,
+pointed at that copy, in `~/.local/state/plangraph/spawnd-handover.json`. It
+then stops the transient unit under a `KillMode=process` drop-in, which stays
+until a stop has succeeded, and starts the installed one. If no daemon of the
+installed unit answers, or the manager cannot say whether it runs, the previous
+one is started again. Such a wait has one deadline of 120 s that all its queries
+and the start order share, and is followed by one last reading of at most 5 s.
+The installed unit is started with `--no-block`, so only that wait waits for it.
+The saved definition stays until the installed daemon has answered ready;
+one that answers unready stays in place, and each later run looks again. A run
+that is killed in between is finished by the next one. It keeps the previous
+daemon only while that unit is `active` with no queued job. It waits for a queued
+stop and then brings the previous daemon back. It waits for a queued start or
+restart of the installed unit without cancelling it, and that daemon stays only
+if it then answers ready. After a job that ends while it is being asked about, the
+state is read again: the installed daemon stays only if its unit is `active` and it
+answers ready.
+
+The worker liveness timer asks `pg-spawnd ready --receipt` over SSH on each
+reachable worker, with 16 s of its own for the exchange. Only exit status 0 with
+a complete receipt changes what is recorded about the daemon: every check and the
+running version of a daemon that answered, `ready` only without a failed check,
+and no daemon only as `absent` with the check `daemon` `absent`. Host sync reads
+the same receipt. Anything else is a fault of the connection. It raises
+`worker-host-daemon-unavailable` or `worker-host-daemon-stale` once per change of
+that state, then `worker-host-daemon-recovered`; `stale` means that `binary` is
+the only failed check. A tick starts no alert delivery after 40 s, so it ends
+inside the service's 55 s; the rest stays queued, and a failed delivery goes
+behind those not tried since. An outbox entry with an alert name that is no
+regular file is moved to `watchdog/rejected` before the deliveries and reported
+once. The host that runs the timer is covered by its own host-sync run.
 
 #### Clearing a rollout marker
 
@@ -443,8 +561,9 @@ stamp with the build commit and the SHA-256 digest of every published binary.
 On Unix, the installer sets executable permissions on the staged file before
 replacing the installed binary.
 Run `plangraph host-sync --check-release REPO FULL_HEAD` on the target host
-to check the pinned checkout and installed files in one read-only invocation. Use
-`--with-keeper-backup` for the optional keeper release. The check reads the
+to check the pinned checkout and installed files in one read-only invocation. A
+host with the `keeper` role checks the Keeper backup binary without a flag;
+`--with-keeper-backup` adds it on another host. The check reads the
 receipt under the release lock and requires neither Cargo nor the build cache.
 It exits nonzero for a missing or stale receipt, an install in progress, or
 different binary bytes. For an older install with only the tree stamp, retry
@@ -504,8 +623,10 @@ on the host where it ran. Check `plangraph-disk-clean.timer` for overlapping
 cleanup roots before enabling the disk hygiene timer.
 
 
-On the keeper host, include `--with-keeper-backup` in the release install and
-run `host-sync --install-env keeper-backup`. It creates the mode-0600 env file
+On the keeper host, the release install includes the Keeper backup binary by the
+host role. The first such release is still staged by the older installed program:
+[opt in for it](../../docs/keeper-backup.md#install-keeper-host-after-the-merge).
+Run `host-sync --install-env keeper-backup`. It creates the mode-0600 env file
 from the empty connection fields in `keeper-backup.env.example`. The approved
 key-placement session supplies the database credentials before the backup
 unit is verified or enabled.

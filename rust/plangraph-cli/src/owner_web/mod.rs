@@ -1,11 +1,13 @@
 //! The owner's write path of the web interface: the service behind `/next/api/`.
 //! Every write is a keeper message of the principal `owner-web`; reference: `docs/owner-web.md`.
 mod history;
+mod lists;
 mod requests;
 mod serve;
 mod store;
 
 pub use serve::{bind, serve};
+pub(crate) use store::{answer_head, stored_digest, ANSWER_TRACE, SENDER};
 pub use store::{body_bytes, question_digest};
 
 use crate::fleet_msg::endpoint::Keeper;
@@ -159,8 +161,11 @@ fn print_answers(keeper: &Keeper, flags: &Flags) -> Result<(), Failure> {
         let Some(answer) = answers.first_mut() else {
             let (requests, unread, newer_request) =
                 store::requests(keeper, None, Some(take), None)?;
+            let unread = unread.into_iter().map(of_a_request);
             if let Some(request) = requests.iter().find(|row| row["seq"] == take) {
-                return take_request(keeper, request.clone(), flags.json);
+                unreadable.extend(unread);
+                unreadable.retain(|row| row["key"] == request["key"]);
+                return take_request(keeper, request.clone(), &unreadable, flags.json);
             }
             unreadable.extend(unread);
             let newer = newer.or(newer_request);
@@ -198,10 +203,7 @@ fn print_answers(keeper: &Keeper, flags: &Flags) -> Result<(), Failure> {
     let mut open = Vec::new();
     if flags.take.is_none() {
         let (requests, unread, _) = store::requests(keeper, flags.key.as_deref(), None, None)?;
-        unreadable.extend(unread.into_iter().map(|mut row| {
-            row["request"] = true.into();
-            row
-        }));
+        unreadable.extend(unread.into_iter().map(of_a_request));
         open.extend(requests.into_iter().filter(|request| {
             let seq = request["seq"].as_i64().unwrap_or_default();
             seq > flags.since && request["withdrawn"] != true && request["delivery"] != "confirmed"
@@ -236,10 +238,18 @@ fn taken_already(row: &serde_json::Value) -> bool {
     taken
 }
 
-/// Print a request for more information and acknowledge it, as an answer is.
+/// Mark a row that cannot be read as one of a request: nothing else in a list says so.
+fn of_a_request(mut row: serde_json::Value) -> serde_json::Value {
+    row["request"] = true.into();
+    row
+}
+
+/// Print a request for more information and acknowledge it, as an answer is. `unreadable` are
+/// the rows of its item that cannot be read.
 fn take_request(
     keeper: &Keeper,
     mut request: serde_json::Value,
+    unreadable: &[serde_json::Value],
     json: bool,
 ) -> Result<(), Failure> {
     if request["withdrawn"] == true {
@@ -251,17 +261,18 @@ fn take_request(
     let seq = request["seq"].clone();
     let taken = taken_already(&request);
     if json {
-        println!(
-            "{}",
-            serde_json::json!({"answers": [], "requests": [request]})
-        );
+        let mut listed = serde_json::json!({"answers": [], "requests": [request]});
+        if !unreadable.is_empty() {
+            listed["unreadable"] = unreadable.into();
+        }
+        println!("{listed}");
     } else {
         print!("{}", request_text(&request));
     }
     if !taken {
         keeper.post("ack_message", &serde_json::json!({ "seq": seq }), None)?;
     }
-    Ok(())
+    all_read(unreadable)
 }
 
 /// A request in effect as the commands print it.

@@ -1,6 +1,6 @@
 use super::clock::timestamp;
 use super::config::valid_id;
-use super::finding::{Ack, Finding, Severity, Signal, State};
+use super::finding::{Ack, Finding, Signal, State};
 use crate::atomic;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -9,6 +9,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+mod handover;
 mod reading;
 pub(super) use reading::Reading;
 
@@ -79,7 +80,10 @@ impl Inbox {
                 && (complete || observed_keys.contains(&finding.key))
             {
                 finding.passes = finding.passes.saturating_add(1);
-                if finding.passes >= reading.clear_after {
+                if finding.still_due() {
+                    finding.say_recovered();
+                }
+                if !finding.awaits_receipt(reading.now) && finding.passes >= reading.clear_after {
                     finding.cleared_at = Some(now);
                     finding.state = State::Cleared;
                 }
@@ -138,7 +142,7 @@ impl Inbox {
                 finding.severity = finding.severity.raise();
             }
             finding.touch();
-            if finding.severity == Severity::Urgent && (reopened || previous != Severity::Urgent) {
+            if finding.pushes(previous, reopened, signal.remind, reading.now) {
                 changes.urgent.push(finding.clone());
             }
             return;
@@ -148,6 +152,7 @@ impl Inbox {
             return;
         }
         self.new_findings += 1;
+        let remind = signal.remind;
         let mut finding = Finding::new(
             reading.check,
             key,
@@ -157,7 +162,7 @@ impl Inbox {
             signal,
         );
         finding.probe = reading.probe.map(str::to_owned);
-        if finding.severity == Severity::Urgent {
+        if finding.pushes(finding.severity, true, remind, reading.now) {
             changes.urgent.push(finding.clone());
         }
         self.findings.insert(finding.id.clone(), finding);

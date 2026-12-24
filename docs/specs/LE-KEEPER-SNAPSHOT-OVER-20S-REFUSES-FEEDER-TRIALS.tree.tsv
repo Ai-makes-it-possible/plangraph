@@ -1,0 +1,21 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache/cache.rs	write	yes	E1 X1	S1: Cache::admit, Cache::completed, Build::finish, Generation (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache/cache_tests.rs	write	yes	X1 X2 X3	S1: cache tests (new)
+docs-map.d/77ced9abc4a774c5171067a3110b7d137844ca9d900af2fe3e79890daec24993.map	write	yes	X1 X2 X3	docs map of cache_tests.rs (new)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache.rs	write	yes	E1	S1: read, resolve, committed, write (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache/views.rs	write	yes	E1	S1: selectors, prepare (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache/timing.rs	write	yes	E1	S1: Request required head (changed)
+rust/plangraph-cli/tests/keeper_snapshot_cache/mod.rs	write	yes	X4 X6	S1: max_age case (changed)
+rust/plangraph-cli/tests/keeper_snapshot_cache/protocol.rs	write	yes	X4 X6	S1: max_age requests (changed)
+rust/plangraph-cli/src/feeder/adapters.rs	write	yes	E2	S1: DISCOVERY_SNAPSHOT (changed)
+rust/plangraph-cli/src/feeder/sources.rs	write	yes	E2	S1: discovery read (changed)
+rust/plangraph-cli/src/feeder/runtime.rs	write	yes	E2	S1: ready review count (changed)
+rust/plangraph-cli/src/feeder/batch_admission.rs	write	yes	E2 X5	S1: related_ready and its test (changed)
+docs/contract/keeper-contract-v1.json	write	yes	E1	S1: snapshot query list (changed)
+docs/contract/keeper-contract-v1-routes.md	write	yes	E1	S1: snapshot route (changed)
+docs/keeper-snapshot-staleness.md	write	yes	E1	S1: max_age rule (changed)
+changelog.d/LE-KEEPER-SNAPSHOT-OVER-20S-REFUSES-FEEDER-TRIALS.md	write	yes	E1	S1: fragment (new)
+rust/plangraph-cli/src/feeder/sources/tests.rs	write	yes	X7	S1: discovery query test (changed)
+rust/plangraph-cli/src/feeder/runtime/tests.rs	write	yes	X8	S1: review count query test (changed)
+rust/plangraph-cli/tests/keeper_snapshot_cache/fixture.rs	read	yes	X4	S1: daemon fixture
+docs/specs/KEEPER-SNAPSHOT-SERVE-COST.md	read	yes	E1	S1: the landed cache

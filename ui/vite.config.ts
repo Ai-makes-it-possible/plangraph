@@ -17,8 +17,19 @@ export default defineConfig({
   base: "./",
   plugins: [react(), tailwindcss()],
   define: { __BUILD__: JSON.stringify(process.env.PLANGRAPH_BUILD_SHA || commit()) },
-  resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
-  // The layout worker is one large file.
-  build: { chunkSizeWarningLimit: 1700 },
+  resolve: {
+    alias: {
+      "@": fileURLToPath(new URL("./src", import.meta.url)),
+      // The graph library asks for the React compiler's runtime as a package of its own; React 19
+      // has the same function in itself, so the scripts hold it once.
+      "react-compiler-runtime": "react/compiler-runtime",
+    },
+  },
+  build: {
+    // The layout worker is one large file.
+    chunkSizeWarningLimit: 1700,
+    // Only scripts load by page: the styles stay one file, in one order.
+    cssCodeSplit: false,
+  },
   test: { include: ["src/**/*.test.ts"] },
 })

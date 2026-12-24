@@ -134,7 +134,9 @@ refusal; its row keeps the text of the Keeper, so it names what is missing.
 The CLI reads the same `PG_URL` and `PG_TOKEN_FILE` as the keeper CLI, from the
 process or `~/.config/plangraph/plangraph.env` (`PLANGRAPH_ENV_FILE` selects another
 file). Use a dedicated feeder L1/worker principal token with access to plangraph;
-the HTTP API authenticates the principal from that token. The feeder never mints
+the HTTP API authenticates the principal from that token. A dry tick with
+`--record-shadow`, held ticks included, also accepts a `spawner` token with that
+access and lists its batches; a live tick and a readback refuse it. The feeder never mints
 tokens and never prints their contents. HTTP headers travel to curl on stdin.
 
 `--policy PATH` defaults to `deploy/feeder/policy.toml`. Defaults are 3 writers on
