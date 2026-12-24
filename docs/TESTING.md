@@ -534,9 +534,9 @@ command exits. When `PLANGRAPH_TEST_PG_DSN` names an authorized database,
 missing Python dependencies are errors. Without that setting, tests can skip
 when the local PostgreSQL tools or `psycopg` are unavailable.
 Without nginx the plan page test of `live_page` prints a `SKIP nginx` line; on a GitHub-hosted runner it fails.
-The PostgreSQL shards select Keeper and Spawner integration tests from the
-archive and require the service DSN. The Spawner shard also selects the
-review-checkout lifecycle case and the worker-core work-copy regressions by
+The `postgres-fixtures` job builds the Keeper and Spawner integration tests and
+runs them in its Keeper and Spawner steps, which require the service DSN. The
+Spawner step also selects the review-checkout lifecycle case and the worker-core work-copy regressions by
 name. The latter cover lock waits, record lifecycle, and cleanup of an unborn
 checkout using the service DSN exported as `PLANGRAPH_TEST_WORK_COPY_DSN`.
 The shared Python fixture uses
