@@ -2,6 +2,7 @@ import { Search as SearchIcon } from "lucide-react"
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { STATE } from "@/graph/states"
 import type { Item } from "@/data/plan"
+import { ProjectMark } from "@/pages/ProjectMark"
 import { chosen, search, type PlainTitle } from "@/model/search"
 
 interface Props {
@@ -105,7 +106,10 @@ export function Search({ items, project, nameOf, plainOf, pick }: Props) {
                 <span className={`size-2 shrink-0 rounded-full ${STATE[item.state].dot}`} />
                 <span className="shrink-0">{STATE[item.state].label}</span>
                 <span className="min-w-0 truncate font-mono">{item.id}</span>
-                <span className="ml-auto max-w-[40%] shrink-0 truncate">{nameOf(item.project)}</span>
+                <span className="ml-auto flex max-w-[40%] shrink-0 items-center gap-1.5">
+                  <ProjectMark project={item.project} />
+                  <span className="truncate">{nameOf(item.project)}</span>
+                </span>
               </span>
               <span className="truncate text-sm" title={plainOf(item) ? item.title : undefined}>
                 {plainOf(item) ?? item.title}

@@ -1,0 +1,1 @@
+- A registered review copy now ends when its run record holds a finished `pass` or `fail` verdict for that checkout, and the reaper removes it once the usual checks allow it. A copy without a readable verdict stays. New tests cover the removal and its log line for review and train copies, and that a computer above its disk high-water mark gets no new placement.

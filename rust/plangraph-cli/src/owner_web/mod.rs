@@ -145,7 +145,8 @@ fn all_read(unreadable: &[serde_json::Value]) -> Result<(), Failure> {
 
 /// With `--take`, print the answer first and then acknowledge it to the keeper.
 fn print_answers(keeper: &Keeper, flags: &Flags) -> Result<(), Failure> {
-    let (mut answers, mut unreadable) = store::answers(keeper, flags.key.as_deref())?;
+    let (mut answers, mut unreadable, newer) =
+        store::answers(keeper, flags.key.as_deref(), flags.take)?;
     answers.retain(|answer| {
         let seq = answer["seq"].as_i64().unwrap_or_default();
         flags.take.map_or(seq > flags.since, |take| seq == take)
@@ -155,7 +156,7 @@ fn print_answers(keeper: &Keeper, flags: &Flags) -> Result<(), Failure> {
             if let Some(row) = unreadable.iter().find(|row| row["seq"] == take) {
                 return all_read(std::slice::from_ref(row));
             }
-            let said = match store::replaced_by(keeper, take)? {
+            let said = match newer {
                 Some(newer) => match unreadable.iter().find(|row| row["seq"] == newer) {
                     Some(row) => format!(
                         "message {take} was replaced by {}",

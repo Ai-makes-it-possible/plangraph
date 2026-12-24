@@ -297,6 +297,33 @@ change is a `priority_set` event with `was` and `reason`. `digest` carries `prio
 items per level) and `level10_warning` when level 10 holds more open items than lanes closed in
 the last 7 days.
 
+## Snapshot cache timing
+
+The installed Keeper serves one canonical capture per committed head and
+retains up to 64 derived views and 64 MiB of view bodies for that head.
+Concurrent readers share a build. HTTP followers wait up to 12 seconds for the
+build in flight and receive 503 on expiry. No client repeats that 503, so the
+wait ends below the CLI's 15 second request timeout. See the
+[snapshot staleness contract](keeper-snapshot-staleness.md) for file
+publication, idle inputs and render age.
+
+Each configured HTTP snapshot request emits `snapshot_serve_timing`. Each
+file attempt emits `snapshot_file_timing`. Both include `outcome`, `view`,
+`cache`, `serve_ms`, `hold_ms`, `build_ms`, `encode_ms` and `bytes`.
+The new records contain fixed labels and numeric fields. Skipped work
+contributes zero. The existing writer and request timings still attribute
+capture, encoding, signing and file replacement when those steps run.
+An isolated snapshot reader that loses its database session returns 503
+and records the usual request failure line. On a file write it fails only
+that attempt and Keeper stays up. A failed background write is
+tried again by itself after a short wait. A failed write at startup waits for
+the next change of the plan; a Keeper without a snapshot debounce tries again
+on the next reaper pass.
+For the controller rollout retain at least 65 minutes and
+232 authenticated calls. Include misses, filtered calls, failures, timeouts
+and workstation fallbacks. Require all-request p95 below 2,000 ms and no
+snapshot-build lock hold of 10 seconds or longer.
+
 ## Decisions reads of a write request
 
 The native daemon reads the decisions document (`origin/main` of its repository) once per write
@@ -342,6 +369,7 @@ subprocess call and the total within the Rust policy. Rows with the same
 `fetch_pid` in one invocation can represent aliases of the same fetch.
 A failed fetch leaves that repository unavailable to the close pass. Items
 whose own or explicitly named repository failed retain the per-project refusal.
+
 The `deploy_snapshot_ms` counter measures repository deployment history and
 diff work. The `merge_refresh_release_snapshot` record reports the duration
 of the fleet receipt read and coverage indexing, including unavailable hosts.
@@ -427,6 +455,15 @@ inconclusive.
 The local review-evidence fixture uses the shared Rust PostgreSQL test setup.
 The temporary database stays available while the fixture verifies Keeper's
 review gate.
+
+## Spec gate on claims
+
+The native Keeper daemon asks, for each claim of an open lane, whether the
+item's spec packet is on the project's main. Set `repos.<project>.spec_gate` in
+the `--config` file of the daemon to `refuse` to refuse such a claim; the default
+`notice` records it. The daemon also serves `POST /v1/spec_gate` for a claim to
+write a spec and for the report. See
+[the spec gate](spec-tools.md#require-a-spec-on-main-before-a-claim).
 
 ## Read-only Keeper merge refresh
 
@@ -725,3 +762,31 @@ on exact replay. Retryable delivery failures remain pending for their item.
 The native service also accepts `--ready-file PATH` and writes the bound host
 and port after its authenticated routes are installed. Bind port zero to
 let the operating system allocate a fixture port without a handoff race.
+
+## Claim heartbeat
+
+`plangraph claim-heartbeat --once` renews the claims that the Keeper shows under the principal of
+`PG_URL` and `PG_TOKEN_FILE` in the projects of its allowlist, and only those with proof of life: a running or queued spawner run
+that is not stale and not a mirror of another host's run, or a writer session of this host with a
+live process, a live roster entry or a `working` job state from the last 45 minutes. An open pull
+request or a branch alone is no proof. A lapsed claim is never taken again.
+
+`PLANGRAPH_CLAIM_HEARTBEAT_CONFIG` names a TOML file whose `[projects]` table maps each Keeper
+project the profile renews to its forge `owner/repo`:
+
+```toml
+[projects]
+plangraph = "example/plangraph"
+```
+
+Without that file or with an empty table the command renews nothing and exits 1.
+
+The command prints one JSON report with the time, the principal and each held key, epoch and
+outcome: `renewed`, `inactive`, `unproven` (a source could not be read), `lapsed`, a Keeper refusal
+code, `unknown` (the renewal got no usable reply) or `unattempted`. Renewals go in groups of 200.
+The exit status is 1 when a source or a whole renewal call failed.
+
+`plangraph-claim-heartbeat@.timer` (one instance per profile) runs it every 45 minutes with
+`~/.config/plangraph/claim-heartbeat/PROFILE.env`, which sets `PG_URL`, `PG_TOKEN_FILE` and
+`PLANGRAPH_CLAIM_HEARTBEAT_CONFIG`. Writer sessions are read from the host the unit
+runs on. No instance is enabled by host sync.

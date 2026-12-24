@@ -1,0 +1,1 @@
+- `plangraph lane-cleanup --merged-branches` holds remote branches outside `lane/*` to a stricter rule: a merged pull request at their exact head and their work on main. It is a dry run unless `--apply` is given, and a real delete writes a restore row and pins the commit first. The daily unit does not pass the flag.

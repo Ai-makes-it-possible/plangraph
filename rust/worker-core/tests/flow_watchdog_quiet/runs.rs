@@ -45,7 +45,7 @@ fn malformed_runs_only_invalidate_their_known_parent() {
                 .find(|e| message(e).contains(&format!("session={parent:?} ")))
                 .unwrap();
             let reason = "unknown=runs run_record_index=3";
-            assert!(message(affected).ends_with(reason), "{found:?}");
+            assert!(unstamped(message(affected)).ends_with(reason), "{found:?}");
             assert!(found
                 .iter()
                 .any(|e| message(e).contains("quiet_age_seconds=1260 ")));

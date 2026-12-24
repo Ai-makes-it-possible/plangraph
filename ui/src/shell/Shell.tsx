@@ -1,6 +1,7 @@
 import { Activity, CircleHelp, FolderKanban, GitPullRequest } from "lucide-react"
 import { Fragment, type ReactNode } from "react"
 import { hrefOf, type Route } from "@/lib/route"
+import { ProjectMark } from "@/pages/ProjectMark"
 import { Stamp } from "./Stamp"
 
 export interface Crumb {
@@ -8,6 +9,8 @@ export interface Crumb {
   /** Shown small behind a plain title. */
   key?: string
   tooltip?: string
+  /** The project this part names, for its colour. */
+  project?: string
   /** The last part of the path has none. */
   route?: Route
 }
@@ -57,6 +60,11 @@ function PageLinks({ current, waiting, className, link }: LinksProps) {
 function CrumbText({ crumb }: { crumb: Crumb }) {
   return (
     <>
+      {crumb.project && (
+        <span className="mr-1.5 flex shrink-0">
+          <ProjectMark project={crumb.project} />
+        </span>
+      )}
       <span className="truncate">{crumb.label}</span>
       {crumb.key && <span className="ml-1.5 shrink-0 font-mono text-xs font-normal text-muted-foreground">{crumb.key}</span>}
     </>

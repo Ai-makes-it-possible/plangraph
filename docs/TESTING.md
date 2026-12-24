@@ -41,6 +41,9 @@ release target. The exposure test verifies that the Python jobs receive the stag
 `plangraph` and `pg-policy` paths. The B15 priority replay checks stable batch selection
 and compile admission against saved records.
 
+The gateway transport tests judge Windows launcher names by the CLI lookup's
+default `PATHEXT` suffixes, so they run on every platform.
+
 ### PostgreSQL selection
 
 Local affected checks and landing replay use the Rust `postgres-test-source`
@@ -381,6 +384,10 @@ answer one real failure.
 
 Check a new or changed test by running it alone three times and then once next to
 a CPU-bound process (`taskset`/`stress`), before the head leaves the writer.
+
+A spawner test that writes a seat policy by hand sets `routed_at` to the clock of
+the ports it admits with (the wall clock for `reserve_now`, the fake clock's value
+for injected ports); without it the seat is refused as stale.
 
 `rust/test_support/jail.rs` asks whether a bubblewrap jail starts on this host:
 where none does, a test that needs one prints why and ends, and in a job that sets
