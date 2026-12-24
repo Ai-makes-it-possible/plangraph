@@ -54,6 +54,8 @@
         "ui/src/index.css",
         "ui/tests/profile.spec.ts",
         "ui/tests/support/owner.ts",
+        "ui/src/data/useData.ts",
+        "capabilities.d/WEB-LOGIN-AND-USER-PROFILES.toml",
         "changelog.d/WEB-LOGIN-AND-USER-PROFILES.md"
       ],
       "exports": [

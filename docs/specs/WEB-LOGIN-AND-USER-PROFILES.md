@@ -2,9 +2,9 @@
 
 - plan_source. keeper item plangraph:WEB-LOGIN-AND-USER-PROFILES. Source digest SHA-256 0cab3b5f8f7ed6be7598f6efeabddc0f5d2ceecc8daab89b4009eafd866b1828 (of the item's block in the writer brief).
 - base commit. 91f6ece84f1b16457aff367514f3404ef5641f70
-- card SHA-256. b71a36dbc86cd51fe064b7de29f97e29438e5dbc7c3494efeeb3d31374d5f51a
-- tree SHA-256. 4e0f34c80f76bc28133d22665e2e83974e85d2dd786fc23e2af4efc1a3628117
-- evidence_after_deploy. The owner presses "Change user", signs in as a second user, returns to the page, saves a profile there; then `plangraph owner profiles` lists both login names with their times.
+- card SHA-256. 968a61197c888def3b665134e204b4f079ae7039ec8388ff9eb50be9ea6d6bd3
+- tree SHA-256. 5952e9d9465f03b538fb55046254dc45e93304720ac81a6ae8db1747f877208c
+- evidence_after_deploy. The owner presses "Change user", continues as a second user, returns to the page and saves a profile there; then `plangraph owner profiles` lists both users with their times. All of it runs through the real front proxy, after that proxy was told to forward `POST /next/api/profile` (`deploy/keeper-proxy/README.md`), and the second user reads only the given projects there.
 
 ## Dispatch prerequisites
 
@@ -21,12 +21,13 @@ At the base: the login stands before the page and the owner service reads its na
 Decided:
 
 1. **Users file** `web-users.toml`, table `[users.<login>]` with `projects = [..]`. A login is `[a-z0-9._-]{1,64}` and does not start with a dot. The owner is `owner_login` of `owner-web.toml`, needs no entry and sees all. The owner service reads the file named by its new key `users_file`, the renderer the one named by `PLANGRAPH_WEB_USERS`. Every other login has the role `none`.
-2. **Published data.** For every listed user the release holds `users/<login>/plan.json` and `groups.json`. `plan.json` keeps `generated`, `head_seq` and the items of the given projects, each with these fields only: key, project, id, title, description, state, track, priority, depends_on (keys of given projects only), done_criteria, kind, waits_on_operator, created_at, updated_at, done_at. Nothing about agents, hosts, pull requests, knowledge, answers or claims is written for a reader. `groups.json` keeps only the given projects. A users file that cannot be read gives no reader folder and one alert; the owner's files are published as before.
-3. **Web server.** Data files are served by the viewer's login: the owner gets the release root, any other well-formed login `users/<login>/`, anything else a folder that does not exist. This is a `map` in a new `plan-page-map.conf.example` for the `http` block, so it works with basic auth and with a sign-in service; a data location of the example then reads from `current$plan_view/`. The old single-file page is served to the owner only. A `Remote-User` header of the browser has no effect.
+2. **Published data.** For every listed user the release holds `users/<login>/plan.json` and `groups.json`. `plan.json` keeps `generated`, `head_seq` and the items of the given projects, each with these fields only: key, project, id, title, description, state, track, priority, depends_on (keys of given projects only), done_criteria, kind, waits_on_operator, created_at, updated_at, done_at, and `choices` (options with id, label, consequence; default; deadline; multiple; `blocks` and `refs` limited to the given projects). That is all the Questions page needs to show an asked question read-only; no answer is included. Nothing about agents, hosts, pull requests, knowledge, answers or claims is written for a reader. `groups.json` keeps only the given projects. A users file that cannot be read gives no reader folder and one alert; the owner's files are published as before.
+3. **Web server.** `/`, `/index.html` and every data file are served from the viewer's folder; only `assets/` is shared. The owner gets the release root, any other well-formed login `users/<login>/`, anything else a folder that does not exist. This is a `map` in a new `plan-page-map.conf.example` for the `http` block; a location of the example then reads from `current$plan_view/`. The publisher copies the new interface's `index.html` into each reader folder, never the old page: with `PLANGRAPH_WEB_MAIN=old`, where the old page with its whole snapshot is `current/index.html` (`web.rs`), a reader folder gets no index, and the `@old` fallback is the owner's only. The login is the server's own: `$remote_user` with basic auth, the sign-in service's reply with `auth_request`; either replaces a `Remote-User` of the browser.
 4. **Service.** `GET state` adds `login`, `role` (`owner`, `reader`, `none`), `projects`, `profile` and `logout_url`. A reader still gets no answers, no order and no names of the owner. `POST profile` `{request_id, replaces, name, language, colours, order}` saves the profile of the login in the header, never of a login in the body, for the owner and readers; a role `none` gets 403. Rows are stored like orders (`trace_id` `owner-profile`, `key` = login). `name` is at most 80 characters, `language` `en` or `de`, `colours` `system`, `light` or `dark`, `order` a list of the user's projects (empty for the owner, whose project order is the saved order that exists).
 5. **Change user** opens `logout_url` (new optional key of `owner-web.toml`) with `rd=<this page>`. Without the key the button is not shown.
 6. The service gets `plangraph owner profiles [--json]`, a read command.
 7. A reader's page shows Projects and read-only Questions; Now and Pull requests are not offered. No password, session or cookie of our own.
+8. **One viewer per open page.** The page reads the state before the data files, and when a later state read names another login it reloads, so nothing loaded for one viewer stays on screen for another (`ui/src/data/useData.ts` loads once per page load today).
 
 ## Open points
 
@@ -57,9 +58,9 @@ The owner service owns the profile rows; it keeps no state of its own. The rende
 - X4. E1, changed. cargo target plangraph-cli::owner_web::profiles::a_reader_gets_only_its_projects_and_nothing_of_the_owner. Asserts B3's state of a reader.
 - X5. E3, changed. cargo target plangraph-cli::live_page::reader_view::tests::a_reader_folder_holds_only_the_given_projects. Asserts B4's items, fields and dependencies with invented names.
 - X6. E3, changed. cargo target plangraph-cli::live_page::reader_view::tests::a_broken_users_file_gives_no_folder_and_one_alert. Asserts B4's failure rule.
-- X7. E4, changed. cargo target plangraph-cli::live_page::publish::tests::deploy_nginx::each_viewer_reads_only_their_own_data. Asserts B5's owner, reader, unknown user and forged header against a real nginx.
+- X7. E4, changed. cargo target plangraph-cli::live_page::publish::tests::deploy_nginx::each_viewer_reads_only_their_own_data. Asserts B5's owner, reader, unknown user, forged header and another reader's path against a real nginx, in both page modes.
 
-Page tests, each failing today: `ui/tests/profile.spec.ts` "names the user and offers the change", "saves and applies a profile", "a reader sees only the given projects and cannot answer"; the state reply file `tests/owner_web/replies.json` is updated with the service.
+Page tests, each failing today: `ui/tests/profile.spec.ts` "names the user and offers the change", "saves and applies a profile", "a reader sees only the given projects, an asked question with its options, and cannot answer", "an open tab that changes from the owner to a reader drops the owner's data"; the state reply file `tests/owner_web/replies.json` is updated with the service.
 
 ## Non-goals
 
@@ -73,6 +74,6 @@ No password store, no user management on the page, no role between owner and rea
 | B2 | E2 | A profile is stored by login name and comes back. | X2 |
 | B3 | E1 E2 | A user without rights gets no data and writes nothing; a reader gets only the given projects. | X3 X4 |
 | B4 | E3 | A reader folder holds only the given projects. | X5 X6 |
-| B5 | E4 | The web server gives each viewer only their own data. | X7 |
+| B5 | E4 | The web server gives each viewer only their own page and data, old page included. | X7 |
 
 The card's `check_cmd` passes. Live: `evidence_after_deploy`.

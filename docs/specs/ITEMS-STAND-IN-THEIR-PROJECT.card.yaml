@@ -26,11 +26,13 @@
         "rust/plangraph-cli/src/main.rs",
         "skills/keeper-item/SKILL.md",
         "docs/KEEPER.md",
+        "capabilities.d/ITEMS-STAND-IN-THEIR-PROJECT.toml",
         "changelog.d/ITEMS-STAND-IN-THEIR-PROJECT.md"
       ],
       "exports": [
         "plangraph projects strays",
-        "Keeper refusal wrong_project"
+        "Keeper refusal wrong_project",
+        "Keeper refusal terms_unavailable"
       ],
       "forbid_paths": [
         "src/",
@@ -40,7 +42,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- create_gate strays",
+      "check_cmd": "log=$(mktemp) && { cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- create_gate strays --nocapture >\"$log\" 2>&1 || { cat \"$log\"; false; }; } && ! grep -q \"SKIP keeper fixture\" \"$log\"",
       "heldout_check": null,
       "window_class": "256k",
       "risk_tags": [

@@ -1,11 +1,12 @@
 path	disposition	required	row IDs	label
 rust/plangraph-cli/src/strays.rs	write	yes	E1 E2 X1 X2 X3	the rule and the list (new)
 docs-map.d/5e504d295dc628357c081be976f22c8a438a41cde511e9dec1c9f87e6e480eb4.map	write	yes	E1 E2 X1 X2 X3	docs-map entry of plangraph-cli/src/strays.rs (new)
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python/create_gate.rs	write	yes	E1 X1	second rule of the hook (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/create_gate.rs	write	yes	E1 X1 X4	second rule of the hook (changed)
 rust/plangraph-cli/src/lib.rs	write	yes	E2 X2	module line (changed)
 rust/plangraph-cli/src/main.rs	write	yes	E2 X3	projects strays dispatch and usage (changed)
 skills/keeper-item/SKILL.md	write	yes	E1 X1	how to answer the refusal (changed)
 docs/KEEPER.md	write	yes	E1 X1	refusal and terms file (changed)
+capabilities.d/ITEMS-STAND-IN-THEIR-PROJECT.toml	write	yes	E2	capability declarations (new)
 changelog.d/ITEMS-STAND-IN-THEIR-PROJECT.md	write	yes	E1	entry line (new)
 rust/plangraph-cli/src/lib.rs	read	yes	E1	read
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	read	yes	E1	read

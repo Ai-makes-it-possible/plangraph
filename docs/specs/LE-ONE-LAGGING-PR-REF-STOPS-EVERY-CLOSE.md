@@ -2,8 +2,8 @@
 
 - plan_source. keeper item plangraph:LE-ONE-LAGGING-PR-REF-STOPS-EVERY-CLOSE. Source digest SHA-256 38b14eab7033a8e3d6f3736ae755508388f3d9df2f95db9706aaeb8fa5a453f5 (of the item's block in the writer brief).
 - base commit. 91f6ece84f1b16457aff367514f3404ef5641f70
-- card SHA-256. 5b8e5f4fb8dcbe5ae0c14d9043eb77fe5674a89ffddb213272b783a37eafa7b3
-- tree SHA-256. f827a6e643ac784143a8b829d96353794a6b5b3eb8bbdc43c81b355a214adc0e
+- card SHA-256. 7022e4ce4cbaff6beaaf668f414ef61c6664ba8383c777c77c1c672bf2b5ecc3
+- tree SHA-256. 457b0ae60c038bfeeccfcc754bb8230c3bbdef56151926349f6b4855863cdc69
 - evidence_after_deploy. `plangraph merge-close --dry-run` lists no `merge_index_stale` refusal for an item whose commits lie outside a repository with a lagging pull ref; without such a ref at deploy time, the recorded fixture of X1 and X2 is the proof.
 
 ## Dispatch prerequisites
@@ -20,11 +20,13 @@ At the base: `context_sources.py::work_index` drops the whole list and marks the
 
 Decided:
 
-1. **A head in the log counts as read.** The condition that demands the equal pull ref is deleted (a Python deletion only).
-2. **A head that is nowhere** still drops the list. The reason names each such pull request with both commits, at most three: `PR head commit unavailable: #191 branch head <sha>, pull ref <sha or none>`. The new Rust command `keeper-policy pr-head-refusal` writes it; exactly one Python line calls it, the way `store_close.py` calls `close-scan-projects`, and every other Python change is a deletion.
-3. **The list failure is not an index failure.** In `scan.rs`, when `origin_stale` is false and the only problem is the pull request list (head unavailable, fetch of pull heads failed, list unavailable), the index is published with its commits and the reason is kept as `prs_unread` of that repository. It is still reported in `scan_errors`.
-4. **The refusal lies with the evidence.** `python/delivery.rs::delivery_proofs` refuses an item with `evidence_unverified: <project>: <reason>` when a repository with `prs_unread` is the item's own project or named `Merge-Repo`, or holds any commit, merged or on a branch, with the item's trailer. Other items close as usual.
+1. **A head in the log counts as read** (Python deletions only): the condition that demands the equal pull ref goes, and the fetch-failure branch keeps the list it got (`prs = None` goes there). A branch head that is in the log then counts, whether its pull ref lags or could not be fetched.
+2. **A head that is nowhere** still drops the list. In `scan.rs`, when `origin_stale` is false and the list is unverified, the index is published with its commits plus `prs_unread`, made by the new Rust module `pr_heads.rs`; it is reported in `scan_errors`.
+3. **`prs_unread` is the proof of what is unrelated.** `pr_heads.rs` reads the open pull requests again and, for each head that is not in the log, its commit list from the forge (`gh api repos/OWNER/REPO/pulls/N/commits --paginate`). It keeps the keys of their `Plan-Item` and `Plan-Item-Part` trailers and `complete`, which is false when a read fails, runs out of the scan's time, or a list holds 250 commits or more. The reason names at most three pull requests: `PR head commit unavailable: #191 branch head <sha>, pull ref <sha or none>`.
+4. **The guard stands before the paths part.** A Rust hook refuses with `evidence_unverified: <project>: <reason>` in `_auto_close_one`, in `_note_merged_parts` (the path without a full landing) and in `delivery_proofs`, when the item's scan reaches a repository with `prs_unread` and one of these holds: it is the item's project or named `Merge-Repo`; any commit of its log, on any ref, carries the item's `Plan-Item` or `Plan-Item-Part` (read from the index's `_log`, not from `trailed`, which has no parts); an unread head carries it; or `complete` is false. Other items close as usual.
 5. A repository whose origin cannot be fetched is treated as today.
+
+"A list that cannot be read" in the item is the list the program drops. When the forge gives no list at all, `complete` is false: nothing then proves an item unrelated, because an unread head could hold its only trailer.
 
 ## State and ownership
 
@@ -33,23 +35,22 @@ The Keeper's merge scan owns the index of one generation; `prs_unread` lives and
 ## Call paths
 
 - E1. The daemon's merge scan reads a repository (`work_index`, `scan.rs`).
-- E2. The automatic close judges one item (`delivery_proofs`).
-- E3. `plangraph keeper-policy pr-head-refusal`.
+- E2. The automatic close judges one item.
 
 ## Reuse
 
-The trailer map `trailed` of the index, `delivery.rs::refused`, the test Keeper and fake forge of `scope/tests`.
+The commit records of the index, `delivery.rs::refused`, the test Keeper and fake forge of `scope/tests`.
 
 ## Tests
 
-- X1. E1, changed. cargo target plangraph-cli::keeper_policy::refresh_preview::scope::tests::lagging_ref::a_head_present_through_its_branch_counts_as_read. Asserts B1's close in the repository with the lagging ref.
+- X1. E1, changed. cargo target plangraph-cli::keeper_policy::refresh_preview::scope::tests::lagging_ref::a_head_present_through_its_branch_counts_as_read. Asserts B1's close with a lagging ref and with a failed pull-ref fetch.
 - X2. E2, changed. cargo target plangraph-cli::keeper_policy::refresh_preview::scope::tests::lagging_ref::the_item_of_the_other_project_closes. Asserts B2's production path with two projects and an unavailable head in one.
-- X3. E2, changed. cargo target plangraph-cli::keeper_policy::refresh_preview::scope::tests::lagging_ref::an_item_with_evidence_in_the_unread_repository_is_refused. Asserts B3's home, hinted and branch-commit cases and the named commits.
-- X4. E3, changed. cargo target plangraph-cli::keeper_policy::pr_heads::tests::the_reason_names_the_pull_request_and_both_commits. Asserts B3's text, the missing ref and the limit of three.
+- X3. E2, changed. cargo target plangraph-cli::keeper_policy::refresh_preview::scope::tests::lagging_ref::an_item_with_evidence_in_the_unread_repository_is_refused. Asserts B3's home, hinted, branch-commit and part-only cases (no close and no merged-part note), a missing head that holds the only link, and a failed forge read.
+- X4. E1, changed. cargo target plangraph-cli::keeper_policy::pr_heads::tests::the_reason_names_the_pull_request_and_both_commits. Asserts B3's text, the missing ref, the limit of three and `complete` at 250 commits.
 
 ## Non-goals
 
-No change to the forge, no retry loop, no new Python behaviour, no change to the handling of an unreachable origin.
+No change to the forge, no retry loop, no new command, no new Python behaviour, no change to the handling of an unreachable origin.
 
 ## Acceptance
 
@@ -57,6 +58,6 @@ No change to the forge, no retry loop, no new Python behaviour, no change to the
 | --- | --- | --- | --- |
 | B1 | E1 | A lagging pull ref with the head on its branch changes nothing. | X1 |
 | B2 | E2 | An unread repository does not stop items without evidence in it. | X2 |
-| B3 | E2 E3 | An item with evidence there is refused, with the pull request and both commits. | X3 X4 |
+| B3 | E1 E2 | An item with evidence there is refused, with the pull request and both commits. | X3 X4 |
 
 The card's `check_cmd` passes. Live: `evidence_after_deploy`.

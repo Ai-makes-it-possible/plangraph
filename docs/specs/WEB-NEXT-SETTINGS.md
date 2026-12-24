@@ -2,8 +2,8 @@
 
 - plan_source. keeper item plangraph:WEB-NEXT-SETTINGS. Source digest SHA-256 240604ddfedc8a4d555e2dab1c57674af90196b38d486c36ae2e288821eda3c7 (of the item's block in the writer brief).
 - base commit. 91f6ece84f1b16457aff367514f3404ef5641f70
-- card SHA-256. 5c2df09e0cd989a96e1e5317c2033edd4f495fa5573f7fbdf5b0ef530ee15069
-- tree SHA-256. e4233229cd7a43294e2241629fba5bfabce6c1d9861eeec498bcaaa5e509a57d
+- card SHA-256. 130382c4fe144d78ca6a80008f69d82c1e0285604f1a9a87cfcec20bf30d97e5
+- tree SHA-256. 831ea8275061ebbd7b8c878c4e64b39c9f3779fe2e627c8a2f120dfd1e7f84b4
 - evidence_after_deploy. Five settings picked at random on the three writer computers show on the page the value that the running service reports.
 
 ## Dispatch prerequisites
@@ -20,12 +20,18 @@ At the base: the React page below `ui/` (`ui/src/App.tsx`, `ui/src/shell/Shell.t
 
 Decided:
 
-1. **One index**, `configuration/settings_index.toml`: per setting `id`, `name` (words), `group`, `file`, `key`, `default` (may be empty), `scope` (`hosts`, `projects`), `hidden` (true for a secret or private path) and `report` (`service:<name>`, `unit:<unit>:<property>` or `none`). The listed files are the four above; a host profile and the site file are read from the computer they are on, with the example as their schema.
-2. **What a running service reports.** A service writes `~/.local/state/plangraph/effective/<service>.json` = `{service, at, values: {id: value}}` when it loads its settings. This item adds two writers: the feeder tick (after `feeder/runtime.rs::load_policy`) and the oversight runner (check periods, `runner.rs::run_checks`). `unit:` values come from `systemctl --user show`, which is the running manager's answer. Every other setting says `none` and shows `unknown`.
+1. **One index**, `configuration/settings_index.toml`: per setting `id`, `name` (words), `group`, `file`, `key`, `default` (may be empty), `scope` (`hosts`, `projects`), `hidden` (true for a secret or private path) and `report` (`service:<name>`, `unit:<unit>:<property>` or `none`). The listed files are the four above and `rust/plangraph-cli/src/oversight/checks.toml` (check periods). Each value is resolved by the function its reader uses, highest first:
+   - feeder policy: the file the unit gives as `--policy`, else `deploy/feeder/policy.toml`;
+   - Rust build: environment, `~/.config/plangraph/rust-build.env`, `configuration/rust_build.toml` (`RustBuild::resolve`);
+   - host profile: `configuration/hosts/<host>.toml` of the checkout (`HostProfile::path_in`);
+   - site: environment, then the file `PLANGRAPH_SITE_ENV` names, else `~/.config/plangraph/site.env`; the example is only the schema;
+   - check periods: built into the program from `checks.toml`.
+2. **What a running service reports.** A service writes `~/.local/state/plangraph/effective/<service>.json` = `{service, at, values: {id: value}}` once it has accepted and is using its settings. Two writers: the feeder service tick, in `feeder/runtime/reads.rs::decision` after the policy passed its checks and the host was not excluded (no dry or manual run writes), and the oversight runner (`runner.rs::run_checks`). A rejected policy or an excluded host writes nothing, so the old report ages. `unit:` values come from `systemctl --user show`. Every other setting says `none` and shows `unknown`.
 3. **In force**: `yes` when the reported value equals the file's value, `no` when it differs, `unknown` when there is no report or the report is older than 15 minutes; then the page shows the age of the last one. It is never derived from the file or a timestamp of the file.
 4. **Commands.** `plangraph settings report --json` prints this computer's file values and reports. `plangraph settings publish --out FILE` runs it here and on every registered computer through `oversight/collect.rs::remote_command` (10 s each; a failure means `unknown`), and writes `settings.json`. The renderer runs it like `agents-view --publish`; a failure leaves the file out and names a fault.
 5. **Nothing secret.** A `hidden` setting has the value `hidden`, and `source` then names only the repository file. Every other string passes the secret redactor and the private-word list that the agents view uses before it is written. Paths are repository-relative; a path of a computer's own file is its file name only.
 6. **The page** groups by `group`, has a search over name, id and value, marks `no` rows and shows `source file:line`. Read only; changing is WEB-NEXT-SETTINGS-EDIT.
+7. **Who sees it.** Menu entry and `#/settings` show only when `settings.json` loads for the viewer. The reader folders of WEB-LOGIN-AND-USER-PROFILES do not hold it, so the web server refuses a reader and the route says `Not available`. WEB-NEXT-CONNECTED-APPS checks the file under `publisher-data` as optional.
 
 ## State and ownership
 
@@ -44,14 +50,15 @@ Each service owns its report file (atomic write; a failed write is logged and ne
 
 ## Tests
 
-- X1. E1, changed. cargo target plangraph-cli::settings_view::every_key_of_a_listed_file_is_in_the_index. Asserts B1's coverage of the four files, naming the missing key.
+- X1. E1, changed. cargo target plangraph-cli::settings_view::every_key_of_a_listed_file_is_in_the_index. Asserts B1's coverage of the five listed files, naming the missing key.
 - X2. E1, changed. cargo target plangraph-cli::settings_view::a_service_with_another_value_is_marked. Asserts B2's `no` against a fixture report.
-- X3. E1, changed. cargo target plangraph-cli::settings_view::a_silent_service_is_unknown_with_the_age. Asserts B2's `unknown` and age.
+- X3. E1, changed. cargo target plangraph-cli::settings_view::a_silent_service_is_unknown_with_the_age. Asserts B2's `unknown` and age, also for a computer that cannot be reached.
 - X4. E1, changed. cargo target plangraph-cli::settings_view::no_secret_value_and_no_private_path_is_published. Asserts B1's hidden rows with invented values.
-- X5. E2, changed. cargo target plangraph-cli::settings_view::the_feeder_tick_reports_what_it_loaded. Asserts B2's report file.
+- X5. E2, changed. cargo target plangraph-cli::settings_view::the_feeder_tick_reports_what_it_loaded. Asserts B2's report file, and none after a rejected policy or on an excluded host.
 - X6. E3, changed. cargo target plangraph-cli::live_page::web::tests::a_release_holds_settings_json. Asserts B3's file in the release.
+- X7. E1, changed. cargo target plangraph-cli::settings_view::the_report_follows_each_source_order. Asserts B1's winner and source file when `settings report` runs with a value at each level.
 
-The page, each failing today: `ui/src/data/settings.test.ts` reads the file and refuses a broken one; `ui/tests/settings.spec.ts` "groups, search, marks and a 390x844 screen".
+The page, each failing today: `ui/src/data/settings.test.ts` reads the file and refuses a broken one; `ui/tests/settings.spec.ts` "groups, search, marks and a 390x844 screen" and "no file, no menu entry".
 
 ## Non-goals
 
@@ -61,7 +68,7 @@ No editing, no change to the old settings host `pg-spawnd settings-web`, no new 
 
 | Row | Entry | Observable result | Evidence |
 | --- | --- | --- | --- |
-| B1 | E1 | Every key of the listed files is in the published file or shown as hidden. | X1 X4 |
+| B1 | E1 | Every key of the listed files is in the published file or shown as hidden. | X1 X4 X7 |
 | B2 | E1 E2 | A differing service is marked and a silent one is unknown with its age. | X2 X3 X5 |
 | B3 | E3 | The release holds `settings.json`. | X6 |
 | B4 | E4 | The page shows, groups and searches the settings at 390x844. | judged E4: the check format takes no TypeScript test / the named page tests pass / `npm --prefix ui run check` |

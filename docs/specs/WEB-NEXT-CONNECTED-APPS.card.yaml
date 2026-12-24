@@ -28,6 +28,11 @@
         "rust/plangraph-cli/src/ci_select/rust-inputs.txt",
         "ui/tests/connected.spec.ts",
         "deploy/README.md",
+        "ui/src/data/owner.ts",
+        "ui/src/data/useOwner.ts",
+        "ui/src/pages/AnswerForm.tsx",
+        "ui/src/pages/QuestionsPage.tsx",
+        "capabilities.d/WEB-NEXT-CONNECTED-APPS.toml",
         "changelog.d/WEB-NEXT-CONNECTED-APPS.md"
       ],
       "exports": [

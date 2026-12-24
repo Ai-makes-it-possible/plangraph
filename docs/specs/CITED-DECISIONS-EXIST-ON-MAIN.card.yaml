@@ -32,13 +32,17 @@
         "rust/plangraph-cli/src/oversight/checks.toml",
         "skills/attended-implementer/references/operating-model.md",
         "docs/ci-gate.md",
+        "rust/plangraph-cli/src/fast_check_lane_gate.rs",
+        "rust/worker-core/src/writer_changelog.rs",
+        "capabilities.d/CITED-DECISIONS-EXIST-ON-MAIN.toml",
         "changelog.d/CITED-DECISIONS-EXIST-ON-MAIN.md"
       ],
       "exports": [
         "plangraph decisions cited",
         "plangraph decisions log-check",
         "plangraph land-train arm",
-        "check decisions.pr-stuck"
+        "check decisions.pr-stuck",
+        "fast-checks --require-merge-candidate checks cited rows"
       ],
       "forbid_paths": [
         "src/",
@@ -48,7 +52,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- decisions land::arm oversight",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- decisions land::arm oversight fast_checks::lane_gate",
       "heldout_check": null,
       "window_class": "256k",
       "risk_tags": [

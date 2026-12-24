@@ -29,6 +29,7 @@
         "rust/pg-spawnd/src/lane_guard.rs",
         "rust/pg-spawnd/src/lane_guard_tests.rs",
         "docs/writer-feeder.md",
+        "capabilities.d/BATCH-SIZE-EXCEPTION-FOR-OWNER-NAMED-INCIDENTS.toml",
         "changelog.d/BATCH-SIZE-EXCEPTION-FOR-OWNER-NAMED-INCIDENTS.md"
       ],
       "exports": [

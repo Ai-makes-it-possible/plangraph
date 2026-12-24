@@ -8,6 +8,11 @@ rust/plangraph-cli/src/live_page.rs	write	yes	E1 X3	dispatch and usage (changed)
 rust/plangraph-cli/src/ci_select/rust-inputs.txt	write	yes	E2 X2	test inputs (changed)
 ui/tests/connected.spec.ts	write	yes	E4	page tests (new)
 deploy/README.md	write	yes	E1	the command (changed)
+ui/src/data/owner.ts	write	yes	E4	ended sign-in (changed)
+ui/src/data/useOwner.ts	write	yes	E4	ended sign-in (changed)
+ui/src/pages/AnswerForm.tsx	write	yes	E4	keeps the words (changed)
+ui/src/pages/QuestionsPage.tsx	write	yes	E4	signed-out line (changed)
+capabilities.d/WEB-NEXT-CONNECTED-APPS.toml	write	yes	E1	capability declarations (new)
 changelog.d/WEB-NEXT-CONNECTED-APPS.md	write	yes	E1	entry line (new)
 rust/plangraph-cli/src/live_page.rs	read	yes	E1	read
 rust/plangraph-cli/src/live_page/web.rs	read	yes	E1	read

@@ -36,21 +36,22 @@
         "rust/plangraph-cli/src/ci_select/rust-inputs.txt",
         "ui/tests/support/placement.json",
         "ui/src/model/place.test.ts",
-        "ui/src/model/tree.ts",
-        "ui/src/model/counts.ts",
-        "ui/src/graph/nodes.tsx",
-        "ui/src/graph/PhasePanel.tsx",
-        "ui/src/pages/ProjectPage.tsx",
-        "ui/tests/sorted.spec.ts",
-        "ui/README.md",
         "docs/KEEPER.md",
+        "rust/plangraph-cli/src/slices_tests.rs",
+        "rust/plangraph-cli/src/land/docs_audit.rs",
+        "rust/plangraph-cli/src/land/docs_audit_tests.rs",
+        "rust/plangraph-cli/src/ci_watch/keeper.rs",
+        "rust/plangraph-cli/src/ci_watch/keeper/tests.rs",
+        "capabilities.d/ITEMS-STAND-IN-LOGICAL-GROUPS.toml",
         "changelog.d/ITEMS-STAND-IN-LOGICAL-GROUPS.md"
       ],
       "exports": [
         "plangraph phases sort",
         "plangraph phases count",
         "Keeper refusal phase_unknown",
-        "check items.unsorted"
+        "check items.unsorted",
+        "track UPKEEP",
+        "Keeper refusal placement_unavailable"
       ],
       "forbid_paths": [
         "src/",
@@ -60,7 +61,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- create_gate phases slices oversight && npm --prefix ui ci --ignore-scripts && npm --prefix ui run check",
+      "check_cmd": "log=$(mktemp) && { cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- create_gate phases slices oversight docs_audit ci_watch --nocapture >\"$log\" 2>&1 || { cat \"$log\"; false; }; } && ! grep -q \"SKIP keeper fixture\" \"$log\" && npm --prefix ui ci --ignore-scripts && npm --prefix ui run check",
       "heldout_check": null,
       "window_class": "1m",
       "risk_tags": [

@@ -45,10 +45,12 @@
         "skills/keeper-item/references/question-form.md",
         "skills/keeper-item/SKILL.md",
         "docs/owner-web.md",
+        "rust/plangraph-cli/src/owner_web/requests.rs",
+        "rust/plangraph-cli/src/owner_web/mod.rs",
         "changelog.d/WEB-QUESTIONS-MORE-OPTIONS.md"
       ],
       "exports": [
-        "option ids x-later and x-more"
+        "answer body fields reply and until"
       ],
       "forbid_paths": [
         "src/",

@@ -27,6 +27,7 @@
         "rust/plangraph-cli/src/owner_web/requests.rs",
         "rust/plangraph-cli/src/owner_web/store.rs",
         "rust/plangraph-cli/src/owner_web/deliver.rs",
+        "rust/plangraph-cli/src/pass.rs",
         "rust/plangraph-cli/src/owner_web/mod.rs",
         "rust/plangraph-cli/tests/owner_web.rs",
         "rust/plangraph-cli/tests/owner_web/instructions.rs",
@@ -43,6 +44,8 @@
         "ui/src/data/owner.ts",
         "ui/tests/dictation.spec.ts",
         "ui/tests/support/owner.ts",
+        "ui/src/App.tsx",
+        "capabilities.d/PLAN-PAGE-TAKES-DICTATION-FOR-THE-ORCHESTRATOR.toml",
         "changelog.d/PLAN-PAGE-TAKES-DICTATION-FOR-THE-ORCHESTRATOR.md"
       ],
       "exports": [

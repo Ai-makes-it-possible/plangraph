@@ -19,6 +19,7 @@ ui/tests/lists.spec.ts	write	yes	E4	page test (new)
 ui/tests/support/owner.ts	write	yes	E4	stub with a list (changed)
 docs/KEEPER.md	write	yes	E1 E3	verbs and causes (changed)
 docs/owner-web.md	write	yes	E2	state, hash and release order (changed)
+capabilities.d/LIFT-GATE-VERB-CORE.toml	write	yes	E1 E3	capability declarations (new)
 changelog.d/LIFT-GATE-VERB-CORE.md	write	yes	E1	entry line (new)
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/review_return.rs	read	yes	E1	read
 rust/plangraph-cli/src/owner_web/store.rs	read	yes	E1	read

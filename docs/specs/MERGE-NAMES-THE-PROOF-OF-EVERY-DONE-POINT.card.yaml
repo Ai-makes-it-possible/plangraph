@@ -22,13 +22,10 @@
       ],
       "write_set": [
         "rust/worker-core/src/done_proofs.rs",
-        "docs-map.d/99881b551c9649f470f786105826bee4924746270ef9b2e4e536afb656a28ece.map",
         "rust/worker-core/src/lib.rs",
         "rust/pg-policy/src/done_proofs.rs",
-        "docs-map.d/2e2833ac0ef4d3dcdb0b1ee4aa511deb3baeb4e3e3682905bc47a0ae7617a11a.map",
         "rust/pg-policy/src/main.rs",
         "rust/pg-policy/tests/done_proofs.rs",
-        "docs-map.d/15e3a8bcfed1ee3bfe0d158814180ffd6e8562da862e8eb54a4c4829c707720c.map",
         "rust/plangraph-cli/src/review.rs",
         "rust/plangraph-cli/tests/review_cmd.rs",
         "rust/plangraph-cli/tests/review_part.rs",
@@ -36,7 +33,6 @@
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/part_note.rs",
-        "docs-map.d/e7a5052015b4ae5d5acf9c955e46c5a59e080cb68024550bab801c2a9fc754d0.map",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/review_return.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/classify.rs",
@@ -54,6 +50,7 @@
         "skills/batch-writer/SKILL.md",
         "skills/implement/SKILL.md",
         "capabilities.d/MERGE-NAMES-THE-PROOF-OF-EVERY-DONE-POINT.toml",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/observations.rs",
         "changelog.d/MERGE-NAMES-THE-PROOF-OF-EVERY-DONE-POINT.md"
       ],
       "exports": [

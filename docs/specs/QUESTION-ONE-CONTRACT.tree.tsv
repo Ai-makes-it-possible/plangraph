@@ -11,6 +11,7 @@ rust/worker/src/workflow_question.rs	write	yes	E3 X8	pending answers of an attem
 rust/worker/src/workflow_state.rs	write	yes	E3 X7	one consumption per answer (changed)
 rust/worker/src/workflow_regression_2.rs	write	yes	E3 X6 X7 X8	workflow tests (changed)
 docs/contract/keeper-contract-v1-inbox.md	write	yes	E1 X1	the verbs (changed)
+capabilities.d/QUESTION-ONE-CONTRACT.toml	write	yes	E1	capability declarations (new)
 changelog.d/QUESTION-ONE-CONTRACT.md	write	yes	E1	entry line (new)
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/review_return.rs	read	yes	E1	read
 rust/plangraph-cli/src/keeper_commit_map/storage.rs	read	yes	E1	read

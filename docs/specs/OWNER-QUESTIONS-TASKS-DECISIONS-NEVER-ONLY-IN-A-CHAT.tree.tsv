@@ -27,6 +27,9 @@ skills/keeper-item/SKILL.md	write	yes	E1	rule and form pointer (changed)
 skills/keeper-item/references/question-form.md	write	yes	E1 X2	the form (new)
 skills/fleet-handoff/SKILL.md	write	yes	E3	rule and keys in open entries (changed)
 docs/owner-web.md	write	yes	E1	two commands (changed)
+.claude/settings.json	write	yes	E2 X6	Stop registration (changed)
+rust/plangraph-cli/src/oversight/checks/sessions.rs	write	yes	E4	session record paths (changed)
+capabilities.d/OWNER-QUESTIONS-TASKS-DECISIONS-NEVER-ONLY-IN-A-CHAT.toml	write	yes	E1 E2 E4	capability declarations (new)
 changelog.d/OWNER-QUESTIONS-TASKS-DECISIONS-NEVER-ONLY-IN-A-CHAT.md	write	yes	E1	entry line (new)
 rust/plangraph-cli/src/handoff_form.rs	read	yes	E1	read
 rust/plangraph-cli/src/owner_web/store.rs	read	yes	E1	read

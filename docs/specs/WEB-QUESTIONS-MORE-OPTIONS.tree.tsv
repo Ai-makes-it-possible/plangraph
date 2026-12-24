@@ -18,6 +18,8 @@ rust/plangraph-cli/tests/owner_ask.rs	write	yes	E3 X4	form test (changed)
 skills/keeper-item/references/question-form.md	write	yes	E3	every real alternative (changed)
 skills/keeper-item/SKILL.md	write	yes	E3	the rule (changed)
 docs/owner-web.md	write	yes	E1	two reserved options (changed)
+rust/plangraph-cli/src/owner_web/requests.rs	write	yes	E1	reply field and routing (changed)
+rust/plangraph-cli/src/owner_web/mod.rs	write	yes	E1	put-off replies not listed (changed)
 changelog.d/WEB-QUESTIONS-MORE-OPTIONS.md	write	yes	E1	entry line (new)
 rust/plangraph-cli/src/owner_web/store.rs	read	yes	E1	read
 rust/plangraph-cli/src/owner_web/requests.rs	read	yes	E1	read

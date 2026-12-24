@@ -2,8 +2,8 @@
 
 - plan_source. keeper item plangraph:WEB-NEXT-CONNECTED-APPS. Source digest SHA-256 a32f52c2f721c79bfe2f004f05554c4b76a665f5077b07e8dd87f69dc6044bc7 (of the item's block in the writer brief).
 - base commit. 91f6ece84f1b16457aff367514f3404ef5641f70
-- card SHA-256. c2dd597c026d686874dfbb92159242a436b4a69836173eb26046abf5151870dd
-- tree SHA-256. bb8d1dd6f2f2cc6a9edf977e2453bc0a7867994ba4c38b631a6f2259615e188b
+- card SHA-256. fea83cc402043927dad041b58fbf29a12b361755563b2199134ba13c3c42decf
+- tree SHA-256. b00075b5c06c49473a095835b5e77c105a5c64e74de0366611cfd2a3a9ecdaa1
 - evidence_after_deploy. `plangraph live-page connected --url <page address> --auth <file> --receipt <file>` exits 0 against the deployed page, with one PASS line per connection.
 
 ## Dispatch prerequisites
@@ -21,11 +21,12 @@ At the base: no `docs/ui/CONNECTED.md` exists. The interface is served at the ro
 Decided:
 
 1. **The list** `docs/ui/CONNECTED.md` is one table: id, what it connects, what breaks it, tests, live check. A test is written `path/file.rs::function` or `path/file.spec.ts "title"`. The ids are fixed: `login-access`, `login-session-end`, `login-writes`, `publisher-page`, `publisher-libraries`, `publisher-data`, `publisher-alarm`, `web-container`, `keeper-api`, `live-updates`, `agents-hosts`, `knowledge-export`, `links-old-addresses`, `phone`. The same ids stand in one Rust constant; the two sets must be equal. An entry names the existing test where one covers it, else one of the two new browser tests.
-2. **The live command** `plangraph live-page connected --url URL --auth FILE [--receipt FILE]` prints `PASS <id>` or `FAIL <id>: <reason>` per id, exit 0 only when all pass, 1 otherwise, 2 for bad arguments. The auth file holds header lines (`Name: value`, for example the session cookie) and is refused when others can read it. The address is `https`, or `http` on the loopback address. Redirects are never followed; no header value is printed.
-3. **Live checks.** access: the page and `plan.json` without the header give 401, 403 or a redirect. session end: `next/api/state` with an invalid cookie gives the same, never data. writes: `POST next/api/undo` with the body `{}` and the page's `Origin` is answered by the service (JSON with `saved: false`), not by a proxy 404 or 405; this writes nothing. page: `/` is HTML with the root element. libraries: every script and style it names is answered 200 and is no HTML. data: `plan.json` holds `items`; `groups.json` and `pull-requests.json` are JSON objects. alarm: `generated` of `plan.json` is at most 30 minutes old. container: a file below `assets/` is served and an unknown file name gives 404. keeper: `next/api/state` is 200 with `can_write: true`. live updates: a second read of the state succeeds and `plan.json` is sent with `no-cache` or `no-store`. agents and hosts: `agents.json` is a JSON object. knowledge: `kg-export.json` is a JSON object (`enabled: false` passes). old addresses: `/plan?x=1` redirects to `/?x=1`. phone: the page has the `width=device-width` viewport line.
-4. **The removal gate.** The old page counts as removed when `src/plangraph/web/page_store.js` is gone or `live_page/web.rs` has no `fn old_page(`. Then a test demands `docs/ui/connected-receipt.json` with `pass: true` for every id of the constant above. The receipt holds `checked_at`, `build` and the rows, and no address. The item that removes the old page runs the live command with `--receipt` and commits the file. A connection added to the list later is not demanded from that receipt.
+2. **The live command** `plangraph live-page connected --url URL --auth FILE [--wait SECS] [--receipt FILE --build SHA]` prints `PASS <id>` or `FAIL <id>: <reason>` per id, exit 0 only when all pass, 1 otherwise, 2 for bad arguments. The auth file holds header lines (`Name: value`, for example the session cookie) and is refused when others can read it. The address is `https`, or `http` on the loopback address. Redirects are never followed; no header value is printed; the headers go only to the origin of `--url`.
+3. **Live checks.** access: the page and `plan.json` without the header give 401, 403 or a redirect. session end: `next/api/state` with an invalid cookie gives the same, never data. writes: `POST next/api/undo` with the body `{}`, the page's `Origin`, `Content-Type: application/json` and `Sec-Fetch-Site: same-origin` is answered 400 with `reason` `the request is not in the expected form`. That reply comes only after `owner_web/serve.rs::admit` passed the request, so a stripped header (403 `not allowed`) or a proxy 404 or 405 is red; nothing is written. page: `/` is HTML with the root element, and with `--build` a served script holds that stamp (`ui/vite.config.ts` `__BUILD__`). libraries: every script and style it names is on the page's origin, is answered 200 and is no HTML. data: `plan.json` holds `items`; `groups.json` and `pull-requests.json` are JSON objects; `settings.json` is one or 404. alarm: `generated` of `plan.json` is at most 30 minutes old. container: a file below `assets/` is served and an unknown file name gives 404. keeper: `next/api/state` is 200 with `can_write: true`. live updates: `plan.json` is sent with `no-cache` or `no-store`, and a later read within `--wait` (default 600; the render timer is 5 minutes) has a newer `generated`. agents and hosts: `agents.json` is a JSON object. knowledge: `kg-export.json` is a JSON object (`enabled: false` passes). old addresses: `/plan?x=1` redirects to `/?x=1`. phone: the page has the `width=device-width` viewport line.
+4. **The removal gate.** The old page counts as removed when `src/plangraph/web/page_store.js` is gone or `live_page/web.rs` has no `fn old_page(`. Then a test demands `docs/ui/connected-receipt.json` `{checked_at, build, rows}` (no address) with: ids equal to the constant, every `pass` true, a `build` stamp, and `checked_at` at most 48 hours before the committer time of the commit that last changed the file (no history, no pass). `--receipt` requires `--build`, so the receipt names the deployment it saw. The item that removes the old page commits it; a connection added later needs a new run.
 5. **Faults in the Server repository** (a proxy that refuses writes, a web container that mounts one file) stay red in the live command. The writer reports them in the final report and changes nothing outside this repository.
-6. `docs/ui/CONNECTED.md` and `ui/tests/**` are Rust test inputs in `ci_select/rust-inputs.txt`, so that renaming a named test runs the list test.
+6. **Ended sign-in.** A state read or write answered by a redirect, 401 or 403 marks the session ended: the page says `You are signed out. Sign in again.`, offers no save and keeps the typed words. Today a redirect is only an unknown outcome (`ui/src/data/owner.ts`, `redirect: "error"`).
+7. `docs/ui/CONNECTED.md`, `docs/ui/connected-receipt.json` and `ui/tests/**` are Rust test inputs in `ci_select/rust-inputs.txt`, so that renaming a named test runs the list test.
 
 ## State and ownership
 
@@ -47,11 +48,11 @@ The command reads only, apart from the receipt file the caller names (atomic wri
 - X1. E2, changed. cargo target plangraph-cli::live_page::connected::tests::the_list_holds_exactly_the_known_connections. Asserts B1's set of ids.
 - X2. E2, changed. cargo target plangraph-cli::live_page::connected::tests::every_entry_names_a_test_that_exists. Asserts B1's named file and function or title, and fails on an entry without one.
 - X3. E1, changed. cargo target plangraph-cli::live_page::connected::tests::a_right_deployment_passes_every_row. Asserts B2's exit 0 against a loopback stub.
-- X4. E1, changed. cargo target plangraph-cli::live_page::connected::tests::each_break_is_red_on_its_own_row. Asserts B2's one broken connection at a time.
-- X5. E1, changed. cargo target plangraph-cli::live_page::connected::tests::the_sign_in_is_not_followed_elsewhere_and_not_printed. Asserts B2's redirect and output rules.
-- X6. E3, changed. cargo target plangraph-cli::live_page::connected::tests::the_old_page_goes_only_with_a_green_receipt. Asserts B3's refusal on a temporary tree without the old page, with no receipt and with a red row.
+- X4. E1, changed. cargo target plangraph-cli::live_page::connected::tests::each_break_is_red_on_its_own_row. Asserts B2's one broken connection at a time, among them a frozen `generated` and a proxy that drops `Content-Type`.
+- X5. E1, changed. cargo target plangraph-cli::live_page::connected::tests::the_sign_in_is_not_followed_elsewhere_and_not_printed. Asserts B2's redirect, other-origin and output rules.
+- X6. E3, changed. cargo target plangraph-cli::live_page::connected::tests::the_old_page_goes_only_with_a_green_receipt. Asserts B3's refusal on a temporary repository without the old page: no receipt, a red row, a missing or extra id, no build, and a receipt committed 3 days after its check.
 
-New browser tests in `ui/tests/connected.spec.ts`: "a sign-in that ended with a redirect offers no save and keeps the typed words" and "every page of the menu fits a phone screen with controls of 40 px".
+New browser tests in `ui/tests/connected.spec.ts`: "a sign-in that ended with a redirect says so, offers no save and keeps the typed words" and "every page of the menu fits a phone screen with controls of 40 px".
 
 ## Non-goals
 
@@ -63,7 +64,7 @@ No change to the Server repository, the edge proxy or a web container; no new vi
 | --- | --- | --- | --- |
 | B1 | E2 | Every connection is listed and names a test that exists. | X1 X2 |
 | B2 | E1 | The live command passes a right deployment and names each broken connection. | X3 X4 X5 |
-| B3 | E3 | Removing the old page fails the test without a green receipt. | X6 |
+| B3 | E3 | Removing the old page fails the test without a fresh, matching, green receipt. | X6 |
 | B4 | E4 | An ended sign-in and a phone screen behave as the titles say. | judged E4: the check format takes no TypeScript test / the named page tests pass / `npm --prefix ui run check` |
 
 The card's `check_cmd` passes. Live: `evidence_after_deploy`.

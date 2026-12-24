@@ -42,10 +42,11 @@
         "ui/tests/support/owner.ts",
         "docs/KEEPER.md",
         "docs/owner-web.md",
+        "capabilities.d/LIFT-GATE-VERB-CORE.toml",
         "changelog.d/LIFT-GATE-VERB-CORE.md"
       ],
       "exports": [
-        "keeper verbs lift_list and lift_answer",
+        "keeper verbs lift-list, lift_list and lift",
         "table lift_lists",
         "answer field lift_sha256"
       ],
@@ -57,7 +58,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- lift owner_web keeper_as && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test owner_web && npm --prefix ui ci --ignore-scripts && npm --prefix ui run check",
+      "check_cmd": "log=$(mktemp) && { cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- lift owner_web keeper_as --nocapture >\"$log\" 2>&1 || { cat \"$log\"; false; }; } && ! grep -q \"SKIP keeper fixture\" \"$log\" && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test owner_web && npm --prefix ui ci --ignore-scripts && npm --prefix ui run check",
       "heldout_check": null,
       "window_class": "1m",
       "risk_tags": [

@@ -7,6 +7,7 @@ rust/plangraph-cli/src/main.rs	write	yes	E3 X4	batch exceptions dispatch (change
 rust/pg-spawnd/src/lane_guard.rs	write	yes	E2 X3	record field (changed)
 rust/pg-spawnd/src/lane_guard_tests.rs	write	yes	E2 X3	X3 (changed)
 docs/writer-feeder.md	write	yes	E1 E3	the third short reason (changed)
+capabilities.d/BATCH-SIZE-EXCEPTION-FOR-OWNER-NAMED-INCIDENTS.toml	write	yes	E1 E3 X4	capability declarations (new)
 changelog.d/BATCH-SIZE-EXCEPTION-FOR-OWNER-NAMED-INCIDENTS.md	write	yes	E1	entry line (new)
 rust/plangraph-cli/src/decisions.rs	read	yes	E1	read
 rust/plangraph-cli/src/review.rs	read	yes	E1	read

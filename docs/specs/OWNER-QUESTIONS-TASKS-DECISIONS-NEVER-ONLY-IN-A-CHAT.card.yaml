@@ -47,10 +47,13 @@
         "skills/keeper-item/references/question-form.md",
         "skills/fleet-handoff/SKILL.md",
         "docs/owner-web.md",
+        ".claude/settings.json",
+        "rust/plangraph-cli/src/oversight/checks/sessions.rs",
+        "capabilities.d/OWNER-QUESTIONS-TASKS-DECISIONS-NEVER-ONLY-IN-A-CHAT.toml",
         "changelog.d/OWNER-QUESTIONS-TASKS-DECISIONS-NEVER-ONLY-IN-A-CHAT.md"
       ],
       "exports": [
-        "plangraph owner ask FILE --role ROLE",
+        "plangraph owner ask FILE",
         "plangraph owner decided --session ID --words FILE",
         "pg-hook owner-ask-stop",
         "oversight check owner.unasked"

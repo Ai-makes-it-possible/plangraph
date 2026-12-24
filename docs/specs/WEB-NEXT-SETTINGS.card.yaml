@@ -44,6 +44,9 @@
         "deploy/README.md",
         "ui/README.md",
         "docs/host-tools.md",
+        "rust/plangraph-cli/src/ci_select/rust-inputs.txt",
+        "rust/plangraph-cli/src/feeder/runtime/reads.rs",
+        "capabilities.d/WEB-NEXT-SETTINGS.toml",
         "changelog.d/WEB-NEXT-SETTINGS.md"
       ],
       "exports": [

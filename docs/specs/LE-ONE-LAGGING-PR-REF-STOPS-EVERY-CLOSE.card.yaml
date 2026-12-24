@@ -31,7 +31,7 @@
         "changelog.d/LE-ONE-LAGGING-PR-REF-STOPS-EVERY-CLOSE.md"
       ],
       "exports": [
-        "plangraph keeper-policy pr-head-refusal"
+        "index field prs_unread"
       ],
       "forbid_paths": [
         "tools/",

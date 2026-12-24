@@ -34,6 +34,8 @@
         "deploy/systemd/og-memory-project.service",
         "deploy/systemd/og-memory-project.timer",
         "docs/rules-cleanup.md",
+        "deploy/manifest.toml",
+        "capabilities.d/RULES-SUPERSEDED-CLEANUP-PASS.toml",
         "changelog.d/RULES-SUPERSEDED-CLEANUP-PASS.md"
       ],
       "exports": [

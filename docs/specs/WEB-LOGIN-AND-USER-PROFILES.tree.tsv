@@ -34,6 +34,8 @@ ui/src/App.tsx	write	yes	E5	reader view and order (changed)
 ui/src/index.css	write	yes	E5	chosen scheme (changed)
 ui/tests/profile.spec.ts	write	yes	E5	page tests (new)
 ui/tests/support/owner.ts	write	yes	E5	stub of the service (changed)
+ui/src/data/useData.ts	write	yes	E5	data bound to the viewer (changed)
+capabilities.d/WEB-LOGIN-AND-USER-PROFILES.toml	write	yes	E1 E2	capability declarations (new)
 changelog.d/WEB-LOGIN-AND-USER-PROFILES.md	write	yes	E1	entry line (new)
 rust/plangraph-cli/src/owner_web/serve.rs	read	yes	E1	read
 rust/plangraph-cli/src/owner_web/store.rs	read	yes	E1	read
