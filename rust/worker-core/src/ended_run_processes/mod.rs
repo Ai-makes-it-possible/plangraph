@@ -17,12 +17,13 @@ use ownership::Selection;
 #[cfg(test)]
 use policy::OrphanEnrollment;
 use policy::Policy;
-use processes::{Process, Snapshot};
+use processes::{process_gone, Process, Snapshot};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
+    path::Path,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -30,6 +31,32 @@ use std::{
 const PASS: Duration = Duration::from_secs(30);
 const TERM_GRACE: Duration = Duration::from_secs(5);
 const KILL_READBACK: Duration = Duration::from_millis(500);
+
+struct ProcDir<'a> {
+    path: &'a Path,
+    #[cfg(test)]
+    fault: Option<(&'a str, i32)>,
+}
+
+impl<'a> ProcDir<'a> {
+    /// Bind all reads for a process to its directory.
+    fn new(path: &'a Path) -> Self {
+        Self {
+            path,
+            #[cfg(test)]
+            fault: None,
+        }
+    }
+
+    /// Read one part of the process snapshot, with optional fault injection in tests.
+    fn read<T>(&self, field: &str, read: impl FnOnce(&Path) -> io::Result<T>) -> io::Result<T> {
+        #[cfg(test)]
+        if let Some((_, code)) = self.fault.filter(|(failed, _)| *failed == field) {
+            return Err(io::Error::from_raw_os_error(code));
+        }
+        read(&self.path.join(field))
+    }
+}
 
 /// Keep expensive reads and signalling inside the bounded pass.
 fn check_time(end: Instant) -> io::Result<()> {
@@ -190,10 +217,7 @@ fn apply<B: Backend>(
         }
         let pin = match backend.pin(plan.member) {
             Ok(pin) => pin,
-            Err(error)
-                if error.kind() == io::ErrorKind::NotFound
-                    || error.raw_os_error() == Some(libc::ESRCH) =>
-            {
+            Err(error) if process_gone(&error) => {
                 plan.event.emit(output, "already-exited", None);
                 continue;
             }
@@ -243,7 +267,7 @@ fn send<B: Backend>(
     if let Err(error) = confirm(policy, backend, plan, end) {
         if signal == libc::SIGKILL && backend.exited(pin).is_ok_and(|exited| exited) {
             plan.event.emit(output, "stopped", None);
-        } else if error.kind() == io::ErrorKind::NotFound {
+        } else if process_gone(&error) {
             plan.event.emit(output, "already-exited", None);
         } else {
             plan.event.emit(
@@ -326,4 +350,58 @@ pub fn run(mut output: impl FnMut(Value)) -> io::Result<()> {
         output(json!({"outcome": "incomplete", "reason": error.to_string()}));
     }
     result
+}
+
+/// Exercise the per-process read boundary for each kernel file and the directory itself.
+#[test]
+fn process_reads_skip_disappearance_and_propagate_denials() {
+    use std::{fs, os::unix::fs::symlink};
+
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().canonicalize().unwrap();
+    // SAFETY: geteuid takes no arguments.
+    let uid = unsafe { libc::geteuid() };
+    fs::create_dir(dir.join("ns")).unwrap();
+    fs::create_dir(dir.join("fd")).unwrap();
+    let stat = format!("123 (fixture) S 1 123 123 {}123", "0 ".repeat(15));
+    let status = format!("Uid:\t{uid}\t{uid}\t{uid}\t{uid}\n");
+    for (file, contents) in [
+        ("ns/pid", ""),
+        ("stat", &stat),
+        ("status", &status),
+        ("cmdline", "fixture\0"),
+        ("environ", ""),
+        ("cgroup", ""),
+    ] {
+        fs::write(dir.join(file), contents).unwrap();
+    }
+    symlink(&dir, dir.join("cwd")).unwrap();
+    symlink("pipe:[1]", dir.join("fd/0")).unwrap();
+    symlink("pipe:[2]", dir.join("fd/1")).unwrap();
+    let namespace = fs::metadata(dir.join("ns/pid")).unwrap();
+    let mut proc = ProcDir::new(&dir);
+    let baseline = processes::read_process(&proc, 123, &namespace, uid)
+        .unwrap()
+        .unwrap();
+    assert!(baseline.eligible_uid_namespace);
+    assert_eq!(baseline.input_pipe.as_deref(), Some(Path::new("pipe:[1]")));
+    assert_eq!(baseline.output_pipe.as_deref(), Some(Path::new("pipe:[2]")));
+
+    for field in [
+        "", "stat", "ns/pid", "status", "cmdline", "cwd", "environ", "cgroup", "fd/0", "fd/1",
+    ] {
+        let mut read = |code| {
+            proc.fault = Some((field, code));
+            processes::read_process(&proc, 123, &namespace, uid)
+        };
+        assert!(read(libc::ESRCH).unwrap().is_none(), "{field}");
+        let denied = read(libc::EACCES).err().unwrap();
+        assert_eq!(denied.raw_os_error(), Some(libc::EACCES), "{field}");
+        match (field, read(libc::ENOENT).unwrap()) {
+            ("fd/0", Some(row)) => assert!(row.eligible_uid_namespace && row.input_pipe.is_none()),
+            ("fd/1", Some(row)) => assert!(row.eligible_uid_namespace && row.output_pipe.is_none()),
+            (_, None) if !field.starts_with("fd/") => (),
+            _ => panic!("unexpected ENOENT result for {field}"),
+        }
+    }
 }

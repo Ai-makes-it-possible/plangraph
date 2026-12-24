@@ -67,6 +67,7 @@ fn service_entry_uses_independent_apply_gate() {
         );
         if output.status.success() {
             let journal = String::from_utf8(output.stdout).unwrap();
+            assert!(journal.contains("\"outcome\":\"complete\""), "{journal}");
             assert!(
                 journal.contains(if gate == Some("1") {
                     "\"mode\":\"apply\""
@@ -145,7 +146,7 @@ fn service_entry_reports_without_signalling() {
 
     let mut child = Command::new("sleep");
     child
-        .arg("60")
+        .arg("infinity")
         .current_dir(&checkout)
         .env_clear()
         .env(HELPER_OWNER_ENV, &record);
@@ -165,12 +166,13 @@ fn service_entry_reports_without_signalling() {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_secs_f64();
+    let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
     fs::write(
         &record,
         serde_json::to_vec(&serde_json::json!({
             "run_id": "run-fixture", "host": "fixture", "status": "completed",
             "started": ended - 60.0, "ended": ended, "checkout": checkout,
-            "pid": writer_pid, "pid_start": writer_start,
+            "pid": writer_pid, "pid_start": writer_start, "boot_id": boot.trim(),
         }))
         .unwrap(),
     )
@@ -201,6 +203,7 @@ fn service_entry_reports_without_signalling() {
         .iter()
         .find(|row| row["process"]["pid"] == pid)
         .unwrap_or_else(|| panic!("{journal}"));
+    assert_eq!(rows.last().unwrap()["outcome"], "complete", "{journal}");
     assert_eq!(fixture["process"]["argv_head"], "sleep");
     assert!(fixture["process"]["age_secs"].is_number(), "{journal}");
     if protected {
