@@ -111,3 +111,32 @@ fn sandbox_refuses_host_run_before_loading_site_configuration() {
         "host-run: inside the Codex sandbox. Use the orchestrator or a worker-placed run.\n"
     );
 }
+
+/// A build step refused by an exclusive cache lease ends before any check is launched, so its
+/// output holds no launch line.
+#[cfg(unix)]
+#[test]
+fn a_held_exclusive_cache_lease_refuses_the_build_step_before_the_check_launches() {
+    let directory = tempfile::tempdir().unwrap();
+    let target = directory.path().join("target");
+    std::fs::create_dir(&target).unwrap();
+    let _lease = pg_worker_core::cargo_cache::try_exclusive_lease(&target)
+        .unwrap()
+        .unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        .args(["host-run", "--build-step", "1"])
+        .arg("echo ran; plangraph fast-checks --owned-worktree")
+        .env("CARGO_TARGET_DIR", &target)
+        .env_remove("CODEX_SANDBOX")
+        .env_remove("CODEX_THREAD_ID")
+        .env_remove("CODEX_SESSION_ID")
+        .current_dir(directory.path())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(out.stdout.is_empty(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("exclusively leased"),
+        "{out:?}"
+    );
+}

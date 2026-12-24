@@ -130,9 +130,10 @@ fn git_file(
     deadline: Instant,
     decode: impl FnOnce(File) -> io::Result<()>,
 ) -> io::Result<()> {
-    crate::host_command::output_file(
+    crate::host_command::output_file_before(
         crate::workspace_resolver::git_command(tree).args(args),
-        remaining(deadline)?,
+        Duration::from_secs(30),
+        Some(deadline),
         decode,
     )
 }

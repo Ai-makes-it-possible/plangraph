@@ -47,6 +47,21 @@ pub fn is_lane_ref(reference: &str) -> bool {
         .is_some_and(|rest| !rest.is_empty() && !reserved(rest))
 }
 
+/// A branch whose life ends with its merged pull request: never a lane (that has its own rules),
+/// a line of development or a name the merge queue, pages or cleanup reserve.
+pub fn is_work_branch(reference: &str) -> bool {
+    reference.strip_prefix(BRANCH_PREFIX).is_some_and(|name| {
+        !matches!(
+            name,
+            "" | "main" | "master" | "alpha" | "beta" | "gh-pages" | "HEAD"
+        ) && !name.starts_with("lane/")
+            && !name
+                .split('/')
+                .any(|part| matches!(part, "release" | "releases" | "gh-readonly-queue"))
+            && !crate::disk_hygiene::Guards::protected_name(Path::new(name))
+    })
+}
+
 /// Branch names no cleanup ever deletes, whatever a record or a pull request says.
 pub fn never_deleted(name: &str) -> bool {
     matches!(name, "main" | "alpha" | "beta")

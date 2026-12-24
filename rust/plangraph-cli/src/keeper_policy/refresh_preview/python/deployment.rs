@@ -8,7 +8,7 @@ use super::{
 use crate::keeper_policy::refresh_preview::deployment::{Classification, HostScope};
 use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 mod read;
 mod record;
 mod undeployed;
@@ -54,6 +54,7 @@ impl Python {
         self.bind_method(&read, "_brief", &SHOW)?;
         self.bind_method(&read, "_snapshot", &SNAPSHOT)?;
         self.bind_method(&read, "ready_data", &READY_DATA)?;
+        read::name_fields(self)?;
         read::install_text(self)?;
         super::deployment_graph::install(self)?;
         undeployed::install(self)?;
@@ -104,14 +105,45 @@ pub(super) fn select<'py, T: DeserializeOwned>(
         .map_err(|error| format!("invalid deployment projection: {error}"))
 }
 
+const INSTALLED: &str = "SELECT (to_regclass('keeper_current_deployment') IS NOT NULL)::text";
+
 /// Permit an additive rollout while the binary and native schema are installed separately.
 pub(in super::super) fn installed(py: &Python, store: &Object<'_>) -> Result<bool> {
-    select(
-        py,
-        store,
-        "SELECT (to_regclass('keeper_current_deployment') IS NOT NULL)::text",
-        &[],
+    select(py, store, INSTALLED, &[])
+}
+
+/// Identify the deployment rows a cached snapshot was built from; `None` before the migration.
+/// `value` runs one statement and returns its single text value with the caller's own errors.
+pub(super) fn mark<E>(
+    mut value: impl FnMut(&str) -> std::result::Result<String, E>,
+) -> std::result::Result<Option<String>, E> {
+    if value(INSTALLED)? != "true" {
+        return Ok(None);
+    }
+    // Each committed row version has its own (ctid, xmin), so the hash sum moves with every
+    // insert, update and delete. The audit table misses the edge triggers and direct updates.
+    value(
+        "SELECT concat_ws(':',
+            (SELECT concat_ws(',', count(*), sum(hashtextextended(concat(ctid, xmin), 0)))
+             FROM keeper_deployment),
+            (SELECT concat_ws(',', count(*), sum(hashtextextended(concat(ctid, xmin), 0)))
+             FROM keeper_deployed_edges))",
     )
+    .map(Some)
+}
+
+/// Summarize the effective states of the rows a snapshot returns.
+pub(super) fn put_counts(
+    py: &Python,
+    snapshot: &Object<'_>,
+    states: &BTreeMap<String, usize>,
+) -> Result<()> {
+    let done = states.get("done").copied().unwrap_or(0);
+    let deployed = states.get("deployed").copied().unwrap_or(0);
+    let counts = json!({
+        "states": states, "done": done, "deployed": deployed, "completed": done + deployed
+    });
+    put(py, snapshot, "effective_counts", &py.json(&counts)?)
 }
 
 /// Read a Python mapping entry.

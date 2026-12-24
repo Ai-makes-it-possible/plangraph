@@ -55,7 +55,10 @@ and this run left out, one line each:
 
 The jobs `pytest` and `pytest-postgres` also wait for the job `helper`. A selected
 one runs in a run that is not cancelled when `select` succeeded and the helper
-succeeded or was skipped; `pytest-postgres` also needs its PostgreSQL fixtures built. After a failed helper both are skipped and
+succeeded or was skipped. The Keeper and Spawner tests of the Rust crates run on
+PostgreSQL in the job `postgres-fixtures` beside the shards, and ci-gate requires
+that job whenever `pytest-postgres` is selected. The `pg-telemetry` parity test
+runs in the first PostgreSQL shard. After a failed helper both are skipped and
 `ci-gate` is red, because a full run needs the helper and every selected suite.
 
 ### Interface checks
@@ -343,7 +346,8 @@ use the ordinary caller deadline, including after the verb.
 workspace that can supply it. `plangraph ci data preflight-policy` and
 `plangraph ci data preflight-train`
 check the disk floor and cache cap, then stage build products under the target
-lease. `plangraph ci data preflight-stage` supplies a scratch path for the
+lease. Standalone preflight defaults to 5 GiB and 10 percent free on an unprofiled
+build drive. `plangraph ci data preflight-stage` supplies a scratch path for the
 caller's existing cleanup list. The native build creates that directory only
 when it has an executable to stage. `plangraph ci preflight-policy-check` uses
 the same source-keyed build and cleans up its own staged executable after
@@ -354,6 +358,11 @@ options. A compiler child with an inherited target pin still checks the host's
 disk-pressure hold before using that pin. Managed compilers use the checkout's
 Rust toolchain pin when the caller has no override. Ordinary Windows checks run
 in a job that terminates the tree when its supervisor exits.
+
+The writer publication policy build uses the same unprofiled build-drive floor
+as native writer start and resume. An explicit percentage or generated profile
+still governs the build mount.
+
 Private records are written atomically through the worker-core record helper. A
 caller that manages its own state directory, such as the spawner daemon's RSS
 publisher, uses `atomic_write_private_in_existing_dir`. It gets a write error
@@ -416,6 +425,8 @@ Selection check (`python3 tools/ci_select.py select --files ...`): `docs/` and `
 The Rust input inventory includes the MCP configuration and the batch writer
 procedures that the repository configuration tests embed. Editing the
 procedures selects both `pytest` and `rust`.
+The snapshot cache rehearsal runs the installed page timestamp formatter.
+Edits to `src/plangraph/web/page_stamp.js` therefore select Rust checks.
 
 The OmniRoute deployment guide and train selection model write set also
 select Rust checks because Rust fixtures embed both files.
@@ -481,9 +492,16 @@ Audit of what a full run executes (no job was merged or re-wired; that needs a r
 | `rust-test` | Rust workspace tests (shard N of 3) | nextest hash partitions for the full workspace, slices for package-scoped runs, and `native_writer` under Python 3.14 on the first leg | Fast-check integration tests use the pinned pytest environment. `pg-spawnd --test native_writer` runs in the workspace test (Python 3.12) and again (Python 3.14). |
 | `rust-windows` | Rust spawner and worker core tests on Windows | `cargo test -p pg-spawnd`, `-p pg-worker-core` | runs crates also tested by `rust`, on Windows: different platform |
 | `rust-worker` | Rust worker crate (two matrix jobs) | partition 1 runs fmt, Clippy and tests. Partition 2 runs tests on full runs. Affected runs replay the selected worker tests in partition 1. | none |
-| `rust-spike` | Rust replay spike tests | `rust/spikes/temporal-spike` replay test. Merge groups use the [canary-qualified Linux pool](operations/ci-runners.md#merge-queue-canary-and-pool) when eligible and GitHub-hosted Linux otherwise. | none |
+| `rust-spike` | Rust replay spike tests | `rust/spikes/temporal-spike` replay test. In merge groups this job, `rust` and the `rust-test` shards use the [canary-qualified Linux pool](operations/ci-runners.md#which-jobs-use-the-pool) for as many jobs as it has free runners, and GitHub-hosted Linux otherwise. | none |
 | `ci-gate` | ci-gate | aggregates the jobs above | none |
 
+
+## Catalog limits
+
+The policy command also reads `catalog/ai-registry.json` of the checked head
+(`rust/pg-policy/src/catalog_limits.rs`). It fails on a provider or concurrency limit without
+`measured_at`, on a limit older than six hours without a known `probe` source, on an unknown key in
+a limit, and on a date in any catalog key or value outside the citation and date keys.
 
 ## Language policy comparison base
 
@@ -638,9 +656,12 @@ environment.
 The clean README container imports the candidate directly from its checkout
 after installing the same locked dependencies.
 
-The Python integration jobs use `pg-spawnd` and `plangraph` from the workflow's
-exact-tree helper artifact. If the artifact is unavailable, each job builds
-both binaries from its checkout before running pytest.
+The Python integration jobs use `pg-spawnd`, `plangraph`, `pg-policy` and
+`pg-placement-rules` from the workflow's exact-tree helper artifact. If the
+artifact is unavailable, each job builds the same binaries from its checkout
+before running pytest. The `fleet-helper` action installs `pg-placement-rules`
+as `debug/pg-placement-rules` in the Cargo target folder, newer than the sources,
+so the Python placement fixture starts no build of its own.
 
 ### Retirement rules
 

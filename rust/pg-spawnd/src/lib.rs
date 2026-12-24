@@ -6,6 +6,7 @@ mod test_python;
 pub mod batch_steps_cli;
 pub mod batch_writer_brief;
 pub mod brief_gate_paths;
+pub mod context_usage;
 #[cfg(target_os = "linux")]
 pub mod external_run;
 pub mod head_gate;

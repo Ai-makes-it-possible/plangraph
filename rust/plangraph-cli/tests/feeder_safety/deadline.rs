@@ -29,7 +29,7 @@ fn deadline_tick(verb: &str, mode: &[&str]) -> Feeder {
 /// The attempt-history read exposes expiry as the tick reason.
 #[test]
 fn keeper_deadline_attempts() {
-    deadline_tick("attempts?fmt=json&since=1d", &["--dry-run"]);
+    deadline_tick("attempts?fmt=json&since=7d", &["--dry-run"]);
 }
 
 /// The readback principal check exposes expiry without publishing a shadow sample.

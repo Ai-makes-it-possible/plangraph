@@ -4,7 +4,7 @@ include!("feeder_backoff/journal.rs");
 
 #[test]
 fn feeder_backoff_shared_budget_survives_reopen() {
-    let Some(py) = test_interpreter("feeder_backoff_shared_budget_survives_reopen") else {
+    let Some(py) = test_interpreter(module_path!(), "feeder_backoff_shared_budget_survives_reopen") else {
         return;
     };
     let keeper = Journal::new(&py);
@@ -51,7 +51,7 @@ fn feeder_backoff_shared_budget_survives_reopen() {
 /// Failures delay, stop once with one incident, and only authority or new input releases.
 #[test]
 fn feeder_backoff_settlement_stops_once_and_releases_by_authority() {
-    let Some(py) = test_interpreter("feeder_backoff_settlement_stops_once_and_releases_by_authority")
+    let Some(py) = test_interpreter(module_path!(), "feeder_backoff_settlement_stops_once_and_releases_by_authority")
     else {
         return;
     };
@@ -171,7 +171,7 @@ fn feeder_backoff_settlement_stops_once_and_releases_by_authority() {
 /// The native read agrees with the live evaluator and changes nothing.
 #[test]
 fn feeder_backoff_inspect_adds_no_keeper_events() {
-    let Some(py) = test_interpreter("feeder_backoff_inspect_adds_no_keeper_events") else {
+    let Some(py) = test_interpreter(module_path!(), "feeder_backoff_inspect_adds_no_keeper_events") else {
         return;
     };
     let keeper = Journal::new(&py);
@@ -229,7 +229,7 @@ fn feeder_backoff_inspect_adds_no_keeper_events() {
 /// One attempt is one roster and one grant, and abandonment or release need their evidence.
 #[test]
 fn feeder_backoff_grants_and_settlements_need_their_whole_evidence() {
-    let Some(py) = test_interpreter("feeder_backoff_grants_and_settlements_need_their_whole_evidence")
+    let Some(py) = test_interpreter(module_path!(), "feeder_backoff_grants_and_settlements_need_their_whole_evidence")
     else {
         return;
     };
@@ -277,7 +277,7 @@ fn feeder_backoff_grants_and_settlements_need_their_whole_evidence() {
 /// A third failure raises its incident even when the item was cancelled while it ran.
 #[test]
 fn feeder_backoff_cancelled_item_still_gets_its_incident() {
-    let Some(py) = test_interpreter("feeder_backoff_cancelled_item_still_gets_its_incident") else {
+    let Some(py) = test_interpreter(module_path!(), "feeder_backoff_cancelled_item_still_gets_its_incident") else {
         return;
     };
     let keeper = Journal::new(&py);
@@ -297,7 +297,7 @@ fn feeder_backoff_cancelled_item_still_gets_its_incident() {
 /// A batch commits whole or not at all, and a lost session keeps its own error class.
 #[test]
 fn feeder_backoff_failed_write_rolls_back_and_keeps_its_error() {
-    let Some(py) = test_interpreter("feeder_backoff_failed_write_rolls_back_and_keeps_its_error")
+    let Some(py) = test_interpreter(module_path!(), "feeder_backoff_failed_write_rolls_back_and_keeps_its_error")
     else {
         return;
     };
@@ -336,7 +336,7 @@ fn feeder_backoff_failed_write_rolls_back_and_keeps_its_error() {
 /// A dotted ID has a spec packet, and an unreadable main is no answer about any packet.
 #[test]
 fn feeder_backoff_spec_packet_reads_dotted_ids_and_fails_closed() {
-    let Some(py) = test_interpreter("feeder_backoff_spec_packet_reads_dotted_ids_and_fails_closed")
+    let Some(py) = test_interpreter(module_path!(), "feeder_backoff_spec_packet_reads_dotted_ids_and_fails_closed")
     else {
         return;
     };
@@ -374,7 +374,7 @@ fn feeder_backoff_spec_packet_reads_dotted_ids_and_fails_closed() {
 /// Records are found by their decoded kind and attempt, whatever text the journal also holds.
 #[test]
 fn feeder_backoff_journal_is_read_by_typed_fields() {
-    let Some(py) = test_interpreter("feeder_backoff_journal_is_read_by_typed_fields") else {
+    let Some(py) = test_interpreter(module_path!(), "feeder_backoff_journal_is_read_by_typed_fields") else {
         return;
     };
     let keeper = Journal::new(&py);
@@ -395,7 +395,7 @@ fn feeder_backoff_journal_is_read_by_typed_fields() {
 /// A record form of an unreleased head is refused by name, never skipped.
 #[test]
 fn feeder_backoff_refuses_the_pre_release_record_form() {
-    let Some(py) = test_interpreter("feeder_backoff_refuses_the_pre_release_record_form") else {
+    let Some(py) = test_interpreter(module_path!(), "feeder_backoff_refuses_the_pre_release_record_form") else {
         return;
     };
     let keeper = Journal::new(&py);
@@ -414,7 +414,7 @@ fn feeder_backoff_refuses_the_pre_release_record_form() {
 /// The lookup asks for the item's own packet, however large the spec directory is.
 #[test]
 fn feeder_backoff_spec_lookup_does_not_depend_on_the_directory_size() {
-    let Some(py) = test_interpreter("feeder_backoff_spec_lookup_does_not_depend_on_the_directory_size")
+    let Some(py) = test_interpreter(module_path!(), "feeder_backoff_spec_lookup_does_not_depend_on_the_directory_size")
     else {
         return;
     };
@@ -434,7 +434,7 @@ fn feeder_backoff_spec_lookup_does_not_depend_on_the_directory_size() {
 /// One repository that gives no answer holds its own project and no other.
 #[test]
 fn feeder_backoff_one_unreadable_repository_holds_only_its_project() {
-    let Some(py) = test_interpreter("feeder_backoff_one_unreadable_repository_holds_only_its_project")
+    let Some(py) = test_interpreter(module_path!(), "feeder_backoff_one_unreadable_repository_holds_only_its_project")
     else {
         return;
     };
@@ -468,7 +468,7 @@ fn feeder_backoff_one_unreadable_repository_holds_only_its_project() {
 /// The attempt is selected in the database, so no other record is decoded to find it.
 #[test]
 fn feeder_backoff_attempt_lookup_reads_only_its_own_rows() {
-    let Some(py) = test_interpreter("feeder_backoff_attempt_lookup_reads_only_its_own_rows") else {
+    let Some(py) = test_interpreter(module_path!(), "feeder_backoff_attempt_lookup_reads_only_its_own_rows") else {
         return;
     };
     let keeper = Journal::new(&py);
@@ -490,7 +490,7 @@ fn feeder_backoff_attempt_lookup_reads_only_its_own_rows() {
 #[cfg(unix)]
 #[test]
 fn feeder_backoff_spec_read_takes_every_path_from_one_commit() {
-    let Some(py) = test_interpreter("feeder_backoff_spec_read_takes_every_path_from_one_commit")
+    let Some(py) = test_interpreter(module_path!(), "feeder_backoff_spec_read_takes_every_path_from_one_commit")
     else {
         return;
     };
@@ -531,7 +531,7 @@ fn feeder_backoff_spec_read_takes_every_path_from_one_commit() {
 /// An unreadable packet changes nothing about what the history already says.
 #[test]
 fn feeder_backoff_unreadable_spec_shows_the_history_unchanged() {
-    let Some(py) = test_interpreter("feeder_backoff_unreadable_spec_shows_the_history_unchanged")
+    let Some(py) = test_interpreter(module_path!(), "feeder_backoff_unreadable_spec_shows_the_history_unchanged")
     else {
         return;
     };
@@ -564,7 +564,7 @@ fn feeder_backoff_unreadable_spec_shows_the_history_unchanged() {
 #[cfg(target_os = "linux")]
 #[test]
 fn feeder_backoff_a_refused_thread_holds_the_project() {
-    let Some(py) = test_interpreter("feeder_backoff_a_refused_thread_holds_the_project") else {
+    let Some(py) = test_interpreter(module_path!(), "feeder_backoff_a_refused_thread_holds_the_project") else {
         return;
     };
     let keeper = Journal::new(&py);
@@ -596,7 +596,7 @@ fn feeder_backoff_a_refused_thread_holds_the_project() {
 /// Neither control characters nor a backslash enter the journal as attempt, host or status.
 #[test]
 fn feeder_backoff_writes_refuse_control_characters() {
-    let Some(py) = test_interpreter("feeder_backoff_writes_refuse_control_characters") else {
+    let Some(py) = test_interpreter(module_path!(), "feeder_backoff_writes_refuse_control_characters") else {
         return;
     };
     let keeper = Journal::new(&py);
@@ -711,7 +711,7 @@ fn stop_incident(keeper: &Journal, refused: bool, unwritten: bool) -> String {
 #[test]
 fn feeder_backoff_a_local_fault_recovered_after_a_kill_names_its_reason() {
     let name = "feeder_backoff_a_local_fault_recovered_after_a_kill_names_its_reason";
-    let Some(py) = test_interpreter(name) else {
+    let Some(py) = test_interpreter(module_path!(), name) else {
         return;
     };
     let text = stop_incident(&Journal::new(&py), false, false);
@@ -722,7 +722,7 @@ fn feeder_backoff_a_local_fault_recovered_after_a_kill_names_its_reason() {
 #[test]
 fn feeder_backoff_a_refusal_settled_after_the_cutoff_names_its_reason() {
     let name = "feeder_backoff_a_refusal_settled_after_the_cutoff_names_its_reason";
-    let Some(py) = test_interpreter(name) else {
+    let Some(py) = test_interpreter(module_path!(), name) else {
         return;
     };
     let text = stop_incident(&Journal::new(&py), true, false);
@@ -734,7 +734,7 @@ fn feeder_backoff_a_refusal_settled_after_the_cutoff_names_its_reason() {
 #[test]
 fn feeder_backoff_an_unwritten_refusal_stays_a_failure_past_the_cutoff() {
     let name = "feeder_backoff_an_unwritten_refusal_stays_a_failure_past_the_cutoff";
-    let Some(py) = test_interpreter(name) else {
+    let Some(py) = test_interpreter(module_path!(), name) else {
         return;
     };
     let keeper = Journal::new(&py);

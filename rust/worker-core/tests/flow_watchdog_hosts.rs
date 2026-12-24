@@ -102,6 +102,12 @@ fn active(host: Value) -> String {
     Fx::new().run(json!([host]))
 }
 
+/// The alert without its two times, which it must carry.
+fn unstamped(line: &str) -> &str {
+    let (head, times) = line.split_once(" stalled_at=").expect(line);
+    assert!(times.contains(" noticed_at="), "{line}");
+    head
+}
 #[test]
 fn disk_usage_is_strictly_above_85_on_either_filesystem() {
     for (tmp, root, fires) in [(85.0, 85.0, false), (85.1, 0.0, true), (0.0, 85.1, true)] {
@@ -336,7 +342,7 @@ fn a_measured_disk_alert_names_the_top_five_consumers_once() {
     let queue = fx.queue();
     assert_eq!(queue.len(), 1);
     assert_eq!(
-        queue[0]["message"],
+        unstamped(queue[0]["message"].as_str().unwrap()),
         "FLOW-WATCHDOG: host-disk: host=\"fixture\" fs=\"5\" measured top=/d7=70 /d6=60 /d5=50 /d4=40 /d3=30"
     );
     // The dedupe key holds no sizes: moving sizes do not re-alert.
@@ -636,7 +642,7 @@ fn a_directory_reported_twice_takes_one_top_five_slot() {
         json!([measured("7", 90.0, first), measured("7", 91.0, second)])
     )]));
     assert_eq!(
-        fx.queue()[0]["message"],
+        unstamped(fx.queue()[0]["message"].as_str().unwrap()),
         "FLOW-WATCHDOG: host-disk: host=\"fixture\" fs=\"7\" measured top=/a=50 /b=40 /c=20 /d=10 /e=5"
     );
 }

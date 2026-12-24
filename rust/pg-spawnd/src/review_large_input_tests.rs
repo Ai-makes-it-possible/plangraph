@@ -156,7 +156,7 @@ fn large_review_starts_available_seats_and_defers_the_rest() {
     let leg = json!({"id":"fixture","harness":"opencode","model":"m","family":"f"});
     let route = json!({
         "first_leg":leg, "legs":[leg],
-        "seat_admission":{"queue_wait_seconds":0,"legs":{"fixture":2}}
+        "seat_admission":{"queue_wait_seconds":0,"legs":{"fixture":2},"routed_at":crate::seat_admission::clock()}
     });
     let args = json!({"role":"review","prompt":"review","wait_seconds":0,"card":{}})
         .as_object()

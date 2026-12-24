@@ -156,12 +156,12 @@ pub type Lease = Option<Box<dyn std::any::Any>>;
 pub type Checks = (String, Vec<crate::fast_check_stamp::Check>);
 type Environment = Vec<(std::ffi::OsString, Option<std::ffi::OsString>)>;
 
-/// Lease the host's shared Cargo target while the checkout's policy is prepared.
+/// Lease the host's shared Cargo target under the writer's build floor for policy preparation.
 pub fn policy_lease(checkout: &Path, command: &mut Command) -> Result<Lease, String> {
     #[cfg(target_os = "linux")]
     if checkout.join(MANIFEST).is_file() {
         use crate::{cargo_build_target, cargo_cache};
-        let build = cargo_build_target::resolve(None).map_err(|error| error.to_string())?;
+        let build = cargo_build_target::resolve_writer().map_err(|error| error.to_string())?;
         command
             .env("CARGO_TARGET_DIR", &build.primary)
             .env("CARGO_BUILD_BUILD_DIR", &build.primary);
@@ -171,6 +171,52 @@ pub fn policy_lease(checkout: &Path, command: &mut Command) -> Result<Lease, Str
     }
     let _ = (checkout, command);
     Ok(None)
+}
+
+/// Policy preparation can lease a writer mount that standalone Cargo would refuse.
+#[cfg(all(test, target_os = "linux", debug_assertions, feature = "test-support"))]
+#[test]
+fn policy_lease_uses_the_writer_build_floor() {
+    const FIXTURE: &str = "PG_TEST_POLICY_FLOOR_MOUNT";
+    let Some(mount) = std::env::var_os(FIXTURE) else {
+        let root = tempfile::tempdir().unwrap();
+        let mount = root.path().canonicalize().unwrap().join("mount");
+        let mut child = Command::new(std::env::current_exe().unwrap());
+        crate::git_test_support::configure_publication_build(
+            &mut child,
+            &mount.join("plangraph/cargo-target"),
+            &root.path().join("state"),
+        );
+        let output = child
+            .args([
+                "--exact",
+                "writer_publish::policy_lease_uses_the_writer_build_floor",
+            ])
+            .env("XDG_CONFIG_HOME", root.path())
+            .env_remove("PLANGRAPH_DISK_MIN_FREE_PERCENT")
+            .env("PG_TEST_BUILD_MOUNT", &mount)
+            .env(FIXTURE, &mount)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "{output:?}"
+        );
+        return;
+    };
+    let mount = Path::new(&mount);
+    let target = mount.join("plangraph/cargo-target");
+    fs::create_dir_all(&target).unwrap();
+    let manifest = mount.join(MANIFEST);
+    fs::create_dir_all(manifest.parent().unwrap()).unwrap();
+    fs::write(manifest, []).unwrap();
+    let standalone = crate::cargo_build_target::resolve(None).unwrap_err();
+    assert_eq!(standalone.kind(), std::io::ErrorKind::StorageFull);
+    let mut cargo = Command::new("cargo");
+    assert!(policy_lease(mount, &mut cargo).unwrap().is_some());
+    assert!(cargo
+        .get_envs()
+        .any(|(key, value)| key == "CARGO_TARGET_DIR" && value == Some(target.as_os_str())));
 }
 
 /// Carry configured Cargo inputs from policy staging to every policy consumer.

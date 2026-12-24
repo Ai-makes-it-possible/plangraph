@@ -263,3 +263,29 @@ fn scheduled_oversight_checks_start_in_the_checkout() {
         "the timer defaults to the home directory without a checkout setting"
     );
 }
+
+/// A forced `host.load` diagnoses; the schedule's baseline and the findings stay untouched.
+#[test]
+fn a_forced_host_load_run_writes_no_state_and_no_finding() {
+    let state = tempfile::tempdir().unwrap();
+    let store = Store::new(state.path());
+    let runtime = Runtime {
+        env: Default::default(),
+        home: state.path().into(),
+        host: "fixture".into(),
+        roles: BTreeSet::from(["keeper".into()]),
+        config: Config::parse(BUILTIN).unwrap(),
+        probe: Arc::new(FakeProbe::default()),
+    };
+    let report = run_checks(
+        &FakeClock(10_000),
+        Arc::new(runtime),
+        &store,
+        Some("host.load"),
+        Duration::from_secs(5),
+    )
+    .unwrap();
+    assert_eq!(report.checked, 1);
+    assert!(!state.path().join("state/host.load.json").exists());
+    assert!(store.read().unwrap().list("overseer", 10_000).is_empty());
+}

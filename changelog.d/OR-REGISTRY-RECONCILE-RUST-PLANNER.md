@@ -1,0 +1,2 @@
+- Add the Rust candidate projection that skips retired gateway transports with their reasons and checks saved bindings against current leg facts. The Python ranking does not call it yet.
+- Add the `plangraph routing-policy` commands `review-seats`, `review-weak-pair`, `review-uncovered`, `benchmark-rows`, `phase-plan` and `phase-startable`. Nothing calls them yet.

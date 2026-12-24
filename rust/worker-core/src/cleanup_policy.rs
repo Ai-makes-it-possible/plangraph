@@ -5,10 +5,10 @@ use std::{
     collections::BTreeSet,
     env, fs, io,
     path::{Path, PathBuf},
-    time::Duration,
+    time::Instant,
 };
 
-const DEFAULT_PROJECTS: &[&str] = &["basic-analysis", "basic_analysis"];
+pub const DEFAULT_PROJECTS: &[&str] = &["basic-analysis", "basic_analysis"];
 
 /// The default project name for protection regression fixtures.
 #[cfg(test)]
@@ -165,6 +165,12 @@ impl Policy {
 
     /// Check the owner, including a linked checkout's common directory and origin repository name.
     pub fn protects_repo(&self, repo: &Path) -> io::Result<bool> {
+        self.protects_repo_until(repo, None)
+    }
+
+    /// [`Self::protects_repo`] in a cleanup stage: each Git read has the cleaner's limit and
+    /// ends by the stage's deadline, `end`.
+    pub fn protects_repo_until(&self, repo: &Path, end: Option<Instant>) -> io::Result<bool> {
         if self.protects_path(repo) {
             return Ok(true);
         }
@@ -172,9 +178,10 @@ impl Policy {
             return Ok(false);
         }
         let run = |args: &[&str]| {
-            crate::host_command::capture(
+            crate::host_command::capture_before(
                 crate::workspace_resolver::git_command(repo).args(args),
-                Duration::from_secs(2),
+                crate::disk_hygiene::GIT_LIMIT,
+                end,
             )
         };
         let common = run(&["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
@@ -205,13 +212,23 @@ impl Policy {
 
     /// Refuse a protected path, owner, or a configured path-glob match within a removal tree.
     pub fn check(&self, path: &Path, repo: Option<&Path>) -> io::Result<()> {
+        self.check_until(path, repo, None)
+    }
+
+    /// [`Self::check`] in a cleanup stage that ends at `end`.
+    pub(crate) fn check_until(
+        &self,
+        path: &Path,
+        repo: Option<&Path>,
+        end: Option<Instant>,
+    ) -> io::Result<()> {
         if self.protects_path(path) {
             return Err(protected());
         }
         let resolved = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
         let owners = [repo, enclosing_repo(path)?, enclosing_repo(&resolved)?];
         for owner in owners.into_iter().flatten().collect::<BTreeSet<_>>() {
-            if self.protects_repo(owner)? {
+            if self.protects_repo_until(owner, end)? {
                 return Err(protected());
             }
         }
@@ -244,6 +261,28 @@ impl Policy {
         }
         Ok(())
     }
+}
+
+/// Refuse to go on once the stage's deadline has passed.
+pub(crate) fn in_time(end: Option<Instant>) -> io::Result<()> {
+    if end.is_some_and(|end| Instant::now() >= end) {
+        return Err(io::ErrorKind::TimedOut.into());
+    }
+    Ok(())
+}
+
+/// The one last step before a removal, after every probe: the stage's deadline is asked, then
+/// `timed` notes the removal, then `remove` runs with nothing in between.
+pub(crate) fn last_step<T>(
+    end: Option<Instant>,
+    timed: impl FnOnce() -> bool,
+    remove: impl FnOnce() -> io::Result<T>,
+) -> io::Result<T> {
+    in_time(end)?;
+    if !timed() {
+        return Err(io::ErrorKind::TimedOut.into());
+    }
+    remove()
 }
 
 /// Use the same refusal text for all project protection checks.
@@ -288,17 +327,24 @@ pub(crate) fn enclosing_repo(path: &Path) -> io::Result<Option<&Path>> {
 
 /// Resolve the host state directory when a command does not accept an explicit state.
 pub fn site_state() -> io::Result<PathBuf> {
-    env::var_os("PLANGRAPH_SPAWN_STATE")
+    site_state_from(&|key| env::var_os(key))
+}
+
+/// [`site_state`] in the environment that `lookup` reads.
+pub(crate) fn site_state_from(
+    lookup: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+) -> io::Result<PathBuf> {
+    lookup("PLANGRAPH_SPAWN_STATE")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
         .or_else(|| {
-            env::var_os("XDG_STATE_HOME")
+            lookup("XDG_STATE_HOME")
                 .filter(|v| !v.is_empty())
                 .map(|p| PathBuf::from(p).join("plangraph"))
         })
         .or_else(|| {
-            env::var_os("HOME")
-                .or_else(|| env::var_os("USERPROFILE"))
+            lookup("HOME")
+                .or_else(|| lookup("USERPROFILE"))
                 .map(|p| PathBuf::from(p).join(".local/state/plangraph"))
         })
         .ok_or_else(|| io::Error::other("cleanup state unavailable"))
@@ -315,7 +361,20 @@ pub fn remove<T>(
     rule: &str,
     operation: impl FnOnce() -> io::Result<T>,
 ) -> io::Result<T> {
-    Policy::load()?.check(path, repo)?;
+    remove_until(path, repo, state, rule, None, operation)
+}
+
+/// [`remove`] in a cleanup stage: the deadline bounds the reads and is asked once more
+/// directly before the operation, which does not run after it.
+pub fn remove_until<T>(
+    path: &Path,
+    repo: Option<&Path>,
+    state: Option<&Path>,
+    rule: &str,
+    end: Option<Instant>,
+    operation: impl FnOnce() -> io::Result<T>,
+) -> io::Result<T> {
+    Policy::load()?.check_until(path, repo, end)?;
     let unwritten = |e: io::Error| io::Error::new(e.kind(), format!("{JOURNAL_FAILED}: {e}"));
     let default;
     let state = match state {
@@ -325,7 +384,7 @@ pub fn remove<T>(
             &default
         }
     };
-    crate::cargo_size::reset(state, path)?;
+    crate::cargo_size::reset(state, path, end)?;
     let journal = state.join("cleanup.ndjson");
     let log = |event| {
         let mut line = serde_json::to_vec(&serde_json::json!({
@@ -339,7 +398,7 @@ pub fn remove<T>(
         crate::run::record_io::append_private(&journal, &line).map_err(unwritten)
     };
     log("removal-started")?;
-    let result = operation();
+    let result = in_time(end).and_then(|()| operation());
     log(if result.is_ok() {
         "removed"
     } else {

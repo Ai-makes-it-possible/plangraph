@@ -1,6 +1,6 @@
 //! Exercise the native callbacks with the real Git adapter and Keeper store.
 #[path = "../../../../../../test_support/keeper_postgres.rs"]
-mod keeper_postgres;
+pub(super) mod keeper_postgres;
 mod merge;
 mod note;
 mod paths;
@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use std::{fs, path::Path};
 
 /// Run Git in an isolated fixture checkout.
-fn git(repo: &Path, args: &[&str]) -> String {
+pub(super) fn git(repo: &Path, args: &[&str]) -> String {
     let output = git_test_support::command(repo).args(args).output().unwrap();
     assert!(output.status.success(), "{output:?}");
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
@@ -118,6 +118,7 @@ fn keeper_allows_spec_only_claims_and_surfaces_the_landing_sha() {
             )
         );
         note::exercise(&py);
+        super::super::review_return::exercise_review_return(&py);
     }
 }
 

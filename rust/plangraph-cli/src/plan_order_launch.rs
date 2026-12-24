@@ -10,12 +10,12 @@ const USAGE: &str =
     "usage: plangraph launch <writer|seat> --card FILE --prompt-file FILE [--state DIR] [--parent-session NAME]";
 
 /// Return the spawner's exit status and print an input error if dispatch could not start.
-pub fn run(args: &[String]) -> i32 {
+pub fn run(env: &std::collections::BTreeMap<String, String>, args: &[String]) -> i32 {
     if args.is_empty() || args == ["--help"] || args == ["-h"] {
         println!("{USAGE}");
         return 0;
     }
-    match launch(args) {
+    match launch(env, args) {
         Ok(code) => code,
         Err(error) => {
             eprintln!("plangraph launch: {error}");
@@ -25,7 +25,10 @@ pub fn run(args: &[String]) -> i32 {
 }
 
 /// Forward the exact part roster without pinning a host, leg, or review checkout.
-fn launch(args: &[String]) -> Result<i32, String> {
+fn launch(
+    env: &std::collections::BTreeMap<String, String>,
+    args: &[String],
+) -> Result<i32, String> {
     let (role, options) = match args {
         [kind, options @ ..] if kind == "writer" => ("implement", options),
         [kind, options @ ..] if kind == "seat" => ("review", options),
@@ -117,8 +120,13 @@ fn launch(args: &[String]) -> Result<i32, String> {
         for family in families {
             cmd.args(["--exclude-family", &family]);
         }
-    } else if !native {
-        cmd.arg("--cwd").arg(repo);
+    } else {
+        // The writer's lane guard asks the Keeper this command is configured with.
+        cmd.env_remove("PG_TOKEN_FILE")
+            .envs(crate::env::keeper_settings(env)?);
+        if !native {
+            cmd.arg("--cwd").arg(repo);
+        }
     }
     cmd.status()
         .map(|status| status.code().unwrap_or(1))

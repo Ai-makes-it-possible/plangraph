@@ -89,14 +89,15 @@ fn checkout_targets(
         let result = (|| {
             reap_journal::directory(&run)?;
             let _writer = reap_run_dirs::lock_writer(&run)?;
-            let Some((repo, record)) = owner(&run, &tree)? else {
+            let Some((repo, record)) = owner(&run, &tree, None)? else {
                 return Err(io::Error::other("live run or nonlocal ownership"));
             };
             cleanup.checkout_targets(
                 &tree,
                 &repo,
                 || {
-                    if owner(&run, &tree)?.is_some_and(|owner| owner.0 == repo && owner.1 == record)
+                    if owner(&run, &tree, None)?
+                        .is_some_and(|owner| owner.0 == repo && owner.1 == record)
                     {
                         return Ok(());
                     }

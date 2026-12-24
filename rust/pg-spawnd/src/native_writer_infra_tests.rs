@@ -18,6 +18,8 @@ struct Fake {
     placements: usize,
     selected_hosts: Vec<String>,
     reclaims: Vec<bool>,
+    /// No check program was ever launched.
+    never_launched: bool,
 }
 fn fake(checks: Vec<&'static str>) -> Fake {
     Fake {
@@ -34,9 +36,14 @@ fn fake(checks: Vec<&'static str>) -> Fake {
         placements: 0,
         selected_hosts: vec![],
         reclaims: vec![],
+        never_launched: false,
     }
 }
 impl Driver for Fake {
+    fn check_ended(&mut self, _: &str) -> bool {
+        !self.never_launched
+    }
+
     fn end_cargo_target(&mut self, reclaim: bool) {
         self.reclaims.push(reclaim);
     }
@@ -100,6 +107,9 @@ impl Driver for Fake {
     }
     fn save(&mut self, record: &Value) -> Result<(), String> {
         self.last_saved = record.clone();
+        if !self.never_launched && record["fast_checks"]["status"] == "failed" {
+            assert_eq!(record["first_check_ended"], true, "{record}");
+        }
         if record["fast_checks"]["status"] == "busy" && record["ended"].is_null() {
             self.saved_busy.push(record["fast_checks"].clone());
         }
@@ -276,4 +286,27 @@ fn remote_check_timing_out_under_load_retries_on_the_writer() {
     assert_eq!(driver.checked, ["head-1", "head-1"]);
     assert_eq!(driver.stamped, ["head-1"]);
     assert!(driver.waits.is_empty());
+}
+
+/// A record from before the mark says by passed checks alone that its writer built. A retry and
+/// an explicit recheck replace those checks, and keep that although no check program ran.
+#[test]
+fn a_retried_check_keeps_that_the_writer_has_built() {
+    let legacy = |head: &str| {
+        json!({"base_sha":"base", "final_head":head, "session_id":"session", "review_rounds":0,
+            "fast_checks":{"status":"passed", "head":head}})
+    };
+    let refused = || Fake {
+        never_launched: true,
+        ..fake(vec![BUSY; 3])
+    };
+    let retried = run(&mut refused(), legacy("head-0"), "brief");
+    assert_eq!(retried["fast_checks"]["status"], "busy", "{retried}");
+    assert_eq!(retried["first_check_ended"], true, "{retried}");
+    let rechecked = run_recheck(&mut refused(), legacy("base"));
+    assert_ne!(rechecked["fast_checks"]["status"], "passed", "{rechecked}");
+    assert_eq!(rechecked["first_check_ended"], true, "{rechecked}");
+    // A writer whose checks never passed gets no mark from a retry that launched nothing.
+    let unbuilt = run(&mut refused(), json!({}), "brief");
+    assert!(unbuilt["first_check_ended"].is_null(), "{unbuilt}");
 }

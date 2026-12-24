@@ -1,5 +1,6 @@
 //! Feeder readback of the existing native spawner placement decision.
 use super::{Env, Policy, Run};
+use crate::feeder::{by_current_name, host_id, known_names, names_of, KnownNames};
 use pg_worker_core::{
     admission::{self, Request},
     host_probe::CpuHeadroom,
@@ -51,40 +52,63 @@ pub(super) fn read(
             "winner":null,"evaluated":false,"reason":"placement readings unavailable","candidates":{}
         })
     });
+    let known = &policy.host_aliases;
     if let Some(roster) = roster {
         for host in roster {
-            if record["candidates"].get(&host.id).is_none() {
-                let ready = reading(
-                    &home
-                        .join(".local/state/plangraph/host-ready")
-                        .join(format!("{}.json", host.id)),
-                )
-                .filter(|row| {
-                    row["host"] == host.id
-                        && row["checked_at"]
+            let id = host_id(&host.id, known);
+            if record["candidates"].get(&id).is_none() {
+                // A renamed computer's files may still carry its former name.
+                let mut names = names_of(&id, known);
+                names.push(host.id.clone());
+                names.retain(|name| !name.is_empty() && !name.contains(['/', '\\', ':']));
+                names.sort();
+                names.dedup();
+                let checked = |row: &Value| {
+                    let at =
+                        chrono::DateTime::parse_from_rfc3339(row["checked_at"].as_str()?).ok()?;
+                    (now.saturating_sub(120)..=now)
+                        .contains(&at.timestamp())
+                        .then_some(at)
+                };
+                let ready = names
+                    .iter()
+                    .filter_map(|name| {
+                        reading(
+                            &home
+                                .join(".local/state/plangraph/host-ready")
+                                .join(format!("{name}.json")),
+                        )
+                    })
+                    .filter(|row| {
+                        row["host"]
                             .as_str()
-                            .and_then(|raw| chrono::DateTime::parse_from_rfc3339(raw).ok())
-                            .is_some_and(|at| {
-                                (now.saturating_sub(120)..=now).contains(&at.timestamp())
-                            })
-                });
-                let series = pg_worker_core::fleet_series::read(
-                    &path.join("fleet").join(format!("{}.ndjson", host.id)),
-                )
-                .ok();
-                let sample = series.as_ref().and_then(|rows| {
-                    rows.iter()
-                        .filter(|row| {
-                            row.host == host.id
-                                && row.reachable
-                                && (now.saturating_sub(120)..=now).contains(&(row.ts as i64))
-                        })
-                        .max_by_key(|row| row.ts)
-                });
+                            .map(|host| host_id(host, known))
+                            .as_ref()
+                            == Some(&id)
+                    })
+                    .filter_map(|row| Some((checked(&row)?, row)))
+                    .max_by_key(|(at, _)| *at)
+                    .map(|(_, row)| row);
+                let series: Vec<_> = names
+                    .iter()
+                    .filter_map(|name| {
+                        let file = path.join("fleet").join(format!("{name}.ndjson"));
+                        pg_worker_core::fleet_series::read(&file).ok()
+                    })
+                    .flatten()
+                    .collect();
+                let sample = series
+                    .iter()
+                    .filter(|row| {
+                        host_id(&row.host, known) == id
+                            && row.reachable
+                            && (now.saturating_sub(120)..=now).contains(&(row.ts as i64))
+                    })
+                    .max_by_key(|row| row.ts);
                 let load = sample
                     .and_then(|row| CpuHeadroom::new(row.cpu_load, row.cores as u64, None))
                     .map(|cpu| cpu.load_per_core);
-                record["candidates"][host.id.as_str()] = json!({
+                record["candidates"][id.as_str()] = json!({
                     "load_per_core":load,
                     "free_memory_mb":ready.as_ref().and_then(|row| row["mem_available_mb"].as_u64())
                         .or_else(|| sample.and_then(|row| row.mem_avail_mb)),
@@ -128,19 +152,21 @@ fn evaluate(
     policy: &Policy,
 ) -> Result<Value, &'static str> {
     let choice = admission::decide(request)?;
+    let known = &policy.host_aliases;
     let candidates: BTreeMap<_, _> = request.hosts.iter().map(|host| {
         let load = CpuHeadroom::new(host.load1, host.cpus.unwrap_or_default() as u64, None)
             .map(|cpu| cpu.load_per_core);
         let refusal = choice.refusals.iter().find(|item| item.host == host.host).map(|item| &item.reason);
         let rank = choice.ranking.iter().position(|id| id == &host.host).map(|index| index + 1);
-        (&host.host, json!({
+        (host_id(&host.host, known), json!({
             "at":host.ts,"load_per_core":load,"free_memory_mb":host.mem_available_mb,
             "build_free_bytes":host.cargo_free_bytes,"running_writers":runs.map(|runs| occupancy(runs, &host.host, policy)),
             "rank":rank,"refusal":refusal
         }))
     }).collect();
     Ok(
-        json!({"winner":choice.host,"evaluated":true,"reason":choice.reason,"candidates":candidates}),
+        json!({"winner":choice.host.as_deref().map(|host| host_id(host, known)),
+            "evaluated":true,"reason":choice.reason,"candidates":candidates}),
     )
 }
 
@@ -168,7 +194,7 @@ pub(super) fn attach(row: &mut Value, placement: &Value) {
 }
 
 /// Count unique admitted runs in the requested window and include their placement readings.
-fn report(input: impl BufRead, now: i64, hours: u32) -> Result<Value, String> {
+fn report(input: impl BufRead, known: &KnownNames, now: i64, hours: u32) -> Result<Value, String> {
     let from = now.saturating_sub(i64::from(hours) * 3600);
     let mut hosts: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     let mut seen = BTreeSet::new();
@@ -190,9 +216,10 @@ fn report(input: impl BufRead, now: i64, hours: u32) -> Result<Value, String> {
         for start in starts {
             let (id, host) = start_identity(start, &row).expect("validated journal start");
             if seen.insert(id.to_owned()) {
-                hosts.entry(host.into()).or_default().push(json!({
+                let placement = start.get("placement").unwrap_or(&row["placement"]);
+                hosts.entry(host_id(host, known)).or_default().push(json!({
                     "at":at,"run_id":id,
-                    "placement":start.get("placement").unwrap_or(&row["placement"])
+                    "placement":current_placement(placement, known)
                 }));
             }
         }
@@ -202,6 +229,21 @@ fn report(input: impl BufRead, now: i64, hours: u32) -> Result<Value, String> {
         .map(|(host, starts)| (host, json!({"count":starts.len(),"starts":starts})))
         .collect();
     Ok(json!({"from":from,"through":now,"hosts":hosts,"skipped_lines":skipped_lines}))
+}
+
+/// A journalled placement with its winner and candidates under the computers' current names.
+fn current_placement(stored: &Value, known: &KnownNames) -> Value {
+    let mut placement = stored.clone();
+    if let Some(winner) = stored["winner"].as_str() {
+        placement["winner"] = json!(host_id(winner, known));
+    }
+    if let Some(candidates) = stored["candidates"].as_object() {
+        let rows = candidates
+            .iter()
+            .map(|(name, row)| (name.clone(), row.clone()));
+        placement["candidates"] = json!(by_current_name(rows, known, |_, _| {}));
+    }
+    placement
 }
 
 /// Validate the parts of a journal line needed to count starts.
@@ -234,7 +276,7 @@ fn start_identity<'a>(start: &'a Value, tick: &'a Value) -> Option<(&'a str, &'a
 }
 
 /// Read a bounded time window in the feeder's journal without touching feeder state.
-pub(super) fn report_command(home: &Path, args: &[String]) -> i32 {
+pub(super) fn report_command(home: &Path, env: &Env, args: &[String]) -> i32 {
     let parsed = (|| {
         let hours = match args {
             [] => 24,
@@ -246,10 +288,11 @@ pub(super) fn report_command(home: &Path, args: &[String]) -> i32 {
             _ => return Err("usage: plangraph feed placement-report [--hours HOURS]".into()),
         };
         let now = chrono::Utc::now().timestamp();
+        let known = known_names(&crate::paths::config_from_env(home, env).join("hosts.json"))?;
         match File::open(home.join(".local/state/plangraph/feeder/events.jsonl")) {
-            Ok(file) => report(BufReader::new(file), now, hours),
+            Ok(file) => report(BufReader::new(file), &known, now, hours),
             Err(error) if error.kind() == ErrorKind::NotFound => {
-                report(std::io::empty(), now, hours)
+                report(BufReader::new(std::io::empty()), &known, now, hours)
             }
             Err(_) => Err("cannot open feeder events".into()),
         }
@@ -268,3 +311,36 @@ pub(super) fn report_command(home: &Path, args: &[String]) -> i32 {
 
 #[cfg(test)]
 mod tests;
+
+/// A subsecond readiness update wins regardless of the two spellings' filename order.
+#[cfg(test)]
+#[test]
+fn placement_selects_the_newest_fractional_readiness_sample() {
+    let (former, id) = crate::feeder::FORMER_HOST_NAMES[1];
+    let home = tempfile::tempdir().unwrap();
+    let config = home.path().join(".config/plangraph");
+    let ready = home.path().join(".local/state/plangraph/host-ready");
+    for path in [&config, &ready] {
+        std::fs::create_dir_all(path).unwrap();
+    }
+    let host = json!({"id":id,"class":"worker","roles":["implement"],"aliases":[],
+        "transport":"local","os":"linux","state_dir":home.path(),
+        "caps":{"max_runs":1,"max_writers":1,"max_seats":0,"max_sessions":1,"mem_floor_mb":1024},
+        "warmup":{"warmup_s":1,"ramp_mb":{}},"session_mb":1,"repos":{}});
+    let registry = json!({"version":1,"self":id,"hosts":[host]});
+    std::fs::write(config.join("hosts.json"), registry.to_string()).unwrap();
+    for [older, newer] in [[former, id], [id, former]] {
+        for (name, nanos, free) in [(older, 100_000_000, 1), (newer, 900_000_000, 10)] {
+            let at = chrono::DateTime::from_timestamp(1_000, nanos)
+                .unwrap()
+                .to_rfc3339();
+            let row = json!({"host":name,"checked_at":at,"mem_available_mb":free,
+                "cargo_build":{"free_bytes":free}});
+            std::fs::write(ready.join(format!("{name}.json")), row.to_string()).unwrap();
+        }
+        let record = read(home.path(), &Env::new(), 1_001, None, &Policy::default());
+        let row = &record["candidates"][id];
+        assert_eq!(row["free_memory_mb"], 10, "{newer}: {record}");
+        assert_eq!(row["build_free_bytes"], 10, "{newer}: {record}");
+    }
+}

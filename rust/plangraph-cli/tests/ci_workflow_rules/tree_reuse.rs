@@ -172,6 +172,9 @@ fn run_gate(
         needs[job] = json!({"result": "success"});
     }
     needs["rust-test"] = json!({"result": archive});
+    if outputs["pytest-postgres"] == "true" {
+        needs["postgres-fixtures"] = json!({"result": "success"});
+    }
     let mut command = Command::new("bash");
     command
         .args(["-c", gate["run"].as_str().unwrap()])
