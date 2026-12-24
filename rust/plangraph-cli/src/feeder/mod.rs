@@ -118,9 +118,6 @@ pub struct Policy {
     /// Set by a dry tick of a computer that may start: starts of the last hour and their limit.
     #[serde(skip)]
     pub dry_starts: Option<(usize, usize)>,
-    /// Set by a tick that takes started items only, for the cards it writes.
-    #[serde(skip)]
-    pub only_started_items: bool,
 }
 impl Default for Policy {
     fn default() -> Self {
@@ -152,7 +149,6 @@ impl Default for Policy {
             token_budget_per_hour: None,
             live_host: None,
             dry_starts: None,
-            only_started_items: false,
         }
     }
 }

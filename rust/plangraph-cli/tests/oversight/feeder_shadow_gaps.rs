@@ -62,7 +62,8 @@ fn an_unreadable_shadow_record_is_not_a_silent_unit() {
     }
 }
 
-/// A queued claim is no placement yet, and an aged-out start row keeps its permission.
+/// A claimed queue entry is no placement yet and no missed proposal, and an aged-out start row
+/// keeps its permission. The third batch, which nothing placed, makes the comparison visible.
 #[test]
 fn a_claimed_queue_entry_waits_and_a_kept_permission_counts() {
     let home = tempfile::tempdir().unwrap();
@@ -80,16 +81,38 @@ fn a_claimed_queue_entry_waits_and_a_kept_permission_counts() {
     write_run("run-queued", "queue_claimed", "demo:A");
     write_run("run-resumed", "running", "demo:B");
     fs::create_dir_all(&feeder).unwrap();
-    let shadow = json!([{"at":now-1,"host":"code","batches":[["demo:A"],["demo:B"]],
+    let shadow = json!([{"at":now-1,"host":"code","batches":[["demo:A"],["demo:B"],["demo:C"]],
         "idle_slots":0,"reason":"eligible","refusals":[],"outcome":"proposed",
         "reason_code":"eligible"}]);
     fs::write(feeder.join("shadow.json"), shadow.to_string()).unwrap();
+    // The queued writer has no permission on record: it counts as none only while it waits.
     fs::write(
         feeder.join("permitted-starts.txt"),
-        "/fixture/status-run-queued/status.txt\n/fixture/status-run-resumed/status.txt\n",
+        "/fixture/status-run-resumed/status.txt\n",
     )
     .unwrap();
     let open = pass_with_old_timer(home.path());
     assert!(!open.contains("without a permitted start"), "{open}");
-    assert!(!open.contains("differs from actual placements"), "{open}");
+    let inbox: Value = serde_json::from_str(open.lines().last().unwrap()).unwrap();
+    let seen = evidence(&inbox).unwrap_or_else(|| panic!("no comparison: {open}"));
+    assert_eq!(seen["not_compared"], 1, "{seen}");
+    assert_eq!(seen["matched"], 1, "{seen}");
+    assert_eq!(
+        seen["shadow_only"],
+        json!([{"host":"code","items":["demo:C"]}]),
+        "{seen}"
+    );
+}
+
+/// The evidence object of the finding that compared the placements, wherever the inbox holds it.
+fn evidence(value: &Value) -> Option<Value> {
+    match value {
+        Value::Object(map) if map.contains_key("shadow_only") => Some(value.clone()),
+        Value::Object(map) => map.values().find_map(evidence),
+        Value::Array(rows) => rows.iter().find_map(evidence),
+        Value::String(text) if text.contains("shadow_only") => serde_json::from_str::<Value>(text)
+            .ok()
+            .and_then(|inner| evidence(&inner)),
+        _ => None,
+    }
 }

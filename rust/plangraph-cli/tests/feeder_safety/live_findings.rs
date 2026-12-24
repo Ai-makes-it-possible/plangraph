@@ -12,7 +12,7 @@ const RUNS: &str = ".local/state/plangraph/runs";
 const TWO_BATCHES: &str = r#"{"items":[{"key":"plangraph:AAA-1","state":"open","priority":20},{"key":"plangraph:BBB-1","state":"open","priority":10}]}"#;
 
 /// A live computer whose policy starts with `lines`.
-fn with_policy(lines: &str) -> Feeder {
+pub(super) fn with_policy(lines: &str) -> Feeder {
     let feeder = live_computer();
     let policy = fs::read_to_string(feeder.at(POLICY)).unwrap();
     feeder.write(POLICY, format!("{lines}{policy}"));
@@ -21,7 +21,7 @@ fn with_policy(lines: &str) -> Feeder {
 }
 
 /// An attempt that used `tokens` and has just ended.
-fn attempt(tokens: u64) -> String {
+pub(super) fn attempt(tokens: u64) -> String {
     let ended = chrono::Utc::now().to_rfc3339();
     json!([{"role":"implement","host":"fixture-writer","exit_class":"ok","attempt_id":"run-x",
         "started_at":ended,"ended_at":ended,"tokens_in":tokens,"tokens_out":0}])
@@ -100,17 +100,8 @@ fn the_estimate_of_the_start_itself_does_not_stop_it() {
     assert_eq!(row["decision"], "spawned", "{row}");
 }
 
-/// The first batch of a tick brings the hour to the budget and blocks the second.
-#[test]
-fn the_first_batch_of_a_tick_counts_against_the_token_budget() {
-    let feeder = two_batches("token_budget_per_hour = 1000\nestimate_tokens = 1000\n");
-    let row = dry(&feeder, "--readback");
-    assert_eq!(row["slots"], 1, "{row}");
-    assert_eq!(row["stopped"], "token_budget:1000/1000", "{row}");
-}
-
 /// Shell lines that leave `path` under the home holding `text`.
-fn put(path: &str, text: &str) -> String {
+pub(super) fn put(path: &str, text: &str) -> String {
     let dir = path.rsplit_once('/').map_or(".", |(dir, _)| dir);
     format!("cd \"$HOME\"\n/bin/mkdir -p {dir}\nprintf '%s' '{text}' > {path}\n")
 }
@@ -212,13 +203,17 @@ fn the_batch_the_hour_holds_back_is_named() {
     );
 }
 
-/// A tick that started a batch and then failed is not recorded as evaluated.
+/// A tick that started a batch and then failed is an error, not an evaluated tick.
 #[test]
 fn a_tick_that_fails_after_a_start_is_recorded_as_unavailable() {
     let feeder = two_batches("");
-    let (_, row) = scheduled(&feeder);
+    let (exit, row) = scheduled(&feeder);
+    // The started batch stays reported; the tick itself failed, for the unit and for oversight.
+    assert_eq!(exit, 2, "{row}");
     assert_eq!(row["decision"], "spawned", "{row}");
-    assert!(row["partial_error"].is_string(), "{row}");
+    assert_eq!(row["error"], true, "{row}");
+    assert_eq!(row["slots"], 1, "{row}");
+    assert_eq!(row["reason"], row["stopped"], "{row}");
     let shadow: Value =
         serde_json::from_slice(&fs::read(feeder.at(STATE).join("shadow.json")).unwrap()).unwrap();
     assert_eq!(shadow[0]["outcome"], "unavailable", "{shadow}");
@@ -262,6 +257,13 @@ fn a_batch_of_started_work_passes_the_public_admission() {
     let ready = json!({"items":[started("AAA-1", 20), started("AAA-2", 10),
         {"key":"plangraph:BBB-1","state":"open","priority":5}]});
     feeder.write("ready.json", ready.to_string());
+    for key in ["AAA-1", "AAA-2"] {
+        let branch = format!("lane/{}", key.to_ascii_lowercase());
+        feeder.write(
+            &format!("show-plangraph:{key}"),
+            json!({"state":"claimed","evidence":[],"work_exists":{"lanes":[branch]}}).to_string(),
+        );
+    }
     let (_, row) = scheduled(&feeder);
     assert_eq!(row["decision"], "spawned", "{row}");
     let card = fs::read(feeder.at("card-at-spawn")).unwrap();

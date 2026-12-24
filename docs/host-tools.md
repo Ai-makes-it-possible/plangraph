@@ -570,7 +570,8 @@ and flags incomplete idle-place coverage. `feeder.silent` and `hold.unowned`
 continue to check the local timer and hold state.
 
 `plangraph oversight run --check feeder.shadow` also reads the start record
-`feeder/starts.jsonl`. A live feeder writer whose status file is on no start row
+`feeder/starts.jsonl` and the status files kept from aged-out rows in
+`feeder/permitted-starts.txt`. A live feeder writer whose status file is in neither
 is an urgent finding. A `pg-feeder.timer` active for ten minutes without a shadow
 record in the last ten is a warning. A shadow history that cannot be read does
 not show that the unit writes none. An unreadable start record or timer state

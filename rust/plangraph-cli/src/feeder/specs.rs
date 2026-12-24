@@ -40,46 +40,44 @@ fn admission(repo: &Path, item: &Value) -> Result<Vec<String>, String> {
     Ok(files)
 }
 
-/// Whether a line of an open point says there is none: it opens with `none`, or its first
-/// sentence says the design recorded none.
-fn says_none(line: &str) -> bool {
-    let line = line.to_ascii_lowercase();
-    let first = line.split(". ").next().unwrap_or_default();
-    line.starts_with("none")
-        || first
-            .trim_end_matches(['.', ' '])
-            .ends_with("recorded none")
+/// Whether a whole answer is `none`, with at most list marks, emphasis and a final period.
+fn says_none(answer: &str) -> bool {
+    let answer = answer.trim_matches(|c: char| c.is_whitespace() || "-*_.".contains(c));
+    answer.eq_ignore_ascii_case("none")
 }
 
-/// Whether an `Open questions`, `Open points` or `Questions` section, or a subsection of one,
-/// says anything but none.
+/// Whether an `Open questions`, `Open points` or `Questions` section holds anything but `none`,
+/// under its own heading or under one of its subsections.
 fn has_open_question(spec: &str) -> bool {
     // The heading depth of the open section being read.
     let mut section = None;
-    let mut first_line_due = false;
-    spec.lines().any(|line| {
-        if line.starts_with('#') {
-            let title = line.trim_start_matches('#');
-            let depth = line.len() - title.len();
+    // The text under the last heading of that section.
+    let mut answer = Vec::new();
+    // The added heading closes the last answer.
+    for line in spec.lines().chain(["#"]) {
+        let title = line.trim_start_matches('#');
+        let depth = line.len() - title.len();
+        if depth == 0 || !(title.is_empty() || title.starts_with(char::is_whitespace)) {
+            let text = line.trim_start_matches(['-', '*', ' ']).trim();
+            if section.is_some() && !text.is_empty() {
+                answer.push(text);
+            }
+            continue;
+        }
+        if !answer.is_empty() && !says_none(&answer.join(" ")) {
+            return true;
+        }
+        answer.clear();
+        // A deeper heading belongs to the open section, whatever its title says.
+        if section.is_none_or(|open| depth <= open) {
             let title = title.trim_start().to_ascii_lowercase();
-            if ["open question", "open point", "question"]
+            section = ["open question", "open point", "question"]
                 .iter()
                 .any(|heading| title.starts_with(heading))
-            {
-                section = Some(depth);
-            } else if section.is_some_and(|open| depth <= open) {
-                section = None;
-            }
-            first_line_due = section.is_some();
-            return false;
+                .then_some(depth);
         }
-        let text = line.trim_start_matches(['-', '*', ' ']);
-        if !first_line_due || text.trim().is_empty() {
-            return false;
-        }
-        first_line_due = false;
-        !says_none(text)
-    })
+    }
+    false
 }
 
 /// Whether the typed spec card still lists an approval: `spec_facts.open_approvals` renders as
@@ -219,9 +217,22 @@ fn a_missing_text_and_an_open_tier_high_question_hold_an_item() {
             "## Open questions\n\nNone.\n## Scope\n### Parts\nTwo files.\n",
             false,
         ),
+        ("## Open questions\n\n- **None.**\n\n---\n## Next\n", false),
+        // `none` counts only as the whole answer.
         (
-            "## Open points for design approval\n\nThe imported design recorded none. The new boundary is part of this rebase.\n",
-            false,
+            "## Open questions\n\nNone of the options is approved. Which one?\n",
+            true,
+        ),
+        ("## Open questions\n\nNone.\nWhich order?\n", true),
+        (
+            "## Open points for design approval\n\nThe imported design recorded none. A new boundary is added.\n",
+            true,
+        ),
+        ("## Open questions\n\n#12 is not settled.\n", true),
+        // A nested heading leaves the outer section open until one of its own level.
+        (
+            "## Open questions\n\n### Questions about retries\n\nNone.\n\n### Rollout\n\nWhich host first?\n",
+            true,
         ),
     ] {
         std::fs::write(specs.join("A.md"), text).unwrap();
@@ -245,6 +256,10 @@ fn an_open_approval_in_the_card_holds_a_tier_high_item() {
         ),
         (json!([]), false),
         (json!(["None."]), false),
+        (
+            json!(["None of the rollout options is approved. Which one?"]),
+            true,
+        ),
         (json!("Confirm the replacement check."), true),
     ] {
         let card = json!({"cards":{"A":{"write_set":["src/a.rs"]}},

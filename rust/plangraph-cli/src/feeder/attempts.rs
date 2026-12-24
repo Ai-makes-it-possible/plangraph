@@ -13,7 +13,7 @@ pub struct Fleet {
     pub barren_families: BTreeMap<String, usize>,
     /// Tokens of the attempts that ended within the last hour.
     pub tokens_last_hour: u64,
-    /// Why that sum is not the total of all projects; only read under a token budget.
+    /// Why that sum is not the total; only a token budget asks.
     pub total_unknown: Option<String>,
     /// Run ids of ended attempts that report their tokens; their start estimate no longer counts.
     pub reported_runs: BTreeSet<String>,
@@ -68,7 +68,7 @@ pub(super) fn read(
         Err(error) if error == DEADLINE => return Err(error),
         Err(error) => unavailable(error),
     };
-    fleet.total_unknown = unknown;
+    fleet.total_unknown = unknown.or(fleet.total_unknown);
     Ok(fleet)
 }
 
@@ -117,6 +117,11 @@ fn reduce(rows: &Value, host: &str, policy: &Policy, now: i64) -> Fleet {
             stamp(&row["ended_at"]).is_some_and(|at| at.timestamp() >= now.saturating_sub(3599))
         })
     };
+    // An ended attempt without both counters used an unknown number of tokens.
+    let unreported = |row: &&Value| !row["tokens_in"].is_u64() || !row["tokens_out"].is_u64();
+    let total_unknown = counted()
+        .any(|row| unreported(&row))
+        .then(|| "an ended attempt reports no token count".into());
     let tokens_last_hour = counted()
         .map(|row| {
             let count = |name: &str| row[name].as_u64().unwrap_or(0);
@@ -125,14 +130,14 @@ fn reduce(rows: &Value, host: &str, policy: &Policy, now: i64) -> Fleet {
         .fold(0, u64::saturating_add);
     // Only an attempt whose own usage is counted here replaces the estimate of its start.
     let reported_runs = counted()
-        .filter(|row| row["tokens_in"].is_u64() || row["tokens_out"].is_u64())
+        .filter(|row| !unreported(row))
         .filter_map(|row| row["attempt_id"].as_str().map(str::to_owned))
         .collect();
     Fleet {
         known: true,
         error: None,
         tokens_last_hour,
-        total_unknown: None,
+        total_unknown,
         reported_runs,
         host_ok_24h: local.clone().filter(|row| row.2 == "ok").count(),
         host_recent: local
@@ -319,7 +324,7 @@ fn the_tokens_of_the_last_hour_are_summed_and_refused_at_the_budget() {
     };
     let rows = json!([
         {"role":"implement","ended_at":ended(10),"tokens_in":600,"tokens_out":100},
-        {"role":"review","ended_at":ended(3599),"tokens_in":300,"tokens_out":null},
+        {"role":"review","ended_at":ended(3599),"tokens_in":300,"tokens_out":0},
         {"role":"implement","ended_at":ended(3600),"tokens_in":5000,"tokens_out":5000},
         {"role":"implement","ended_at":null,"tokens_in":5000,"tokens_out":5000},
     ]);
@@ -343,4 +348,21 @@ fn the_tokens_of_the_last_hour_are_summed_and_refused_at_the_budget() {
     let fleet = reduce(&rows, "fixture", &policy, now);
     assert_eq!(fleet.tokens_last_hour, 700);
     assert_eq!(fleet.reported_runs, ["late".to_owned()].into());
+    assert_eq!(fleet.total_unknown, None);
+    // An attempt that ended without both counters leaves the total unknown and its estimate booked.
+    for usage in [json!({"tokens_in":5}), json!({"tokens_out":5}), json!({})] {
+        let mut row = json!({"attempt_id":"part","ended_at":ended(10)});
+        row.as_object_mut()
+            .unwrap()
+            .extend(usage.as_object().unwrap().clone());
+        facts.fleet = reduce(&json!([row]), "fixture", &policy, now);
+        assert!(facts.fleet.reported_runs.is_empty(), "{usage}");
+        let refusals = super::refusals(&facts, &policy, None);
+        assert!(
+            refusals
+                .iter()
+                .any(|r| r.starts_with("token_total_unknown")),
+            "{usage}: {refusals:?}"
+        );
+    }
 }

@@ -171,9 +171,6 @@ fn decide(
         withheld.extend(skipped);
         report
     });
-    policy.only_started_items = open_pulls
-        .as_ref()
-        .is_some_and(|report| report["only_started_items"] == true);
     let ready = &filtered;
     let candidate = pick_batch(ready, running, &policy);
     let eligible = !candidate.is_empty();
@@ -364,11 +361,6 @@ fn decide(
     }
     let rules = fs::read_to_string(&o.rules).map_err(|_| "house rules unreadable")?;
     let reviews = home.join(".local/share/plangraph/handoffs/plan-order/reviews");
-    // The writers holding a place here; an ended run can be resumed under its id and is new then.
-    let placed: Vec<&Run> = running
-        .iter()
-        .filter(|run| run.writer() && same_host(&run.host, &facts.host, &policy))
-        .collect();
     let gate = o
         .setting
         .clone()
@@ -384,16 +376,6 @@ fn decide(
             resources,
             env: env.clone(),
             repo: o.repo.clone(),
-            names: policy.clone(),
-            listed: std::cell::RefCell::new(placed.iter().map(|run| run.run_id.clone()).collect()),
-            writers: placed.len().into(),
-            occupying: placed
-                .iter()
-                .filter(|run| !run.writer_place_released)
-                .count()
-                .into(),
-            cap: writer_limit(&facts.host, &policy).unwrap_or(usize::MAX),
-            token_budget: policy.token_budget_per_hour,
             stopped: Default::default(),
         });
     let row = tick(

@@ -9,6 +9,8 @@ mod grant;
 mod live;
 #[path = "feeder_safety/live_findings.rs"]
 mod live_findings;
+#[path = "feeder_safety/live_gate.rs"]
+mod live_gate;
 #[path = "feeder_safety/live_grant.rs"]
 mod live_grant;
 #[path = "feeder_safety/live_guard.rs"]

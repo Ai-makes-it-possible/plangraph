@@ -95,6 +95,7 @@ case "$verb" in
             done
             printf ']}'
         fi ;;
+    show\?*) if [ -f "$HOME/show-${verb##*key=}" ]; then /bin/cat "$HOME/show-${verb##*key=}"; else printf '{"state":"claimed","evidence":[],"work_exists":{"commits":[],"lanes":[]}}'; fi ;;
     whoami\?*) if [ -f "$HOME/whoami.json" ]; then /bin/cat "$HOME/whoami.json"; else printf '{"name":"fixture","role":"worker","projects":[]}'; fi ;;
     claim\?*)
         printf '%s\n' "$data" >> "$HOME/claims"
@@ -103,6 +104,7 @@ case "$verb" in
         case "$data" in
             '{"key":"plangraph:AAA-1"}') epoch=11 ;;
             '{"key":"plangraph:AAA-2"}') epoch=22 ;;
+            '{"key":"plangraph:BBB-1"}') [ -f "$HOME/claim-bbb" ] || exit 1; epoch=33 ;;
             *) exit 1 ;;
         esac
         printf '%s\n' "$epoch" > "$HOME/held-$epoch"
@@ -113,6 +115,7 @@ case "$verb" in
         case "$data" in
             '{"epoch":11,"key":"plangraph:AAA-1"}'|'{"key":"plangraph:AAA-1","epoch":11}') epoch=11 ;;
             '{"epoch":22,"key":"plangraph:AAA-2"}'|'{"key":"plangraph:AAA-2","epoch":22}') epoch=22 ;;
+            '{"epoch":33,"key":"plangraph:BBB-1"}'|'{"key":"plangraph:BBB-1","epoch":33}') epoch=33 ;;
             '{"epoch":41,"key":"plangraph:OLD-1"}'|'{"key":"plangraph:OLD-1","epoch":41}') epoch=41 ;;
             *) exit 1 ;;
         esac
@@ -144,6 +147,7 @@ case "$verb" in
                     case "$key" in
                         plangraph:AAA-1) member=1 ;;
                         plangraph:AAA-2) member=2 ;;
+                        plangraph:BBB-1) member=3 ;;
                         *) reject 'unknown member' ;;
                     esac
                     case "$reserved" in
@@ -157,17 +161,19 @@ case "$verb" in
                     uno='{"key":"plangraph:AAA-1","epoch":11}' dos='{"key":"plangraph:AAA-2","epoch":22}'
                     # The Keeper reads a map, so member and field order do not matter.
                     rest=$members roster=
-                    for pair in "$one" "$uno" "$two" "$dos"; do
+                    three='{"epoch":33,"key":"plangraph:BBB-1"}' tres='{"key":"plangraph:BBB-1","epoch":33}'
+                    for pair in "$one" "$uno" "$two" "$dos" "$three" "$tres"; do
                         case "$rest" in *"$pair"*) ;; *) continue ;; esac
-                        case "$pair" in *AAA-1*) roster=1$roster ;; *) roster=${roster}2 ;; esac
+                        case "$pair" in *AAA-1*) roster=1$roster ;; *BBB-1*) roster=${roster}3 ;; *) roster=${roster}2 ;; esac
                         rest=${rest%%"$pair"*}${rest#*"$pair"}
                     done
                     case "$rest:$roster" in
-                        :1|:2|,:12) ;;
+                        :1|:2|:3|,:12) ;;
                         *) reject 'unknown member or epoch' ;;
                     esac
                     case "$roster" in *1*) [ -f "$HOME/held-11" ] || exit 1 ;; esac
                     case "$roster" in *2*) [ -f "$HOME/held-22" ] || exit 1 ;; esac
+                    case "$roster" in *3*) [ -f "$HOME/held-33" ] || exit 1 ;; esac
                     case "$data" in
                         *'"op":"dispatch"'*)
                             [ "$reserved" = "$roster" ] || reject 'not the reservation'
@@ -198,6 +204,8 @@ printf '%s\n%s\n%s\n%s' "$body" "$status" "$content_type" "${#body}"
             r#"
 case "$*" in
     *'cli ps'*)
+        # The real listing finishes abandoned runs through this program, when it can run it.
+        if [ -n "$PLANGRAPH_LIFECYCLE_PUBLISHER" ]; then "$PLANGRAPH_LIFECYCLE_PUBLISHER" reconcile-supervisors 2>/dev/null; fi
         if [ -f "$HOME/spawns" ] && [ -f "$HOME/list-after-spawn" ]; then
             [ "$4" = --local ] || exit 1
             set -- "$HOME"/.local/share/plangraph/handoffs/plan-order/reviews/status-*/status.txt

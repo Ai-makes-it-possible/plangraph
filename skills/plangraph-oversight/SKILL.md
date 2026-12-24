@@ -74,7 +74,8 @@ lapsing claims, quota runway, duplicate work, stale waits and changes on the sam
     Read `plangraph oversight run --check feeder.shadow` and `plangraph oversight inbox --hosts all`
     each pass. Compare the last 30 minutes of hosts, items and idle places. Treat missing,
     stale, unavailable or unattributed observations as coverage gaps. A running unit without a
-    fresh shadow record, a feeder writer without a start in `feeder/starts.jsonl`, a dry run that
+    fresh shadow record, a feeder writer whose start is neither in `feeder/starts.jsonl` nor in
+    `feeder/permitted-starts.txt`, a dry run that
     stops at the kill switch without the would-be decision, or a disagreement with the real
     placement is a finding.
 

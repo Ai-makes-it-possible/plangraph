@@ -78,11 +78,9 @@ pub(super) struct Writers {
     pub(super) listed: BTreeMap<String, bool>,
 }
 
-/// Read the writers of `computer` now: the launcher's sessions, then the spawner's records,
-/// which hold a launch before its session is published. The sessions of `counted` writers are
-/// not read again.
+/// Read every writer of `computer` now: the launcher's sessions, then the spawner's records,
+/// which hold a launch before its session is published.
 pub(super) fn writers(
-    counted: &BTreeSet<String>,
     env: &Env,
     home: &Path,
     repo: &Path,
@@ -100,7 +98,7 @@ pub(super) fn writers(
         sessions: &lanes::sessions_dir(home, env),
         jobs: &lanes::jobs_dir(home, env),
         now: std::time::SystemTime::now(),
-        listed: counted,
+        listed: &BTreeSet::new(),
         roster: &roster,
         pid_alive: &lanes::pid_alive,
         state_fresh: lanes::STATE_FRESH,

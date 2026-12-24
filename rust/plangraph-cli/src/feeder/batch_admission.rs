@@ -1,5 +1,5 @@
 //! Shared admission policy for explicit writer batch rosters.
-use super::{adapters::Keeper, selection, specs, Env, Task, Transport};
+use super::{adapters::Keeper, backlog, runtime, selection, specs, Env, Task, Transport};
 use pg_worker_core::run::record::{normalize_item_key, valid_item_key};
 use serde_json::Value;
 use std::{
@@ -12,6 +12,8 @@ use std::{
 
 pub(super) const MIN_ITEMS: usize = 5;
 pub(super) const MAX_ITEMS: usize = 20;
+/// The repository policy that holds the bound of open pull requests.
+const POLICY: &str = "deploy/feeder/policy.toml";
 const USAGE: &str = "usage: plangraph batch admit [--repo PATH] (spawn card on stdin)";
 
 /// Use the spawner's run-scope guard at the CLI batch boundary before choosing a worker.
@@ -103,9 +105,35 @@ fn check_prerequisites(snapshot: &Value, keys: &BTreeSet<String>) -> Result<(), 
     Ok(())
 }
 
+/// Whether a short batch is compared with started items only, as a feeder tick above the bound
+/// compares it. The card has no say: the repository's bound of open pull requests must be passed
+/// or unknown now, and the Keeper must show work on every member of the roster.
+fn only_started(
+    env: &Env,
+    repo: &Path,
+    keeper: &impl Transport,
+    keys: &BTreeSet<String>,
+) -> Result<bool, String> {
+    let policy = runtime::load_policy(&repo.join(POLICY)).ok();
+    let Some(bound) = policy.and_then(|policy| policy.open_pr_bound) else {
+        return Ok(false);
+    };
+    if backlog::open_pulls(repo, env).is_ok_and(|open| open <= bound) {
+        return Ok(false);
+    }
+    for key in keys {
+        let shown = keeper.call(&format!("show?fmt=json&key={key}"), None)?;
+        let facts = serde_json::json!({"key":key,"state":shown["state"],
+            "evidence":shown["evidence"],"context":{"work_exists":shown["work_exists"]}});
+        if !selection::started(&selection::decode_task(&facts)?) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 /// Read authoritative roster members, then use feeder scope matching on eligible Keeper rows.
-/// `only_started` is a card of a feeder tick that took started items only: an item that tick held
-/// back is not one the batch left out.
+/// With `only_started`, an item without work on record is not one the batch left out.
 fn related_ready(
     keeper: &impl Transport,
     repo: &Path,
@@ -178,8 +206,9 @@ pub fn run(env: &Env, args: &[String]) -> i32 {
         }
         let card: Value = serde_json::from_slice(&input).map_err(|_| "invalid batch card JSON")?;
         check(&card, |keys| {
-            let only_started = card["only_started_items"] == true;
-            related_ready(&Keeper { env }, repo, keys, only_started)
+            let keeper = Keeper { env };
+            only_started(env, repo, &keeper, keys)
+                .and_then(|only| related_ready(&keeper, repo, keys, only))
                 .map_err(|error| format!("batch_size: cannot verify related ready items: {error}"))
         })?;
         check_prerequisites(

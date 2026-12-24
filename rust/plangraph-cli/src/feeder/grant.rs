@@ -3,6 +3,7 @@
 //! installed release must be that commit or a later one on main. Anything else holds the tick.
 
 use super::adapters::{module_path, output_within};
+use super::deadline::source_deadline;
 use super::{canonical_host, Env, Policy};
 use crate::deploy_manifest::stamp::{object_id, ReleaseReceipt};
 use crate::host_sync::release;
@@ -110,7 +111,7 @@ fn holds(repo: &Path, later: &str, commit: &str) -> bool {
     pg_worker_core::host_command::isolate_git(&mut git);
     git.current_dir(repo)
         .args(["merge-base", "--is-ancestor", commit, later]);
-    pg_worker_core::host_command::capture(&mut git, GIT_CAP)
+    pg_worker_core::host_command::capture_before(&mut git, GIT_CAP, source_deadline())
         .is_ok_and(|output| output.status.success())
 }
 

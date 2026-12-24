@@ -1,7 +1,7 @@
 //! The reads before a start end with the launch window, so the claims can still be given back.
 
 use super::super::deadline::Deadlines;
-use super::super::{live, Env, Policy, Transport};
+use super::super::{live, Env, Transport};
 use pg_worker_core::executable_test_support::write_private_executable;
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
@@ -26,7 +26,10 @@ fn a_stalled_listing_ends_with_the_launch_window() {
     )
     .unwrap();
     std::fs::write(at("policy.toml"), "live_host = \"fixture\"\n").unwrap();
-    write_private_executable(at("stall"), "#!/bin/sh\nexec /bin/sleep 12\n");
+    write_private_executable(
+        at("stall"),
+        "#!/bin/sh\n: > \"$STALL_MARK\"\nexec /bin/sleep 12\n",
+    );
     let gate = live::Gate {
         home: home.path().into(),
         policy: at("policy.toml"),
@@ -36,14 +39,12 @@ fn a_stalled_listing_ends_with_the_launch_window() {
         computer: "fixture".into(),
         estimate_tokens: 0,
         resources: json!({}),
-        env: Env::from([("PLANGRAPH_PYTHON".into(), at("stall").display().to_string())]),
+        env: Env::from([
+            ("PLANGRAPH_PYTHON".into(), at("stall").display().to_string()),
+            ("PLANGRAPH_HOST_NAME".into(), "fixture".into()),
+            ("STALL_MARK".into(), at("listed").display().to_string()),
+        ]),
         repo: home.path().into(),
-        names: Policy::default(),
-        listed: Default::default(),
-        writers: Default::default(),
-        occupying: Default::default(),
-        cap: 1,
-        token_budget: None,
         stopped: Default::default(),
     };
     let now = Instant::now();
@@ -54,7 +55,9 @@ fn a_stalled_listing_ends_with_the_launch_window() {
     }
     .install();
     let reason = gate.stop_before_spawn(&Silent);
-    assert_eq!(reason.as_deref(), Some("writers_unreadable"));
+    // No decision log is configured here: the grant is the first source that forbids the start.
+    assert_eq!(reason.as_deref(), Some("decision_log_unconfigured"));
+    assert!(at("listed").exists(), "the listing was not asked");
     assert!(
         now.elapsed() < Duration::from_secs(8),
         "{:?}",

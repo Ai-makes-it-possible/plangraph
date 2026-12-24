@@ -391,8 +391,9 @@ pub fn tick(
             result["first_refused"] = candidate.clone();
         }
         if stop["error"] == true {
-            // What was started stays reported; the tick as a whole was not evaluated.
-            result["partial_error"] = stop["reason"].clone();
+            // What was started stays reported; the tick as a whole failed.
+            result["reason"] = stop["reason"].clone();
+            result["error"] = json!(true);
             skipped.push(json!({"item_key":stop["item_key"],"reason":stop["reason"]}));
         }
         result
