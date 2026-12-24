@@ -148,3 +148,57 @@ alert path.
 A failed launcher call includes its argument vector as a JSON array and the
 last six nonblank stderr lines in the lifecycle alert. The argument boundaries
 are preserved when paths contain spaces.
+
+## Context watchdog pass
+
+`pg-spawnd session-lifecycle context-watchdog` prints what one pass of the context watchdog
+reports about the sessions of this computer. It starts and stops no session. It writes nothing
+without `--apply`; with `--apply` it raises its alerts, and one pass runs at a time.
+
+The pass reads the sessions of this computer and of every enabled host in the launch policy,
+each separately. A host that does not answer within its time limit is unknown: the sessions of
+this computer are decided as usual, one alert is written for that host and outage, and the pass
+exits 0. A host that answers with something unreadable is treated the same, and alerted at the
+third pass; so is an enabled host without an SSH route.
+A fault of this computer (its roster, its daemon roster, its policy, a missing router ops
+directory, the pass lock, the pass's own records or an SSH that cannot be run) makes the pass
+exit 1. The roster counts as unreadable when a row names no session or has neither `status`
+nor `state`, or when the daemon roster is there but is not a map of workers that each name a
+process.
+
+For a session of this computer the pass:
+
+- judges it on its own launch record and the context caps it was launched with;
+- alerts when it is idle for 30 minutes after a hard-cap warning without a ready marker, or
+  reached a cap without a launch record;
+- leaves attended sessions, deliberately stopped roles, sessions with live children and
+  sessions under the handoff cap alone, and reports once a session it skips at the hard cap;
+- says nothing about a session whose ready marker names a handoff, when it has a launch record
+  and its role was not stopped on purpose: the step that recycles sessions serves that marker.
+
+The pass does not recycle or respawn sessions, check stalled flows or writers or forward
+messages. The scheduled unit in `deploy/ctx-watchdog` still calls the earlier script, which
+does these; its owner decides when to switch it.
+
+## Messages the successor must see
+
+`plangraph resume-digest --role <role>` ends with `== Carried messages`: what other sessions sent to
+the predecessor, each with sender, time, a message id and the full text (secret-shaped parts
+redacted).
+
+A later answer is no proof that a message was handled. So every message since the predecessor's
+card is listed, also one that a turn followed, and the line says so: treat it as possibly done and
+act so that doing it twice is harmless. The card's time is the earlier of the time in its header and
+the file's time; without a card every message is listed. A message from before the card is listed
+when no turn took it: it did not reach the input of a turn that began an answer afterwards.
+
+The predecessor is the newest numbered session of the role in the launch records that is older than
+the one asking. While it still runs on this computer (the successor step stops it once the successor
+has answered), the digest waits up to 30 seconds so that what reaches it until then is read, and
+says so when it did not stop. It does not wait when the asking session is not yet in the launch
+records, or the session list or daemon roster cannot be read; run the digest again in that case.
+When the predecessor never answered (a start that was given up), the session before it is read too,
+up to five. Transcripts are only read. The `enqueue` rows of the transcript are the messages. The
+part is limited to 64 KiB, filled from the newest message, and then says how many earlier ones
+there are and in which file. When there is no predecessor, or its transcript is not on this
+computer, a note says so.

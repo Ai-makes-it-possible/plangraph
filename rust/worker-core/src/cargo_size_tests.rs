@@ -125,7 +125,7 @@ fn a_walk_overtaken_by_a_deletion_replacement_or_deadline_is_not_stored() {
     store(&state, &target, 7);
 
     publish_walking(&state, &target, &|| true, |root| {
-        reset(&state, &root.join("artifact"))?;
+        reset(&state, &root.join("artifact"), None)?;
         Ok(9)
     })
     .unwrap();
@@ -305,4 +305,16 @@ fn an_unreadable_cache_stays_an_error() {
     let error = allocated_bytes(&target).unwrap_err();
     fs::set_permissions(&closed, open).unwrap();
     assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+}
+
+/// A stage that is over leaves the stored size of the target it did not remove.
+#[test]
+fn a_reset_after_the_deadline_keeps_the_stored_size() {
+    let (_root, state, target) = target_with(1);
+    store(&state, &target, 4096);
+    let error = reset(&state, &target, Some(Instant::now())).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    assert_eq!(stored_bytes(&state, &target), 4096);
+    reset(&state, &target, None).unwrap();
+    assert_eq!(stored(&state, &target), Reading::Unmeasured);
 }

@@ -75,7 +75,8 @@ After rollout, retain an accepted run record with `cargo_build` and compare its
 admission samples with the selected mount. Confirm the filesystem with
 `df -PB1 -- "$CARGO_PRIMARY"`. After an operator-observed restart with a mount
 unavailable, run the bridge again and confirm it names the missing mount and
-leaves its placeholder untouched. Retain the `pg-disk-hygiene --dry-run` output
+leaves its placeholder untouched. Retain the report that the printed line of
+`pg-disk-hygiene --dry-run` names,
 from the service environment and verify that both present build pools appear
 when they contain Cargo artifacts.
 
@@ -174,7 +175,7 @@ Hygiene resolves `PLANGRAPH_CARGO_TARGET_DIR` with the same home expansion and
 absolute-path rules as `host_ready.shared_cargo_target`, defaulting to
 `~/.cache/plangraph/cargo-target`; it also checks `~/.cache/pg-target-po`.
 Its alarm triggers at 75% used or under 5 GiB free. Cleanup starts at 80% used
-or under 10 GB (decimal) free. On a filesystem smaller than twice such a limit, the limit is half its size. A held filesystem is cleaned up to the resume mark of admission, or to half its size when it is not larger than that mark; the higher of the ordinary cleaning limit and this mark counts.
+or under 10 GB (decimal) free. On a filesystem smaller than twice such a limit, the limit is half its size. A held filesystem is cleaned up to the resume mark of admission, or to half its size when it is not larger than that mark; the higher of the ordinary cleaning limit and this mark counts. On a filesystem below 64 GB neither built-in byte figure counts for more than a tenth of its size.
 `pg-disk-hygiene` checks ignored `target` and `node_modules` roots and nested
 `__pycache__` and `.pytest_cache` directories in eligible idle worktrees.
 Tracked cache files and protection records

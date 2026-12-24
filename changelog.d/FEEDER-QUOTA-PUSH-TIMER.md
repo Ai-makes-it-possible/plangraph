@@ -1,0 +1,1 @@
+- `plangraph quota --export` and `--push` publish the center quota snapshot; each worker judges its age. `pg-quota-facts@.timer` pushes every five minutes and no instance is enabled. Deploy step: when the feeder leaves dry mode, enable one instance per worker and stop the site's earlier push timer.

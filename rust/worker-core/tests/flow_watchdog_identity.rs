@@ -20,6 +20,12 @@ fn run(dir: &Path, s: &serde_json::Value, hooks: bool) -> std::process::Output {
     }
     cmd.output().unwrap()
 }
+/// The alert without its two times, which it must carry.
+fn unstamped(line: &str) -> &str {
+    let (head, times) = line.split_once(" stalled_at=").expect(line);
+    assert!(times.contains(" noticed_at="), "{line}");
+    head
+}
 #[test]
 fn standing_conditions_have_stable_single_line_identities() {
     let d = tempfile::tempdir().unwrap();
@@ -63,7 +69,10 @@ fn invalid_snapshot_is_durable_and_retried_after_recovery() {
     let queue: Vec<serde_json::Value> =
         serde_json::from_slice(&fs::read(d.path().join("queue.json")).unwrap()).unwrap();
     assert_eq!(queue.len(), 1);
-    assert_eq!(queue[0]["message"], "FLOW-WATCHDOG: invalid snapshot");
+    assert_eq!(
+        unstamped(queue[0]["message"].as_str().unwrap()),
+        "FLOW-WATCHDOG: invalid snapshot"
+    );
     assert!(!run(d.path(), &serde_json::json!({}), false)
         .status
         .success());

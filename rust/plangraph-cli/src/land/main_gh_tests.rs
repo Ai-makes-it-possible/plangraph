@@ -42,18 +42,18 @@ fn the_matrix_file_names_every_job_of_the_workflow() {
         );
     }
     for tier in ["self", "hosted"] {
-        for (suite, name) in [
-            ("python", "general"),
-            ("postgres", "Postgres keeper: contract and storage"),
+        for (suite, name, shards) in [
+            ("python", "general", 4),
+            ("postgres", "Postgres keeper: contract and storage", 6),
         ] {
             let jobs = &matrix.tiers[tier];
             assert_eq!(
                 jobs.values().filter(|value| *value == suite).count(),
-                4,
+                shards,
                 "{suite} in tier {tier}"
             );
-            for shard in 1..=4 {
-                let job = format!("Python tests, {name} (shard {shard} of 4)");
+            for shard in 1..=shards {
+                let job = format!("Python tests, {name} (shard {shard} of {shards})");
                 assert_eq!(jobs.get(&job).map(String::as_str), Some(suite), "{job}");
             }
         }

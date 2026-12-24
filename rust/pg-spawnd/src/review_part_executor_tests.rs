@@ -99,7 +99,7 @@ fn review_part_s12_spare_executor_reports_capacity_refusal() {
         .unwrap()
         .clone();
     let leg = json!({"id":"opencode-go-deepseek-v4-flash"});
-    let policy = json!({"legs":{(leg["id"].as_str().unwrap()):1}});
+    let policy = json!({"legs":{(leg["id"].as_str().unwrap()):1},"routed_at":crate::seat_admission::clock()});
     let route = json!({"first_leg":leg,"legs":[leg],"seat_admission":policy});
     let slot = crate::seat_admission::reserve_now(state.path(), &leg, &policy)
         .ok()

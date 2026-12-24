@@ -21,9 +21,6 @@ archive.include = [
     { path = "debug/libpg_spawnd.so", relative-to = "target", on-missing = "error" },
 ]
 
-[profile.postgres]
-archive.include = [{ path = "debug/libpg_spawnd.so", relative-to = "target", on-missing = "error" }]
-
 # Per-test durations of each slice (target/nextest/ci/junit.xml), uploaded by the job `rust-test`.
 [profile.ci.junit]
 path = "junit.xml"

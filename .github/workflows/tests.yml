@@ -1011,14 +1011,42 @@ jobs:
           path: out/ui-shots/*.png
           if-no-files-found: warn
 
+  # Builds the PostgreSQL test programs of the Rust crates and runs them against its own service, so the
+  # Python shards beside it wait for no Rust build. ci-gate requires it whenever pytest-postgres is selected.
   postgres-fixtures:
     name: 'Build PostgreSQL integration fixtures'
     needs: select
     if: needs.select.outputs.pytest-postgres == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 22
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+          POSTGRES_DB: keeper
+        ports:
+          - 5432
+        # Per-test schemas grow PG16 shared statistics beyond Docker's 64 MiB default.
+        options: >-
+          --shm-size=256m
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      PG_KEEPER_BACKEND: postgres
+      # One target list for the build and both test steps, so the tests run what the build step made.
+      FIXTURE_TARGETS: >-
+        -p plangraph-cli -p pg-spawnd -p pg-worker-core --lib --bin pg-spawnd --test landing_stages
+        --test landing_consumed --test landing_report --test landing_settlement --test inbox_watermark
+        --test keeper_define_check --test keeper_priority_range --test host_link_bridge --test hand_run
+        --test keeper_events --test keeper_storage_schema --test keeper_placement_report
+        --test keeper_commit_map --test keeper_commit_remap --test owner_web
+        --test keeper_decision_reads
     steps:
       - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
       - uses: ./.github/actions/setup-rust
       - uses: ./.github/actions/setup-nextest
       - name: Build PostgreSQL fixtures
@@ -1029,32 +1057,81 @@ jobs:
           command: |
             cd rust
             cargo build --locked -p pg-spawnd --lib
-            cargo nextest archive --locked --profile postgres -p plangraph-cli -p pg-spawnd -p pg-worker-core \
-              --lib --bin pg-spawnd \
-              --test landing_stages --test landing_consumed --test landing_report --test landing_settlement \
-              --test inbox_watermark \
-              --test keeper_define_check --test keeper_priority_range --test host_link_bridge --test hand_run \
-              --test inbox_watermark --test keeper_events --test keeper_storage_schema --test keeper_placement_report \
-              --test keeper_commit_map --test keeper_commit_remap --test owner_web --test keeper_decision_reads \
-              --archive-file "$RUNNER_TEMP/postgres-fixtures.tar.zst"
-      - uses: actions/upload-artifact@v4
+            read -ra targets <<< "$FIXTURE_TARGETS"
+            cargo nextest run --locked "${targets[@]}" --no-run
+      - name: Set up Python 3.12
+        timeout-minutes: 3
+        uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      # D-1393: pip wheel cache keyed on the requirements hash.
+      - name: Restore pip cache
+        timeout-minutes: 3
+        uses: actions/cache@v4
         with:
-          name: postgres-fixtures
-          overwrite: true
-          path: ${{ runner.temp }}/postgres-fixtures.tar.zst
-          if-no-files-found: error
-          retention-days: 1
-          compression-level: 0
+          path: ~/.cache/pip
+          key: pip-${{ runner.os }}-py3.12-${{ hashFiles('requirements-ci.txt') }}
+      - name: Resolve Postgres service host
+        timeout-minutes: 3
+        env:
+          PG_PORT: ${{ job.services.postgres.ports['5432'] }}
+        # On GitHub-hosted runners the service container is published on localhost.
+        run: echo "PG_DSN=postgresql://postgres@localhost:$PG_PORT/keeper" >> "$GITHUB_ENV"
+      - name: Install test deps
+        timeout-minutes: 5
+        uses: ./.github/actions/bounded-step
+        with:
+          seconds: 285
+          command: 'python -m pip install --quiet --require-hashes --only-binary=:all: -r requirements-ci.txt'
+      - name: Git identity for tests that commit
+        timeout-minutes: 3
+        run: |
+          git config --global user.name "plangraph-ci"
+          git config --global user.email "ci@example.invalid"
+          git config --global init.defaultBranch main
+      - name: Keeper integration fixture on PostgreSQL
+        timeout-minutes: 12
+        uses: ./.github/actions/bounded-step
+        with:
+          seconds: '705'
+          command: |
+            export PLANGRAPH_TEST_PG_DSN="${PG_DSN:?PostgreSQL fixture DSN is required}"
+            cd rust
+            export PATH="$PWD/target/debug:$PATH"
+            read -ra targets <<< "$FIXTURE_TARGETS"
+            cargo nextest run --locked "${targets[@]}" --no-tests=fail \
+              -E 'kind(test) & (package(plangraph-cli) | binary(=keeper_placement_report))'
+      # A database of its own: the keeper tests above leave their tables in the first one.
+      - name: Spawner integration fixture on PostgreSQL
+        timeout-minutes: 10
+        uses: ./.github/actions/bounded-step
+        with:
+          seconds: '585'
+          command: |
+            : "${PG_DSN:?PostgreSQL fixture DSN is required}"
+            psql "$PG_DSN" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE spawner'
+            export PG_DSN="${PG_DSN%/keeper}/spawner"
+            export PLANGRAPH_TEST_PG_DSN="$PG_DSN"
+            export PLANGRAPH_TEST_WORK_COPY_DSN="$PG_DSN"
+            cd rust
+            export PATH="$PWD/target/debug:$PATH"
+            read -ra targets <<< "$FIXTURE_TARGETS"
+            cargo nextest run --locked "${targets[@]}" --no-tests=fail \
+              -E '(package(pg-spawnd) & kind(test))
+                  | (package(pg-spawnd) & kind(bin) & test(=review_retry::cargo_tests::postgres_review_checkout_lifecycle))
+                  | (package(pg-worker-core) & kind(lib) & (
+                    test(=work_copies::store::alpha_regression_registry_waits_past_sql_timeouts_for_checkout_lock)
+                    | test(=work_copies::tests::postgres_tracks_creation_use_removal_and_vanishing_across_connections)
+                    | test(=work_copies::tests::round2_postgres_ends_a_checkout_with_unborn_head)))'
 
   pytest-postgres:
-    name: "Python tests, Postgres keeper: contract and storage (shard ${{ fromJSON('[1,2,3,4]')[matrix.shard] }} of ${{ strategy.job-total }})"
+    name: "Python tests, Postgres keeper: contract and storage (shard ${{ fromJSON('[1,2,3,4,5,6]')[matrix.shard] }} of ${{ strategy.job-total }})"
     strategy:
       fail-fast: false
       matrix:
         shard: [0, 1, 2]
-        include: ${{ fromJSON(needs.select.outputs.full == 'true' && '[{"shard":3}]' || '[]') }}
-    needs: [select, postgres-fixtures, helper]
-    if: ${{ !cancelled() && needs.select.result == 'success' && (needs.helper.result == 'success' || needs.helper.result == 'skipped') && needs.postgres-fixtures.result == 'success' && needs.select.outputs.pytest-postgres == 'true' }}
+        include: ${{ fromJSON(needs.select.outputs.full == 'true' && '[{"shard":3},{"shard":4},{"shard":5}]' || '[]') }}
+    needs: [select, helper]
+    if: ${{ !cancelled() && needs.select.result == 'success' && (needs.helper.result == 'success' || needs.helper.result == 'skipped') && needs.select.outputs.pytest-postgres == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     services:
@@ -1117,48 +1194,6 @@ jobs:
           git config --global user.name "plangraph-ci"
           git config --global user.email "ci@example.invalid"
           git config --global init.defaultBranch main
-      - uses: ./.github/actions/setup-nextest
-        if: matrix.shard < 2
-        timeout-minutes: 3
-      - uses: actions/download-artifact@v4
-        if: matrix.shard < 2
-        timeout-minutes: 3
-        with:
-          name: postgres-fixtures
-          path: ${{ runner.temp }}
-      # Both hosted jobs check out the same workspace path used to build the fixtures.
-      - name: Keeper integration fixture on PostgreSQL
-        if: matrix.shard == 0
-        timeout-minutes: 12
-        uses: ./.github/actions/bounded-step
-        with:
-          seconds: '705'
-          command: |
-            export PLANGRAPH_TEST_PG_DSN="${PG_DSN:?PostgreSQL fixture DSN is required}"
-            cd rust
-            export PATH="$PWD/target/debug:$PATH"
-            cargo nextest run --archive-file "$RUNNER_TEMP/postgres-fixtures.tar.zst" \
-              --extract-to "$PWD" --workspace-remap "$PWD" --no-tests=fail \
-              -E 'kind(test) & (package(plangraph-cli) | binary(=keeper_placement_report))'
-      - name: Spawner integration fixture on PostgreSQL
-        if: matrix.shard == 1
-        timeout-minutes: 10
-        uses: ./.github/actions/bounded-step
-        with:
-          seconds: '585'
-          command: |
-            export PLANGRAPH_TEST_PG_DSN="${PG_DSN:?PostgreSQL fixture DSN is required}"
-            export PLANGRAPH_TEST_WORK_COPY_DSN="$PG_DSN"
-            cd rust
-            export PATH="$PWD/target/debug:$PATH"
-            cargo nextest run --archive-file "$RUNNER_TEMP/postgres-fixtures.tar.zst" \
-              --extract-to "$PWD" --workspace-remap "$PWD" --no-tests=fail \
-              -E '(package(pg-spawnd) & kind(test))
-                  | (package(pg-spawnd) & kind(bin) & test(=review_retry::cargo_tests::postgres_review_checkout_lifecycle))
-                  | (package(pg-worker-core) & kind(lib) & (
-                    test(=work_copies::store::alpha_regression_registry_waits_past_sql_timeouts_for_checkout_lock)
-                    | test(=work_copies::tests::postgres_tracks_creation_use_removal_and_vanishing_across_connections)
-                    | test(=work_copies::tests::round2_postgres_ends_a_checkout_with_unborn_head)))'
       # The pg-telemetry keeper queries against this job's Postgres: schema or parity drift fails here.
       - name: pg-telemetry Postgres parity
         if: matrix.shard == 0

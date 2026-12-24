@@ -10,7 +10,11 @@ use super::{args::Args, guards, selection};
 pub(super) use pg_worker_core::ci_docs_only::ALWAYS;
 use pg_worker_core::ci_docs_only::{failure, verdict as docs_only_verdict};
 use selection::SUITES;
-const FOLLOWERS: [(&str, &str); 1] = [("rust-test", "rust")];
+/// Jobs that run beside a selected suite: the job, its suite, and whether an affected run starts it too.
+const FOLLOWERS: [(&str, &str, bool); 2] = [
+    ("rust-test", "rust", false),
+    ("postgres-fixtures", "pytest-postgres", true),
+];
 /// The one suite a full run may leave out: a merge group that does not reach the interface.
 const PATH_BOUND: &str = "ui";
 
@@ -80,10 +84,11 @@ pub(super) fn problems(needs: &Value, require_full: bool) -> Vec<String> {
                     || (required_guards && job == "pytest"),
             )
         }))
-        .chain(FOLLOWERS.into_iter().map(|(job, leader)| {
+        .chain(FOLLOWERS.into_iter().map(|(job, leader, in_affected)| {
             (
                 job,
-                outputs["affected"] != "true" && (local_full || outputs[leader] != "false"),
+                (in_affected || outputs["affected"] != "true")
+                    && (local_full || outputs[leader] != "false"),
             )
         }));
     for (job, required) in required {

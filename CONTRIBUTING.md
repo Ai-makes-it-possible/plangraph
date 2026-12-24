@@ -520,6 +520,10 @@ Search finds the catalogue by walking up from the working directory, or takes `-
 
 plangraph is the only home of the OmniRoute setup (D-7201): the model registry `catalog/ai-registry.json` and its renders, the appliers and GO gate in `deploy/omniroute/`, the client surfaces in `deploy/omniroute/clients/` and the registry tools in `tools/registry.py` and its siblings. The appliers need `AUTOOS_OMNIROUTE_URL` or `OMNIROUTE_PORT` (there is no default gateway port) and read endpoints of self-hosted models only from the git-ignored keys file. Tests: `pytest tests/omniroute tests/test_omniroute_home.py tests/test_skill_routing_registry_commands.py`. The checked-in files carry no host, address, account or key: probe evidence that names a site stays out of the repository.
 
+`tools/registry.py` no longer checks dated values or unknown keys of a provider limit: the Rust
+policy gate does ([catalog limits](docs/ci-gate.md#catalog-limits)). Every catalog limit needs
+`measured_at`.
+
 ## AutoOS references
 
 `python3 tools/autoos_refs_check.py --only opencode` scans the OpenCode config root alone for AutoOS paths in `instructions` entries and skill links.
@@ -570,6 +574,10 @@ entry point also runs all these rules. Hook, CI and fast checks share
 `scrub_check.scan_content`; committed checks exclude inherited line occurrences.
 The SSH tests' loopback and documentation-range IPv6 values are scoped by file,
 rule, and SHA-256 in `scrub_ci.toml`.
+Record the provenance of each value in an overseer-approved exception. For
+a Git commit ID, identify the recorded commit's role in the fixture. For a
+file path, identify the checked-in input the test reads. Retire an exception
+when the corresponding value leaves the source.
 The worker-core Cargo manifest has a value-scoped high-entropy exception for
 the public Windows SDK process feature. The elkjs browser bundle lives at
 `tests/browser/assets/elk.bundled.js` and has path-specific scrub and file-size exceptions.

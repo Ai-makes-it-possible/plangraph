@@ -75,4 +75,6 @@ fn units_and_env_example_carry_no_secret_value() {
     }
     let service = fs::read_to_string(unit_dir().join("pg-keeper-backup.service")).unwrap();
     assert!(service.contains("UMask=0077") && service.contains("--verify"));
+    // only the unit copies: a run by hand never touches another host
+    assert!(service.contains(" --copy "), "{service}");
 }

@@ -188,7 +188,7 @@ fn needs(full: bool, selected: bool, result: Option<&str>) -> Value {
     for job in gate::ALWAYS
         .into_iter()
         .chain(selection::SUITES)
-        .chain(["rust-test"])
+        .chain(["rust-test", "postgres-fixtures"])
     {
         needs[job] = json!({"result": "success"});
     }

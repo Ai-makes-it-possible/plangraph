@@ -3,7 +3,7 @@ use super::{display_path, HygieneReport, KeptPath};
 use crate::host_link::{DISK_HYGIENE_BELOW_ALARM, DISK_HYGIENE_ZERO_PROGRESS};
 pub use crate::shared_target::Candidate;
 use discovery::rank_slices;
-pub use discovery::{FinalProof, Layout};
+pub use discovery::{FinalProof, Layout, StatedThresholds};
 #[path = "disk_hygiene_plan_discovery.rs"]
 mod discovery;
 use crate::cargo_pool_trim::ArtifactWalk;
@@ -38,10 +38,10 @@ impl<'a> Budget<'a> {
             start,
             first_removal: Cell::new(None),
             clock,
-            rank_for: Duration::from_secs(45),
-            first_for: Duration::from_secs(60),
+            rank_for: Duration::from_secs(180),
+            first_for: Duration::from_secs(240),
             refresh_for: Duration::from_secs(15),
-            pass_for: Duration::from_secs(300),
+            pass_for: Duration::from_secs(900),
             candidate_for: Duration::from_secs(2),
             slice_entries: 1024,
             candidate_entries: 250_000,
@@ -64,6 +64,8 @@ impl<'a> Budget<'a> {
 pub struct Ranked {
     measured: bool,
     walk: ArtifactWalk,
+    /// The ranking deadline passed before its first check: ranked last, checked at removal.
+    late: bool,
     pub reason: Option<&'static str>,
     work: usize,
     spent: Duration,
@@ -211,28 +213,33 @@ pub fn reclaim_with_final_protection(
         .into_iter()
         .filter(|item| seen.insert(item.path.clone()))
         .map(|item| {
-            let reason =
-                match &initial {
-                    Ok(inv) => item.safe(uid).err().or_else(|| {
-                        match (checks.protection)(&item, ranking_end) {
-                            Ok(reason) => reason.or_else(|| {
-                                inv.blocking_reason(&item.scope, Path::new(""), &item.nested)
-                            }),
-                            Err(error) => {
-                                report
-                                    .summary
-                                    .error
-                                    .get_or_insert_with(|| error.to_string());
-                                usable = false;
-                                Some("probe_unavailable")
-                            }
+            let mut late = false;
+            let reason = match &initial {
+                Ok(inv) => item.safe(uid).err().or_else(|| {
+                    let blocked = || inv.blocking_reason(&item.scope, Path::new(""), &item.nested);
+                    late = now() >= ranking_end;
+                    if late {
+                        return blocked();
+                    }
+                    match (checks.protection)(&item, ranking_end) {
+                        Ok(reason) => reason.or_else(blocked),
+                        Err(error) if error.kind() == io::ErrorKind::TimedOut => Some("run_budget"),
+                        Err(error) => {
+                            report
+                                .summary
+                                .error
+                                .get_or_insert_with(|| error.to_string());
+                            usable = false;
+                            Some("probe_unavailable")
                         }
-                    }),
-                    Err(_) => Some("probe_unavailable"),
-                };
+                    }
+                }),
+                Err(_) => Some("probe_unavailable"),
+            };
             (
                 item,
                 Ranked {
+                    late,
                     reason,
                     ..Ranked::default()
                 },
@@ -355,6 +362,8 @@ pub fn reclaim_with_final_protection(
                 row.reason = Some("covered");
                 continue;
             }
+            // A proof left by a candidate marked at the deadline must not remove it now.
+            proof = proof.filter(|held| held.item.path == item.path);
             let tested = (|| {
                 if proof.is_none() {
                     proof = Some(FinalProof::begin(item.clone())?);
@@ -381,6 +390,7 @@ pub fn reclaim_with_final_protection(
             let result = proof.as_ref().unwrap().remove(
                 apply,
                 state,
+                Some(end),
                 || {
                     if now() >= end {
                         return Ok(false);
@@ -407,6 +417,10 @@ pub fn reclaim_with_final_protection(
                             row.reason = reason;
                             return Ok(false);
                         }
+                        Err(error) if error.kind() == io::ErrorKind::TimedOut => {
+                            row.reason = Some("run_budget");
+                            return Ok(false);
+                        }
                         Err(error) => {
                             report
                                 .summary
@@ -424,6 +438,9 @@ pub fn reclaim_with_final_protection(
                 Ok(None) if !usable || now() >= end => break,
                 Ok(None) => {
                     row.reason.get_or_insert("unsafe");
+                }
+                Err(error) if error.kind() == io::ErrorKind::TimedOut => {
+                    row.reason = Some("run_budget");
                 }
                 Err(error) => {
                     row.reason = Some("remove_failed");
@@ -446,6 +463,7 @@ pub fn reclaim_with_final_protection(
                     ));
                     if apply {
                         device.freed_bytes = device.freed_bytes.saturating_add(bytes);
+                        crate::hygiene_watchdog::freed(bytes);
                         let sample = (checks.space)(&device.root).map_err(|error| {
                             report
                                 .summary

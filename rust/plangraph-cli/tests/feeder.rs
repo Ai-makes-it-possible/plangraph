@@ -416,6 +416,15 @@ fn invalid_policy_refuses_before_resource_checks() {
             ram_per_run_bytes: 0,
             ..Policy::default()
         },
+        // No configured age may pass the six-hour evidence limit.
+        Policy {
+            quota_max_age_seconds: 21_601,
+            ..Policy::default()
+        },
+        Policy {
+            quota_facts_max_age_seconds: 21_601,
+            ..Policy::default()
+        },
     ] {
         assert_eq!(
             admit(&facts(), &p),

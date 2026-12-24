@@ -1,0 +1,143 @@
+{
+  "version": 1,
+  "repo": "example/repo",
+  "index": {
+    "version": 1,
+    "traces": [
+      {
+        "batch_key": "current-batch",
+        "heads": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
+        "receipts": [
+          {"kind":"writer","source":"owners.json","id":"writer-batch"},
+          {"kind":"alert","source":"alerts.json","id":"notification-batch"},
+          {"kind":"stage","source":"stages.json","id":"idle-0"}
+        ]
+      },
+      {
+        "batch_key": "current-piecewise",
+        "heads": ["bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"],
+        "receipts": [
+          {"kind":"writer","source":"owners.json","id":"writer-piecewise"},
+          {"kind":"alert","source":"alerts.json","id":"notification-piecewise"},
+          {"kind":"stage","source":"stages.json","id":"idle-1"}
+        ]
+      }
+    ]
+  },
+  "landing": {
+    "current-batch": {
+      "train": {
+        "repo": "example/repo",
+        "batch_key": "current-batch",
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "merge": "cccccccccccccccccccccccccccccccccccccccc",
+        "landed_at": "2026-01-01T00:00:00Z",
+        "parts": [{"pr":10,"head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","items":["demo:ITEM0"]}],
+        "included": [10]
+      },
+      "accepts": [2000],
+      "stages": [
+        {"repo":"example/repo","batch_key":"demo:ITEM0","stage":"review","head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","attempt":1,"started_at_ms":1000,"ended_at_ms":2000},
+        {"repo":"example/repo","batch_key":"demo:ITEM0","stage":"write","head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","attempt":1,"started_at_ms":2100,"ended_at_ms":2200},
+        {"repo":"example/repo","batch_key":"current-batch","stage":"delta_review","head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","attempt":1,"started_at_ms":1500,"ended_at_ms":2250},
+        {"repo":"example/repo","batch_key":"current-batch","stage":"ci","head":"cccccccccccccccccccccccccccccccccccccccc","attempt":10001,"started_at_ms":2500,"ended_at_ms":5000},
+        {"repo":"example/repo","batch_key":"current-batch","head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","stage":"go","attempt":1,"started_at_ms":2400,"ended_at_ms":2450}
+      ],
+      "jobs": [
+        {"repo":"example/repo","batch_key":"current-batch","run_id":10,"attempt":1,"job_id":1,"head":"cccccccccccccccccccccccccccccccccccccccc","name":"ci-gate","conclusion":"success","run_conclusion":"success","started_at_ms":2500,"ended_at_ms":5000},
+        {"repo":"example/repo","batch_key":"current-batch","run_id":10,"attempt":1,"job_id":2,"head":"cccccccccccccccccccccccccccccccccccccccc","name":"omitted","conclusion":"skipped","run_conclusion":"success","started_at_ms":5000,"ended_at_ms":5100}
+      ]
+    },
+    "current-piecewise": {
+      "train": {
+        "repo": "example/repo",
+        "batch_key": "current-piecewise",
+        "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "merge": "dddddddddddddddddddddddddddddddddddddddd",
+        "landed_at": "2026-01-01T00:00:01Z",
+        "parts": [{"pr":11,"head":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","items":["demo:ITEM1"]}],
+        "included": [11]
+      },
+      "accepts": [2000],
+      "stages": [
+        {"repo":"example/repo","batch_key":"demo:ITEM1","stage":"review","head":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","attempt":1,"started_at_ms":1000,"ended_at_ms":2000},
+        {"repo":"example/repo","batch_key":"demo:ITEM1","stage":"write","head":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","attempt":1,"started_at_ms":2100,"ended_at_ms":2200},
+        {"repo":"example/repo","batch_key":"current-piecewise","stage":"delta_review","head":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","attempt":1,"started_at_ms":1500,"ended_at_ms":2250},
+        {"repo":"example/repo","batch_key":"current-piecewise","stage":"ci","head":"dddddddddddddddddddddddddddddddddddddddd","attempt":11001,"started_at_ms":2500,"ended_at_ms":5000},
+        {"repo":"example/repo","batch_key":"current-piecewise","head":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","stage":"go","attempt":1,"started_at_ms":2400,"ended_at_ms":2450}
+      ],
+      "jobs": [
+        {"repo":"example/repo","batch_key":"current-piecewise","run_id":11,"attempt":1,"job_id":1,"head":"dddddddddddddddddddddddddddddddddddddddd","name":"ci-gate","conclusion":"success","run_conclusion":"success","started_at_ms":2500,"ended_at_ms":5000},
+        {"repo":"example/repo","batch_key":"current-piecewise","run_id":11,"attempt":1,"job_id":2,"head":"dddddddddddddddddddddddddddddddddddddddd","name":"omitted","conclusion":"skipped","run_conclusion":"success","started_at_ms":5000,"ended_at_ms":5100}
+      ]
+    }
+  },
+  "attempts": {
+    "rows": [
+      {
+        "attempt_id": "writer-batch",
+        "role": "implement",
+        "card_key": "demo:ITEM0",
+        "started_at": "2026-01-01T00:00:00Z",
+        "exit_class": "ok",
+        "tokens_in": 100,
+        "tokens_out": 18,
+        "wall_s": 2.5
+      },
+      {
+        "attempt_id": "writer-piecewise",
+        "role": "fix",
+        "card_key": "demo:ITEM1",
+        "started_at": "2026-01-01T00:00:00Z",
+        "exit_class": "ok",
+        "tokens_in": 101,
+        "tokens_out": 18,
+        "wall_s": 2.5
+      }
+    ]
+  },
+  "receipts": [
+    {
+      "kind": "writer",
+      "source": "owners.json",
+      "id": "writer-batch",
+      "repo": "example/repo",
+      "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "item_key": "demo:ITEM0",
+      "run_id": "writer-batch",
+      "plan": {"work_mode":"batch"}
+    },
+    {
+      "kind": "alert",
+      "source": "alerts.json",
+      "id": "notification-batch",
+      "repo": "example/repo",
+      "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "run_id": "writer-batch",
+      "outcome": "delivered",
+      "action": "notify"
+    },
+    {
+      "kind": "writer",
+      "source": "owners.json",
+      "id": "writer-piecewise",
+      "repo": "example/repo",
+      "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "item_key": "demo:ITEM1",
+      "run_id": "writer-piecewise",
+      "plan": {"work_mode":"piecewise"}
+    },
+    {
+      "kind": "alert",
+      "source": "alerts.json",
+      "id": "notification-piecewise",
+      "repo": "example/repo",
+      "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "run_id": "writer-piecewise",
+      "outcome": "delivered",
+      "action": "notify"
+    },
+    {"kind":"stage","source":"stages.json","id":"idle-0","repo":"example/repo","batch_key":"current-batch","head":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","stage":"idle","attempt":1,"started_at_ms":2250,"ended_at_ms":2350},
+    {"kind":"stage","source":"stages.json","id":"idle-1","repo":"example/repo","batch_key":"current-piecewise","head":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","stage":"idle","attempt":1,"started_at_ms":2250,"ended_at_ms":2350}
+  ]
+}

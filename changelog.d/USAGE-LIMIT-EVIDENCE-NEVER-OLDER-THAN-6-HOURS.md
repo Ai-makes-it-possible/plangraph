@@ -1,0 +1,1 @@
+- Seat admission, feeder bookings and the feeder's age settings no longer use limit evidence older than six hours, and every catalog limit carries `measured_at`. The undated free-provider cap of 1 is removed. No deploy step beyond the installed binaries. The Python route readers and the Rust route planner do not apply the limit yet.

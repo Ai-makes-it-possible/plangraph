@@ -8,6 +8,7 @@ publish = false
 optional-host-binaries = ["pg-keeper-backup"]
 
 [dependencies]
+pg-worker-core = { path = "../worker-core" }
 sha2 = "0.10"
 
 [dev-dependencies]
