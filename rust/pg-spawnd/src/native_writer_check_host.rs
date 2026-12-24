@@ -214,6 +214,8 @@ mod tests {
         let launch = pg_worker_core::fast_check_stamp::CHECK_LAUNCHED;
         for (output, ran) in [
             ("== rc=2".to_string(), false),
+            (format!("{launch}\n== rc=76"), false),
+            (format!("{launch}\ndisk_low\n== rc=1"), false),
             (format!("{launch}\n== rc=1"), true),
             // A later try that finds the pool busy launches nothing and keeps the mark.
             ("== rc=76".to_string(), true),

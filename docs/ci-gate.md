@@ -343,8 +343,8 @@ use the ordinary caller deadline, including after the verb.
 workspace that can supply it. `plangraph ci data preflight-policy` and
 `plangraph ci data preflight-train`
 check the disk floor and cache cap, then stage build products under the target
-lease. A build drive without a host profile and with no set free percentage is
-asked for at most 60 GB free. `plangraph ci data preflight-stage` supplies a scratch path for the
+lease. Standalone preflight defaults to 5 GiB and 10 percent free on an unprofiled
+build drive. `plangraph ci data preflight-stage` supplies a scratch path for the
 caller's existing cleanup list. The native build creates that directory only
 when it has an executable to stage. `plangraph ci preflight-policy-check` uses
 the same source-keyed build and cleans up its own staged executable after

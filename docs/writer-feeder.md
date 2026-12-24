@@ -409,6 +409,8 @@ itself and refuses as `unknown_host:<name>` unless the policy lists it.
 A policy file may still key `[max_writers]` by former or long names. The entry
 under exactly the name the computer came in with counts, then the entry under its
 id, then an entry under another of its names; of several of those, the smallest.
+Two unaliased fully qualified names in different domains cannot inherit each
+other's limits just because they share the first DNS label.
 
 Stored records are mapped to the ids when they are read: the winner and the
 candidates of a journalled placement, the idle places the oversight cursor holds
@@ -420,8 +422,10 @@ read old records the same way. The writer balance first takes the newest
 readiness record of each computer, under whichever name, and then judges whether
 that record is ready.
 
-An unreadable registry leaves idle-place coverage incomplete. Oversight still
-reads feeder failure events, checks timer silence, and looks for unowned holds.
+An unreadable registry leaves idle-place coverage and shadow comparison incomplete.
+Consuming ticks during the outage restarts idle spans when coverage resumes.
+Oversight still reports feeder failures, silence, unowned holds, unpermitted live
+starts, and an enabled timer that runs without writing a shadow record.
 
 ## Free disk for a new start
 
@@ -457,9 +461,10 @@ unbuilt writer on it. The inventory page asks the same function for its drive.
 A native start counts the writers from the run records of its computer. A record
 that cannot be read may be a writer's: the start refuses and names it. Of two
 starts that have not chosen their drives yet, only the later one, by start time and
-then run id, counts the other, so both cannot refuse each other. A refused start
-closes its record and keeps no room. Standalone affected tests and check runs
-reserve no writer space.
+then run id, counts the other, so both cannot refuse each other. Only started,
+nonterminal writers reserve disk space. The writer cap and file-overlap checks
+also account for queued writers and active controllers. Standalone affected
+tests and check runs reserve no writer space.
 
 A writer has two drives: that of its checkout, which counts for the work drive,
 and that of its build, which counts for the build drive. A writer that names no

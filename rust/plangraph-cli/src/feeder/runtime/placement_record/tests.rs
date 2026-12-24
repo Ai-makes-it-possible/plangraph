@@ -69,8 +69,8 @@ fn a_report_reads_a_former_host_name_as_the_current_computer() {
     let at = chrono::DateTime::from_timestamp(100_000, 0)
         .unwrap()
         .to_rfc3339();
-    let [_, (former, _), (other_former, _), _] = crate::feeder::FORMER_HOST_NAMES;
-    let input = [(former, "run-a"), ("dell-build", "run-b")]
+    let [_, (former, id), (other_former, other_id), _] = crate::feeder::FORMER_HOST_NAMES;
+    let input = [(former, "run-a"), (id, "run-b")]
         .map(|(host, run)| {
             json!({"at":at,"dry_run":false,
                 "started":[{"decision":"spawned","run":{"run_id":run,"host":host},
@@ -81,12 +81,12 @@ fn a_report_reads_a_former_host_name_as_the_current_computer() {
         .join("\n");
     let known = KnownNames::new();
     let report = report(std::io::Cursor::new(input), &known, 100_000, 1).unwrap();
-    assert_eq!(report["hosts"]["dell-build"]["count"], 2, "{report}");
-    for start in report["hosts"]["dell-build"]["starts"].as_array().unwrap() {
-        assert_eq!(start["placement"]["winner"], "dell-build", "{start}");
+    assert_eq!(report["hosts"][id]["count"], 2, "{report}");
+    for start in report["hosts"][id]["starts"].as_array().unwrap() {
+        assert_eq!(start["placement"]["winner"], id, "{start}");
         assert_eq!(
             start["placement"]["candidates"],
-            json!({"dell-build":{"rank":2},"ws-build":{"rank":1}})
+            json!({(id):{"rank":2},(other_id):{"rank":1}})
         );
     }
 }

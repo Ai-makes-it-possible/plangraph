@@ -105,9 +105,9 @@ pub fn resolve_native(pin: Option<&Placement>, resume: bool, host: &str) -> io::
 }
 
 /// The build drive of a writer that is about to start, on a `probe` that reads each drive once
-/// and whose samples refuse a drive without room for the start. A pinned drive is kept while it
-/// has room. A `preview` takes no round-robin turn and refuses as taking does; only a host that
-/// the registry does not mark as a writer host and that lists no build drive gets `None`.
+/// and whose samples refuse a drive without room for the start. A pin with room is kept unless
+/// round-robin admission selects afresh. A `preview` takes no round-robin turn and refuses as
+/// taking does. Only a host with no writer role in the registry and no build drive gets `None`.
 pub(crate) fn start_build(
     lookup: &dyn Fn(&str) -> Option<OsString>,
     pin: Option<&Placement>,

@@ -71,11 +71,9 @@ impl Run {
             && self.role.is_empty()
             && self.status == "unknown"
     }
-    /// Whether this run represents an active writer, including legacy writer records.
+    /// Whether this run holds feeder writer capacity and scope, including controllers.
     pub fn writer(&self) -> bool {
-        !self.diagnostic()
-            && self.active()
-            && writer_start::is_writer_record(&self.role, &self.run_kind)
+        !self.diagnostic() && self.active() && self.role != "review" && self.role != "research"
     }
     /// What this run adds to a drive's demand: see [`writer_start::build_to_come`].
     pub fn build_to_come(&self) -> Option<Unbuilt> {

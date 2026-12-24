@@ -101,3 +101,11 @@ fn a_full_dns_name_finds_the_limit_kept_under_a_former_name() {
     let policy: Policy = toml::from_str("[max_writers]\ndell = 4\n").unwrap();
     assert_eq!(writer_limit("dell-build.example", &policy), Some(4));
 }
+
+/// An unknown DNS name cannot use another domain's writer limit.
+#[test]
+fn a_shared_dns_label_does_not_admit_an_unlisted_domain() {
+    let policy: Policy = toml::from_str("[max_writers]\n'box.a.example' = 4\n").unwrap();
+    assert_eq!(writer_limit("box.a.example", &policy), Some(4));
+    assert_eq!(writer_limit("box.b.example", &policy), None);
+}

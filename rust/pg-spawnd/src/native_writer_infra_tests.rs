@@ -107,6 +107,9 @@ impl Driver for Fake {
     }
     fn save(&mut self, record: &Value) -> Result<(), String> {
         self.last_saved = record.clone();
+        if !self.never_launched && record["fast_checks"]["status"] == "failed" {
+            assert_eq!(record["first_check_ended"], true, "{record}");
+        }
         if record["fast_checks"]["status"] == "busy" && record["ended"].is_null() {
             self.saved_busy.push(record["fast_checks"].clone());
         }

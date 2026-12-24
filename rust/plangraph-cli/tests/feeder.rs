@@ -441,13 +441,15 @@ fn invalid_policy_refuses_before_resource_checks() {
 #[test]
 fn shipped_policy_preserves_host_caps_and_admission_floors() {
     let p: Policy = toml::from_str(include_str!("../../../deploy/feeder/policy.toml")).unwrap();
-    assert_eq!(p.max_writers["dell-build"], 5);
-    assert_eq!(p.max_writers["coding-vm"], 3);
+    let [(coding, coding_id), (_, builder_id), (workstation, workstation_id), _] =
+        plangraph_cli::feeder::FORMER_HOST_NAMES;
+    assert_eq!(p.max_writers[builder_id], 5);
+    assert_eq!(p.max_writers[coding_id], 3);
     // Each computer is listed under its registry id, so its limit comes from the policy file;
     // a former name finds the same limit and any other host refuses by name.
-    assert_eq!(p.max_writers["ws-build"], 8);
-    assert_eq!(writer_limit("workstation", &p), Some(8));
-    assert_eq!(writer_limit("workstation.example", &p), Some(8));
+    assert_eq!(p.max_writers[workstation_id], 8);
+    assert_eq!(writer_limit(workstation, &p), Some(8));
+    assert_eq!(writer_limit(&format!("{workstation}.example"), &p), Some(8));
     assert_eq!(
         admit(
             &HostFacts {
@@ -464,7 +466,7 @@ fn shipped_policy_preserves_host_caps_and_admission_floors() {
     assert_eq!(
         admit(
             &HostFacts {
-                host: "coding.example".into(),
+                host: format!("{coding}.example"),
                 running_writers: 3,
                 ..facts()
             },

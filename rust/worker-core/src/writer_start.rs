@@ -6,7 +6,7 @@ use crate::{
     cargo_build_target::{self, MountProbe, Placement},
     disk_runtime::DiskSpace,
     host_profile::{drive_policy::Choice, Selection},
-    run::record::releases_ownership,
+    run::record::is_terminal_status,
     work_disks,
 };
 use serde_json::Value;
@@ -54,7 +54,7 @@ pub fn is_writer_record(role: &str, run_kind: &str) -> bool {
 }
 
 /// What a run record says of its build: `None` when it adds nothing to a drive's demand (no
-/// writer, an ended run, or a writer that [`is_built`]), else the drives it names.
+/// writer, a queued or terminal run, or a writer that [`is_built`]), else the drives it names.
 pub fn build_to_come(
     role: &str,
     run_kind: &str,
@@ -64,7 +64,8 @@ pub fn build_to_come(
     cwd: &Value,
     cargo_build: &Value,
 ) -> Option<Unbuilt> {
-    let writer = !releases_ownership(status) && is_writer_record(role, run_kind);
+    let writer =
+        status != "queued" && !is_terminal_status(status) && is_writer_record(role, run_kind);
     let path = |value: &Value| value.as_str().map(PathBuf::from);
     (writer && !is_built(first_check_ended, fast_checks)).then(|| Unbuilt {
         cwd: path(cwd),

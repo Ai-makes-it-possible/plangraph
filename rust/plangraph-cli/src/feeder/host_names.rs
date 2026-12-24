@@ -125,7 +125,11 @@ pub fn canonical_host(host: &str, p: &Policy) -> String {
 pub fn same_host(a: &str, b: &str, p: &Policy) -> bool {
     let a = canonical_host(a, p);
     let b = canonical_host(b, p);
-    !a.is_empty() && !b.is_empty() && (a == b || a.split('.').next() == b.split('.').next())
+    !a.is_empty()
+        && !b.is_empty()
+        && (a == b
+            || ((!a.contains('.') || !b.contains('.'))
+                && a.split('.').next() == b.split('.').next()))
 }
 
 #[cfg(test)]

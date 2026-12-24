@@ -648,7 +648,8 @@ The legacy `alpha.intake` check reports writer heads that have waited 15 minutes
 merge conflicts immediately, and red joined checks. Malformed rows make the
 observation incomplete while valid rows still produce findings. The feeder check reports writer places
 that have sat idle alongside ready work for 15 minutes. Idle spans under
-different names for one host are joined through any intervening spans.
+different names for one host are joined through any intervening spans. Ticks
+consumed while the registry is unreadable interrupt idle coverage.
 
 Owned fast checks wait up to 900 seconds for a warm slot by default. Set
 `PG_FAST_CHECK_SLOT_WAIT_S` to 0 through 7200 whole seconds. Interactive checks

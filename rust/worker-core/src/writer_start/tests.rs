@@ -6,6 +6,7 @@ use std::ffi::OsStr;
 const GB: u64 = 1_000_000_000;
 
 /// A recorded pressure hold refuses both the feeder question and the native take.
+#[cfg(unix)]
 #[test]
 fn a_build_pressure_hold_refuses_asking_and_taking_drives() {
     use crate::disk_pressure::{record, Limits};
@@ -94,6 +95,7 @@ fn room(path: &Path) -> DiskSpace {
     }
 }
 
+/// Only a live, unbuilt writer adds disk demand. Its role can be a fix or a legacy writer.
 #[test]
 fn a_writer_is_unbuilt_until_its_record_says_it_built() {
     let come = |role: &str, status: &str, mark: Value| {
@@ -111,9 +113,12 @@ fn a_writer_is_unbuilt_until_its_record_says_it_built() {
     };
     let named = Some(unbuilt("/work-a/plangraph/worktrees/run-a", "/build-a"));
     assert_eq!(come("implement", "running", Value::Null), named);
+    assert_eq!(come("fix", "running", Value::Null), named);
     assert_eq!(come("implement", "running", json!(true)), None);
     assert_eq!(come("review", "running", Value::Null), None);
-    assert_eq!(come("implement", "completed", Value::Null), None);
+    for status in ["queued", "completed", "limited", "needs_input", "orphaned"] {
+        assert_eq!(come("implement", status, Value::Null), None, "{status}");
+    }
     let null = Value::Null;
     let unnamed = build_to_come("", "", "running", &null, &null, &null, &null);
     assert_eq!(unnamed, Some(Unbuilt::default()));

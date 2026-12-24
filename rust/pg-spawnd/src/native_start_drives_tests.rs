@@ -235,14 +235,15 @@ fn a_native_start_counts_an_earlier_start_and_refuses_an_unreadable_record() {
     assert_eq!(refused, "disk_low: run record run-ebroken cannot be read");
 }
 
-/// Standalone checks reserve no writer space, even when they started first.
+/// Standalone checks and queued writers reserve no disk space, even when they arrived first.
 #[test]
-fn a_native_start_does_not_reserve_space_for_standalone_checks() {
+fn a_native_start_does_not_reserve_space_for_queued_writers_or_standalone_checks() {
     let state = tempfile::tempdir().unwrap();
     for (id, fields) in [
         ("run-affected", json!({"run_kind":"affected-tests"})),
         ("run-check", json!({"role":"check"})),
         ("run-legacy", json!({})),
+        ("run-queued", json!({"role":"implement","status":"queued"})),
     ] {
         let mut row = json!({"run_id":id,"status":"running","started":10});
         row.as_object_mut()

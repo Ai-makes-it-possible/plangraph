@@ -50,6 +50,8 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     if let Some(known) = known {
         let stored = std::mem::take(&mut cursor.idle_places);
         cursor.idle_places = super::alpha::current_idle_rows(stored, known);
+    } else if registry.is_err() && !rows.is_empty() {
+        cursor.idle_places.clear();
     }
     let mut signals = BTreeMap::new();
     let mut complete = !rows.is_empty();

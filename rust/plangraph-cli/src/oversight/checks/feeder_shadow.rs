@@ -93,15 +93,24 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         Ok(permitted) => (permitted, None),
         Err(error) => (BTreeSet::new(), Some(error)),
     };
-    let known = ctx.known_names()?;
-    let mut data = comparison(&samples, &runs, &permitted, &known, ctx.host, ctx.now);
+    let registry = ctx.known_names();
+    let mut data = comparison(
+        &samples,
+        &runs,
+        &permitted,
+        registry.as_ref().unwrap_or(&KnownNames::new()),
+        ctx.host,
+        ctx.now,
+    );
     let records = unit_records(ctx, &samples);
     let has_rows = |field: &str| data[field].as_array().is_some_and(|rows| !rows.is_empty());
     let live_inventory_complete =
         run_error.is_none() && record_error.is_none() && !has_rows("unattributed_runs");
     let unpermitted = record_error.is_none() && has_rows("live_feeder_runs");
     // What keeps the placements from being compared; the start record is no part of that.
-    let gap = sample_error
+    let gap = registry
+        .err()
+        .or(sample_error)
         .or(run_error)
         .or_else(|| {
             (data["evaluated"] == 0)
@@ -388,21 +397,19 @@ mod tests {
     /// A record of a computer that calls itself by a former name is read under its id.
     #[test]
     fn a_former_host_name_in_a_record_is_the_current_computer() {
-        let [_, (former, _), ..] = crate::feeder::FORMER_HOST_NAMES;
+        let [_, (former, id), ..] = crate::feeder::FORMER_HOST_NAMES;
         let samples: Vec<Shadow> = serde_json::from_value(json!([
             {"at":2000,"host":former,"outcome":"proposed","batches":[["demo:A"]],
              "idle_slots":1,"reason":"ram","refusals":["ram"]}
         ]))
         .unwrap();
-        let runs = [
-            json!({"started":2001,"host":"dell-build","role":"implement",
-                           "item_key":"demo:A"}),
-        ];
+        let runs = [json!({"started":2001,"host":id,"role":"implement",
+                           "item_key":"demo:A"})];
         let known = KnownNames::new();
         let row = comparison(&samples, &runs, &BTreeSet::new(), &known, former, 2005);
         assert_eq!(row["matched"], 1);
         assert_eq!(row["shadow_only"], json!([]));
         assert_eq!(row["placed_only"], json!([]));
-        assert_eq!(row["idle"][0]["host"], "dell-build");
+        assert_eq!(row["idle"][0]["host"], id);
     }
 }

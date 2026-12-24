@@ -138,13 +138,16 @@ fn malformed_registry_preserves_errors_silence_and_holds() {
         "systemctl --user is-enabled pg-feeder.timer".into(),
         (0, "enabled".into()),
     );
-    let errors = check_with_env("feeder.error", &probe, 100, Value::Null, &env);
+    let idle = serde_json::json!({"offset":0,"streak":0,"idle_places":{
+        "fixture":{"at":90,"since":0,"ready":true,"free":2}}});
+    let errors = check_with_env("feeder.error", &probe, 100, idle, &env);
     assert!(errors
         .signals
         .iter()
         .any(|signal| signal.severity == Severity::Warn));
     assert!(!errors.complete);
     assert!(errors.blind.is_some());
+    assert_eq!(errors.data["idle_places"], serde_json::json!({}));
     let prior = serde_json::json!({"offset":0,"streak":0,"watching_since":100});
     let silent = check_with_env("feeder.silent", &probe, 100_000, prior, &env);
     assert_eq!(silent.signals[0].severity, Severity::Urgent);

@@ -53,8 +53,9 @@ fn feeder_disk_limit_uses_the_tighter_sample_and_propagates_a_mount_refusal() {
 /// Every writer of this computer that has not built counts, whatever name its record uses.
 #[test]
 fn builds_to_come_are_those_of_this_computer_that_have_not_built() {
+    let [_, (_, local), (_, peer), _] = crate::feeder::FORMER_HOST_NAMES;
     let runs: Vec<Run> = serde_json::from_value(serde_json::json!([
-        {"host":"dell-build","role":"implement","status":"running"},
+        {"host":local,"role":"implement","status":"running"},
         {"host":"fixture-alias","role":"implement","status":"running",
          "fast_checks":{"status":"running"},"cargo_build":{"mount":"/work-a"}},
         {"host":"fixture-alias","role":"implement","status":"running","fast_checks":{"status":"passed"},
@@ -62,7 +63,7 @@ fn builds_to_come_are_those_of_this_computer_that_have_not_built() {
         {"host":"fixture-alias","role":"implement","status":"running","fast_checks":{"status":"running"},
          "first_check_ended":true},
         {"host":"fixture-alias","role":"implement","status":"running","fast_checks":{"status":"passed"}},
-        {"host":"ws-build","role":"implement","status":"running"},
+        {"host":peer,"role":"implement","status":"running"},
         {"host":"fixture-alias","role":"review","status":"running"},
         {"host":"fixture-alias","role":"check","status":"running"},
         {"host":"fixture-alias","run_kind":"affected-tests","status":"running"}
@@ -71,8 +72,8 @@ fn builds_to_come_are_those_of_this_computer_that_have_not_built() {
     let mut policy = Policy::default();
     policy
         .host_aliases
-        .insert("fixture-alias".into(), "dell-build".into());
-    let unbuilt = builds_to_come(&runs, "dell-build", &policy);
+        .insert("fixture-alias".into(), local.into());
+    let unbuilt = builds_to_come(&runs, local, &policy);
     let named = Unbuilt {
         cwd: None,
         build: Some(PathBuf::from("/work-a")),

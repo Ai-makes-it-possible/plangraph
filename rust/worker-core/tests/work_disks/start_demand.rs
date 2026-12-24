@@ -75,6 +75,11 @@ mod start_demand {
     fn a_set_percentage_still_counts_and_an_unset_one_follows_the_demand() {
         let set = refusal(1800, 150, 0, Some("10")).expect("10 percent of 1800 GB");
         assert!(set.contains("10% free"), "{set}");
+        let reserved = refusal(1000, 110, 3, Some("10")).expect("120 GB needed for the start");
+        assert!(
+            reserved.contains("free space a new writer asks for"),
+            "{reserved}"
+        );
         assert_eq!(refusal(1800, 150, 0, None), None);
         // Outside the start of a new writer the default stays 10 percent of the drive.
         assert!(kept(1800, 180).is_ok());
@@ -82,7 +87,7 @@ mod start_demand {
         assert!(low.contains("10% free"), "{low}");
     }
 
-    /// Neither the start demand nor the floor of running builds jumps with the drive's size.
+    /// Compare start demand across drive sizes and check the ordinary ten percent floor.
     #[test]
     fn a_slightly_larger_drive_is_never_asked_for_much_more() {
         let asked = |total| start_demand(total * GB, 3, 15);

@@ -21,7 +21,7 @@ Each run includes the observed placement candidates, including refusal, rank,
 load per core, free memory in MiB, free bytes on the build mount, and occupied
 writer places. A legacy start can lack placement evidence. The report skips
 malformed journal lines and returns their count in `skipped_lines`. Starts and
-candidates recorded under a former computer name appear under its
+candidates recorded under a former computer name share the count and placement history of its
 [registry id](writer-feeder.md#one-name-per-computer).
 
 The site operator must publish the writer request at

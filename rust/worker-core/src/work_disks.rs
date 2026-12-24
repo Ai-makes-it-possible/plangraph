@@ -33,6 +33,19 @@ pub const WORKTREE_MOUNTS: &str = "PLANGRAPH_WORKTREE_MOUNTS";
 pub const WORKTREE_SELECTION: &str = "PLANGRAPH_WORKTREE_MOUNT_SELECTION";
 pub const MIN_FREE_BYTES: u64 = 5 << 30;
 
+/// A failed selection that measured a shortage on one mount and a fault on another.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+struct MixedMountRefusal(String);
+
+/// Whether admission observed a shortage that reclaiming finished targets could relieve.
+pub fn has_measured_shortage(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::StorageFull
+        || error
+            .get_ref()
+            .is_some_and(|cause| cause.is::<MixedMountRefusal>())
+}
+
 impl Selection {
     /// The rule an order preference names; without one the drive with most free space wins.
     pub(crate) fn of_order(value: Option<String>) -> Self {
@@ -93,7 +106,7 @@ pub(crate) fn select_with_policy<'a>(
                 below_floor |= full;
                 unreadable |= !full;
                 // Only the start demand of a new writer refuses a drive while it is read.
-                demand |= full && matches!(share, FreeShare::NewWriter(_));
+                demand |= full;
                 failures.push(format!("{}: {error}", mount.display()));
             }
         }
@@ -118,16 +131,12 @@ pub(crate) fn select_with_policy<'a>(
             } else {
                 share.rule(demand)
             };
-            // A shortage only where every refused drive was read and found too full.
-            let kind = if below_floor && !unreadable {
-                io::ErrorKind::StorageFull
-            } else {
-                io::ErrorKind::Other
-            };
-            io::Error::new(
-                kind,
-                format!("disk_low: no work mount {policy} ({})", failures.join("; ")),
-            )
+            let message = format!("disk_low: no work mount {policy} ({})", failures.join("; "));
+            match (below_floor, unreadable) {
+                (true, false) => io::Error::new(io::ErrorKind::StorageFull, message),
+                (true, true) => io::Error::other(MixedMountRefusal(message)),
+                (false, _) => io::Error::other(message),
+            }
         })
 }
 
