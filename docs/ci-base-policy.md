@@ -51,8 +51,8 @@ tree, so a new test target or crate is selected; its suite tables are its own. W
 touches a path the selector is built from, the pull request's program is compiled and selects too,
 and the job takes the union: a suite either names runs, and a run stays affected, limited to
 packages or skipped for an earlier result only when both say so. The tree guard mode is the base
-program's, the one its `ci-gate` expects. When the base program cannot
-select, every suite runs. The list of paths is `SOURCES` in
+program's, the one its `ci-gate` expects, as long as the base program selects. When it cannot
+select, every suite runs and the mode is the pull request program's. The list of paths is `SOURCES` in
 `rust/plangraph-cli/src/ci_select/by_base.rs`; the base program prints it. `Cargo.lock` and the
 toolchain pin are not on it: the selector matches their names and never reads them. Without a base
 program that has this command, the pull request's program selects alone.
