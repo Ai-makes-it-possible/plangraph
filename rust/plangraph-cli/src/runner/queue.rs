@@ -8,7 +8,7 @@ mod tests;
 
 use crate::ci_watch::github::{Gh, Github};
 pub(super) use hand_out::select_jobs;
-use refresh::refresh;
+use refresh::{refresh, CANARY_VERSION};
 #[cfg(test)]
 use refresh::{PoolWriter, CANARY_JOB, WORKFLOW};
 use serde::de::{self, MapAccess, Visitor};
@@ -40,6 +40,8 @@ struct Admitted {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Pool {
+    /// Version of the canary checks its runners have passed; a record without it, or of another version, places no job.
+    canary_version: u32,
     repository_id: u64,
     label: String,
     observed_at: i64,
@@ -81,6 +83,9 @@ impl Pool {
     fn placement(&self, repository_id: u64, now: i64) -> Result<&str, &'static str> {
         if repository_id == 0 || self.repository_id != repository_id || !pool_label(&self.label) {
             return Err("wrong_repositories_or_pool_label");
+        }
+        if self.canary_version != CANARY_VERSION {
+            return Err("other_canary_version");
         }
         if self.observed_at <= 0
             || now < self.observed_at

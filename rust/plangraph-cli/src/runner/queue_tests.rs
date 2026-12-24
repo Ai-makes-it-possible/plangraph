@@ -14,6 +14,7 @@ const PR_HEAD: &str = "cccccccccccccccccccccccccccccccccccccccc";
 /// A trusted test record with one admitted runner.
 fn pool(online: bool) -> Pool {
     Pool {
+        canary_version: CANARY_VERSION,
         repository_id: 42,
         label: POOL.into(),
         observed_at: 100,
@@ -40,6 +41,12 @@ fn queue_record_falls_back_for_all_ineligible_states() {
     invalid.expires_at -= 1;
     invalid.runners.push(invalid.runners[0].clone());
     assert!(invalid.placement(42, 100).is_err());
+    let mut older = pool(true);
+    older.canary_version -= 1;
+    assert_eq!(older.placement(42, 100), Err("other_canary_version"));
+    let mut unstated = serde_json::to_value(pool(true)).unwrap();
+    unstated.as_object_mut().unwrap().remove("canary_version");
+    assert!(serde_json::from_value::<Pool>(unstated).is_err());
     let mut record = serde_json::to_value(pool(true)).unwrap();
     record["label"] = json!([POOL, LABEL]);
     assert!(serde_json::from_value::<Pool>(record).is_err());
@@ -240,6 +247,7 @@ fn queue_refresh_reads_the_system_of_a_registration_without_default_labels() {
 #[test]
 fn queue_refresh_accepts_only_the_present_canary_version() {
     let workflow = include_str!("../../../../.github/workflows/ci-queue-support.yml");
+    assert!(CANARY_JOB.ends_with(&format!("(prerequisites {CANARY_VERSION})")));
     let stated = format!("    name: {CANARY_JOB}");
     assert!(workflow.lines().any(|line| line == stated), "{stated}");
     let labels = canary_labels(&json!({"first": LABEL}).to_string()).unwrap();

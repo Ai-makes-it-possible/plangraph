@@ -339,7 +339,8 @@ fn queue_runner_expression_exceptions_are_exact_and_local() {
 fn queue_policy_cli_emits_hosted_fallback() {
     let now = chrono::Utc::now().timestamp();
     let online = json!({
-        "repository_id": 123, "label": "plangraph-queue-test", "observed_at": now - 1,
+        "canary_version": 2, "repository_id": 123, "label": "plangraph-queue-test",
+        "observed_at": now - 1,
         "expires_at": now + 899, "runners": [{"id": 1, "online": true, "canary_job_id": 9}]
     });
     let mut offline = online.clone();

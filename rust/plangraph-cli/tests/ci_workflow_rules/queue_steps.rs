@@ -258,7 +258,7 @@ fn real_hand_out(first_online: bool, stated_runs: u64, jobs: Value) -> String {
         ),
     );
     let now = chrono::Utc::now().timestamp();
-    let pool = json!({"repository_id": 123, "label": "plangraph-queue-test",
+    let pool = json!({"canary_version": 2, "repository_id": 123, "label": "plangraph-queue-test",
         "observed_at": now - 1, "expires_at": now + 899, "runners": [
             {"id": 1, "online": first_online, "canary_job_id": 11},
             {"id": 2, "online": true, "canary_job_id": 12}]})
