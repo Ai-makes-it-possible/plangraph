@@ -114,7 +114,7 @@ fn an_unchanged_selector_is_the_base_program_alone() {
     // The list the base program decides by is printed.
     assert!(ran
         .log
-        .contains("selector sources: rust/plangraph-cli/src/ci_select/"));
+        .contains("selector sources: rust/plangraph-cli/Cargo.toml rust/plangraph-cli/src/ci_select/"));
     assert_timed(&ran);
 }
 
