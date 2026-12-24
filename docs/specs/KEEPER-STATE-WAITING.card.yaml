@@ -15,7 +15,8 @@
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/spec_prerequisites/readiness.rs",
         "src/plangraph/keeper/store_read.py",
         "src/plangraph/keeper/fmt.py",
-        "rust/plangraph-cli/src/live_page/web_tests.rs"
+        "rust/plangraph-cli/src/live_page/web_tests.rs",
+        "rust/plangraph-cli/src/site/mod.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/waiting.rs",
@@ -33,14 +34,16 @@
         "ui/src/graph/states.ts",
         "ui/src/pages/ItemDetails.tsx",
         "rust/plangraph-cli/src/site/resume.rs",
-        "rust/plangraph-cli/src/main.rs",
         "docs/keeper-operations.md",
         "deploy/README.md",
         "docs/site-config.md",
         "docs-map.d/0ee069882a066f837df5118c8c0ba6e1e900a44771c9f8d6e10357beeef11805.map",
         "docs-map.d/683aed97e6da7cf9fb8d4994683d82402b8faeb72bd5e82588251cf8cad67581.map",
         "docs-map.d/d8cf9aa2f7a557c214cb70f281cce021ccbff9d02bee373f48a189dbbe844762.map",
-        "changelog.d/KEEPER-STATE-WAITING.md"
+        "changelog.d/KEEPER-STATE-WAITING.md",
+        "rust/plangraph-cli/src/site/mod.rs",
+        "rust/plangraph-cli/tests/resume_digest_waiting.rs",
+        "docs-map.d/9c6066560f0497a825b8b6cd037ac06fa24a62a4609b75831aadb792f3611939.map"
       ],
       "exports": [
         "keeper config pull_requests_files",

@@ -2,7 +2,7 @@ path	disposition	required	row IDs	label
 rust/plangraph-cli/src/waiting.rs	write	yes	E1	S1: derive and regroup (new)
 rust/plangraph-cli/src/waiting_tests.rs	write	yes	E1 X1 X2 X3	S1: tests (new)
 rust/plangraph-cli/src/lib.rs	write	yes	E1	S1: module (changed)
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python/waiting.rs	write	yes	E1	S2: keeper wrappers (new)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/waiting.rs	write	yes	E1 X7	S2: keeper wrappers (new)
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	yes	E1	S2: bind (changed)
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	yes	E1	S2: module (changed)
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/spec_prerequisites/readiness.rs	write	yes	E1	S2: move waiting rows before the limit (changed)
@@ -14,7 +14,6 @@ ui/src/data/data.test.ts	write	yes	E2	S3: Vitest case (changed)
 ui/src/graph/states.ts	write	yes	E2	S3: label (changed)
 ui/src/pages/ItemDetails.tsx	write	yes	E2	S3: show it (changed)
 rust/plangraph-cli/src/site/resume.rs	write	yes	E3	S4: flag and list (changed)
-rust/plangraph-cli/src/main.rs	write	yes	E3	S4: usage line (changed)
 docs/keeper-operations.md	write	yes	E1 E3	S2: config and group (changed)
 deploy/README.md	write	yes	E2	S3: plan.json field (changed)
 docs/site-config.md	write	yes	E3	S4: resume-digest flag (changed)
@@ -22,9 +21,13 @@ docs-map.d/0ee069882a066f837df5118c8c0ba6e1e900a44771c9f8d6e10357beeef11805.map	
 docs-map.d/683aed97e6da7cf9fb8d4994683d82402b8faeb72bd5e82588251cf8cad67581.map	write	yes	E1	S1: map rule of a new source (new)
 docs-map.d/d8cf9aa2f7a557c214cb70f281cce021ccbff9d02bee373f48a189dbbe844762.map	write	yes	E1	S1: map rule of a new source (new)
 changelog.d/KEEPER-STATE-WAITING.md	write	yes	E1	S1: entry line (new)
+rust/plangraph-cli/src/site/mod.rs	write	yes	E3	S4: flag parser and usage line (changed)
+rust/plangraph-cli/tests/resume_digest_waiting.rs	write	yes	E3 X6	S4: digest run (new)
+docs-map.d/9c6066560f0497a825b8b6cd037ac06fa24a62a4609b75831aadb792f3611939.map	write	yes	E3	S4: map rule of a new source (new)
 rust/plangraph-cli/src/pull_requests.rs	read	yes	E1	codes and output
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate.rs	read	yes	E1	wrapping pattern
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/spec_prerequisites/readiness.rs	read	yes	E1	ready wrapper
 src/plangraph/keeper/store_read.py	read	yes	E1	_show, _ready_groups, _digest
 src/plangraph/keeper/fmt.py	read	yes	E1	texts
 rust/plangraph-cli/src/live_page/web_tests.rs	read	yes	E2	fixture
+rust/plangraph-cli/src/site/mod.rs	read	yes	E3	resume_args

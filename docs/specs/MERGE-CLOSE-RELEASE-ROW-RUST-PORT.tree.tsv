@@ -1,5 +1,5 @@
 path	disposition	required	row IDs	label
-rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon/named_tests/deploy_scope.rs	write	yes	E1 X1 X2 X4	S1: dated rows (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon/named_tests/deploy_scope.rs	write	yes	E1 X1 X2 X4 X5	S1: dated rows (changed)
 rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/release.rs	write	yes	E2 X3	S1: release row without a live clause (changed)
 tests/test_keeper_close_merged_review_fixes.py	write	yes	E1	S1: deletions only
 tests/test_keeper_deploy_gate_paths.py	write	yes	E1	S1: deletions only

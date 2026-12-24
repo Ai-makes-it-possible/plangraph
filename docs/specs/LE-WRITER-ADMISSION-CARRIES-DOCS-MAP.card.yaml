@@ -3,7 +3,7 @@
   "prerequisites": [{"kind": "held_at_dispatch", "value": false}],
   "cards": {
     "LE-WRITER-ADMISSION-CARRIES-DOCS-MAP": {
-      "outcome": "spec render --strict refuses a write set that lacks a docs-map document or the map fragment of a new source.",
+      "outcome": "spec render --strict refuses a write set that lacks, for its exact file paths, a docs-map document or the map fragment of a new source.",
       "read_set": [
         "rust/worker-core/src/writer_docs_map.rs",
         "rust/worker-core/src/writer_docs_coverage.rs",

@@ -2,8 +2,8 @@
 
 - plan_source. keeper item plangraph:LE-WRITER-LAUNCH-FIXTURE-INPUT-MANIFEST (coordinator lesson C56, 2026-12-03). Source digest SHA-256 24cd46f95c2d663c18ac9a46de40f25bcb8e84e4bb5e23ce862b5d32832274da (of the item block in the writer brief).
 - base commit. 449f75c430c5e0fab1cdc0fe165feb2d920c79de
-- card SHA-256. f67eb87f1543783d8b439815b8971c93a61ea58980be6437bbcadde4fc30a583
-- tree SHA-256. 2f23b812c3a5ee1b12f7bc63d95fb1765fe2866dd501eb8602288ee13971fa09
+- card SHA-256. 027cb209f4fe1d9130e13fc9bc9f8f57332cc14baf9e60240ba3949d745e5678
+- tree SHA-256. 76563cdf901513f3f8e78467f6a2c0293e83eaca1a06566e9c8d1a8f7da1e5e5
 - evidence_after_deploy. None; the CI of the pull request is the evidence. No deploy step beyond the normal host sync.
 
 ## Dispatch prerequisites
@@ -55,11 +55,14 @@ The message is `<code>: <path>`. It never quotes file content. The fixture is re
 
 ## Tests
 
-X1 and X3 are in `rust/pg-spawnd/src/lane_admit_tests.rs`, X2 in `rust/pg-spawnd/src/native_writer_base_tests.rs`, each on a temporary Git repository.
+X1 and X3 are in `rust/pg-spawnd/src/lane_admit_tests.rs`, X2 in `rust/pg-spawnd/src/native_writer_base_tests.rs`, each on a temporary Git repository; X4 to X6 extend the harnesses of `native_writer_host_request_fixture.rs`, `tests/batch_steps_cli.rs` and `native_batch_steps_actions.rs`.
 
 - X1. E1, changed. cargo target pg-spawnd::lane_admit::tests::a_missing_or_changed_required_input_refuses_the_launch. Asserts B1's refusal: an absent file and a file with other content refuse with their codes and the path, so does an operator procedure without a `fixture`, and no run state is written. Fails on the base.
 - X2. E2, changed. cargo target pg-spawnd::native_writer_host::base_tests::a_fixture_is_judged_on_the_pinned_base. Asserts B2's refusal, with `HEAD` and `base_ref` on different commits: a fixture present at `HEAD` but absent or different at the base, and one at the base holding a secret-shaped value, refuse with no checkout made and the value not in the message; a clean fixture that only the base holds passes. Fails on the base.
 - X3. E1, changed. cargo target pg-spawnd::lane_admit::tests::a_complete_input_list_is_admitted. Asserts B3's admission: the admitted card holds the list, and a card without the field is admitted as before. Fails on the base only for the invalid-entry case it also drives (an unknown field refuses).
+- X4. E2, changed. cargo target pg-spawnd::native_writer_host::request_fixture::a_bad_fixture_in_the_launch_card_stops_the_writer. Asserts B4's writer path: a whole request whose card holds `required_inputs` and whose record does not, run through `execute` with git on its tool path, saves the list in the record and ends with exit 5 and `required_fixture_missing`, with no worktree and no `native.log`. Fails on the base.
+- X5. E2, changed. cargo target batch_steps_cli::native_batch_steps_records_the_required_inputs_of_its_card. Asserts B4's batch record: the real `batch-steps` entry with that card leaves the list in `record.json` before the claim step runs. Fails on the base.
+- X6. E2, changed. cargo target pg-spawnd::native_writer_host::batch_steps_actions::tests::a_bad_fixture_stops_the_batch_worktree. Asserts B4's batch refusal: with such a record, `worktree_with_disk` returns `required_fixture_missing` and makes no checkout. Fails on the base.
 
 ## Non-goals
 
@@ -72,5 +75,6 @@ No copying of inputs between hosts, no change of placement, of the writer brief 
 | B1 | E1 | A launch with an absent or changed input does not start. | X1 |
 | B2 | E2 | An operator procedure without a clean fixture in the writer's own base does not start. | X2 |
 | B3 | E1 | A complete list is admitted; a malformed one refuses. | X3 |
+| B4 | E2 | Both launch paths carry the list from the card to the refusal before the model starts. | X4 X5 X6 |
 
-`docs/placement-rules.md` gets the card field and the five codes. The card's `check_cmd` passes.
+`docs/placement-rules.md` gets the card field and the five codes, and `docs/native-codex-writer.md` one sentence on the refusal at writer start. The card's `check_cmd` passes.

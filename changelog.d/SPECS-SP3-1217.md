@@ -1,1 +1,1 @@
-- Specifications for the token budget at the keeper claim, package claims, merge-close without delivered code, the docs-map check at spec render, writer briefs, the launch fixture manifest, the waiting state, the release-row port and the empty snapshot projection. No deploy needed.
+- Specifications for package claims, the docs-map check at spec render, writer briefs, the launch fixture manifest, the waiting state, the release-row port and the empty snapshot projection. No deploy needed.

@@ -2,7 +2,7 @@
 
 - plan_source. keeper item plangraph:LE-WRITER-ADMISSION-CARRIES-DOCS-MAP (coordinator lesson C66, 2026-12-03). Source digest SHA-256 9f67d6c5689e3c0aab3011f84fd7a77eccb21324c54feb5da54f0255dfc2e080 (of the item block in the writer brief).
 - base commit. 449f75c430c5e0fab1cdc0fe165feb2d920c79de
-- card SHA-256. 0fc5eb3f7c1fc3eca6b2fc0f8d97d0385e2f8c6c54af2572c988f2e7fd316512
+- card SHA-256. d03a87228d5af1360d8fefeb0cbf1ca3c13b5872058e07194404e1a479afaa45
 - tree SHA-256. e0b9ce742dc4f45ba8c39747dab67048241372a21ff8ba62ffd571bcb4d6ed12
 - evidence_after_deploy. None; the CI of the pull request is the evidence. No deploy step beyond the normal host sync.
 
@@ -12,7 +12,7 @@
 
 ## Objective
 
-`plangraph spec render KEY --strict` names each document that the docs-map gate will ask for and the write set lacks, so the specification writer adds it before dispatch.
+`plangraph spec render KEY --strict` names each document that the docs-map gate will ask for, for the exact file paths of the write set, and the write set lacks, so the specification writer adds it before dispatch.
 
 ## Decision sources
 
@@ -20,6 +20,7 @@
 - Missing: nothing compares a specification's `write_set` with the rules.
 - Decided: this item is a render diagnostic, not a launch gate. It acts in `plangraph spec render KEY --strict`, the check every specification writer runs. The automated keeper claim path reads the packet and parses the card without calling the render, so a writer can still start with a document missing; refusing it there is a separate item. The default render, the keeper and the feeder stay unchanged.
 - Decided: a module-list edit owes no document (D-7594, `writer_docs_map.rs::only_edits_module_list`), and a path alone cannot show it. A specification states the intent in an optional header line `- module_list_only. <paths>`; each listed `.rs` path that exists at the base commit is left out of the first rule below. The gate still judges the real diff. It is a header line and not a card field, because the keeper refuses unknown card fields.
+- Decided: the diagnostic covers exact file paths only. A write-set entry that is a directory at the base commit, ends with `/` or holds `*` or `?` names no file to judge: both rules below skip it, and the commit hook and the head gate still judge the files the writer changes.
 - Decided: there is no exception line. The gate has no docs-map exception, so an admitted exception would only fail later. The "canonical exception" of the item text is not built.
 
 ## State and ownership
@@ -42,7 +43,7 @@ The rule reader, the glob and the fragment naming of the gate. No second matcher
 
 Both tests build their repository with the helper of `rust/plangraph-cli/tests/spec_tools/prerequisites.rs` (`repo`, `scaffold`), add one `docs-map.d` rule in the base commit and edit the card.
 
-- X1. E1, changed. cargo target spec_tools::strict_render_requires_the_mapped_document_in_the_write_set. Asserts B1's refusal: a write set with `src/a.rs`, mapped to `docs/a.md`, without that document fails and names both; with it the render passes; without `--strict` it passes as before; with `src/a.rs` named in `module_list_only` the strict render passes without the document. Fails on the base.
+- X1. E1, changed. cargo target spec_tools::strict_render_requires_the_mapped_document_in_the_write_set. Asserts B1's refusal: a write set with `src/a.rs`, mapped to `docs/a.md`, without that document fails and names both; with it the render passes; without `--strict` it passes as before; with `src/a.rs` named in `module_list_only` the strict render passes without the document, and a directory entry `src/` passes unjudged. Fails on the base.
 - X2. E1, changed. cargo target spec_tools::strict_render_requires_a_map_fragment_for_a_new_source. Asserts B2's refusal: a new `rust/x/src/new.rs` without a rule fails and names the fragment file; adding the fragment path to the write set passes. Fails on the base.
 
 ## Non-goals
@@ -53,7 +54,7 @@ No change of the gate, of the rules, of the unmapped inventory or of existing sp
 
 | Row | Entry | Observable result | Evidence |
 | --- | --- | --- | --- |
-| B1 | E1 | A strict render names every mapped document the write set lacks. | X1 |
+| B1 | E1 | A strict render names every mapped document the write set lacks for its exact file paths. | X1 |
 | B2 | E1 | A new unmapped source needs its map fragment in the write set. | X2 |
 
 `docs/spec-tools.md` (under "Validate and render") and `docs/SPAWNER.md` each get the rule in one or two sentences. The card's `check_cmd` passes.
