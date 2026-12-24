@@ -97,7 +97,7 @@ fn select(base_routes: bool, base_program: bool, change: &[(&str, &str)], report
     }
 }
 
-const RUST_CHANGE: (&str, &str) = ("rust/plangraph-cli/src/main.rs", "fn main() {}\n");
+const RUST_CHANGE: (&str, &str) = ("rust/plangraph-cli/src/doctor.rs", "fn doctor() {}\n");
 const SELECTOR_CHANGE: (&str, &str) = ("rust/plangraph-cli/src/ci_select/selection.rs", "//\n");
 
 fn assert_timed(ran: &Ran) {
