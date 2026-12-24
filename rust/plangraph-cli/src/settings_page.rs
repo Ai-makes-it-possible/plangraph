@@ -3,7 +3,7 @@
 use chrono::{DateTime, Utc};
 use computer::Computer;
 use list::{Entry, Format, List, Source};
-use pg_worker_core::private_words::PrivateWords;
+use pg_worker_core::private_words::{PrivateWords, MASK};
 use running::{Report, Services};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -109,10 +109,10 @@ impl Row {
         for text in [id, subject, name, file, hosts, projects] {
             *text = words.mask(text);
         }
-        for text in [value, default, running, reason, seen_on]
-            .into_iter()
-            .flatten()
-        {
+        for text in [value, default, running].into_iter().flatten() {
+            *text = mask_list(words, text);
+        }
+        for text in [reason, seen_on].into_iter().flatten() {
             *text = words.mask(text);
         }
     }
@@ -131,6 +131,27 @@ impl Row {
                 }
             }
         }
+    }
+}
+
+/// A list is masked name by name, so that a word anchored to a whole name finds each.
+fn mask_list(words: &PrivateWords, text: &str) -> String {
+    let masked: Vec<String> = text
+        .split("; ")
+        .map(|part| {
+            let names: Vec<String> = part.split(", ").map(|name| words.mask(name)).collect();
+            names.join(", ")
+        })
+        .collect();
+    words.mask(&masked.join("; "))
+}
+
+/// A name as a label or an id may hold it: a computer or a project may itself be private.
+fn public(words: &PrivateWords, name: &str) -> String {
+    if hide::private(name) {
+        hide::HIDDEN.into()
+    } else {
+        words.mask(name)
     }
 }
 
@@ -159,13 +180,15 @@ pub fn document(inputs: &Inputs) -> Option<Value> {
         let source = &*computer.resolve(listed, inputs);
         if source.format == Format::Agents {
             if services.listed() {
-                computers(source, &services, &mut rows);
+                computers(source, &services, inputs.words, &mut rows);
             } else {
-                lost(&previous, source, "no agent list was published", &mut rows);
+                let reason = "no agent list was published";
+                lost(&previous, source, reason, inputs.words, &mut rows);
             }
         } else if file_rows(source, inputs, &computer, &services, &mut rows).is_none() {
             faults.insert(format!("{}: could not be read", source.shown()));
-            lost(&previous, source, "the file could not be read", &mut rows);
+            let reason = "the file could not be read";
+            lost(&previous, source, reason, inputs.words, &mut rows);
         }
     }
     rows.iter_mut().for_each(|row| row.mask(inputs.words));
@@ -225,14 +248,20 @@ fn file_rows(
     for leaf in &leaves {
         let Some(entry) = source.entry(&leaf.key) else {
             unnamed += 1;
-            rows.push(unlisted(source, leaf, unnamed));
+            rows.push(unlisted(source, leaf, unnamed, inputs.words));
             continue;
         };
         if entry.not_a_setting.is_none() {
             let captured = entry.matches(&leaf.key)?;
-            let value = Some(leaf.value.clone());
+            let (key, words) = (&leaf.key, inputs.words);
             rows.push(row(
-                source, entry, &leaf.key, &captured, value, leaf.line, services,
+                source,
+                entry,
+                key,
+                &captured,
+                Some(leaf),
+                services,
+                words,
             ));
         }
     }
@@ -241,7 +270,7 @@ fn file_rows(
         let key: Vec<String> = entry.key.split('.').map(str::to_owned).collect();
         let named = entry.not_a_setting.is_none() && !entry.key.contains('*');
         if named && !leaves.iter().any(|leaf| leaf.key == key) {
-            rows.push(row(source, entry, &key, &[], None, None, services));
+            rows.push(row(source, entry, &key, &[], None, services, inputs.words));
         }
     }
     Some(())
@@ -262,33 +291,16 @@ fn row(
     entry: &Entry,
     key: &[String],
     captured: &[&str],
-    value: Option<String>,
-    line: Option<usize>,
+    leaf: Option<&read::Leaf>,
     services: &Services,
+    words: &PrivateWords,
 ) -> Row {
-    // A captured name may itself be private: a key is as public as its file.
-    let captured: Vec<&str> = captured
-        .iter()
-        .map(|part| {
-            if hide::private(part) {
-                hide::HIDDEN
-            } else {
-                *part
-            }
-        })
-        .collect();
-    let words = |template: &str| filled(template, &captured);
-    let id = key
-        .iter()
-        .map(|part| {
-            if hide::private(part) {
-                hide::HIDDEN
-            } else {
-                part
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(".");
+    // Masked before they are put into a text, where an anchored word would not find them.
+    let shown: Vec<String> = captured.iter().map(|part| public(words, part)).collect();
+    let shown: Vec<&str> = shown.iter().map(String::as_str).collect();
+    let label = |template: &str| filled(template, &shown);
+    let id: Vec<String> = key.iter().map(|part| public(words, part)).collect();
+    let id = id.join(".");
     let default = entry
         .default
         .clone()
@@ -296,14 +308,14 @@ fn row(
     let mut row = Row {
         id: format!("{}#{id}", source.file),
         subject: entry.subject.clone().unwrap_or_default(),
-        name: words(entry.name.as_deref().unwrap_or_default()),
-        value,
+        name: label(entry.name.as_deref().unwrap_or_default()),
+        value: leaf.map(|leaf| leaf.value.clone()),
         default,
         hidden: false,
         file: source.shown().to_owned(),
-        line,
-        hosts: words(entry.hosts.as_deref().unwrap_or(&source.hosts)),
-        projects: words(entry.projects.as_deref().unwrap_or(&source.projects)),
+        line: leaf.and_then(|leaf| leaf.line),
+        hosts: label(entry.hosts.as_deref().unwrap_or(&source.hosts)),
+        projects: label(entry.projects.as_deref().unwrap_or(&source.projects)),
         in_force: "unknown",
         running: None,
         reason: None,
@@ -311,7 +323,8 @@ fn row(
         seen_on: None,
     };
     let running = entry.running.clone().unwrap_or_default();
-    let host = running.host.as_deref().map(words);
+    // Looked up under the name itself; what is shown of it is masked.
+    let host = running.host.as_deref().map(|host| filled(host, captured));
     if let Some(pointer) = &running.feeder {
         row.report(services.feeder(pointer, host.as_deref()));
     } else if let (Some(property), Some(unit)) = (&running.systemd, &running.unit) {
@@ -331,7 +344,7 @@ fn row(
         } else {
             Some(services.here())
         };
-        row.seen_on = seen.map(str::to_owned);
+        row.seen_on = seen.map(|seen| public(words, seen));
     }
     compare::judge(&mut row, running.systemd.as_deref(), services);
     row.hide(entry.hidden);
@@ -339,12 +352,13 @@ fn row(
 }
 
 /// A key the list does not name is shown without its value.
-fn unlisted(source: &Source, leaf: &read::Leaf, number: usize) -> Row {
-    let key = leaf.key.join(".");
-    let key = if leaf.key.iter().any(|part| hide::private(part)) || hide::private(&key) {
+fn unlisted(source: &Source, leaf: &read::Leaf, number: usize, words: &PrivateWords) -> Row {
+    let joined = leaf.key.join(".");
+    let key = if leaf.key.iter().any(|part| hide::private(part)) || hide::private(&joined) {
         format!("{} {number}", hide::HIDDEN)
     } else {
-        key
+        let parts: Vec<String> = leaf.key.iter().map(|part| words.mask(part)).collect();
+        parts.join(".")
     };
     Row {
         id: format!("{}#{key}", source.file),
@@ -366,7 +380,7 @@ fn unlisted(source: &Source, leaf: &read::Leaf, number: usize) -> Row {
 }
 
 /// The rows that only the agent list gives: places and models per computer.
-fn computers(source: &Source, services: &Services, rows: &mut Vec<Row>) {
+fn computers(source: &Source, services: &Services, words: &PrivateWords, rows: &mut Vec<Row>) {
     for (host, entry) in services.computers() {
         for kind in ["places", "writer_model", "reviewer_model"] {
             let key = [host.to_owned(), kind.to_owned()];
@@ -377,10 +391,10 @@ fn computers(source: &Source, services: &Services, rows: &mut Vec<Row>) {
                 "places" => services.places(host),
                 _ => models(entry, kind == "reviewer_model"),
             };
-            let mut row = row(source, setting, &key, &[host], None, None, services);
+            let mut row = row(source, setting, &key, &[host], None, services, words);
             row.reason = None;
             row.report(report);
-            row.seen_on = row.running.as_ref().map(|_| host.to_owned());
+            row.seen_on = row.running.as_ref().map(|_| public(words, host));
             row.in_force = if row.running.is_some() {
                 "yes"
             } else {
@@ -465,9 +479,15 @@ fn previous_rows(previous: Option<&[u8]>) -> Vec<Value> {
 }
 
 /// A source that gives nothing now keeps the rows it had, as unknown and without a value.
-fn lost(previous: &[Value], source: &Source, reason: &str, rows: &mut Vec<Row>) {
+fn lost(
+    previous: &[Value],
+    source: &Source,
+    reason: &str,
+    words: &PrivateWords,
+    rows: &mut Vec<Row>,
+) {
     let own = format!("{}#", source.file);
-    rows.extend(previous.iter().filter_map(|row| {
+    let kept = previous.iter().filter_map(|row| {
         let text = |name: &str| row[name].as_str().map(str::to_owned);
         Some(Row {
             id: text("id").filter(|id| id.starts_with(&own))?,
@@ -476,7 +496,7 @@ fn lost(previous: &[Value], source: &Source, reason: &str, rows: &mut Vec<Row>) 
             value: None,
             default: None,
             hidden: row["hidden"] == true,
-            file: text("file")?,
+            file: source.shown().to_owned(),
             line: None,
             hosts: text("hosts")?,
             projects: text("projects")?,
@@ -486,7 +506,35 @@ fn lost(previous: &[Value], source: &Source, reason: &str, rows: &mut Vec<Row>) 
             answered_at: None,
             seen_on: None,
         })
+    });
+    rows.extend(kept.map(|mut row| {
+        mask_names(&mut row, &own, words);
+        row
     }));
+}
+
+/// A kept row was labelled under the words of its day: a name they mask now is taken out of
+/// every text that was made from it.
+fn mask_names(row: &mut Row, own: &str, words: &PrivateWords) {
+    let key = row.id.strip_prefix(own).unwrap_or_default().split('.');
+    let names: Vec<String> = key
+        .map(|part| part.split(" (").next().unwrap_or(part))
+        .chain([row.hosts.as_str(), row.projects.as_str()])
+        .filter(|name| !name.is_empty() && words.mask(name) != *name)
+        .map(str::to_owned)
+        .collect();
+    for name in &names {
+        let texts = [
+            &mut row.id,
+            &mut row.name,
+            &mut row.file,
+            &mut row.hosts,
+            &mut row.projects,
+        ];
+        for text in texts {
+            *text = text.replace(name.as_str(), MASK);
+        }
+    }
 }
 
 /// A service that is silent now keeps the time of its last answer.

@@ -65,8 +65,9 @@ impl Computer {
         let mut resolved = source.clone();
         match (&self.id, self.profile(inputs.tree)) {
             (Some(id), Some(_)) => {
-                resolved.shown_as = Some(format!("configuration/hosts/{id}.toml"));
-                resolved.hosts.clone_from(id);
+                let shown = super::public(inputs.words, id);
+                resolved.shown_as = Some(format!("configuration/hosts/{shown}.toml"));
+                resolved.hosts = shown;
             }
             _ => resolved.shown_as = Some("host profile".into()),
         }

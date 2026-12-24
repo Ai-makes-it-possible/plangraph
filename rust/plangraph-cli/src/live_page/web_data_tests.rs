@@ -235,3 +235,88 @@ fn a_value_read_on_this_computer_names_the_computer() {
     let unread = published_row(&site, "deploy/systemd/owner-web.toml.example#proxy_uid");
     assert_eq!(unread["seen_on"], serde_json::Value::Null, "{unread}");
 }
+
+/// Receivers whose project names stand only as keys, where an anchored word finds them.
+fn anchored() -> Fixture {
+    let site = receivers();
+    site.write(
+        "home/.config/plangraph/owner-web.toml",
+        "default_receiver = \"lead-one\"\n\
+         [receivers]\nquiet-falcon = \"lead-two\"\nsilent-otter = \"lead-three\"\n",
+    );
+    site
+}
+
+const ANCHORED: &str = "re:^quiet-falcon$\nre:^silent-otter$\n";
+
+fn published_without_names(site: &Fixture) -> String {
+    let served = site.served("settings.json").unwrap();
+    for word in ["quiet-falcon", "silent-otter"] {
+        assert!(!served.contains(word), "{word} in {served}");
+    }
+    served
+}
+
+#[test]
+fn an_anchored_private_word_masks_a_name_in_every_label_and_id() {
+    let mut site = anchored();
+    site.env
+        .insert("PLANGRAPH_HOST_NAME".into(), "quiet-falcon".into());
+    site.write(
+        "private/render-tree/configuration/hosts/quiet-falcon.toml",
+        "writer_places = 2\n",
+    );
+    site.write(
+        "home/.config/plangraph/feeder-live.toml",
+        "projects = [\"quiet-falcon\", \"silent-otter\"]\n",
+    );
+    site.write("scrub-words", ANCHORED);
+    assert_eq!(site.publish("one"), 0);
+    let served = published_without_names(&site);
+    assert!(served.contains("Who takes the answers of project [redacted]"));
+}
+
+#[test]
+fn rows_kept_from_an_earlier_publication_are_masked_by_the_current_anchored_words() {
+    let site = anchored();
+    site.write("scrub-words", "");
+    assert_eq!(site.publish("one"), 0);
+    assert!(site
+        .served("settings.json")
+        .unwrap()
+        .contains("quiet-falcon"));
+    site.write("scrub-words", ANCHORED);
+    // The file cannot be read now, so its rows are those of the publication before.
+    site.write("home/.config/plangraph/owner-web.toml", "broken[");
+    assert_eq!(site.publish("two"), 0);
+    let served = published_without_names(&site);
+    assert!(served.contains("the file could not be read"), "{served}");
+}
+
+#[test]
+fn the_name_of_a_computer_that_is_an_address_is_published_nowhere() {
+    let mut site = receivers();
+    site.write("scrub-words", "");
+    site.env
+        .insert("PLANGRAPH_HOST_NAME".into(), "192.0.2.7".into());
+    site.write(
+        "private/render-tree/configuration/hosts/192.0.2.7.toml",
+        "writer_places = 2\n",
+    );
+    let at = chrono::Utc::now().to_rfc3339();
+    let answered = serde_json::json!({"host":"192.0.2.9","readable":true,"stale":false,
+        "collected_at":at,"last_contact_at":at,"agents":[],
+        "resources":{"places":{"allowed":2}}});
+    site.write(AGENTS, &format!("{{\"hosts\":[{answered}]}}"));
+    let tick = serde_json::json!({"at":at,"host":"192.0.2.8","dry_run":false,
+        "limits":{"landing_backlog":{"limit":4}}});
+    site.write(
+        "home/.local/state/plangraph/feeder/events.jsonl",
+        &format!("{tick}\n"),
+    );
+    assert_eq!(site.publish("one"), 0);
+    let served = site.served("settings.json").unwrap();
+    assert!(!served.contains("192.0.2."), "{served}");
+    let reported = published_row(&site, "deploy/feeder/policy.toml#landing_backlog_max");
+    assert_eq!(reported["seen_on"], "hidden", "{reported}");
+}
