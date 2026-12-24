@@ -1,0 +1,227 @@
+use super::*;
+use crate::oversight::collect_tests::fire;
+use crate::oversight::config::{Config, BUILTIN};
+use crate::oversight::finding::{Remind, Severity, Signal};
+use crate::oversight::inbox::Reading;
+use crate::oversight::probe_fake::FakeProbe;
+use crate::oversight::runner::{record_unrecorded, Runtime};
+
+/// A fake client that drains its spool before its own message, as the real one does: a message
+/// to `a-stalled` hangs it, `away` is only queued, `bare` gets no sequence. It notes every
+/// message it takes in `taken`.
+#[cfg(unix)]
+fn fake_client(home: &std::path::Path) {
+    let bin = home.join(".local/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let script = format!(
+        "#!/bin/sh\nshift\nif [ \"$1\" = --msg-id ]; then id=$2; to=$4; else id=1f; to=$1; fi\n\
+         if grep -qs a-stalled \"$FLEET_MSG_SPOOL\"/*.json; then exec sleep 30; fi\n\
+         case \"$to\" in\n\
+         a-stalled) echo '{{\"msg_id\":\"new\",\"to\":\"a-stalled\",\"text\":\"n\"}}' > \"$FLEET_MSG_SPOOL/new.json\"; exec sleep 30 ;;\n\
+         away) echo 'queued 1f (will retry)' ;;\n\
+         bare) echo \"sent $id seq=None\" ;;\n\
+         *) echo \"$to $id\" >> {home}/taken; echo \"sent $id seq=7\" ;;\n\
+         esac\n",
+        home = home.display()
+    );
+    pg_worker_core::executable_test_support::write_private_executable(
+        bin.join("fleet-msg"),
+        &script,
+    );
+}
+
+/// The messages the fake client took.
+#[cfg(unix)]
+fn taken(home: &std::path::Path) -> String {
+    std::fs::read_to_string(home.join("taken")).unwrap_or_default()
+}
+
+/// Queue one message in a spool as the client writes it.
+#[cfg(unix)]
+fn queue(folder: &std::path::Path, id: &str, to: &str) {
+    std::fs::create_dir_all(folder).unwrap();
+    let entry = serde_json::json!({"msg_id":id,"to":to,"text":"URGENT queued","created":1});
+    std::fs::write(folder.join(format!("{id}.json")), entry.to_string()).unwrap();
+}
+
+/// A line without a numeric receipt is not delivered, only "queued" is called queued, a
+/// recipient that hangs takes no time from the others, and past the end nothing starts.
+#[cfg(unix)]
+#[test]
+fn each_recipient_has_its_own_time_and_only_a_receipt_counts() {
+    let home = tempfile::tempdir().unwrap();
+    fake_client(home.path());
+    let store = Store::new(&home.path().join("state"));
+    let mut urgent = fire(&store, 1, Severity::Urgent);
+    urgent[0].to = ["a-stalled", "away", "bare", "quick"]
+        .map(str::to_owned)
+        .to_vec();
+    let spool = home.path().join("spool");
+    let end = Instant::now() + Duration::from_secs(75);
+    let mut send = bus(home.path(), &spool, &urgent, end);
+    assert!(send("a-stalled", "line").is_err());
+    std::fs::remove_file(spool.join("new.json")).unwrap();
+    let queued = send("away", "line").unwrap_err();
+    assert_eq!(queued, "fleet-msg queued the line, not sent");
+    assert_eq!(send("bare", "line").unwrap_err(), "delivery not confirmed");
+    assert_eq!(send("quick", "line"), Ok(()));
+    let mut late = bus(home.path(), &spool, &urgent, Instant::now());
+    assert!(late("quick", "line").unwrap_err().contains("no time left"));
+    assert_eq!(taken(home.path()), "quick 1f\n");
+}
+
+/// A recipient with time of its own left starts nothing once the end of the run has passed.
+#[cfg(unix)]
+#[test]
+fn no_command_starts_after_the_end_of_the_run() {
+    let home = tempfile::tempdir().unwrap();
+    fake_client(home.path());
+    let store = Store::new(&home.path().join("state"));
+    let urgent = fire(&store, 1, Severity::Urgent);
+    let spool = home.path().join("spool");
+    let end = Instant::now() + Duration::from_secs(2);
+    let mut send = bus(home.path(), &spool, &urgent, end);
+    assert_eq!(send("overseer", "line"), Ok(()));
+    std::thread::sleep(Duration::from_millis(2100));
+    let late = send("overseer", "line").unwrap_err();
+    assert!(late.contains("no time left"), "{late}");
+    assert_eq!(taken(home.path()), "overseer 1f\n");
+}
+
+/// An old message to a stalled recipient in the shared spool keeps no other line out, and a line
+/// only queued still reaches that spool.
+#[cfg(unix)]
+#[test]
+fn an_old_message_to_a_stalled_recipient_holds_back_no_other() {
+    let home = tempfile::tempdir().unwrap();
+    fake_client(home.path());
+    let spool = home.path().join("spool");
+    queue(&spool, "old", "a-stalled");
+    let store = Store::new(&home.path().join("state"));
+    let mut urgent = fire(&store, 1, Severity::Urgent);
+    urgent[0].to = ["a-stalled", "b-healthy"].map(str::to_owned).to_vec();
+    let end = Instant::now() + Duration::from_secs(6);
+    let failed = delivery(&store, home.path(), &spool, &urgent, end).unwrap();
+    assert_eq!(failed, Some(Vec::new()));
+    assert!(taken(home.path()).starts_with("b-healthy 1f\n"));
+    assert!(spool.join("old.json").exists() && spool.join("new.json").exists());
+    assert!(!spool.join("oversight/new.json").exists());
+}
+
+/// Two runs never send at once: the second leaves its lines due, also a one-time alert, which
+/// goes out at the next run and is quiet once that send is recorded.
+#[cfg(unix)]
+#[test]
+fn a_run_that_finds_the_delivery_taken_leaves_every_line_due() {
+    let home = tempfile::tempdir().unwrap();
+    fake_client(home.path());
+    let spool = home.path().join("spool");
+    let store = Store::new(&home.path().join("state"));
+    let end = || Instant::now() + Duration::from_secs(30);
+    let urgent = fire(&store, 1, Severity::Urgent);
+    let other = crate::atomic::lock(&store.root.join("delivery")).unwrap();
+    let skipped = delivery(&store, home.path(), &spool, &urgent, end()).unwrap();
+    assert_eq!(skipped, None);
+    assert_eq!(taken(home.path()), "");
+    drop(other);
+    let urgent = fire(&store, 2, Severity::Urgent);
+    assert_eq!(urgent.len(), 1);
+    delivery(&store, home.path(), &spool, &urgent, end()).unwrap();
+    assert_eq!(taken(home.path()), "overseer 1f\n");
+    assert!(fire(&store, 3, Severity::Urgent).is_empty());
+}
+
+/// A run killed after the client wrote its entry: the next run, with nothing urgent of its own,
+/// delivers it under the same id; a message for an unreachable recipient stays as it was.
+#[cfg(unix)]
+#[test]
+fn the_next_run_delivers_what_a_killed_run_left_behind() {
+    let home = tempfile::tempdir().unwrap();
+    fake_client(home.path());
+    let spool = home.path().join("spool");
+    queue(&spool.join("oversight"), "left", "quick");
+    queue(&spool, "kept", "away");
+    let store = Store::new(&home.path().join("state"));
+    let kept = std::fs::read(spool.join("kept.json")).unwrap();
+    let end = Instant::now() + Duration::from_secs(30);
+    delivery(&store, home.path(), &spool, &[], end).unwrap();
+    assert_eq!(taken(home.path()), "quick left\n");
+    assert!(!spool.join("left.json").exists() && !spool.join("oversight/left.json").exists());
+    assert_eq!(std::fs::read(spool.join("kept.json")).unwrap(), kept);
+    assert!(!spool.join("oversight/kept.json").exists());
+}
+
+/// A receipt that cannot be written stops no later recipient, is filed as a finding of the run
+/// and leaves its line due.
+#[test]
+fn a_failed_receipt_write_is_filed_and_the_next_recipient_is_still_tried() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path());
+    let urgent = two_reminders(&store);
+    let mut held = None;
+    let mut tried = Vec::new();
+    let unrecorded = deliver(&store, &urgent, |role, _| {
+        tried.push(role.to_owned());
+        held = (role == "a-first").then(|| crate::atomic::lock(&store.root.join("inbox")).unwrap());
+        Ok(())
+    });
+    drop(held);
+    assert_eq!(tried, ["a-first", "b-second"]);
+    assert_eq!(unrecorded.len(), 1, "{unrecorded:?}");
+    let inbox = store.read().unwrap();
+    assert!(inbox.list("a-first", 1)[0].told.is_none());
+    assert!(inbox.list("b-second", 1)[0].told.is_some());
+    let runtime = Runtime {
+        env: Default::default(),
+        home: dir.path().into(),
+        host: "fixture".into(),
+        roles: Default::default(),
+        config: Config::parse(BUILTIN).unwrap(),
+        probe: std::sync::Arc::new(FakeProbe::default()),
+    };
+    record_unrecorded(&store, &runtime, 1, &unrecorded).unwrap();
+    let filed = store.read().unwrap();
+    let row = filed.list("overseer", 1)[0];
+    assert_eq!(row.key, "oversight.blind:delivery:fixture");
+}
+
+/// Two reminding findings, one for each of two recipients, not yet handed over.
+fn two_reminders(store: &Store) -> Vec<Finding> {
+    store
+        .edit(|inbox| {
+            let mut urgent = Vec::new();
+            for role in ["a-first", "b-second"] {
+                let mut signal = Signal::new(role, Severity::Urgent, "failed");
+                signal.remind = Some(Remind::Full);
+                let reading = Reading {
+                    host: "fixture",
+                    check: role,
+                    probe: None,
+                    dedup: "<check>",
+                    to: &[role.to_owned()],
+                    now: 1,
+                    period: 300,
+                    clear_after: 3,
+                };
+                urgent.extend(inbox.observe(&reading, vec![signal]).urgent);
+            }
+            Ok(urgent)
+        })
+        .unwrap()
+}
+
+/// Each reminder is recorded as soon as its recipient has it, not when the last send is over.
+#[test]
+fn a_receipt_is_stored_before_the_next_recipient_is_tried() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path());
+    let urgent = two_reminders(&store);
+    let mut seen = Vec::new();
+    deliver(&store, &urgent, |role, _| {
+        let inbox = store.read().unwrap();
+        seen.push((role.to_owned(), inbox.list("a-first", 1)[0].told.is_some()));
+        Ok(())
+    });
+    let order = [("a-first", false), ("b-second", true)];
+    assert_eq!(seen, order.map(|(role, told)| (role.to_owned(), told)));
+}

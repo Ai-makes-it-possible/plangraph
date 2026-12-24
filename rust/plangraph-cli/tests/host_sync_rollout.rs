@@ -21,6 +21,8 @@ mod manifest_units;
 mod mirror_drift;
 #[path = "host_sync_rollout/recovery.rs"]
 mod recovery;
+#[path = "host_sync_rollout/retired_units.rs"]
+mod retired_units;
 #[path = "host_sync_rollout/review.rs"]
 mod review;
 #[path = "host_sync_rollout/review_units.rs"]

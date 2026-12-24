@@ -195,11 +195,11 @@ fn deliver(state: &Path, out: &mut dyn Write) -> Result<(), String> {
     let entries = match fs::read_dir(outbox) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(_) => return Err("worker alert outbox unavailable".into()),
+        Err(error) => return Err(format!("worker alert outbox unavailable: {error}")),
     };
     let mut paths: Vec<_> = entries
         .collect::<Result<Vec<_>, _>>()
-        .map_err(|_| "could not read worker alert outbox")?
+        .map_err(|error| format!("could not read worker alert outbox: {error}"))?
         .into_iter()
         .filter(|entry| {
             entry
@@ -211,7 +211,7 @@ fn deliver(state: &Path, out: &mut dyn Write) -> Result<(), String> {
         .collect();
     paths.sort();
     let rejected = state.join("watchdog/rejected");
-    let mut failed = false;
+    let mut failed = Vec::new();
     for path in paths {
         let name = path.file_name().expect("outbox entry has a name");
         if !path.exists() {
@@ -223,43 +223,67 @@ fn deliver(state: &Path, out: &mut dyn Write) -> Result<(), String> {
                 .arg(&path),
             Duration::from_secs(12),
         );
+        let cause = delivery_cause(&result);
         let (reason, permanent, action) = match result.ok().and_then(|reply| reply.status.code()) {
             Some(0) => (
                 "could not acknowledge delivered worker alert locally",
                 false,
-                fs::remove_file(&path),
+                Some(fs::remove_file(&path)),
             ),
             Some(host_link::WORKER_ALERT_REFUSED_EXIT) => (
                 "Keeper refused worker alert",
                 true,
-                ensure_private_dir(&rejected).and_then(|()| fs::rename(&path, rejected.join(name))),
+                Some(
+                    ensure_private_dir(&rejected)
+                        .and_then(|()| fs::rename(&path, rejected.join(name))),
+                ),
             ),
-            _ => (
-                "Keeper did not acknowledge worker alert",
-                false,
-                Err(io::Error::other("delivery failed")),
-            ),
+            _ => ("Keeper did not acknowledge worker alert", false, None),
         };
-        match action {
-            Err(error) if error.kind() == io::ErrorKind::NotFound && !path.exists() => continue,
-            Ok(()) if !permanent => continue,
-            action => {
-                failed = true;
-                writeln!(
-                    out,
-                    "{}",
-                    json!({"outbox_file":name.to_string_lossy(), "error":reason,
-                    "quarantined":permanent && action.is_ok()})
-                )
-                .map_err(|error| error.to_string())?;
+        let local = match action {
+            Some(Err(error)) if error.kind() == io::ErrorKind::NotFound && !path.exists() => {
+                continue
             }
-        }
+            Some(Ok(())) if !permanent => continue,
+            Some(Err(error)) => Some(error),
+            _ => None,
+        };
+        let quarantined = permanent && local.is_none();
+        let step = if permanent { "quarantine" } else { "remove" };
+        let local = local.map_or_else(String::new, |error| format!("; cannot {step}: {error}"));
+        failed.push(format!(
+            "{} {reason} ({cause}){local}",
+            name.to_string_lossy()
+        ));
+        writeln!(
+            out,
+            "{}",
+            json!({"outbox_file":name.to_string_lossy(), "error":reason,
+            "quarantined":quarantined})
+        )
+        .map_err(|error| error.to_string())?;
     }
-    if failed {
-        Err("one or more worker alerts failed delivery".into())
-    } else {
+    if failed.is_empty() {
         Ok(())
+    } else {
+        Err(format!(
+            "one or more worker alerts failed delivery: {}",
+            failed.join("; ")
+        ))
     }
+}
+
+/// How the delivery command ended: its exit code. Its output is not passed on.
+fn delivery_cause(result: &io::Result<std::process::Output>) -> String {
+    let reply = match result {
+        Ok(reply) => reply,
+        Err(error) => return format!("host-link-deliver did not run: {error}"),
+    };
+    let exit = reply
+        .status
+        .code()
+        .map_or_else(|| "signal".into(), |code| code.to_string());
+    format!("host-link-deliver exit {exit}")
 }
 
 pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String> {

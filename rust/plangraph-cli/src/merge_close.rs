@@ -5,12 +5,15 @@
 //! The job prints one line per closed item and one line per key the keeper refused or
 //! flagged, with the reason, so routing sees every merged key that stayed open.
 //! A timer runs it every ten minutes, and the batch land step calls [`run_once`].
-use crate::feeder::{request_limit, Env, SlowKeeper, Transport, MERGE_INDEX_EXPIRED};
+use crate::feeder::{
+    request_limit, Env, SlowKeeper, Transport, KEEPER_TIMEOUT, MERGE_INDEX_EXPIRED,
+};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
 
+mod busy;
 mod daemon;
 pub(crate) mod deploy_scan;
 pub(crate) mod named;
@@ -28,6 +31,8 @@ const REFRESH_TIMEOUT: Duration = Duration::from_secs(95);
 pub(crate) const SCHEDULED_REFRESH_WAIT: Duration = Duration::from_secs(150);
 const WAIT_SWITCH: &str = "PG_MERGE_CLOSE_REFRESH_WAIT_SECS";
 const REFRESH_STILL_RUNNING: &str = "merge index refresh is still running";
+/// The scoped keeper's failure reason when another pass holds the lock and nothing was applied.
+pub(crate) const PASS_RUNNING: &str = "merge close pass already running";
 /// Consecutive scheduled passes that end on a pending refresh before the unit warns on stderr (it still exits 0).
 pub const PENDING_LIMIT: u32 = 3;
 /// A pending pass is continued only while its scan can still be read inside the 300 s index age.
@@ -356,6 +361,32 @@ impl DeadlineKeeper<'_> {
     }
 }
 
+/// The proposal run's Keeper: no request outlives the pass budget, and every error stays what the
+/// Keeper or curl made it, because the skip rule reads it.
+struct BudgetKeeper<'a> {
+    env: &'a Env,
+    max_time_secs: u32,
+    deadline: Instant,
+}
+
+impl BudgetKeeper<'_> {
+    /// Never zero: curl reads that as no limit at all.
+    fn limit(&self, now: Instant) -> u32 {
+        let left = self.deadline.saturating_duration_since(now).as_secs();
+        left.clamp(1, self.max_time_secs.into()) as u32
+    }
+}
+
+impl Transport for BudgetKeeper<'_> {
+    fn call(&self, verb: &str, body: Option<Value>) -> Result<Value, String> {
+        SlowKeeper {
+            env: self.env,
+            max_time_secs: self.limit(Instant::now()),
+        }
+        .call(verb, body)
+    }
+}
+
 fn run_scheduled(
     env: &Env,
     apply: bool,
@@ -637,8 +668,16 @@ pub fn reconcile_with(
     state: &std::path::Path,
     refresh_timeout: Duration,
 ) -> Result<String, String> {
-    if let Refresh::Pending { waited_secs } = refresh_index(control, refresh_timeout, false, true)?
-    {
+    // A timeout here showed no refresh and no restart. Name the step, so that it stays a failure:
+    // only a timeout of the proposal request below is a skip.
+    let refresh = refresh_index(control, refresh_timeout, false, true).map_err(|error| {
+        if error == KEEPER_TIMEOUT {
+            format!("merge index status: {error}")
+        } else {
+            error
+        }
+    })?;
+    if let Refresh::Pending { waited_secs } = refresh {
         return Ok(format!(
             "refresh_pending\t{waited_secs}\tdisposition=skipped-refresh"
         ));
@@ -672,22 +711,38 @@ pub fn reconcile(env: &Env, args: &[String]) -> i32 {
         eprintln!("usage: plangraph reconcile-merged --dry-run --state PATH");
         return 2;
     }
-    let keeper = SlowKeeper {
+    let deadline = Instant::now() + PASS_BUDGET;
+    let left = || deadline.saturating_duration_since(Instant::now());
+    let bounded = |max_time_secs| BudgetKeeper {
         env,
-        max_time_secs: MAX_TIME_SECS,
+        max_time_secs,
+        deadline,
     };
-    let control = SlowKeeper {
-        env,
-        max_time_secs: 10,
-    };
+    let keeper = bounded(MAX_TIME_SECS);
+    let control = bounded(10);
     let result = require_seats(env).and_then(|seats| {
         let wait = refresh_wait(env, REFRESH_TIMEOUT)?;
-        reconcile_with(&keeper, &control, seats, state.as_ref(), wait)
+        busy::retry(env, left, || {
+            reconcile_with(&keeper, &control, seats, state.as_ref(), wait.min(left()))
+        })
     });
+    let counter = busy::counter(env);
     match result {
         Ok(line) => {
             println!("{line}");
-            0
+            match counter.as_deref() {
+                Some(counter) if line.starts_with("refresh_pending") => {
+                    busy::skip("reconcile-merged", Some(counter), REFRESH_STILL_RUNNING)
+                }
+                counter => {
+                    busy::ran(counter);
+                    0
+                }
+            }
+        }
+        // The proposal run applies nothing, so a busy keeper's timeout is safe to skip.
+        Err(error) if busy::running(&error) || error == KEEPER_TIMEOUT => {
+            busy::skip("reconcile-merged", counter.as_deref(), &error)
         }
         Err(error) => {
             eprintln!("reconcile-merged: {error}");
@@ -723,6 +778,21 @@ mod tests {
             });
             assert_eq!(reply, Ok(json!({"merged_not_done": 0})));
         }
+    }
+
+    #[test]
+    fn a_proposal_request_gets_no_more_than_the_budget_has_left() {
+        let env = Env::new();
+        let now = Instant::now();
+        let limit = |left| {
+            BudgetKeeper {
+                env: &env,
+                max_time_secs: MAX_TIME_SECS,
+                deadline: now + Duration::from_secs(left),
+            }
+            .limit(now)
+        };
+        assert_eq!([limit(400), limit(70), limit(0)], [MAX_TIME_SECS, 70, 1]);
     }
 
     #[test]

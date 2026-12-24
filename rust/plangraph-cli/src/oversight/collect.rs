@@ -4,17 +4,26 @@ use super::inbox::{read_json, write_json, Reading, Store};
 use pg_worker_core::host_command::{
     capture_with_environment_until, child_stdin, output, output_before, ssh, wsl_exec,
 };
-use pg_worker_core::hosts::HostRegistry;
+use pg_worker_core::hosts::{same_name, HostEntry, HostRegistry};
 use std::path::Path;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-const REMOTE_TIMEOUT: Duration = Duration::from_secs(8);
+pub(super) const REMOTE_TIMEOUT: Duration = Duration::from_secs(8);
 
 pub(super) struct Target {
     pub id: String,
+    pub aliases: Vec<String>,
     pub route: Option<String>,
     pub wsl: Option<(String, Option<String>)>,
+}
+
+impl Target {
+    /// Whether a host that calls itself `name` is this one.
+    fn answers_to(&self, name: &str) -> bool {
+        let mut names = std::iter::once(&self.id).chain(&self.aliases);
+        names.any(|known| same_name(known, name))
+    }
 }
 
 pub(super) struct RemoteInbox {
@@ -27,19 +36,26 @@ pub(super) struct RemoteInbox {
 pub(super) fn targets(config_dir: &Path) -> Result<Vec<Target>, String> {
     let inventory = HostRegistry::load(&config_dir.join("hosts.json"))
         .map_err(|e| format!("cannot read host inventory: {e}"))?;
+    let own = &inventory.self_host().id;
     Ok(inventory
         .hosts
         .iter()
-        .filter(|host| host.id != inventory.self_host && !host.inventory_only())
-        .map(|host| Target {
-            id: host.id.clone(),
-            route: host.ssh_route(),
-            wsl: host
-                .wsl_distro
-                .clone()
-                .map(|distro| (distro, host.env.get("PATH").cloned())),
-        })
+        .filter(|host| host.id != *own && !host.inventory_only())
+        .map(target)
         .collect())
+}
+
+/// How to reach one registered host.
+pub(super) fn target(host: &HostEntry) -> Target {
+    Target {
+        id: host.id.clone(),
+        aliases: host.aliases.clone(),
+        route: host.ssh_route(),
+        wsl: host
+            .wsl_distro
+            .clone()
+            .map(|distro| (distro, host.env.get("PATH").cloned())),
+    }
 }
 
 /// Refresh cached remote findings and observe stale runners.
@@ -64,7 +80,7 @@ pub(super) fn collect(
             .join("collect")
             .join(role)
             .join(format!("{}.json", target.id));
-        let result = fetch(target, role).and_then(|text| parse_remote(&text, &target.id, role));
+        let result = fetch(target, role).and_then(|text| parse_remote(&text, target, role));
         let (report, reason) = match result {
             Ok(report) => {
                 if write_json(&cached, &report.findings).is_err() {
@@ -221,9 +237,7 @@ pub(super) fn fresh_target<'a>(
     }
     let mut matched = None;
     for target in targets {
-        if let Ok(report) =
-            fetch(target, role).and_then(|text| parse_remote(&text, &target.id, role))
-        {
+        if let Ok(report) = fetch(target, role).and_then(|text| parse_remote(&text, target, role)) {
             if report.findings.iter().any(|row| row.id == id) && matched.replace(target).is_some() {
                 return Err("finding ID appears in more than one remote inbox".into());
             }
@@ -278,34 +292,43 @@ pub(super) fn remote_ack(
         .map_err(|e| format!("remote acknowledgement failed: {e}"))
 }
 
-/// Verify a remote runner summary and its role-scoped findings.
-fn parse_remote(text: &str, host: &str, role: &str) -> Result<RemoteInbox, String> {
+/// Verify a remote runner summary and its role-scoped findings. The reply is another host's
+/// text: an error names the asked host and what was wrong, never what the reply said.
+pub(super) fn parse_remote(text: &str, target: &Target, role: &str) -> Result<RemoteInbox, String> {
+    let host = &target.id;
+    let wrong = |what: &str| format!("the reply from {host} {what}");
     let (line, body) = text
         .split_once('\n')
-        .ok_or("remote inbox lacks a runner line")?;
-    let fields = line.split_whitespace().collect::<Vec<_>>();
-    let ["RUNNER", state @ ("OK" | "STALE"), _, age] = fields.as_slice() else {
-        return Err("remote inbox has an invalid runner line".into());
-    };
-    if *age != "unknown"
-        && age
+        .ok_or_else(|| wrong("has no runner line"))?;
+    let seconds = |age: &str| {
+        let number = age
             .strip_suffix('s')
-            .and_then(|age| age.parse::<i64>().ok())
-            .is_none()
-    {
-        return Err("remote runner age is invalid".into());
+            .and_then(|age| age.parse::<i64>().ok());
+        age == "unknown" || number.is_some()
+    };
+    let fields = line.split_whitespace().collect::<Vec<_>>();
+    let (state, name, age) = match fields.as_slice() {
+        ["RUNNER", state @ ("OK" | "STALE"), name, age] => (*state, *name, *age),
+        ["RUNNER", "OK" | "STALE", age] if seconds(age) => return Err(wrong("has no host label")),
+        _ => return Err(wrong("has an invalid runner line")),
+    };
+    if !target.answers_to(name) {
+        return Err(wrong("carries another host's label"));
+    }
+    if !seconds(age) {
+        return Err(wrong("has no age number"));
     }
     let (rows, comparison) = body
         .rsplit_once("\nFEEDER-SHADOW ")
         .map_or((body, None), |(rows, evidence)| (rows, Some(evidence)));
     let findings: Vec<Finding> =
-        serde_json::from_str(rows).map_err(|_| "invalid remote inbox rows")?;
+        serde_json::from_str(rows).map_err(|_| wrong("has invalid inbox rows"))?;
     let comparison = comparison.and_then(|data| serde_json::from_str(data).ok());
     if findings
         .iter()
         .any(|row| row.schema != 1 || !valid_id(&row.id) || !row.to.iter().any(|to| to == role))
     {
-        return Err("remote inbox row has an invalid schema, identifier or role".into());
+        return Err(wrong("has a row of an invalid schema, identifier or role"));
     }
     Ok(RemoteInbox {
         line: format!("RUNNER {state} {host} {age}"),
@@ -369,18 +392,4 @@ pub(super) fn notify_transitions(
         }
     }
     failures
-}
-
-/// Publish an urgent finding through the local fleet bus client.
-pub(super) fn push(
-    home: &Path,
-    role: &str,
-    message: &str,
-    deadline: Instant,
-) -> Result<(), String> {
-    let mut command = Command::new(home.join(".local/bin/fleet-msg"));
-    command.args(["send", role, message]);
-    output_before(&mut command, REMOTE_TIMEOUT, Some(deadline))
-        .map(|_| ())
-        .map_err(|e| e.to_string())
 }

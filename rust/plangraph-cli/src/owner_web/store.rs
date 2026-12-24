@@ -5,6 +5,7 @@ use super::requests::Session;
 use super::Config;
 use crate::fleet_msg::endpoint::Keeper;
 use crate::fleet_msg::{rows, Failure};
+use crate::keeper_policy::decision_parts;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -362,16 +363,7 @@ fn several_answers(item: &Value) -> bool {
         return field == true;
     }
     let description = item["description"].as_str().unwrap_or_default();
-    let lines: Vec<&str> = description.lines().map(str::trim).collect();
-    let mut headings = (0..lines.len()).filter(|at| lines[*at] == "Decision parts:");
-    let (Some(at), None) = (headings.next(), headings.next()) else {
-        return false;
-    };
-    let mut values = lines[at + 1..]
-        .iter()
-        .take_while(|line| !line.is_empty())
-        .filter_map(|line| line.strip_prefix("Several answers:"));
-    values.next().map(str::trim) == Some("yes") && values.next().is_none()
+    decision_parts::only(&decision_parts::lines(description), "Several answers:") == Some("yes")
 }
 
 /// The form of an item key or of an old name of an item.

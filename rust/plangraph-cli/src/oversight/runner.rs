@@ -1,5 +1,6 @@
 use super::checks::{self, Context, Observation};
 use super::clock::{timestamp, Clock};
+use super::collect::notify_transitions;
 use super::config::{Check, Config, RUNNER_PERIOD};
 use super::finding::{one_line, Finding, Severity, Signal};
 use super::inbox::{private_dirs, read_json, write_json, Reading, Store};
@@ -64,6 +65,9 @@ pub(super) struct RunReport {
     pub dropped: usize,
     elapsed_ms: u64,
     errors: BTreeMap<String, String>,
+    /// Every name a check could not check; its finding line has room for the first two only.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    not_checked: BTreeMap<String, Value>,
     pub shadow: Option<Value>,
     /// The view of a forced read-only check.
     pub diagnostic: Option<Value>,
@@ -145,17 +149,13 @@ pub(super) fn run_checks(
         dropped: 0,
         elapsed_ms: 0,
         errors: BTreeMap::new(),
+        not_checked: BTreeMap::new(),
         shadow: None,
         diagnostic: None,
         urgent: Vec::new(),
     };
     let default_blind = Check::meta_blind();
-    let blind = runtime
-        .config
-        .check
-        .iter()
-        .find(|row| row.id == "oversight.blind")
-        .unwrap_or(&default_blind);
+    let blind = blind_check(&runtime.config, &default_blind);
     let checkpoints = store.edit(|inbox| {
         let mut checkpoints = Vec::new();
         for (id, (check, path, mut prior, started)) in pending {
@@ -184,6 +184,10 @@ pub(super) fn run_checks(
                 Some(Ok(observation)) => {
                     if id == checks::feeder_shadow::ID {
                         report.shadow = Some(observation.data.clone());
+                    }
+                    if let Some(names) = observation.data.get("not_checked") {
+                        eprintln!("NOT-CHECKED {id} {names}");
+                        report.not_checked.insert(id.clone(), names.clone());
                     }
                     let mut dropped = 0;
                     // A pass without signals still clears what it observed as absent.
@@ -288,6 +292,77 @@ pub(super) fn run_checks(
     Ok(report)
 }
 
+/// Hand over the urgent lines of a run, one recipient after the other, and record each line as
+/// soon as its last recipient has it. A run that ends or cannot write before that record leaves
+/// it due: a line may go out twice, never not at all. The return is the writes that failed.
+pub(super) fn deliver(
+    store: &Store,
+    urgent: &[Finding],
+    mut send: impl FnMut(&str, &str) -> Result<(), String>,
+) -> Vec<String> {
+    let recipients: BTreeSet<&String> = urgent.iter().flat_map(|line| &line.to).collect();
+    let mut failed = BTreeSet::new();
+    let mut unrecorded = Vec::new();
+    for role in recipients {
+        let own: Vec<_> = urgent
+            .iter()
+            .filter(|line| line.to.contains(role))
+            .map(|line| Finding {
+                to: vec![role.clone()],
+                ..line.clone()
+            })
+            .collect();
+        for (id, reason) in notify_transitions(&own, &mut send) {
+            eprintln!("NOTIFY-FAILED {id} {reason}");
+            failed.insert(id);
+        }
+        let handed: Vec<_> = urgent
+            .iter()
+            .filter(|line| !failed.contains(&line.id))
+            .filter(|line| line.to.iter().max() == Some(role))
+            .collect();
+        if handed.is_empty() {
+            continue;
+        }
+        let written = store.edit(|inbox| {
+            handed.iter().for_each(|line| inbox.handed_over(line));
+            Ok(())
+        });
+        if let Err(error) = written {
+            unrecorded.push(format!("{role}: {error}"));
+        }
+    }
+    unrecorded
+}
+
+/// File the receipts a delivery could not write as a finding of the run; one without any clears it.
+pub(super) fn record_unrecorded(
+    store: &Store,
+    runtime: &Runtime,
+    now: i64,
+    unrecorded: &[String],
+) -> Result<(), String> {
+    let default = Check::meta_blind();
+    let blind = blind_check(&runtime.config, &default);
+    let signals = unrecorded.first().map(|first| {
+        let count = unrecorded.len();
+        let text = format!("oversight delivery: {count} receipt writes failed, {first}");
+        Signal::new("delivery", Severity::Warn, &one_line(&text, 150))
+    });
+    store.edit(|inbox| {
+        let period = RUNNER_PERIOD;
+        let reading = reading(&runtime.host, blind, Some("delivery"), now, period);
+        inbox.observe(&reading, signals.into_iter().collect());
+        Ok(())
+    })
+}
+
+/// The check that evaluator and delivery failures are filed under.
+fn blind_check<'a>(config: &'a Config, default: &'a Check) -> &'a Check {
+    let found = config.check.iter().find(|row| row.id == "oversight.blind");
+    found.unwrap_or(default)
+}
+
 fn receive_results(
     receiver: mpsc::Receiver<(String, Result<Observation, String>)>,
     deadline: Instant,
@@ -338,11 +413,18 @@ fn append_report(store: &Store, report: &RunReport) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-pub(super) fn runner_line(store: &Store, clock: &dyn Clock, fallback_host: &str) -> String {
+/// The runner line of this host: `named` when it has an identity, else the last run's label.
+pub(super) fn runner_line(
+    store: &Store,
+    clock: &dyn Clock,
+    fallback_host: &str,
+    named: Option<&str>,
+) -> String {
     let heartbeat: Option<Heartbeat> = read_json(&store.root.join("heartbeat.json")).ok().flatten();
-    let host = heartbeat
+    let label = heartbeat
         .as_ref()
         .map_or(fallback_host, |heartbeat| heartbeat.host.as_str());
+    let host = named.unwrap_or(label);
     match heartbeat.as_ref().and_then(|heartbeat| heartbeat.at) {
         Some(at) => {
             let age = clock.now().saturating_sub(at.timestamp());

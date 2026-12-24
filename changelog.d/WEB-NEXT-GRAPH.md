@@ -6,3 +6,11 @@
 - **WEB-NEXT-GRAPH:** A box that slides under a resting mouse pointer no longer fades the group just opened; the boxes of an open group stay clear while its header is pointed at or focused.
 - **WEB-NEXT-GRAPH:** Going back to the graph under a resting mouse fades nothing, and the keyboard focus on a box ends a resting hover.
 - **WEB-NEXT-GRAPH:** Any key in the graph ends a resting hover, and a mouse that leaves and returns to the same point picks its box again.
+- **WEB-NEXT-GRAPH:** Every group, phase and project shows a bar and four counts with words (done, in work, waiting, missing); the finished phases of a group are one box that opens, a finished group stands last and grey, and what no group holds is one line, "Not sorted yet: N", that opens one list (ITEMS-STAND-IN-LOGICAL-GROUPS, part 2).
+- After a review of the groups page: the details of an item counted as waiting for the owner say so; a key in two rows of the plan counts once; a project of cancelled items only shows no counts; a screen reader hears the counts of an open group and of every bar; Tab goes through an open group as one sees it; a search result or link keeps the opened finished phases.
+- **WEB-NEXT-GRAPH:** Finished phases and groups that an address opened stay open at the next search result or link inside the project, and opened finished phases move into view.
+- **WEB-NEXT-GRAPH:** The move to opened finished phases also goes sideways, follows only the reader's own click and is cancelled by any movement of the reader; groups that are no more leave the address.
+- **WEB-NEXT-GRAPH:** An item chosen in a finished phase comes into view also when its card is painted late; a row barely as wide as the view stands in its middle; only a focus that moves the view cancels the move; addresses keep the groups of their project only.
+- **WEB-NEXT-GRAPH:** A picture that arrives late no longer moves the view after the reader has moved it or gone Back, also for an opened group or a chosen item; the path line links no group without phases in the project.
+- **WEB-NEXT-GRAPH:** A new picture never leaves an empty canvas, and an item chosen after opening another group stays in view.
+- **WEB-NEXT-GRAPH:** A picture that is laid out late shows what was asked for last, also a group opened after a search or another item of the chosen phase.

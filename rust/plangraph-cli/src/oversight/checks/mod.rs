@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path};
 
 mod alpha;
+pub(super) mod always_failing;
 mod backup;
 #[cfg(all(test, unix))]
 mod backup_tests;
@@ -17,8 +18,10 @@ mod cargo_queue;
 mod cargo_queue_tests;
 mod ci_variables;
 mod disk;
+mod disk_refusals;
 #[cfg(test)]
 mod disk_tests;
+mod disk_used;
 mod feeder;
 mod feeder_notice;
 #[cfg(test)]
@@ -28,6 +31,7 @@ pub(super) mod feeder_shadow;
 mod feeder_tests;
 pub(super) mod friction;
 mod host_load;
+mod install_current;
 mod item_review;
 mod keeper;
 #[cfg(test)]
@@ -53,6 +57,7 @@ mod sessions_tests;
 pub(super) mod units;
 #[cfg(test)]
 mod units_tests;
+mod waiting;
 pub(super) use alpha::ID as ALPHA_ID;
 pub(super) use host_load::ID as HOST_LOAD_ID;
 
@@ -68,6 +73,7 @@ pub(super) const CHECK_IDS: &[&str] = &[
     "timer.late",
     "timer.noisy",
     "units.failed",
+    units::service_failed::ID,
     "disk.free",
     "disk.growth",
     "session.silent",
@@ -81,6 +87,7 @@ pub(super) const CHECK_IDS: &[&str] = &[
     "keeper.health",
     "oversight.stale",
     "oversight.unit",
+    units::keeper_runner::ID,
     operational::TRAIN_AGE,
     operational::HAND_CUT,
     operational::WRITER_EARLY,
@@ -100,6 +107,11 @@ pub(super) const CHECK_IDS: &[&str] = &[
     backup::ID,
     run_priority::ID,
     item_review::ID,
+    waiting::ID,
+    always_failing::ID,
+    disk_refusals::ID,
+    install_current::ID,
+    disk_used::ID,
     merged_open::ID,
 ];
 #[cfg(test)]
@@ -155,6 +167,8 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         backup::ID => backup::evaluate(ctx),
         run_priority::ID => run_priority::evaluate(ctx),
         item_review::ID => item_review::evaluate(ctx),
+        waiting::ID => waiting::evaluate(ctx),
+        always_failing::ID => always_failing::evaluate(ctx),
         merged_open::ID => merged_open::evaluate(ctx),
         feeder_shadow::ID => feeder_shadow::evaluate(ctx),
         feeder_notice::ID => feeder_notice::evaluate(ctx),
@@ -163,6 +177,9 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         }
         "timer.failed" | "timer.late" | "timer.noisy" | "units.failed" => units::evaluate(ctx),
         "disk.free" | "disk.growth" => disk::evaluate(ctx),
+        disk_refusals::ID => disk_refusals::evaluate(ctx),
+        install_current::ID => install_current::evaluate(ctx),
+        disk_used::ID => disk_used::evaluate(ctx),
         "keeper.health" => keeper::evaluate(ctx),
         "quota.runway" => quota::evaluate(ctx),
         "session.silent" | "session.expected" | "session.ctx" => sessions::evaluate(ctx),
@@ -175,6 +192,8 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         | operational::CI_PRESSURE
         | operational::CLOSE_AGE => operational::evaluate(ctx),
         "oversight.unit" => units::oversight_health(ctx),
+        units::keeper_runner::ID => units::keeper_runner::evaluate(ctx),
+        units::service_failed::ID => units::service_failed::evaluate(ctx),
         "oversight.stale" => Ok(stale(ctx.heartbeat_age)),
         id => Err(format!("{id} has no evaluator")),
     }

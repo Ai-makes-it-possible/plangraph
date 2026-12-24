@@ -84,3 +84,14 @@ test("a rule is in force and not waited for", () => {
   const all = indexItems(rows)
   expect(waitsFor(all.byKey.get("alpha:X")!, all).on.map((d) => d.key)).toEqual(["alpha:Y"])
 })
+
+test("a cancelled dependency is not waited for; it and one outside the plan stay dependencies", () => {
+  const rows = readPlan({
+    items: [item("alpha", "X", "open", ["alpha:OFF", "alpha:GONE"]), item("alpha", "OFF", "cancelled"), item("alpha", "Y", "open", ["alpha:OFF"])],
+  }).items
+  const all = indexItems(rows)
+  const x = all.byKey.get("alpha:X")!
+  expect(waitsFor(x, all).on.map((d) => d.key)).toEqual(["alpha:GONE"])
+  expect(waitsFor(all.byKey.get("alpha:Y")!, all).on).toEqual([])
+  expect(dependenciesOf(x, all).map((d) => d.key)).toEqual(["alpha:OFF", "alpha:GONE"])
+})

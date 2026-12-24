@@ -123,9 +123,10 @@ The command prints `deploy: unit@host, ...` for
 the GO-REQ (only passing targets) and one `blocker` line per refused target; `--blockers-out` writes a
 `pg define` file with a blocker item for each. When a train raises the Keeper
 Postgres schema, the GO carries `MIGRATION <version>` and the matching
-`plangraph keeper-restart` command. The native deployment migration uses
-`keeper-restart --deployment-state --apply`. The schema reader checks the
-pinned legacy registry and the native migration source.
+`plangraph keeper-restart` command. The native deployment command requires
+`--backup-dsn-file FILE`. The schema reader checks the pinned legacy registry
+and the native migration source. See the
+[native migration arguments](keeper-postgres.md#native-deployment-schema).
 In the scope key of a part an added `src/bin` file keeps its path, so two packages with a file of one name keep
 their own hosts; `src/main.rs` counts as `bin:<folder>`.
 
@@ -184,6 +185,7 @@ caller-supplied snapshots and had no production entry point.
 the selected GO statement as a JSON string, or `null` when the cell has no single GO ruling.
 Keeper calls this command for decision cells containing uppercase `GO`. The train collector
 and landing verifier use the same parser for timestamp prefixes and numbered rulings.
+Repeated spaces between the words of a timestamp prefix do not change how a cell is read.
 Keeper ignores a decision cell when the configured parser is unavailable or its reply is invalid.
 
 For schema-raising batches, `merge_batch land --go-row FILE` uses `plangraph go-statement` to

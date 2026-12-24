@@ -73,6 +73,14 @@ impl<'py> Object<'py> {
         builtins.method("getattr", &[self, &py.text(name)?, &builtins.attr("None")?])
     }
 
+    /// Call a method and leave its exception pending, so that a refusal or a lost
+    /// connection reaches Keeper with its own class.
+    pub(in super::super) fn raising(&self, name: &str, args: &[&Self]) -> Result<Self> {
+        self.attr(name)?
+            .call_preserving_error(args, || Ok(()))?
+            .ok_or_else(|| format!("{name} raised"))
+    }
+
     /// Leave a Python exception set for the native callback's caller after restoring its adapter.
     pub(in super::super) fn call_preserving_error(
         &self,
@@ -150,6 +158,20 @@ impl<'py> Python {
     /// Clear a Python exception that has been classified and will be replaced.
     pub(super) fn clear_exception(&self) {
         unsafe { (self.0.clear)() };
+    }
+
+    /// Whether a Python exception waits for the caller.
+    pub(in super::super) fn pending(&self) -> bool {
+        !unsafe { (self.0.error_set)() }.is_null()
+    }
+
+    /// Drop the pending exception when it is one of `class`; every other one stays.
+    pub(in super::super) fn clear_if(&self, class: &Object<'_>) -> bool {
+        let matched = unsafe { (self.0.error_matches)(class.value) } != 0;
+        if matched {
+            self.clear_exception();
+        }
+        matched
     }
 
     pub(super) fn take_exception(&self) -> Result<(Object<'_>, Object<'_>, Option<Object<'_>>)> {
@@ -404,7 +426,10 @@ where
         }
         Ok(None) => ptr::null_mut(),
         Err(error) => {
-            let _ = py.raise_runtime_error(&error);
+            // A pending exception already says what happened, and better.
+            if !py.pending() {
+                let _ = py.raise_runtime_error(&error);
+            }
             ptr::null_mut()
         }
     }

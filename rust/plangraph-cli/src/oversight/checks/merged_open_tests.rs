@@ -6,7 +6,10 @@ use crate::oversight::{
     probe_fake::FakeProbe,
 };
 use serde_json::{json, Value};
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 const NOW: i64 = 1_800_000_000;
 const BATCH: &str = "/fixture/.local/state/pg-reconcile-merged/watch.json";
@@ -32,8 +35,16 @@ impl Probe for Source {
     fn list_dir(&self, path: &Path) -> Result<Vec<PathBuf>, String> {
         self.files.list_dir(path)
     }
-    fn run(&self, program: &str, args: &[&str]) -> Result<CommandOutput, String> {
-        self.files.run(program, args)
+    fn run_within(
+        &self,
+        program: &str,
+        args: &[&str],
+        limit: Duration,
+    ) -> Result<CommandOutput, String> {
+        self.files.run_within(program, args, limit)
+    }
+    fn keeper_view(&self, path: &str, _: Duration) -> Result<Vec<u8>, String> {
+        self.http_get(path, true)
     }
     fn statvfs(&self, path: &Path) -> Result<Disk, String> {
         self.files.statvfs(path)
