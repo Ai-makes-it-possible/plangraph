@@ -120,6 +120,8 @@ not change the base's coverage rules. A missing comparison base forces full
 selection and withholds the queue verdict.
 The queue's affected pytest run has no local file limit. The independent tree
 guards still run when the affected plan contains no general Python test files.
+That plan leaves documentation pages out, so the first general shard of a narrowed
+queue run also runs every Python test file that names a changed page.
 The queue runs the Postgres suite for every code path outside `ui/`, and its shards run
 the complete Postgres test partition, because Python tests can call Rust programs
 indirectly. A page that Rust tests read, a file in `docs-map.d/` and a declaration in

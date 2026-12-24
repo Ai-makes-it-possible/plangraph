@@ -848,6 +848,24 @@ jobs:
               export PYTEST_ADDOPTS="--ignore=tests/contract$ignores$deselect"
               python tools/affected_tests.py --base "$BASE_SHA" --full --run -n auto --maxfail 10 --require-tests
             fi
+      # The affected plan leaves documentation pages out, and a narrowed queue run is the last one before main.
+      - name: Python tests that read a changed page
+        if: ${{ matrix.shard == 0 && github.event_name == 'merge_group' && needs.select.outputs.full != 'true' }}
+        timeout-minutes: 12
+        env:
+          BASE_SHA: ${{ needs.select.outputs.base }}
+          PYTEST_SHARD: ''
+        uses: ./.github/actions/bounded-step
+        with:
+          seconds: 705
+          command: |
+            pages=$(git diff --name-only --no-renames "$BASE_SHA" HEAD -- '*.md')
+            if [ -z "$pages" ]; then echo 'No page changed.'; exit 0; fi
+            names=$(sed 's|.*/||' <<< "$pages" | sort -u)
+            readers=$(grep -lF -e "$names" -- tests/test_*.py) || [ $? = 1 ]
+            if [ -z "$readers" ]; then echo 'No Python test names a changed page.'; exit 0; fi
+            mapfile -t readers <<< "$readers"
+            python -m pytest -q -n auto --maxfail 10 "${readers[@]}"
       - name: Upload general Python shard telemetry
         if: always()
         timeout-minutes: 3
@@ -1129,7 +1147,7 @@ jobs:
       fail-fast: false
       matrix:
         shard: [0, 1, 2]
-        include: ${{ fromJSON(needs.select.outputs.full == 'true' && '[{"shard":3},{"shard":4},{"shard":5}]' || '[]') }}
+        include: ${{ fromJSON((needs.select.outputs.full == 'true' || github.event_name == 'merge_group') && '[{"shard":3},{"shard":4},{"shard":5}]' || '[]') }}
     needs: [select, helper]
     if: ${{ !cancelled() && needs.select.result == 'success' && (needs.helper.result == 'success' || needs.helper.result == 'skipped') && needs.select.outputs.pytest-postgres == 'true' }}
     runs-on: ubuntu-24.04
