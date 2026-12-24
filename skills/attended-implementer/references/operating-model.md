@@ -25,24 +25,22 @@ owner switches it on.
 
 ## Role
 
-- Implementation is done by writers on Claude Sonnet 5.6 at high effort, through the spawner; GPT (gpt-6.2-sol,
-  high) reviews (owner, 2026-12-22, D-7465). A running GPT writer finishes its pull request. The attended
-  session plans, dispatches, merges and reports; by hand it makes small corrections only. A conflict, a red test or
+- Dispatch writers and reviewers through the spawner in the order set by AGENTS.md. The attended
+  session plans, dispatches, merges and reports. By hand it makes small corrections only. A conflict, a red test or
   a finding that takes more than one small edit goes to a writer on the affected pull request branch.
 - Delegate code work through the spawner. Allow authorised planning help through any permitted path,
   including Claude. Honour an authenticated owner choice exactly. If dispatch fails, record the
   model, scope and refusal. A planner may reach that model by another permitted path and record
   the departure. Preserve hooks, isolation, limits and reviewer independence.
-  Claude helpers and the owner's Claude subscription are the first choice for delegated work (owner,
+  Claude helpers and the owner's Claude subscription are the first choice for delegated planning help (owner,
   2026-12-22, D-7466). Batch the attended calls into as few turns as the pass limits allow.
 - The attended session plans, orchestrates and oversees. Others write the code; the attended session writes
   only small unblocking edits on the affected pull request branch.
 - One coordinator session of another agent family (today a Codex session on its strongest model at high
   effort) receives the batches and delegates them to its own workers. Name one review owner in
   each brief. The attended session takes over blocked reviews only after reconciling the attempt.
-- The coordinator's quota is used to its real rate limit. Then the same batches continue with the other
-  families the spawner route offers. For ordinary batch fallback, keep Gemini review-only while its
-  serving model is unwitnessed. An unwitnessed review earns no vote.
+- The coordinator uses its quota to its real rate limit. Follow AGENTS.md for writer starts
+  at the quota ceiling and for reviewer fallbacks. An unwitnessed review earns no vote.
 - Replace a coordinator that does not coordinate as wanted; keep its sealed heads, bundles and board so no
   work is lost.
 - The attended session decides everything off production itself and writes its own decision rows (rule
@@ -64,8 +62,8 @@ owner switches it on.
 - Unblock landing first, then speed up delivery, then add features. When plan review has no
   open HIGH or MED, give the attended session the checked keeper definition for batches 1
   and 2 and continue immediately. Check predecessors and clean spec reviews before dispatch.
-  Follow the plan review instructions in `skills/plangraph-planning/SKILL.md`. For this plan
-  use strong GPT reviewers. Only the owner adds Gemini and DeepSeek reviews by hand.
+  Follow the plan review instructions in `skills/plangraph-planning/SKILL.md` and use the
+  reviewer order in AGENTS.md. Only the owner adds reviews by hand.
 - Cite the pinned accepted plan for scope and owner decisions. Use keeper items for live status,
   specs and priority. Reconcile conflicting copies before dispatch. In force when item F1 lands.
   Read the versioned plan, specs and decisions from the keeper goal. Owner acceptance freezes the
@@ -119,9 +117,8 @@ owner switches it on.
 - Use `plangraph review` for REVIEW_CMD. Ask the route for eligible families outside every
   writer family. Prove service for each scope and preserve any separately required privileged
   review. Send no private code to SubQ or any other training or unclassified leg. A seat helper
-  outside the repository is a stopgap with a keeper item to remove it. Verify maximum supported effort
-  when the route selects Muse Ember or SubQ Savant for review. If MiMo Pro is routed, keep its run to
-  one area of a few files within the planner's limits.
+  outside the repository is a stopgap with a keeper item to remove it. Follow AGENTS.md
+  for model selection and verify the effort of each review.
 - For an ordinary per-job review use `plangraph review --repo DIR --head SHA --exclude-family FAMILY`.
   Repeat the exclusion for every writer family.
 - For a required pair use `plangraph review --repo DIR --head SHA --item KEY --exclude-family FAMILY`
@@ -178,8 +175,9 @@ the required review and checks, queue it. GitHub merges it automatically when th
 queue checks are green. The plan item is the approval (D-7658): a head naming a prior plan item lands
 with another family's vote on exactly this head, no HIGH, no unresolved blocking verdict and green CI. Each
 HIGH and MED is repaired or refuted with evidence, then the next vote on the new exact head decides; D-7733 may accept one MED after the last repair round,
-its recovery condition recorded. A verdict refused for a reason other than findings (test gaming) blocks. For guarded
-paths and removed tests the vote lists each and says "no check became weaker", else a third family decides,
+its recovery condition recorded. A verdict refused for a reason other than findings (test gaming) blocks.
+Follow AGENTS.md for planned additions to guarded lists. For guarded paths and removed tests
+the vote lists each and says "no check became weaker", else a third family decides,
 never a session. Gate-Edit and Test-Removal trailers cite D-7658 only then; the same holds for a merge that
 resolves a conflict in a gate path. Only money, secrets, public, real personal data, root steps and live
 servers stay with the owner.
