@@ -556,6 +556,20 @@ for current-item, pinned-ref and review checks and writes. It reuses the merge
 proof and cited Git parts for that pinned item. The watched
 `reconcile-merged --dry-run` computes the report outside the writer lock and
 takes the lock briefly to record the alert observation.
+
+`pg-merge-close` and `pg-reconcile-merged` skip a scheduled pass when the Keeper
+says that a refresh or another close pass is running: `scan: "running"`, the
+scoped reason `merge close pass already running` or HTTP 409
+`merge_index_running`. The pass is retried once after 30 seconds
+(`PG_MERGE_CLOSE_BUSY_WAIT_SECS`) if its 400 s budget has room, then exits 0 with a `skip:` line and counts in
+`skipped-passes` in the unit's state directory. The third skip in a row exits 1;
+a completed pass starts the count over. A timed-out proposal request of
+`reconcile-merged` is skipped the same way, because it applies nothing. A timed-out scoped close
+fails at once: its apply may have committed, and the next tick reconciles from
+the durable cursors. Every other error fails at once. A hand run has no state
+directory and counts nothing. A first scoped pass without a cursor state file
+bootstraps from Keeper evidence, in a dry run too.
+
 Native Keeper `request_timing` records include signed `rss_delta_kib` when both
 process RSS samples are available. Concurrent requests and background refreshes
 can affect this process-wide number.
@@ -793,3 +807,13 @@ The exit status is 1 when a source or a whole renewal call failed.
 `~/.config/plangraph/claim-heartbeat/PROFILE.env`, which sets `PG_URL`, `PG_TOKEN_FILE` and
 `PLANGRAPH_CLAIM_HEARTBEAT_CONFIG`. Writer sessions are read from the host the unit
 runs on. No instance is enabled by host sync.
+
+## A stopped Keeper
+
+`plangraph-keeper.service` has `Restart=always`, so the Keeper starts again after
+any exit that nobody ordered; `systemctl --user stop` still stops it. On SIGTERM
+or SIGINT it writes one line to the journal before it shuts down:
+`keeper: SIGTERM from pid N uid N: PROGRAM`, with the sender's program name and never
+its arguments. Read it with
+`journalctl --user -u plangraph-keeper.service`. `host-sync` waits up to 45 seconds
+for the Keeper to answer before `keeper-whoami` fails a rollout.

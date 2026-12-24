@@ -1,0 +1,12 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/host_ready.rs	write	yes	E1	new
+rust/plangraph-cli/src/host_ready/probe.rs	write	yes	E1	new
+rust/plangraph-cli/src/main.rs	write	yes	E1	verb
+rust/plangraph-cli/src/deploy_manifest/tests.rs	write	yes	E1	unit command assertion
+rust/plangraph-cli/tests/host_ready.rs	write	yes	E1	new
+deploy/host-ready/host-ready.service	write	yes	E1	changed
+src/plangraph/spawner/host_ready.py	write	yes	E1	delete check_host and the sweep in main only
+tests/test_host_ready.py	write	yes	E1	delete the sweep tests
+src/plangraph/spawner/host_ready_source.py	read	yes	E1	probes
+src/plangraph/spawner/launch_spec.py	read	yes	E1	imports harness_path
+src/plangraph/spawner/overflow.py	read	yes	E1	imports fresh

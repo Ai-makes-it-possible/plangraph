@@ -175,7 +175,8 @@ mod hygiene;
 #[path = "disk_runtime_test_support.rs"]
 pub mod test_support;
 
-/// A process that ends before the open gives ENOENT; one that ends before the read gives ESRCH.
+/// Whether an error says that the process or file is gone; `/proc` reads answer ESRCH for a
+/// process that ended after its file was opened.
 pub(crate) fn vanished(error: &io::Error) -> bool {
     error.kind() == io::ErrorKind::NotFound || error.raw_os_error() == Some(libc::ESRCH)
 }
