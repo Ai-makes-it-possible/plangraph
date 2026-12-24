@@ -26,6 +26,9 @@ where a running service reports the value, where to read it. A tree without the 
 A key that the list does not name is shown as hidden. Tests fail when a key of a listed repository file is
 missing from the list, and when a configuration, policy or limits file is neither listed nor excluded.
 
+The host profile is read as admission reads it: `configuration/hosts/<this computer>.toml` in the checkout
+that the registry's `self` names, else in the published tree.
+
 ## In force
 
 A running value comes only from a report of a running service:
@@ -44,5 +47,7 @@ list cannot tell of them: agents without a role or a model, and a source that co
 that cannot be read) keeps its earlier rows as `unknown`.
 
 Without one the row says `unknown` with the reason and the time of the service's last answer. The feeder of
-one computer reports only on that computer. A value is `hidden` when the list says so or when it looks like
+one computer reports only on that computer. `in_force` holds for the computer in `seen_on`, which the page
+names: the one whose tick or place count it is, and for systemd and the publisher's environment the one the
+document is made on. Another computer's timers are not read. A value is `hidden` when the list says so or when it looks like
 a secret, a path or a host address.

@@ -97,7 +97,7 @@ setting = [
 
 [[source]]
 file = "configuration/hosts/example-host.toml"
-installed = ".config/plangraph/host-profile.toml"
+profile = true
 format = "toml"
 hosts = "this computer"
 projects = "all"

@@ -1,6 +1,7 @@
 //! `settings.json`, published beside the page: every listed setting with its value, its source
 //! and whether the running service uses it. It reads only and changes no setting.
 use chrono::{DateTime, Utc};
+use computer::Computer;
 use list::{Entry, Format, List, Source};
 use pg_worker_core::private_words::PrivateWords;
 use running::{Report, Services};
@@ -15,6 +16,7 @@ use std::{
 
 mod command;
 mod compare;
+mod computer;
 mod defaults;
 mod hide;
 mod list;
@@ -65,6 +67,8 @@ struct Row {
     running: Option<String>,
     reason: Option<String>,
     answered_at: Option<String>,
+    /// The computer whose service said `running`: `in_force` holds for that one.
+    seen_on: Option<String>,
 }
 
 impl Row {
@@ -100,11 +104,15 @@ impl Row {
             running,
             reason,
             answered_at: _,
+            seen_on,
         } = self;
         for text in [id, subject, name, file, hosts, projects] {
             *text = words.mask(text);
         }
-        for text in [value, default, running, reason].into_iter().flatten() {
+        for text in [value, default, running, reason, seen_on]
+            .into_iter()
+            .flatten()
+        {
             *text = words.mask(text);
         }
     }
@@ -135,8 +143,10 @@ pub fn document(inputs: &Inputs) -> Option<Value> {
                 "settings":[],"faults":[inputs.words.mask(&fault)]}))
         }
     };
+    let computer = Computer::read(inputs.env);
     let services = Services::new(
         inputs.env,
+        computer.shown().to_owned(),
         inputs.agents,
         inputs.now,
         list.feeder_stale_seconds,
@@ -145,14 +155,15 @@ pub fn document(inputs: &Inputs) -> Option<Value> {
     let previous = previous_rows(inputs.previous);
     let mut rows = Vec::new();
     let mut faults = BTreeSet::new();
-    for source in &list.source {
+    for listed in &list.source {
+        let source = &*computer.resolve(listed, inputs);
         if source.format == Format::Agents {
             if services.listed() {
                 computers(source, &services, &mut rows);
             } else {
                 lost(&previous, source, "no agent list was published", &mut rows);
             }
-        } else if file_rows(source, inputs, &services, &mut rows).is_none() {
+        } else if file_rows(source, inputs, &computer, &services, &mut rows).is_none() {
             faults.insert(format!("{}: could not be read", source.shown()));
             lost(&previous, source, "the file could not be read", &mut rows);
         }
@@ -178,7 +189,10 @@ fn number_repeats(rows: &mut [Row]) {
 }
 
 /// The file the values are read from, or `None` for a computer's file without a home.
-fn location(source: &Source, inputs: &Inputs) -> Option<PathBuf> {
+fn location(source: &Source, inputs: &Inputs, computer: &Computer) -> Option<PathBuf> {
+    if source.profile {
+        return computer.profile(inputs.tree);
+    }
     match &source.installed {
         Some(path) => {
             let home = inputs.env.get("HOME").filter(|home| !home.is_empty())?;
@@ -192,13 +206,16 @@ fn location(source: &Source, inputs: &Inputs) -> Option<PathBuf> {
 fn file_rows(
     source: &Source,
     inputs: &Inputs,
+    computer: &Computer,
     services: &Services,
     rows: &mut Vec<Row>,
 ) -> Option<()> {
-    let leaves = match location(source, inputs).map(fs::read_to_string) {
+    let leaves = match location(source, inputs, computer).map(fs::read_to_string) {
         Some(Ok(text)) => read::leaves(source, &text, false)?,
         Some(Err(error)) if error.kind() == std::io::ErrorKind::NotFound => {
-            source.installed.as_ref()?;
+            if source.installed.is_none() && !source.profile {
+                return None;
+            }
             Vec::new()
         }
         Some(Err(_)) => return None,
@@ -291,6 +308,7 @@ fn row(
         running: None,
         reason: None,
         answered_at: None,
+        seen_on: None,
     };
     let running = entry.running.clone().unwrap_or_default();
     let host = running.host.as_deref().map(words);
@@ -304,6 +322,16 @@ fn row(
         row.report(services.places(host.as_deref().unwrap_or_default()));
     } else {
         row.reason = Some(UNREPORTED.into());
+    }
+    if row.running.is_some() {
+        let seen = if running.feeder.is_some() {
+            services.feeder_host()
+        } else if running.places {
+            host.as_deref()
+        } else {
+            Some(services.here())
+        };
+        row.seen_on = seen.map(str::to_owned);
     }
     compare::judge(&mut row, running.systemd.as_deref(), services);
     row.hide(entry.hidden);
@@ -333,6 +361,7 @@ fn unlisted(source: &Source, leaf: &read::Leaf, number: usize) -> Row {
         running: None,
         reason: Some(UNREPORTED.into()),
         answered_at: None,
+        seen_on: None,
     }
 }
 
@@ -351,6 +380,7 @@ fn computers(source: &Source, services: &Services, rows: &mut Vec<Row>) {
             let mut row = row(source, setting, &key, &[host], None, None, services);
             row.reason = None;
             row.report(report);
+            row.seen_on = row.running.as_ref().map(|_| host.to_owned());
             row.in_force = if row.running.is_some() {
                 "yes"
             } else {
@@ -454,6 +484,7 @@ fn lost(previous: &[Value], source: &Source, reason: &str, rows: &mut Vec<Row>) 
             running: None,
             reason: Some(reason.into()),
             answered_at: None,
+            seen_on: None,
         })
     }));
 }

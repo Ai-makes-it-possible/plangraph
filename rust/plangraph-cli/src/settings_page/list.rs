@@ -77,6 +77,12 @@ pub struct Source {
     pub format: Format,
     /// The computer's own file below the home, where the values are read there.
     pub installed: Option<String>,
+    /// The values are read from this computer's profile in the trusted checkout, as admission does.
+    #[serde(default)]
+    pub profile: bool,
+    /// The name the page shows where the file read is not `file`.
+    #[serde(skip)]
+    pub shown_as: Option<String>,
     /// No repository file names these keys: the file is the computer's alone.
     #[serde(default)]
     #[allow(dead_code, reason = "the tests hold the list against the files")]
@@ -98,6 +104,9 @@ impl Source {
 
     /// The file as the page names it: a computer's own file by its name alone.
     pub fn shown(&self) -> &str {
+        if let Some(name) = &self.shown_as {
+            return name;
+        }
         match &self.installed {
             Some(path) => path.rsplit('/').next().unwrap_or(path),
             None => &self.file,

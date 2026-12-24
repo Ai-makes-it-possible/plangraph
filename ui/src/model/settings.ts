@@ -39,8 +39,9 @@ export function groupSettings(settings: Setting[], query: string, onlyDiffers: b
 
 /** Whether the running service uses the setting, in one line. */
 export function stateOf(setting: Setting, now: number): string {
-  if (setting.inForce === "yes") return "In force"
-  if (setting.inForce === "no") return `Differs: the service runs with ${setting.running ?? "another value"}`
+  const on = setting.seenOn ? ` on ${setting.seenOn}` : ""
+  if (setting.inForce === "yes") return `In force${on}`
+  if (setting.inForce === "no") return `Differs${on}: the service runs with ${setting.running ?? "another value"}`
   const age = secondsSince(setting.answeredAt, now)
   const answered = age === null ? "Never answered." : `Last answer ${duration(age)} ago.`
   return `Unknown: ${setting.reason ?? "no report"}. ${answered}`

@@ -76,4 +76,10 @@ describe("the page Settings", () => {
     )
     expect(state({ in_force: "unknown", running: null, reason: "no report", answered_at: null })).toBe("Unknown: no report. Never answered.")
   })
+
+  test("names the computer a value was read on, as settings.json writes it", () => {
+    const state = (over: Record<string, unknown>) => stateOf(read([row({ seen_on: "alpha", ...over })]).settings[0]!, NOW)
+    expect(state({})).toBe("In force on alpha")
+    expect(state({ in_force: "no", running: "2" })).toBe("Differs on alpha: the service runs with 2")
+  })
 })

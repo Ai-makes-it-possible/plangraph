@@ -83,6 +83,10 @@ impl Fixture {
         fixture
     }
 
+    pub fn path(&self, name: &str) -> PathBuf {
+        self.root.path().join(name)
+    }
+
     fn write(&self, path: PathBuf, text: &str) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
@@ -389,5 +393,42 @@ setting = [
     for (host, line) in [("alpha", 2), ("beta", 4)] {
         let places = row(&document, &format!("hosts.json#hosts.{host}.writer_places"));
         assert_eq!(places["line"], line, "{places}");
+    }
+}
+
+/// Admission and host-sync read the profile from the checkout that the registry's `self` names.
+#[test]
+fn the_host_profile_is_the_one_admission_reads() {
+    let mut fixture = Fixture::new(include_str!("../../../../configuration/settings-page.toml"));
+    let checkout = fixture.path("checkout");
+    fixture.home(
+        ".config/plangraph/hosts.json",
+        &json!({"version":1,"self":"Former-Alpha","hosts":[{"id":"alpha",
+            "aliases":["former-alpha"],"repos":{"plangraph":{"root":checkout}}}]})
+        .to_string(),
+    );
+    fixture.write(
+        checkout.join("configuration/hosts/alpha.toml"),
+        "host = \"alpha\"\nwriter_places = 3\n[rust_build]\nmin_jobs = 2\n",
+    );
+    for (named, writer_places) in [(None, "3"), (Some("beta"), "8")] {
+        if let Some(named) = named {
+            // A run that names its computer takes that computer's profile.
+            fixture.set("PLANGRAPH_HOST_NAME", named);
+            fixture.write(
+                checkout.join("configuration/hosts/beta.toml"),
+                "host = \"beta\"\nwriter_places = 8\n",
+            );
+        }
+        let document = fixture.document();
+        let places = row(
+            &document,
+            "configuration/hosts/example-host.toml#writer_places",
+        );
+        assert_eq!(places["value"], writer_places, "{places}");
+        assert_eq!(places["line"], 2);
+        let host = named.unwrap_or("alpha");
+        assert_eq!(places["file"], format!("configuration/hosts/{host}.toml"));
+        assert_eq!(places["hosts"], host);
     }
 }

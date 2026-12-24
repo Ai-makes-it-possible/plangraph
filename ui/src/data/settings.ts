@@ -19,6 +19,8 @@ export interface Setting {
   reason: string | null
   /** When the service that reports this setting last answered. */
   answeredAt: string | null
+  /** The computer whose service said `running`; `inForce` holds for that one. */
+  seenOn: string | null
 }
 
 export interface SettingsFile {
@@ -49,6 +51,7 @@ function setting(row: Raw): Setting | null {
     running: str(row.running),
     reason: str(row.reason),
     answeredAt: str(row.answered_at),
+    seenOn: str(row.seen_on),
   }
 }
 

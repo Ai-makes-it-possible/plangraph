@@ -4,7 +4,31 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+/// The row of a registry document that `name` means, by id or alias in any case. Admission reads
+/// the document as it is, so that a key it does not know configures no less.
+pub fn host_row<'a>(registry: &'a serde_json::Value, name: &str) -> Option<&'a serde_json::Value> {
+    let name = name.to_lowercase();
+    let same = |id: &serde_json::Value| id.as_str().is_some_and(|id| id.to_lowercase() == name);
+    registry["hosts"]
+        .as_array()?
+        .iter()
+        .find(|row| same(&row["id"]) || row["aliases"].as_array().into_iter().flatten().any(same))
+}
+
+/// The product checkout that the registry's `self` names, whose host profiles are trusted.
+pub fn trusted_checkout(registry: &serde_json::Value, home: &Path) -> Option<PathBuf> {
+    let own = host_row(registry, registry["self"].as_str()?)?;
+    let root = own["repos"]["plangraph"]["root"].as_str()?;
+    // `~` and `~/x` stand below the home; any other path is as it is.
+    let expanded = match root.strip_prefix('~') {
+        Some("") => home.to_owned(),
+        Some(rest) if rest.starts_with('/') => home.join(&rest[1..]),
+        _ => PathBuf::from(root),
+    };
+    (!root.is_empty()).then_some(expanded)
+}
 
 /// How a worker reaches a host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

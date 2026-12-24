@@ -206,3 +206,32 @@ fn without_an_alarm_item_the_settings_name_the_one_the_publisher_takes() {
         assert_eq!(row["in_force"], "yes", "{value:?}");
     }
 }
+
+#[test]
+fn a_value_read_on_this_computer_names_the_computer() {
+    let site = receivers();
+    site.write("scrub-words", "");
+    site.write(
+        "home/.config/plangraph/hosts.json",
+        r#"{"version":1,"self":"alpha","hosts":[{"id":"alpha","aliases":[]}]}"#,
+    );
+    site.write(
+        "private/render-tree/deploy/systemd/pg-feeder.timer",
+        "[Timer]\nOnUnitActiveSec=2min\n",
+    );
+    pg_worker_core::executable_test_support::write_executable(
+        site.path("bin/systemctl"),
+        "#!/bin/sh\nprintf '%s\\n' LoadState=loaded ActiveState=active \
+         'TimersMonotonic={ OnUnitActiveUSec=2min ; next_elapse=0 }'\n",
+    );
+    assert_eq!(site.publish("one"), 0);
+    for id in [
+        "deploy/systemd/render.env.example#PLANGRAPH_WEB_MAIN",
+        "deploy/systemd/pg-feeder.timer#Timer.OnUnitActiveSec",
+    ] {
+        let row = published_row(&site, id);
+        assert_eq!(row["seen_on"], "alpha", "{row}");
+    }
+    let unread = published_row(&site, "deploy/systemd/owner-web.toml.example#proxy_uid");
+    assert_eq!(unread["seen_on"], serde_json::Value::Null, "{unread}");
+}

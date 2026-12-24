@@ -1,5 +1,6 @@
 //! Writer-place accounting for readiness, placement and target admission.
 use pg_worker_core::host_profile::HostProfile;
+pub(crate) use pg_worker_core::hosts::{host_row, trusted_checkout};
 use serde_json::{json, Value};
 use std::{
     io::{Read, Write},
@@ -78,32 +79,6 @@ pub(crate) fn writer_places(profile: &Value, cores: &Value, total_mb: &Value) ->
         return Some(0);
     }
     hardware_writer_places(cores, total_mb)
-}
-
-/// The registry row that `name` means, by id or alias in any case.
-pub(crate) fn host_row<'a>(registry: &'a Value, name: &str) -> Option<&'a Value> {
-    let name = name.to_lowercase();
-    let same = |id: &Value| id.as_str().is_some_and(|id| id.to_lowercase() == name);
-    registry["hosts"]
-        .as_array()?
-        .iter()
-        .find(|row| same(&row["id"]) || row["aliases"].as_array().into_iter().flatten().any(same))
-}
-
-/// `~` and `~/x` under `home`; any other path as it is.
-fn expand_home(path: &str, home: &Path) -> PathBuf {
-    match path.strip_prefix('~') {
-        Some("") => home.to_owned(),
-        Some(rest) if rest.starts_with('/') => home.join(&rest[1..]),
-        _ => PathBuf::from(path),
-    }
-}
-
-/// The product checkout that the registry's `self` names, whose host profiles are trusted.
-pub(crate) fn trusted_checkout(registry: &Value, home: &Path) -> Option<PathBuf> {
-    let own = host_row(registry, registry["self"].as_str()?)?;
-    let root = own["repos"]["plangraph"]["root"].as_str()?;
-    (!root.is_empty()).then(|| expand_home(root, home))
 }
 
 /// The registry row of `name` with the writer places of its profile in the trusted checkout,

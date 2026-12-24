@@ -26,6 +26,8 @@ type Unit = Option<BTreeMap<String, String>>;
 
 pub struct Services<'a> {
     env: &'a BTreeMap<String, String>,
+    /// The computer whose own services are read.
+    here: String,
     now: DateTime<Utc>,
     feeder: Option<Value>,
     feeder_stale: i64,
@@ -101,6 +103,7 @@ impl<'a> Services<'a> {
     /// Read the reports once for one document.
     pub fn new(
         env: &'a BTreeMap<String, String>,
+        here: String,
         agents: Option<&[u8]>,
         now: DateTime<Utc>,
         feeder_stale: i64,
@@ -109,6 +112,7 @@ impl<'a> Services<'a> {
         let home = env.get("HOME").filter(|home| !home.is_empty());
         Self {
             env,
+            here,
             now,
             feeder: home.and_then(|home| last_tick(Path::new(home))),
             feeder_stale,
@@ -124,6 +128,16 @@ impl<'a> Services<'a> {
         let value = self.env.get(name).map(String::as_str);
         let value = value.filter(|value| !value.is_empty()).or(default);
         Ok((value.unwrap_or("not set").into(), stamp(self.now)))
+    }
+
+    /// The computer this document is made on.
+    pub fn here(&self) -> &str {
+        &self.here
+    }
+
+    /// The computer whose feeder made the last tick.
+    pub fn feeder_host(&self) -> Option<&str> {
+        self.feeder.as_ref()?["host"].as_str()
     }
 
     /// The field of the feeder's last tick; `host` names the computer it must be of.
