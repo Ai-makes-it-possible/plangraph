@@ -1,0 +1,41 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "WEB-NEXT-SETTINGS": {
+      "outcome": "A page Settings shows every listed setting with value, source, scope and whether the running service uses it.",
+      "read_set": [
+        "rust/plangraph-cli/src/feeder/mod.rs",
+        "rust/plangraph-cli/src/feeder/runtime.rs",
+        "rust/plangraph-cli/src/ci_watch/logs.rs",
+        "rust/pg-spawnd/src/agent_view_projection.rs",
+        "deploy/feeder/policy.toml"
+      ],
+      "write_set": [
+        "capabilities.d/WEB-NEXT-SETTINGS.toml",
+        "changelog.d/WEB-NEXT-SETTINGS.md",
+        "configuration/settings-page.toml",
+        "docs/settings-page.md",
+        "rust/plangraph-cli/src/lib.rs",
+        "rust/plangraph-cli/src/port_commands.rs",
+        "rust/plangraph-cli/src/live_page/web.rs",
+        "rust/plangraph-cli/src/settings_page.rs",
+        "rust/plangraph-cli/src/settings_page/",
+        "ui/src/App.tsx",
+        "ui/src/lib/route.ts",
+        "ui/src/shell/Shell.tsx",
+        "ui/src/data/settings.ts",
+        "ui/src/model/settings.ts",
+        "ui/src/model/settings.test.ts",
+        "ui/src/pages/SettingsPage.tsx",
+        "ui/tests/settings.spec.ts"
+      ],
+      "exports": [],
+      "forbid_paths": ["rust/plangraph-cli/src/owner_web/", "ui/src/pages/NowPage.tsx"],
+      "smoke_checks": ["git diff --check"],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli settings_page && npm --prefix ui run check",
+      "window_class": "256k",
+      "risk_tags": [],
+      "estimate_tokens": 150000
+    }
+  }
+}

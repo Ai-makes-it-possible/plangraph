@@ -1,0 +1,18 @@
+path	disposition	required	row IDs	label
+capabilities.d/WEB-NEXT-SETTINGS.toml	write	yes	E1	new
+changelog.d/WEB-NEXT-SETTINGS.md	write	yes	E1	new
+configuration/settings-page.toml	write	yes	E1	new
+docs/settings-page.md	write	yes	E1	new
+rust/plangraph-cli/src/lib.rs	write	yes	E1	changed
+rust/plangraph-cli/src/port_commands.rs	write	yes	E1	changed
+rust/plangraph-cli/src/live_page/web.rs	write	yes	E1	changed
+rust/plangraph-cli/src/settings_page.rs	write	yes	E1	new
+rust/plangraph-cli/src/settings_page/	write	yes	E1	new
+ui/src/App.tsx	write	yes	E1	changed
+ui/src/lib/route.ts	write	yes	E1	changed
+ui/src/shell/Shell.tsx	write	yes	E1	changed
+ui/src/data/settings.ts	write	yes	E1	new
+ui/src/model/settings.ts	write	yes	E1	new
+ui/src/model/settings.test.ts	write	yes	E1	new
+ui/src/pages/SettingsPage.tsx	write	yes	E1	new
+ui/tests/settings.spec.ts	write	yes	E1	new
