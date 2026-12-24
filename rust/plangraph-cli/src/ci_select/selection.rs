@@ -13,6 +13,22 @@ use crate::fast_check_packages::{packages as affected_packages, workspace_wide};
 const PYTHON: [&str; 4] = ["src/", "tests/", "tools/", "vendor/"];
 static SKILL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^skills/(?:.+\.md|[^/]+/evals/evals\.json)\z").unwrap());
+/// The files outside ui/ that run the interface's checks: what its job is made of, and what its
+/// tests read. A test searches ui/ for paths that lead out of it.
+pub(super) const UI_FILES: [&str; 6] = [
+    ".github/workflows/tests.yml",
+    "rust/plangraph-cli/src/live_page/web_jail.rs",
+    "rust/plangraph-cli/src/live_page/web_ui_check.rs",
+    "rust/plangraph-cli/tests/owner_web/replies.json",
+    "src/plangraph/web/agents_schema.json",
+    "tools/new_code_allowlist.txt",
+];
+
+/// Whether a change of this path runs the interface's checks.
+fn reaches_ui(path: &str) -> bool {
+    path.starts_with("ui/") || UI_FILES.contains(&path)
+}
+
 /// Whether the path is a source of the planner page, a browser test or pytest's configuration.
 fn page_source(path: &str) -> bool {
     [
@@ -88,6 +104,7 @@ fn is_known(path: &str) -> bool {
     is_docs(path)
         || SKILL.is_match(path)
         || path.starts_with("rust/")
+        || path.starts_with("ui/")
         || PYTHON.iter().any(|prefix| path.starts_with(prefix))
 }
 
@@ -100,17 +117,18 @@ pub(super) fn is_text(path: &str) -> bool {
 }
 
 /// Select suites for a diff, ordered as KEYS.
-pub(super) fn select(paths: &[String]) -> [bool; 7] {
+pub(super) fn select(paths: &[String]) -> [bool; 8] {
     let paths: Vec<_> = paths
         .iter()
         .map(|raw| normalize(raw))
         .filter(|p| !p.trim().is_empty())
         .collect();
     if paths.is_empty() {
-        return [true; 7];
+        return [true; 8];
     }
     if paths.iter().all(|p| p.starts_with(".github/workflows/")) {
-        return [true, false, true, false, false, false, false];
+        let ui = paths.iter().any(|p| reaches_ui(p));
+        return [true, false, true, false, false, false, ui, false];
     }
     let skill_evals = paths
         .iter()
@@ -118,17 +136,18 @@ pub(super) fn select(paths: &[String]) -> [bool; 7] {
     if paths.iter().any(|p| is_ci_dependency(p) || !is_known(p))
         || (skill_evals && !paths.iter().all(|p| is_text(p)))
     {
-        return [true; 7];
+        return [true; 8];
     }
 
-    let mut chosen = [false; 7];
+    let mut chosen = [false; 8];
     for p in paths {
         chosen[5] |= page_source(&p);
         chosen[2] |= rust_input(&p);
         chosen[3] |= worker_input(&p);
+        chosen[6] |= reaches_ui(&p);
         if SKILL.is_match(&p) {
             chosen[0] = true;
-        } else if !is_docs(&p) {
+        } else if !is_docs(&p) && !p.starts_with("ui/") {
             chosen[0] = true;
             chosen[1] = true;
             if p.starts_with("rust/") {
@@ -147,8 +166,8 @@ pub(super) fn select(paths: &[String]) -> [bool; 7] {
 }
 
 /// Bound an affected run to local suites, even when path selection falls back to full.
-pub(super) fn budget(paths: Option<&[String]>, mut selected: [bool; 7]) -> [bool; 7] {
-    if selected[6] {
+pub(super) fn budget(paths: Option<&[String]>, mut selected: [bool; 8]) -> [bool; 8] {
+    if selected[7] {
         eprintln!("full run deferred to the train: shared inputs or unavailable diff");
         let paths = paths.unwrap_or_default();
         let known: Vec<_> = paths
@@ -157,25 +176,29 @@ pub(super) fn budget(paths: Option<&[String]>, mut selected: [bool; 7]) -> [bool
             .cloned()
             .collect();
         selected = if known.is_empty() {
-            [false; 7]
+            [false; 8]
         } else {
             select(&known)
         };
-        if selected[6] {
-            selected = [false; 7];
+        if selected[7] {
+            selected = [false; 8];
         }
         selected[0] = true;
         selected[2] |= paths.is_empty() || paths.iter().any(|p| !is_text(p));
     }
-    selected[6] = false;
+    selected[7] = false;
     selected[1] = false;
     selected[5] = false;
+    selected[6] = false;
     selected
 }
 
 /// Apply the regular PR suite rules to its affected paths.
-pub(super) fn pr_suites(paths: Option<&[String]>, selected: [bool; 7]) -> [bool; 7] {
+pub(super) fn pr_suites(paths: Option<&[String]>, selected: [bool; 8]) -> [bool; 8] {
+    // The budget defers the interface checks to the queue; a change that reaches them runs them.
+    let ui = selected[6];
     let mut selected = budget(paths, selected);
+    selected[6] = ui;
     let paths = paths.unwrap_or_default();
     selected[1] = paths.iter().any(|path| example_input(path));
     selected[5] = paths.iter().any(|path| page_input(path));
@@ -199,15 +222,15 @@ fn queue_shared(path: &str) -> bool {
 
 // Queue coverage policy version 1.
 /// Read the exact stacked range and compute the same plan for selection and the protected gate.
-pub(super) fn queue(root: &Path, base: &str, head: &str) -> ([bool; 7], Vec<String>) {
-    narrowed_queue(root, base, head).unwrap_or(([true; 7], Vec::new()))
+pub(super) fn queue(root: &Path, base: &str, head: &str) -> ([bool; 8], Vec<String>) {
+    narrowed_queue(root, base, head).unwrap_or(([true; 8], Vec::new()))
 }
 
 /// Validate the comparison and compute the affected package closure from the checkout.
-fn narrowed_queue(root: &Path, base: &str, head: &str) -> Option<([bool; 7], Vec<String>)> {
+fn narrowed_queue(root: &Path, base: &str, head: &str) -> Option<([bool; 8], Vec<String>)> {
     let paths = committed_paths(root, "merge_group", base, head).ok()?;
     let selected = select(&paths);
-    if selected[6] || paths.iter().any(|path| queue_shared(path)) {
+    if selected[7] || paths.iter().any(|path| queue_shared(path)) {
         return None;
     }
     let mut selected = pr_suites(Some(&paths), selected);
@@ -286,9 +309,9 @@ pub(super) fn text_merge(root: &Path, head: &str) -> bool {
 }
 
 /// Compute affected Rust workspace packages using the shared crate graph.
-pub(super) fn packages(root: &Path, paths: &[String], selected: &[bool; 7]) -> Vec<String> {
+pub(super) fn packages(root: &Path, paths: &[String], selected: &[bool; 8]) -> Vec<String> {
     if !selected[2]
-        || selected[6]
+        || selected[7]
         || paths
             .iter()
             .any(|p| !p.starts_with("rust/") && rust_input(p))

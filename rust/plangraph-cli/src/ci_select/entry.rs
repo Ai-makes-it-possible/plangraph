@@ -116,7 +116,7 @@ fn plan(checkout: &Checkout, base: &str, head: &str) -> Result<Plan, String> {
     let python_tests: Vec<String> =
         serde_json::from_value(python_json(checkout, &args)?["tests"].clone())
             .map_err(|e| e.to_string())?;
-    let fallback = suites[6] || python_tests.iter().any(|test| test == "tests");
+    let fallback = suites[7] || python_tests.iter().any(|test| test == "tests");
     let rust_tests = super::entry_cargo::rust_plan(root, &paths)?;
     suites[2] |= !rust_tests.is_empty();
     let rust_packages = rust_tests
@@ -153,6 +153,11 @@ fn commands(
             .map(|arg| (*arg).into())
             .collect::<Vec<String>>()
     };
+    if class == "ui" {
+        let program = std::env::current_exe().map_err(|error| error.to_string())?;
+        let program = program.to_string_lossy();
+        return Ok(vec![strings(&[&program, "ci", "ui-check"])]);
+    }
     if class == "browser" {
         return Ok(vec![strings(&[
             &checkout.python,

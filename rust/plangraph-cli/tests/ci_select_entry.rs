@@ -19,6 +19,8 @@ mod selection;
 mod test_python;
 #[path = "ci_select_entry/tree_guards.rs"]
 mod tree_guards;
+#[path = "ci_select_entry/ui_selection.rs"]
+mod ui_selection;
 
 /// Make a Git fixture without using the caller's hooks or configuration.
 fn git(root: &Path, args: &[&str]) {

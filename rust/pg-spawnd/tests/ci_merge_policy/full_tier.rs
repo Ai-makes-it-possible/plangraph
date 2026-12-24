@@ -210,7 +210,7 @@ pub(super) fn assert_dependency_installs(workflow: &str) {
     });
     let install_options = "--quiet --require-hashes --only-binary=:all: -r";
     let lock = format!("{install_options} requirements-ci.txt");
-    let mut expected = BTreeMap::from(["browser", "pytest", "pytest-postgres"].map(|job| {
+    let mut expected = BTreeMap::from(["browser", "pytest", "pytest-postgres", "ui"].map(|job| {
         (
             format!("{job}/steps/Install test deps/with/command"),
             vec![lock.clone()],

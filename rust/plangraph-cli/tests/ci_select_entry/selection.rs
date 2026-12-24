@@ -5,13 +5,14 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
-pub(super) const SUITES: [&str; 6] = [
+pub(super) const SUITES: [&str; 7] = [
     "pytest",
     "pytest-postgres",
     "rust",
     "rust-worker",
     "rust-spike",
     "browser",
+    "ui",
 ];
 
 /// Decode workflow outputs after requiring a successful CLI exit.

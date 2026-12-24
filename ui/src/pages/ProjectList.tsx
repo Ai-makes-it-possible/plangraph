@@ -11,6 +11,7 @@ import { hrefOf, projectRoute } from "@/lib/route"
 import { fullOrder, savedOrder, step } from "@/model/order"
 import { orderRows, projectRows, reorder, type ProjectRow } from "@/model/projects"
 import { OrderBar } from "./OrderBar"
+import { ProjectMark } from "./ProjectMark"
 import { useOrderEdit } from "./useOrderEdit"
 import { useRowDrag } from "./useRowDrag"
 
@@ -136,8 +137,9 @@ function Row({ row, move }: { row: ProjectRow; move: Move | null }) {
       >
         <a
           href={hrefOf(projectRoute(row.name))}
-          className="flex min-h-10 min-w-10 items-center rounded-sm text-base font-medium break-all underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 md:text-sm"
+          className="flex min-h-10 min-w-10 items-center gap-2 rounded-sm text-base font-medium break-all underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 md:text-sm"
         >
+          <ProjectMark project={row.name} />
           {row.label}
         </a>
         {row.paused !== null && (

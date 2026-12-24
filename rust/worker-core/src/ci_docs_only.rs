@@ -69,22 +69,24 @@ pub fn failure(name: &str, job: &Value) -> String {
 /// Policy jobs required even when suite selection is empty.
 pub const ALWAYS: [&str; 4] = ["scrub", "file-size", "new-code-lang", "changelog-docs"];
 
-pub const SUITES: [&str; 6] = [
+pub const SUITES: [&str; 7] = [
     "pytest",
     "pytest-postgres",
     "rust",
     "rust-worker",
     "rust-spike",
     "browser",
+    "ui",
 ];
 
-pub const KEYS: [&str; 7] = [
+pub const KEYS: [&str; 8] = [
     "pytest",
     "pytest-postgres",
     "rust",
     "rust-worker",
     "rust-spike",
     "browser",
+    "ui",
     "full",
 ];
 

@@ -42,7 +42,7 @@ export const items = () => [
     choices: choices({ options: days, default: null }),
     description: text("No default: the tides decide.", "Several answers: yes", "Ref: D-12", `Live: read ${ago(HOUR)} the tide table`),
   }),
-  item("harbour", "T-KEY", "open", "OPS", [], { ...owner, title: "Fit the new gate key", kind: "operator_task", wait: "task" }),
+  item("harbour", "T-KEY", "open", "OPS", [], { ...owner, title: "Fit the new gate key", kind: "question" }),
   item("orchard", "Q-OLD", "open", null, [], { ...owner, title: "<b>Shall we keep the old ladder?</b>", description: MARKUP }),
   item("orchard", "Q-STALE", "open", null, [], {
     ...owner,
