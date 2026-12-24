@@ -328,6 +328,8 @@ The review freshness fixture makes independent commits from a common base and
 sets a local `origin/main` ref to exercise clean and conflicting merges.
 The overflow fixture uses the Cargo-built spawner and fixed worker memory readings.
 
+[Test fixtures](test-fixtures.md) describes the fixtures that keep a run independent of its host.
+
 ## Writing load-independent tests
 
 Use the [profiling skill](../skills/profiling/SKILL.md) to compare heavy code on

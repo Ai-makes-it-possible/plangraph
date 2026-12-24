@@ -463,6 +463,8 @@ procedures that the repository configuration tests embed. Editing the
 procedures selects both `pytest` and `rust`.
 The snapshot cache rehearsal runs the installed page timestamp formatter.
 Edits to `src/plangraph/web/page_stamp.js` therefore select Rust checks.
+The dev stack script test runs `tools/devstack.sh` against fake tools, so edits to the
+script select Rust checks too.
 
 The OmniRoute deployment guide and train selection model write set also
 select Rust checks because Rust fixtures embed both files.

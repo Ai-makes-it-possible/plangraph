@@ -63,6 +63,7 @@ pub mod busy {
     use std::io::{self, BufRead, BufReader, Read, Write};
     use std::path::Path;
     use std::process::{Child, Command, Output, Stdio};
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
     use std::{sync::mpsc, thread};
 
@@ -110,7 +111,16 @@ pub mod busy {
     }
 
     /// Run the CLI with an open writer until its retry callback asks for release.
-    pub fn run_with_writer(mut command: Command, executable: &Path) -> Output {
+    pub fn run_with_writer(command: Command, executable: &Path) -> Output {
+        run_with_writer_then(command, executable, || {})
+    }
+
+    /// Like [`run_with_writer`], and call `released` once the release has been sent.
+    pub fn run_with_writer_then(
+        mut command: Command,
+        executable: &Path,
+        released: impl FnOnce(),
+    ) -> Output {
         let writer = Writer::hold(executable);
         let mut child = command
             .env(SYNC_ENV, "1")
@@ -137,6 +147,7 @@ pub mod busy {
         }
         writer.release();
         child.stdin.take().unwrap().write_all(&RELEASED).unwrap();
+        released();
         let mut output = child.wait_with_output().unwrap();
         output.stderr = drain.join().unwrap();
         output
@@ -147,11 +158,33 @@ pub mod busy {
         if std::env::var(SYNC_ENV).as_deref() != Ok("1") {
             return false;
         }
+        static ASKED: AtomicBool = AtomicBool::new(false);
+        ask_for_release(&ASKED, &mut io::stdin())
+    }
+
+    /// Ask on the first retry only: the fixture answers once and closes `input`. A later retry
+    /// is a concurrent fork still holding the descriptor, so the caller takes its normal pause.
+    fn ask_for_release(asked: &AtomicBool, input: &mut impl Read) -> bool {
+        if asked.swap(true, Ordering::Relaxed) {
+            return false;
+        }
         eprint!("{BUSY}");
         let mut ack = [0];
-        io::stdin().read_exact(&mut ack).unwrap();
+        input.read_exact(&mut ack).unwrap();
         assert_eq!(ack, RELEASED);
         true
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn a_second_retry_does_not_read_input() {
+            let (asked, mut input) = (AtomicBool::new(false), &RELEASED[..]);
+            assert!(ask_for_release(&asked, &mut input));
+            assert!(!ask_for_release(&asked, &mut input));
+        }
     }
 }
 
