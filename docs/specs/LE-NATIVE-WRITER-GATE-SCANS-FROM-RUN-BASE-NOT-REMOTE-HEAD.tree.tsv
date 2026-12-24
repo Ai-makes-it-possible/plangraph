@@ -1,0 +1,9 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/head_gate.rs	write	yes	E1	check_item_trailers (changed)
+rust/pg-spawnd/src/head_gate_tests.rs	write	yes	E1 X1 X2 X3 X4 X5 X6	tests (changed)
+rust/pg-spawnd/src/native_writer_review.rs	write	yes	E1	checks_run calls the native gate (changed)
+docs/native-codex-writer.md	write	yes	E1	scope rule of the gate (changed)
+changelog.d/LE-NATIVE-WRITER-GATE-SCANS-FROM-RUN-BASE-NOT-REMOTE-HEAD.md	write	yes	E1	entry line (new)
+rust/pg-spawnd/src/native_writer_merge.rs	read	yes	E1	operand pin
+rust/pg-spawnd/src/native_writer_host.rs	read	yes	E1	merge branch of prepare
+rust/pg-spawnd/src/external_run.rs	read	yes	E1	caller

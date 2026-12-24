@@ -1,0 +1,9 @@
+path	disposition	required	row IDs	label
+rust/worker-core/src/run/record_bounds.rs	write	yes	E1 X1 X2	bounding and tests (new)
+rust/worker-core/src/run/mod.rs	write	yes	E1	module line (changed)
+rust/worker-core/src/run/lifecycle.rs	write	yes	E1	call in publish_snapshot (changed)
+docs-map.d/1bbc6d895d83fd3524615c97666ec0aa33ae09dee284d221a3cef8f410e7a17e.map	write	yes	E1	map line (new)
+docs/native-codex-writer.md	write	yes	E1	record field bounds and log files (changed)
+changelog.d/LE-WRITER-COMPLETION-REASON-UNBOUNDED.md	write	yes	E1	entry line (new)
+rust/pg-spawnd/src/native_writer.rs	read	yes	E1	writer of reason
+rust/pg-spawnd/src/native_writer_flow.rs	read	yes	E1	writers of the output fields

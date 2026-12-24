@@ -1,0 +1,14 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/native_writer_blocked.rs	write	yes	E1 E2	checkout paragraph, blocker match and answers (changed)
+rust/pg-spawnd/src/native_writer_flow.rs	write	yes	E2	no-commit branch of writer_attempt (changed)
+rust/pg-spawnd/src/native_writer.rs	write	yes	E2 E3	Driver::last_message and clear_ended (changed)
+rust/pg-spawnd/src/native_writer_session.rs	write	yes	E3 X4	last_agent_message and its test (changed)
+rust/pg-spawnd/src/native_writer_host.rs	write	yes	E3	Driver delegation (changed)
+rust/pg-spawnd/src/native_writer_test_driver.rs	write	yes	E2 X2 X3 X6	Fake final message (changed)
+rust/pg-spawnd/src/native_writer_idle_tests.rs	write	yes	X1 X2 X3 X5 X6	flow tests (changed)
+docs/native-codex-writer.md	write	yes	E1 E2	no-commit and writer_blocked rules (changed)
+docs/feeder-decision-evidence.md	write	yes	E1	mapped document of the blocked module (changed)
+changelog.d/LE-NATIVE-WRITER-STOPS-ON-THE-DETACHED-CHECKOUT-ITS-WORKER-MADE.md	write	yes	E1	entry line (new)
+rust/pg-spawnd/src/native_writer_prompt.rs	read	yes	E2	quote helper
+rust/pg-spawnd/src/native_writer_deferral_tests.rs	read	yes	E2	status-file BLOCKED behaviour that stays
+rust/plangraph-cli/src/feeder/launch_text.rs	read	yes	E1	existing feeder line

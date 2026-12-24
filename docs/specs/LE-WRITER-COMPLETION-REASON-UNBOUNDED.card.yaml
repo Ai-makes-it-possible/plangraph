@@ -1,0 +1,29 @@
+{
+  "project": "plangraph",
+  "prerequisites": [{"kind": "held_at_dispatch", "value": false}],
+  "cards": {
+    "LE-WRITER-COMPLETION-REASON-UNBOUNDED": {
+      "outcome": "Published run records hold bounded failure text and name a log file with the full text.",
+      "read_set": [
+        "rust/pg-spawnd/src/native_writer.rs",
+        "rust/pg-spawnd/src/native_writer_flow.rs"
+      ],
+      "write_set": [
+        "rust/worker-core/src/run/record_bounds.rs",
+        "rust/worker-core/src/run/mod.rs",
+        "rust/worker-core/src/run/lifecycle.rs",
+        "docs-map.d/1bbc6d895d83fd3524615c97666ec0aa33ae09dee284d221a3cef8f410e7a17e.map",
+        "docs/native-codex-writer.md",
+        "changelog.d/LE-WRITER-COMPLETION-REASON-UNBOUNDED.md"
+      ],
+      "exports": [],
+      "forbid_paths": ["src/", "tools/", "CHANGELOG.md"],
+      "smoke_checks": ["git diff --check"],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib run::",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [],
+      "estimate_tokens": 15000
+    }
+  }
+}

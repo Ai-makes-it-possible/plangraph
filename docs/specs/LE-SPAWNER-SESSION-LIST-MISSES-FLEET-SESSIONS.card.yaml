@@ -1,0 +1,47 @@
+{
+  "project": "plangraph",
+  "prerequisites": [
+    {
+      "kind": "held_at_dispatch",
+      "value": false
+    }
+  ],
+  "cards": {
+    "LE-SPAWNER-SESSION-LIST-MISSES-FLEET-SESSIONS": {
+      "outcome": "The pg-spawnd session list shows fleet sessions and relaunch of one is refused with the router and fleet-launch command.",
+      "read_set": [
+        "rust/pg-spawnd/src/session/paths.rs",
+        "rust/pg-spawnd/src/session/arguments.rs",
+        "src/plangraph/spawner/sessions.py"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/fleet_sessions.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/tools.rs",
+        "rust/pg-spawnd/src/session/mod.rs",
+        "rust/pg-spawnd/src/session/restart.rs",
+        "rust/pg-spawnd/src/session/restart/context_watch.rs",
+        "rust/pg-spawnd/src/session/restart/context_watch/machine.rs",
+        "docs-map.d/a0627d4bb98e3c31a98be1a324eab34503a1e98a17d082aa4930a5ee99142302.map",
+        "docs/spawner-sessions.md",
+        "docs/SESSION-LIFECYCLE.md",
+        "changelog.d/LE-SPAWNER-SESSION-LIST-MISSES-FLEET-SESSIONS.md"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        "ui/",
+        "tools/",
+        "src/",
+        "CHANGELOG.md"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd",
+      "heldout_check": null,
+      "window_class": "256k",
+      "risk_tags": [],
+      "estimate_tokens": 40000
+    }
+  }
+}

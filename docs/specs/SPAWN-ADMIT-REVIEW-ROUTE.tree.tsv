@@ -1,0 +1,19 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/lane_admit.rs	write	yes	E1 E2 E3	require_review_leg and the refusal reason (changed)
+rust/pg-spawnd/src/cli.rs	write	yes	E2	writer-review-route verb (changed)
+rust/pg-spawnd/src/spawn.rs	write	yes	E3	writer admission calls the check (changed)
+rust/pg-spawnd/tests/lane_admit.rs	write	yes	E1 E3 X1 X2 X3 X4 X6	tests (changed)
+rust/plangraph-cli/src/feeder/adapters.rs	write	yes	E2	may_start asks the verb (changed)
+rust/plangraph-cli/src/feeder/adapters/tests.rs	write	yes	E2 X5	test (changed)
+capabilities.d/SPAWN-ADMIT-REVIEW-ROUTE.toml	write	yes	E2	declaration (new)
+docs/placement-rules.md	write	yes	E1	rule (changed)
+docs/native-writer-progress-admission.md	write	yes	E1	one sentence (changed)
+docs/feeder-decision-evidence.md	write	yes	E2	one sentence (changed)
+changelog.d/SPAWN-ADMIT-REVIEW-ROUTE.md	write	yes	E1	entry line (new)
+rust/pg-spawnd/src/work_mode_config.rs	read	yes	E1	mode
+rust/pg-spawnd/src/placement.rs	read	yes	E1	route
+rust/pg-spawnd/src/native_writer_review_route.rs	read	yes	E1	precedent
+rust/plangraph-cli/src/feeder/workflow.rs	read	yes	E2	may_start before claim
+rust/plangraph-cli/src/feeder/start_disk.rs	read	yes	E2	NoStart
+src/plangraph/routing_support/liveness.py	read	yes	E1	exhaustion rule
+rust/pg-spawnd/tests/empty_diff_spawn.rs	read	yes	E3	served spawn test pattern

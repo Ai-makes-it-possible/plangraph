@@ -1,0 +1,39 @@
+{
+  "project": "plangraph",
+  "prerequisites": [{"kind": "held_at_dispatch", "value": false}],
+  "cards": {
+    "SPAWN-ADMIT-REVIEW-ROUTE": {
+      "outcome": "In work mode batch a native writer or a pg-spawnd spawn starts only when a review leg of another family is not exhausted.",
+      "read_set": [
+        "rust/pg-spawnd/src/work_mode_config.rs",
+        "rust/pg-spawnd/src/placement.rs",
+        "rust/pg-spawnd/src/native_writer_review_route.rs",
+        "rust/plangraph-cli/src/feeder/workflow.rs",
+        "rust/plangraph-cli/src/feeder/start_disk.rs",
+        "src/plangraph/routing_support/liveness.py",
+        "rust/pg-spawnd/tests/empty_diff_spawn.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/lane_admit.rs",
+        "rust/pg-spawnd/src/cli.rs",
+        "rust/pg-spawnd/src/spawn.rs",
+        "rust/pg-spawnd/tests/lane_admit.rs",
+        "rust/plangraph-cli/src/feeder/adapters.rs",
+        "rust/plangraph-cli/src/feeder/adapters/tests.rs",
+        "capabilities.d/SPAWN-ADMIT-REVIEW-ROUTE.toml",
+        "docs/placement-rules.md",
+        "docs/native-writer-progress-admission.md",
+        "docs/feeder-decision-evidence.md",
+        "changelog.d/SPAWN-ADMIT-REVIEW-ROUTE.md"
+      ],
+      "exports": ["lane_admit::require_review_leg", "pg-spawnd writer-review-route"],
+      "forbid_paths": ["src/", "CHANGELOG.md", "capabilities.toml", "tools/new_code_allowlist.txt"],
+      "smoke_checks": ["git diff --check"],
+      "check_cmd": "sh -ec 'cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test lane_admit && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib feeder::adapters'",
+      "heldout_check": null,
+      "window_class": "256k",
+      "risk_tags": ["public-contract"],
+      "estimate_tokens": 90000
+    }
+  }
+}
