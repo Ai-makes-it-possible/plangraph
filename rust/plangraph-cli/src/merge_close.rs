@@ -360,22 +360,29 @@ impl DeadlineKeeper<'_> {
     }
 }
 
-/// The proposal run inside its pass budget. It applies nothing, so a request that the budget cuts
-/// off is a timeout of the Keeper like any other, not an expired index.
-struct ProposalKeeper<'a>(DeadlineKeeper<'a>);
+/// The proposal run's Keeper: no request outlives the pass budget, and every error stays what the
+/// Keeper or curl made it, because the skip rule reads it.
+struct BudgetKeeper<'a> {
+    env: &'a Env,
+    max_time_secs: u32,
+    deadline: Instant,
+}
 
-impl Transport for ProposalKeeper<'_> {
-    fn call(&self, verb: &str, body: Option<Value>) -> Result<Value, String> {
-        self.0.call(verb, body).map_err(cut_off_is_a_timeout)
+impl BudgetKeeper<'_> {
+    /// Never zero: curl reads that as no limit at all.
+    fn limit(&self, now: Instant) -> u32 {
+        let left = self.deadline.saturating_duration_since(now).as_secs();
+        left.clamp(1, self.max_time_secs.into()) as u32
     }
 }
 
-/// The local expiry is the bare word; the Keeper's own refusal carries its HTTP diagnostic.
-fn cut_off_is_a_timeout(error: String) -> String {
-    if error == MERGE_INDEX_EXPIRED {
-        KEEPER_TIMEOUT.into()
-    } else {
-        error
+impl Transport for BudgetKeeper<'_> {
+    fn call(&self, verb: &str, body: Option<Value>) -> Result<Value, String> {
+        SlowKeeper {
+            env: self.env,
+            max_time_secs: self.limit(Instant::now()),
+        }
+        .call(verb, body)
     }
 }
 
@@ -744,11 +751,10 @@ pub fn reconcile(env: &Env, args: &[String]) -> i32 {
     }
     let deadline = Instant::now() + PASS_BUDGET;
     let left = || deadline.saturating_duration_since(Instant::now());
-    let bounded = |max_time_secs| {
-        ProposalKeeper(DeadlineKeeper {
-            keeper: SlowKeeper { env, max_time_secs },
-            deadline,
-        })
+    let bounded = |max_time_secs| BudgetKeeper {
+        env,
+        max_time_secs,
+        deadline,
     };
     let keeper = bounded(MAX_TIME_SECS);
     let control = bounded(10);
@@ -812,22 +818,19 @@ mod tests {
         }
     }
 
-    /// The proposal run counts a request that its budget cut off as a skip, so it stays a timeout;
-    /// an expiry that the Keeper reports stays what it is.
     #[test]
-    fn a_proposal_cut_off_by_the_budget_is_a_timeout() {
+    fn a_proposal_request_gets_no_more_than_the_budget_has_left() {
         let env = Env::new();
-        let keeper = ProposalKeeper(DeadlineKeeper {
-            keeper: SlowKeeper {
+        let now = Instant::now();
+        let limit = |left| {
+            BudgetKeeper {
                 env: &env,
                 max_time_secs: MAX_TIME_SECS,
-            },
-            deadline: Instant::now(),
-        });
-        let reply = keeper.call("close_merged_auto", None);
-        assert_eq!(reply, Err(KEEPER_TIMEOUT.into()));
-        let refused = format!("{MERGE_INDEX_EXPIRED} http=409");
-        assert_eq!(cut_off_is_a_timeout(refused.clone()), refused);
+                deadline: now + Duration::from_secs(left),
+            }
+            .limit(now)
+        };
+        assert_eq!([limit(400), limit(70), limit(0)], [MAX_TIME_SECS, 70, 1]);
     }
 
     #[test]
