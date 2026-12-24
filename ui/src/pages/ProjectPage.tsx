@@ -35,9 +35,11 @@ interface Props {
   address: string
   /** The item keys an answer is saved for, once read. */
   answers: ReadonlySet<string> | undefined
+  /** The card of the search result chosen last. */
+  picked: { box: string } | null
 }
 
-export function ProjectPage({ items, groups, route, address, answers }: Props) {
+export function ProjectPage({ items, groups, route, address, answers, picked }: Props) {
   const index = useMemo(() => indexItems(items), [items])
   const tree = useMemo(() => buildTree(items, route.project, groups), [items, route.project, groups])
   const boxes = useMemo(() => boxedOf(tree), [tree])
@@ -311,6 +313,7 @@ export function ProjectPage({ items, groups, route, address, answers }: Props) {
               arrowsOf={arrowsOf}
               selected={route.phase === null ? null : phaseBox(route.phase)}
               wanted={wanted}
+              picked={picked}
               fitRef={fit}
             />
           ) : (

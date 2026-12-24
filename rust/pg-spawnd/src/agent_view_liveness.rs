@@ -4,9 +4,14 @@ use pg_worker_core::{
     slots::{GroupLiveness, GroupState, ProcessState},
 };
 use serde_json::Value;
-use std::{fs, io, path::Path};
+use std::{
+    fs, io,
+    path::{Path, PathBuf},
+};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Of the records of one session a live one counts before one that proves nothing, by this
+/// order of declaration. A record that is over (`Dead`) gets no row and hides none.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Life {
     Alive,
     Dead,
@@ -19,6 +24,14 @@ pub(super) enum Source {
     Session,
     ClaudeJob,
     Lane,
+}
+
+/// One record that was read, with what its processes prove about it.
+pub(super) struct Found {
+    pub(super) kind: Source,
+    pub(super) path: PathBuf,
+    pub(super) record: Value,
+    pub(super) life: Life,
 }
 
 /// The record itself says that it is over.
@@ -72,7 +85,9 @@ impl Roster {
         }
     }
 
-    /// The fleet's one rule for a live background session (`row_is_live`).
+    /// The fleet's one rule for a live background session (`row_is_live`), on a worker that
+    /// records when its process started. Without that a living process id may belong to any
+    /// process, so it leaves the life undecided.
     #[cfg(target_os = "linux")]
     fn life(&self, job: Option<&str>, session: Option<&str>) -> Life {
         let Some(workers) = &self.0 else {
@@ -84,8 +99,20 @@ impl Roster {
             pg_worker_core::run::group_unix::proc_start_time(Path::new("/proc"), pid)
                 .map(|start| start.to_string())
         };
-        if pg_spawnd::session::row_is_live(&row, workers, &start_of) {
+        let started = workers
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(_, worker)| {
+                worker["procStart"]
+                    .as_str()
+                    .is_some_and(|start| !start.is_empty())
+            });
+        let started = Value::Object(started.map(|(id, w)| (id.clone(), w.clone())).collect());
+        if pg_spawnd::session::row_is_live(&row, &started, &start_of) {
             Life::Alive
+        } else if pg_spawnd::session::row_is_live(&row, workers, &start_of) {
+            Life::Unknown
         } else {
             Life::Dead
         }
@@ -156,16 +183,20 @@ fn recorded(record: &Value) -> Life {
     }
 }
 
+/// Whether the run or session behind `record` is over (`Dead`, not listed), alive or undecided.
 pub(super) fn life(source: Source, record: &Value, job: Option<&str>, roster: &Roster) -> Life {
     match source {
+        // The process decides, not the state word: a session between two passes says `done`
+        // and lives on. Where nothing proves a process, a job that says it is over is over.
+        Source::ClaudeJob => match roster.life(job, record["sessionId"].as_str()) {
+            Life::Unknown if ended(record) => Life::Dead,
+            life => life,
+        },
+        _ if ended(record) => Life::Dead,
         Source::Run | Source::Lane => recorded(record),
         Source::Session => match record["session_id"].as_str() {
             Some(session) => roster.life(record["job_id"].as_str(), Some(session)),
             None => recorded(record),
-        },
-        Source::ClaudeJob => match record["state"].as_str() {
-            Some("working" | "blocked") => roster.life(job, record["sessionId"].as_str()),
-            _ => Life::Unknown,
         },
     }
 }

@@ -13,7 +13,9 @@ owner needs `pg-spawnd` available to its SSH shell.
 
 The local listing skips unreadable records. Native batch admission requires a
 readable ownership inventory and refuses if a run record or its relevant
-private launch request is malformed.
+private launch request is malformed. The writer-place count of `agents-view` reads
+every record but parses only open ones in full (`running` or `waiting`, no `ended`),
+several files at once. Admission's own count reads each record in full.
 
 A writer start also counts the builds that other writers on this computer have still
 to make. A run record that cannot be read refuses the start as `disk_low`, because it may be a

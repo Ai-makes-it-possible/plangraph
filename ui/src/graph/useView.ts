@@ -1,6 +1,6 @@
 import { useReactFlow, useReactFlowStoreApi, useViewportStore } from "@xyflow/react"
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
-import { parseHash } from "@/lib/route"
+import { onStep, parseHash } from "@/lib/route"
 import { boundsOf, inside, type Rect } from "@/model/geometry"
 import { AREA, groupBox } from "@/model/scene"
 import { fitView, focusView, keepCentre, PINNED, reveal, revealIn, showOpened, startView, type Size, type View } from "@/model/view"
@@ -25,13 +25,13 @@ const onScreen = (box: Rect, view: View, size: Size) =>
 /** The box of a wish, once the picture holds what was asked for: a group open, finished phases shown. */
 const there = (nodes: CanvasNode[], id: string | null) => nodes.find((n) => n.id === id && n.type !== "card" && n.data.unfolded !== false)
 
-/** What the step from `from` to `to` asks for: the card it chooses, else the group it opens last. */
+/** What the step from `from` to `to` asks for: the card it chooses, else the last of the groups it opens. */
 function askedBy(from: string, to: string, selected: string | null) {
   const [a, b] = [parseHash(from), parseHash(to)]
   if (a.page !== "project" || b.page !== "project") return null
   if (selected !== null && (b.item !== null ? b.item !== a.item : b.phase !== a.phase)) return selected
-  const group = b.open.at(-1)
-  return group !== undefined && group !== a.open.at(-1) && b.open.length >= a.open.length ? groupBox(group) : null
+  const group = b.open.filter((id) => !a.open.includes(id)).at(-1)
+  return group === undefined ? null : groupBox(group)
 }
 
 interface Painted extends Size {
@@ -47,6 +47,8 @@ interface Props {
   open?: string[]
   nodes: CanvasNode[]
   selected: string | null
+  /** The card of the search result chosen last; a new object asks for it anew. */
+  picked?: { box: string } | null
   address?: string
   readable: number
   floor?: number
@@ -56,7 +58,7 @@ interface Props {
  * The view moves only when the reader opens a group or a phase, and then only as far as needed.
  * A panel or a window that changes its size keeps the centre and the zoom.
  */
-export function useView({ sceneKey, pending, open, nodes, selected, address, readable, floor }: Props) {
+export function useView({ sceneKey, pending, open, nodes, selected, picked, address, readable, floor }: Props) {
   const width = useViewportStore((s) => s.width)
   const height = useViewportStore((s) => s.height)
   const { viewportStore } = useReactFlowStoreApi()
@@ -72,16 +74,24 @@ export function useView({ sceneKey, pending, open, nodes, selected, address, rea
   // overwrites it; a move by the reader or with the focus, and Back, clear it.
   const wish = useRef<string | null>(null)
   const ask = useCallback((box: string) => void (wish.current = box), [])
-  // The address left by a step that is not read yet. The page's own corrections are no steps.
-  const left = useRef<string | null>(null)
-  useEffect(() => {
-    const stepped = ({ navigationType }: NavigateEvent) => {
-      if (navigationType === "push") left.current = location.hash
-      if (navigationType === "traverse") wish.current = left.current = null
-    }
-    window.navigation?.addEventListener("navigate", stepped)
-    return () => window.navigation?.removeEventListener("navigate", stepped)
+  // The address read last, and whether the reader has stepped on from it. The page's own
+  // corrections are no steps.
+  const read = useRef(address)
+  const stepped = useRef(false)
+  const heard = useRef(picked)
+  /** Nothing asked for before is shown any more. */
+  const drop = useCallback(() => {
+    wish.current = null
+    stepped.current = false
   }, [])
+  useEffect(
+    () =>
+      onStep((back) => {
+        if (back) drop()
+        else if (location.hash !== read.current) stepped.current = true
+      }),
+    [drop],
+  )
 
   const current = useCallback(
     (): View => (goal.current && performance.now() < goal.current.until ? goal.current.view : getViewport()),
@@ -144,8 +154,15 @@ export function useView({ sceneKey, pending, open, nodes, selected, address, rea
   const [turn, setTurn] = useState(0)
   useLayoutEffect(() => {
     if (address === undefined) wish.current = selected
-    else if (left.current !== null) wish.current = askedBy(left.current, address, selected) ?? wish.current
-    left.current = null
+    else if (address !== read.current) {
+      if (stepped.current) wish.current = askedBy(read.current!, address, selected) ?? wish.current
+      stepped.current = false
+      read.current = address
+    }
+    if (picked !== heard.current) {
+      heard.current = picked
+      wish.current = picked?.box ?? wish.current
+    }
     if (wish.current === null || !painted.current) return
     revealing.current = true
     let frame = requestAnimationFrame(() => {
@@ -158,7 +175,7 @@ export function useView({ sceneKey, pending, open, nodes, selected, address, rea
       cancelAnimationFrame(frame)
       revealing.current = false
     }
-  }, [address, selected])
+  }, [address, selected, picked])
 
   // Positions change only with the scene, so hovering does not move the view.
   useEffect(() => {
@@ -193,9 +210,9 @@ export function useView({ sceneKey, pending, open, nodes, selected, address, rea
   }, [sceneKey, width, height, turn, whole, held, towards, current, move])
 
   const fit = useCallback(() => {
-    wish.current = null
+    drop()
     if (width && height) move(whole(latest.current.nodes, { width, height }))
-  }, [width, height, whole, move])
+  }, [width, height, whole, move, drop])
 
   /** Keeps a box that the keyboard reaches on screen. */
   const show = useCallback(
@@ -210,10 +227,10 @@ export function useView({ sceneKey, pending, open, nodes, selected, address, rea
           ? reveal(from, { ...box.rect, height: AREA.head }, { width, height })
           : revealIn(from, box.rect, areaOf(latest.current.nodes, box), { width, height })
       if (view.x === from.x && view.y === from.y) return
-      wish.current = null
+      drop()
       move(view)
     },
-    [viewportStore, current, move],
+    [viewportStore, current, move, drop],
   )
 
   /** Shows a box that gets the focus back, by the least move, once the canvas has its new size. */
@@ -228,19 +245,19 @@ export function useView({ sceneKey, pending, open, nodes, selected, address, rea
           // Inside an open area it stays below the bar that may carry the area's name.
           const view = reveal(from, box.rect, { width, height }, areaOf(latest.current.nodes, box) && PINNED + 8)
           if (view.x === from.x && view.y === from.y) return
-          wish.current = null
+          drop()
           move(view)
         }),
       )
     },
-    [viewportStore, current, move],
+    [viewportStore, current, move, drop],
   )
 
   /** The reader moves the view: a running move has ended where the view is, not at its goal. */
   const takeOver = useCallback(() => {
     goal.current = null
-    wish.current = null
-  }, [])
+    drop()
+  }, [drop])
 
   return { ready, fit, show, showReturned, takeOver, ask }
 }
