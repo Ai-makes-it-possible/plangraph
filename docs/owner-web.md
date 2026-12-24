@@ -64,6 +64,8 @@ sign-out address with the page as `rd`, so that the next login comes back to it.
 A profile per login holds a shown name (at most 64 characters, empty for the login), the colours
 (`system`, `light`, `dark`) and, for a reader, the order of their projects; the owner's order stays the saved
 order. It is a chain of rows of trace `owner-profile` under the login, to `owner-log`, which no receiver reads.
+Whoever reads the keeper can read it: the owner and the owner's agents. No web login reads another's, and a
+profile takes no other field.
 
 `[readers]` names logins that read, each with its projects: `guest = ["demo"]`. A reader's login has only
 letters, digits and `._@-`, at most 64, does not start with a dot and is not the owner's or the test login's

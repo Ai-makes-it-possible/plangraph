@@ -2,8 +2,8 @@
 
 - plan_source. Keeper item `plangraph:WEB-LOGIN-AND-USER-PROFILES`; batch brief ui-14, part 2.
 - base commit. cfe252b6b449883fa748e2d63a37e3bb1f5846eb
-- card SHA-256. bed4ae81fef7931d7ac3e9d423188e43fc94aa4086c072f541a010e135792373
-- tree SHA-256. 7f80508ffcdab4d41e6387cb732a70e3c60cf4dcd0b7b09c6b55536aa6e34663
+- card SHA-256. b254158565d06c858156dc1e2f041777369d22ea86204d049863595a0fdcf789
+- tree SHA-256. 782a768a1d4de38076153b473c303bf7425e3d21753f13c62b8a5ee4832afb3c
 - evidence_after_deploy. On the live page: the signed-in name is shown, "Change user" ends at the sign-in
   of the login proxy and comes back to the page; a reader's browser gets only the files of their projects.
 
@@ -28,6 +28,11 @@ reader gets only the projects given to them.
   `owner-log`, as the project order: `name` (shown name, at most 64 characters, empty for the login),
   `colours` (`system`, `light`, `dark`), `order` (projects, for a reader only; the owner's order stays the
   saved order). No second store. The language of the item's text is not built: the page has one language.
+- E3 Who sees a profile (decided by the driver on the review of this batch): it stays in the keeper's messages.
+  The principals that read the keeper are the owner's own agents, which read the owner's answers there already;
+  a web reader never reaches the keeper, and the service gives each login its own profile only. A profile
+  therefore holds a shown name, colours and an order of projects and nothing else: a request with any other
+  field is refused. The page says beside the form who can read it.
 
 ## Call paths
 
@@ -38,6 +43,13 @@ reader gets only the projects given to them.
   takes no order), and their own profile. A profile that names a
   project not given is refused, and a project taken back leaves the order. The service gives a reader no
   content of an item: the owner's answers are not given, and the page words them as "Your answer".
+- E2 A write names in `Plangraph-Login` the login the page made it for; without it, or for another login than
+  `Remote-User`, the door refuses it. The sidecar and the login proxy pass the header.
+- E3 The profile is read before the look-ups of a take, and a state whose profile cannot be read is given without
+  it. A conflict names no project that is not given any more.
+- E1 A state for another login than the last one the tab named, also after a refusal or a reload, drops the
+  data files, the learned questions, the pages and the open forms of the former one before anything is shown.
+  Drafts stay stored under their own login and are shown to it only.
 - E1 The state names `sign_out`; the page adds its own address as `rd`, so that the login comes back.
 - E4 The colours of the profile are set on the page by switching its `prefers-color-scheme` rules.
 - E5 The publisher reads `[readers]` of the file that `PLANGRAPH_WEB_READERS` names (the same
@@ -49,31 +61,43 @@ reader gets only the projects given to them.
 ## Hand-over: the proxy of the published data (Server repository, not done here)
 
 The published files are served by the web container, outside the service. Until this step is in place a
-reader must not be let through to the page. The step, in the vhost of the page and its web container:
+reader must not be let through to the page. The step, in the login proxy and the web container of the page:
 
-1. The login proxy removes any `Remote-User` of the browser, sets it from the login check and passes it to
+1. The login proxy passes `POST /next/api/profile` to the sidecar, after the login check, with the other routes
+   of `deploy/keeper-proxy/README.md`, and passes the header `Plangraph-Login` on. It answers every route that it
+   does not list with 404, and "Save profile" then says that it is not switched on, to the owner and to readers.
+2. The login proxy removes any `Remote-User` of the browser, sets it from the login check and passes it to
    the web container too.
-2. The web container chooses by that name and denies everyone else. In nginx:
+3. The web container chooses by that name and denies everyone else. What a login may see and the folder of a
+   reader are two values, so that no login's name can stand for a role. Logins are compared exactly: a plain
+   string of a `map` ignores the case of letters, a `~` pattern does not (write a dot of a login as `\.`).
+   In nginx:
 
 ```nginx
-map $http_remote_user $plan_view {
-    default   "";        # nobody
-    "owner"   "all";     # owner_login
-    "guest"   "guest";   # one line per reader
+map $http_remote_user $plan_access {
+    default     "";         # nobody
+    "~^owner$"  "owner";    # owner_login
+    "~^guest$"  "reader";   # one line per reader
+}
+map $http_remote_user $plan_reader {
+    default     "";
+    "~^guest$"  "guest";    # one line per reader: the login is the folder
 }
 location ~ ^/(plan|groups|agents|pull-requests|kg-export)\.json$ {
     root /srv/plan/site/current;
     add_header Cache-Control "no-store" always;
-    if ($plan_view = "")    { return 403; }
-    if ($plan_view != "all") { rewrite ^ /readers/$plan_view$uri break; }
+    if ($plan_access = "")       { return 403; }
+    if ($plan_access = "reader") { rewrite ^ /readers/$plan_reader$uri break; }
 }
 location ^~ /readers/       { return 404; }
-location = /plan-cdn.html   { if ($plan_view != "all") { return 403; } root /srv/plan; }
+location = /plan-cdn.html   { if ($plan_access != "owner") { return 403; } root /srv/plan; }
 ```
 
 `/plan`, `/plan/` and the old start page (`PLANGRAPH_WEB_MAIN=old`) hold the whole plan and are denied in
-the same way to all but `all`. Live check: as a reader, `plan.json` holds only the given projects and
-`readers/<other>/plan.json` is not found; as a login without rights every data file is refused.
+the same way to all but the owner. Live check: as the owner and as a reader, saving the profile on the page
+(`POST /next/api/profile`) returns 200; as a reader, `plan.json` holds only the given projects and
+`readers/<other>/plan.json` is not found; as a login without rights, and as a reader's login with one letter in
+another case, every data file is refused.
 
 ## Reuse
 
@@ -86,7 +110,9 @@ and repeat rules of `ui/src/data/owner.ts`.
   rights, forged, doubled and joined `Remote-User`, what each gets and may write, the settings refused.
 - E5 tests in `live_page/web_readers.rs`: two projects, one reader; nothing of the other project in any file.
 - E1, E3, E4 `ui/tests/profile.spec.ts` and unit tests: name shown, sign-out link with the way back,
-  profile saved, colours applied, a reader's order.
+  profile saved, colours applied, a reader's order, and a tab that another login takes over.
+- E2 `profiles.rs` also evaluates the nginx example of the hand-over for each kind of login; `doors.rs` holds the
+  headers of the sidecar.
 
 ## Non-goals
 

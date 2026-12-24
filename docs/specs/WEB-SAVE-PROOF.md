@@ -2,8 +2,8 @@
 
 - plan_source. Batch brief ui-14, part 1. No keeper item holds it; its commits cite `plangraph:PG-ANSWER-UI`.
 - base commit. cfe252b6b449883fa748e2d63a37e3bb1f5846eb
-- card SHA-256. aa2a4428d31226292a5eebe3f1b33b2e3729642df3a58973233fe40aa792e43d
-- tree SHA-256. 5960f7850928733285e91d578653554260d146e068796d90d0a56fe649dda3b4
+- card SHA-256. ec01e4bb68593bcee0c924cfa80787b5393c62c7d2b4620f1a181d8b96154b3d
+- tree SHA-256. 897bfb4588001c722f7d3c4ef4915de1a615bc6e66c6fd28082b95ee657c688a
 - evidence_after_deploy. One answer of the test login on the test item, saved on the live page, printed by
   `plangraph owner answers --test` and absent from `plangraph owner answers`.
 

@@ -1,18 +1,21 @@
 path	disposition	required	row IDs	label
+capabilities.d/WEB-SAVE-PROOF.toml	write	yes	E4	new: the command of the test rows (2 lines)
 changelog.d/WEB-SAVE-PROOF.md	write	yes	E1	new (3 lines)
 deploy/keeper-proxy/README.md	write	yes	E5	changed (20 lines)
 deploy/systemd/owner-web.toml.example	write	yes	E3	changed (4 lines)
+docs-map.d/a188776b8d970bc0973719fa7b5f7a75427ac23c9fd45632ef1ff51d7635fd0d.map	write	yes	E1	new: maps the browser's part (1 line)
 docs/owner-web.md	write	yes	E1,E3	changed (40 lines)
 rust/plangraph-cli/src/owner_web/mod.rs	write	yes	E3,E4	changed: Config, `owner answers --test` (40 lines)
+rust/plangraph-cli/src/owner_web/requests.rs	write	yes	E3	changed: visibility of shared helpers (10 lines)
+rust/plangraph-cli/src/owner_web/rights.rs	write	yes	E3	changed: who asks
 rust/plangraph-cli/src/owner_web/serve.rs	write	yes	E3	changed: admit names who asks (30 lines)
 rust/plangraph-cli/src/owner_web/store.rs	write	yes	E4	changed: handle by who asks, test rows (30 lines)
-rust/plangraph-cli/src/owner_web/requests.rs	write	yes	E3	changed: visibility of shared helpers (10 lines)
 rust/plangraph-cli/src/owner_web/test_login.rs	write	yes	E3,E4	new: the test login's state and save (130 lines)
 rust/plangraph-cli/tests/owner_web.rs	write	yes	E1,E3	changed: two modules (4 lines)
-rust/plangraph-cli/tests/owner_web/probe.rs	write	yes	E3,E4	new (190 lines)
 rust/plangraph-cli/tests/owner_web/kept.rs	write	yes	E1,E2	new: the hand-run test (120 lines)
 rust/plangraph-cli/tests/owner_web/kept_parts.rs	write	yes	E1,E2	new: keeper, service, proxy of that test (300 lines)
-ui/tests/kept.spec.ts	write	yes	E1,E2	new: the browser's part (140 lines)
+rust/plangraph-cli/tests/owner_web/probe.rs	write	yes	E3,E4	new (190 lines)
 ui/playwright.config.ts	write	yes	E1	changed: the project of the hand-run test (15 lines)
+ui/tests/kept.spec.ts	write	yes	E1,E2	new: the browser's part (140 lines)
 deploy/keeper-proxy/nginx.conf	read	yes	E2	the test proxy follows it
 ui/src/data/owner.ts	read	yes	E2	the request and repeat rules under test
