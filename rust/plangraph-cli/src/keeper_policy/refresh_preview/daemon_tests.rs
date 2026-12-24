@@ -469,5 +469,5 @@ fn run_stand_in_keeper(py: &Python) -> i32 {
             &[("flush", &builtins.attr("True").unwrap())],
         )
         .unwrap();
-    super::run_daemon(py, &config, &ready).unwrap()
+    py.call_daemon(&config, &ready).unwrap()
 }

@@ -41,13 +41,20 @@ impl Python {
     ) -> Result<i32> {
         let store = self.module("plangraph.keeper.store")?.attr("Store")?;
         self.bind_spec_gate(&store, &config.attr("_data")?)?;
-        let ready = self.daemon_ready(settings)?;
+        self.call_daemon(config, &self.daemon_ready(settings)?)
+    }
+
+    /// Run the daemon until it stops, with the sender of a signal recorded ahead of its handlers.
+    pub(in super::super) fn call_daemon(
+        &self,
+        config: &Object<'_>,
+        ready: &Object<'_>,
+    ) -> Result<i32> {
         let daemon = self.module("plangraph.keeper.daemon")?;
-        // The sender of a signal is recorded ahead of the daemon's own handlers.
         self.record_senders_after(&daemon, "_install_signals")?;
         daemon
             .attr("run")?
-            .call(&[config], &[("ready", &ready)])?
+            .call(&[config], &[("ready", ready)])?
             .decode_json()
     }
 
