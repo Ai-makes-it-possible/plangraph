@@ -1,0 +1,52 @@
+{
+ "project": "plangraph",
+ "prerequisites": [
+  {
+   "kind": "held_at_dispatch",
+   "value": false
+  }
+ ],
+ "cards": {
+  "CI-JOB-WAITS-WITHOUT-RUNNER-ALARM": {
+   "outcome": "A CI job that no runner can take raises a finding within two hours.",
+   "read_set": [
+    "rust/plangraph-cli/src/runner/queue.rs",
+    "rust/plangraph-cli/src/ci_watch/github.rs",
+    "rust/plangraph-cli/src/oversight/inbox.rs",
+    ".github/workflows/tests.yml"
+   ],
+   "write_set": [
+    "rust/plangraph-cli/src/runner/waiting.rs",
+    "docs-map.d/0438fdf3345c77ae4bf305ef1d43cd39155c6447af8a18cb53965e9c7f46b1f9.map",
+    "rust/plangraph-cli/src/runner/waiting_tests.rs",
+    "docs-map.d/6c4e8bb2f9d3fcac42202fd588597c593a0120436dfe471bfb41eea6c29f59c0.map",
+    "rust/plangraph-cli/src/runner/mod.rs",
+    "rust/plangraph-cli/src/site/config.rs",
+    "rust/plangraph-cli/src/oversight/checks/ci_waiting.rs",
+    "docs-map.d/0d3a32ae755b20fba95652e6aedcdcc2203b1373afbef90b0e2545f0615e0902.map",
+    "rust/plangraph-cli/src/oversight/checks/ci_waiting_tests.rs",
+    "docs-map.d/b90821f23d9be28bdd5c64b0e8ec42e467dc2338ba9bbf1b92d466babd29a3fb.map",
+    "rust/plangraph-cli/src/oversight/checks/mod.rs",
+    "rust/plangraph-cli/src/oversight/checks.toml",
+    "docs/site-config.md",
+    "examples/site.toml.example",
+    "docs/operations/ci-runner.md",
+    "changelog.d/CI-JOB-WAITS-WITHOUT-RUNNER-ALARM.md"
+   ],
+   "exports": [],
+   "forbid_paths": [
+    "capabilities.toml"
+   ],
+   "smoke_checks": [
+    "git diff --check"
+   ],
+   "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- waiting_tests",
+   "heldout_check": null,
+   "window_class": "256k",
+   "risk_tags": [
+    "live-step"
+   ],
+   "estimate_tokens": 130000
+  }
+ }
+}

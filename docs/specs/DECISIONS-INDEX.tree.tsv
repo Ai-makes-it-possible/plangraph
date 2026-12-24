@@ -1,0 +1,13 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/decisions_index.rs	write	yes	E1 X1 X2 X3 X4 X5	S1: build, write, check, review (new)
+docs-map.d/82d7792b71468cb7d14c12a31f38fb0de3119ec793f30373cc2f13f94f215ccd.map	write	yes	E1 X1 X2 X3 X4 X5	docs map of decisions_index.rs (new)
+rust/plangraph-cli/src/decisions_index_tests.rs	write	yes	X1 X2 X3 X4 X5	S1: tests (new)
+docs-map.d/4c3e863fb1d9096a8c1f22748db7ff0833119ad604d4bffb952b569825270e8f.map	write	yes	X1 X2 X3 X4 X5	docs map of decisions_index_tests.rs (new)
+rust/plangraph-cli/src/lib.rs	write	yes	E1	S2: declare the module (changed)
+rust/plangraph-cli/src/main.rs	write	yes	E1	S2: dispatch (changed)
+docs/decisions-index.md	write	yes	E1	S3: form and rules (new)
+changelog.d/DECISIONS-INDEX.md	write	yes	E1	S3: changelog fragment (new)
+rust/plangraph-cli/src/operator_turns.rs	read	yes	E1	turns reader
+docs/operator-turns-v1.md	read	yes	E1	citation rules
+rust/plangraph-cli/src/land/finish_row.rs	read	yes	E1	log path
+rust/pg-policy/tests/seat_operator_order.rs	read	yes	E1	index consumer

@@ -1,0 +1,21 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/runner/waiting.rs	write	yes	E1	S1: collect, verb (new)
+docs-map.d/0438fdf3345c77ae4bf305ef1d43cd39155c6447af8a18cb53965e9c7f46b1f9.map	write	yes	E1	docs map of waiting.rs (new)
+rust/plangraph-cli/src/runner/waiting_tests.rs	write	yes	X1 X2 X3 X4	S1: tests (new)
+docs-map.d/6c4e8bb2f9d3fcac42202fd588597c593a0120436dfe471bfb41eea6c29f59c0.map	write	yes	X1 X2 X3 X4	docs map of waiting_tests.rs (new)
+rust/plangraph-cli/src/runner/mod.rs	write	yes	E1	S1: run_inner, usage (changed)
+rust/plangraph-cli/src/site/config.rs	write	yes	E1	S1: SiteConfig table (changed)
+rust/plangraph-cli/src/oversight/checks/ci_waiting.rs	write	yes	E2	S1: evaluate (new)
+docs-map.d/0d3a32ae755b20fba95652e6aedcdcc2203b1373afbef90b0e2545f0615e0902.map	write	yes	E2	docs map of ci_waiting.rs (new)
+rust/plangraph-cli/src/oversight/checks/ci_waiting_tests.rs	write	yes	X5	S1: tests (new)
+docs-map.d/b90821f23d9be28bdd5c64b0e8ec42e467dc2338ba9bbf1b92d466babd29a3fb.map	write	yes	X5	docs map of ci_waiting_tests.rs (new)
+rust/plangraph-cli/src/oversight/checks/mod.rs	write	yes	E2	S1: registration (changed)
+rust/plangraph-cli/src/oversight/checks.toml	write	yes	E2	S1: check row (changed)
+docs/site-config.md	write	yes	E1	S1: table (changed)
+examples/site.toml.example	write	yes	E1	S1: table with placeholder owner (changed)
+docs/operations/ci-runner.md	write	yes	E1 E2	S1: command and check (new)
+changelog.d/CI-JOB-WAITS-WITHOUT-RUNNER-ALARM.md	write	yes	E1	S1: fragment (new)
+rust/plangraph-cli/src/runner/queue.rs	read	yes	E1	repository_slug, labels
+rust/plangraph-cli/src/ci_watch/github.rs	read	yes	E1	command, listings
+rust/plangraph-cli/src/oversight/inbox.rs	read	yes	E2	one finding per key
+.github/workflows/tests.yml	read	yes	E1	switched runs-on forms

@@ -1,0 +1,43 @@
+{
+ "project": "plangraph",
+ "prerequisites": [
+  {
+   "kind": "held_at_dispatch",
+   "value": false
+  }
+ ],
+ "cards": {
+  "MANAGED-HOOKS-SURVIVE-REMOVED-SOURCE-WORKTREE": {
+   "outcome": "Managed hooks of a worktree do not depend on another worktree.",
+   "read_set": [
+    "rust/worker-core/src/writer_hooks.rs",
+    "rust/worker-core/src/writer_publish.rs"
+   ],
+   "write_set": [
+    "rust/pg-hook/src/managed_git_hooks.rs",
+    "rust/pg-hook/src/commit_msg.rs",
+    "rust/pg-hook/tests/git_install.rs",
+    "rust/worker-core/src/worktree.rs",
+    "rust/worker-core/src/writer_hooks_tests.rs",
+    "rust/pg-spawnd/src/step_runner_shell.rs",
+    "rust/pg-spawnd/src/step_runner_shell_tests.rs",
+    "docs-map.d/b79253d2920514e9d86c03178b20843cb224078f4d90de7b1e4e464c0df69ea7.map",
+    "docs/operations/spawner-writer-launch.md",
+    "docs/rust-hooks.md",
+    "changelog.d/MANAGED-HOOKS-SURVIVE-REMOVED-SOURCE-WORKTREE.md"
+   ],
+   "exports": [],
+   "forbid_paths": [
+    "capabilities.toml"
+   ],
+   "smoke_checks": [
+    "git diff --check"
+   ],
+   "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-hook --test git_install",
+   "heldout_check": null,
+   "window_class": "256k",
+   "risk_tags": [],
+   "estimate_tokens": 150000
+  }
+ }
+}

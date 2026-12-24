@@ -1,0 +1,73 @@
+{
+ "project": "plangraph",
+ "prerequisites": [
+  {
+   "kind": "held_at_dispatch",
+   "value": false
+  }
+ ],
+ "cards": {
+  "LANDING-PROGRAM-QUEUES-VOTED-GREEN-HEADS": {
+   "outcome": "A minute timer on the keeper host queues every pull request with a plan item, a passing outside vote on its head and green CI, and refuses every other one with a named reason; shadow first.",
+   "read_set": [
+    "rust/plangraph-cli/src/land/main_state.rs",
+    "rust/plangraph-cli/src/land/main_gh.rs",
+    "rust/plangraph-cli/src/review_gate.rs",
+    "rust/plangraph-cli/src/review_part_report.rs",
+    "rust/worker-core/src/review_text.rs",
+    "rust/worker-core/src/writer_families.rs",
+    "rust/worker-core/src/ci_docs_only.rs",
+    "rust/plangraph-cli/src/oversight/checks/run_failures.rs",
+    "tools/ci_commit_gate.py",
+    "deploy/systemd/plangraph-pull-requests.service",
+    "capabilities.d/README.md"
+   ],
+   "write_set": [
+    "rust/plangraph-cli/src/land_queue.rs",
+    "docs-map.d/45ff7fcfd527a23fa69ddf5615c3892132280c97c955a61e83477cffed84b72a.map",
+    "rust/plangraph-cli/src/land_queue/judge.rs",
+    "docs-map.d/bd24093bed19cff5a342c7da3a226ba1e38a353ce2e500f3fcf14f8f7b2bd745.map",
+    "rust/plangraph-cli/src/land_queue/tests.rs",
+    "docs-map.d/18b6eaa49c805848a59a9b137aa8b59ef04d65d7b8938a22025c446b6030801e.map",
+    "rust/plangraph-cli/src/oversight/checks/land_queue.rs",
+    "docs-map.d/b26c24f09b7e3ad326e213b0933c2d31f5d138c702bc176eefa54d0d29d0c02b.map",
+    "rust/plangraph-cli/src/oversight/checks/land_queue_tests.rs",
+    "docs-map.d/84d20b432587d825b438ad21f9a5954aa56c56096a49ea12056f505efca36e8f.map",
+    "rust/plangraph-cli/src/oversight/checks/mod.rs",
+    "rust/plangraph-cli/src/oversight/checks.toml",
+    "rust/plangraph-cli/src/oversight/checks/ready.rs",
+    "rust/plangraph-cli/src/oversight/checks/ready_gate.rs",
+    "rust/plangraph-cli/src/oversight/mod.rs",
+    "rust/plangraph-cli/src/main.rs",
+    "rust/plangraph-cli/src/lib.rs",
+    "rust/plangraph-cli/src/pull_requests.rs",
+    "rust/plangraph-cli/src/pull_requests_github.rs",
+    "rust/plangraph-cli/src/pull_requests_reviews.rs",
+    "rust/plangraph-cli/src/ci_select/mod.rs",
+    "rust/plangraph-cli/src/ci_select/test_loss.rs",
+    "rust/worker-core/src/gate_path_tables.rs",
+    "skills/review/SKILL.md",
+    "deploy/systemd/plangraph-land-queue.service",
+    "deploy/systemd/plangraph-land-queue.timer",
+    "deploy/manifest.toml",
+    "docs/land-queue.md",
+    "capabilities.d/LANDING-PROGRAM-QUEUES-VOTED-GREEN-HEADS.toml",
+    "changelog.d/LANDING-PROGRAM-QUEUES-VOTED-GREEN-HEADS.md"
+   ],
+   "exports": [],
+   "forbid_paths": [
+    "capabilities.toml"
+   ],
+   "smoke_checks": [
+    "git diff --check"
+   ],
+   "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- land_queue oversight:: && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib gate_path",
+   "heldout_check": null,
+   "window_class": "256k",
+   "risk_tags": [
+    "live-step"
+   ],
+   "estimate_tokens": 200000
+  }
+ }
+}

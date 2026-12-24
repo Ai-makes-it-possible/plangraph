@@ -1,0 +1,55 @@
+{
+ "project": "plangraph",
+ "prerequisites": [
+  {
+   "kind": "held_at_dispatch",
+   "value": false
+  }
+ ],
+ "cards": {
+  "FLEET-REGISTRY-ONE-SOURCE-GENERATED-AT-INSTALL": {
+   "outcome": "hosts.json on every computer is generated from one registry file and a hand edit is reported.",
+   "read_set": [
+    "rust/worker-core/src/hosts.rs",
+    "rust/plangraph-cli/src/host_sync_release/rollout_restore.rs",
+    "docs/schemas/examples/hosts.example.json"
+   ],
+   "write_set": [
+    "rust/worker-core/src/host_registry_source.rs",
+    "docs-map.d/3a8957f136388864d5ee99f46b612303d65aebc3e87357b267b8fb8d3549bb75.map",
+    "rust/worker-core/src/host_registry_source_tests.rs",
+    "docs-map.d/5a486257bfea3072403aeda7c4388e7814e600ac6ed33278fd4dd755fa34f3ae.map",
+    "rust/worker-core/src/lib.rs",
+    "rust/worker-core/src/host_projection.rs",
+    "rust/worker-core/src/host_projection_tests.rs",
+    "rust/worker-core/src/host_projection_cli.rs",
+    "rust/plangraph-cli/src/site/config.rs",
+    "rust/plangraph-cli/src/host_sync_release/projections.rs",
+    "rust/plangraph-cli/src/host_sync_release/projections_tests.rs",
+    "docs-map.d/5379755a30bea529ee424d1d84b4aca7d8dfecf0f28ee283016b42c786471f06.map",
+    "rust/plangraph-cli/src/host_sync_release/rollout_cli.rs",
+    "rust/plangraph-cli/tests/host_registry_source.rs",
+    "docs-map.d/bf4f0c68d33d8d279ac04ba33d13ecaa8f2588a0de0c4ff27c3ee5dbec2b47e5.map",
+    "docs/site-config.md",
+    "examples/site.toml.example",
+    "skills/host-setup/SKILL.md",
+    "skills/host-setup/references/register.md",
+    "changelog.d/FLEET-REGISTRY-ONE-SOURCE-GENERATED-AT-INSTALL.md"
+   ],
+   "exports": [],
+   "forbid_paths": [
+    "capabilities.toml"
+   ],
+   "smoke_checks": [
+    "git diff --check"
+   ],
+   "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib -- host_registry_source host_projection && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- host_sync::release::projections && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_registry_source",
+   "heldout_check": null,
+   "window_class": "256k",
+   "risk_tags": [
+    "live-step"
+   ],
+   "estimate_tokens": 150000
+  }
+ }
+}

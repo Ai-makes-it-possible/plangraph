@@ -1,0 +1,44 @@
+{
+ "project": "plangraph",
+ "prerequisites": [
+  {
+   "kind": "held_at_dispatch",
+   "value": false
+  }
+ ],
+ "cards": {
+  "LANE-GUARD-REMOTE-BRANCH-LANES": {
+   "outcome": "A writer launch is refused while an unmerged remote branch carries its key slug.",
+   "read_set": [
+    "rust/pg-spawnd/src/native_writer_host.rs",
+    "rust/pg-spawnd/src/lane_guard_tests.rs"
+   ],
+   "write_set": [
+    "rust/pg-spawnd/src/lane_guard.rs",
+    "rust/pg-spawnd/src/lane_launch.rs",
+    "rust/pg-spawnd/src/lane_keeper.rs",
+    "rust/pg-spawnd/src/lane_admit.rs",
+    "rust/pg-spawnd/src/session/external_run.rs",
+    "rust/pg-spawnd/src/session/lane_tests.rs",
+    "rust/pg-spawnd/src/lane_guard_branch_tests.rs",
+    "docs-map.d/368ce7948d4338df01c562340de658934ef1ade6ecd2498d597f12cc3ca1f728.map",
+    "rust/pg-spawnd/src/lane_admit_tests.rs",
+    "changelog.d/LANE-GUARD-REMOTE-BRANCH-LANES.md"
+   ],
+   "exports": [],
+   "forbid_paths": [
+    "capabilities.toml"
+   ],
+   "smoke_checks": [
+    "git diff --check"
+   ],
+   "check_cmd": "cargo test --offline --locked --manifest-path rust/Cargo.toml -p pg-spawnd --lib -- lane_guard",
+   "heldout_check": null,
+   "window_class": "256k",
+   "risk_tags": [
+    "live-step"
+   ],
+   "estimate_tokens": 80000
+  }
+ }
+}
