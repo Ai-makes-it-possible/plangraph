@@ -27,7 +27,6 @@
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache/views.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment/read.rs",
         "rust/plangraph-cli/tests/keeper_snapshot_cache/protocol.rs",
-        "tests/test_snapshot_filter.py",
         "docs/KEEPER.md",
         "docs/keeper-operations.md",
         "docs/keeper-snapshot-staleness.md",

@@ -34,6 +34,8 @@ One entry per refused row, in request order: `<key> <error>: <msg>` from the kee
 
 The error text is `claim-batch refused: <entry>; <entry>`. The replay is `batch claim previously refused: <entry>; <entry>`, without the colon part for an old record with no reasons.
 
+A release that cannot be confirmed does not lose the list: the error is `claim-batch refused: <entry>; <entry>; claim release could not be confirmed`, and as today no claim file is saved, so the same request key is retried.
+
 ## Call paths
 
 - E1. `step_runner.rs::attempt_step` (State::Claim) -> `native_batch_steps_actions.rs::claim` -> `native_batch_services.rs::Services::claim` -> `claim_new`.
@@ -44,7 +46,7 @@ The error text is `claim-batch refused: <entry>; <entry>`. The replay is `batch 
 
 ## Tests
 
-- X1. E1, changed. cargo target pg-spawnd::native_batch_services::tests::a_refused_batch_claim_lists_each_key_with_its_reason. Asserts B1's list: a fake keeper grants one key, refuses one with `stale` and a message, and grants one on another base; the error holds both refused keys with their reasons and not the granted one. Fails on the base.
+- X1. E1, changed. cargo target pg-spawnd::native_batch_services::tests::a_refused_batch_claim_lists_each_key_with_its_reason. Asserts B1's list: a fake keeper grants one key, refuses one with `stale` and a message, and grants one on another base; the error holds both refused keys with their reasons and not the granted one; with a `release` that fails and a `show` that still holds the grant, the error holds the same two entries and the release failure. Fails on the base.
 - X2. E1, changed. cargo target pg-spawnd::native_batch_services::tests::a_replayed_refusal_repeats_the_list_and_reads_an_old_record. Asserts B2's replay: the second `claim` repeats the list, and a claim file `{"status":"refused"}` answers `batch claim previously refused`. Fails on the base.
 
 The test target path follows how the module is mounted (`native_writer_host.rs`); use the path `cargo test -p pg-spawnd -- --list` shows.

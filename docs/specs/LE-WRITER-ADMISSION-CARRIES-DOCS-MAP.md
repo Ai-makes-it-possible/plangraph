@@ -12,18 +12,19 @@
 
 ## Objective
 
-A write set that lacks a document the docs-map gate will ask for is refused before a writer gets it.
+`plangraph spec render KEY --strict` names each document that the docs-map gate will ask for and the write set lacks, so the specification writer adds it before dispatch.
 
 ## Decision sources
 
 - Built already, the "before marking the head ready" half: the commit hook refuses a missing mapped document (`rust/pg-hook/src/writer_commit.rs`, `changelog_docs::check`; test `rust/pg-hook/tests/git_install.rs::commit_refuses_missing_staged_docs_mapping`), and the head gate runs the same checker before a head is ready (`rust/pg-spawnd/src/head_gate.rs`, `check_changelog_docs.py` row). The stale-map regression of the item is covered there.
 - Missing: nothing compares a specification's `write_set` with the rules.
-- Decided: the admission point is `plangraph spec render KEY --strict`, the check every specification writer runs. The default render, the keeper and the feeder stay unchanged.
+- Decided: this item is a render diagnostic, not a launch gate. It acts in `plangraph spec render KEY --strict`, the check every specification writer runs. The automated keeper claim path reads the packet and parses the card without calling the render, so a writer can still start with a document missing; refusing it there is a separate item. The default render, the keeper and the feeder stay unchanged.
+- Decided: a module-list edit owes no document (D-7594, `writer_docs_map.rs::only_edits_module_list`), and a path alone cannot show it. A specification states the intent in an optional header line `- module_list_only. <paths>`; each listed `.rs` path that exists at the base commit is left out of the first rule below. The gate still judges the real diff. It is a header line and not a card field, because the keeper refuses unknown card fields.
 - Decided: there is no exception line. The gate has no docs-map exception, so an admitted exception would only fail later. The "canonical exception" of the item text is not built.
 
 ## State and ownership
 
-New `pg_worker_core::writer_docs_map::write_set_obligations(root, revision, paths) -> Result<Vec<String>, String>` in `writer_docs_map.rs`, reading the committed rules at `revision` with the existing `read` and `glob_to_regex`:
+New `pg_worker_core::writer_docs_map::write_set_obligations(root, revision, paths, module_list_only) -> Result<Vec<String>, String>` in `writer_docs_map.rs`, reading the committed rules at `revision` with the existing `read` and `glob_to_regex`:
 
 - For each path and each rule that matches it, one of the rule's documents must be in `paths`. A per-area document counts for its shared reference as the gate counts it (`DOC_AREAS`). Missing: `<path> needs one of <docs> in write_set`.
 - A path with no rule that is absent from the tree at `revision` and is a source by `writer_docs_coverage::source` (make it `pub(crate)`, mode `100644`) must come with `docs-map.d/<sha>.map` (`fragment_path(path)`) in `paths`. Missing: `<path> is new and unmapped: add <fragment> to write_set`.
@@ -31,7 +32,7 @@ New `pg_worker_core::writer_docs_map::write_set_obligations(root, revision, path
 
 ## Call paths
 
-- E1. `spec/mod.rs` `render` -> `spec/render.rs::render`. With `--strict`, after `packet::validate`, the new `spec/docs_obligations.rs` reads `cards.<id>.write_set` from the card and calls the function above with the spec's `base commit` in the current checkout. Any line refuses the render: `docs-map: <line>; <line>`. A base commit that the checkout cannot resolve refuses with `docs-map: base commit <sha> is not in this checkout`.
+- E1. `spec/mod.rs` `render` -> `spec/render.rs::render`. With `--strict`, after `packet::validate`, the new `spec/docs_obligations.rs` reads `cards.<id>.write_set` from the card and calls the function above with the spec's `base commit` and its `module_list_only` line in the current checkout. Any line refuses the render: `docs-map: <line>; <line>`. A base commit that the checkout cannot resolve refuses with `docs-map: base commit <sha> is not in this checkout`.
 
 ## Reuse
 
@@ -41,7 +42,7 @@ The rule reader, the glob and the fragment naming of the gate. No second matcher
 
 Both tests build their repository with the helper of `rust/plangraph-cli/tests/spec_tools/prerequisites.rs` (`repo`, `scaffold`), add one `docs-map.d` rule in the base commit and edit the card.
 
-- X1. E1, changed. cargo target spec_tools::strict_render_requires_the_mapped_document_in_the_write_set. Asserts B1's refusal: a write set with `src/a.rs`, mapped to `docs/a.md`, without that document fails and names both; with it the render passes; without `--strict` it passes as before. Fails on the base.
+- X1. E1, changed. cargo target spec_tools::strict_render_requires_the_mapped_document_in_the_write_set. Asserts B1's refusal: a write set with `src/a.rs`, mapped to `docs/a.md`, without that document fails and names both; with it the render passes; without `--strict` it passes as before; with `src/a.rs` named in `module_list_only` the strict render passes without the document. Fails on the base.
 - X2. E1, changed. cargo target spec_tools::strict_render_requires_a_map_fragment_for_a_new_source. Asserts B2's refusal: a new `rust/x/src/new.rs` without a rule fails and names the fragment file; adding the fragment path to the write set passes. Fails on the base.
 
 ## Non-goals

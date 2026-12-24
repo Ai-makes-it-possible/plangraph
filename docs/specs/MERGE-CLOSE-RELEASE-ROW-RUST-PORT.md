@@ -3,7 +3,7 @@
 - plan_source. keeper item plangraph:MERGE-CLOSE-RELEASE-ROW-RUST-PORT (owner valve D-7358). Source digest SHA-256 5365391b9d01cd419cb33e4c4b57bfdd43894826e05071c95018468cbfd4c139 (of the item block in the writer brief).
 - base commit. 449f75c430c5e0fab1cdc0fe165feb2d920c79de
 - card SHA-256. 38f679a1881dbebfc35c5e4e979324758fd32f96b830bcf6bba89e58cf7b07ca
-- tree SHA-256. bde85ec685b7b12d3ca6c9ce41bef29cdc96a1064f76ded88890e4027dc2f64d
+- tree SHA-256. eeb056f9abaa6bac0cd0473b5182dbd38978f32696cd5215dc8792853ccb222c
 - evidence_after_deploy. None; the CI of the pull request is the evidence. No deploy: only tests and docs change.
 
 ## Dispatch prerequisites
@@ -44,11 +44,12 @@ The fixture, roster, git history and evidence helper of `deploy_scope.rs`. The s
 
 ## Tests
 
-X1 and X2 live in `rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon/named_tests/deploy_scope.rs`. Each gives `_landing_floor` an epoch and dates its rows with `at`. A port passes on the base; it is new in Rust.
+X1, X2 and X4 live in `rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon/named_tests/deploy_scope.rs`. X1 and X2 each give `_landing_floor` an epoch and dates its rows with `at`. A port passes on the base; it is new in Rust.
 
 - X1. E1, changed. cargo target plangraph-cli::keeper_policy::refresh_preview::daemon::named_tests::deploy_scope::named_hosts_clear_the_gate_only_with_rows_dated_after_the_landing. Asserts B1's pairs: two named hosts, a service and its timer; rows dated before the floor prove nothing; rows after it on one host leave exactly the other host's two pairs; rows on both leave none.
 - X2. E1, changed. cargo target plangraph-cli::keeper_policy::refresh_preview::daemon::named_tests::deploy_scope::manifest_train_scope_clears_the_real_deploy_gate. Asserts B2's pairs: the pairs name only the hosts of the parts that ship them; the same rows leave all of them when dated before the floor and none when dated after it.
 - X3. E2, changed. cargo target plangraph-cli::keeper_policy::refresh_preview::scope::tests::scoped_preview_pages_only_current_eligible_keys_and_reuses_prefetch. Asserts B3's row: a second item without a live clause and with no deploy targets closes on the offered receipt with exactly one verified deploy row equal to it. Before #1678 no row was written.
+- X4. E1, changed. cargo target plangraph-cli::keeper_policy::refresh_preview::daemon::named_tests::deploy_scope::a_close_waits_for_every_named_host. Asserts B5's closes, the assertions of the deleted Python tests: over a Store with mocked scans and the real `_deploy_pending`, stubbed as in `scope/tests/release.rs::LEGACY_FROZEN_CLOSE` and built with PyO3 objects as in `scope/tests/delivery/trailers/manual.rs`, with one host missing `close_merged` returns exactly that host's two pairs as `missing`, the automatic pass lists them and the item stays open; with rows on both hosts each path closes it.
 
 ## Non-goals
 
@@ -62,5 +63,6 @@ No change of the gate, of the receipt proof, of any `.py` file under `src/`, or 
 | B2 | E1 | Part hosts decide the pairs, with rows after the landing. | X2 |
 | B3 | E2 | A close that rests on release receipts records its release row. | X3 |
 | B4 | E1 | The three Python tests and the clock line are gone and no Python line is added. | judged: a diff fact / `git diff --numstat origin/main -- '*.py'` / every line shows 0 added |
+| B5 | E1 | The manual and the automatic close keep the item open while a named host is missing and close it afterwards. | X4 |
 
 `docs/keeper-delivery-evidence.md` says in one sentence that a close on release receipts records its deploy row. The card's `check_cmd` passes.

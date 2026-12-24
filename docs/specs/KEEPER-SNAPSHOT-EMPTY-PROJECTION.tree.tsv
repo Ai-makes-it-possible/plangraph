@@ -3,7 +3,6 @@ rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache.rs	wr
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache/views.rs	write	yes	E1 E2	S1: blank fields and native validate (changed)
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment/read.rs	write	yes	E2	S1: empty list is a projection (changed)
 rust/plangraph-cli/tests/keeper_snapshot_cache/protocol.rs	write	yes	E1 E2 X1 X2	S1: cases (changed)
-tests/test_snapshot_filter.py	write	yes	E2	S1: delete one test
 docs/KEEPER.md	write	yes	E1	S1: line 3 in place (changed)
 docs/keeper-operations.md	write	yes	E1	S1: rule (changed)
 docs/keeper-snapshot-staleness.md	write	yes	E1	S1: note (changed)

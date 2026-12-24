@@ -2,8 +2,8 @@
 
 - plan_source. keeper item plangraph:KEEPER-SNAPSHOT-EMPTY-PROJECTION (review of KEEPER-SNAP-S1-FILTERS, PR 529). Source digest SHA-256 006a2d9d45123523acc5243bdd219d0f452e76a169b620e756bf41579c306d36 (of the item block in the writer brief).
 - base commit. 449f75c430c5e0fab1cdc0fe165feb2d920c79de
-- card SHA-256. e6de8cb48c0d27eba5c7a9759c7e5530efa5638653802712abe663151f067bb6
-- tree SHA-256. c5051e23729e066984dc43b7900e642d91569d5437bdead00ecdcbf7d697b2d0
+- card SHA-256. d8f3ee640831b1823d179c4b9212bd220ec685d9e61ddb6742cf690554c3e5d1
+- tree SHA-256. 95a36a7526aa7a8729635d5b861ad68eaf999c9d358ba14e92fb5f2deb5b9065
 - evidence_after_deploy. After host sync and a Keeper restart, `GET /v1/snapshot?fields=&blocks=items` answers items that hold only `key`.
 
 ## Dispatch prerequisites
@@ -42,7 +42,7 @@ Both cases are in `rust/plangraph-cli/tests/keeper_snapshot_cache/protocol.rs`, 
 - X1. E1, changed. cargo target keeper_storage_schema::keeper_snapshot_cache::protocol::keeper_snapshot_cache_serves_an_explicit_empty_projection. Asserts B1's reply: `snapshot?fields=` and `snapshot?open=1&fields=` hold items with exactly `key`, `filter.fields == []` and `returned == total`; `fields=&fields=title` selects `title`; `fields=&fmt=text` is refused as `fmt`; `snapshot?open=&closed=&since=&blocks=&fmt=` equals the full bytes. Fails on the base.
 - X2. E2, changed. cargo target keeper_storage_schema::keeper_snapshot_cache::protocol::keeper_snapshot_cache_keeps_the_store_call_and_http_equal_for_an_empty_projection. Asserts B2's equality: `f.uncached("snapshot", {"fields": ""})` equals the HTTP body of `snapshot?fields=`, with no added deployment field; with `""` for `open`, `closed`, `since` and `blocks` it equals the full snapshot. Fails on the base.
 
-`tests/test_snapshot_filter.py::test_blank_omitted` pins the old rule: delete the whole function; X1 and X2 carry its other four parameters. The `PARAMS` name stays in the import line, since editing that line would add a Python line.
+`tests/test_snapshot_filter.py::test_blank_omitted` stays: it pins the store without the daemon, which keeps the old behaviour. No Python file changes.
 
 ## Non-goals
 

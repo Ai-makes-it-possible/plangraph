@@ -17,13 +17,13 @@ A batch writer brief whose run values order what a skill rule forbids is refused
 ## Decision sources
 
 - Built already, keep it: items render before the run block and the run block holds at most 150 words (`rust/pg-spawnd/src/batch_writer_brief.rs::render_input`, `render_run`, `RUN_WORD_LIMIT`; test `batch_writer_brief_tests.rs::run_values_count_prose_and_refuse_over_budget`); empty headings and cut text are refused (`item_content_problem`; test `a_cut_or_empty_item_section_refuses_the_item_by_key`).
-- Decided: the fix-round half (findings grouped by file, one class line per finding) is carried by `LE-FIX-ROUND-CLOSES-ONE-INSTANCE-SEAT-FINDS-THE-SIBLING`, which changes the same text. It is not part of this item.
+- Decided: the fix-round half (findings grouped by file, one class line per finding) is not part of this item.
 - Decided: the incidents of 2026-12-13 about the driver's trailer gate, the repeated follow-up and the two Python freeze gates are not in the item's done line and are not part of this specification. Only the named-head merge incident is.
 - Decided: item text is never checked for contradictions, because a decision in the specification governs the run.
 
 ## State and ownership
 
-New in `batch_writer_brief.rs`: a table `RUN_CONTRADICTIONS: [(&str, &str)]` of (rule id, lower-case phrase), and a check over the run values `name`, `writer_family`, `status_file`, `review_cmd`, every trailer and the lane override:
+New in `batch_writer_brief.rs`: a table `RUN_CONTRADICTIONS: [(&str, &str)]` of (rule id, lower-case phrase), and one function `check_contradictions(run, lane_override)` over the run values `name`, `writer_family`, `status_file`, `review_cmd`, every trailer and the lane override:
 
 | Rule id | Phrase |
 | --- | --- |
@@ -33,13 +33,13 @@ New in `batch_writer_brief.rs`: a table `RUN_CONTRADICTIONS: [(&str, &str)]` of 
 | no-bypass | `--no-verify` |
 | no-full-suite | `full test suite` |
 
-A hit refuses with `batch writer Run values contradict the skill rule <id>`, so admission (`typed_keys`) refuses the same input.
+A hit refuses with `batch writer Run values contradict the skill rule <id>`. Both `render_input` and `typed_keys` call the function: `typed_keys` is the admission path (`lane_guard::launch_keys`, `head_gate.rs`) and never reaches `render_run`.
 
 `skills/batch-writer/SKILL.md`, under the Run values paragraph, gets: "A decision written in an item specification or a fix-round file governs the run where it differs from this skill. Merging or cherry-picking a head that such a text names by its full SHA is such a decision. Merging main into your branch is not."
 
 ## Call paths
 
-- E1. `native_writer_commands.rs` and the fleet launcher -> `batch_writer_brief::render_in` / `render_input` -> `render_run`. `typed_keys` uses the same path.
+- E1. `native_writer_commands.rs` and the fleet launcher -> `batch_writer_brief::render_in` / `render_input` -> `check_contradictions`. Admission: `lane_guard::launch_keys` -> `typed_keys` -> `check_contradictions`.
 
 ## Reuse
 
@@ -47,7 +47,7 @@ A hit refuses with `batch writer Run values contradict the skill rule <id>`, so 
 
 ## Tests
 
-- X1. E1, changed. cargo target pg-spawnd::batch_writer_brief::tests::run_values_that_order_a_forbidden_step_are_refused. Asserts B1's refusal: each phrase of the table placed in `review_cmd` or a trailer refuses with its rule id, and `typed_keys` returns the same error. Fails on the base.
+- X1. E1, changed. cargo target pg-spawnd::batch_writer_brief::tests::run_values_that_order_a_forbidden_step_are_refused. Asserts B1's refusal: each phrase of the table placed in `review_cmd` or a trailer refuses with its rule id, and `lane_guard::launch_keys`, the admission boundary, returns the same error. Fails on the base.
 - X2. E1, changed. cargo target pg-spawnd::batch_writer_brief::tests::the_skill_lets_the_item_text_decide. Asserts B2's precedence: the batch-writer skill text holds the three sentences, and an item brief that orders `git merge` of a named head still renders. Fails on the base.
 - X3. E1, preserved. cargo target pg-spawnd::batch_writer_brief::tests::a_feeder_batch_renders_as_a_batch_for_the_batch_writer_skill. Asserts B3's unchanged brief.
 

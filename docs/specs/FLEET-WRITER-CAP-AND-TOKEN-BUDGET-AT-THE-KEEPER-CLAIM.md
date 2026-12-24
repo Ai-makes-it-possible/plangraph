@@ -26,9 +26,9 @@ Keeper config, top level, optional: `"writer_token_budget": {"per_hour": 2000000
 
 - Decided: without the object, or without `per_hour`, nothing is bounded and nothing is written. `estimate_per_claim` defaults to 100000. A value that is not a positive integer writes one warning at start and leaves the budget off.
 - Decided: the check applies to every claim of an item of kind `lane` in state `open`, for every role, spec claims included. Other items pass through.
-- Used tokens = tokens of attempts whose `ended_at` is within the last 3600 seconds (`attempts.tokens_in + tokens_out`) plus `estimate_per_claim` for each open reservation.
+- Used tokens = tokens of attempts whose `ended_at` is within the last 3600 seconds (`COALESCE(tokens_in, 0) + COALESCE(tokens_out, 0)`, so one missing count does not drop the other) plus `estimate_per_claim` for each open reservation.
 - A reservation is an `audit_log` row written with the claim in the same transaction: `action='token_reserve'`, `key` the claimed key, `code` the new epoch as text, `msg` `at=<the transaction's now as float> estimate=<n>`. All keys of one batch claim share actor and `msg`, so they count once.
-- A reservation is open while it is younger than 3600 seconds, its item is still `claimed` at that epoch, and no attempt of that key (`COALESCE(attempts.key, attempts.item_key)`) ended at or after its `ts`.
+- A reservation is open for 3600 seconds from its `ts`. Only the writer's full charge closes it earlier: an attempt with `role` `implement` or `fix` of one of its keys (`COALESCE(attempts.key, attempts.item_key)`) that ended at or after `ts` with both token counts set. A release, another role and a partly or wholly unmetered attempt leave it open, so a writer that has not reported yet stays charged.
 - A claim is refused when `used + estimate_per_claim > per_hour`. A later key of a request that already holds a reservation is admitted without a new check.
 - Cast the SQL sum to `BIGINT`: PostgreSQL returns `numeric` for a sum of `bigint`.
 
@@ -46,8 +46,8 @@ Keeper config, top level, optional: `"writer_token_budget": {"per_hour": 2000000
 The new tests reuse the in-memory Store fixture of `spec_gate/tests.rs` (make `VERBS`, `repository`, `run`, `get`, `with_fixture`, `claim` `pub(in super::super)`) and add an `attempts` table and the `items` rows they need in the test script.
 
 - X1. E1, changed. cargo target plangraph-cli::keeper_policy::refresh_preview::python::claim::writer_budget::tests::two_hosts_contend_for_the_last_allowance. Asserts B1's single winner with `per_hour` of one estimate and two principals that both run `_prepare_claim` before either commits: exactly one gets an epoch, the other `token_budget`, and its item stays `open`. Fails on the base: both claim.
-- X2. E1, changed. cargo target plangraph-cli::keeper_policy::refresh_preview::python::claim::writer_budget::tests::ended_attempts_of_the_last_hour_count. Asserts B2's window: tokens of an attempt ended 600 seconds ago refuse the claim; the same tokens ended 3601 seconds ago do not.
-- X3. E1, changed. cargo target plangraph-cli::keeper_policy::refresh_preview::python::claim::writer_budget::tests::a_batch_claim_is_charged_once. Asserts B3's single charge: three keys claimed in one request leave one estimate of use; after all three are released the next claim passes.
+- X2. E1, changed. cargo target plangraph-cli::keeper_policy::refresh_preview::python::claim::writer_budget::tests::ended_attempts_of_the_last_hour_count. Asserts B2's window: tokens of an attempt ended 600 seconds ago refuse the claim, also with one of its two counts NULL; the same tokens ended 3601 seconds ago do not.
+- X3. E1, changed. cargo target plangraph-cli::keeper_policy::refresh_preview::python::claim::writer_budget::tests::a_batch_claim_is_charged_once. Asserts B3's single charge: three keys claimed in one request leave one estimate of use; the next claim stays refused after all three are released and after a writer attempt that lacks a count, and passes after one that reports both counts and fits.
 - X4. E1, preserved. cargo target plangraph-cli::keeper_policy::refresh_preview::python::claim::writer_budget::tests::without_the_setting_nothing_is_bounded. Asserts B4's unchanged claim: no refusal and no `token_reserve` row.
 - X5. E2, changed. cargo target feeder_safety::live::a_keeper_token_budget_refusal_holds_the_pass. Asserts B5's report with a fixture curl that answers `claim` with status 409 and the body of `claim-refusal.json` (new switch in `feeder_safety_support/mod.rs`): the row's reason starts with `keeper_token_budget:`, `error` is false, one claim was tried and nothing was spawned. Fails on the base: the tick reports a Keeper error.
 
@@ -61,7 +61,7 @@ No writer count cap. No change of the feeder's own budget, of attempt recording 
 | --- | --- | --- | --- |
 | B1 | E1 | Two claimants of the last allowance: one claim, one `token_budget`. | X1 |
 | B2 | E1 | Only the last hour's ended tokens count against the budget. | X2 |
-| B3 | E1 | One batch claim is charged once and frees its estimate when its claims end. | X3 |
+| B3 | E1 | One batch claim is charged once and stays charged until the writer's full charge or the end of the hour. | X3 |
 | B4 | E1 | Without the setting the keeper claims as before. | X4 |
 | B5 | E2 | The feeder reports the keeper's code and holds the pass. | X5 |
 
