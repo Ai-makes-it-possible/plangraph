@@ -13,6 +13,10 @@ mod test_python;
 #[path = "deploy_guard_core/migration.rs"]
 mod migration;
 
+#[cfg(unix)]
+#[path = "deploy_guard_core/queue.rs"]
+mod queue;
+
 #[test]
 fn guard_fixture_uses_the_shared_classified_view() {
     let mut registry = pg_worker_core::hosts::HostRegistry::from_json_str(include_str!(

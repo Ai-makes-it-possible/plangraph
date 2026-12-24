@@ -308,6 +308,25 @@ fn a_push_runs_its_suites_when_the_cache_list_is_unreadable_or_empty() {
     }
 }
 
+/// Jobs that share the dependency cache build it with one profile: another profile compiles every dependency again.
+#[test]
+fn every_job_of_the_dependency_cache_builds_without_debug_lines() {
+    let workflow = workflow();
+    let mut sharing = BTreeSet::new();
+    for (id, job) in jobs(&workflow) {
+        let shares = steps(job).iter().any(|step| {
+            let key = step["with"]["key"].as_str();
+            key.is_some_and(|key| key.starts_with("rust-deps-"))
+        });
+        if shares {
+            assert_eq!(job["env"]["CARGO_PROFILE_DEV_DEBUG"], "0", "{id}");
+            assert_eq!(job["env"]["CARGO_PROFILE_DEV_STRIP"], "debuginfo", "{id}");
+            sharing.insert(id.as_str());
+        }
+    }
+    assert!(sharing.contains("rust") && sharing.len() > 1, "{sharing:?}");
+}
+
 /// The keys the selection checks are the ones the Rust jobs restore and save.
 #[test]
 fn the_checked_keys_are_the_keys_of_the_cache_steps() {

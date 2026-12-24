@@ -154,16 +154,21 @@ fn hygiene_fixtures_clear_site_roots() {
     }
 }
 
-/// An optional pressure ledger must never disable the disk cleanup pass.
+/// An optional pressure ledger must never disable the disk cleanup pass. Without its floors the
+/// stated one stands, and that counts up to half of the filesystem only; the removal shown is
+/// therefore the idle main target's, which goes however much space is free.
 #[test]
 fn unusable_pressure_floors_do_not_disable_hygiene() {
-    use pg_worker_core::disk_pressure::{self, Limits};
+    use pg_worker_core::{
+        disk_pressure::{self, Limits},
+        disk_runtime::disk_space,
+    };
     use std::{collections::BTreeMap, os::unix::fs::MetadataExt};
 
     let (tmp, repo, roots) = fixture();
     let state = tmp.path().join("state");
     fs::create_dir(&state).unwrap();
-    let clean = roots.join("clean");
+    let stated_floor = disk_space(tmp.path()).unwrap().total / 2;
     let reader = pg_worker_core::executable_test_support::write_script(
         tmp.path(),
         "references",
@@ -171,7 +176,7 @@ fn unusable_pressure_floors_do_not_disable_hygiene() {
     );
     let ledger = state.join("disk-build-pressure.json");
     for condition in ["bad config", "corrupt ledger", "unreadable ledger"] {
-        let target = aged_rust_target(&clean, 8192);
+        let target = aged_rust_target(&repo, 8192);
         let mut command = pressure_cli(tmp.path(), &repo, &roots, &reader, "state", "--apply");
         match condition {
             "bad config" => {
@@ -194,6 +199,10 @@ fn unusable_pressure_floors_do_not_disable_hygiene() {
         let output = support::capture(&mut command);
         let row = successful_report(&output);
         assert!(!target.exists(), "{condition}: {row:#}");
+        assert_eq!(
+            row["devices"][0]["cleanup_floor_bytes"], stated_floor,
+            "{condition}: {row:#}"
+        );
         assert!(
             row["skipped"].as_array().unwrap().iter().any(|entry| {
                 entry

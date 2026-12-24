@@ -161,6 +161,8 @@ export interface PastRead {
   readAt: string | null
   /** The last reading did not succeed. */
   failed: boolean
+  /** The path of the history is not passed on. */
+  off?: boolean
 }
 
 /** "unread" where the service cannot say the past now; null where there is no service for it. */
@@ -323,8 +325,11 @@ async function once(path: string, body: string, get: Get, unsure: boolean, onShu
     return login && at && seq !== null ? { kind: "saved", login, at, seq, to: str(reply.to), delivery: delivery(reply.delivery), labels } : UNKNOWN
   }
   // After an unknown outcome only the service, which says `saved`, can tell that nothing was saved.
-  // A login that is not admitted any more is told nothing about the earlier attempt.
-  if (reply.unknown === true || (unsure && (reply.saved !== false || shut))) return UNKNOWN
+  // A login that is not admitted any more is told nothing about the earlier attempt, and neither is
+  // a path that is not passed on any more.
+  if (reply.unknown === true || (unsure && (reply.saved !== false || shut || response.status === 404))) return UNKNOWN
+  // The login proxy, or a service of before, does not pass this path on.
+  if (response.status === 404) return { kind: "refused", reason: "not switched on yet" }
   const reason = str(reply.reason)
   if (response.status === 409 && reply.changed === true && isRaw(reply.question)) return { kind: "changed", question: reply.question }
   if (response.status === 409) return { kind: "conflict", reason: reason ?? "something else was saved meanwhile", inEffect: inEffect(reply) }

@@ -140,6 +140,24 @@ fn a_first_reading_that_fails_is_no_past_still_loading() {
 }
 
 #[test]
+fn a_first_reading_that_fails_after_an_entry_keeps_it_and_is_not_still_loading() {
+    let web = Web::new();
+    web.keeper().changes = vec![entry(
+        4,
+        "answered",
+        "demo:A",
+        "2030-01-02T00:00:00Z",
+        "desk",
+    )];
+    web.keeper().changelog_headless = true;
+    let read = || web.send(&Request::get("/next/api/history"));
+    let (status, reply) = until(&read, |reply| reply.get("failed").is_some());
+    assert_eq!((status, &reply["failed"]), (200, &json!(true)), "{reply}");
+    assert!(reply.get("loading").is_none(), "{reply}");
+    assert_eq!(reply["items"]["demo:A"]["answered"]["by"], "desk");
+}
+
+#[test]
 fn a_later_reading_that_fails_is_said_with_what_is_still_held() {
     let web = Web::new();
     web.keeper().changes = vec![entry(
@@ -161,5 +179,42 @@ fn a_later_reading_that_fails_is_said_with_what_is_still_held() {
     assert_eq!(
         (&reply["items"], &reply["read_at"]),
         (&first["items"], &first["read_at"])
+    );
+}
+
+/// The change log route has no page size, and one answer of it is read only up to the limit of
+/// the keeper client: the next reading goes on after the last whole entry.
+#[test]
+fn a_history_larger_than_one_answer_the_client_takes_is_read_to_its_end() {
+    let web = Web::new();
+    let title = "t".repeat(1 << 20);
+    web.keeper().changes = (1..=70)
+        .map(|seq| {
+            let mut entry = entry(
+                seq,
+                "answered",
+                &format!("demo:ITEM-{seq}"),
+                "2030-01-02T00:00:00Z",
+                "desk",
+            );
+            entry["title"] = json!(title);
+            entry
+        })
+        .collect();
+    let read = || web.send(&Request::get("/next/api/history"));
+    let mut reply = read();
+    for _ in 0..600 {
+        if reply.0 != 200 || reply.1.get("loading").is_none() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        reply = read();
+    }
+    assert_eq!(reply.0, 200, "{}", reply.1);
+    assert_eq!(reply.1["items"].as_object().unwrap().len(), 70);
+    let reads = web.keeper().changelog_reads.clone();
+    assert!(
+        reads.len() == 2 && reads[0] == 0 && reads[1] > 0,
+        "{reads:?}"
     );
 }

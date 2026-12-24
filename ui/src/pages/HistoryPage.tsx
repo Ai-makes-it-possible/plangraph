@@ -34,7 +34,7 @@ interface Props {
 const FIELD = "h-10 rounded-lg border bg-card px-3 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
 
 export function HistoryPage({ items, groups, owner, now, view: [view, setView], cameFrom }: Props) {
-  const { items: recorded, loading, readAt, failed } = useRecorded(!!owner.state?.canWrite)
+  const { items: recorded, loading, readAt, failed, off } = useRecorded(!!owner.state?.canWrite)
   // Older than the two clocks may differ, or left over from before a reading that failed.
   const dated = readAt !== null && (failed || (secondsSince(readAt, now) ?? 0) > SKEW_S)
   const past = useMemo(() => historyOf(items, owner.state?.answers, owner.state?.unreadable ?? new Map(), recorded), [items, owner.state, recorded])
@@ -60,7 +60,7 @@ export function HistoryPage({ items, groups, owner, now, view: [view, setView], 
       )}
       {failed && (
         <p role="status" data-testid="past-failed" className="text-sm text-muted-foreground">
-          Older entries could not be read now.
+          Older entries {off ? "are not switched on yet" : "could not be read now"}.
         </p>
       )}
       {dated && (

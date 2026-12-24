@@ -22,6 +22,7 @@ pub(super) const BODY_MAX: usize = 4096;
 /// Rows of one `messages` response of the keeper.
 const PAGE: usize = 1000;
 
+#[derive(Clone, Copy)]
 pub(super) enum Action {
     State,
     Answer,

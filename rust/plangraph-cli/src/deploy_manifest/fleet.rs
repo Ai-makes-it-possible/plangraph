@@ -167,13 +167,27 @@ impl Processes {
 
 impl Remote for Processes {
     fn run(&self, host: &HostEntry) -> Result<Answer, String> {
-        let mut command = Self::command(host)?;
-        let output = host_command::capture(&mut command, HOST_TIMEOUT)
-            .map_err(|error| format!("{}: {error}", CHECK_ARGV[0]))?;
-        Ok(Answer {
-            code: output.status.code().unwrap_or(-1),
-            stdout: output.stdout,
-            stderr: output.stderr,
-        })
+        answer(Self::command(host)?)
     }
+}
+
+/// The same check, which leaves each host's ledger as it was.
+pub struct Preview;
+
+impl Remote for Preview {
+    fn run(&self, host: &HostEntry) -> Result<Answer, String> {
+        let mut command = Processes::command(host)?;
+        command.arg("--no-record");
+        answer(command)
+    }
+}
+
+fn answer(mut command: Command) -> Result<Answer, String> {
+    let output = host_command::capture(&mut command, HOST_TIMEOUT)
+        .map_err(|error| format!("{}: {error}", CHECK_ARGV[0]))?;
+    Ok(Answer {
+        code: output.status.code().unwrap_or(-1),
+        stdout: output.stdout,
+        stderr: output.stderr,
+    })
 }

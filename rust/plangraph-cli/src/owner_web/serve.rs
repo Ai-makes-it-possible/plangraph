@@ -27,6 +27,25 @@ const READ_LIMIT: Duration = Duration::from_secs(10);
 const REQUEST_LIMIT: Duration = Duration::from_secs(15);
 /// The part of the request limit kept back to send the answer after the last keeper call.
 const SEND_TIME: Duration = Duration::from_secs(1);
+/// Every path that is answered, and what it asks for. The login proxy has to pass exactly
+/// these: `deploy/keeper-proxy/README.md` asks its owner for them.
+const ROUTES: [(&str, Action); 7] = [
+    ("/next/api/state", Action::State),
+    ("/next/api/history", Action::History),
+    ("/next/api/answer", Action::Answer),
+    ("/next/api/order", Action::Order),
+    ("/next/api/undo", Action::Undo),
+    ("/next/api/later", Action::Later),
+    ("/next/api/more", Action::More),
+];
+
+/// A read is a GET, a write a POST.
+fn method_of(action: Action) -> Method {
+    match action {
+        Action::State | Action::History => Method::GET,
+        _ => Method::POST,
+    }
+}
 
 struct Service {
     config: Config,
@@ -218,20 +237,9 @@ fn admit(
     let login = one(headers, "remote-user")
         .filter(|login| !login.is_empty())
         .ok_or((401, "no single login"))?;
-    let action = match path {
-        "/next/api/state" => Action::State,
-        "/next/api/answer" => Action::Answer,
-        "/next/api/order" => Action::Order,
-        "/next/api/undo" => Action::Undo,
-        "/next/api/later" => Action::Later,
-        "/next/api/more" => Action::More,
-        "/next/api/history" => Action::History,
-        _ => return Err((404, "unknown path")),
-    };
-    let expected = match action {
-        Action::State | Action::History => Method::GET,
-        _ => Method::POST,
-    };
+    let action = ROUTES.iter().find(|(route, _)| *route == path);
+    let action = action.ok_or((404, "unknown path"))?.1;
+    let expected = method_of(action);
     if *method != expected {
         return Err((405, "wrong method"));
     }
@@ -302,6 +310,68 @@ mod tests {
             let next = in_turn(Some(writes), later(), || store::refuse(200, "next"));
             assert_eq!(next.await.0, 200);
         });
+    }
+
+    /// The routes that one list of the proxy's README names: what stands between backquotes
+    /// after `from`, which the text has once, and before `to`. `None` when there is no such list,
+    /// or when more than commas and "and" stands between the routes.
+    fn listed(readme: &str, from: &str, to: &str) -> Option<Vec<String>> {
+        let (_, after) = readme.split_once(from)?;
+        if after.contains(from) {
+            return None;
+        }
+        let (list, _) = after.split_once(to)?;
+        let mut routes = Vec::new();
+        for (nth, piece) in list.split('`').enumerate() {
+            if nth % 2 == 1 {
+                routes.push(piece.to_owned());
+            } else if !matches!(piece.trim(), "" | "," | "and") {
+                return None;
+            }
+        }
+        routes.sort();
+        Some(routes)
+    }
+
+    /// Where the list of the request to the proxy's owner starts and ends.
+    const ASKED: (&str, &str) = ("- Send exactly", "to the sidecar");
+    /// The same of the list of the live checks.
+    const CHECKED: (&str, &str) = (
+        "Live checks after the step. The routes are",
+        ". Each of the writes",
+    );
+
+    /// The login proxy is not ours to change: its owner is asked for the routes by name, and
+    /// checks them by name, so each of the two lists names every route of the service and no
+    /// other.
+    #[test]
+    fn the_login_proxy_is_asked_for_and_checked_on_exactly_the_routes_of_the_service() {
+        let readme = include_str!("../../../../deploy/keeper-proxy/README.md");
+        let mut routes: Vec<String> = ROUTES
+            .iter()
+            .map(|(path, action)| format!("{} {path}", method_of(*action)))
+            .collect();
+        routes.sort();
+        for (from, to) in [ASKED, CHECKED] {
+            let read = |text: &str| listed(text, from, to);
+            assert_eq!(read(readme).as_ref(), Some(&routes), "after {from:?}");
+            let start = readme.find(from).unwrap();
+            let (head, list) = readme.split_at(start);
+            let route = "`POST /next/api/more`";
+            // Left out of the list and only mentioned after it, in the same part.
+            let elsewhere = list.replacen(route, "", 1);
+            let elsewhere = elsewhere.replacen(to, &format!("{to}. Also {route}"), 1);
+            let elsewhere = format!("{head}{elsewhere}");
+            // One more method on the list.
+            let extra = list.replacen(route, &format!("{route}, `DELETE /next/api/more`"), 1);
+            let extra = format!("{head}{extra}");
+            let passes = |text: &str| read(text).as_ref() == Some(&routes);
+            assert_eq!(
+                (passes(&elsewhere), passes(&extra)),
+                (false, false),
+                "left out and named elsewhere, one method too many: after {from:?}"
+            );
+        }
     }
 
     #[test]

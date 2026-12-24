@@ -96,7 +96,7 @@ fn a_count_that_does_not_end_leaves_the_limit_and_names_the_timeout() {
         read_until: until,
         until,
     };
-    let (numbers, late) = measurement.finish();
+    let (numbers, _, late) = measurement.finish();
     assert_eq!(numbers["places"], json!({"used":null,"allowed":5}));
     assert!(
         late.contains(&json!({"source":"places","reason":"timeout"})),
