@@ -132,7 +132,9 @@ Pytest CI environment (read by `tests/conftest.py`, implemented in `tests/_split
   where the hosted or Postgres job already uses three shards.
   The Python shards start after the job that builds the shared release helper,
   so a waiting shard holds no runner. Affected runs skip that job and run their
-  shards. After a failed helper the shards are skipped and ci-gate is red.
+  shards. After a failed helper the shards are skipped and ci-gate is red. A
+  failed `postgres-fixtures-build` (merge runs only) skips `postgres-fixtures`
+  and keeps ci-gate red too; the shared-helper rules replay both verdicts.
   The shared release helper stages its binary from the runner's Cargo target,
   using `rust/target` when the runner does not specify a target directory. The
   fleet helper exposes that checkout's CLI to the ready and train fixtures
@@ -386,6 +388,11 @@ answer one real failure.
    Chromium with `playwright install --with-deps` under a 285 s bounded step and
    exits 124 on a cache miss (UI tests in headless Chromium, 16 failed attempts
    in four days); restore the browser from the cache or the runner image.
+9. A fixture that runs `plangraph ci select` for a pull request removes
+   `GITHUB_STEP_SUMMARY` from the child or points it into the fixture. The command
+   appends the jobs the run skips to that file, so an inherited one puts fixture
+   output into the summary of the run that is testing it. Example:
+   plangraph-cli/tests/ci_select_entry/tree_guards.rs.
 
 Check a new or changed test by running it alone three times and then once next to
 a CPU-bound process (`taskset`/`stress`), before the head leaves the writer.
@@ -529,7 +536,10 @@ checkout-built train CLI to both the test harness and that check.
 The two test steps of the CI job `postgres-fixtures` exercise
 cache integrity, anchoring, CLI administration, and the other migrated keeper
 contracts against disposable schemas. The keeper placement fixture runs in the
-keeper step. The outbox tests run on PostgreSQL.
+keeper step. The outbox tests run on PostgreSQL. Both steps run the programs of
+the `postgres-fixtures-build` archive, or `FIXTURE_TARGETS` compiled in the job;
+`ci_merge_policy` pins those commands and that the job starts when the PostgreSQL
+shards do, with that build in place of the helper.
 
 Rust integration tests hold the disposable cluster open until the fixture
 command exits. When `PLANGRAPH_TEST_PG_DSN` names an authorized database,
@@ -583,3 +593,9 @@ connections.
 
 The writer fixture regressions cover both bootstrap and service launch arguments,
 the private socket query, and readiness outcomes from the preflight command.
+
+## The detached HEAD audit tests
+
+`cargo test -p pg-hook --test prod_audit_detached` covers the detached audit that the Git hooks
+start. A test that reads a process from `/proc` counts both "not found" and "no such process" as an
+ended process: a process can end between the listing and the read.

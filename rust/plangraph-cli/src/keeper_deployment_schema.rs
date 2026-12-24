@@ -3,14 +3,15 @@
 /// Effective Keeper schema version when this native migration is present.
 pub const VERSION: u32 = 30;
 
-/// Print the named-close and readiness deltas from an authorized Keeper copy.
+/// Verify a copy's backup and print its named-close and readiness deltas.
 #[cfg(unix)]
 pub fn rehearse(
     config: &std::path::Path,
     close_keys: &std::path::Path,
     dsn: &std::path::Path,
+    backup_dsn: &std::path::Path,
 ) -> Result<serde_json::Value, String> {
-    crate::keeper_policy::refresh_preview::deployment::rehearse(config, close_keys, dsn)
+    crate::keeper_policy::refresh_preview::deployment::rehearse(config, close_keys, dsn, backup_dsn)
 }
 
 /// Git path of the native migration, read from the pinned candidate by the landing gate.
@@ -98,11 +99,14 @@ SELECT key, close_seq, 'backfill', '{"disposition":"unknown"}'::jsonb FROM backf
 pub fn migrate(
     config: &std::path::Path,
     dsn: &std::path::Path,
+    backup_dsn: &std::path::Path,
     checkout: &std::path::Path,
     go: &[String],
     backup: &std::path::Path,
 ) -> Result<serde_json::Value, String> {
-    crate::keeper_policy::refresh_preview::deployment::migrate(config, dsn, checkout, go, backup)
+    crate::keeper_policy::refresh_preview::deployment::migrate(
+        config, dsn, backup_dsn, checkout, go, backup,
+    )
 }
 
 /// Filter projected duties in caller scope before reporting pair and item counts.

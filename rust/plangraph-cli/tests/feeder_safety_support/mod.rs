@@ -95,7 +95,7 @@ case "$verb" in
             done
             printf ']}'
         fi ;;
-    whoami\?*) printf '{"name":"fixture","role":"worker"}' ;;
+    whoami\?*) if [ -f "$HOME/whoami.json" ]; then /bin/cat "$HOME/whoami.json"; else printf '{"name":"fixture","role":"worker"}'; fi ;;
     claim\?*)
         printf '%s\n' "$data" >> "$HOME/claims"
         if [ -f "$HOME/off-on-claim" ]; then : > "$HOME/.config/plangraph/feeder.off"; fi

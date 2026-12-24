@@ -263,6 +263,7 @@ fn candidate_request_rejects_relative_home() {
         head: "fixture-head".into(),
         rust_tree: "fixture-tree".into(),
         manifest_sha256: "fixture-manifest".into(),
+        deploy_tree: "fixture-deploy".into(),
         digest: "fixture-release".into(),
     };
     let result = Request::new(
@@ -291,6 +292,7 @@ fn a_timed_out_step_names_the_step_the_command_and_the_limit() {
         rust_tree: "fixture-tree".into(),
         manifest_sha256: "fixture-manifest".into(),
         digest: "fixture-release".into(),
+        deploy_tree: "fixture-deploy".into(),
     };
     let request = Request::new(
         repo.path(),

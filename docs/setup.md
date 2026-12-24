@@ -69,14 +69,19 @@ Temporal identity rules.
 
 ## Keeper oversight timer
 
-On Linux, `plangraph setup apply --component plangraph-oversight-check` installs
-the Keeper service, its timer, and the host oversight service it depends on.
-Setup enables the Keeper timer and starts its service to verify the installed
-release. Every half hour the Keeper service starts
-`pg-oversight.service` and waits for it to finish. The Keeper check then runs
-from the main checkout with `~/.local/share/plangraph/keeper.json` and publishes
-the digest in `~/.local/share/plangraph/oversight`. Host deployment installs
-the independent `pg-oversight.timer`, which runs the due checks every minute.
+On Linux, `plangraph setup apply --component pg-oversight` installs
+`pg-oversight.service` and its timer, enables the timer and starts the service
+once. Every minute the installed `plangraph oversight run --due` runs the due
+checks. On the keeper host the check `keeper.waiting` (every 30 minutes) reports
+the rules listed in the [oversight inbox](operations/oversight-inbox.md). Its
+findings reach `attended-impl` and `routing`.
+
+The Python `plangraph-oversight-check` unit is retired (it ran a module outside
+the installed release and needed a driver the host does not have). Host-sync
+removes its unit files. No unit writes its digest files now: before a run of
+`oversight-audit`, write them by hand from a checkout with
+`PYTHONPATH=src python3 -m plangraph.keeper.cli oversight-check --no-alarms --out-dir DIR`
+(with `--config` or `PG_CONFIG`), then give `oversight-audit` the same `--out-dir DIR`.
 
 The `pg define --check` compatibility entry uses the absolute native binary
 from `PLANGRAPH_KEEPER_PARSER` or the local installation, with a 30-second deadline.

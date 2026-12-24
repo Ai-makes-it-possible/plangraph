@@ -77,6 +77,14 @@ impl Manifest {
             0
         }
     }
+    /// Why the first input that failed in transport or verification failed.
+    pub fn first_failure(&self) -> Option<&str> {
+        self.projects
+            .iter()
+            .flat_map(|project| &project.entries)
+            .find(|entry| entry.transport_failure())
+            .and_then(|entry| entry.reason.as_deref())
+    }
     pub fn summary(&self) -> String {
         let c = &self.counts;
         format!(

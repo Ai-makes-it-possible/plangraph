@@ -132,14 +132,16 @@ test("point 2: a group name is never cut off and the boxes are of one height", a
   expect(await name.evaluate((n) => n.scrollWidth <= n.clientWidth + 1)).toBe(true)
 })
 
+// What is not sorted yet is one line, not a group, that opens one list; the name is older.
 test("point 3: the unsorted stand in the last group, Not sorted yet, drawn quieter", async ({ app, page }) => {
   await graph(app, page)
-  const last = page.getByTestId("group-node").last()
-  await expect(last).toContainText("Not sorted yet")
-  await expect(last).toHaveAttribute("data-unsorted", "true")
-  expect(await last.evaluate((el) => getComputedStyle(el).borderTopStyle)).toBe("dashed")
-  await graph(app, page, `${PROJECT}?open=other`)
-  await expect(page.locator('[data-testid="phase-node"][data-phase=""]')).toBeVisible()
+  await expect(page.locator('[data-group="other"]')).toHaveCount(0)
+  const line = page.getByTestId("unsorted")
+  await expect(line).toHaveText("Not sorted yet: 1")
+  await line.click()
+  await expect(page.getByTestId("panel").getByTestId("item-row")).toContainText(["UNSURE-1"])
+  await app.open(`${PROJECT}?open=other`)
+  await expect(page.getByTestId("panel").getByTestId("item-row")).toContainText(["UNSURE-1"])
 })
 
 test("point 4: no arrow at first; the switch shows all of them and is kept", async ({ app, page }) => {
@@ -184,7 +186,7 @@ test("point 5: decisions wait for nobody, and the signs are explained in words",
   await app.open(PROJECT)
   const legend = page.getByTestId("legend")
   await expect(legend).toBeVisible()
-  for (const word of ["waits for the owner", "open", "running", "done"]) await expect(legend).toContainText(word)
+  for (const word of ["waits for the owner", "done", "in work", "waiting", "missing"]) await expect(legend).toContainText(word)
   if (phone(page)) {
     const row = page.locator('[data-testid="group-row"][data-group="g0"]')
     await expect(row.getByTestId("needs")).toContainText("1")

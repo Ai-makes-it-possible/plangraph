@@ -76,7 +76,7 @@ fn cli_arguments_sweep_two_roots_even_with_an_offline_mount() {
         &Budget::new(Instant::now(), &Instant::now),
         Duration::ZERO,
         |_| Ok(HygieneInventory::default()),
-        disk_runtime::disk_space,
+        pressure_tests::support::floor::full_disk,
         || Ok((vec![], vec![], None)),
         Default::default(),
     )
@@ -112,7 +112,7 @@ fn cli_arguments_sweep_two_roots_even_with_an_offline_mount() {
         &Budget::new(Instant::now(), &Instant::now),
         Duration::ZERO,
         |_| Ok(HygieneInventory::default()),
-        disk_runtime::disk_space,
+        pressure_tests::support::floor::full_disk,
         || Ok((vec![], vec![], None)),
         Default::default(),
     )

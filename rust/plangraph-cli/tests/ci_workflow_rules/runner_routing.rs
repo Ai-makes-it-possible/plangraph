@@ -78,6 +78,7 @@ fn queue_canary_uses_only_the_guarded_resolver() {
 pub(super) fn assert_rust_runner_setup() {
     let wf = workflow();
     for (id, path) in [
+        ("helper", "rust/target"),
         ("rust", "rust/target"),
         ("rust-worker", "rust/worker/target"),
         ("rust-spike", "rust/spikes/temporal-spike/target"),
@@ -303,8 +304,7 @@ fn queue_runner_expression_exceptions_are_exact_and_local() {
         &json!(CANARY_RUNNER),
         &hosted
     ));
-    let queued =
-        ["rust", "rust-test", "rust-spike"].map(|job| (job, queue_jobs::expected(job).unwrap().0));
+    let queued = queue_jobs::placements();
     for (job, expression) in &queued {
         assert!(allowed_runner(TESTS, job, &json!(expression), &hosted));
     }

@@ -75,3 +75,31 @@ fn keeper_schema_reads_both_versions_with_the_python_environment_cleared() {
         r#"{"keeper_schema":{"base":2,"head":3},"migration":null}"#
     );
 }
+
+/// Both native deployment modes require the backup login file before accessing the checkout.
+#[cfg(unix)]
+#[test]
+fn native_migration_requires_a_backup_dsn_file_in_both_modes() {
+    for args in [
+        &["--dry-run", "--close-keys", "keys.json"][..],
+        &[
+            "--apply",
+            "--go",
+            "D-42",
+            "9",
+            "fixture/project",
+            "head",
+            "--backup-dir",
+            "archive",
+        ],
+    ] {
+        let output = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+            .args(["keeper-restart", "--deployment-state"])
+            .args(args)
+            .args(["missing-checkout", "keeper.json", "migration-dsn"])
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(String::from_utf8_lossy(&output.stderr).contains("--backup-dsn-file"));
+    }
+}

@@ -5,7 +5,7 @@ import type { Item } from "@/data/plan"
 import { STATE } from "@/graph/states"
 import { day } from "@/lib/format"
 import { hrefOf, type ProjectRoute } from "@/lib/route"
-import { isRule } from "@/model/counts"
+import { isRule, waitsForOwner } from "@/model/counts"
 import { dependenciesOf, evidenceRows, waitsFor, type Dependency, type ItemIndex } from "@/model/details"
 import { jumpTo } from "@/model/jump"
 import { phaseLabel, phaseTitle, placeOf } from "@/model/tree"
@@ -101,6 +101,7 @@ export function ItemDetails({
   }
   const state = STATE[item.state]
   const wait = waitsFor(item, index)
+  const asked = waitsForOwner(item)
   const needs = unfinishedFirst(dependenciesOf(item, index))
   const neededBy = unfinishedFirst((index.dependents.get(item.key) ?? []).filter((i) => !isRule(i)).map((i) => ({ key: i.key, item: i })))
   const rows = evidenceRows(item.evidence)
@@ -139,14 +140,14 @@ export function ItemDetails({
             <span className={`size-2 rounded-full ${state.dot}`} />
             {state.label}
           </span>
-          {wait.owner && <OwnerMark itemKey={item.key} />}
+          {asked && <OwnerMark itemKey={item.key} />}
           {answered && <AnswerLink itemKey={item.key} />}
         </p>
       </header>
 
       <Section title="Waits for" id="waits">
         {wait.on.length > 0 && <ItemLinks deps={wait.on} groups={groups} route={route} />}
-        {wait.owner && <p className="text-sm">The owner: a question or a task only the owner can do.</p>}
+        {wait.owner && <p className="text-sm">{asked ? "The owner: a question or a task only the owner can do." : "The owner. Nothing is asked yet."}</p>}
         {!wait.on.length && !wait.owner && <p className="text-sm">{IDLE[item.state]}</p>}
       </Section>
 

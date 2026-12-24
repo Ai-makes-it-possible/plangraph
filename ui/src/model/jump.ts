@@ -6,8 +6,11 @@ import { placeOf } from "./tree"
 /** The address that shows an item: its group and phase open and the item marked. */
 export function jumpTo(item: Item, groups: GroupsFile, from: Route): ProjectRoute {
   const { group, phase } = placeOf(item, groups)
-  const open = from.page === "project" && from.project === item.project ? from.open : []
+  const here = from.page === "project" && from.project === item.project ? from : null
+  const open = here?.open ?? []
+  // The finished phases that the reader has opened stay open.
+  const kept = here?.unfolded ? { unfolded: here.unfolded } : {}
   // A cancelled item has no box, so only the item itself is addressed.
-  if (item.state === "cancelled") return projectRoute(item.project, { open, item: item.id })
-  return projectRoute(item.project, { open: [...new Set([...open, group])], phase, item: item.id })
+  if (item.state === "cancelled") return projectRoute(item.project, { open, ...kept, item: item.id })
+  return projectRoute(item.project, { open: [...new Set([...open, group])], ...kept, phase, item: item.id })
 }

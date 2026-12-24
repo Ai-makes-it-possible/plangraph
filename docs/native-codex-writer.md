@@ -48,6 +48,14 @@ limiting path and `available_bytes`. The start floor is 5 GiB and the live
 turn stop floor is 2 GiB. A turn that has already exited proceeds to result
 collection.
 
+The supervisor saves `base_admitted` after creating the pinned worktree and
+passing the second disk check. Managed hook installation, including any Cargo
+target preparation it needs, follows admission. Native and batch writers
+sample the 5 GiB start floor again after installation, before the first turn.
+An installation or disk refusal ends the run with its reason. A successful
+batch retry clears that reason before the turn. A resumed turn checks the
+installed hooks.
+
 The Rust worker fetches the pushed base into a per-run ref, refuses ancestry
 behind fetched origin/main, and creates a detached worktree in the
 run state directory under `runs/<run-id>/worktree`, outside the repository. It runs gpt-6.2-sol at high

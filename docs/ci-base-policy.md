@@ -131,6 +131,11 @@ The job `rust` removes the build products of the workspace's own crates before i
 (input `clean-workspace` of `cache-save`). A new checkout gives every source file a new time, so Cargo
 rebuilds these crates in any case, and unpacking them cost each job minutes.
 
+Every job that restores `rust-deps` sets `CARGO_PROFILE_DEV_DEBUG=0` and
+`CARGO_PROFILE_DEV_STRIP=debuginfo`. The stripped test binaries make the nextest archive smaller for
+the jobs that download it; a backtrace in CI names functions but no source lines. A job without both
+settings would compile every cached dependency again, so a change of them needs a new cache key.
+
 ## Limits
 
 Push runs on `main` share one concurrency group: a push run waits for the previous one, and a

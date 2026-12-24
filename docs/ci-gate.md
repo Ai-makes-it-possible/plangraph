@@ -57,7 +57,13 @@ The jobs `pytest` and `pytest-postgres` also wait for the job `helper`. A select
 one runs in a run that is not cancelled when `select` succeeded and the helper
 succeeded or was skipped. The Keeper and Spawner tests of the Rust crates run on
 PostgreSQL in the job `postgres-fixtures` beside the shards, and ci-gate requires
-that job whenever `pytest-postgres` is selected. The `pg-telemetry` parity test
+that job whenever `pytest-postgres` is selected. In a merge run only
+`postgres-fixtures-build`, `helper`, `rust` and `rust-spike` may use the
+[pool](operations/ci-runners.md#which-jobs-use-the-pool). The `rust-test` shards
+may not: their tests read `/proc` of other processes and start user scopes, which
+a pool runner does not allow. `postgres-fixtures` runs the archive of the build
+job, or compiles itself when that job was skipped. A failed build job skips
+`postgres-fixtures` and keeps `ci-gate` red. The `pg-telemetry` parity test
 runs in the first PostgreSQL shard. After a failed helper both are skipped and
 `ci-gate` is red, because a full run needs the helper and every selected suite.
 
@@ -196,6 +202,34 @@ rule, path and line. `--worktree DIR` before `--base` names another checkout.
 
 The general Python job runs pytest with `-rfEs`, so its log names each skipped test's location and reason.
 
+### Test-loss notice
+
+For a pull request against `main`, `plangraph ci select` prints on stderr one line per
+Rust test that the merge base of the event's base and head commits has and the head lacks:
+
+```text
+TEST-DROP rust/demo/tests/suite.rs::module::name dropped by <full commit id>
+```
+
+The commit is the last one on the head's history that removed the test, which can be a
+merge of `main` or a conflict resolution. A merge whose first parent still held the test is
+named itself, even when another side had removed it earlier. So is a merge that leaves out
+a test one parent holds and the history the parents share lacks: that parent had restored
+it. A test keeps its identity when Git pairs its file with a renamed one, also when `main`
+made the rename and the pull request took it by a merge. A test of the same name in another
+file, or at a path that file was renamed away from, does not replace it; the path it had at
+the merge base still counts. Kept and restored tests print nothing. Paths are read literally,
+and the line escapes colons and control characters of a path with a backslash. The names come
+from the reader behind `pg-spawnd test-inventory`, so a test a macro generates is not seen.
+When history or a needed file cannot be read, or the checkout is shallow, or there is more
+than one merge base, the notice is the single line `TEST-DROP unavailable: <reason>`.
+
+The notice changes neither the selection, the workflow outputs nor the exit code.
+`plangraph ci reuse-full` prints it too, after it has accepted a proof, when
+`GITHUB_EVENT_NAME` is `pull_request` and `GITHUB_BASE_REF` is `main`, because the workflow
+then ends before `select`. A run whose reused proof the workflow rejects later, or whose
+change touches the selector so that two programs select, can print the notice twice.
+
 ### Docs-only workflow selection
 
 A nonempty PR or merge-group diff confined to `.md`, `.tsv` and `.card.yaml` under `docs/specs/`, direct Markdown
@@ -223,6 +257,10 @@ so both units are registered inputs and a change to one of them selects Rust.
 
 The owner web tests read `deploy/keeper-proxy/nginx.conf`, its `docker-compose.yml` and
 `deploy/systemd/owner-web.toml.example`; these files are registered inputs too.
+
+The `pg-hook` test `prod_audit_detached` installs and runs the detached HEAD audit from
+`src/plangraph/fleet_sync/drift.py` and `head_audit.py`, so both are registered inputs and a
+change to one of them selects Rust.
 
 ### Event-based suite selection
 
@@ -259,7 +297,7 @@ Changes to `.mcp.json` or the batch-writer procedures select Rust CI. The `pg-po
 A rerun replaces the general Python shard telemetry and PostgreSQL fixture
 artifacts so downstream jobs can download them by the published names.
 
-On self-hosted Linux runners (`CI_SELF_HOSTED=1` with `CI_LINUX_RUNNER_LABELS`, same condition as `runs-on`), the `rust`, `rust-worker` and `rust-spike` jobs set `CARGO_BUILD_JOBS` to the runner CPU count, build into a `CARGO_TARGET_DIR` and skip the `actions/cache` restore and save. Only a `push` to the default branch uses the persistent dir `$HOME/cargo-target/<repository>/<job>/<hash of the job's Cargo.lock and Cargo.toml files>` (keyed by the slot's OS user, since runners are single-use and the runner name changes every job); every other run, including same-repo pull requests, builds into an empty per-run dir under `RUNNER_TEMP`, so a pull request cannot plant artifacts that later main builds execute. The job's `CARGO_BUILD_JOBS` and `CARGO_TARGET_DIR` come only from `$GITHUB_ENV` steps (self-hosted or hosted), never from job-level `env`. The fork exclusion in the gate is expression-only and a fork pull request runs the workflow from its own merge commit, so it relies on the repository setting "Require approval for all outside collaborators' workflow runs" being on. `RUST_TEST_THREADS` is set to 8 there to avoid launch-test flakes on many-CPU runners. Directories of older hashes are deleted first, then the job's directory is deleted when it exceeds `vars.CI_CARGO_TARGET_CAP_GB` (default 40 GB; a non-numeric value counts as 40). `PG_JAIL_BIN` and the admission-guard target follow `CARGO_TARGET_DIR`. Hosted runners keep `CARGO_BUILD_JOBS=4` and the cache unchanged.
+On self-hosted Linux runners (`CI_SELF_HOSTED=1` with `CI_LINUX_RUNNER_LABELS`, same condition as `runs-on`), the `rust`, `rust-worker` and `rust-spike` jobs set `CARGO_BUILD_JOBS` to the runner CPU count, build into a `CARGO_TARGET_DIR` and skip the `actions/cache` restore and save. Only a `push` to the default branch uses the persistent dir `$HOME/cargo-target/<repository>/<job>/<hash of the job's Cargo.lock and Cargo.toml files>` (keyed by the slot's OS user, since runners are single-use and the runner name changes every job); every other run, including same-repo pull requests, builds into an empty per-run dir under `RUNNER_TEMP`, so a pull request cannot plant artifacts that later main builds execute. The job's `CARGO_BUILD_JOBS` and `CARGO_TARGET_DIR` come only from `$GITHUB_ENV` steps (self-hosted or hosted), never from job-level `env`. The fork exclusion in the gate is expression-only and a fork pull request runs the workflow from its own merge commit, so it relies on the repository setting "Require approval for all outside collaborators' workflow runs" being on. `RUST_TEST_THREADS` is set to 8 there to avoid launch-test flakes on many-CPU runners. Directories of older hashes are deleted first, then the job's directory is deleted when it exceeds `vars.CI_CARGO_TARGET_CAP_GB` (default 40 GB; a non-numeric value counts as 40). `PG_JAIL_BIN` and the admission-guard target follow `CARGO_TARGET_DIR`. Hosted runners keep `CARGO_BUILD_JOBS=4` and the cache unchanged. Every job that restores the cache `rust-deps` builds without debug information and strips its binaries (`docs/ci-base-policy.md`).
 
 Cargo mount admission reports measured shortages as `StorageFull`, so
 host-sync can run the cache reaper and measure again. Missing mounts and
@@ -559,7 +597,7 @@ Audit of what a full run executes (no job was merged or re-wired; that needs a r
 | `rust-test` | Rust workspace tests (shard N of 3) | nextest hash partitions for the full workspace, slices for package-scoped runs, and `native_writer` under Python 3.14 on the first leg | Fast-check integration tests use the pinned pytest environment. `pg-spawnd --test native_writer` runs in the workspace test (Python 3.12) and again (Python 3.14). |
 | `rust-windows` | Rust spawner and worker core tests on Windows | `cargo test -p pg-spawnd`, `-p pg-worker-core` | runs crates also tested by `rust`, on Windows: different platform |
 | `rust-worker` | Rust worker crate (two matrix jobs) | partition 1 runs fmt, Clippy and tests. Partition 2 runs tests on full runs. Affected runs replay the selected worker tests in partition 1. | none |
-| `rust-spike` | Rust replay spike tests | `rust/spikes/temporal-spike` replay test. In merge groups this job, `rust` and the `rust-test` shards use the [canary-qualified Linux pool](operations/ci-runners.md#which-jobs-use-the-pool) for as many jobs as it has free runners, and GitHub-hosted Linux otherwise. | none |
+| `rust-spike` | Rust replay spike tests | `rust/spikes/temporal-spike` replay test. In merge groups this job is one of those that use the [canary-qualified Linux pool](operations/ci-runners.md#which-jobs-use-the-pool) while it has a free runner for them, and GitHub-hosted Linux otherwise. | none |
 | `ci-gate` | ci-gate | aggregates the jobs above | none |
 
 

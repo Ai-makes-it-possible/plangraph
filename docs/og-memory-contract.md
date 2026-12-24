@@ -336,6 +336,10 @@ The CLI reads the file as UTF-8 assignments and accepts a leading byte-order mar
 to show all records returned by the transport. `--history true` includes superseded versions.
 `og-memory sync` removes missing inputs from pending lag and retained recall. It keeps state for unreadable
 projects, records their count in `status.json`, and exits with an error after saving the other projects' progress.
+A transport or verification failure ends the `sync` line with `first_failure=<error> (<cause>)`: the
+reason of the first failed input, with the HTTP status or transport error when a request failed
+(for example `Unknown (http=400)`). A graph answer may be up to 64 MiB, the size of the outage
+copy, so a project whose records pass 1 MiB is still read whole.
 
 The CLI uses its offline copy only for central graph recalls. A writer or
 alternate graph outage is reported to the caller. A contract mismatch
@@ -394,8 +398,12 @@ The response streams records at a single commit. The client requires a complete
 response ending with the commit ID before atomically replacing the 0600 copy
 under `$XDG_STATE_HOME/og-memory` (default `~/.local/state/og-memory`). A failed pull
 keeps the previous copy. The pull caps the copy at 64 MiB and leaves 5 GiB free, on a disk
-under 50 GiB a tenth of it; `OG_MEMORY_SNAPSHOT_MIN_FREE_BYTES` sets another reserve in bytes.
-Below the reserve the unit fails with `DiskFloor` in its journal; the oversight check `timer.failed` reports the failed unit.
+under 50 GiB a tenth of it; `OG_MEMORY_SNAPSHOT_MIN_FREE_BYTES` (in `og-memory.env`) sets
+another positive reserve in bytes. A pull that does not fit fails with
+`reason=DiskFloor { free_bytes: N, needed_bytes: M }`; the oversight check `timer.failed`
+reports the failed unit. The same reason is given when the download outgrows the room above
+the reserve; `needed_bytes` then counts what was read, the full header allowance and the
+reserve.
 Run `og-memory snapshot-pull --dry-run` to plan without network or file writes.
 
 `og-memory recall` tries central access first. During an outage, the CLI can

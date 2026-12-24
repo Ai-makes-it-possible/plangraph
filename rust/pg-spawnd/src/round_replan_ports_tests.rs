@@ -172,10 +172,26 @@ fn the_spawn_server_starts_the_replan_runner() {
     );
 }
 
+/// The bus answering with one fixed reply.
+struct Reply(String);
+impl Exec for Reply {
+    fn run(&self, _: Tool, _: &[String]) -> Result<String, ToolError> {
+        Ok(self.0.clone())
+    }
+}
+
 #[test]
 fn only_a_receipt_with_the_sent_id_and_a_numeric_sequence_is_an_acknowledgment() {
     let key = "ab".repeat(16);
-    assert!(is_receipt(&format!("sent {key} seq=7\n"), &key));
+    let sent = |out: &str| {
+        let bus = Reply(out.to_owned());
+        let ports = CommandPorts {
+            exec: &bus,
+            state: Path::new("unused"),
+        };
+        ports.send_routing(&key, "line").is_ok()
+    };
+    assert!(sent(&format!("sent {key} seq=7\n")));
     for bad in [
         format!("sent {key} seq=None"),
         format!("sent {key} seq="),
@@ -185,7 +201,7 @@ fn only_a_receipt_with_the_sent_id_and_a_numeric_sequence_is_an_acknowledgment()
         format!("sent {key} seq=7 extra"),
         String::new(),
     ] {
-        assert!(!is_receipt(&bad, &key), "{bad}");
+        assert!(!sent(&bad), "{bad}");
     }
 }
 

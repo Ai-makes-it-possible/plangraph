@@ -3,23 +3,19 @@ use super::{apply, Entry, Mode};
 use crate::deploy_manifest::{Manifest, Scope};
 use std::{path::Path, process::Command};
 
-pub(super) const COMPONENT: &str = "plangraph-oversight-check";
-const SOURCES: [(&str, &str); 3] = [
+pub(super) const COMPONENT: &str = "pg-oversight";
+const SOURCES: [(&str, &str); 2] = [
     (
         "pg-oversight.service",
         include_str!("../../../deploy/systemd/pg-oversight.service"),
     ),
     (
-        "plangraph-oversight-check.service",
-        include_str!("../../../deploy/systemd/plangraph-oversight-check.service"),
-    ),
-    (
-        "plangraph-oversight-check.timer",
-        include_str!("../../../deploy/systemd/plangraph-oversight-check.timer"),
+        "pg-oversight.timer",
+        include_str!("../../../deploy/systemd/pg-oversight.timer"),
     ),
 ];
 
-/// Install or inspect the Keeper timer, its service, and the host oversight dependency.
+/// Install or inspect the minutely host oversight timer and its service.
 pub(super) fn run(home: &Path, mode: Mode) -> (i32, Vec<String>) {
     let mut rows = Vec::new();
     match configure(home, mode, &mut rows) {
@@ -34,9 +30,9 @@ pub(super) fn run(home: &Path, mode: Mode) -> (i32, Vec<String>) {
     }
 }
 
-/// Stage the units before asking systemd to load them and enable the Keeper timer.
+/// Stage the units before asking systemd to load them and enable the timer.
 fn configure(home: &Path, mode: Mode, rows: &mut Vec<String>) -> Result<(), String> {
-    configure_units(home, mode, rows, COMPONENT, &SOURCES, Some("pg-oversight"))
+    configure_units(home, mode, rows, COMPONENT, &SOURCES)
 }
 
 /// Stage a deployment manifest's user unit family and activate its timer.
@@ -46,7 +42,6 @@ pub(super) fn configure_units(
     rows: &mut Vec<String>,
     component: &str,
     sources: &[(&str, &str)],
-    dependency: Option<&str>,
 ) -> Result<(), String> {
     let manifest = Manifest::parse(include_str!("../../../deploy/manifest.toml"))?;
     let family = manifest
@@ -54,17 +49,7 @@ pub(super) fn configure_units(
         .iter()
         .find(|unit| unit.name == component && unit.scope == Scope::User)
         .ok_or("user unit family missing from deployment manifest")?;
-    let extra = dependency
-        .map(|dependency| {
-            manifest
-                .unit
-                .iter()
-                .find(|unit| unit.name == dependency && unit.scope == Scope::User)
-                .and_then(|unit| unit.installed_service_unit())
-                .ok_or("dependency service missing from deployment manifest")
-        })
-        .transpose()?;
-    for file in extra.iter().chain(&family.files) {
+    for file in &family.files {
         let (_, source) = sources
             .iter()
             .find(|(name, _)| name == file)

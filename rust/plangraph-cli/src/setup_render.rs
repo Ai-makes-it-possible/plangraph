@@ -18,8 +18,8 @@ const SOURCES: &[(&str, &str)] = &[
 /// Validate render.env before staging any files. Setup leaves existing drop-ins intact.
 pub(super) fn run(home: &Path, mode: Mode) -> (i32, Vec<String>) {
     let mut rows = Vec::new();
-    let result = validate(home)
-        .and_then(|()| configure_units(home, mode, &mut rows, COMPONENT, SOURCES, None));
+    let result =
+        validate(home).and_then(|()| configure_units(home, mode, &mut rows, COMPONENT, SOURCES));
     match result {
         Ok(()) if mode == Mode::Check && rows.iter().any(|row| row.ends_with(" drift")) => {
             (1, rows)

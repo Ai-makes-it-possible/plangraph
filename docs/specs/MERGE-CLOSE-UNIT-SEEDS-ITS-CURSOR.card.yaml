@@ -1,0 +1,30 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "MERGE-CLOSE-UNIT-SEEDS-ITS-CURSOR": {
+      "outcome": "A first merge-close pass without cursor state completes instead of asking for a seed.",
+      "read_set": [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/merge_scope/cursor.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/options.rs",
+        "changelog.d/MERGE-CLOSE-UNIT-SEEDS-ITS-CURSOR.md"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        "CHANGELOG.md",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli a_first_pass_without_cursor_state_bootstraps",
+      "window_class": null,
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 3000
+    }
+  }
+}

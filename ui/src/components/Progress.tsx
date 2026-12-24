@@ -1,6 +1,16 @@
 import { percentDone, type Counts } from "@/model/counts"
 
-/** Share done as a bar; running items are the second part of it. */
+/** The four counts with their words, in one order everywhere. */
+export const PARTS = [
+  ["done", "done", "bg-state-done"],
+  ["running", "in work", "bg-state-claimed"],
+  ["waiting", "waiting", "bg-muted-foreground/45"],
+  ["missing", "missing", "border border-foreground/30 bg-foreground/10"],
+] as const
+
+export const countsText = (c: Counts) => PARTS.map(([key, word]) => `${c[key]} ${word}`).join(" · ")
+
+/** Share done as a bar; then what is in work, then what waits, and the missing rest stays empty. */
 export function Progress({ counts, label = "Share done", number = false }: { counts: Counts; label?: string; number?: boolean }) {
   const percent = percentDone(counts)
   const share = (n: number) => `${counts.total ? (n / counts.total) * 100 : 0}%`
@@ -12,10 +22,12 @@ export function Progress({ counts, label = "Share done", number = false }: { cou
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={percent ?? 0}
+        aria-valuetext={countsText(counts)}
         className="flex h-2 flex-1 overflow-hidden rounded-full bg-foreground/10"
       >
         <div className="bg-state-done" style={{ width: share(counts.done) }} />
         <div className="bg-state-claimed" style={{ width: share(counts.running) }} />
+        <div className="bg-muted-foreground/45" style={{ width: share(counts.waiting) }} />
       </div>
       {number && <span className="w-10 text-right text-sm tabular-nums">{percent === null ? "–" : `${percent}%`}</span>}
     </div>
