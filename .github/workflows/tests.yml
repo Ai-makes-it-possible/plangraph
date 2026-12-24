@@ -301,6 +301,12 @@ jobs:
           args=(--event "${{ github.event_name }}"
             --base-ref "$PR_BASE_REF" --head-ref "$PR_HEAD_REF" --labels "$PR_LABELS"
             --base "$BASE_SHA" --head "$HEAD_SHA" "${extra[@]}")
+          # A base that predates range selection judges only a full merge group; the gate tests the same.
+          if [[ "${{ github.event_name }}" == merge_group ]] &&
+            ! git --no-replace-objects grep -q '^// Queue coverage policy version 1\.$' "$BASE_SHA" -- rust/plangraph-cli/src/ci_select/selection.rs &&
+            ! git cat-file -e "$BASE_SHA:capabilities.d/CI-MERGE-GROUP-WITHIN-25-MIN-1.toml" 2>/dev/null; then
+            args=(--full "${args[@]}")
+          fi
           # The base program selects without a build; it runs this command too only for a changed selector.
           route=()
           if [ -n "${CI_BASE_POLICY:-}" ] && git cat-file -e "$BASE_SHA:rust/plangraph-cli/src/ci_select/by_base.rs" 2>/dev/null; then
@@ -865,18 +871,44 @@ jobs:
         timeout-minutes: 12
         env:
           BASE_SHA: ${{ needs.select.outputs.base }}
+          CANDIDATE_SHA: ${{ github.sha }}
+          TREE_GUARD_MODE: ${{ needs.select.outputs.tree-guard-mode }}
           PYTEST_SHARD: ''
+          PYTEST_ADDOPTS: -rfEs
         uses: ./.github/actions/bounded-step
         with:
           seconds: 705
           command: |
-            pages=$(git diff --name-only --no-renames "$BASE_SHA" HEAD -- '*.md')
+            pages=$(git diff --name-only --no-renames "$BASE_SHA" HEAD -- ':(glob)docs/**/*.md' ':(glob)status/**/*.md' 'changelog.d/*.md' ':(glob)*.md')
             if [ -z "$pages" ]; then echo 'No page changed.'; exit 0; fi
             names=$(sed 's|.*/||' <<< "$pages" | sort -u)
-            readers=$(grep -lF -e "$names" -- tests/test_*.py) || [ $? = 1 ]
+            # The same partition as the step above: the database shards and the browser job run the rest.
+            shopt -s nullglob
+            explicit_pg=(tests/test_keeper_pg_unit.py tests/test_keeper_pg_parity.py tests/test_keeper_pg_copy.py tests/test_projector_ddl.py tests/test_worker_claim.py tests/test_claim_parity_dispatch.py tests/test_apply_batch_queue.py tests/test_md_sync_item_skip.py)
+            mapfile -t keeper_files < <({
+              printf '%s\n' "${explicit_pg[@]}" tests/test_keeper_*.py
+              grep -lE "keeper_util|door_util|plangraph\.keeper|from plangraph import" tests/test_*.py
+            } | sort -u)
+            mapfile -t general_files < <(comm -23 \
+              <(git ls-files 'tests/**/test_*.py' 'tests/test_*.py' | grep -vE '^tests/(browser|contract)/' | sort -u) \
+              <(printf '%s\n' "${keeper_files[@]}"))
+            readers=$(grep -lF -e "$names" -- "${general_files[@]}") || [ $? = 1 ]
+            # A test that globs the folder of changelog fragments reads each of them without naming it.
+            if grep -q '^changelog\.d/' <<< "$pages"; then
+              globbing=$(grep -lE "changelog\.d[\"']\)\.glob\(" -- "${general_files[@]}") || [ $? = 1 ]
+              readers=$(printf '%s\n' "$readers" "$globbing" | sed '/^$/d' | sort -u)
+            fi
             if [ -z "$readers" ]; then echo 'No Python test names a changed page.'; exit 0; fi
             mapfile -t readers <<< "$readers"
-            python -m pytest -q -n auto --maxfail 10 "${readers[@]}"
+            if [ "${TREE_GUARD_MODE:-}" = required ]; then
+              options=$("$PLANGRAPH_CI_BIN" ci tree-guard-ids --base "$BASE_SHA" --head "$CANDIDATE_SHA" --deselect-options) || exit 1
+              export PYTEST_ADDOPTS="${PYTEST_ADDOPTS:-} $options"
+            fi
+            status=0
+            python -m pytest -q -n auto --maxfail 10 "${readers[@]}" || status=$?
+            # Exit 5 with deselected tree guards: these files hold nothing else.
+            if [ "$status" = 5 ] && [ "${TREE_GUARD_MODE:-}" = required ]; then exit 0; fi
+            exit "$status"
       - name: Upload general Python shard telemetry
         if: always()
         timeout-minutes: 3
@@ -2146,7 +2178,7 @@ jobs:
     name: ${{ github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title) && 'ci-pr-description' || github.event_name == 'workflow_dispatch' && github.ref_name == 'main' && needs.select.result != 'success' && needs.select.outputs.base == '' && 'ci-dispatch-refused' || 'ci-gate' }}
     runs-on: ubuntu-24.04
     needs: [select, scrub, file-size, new-code-lang, changelog-docs, helper, pytest, postgres-fixtures, pytest-postgres, rust, rust-lint, rust-cross, rust-test, rust-worker, rust-worker-guard, rust-spike, rust-windows, rust-windows-core, browser, ui]
-    if: ${{ always() && needs.select.outputs.schedule-idle != 'true' }}
+    if: ${{ always() }}
     permissions:
       actions: read
       contents: read
@@ -2378,7 +2410,7 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/statuses/$PR_HEAD" -f state="$RESULT" -f context=train-ci \
             -f description="$GITHUB_SHA pr $PR_NUMBER run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT"
       - name: Record main coverage
-        if: ${{ success() && needs.select.outputs.docs-only-head == '' && (github.event_name == 'merge_group' || github.event_name == 'schedule') }}
+        if: ${{ success() && (github.event_name == 'merge_group' || github.event_name == 'schedule') && needs.select.outputs.docs-only-head == '' && needs.select.outputs.schedule-idle != 'true' }}
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}

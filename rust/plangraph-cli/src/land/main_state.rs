@@ -437,7 +437,7 @@ pub fn evaluate_for(
     }
 }
 
-/// Keep select-only schedules out of the main verdict.
+/// Keep idle schedules, which ran only select and ci-gate, out of the main verdict.
 fn main_blocking(matrix: &Matrix, run: &Run, now: i64, t: i64) -> Option<Blocking> {
     if run.event == "schedule"
         && run

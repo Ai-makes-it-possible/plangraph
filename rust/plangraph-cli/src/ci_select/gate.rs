@@ -15,7 +15,7 @@ const FOLLOWERS: [(&str, &str, bool); 2] = [
     ("rust-test", "rust", false),
     ("postgres-fixtures", "pytest-postgres", true),
 ];
-/// The one suite a full run may leave out: a merge group that does not reach the interface.
+/// The one suite a full merge group may leave out, when it does not reach the interface.
 const PATH_BOUND: &str = "ui";
 
 static DISPATCH_EVIDENCE: LazyLock<Regex> = LazyLock::new(|| {
@@ -49,7 +49,7 @@ pub(super) fn reused(outputs: &Value) -> bool {
 }
 
 /// Return every required job whose result fails to establish coverage.
-pub(super) fn problems(needs: &Value, require_full: bool) -> Vec<String> {
+pub(super) fn problems(needs: &Value, require_full: bool, event: &str) -> Vec<String> {
     let select = &needs["select"];
     if select["result"] != "success" {
         return vec![failure("select", select)];
@@ -79,7 +79,7 @@ pub(super) fn problems(needs: &Value, require_full: bool) -> Vec<String> {
         .chain(SUITES.into_iter().map(|job| {
             (
                 job,
-                (local_full && job != PATH_BOUND)
+                (local_full && !(job == PATH_BOUND && event == "merge_group"))
                     || outputs[job] != "false"
                     || (required_guards && job == "pytest"),
             )
@@ -124,12 +124,17 @@ pub(super) fn run(root: &Path, argv: &[String]) -> Result<(), String> {
         println!("ci-gate: docs-only checks passed for {}", args.get("head"));
         return Ok(());
     }
+    let event = args.get("event");
+    if event == "schedule" && needs["select"]["outputs"]["schedule-idle"] == "true" {
+        idle_schedule(&needs)?;
+        println!("ci-gate: main already has full coverage of this commit");
+        return Ok(());
+    }
     let candidate = args.candidate()?;
     let workflow_base = env::var("CI_TREE_GUARD_BASE").unwrap_or_default();
     let workflow_head = env::var("CI_TREE_GUARD_HEAD").unwrap_or_default();
     let base = args.optional("base").unwrap_or(&workflow_base);
     let head = args.optional("head").unwrap_or(&workflow_head);
-    let event = args.get("event");
     if needs["select"]["result"] == "success" {
         let outputs = &needs["select"]["outputs"];
         check_guard_mode(root, event, base, head, outputs, candidate)?;
@@ -147,7 +152,7 @@ pub(super) fn run(root: &Path, argv: &[String]) -> Result<(), String> {
             return Err("select: a scheduled baseline requires fresh full coverage".into());
         }
     }
-    let problems = problems(&needs, candidate);
+    let problems = problems(&needs, candidate, event);
     if !problems.is_empty() {
         return Err(problems.join("\n"));
     }
@@ -161,6 +166,32 @@ pub(super) fn run(root: &Path, argv: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// A scheduled run that selected nothing: the select job proved the coverage, and no job ran and failed.
+fn idle_schedule(needs: &Value) -> Result<(), String> {
+    let outputs = &needs["select"]["outputs"];
+    if SUITES
+        .into_iter()
+        .chain(["full"])
+        .any(|key| outputs[key] == "true")
+    {
+        return Err("select: an idle scheduled run cannot select a suite".into());
+    }
+    let problems = needs
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(job, state)| {
+            state["result"] != "success" && (*job == "select" || state["result"] != "skipped")
+        })
+        .map(|(job, state)| failure(job, state))
+        .collect::<Vec<_>>();
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems.join("\n"))
+    }
+}
+
 /// Full or selected merge runs must establish coverage in the current attempt.
 fn claims_reuse(outputs: &Value) -> bool {
     outputs["tested"] == "true"
@@ -169,7 +200,8 @@ fn claims_reuse(outputs: &Value) -> bool {
             .is_some_and(|value| !value.is_empty())
 }
 
-/// Recompute the canonical job flags and package scope with the comparison-base program.
+/// Require every job flag and package that the comparison-base program selects for the range. The
+/// workflow may select more: its selection is the union of the base program's and the candidate's.
 fn check_queue_selection(
     root: &Path,
     base: &str,
@@ -177,11 +209,15 @@ fn check_queue_selection(
     outputs: &Value,
 ) -> Result<(), String> {
     let (selected, packages) = selection::queue(root, base, head);
-    for (key, enabled) in selection::KEYS.into_iter().zip(selected) {
-        if outputs[key].as_str() != Some(if enabled { "true" } else { "false" }) {
-            return Err(format!(
-                "select: {key} must be {enabled} for the merge-group range"
-            ));
+    for (key, demanded) in selection::KEYS.into_iter().zip(selected) {
+        match outputs[key].as_str() {
+            Some("true") => {}
+            Some("false") if !demanded => {}
+            _ => {
+                return Err(format!(
+                    "select: {key} must be {demanded} for the merge-group range"
+                ))
+            }
         }
     }
     if outputs["affected"]
@@ -190,8 +226,21 @@ fn check_queue_selection(
     {
         return Err("select: affected must be empty for the merge-group archive".into());
     }
-    if outputs["rust-packages"].as_str().unwrap_or_default() != packages.join(" ") {
-        return Err("select: rust-packages differs from the merge-group dependency closure".into());
+    // No package list means the whole workspace.
+    let offered = outputs["rust-packages"]
+        .as_str()
+        .unwrap_or_default()
+        .split_whitespace()
+        .collect::<Vec<_>>();
+    let covered = offered.is_empty()
+        || (!packages.is_empty()
+            && packages
+                .iter()
+                .all(|package| offered.contains(&package.as_str())));
+    if selected[2] && !covered {
+        return Err(
+            "select: rust-packages lacks part of the merge-group dependency closure".into(),
+        );
     }
     Ok(())
 }

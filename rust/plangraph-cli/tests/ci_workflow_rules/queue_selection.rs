@@ -17,7 +17,6 @@ fn scheduled_full_baseline_has_its_own_concurrency_group() {
         "new-code-lang",
         "changelog-docs",
         "readme-clean",
-        "ci-gate",
     ] {
         assert!(
             jobs[job]["if"]
@@ -27,6 +26,13 @@ fn scheduled_full_baseline_has_its_own_concurrency_group() {
             "{job}"
         );
     }
+    // The required check reports on every run; the Rust gate judges an idle scheduled run itself.
+    assert_eq!(jobs["ci-gate"]["if"], "${{ always() }}");
+    let record = step_named(&jobs["ci-gate"], "Record main coverage").unwrap();
+    assert!(record["if"]
+        .as_str()
+        .unwrap()
+        .contains("needs.select.outputs.schedule-idle != 'true'"));
     let spike_pool = step_named(&jobs["select"], "Resolve the merge-queue runner jobs").unwrap();
     assert_eq!(
         spike_pool["if"],
@@ -360,6 +366,74 @@ fn queue_gate_with_a_legacy_base_requires_fresh_full_coverage() {
             gate["env"][variable],
             format!("${{{{ needs.select.outputs.{output} }}}}")
         );
+    }
+}
+
+/// A base that knows `select-by-base` but not range selection judges only a full merge group, so the
+/// selector keeps `--full` for it.
+#[test]
+fn merge_group_keeps_full_selection_for_a_base_without_range_selection() {
+    use super::super::bindings::{git, write};
+    let wf = workflow();
+    let step = super::super::steps(&wf["jobs"]["select"])
+        .into_iter()
+        .find(|step| step["id"] == "sel")
+        .unwrap();
+    let script = step["run"].as_str().unwrap();
+    let tail = &script[script.find("args=(--event").unwrap()..];
+    let by_base = "rust/plangraph-cli/src/ci_select/by_base.rs";
+    let selection = "rust/plangraph-cli/src/ci_select/selection.rs";
+    let fragment = "capabilities.d/CI-MERGE-GROUP-WITHIN-25-MIN-1.toml";
+    for (files, legacy, routed) in [
+        (&[(by_base, "")][..], true, true),
+        (&[(selection, "// no marker\n")], true, false),
+        (
+            &[
+                (by_base, ""),
+                (selection, "// Queue coverage policy version 1.\n"),
+            ],
+            false,
+            true,
+        ),
+        (&[(by_base, ""), (fragment, "# rollout\n")], false, true),
+    ] {
+        let fixture = tempfile::tempdir().unwrap();
+        let root = fixture.path();
+        git(root, &["init", "-q"]);
+        for (path, contents) in files {
+            write(&root.join(path), contents);
+        }
+        git(root, &["add", "."]);
+        git(root, &["commit", "-qm", "base"]);
+        let base = git(root, &["rev-parse", "HEAD"]);
+        for event in ["merge_group", "pull_request"] {
+            let command = tail.replace("${{ github.event_name }}", event);
+            let output = std::process::Command::new("bash")
+                .args([
+                    "-euo",
+                    "pipefail",
+                    "-c",
+                    &format!("env() {{ printf '%s\\n' \"$@\"; }}\nextra=()\n{command}"),
+                ])
+                .current_dir(root)
+                .env("BASE_SHA", &base)
+                .env("HEAD_SHA", &base)
+                .env("PR_BASE_REF", "main")
+                .env("PR_HEAD_REF", "queue/demo")
+                .env("PR_LABELS", "[]")
+                .env("CI_BASE_POLICY", "base-policy")
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            let args = String::from_utf8(output.stdout).unwrap();
+            let has = |word: &str| args.lines().any(|line| line == word);
+            assert_eq!(
+                has("--full"),
+                legacy && event == "merge_group",
+                "{files:?} {event}: {args}"
+            );
+            assert_eq!(has("select-by-base"), routed, "{args}");
+        }
     }
 }
 

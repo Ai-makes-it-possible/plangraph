@@ -117,22 +117,32 @@ fn merge_group_pytest_has_no_local_file_cap() {
     );
 }
 
-/// A narrowed queue run executes the Python test files that name a changed page. The page, the two test
-/// files that read it and the one that does not are copies of the real ones.
+/// A narrowed queue run executes the general Python test files that name a changed page, nested folders
+/// included. The pages and the test files that read them are copies of the real ones.
 #[test]
 fn a_changed_page_runs_the_python_tests_that_read_it() {
     let wf = workflow();
-    let step = super::step_named(
-        &wf["jobs"]["pytest"],
-        "Python tests that read a changed page",
-    );
-    let step = step.unwrap();
+    let general = &wf["jobs"]["pytest"];
+    let step = super::step_named(general, "Python tests that read a changed page").unwrap();
     assert_eq!(
         step["if"],
         "${{ matrix.shard == 0 && github.event_name == 'merge_group' && needs.select.outputs.full != 'true' }}"
     );
     // A shard value would drop most of the selected tests.
     assert_eq!(step["env"]["PYTEST_SHARD"], "");
+    assert_eq!(
+        step["env"]["TREE_GUARD_MODE"],
+        "${{ needs.select.outputs.tree-guard-mode }}"
+    );
+    assert_eq!(step["env"]["CANDIDATE_SHA"], "${{ github.sha }}");
+    let command = step["with"]["command"].as_str().unwrap();
+    // The page step leaves the same files to the database shards as the step before it.
+    let whole = super::step_named(general, "pytest (affected_tests.py run)").unwrap();
+    let whole = whole["with"]["command"].as_str().unwrap();
+    let partition = &whole[whole.find("explicit_pg=(").unwrap()..];
+    let partition = &partition[..partition.find("} | sort -u)").unwrap()];
+    assert!(command.contains(partition), "{partition}");
+
     let dir = tempfile::tempdir().unwrap();
     let git = |args: &[&str]| {
         let out = Command::new("git")
@@ -145,45 +155,82 @@ fn a_changed_page_runs_the_python_tests_that_read_it() {
         String::from_utf8(out.stdout).unwrap().trim().to_owned()
     };
     git(&["init", "-q"]);
-    for name in ["docs", "tests"] {
-        std::fs::create_dir(dir.path().join(name)).unwrap();
+    for name in ["docs", "tests/hooks", "changelog.d"] {
+        std::fs::create_dir_all(dir.path().join(name)).unwrap();
     }
     let page = "docs/SPAWNER.md";
     let by_path = "tests/test_quota_pause_target.py";
     let by_parts = "tests/test_spawner_docs_contract.py";
     let other = "tests/test_turn_budget_fallback_docs.py";
-    for name in [page, by_path, by_parts, other, "docs/turn-budget-hook.md"] {
+    let nested = "tests/hooks/test_bash_guard_tests_rule.py";
+    let globbing = "tests/test_changelog_fragments.py";
+    for name in [
+        page,
+        by_path,
+        by_parts,
+        other,
+        nested,
+        globbing,
+        "docs/turn-budget-hook.md",
+        "docs/TESTING.md",
+    ] {
         let text = std::fs::read_to_string(root().join(name)).unwrap();
         std::fs::write(dir.path().join(name), text).unwrap();
     }
-    let run = |change: &str| {
+    // A keeper file and a browser test that name the page belong to other jobs.
+    let elsewhere = ["tests/test_keeper_page.py", "tests/browser/test_page.py"];
+    std::fs::create_dir_all(dir.path().join("tests/browser")).unwrap();
+    for name in elsewhere {
+        std::fs::write(dir.path().join(name), "PAGE = 'SPAWNER.md'\n").unwrap();
+    }
+    std::fs::write(dir.path().join("changelog.d/ITEM.md"), "- one\n").unwrap();
+    let run = |change: &str, mode: &str, status: &str| {
         git(&["add", "."]);
         git(&["commit", "--allow-empty", "-qm", "base"]);
         let base = git(&["rev-parse", "HEAD"]);
         let file = dir.path().join(change);
         std::fs::write(&file, std::fs::read_to_string(&file).unwrap() + "\n").unwrap();
         git(&["commit", "-qam", "change"]);
-        let command = step["with"]["command"].as_str().unwrap();
-        let out = Command::new("bash")
+        Command::new("bash")
             .args(["-euo", "pipefail", "-c"])
             .arg(format!(
-                "python() {{ printf 'ran %s\\n' \"$@\"; }}\n{command}"
+                "python() {{ printf 'options %s\\n' \"${{PYTEST_ADDOPTS-}}\"; printf 'ran %s\\n' \"$@\"; return {status}; }}\nguard_ids() {{ printf '%s\\n' --deselect=guard; }}\n{command}"
             ))
             .current_dir(dir.path())
             .env("BASE_SHA", base)
+            .env("CANDIDATE_SHA", "fixture-head")
+            .env("PLANGRAPH_CI_BIN", "guard_ids")
+            .env("TREE_GUARD_MODE", mode)
+            .env_remove("PYTEST_ADDOPTS")
             .output()
-            .unwrap();
+            .unwrap()
+    };
+    let green = |change: &str| {
+        let out = run(change, "", "0");
         assert!(out.status.success(), "{change}: {out:?}");
         String::from_utf8(out.stdout).unwrap()
     };
     let ran = |output: &str, file: &str| output.lines().any(|line| line == format!("ran {file}"));
-    let output = run(page);
+    let output = green(page);
     assert!(ran(&output, by_path) && ran(&output, by_parts), "{output}");
-    assert!(!ran(&output, other), "{output}");
-    let output = run("docs/turn-budget-hook.md");
+    assert!(!ran(&output, other) && !ran(&output, globbing), "{output}");
+    assert!(elsewhere.iter().all(|file| !ran(&output, file)), "{output}");
+    let output = green("docs/turn-budget-hook.md");
     assert!(ran(&output, other) && !ran(&output, by_path), "{output}");
+    let output = green("docs/TESTING.md");
+    assert!(ran(&output, nested), "{output}");
+    let output = green("changelog.d/ITEM.md");
+    assert!(ran(&output, globbing), "{output}");
+    // The tree guards of the step before are not run again; a file of guards alone is no failure.
+    for (status, success) in [("0", true), ("5", true), ("1", false)] {
+        let out = run(page, "required", status);
+        assert_eq!(out.status.success(), success, "{status}: {out:?}");
+        let output = String::from_utf8(out.stdout).unwrap();
+        assert!(output.contains("--deselect=guard"), "{output}");
+    }
+    assert!(!run(page, "", "5").status.success());
     // A change without a page starts no Python.
-    assert_eq!(run(by_path), "No page changed.\n");
+    assert_eq!(green(by_path), "No page changed.\n");
 }
 
 /// Pytest splits PYTEST_ADDOPTS with shell quoting on both workflow routes.

@@ -10,6 +10,11 @@ pub(super) fn worker_input(path: &str) -> bool {
             .any(|input| path == input)
 }
 
+/// Match a page registered for the Python database tests alone.
+pub(super) fn database_page(path: &str) -> bool {
+    registered().any(|line| line.strip_prefix("postgres ") == Some(path))
+}
+
 /// Match explicit Rust inputs, including glob stars that span directory separators.
 pub(super) fn contains(path: &str) -> bool {
     pg_worker_core::writer_docs_map::is_policy_path(path)
@@ -19,8 +24,8 @@ pub(super) fn contains(path: &str) -> bool {
 
 /// Check the glob syntax shared with the build-free Bash matcher.
 #[cfg(test)]
-fn registry_pattern_valid(path: &str, worker: bool) -> bool {
-    let glob_valid = if worker {
+fn registry_pattern_valid(path: &str, literal: bool) -> bool {
+    let glob_valid = if literal {
         !path.contains('*')
     } else if let Some(prefix) = path.strip_suffix("/**") {
         !prefix.contains('*')
@@ -38,10 +43,11 @@ fn registry_pattern_valid(path: &str, worker: bool) -> bool {
 #[test]
 fn ci_select_registry_uses_only_portable_path_patterns() {
     for entry in registered() {
-        let (path, worker) = entry
-            .strip_prefix("worker ")
+        let (path, tagged) = ["worker ", "postgres "]
+            .into_iter()
+            .find_map(|tag| entry.strip_prefix(tag))
             .map_or((entry, false), |path| (path, true));
-        assert!(registry_pattern_valid(path, worker), "{entry}");
+        assert!(registry_pattern_valid(path, tagged), "{entry}");
     }
 }
 

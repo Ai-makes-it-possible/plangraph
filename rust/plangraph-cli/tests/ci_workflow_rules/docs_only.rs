@@ -83,10 +83,7 @@ fn completion_batch_main_dispatch_refusal_cannot_publish_ci_gate() {
     main_dispatch_refuses_a_head_without_a_first_parent();
     let workflow = workflow();
     let gate = &workflow["jobs"]["ci-gate"];
-    assert_eq!(
-        gate["if"],
-        "${{ always() && needs.select.outputs.schedule-idle != 'true' }}"
-    );
+    assert_eq!(gate["if"], "${{ always() }}");
     let display_name = gate["name"].as_str().unwrap();
     assert!(
         display_name.contains(concat!(

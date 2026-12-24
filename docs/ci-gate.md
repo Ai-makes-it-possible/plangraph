@@ -121,26 +121,38 @@ outside `capabilities.d/` that is no page, such as a Python file that Rust tests
 read, is such a shared input. Spec-only changes retain their existing fast path.
 
 The required `ci-gate` runs the comparison-base policy. That policy recomputes the
-suite flags and package scope before accepting the job results. A base that
-predates range selection still requires full coverage on the code path. The
+suite flags and package scope and refuses a run that lacks one of them. A run may
+hold more, because its selection is the union of the base program's and the pull
+request program's. A base that predates range selection still requires full
+coverage on the code path, so the selector passes `--full` for such a base. The
 version marker lives with the selector, so folding capability fragments does
 not change the base's coverage rules. A missing comparison base forces full
-selection and withholds the queue verdict.
+selection and withholds the queue verdict. In a full run every suite must
+succeed; only a full merge group may leave out the interface checks, when its
+range does not reach the interface.
 The queue's affected pytest run has no local file limit. The independent tree
 guards still run when the affected plan contains no general Python test files.
 That plan leaves documentation pages out, so the first general shard of a narrowed
-queue run also runs every Python test file that names a changed page.
+queue run also runs every Python test file of the general suite, in every folder,
+that names a changed page, and the files that glob the changelog fragments when a
+fragment changed. It deselects the tree guards as the step before it does.
 The queue runs the Postgres suite for every code path outside `ui/`, and its shards run
 the complete Postgres test partition, because Python tests can call Rust programs
 indirectly. A page that Rust tests read, a file in `docs-map.d/` and a declaration in
 `capabilities.d/` select the whole Rust workspace instead of every suite; a page also
-selects the Postgres suite, because some of its tests read pages. The Rust
+selects the Postgres suite, because some of its tests read pages. A page that only
+Python database tests read has a `postgres` line in
+`rust/plangraph-cli/src/ci_select/rust-inputs.txt`; it selects the Postgres suite in a
+queue run and is no Rust input. A registered text that the browser tests, the interface
+checks or the standalone worker use also runs that suite. A test refuses a page that a
+database test names and the registry does not list. The Rust
 workflow replay checks that the host-install test stays in this partition,
 so the host-install test is registered as a Rust input.
 
 Every six hours the schedule runs every suite on the default branch. If a
 successful attempt already recorded full coverage of that exact main commit,
-the workflow reports this in `select` and skips the remaining jobs. Code merge
+the workflow reports this in `select` and skips the suite jobs. `ci-gate` still
+runs, reports the idle run and records no coverage. Code merge
 groups and scheduled baselines record `full` or `selected` in
 `ci-main-coverage`, bound to the workflow run and attempt. Proof requires both
 the trusted status and a successful matching attempt. Pushes can still skip

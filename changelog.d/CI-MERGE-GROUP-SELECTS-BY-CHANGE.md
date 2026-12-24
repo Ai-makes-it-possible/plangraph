@@ -3,3 +3,6 @@
 - Exercise the stacked queue range with a preceding crate change and verify that the Rust archive excludes that crate.
 - Register the host-install test as an input to the Rust replay of the queue's Postgres partition.
 - Count the CI publisher identity module as a selector source, so a change to it makes both the base and the pull request program select.
+- Require every suite in a full run; only a full merge group may leave out the interface checks.
+- Accept a queue selection that holds more than the comparison base demands, and keep `--full` for bases without range selection.
+- Select the suites that read a changed page or contract file, nested Python test folders included, and report an idle scheduled run in `ci-gate`.

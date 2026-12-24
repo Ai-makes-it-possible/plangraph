@@ -57,7 +57,12 @@ pub fn replay_with(
         String::from_utf8(result.stdout).unwrap().trim().to_owned()
     };
     git(&["init", "-qb", "main"]);
-    git(&["commit", "--allow-empty", "-qm", "base"]);
+    // The base holds the rollout marker of range selection, so a merge group may narrow.
+    let marker = "capabilities.d/CI-MERGE-GROUP-WITHIN-25-MIN-1.toml";
+    fs::create_dir_all(root.join(marker).parent().unwrap()).unwrap();
+    fs::write(root.join(marker), "# rollout\n").unwrap();
+    git(&["add", marker]);
+    git(&["commit", "-qm", "base"]);
     let base = git(&["rev-parse", "HEAD"]);
     fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
     fs::write(root.join(file), "# Guide\n").unwrap();
