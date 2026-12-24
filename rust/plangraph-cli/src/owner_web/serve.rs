@@ -228,6 +228,7 @@ fn admit(
         "/next/api/later" => Action::Later,
         "/next/api/more" => Action::More,
         "/next/api/history" => Action::History,
+        "/next/api/profile" => Action::Profile,
         _ => return Err((404, "unknown path")),
     };
     let expected = match action {
@@ -241,6 +242,7 @@ fn admit(
         let may = match who {
             Who::Owner => true,
             Who::Test(_) => action == Action::Answer,
+            Who::Reader(_) => action == Action::Profile,
             Who::Other => false,
         };
         if !may {

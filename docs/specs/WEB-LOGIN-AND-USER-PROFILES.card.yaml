@@ -1,0 +1,51 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "WEB-LOGIN-AND-USER-PROFILES": {
+      "outcome": "The page shows who is signed in, lets the user change and keeps a profile per login; a reader gets only the projects given to them.",
+      "read_set": [
+        "ui/src/data/groups.ts",
+        "ui/src/data/plan.ts"
+      ],
+      "write_set": [
+        "changelog.d/WEB-LOGIN-AND-USER-PROFILES.md",
+        "deploy/systemd/owner-web.toml.example",
+        "docs/owner-web.md",
+        "rust/plangraph-cli/src/live_page/web.rs",
+        "rust/plangraph-cli/src/live_page/web_readers.rs",
+        "rust/plangraph-cli/src/owner_web/mod.rs",
+        "rust/plangraph-cli/src/owner_web/profile.rs",
+        "rust/plangraph-cli/src/owner_web/requests.rs",
+        "rust/plangraph-cli/src/owner_web/rights.rs",
+        "rust/plangraph-cli/src/owner_web/serve.rs",
+        "rust/plangraph-cli/src/owner_web/store.rs",
+        "rust/plangraph-cli/src/owner_web/test_login.rs",
+        "rust/plangraph-cli/tests/owner_web.rs",
+        "rust/plangraph-cli/tests/owner_web/profiles.rs",
+        "ui/src/App.tsx",
+        "ui/src/data/owner.ts",
+        "ui/src/data/profile.test.ts",
+        "ui/src/data/viewer.ts",
+        "ui/src/shell/Shell.tsx",
+        "ui/src/shell/UserMenu.tsx",
+        "ui/src/shell/theme.test.ts",
+        "ui/src/shell/theme.ts",
+        "ui/tests/profile.spec.ts"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/",
+        "src/plangraph/",
+        "rust/pg-spawnd/",
+        "ui/src/pages/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked -p plangraph-cli --test owner_web && cargo test --locked -p plangraph-cli --lib -- live_page::web && npm --prefix ui run check",
+      "window_class": "256k",
+      "risk_tags": [],
+      "estimate_tokens": 120000
+    }
+  }
+}

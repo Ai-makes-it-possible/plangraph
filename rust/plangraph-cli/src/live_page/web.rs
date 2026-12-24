@@ -3,6 +3,7 @@
 use super::{
     publish,
     web_build::{self, Npm},
+    web_readers,
     web_release::{self, Files},
     web_source, Config,
 };
@@ -30,6 +31,8 @@ pub(super) struct Web {
     /// Serve the old page instead of the interface.
     old: bool,
     groups: Option<PathBuf>,
+    /// The settings that name the readers, for their data files.
+    readers: Option<PathBuf>,
     /// The service environment, for the publication step of the agent list.
     env: BTreeMap<String, String>,
     npm: Npm,
@@ -51,6 +54,7 @@ impl Web {
         Ok(Self {
             old,
             groups: get("PLANGRAPH_WEB_GROUPS").map(PathBuf::from),
+            readers: get("PLANGRAPH_WEB_READERS").map(PathBuf::from),
             env: env.clone(),
             npm: Npm {
                 path: words("PATH"),
@@ -155,7 +159,11 @@ fn release(cfg: &Config, web: &Web, page: &Path, alerts: &mut Alerts) -> io::Res
             ));
         }
     }
-    let faults = data(cfg, web, &html, &mut files)?.join("; ");
+    let mut faults = data(cfg, web, &html, &mut files)?;
+    if let Some(path) = &web.readers {
+        faults.extend(web_readers::add(path, &mut files).map(str::to_owned));
+    }
+    let faults = faults.join("; ");
     if faults.is_empty() {
         alerts.clear("data");
     } else {

@@ -28,6 +28,7 @@ import { QuestionView } from "@/pages/QuestionView"
 import { Note } from "@/shell/Note"
 import { Search } from "@/shell/Search"
 import { Shell, type Crumb } from "@/shell/Shell"
+import { UserMenu } from "@/shell/UserMenu"
 
 /** Projects › project › group › phase › item; every part but the last is a link. */
 function pathOf(route: Route, groups: GroupsFile, items: Item[]): Crumb[] {
@@ -141,6 +142,7 @@ export function App() {
       path={pathOf(route, groups, plan?.items ?? NO_ITEMS)}
       generated={plan?.generated ?? null}
       headSeq={plan?.headSeq ?? null}
+      user={<UserMenu owner={owner} groups={groups} />}
       search={
         <Search
           items={searched}

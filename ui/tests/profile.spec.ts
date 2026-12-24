@@ -1,0 +1,127 @@
+/** Who is signed in, the way to change that, and the profile of the login. */
+import type { Page } from "@playwright/test"
+import { item, plan } from "./support/fixtures.ts"
+import { Stub } from "./support/owner.ts"
+import { extra, items } from "./support/questions.ts"
+import { expect, test } from "./support/test.ts"
+
+const SIGN_OUT = "https://auth.example.invalid/logout"
+
+let service: Stub
+
+test.beforeEach(async ({ app, page }) => {
+  const file = items()
+  app.files = {
+    "plan.json": plan([...file, item("quarry", "Q-STONE", "open", "STONE")], extra),
+    "groups.json": { schema: 1, groups: [], projects: [{ project: "quarry", name: "Stone works" }] },
+  }
+  service = new Stub()
+  service.items = structuredClone(file)
+  service.signOut = SIGN_OUT
+  await service.attach(page)
+})
+test.afterEach(() => {
+  expect(service.wrong).toEqual([])
+})
+
+const user = (page: Page, name: string) => page.getByRole("button", { name: `Signed in as ${name}`, exact: true })
+const panel = (page: Page) => page.getByTestId("user-panel")
+const colour = (page: Page) => page.evaluate(() => getComputedStyle(document.body).backgroundColor)
+const posted = () => service.posts.filter((post) => post.path === "profile").map(({ body: { request_id: _, ...body } }) => body)
+
+async function save(page: Page, colours: "system" | "light" | "dark", name?: string) {
+  if (name !== undefined) await panel(page).getByLabel("Shown name").fill(name)
+  await panel(page).getByLabel("Colours").selectOption(colours)
+  await panel(page).getByRole("button", { name: "Save profile" }).click()
+  await expect(page.getByTestId("profile-status")).toHaveText("Saved")
+}
+
+test("the page names who is signed in and offers to change the user", async ({ app, page }) => {
+  await app.open("#/questions")
+  await expect(page.getByTestId("user-name")).toHaveText("alex")
+  await user(page, "alex").click()
+  await expect(panel(page)).toContainText("Signed in as alex")
+  const back = await panel(page).getByRole("link", { name: "Change user" }).getAttribute("href")
+  expect(back).toBe(`${SIGN_OUT}?rd=${encodeURIComponent(page.url())}`)
+  await page.keyboard.press("Escape")
+  await expect(panel(page)).toHaveCount(0)
+})
+
+test("a profile gives the shown name and the colours, also after a reload", async ({ app, page }) => {
+  await page.emulateMedia({ colorScheme: "dark" })
+  await app.open()
+  await expect(page.getByTestId("user-name")).toHaveText("alex")
+  const dark = await colour(page)
+  await page.emulateMedia({ colorScheme: "light" })
+  const light = await colour(page)
+  expect(light).not.toBe(dark)
+
+  await user(page, "alex").click()
+  await save(page, "dark", "Al")
+  await expect(page.getByTestId("user-name")).toHaveText("Al")
+  await expect.poll(() => colour(page)).toBe(dark)
+  await expect(panel(page)).toContainText("(alex)")
+  expect(posted()).toEqual([{ name: "Al", colours: "dark", order: [], replaces: 0 }])
+
+  await page.reload()
+  await expect(page.getByTestId("user-name")).toHaveText("Al")
+  await expect.poll(() => colour(page)).toBe(dark)
+
+  await page.emulateMedia({ colorScheme: "dark" })
+  await user(page, "Al").click()
+  await save(page, "light")
+  await expect.poll(() => colour(page)).toBe(light)
+  await save(page, "system")
+  await expect.poll(() => colour(page)).toBe(dark)
+})
+
+test("a reader sees their projects and keeps their order", async ({ app, page }) => {
+  service.canWrite = false
+  service.login = "guest"
+  service.reader = ["harbour", "quarry"]
+  await app.open()
+  await user(page, "guest").click()
+  await expect(panel(page)).toContainText("You can read: harbour, Stone works.")
+  await panel(page).getByRole("button", { name: "Move Stone works up" }).click()
+  await save(page, "system")
+  expect(posted()).toEqual([{ name: "", colours: "system", order: ["quarry", "harbour"], replaces: 0 }])
+  await page.reload()
+  await user(page, "guest").click()
+  await expect(panel(page).getByTestId("profile-project")).toHaveText(["Stone works", "harbour"])
+  // The same order is the order of the list of projects.
+  const rows = page.getByRole("table", { name: "Projects", exact: true }).getByTestId("project-row")
+  await expect(rows.nth(0)).toHaveAttribute("data-project", "quarry")
+  await expect(rows.nth(1)).toHaveAttribute("data-project", "harbour")
+})
+
+test("no profile is offered to a login without rights or to the test login", async ({ app, page }) => {
+  service.canWrite = false
+  service.login = "nobody"
+  service.signOut = undefined
+  await app.open()
+  await user(page, "nobody").click()
+  await expect(panel(page)).toContainText("Signed in as nobody")
+  await expect(panel(page).getByRole("link")).toHaveCount(0)
+  await expect(panel(page).getByRole("button", { name: "Save profile" })).toHaveCount(0)
+
+  service.canWrite = true
+  service.login = "probe"
+  service.testKey = "harbour:Q-COLOUR"
+  await page.reload()
+  await user(page, "probe").click()
+  await expect(panel(page)).toContainText("saves for harbour:Q-COLOUR only")
+  await expect(panel(page).getByRole("button", { name: "Save profile" })).toHaveCount(0)
+})
+
+test("on a phone the way to the user is there and nothing overflows", async ({ app, page }) => {
+  await page.setViewportSize({ width: 390, height: 780 })
+  await app.open()
+  await expect(user(page, "alex")).toBeVisible()
+  await expect(page.getByTestId("user-name")).toBeHidden()
+  await user(page, "alex").click()
+  await expect(panel(page).getByRole("button", { name: "Save profile" })).toBeVisible()
+  const box = (await panel(page).boundingBox())!
+  expect(box.x).toBeGreaterThanOrEqual(0)
+  expect(box.x + box.width).toBeLessThanOrEqual(390)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+})

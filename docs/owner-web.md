@@ -50,6 +50,25 @@ The installed `plangraph owner serve` admits only a peer of another user id, whi
 test therefore serves with the same code and admits its own user, and shows beside it that the installed
 command starts on the same settings and closes a peer that is not the proxy.
 
+## Who is signed in, and the profile
+
+The page shows the signed-in login. With `sign_out_url` set, "Change user" leads to the login proxy's
+sign-out address with the page as `rd`, so that the next login comes back to it. The service keeps no password.
+
+A profile per login holds a shown name (at most 64 characters, empty for the login), the colours
+(`system`, `light`, `dark`) and, for a reader, the order of their projects; the owner's order stays the saved
+order. It is a chain of rows of trace `owner-profile` under the login, to `owner-log`, which no receiver reads.
+
+`[readers]` names logins that read, each with its projects: `guest = ["demo"]`. A reader's login has only
+letters, digits and `._@-`, at most 64, does not start with a dot and is not the owner's or the test login's
+name in any case of letters, or the service does not start. A reader may `GET state`, which holds their
+projects and their profile and nothing the owner saved, and may `POST profile`. Every other login reads nothing
+and writes nothing. The service gives a reader no content of an item; that comes from the published data.
+
+The published files are served outside the service. The publisher writes files of each reader
+(`deploy/README.md`), but a web server must choose them by the signed-in name and refuse everything else
+(`docs/specs/WEB-LOGIN-AND-USER-PROFILES.md`, "Hand-over"). Until it does, let no reader through to the page.
+
 ## Paths
 
 | Request below `/next/api/` | Body | Success |
@@ -61,6 +80,7 @@ command starts on the same settings and closes a peer that is not the proxy.
 | `GET history` | | `{items: {key: {answered: {at, by}, cancelled: {at, by}}}}` from the keeper's change log, read at most once in 30 seconds, with `read_at`, the time of that reading, `loading: true` while the first one runs and `failed: true` when the last one did not succeed and what it gives is from before; the owner's login only |
 | `POST order` | `{request_id, order, replaces}` | `{saved: true, value: [project], …}` |
 | `POST undo` | `{request_id, replaces}` | as for the order |
+| `POST profile` | `{request_id, name, colours, order, replaces}`; `order` is empty for the owner | `{saved: true, value: {name, colours, order}, …}` |
 
 The service takes one write at a time, so a repeat waits for the request it repeats; run one service per keeper.
 
@@ -71,6 +91,10 @@ option in the item's order its id, label and consequence. A missing value is the
 list ends after the default. It is compared after the lookup of `request_id`, `replaces` and the state of the
 item, and before the options; it is not stored.
 An order without a saved one has `seq` 0, `login` and `at` null and the configured `start_order`.
+
+`GET state` also names, each only where there is one: `sign_out`; `profile: {name, colours, order, seq}` of the
+login; `reader: {projects}`; and `test_key`. A reader's `order` holds their projects, those of the profile's
+order first, with the profile's `seq` where it orders any.
 
 | Status | Body | Meaning |
 | --- | --- | --- |
@@ -92,6 +116,7 @@ Rows of the keeper table `messages`, bodies of version 1.
 | reminder | `owner-later` | item key | `owner-log` | `v, kind, login, at, source, day, replaces` |
 | request for information | `owner-more` | item key | as for an answer | `v, kind, login, at, source, words, replaces, epoch, question_sha256` |
 | order | `owner-order` | empty | `owner-log` | `v, kind, login, at, source, order, replaces, previous`, and `undo_of` for an undo |
+| profile | `owner-profile` | the login | `owner-log` | `v, kind, login, at, source, name, colours, order, replaces` |
 
 A row is the owner's only when `posted_by` and `from` are both `owner-web`, and it counts only when the body
 has exactly these fields. It takes effect only when `replaces` is the number of the row in effect before it,
@@ -171,6 +196,9 @@ read again after the next update.
 `default_receiver` are names of keeper principals. The token file belongs to the user of the service and has
 mode 0600; with another owner or mode the service does not start. Unit: `deploy/systemd/pg-owner-web.service`. The proxy
 steps and live checks are in `deploy/keeper-proxy/README.md`.
+
+Optional: `sign_out_url` and `[readers]` (above); `test_login` and `test_key` (above). Without them nothing
+of this is offered.
 
 ## Known limits
 

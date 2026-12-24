@@ -25,6 +25,7 @@ const FIELDS: Record<string, string[]> = {
   more: ["key", "replaces", "request_id", "shown", "text"],
   order: ["order", "replaces", "request_id"],
   undo: ["replaces", "request_id"],
+  profile: ["colours", "name", "order", "replaces", "request_id"],
 }
 
 /** The digest of what an item asks, as the service computes it from its raw values. */
@@ -82,6 +83,11 @@ export interface StoredAnswer {
 export class Stub {
   canWrite = true
   login = LOGIN
+  /** Who is signed in: none of these is named unless a test sets it. */
+  signOut?: string
+  testKey?: string
+  reader?: string[]
+  profile?: { name: string; colours: string; order: string[]; seq: number }
   order: { order: string[]; login: string | null; at: string | null; seq: number } = { order: START_ORDER, login: null, at: null, seq: 0 }
   answers: Record<string, StoredAnswer> = {}
   /** Reminders and requests for information by item key; neither is an answer. */
@@ -183,9 +189,24 @@ export class Stub {
     return this.older ? { options, text } : { options, labels, text }
   }
 
+  /** What the service adds for who is signed in. */
+  private signedIn(): Record<string, unknown> {
+    const { signOut, testKey, reader, profile } = this
+    return {
+      ...(signOut && { sign_out: signOut }),
+      ...(testKey && { test_key: testKey }),
+      ...(reader && { reader: { projects: reader } }),
+      ...(profile && { profile }),
+    }
+  }
+
   private state(): Sent {
-    // Another login than the owner's gets the same fields, all empty.
-    if (!this.canWrite) return say("state_guest", { login: this.login })
+    // Another login than the owner's gets the same fields, all empty; a reader also their projects.
+    if (!this.canWrite) {
+      const saved = this.profile?.order.length ? this.profile : null
+      const order = this.reader && { order: { order: saved?.order ?? this.reader, login: null, at: null, seq: saved?.seq ?? 0 } }
+      return say("state_guest", { login: this.login, ...order, ...this.signedIn() })
+    }
     const { login, order } = this
     const answers = Object.fromEntries(
       Object.entries(this.answers).map(([key, answer]) => {
@@ -202,6 +223,7 @@ export class Stub {
       asked: this.requests,
       order: this.orderUnreadable ? { order: START_ORDER, login: null, at: null, seq: order.seq, unreadable: true } : order,
       can_undo: !this.orderUnreadable && this.previous !== null,
+      ...this.signedIn(),
     })
   }
 
@@ -237,7 +259,7 @@ export class Stub {
     }
     if (this.shut !== null) return reply([this.shut, REPLIES.not_allowed!.body])
     // The service admits a request by the login it arrives with, however long the reply takes.
-    const admitted = this.canWrite ? this.login : null
+    const admitted = this.canWrite || (path === "profile" && this.reader) ? this.login : null
     await this.gate
     return reply(admitted === null ? say("not_allowed") : this.write(path, text, body, admitted))
   }
@@ -283,6 +305,12 @@ export class Stub {
     const id = `${path} ${body.request_id}`
     const stored = this.rows.get(id)
     if (stored) return stored.text === text ? stored.reply : say("used")
+    if (path === "profile") {
+      const seq = ++this.seq
+      const value = { name: String(body.name), colours: String(body.colours), order: body.order as string[] }
+      this.profile = { ...value, seq }
+      return [200, { saved: true, value, login, at: AT, seq, to: null, delivery: "unconfirmed" }]
+    }
     if (path === "later" || path === "more") {
       const reply = this.aside(path, body, login)
       if (reply[0] === 200) this.rows.set(id, { text, reply })

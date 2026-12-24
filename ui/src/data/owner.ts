@@ -1,5 +1,6 @@
 import { isRaw, num, raw, str, strings } from "./check"
 import { LIMIT_MS, loadFile } from "./load"
+import type { Colours } from "@/shell/theme"
 
 /** The paths of the service that saves under the owner's login (docs/specs/PG-ANSWER-UI.md). */
 const API = "/next/api"
@@ -54,7 +55,23 @@ export interface Asked {
   withdrawn?: boolean
 }
 
+/** What a login chose for itself: the shown name, the colours and, for a reader, the order of the projects. */
+export interface Profile {
+  name: string
+  colours: Colours
+  order: string[]
+  seq: number
+}
+
 export interface OwnerState {
+  /** Each is absent where the service names none. */
+  profile?: Profile
+  /** The projects given to a login that reads them and writes nothing but its profile. */
+  reader?: string[]
+  /** The sign-out address of the login proxy. */
+  signOut?: string
+  /** The one item a test login saves for. */
+  testKey?: string
   /** The reminders by item key, and the requests for more information; neither answers anything. */
   later?: Map<string, Reminder>
   asked?: Map<string, Asked>
@@ -84,6 +101,21 @@ type Get = (url: string, init?: RequestInit) => Promise<Response>
 const flag = (value: unknown) => (typeof value === "boolean" ? value : null)
 const delivery = (value: unknown): Delivery => (value === "confirmed" ? "confirmed" : "unconfirmed")
 
+function readProfile(value: unknown): Profile | null {
+  const p = raw(value)
+  const seq = num(p.seq)
+  if (seq === null) return null
+  const colours = p.colours === "light" || p.colours === "dark" ? p.colours : "system"
+  return { name: str(p.name) ?? "", colours, order: strings(p.order), seq }
+}
+
+/** The address that ends the login and comes back to `page`. */
+export function signOutAt(address: string, page: string): string {
+  const url = new URL(address)
+  url.searchParams.set("rd", page)
+  return url.toString()
+}
+
 export function readState(value: unknown): OwnerState {
   const file = raw(value)
   const order = raw(file.order)
@@ -111,6 +143,8 @@ export function readState(value: unknown): OwnerState {
     const [day, seq] = [str(raw(entry).day), num(raw(entry).seq)]
     return seq !== null ? [[key, { day: day ?? "", seq }]] : []
   })
+  const profile = readProfile(file.profile)
+  const [signOut, testKey] = [str(file.sign_out), str(file.test_key)]
   const unreadable = (Array.isArray(file.unreadable) ? file.unreadable : []).flatMap((entry): [string, number][] => {
     const [key, seq] = [str(raw(entry).key), num(raw(entry).seq)]
     return key && seq !== null ? [[key, seq]] : []
@@ -122,6 +156,11 @@ export function readState(value: unknown): OwnerState {
     unreadable: new Map(unreadable),
     order: { order: strings(order.order), login: str(order.login), at: str(order.at), seq, ...(order.unreadable === true && { unreadable: true }) },
     canUndo: file.can_undo === true,
+    ...(profile && { profile }),
+    ...(isRaw(file.reader) && { reader: strings(file.reader.projects) }),
+    // A link of the page may lead nowhere but to a web address.
+    ...(signOut && /^https?:\/\//.test(signOut) && { signOut }),
+    ...(testKey && { testKey }),
     ...(later.length && { later: new Map(later) }),
     ...(asked.length && { asked: new Map(asked) }),
   }
@@ -192,9 +231,10 @@ export function merge(held: OwnerState | null, read: OwnerState): OwnerState {
   let taken = read
   for (const [key, answer] of held.answers) taken = noteAnswer(taken, key, answer)
   for (const [key, seq] of held.unreadable) taken = noteUnreadable(taken, key, seq)
+  const profile = (held.profile?.seq ?? 0) > (read.profile?.seq ?? 0) ? held.profile : read.profile
   const later = newest(held.later, read.later)
   const asked = newest(held.asked, read.asked)
-  return { ...taken, ...(later && { later }), ...(asked && { asked }), order: older ? held.order : read.order, canUndo: older ? held.canUndo : read.canUndo }
+  return { ...taken, ...(profile && { profile }), ...(later && { later }), ...(asked && { asked }), order: older ? held.order : read.order, canUndo: older ? held.canUndo : read.canUndo }
 }
 
 /** The service has refused a save because the question changed: what is held was not given to the new one. */
@@ -249,6 +289,13 @@ export interface MoreRequest {
 }
 export interface OrderRequest {
   request_id: string
+  order: string[]
+  replaces: number
+}
+export interface ProfileRequest {
+  request_id: string
+  name: string
+  colours: Colours
   order: string[]
   replaces: number
 }
@@ -364,3 +411,4 @@ export const saveLater = (request: LaterRequest, sending: Sending = {}) => send(
 export const saveMore = (request: MoreRequest, sending: Sending = {}) => send("more", request, sending)
 export const saveOrder = (request: OrderRequest, sending: Sending = {}) => send("order", request, sending)
 export const undoOrder = (request: UndoRequest, sending: Sending = {}) => send("undo", request, sending)
+export const saveProfile = (request: ProfileRequest, sending: Sending = {}) => send("profile", request, sending)

@@ -75,3 +75,28 @@ fn a_publication_waits_for_the_lock_beside_the_site() {
     });
     assert!(cfg.out.join("site/current").exists());
 }
+
+#[test]
+fn the_release_holds_the_data_files_of_each_reader() {
+    if !jail_starts() {
+        return;
+    }
+    let mut site = Fixture::new();
+    site.write("groups.json", r#"{"schema":1,"groups":[]}"#);
+    site.write("readers.toml", "[readers]\nguest = [\"demo\"]\n");
+    let readers = site.path("readers.toml").display().to_string();
+    site.env.insert("PLANGRAPH_WEB_READERS".into(), readers);
+    assert_eq!(site.publish("one"), 0);
+    for name in ["plan.json", "groups.json"] {
+        assert!(
+            site.served(&format!("readers/guest/{name}")).is_some(),
+            "{name}"
+        );
+    }
+    assert!(site.alerts().is_empty(), "{:?}", site.alerts());
+    // A file of readers that cannot be used is said, and the release goes on without them.
+    site.write("readers.toml", "[readers");
+    assert_eq!(site.publish("two"), 0);
+    assert_eq!(site.served("readers/guest/plan.json"), None);
+    assert!(site.alerts()[0].contains("readers"));
+}

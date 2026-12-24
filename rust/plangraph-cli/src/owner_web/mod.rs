@@ -1,12 +1,14 @@
 //! The owner's write path of the web interface: the service behind `/next/api/`.
 //! Every write is a keeper message of the principal `owner-web`; reference: `docs/owner-web.md`.
 mod history;
+mod profile;
 mod requests;
 mod rights;
 mod serve;
 mod store;
 mod test_login;
 
+pub(crate) use rights::check_readers;
 pub use serve::{bind, serve};
 pub use store::{body_bytes, question_digest};
 
@@ -381,6 +383,11 @@ pub struct Config {
     /// A login that saves for `test_key` only and never speaks for the owner; both or neither.
     pub test_login: Option<String>,
     pub test_key: Option<String>,
+    /// The sign-out address of the login proxy, for "Change user".
+    pub sign_out_url: Option<String>,
+    /// Logins that read, with the projects given to each.
+    #[serde(default)]
+    pub readers: BTreeMap<String, Vec<String>>,
     #[serde(skip)]
     token: String,
 }

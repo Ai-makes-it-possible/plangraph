@@ -17,6 +17,8 @@ mod kept;
 mod kept_parts;
 #[path = "owner_web/notes.rs"]
 mod notes;
+#[path = "owner_web/profiles.rs"]
+mod profiles;
 #[path = "owner_web/repeats.rs"]
 mod repeats;
 #[path = "owner_web/replies.rs"]

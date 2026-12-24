@@ -1,0 +1,4 @@
+- The plan page shows who is signed in, offers to change the user through the login proxy and keeps a
+  profile per login: shown name, colours and, for a reader, the order of the projects
+  (`sign_out_url` and `[readers]` in `owner-web.toml`). The publisher writes data files of each reader
+  (`PLANGRAPH_WEB_READERS`); serving a reader only those files needs the web container's configuration.
