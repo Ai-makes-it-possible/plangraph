@@ -268,3 +268,79 @@ fn a_wrong_reader_or_sign_out_address_stops_the_start() {
         assert!(refused.contains("sign_out_url"), "{address}: {refused}");
     }
 }
+
+#[test]
+fn a_conflict_leaves_out_a_project_that_is_not_given_any_more() {
+    let web = Web::new();
+    let socket = readers(&web);
+    let saved = profile(1, "guest", "Gee", &["lab", "demo"], 0);
+    assert_eq!(call(&socket, &saved).0, 200);
+    let fewer = service(&web, "fewer", "", "guest = [\"demo\"]\n").unwrap();
+    let stale = profile(2, "guest", "Gigi", &["demo"], 0);
+    let (status, body) = call(&fewer, &stale);
+    assert_eq!(status, 409, "{body}");
+    assert_eq!(body["value"]["order"], json!(["demo"]), "{body}");
+    assert!(!body.to_string().contains("lab"), "{body}");
+}
+
+#[test]
+fn a_profile_takes_no_other_field() {
+    let web = Web::new();
+    let socket = readers(&web);
+    for (name, value) in [("note", json!("free text")), ("login", json!("other"))] {
+        let request = profile(1, "guest", "Gee", &[], 0).field(name, value);
+        let (status, body) = call(&socket, &request);
+        assert_eq!(status, 400, "{name}: {body}");
+    }
+    assert_eq!(web.keeper().posts, 0);
+}
+
+#[test]
+fn a_sign_out_address_that_no_browser_opens_stops_the_start() {
+    let web = Web::new();
+    let dir = web.dir.path();
+    let file = dir.join("sign-out.toml");
+    for address in [
+        "https://[",
+        "https://[::1",
+        "https://auth.example.invalid:99999/out",
+        "https://:443/out",
+    ] {
+        let text = config_text(dir, web.url(), &dir.join("s.sock"), "[\"demo\"]");
+        std::fs::write(&file, format!("sign_out_url = \"{address}\"\n{text}")).unwrap();
+        let refused = Config::load(&file, dir).err().expect(address);
+        assert!(refused.contains("sign_out_url"), "{address}: {refused}");
+    }
+}
+
+#[test]
+fn a_profile_that_cannot_be_read_leaves_the_state() {
+    let web = Web::new();
+    let socket = readers(&web);
+    assert_eq!(web.answer(1, "demo:ASK", &["a"], "kept", 0).0, 200);
+    web.keeper().profile_broken = true;
+    let mine = state(&socket, OWNER);
+    assert_eq!(mine["answers"]["demo:ASK"]["text"], "kept", "{mine}");
+    assert!(mine.get("profile").is_none(), "{mine}");
+    let theirs = state(&socket, "guest");
+    assert_eq!(theirs["order"]["order"], json!(["demo", "lab"]), "{theirs}");
+    assert_eq!(theirs["order"]["seq"], 0, "{theirs}");
+}
+
+#[test]
+fn a_slow_reading_of_the_profile_comes_before_the_look_up_of_a_take() {
+    let web = Web::new();
+    assert_eq!(web.answer(1, "demo:ASK", &["a"], "", 0).0, 200);
+    let socket = readers(&web);
+    assert_eq!(call(&socket, &profile(1, OWNER, "Boss", &[], 0)).0, 200);
+    {
+        let mut keeper = web.keeper();
+        keeper.rows[0]["delivery"] = json!("confirmed");
+        // The look-up would take all the time there is, and the profile needs more than is kept back.
+        keeper.ack_delay = Some(std::time::Duration::from_secs(25));
+        keeper.profile_delay = Some(std::time::Duration::from_secs(2));
+    }
+    let mine = state(&socket, OWNER);
+    assert_eq!(mine["profile"]["name"], "Boss", "{mine}");
+    assert_eq!(mine["answers"]["demo:ASK"]["taken_known"], false, "{mine}");
+}

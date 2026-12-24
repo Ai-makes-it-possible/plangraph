@@ -1,6 +1,7 @@
 //! What each request of the page does: what it asks to write, whether that may be written and
 //! what the reply says. `store` holds the saved rows and the rules of an item.
 use super::history::History;
+use super::rights::Who;
 use super::store::{
     body_bytes, check_choice, check_length, check_open, check_order, counting, in_effect,
     is_item_name, note_unreadable, question_digest, refuse, remaining, stored_digest, unknown,
@@ -22,7 +23,7 @@ use std::time::{Duration, Instant};
 /// The time a 409 spends at most on asking whether the item changed.
 const ASK_CHANGE: Duration = Duration::from_secs(1);
 /// Of the time for the work, what the last look-up of a request and its reply keep for themselves.
-const REPLY_RESERVE: Duration = Duration::from_secs(1);
+pub(super) const REPLY_RESERVE: Duration = Duration::from_secs(1);
 
 /// What the service keeps between requests.
 pub(super) struct Memory {
@@ -479,14 +480,14 @@ impl Session<'_> {
     }
 
     /// Another login than the owner's gets the same fields, all empty.
-    pub(super) fn state(&self) -> Result<Reply, Reply> {
+    pub(super) fn state(&self, who: &Who) -> Result<Reply, Reply> {
         if self.login != self.config.owner_login {
             let order = json!({"order": [], "login": null, "at": null, "seq": 0});
-            return Ok(Reply(
-                200,
-                json!({"can_write": false, "login": self.login, "answers": {}, "order": order,
-                    "can_undo": false}),
-            ));
+            let state = json!({"can_write": false, "login": self.login, "answers": {},
+                "order": order, "can_undo": false});
+            let reader = matches!(who, Who::Reader(_));
+            let profile = reader.then(|| self.read_profile()).flatten();
+            return Ok(self.signed_in(who, Reply(200, state), profile));
         }
         let chains = in_effect::<AnswerBody>(self.keeper, None, Some(self.deadline))?;
         note_unreadable(&chains.unreadable);
@@ -501,6 +502,8 @@ impl Session<'_> {
         } else {
             self.items(self.deadline)?
         };
+        // Before the look-ups of a take, which may use all the time there is.
+        let profile = self.read_profile();
         let unreadable: Vec<Value> = chains
             .hidden
             .iter()
@@ -571,7 +574,7 @@ impl Session<'_> {
                 state[name] = Value::Object(rows);
             }
         }
-        Ok(Reply(200, state))
+        Ok(self.signed_in(who, Reply(200, state), profile))
     }
 
     /// E5: after E7, read the item, which resolves an old name, and save under its key.

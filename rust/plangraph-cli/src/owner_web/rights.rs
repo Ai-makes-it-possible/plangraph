@@ -40,12 +40,11 @@ pub(crate) fn check_readers(readers: &BTreeMap<String, Vec<String>>) -> Result<(
     }
 }
 
-/// An address that a browser may follow.
+/// An address that a browser may follow; `url` reads it by the rules of the page's `new URL`.
 fn is_address(url: &str) -> bool {
-    let rest = url
-        .strip_prefix("https://")
-        .or_else(|| url.strip_prefix("http://"));
-    rest.is_some_and(|rest| !rest.is_empty()) && url.bytes().all(|b| b.is_ascii_graphic())
+    (url.starts_with("https://") || url.starts_with("http://"))
+        && url.bytes().all(|b| b.is_ascii_graphic())
+        && url::Url::parse(url).is_ok()
 }
 
 impl Config {

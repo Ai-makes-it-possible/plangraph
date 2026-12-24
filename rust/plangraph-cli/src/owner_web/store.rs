@@ -676,7 +676,7 @@ pub(super) fn handle(
         // The test login reaches none of the owner's functions.
         (Who::Test(key), Action::State) => session
             .test_state(key)
-            .and_then(|state| session.signed_in(who, state)),
+            .map(|state| session.signed_in(who, state, None)),
         (Who::Test(key), Action::Answer) => session.test_answer(key, body),
         (Who::Owner, Action::Answer) => session.answer(body),
         (Who::Owner, Action::Order) => session.order(body),
@@ -687,9 +687,7 @@ pub(super) fn handle(
         (Who::Owner | Who::Reader(_) | Who::Other, Action::History) => session.history(),
         (Who::Owner, Action::Profile) => session.save_profile(&[], body),
         (Who::Reader(projects), Action::Profile) => session.save_profile(projects, body),
-        (Who::Owner | Who::Reader(_) | Who::Other, Action::State) => session
-            .state()
-            .and_then(|state| session.signed_in(who, state)),
+        (Who::Owner | Who::Reader(_) | Who::Other, Action::State) => session.state(who),
         _ => Err(refuse(403, "the login may not do this")),
     }
     .unwrap_or_else(|refusal| refusal)

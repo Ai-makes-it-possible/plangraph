@@ -1,8 +1,9 @@
 //! What the page knows about who is signed in: the way out, a profile per login and the projects
 //! of a reader. A profile is one chain per login, in messages that no receiver reads.
-use super::requests::{now, parse, shown_to_nobody, Session, Write};
+use super::requests::{now, parse, shown_to_nobody, Session, Write, REPLY_RESERVE};
 use super::rights::Who;
-use super::store::{in_effect, note_unreadable, refuse, Body, Reply, Row, ORDER_TO};
+use super::store::{in_effect, note_unreadable, refuse, Body, Chains, Reply, Row, ORDER_TO};
+use crate::fleet_msg::Failure;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -78,33 +79,54 @@ fn ordered(saved: &[String], given: &[String]) -> Vec<String> {
 }
 
 impl Session<'_> {
+    /// The profile chain of the login that asks; `None` when it cannot be read in time, and the
+    /// state is then given without it.
+    pub(super) fn read_profile(&self) -> Option<Chains<ProfileBody>> {
+        let last = self.deadline.checked_sub(REPLY_RESERVE)?;
+        match in_effect::<ProfileBody>(self.keeper, Some(self.login), Some(last)) {
+            Ok(chains) => {
+                note_unreadable(&chains.unreadable);
+                Some(chains)
+            }
+            Err(Failure::Refused(reason) | Failure::Transport(reason)) => {
+                eprintln!("owner-web: the profile was not read: {reason}");
+                None
+            }
+        }
+    }
+
     /// Adds to a state what belongs to who is signed in.
-    pub(super) fn signed_in(&self, who: &Who, mut state: Reply) -> Result<Reply, Reply> {
+    pub(super) fn signed_in(
+        &self,
+        who: &Who,
+        mut state: Reply,
+        profile: Option<Chains<ProfileBody>>,
+    ) -> Reply {
         if let Some(url) = &self.config.sign_out_url {
             state.1["sign_out"] = json!(url);
         }
         let given: &[String] = match who {
             Who::Owner => &[],
             Who::Reader(projects) => projects,
-            Who::Test(_) | Who::Other => return Ok(state),
+            Who::Test(_) | Who::Other => return state,
         };
-        let mut chains =
-            in_effect::<ProfileBody>(self.keeper, Some(self.login), Some(self.deadline))?;
-        note_unreadable(&chains.unreadable);
-        let seq = chains.head(self.login);
         let mut saved = Vec::new();
-        // One that cannot be read still says which number a new one replaces.
-        if seq > 0 {
-            let (name, colours) = match chains.rows.remove(self.login) {
-                Some(row) => {
-                    saved = row.body.order;
-                    (row.body.name, row.body.colours)
-                }
-                None => (String::new(), "system".into()),
-            };
-            let order: Vec<&String> = saved.iter().filter(|p| given.contains(p)).collect();
-            state.1["profile"] =
-                json!({"name": name, "colours": colours, "order": order, "seq": seq});
+        let mut seq = 0;
+        if let Some(mut chains) = profile {
+            seq = chains.head(self.login);
+            // One that cannot be read still says which number a new one replaces.
+            if seq > 0 {
+                let (name, colours) = match chains.rows.remove(self.login) {
+                    Some(row) => {
+                        saved = row.body.order;
+                        (row.body.name, row.body.colours)
+                    }
+                    None => (String::new(), "system".into()),
+                };
+                let order: Vec<&String> = saved.iter().filter(|p| given.contains(p)).collect();
+                state.1["profile"] =
+                    json!({"name": name, "colours": colours, "order": order, "seq": seq});
+            }
         }
         if matches!(who, Who::Reader(_)) {
             state.1["order"]["order"] = json!(ordered(&saved, given));
@@ -114,7 +136,7 @@ impl Session<'_> {
             }
             state.1["reader"] = json!({"projects": given});
         }
-        Ok(state)
+        state
     }
 
     /// Save the profile of this login; `given` are the projects it may put in an order.
@@ -131,8 +153,16 @@ impl Session<'_> {
                 && row.body.order == request.order
                 && row.body.replaces == request.replaces)
         };
-        if let Some(reply) = self.repeat(&id, &same).map_err(shown_to_nobody)? {
-            return Ok(shown_to_nobody(reply));
+        // Also a conflict names no project that is not given.
+        let told = |mut reply: Reply| {
+            let order = reply.1.pointer_mut("/value/order");
+            if let Some(order) = order.and_then(Value::as_array_mut) {
+                order.retain(|project| given.iter().any(|one| *project == *one));
+            }
+            shown_to_nobody(reply)
+        };
+        if let Some(reply) = self.repeat(&id, &same).map_err(told)? {
+            return Ok(told(reply));
         }
         let write = Write {
             key: self.login,
@@ -152,6 +182,6 @@ impl Session<'_> {
                 replaces: request.replaces,
             })
         });
-        saved.map(shown_to_nobody).map_err(shown_to_nobody)
+        saved.map(told).map_err(told)
     }
 }
