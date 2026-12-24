@@ -151,6 +151,10 @@ so both units are registered inputs and a change to one of them selects Rust.
 The owner web tests read `deploy/keeper-proxy/nginx.conf`, its `docker-compose.yml` and
 `deploy/systemd/owner-web.toml.example`; these files are registered inputs too.
 
+The `pg-hook` test `prod_audit_detached` installs and runs the detached HEAD audit from
+`src/plangraph/fleet_sync/drift.py` and `head_audit.py`, so both are registered inputs and a
+change to one of them selects Rust.
+
 ### Event-based suite selection
 
 For a same-repository pull request targeting the default branch, `select`
