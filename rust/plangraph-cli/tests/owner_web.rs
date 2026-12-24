@@ -11,6 +11,10 @@ mod history;
 mod keeper;
 #[path = "../../test_support/keeper_postgres.rs"]
 mod keeper_postgres;
+#[path = "owner_web/kept.rs"]
+mod kept;
+#[path = "owner_web/kept_parts.rs"]
+mod kept_parts;
 #[path = "owner_web/notes.rs"]
 mod notes;
 #[path = "owner_web/repeats.rs"]
@@ -27,6 +31,8 @@ mod stub;
 mod support;
 #[path = "owner_web/taken.rs"]
 mod taken;
+#[path = "owner_web/test_login.rs"]
+mod test_login;
 #[cfg(test)]
 #[path = "../../test_support/python.rs"]
 mod test_python;

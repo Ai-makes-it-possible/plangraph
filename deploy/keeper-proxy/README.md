@@ -84,3 +84,9 @@ The last check shows that the new routes answer, through the proxy and as the ow
 200 with `can_write: true`. A sidecar with the old `nginx.conf` answers 404 there, and it refuses the writes above
 just the same. Then save one real answer as the owner and have its receiver run `plangraph owner answers --take SEQ`. When
 a request fails and the service's journal says `closed a peer that is not the proxy`, `proxy_uid` is wrong.
+
+To prove later that a save is still kept, without the owner's name, set `test_login` and `test_key` in
+`owner-web.toml` (`docs/owner-web.md`, "The test login"): the login proxy needs a user of that name, who may
+pass to the page like the owner. With it, these writes must be refused too: an answer to any other item, an
+order, an undo, `later` and `more`; and its answer to the test item must not appear in
+`GET /v1/messages?trace_id=owner-answer`.

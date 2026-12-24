@@ -2,8 +2,10 @@
 //! Every write is a keeper message of the principal `owner-web`; reference: `docs/owner-web.md`.
 mod history;
 mod requests;
+mod rights;
 mod serve;
 mod store;
+mod test_login;
 
 pub use serve::{bind, serve};
 pub use store::{body_bytes, question_digest};
@@ -19,6 +21,7 @@ use std::path::{Path, PathBuf};
 const USAGE: &str = "usage: plangraph owner serve [--config FILE]
        plangraph owner answers [--since SEQ] [--key KEY] [--json]
        plangraph owner answers --take SEQ [--json]
+       plangraph owner answers --test [--since SEQ] [--key KEY] [--json]
        plangraph owner order [--json]";
 
 /// `plangraph owner …`: the service and the two read commands.
@@ -55,7 +58,14 @@ fn command(home: &Path, env: &BTreeMap<String, String>, args: &[String]) -> Resu
             };
             start(home, &file).map_err(Failure::Refused)
         }
-        "answers" => print_answers(&keeper(env)?, &Flags::parse(flags)?),
+        "answers" => {
+            let flags = Flags::parse(flags)?;
+            let keeper = keeper(env)?;
+            match flags.test {
+                true => test_login::print(&keeper, flags.key.as_deref(), flags.since, flags.json),
+                false => print_answers(&keeper, &flags),
+            }
+        }
         "order" => {
             let json = match flags {
                 [] => false,
@@ -112,6 +122,8 @@ struct Flags {
     key: Option<String>,
     take: Option<i64>,
     json: bool,
+    /// The rows of the test login, which are no answers.
+    test: bool,
 }
 
 impl Flags {
@@ -122,13 +134,14 @@ impl Flags {
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--json" => flags.json = true,
+                "--test" => flags.test = true,
                 "--since" => flags.since = number(args.next())?,
                 "--take" => flags.take = Some(number(args.next())?),
                 "--key" => flags.key = Some(args.next().ok_or_else(usage)?.clone()),
                 _ => return Err(usage()),
             }
         }
-        if flags.take.is_some() && (flags.since != 0 || flags.key.is_some()) {
+        if flags.take.is_some() && (flags.since != 0 || flags.key.is_some() || flags.test) {
             return Err(usage());
         }
         Ok(flags)
@@ -365,6 +378,9 @@ pub struct Config {
     #[serde(default)]
     pub receivers: BTreeMap<String, String>,
     pub default_receiver: String,
+    /// A login that saves for `test_key` only and never speaks for the owner; both or neither.
+    pub test_login: Option<String>,
+    pub test_key: Option<String>,
     #[serde(skip)]
     token: String,
 }
@@ -376,10 +392,8 @@ impl Config {
         let mut config: Self = toml::from_str(&text)
             .map_err(|error| format!("owner-web.toml: {}", error.message()))?;
         let invalid = |field: &str| Err(format!("owner-web.toml: {field} is not usable"));
-        if config.owner_login.is_empty()
-            || !config.owner_login.bytes().all(|b| b.is_ascii_graphic())
-        {
-            return invalid("owner_login");
+        if let Err(field) = config.check_rights() {
+            return invalid(field);
         }
         let authority = config.authority();
         if authority.is_empty()

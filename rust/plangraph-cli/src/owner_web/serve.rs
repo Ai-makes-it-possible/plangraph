@@ -2,6 +2,7 @@
 //! checks the caller again.
 use super::history::History;
 use super::requests::Memory;
+use super::rights::Who;
 use super::store::{self, Action, Reply};
 use super::Config;
 use crate::fleet_msg::endpoint::Keeper;
@@ -129,7 +130,7 @@ async fn respond(
         Ok(Err(_)) => return send(store::refuse(413, "the request is too large")),
         Err(_) => return send(store::refuse(408, "the request was not read in time")),
     };
-    let (login, action) = match admit(
+    let (who, login, action) = match admit(
         &service.config,
         &head.method,
         head.uri.path(),
@@ -158,7 +159,7 @@ async fn respond(
             &service.keeper,
             &service.memory,
             deadline,
-            &login,
+            (&who, &login),
             action,
             &body,
         )
@@ -205,19 +206,20 @@ fn one(headers: &HeaderMap, name: impl hyper::header::AsHeaderName) -> Option<&s
     value.to_str().ok()
 }
 
-/// E2 for every request, then E3 for a write. `Ok` names the login and what it asked for.
+/// E2 for every request, then E3 for a write. `Ok` names who asks, the login and what for.
 fn admit(
     config: &Config,
     method: &Method,
     path: &str,
     headers: &HeaderMap,
-) -> Result<(String, Action), (u16, &'static str)> {
+) -> Result<(Who, String, Action), (u16, &'static str)> {
     if one(headers, HOST) != Some(config.authority()) {
         return Err((403, "the host is not the host of the page"));
     }
     let login = one(headers, "remote-user")
         .filter(|login| !login.is_empty())
         .ok_or((401, "no single login"))?;
+    let who = config.who(login);
     let action = match path {
         "/next/api/state" => Action::State,
         "/next/api/answer" => Action::Answer,
@@ -236,8 +238,13 @@ fn admit(
         return Err((405, "wrong method"));
     }
     if expected == Method::POST {
-        if login != config.owner_login {
-            return Err((403, "the login is not the owner's"));
+        let may = match who {
+            Who::Owner => true,
+            Who::Test(_) => action == Action::Answer,
+            Who::Other => false,
+        };
+        if !may {
+            return Err((403, "the login may not write this"));
         }
         if one(headers, ORIGIN) != Some(config.origin.as_str()) {
             return Err((403, "the origin is not the page's"));
@@ -253,7 +260,7 @@ fn admit(
             return Err((403, "the content is not JSON"));
         }
     }
-    Ok((login.to_owned(), action))
+    Ok((who, login.to_owned(), action))
 }
 
 fn send(Reply(status, body): Reply) -> Response<Full<Bytes>> {

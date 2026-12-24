@@ -17,6 +17,39 @@ Way of a request: browser, login proxy (login and second factor), mutual TLS sid
 - A write is a `POST` of JSON by `owner_login`, with the page's `Origin` and, when sent,
   `Sec-Fetch-Site: same-origin`. A refusal says `not allowed`; the journal names the failed check.
 
+## The test login
+
+`test_login` and `test_key`, both set or neither (the default), let the way of a save be tried in
+production without the owner's name. That login may `POST answer` for the one item `test_key` and nothing
+else: no other item, order, undo, reminder, request for information or history. It reads its own answer of
+that item only, never the owner's answers, order, names or times. `test_login` may not be the owner's name
+in any case of letters, or the service does not start. Its rows have the trace `owner-test`, go to
+`owner-log` and are printed by `plangraph owner answers --test` only: they are no answers, reach no
+receiver, cannot be taken and close or change no item.
+
+To prove the way in production: add a second user at the login proxy; define an open question that waits
+for the owner and is only there for this; set both settings and restart `pg-owner-web.service`; sign in as
+that user, answer the question on the page and reload it; `plangraph owner answers --test` prints the row
+and `plangraph owner answers` does not.
+
+## The proof that a save is kept
+
+`rust/plangraph-cli/tests/owner_web/kept.rs` puts the real parts together: the built page in a real
+browser, a test proxy that does what the login proxy and `deploy/keeper-proxy/nginx.conf` do, the service
+behind its unix socket, and the keeper daemon on a scratch PostgreSQL. It answers, reloads, restarts
+service and keeper, changes the answer, saves while the keeper is down and after a lost reply, and tries the
+test login. It is run by hand, because it needs what no CI job has in one place: the built page, a Chromium
+(`npm --prefix ui ci`, `UI_BROWSER` or `npx playwright install chromium`), PostgreSQL server tools
+(`PG_BIN`) and psycopg (`PLANGRAPH_TEST_PG_PYTHONPATH`), on one host.
+
+```sh
+cargo test --locked -p plangraph-cli --test owner_web -- --ignored --exact kept::a_save_is_kept --nocapture
+```
+
+The installed `plangraph owner serve` admits only a peer of another user id, which needs root to make. The
+test therefore serves with the same code and admits its own user, and shows beside it that the installed
+command starts on the same settings and closes a peer that is not the proxy.
+
 ## Paths
 
 | Request below `/next/api/` | Body | Success |
@@ -85,7 +118,10 @@ They use the caller's own keeper profile, `PG_URL` and `PG_TOKEN_FILE`.
 plangraph owner answers [--since SEQ] [--key KEY] [--json]
 plangraph owner answers --take SEQ [--json]
 plangraph owner order [--json]
+plangraph owner answers --test [--since SEQ] [--key KEY] [--json]
 ```
+
+`--test` prints the rows of the test login, in no other command.
 
 Each chosen option is printed with its stored words (`chosen <id>: <label>`, in JSON `labels`).
 `--take` prints the answer with `item_changed` and then acknowledges it; the keeper accepts that only from

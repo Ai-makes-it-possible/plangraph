@@ -62,7 +62,7 @@ fn message_id(token: &str, path: &str, request_id: &str) -> String {
     )
 }
 
-fn parse<T: DeserializeOwned>(body: &[u8]) -> Result<T, Reply> {
+pub(super) fn parse<T: DeserializeOwned>(body: &[u8]) -> Result<T, Reply> {
     serde_json::from_slice(body).map_err(|_| refuse(400, "the request is not in the expected form"))
 }
 
@@ -85,13 +85,13 @@ fn shown<B: Body>(row: &Row<B>) -> Value {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct AnswerRequest {
-    request_id: String,
-    key: String,
-    options: Vec<String>,
-    text: String,
-    replaces: i64,
-    shown: String,
+pub(super) struct AnswerRequest {
+    pub(super) request_id: String,
+    pub(super) key: String,
+    pub(super) options: Vec<String>,
+    pub(super) text: String,
+    pub(super) replaces: i64,
+    pub(super) shown: String,
 }
 
 #[derive(Deserialize)]
@@ -134,11 +134,29 @@ fn is_day(day: &str) -> bool {
         .is_ok_and(|date| date.format("%Y-%m-%d").to_string() == day)
 }
 
-fn check_digest(shown: &str) -> Result<(), Reply> {
+pub(super) fn check_digest(shown: &str) -> Result<(), Reply> {
     let digest = shown.len() == 64 && shown.bytes().all(|b| b.is_ascii_hexdigit());
     digest
         .then_some(())
         .ok_or_else(|| refuse(400, "shown is not a SHA-256 digest"))
+}
+
+/// Whether the item takes this answer and is the question the page showed.
+pub(super) fn admitted(item: &Value, request: &AnswerRequest) -> Result<(), Reply> {
+    let refused = |reason| refuse(422, reason);
+    check_open(item).map_err(refused)?;
+    if request.shown != question_digest(item) {
+        return Err(changed(item));
+    }
+    check_choice(item, &request.options, &request.text).map_err(refused)
+}
+
+/// The same reply without its addressee, for a row that nobody reads.
+pub(super) fn shown_to_nobody(mut reply: Reply) -> Reply {
+    if let Some(to) = reply.1.get_mut("to") {
+        *to = Value::Null;
+    }
+    reply
 }
 
 /// The name in effect of an item that may have moved more than once.
@@ -155,10 +173,10 @@ fn used() -> Reply {
 }
 
 /// What one request asks to write, apart from its body.
-struct Write<'a> {
-    key: &'a str,
-    to: &'a str,
-    replaces: i64,
+pub(super) struct Write<'a> {
+    pub(super) key: &'a str,
+    pub(super) to: &'a str,
+    pub(super) replaces: i64,
 }
 
 /// What is in effect for one key: `seq` 0 for nothing, no `row` for one that cannot be read.
@@ -273,14 +291,14 @@ impl Session<'_> {
     }
 
     /// E7: the message id of a request.
-    fn id(&self, path: &str, request_id: &str) -> Result<String, Reply> {
+    pub(super) fn id(&self, path: &str, request_id: &str) -> Result<String, Reply> {
         check_request_id(request_id)?;
         Ok(message_id(&self.config.token, path, request_id))
     }
 
     /// E7: the reply to a request whose id has a row already; `None` when it has none.
     /// `same` tells whether a stored row holds what was submitted.
-    fn repeat<B: Body>(
+    pub(super) fn repeat<B: Body>(
         &self,
         id: &str,
         same: &impl Fn(&Row<B>) -> Result<bool, Failure>,
@@ -309,7 +327,7 @@ impl Session<'_> {
     }
 
     /// E7 and E8 for a request without a row: write once and read back.
-    fn write<B: Body>(
+    pub(super) fn write<B: Body>(
         &self,
         id: &str,
         write: Write,
@@ -349,7 +367,10 @@ impl Session<'_> {
     }
 
     /// `epoch` and question digest of every item now.
-    fn items(&self, deadline: Instant) -> Result<BTreeMap<String, (i64, String)>, Failure> {
+    pub(super) fn items(
+        &self,
+        deadline: Instant,
+    ) -> Result<BTreeMap<String, (i64, String)>, Failure> {
         let limit = remaining(Some(deadline))?;
         let snapshot = self.keeper.get("snapshot", &[], limit)?;
         let items = snapshot["items"]
@@ -574,12 +595,7 @@ impl Session<'_> {
             replaces: request.replaces,
         };
         self.write(&id, write, same, |_| {
-            let refused = |reason| refuse(422, reason);
-            check_open(&item).map_err(refused)?;
-            if request.shown != question_digest(&item) {
-                return Err(changed(&item));
-            }
-            check_choice(&item, &request.options, &request.text).map_err(refused)?;
+            admitted(&item, &request)?;
             let mut body = AnswerBody {
                 v: 1,
                 kind: AnswerBody::KIND.into(),
@@ -603,7 +619,7 @@ impl Session<'_> {
     }
 
     /// The item of a name of a request, with its key and epoch.
-    fn named(&self, name: &str) -> Result<(Value, String, i64), Reply> {
+    pub(super) fn named(&self, name: &str) -> Result<(Value, String, i64), Reply> {
         if !is_item_name(name) {
             return Err(refuse(422, "no such item"));
         }
@@ -769,6 +785,6 @@ impl Session<'_> {
     }
 }
 
-fn now() -> String {
+pub(super) fn now() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
 }

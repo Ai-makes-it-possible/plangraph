@@ -9,6 +9,9 @@ keeper_url = "http://127.0.0.1:8787"
 token_file = "~/.config/plangraph/owner-web.token"
 start_order = ["demo", "tools"]
 default_receiver = "router"
+# To try the way of a save without the owner's name: this login saves for this one item only.
+# test_login = "probe"
+# test_key = "demo:SAVE-TEST"
 
 # Keeper principal that takes the answers of a project.
 [receivers]

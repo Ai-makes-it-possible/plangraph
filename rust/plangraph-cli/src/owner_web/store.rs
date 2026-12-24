@@ -2,6 +2,7 @@
 //! effect, what an item takes and what the commands read. `handle` runs one admitted request
 //! of the page, whose work is in `requests`. The doors in `serve` come first.
 use super::requests::{Memory, Session};
+use super::rights::Who;
 use super::Config;
 use crate::fleet_msg::endpoint::Keeper;
 use crate::fleet_msg::{rows, Failure};
@@ -21,6 +22,7 @@ pub(super) const BODY_MAX: usize = 4096;
 /// Rows of one `messages` response of the keeper.
 const PAGE: usize = 1000;
 
+#[derive(PartialEq)]
 pub(super) enum Action {
     State,
     Answer,
@@ -667,7 +669,7 @@ pub(super) fn handle(
     keeper: &Keeper,
     memory: &Memory,
     deadline: Instant,
-    login: &str,
+    (who, login): (&Who, &str),
     action: Action,
     body: &[u8],
 ) -> Reply {
@@ -678,14 +680,19 @@ pub(super) fn handle(
         deadline,
         login,
     };
-    match action {
-        Action::State => session.state(),
-        Action::Answer => session.answer(body),
-        Action::Order => session.order(body),
-        Action::Undo => session.undo(body),
-        Action::Later => session.later(body),
-        Action::More => session.more(body),
-        Action::History => session.history(),
+    match (who, action) {
+        // The test login reaches none of the owner's functions.
+        (Who::Test(key), Action::State) => session.test_state(key),
+        (Who::Test(key), Action::Answer) => session.test_answer(key, body),
+        (Who::Owner, Action::Answer) => session.answer(body),
+        (Who::Owner, Action::Order) => session.order(body),
+        (Who::Owner, Action::Undo) => session.undo(body),
+        (Who::Owner, Action::Later) => session.later(body),
+        (Who::Owner, Action::More) => session.more(body),
+        // It refuses another login itself.
+        (Who::Owner | Who::Other, Action::History) => session.history(),
+        (Who::Owner | Who::Other, Action::State) => session.state(),
+        _ => Err(refuse(403, "the login may not do this")),
     }
     .unwrap_or_else(|refusal| refusal)
 }
