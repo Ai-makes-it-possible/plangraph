@@ -42,7 +42,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked -p plangraph-cli --test owner_web && cargo test --locked -p plangraph-cli --lib -- live_page::web && npm --prefix ui run check",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test owner_web && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- live_page::web && npm --prefix ui run check",
       "window_class": "256k",
       "risk_tags": [],
       "estimate_tokens": 120000

@@ -1,14 +1,68 @@
 //! WEB-SAVE-PROOF: a saved answer is kept, over the whole way that we own. Run by hand, since it
 //! needs the built page, a Chromium, PostgreSQL server tools and psycopg in one place:
-//! `cargo test --locked -p plangraph-cli --test owner_web -- --ignored --exact kept::a_save_is_kept --nocapture`
+//! `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test owner_web -- --ignored --exact kept::a_save_is_kept --nocapture`
 use super::kept_parts::{relay, Keeper, Proxy, Service, CONFIG_ENV};
 use super::support::{config_text, own_uid, secret, send, Request};
 use plangraph_cli::owner_web::{bind, serve, Config};
 use serde_json::{json, Value};
+use std::io::{Read, Write};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
+
+#[test]
+fn a_stopped_proxy_lets_go_of_what_its_control_holds() {
+    let proxy = Proxy::bind();
+    let origin = proxy.origin.clone();
+    let held = Arc::new(());
+    let inside = held.clone();
+    let control = move |_: &str| json!({"parts": Arc::strong_count(&inside)});
+    let serving = proxy.serve(
+        Default::default(),
+        PathBuf::new(),
+        Arc::default(),
+        Box::new(control),
+    );
+    let address = origin.strip_prefix("http://").unwrap();
+    let mut client = TcpStream::connect(address).unwrap();
+    write!(
+        client,
+        "GET /__test__/x HTTP/1.1\r\nHost: {address}\r\n\r\n"
+    )
+    .unwrap();
+    let mut reply = String::new();
+    client.read_to_string(&mut reply).unwrap();
+    assert!(reply.ends_with(r#"{"parts":2}"#), "{reply}");
+    drop(serving);
+    assert_eq!(Arc::strong_count(&held), 1);
+}
+
+#[test]
+fn the_documented_command_runs_from_the_root_of_the_repository() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for file in [
+        "docs/owner-web.md",
+        "docs/specs/WEB-SAVE-PROOF.md",
+        "rust/plangraph-cli/tests/owner_web/kept.rs",
+    ] {
+        let text = std::fs::read_to_string(root.join(file)).unwrap();
+        let commands: Vec<&str> = text
+            .lines()
+            .map(|line| line.trim_start_matches(['/', '!', ' ', '`']))
+            .filter(|line| line.starts_with("cargo test") && line.contains("kept::a_save_is_kept"))
+            .collect();
+        assert_eq!(commands.len(), 1, "{file}");
+        let manifest = commands[0].split("--manifest-path ").nth(1);
+        let manifest = manifest.and_then(|rest| rest.split(' ').next());
+        assert!(
+            manifest.is_some_and(|path| root.join(path).is_file()),
+            "{file}: {}",
+            commands[0]
+        );
+    }
+}
 
 /// The process of the service in the test below; alone it does nothing.
 #[test]
@@ -113,7 +167,8 @@ fn a_save_is_kept() {
             }
             "keeper-down" => keeper.stop(),
             "keeper-up" => keeper.start(),
-            "lose-reply" => lose.store(true, Ordering::SeqCst),
+            "lose-reply" => lose.next.store(true, Ordering::SeqCst),
+            "lost" => return json!({"replies": lose.replies.load(Ordering::SeqCst)}),
             "as-owner" => *who.lock().unwrap() = "owner".into(),
             "as-probe" => *who.lock().unwrap() = "probe".into(),
             "answers" => return keeper.owner(&["answers", "--json"]),
@@ -123,11 +178,14 @@ fn a_save_is_kept() {
         }
         json!({})
     };
-    proxy.serve([data, ui.join("dist")], socket, login, Box::new(control));
+    let _serving = proxy.serve([data, ui.join("dist")], socket, login, Box::new(control));
 
     let status = Command::new("node")
-        .args(["node_modules/@playwright/test/cli.js", "test"])
-        .args(["-c", "playwright.kept.config.ts"])
+        .args([
+            "node_modules/@playwright/test/cli.js",
+            "test",
+            "--project=kept",
+        ])
         .current_dir(&ui)
         .env("OWNER_WEB_KEPT_BASE", &origin)
         .status()

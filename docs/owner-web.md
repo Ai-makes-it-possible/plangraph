@@ -45,7 +45,7 @@ test login. It is run by hand, because it needs what no CI job has in one place:
 (`PG_BIN`) and psycopg (`PLANGRAPH_TEST_PG_PYTHONPATH`), on one host.
 
 ```sh
-cargo test --locked -p plangraph-cli --test owner_web -- --ignored --exact kept::a_save_is_kept --nocapture
+cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test owner_web -- --ignored --exact kept::a_save_is_kept --nocapture
 ```
 
 The installed `plangraph owner serve` admits only a peer of another user id, which needs root to make. The

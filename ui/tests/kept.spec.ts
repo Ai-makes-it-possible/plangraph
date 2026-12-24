@@ -27,6 +27,14 @@ test("a saved answer is kept", async ({ page, request }) => {
   const rows = async () => (await run("rows")).rows.length as number
   const thrown: string[] = []
   page.on("pageerror", (error) => thrown.push(error.message))
+  // Every answer the page sends, with what came back.
+  const sent: { body: string; status: number }[] = []
+  page.on("response", (response) => {
+    const asked = response.request()
+    if (asked.method() === "POST" && asked.url().endsWith("/next/api/answer")) {
+      sent.push({ body: asked.postData() ?? "", status: response.status() })
+    }
+  })
 
   await page.goto(`${base}/#/questions/demo:ASK`)
   await choose(page, "Yes")
@@ -49,22 +57,36 @@ test("a saved answer is kept", async ({ page, request }) => {
 
   // With the keeper down the outcome is not known; the kept request is repeated and stored once.
   await run("keeper-down")
+  sent.length = 0
   await choose(page, "Yes")
   await save(page)
   await expect(status(page)).toHaveText("Not confirmed yet", { timeout: 60_000 })
+  // The send and its three repeats have all returned before the keeper is back.
+  await expect.poll(() => sent.length, { timeout: 60_000 }).toBe(4)
+  expect(sent.every((s) => s.status === 504)).toBe(true)
+  const kept = sent[0]?.body
+  expect(sent.map((s) => s.body)).toEqual([kept, kept, kept, kept])
   await run("keeper-up")
   expect(await rows()).toBe(2)
+  sent.length = 0
   await page.reload()
   await expect(status(page)).toHaveText(savedAs("owner"), { timeout: 60_000 })
   await expect(mine(page)).toHaveText("Your answer: Yes")
+  expect(sent).toEqual([{ body: kept, status: 200 }])
   expect(await rows()).toBe(3)
 
   // The keeper stores the answer and its reply is lost: the repeat finds it.
   await run("lose-reply")
+  sent.length = 0
   await choose(page, "No")
   await save(page)
-  await expect(mine(page)).toHaveText("Your answer: No", { timeout: 60_000 })
+  await expect.poll(() => sent.length, { timeout: 60_000 }).toBe(2)
+  await expect(mine(page)).toHaveText("Your answer: No")
   await expect(status(page)).toHaveText(savedAs("owner"))
+  // The keeper said it had stored the message, the reply was dropped, and the same request came again.
+  expect((await run("lost")).replies).toBe(1)
+  expect(sent.map((s) => s.status)).toEqual([504, 200])
+  expect(sent[1]?.body).toBe(sent[0]?.body)
   expect(await rows()).toBe(4)
   expect((await answers()).map((a) => a.options)).toEqual([["no"]])
 

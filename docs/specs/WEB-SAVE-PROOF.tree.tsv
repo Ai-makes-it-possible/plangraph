@@ -12,8 +12,7 @@ rust/plangraph-cli/tests/owner_web.rs	write	yes	E1,E3	changed: two modules (4 li
 rust/plangraph-cli/tests/owner_web/probe.rs	write	yes	E3,E4	new (190 lines)
 rust/plangraph-cli/tests/owner_web/kept.rs	write	yes	E1,E2	new: the hand-run test (120 lines)
 rust/plangraph-cli/tests/owner_web/kept_parts.rs	write	yes	E1,E2	new: keeper, service, proxy of that test (300 lines)
-ui/e2e/kept.spec.ts	write	yes	E1,E2	new: the browser's part (120 lines)
-ui/playwright.kept.config.ts	write	yes	E1	new (20 lines)
-ui/tsconfig.json	write	yes	E1	changed: include e2e (1 line)
+ui/tests/kept.spec.ts	write	yes	E1,E2	new: the browser's part (140 lines)
+ui/playwright.config.ts	write	yes	E1	changed: the project of the hand-run test (15 lines)
 deploy/keeper-proxy/nginx.conf	read	yes	E2	the test proxy follows it
 ui/src/data/owner.ts	read	yes	E2	the request and repeat rules under test

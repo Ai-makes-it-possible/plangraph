@@ -21,9 +21,8 @@
         "rust/plangraph-cli/tests/owner_web/probe.rs",
         "rust/plangraph-cli/tests/owner_web/kept.rs",
         "rust/plangraph-cli/tests/owner_web/kept_parts.rs",
-        "ui/e2e/kept.spec.ts",
-        "ui/playwright.kept.config.ts",
-        "ui/tsconfig.json"
+        "ui/tests/kept.spec.ts",
+        "ui/playwright.config.ts"
       ],
       "exports": [],
       "forbid_paths": [
@@ -34,7 +33,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked -p plangraph-cli --test owner_web && npm --prefix ui run typecheck",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test owner_web && npm --prefix ui run typecheck",
       "window_class": "256k",
       "risk_tags": [],
       "estimate_tokens": 80000

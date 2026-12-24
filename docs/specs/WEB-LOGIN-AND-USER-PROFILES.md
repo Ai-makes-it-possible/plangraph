@@ -2,7 +2,7 @@
 
 - plan_source. Keeper item `plangraph:WEB-LOGIN-AND-USER-PROFILES`; batch brief ui-14, part 2.
 - base commit. cfe252b6b449883fa748e2d63a37e3bb1f5846eb
-- card SHA-256. 5fabfda0faf7fd4add8cde3ca318c2398dc4c65c2d6b3807a740f99e4a9d33a9
+- card SHA-256. bed4ae81fef7931d7ac3e9d423188e43fc94aa4086c072f541a010e135792373
 - tree SHA-256. 7f80508ffcdab4d41e6387cb732a70e3c60cf4dcd0b7b09c6b55536aa6e34663
 - evidence_after_deploy. On the live page: the signed-in name is shown, "Change user" ends at the sign-in
   of the login proxy and comes back to the page; a reader's browser gets only the files of their projects.

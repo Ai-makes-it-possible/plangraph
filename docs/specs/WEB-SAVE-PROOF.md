@@ -2,8 +2,8 @@
 
 - plan_source. Batch brief ui-14, part 1. No keeper item holds it; its commits cite `plangraph:PG-ANSWER-UI`.
 - base commit. cfe252b6b449883fa748e2d63a37e3bb1f5846eb
-- card SHA-256. 7d474b47798df0aa1decf95ad7e50aedd5051510801866de2b9c58740b5162be
-- tree SHA-256. 2b3a865e66d1da649e0f0c59d7459f8b68ecce6eb0211095ca0b6f32fdfefe1b
+- card SHA-256. aa2a4428d31226292a5eebe3f1b33b2e3729642df3a58973233fe40aa792e43d
+- tree SHA-256. 5960f7850928733285e91d578653554260d146e068796d90d0a56fe649dda3b4
 - evidence_after_deploy. One answer of the test login on the test item, saved on the live page, printed by
   `plangraph owner answers --test` and absent from `plangraph owner answers`.
 
@@ -49,7 +49,7 @@ second body type; the item rules of `store.rs` (`check_open`, `check_choice`, `q
   (another item, an old name, order, undo, later, more, history, missing, double and joined `Remote-User`,
   foreign origin), what the test login sees, the commands, the two configuration refusals.
 - E1, E2 `rust/plangraph-cli/tests/owner_web/kept.rs`, run by hand:
-  `cargo test --locked -p plangraph-cli --test owner_web -- --ignored --exact kept::a_save_is_kept --nocapture`.
+  `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test owner_web -- --ignored --exact kept::a_save_is_kept --nocapture`.
   Real browser, built page, a test proxy that does what `deploy/keeper-proxy/nginx.conf` does, the service
   behind its unix socket as a process of its own, the real keeper daemon on a scratch PostgreSQL.
 - E1 Why by hand: it needs the built page, a Chromium, PostgreSQL server tools and psycopg in one job, which

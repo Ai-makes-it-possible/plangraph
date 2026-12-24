@@ -5,12 +5,13 @@ use super::keeper_postgres::{self, KeeperCommand};
 use super::support::secret;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 /// The headers the sidecar passes on; `doors.rs` holds the same list against `nginx.conf`.
@@ -295,11 +296,18 @@ fn answered(mut from: impl Read) -> Vec<u8> {
     response
 }
 
-/// Between the service and the keeper; with `lose` set, the next stored message stays unanswered.
-pub fn relay(keeper_port: u16) -> (String, Arc<AtomicBool>) {
+/// What the relay is told to lose, and how many replies of a stored message it has lost.
+#[derive(Default)]
+pub struct Losing {
+    pub next: AtomicBool,
+    pub replies: AtomicUsize,
+}
+
+/// Between the service and the keeper; with `next` set, the next stored message stays unanswered.
+pub fn relay(keeper_port: u16) -> (String, Arc<Losing>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
-    let lose = Arc::new(AtomicBool::new(false));
+    let lose = Arc::new(Losing::default());
     let flag = lose.clone();
     std::thread::spawn(move || {
         for mut client in listener.incoming().flatten() {
@@ -324,8 +332,11 @@ pub fn relay(keeper_port: u16) -> (String, Arc<AtomicBool>) {
                     return;
                 }
                 let response = answered(keeper);
-                if request.first.contains("/v1/post_message") && flag.swap(false, Ordering::SeqCst)
+                if request.first.contains("/v1/post_message")
+                    && response.starts_with(b"HTTP/1.1 200")
+                    && flag.next.swap(false, Ordering::SeqCst)
                 {
+                    flag.replies.fetch_add(1, Ordering::SeqCst);
                     return;
                 }
                 let _ = client.write_all(&response);
@@ -358,13 +369,21 @@ impl Proxy {
         socket: PathBuf,
         login: Arc<Mutex<String>>,
         control: Control,
-    ) {
+    ) -> Serving {
         let host = self.origin.strip_prefix("http://").unwrap().to_owned();
+        let address = self.listener.local_addr().unwrap();
         let control = Arc::new(Mutex::new(control));
-        std::thread::spawn(move || {
+        let stopped = Arc::new(AtomicBool::new(false));
+        let stop = stopped.clone();
+        let accept = std::thread::spawn(move || {
             for mut client in self.listener.incoming().flatten() {
+                if stop.load(Ordering::SeqCst) {
+                    break;
+                }
                 let (folders, socket) = (folders.clone(), socket.clone());
-                let (login, control, host) = (login.clone(), control.clone(), host.clone());
+                // A connection that stays open holds no part of the control.
+                let control = Arc::downgrade(&control);
+                let (login, host) = (login.clone(), host.clone());
                 std::thread::spawn(move || {
                     let Some(request) = Message::read(&client) else {
                         return;
@@ -375,6 +394,9 @@ impl Proxy {
                         let target = request.first.split(' ').nth(1).unwrap_or_default();
                         let path = target.split('?').next().unwrap_or_default();
                         if let Some(order) = path.strip_prefix("/__test__/") {
+                            let Some(control) = control.upgrade() else {
+                                return;
+                            };
                             let done = (control.lock().unwrap())(order);
                             reply(200, "application/json", done.to_string().as_bytes())
                         } else if path.starts_with("/next/api/") {
@@ -388,6 +410,29 @@ impl Proxy {
                 });
             }
         });
+        Serving {
+            address,
+            stopped,
+            accept: Some(accept),
+        }
+    }
+}
+
+/// A serving proxy; dropping it stops it and lets go of what its control holds.
+pub struct Serving {
+    address: SocketAddr,
+    stopped: Arc<AtomicBool>,
+    accept: Option<JoinHandle<()>>,
+}
+
+impl Drop for Serving {
+    fn drop(&mut self) {
+        self.stopped.store(true, Ordering::SeqCst);
+        // The accept waits for a connection; this one ends the wait.
+        let _ = TcpStream::connect(self.address);
+        if let Some(accept) = self.accept.take() {
+            let _ = accept.join();
+        }
     }
 }
 
