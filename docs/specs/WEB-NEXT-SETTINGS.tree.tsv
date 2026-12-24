@@ -55,3 +55,4 @@ ui/tests/settings.spec.ts	write	yes	E3	new
 docs/SPAWNER.md	write	yes	E2	changed
 docs/placement-rules.md	write	yes	E2	changed
 docs/writer-feeder.md	write	yes	E2	changed
+rust/pg-spawnd/src/agent_view_projection_tests.rs	write	yes	E2	changed

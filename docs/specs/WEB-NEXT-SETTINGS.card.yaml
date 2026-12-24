@@ -31,6 +31,7 @@
         "docs/writer-feeder.md",
         "rust/Cargo.lock",
         "rust/pg-spawnd/src/agent_view_projection.rs",
+        "rust/pg-spawnd/src/agent_view_projection_tests.rs",
         "rust/pg-spawnd/src/native_writer_policy.rs",
         "rust/pg-spawnd/tests/settings_models_cli.rs",
         "rust/plangraph-cli/Cargo.toml",
