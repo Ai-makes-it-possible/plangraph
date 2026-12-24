@@ -238,7 +238,9 @@ A leg is bound only while the plan's `model` and `harness` equal the row's. The
 `default` gateway may omit both fields and then uses the usual endpoint and
 management key file. The key file must be owner-only. The daemon reads
 `/api/monitoring/health` (HTTPS, or HTTP on loopback; no proxy, no redirect) once a
-minute per gateway. A failed, malformed or older read says nothing. An absolute
+minute per gateway. Its `gateway_witness` module reads the key file and sends the
+request, only to the health address of a configured gateway; the key stays in that
+module. A failed, malformed or older read says nothing. An absolute
 reset time is taken literally against the response `Date`; a window whose time is
 malformed, or absolute without a usable `Date`, closes nothing. An open breaker
 without a time stays closed to us for 24 hours from its first sight.

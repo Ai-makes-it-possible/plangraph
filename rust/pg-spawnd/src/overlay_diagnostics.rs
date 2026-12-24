@@ -49,8 +49,18 @@ mod tests {
                 &serde_json::json!({"ts": turn}),
             );
         }
-        let journal = state.path().join("health-overlay/decisions-20270115.jsonl");
-        let text = std::fs::read_to_string(journal).unwrap();
+        let journals: Vec<_> = std::fs::read_dir(state.path().join("health-overlay"))
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("decisions-")
+            })
+            .collect();
+        assert_eq!(journals.len(), 1, "{journals:?}");
+        let text = std::fs::read_to_string(journals[0].path()).unwrap();
         assert_eq!(text, "{\"ts\"\n{\"ts\":2}\n");
     }
 }

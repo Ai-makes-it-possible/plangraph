@@ -12,11 +12,12 @@ use url::{Host, Url};
 /// The gateway whose missing fields come from the operator's usual endpoint and key file.
 const DEFAULT: &str = "default";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Gateway {
     /// The health resource, not the base URL.
     pub url: String,
-    pub credential: PathBuf,
+    /// The key file the binding names; `None` is this host's own, which `gateway_witness` finds.
+    pub credential: Option<PathBuf>,
 }
 
 /// One leg sent to a gateway and the names OmniRoute uses for its limits.
@@ -47,7 +48,26 @@ struct GatewayRow {
 #[derive(Default)]
 pub(crate) struct Defaults {
     pub endpoint: Option<String>,
-    pub credential: Option<PathBuf>,
+    /// Whether this host has a key file of its own.
+    pub host_key: bool,
+}
+
+/// The `reliability.json` of this host; `Null` when it cannot be read.
+pub(crate) fn host_config() -> Value {
+    std::fs::read(crate::prompt::config_root().join("reliability.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or(Value::Null)
+}
+
+/// The binding of `config` with this host's home, endpoint and key file as defaults.
+pub(crate) fn host_settings(config: &Value) -> Settings {
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let defaults = Defaults {
+        endpoint: crate::gateway_witness::configured_endpoint(),
+        host_key: crate::gateway_witness::host_key_cause().is_none(),
+    };
+    settings(config, home.as_deref(), defaults)
 }
 
 /// Read the binding out of a parsed `reliability.json`. `home` expands a leading `~`.
@@ -73,13 +93,14 @@ pub(crate) fn settings(config: &Value, home: Option<&Path>, defaults: Defaults) 
             .base_url
             .or_else(|| defaults.endpoint.clone().filter(|_| fallback));
         let credential = match row.credential_file {
-            Some(file) => expand(&file, home),
-            None => defaults.credential.clone().filter(|_| fallback),
+            Some(file) => expand(&file, home)
+                .filter(|path| path.is_absolute())
+                .map(Some),
+            None => (fallback && defaults.host_key).then_some(None),
         };
-        if let (Some(url), Some(credential)) = (
-            endpoint.as_deref().and_then(health_url),
-            credential.filter(|path| path.is_absolute()),
-        ) {
+        if let (Some(url), Some(credential)) =
+            (endpoint.as_deref().and_then(health_url), credential)
+        {
             out.gateways.insert(id.clone(), Gateway { url, credential });
         }
     }

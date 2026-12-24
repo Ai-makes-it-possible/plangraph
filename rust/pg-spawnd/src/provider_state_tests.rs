@@ -7,8 +7,6 @@ use pg_worker_core::{
 use serde_json::json;
 use std::{
     cell::Cell,
-    io::{BufRead, BufReader, Write},
-    net::TcpListener,
     sync::atomic::{AtomicUsize, Ordering},
 };
 
@@ -36,44 +34,6 @@ fn minutes(n: u64) -> Duration {
 
 fn limit<'a>(snapshot: Option<&'a Snapshot>, model: &str) -> &'a ProviderState {
     &snapshot.unwrap()[&Source::Window(model.to_owned())]
-}
-
-/// Serve `answers` in order as whole HTTP responses and count the requests. Every request has to
-/// ask for the health resource with the key `k` or `fixture-key` as bearer.
-fn server(answers: Vec<String>) -> (String, Arc<AtomicUsize>) {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!(
-        "http://{}/api/monitoring/health",
-        listener.local_addr().unwrap()
-    );
-    let requests = Arc::new(AtomicUsize::new(0));
-    let served = requests.clone();
-    std::thread::spawn(move || {
-        for (stream, reply) in listener.incoming().zip(answers) {
-            let mut stream = stream.unwrap();
-            let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
-            let head: Vec<String> = std::iter::from_fn(|| lines.next().map(Result::unwrap))
-                .take_while(|line| !line.is_empty())
-                .map(|line| line.to_ascii_lowercase())
-                .collect();
-            assert_eq!(head[0], "get /api/monitoring/health http/1.1");
-            assert!(
-                head.iter().any(|line| line == "authorization: bearer k"
-                    || line == "authorization: bearer fixture-key"),
-                "{head:?}"
-            );
-            served.fetch_add(1, Ordering::SeqCst);
-            stream.write_all(reply.as_bytes()).unwrap();
-        }
-    });
-    (url, requests)
-}
-
-fn http(status: &str, extra: &str, body: &str) -> String {
-    format!(
-        "HTTP/1.1 {status}\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    )
 }
 
 #[test]
@@ -184,60 +144,49 @@ fn health_reader_anchors_provider_observations_and_expires_cache() {
     assert_eq!(fold(now + 30).state, State::HalfOpen);
     assert_eq!(calls.get(), 1);
 
-    over_http(&body);
+    answers_and_sharing(&body);
     single_flight();
 }
 
-/// The production read: refusals and redirects are no answer, and gateways do not share state.
-fn over_http(body: &Value) {
-    let dated = format!("Date: {DATE}\r\n");
-    for refused in [
-        http("401 Unauthorized", "", "{}"),
-        http("500 Internal Server Error", "", "{}"),
-        http("302 Found", "Location: http://127.0.0.1:1/\r\n", "{}"),
-    ] {
-        let (url, requests) = server(vec![refused]);
-        assert!(fetch(&url, "k").is_none());
-        assert_eq!(requests.load(Ordering::SeqCst), 1);
+/// Only a 200 is an answer, a named cause is none, and gateways do not share state.
+fn answers_and_sharing(body: &Value) {
+    let given = |status, body: String| Answer {
+        status,
+        date: Some(DATE.to_owned()),
+        received: start(),
+        body,
+    };
+    for refused in [302, 401, 500] {
+        assert!(response(given(refused, body.to_string())).is_none());
     }
-    let (url, _) = server(vec![http("200 OK", &dated, &body.to_string())]);
-    let response = fetch(&url, "k").unwrap();
-    assert_eq!(response.date.as_deref(), Some(DATE));
-    assert!(parse(&response).is_some());
+    let taken = response(given(200, body.to_string())).unwrap();
+    assert_eq!(taken.date.as_deref(), Some(DATE));
+    assert!(parse(&taken).is_some());
 
-    gateway_bindings(&dated);
-}
-
-/// A gateway that answers `body` once, bound to the key file.
-fn gateway(credential: &std::path::Path, dated: &str, body: &str) -> (Gateway, Arc<AtomicUsize>) {
-    pg_worker_core::run::record_io::atomic_write_private(credential, b"fixture-key\n").unwrap();
-    let (url, requests) = server(vec![http("200 OK", dated, body)]);
-    let credential = credential.to_owned();
-    (Gateway { url, credential }, requests)
-}
-
-#[cfg(unix)]
-fn gateway_bindings(dated: &str) {
-    let dir = tempfile::tempdir().unwrap();
-    let key = dir.path().join("key");
-    let limited = window("m", "2027-01-01T00:00:00Z").to_string();
-    let (one, first) = gateway(&key, dated, &limited);
-    let (two, _) = gateway(&key, dated, "{\"windows\":[]}");
-    assert!(snapshot("one", &one)
+    let gateway = |url: &str| Gateway {
+        url: url.to_owned(),
+        credential: None,
+    };
+    let asked = Cell::new(0);
+    let read = |id: &str, url: &str, body: String| {
+        snapshot_from(id, &gateway(url), |address| {
+            assert_eq!(address, url);
+            asked.set(asked.get() + 1);
+            Ok(given(200, body))
+        })
         .unwrap()
-        .contains_key(&Source::Window("m".into())));
-    assert!(snapshot("two", &two).unwrap().is_empty());
-    assert!(snapshot("one", &one).is_some());
-    assert_eq!(first.load(Ordering::SeqCst), 1);
-}
-
-/// Without Unix mode bits no key file is read, so no gateway is asked.
-#[cfg(not(unix))]
-fn gateway_bindings(dated: &str) {
-    let dir = tempfile::tempdir().unwrap();
-    let (one, requests) = gateway(&dir.path().join("key"), dated, "{\"windows\":[]}");
-    assert!(snapshot("one", &one).is_none());
-    assert_eq!(requests.load(Ordering::SeqCst), 0);
+    };
+    let limited = window("m", "2027-01-01T00:00:00Z").to_string();
+    let open = || "{\"windows\":[]}".to_owned();
+    let source = Source::Window("m".into());
+    assert!(read("one", "https://one.invalid", limited).contains_key(&source));
+    assert!(read("two", "https://two.invalid", open()).is_empty());
+    assert!(read("one", "https://one.invalid", open()).contains_key(&source));
+    assert_eq!(asked.get(), 2);
+    let unkeyed = snapshot_from("three", &gateway("https://three.invalid"), |_| {
+        Err("gateway_credential_unavailable")
+    });
+    assert!(unkeyed.is_none());
 }
 
 fn single_flight() {

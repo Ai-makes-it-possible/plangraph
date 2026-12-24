@@ -1,4 +1,5 @@
 use super::*;
+use crate::provider_state_config::Defaults;
 
 #[test]
 fn on_needs_the_route_gate_and_an_invalid_override_never_falls_back() {
@@ -63,7 +64,7 @@ fn a_binding_that_is_absent_or_malformed_reads_nothing() {
     };
     let defaults = || Defaults {
         endpoint: Some("https://gateway.invalid".into()),
-        credential: Some(home.join("key")),
+        host_key: true,
     };
     let leg = json!({"model":"m","harness":"opencode","gateway":"default",
         "breaker":null,"window_model":"m"});
@@ -72,7 +73,14 @@ fn a_binding_that_is_absent_or_malformed_reads_nothing() {
             "legs":{"a":leg.clone(), "b":{"model":"m"}}}})
     };
     let all = read(config(1, json!({"default":{}})), defaults());
-    assert_eq!(all.gateways["default"].credential, home.join("key"));
+    assert_eq!(all.gateways["default"].credential, None);
+    // A host without a key file of its own binds no gateway that names none.
+    let keyless = Defaults {
+        host_key: false,
+        ..defaults()
+    };
+    let none = read(config(1, json!({"default":{}})), keyless);
+    assert!(none.gateways.is_empty() && none.legs.is_empty());
     assert_eq!(all.legs.keys().collect::<Vec<_>>(), ["a"]);
     for (version, gateways) in [
         (2, json!({"default":{}})),
@@ -90,7 +98,7 @@ fn a_binding_that_is_absent_or_malformed_reads_nothing() {
     }
     let other = json!({"other":{"base_url":"https://other.invalid","credential_file":"~/o"}});
     let settings = read(config(1, other), Defaults::default());
-    assert_eq!(settings.gateways["other"].credential, home.join("o"));
+    assert_eq!(settings.gateways["other"].credential, Some(home.join("o")));
 }
 
 /// Legs as `(name, tier, family)`; the name is also the model and route key.

@@ -70,7 +70,7 @@ fn credential_file() -> Option<File> {
 
 /// Hand curl a descriptor only for a regular, owner-only management credential.
 #[cfg(unix)]
-fn private_file(path: &Path) -> Option<File> {
+pub(super) fn private_file(path: &Path) -> Option<File> {
     use std::os::unix::fs::MetadataExt;
     let file = regular_file(path)?;
     let metadata = file.metadata().ok()?;
@@ -82,7 +82,7 @@ fn private_file(path: &Path) -> Option<File> {
 
 /// The management key file of this host when nothing else names one.
 #[cfg(unix)]
-pub(crate) fn default_credential_path() -> Option<PathBuf> {
+pub(super) fn default_credential_path() -> Option<PathBuf> {
     credential_path(
         std::env::var_os(TOKEN_FILE_ENV).as_deref().map(Path::new),
         std::env::var_os("HOME").as_deref().map(Path::new),
@@ -90,24 +90,9 @@ pub(crate) fn default_credential_path() -> Option<PathBuf> {
     )
 }
 
-/// The key of an owner-only credential file, for a reader inside this process.
-#[cfg(unix)]
-pub(crate) fn management_key(path: &Path) -> Option<String> {
-    let mut key = String::new();
-    private_file(path)?.read_to_string(&mut key).ok()?;
-    let key = key.trim();
-    (!key.is_empty()).then(|| key.to_owned())
-}
-
 /// Without Unix mode bits no file can be shown to be private.
 #[cfg(not(unix))]
-pub(crate) fn default_credential_path() -> Option<PathBuf> {
-    None
-}
-
-/// Without Unix mode bits no file can be shown to be private.
-#[cfg(not(unix))]
-pub(crate) fn management_key(_: &Path) -> Option<String> {
+pub(super) fn default_credential_path() -> Option<PathBuf> {
     None
 }
 

@@ -6,19 +6,20 @@
 //! A read that fails, or is older than the minute it was made for, says nothing. So does a window
 //! whose time cannot be used: malformed, or absolute without a usable `Date`.
 
-use crate::provider_state_config::Gateway;
+use crate::{
+    gateway_witness::{self, Answer},
+    provider_state_config::Gateway,
+};
 use pg_worker_core::{health_until::ProviderState, reset};
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
-    path::PathBuf,
     sync::{Arc, LazyLock, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
 pub(crate) const TTL: Duration = Duration::from_secs(60);
 const HTTP_TIMEOUT: Duration = Duration::from_secs(5);
-const MAX_BODY: u64 = 1 << 20;
 /// Two reads of one relative countdown differ by rounding only.
 const SAME_UNTIL_S: u64 = 2;
 
@@ -176,69 +177,42 @@ fn changed(row: &Value) -> Option<i64> {
     (at > 0.0).then_some(at as i64)
 }
 
-/// One authenticated GET without proxy or redirect; anything but a bounded 200 is no answer.
-pub(crate) fn fetch(url: &str, key: &str) -> Option<Response> {
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .proxy(None)
-        .max_redirects(0)
-        .timeout_global(Some(HTTP_TIMEOUT))
-        .build()
-        .into();
-    let mut response = agent
-        .get(url)
-        .header("Authorization", format!("Bearer {key}"))
-        .call()
-        .ok()?;
-    if response.status().as_u16() != 200 {
-        return None;
-    }
-    let received = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()?
-        .as_secs() as i64;
-    let date = response
-        .headers()
-        .get("date")
-        .and_then(|value| value.to_str().ok())
-        .map(str::to_owned);
-    let body = response
-        .body_mut()
-        .with_config()
-        .limit(MAX_BODY)
-        .read_to_string()
-        .ok()?;
-    Some(Response {
-        body,
-        date,
-        received,
+/// Anything but a 200 is no answer.
+fn response(answer: Answer) -> Option<Response> {
+    (answer.status == 200).then_some(Response {
+        body: answer.body,
+        date: answer.date,
+        received: answer.received,
     })
 }
 
-type Binding = (String, String, PathBuf);
-static READERS: LazyLock<Mutex<BTreeMap<Binding, Arc<Mutex<Reader>>>>> =
-    LazyLock::new(Mutex::default);
+/// One reader per gateway ID and binding.
+type Readers = BTreeMap<(String, Gateway), Arc<Mutex<Reader>>>;
+static READERS: LazyLock<Mutex<Readers>> = LazyLock::new(Mutex::default);
 static STARTED: LazyLock<Instant> = LazyLock::new(Instant::now);
 
 /// The limits of one configured gateway. Callers of one gateway wait for its single read;
 /// another gateway's reader is not held up.
 pub(crate) fn snapshot(id: &str, gateway: &Gateway) -> Option<Snapshot> {
-    let binding = (
-        id.to_owned(),
-        gateway.url.clone(),
-        gateway.credential.clone(),
-    );
+    snapshot_from(id, gateway, |url| {
+        gateway_witness::health_get(url, HTTP_TIMEOUT)
+    })
+}
+
+fn snapshot_from(
+    id: &str,
+    gateway: &Gateway,
+    get: impl FnOnce(&str) -> Result<Answer, &'static str>,
+) -> Option<Snapshot> {
     let reader = READERS
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .entry(binding)
+        .entry((id.to_owned(), gateway.clone()))
         .or_default()
         .clone();
     let mut reader = reader.lock().unwrap_or_else(PoisonError::into_inner);
     reader
-        .read(STARTED.elapsed(), || {
-            let key = crate::gateway_witness::management_key(&gateway.credential)?;
-            fetch(&gateway.url, &key)
-        })
+        .read(STARTED.elapsed(), || response(get(&gateway.url).ok()?))
         .cloned()
 }
 

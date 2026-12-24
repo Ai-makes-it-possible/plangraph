@@ -8,7 +8,7 @@
 use crate::{
     errors::ToolError,
     provider_state::{self, deadline, Snapshot, Source},
-    provider_state_config::{self, Binding, Defaults, Settings},
+    provider_state_config::{self, Binding, Settings},
 };
 use pg_worker_core::{
     health::{family_floor, order_legs, Health, LegInfo, Row, State, UntilSrc},
@@ -226,23 +226,7 @@ fn configured(role: &str) -> (Switch, Value) {
         &path,
         role,
     );
-    let config = std::fs::read(path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or(Value::Null);
-    (switch, config)
-}
-
-fn settings(config: &Value) -> Settings {
-    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
-    provider_state_config::settings(
-        config,
-        home.as_deref(),
-        Defaults {
-            endpoint: crate::gateway_witness::configured_endpoint(),
-            credential: crate::gateway_witness::default_credential_path(),
-        },
-    )
+    (switch, provider_state_config::host_config())
 }
 
 /// The plan text to answer with for this role's automatic route.
@@ -260,7 +244,7 @@ pub(crate) fn apply(state: &Path, role: &str, text: String) -> Result<String, To
     let settings = if switch.effective == Mode::Off {
         Settings::default()
     } else {
-        settings(&config)
+        provider_state_config::host_settings(&config)
     };
     let Some(legs) = plan_legs(&plan, &settings) else {
         return Ok(text);

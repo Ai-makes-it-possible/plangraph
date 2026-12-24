@@ -42,12 +42,6 @@ hostname_patterns = []
 allow_email_domains = []
 
 [[scrub.allow_value]]
-path = "rust/pg-spawnd/src/overlay_diagnostics.rs"
-rule = "high-entropy"
-value_sha256 = "b6377dd3a1a42b2d1a30d02a1cd0c1e03bce37baa8e11a59973454b4693e9e5d"
-why = "file name of the overlay journal in a test, no value"
-
-[[scrub.allow_value]]
 path = "tests/fleet_bus/vectors/sign.json"
 rule = "token-shape"
 value_sha256 = "48f27ef8fc9d274fbeee761e0171b64e32551784d0b4543998a94085fa0f07e6"
