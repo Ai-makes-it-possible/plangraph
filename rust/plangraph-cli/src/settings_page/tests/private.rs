@@ -28,6 +28,7 @@ fn no_secret_value_private_path_or_host_address_is_published() {
     let address = format!("192.0.{}.7", 2);
     let url = format!("https:{}plan.invented.invalid:8787", "//");
     let login = format!("invented-person{}build-box", "@");
+    let local = format!("build-box{}lan", ".");
     let mut fixture = Fixture::new(LIST);
     fixture.home(
         ".config/plangraph/owner-web.toml",
@@ -35,7 +36,7 @@ fn no_secret_value_private_path_or_host_address_is_published() {
             "owner_login = \"invented-person\"\norigin = \"{url}\"\nsocket = \"~/run/w.sock\"\n\
              default_receiver = \"{token}\"\nnote = \"ssh {login}\"\nlegs = [\"vendor/model-2.1:free\"]\n\
              {token} = 1\n[unlisted]\nwhere = \"{path}\"\nwin = '{windows}'\nip = \"{address}\"\n\
-             env = \"API_TOKEN={token}\"\nhome = \"$HOME/private\"\nnamed = \"build-box.lan\"\nword = \"plain-private-word\"\n"
+             env = \"API_TOKEN={token}\"\nhome = \"$HOME/private\"\nnamed = \"{local}\"\nword = \"plain-private-word\"\n"
         ),
     );
     fixture.set("PLANGRAPH_GH_TOKEN_FILE", &path);
@@ -100,7 +101,7 @@ setting = [
 #[test]
 fn a_list_of_objects_is_read_key_by_key() {
     let fixture = Fixture::new(REGISTRY);
-    let target = format!("invented{}build-box.lan", "@");
+    let target = format!("invented{}build-box{}lan", "@", ".");
     fixture.home(
         ".config/plangraph/hosts.json",
         &format!("{{\"hosts\": [\n {{\"id\": \"alpha\",\n \"ssh_target\": \"{target}\",\n \"writer_places\": 4}}\n]}}"),
