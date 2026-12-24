@@ -290,7 +290,7 @@ function Flow(props: CanvasProps) {
       onKeyDown={onKeyDown}
       onClick={(e) => {
         const box = boxOfEvent(e.target)
-        if (nodes.some((n) => n.id === box && n.type === "fold")) ask(box!)
+        if (nodes.some((n) => n.id === box && n.type === "fold" && !n.data.unfolded)) ask(box!)
       }}
       onPointerOver={onPointerOver}
       onPointerMove={onPointerMove}

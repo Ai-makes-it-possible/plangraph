@@ -12,7 +12,7 @@ import { useScene } from "@/graph/useScene"
 import { indexItems } from "@/model/details"
 import { warmUp } from "@/model/engine"
 import { plural } from "@/lib/format"
-import { navigate, redirect, useHash, type ProjectRoute } from "@/lib/route"
+import { navigate, redirect, type ProjectRoute } from "@/lib/route"
 import { usePhone } from "@/lib/useMedia"
 import { useSize } from "@/lib/useSize"
 import { useStoredFlag } from "@/lib/useStored"
@@ -31,11 +31,13 @@ interface Props {
   items: Item[]
   groups: GroupsFile
   route: ProjectRoute
+  /** The address `route` was read from. */
+  address: string
   /** The item keys an answer is saved for, once read. */
   answers: ReadonlySet<string> | undefined
 }
 
-export function ProjectPage({ items, groups, route, answers }: Props) {
+export function ProjectPage({ items, groups, route, address, answers }: Props) {
   const index = useMemo(() => indexItems(items), [items])
   const tree = useMemo(() => buildTree(items, route.project, groups), [items, route.project, groups])
   const boxes = useMemo(() => boxedOf(tree), [tree])
@@ -80,7 +82,6 @@ export function ProjectPage({ items, groups, route, answers }: Props) {
 
   // The box to focus after a step.
   const [wanted, setWanted] = useState<{ box: string } | null>(null)
-  const address = useHash()
 
   const go = (over: Partial<ProjectRoute>) => navigate({ ...route, open: openList, unfolded: unfoldedList, ...over })
   const noPhase = { phase: null, item: null, graph: false }

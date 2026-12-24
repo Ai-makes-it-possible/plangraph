@@ -1,5 +1,5 @@
 // What the reader's own hand does to a move of the graph.
-import type { Page } from "@playwright/test"
+import type { Locator, Page } from "@playwright/test"
 import { chained, item, plan } from "./support/fixtures.ts"
 import { moving, painted, still, viewOf } from "./support/painted.ts"
 import { expect, test, type App } from "./support/test.ts"
@@ -82,8 +82,9 @@ function tallAbove() {
   ]
   // A link in each of the two groups, so that their layout takes the worker.
   const after: Record<string, string> = { F1: "F0-1", LAST: "NEXT-1" }
+  const items = places.map(([phase]) => item("harbour", `${phase}-1`, "open", phase, after[phase] ? [after[phase]] : []))
   return {
-    "plan.json": plan(places.map(([phase]) => item("harbour", `${phase}-1`, "open", phase, after[phase] ? [after[phase]] : []))),
+    "plan.json": plan([...items, item("harbour", "NEXT-2", "open", "NEXT")]),
     "groups.json": {
       schema: 1,
       groups: groups.map((id, order) => ({ id, name: id.toUpperCase(), order })),
@@ -135,11 +136,11 @@ test("G4: the reader's click on the finished phases moves the view up to them", 
 })
 
 /** Drags the ground of the graph up and to the right. */
-async function nudge(page: Page, up = 40) {
+async function nudge(page: Page, up = 40, right = 40) {
   const view = (await page.getByTestId("graph").boundingBox())!
   await page.mouse.move(view.x + 6, view.y + view.height - 6)
   await page.mouse.down()
-  await page.mouse.move(view.x + 46, view.y + view.height - 6 - up)
+  await page.mouse.move(view.x + 6 + right, view.y + view.height - 6 - up)
   await page.mouse.up()
 }
 
@@ -167,9 +168,9 @@ const hold = (page: Page) => page.evaluate(() => (window as unknown as { hold():
 const release = (page: Page) => page.evaluate(() => (window as unknown as { release(): void }).release())
 const pending = (page: Page) => expect(page.getByTestId("graph")).toHaveAttribute("data-pending", "true")
 
-/** Whether the card of a phase lies wholly in the graph. */
-const inView = (page: Page, phase: string) =>
-  card(page, phase).evaluate((el) => {
+/** Whether a box lies wholly in the graph. */
+const inView = (box: Locator) =>
+  box.evaluate((el) => {
     const view = document.querySelector('[data-testid="graph"]')!.getBoundingClientRect()
     const r = el.getBoundingClientRect()
     return r.left >= view.left - 1 && r.right <= view.right + 1 && r.top >= view.top - 1 && r.bottom <= view.bottom + 1
@@ -246,7 +247,7 @@ for (const [way, choose] of CHOICES) {
     await expect(card(page, "F9")).toHaveCount(0)
     await release(page)
     await still(page, () => painted(page))
-    expect(await inView(page, "F9")).toBe(true)
+    expect(await inView(card(page, "F9"))).toBe(true)
   })
 
   test(`G4: a drag while the card chosen by ${way} is laid out keeps the view`, async ({ app, page }) => {
@@ -282,9 +283,9 @@ test("G4: Back while a chosen card is laid out leaves the view to the reader", a
   await fold(page).click()
   await pending(page)
   await search(page)
-  await expect(page).toHaveURL(/item=F9-1$/)
+  await expect(page.getByTestId("panel")).toContainText("F9-1")
   await page.goBack()
-  await expect(page).toHaveURL(/open=g&done=g$/)
+  await expect(page.getByTestId("panel")).toHaveCount(0)
   const left = await place(page, async () => {})
   await release(page)
   await expect(fold(page)).toHaveAttribute("aria-expanded", "true")
@@ -329,7 +330,7 @@ test("G4: Back that closes a tall group above never leaves an empty canvas", asy
   await place(page, () => painted(page), card(page, "F35"))
   await hold(page)
   await page.goBack()
-  await expect(page).toHaveURL(/open=h&phase=NEXT$/)
+  await pending(page)
   await place(page, async () => {}, card(page, "NEXT"))
   await release(page)
   await expect(card(page, "F35")).toHaveCount(0)
@@ -346,6 +347,7 @@ test("G4: folding the finished phases while the reader pans never leaves an empt
   await pending(page)
   const top = (await page.getByTestId("graph").boundingBox())!.y
   for (let left = 8; left && (await fold(page).boundingBox())!.y > top - 100; left--) await nudge(page, 300)
+  expect((await fold(page).boundingBox())!.y).toBeLessThanOrEqual(top - 100)
   expect(await boxesInView(page)).toBeGreaterThan(0)
   await release(page)
   await expect(fold(page)).toHaveAttribute("aria-expanded", "false")
@@ -353,33 +355,78 @@ test("G4: folding the finished phases while the reader pans never leaves an empt
   expect(await boxesInView(page)).toBeGreaterThan(0)
 })
 
-/** Chooses the first hit for `words`, an item of a phase, while the next picture is held. */
-async function latest(page: Page, opens: string, words: string, phase: string) {
-  await resize(page)
-  await place(page, () => painted(page), box(page, `g:${opens}`))
-  await hold(page)
-  await box(page, `g:${opens}`).locator("[aria-expanded]").first().click()
-  await pending(page)
+/** Steps of the reader, each done once the page shows its sign. */
+const opens = (group: string) => async (page: Page) => {
+  await box(page, `g:${group}`).locator("[aria-expanded]").first().click()
+  await expect(page.getByTestId("graph").first()).toHaveAttribute("data-address", new RegExp(`open=([^&]*,)?${group}(&|,|$)`))
+}
+const chooses = (words: string, id: string) => async (page: Page) => {
   await page.getByRole("combobox").fill(words)
   await page.getByRole("option").first().click()
-  await expect(page).toHaveURL(new RegExp(`item=${phase}-1$`))
-  await place(page, async () => {}, box(page, `g:${opens}`))
-  await release(page)
-  await still(page, () => painted(page))
+  await expect(page.getByTestId("panel")).toContainText(id)
+}
+/** Drags the chosen card out of the graph to the right. */
+const pansAway = (phase: string) => async (page: Page) => {
+  const right = async () => {
+    const view = (await page.getByTestId("graph").first().boundingBox())!
+    return view.x + view.width - (await card(page, phase).boundingBox())!.x
+  }
+  await nudge(page, 0, (await right()) + 10)
+  await place(page, async () => {}, card(page, phase))
+  expect(await right()).toBeLessThan(0)
 }
 
-test("G4: an item whose card is still to be laid out, chosen after a click that opens another group, comes into view", async ({ app, page }) => {
-  await openGroup(app, page)
-  await page.getByRole("button", { name: "Fit the graph" }).click()
-  await place(page)
-  await latest(page, "h", "f9 1 task", "F9")
-  await expect(card(page, "NEXT")).toHaveCount(1)
-  expect(await inView(page, "F9")).toBe(true)
-})
+const LATEST: {
+  wish: string
+  hash: string
+  files?: () => App["files"]
+  before?: (page: Page) => Promise<unknown>
+  steps: ((page: Page) => Promise<unknown>)[]
+  shown: (page: Page) => Locator
+}[] = [
+  {
+    wish: "an item whose card is still to be laid out, chosen after a group is opened",
+    hash: "?open=g",
+    before: (page) => page.getByRole("button", { name: "Fit the graph" }).click(),
+    steps: [opens("h"), chooses("f9 1 task", "F9-1")],
+    shown: (page) => card(page, "F9"),
+  },
+  {
+    wish: "a painted item, chosen after a group above it is opened",
+    hash: "?open=h",
+    files: tallAbove,
+    steps: [opens("g"), chooses("next 1 task", "NEXT-1")],
+    shown: (page) => card(page, "NEXT"),
+  },
+  {
+    wish: "a group opened after the search for a phase deep in another group",
+    hash: "",
+    files: tallAbove,
+    steps: [chooses("f35 1 task", "F35-1"), opens("h")],
+    shown: (page) => box(page, "g:h"),
+  },
+  {
+    wish: "another item of the chosen phase, whose card was panned away, chosen after a group is opened",
+    hash: "?open=h&phase=NEXT",
+    files: tallAbove,
+    steps: [pansAway("NEXT"), opens("g"), chooses("next 2 task", "NEXT-2")],
+    shown: (page) => card(page, "NEXT"),
+  },
+]
 
-test("G4: a painted item, chosen after a click that opens a group above it, stays in view", async ({ app, page }) => {
-  await load(app, page, "#/project/harbour?open=h", tallAbove())
-  await latest(page, "g", "next 1 task", "NEXT")
-  await expect(card(page, "F35")).toHaveCount(1)
-  expect(await inView(page, "NEXT")).toBe(true)
-})
+for (const { wish, hash, files, before, steps, shown } of LATEST) {
+  test(`G4: the latest wish is shown: ${wish}`, async ({ app, page }) => {
+    await load(app, page, `#/project/harbour${hash}`, files?.())
+    await before?.(page)
+    await still(page, () => painted(page))
+    await resize(page)
+    await still(page, () => painted(page))
+    await hold(page)
+    for (const step of steps) await step(page)
+    await pending(page)
+    await place(page, async () => {}, page.locator(".react-flow__node").first())
+    await release(page)
+    await still(page, () => painted(page))
+    expect(await inView(shown(page))).toBe(true)
+  })
+}

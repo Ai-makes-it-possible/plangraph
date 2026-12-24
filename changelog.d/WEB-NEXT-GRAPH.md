@@ -13,3 +13,4 @@
 - **WEB-NEXT-GRAPH:** An item chosen in a finished phase comes into view also when its card is painted late; a row barely as wide as the view stands in its middle; only a focus that moves the view cancels the move; addresses keep the groups of their project only.
 - **WEB-NEXT-GRAPH:** A picture that arrives late no longer moves the view after the reader has moved it or gone Back, also for an opened group or a chosen item; the path line links no group without phases in the project.
 - **WEB-NEXT-GRAPH:** A new picture never leaves an empty canvas, and an item chosen after opening another group stays in view.
+- **WEB-NEXT-GRAPH:** A picture that is laid out late shows what was asked for last, also a group opened after a search or another item of the chosen phase.
