@@ -202,13 +202,6 @@ env_files = ["projector.env"]
 first_run = "journalctl --user -u plangraph-projector shows a poll with attempts reaching the keeper"
 
 [[unit]]
-name = "plangraph-projector-reconcile"
-files = ["plangraph-projector-reconcile.service", "plangraph-projector-reconcile.timer"]
-hosts = ["keeper"]
-env_files = ["projector.env"]
-first_run = "systemctl --user start plangraph-projector-reconcile.service prints one JSON line with raised, cleared, open_alarms"
-
-[[unit]]
 name = "plangraph-keeper"
 files = ["plangraph-keeper.service"]
 hosts = ["keeper"]
@@ -223,6 +216,7 @@ first_run = "systemctl --user start pg-keeper-backup.service exits 0: dump writt
 
 [[unit]]
 name = "pg-merge-close"
+owner = "attended-impl"
 files = ["pg-merge-close.service", "pg-merge-close.timer"]
 hosts = ["keeper"]
 env_files = ["plangraph.env"]
@@ -245,6 +239,7 @@ not_deployed = "docs/lane-lifetime.md: activation requires the land App installa
 
 [[unit]]
 name = "pg-reconcile-merged"
+owner = "attended-impl"
 files = ["pg-reconcile-merged.service", "pg-reconcile-merged.timer"]
 hosts = ["keeper"]
 env_files = ["plangraph.env"]
@@ -273,6 +268,7 @@ first_run = "systemctl --user start pg-snapshot-pull.service exits 0 and the loc
 
 [[unit]]
 name = "pg-worker-liveness"
+owner = "attended-impl"
 files = ["pg-worker-liveness.service", "pg-worker-liveness.timer"]
 hosts = ["keeper"]
 env_files = ["worker-liveness.env"]
@@ -280,6 +276,7 @@ first_run = "systemctl --user start pg-worker-liveness.service exits 0 and journ
 
 [[unit]]
 name = "host-ready"
+owner = "attended-impl"
 dir = "host-ready"
 files = ["host-ready.service", "host-ready.timer"]
 hosts = ["keeper"]
@@ -297,12 +294,6 @@ name = "pg-oversight"
 files = ["pg-oversight.service", "pg-oversight.timer"]
 hosts = ["all"]
 first_run = "systemctl --user start pg-oversight.service updates the oversight heartbeat and journals its check summary"
-
-[[unit]]
-name = "plangraph-oversight-check"
-files = ["plangraph-oversight-check.service", "plangraph-oversight-check.timer"]
-hosts = ["keeper"]
-first_run = "systemctl --user start plangraph-oversight-check.service runs the installed plangraph and journals its oversight summary"
 
 [[unit]]
 name = "plangraph-quota-alarms"
@@ -406,6 +397,7 @@ not_deployed = "a live step (PG-ANSWER-EDGE-LIVE) installs it with its token, th
 [[binary]]
 package = "pg-spawnd"
 bin = "pg-spawnd"
+owner = "attended-impl"
 install_paths = [
   { path = "~/.local/bin/pg-spawnd", hosts = ["all"] },
   { path = "/usr/local/bin/pg-spawnd", hosts = ["wsl"] },

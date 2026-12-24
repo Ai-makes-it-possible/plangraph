@@ -1,0 +1,15 @@
+path	disposition	required	row IDs	label
+rust/og-memory/src/local_copy.rs	write	yes	E1	changed
+rust/og-memory/src/local_copy_tests.rs	write	yes	E1	changed
+rust/og-memory/src/http.rs	write	yes	E2	changed
+rust/og-memory/src/http_recall.rs	write	yes	E2	changed
+rust/og-memory/src/http_tests.rs	write	yes	E2	changed
+rust/og-memory/src/io.rs	write	yes	E2	changed
+rust/og-memory/src/supersede.rs	write	yes	E2	changed
+rust/og-memory/src/import.rs	write	yes	E2	changed
+rust/og-memory/src/import_tests.rs	write	yes	E2	changed
+rust/og-memory/src/manifest.rs	write	yes	E2	changed
+rust/og-memory/src/commands.rs	write	yes	E2	changed
+docs/og-memory-contract.md	write	yes	E1 E2	changed
+changelog.d/OG-MEMORY-SYNC-AND-COPY-RUN-ON-THE-CONTROLLER.md	write	yes	E1 E2	new fragment
+rust/og-memory/src/sync.rs	read	yes	E2	sync entry

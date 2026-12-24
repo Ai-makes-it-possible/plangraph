@@ -8,4 +8,6 @@ Type=oneshot
 # Reader host: a read-only plangraph checkout at ~/code/plangraph; adjust the path if it lives elsewhere.
 Environment=PYTHONPATH=%h/code/plangraph/src
 Environment=PG_CONFIG=%h/.config/plangraph/reader.json
+# Without the checkout an installed plangraph package would answer in its place.
+ExecStartPre=/usr/bin/test -f %h/code/plangraph/src/plangraph/keeper/cli.py
 ExecStart=/usr/bin/python3 -m plangraph.keeper.cli sync pull

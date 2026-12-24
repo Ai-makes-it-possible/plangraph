@@ -16,7 +16,7 @@ The `plangraph-render.timer` republishes the static plan page every five minutes
 
 Keep `PLANGRAPH_STATE` outside `PLANGRAPH_OUT`. It defaults to `$XDG_STATE_HOME/plangraph/live-follow.json` or `$HOME/.local/state/plangraph/live-follow.json`. Store the read-only GitHub token in the file named by `PLANGRAPH_GH_TOKEN_FILE`, using `GH_TOKEN=…`. The installed gate passes that value only to `gh` in its environment. Every nginx location of the pages requires authentication because they hold the private Keeper snapshot.
 
-On the render host, edit `~/.config/plangraph/render.env` using `systemd/render.env.example`, then run `plangraph setup apply --component plangraph-render`. Setup backs up replaced unit files, keeps service drop-ins such as `kg.conf`, and starts the timer. Settings in `render.env` take precedence over drop-in `Environment=` assignments. Remove any old empty `EnvironmentFile=` directive in `live-tree.conf` so the unit reads `render.env`. Use `plangraph setup check --component plangraph-render` to verify the installation.
+On the render host, edit `~/.config/plangraph/render.env` using `systemd/render.env.example`, then run `plangraph setup apply --component plangraph-render`. Setup backs up replaced unit files, keeps service drop-ins such as `kg.conf`, and starts the timer. Settings in `render.env` take precedence over drop-in `Environment=` assignments. Remove any old empty `EnvironmentFile=` directive in `live-tree.conf` so the unit reads `render.env`. Use `plangraph setup check --component plangraph-render` to verify the installation. The shared unit setup installs the files of this component's own unit family and takes no separate dependency unit.
 
 ### Local graph libraries
 
