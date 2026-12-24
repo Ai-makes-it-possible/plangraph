@@ -1,0 +1,25 @@
+path	disposition	required	row IDs	label
+rust/worker-core/src/host_registry_source.rs	write	yes	E1 E3 X1 X5	S1: render, compare and digest the registry (new)
+docs-map.d/3a8957f136388864d5ee99f46b612303d65aebc3e87357b267b8fb8d3549bb75.map	write	yes	E1 E3 X1 X5	docs map of host_registry_source.rs (new)
+rust/worker-core/src/host_registry_source_tests.rs	write	yes	X1 X5	S1: tests (new)
+docs-map.d/5a486257bfea3072403aeda7c4388e7814e600ac6ed33278fd4dd755fa34f3ae.map	write	yes	X1 X5	docs map of host_registry_source_tests.rs (new)
+rust/worker-core/src/lib.rs	write	yes	E1	S1: declare the module (changed)
+rust/worker-core/src/host_projection.rs	write	yes	E4 X6	S2: no route for the own entry (changed)
+rust/worker-core/src/host_projection_tests.rs	write	yes	X6	S2: tests (changed)
+rust/worker-core/src/host_projection_cli.rs	write	yes	E3	S3: digest operation (changed)
+rust/plangraph-cli/src/site/config.rs	write	yes	E1	S4: paths.hosts_source (changed)
+rust/plangraph-cli/src/host_sync_release/projections.rs	write	yes	E1 X2 X3	S5: write from the source (changed)
+rust/plangraph-cli/src/host_sync_release/projections_tests.rs	write	yes	X2 X3	S5: tests (new)
+docs-map.d/5379755a30bea529ee424d1d84b4aca7d8dfecf0f28ee283016b42c786471f06.map	write	yes	X2 X3	docs map of projections_tests.rs (new)
+rust/plangraph-cli/src/host_sync_release/rollout_cli.rs	write	yes	E2 X4	S6: timer cycle step (changed)
+rust/plangraph-cli/tests/host_registry_source.rs	write	yes	X4	S6: command test (new)
+docs-map.d/bf4f0c68d33d8d279ac04ba33d13ecaa8f2588a0de0c4ff27c3ee5dbec2b47e5.map	write	yes	X4	docs map of host_registry_source.rs (new)
+docs/site-config.md	write	yes	E1	S7: the key (changed)
+examples/site.toml.example	write	yes	E1	S7: the key (changed)
+skills/host-setup/SKILL.md	write	yes	E1	S7: phase 12 (changed)
+skills/host-setup/references/register.md	write	yes	E1	S7: R3 (changed)
+changelog.d/FLEET-REGISTRY-ONE-SOURCE-GENERATED-AT-INSTALL.md	write	yes	E1	S7: changelog fragment (new)
+rust/plangraph-cli/tests/genconfig.rs	write	yes	X5	S1: digest command test (changed)
+rust/worker-core/src/hosts.rs	read	yes	E1	registry type and validation
+rust/plangraph-cli/src/host_sync_release/rollout_restore.rs	read	yes	E1	restore caller
+docs/schemas/examples/hosts.example.json	read	yes	E1	registry form

@@ -1,0 +1,31 @@
+path	disposition	required	row IDs	label
+rust/worker-core/src/rules_book.rs	write	yes	E1 E2 X1 X2	parser, tidy and status (new)
+docs-map.d/c24de9f55a0ea06745f7ff3e0efb6b76e410c01f84a71cf9500a3a9979e8c77b.map	write	yes	E1 E2 X1 X2	docs-map entry of worker-core/src/rules_book.rs (new)
+rust/worker-core/src/lib.rs	write	yes	E1	module line (changed)
+rust/plangraph-cli/src/rules_cmd.rs	write	yes	E1 E2 X3	rules commands (new)
+docs-map.d/b5dee238c24f25cff9ccf86ec6b5fae50bc3cb030269109276bc91cbbc57a4a3.map	write	yes	E1 E2 X3	docs-map entry of plangraph-cli/src/rules_cmd.rs (new)
+rust/plangraph-cli/src/lib.rs	write	yes	E1 X3	module line (changed)
+rust/plangraph-cli/src/main.rs	write	yes	E1 E2	rules dispatch and usage (changed)
+rust/og-memory/src/project_rules.rs	write	yes	E3 X4 X5	projection (new)
+docs-map.d/076890768fdad453b86f64a04ecb1dcbb91b2ecc5a2cad00860a0334f3eb7522.map	write	yes	E3 X4 X5	docs-map entry of og-memory/src/project_rules.rs (new)
+rust/og-memory/src/project_rules_tests.rs	write	yes	E3 X4 X5	X4 X5 (new)
+docs-map.d/3295b00b4f30d44a56eeada6e975bd9a990d20c42c36414c7e3f04c5fe3b581d.map	write	yes	E3 X4 X5	docs-map entry of og-memory/src/project_rules_tests.rs (new)
+rust/og-memory/src/lib.rs	write	yes	E3	module line (changed)
+rust/og-memory/src/commands.rs	write	yes	E3	project-rules command (changed)
+rust/og-memory/src/http.rs	write	yes	E3	graph query and write for projection (changed)
+rust/og-memory/src/mock_transport.rs	write	yes	E3 X4 X5	fixture for graph rows (changed)
+deploy/systemd/og-memory-project.service	write	yes	E3	timer unit (new)
+docs-map.d/df743b82d52c4364ba970aaab4dd65ed2bc93ef5ac50a3cd53a2b719e74fae6e.map	write	yes	E3	docs-map entry of deploy/systemd/og-memory-project.service (new)
+deploy/systemd/og-memory-project.timer	write	yes	E3	hourly timer (new)
+docs-map.d/a0f5f55352e6e256fbb8477693eca340932b1b4833a858bbf6ce04e8d1c39bb5.map	write	yes	E3	docs-map entry of deploy/systemd/og-memory-project.timer (new)
+docs/rules-cleanup.md	write	yes	E1 E2 E3	format, commands and live steps (new)
+deploy/manifest.toml	write	yes	E3	unit on the keeper host (changed)
+capabilities.d/RULES-SUPERSEDED-CLEANUP-PASS.toml	write	yes	E1 E2 E3	capability declarations (new)
+changelog.d/RULES-SUPERSEDED-CLEANUP-PASS.md	write	yes	E1	entry line (new)
+docs/keeper-operations.md	write	yes	E1 E2	the rules commands (changed)
+docs/og-memory-contract.md	write	yes	E3	the projection (changed)
+deploy/systemd/README.md	write	yes	E3	the timer unit (changed)
+tools/decisions_import.py	read	yes	E1	read
+rust/og-memory/src/approved_schema.rs	read	yes	E1	read
+rust/og-memory/src/main.rs	read	yes	E1	read
+docs/og-memory-contract.md	read	yes	E1	read

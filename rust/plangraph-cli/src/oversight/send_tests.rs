@@ -1,10 +1,11 @@
 use super::*;
+use crate::oversight::clock::FakeClock;
 use crate::oversight::collect_tests::fire;
-use crate::oversight::config::{Config, BUILTIN};
+use crate::oversight::config::{Config, BUILTIN, RUNNER_PERIOD};
 use crate::oversight::finding::{Remind, Severity, Signal};
 use crate::oversight::inbox::Reading;
 use crate::oversight::probe_fake::FakeProbe;
-use crate::oversight::runner::{record_unrecorded, Runtime};
+use crate::oversight::runner::{record_unrecorded, run_checks, Runtime};
 
 /// A fake client that drains its spool before its own message, as the real one does: a message
 /// to `a-stalled` hangs it, `away` is only queued, `bare` gets no sequence. It notes every
@@ -151,6 +152,30 @@ fn the_next_run_delivers_what_a_killed_run_left_behind() {
     assert!(!spool.join("oversight/kept.json").exists());
 }
 
+/// A link in place of the staging folder is not entered: nothing behind it is moved or deleted
+/// and nothing is sent.
+#[cfg(unix)]
+#[test]
+fn a_linked_staging_folder_is_left_alone() {
+    let home = tempfile::tempdir().unwrap();
+    fake_client(home.path());
+    let spool = home.path().join("spool");
+    let foreign = home.path().join("foreign");
+    queue(&spool, "kept", "quick");
+    queue(&foreign, "other", "quick");
+    std::os::unix::fs::symlink(&foreign, spool.join("oversight")).unwrap();
+    let store = Store::new(&home.path().join("state"));
+    let urgent = fire(&store, 1, Severity::Urgent);
+    let end = Instant::now() + Duration::from_secs(30);
+    delivery(&store, home.path(), &spool, &urgent, end).unwrap();
+    let mut send = bus(home.path(), &spool, &urgent, end);
+    let refused = send("overseer", "line").unwrap_err();
+    assert_eq!(refused, "the staging folder is not a directory");
+    assert!(spool.join("kept.json").exists() && foreign.join("other.json").exists());
+    assert!(!spool.join("other.json").exists());
+    assert_eq!(taken(home.path()), "");
+}
+
 /// A receipt that cannot be written stops no later recipient, is filed as a finding of the run
 /// and leaves its line due.
 #[test]
@@ -205,6 +230,7 @@ fn two_reminders(store: &Store) -> Vec<Finding> {
                 };
                 urgent.extend(inbox.observe(&reading, vec![signal]).urgent);
             }
+            inbox.owe(&urgent);
             Ok(urgent)
         })
         .unwrap()
@@ -224,4 +250,72 @@ fn a_receipt_is_stored_before_the_next_recipient_is_tried() {
     });
     let order = [("a-first", false), ("b-second", true)];
     assert_eq!(seen, order.map(|(role, told)| (role.to_owned(), told)));
+}
+
+/// The finding about a failed delivery is urgent once it comes back: the next run sends it.
+#[test]
+fn a_returning_delivery_failure_is_sent_by_the_next_run() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path());
+    let runtime = std::sync::Arc::new(Runtime {
+        env: Default::default(),
+        home: dir.path().into(),
+        host: "fixture".into(),
+        roles: Default::default(),
+        config: Config::parse(BUILTIN).unwrap(),
+        probe: std::sync::Arc::new(FakeProbe::default()),
+    });
+    let failed = ["a-first: inbox lock is held".to_owned()];
+    record_unrecorded(&store, &runtime, 1, &failed).unwrap();
+    for now in 2..=4 {
+        record_unrecorded(&store, &runtime, now, &[]).unwrap();
+    }
+    record_unrecorded(&store, &runtime, 5, &failed).unwrap();
+    let report = run_checks(
+        &FakeClock(6),
+        std::sync::Arc::clone(&runtime),
+        &store,
+        Some("oversight.stale"),
+        Duration::from_secs(5),
+    )
+    .unwrap();
+    let mut due = report.urgent.iter().map(|line| line.key.as_str());
+    assert!(due.any(|key| key == "oversight.blind:delivery:fixture"));
+}
+
+/// The finding about findings over the limit turns urgent when it stays open: that run sends it.
+#[test]
+fn a_lasting_flood_finding_is_sent() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path());
+    let run = |now, prefix: &str, count: usize| {
+        let rows: Vec<_> = (0..count)
+            .map(|n| serde_json::json!({"kind":"stall_no_event","key":format!("p:{prefix}{n}")}))
+            .collect();
+        let mut probe = FakeProbe::default();
+        let alarms = serde_json::json!({ "alarms": rows }).to_string();
+        probe.http.insert("v1/alarms".into(), alarms.into_bytes());
+        let runtime = Runtime {
+            env: Default::default(),
+            home: dir.path().into(),
+            host: "fixture".into(),
+            roles: std::collections::BTreeSet::from(["keeper".into()]),
+            config: Config::parse(BUILTIN).unwrap(),
+            probe: std::sync::Arc::new(probe),
+        };
+        let limit = Duration::from_secs(5);
+        let check = Some("keeper.waiting");
+        run_checks(
+            &FakeClock(now),
+            std::sync::Arc::new(runtime),
+            &store,
+            check,
+            limit,
+        )
+        .unwrap()
+    };
+    assert!(run(1, "a", 25).dropped > 0);
+    let report = run(1 + 36 * RUNNER_PERIOD, "b", 25);
+    let mut due = report.urgent.iter().map(|line| line.check.as_str());
+    assert!(due.any(|check| check == "oversight.flood"));
 }
