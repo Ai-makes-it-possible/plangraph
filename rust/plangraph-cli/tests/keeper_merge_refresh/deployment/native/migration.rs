@@ -114,7 +114,7 @@ pg_dump --format=custom --schema="$4" --file="$8/fixture.dump"
 pg_restore --list "$8/fixture.dump" > "$8/contents"
 seq=$(psql -XAtq -v ON_ERROR_STOP=1 -c "SELECT COALESCE(MAX(seq),0) FROM $4.events")
 scratch="keeper_fixture_$$"
-psql -Xq -v ON_ERROR_STOP=1 -c "CREATE DATABASE $scratch"
+psql -Xq -v ON_ERROR_STOP=1 -c "CREATE DATABASE $scratch TEMPLATE template0"
 trap 'psql -Xq -v ON_ERROR_STOP=1 -c "DROP DATABASE $scratch"' EXIT
 if [ "${KEEPER_FIXTURE_FAIL_RESTORE:-0}" = 1 ]; then
     printf 'isolated restore fixture refused for %s@%s:%s/%s\n' "$PGUSER" "$PGHOST" "$PGPORT" "$PGDATABASE" >&2
@@ -325,7 +325,10 @@ fn deployment_migration_apply_uses_a_separate_backup_login() {
         let failed = apply("D-42", &file, fail_restore, false);
         assert!(!failed.status.success(), "{reason}");
         let stderr = String::from_utf8_lossy(&failed.stderr);
-        assert!(stderr.contains(reason), "missing backup refusal: {reason}");
+        assert!(
+            stderr.contains(reason),
+            "missing backup refusal: {reason}: {stderr}"
+        );
         assert!(!stderr.contains(&auth) && !stderr.contains(&runtime.backup_role));
         let before: i32 = reader
             .query_one(

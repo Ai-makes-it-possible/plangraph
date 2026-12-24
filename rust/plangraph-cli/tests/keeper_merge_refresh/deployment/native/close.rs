@@ -173,7 +173,10 @@ fn verified_merge_closes_without_live_deploy_proof() {
         let failure = rehearse(&file, fail_restore);
         assert!(!failure.status.success(), "{reason}");
         let stderr = String::from_utf8_lossy(&failure.stderr);
-        assert!(stderr.contains(reason), "missing backup refusal: {reason}");
+        assert!(
+            stderr.contains(reason),
+            "missing backup refusal: {reason}: {stderr}"
+        );
         assert!(!stderr.contains(&password) && !stderr.contains(&ddl));
         assert!(failure.stdout.is_empty());
         assert!(fs::read_dir(&scratch).unwrap().next().is_none());
