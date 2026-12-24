@@ -176,9 +176,11 @@ session owns admission to the GitHub merge queue. Coordinators return bound head
 and blockers. Review and check independent pull requests in parallel. Once a pull request has
 the required review and checks, queue it. GitHub merges it automatically when the required
 queue checks are green. The plan item is the approval (D-7658): a head naming a prior plan item lands
-with another family's vote without HIGH on exactly this head and green CI; for guarded paths and removed
-tests the vote names each and says "no check became weaker", else a third family decides. Gate-Edit and
-Test-Removal trailers cite D-7658. Only money, secrets, public, real personal data, root steps and live
+with another family's vote without HIGH on exactly this head and green CI; a MED is repaired, refuted
+with evidence or accepted under D-7733 with its recovery condition before the head is queued. For guarded
+paths and removed tests the vote lists each and says "no check became weaker", else a third family decides,
+never a session. Gate-Edit and Test-Removal trailers cite D-7658 only then; the same holds for a merge that
+resolves a conflict in a gate path. Only money, secrets, public, real personal data, root steps and live
 servers stay with the owner.
 The attended session queues a pull request only with `plangraph land-train queue-admit`:
 first the preview, then the same command with `--apply` (docs/landing-train.md). Do not queue

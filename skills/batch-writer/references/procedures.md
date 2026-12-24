@@ -25,7 +25,7 @@ Resolve conflicts on the affected pull request branch. Take the union of both si
 `.docs-map`. For code resolutions, run the affected checks from the brief and record
 `Class-Search: <pattern> -> <n> hits, <m> changed` in the resolution commit body.
 A merge of main into your lane that resolves a conflict in `.github/workflows/*` or another gate file needs
-the item's `Gate-Edit: D-7658` (or other D-id) trailer in the merge message, or the pre-push gate refuses it.
+the item's `Gate-Edit: <D-id>` trailer in the merge message, or the pre-push gate refuses it. D-7658 is valid only when the exact-head vote lists every edited gate path and every removed test and says "no check became weaker"; else a third family decides, never a session.
 
 ## Scripted stamp and per-round push
 
