@@ -1,2 +1,3 @@
 The ended-run process pass tolerates processes disappearing during kernel
-inventory and reports denied reads as incomplete.
+inventory. An unreadable process with a known identity protects its own group
+while the pass continues to evaluate other groups.

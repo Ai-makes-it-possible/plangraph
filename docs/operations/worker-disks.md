@@ -197,8 +197,10 @@ The `ended-run-process-reap` JSON rows record mode and disposition, plus the PID
 monotonic age in seconds, executable basename and proven run ID for each candidate.
 Review those rows before setting `PG_ENDED_RUN_PROCESS_APPLY=1` on the host.
 The process gate is independent of filesystem apply. The pass skips processes
-that exit while their kernel files are read. A denied or incomplete read ends
-the process pass, and the service logs the error and continues filesystem hygiene.
+that exit while their kernel files are read. An incomplete inspection protects
+the affected process group when its identity is known. If the process list or a
+process identity is unavailable, the service logs the incomplete pass and
+continues filesystem hygiene.
 The age is 0 when the start tick lies after the sampled uptime, which is rounded down to a tick.
 
 An ended local run requires a terminal record, departed writer identities and

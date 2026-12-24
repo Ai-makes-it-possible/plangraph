@@ -197,33 +197,18 @@ pub(super) fn inventory(end: Instant) -> io::Result<Snapshot> {
     })
 }
 
-/// Skip a disappearing process and fail the snapshot if a process read is denied or incomplete.
+/// Skip disappeared processes and keep incomplete inspections as group vetoes.
 pub(super) fn read_process(
     dir: &ProcDir<'_>,
     pid: u32,
     namespace: &fs::Metadata,
     uid: u32,
 ) -> io::Result<Option<Process>> {
-    match process_row(dir, pid, namespace, uid) {
-        Ok(row) => Ok(Some(row)),
-        Err(error) if process_gone(&error) => Ok(None),
-        Err(error) => Err(error),
-    }
-}
-
-/// Recognize how the kernel reports a process that has disappeared.
-pub(super) fn process_gone(error: &io::Error) -> bool {
-    error.kind() == io::ErrorKind::NotFound || error.raw_os_error() == Some(libc::ESRCH)
-}
-
-/// Preserve uncertain or changed identity rows as group vetoes.
-fn process_row(
-    dir: &ProcDir<'_>,
-    pid: u32,
-    namespace: &fs::Metadata,
-    uid: u32,
-) -> io::Result<Process> {
-    let stat = read_stat(dir, pid)?;
+    let stat = match read_stat(dir, pid) {
+        Ok(stat) => stat,
+        Err(error) if process_gone(&error) => return Ok(None),
+        Err(error) => return Err(error),
+    };
     let mut row = Process {
         stat,
         cwd: None,
@@ -235,20 +220,39 @@ fn process_row(
         input_pipe: None,
         output_pipe: None,
     };
-    if !stat.exited() && pid > 1 && dir.read("", |path| fs::metadata(path))?.uid() == uid {
-        inspect(dir, namespace, uid, &mut row)?;
-        let current = read_stat(dir, pid)?;
-        let same_identity = ProcStat {
-            state: stat.state,
-            ..current
-        } == stat;
-        if current.exited() || !same_identity {
-            row.stat = current;
-            row.eligible_uid_namespace = false;
-            row.interactive = true;
-        }
+    if stat.exited() || pid <= 1 {
+        return Ok(Some(row));
     }
-    Ok(row)
+    match dir.read("", |path| fs::metadata(path)) {
+        Ok(meta) if meta.uid() == uid => (),
+        Err(error) if process_gone(&error) => return Ok(None),
+        _ => return Ok(Some(row)),
+    };
+    let inspected = match inspect(dir, namespace, uid, &mut row) {
+        Ok(()) => true,
+        Err(error) if process_gone(&error) => return Ok(None),
+        Err(_) => false,
+    };
+    let same_identity = match read_stat(dir, pid) {
+        Ok(current) => {
+            row.stat = current;
+            !current.exited()
+                && ProcStat {
+                    state: stat.state,
+                    ..current
+                } == stat
+        }
+        Err(error) if process_gone(&error) => return Ok(None),
+        Err(_) => false,
+    };
+    row.eligible_uid_namespace &= inspected && same_identity;
+    row.interactive |= !row.eligible_uid_namespace;
+    Ok(Some(row))
+}
+
+/// Recognize how the kernel reports a process that has disappeared.
+pub(super) fn process_gone(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::NotFound || error.raw_os_error() == Some(libc::ESRCH)
 }
 
 /// Require a valid stat for the directory's PID.

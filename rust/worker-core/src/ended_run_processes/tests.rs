@@ -83,7 +83,7 @@ use std::{
 };
 
 #[derive(Default)]
-struct Signals {
+struct Signals<'a> {
     sent: RefCell<Vec<(u32, i32)>>,
     departed: RefCell<BTreeSet<u32>>,
     immediate_exit: bool,
@@ -92,15 +92,19 @@ struct Signals {
     reads: Cell<usize>,
     holds_lock: bool,
     report_only: bool,
+    extra_group_member: Option<&'a dyn Fn() -> io::Result<Process>>,
 }
 
-impl Backend for Signals {
+impl Backend for Signals<'_> {
     type Pin = Member;
     type Locks = ();
 
     /// Provide a fresh process snapshot for each authority readback.
     fn snapshot(&self, _: Instant) -> io::Result<Snapshot> {
-        let (_, mut snapshot, _) = fixture();
+        let (_, mut snapshot, runs) = fixture();
+        if let Some(read) = self.extra_group_member {
+            safety::add_veto_group(&mut snapshot, &runs[0], read()?);
+        }
         snapshot
             .processes
             .retain(|pid, _| !self.departed.borrow().contains(pid));
