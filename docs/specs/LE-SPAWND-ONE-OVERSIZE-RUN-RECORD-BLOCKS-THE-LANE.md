@@ -3,7 +3,7 @@
 - plan_source. Keeper item plangraph:LE-SPAWND-ONE-OVERSIZE-RUN-RECORD-BLOCKS-THE-LANE as given in the spec brief, D-7041 D-7042 D-7047 D-7088; SHA-256 of its title line 0838c170c3fa024acdafc9d2bb76b61e68bb423dc424adb3597633887fb040bb.
 - base commit. 449f75c430c5e0fab1cdc0fe165feb2d920c79de
 - card SHA-256. 4c0d4a80cd91bdab46e9a61997336215dd1efc799f8e158a06e6f34ef47c76a3
-- tree SHA-256. 821d3dae1bcedf382538a0707878c2e776ee5c8c2d77883aa53f2cafd9334107
+- tree SHA-256. ad1f835b3f4cb838ab6b415dc2dc0f5e53a77f7bd1a70a4caa510f27b15e17c4
 - evidence_after_deploy. On the host that was blocked, with `find STATE_DIR/runs -name record.json -size +8M` listing at least one finished run, `echo '{"prompt":"probe","card":{"item_key":"plangraph:LIVE-PROBE"}}' | pg-spawnd lane-admit --state STATE_DIR` exits 0.
 
 ## Dispatch prerequisites
@@ -46,10 +46,11 @@ In `rust/pg-spawnd/src/lane_guard_tests.rs`.
 
 - X1. E1, changed. cargo target lane_guard::tests::oversized_records_only_hold_keys_when_their_ownership_requires_it. Asserts B1's admissions and refusals for a 9 MiB record that is finished, running, has survivors or has an unknown status, with one alert for it.
 - X2. E2, changed. cargo target lane_guard::tests::an_oversized_record_awaiting_recovery_keeps_its_keys. Asserts B2's refusal for a 9 MiB failed record whose `reason` is `uncommitted_edits`, and admission once `recovered_head` or `recovery_discarded` is set, with the large text in another field and in `reason`.
+- X3. E1, preserved. cargo target lane_guard::tests::a_broken_or_over_limit_record_holds_every_key. Asserts B3's `lane_unreadable` from the launch admission for a key that no record names: a truncated 9 MiB record, one whose retained field is over 64 KiB, and a sparse file over 512 MiB.
 
 ## Non-goals
 
-No change to the record size limit, to what writes a record (`LE-WRITER-COMPLETION-REASON-UNBOUNDED`) or to the status and list readers.
+No change to the record size limit, to what writes a record or to the status and list readers.
 
 ## Acceptance
 
@@ -57,3 +58,4 @@ No change to the record size limit, to what writes a record (`LE-WRITER-COMPLETI
 | --- | --- | --- | --- |
 | B1 | E1 | A finished oversized record refuses nothing, a live one refuses its own keys only, and one alert names the run and its size. | X1 |
 | B2 | E2 | An oversized record that still awaits recovery keeps its keys. | X2 |
+| B3 | E1 | An oversized record that cannot be projected still refuses every launch. | X3 |

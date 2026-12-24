@@ -5,7 +5,6 @@
     "LE-NATIVE-WRITER-GATE-SCANS-FROM-RUN-BASE-NOT-REMOTE-HEAD": {
       "outcome": "The native writer Plan-Item scope check skips commits origin already has and commits a merge operand brought in.",
       "read_set": [
-        "rust/pg-spawnd/src/native_writer_merge.rs",
         "rust/pg-spawnd/src/native_writer_host.rs",
         "rust/pg-spawnd/src/external_run.rs"
       ],
@@ -13,6 +12,7 @@
         "rust/pg-spawnd/src/head_gate.rs",
         "rust/pg-spawnd/src/head_gate_tests.rs",
         "rust/pg-spawnd/src/native_writer_review.rs",
+        "rust/pg-spawnd/src/native_writer_merge.rs",
         "docs/native-codex-writer.md",
         "changelog.d/LE-NATIVE-WRITER-GATE-SCANS-FROM-RUN-BASE-NOT-REMOTE-HEAD.md"
       ],

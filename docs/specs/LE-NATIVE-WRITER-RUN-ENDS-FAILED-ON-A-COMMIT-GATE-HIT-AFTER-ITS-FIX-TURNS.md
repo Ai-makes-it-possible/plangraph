@@ -3,7 +3,7 @@
 - plan_source. Keeper item plangraph:LE-NATIVE-WRITER-RUN-ENDS-FAILED-ON-A-COMMIT-GATE-HIT-AFTER-ITS-FIX-TURNS as given in the spec brief; SHA-256 of its title line 4a984b9de6052c70a5122cacb630729e90c50e03ed520c60b7f7f715f0b62b1e.
 - base commit. 449f75c430c5e0fab1cdc0fe165feb2d920c79de
 - card SHA-256. 55c59a8fe335cb44dcf69b0e7c433b55d800430d2e14391dc62334e6e33719c5
-- tree SHA-256. 600aa8af38b0d1e54a0abb8efa2fdca17514bf44f9b1683d32af261a458222a9
+- tree SHA-256. f0c3761ebba6219070e0e5215df565fc91ca0bc322adacee7e5e6bc3cd9f6345
 - evidence_after_deploy. None; the record field is proved by the tests. The next failed native run shows it in its record.json.
 
 ## Dispatch prerequisites
@@ -12,7 +12,7 @@
 
 ## Objective
 
-The run record of a native writer keeps, for every check failure it met, the failing lines and the turn that was told about them.
+The run record of a native writer that the supervisor runs (`native-writer`, `resume`, `writer-resume`) keeps, for every check failure it met, the failing lines and the turn that was told about them.
 
 ## Decision sources
 
@@ -36,7 +36,7 @@ Decided:
 
 ## Call paths
 
-- E1. `writer_attempt`: every place that resumes on or returns a gate, fast-check or push failure.
+- E1. `writer_attempt` and `run_checked_head`: every place that resumes on or returns a gate, fast-check or push failure, among them the return of `run_checked_head` when the check command succeeds without a green stamp.
 
 ## Reuse
 
@@ -49,15 +49,17 @@ In `rust/pg-spawnd/src/native_writer_tests.rs`. The `Fake` driver in `native_wri
 - X1. E1, changed. cargo target native_writer::tests::a_failed_run_records_the_failing_lines_of_each_turn. Asserts B1's record: with a gate that keeps failing with a commit and trailer line, `check_failures` holds that line once per failure, the fed turns have an index and the last entry has null.
 - X2. E1, changed. cargo target native_writer::tests::a_long_check_failure_is_cut_to_its_first_and_last_lines. Asserts B2's bound on a failure of 1 MB.
 - X3. E1, preserved. cargo target native_writer::tests::batch_driver_resumes_on_fast_check_failure_then_fails. Asserts B3's prompt text and exit code.
+- X4. E1, changed. cargo target native_writer::tests::fast_check_and_push_failures_are_recorded. Asserts B1's entry with its `gate` and `turn` for a failed fast check, for a check that succeeds without a green stamp and for a refused push.
+- X5. E1, changed. cargo target native_writer::tests::a_resumed_run_keeps_the_newest_twelve_failures. Asserts B2's array: a record with 12 entries, passed through `clear_ended` with `RESUME_REOPEN_FIELDS` and with `SAVED_REOPEN_FIELDS`, then failing once more, holds the newest 11 old entries and the new one.
 
 ## Non-goals
 
-No new resume command and no automatic restart. No change to the gates, to their retry counts or to the prompts.
+No new resume command and no automatic restart. No change to the gates, to their retry counts or to the prompts. `pg-spawnd batch-steps` runs its own turns and is not changed.
 
 ## Acceptance
 
 | Row | Entry | Observable result | Evidence |
 | --- | --- | --- | --- |
-| B1 | E1 | The record names the failing lines per failure and per turn. | X1 |
-| B2 | E1 | One entry holds at most 4096 bytes and the array at most 12 entries. | X2 |
+| B1 | E1 | The record names the failing lines per failure and per turn. | X1 X4 |
+| B2 | E1 | One entry holds at most 4096 bytes, the array at most 12 entries, and a resumed run keeps them. | X2 X5 |
 | B3 | E1 | The fix turn gets the failure verbatim and the run ends as before. | X3 |

@@ -1,17 +1,15 @@
 path	disposition	required	row IDs	label
 rust/worker-core/src/temporal_cli.rs	write	yes	E1 E2 E3 X1	resolver and its test (new)
 rust/worker-core/src/lib.rs	write	yes	E1	module line (changed)
-rust/pg-spawnd/src/native_writer_host.rs	write	yes	E1	Host::command adds the pairs (changed)
+rust/pg-spawnd/src/native_writer_host.rs	write	yes	E1 E2	Host::command adds the pairs, prepare_at refuses (changed)
 rust/pg-spawnd/src/native_writer_sandbox.rs	write	yes	E1	apply_env adds the pairs (changed)
 rust/pg-spawnd/src/native_writer_host_sandbox_tests.rs	write	yes	X2	environment test (changed)
-rust/pg-spawnd/src/lane_admit.rs	write	yes	E2	launch refusal (changed)
-rust/pg-spawnd/tests/lane_admit.rs	write	yes	X3	launch test (changed)
+rust/pg-spawnd/src/native_writer_base_tests.rs	write	yes	X3	pinned base test (changed)
 rust/plangraph-cli/src/codex_readiness.rs	write	yes	E3	temporal point (changed)
 rust/plangraph-cli/src/codex_readiness_tests.rs	write	yes	X4	readiness test (changed)
 docs-map.d/ea9a860141f5fc3e6f399538009254abcca54df05f61b150278628bc2a385385.map	write	yes	E1	map line for the resolver (new)
 docs/native-codex-writer.md	write	yes	E1 E2	variables a launch needs (changed)
-docs/placement-rules.md	write	yes	E2	mapped document: the refusal (changed)
-docs/native-writer-progress-admission.md	write	yes	E2	mapped document: the refusal (changed)
+docs/placement-rules.md	write	yes	E1	mapped document of the module line (changed)
 changelog.d/LE-NATIVE-WRITER-FAST-CHECKS-RUN-WITHOUT-THE-TEMPORAL-CLI.md	write	yes	E1	entry line (new)
 rust/pg-spawnd/src/bin/ci-temporal.rs	read	yes	E1	consumer of TEMPORAL_CLI
 rust/plangraph-cli/src/fast_check_selector.rs	read	yes	E1	worker test wrapper

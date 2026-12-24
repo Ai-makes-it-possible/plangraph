@@ -1,9 +1,9 @@
 path	disposition	required	row IDs	label
 rust/pg-spawnd/src/native_writer_flow.rs	write	yes	E1	note_check_failure and its callers (changed)
-rust/pg-spawnd/src/native_writer_tests.rs	write	yes	E1 X1 X2 X3	tests (changed)
+rust/pg-spawnd/src/native_writer_tests.rs	write	yes	E1 X1 X2 X3 X4 X5	tests (changed)
 docs/native-codex-writer.md	write	yes	E1	the record field (changed)
 changelog.d/LE-NATIVE-WRITER-RUN-ENDS-FAILED-ON-A-COMMIT-GATE-HIT-AFTER-ITS-FIX-TURNS.md	write	yes	E1	entry line (new)
 rust/pg-spawnd/src/native_writer.rs	read	yes	E1	limits and reopen fields
 rust/pg-spawnd/src/native_writer_timing.rs	read	yes	E1	writer_turns
 rust/pg-spawnd/src/native_writer_commands.rs	read	yes	E1	resume rules
-rust/pg-spawnd/src/native_writer_test_driver.rs	write	yes	E1 X1 X2	Fake driver gives the failure text (changed)
+rust/pg-spawnd/src/native_writer_test_driver.rs	write	yes	E1 X1 X2 X4	Fake driver gives the failure text (changed)

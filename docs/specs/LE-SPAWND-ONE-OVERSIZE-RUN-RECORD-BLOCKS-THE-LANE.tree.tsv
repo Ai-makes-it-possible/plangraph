@@ -1,6 +1,6 @@
 path	disposition	required	row IDs	label
 rust/pg-spawnd/src/lane_guard.rs	write	yes	E1	scan of oversized records (changed)
-rust/pg-spawnd/src/lane_guard_tests.rs	write	yes	X1 X2	tests (changed)
+rust/pg-spawnd/src/lane_guard_tests.rs	write	yes	X1 X2 X3	tests (changed)
 rust/pg-spawnd/src/record_file.rs	write	yes	E2	read_projection (changed)
 rust/pg-spawnd/src/record_projection.rs	write	yes	E2	ownership projection (new)
 rust/pg-spawnd/src/lane_oversize_alert.rs	write	yes	E1	one alert per record (new)

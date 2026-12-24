@@ -1,1 +1,1 @@
-Specifications for spawner, native writer and placement items are added under docs/specs, ready for writers.
+Specifications for spawner and native writer items are added under docs/specs, ready for writers.

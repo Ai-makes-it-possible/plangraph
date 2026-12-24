@@ -19,6 +19,7 @@
         "rust/pg-spawnd/src/main.rs",
         "rust/pg-spawnd/src/tools.rs",
         "rust/pg-spawnd/src/session/mod.rs",
+        "rust/pg-spawnd/src/session/tests.rs",
         "rust/pg-spawnd/src/session/restart.rs",
         "rust/pg-spawnd/src/session/restart/context_watch.rs",
         "rust/pg-spawnd/src/session/restart/context_watch/machine.rs",

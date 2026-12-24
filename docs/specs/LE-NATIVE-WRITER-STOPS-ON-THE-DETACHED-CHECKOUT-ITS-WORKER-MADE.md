@@ -12,7 +12,7 @@
 
 ## Objective
 
-Every native writer is told that its detached checkout is intended, and a writer that stops to ask gets an answer instead of the same brief.
+Every native writer that the supervisor runs (`native-writer`, `resume`, `writer-resume`) is told that its detached checkout is intended, and a writer that stops to ask gets an answer instead of the same brief.
 
 ## Decision sources
 
@@ -23,7 +23,7 @@ What stands on the base:
 
 Decided:
 
-- `native_writer_blocked.rs::prompt` appends this paragraph to the prompt of every native writer run, feeder or not: "Checkout: this worktree is on a detached HEAD on purpose; the worker made it. Commit on that detached HEAD. The worker publishes your accepted head; push nothing. Create no branch, switch to none and add no worktree: only commits on this HEAD are seen. No one reads questions during the run." It names no commit SHA, so a relaunch on a fresh base sends the same prompt. The existing feeder paragraph follows it unchanged.
+- `native_writer_blocked.rs::prompt` appends this paragraph to the prompt of every such run, feeder or not: "Checkout: this worktree is on a detached HEAD on purpose; the worker made it. Commit on that detached HEAD. The worker publishes your accepted head; push nothing. Create no branch, switch to none and add no worktree: only commits on this HEAD are seen. No one reads questions during the run." It names no commit SHA, so a relaunch on a fresh base sends the same prompt. The existing feeder paragraph follows it unchanged.
 - A final message is a blocker when, after leading spaces and the characters `* _ # > \`` are stripped, it starts with `blocked` in any letter case.
 - Answers to a blocker, by words found in the message in any letter case; every matching line is sent:
   - `detached`: "The detached HEAD is intended. Commit on it."
@@ -46,7 +46,7 @@ The writer process that owns the run record writes `writer_blocked`. `clear_ende
 
 ## Reuse
 
-- A `Driver::last_message` method with default `Ok(None)`; the host implementation calls a new `native_writer_session.rs::last_agent_message(log_path)`. It reads at most the last 1 MiB of the log and returns the `text` of the last `item.completed` event of type `agent_message` after the last `thread.started` or `turn.started` line. `native_writer_host.rs` is near the file size limit: add only the delegation there.
+- A `Driver::last_message` method with default `Ok(None)`; the host implementation calls a new `native_writer_session.rs::last_agent_message(log_path)`. It reads at most the last 1 MiB of the log and returns the `text` of the last `item.completed` event of type `agent_message` after the last `thread.started` or `turn.started` line. When the bytes read hold no such line, all of them belong to the last turn. `native_writer_host.rs` is near the file size limit: add only the delegation there.
 - Quote the message with `native_writer_prompt.rs::quote("LAST MESSAGE", ..)`.
 
 ## Tests
@@ -56,19 +56,19 @@ The `Fake` driver in `native_writer_test_driver.rs` gets one final message per t
 - X1. E1, changed. cargo target native_writer::tests::idle::every_native_brief_states_the_detached_checkout. Asserts B1's paragraph in the first prompt of a run without a push ref and of a feeder run.
 - X2. E2, changed. cargo target native_writer::tests::idle::a_blocked_message_about_the_detached_head_is_answered. Asserts B2's answer and the quoted message in the second prompt.
 - X3. E2, changed. cargo target native_writer::tests::idle::a_batch_writer_that_asks_for_files_is_answered_and_commits. Asserts B2's answer for an authorization question in a batch brief and exit 0 after the next turn commits.
-- X4. E3, changed. cargo target native_writer_host::session::tests::the_last_message_is_the_last_agent_message_of_the_last_turn. Asserts B4's text from a fixture log with two turns, and none when the last turn has no message.
-- X6. E2, changed. cargo target native_writer::tests::idle::a_repeated_blocker_ends_writer_blocked. Asserts B3's end state, reason and record field, with no review and no push.
+- X4. E3, changed. cargo target native_writer_host::session::tests::the_last_message_is_the_last_agent_message_of_the_last_turn. Asserts B4's text from a fixture log with two turns, none when the last turn has no message, and none for a message that lies before the last 1 MiB of a longer log.
+- X6. E2, changed. cargo target native_writer::tests::idle::a_repeated_blocker_ends_writer_blocked. Asserts B3's end state, reason and record field, cut for a first line over 200 bytes and a message over 4096 bytes, with no review and no push.
 - X5. E2, preserved. cargo target native_writer::tests::idle::a_writer_that_never_commits_fails_without_running_a_gate. Asserts B5's `no_commit` end.
 
 ## Non-goals
 
-No change to the feeder, to the Claude writer brief, to the structured `blocked_no_diff` reply or to the cargo lease and target handling. A commit made in another worktree is prevented by the paragraph, not searched for.
+`pg-spawnd batch-steps` runs its own turns (`native_batch_steps_actions.rs`) and is not changed. No change to the feeder, to the Claude writer brief, to the structured `blocked_no_diff` reply or to the cargo lease and target handling. A commit made in another worktree is prevented by the paragraph, not searched for.
 
 ## Acceptance
 
 | Row | Entry | Observable result | Evidence |
 | --- | --- | --- | --- |
-| B1 | E1 | The rendered native prompt says the checkout is detached on purpose and where to commit. | X1 |
+| B1 | E1 | The rendered prompt of a supervisor run says the checkout is detached on purpose and where to commit. | X1 |
 | B2 | E2 | A blocker gets the matching answer and the quoted message, not the brief again. | X2 X3 |
 | B3 | E2 | A repeated blocker ends `writer_blocked` with the message in the record. | X6 |
 | B4 | E3 | The final message of the last turn is read, bounded. | X4 |

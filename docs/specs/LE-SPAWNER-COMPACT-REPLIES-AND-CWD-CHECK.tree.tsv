@@ -1,5 +1,5 @@
 path	disposition	required	row IDs	label
-rust/pg-spawnd/src/records.rs	write	yes	E1 X1 X2	reason cut and test (changed)
+rust/pg-spawnd/src/records.rs	write	yes	E1 X1 X2	receipt bound and test (changed)
 rust/pg-spawnd/src/spawn.rs	write	yes	E2 X3 X4	origin check and tests (changed)
 docs/SPAWNER.md	write	yes	E1 E2	reply bound and refusal reason (changed)
 changelog.d/LE-SPAWNER-COMPACT-REPLIES-AND-CWD-CHECK.md	write	yes	E1 E2	entry line (new)
