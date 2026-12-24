@@ -166,7 +166,7 @@ pub fn reclaim_in_order(
                 break;
             }
             let (item, row) = &rows[idx];
-            let other = !first && !row.target && row.reason.is_none();
+            let other = !row.target && row.reason.is_none();
             if other && !others_run && !removed.contains(&item.path) {
                 others_run = true;
                 proof = None;

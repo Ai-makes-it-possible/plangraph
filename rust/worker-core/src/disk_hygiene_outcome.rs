@@ -5,6 +5,7 @@ use super::{HygieneReport, KeptPath};
 #[cfg(target_os = "linux")]
 use crate::host_link::{DISK_HYGIENE_BELOW_ALARM, DISK_HYGIENE_ZERO_PROGRESS};
 use serde_json::{json, Value};
+use std::path::PathBuf;
 
 /// The most unreached paths a report row lists by name.
 const NAMED: usize = 50;
@@ -23,6 +24,25 @@ impl HygieneReport {
         row["not_reached_count"] = rows.len().into();
         rows.truncate(NAMED);
         row["not_reached"] = json!(rows);
+    }
+
+    /// Keep `path` for `reason`; only Linux names the filesystem it lies on.
+    pub fn keep_boundary(&mut self, path: PathBuf, reason: &'static str) {
+        self.summary.alarm |= reason == "root_unavailable";
+        #[cfg(target_os = "linux")]
+        let device = path
+            .metadata()
+            .ok()
+            .map(|meta| super::file_identity(&meta).0);
+        #[cfg(not(target_os = "linux"))]
+        let device = None;
+        self.kept.push(KeptPath {
+            device,
+            path,
+            bytes: None,
+            bytes_is_lower_bound: false,
+            reason,
+        });
     }
 
     /// Keep what a stage named as not reached; a path the pass already keeps stays one row.
@@ -91,4 +111,53 @@ impl HygieneReport {
 /// Whether a kept path was left because the pass ran out of time or listing room.
 fn unreached(row: &KeptPath) -> bool {
     matches!(row.reason, "run_budget" | "discovery_budget")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    /// A kept row as a stage leaves it.
+    fn kept(path: &str, bytes: Option<u64>, reason: &'static str) -> KeptPath {
+        KeptPath {
+            device: None,
+            path: path.into(),
+            bytes,
+            bytes_is_lower_bound: false,
+            reason,
+        }
+    }
+
+    #[test]
+    fn not_reached_counts_the_unreached_paths_and_names_the_largest_first() {
+        let mut report = HygieneReport::new(Duration::ZERO, false);
+        let small = |n| kept(&format!("/small/{n:02}"), Some(1), "run_budget");
+        report.kept = (0..50).rev().map(small).collect();
+        report.kept.push(kept("/unsized", None, "discovery_budget"));
+        report
+            .kept
+            .push(kept("/large", Some(9), "discovery_budget"));
+        report.kept.push(kept("/young", Some(100), "young"));
+        let row = report.report_json().unwrap();
+        assert_eq!(row["not_reached_count"], 52);
+        let named = row["not_reached"].as_array().unwrap();
+        let named: Vec<_> = named.iter().map(|row| &row["path"]).collect();
+        assert_eq!(named.len(), NAMED);
+        assert_eq!(named[..3], ["/large", "/small/00", "/small/01"]);
+        assert_eq!(named[NAMED - 1], "/small/48");
+    }
+
+    #[test]
+    fn a_path_a_stage_did_not_reach_is_named_once_with_its_size() {
+        let mut report = HygieneReport::new(Duration::ZERO, false);
+        report.kept.push(kept("/known", None, "run_budget"));
+        report.summary.timed_out = vec![("/known".into(), None), ("/clone".into(), Some(7))];
+        report.keep_timed_out();
+        let row = report.report_json().unwrap();
+        assert!(report.budget_exhausted);
+        assert_eq!(row["not_reached_count"], 2);
+        assert_eq!(row["not_reached"][0]["path"], "/clone");
+        assert_eq!(row["not_reached"][0]["bytes"], 7);
+    }
 }

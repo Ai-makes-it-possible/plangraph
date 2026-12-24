@@ -148,8 +148,19 @@ fn a_deadline_in_a_protection_probe_is_partial_not_failed() {
     assert!(target.is_dir(), "{report:?}");
     let kept = report.kept.iter().find(|row| row.path == target);
     assert_eq!(kept.map(|row| row.reason), Some("run_budget"), "{report:?}");
-    assert_eq!(report.report_json().unwrap()["partial"], true);
+    let row = report.report_json().unwrap();
+    assert_eq!(row["partial"], true);
+    assert!(names_unreached(&row, &target), "{row}");
     assert_eq!(report.summary.error, None, "{report:?}");
+}
+
+/// Whether the report row names `path` as not reached for lack of time.
+pub(super) fn names_unreached(row: &serde_json::Value, path: &Path) -> bool {
+    let named = row["not_reached"].as_array().unwrap();
+    let path = path.to_str().unwrap();
+    named
+        .iter()
+        .any(|row| row["path"] == path && row["reason"] == "run_budget")
 }
 
 #[test]

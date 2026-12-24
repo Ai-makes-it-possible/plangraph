@@ -1,13 +1,15 @@
 //! Run folders and ended checkouts in a pass with a time limit.
 use crate::{
     pressure_tests::{age_tree, support},
-    scan_budget_tests::{quiet, Fixture},
+    scan_budget_tests::{names_unreached, quiet, Fixture},
 };
 use pg_worker_core::disk_hygiene::{Budget, HygieneReport};
 use std::{
     cell::Cell,
     fs, io,
+    net::TcpListener,
     path::PathBuf,
+    sync::mpsc::{self, Receiver},
     time::{Duration, Instant, SystemTime},
 };
 
@@ -97,33 +99,48 @@ fn a_timeout_in_the_finished_run_stage_is_partial() {
     assert!(tree.is_dir(), "{report:?}");
     let kept = report.kept.iter().find(|row| row.path == tree);
     assert_eq!(kept.map(|row| row.reason), Some("run_budget"), "{report:?}");
-    assert_eq!(report.report_json().unwrap()["partial"], true);
+    let row = report.report_json().unwrap();
+    assert_eq!(row["partial"], true);
+    assert!(names_unreached(&row, &tree), "{row}");
     assert_eq!(report.summary.error, None, "{report:?}");
     assert_eq!(report.process_reader, None);
 }
 
+/// Stand in for the registry: note for each connection whether `target` is still there, then
+/// hang up.
+fn watch_registry(target: PathBuf) -> Receiver<bool> {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let dsn = format!("postgres://fixture@{address}/fixture");
+    // The isolated test process runs this one test, and no other thread of it reads yet.
+    std::env::set_var("PLANGRAPH_WORK_COPY_DSN", dsn);
+    let (send, seen) = mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let _ = send.send(target.is_dir());
+            drop(stream);
+        }
+    });
+    seen
+}
+
 #[test]
 fn ended_clones_are_handled_before_small_candidates() {
-    let configure = |child: &mut std::process::Command| {
-        child.env("PLANGRAPH_WORK_COPY_DSN", "invalid registry fixture");
-    };
-    if !support::isolated_test(configure) {
+    if !support::isolated_test(|_| {}) {
         return;
     }
     let fixture = Fixture::new();
-    support::aged_rust_target(&fixture.trees.join("clean"), 8192);
-    let start = Instant::now();
-    let passed = Cell::new(Duration::ZERO);
-    let clock = || start + passed.get();
-    let asked = Cell::new(false);
-    let inventory = |end| {
-        // The first removal uses up the whole pass.
-        if asked.replace(true) {
-            passed.set(Duration::from_secs(10_000));
-        }
-        quiet(end)
-    };
-    let report = fixture.pass(&Budget::new(start, &clock), inventory, vec![]);
+    let target = support::aged_rust_target(&fixture.trees.join("clean"), 8192);
+    let seen = watch_registry(target.clone());
+    let report = plain_pass(&fixture);
+    let seen: Vec<bool> = seen.try_iter().collect();
+    // The run folders are asked for first, then the ended clones: both before a removal.
+    assert_eq!(
+        seen.get(..2),
+        Some(&[true, true][..]),
+        "{seen:?} {report:?}"
+    );
+    assert!(!target.exists(), "{report:?}");
     let skipped = report.summary.skipped.join("\n");
     assert!(
         skipped.contains("disposable work-copy cleanup unavailable"),

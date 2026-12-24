@@ -330,5 +330,8 @@ mod kinds_tests;
 #[path = "reap_order_tests.rs"]
 mod order_tests;
 #[cfg(test)]
+#[path = "reap_proof_tests.rs"]
+mod proof_tests;
+#[cfg(test)]
 #[path = "reap_tests.rs"]
 mod tests;

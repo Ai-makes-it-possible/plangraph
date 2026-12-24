@@ -4,21 +4,42 @@
 use super::{CopyState, WorkCopy};
 use crate::{
     cleanup_policy,
-    disk_hygiene::{git_by, GIT_LIMIT},
+    disk_hygiene::GIT_LIMIT,
     host_command,
     work_disks::{self, CheckoutKind},
     workspace_launch::git_worktree_path,
+    workspace_resolver::git_command,
 };
 use std::{
+    fs::File,
     io::{self, Seek, Write},
     path::{Path, PathBuf},
-    process::Command,
+    process::Output,
     time::Instant,
 };
 
-/// One trimmed Git read of the proof; a read past its time is `TimedOut`.
+/// Every Git call of the proof: no caller environment, input only from `input`, and over by the
+/// stage deadline and within the cleaner's limit. A call past its time is `TimedOut`.
+fn git(dir: &Path, args: &[&str], input: Option<File>, end: Option<Instant>) -> io::Result<Output> {
+    let limit = Instant::now() + GIT_LIMIT;
+    let mut command = git_command(dir);
+    command
+        .args(["--no-optional-locks", "-c", "core.hooksPath=/dev/null"])
+        .args(args);
+    if let Some(input) = input {
+        command.stdin(input);
+    }
+    host_command::capture_with_stdin(&mut command, end.map_or(limit, |end| end.min(limit)))
+}
+
+/// The trimmed text of a [`git`] read that has to succeed.
 fn read(dir: &Path, args: &[&str], end: Option<Instant>) -> io::Result<String> {
-    Ok(git_by(dir, args, end)?.trim().to_string())
+    let output = git(dir, args, None, end)?;
+    if !output.status.success() {
+        return Err(io::Error::other("command failed"));
+    }
+    let text = String::from_utf8(output.stdout).map_err(io::Error::other)?;
+    Ok(text.trim().to_string())
 }
 
 /// Require a terminal managed clone with no unique commits or working changes.
@@ -145,16 +166,20 @@ fn source_retains_refs(
     let mut revisions = tempfile::tempfile()?;
     writeln!(revisions, "{tips}\n^{base}")?;
     revisions.rewind()?;
-    let limit = Instant::now() + GIT_LIMIT;
-    let output = host_command::capture_with_stdin(
-        Command::new("git")
-            .arg("-C")
-            .arg(repo)
-            .args(["--no-optional-locks", "-c", "core.hooksPath=/dev/null"])
-            .args(["--no-replace-objects", "rev-list", "--max-count=1", "--not"])
-            .args(["--branches", "--tags", "--remotes=origin", "--stdin"])
-            .stdin(revisions),
-        end.map_or(limit, |end| end.min(limit)),
+    let output = git(
+        repo,
+        &[
+            "--no-replace-objects",
+            "rev-list",
+            "--max-count=1",
+            "--not",
+            "--branches",
+            "--tags",
+            "--remotes=origin",
+            "--stdin",
+        ],
+        Some(revisions),
+        end,
     )?;
     // An object absent from the source also fails the publication check.
     Ok(output.status.success() && output.stdout.iter().all(u8::is_ascii_whitespace))

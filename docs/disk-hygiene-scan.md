@@ -9,7 +9,8 @@ is over, and keeps what it measured for the next pass.
 1. Discovery.
 2. Ended and merged clones of the work-copy registry, largest stored size first.
 3. Build targets, by the size the last pass stored, then by their measured size.
-4. Checkouts of finished runs, once, before the first candidate that is not a build target.
+4. Checkouts of finished runs, once, before the first candidate that is not a build target,
+   also when every target was skipped.
 5. The other candidates, then the cache sweep of worktrees.
 
 A build target is a pool slot, a per-run target, a hand-writer `rust/target`, a folder named
@@ -62,4 +63,5 @@ again.
 ## The clone proof
 
 The proof of a clone ends at the pass deadline and within the 30 s limit of one Git read; a read
-past it is `TimedOut` and the clone stays.
+past it is `TimedOut` and the clone stays. Its Git calls take nothing from the caller's `GIT_*`
+variables.

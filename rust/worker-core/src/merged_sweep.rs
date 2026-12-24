@@ -30,7 +30,10 @@ pub struct Options<'a> {
 #[path = "merged_sweep_proof.rs"]
 mod proof;
 pub use proof::remove;
-pub(crate) use proof::{verify_checkout, verify_run_checkout};
+#[cfg(unix)]
+pub(crate) use proof::verify_checkout;
+#[cfg(target_os = "linux")]
+pub(crate) use proof::verify_run_checkout;
 
 pub fn eligible(tree: &Worktree, facts: &pg_reap::Facts, inventory: &[Worktree]) -> bool {
     matches!(

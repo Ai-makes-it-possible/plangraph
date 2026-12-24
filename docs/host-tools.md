@@ -759,6 +759,10 @@ terminal run with a stale live registry row still needs the normal idle,
 ownership, publication and process checks. A clone with incomplete process
 evidence stays in place.
 
+The publication check of a clone runs Git without the caller's `GIT_*`
+variables, so it reads the clone and its registered source and no other
+repository.
+
 Disposable reaper dry runs and removals both require current checkout pins,
 run ownership and process inventory. If inventory exhausts the cleanup budget,
 the reaper leaves the checkout in place. An unavailable registry leaves the

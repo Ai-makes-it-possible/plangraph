@@ -14,11 +14,13 @@ fn verify_checkout_by(tree: &Worktree, end: Option<Instant>) -> io::Result<()> {
 }
 
 /// [`verify_checkout_by`] for a finished run's tree, whose ignored Python caches go with it.
+#[cfg(target_os = "linux")]
 pub(crate) fn verify_run_checkout(tree: &Worktree, end: Option<Instant>) -> io::Result<()> {
     unchanged(tree, end, inside_python_cache)
 }
 
 /// Whether the `git status` path lies in a Python cache folder; a file with such a name does not.
+#[cfg(target_os = "linux")]
 fn inside_python_cache(entry: &str) -> bool {
     entry.rsplit_once('/').is_some_and(|(folders, _)| {
         folders
