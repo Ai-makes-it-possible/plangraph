@@ -226,6 +226,13 @@ function newest<T extends { seq: number }>(held: Map<string, T> | undefined, rea
   return taken
 }
 
+/** An order that is held, without what a reader is not given any more and with what is given now. */
+function granted(held: Order, read: OwnerState): Order {
+  if (!read.reader) return held
+  const kept = held.order.filter((project) => read.reader!.includes(project))
+  return { ...held, order: [...kept, ...read.order.order.filter((project) => !kept.includes(project))] }
+}
+
 /** A read that shows a lower number than one already held is older than it and is ignored there; both are of one viewer. */
 export function merge(held: OwnerState | null, read: OwnerState): OwnerState {
   if (!held) return read
@@ -236,7 +243,7 @@ export function merge(held: OwnerState | null, read: OwnerState): OwnerState {
   const profile = (held.profile?.seq ?? 0) > (read.profile?.seq ?? 0) ? held.profile : read.profile
   const later = newest(held.later, read.later)
   const asked = newest(held.asked, read.asked)
-  return { ...taken, ...(profile && { profile }), ...(later && { later }), ...(asked && { asked }), order: older ? held.order : read.order, canUndo: older ? held.canUndo : read.canUndo }
+  return { ...taken, ...(profile && { profile }), ...(later && { later }), ...(asked && { asked }), order: older ? granted(held.order, read) : read.order, canUndo: older ? held.canUndo : read.canUndo }
 }
 
 /** The service has refused a save because the question changed: what is held was not given to the new one. */

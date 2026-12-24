@@ -27,6 +27,13 @@ describe("the profile of who is signed in", () => {
     expect(merge(late, held).profile?.name).toBe("Gee")
   })
 
+  test("leaves no project taken back in an order that is held", () => {
+    const reader = (projects: string[], seq: number) => state({ reader: { projects }, order: { order: projects, login: null, at: null, seq } })
+    const held = reader(["lab", "demo"], 4)
+    expect(merge(held, reader(["demo", "tools"], 0)).order.order).toEqual(["demo", "tools"])
+    expect(merge(held, reader(["tools"], 0)).order.order).toEqual(["tools"])
+  })
+
   test("is saved on the path of its own", async () => {
     const sent: [string, unknown][] = []
     const get = async (url: string, init?: RequestInit) => {

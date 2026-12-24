@@ -153,6 +153,13 @@ test("a save made for one login is not stored under the next", async ({ app, pag
   expect(service.profile).toBeUndefined()
 })
 
+test("the profile says who can read it", async ({ app, page }) => {
+  becomes("guest", ["harbour"])
+  await app.open()
+  await user(page, "guest").click()
+  await expect(panel(page)).toContainText("The owner and the owner’s agents can read this profile. No reader sees another’s.")
+})
+
 test("an open form is dropped when another reader takes the tab", async ({ app, page }) => {
   becomes("guest", ["harbour", "quarry"])
   await app.open()
@@ -166,6 +173,36 @@ test("an open form is dropped when another reader takes the tab", async ({ app, 
   await expect(shownName(page)).toHaveValue("Oz")
   await save(page, "light")
   expect(posted()).toEqual([{ name: "Oz", colours: "light", order: ["quarry"], replaces: 7 }])
+})
+
+test("a form keeps the revision it was taken from, and overwrites nothing saved meanwhile", async ({ app, page }) => {
+  service.profile = { name: "Al", colours: "system", order: [], seq: 3 }
+  await app.open()
+  await user(page, "Al").click()
+  await panel(page).getByLabel("Colours").selectOption("dark")
+  // Another tab of the same login saves a new name.
+  service.profile = { name: "Alexis", colours: "system", order: [], seq: 5 }
+  await focus(page)
+  await panel(page).getByRole("button", { name: "Save profile" }).click()
+  await expect(page.getByTestId("profile-status")).toHaveText("Not saved: the profile was changed meanwhile")
+  expect(posted()).toEqual([{ name: "Al", colours: "dark", order: [], replaces: 3 }])
+  expect(service.profile.name).toBe("Alexis")
+  // The form then holds what is saved, and a new choice replaces that.
+  await expect(shownName(page)).toHaveValue("Alexis")
+  await save(page, "dark")
+  expect(service.profile).toMatchObject({ name: "Alexis", colours: "dark" })
+})
+
+test("a project taken back leaves the open form and what it saves", async ({ app, page }) => {
+  becomes("guest", ["harbour", "quarry"], { name: "", colours: "system", order: ["quarry"], seq: 4 })
+  await app.open()
+  await user(page, "guest").click()
+  await expect(panel(page).getByTestId("profile-project")).toHaveText(["Stone works", "harbour"])
+  service.reader = ["harbour"]
+  await focus(page)
+  await expect(panel(page)).toContainText("You can read: harbour.")
+  await save(page, "system", "Gee")
+  expect(posted()).toEqual([{ name: "Gee", colours: "system", order: ["harbour"], replaces: 4 }])
 })
 
 test("the files of the former login are dropped before the next is shown", async ({ app, page }) => {

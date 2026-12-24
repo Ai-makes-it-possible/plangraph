@@ -2,7 +2,7 @@ import { ArrowDown, ArrowUp, User } from "lucide-react"
 import { useEffect, useState, type FormEvent } from "react"
 import { Button } from "@/components/ui/button"
 import { projectName, type GroupsFile } from "@/data/groups"
-import { signOutAt } from "@/data/owner"
+import { signOutAt, type OwnerState } from "@/data/owner"
 import type { Owner } from "@/data/useOwner"
 import { applyColours, type Colours } from "./theme"
 
@@ -52,31 +52,44 @@ export function UserMenu({ owner, groups }: { owner: Owner; groups: GroupsFile }
   )
 }
 
+/** The form as filled from what is saved; `replaces` stays the revision it was filled from. */
+const filled = ({ profile, reader, order }: OwnerState) => ({
+  name: profile?.name ?? "",
+  colours: profile?.colours ?? "system",
+  order: reader ? order.order : [],
+  replaces: profile?.seq ?? 0,
+})
+
 function ProfileForm({ owner, groups }: { owner: Owner; groups: GroupsFile }) {
-  const state = owner.state!
-  const { profile, reader } = state
-  const [name, setName] = useState(profile?.name ?? "")
-  const [colours, setColours] = useState<Colours>(profile?.colours ?? "system")
-  const [order, setOrder] = useState(reader ? state.order.order : [])
+  const { reader } = owner.state!
+  const [draft, setDraft] = useState(() => filled(owner.state!))
+  const { name, colours } = draft
+  const change = (part: Partial<typeof draft>) => setDraft((old) => ({ ...old, ...part }))
+  // A project can be taken back or given while the form is open.
+  const order = reader ? [...draft.order.filter((p) => reader.includes(p)), ...reader.filter((p) => !draft.order.includes(p))] : []
   const [said, setSaid] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
   const move = (at: number, by: number) => {
     const next = [...order]
     ;[next[at], next[at + by]] = [next[at + by]!, next[at]!]
-    setOrder(next)
+    change({ order: next })
   }
   const save = async (event: FormEvent) => {
     event.preventDefault()
     const service = owner.service()
     setBusy(true)
     setSaid("Saving…")
-    const outcome = await service.profile({ request_id: crypto.randomUUID(), name: name.trim(), colours, order, replaces: profile?.seq ?? 0 })
+    const outcome = await service.profile({ request_id: crypto.randomUUID(), name: name.trim(), colours, order, replaces: draft.replaces })
     if (!service.current()) return
-    await owner.read(true)
+    const read = await owner.read(true)
     setBusy(false)
-    if (outcome.kind === "saved") setSaid("Saved")
-    else if (outcome.kind === "refused") setSaid(`Not saved: ${outcome.reason}`)
+    // What was saved meanwhile is shown, so that the next save is made with it in view.
+    if (outcome.kind === "conflict" && read) setDraft(filled(read))
+    if (outcome.kind === "saved") {
+      change({ replaces: outcome.seq })
+      setSaid("Saved")
+    } else if (outcome.kind === "refused") setSaid(`Not saved: ${outcome.reason}`)
     else if (outcome.kind === "unknown") setSaid("Not confirmed yet")
     else setSaid("Not saved: the profile was changed meanwhile")
   }
@@ -85,11 +98,11 @@ function ProfileForm({ owner, groups }: { owner: Owner; groups: GroupsFile }) {
     <form onSubmit={save} className="flex flex-col gap-2 border-t pt-3">
       <label className="flex flex-col gap-1 font-medium">
         Shown name
-        <input value={name} maxLength={64} onChange={(event) => setName(event.target.value)} className={`${FIELD} font-normal`} />
+        <input value={name} maxLength={64} onChange={(event) => change({ name: event.target.value })} className={`${FIELD} font-normal`} />
       </label>
       <label className="flex flex-col gap-1 font-medium">
         Colours
-        <select value={colours} onChange={(event) => setColours(event.target.value as Colours)} className={`${FIELD} font-normal`}>
+        <select value={colours} onChange={(event) => change({ colours: event.target.value as Colours })} className={`${FIELD} font-normal`}>
           <option value="system">As the system</option>
           <option value="light">Light</option>
           <option value="dark">Dark</option>
@@ -111,6 +124,7 @@ function ProfileForm({ owner, groups }: { owner: Owner; groups: GroupsFile }) {
           ))}
         </fieldset>
       )}
+      <p className="text-xs text-muted-foreground">The owner and the owner’s agents can read this profile. No reader sees another’s.</p>
       <Button type="submit" className="h-10" disabled={busy}>
         Save profile
       </Button>
