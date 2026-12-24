@@ -346,7 +346,8 @@ use the ordinary caller deadline, including after the verb.
 workspace that can supply it. `plangraph ci data preflight-policy` and
 `plangraph ci data preflight-train`
 check the disk floor and cache cap, then stage build products under the target
-lease. `plangraph ci data preflight-stage` supplies a scratch path for the
+lease. Standalone preflight defaults to 5 GiB and 10 percent free on an unprofiled
+build drive. `plangraph ci data preflight-stage` supplies a scratch path for the
 caller's existing cleanup list. The native build creates that directory only
 when it has an executable to stage. `plangraph ci preflight-policy-check` uses
 the same source-keyed build and cleans up its own staged executable after
@@ -357,6 +358,11 @@ options. A compiler child with an inherited target pin still checks the host's
 disk-pressure hold before using that pin. Managed compilers use the checkout's
 Rust toolchain pin when the caller has no override. Ordinary Windows checks run
 in a job that terminates the tree when its supervisor exits.
+
+The writer publication policy build uses the same unprofiled build-drive floor
+as native writer start and resume. An explicit percentage or generated profile
+still governs the build mount.
+
 Private records are written atomically through the worker-core record helper. A
 caller that manages its own state directory, such as the spawner daemon's RSS
 publisher, uses `atomic_write_private_in_existing_dir`. It gets a write error

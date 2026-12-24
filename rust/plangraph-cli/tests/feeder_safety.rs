@@ -259,7 +259,18 @@ fn pending_receipt_is_unchanged_while_marker_is_present_or_unreadable() {
 
         let (exit, preview) = f.feed("", &["--live-facts", "--readback"]);
         assert_eq!(exit, 0, "{preview}");
-        assert_eq!(preview["decision"], "would_spawn");
+        // With an unreadable config directory the host registry is unreadable too, so the
+        // preview refuses like a live tick would.
+        let expected = if marker == "stat error" {
+            "refused"
+        } else {
+            "would_spawn"
+        };
+        assert_eq!(preview["decision"], expected, "{marker}: {preview}");
+        if marker == "stat error" {
+            let error = fs::read(f.at(CONFIG).join("hosts.json")).unwrap_err();
+            assert_eq!(preview["reason"], error.to_string(), "{preview}");
+        }
         assert_eq!(preview["kill_switch_ignored"], true);
         assert_eq!(preview["dry_run"], true);
         assert_eq!(f.rows(JOURNAL), [held]);

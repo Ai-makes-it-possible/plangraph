@@ -2,6 +2,7 @@
 use super::{Context, Observation};
 use crate::deploy_manifest::Scope;
 use crate::feeder::shadow::{item_keys, Outcome, Shadow, WINDOW_SECONDS};
+use crate::feeder::{host_id, KnownNames};
 use crate::oversight::finding::{Severity, Signal};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -92,14 +93,24 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         Ok(permitted) => (permitted, None),
         Err(error) => (BTreeSet::new(), Some(error)),
     };
-    let mut data = comparison(&samples, &runs, &permitted, ctx.host, ctx.now);
+    let registry = ctx.known_names();
+    let mut data = comparison(
+        &samples,
+        &runs,
+        &permitted,
+        registry.as_ref().unwrap_or(&KnownNames::new()),
+        ctx.host,
+        ctx.now,
+    );
     let records = unit_records(ctx, &samples);
     let has_rows = |field: &str| data[field].as_array().is_some_and(|rows| !rows.is_empty());
     let live_inventory_complete =
         run_error.is_none() && record_error.is_none() && !has_rows("unattributed_runs");
     let unpermitted = record_error.is_none() && has_rows("live_feeder_runs");
     // What keeps the placements from being compared; the start record is no part of that.
-    let gap = sample_error
+    let gap = registry
+        .err()
+        .or(sample_error)
         .or(run_error)
         .or_else(|| {
             (data["evaluated"] == 0)
@@ -222,6 +233,7 @@ fn comparison(
     samples: &[Shadow],
     runs: &[Value],
     permitted: &BTreeSet<String>,
+    known: &KnownNames,
     host: &str,
     now: i64,
 ) -> Value {
@@ -242,7 +254,7 @@ fn comparison(
         proposals.extend(
             row.batches
                 .iter()
-                .map(|keys| (row.host.as_str(), keys.clone())),
+                .map(|keys| (host_id(&row.host, known), keys.clone())),
         );
     }
     not_compared.retain(|pair| !shadow.contains(pair));
@@ -261,7 +273,7 @@ fn comparison(
             .as_str()
             .or_else(|| row["host"].as_str())
             .unwrap_or(host);
-        (!keys.is_empty()).then_some((placement, keys))
+        (!keys.is_empty()).then_some((host_id(placement, known), keys))
     };
     let placements_seen: BTreeSet<_> = real().filter_map(pair).collect();
     let waiting: BTreeSet<_> = runs
@@ -274,7 +286,7 @@ fn comparison(
             not_compared.insert(queued.clone());
         }
     }
-    let placements = |pairs: Vec<&(&str, Vec<String>)>| {
+    let placements = |pairs: Vec<&(String, Vec<String>)>| {
         pairs
             .into_iter()
             .map(|(host, keys)| json!({"host":host,"items":keys}))
@@ -284,7 +296,7 @@ fn comparison(
         .iter()
         .filter(|row| row.idle_slots > 0 || row.batches.is_empty())
         .map(|row| {
-            json!({"at":row.at,"host":row.host,"slots":row.idle_slots,
+            json!({"at":row.at,"host":host_id(&row.host, known),"slots":row.idle_slots,
                          "reason":row.reason,"refusals":row.refusals})
         })
         .collect();
@@ -294,14 +306,16 @@ fn comparison(
         "latest_at": recent.iter().map(|row| row.at).max(),
         "evaluated": recent.iter().filter(|row| evaluated(row)).count(),
         "failed_ticks": recent.iter().filter(|row| row.outcome == Outcome::Unavailable)
-            .map(|row| json!({"host":row.host,"at":row.at,"reason_code":row.reason_code,"reason":row.reason}))
+            .map(|row| json!({"host":host_id(&row.host, known),"at":row.at,
+                "reason_code":row.reason_code,"reason":row.reason}))
             .collect::<Vec<_>>(),
         "live_feeder_runs": origins().filter(|row| feeder_origin(row) == Some(true))
             .filter(|row| status_path(row).is_none_or(|path| !permitted.contains(path)))
             .map(|row| {
                 let mut items = item_keys(row);
                 if items.is_empty() { items = item_keys(&row["card"]); }
-                json!({"run_id":row["run_id"],"items":items,"host":row["host"]})
+                let host = row["host"].as_str().map(|host| host_id(host, known));
+                json!({"run_id":row["run_id"],"items":items,"host":host})
             })
             .collect::<Vec<_>>(),
         "unattributed_runs": origins().filter(|row| feeder_origin(row).is_none())
@@ -340,7 +354,8 @@ mod tests {
             json!({"started":2004,"role":"implement","dry_run":true,"item_key":"demo:DRY"}),
             json!({"started":2004,"role":"implement","status":"queued","item_key":"demo:QUEUE"}),
         ];
-        let row = comparison(&samples, &runs, &BTreeSet::new(), "fixture-a", 2005);
+        let known = KnownNames::new();
+        let row = comparison(&samples, &runs, &BTreeSet::new(), &known, "fixture-a", 2005);
         assert_eq!(row["matched"], 1);
         assert_eq!(
             row["shadow_only"],
@@ -370,11 +385,31 @@ mod tests {
         .unwrap();
         let runs = [json!({"started":2001,"host":"fixture-a","role":"implement",
                            "item_key":"demo:A"})];
-        let row = comparison(&samples, &runs, &BTreeSet::new(), "fixture-a", 2005);
+        let known = KnownNames::new();
+        let row = comparison(&samples, &runs, &BTreeSet::new(), &known, "fixture-a", 2005);
         assert_eq!(row["evaluated"], 0);
         assert_eq!(row["matched"], 0);
         assert_eq!(row["placed_only"], json!([]));
         assert_eq!(row["shadow_only"], json!([]));
         assert_eq!(row["not_compared"], 1);
+    }
+
+    /// A record of a computer that calls itself by a former name is read under its id.
+    #[test]
+    fn a_former_host_name_in_a_record_is_the_current_computer() {
+        let [_, (former, id), ..] = crate::feeder::FORMER_HOST_NAMES;
+        let samples: Vec<Shadow> = serde_json::from_value(json!([
+            {"at":2000,"host":former,"outcome":"proposed","batches":[["demo:A"]],
+             "idle_slots":1,"reason":"ram","refusals":["ram"]}
+        ]))
+        .unwrap();
+        let runs = [json!({"started":2001,"host":id,"role":"implement",
+                           "item_key":"demo:A"})];
+        let known = KnownNames::new();
+        let row = comparison(&samples, &runs, &BTreeSet::new(), &known, former, 2005);
+        assert_eq!(row["matched"], 1);
+        assert_eq!(row["shadow_only"], json!([]));
+        assert_eq!(row["placed_only"], json!([]));
+        assert_eq!(row["idle"][0]["host"], id);
     }
 }

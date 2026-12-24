@@ -90,6 +90,11 @@ pub(crate) trait Driver {
     }
     /// Whether the fast-checks stamp for exactly `head` exists.
     fn stamped(&mut self, head: &str) -> bool;
+    /// Whether a check program was launched over `head` and ended; a driver that runs its
+    /// checks itself has launched them.
+    fn check_ended(&mut self, _head: &str) -> bool {
+        true
+    }
     /// Start one review run on `head` and return its structured verdict, read from the
     /// review run record: `verdict` (ACCEPT, REQUEST_CHANGES or no_verdict), `head`,
     /// `run_id`, `text`. `previous` is the last REQUEST_CHANGES review, for a delta review.
@@ -184,6 +189,11 @@ pub(crate) fn infra_cause(failure: &str) -> Option<&'static str> {
         return None;
     }
     INFRA_MARKERS.iter().copied().find(|m| failure.contains(m))
+}
+/// Whether a failed check still ran over the change: no stop, busy pool or refusal of the build
+/// infrastructure.
+pub(crate) fn check_ran(failure: &str) -> bool {
+    failure != STOPPED && !failure.starts_with(FAST_CHECKS_BUSY) && infra_cause(failure).is_none()
 }
 /// Fast checks on `head`, rerun on the same head with backoff while they fail only on an
 /// infrastructure refusal; no writer turn runs in between.
@@ -334,6 +344,7 @@ pub(crate) fn run_recheck(driver: &mut impl Driver, mut record: Value) -> Value 
             Err((7, "review fix turn has not completed".into())),
         );
     }
+    pg_worker_core::writer_start::keep_built(&mut record);
     let fields = record.as_object_mut().unwrap();
     for name in [
         "review",

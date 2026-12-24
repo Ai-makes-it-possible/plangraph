@@ -228,6 +228,7 @@ fn feeder_shadow_reports_a_silent_unit_and_knows_permitted_starts() {
         let output = oversight_command(home)
             .env("PATH", &bin)
             .env("PLANGRAPH_HOST_NAME", "code")
+            .env("PG_HOST_ROLES", "worker")
             .args(["run", "--check", "feeder.shadow"])
             .output()
             .unwrap();
@@ -289,6 +290,14 @@ fn feeder_shadow_reports_a_silent_unit_and_knows_permitted_starts() {
         open()
     );
     fs::remove_file(feeder.join("starts.jsonl")).unwrap();
+    record(now - 601);
+    fs::write(config.join("hosts.json"), "{").unwrap();
+    let degraded = exported(&run());
+    assert_eq!(degraded["comparison_complete"], false);
+    assert_eq!(degraded["coverage_gap"], "invalid host registry");
+    assert_eq!(degraded["live_feeder_runs"][0]["run_id"], "run-fixture");
+    assert!(open().contains(silent), "{}", open());
+    fs::write(config.join("hosts.json"), registry.to_string()).unwrap();
     run();
     assert!(open().contains(alarm), "{}", open());
     // With the timer unreadable and no record, what was still observed clears.

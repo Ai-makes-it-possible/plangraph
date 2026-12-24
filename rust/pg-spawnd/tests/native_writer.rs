@@ -16,8 +16,11 @@ mod slices_fixture;
 mod work_root;
 use std::{fs, path::Path, process::Command};
 
+/// Exercise mounted admission with the fixture mount list and its own drive settings.
 #[test]
 fn native_build_target_refuses_before_checkout_and_keeps_admitted_pin() {
+    use pg_worker_core::host_profile::{BUILD_POLICY, WORKTREE_POLICY};
+
     let temp = tempfile::tempdir().unwrap();
     let run = temp.path().join("state/runs/run-buildtarget");
     let mount = temp.path().join("offline");
@@ -31,6 +34,7 @@ fn native_build_target_refuses_before_checkout_and_keeps_admitted_pin() {
         .args(["host", "build-target"])
         .env("HOME", temp.path())
         .env("XDG_CONFIG_HOME", temp.path().join("config"))
+        .env_remove(BUILD_POLICY)
         .env("PLANGRAPH_BUILD_MOUNTS", &mounts)
         .env("PG_TEST_BUILD_MOUNT", &admitted)
         .output()
@@ -50,6 +54,8 @@ fn native_build_target_refuses_before_checkout_and_keeps_admitted_pin() {
             .env("HOME", temp.path())
             .env("XDG_CONFIG_HOME", temp.path().join("config"))
             .env_remove("PLANGRAPH_WORKTREE_MOUNTS")
+            .env_remove(WORKTREE_POLICY)
+            .env_remove(BUILD_POLICY)
             .env_remove("PLANGRAPH_DISK_MIN_FREE_PERCENT")
             .env(
                 "PLANGRAPH_BUILD_MOUNTS",

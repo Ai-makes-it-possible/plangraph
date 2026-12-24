@@ -13,6 +13,7 @@ mod claim_heartbeat;
 mod deadline;
 mod dry_decision;
 mod form;
+mod host_names;
 mod kill_switch;
 mod lanes;
 mod launch;
@@ -30,6 +31,7 @@ mod selection;
 pub(crate) mod shadow;
 mod sources;
 mod specs;
+mod start_disk;
 mod windows_ram;
 mod workflow;
 pub(crate) use adapters::{
@@ -38,6 +40,10 @@ pub(crate) use adapters::{
 pub use adapters::{CallError, Env, SlowKeeper, Transport};
 pub(crate) use deadline::request_limit;
 pub use form::run as form_batches;
+pub use host_names::{
+    by_current_name, canonical_host, host_id, known_names, names_of, same_host, KnownNames,
+    FORMER_HOST_NAMES,
+};
 pub use launch::Launch;
 use pg_worker_core::usage_evidence;
 pub use quota::run_status as quota_status;
@@ -47,6 +53,7 @@ pub use selection::{decode_task, pick, pick_batch, prepare_ready, validate_ready
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 pub use specs::with_spec_write_sets;
+pub use start_disk::{builds_to_come, may_start, next_drives, NoStart};
 use std::collections::BTreeMap;
 pub use workflow::{tick, ClaimError, SpawnError};
 
@@ -112,7 +119,12 @@ pub struct Policy {
 impl Default for Policy {
     fn default() -> Self {
         Self {
-            max_writers: BTreeMap::from([("coding".into(), 3), ("dell".into(), 5)]),
+            max_writers: BTreeMap::from([
+                ("coding-vm".into(), 3),
+                ("dell-build".into(), 5),
+                ("ws-build".into(), 8),
+                ("tower-1".into(), 2),
+            ]),
             host_aliases: BTreeMap::new(),
             quota_max_age_seconds: 10_800,
             quota_facts_max_age_seconds: 900,
@@ -263,14 +275,22 @@ pub fn refusals(f: &HostFacts, p: &Policy, quota_stale: Option<&str>) -> Vec<Str
     reasons
 }
 
-/// The writer cap the policy lists for `host`: its full name first (private policies name
-/// full hosts; public defaults use short aliases), then its canonical identity, then the
-/// first DNS label. `None` for a host the policy does not list.
+/// The writer cap the policy lists for `host`: the entry under exactly the name that came in,
+/// else the entry of its canonical identity, else an entry under a former name or an alias (the
+/// smallest of several), else the first DNS label. `None` for a host the policy does not list.
 pub fn writer_limit(host: &str, p: &Policy) -> Option<usize> {
     let canonical = canonical_host(host, p);
     p.max_writers
         .get(host)
         .or_else(|| p.max_writers.get(&canonical))
+        // A policy file on a computer may still key it by a former name.
+        .or_else(|| {
+            p.max_writers
+                .iter()
+                .filter(|(name, _)| same_host(name, &canonical, p))
+                .map(|(_, limit)| limit)
+                .min()
+        })
         .or_else(|| {
             p.max_writers
                 .get(canonical.split('.').next().unwrap_or(&canonical))
@@ -307,21 +327,6 @@ const WRITER_LEG: &str = "native-codex";
 pub fn card(item: &Task, repo: &str, review_dir: &str, policy: &Policy) -> Value {
     json!({"run_kind":WRITER_LEG, "repo":repo,
         "item_key":item.key, "review_dir":review_dir, "estimate_tokens":policy.estimate_tokens, "files":item.files})
-}
-
-/// Registry aliases and short DNS names share one identity for policy and counting.
-pub fn canonical_host(host: &str, p: &Policy) -> String {
-    let host = host.trim_end_matches('.').to_ascii_lowercase();
-    p.host_aliases
-        .iter()
-        .find(|(alias, _)| alias.eq_ignore_ascii_case(&host))
-        .map(|(_, id)| id.trim_end_matches('.').to_ascii_lowercase())
-        .unwrap_or(host)
-}
-pub fn same_host(a: &str, b: &str, p: &Policy) -> bool {
-    let a = canonical_host(a, p);
-    let b = canonical_host(b, p);
-    !a.is_empty() && !b.is_empty() && (a == b || a.split('.').next() == b.split('.').next())
 }
 
 pub fn spawn(card: &Value, brief: &str, claim: &mut impl Launch) -> Result<Value, SpawnError> {

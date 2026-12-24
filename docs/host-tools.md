@@ -565,6 +565,9 @@ covers schedules, collection, acknowledgements and the failed-unit baseline.
 On workers, `plangraph oversight run --check feeder.notice` reads persisted feeder
 counters and warns when a current host and notice kind spans 24 hours. See the
 [feeder state and recovery rules](writer-feeder.md#scheduled-shadow-decisions).
+If the host registry is unreadable, `feeder.error` still reports failure events
+and flags incomplete idle-place coverage. `feeder.silent` and `hold.unowned`
+continue to check the local timer and hold state.
 
 `plangraph oversight run --check feeder.shadow` also reads the start record
 `feeder/starts.jsonl`. A live feeder writer whose status file is on no start row
@@ -644,7 +647,9 @@ A template without an instance reports nothing, and host sync enables none.
 The legacy `alpha.intake` check reports writer heads that have waited 15 minutes outside alpha,
 merge conflicts immediately, and red joined checks. Malformed rows make the
 observation incomplete while valid rows still produce findings. The feeder check reports writer places
-that have sat idle alongside ready work for 15 minutes.
+that have sat idle alongside ready work for 15 minutes. Idle spans under
+different names for one host are joined through any intervening spans. Ticks
+consumed while the registry is unreadable interrupt idle coverage.
 
 Owned fast checks wait up to 900 seconds for a warm slot by default. Set
 `PG_FAST_CHECK_SLOT_WAIT_S` to 0 through 7200 whole seconds. Interactive checks
@@ -795,9 +800,15 @@ A new native writer or batch-steps run gets its checkout at
 `<work root>/<project>/review/`. The project is the name of the repository's
 origin. A host that names work drives never falls back to the run folder or the
 temporary folder: when no drive can take the copy, the run is refused with
-`disk_low`. A new writer also skips a drive with less than 15 percent free. A
-host that names no work drive has no work root; there the writer checkout stays
-in the run folder and the review copy in the temporary folder.
+`disk_low`. A host that names no work drive keeps the writer checkout in the
+run folder and the review copy in the temporary folder.
+
+The feeder and native starts use the same drive chooser. It applies the configured
+drive order to the eligible mounts. With no outstanding reservations, the start
+needs the smaller of 60 GB and 15 percent of the drive. Configured floors and room
+reserved for unbuilt writers also apply. A feeder question reads the chosen mount's
+free space without advancing the round-robin cursor. Native starts prepare the
+checkout parent on the selected mount without choosing another drive.
 
 Host-run uses `plangraph work-root --attach REPO PATH REV` and
 `--detach REPO PATH` for temporary linked checkouts. The commands use the
@@ -824,6 +835,11 @@ Worktree drive admission reads `PLANGRAPH_WORKTREE_MOUNTS`,
 `PLANGRAPH_DISK_MIN_FREE_PERCENT`. The agent inventory's unit and an SSH
 session do not carry them. A collector with none of them reads these names, and
 no other, from `systemctl --user show-environment`.
+
+A new start has its own demand in free bytes, and an unset percentage asks for no
+more than 60 GB: [free disk for a new start](writer-feeder.md#free-disk-for-a-new-start).
+The oversight checks of the feeder and of writer places read a former computer
+name as its registry id ([computer names](writer-feeder.md#one-name-per-computer)).
 
 `plangraph host-profile drift PROFILE` checks the generated files, active
 services, and drive floors. A missing WSL mount finding names its logon task.

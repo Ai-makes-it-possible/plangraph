@@ -709,7 +709,10 @@ until the projection is complete.
 
 The `alpha.intake` check uses fresh host readiness and writer caps from the
 Oversight registry. It reports a ready host with unused places after 30 minutes
-without a run while another host is at its writer cap.
+without a run while another host is at its writer cap. Readiness and run records
+under a former computer name count for its
+[registry id](writer-feeder.md#one-name-per-computer). An idle span under one
+alias can bridge a gap between spans under two other aliases.
 
 Provide `--accept-dir DIR` and optionally `--single-seat LEGS` to compare the
 historical receipt with the current train seat policy. The oversight runner

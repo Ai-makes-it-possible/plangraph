@@ -396,6 +396,8 @@ Keep `~/.local/bin` on the landing and pre-push workers' PATH.
 The binary install precheck looks for Cargo on PATH and in the host rustup bin
 directory. Readback invokes `host-sync --check-release` and requires both a
 successful exit and a matching release receipt.
+When a healthy build mount is below its floor, the Linux release build reclaims
+finished targets and retries admission once, even if another mount is unreadable.
 When the installed candidate differs from the CLI checking the release, the
 handoff sends the requested readback scope to the digest-verified candidate.
 Full and receipted checks verify installed units. Artifact-only checks verify
@@ -535,6 +537,9 @@ After a native schema migration commits, startup verification can take up to
 180 seconds. A failure names the startup step and reports the committed change.
 
 ## Feeder live starts
+
+`deploy/manifest.toml` lists `pg-feeder` for `keeper` and `worker` hosts: every writer
+computer gets its own timer. Which one of them may start a writer is said below.
 
 The shipped unit is dry: scheduled ticks run
 `plangraph feed --once --dry-run --record-shadow --live-facts`, and such a tick

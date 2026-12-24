@@ -4,6 +4,7 @@ use super::feeder_safety_support::tick_row;
 use super::live::{
     assert_stays_dry, computer, live_computer, scheduled, starts, ON, POLICY, SETTING,
 };
+use plangraph_cli::feeder::FORMER_HOST_NAMES;
 use serde_json::{json, Value};
 use std::fs;
 
@@ -95,4 +96,30 @@ fn a_live_host_taken_away_stops_a_claimed_start() {
     assert_eq!(feeder.rows("claims").len(), 1);
     assert!(!feeder.at("held-11").exists(), "the claim is given back");
     assert!(starts(&feeder).is_empty());
+}
+
+/// A former name and the registry id are one computer, for the live host, the start record and
+/// the writers at the same time.
+#[test]
+fn a_former_name_is_the_same_computer_as_its_id() {
+    for (former, id) in FORMER_HOST_NAMES {
+        let named = format!("\"{id}\"");
+        let feeder = computer(former, Some(&named));
+        feeder.write(SETTING, ON);
+        let (_, row) = scheduled(&feeder);
+        assert_eq!(row["decision"], "spawned", "{former}: {row}");
+        assert_eq!(starts(&feeder)[0]["computer"], id);
+
+        let feeder = computer(former, Some(&named));
+        feeder.write(SETTING, ON.replace("writers = 2", "writers = 1"));
+        feeder.write(
+            "runs.json",
+            json!({"runs":[{"run_id":"run-parked","role":"implement","status":"running",
+                "host":id,"writer_place_released":true}]})
+            .to_string(),
+        );
+        let (_, row) = scheduled(&feeder);
+        assert_eq!(row["reason"], "max_writers", "{former}: {row}");
+        assert!(!feeder.at("claims").exists() && !feeder.at("spawns").exists());
+    }
 }
