@@ -266,6 +266,7 @@ fn published_postgres_timings(present: usize, total: usize) -> Option<Value> {
         }
     }
     let gh = r#"#!/bin/bash
+if [ $# = 0 ]; then exit 0; fi
 if [ "$1" = api ]; then printf '7\t2\tlanded\n'; else cp -r "$SHARDS"/. "${@: -1}"; fi
 "#;
     for (tool, body) in [("gh", gh), ("git", "#!/bin/bash\nexit 0\n")] {
