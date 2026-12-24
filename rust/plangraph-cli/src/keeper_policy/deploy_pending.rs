@@ -209,7 +209,7 @@ impl Gate {
         selected
     }
 
-    /// `None` when the pair is proven or held, else why it is not, where that is known.
+    /// `None` when the pair is proven, else why it is not, where that is known.
     fn gap(&self, host: &str, target: &str) -> Option<Vec<String>> {
         let id = self.id(host);
         let receipt = self
