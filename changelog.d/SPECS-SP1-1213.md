@@ -1,0 +1,1 @@
+- Specifications for named proofs at merge, item grouping and the rule file cleanup. No deploy needed.

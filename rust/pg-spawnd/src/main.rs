@@ -80,6 +80,7 @@ mod prompt_prefix;
 mod provider_state;
 mod provider_state_config;
 use pg_spawnd::{pyjson, role_header};
+mod ready;
 mod reconcile;
 #[allow(dead_code)]
 mod reconcile_attach;

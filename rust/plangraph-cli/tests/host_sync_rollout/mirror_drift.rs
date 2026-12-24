@@ -1,5 +1,38 @@
 use super::*;
 
+/// The release readback refuses a policy without a canary that registers no mirrors.
+#[test]
+fn release_readback_refuses_a_policy_without_canary_or_mirrors() {
+    let fixture = Fixture::new();
+    fixture.checks(Some("success"));
+    assert!(fixture.run().status.success());
+    let default = fixture.home.join(".config/plangraph");
+    fs::create_dir_all(&default).unwrap();
+    let policy = default.join("host-sync.json");
+    let mut config: Value = serde_json::from_slice(&fs::read(&fixture.config).unwrap()).unwrap();
+    let check = || {
+        fixture.command(&[
+            "host-sync",
+            "--check-release",
+            fixture.repo.to_str().unwrap(),
+            "--current",
+        ])
+    };
+
+    fs::write(&policy, config.to_string()).unwrap();
+    let named = check();
+    assert!(named.status.success(), "{named:?}");
+
+    config.as_object_mut().unwrap().remove("canary");
+    fs::write(&policy, config.to_string()).unwrap();
+    let unnamed = check();
+    assert_eq!(unnamed.status.code(), Some(1), "{unnamed:?}");
+    assert!(
+        String::from_utf8_lossy(&unnamed.stderr).contains("host-sync.json has no canary"),
+        "{unnamed:?}"
+    );
+}
+
 /// Release verification reports registered mirror drift, and rollout leaves local changes intact.
 #[test]
 fn checkout_release_readback_reports_dirty_detached_and_unregistered_mirrors() {

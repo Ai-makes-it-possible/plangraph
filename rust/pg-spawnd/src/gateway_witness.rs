@@ -120,6 +120,20 @@ fn bind_attempt(
     })
 }
 
+/// Readiness of the gateway settings a launch reads, from this process environment.
+pub(crate) fn settings_status() -> &'static str {
+    let Some(endpoint) = http::configured_endpoint() else {
+        return "missing";
+    };
+    if management_base(&endpoint).is_none() {
+        "invalid"
+    } else if !http::has_credential() {
+        "no_credential"
+    } else {
+        "ok"
+    }
+}
+
 /// Accept TLS endpoints or local HTTP, dropping only the trailing API-version segment.
 fn management_base(raw: &str) -> Option<Url> {
     let raw = raw.trim();

@@ -291,6 +291,8 @@ HTTP client. [Curl variable documentation](https://curl.se/docs/manpage.html#Var
 The [provider health overlay](spawner-reliability.md#rl18a-provider-health-overlay)
 reads the same endpoint and owner-only management file for its `default` gateway; it
 takes no credential from the environment.
+`pg-spawnd ready` checks that the same endpoint is valid and that the client's
+credential function yields a nonblank token; it reports neither.
 
 ## Review a connected component
 

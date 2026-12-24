@@ -1,0 +1,1 @@
+- The merge-queue pool accepts a second and third runner of the `ws` host under their own labels; the pool still holds at most three runners.

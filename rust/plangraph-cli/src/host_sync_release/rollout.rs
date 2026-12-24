@@ -298,8 +298,17 @@ impl Cycle<'_> {
         if let Err(error) =
             oversight::release_failure(self.home, &self.config.host, &self.sha, step, &error)
         {
-            eprintln!("FAIL host-sync inbox: {error}");
+            inbox_missed(step, &error);
         }
+    }
+}
+
+/// A busy inbox is logged as a wait; the bounded write is not replayed.
+fn inbox_missed(step: &str, error: &str) {
+    if step == "configuration" && error.ends_with("contention deadline expired") {
+        eprintln!("WAIT host-sync inbox: busy ({error})");
+    } else {
+        eprintln!("FAIL host-sync inbox: {error}");
     }
 }
 

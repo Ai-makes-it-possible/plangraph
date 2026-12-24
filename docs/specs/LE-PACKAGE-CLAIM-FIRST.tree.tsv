@@ -1,0 +1,8 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/native_batch_services.rs	write	yes	E1	S1: claim_new, ClaimRecord::Refused (changed)
+rust/pg-spawnd/src/native_batch_services_tests.rs	write	yes	E1 X1 X2	S1: batch claim services (changed)
+changelog.d/LE-PACKAGE-CLAIM-FIRST.md	write	yes	E1	S1: entry line (new)
+rust/pg-spawnd/src/native_batch_services.rs	read	yes	E1	read
+rust/pg-spawnd/src/native_batch_services_tests.rs	read	yes	E1	read
+rust/pg-spawnd/src/step_runner.rs	read	yes	E1	read
+rust/plangraph-cli/src/feeder/workflow.rs	read	yes	E1	read

@@ -1,0 +1,30 @@
+{
+  "project": "plangraph",
+  "prerequisites": [{"kind": "held_at_dispatch", "value": false}],
+  "cards": {
+    "LE-WRITER-BRIEF-RENDER-AND-FOLLOW-UP": {
+      "outcome": "A batch brief whose run values order a forbidden step is refused, and the batch-writer skill says that the item text decides.",
+      "read_set": [
+        "rust/pg-spawnd/src/batch_writer_brief.rs",
+        "rust/pg-spawnd/src/batch_writer_brief_tests.rs",
+        "skills/batch-writer/SKILL.md"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/batch_writer_brief.rs",
+        "rust/pg-spawnd/src/batch_writer_brief_tests.rs",
+        "skills/batch-writer/SKILL.md",
+        "docs/operations/spawner-admission-contracts.md",
+        "docs/SPAWNER.md",
+        "changelog.d/LE-WRITER-BRIEF-RENDER-AND-FOLLOW-UP.md"
+      ],
+      "exports": [],
+      "forbid_paths": ["src/", "tools/"],
+      "smoke_checks": ["git diff --check"],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd batch_writer_brief",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [],
+      "estimate_tokens": 20000
+    }
+  }
+}
