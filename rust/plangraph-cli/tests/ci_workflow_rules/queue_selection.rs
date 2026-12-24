@@ -197,3 +197,37 @@ fn queue_gate_with_a_legacy_base_requires_fresh_full_coverage() {
         );
     }
 }
+
+/// Missing queue coordinates cannot fall back to an executable from the candidate.
+#[test]
+fn queue_gate_refuses_a_missing_base_without_running_candidate_policy() {
+    let wf = workflow();
+    let gate = step_named(&wf["jobs"]["ci-gate"], "Gate").unwrap();
+    let script = gate["run"].as_str().unwrap();
+    for base in ["", &"0".repeat(40)] {
+        let output = std::process::Command::new("bash")
+            .args([
+                "-ec",
+                &format!("cargo() {{ echo candidate-policy-ran; }}\n{script}"),
+            ])
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("EVENT", "merge_group")
+            .env("BASE_SHA", base)
+            .env("PR_BASE_REF", "main")
+            .env("PR_HEAD_REF", "queue/demo")
+            .env("PR_LABELS", "[]")
+            .env("NEEDS_JSON", "{}")
+            .env("SELECT_FULL", "true")
+            .env("SELECT_AFFECTED", "")
+            .env("SELECT_TESTED", "")
+            .env("SELECT_DUPLICATE", "")
+            .env("SELECT_RUST_PACKAGES", "")
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr)
+            .contains("merge-group comparison base is unavailable"));
+    }
+}

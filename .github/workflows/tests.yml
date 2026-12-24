@@ -2010,13 +2010,13 @@ jobs:
               export CI_TREE_GUARD_BASE="$BASE_SHA" CI_TREE_GUARD_HEAD="$HEAD_SHA"
             fi
             "$CI_BASE_POLICY" ci gate "${args[@]}"
+          elif [ "$EVENT" = merge_group ] &&
+            [[ ! "$BASE_SHA" =~ ^[0-9a-f]{40}$ || "$BASE_SHA" =~ ^0+$ ]]; then
+            echo 'ci-gate: merge-group comparison base is unavailable' >&2
+            exit 1
           elif [ "$EVENT" = workflow_dispatch ] || [ "$EVENT" = schedule ] || [[ "$BASE_SHA" =~ ^0+$ ]]; then
             cargo run --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- ci gate "${args[@]}"
           else
-            if [ "$EVENT" = merge_group ] && [ -z "$BASE_SHA" ]; then
-              echo 'ci-gate: merge-group comparison base is unavailable' >&2
-              exit 1
-            fi
             git show "$BASE_SHA:tools/ci_select.py" > "$RUNNER_TEMP/ci_select_base.py"
             python3 -I "$RUNNER_TEMP/ci_select_base.py" gate "${args[@]}"
           fi

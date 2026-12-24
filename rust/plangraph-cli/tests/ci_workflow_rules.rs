@@ -206,7 +206,7 @@ fn ci_gate_needs_every_always_job_and_passes_the_ratchet_bases() {
     }
     for (job, var, base) in [
         ("file-size", "FILESIZE_REQUIRE_BASE", "github.event.before || github.event_name == 'pull_request' && 'origin/main' || 'HEAD~1'"),
-        ("changelog-docs", "CHANGELOG_BASE", "github.event.before || github.event.merge_group.base_sha || ''"),
+        ("changelog-docs", "CHANGELOG_BASE", "github.event.before || github.event.merge_group.base_sha || github.event_name == 'schedule' && github.sha || ''"),
     ] {
         let steps = steps(&jobs(&wf)[job]);
         assert_eq!(steps[0]["with"]["fetch-depth"], 0);

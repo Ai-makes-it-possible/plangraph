@@ -1,1 +1,1 @@
-- Select merge queue suites from the comparison range and run full CI on main every six hours when the tip lacks a green full run.
+- Select merge queue suites from their pinned range, require a comparison base for queue verdicts, and run full CI every six hours when main's current commit lacks a green full run.
