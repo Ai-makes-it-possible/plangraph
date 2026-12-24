@@ -123,9 +123,10 @@ The command prints `deploy: unit@host, ...` for
 the GO-REQ (only passing targets) and one `blocker` line per refused target; `--blockers-out` writes a
 `pg define` file with a blocker item for each. When a train raises the Keeper
 Postgres schema, the GO carries `MIGRATION <version>` and the matching
-`plangraph keeper-restart` command. The native deployment migration uses
-`keeper-restart --deployment-state --apply`. The schema reader checks the
-pinned legacy registry and the native migration source.
+`plangraph keeper-restart` command. The native deployment command requires
+`--backup-dsn-file FILE`. The schema reader checks the pinned legacy registry
+and the native migration source. See the
+[native migration arguments](keeper-postgres.md#native-deployment-schema).
 In the scope key of a part an added `src/bin` file keeps its path, so two packages with a file of one name keep
 their own hosts; `src/main.rs` counts as `bin:<folder>`.
 

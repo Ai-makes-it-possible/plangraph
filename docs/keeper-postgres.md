@@ -275,10 +275,17 @@ deployed-edge overlay. It backfills old done rows as deploy unknown. Previous
 Keeper releases continue reading the legacy lifecycle and event tables.
 
 Run the rehearsal against the authorized copy with
-`plangraph keeper-restart --deployment-state --dry-run --close-keys FILE CHECKOUT
-KEEPER_CONFIG MIGRATION_DSN_FILE`. The keys file contains `keys`, `apply: false`
-and the recorded `decision`. Review the migration counts, readiness timings
-and exact named preview before applying the migration.
+`plangraph keeper-restart --deployment-state --dry-run --close-keys FILE
+--backup-dsn-file BACKUP_DSN_FILE CHECKOUT KEEPER_CONFIG MIGRATION_DSN_FILE`.
+The keys file contains `keys`, `apply: false` and the recorded `decision`.
+Before reporting readiness, the rehearsal makes a backup, verifies an isolated
+restore and removes the temporary backup directory. Review the migration counts,
+readiness timings and exact named preview before applying the migration.
+
+Both modes require `--backup-dsn-file`. Both DSN files must be regular files
+owned by the caller with mode 0600. They name the same PostgreSQL host, port
+and database. The backup login needs read access for the dump and the existing
+ability to create the isolated restore database.
 
 For installation, quiesce Keeper traffic and stop the Keeper service. Point its
 effective unit at the candidate checkout and configuration. Keep the
@@ -287,16 +294,20 @@ connection settings and interpreter in the restart environment, plus the
 separate DDL DSN file.
 
 ```text
-plangraph keeper-restart --deployment-state --apply --go DECISION PR REPOSITORY HEAD --backup-dir DIR CHECKOUT KEEPER_CONFIG MIGRATION_DSN_FILE
+plangraph keeper-restart --deployment-state --apply --go DECISION PR REPOSITORY HEAD --backup-dir DIR --backup-dsn-file BACKUP_DSN_FILE CHECKOUT KEEPER_CONFIG MIGRATION_DSN_FILE
 ```
 
-The migration checks the protected GO, verifies a fresh archive by restoring it
-to an isolated database, and checks the archive's event sequence against the
-quiesced Keeper. It installs the schema before requesting the native start.
+The migration checks the protected GO and validates the backup login before
+changing the schema. It verifies a fresh archive by restoring it to an isolated
+database and checks the archive's event sequence against the quiesced Keeper.
+Both modes report the redacted backup-tool error if backup or restore fails.
+Apply commits the schema before requesting the native start and allows up to
+180 seconds for startup verification.
 The shipped Keeper unit accepts the preceding schema during rollout. A follow-up
 pull request will require the new schema in the unit after the live migration.
-Retain the backup receipt and the preceding binary and unit. A failed startup
-leaves traffic stopped. Restore the verified archive, binary and unit under
+Retain the backup receipt and the preceding binary and unit. A startup failure
+reports the committed schema change and the failed step. Restore the verified
+archive, binary and unit under
 the recovery procedure before restoring traffic. Once the candidate accepts
 writes, use a protected recovery plan that accounts for the intervening
 events. See [Keeper backup and restore verification](keeper-backup.md).

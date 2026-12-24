@@ -1,4 +1,5 @@
 //! The exact named pass, rehearsal, and legacy event history on a held Keeper.
+use super::migration::{migration_tools, prepend_tools, role_dsn, write_dsn};
 use super::{fs, json, Command, Keeper, Path, PermissionsExt, Value};
 
 fn git(repo: &Path, args: &[&str]) -> String {
@@ -102,29 +103,87 @@ fn verified_merge_closes_without_live_deploy_proof() {
         named(false, "D-42", &["demo:MERGED", "demo:UNVERIFIED"])["refresh"].to_string(),
     )
     .unwrap();
-    let dsn_file = keeper.root.path().join("migration-dsn");
+    let root = keeper.root.path();
+    let dsn_file = root.join("migration-dsn");
     let dsn = keeper
         .postgres
         .get_envs()
         .find_map(|(key, value)| (key == "PG_DSN").then_some(value).flatten())
         .unwrap();
-    fs::write(&dsn_file, dsn.as_encoded_bytes()).unwrap();
-    fs::set_permissions(&dsn_file, fs::Permissions::from_mode(0o600)).unwrap();
-    let mut rehearsal = Command::new(env!("CARGO_BIN_EXE_plangraph"));
-    keeper.python_env(&mut rehearsal);
-    let output = rehearsal
-        .args([
-            "keeper-restart",
-            "--deployment-state",
-            "--dry-run",
-            "--close-keys",
-        ])
-        .arg(keys)
-        .arg(checkout)
-        .arg(&keeper.config)
-        .arg(dsn_file)
-        .output()
+    let dsn = dsn.to_str().unwrap();
+    let ddl = format!("{}_ddl", keeper.schema);
+    let password = format!("{ddl}_fixture");
+    keeper
+        .db
+        .batch_execute(&format!(
+            "CREATE ROLE {ddl} LOGIN NOCREATEDB PASSWORD '{password}'"
+        ))
         .unwrap();
+    write_dsn(&dsn_file, &role_dsn(dsn, &ddl, &password, None));
+    let backup_dsn = root.join("backup-dsn");
+    write_dsn(&backup_dsn, dsn);
+    let wrong_dsn = root.join("wrong-backup-dsn");
+    write_dsn(
+        &wrong_dsn,
+        &role_dsn(dsn, &format!("{}_missing", keeper.schema), &password, None),
+    );
+    let foreign_dsn = root.join("foreign-dsn");
+    let admin: postgres::Config = dsn.parse().expect("parse the disposable fixture DSN");
+    let user = admin.get_user().unwrap();
+    let auth = admin
+        .get_password()
+        .and_then(|value| std::str::from_utf8(value).ok())
+        .unwrap_or("");
+    write_dsn(&foreign_dsn, &role_dsn(dsn, user, auth, Some("template1")));
+    let tools = migration_tools(root, &checkout, &keeper.config);
+    let scratch = root.join("scratch");
+    fs::create_dir(&scratch).unwrap();
+    let rehearse = |backup_login: &Path, fail_restore| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
+        keeper.python_env(&mut command);
+        prepend_tools(&mut command, &tools);
+        command
+            .env("TMPDIR", &scratch)
+            .env(
+                "KEEPER_FIXTURE_FAIL_RESTORE",
+                if fail_restore { "1" } else { "0" },
+            )
+            .args([
+                "keeper-restart",
+                "--deployment-state",
+                "--dry-run",
+                "--close-keys",
+            ])
+            .arg(&keys)
+            .arg("--backup-dsn-file")
+            .arg(backup_login)
+            .arg(&checkout)
+            .arg(&keeper.config)
+            .arg(&dsn_file)
+            .output()
+            .unwrap()
+    };
+    for (file, fail_restore, reason) in [
+        (root.join("absent"), false, "backup DSN file"),
+        (wrong_dsn, false, "cannot connect with the backup login"),
+        (foreign_dsn, false, "different database"),
+        (dsn_file.clone(), false, "cannot create a database"),
+        (backup_dsn.clone(), true, "isolated restore fixture refused"),
+    ] {
+        let failure = rehearse(&file, fail_restore);
+        assert!(!failure.status.success(), "{reason}");
+        let stderr = String::from_utf8_lossy(&failure.stderr);
+        assert!(stderr.contains(reason), "missing backup refusal: {reason}");
+        assert!(!stderr.contains(&password) && !stderr.contains(&ddl));
+        assert!(failure.stdout.is_empty());
+        assert!(fs::read_dir(&scratch).unwrap().next().is_none());
+    }
+    let output = rehearse(&backup_dsn, false);
+    keeper
+        .db
+        .batch_execute(&format!("DROP ROLE {ddl}"))
+        .unwrap();
+    assert!(fs::read_dir(&scratch).unwrap().next().is_none());
     assert!(
         output.status.success(),
         "{}",

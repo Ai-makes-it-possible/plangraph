@@ -642,6 +642,9 @@ The native Keeper reads the preceding schema during deployment rollout. The
 deployment-duty endpoint becomes available once the protected migration
 installs its projection. A follow-up pull request will require the migrated
 schema in the Keeper unit after the live migration.
+The [native migration rehearsal](keeper-postgres.md#native-deployment-schema)
+verifies a backup and isolated restore on the authorized copy before reporting
+the named close and readiness preview.
 
 On Unix, `plangraph keeper --as ROLE show KEY` displays a completed item's
 deployment disposition. The same launcher uses explicit deployed edges in
