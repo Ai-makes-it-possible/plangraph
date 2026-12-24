@@ -11,7 +11,8 @@ import type { Link } from "@/model/scene"
 import { READABLE_ZOOM } from "@/model/view"
 import { LoadAgain } from "@/shell/lazyPage"
 import { Note } from "@/shell/Note"
-import { Canvas, FitButton, nodeTypesOf, type BoxView, type CanvasNode } from "./Canvas"
+import { Canvas, nodeTypesOf, type BoxView, type CanvasNode } from "./Canvas"
+import { FitButton } from "./FitButton"
 import { STATE } from "./states"
 
 interface ItemData {

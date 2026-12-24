@@ -1,16 +1,17 @@
 import { ChevronDown, ChevronRight, List, Network, X } from "lucide-react"
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react"
 import { Progress } from "@/components/Progress"
 import { Button } from "@/components/ui/button"
 import { projectName, type GroupsFile } from "@/data/groups"
 import type { Item } from "@/data/plan"
-import { Canvas, FitButton, nodeTypesOf, type CanvasNode } from "@/graph/Canvas"
+import type { CanvasNode } from "@/graph/Canvas"
+import { FitButton } from "@/graph/FitButton"
+import type { GroupCanvas } from "@/graph/GroupCanvas"
 import { GroupList } from "@/graph/GroupList"
-import { Needs, PHASE_VIEWS } from "@/graph/nodes"
+import { Needs } from "@/graph/nodes"
 import { PhasePanel } from "@/graph/PhasePanel"
 import { useScene } from "@/graph/useScene"
 import { indexItems } from "@/model/details"
-import { warmUp } from "@/model/engine"
 import { plural } from "@/lib/format"
 import { navigate, redirect, type ProjectRoute } from "@/lib/route"
 import { usePhone } from "@/lib/useMedia"
@@ -21,12 +22,24 @@ import { groupBox, linkPath, linksOf, phaseBox, restLinks, type Link } from "@/m
 import { boxedOf, buildTree, OTHER, UNSORTED, unsortedOf, type PhaseNode } from "@/model/tree"
 import { READABLE_ZOOM } from "@/model/view"
 import { Legend } from "@/shell/Legend"
-import { LoadAgain } from "@/shell/lazyPage"
+import { lazyPart, LoadAgain, Unloaded } from "@/shell/lazyPage"
 import { Note } from "@/shell/Note"
 import { ItemDetails } from "./ItemDetails"
 
-const nodeTypes = nodeTypesOf(PHASE_VIEWS)
 const NOTHING = "There is nothing to show for this project in the plan."
+
+const loadGraph = () => import("@/graph/GroupCanvas")
+/** The graph of the groups; the graph library comes with it. */
+const Graph = lazyPart<ComponentProps<typeof GroupCanvas> & { list: ReactNode }>(
+  () => loadGraph().then((m) => m.GroupCanvas),
+  <Note>Laying out the graph…</Note>,
+  ({ list }) => (
+    <>
+      <Unloaded what="graph" />
+      {list}
+    </>
+  ),
+)
 
 interface Props {
   items: Item[]
@@ -156,7 +169,17 @@ export function ProjectPage({ items, groups, route, address, answers, picked }: 
     document.title = phase ? `${phase.label} · ${name}` : name
   }, [name, phase])
 
-  useEffect(warmUp, [])
+  // The graph library and the layout are fetched, and its worker started, only for a graph that is asked for.
+  const asked = drawn && boxes.groups.length > 0
+  useEffect(() => {
+    if (!asked) return
+    // On their way while the boxes are measured; a failed load is told where the part is used.
+    loadGraph().catch(() => {})
+    import("@/model/engine").then(
+      (engine) => engine.warmUp(),
+      () => {},
+    )
+  }, [asked])
 
   const scene = shown?.scene
   const actions = useRef({ toggle, toggleFinished, openPhase })
@@ -297,8 +320,9 @@ export function ProjectPage({ items, groups, route, address, answers, picked }: 
               {list}
             </>
           ) : scene ? (
-            <Canvas
+            <Graph
               key={route.project}
+              list={list}
               sceneKey={shown!.key}
               pending={shown!.pending}
               open={[...shown!.open]}
@@ -306,7 +330,6 @@ export function ProjectPage({ items, groups, route, address, answers, picked }: 
               heads={heads}
               label={`Groups and phases of ${name}`}
               nodes={nodes}
-              nodeTypes={nodeTypes}
               links={restShown}
               readable={READABLE_ZOOM}
               onArrows={setArrows}

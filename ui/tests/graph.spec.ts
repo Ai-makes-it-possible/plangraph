@@ -258,10 +258,22 @@ test("UI-FLOW-LAYOUT: without a working layout worker the reason and a plain lis
   app.problems.splice(0, app.problems.length, ...app.problems.filter((p) => !p.includes("Failed to load resource")))
 })
 
-/** Every page by an address of its own, what shows that it stands, and whether it draws a graph. */
-const PAGES: { name: string; hash: string; stands: (page: Page) => Promise<unknown>; draws?: true }[] = [
+/** Every page by an address of its own, what shows that it stands, and whether a graph is asked for there. */
+const PAGES: { name: string; hash: string; stands: (page: Page) => Promise<unknown>; draws?: true; onPhone?: true }[] = [
   { name: "projects", hash: "#/", stands: (page) => expect(page.getByTestId("project-row").first()).toBeVisible() },
   { name: "a project", hash: PROJECT, stands: painted, draws: true },
+  { name: "a project without groups", hash: "#/project/field-notes", stands: (page) => expect(page.getByText("No item of this project is in a group.")).toBeVisible() },
+  { name: "a project on a phone, as its list", hash: PROJECT, stands: (page) => expect(page.getByTestId("group-list")).toBeVisible(), onPhone: true },
+  {
+    name: "the graph asked for on a phone",
+    hash: PROJECT,
+    stands: async (page) => {
+      await page.getByRole("button", { name: "Show graph" }).click()
+      await painted(page)
+    },
+    draws: true,
+    onPhone: true,
+  },
   { name: "a phase as a graph", hash: `${PROJECT}?phase=STORE&view=graph`, stands: (page) => expect(page.getByTestId("item-node").first()).toBeVisible(), draws: true },
   { name: "an old link to an item", hash: "#sel=harbour%3ASCREEN-1", stands: (page) => expect(page.getByTestId("details")).toBeVisible(), draws: true },
   { name: "now", hash: "#/now", stands: (page) => expect(page.getByRole("heading", { level: 1, name: "Now" })).toBeAttached() },
@@ -281,8 +293,10 @@ test("UI-FLOW-SCALE: the scripts stay within 700 kB compressed", async ({ app, p
   for (const name of await readdir(folder)) {
     if (!name.endsWith(".js")) continue
     const text = await readFile(new URL(name, folder))
-    // The graph library names its boxes so; the layout worker is a script of its own.
-    scripts.set(name, { bytes: gzipSync(text, { level: 9 }).length, drawing: name.startsWith("elk-worker") || text.includes("react-flow__renderer") })
+    // The graph library names its boxes so, the layout says this of a worker that fails, and the
+    // worker is a script of its own.
+    const drawing = name.startsWith("elk-worker") || text.includes("react-flow__renderer") || text.includes("the layout worker did not start")
+    scripts.set(name, { bytes: gzipSync(text, { level: 9 }).length, drawing })
   }
   expect([...scripts.values()].reduce((sum, each) => sum + each.bytes, 0)).toBeLessThan(1_000_000)
   const asked = new Set<string>()
@@ -290,8 +304,9 @@ test("UI-FLOW-SCALE: the scripts stay within 700 kB compressed", async ({ app, p
     const name = new URL(request.url()).pathname.split("/").at(-1)!
     if (name.endsWith(".js")) asked.add(name)
   })
-  for (const { name, hash, stands, draws = false } of PAGES) {
+  for (const { name, hash, stands, draws = false, onPhone } of PAGES) {
     await page.goto("about:blank")
+    await page.setViewportSize(onPhone ? { width: 390, height: 844 } : { width: 1440, height: 900 })
     asked.clear()
     await app.open(hash)
     await stands(page)
@@ -300,7 +315,7 @@ test("UI-FLOW-SCALE: the scripts stay within 700 kB compressed", async ({ app, p
     const bytes = loaded.reduce((sum, each) => sum + each.bytes, 0)
     console.log(`UI-FLOW-SCALE ${name}: ${bytes} bytes of ${[...asked].sort().join(" ")}`)
     expect.soft(bytes, name).toBeLessThan(700_000)
-    // Only a page that draws a graph loads the graph library and the layout.
+    // The graph library and the layout come only where a graph is asked for.
     expect.soft([loaded.some((each) => each.drawing), [...asked].some((file) => file.startsWith("elk-worker"))], name).toEqual([draws, draws])
   }
 })
