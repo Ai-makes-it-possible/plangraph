@@ -10,10 +10,12 @@ use super::{command, dispatch, merge_only};
 
 /// Path prefixes of what the selector is built from. Cargo.lock and the toolchain pin are matched
 /// by name and never read, so they are not on it.
-const SOURCES: [&str; 10] = [
+const SOURCES: [&str; 12] = [
+    "rust/plangraph-cli/Cargo.toml",
     "rust/plangraph-cli/src/ci_select/",
     "rust/plangraph-cli/src/deploy_manifest/scan.rs",
     "rust/plangraph-cli/src/fast_check_packages.rs",
+    "rust/plangraph-cli/src/lib.rs",
     "rust/plangraph-cli/src/live_page.rs",
     "rust/plangraph-cli/src/main.rs",
     "rust/plangraph-cli/src/writer_gates.rs",
