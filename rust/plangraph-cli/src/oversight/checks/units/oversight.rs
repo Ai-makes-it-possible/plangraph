@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 pub(in crate::oversight::checks) fn oversight_health(
     ctx: &Context<'_>,
 ) -> Result<Observation, String> {
-    const TIMER: &str = "plangraph-oversight-check.timer";
-    const SERVICE: &str = "plangraph-oversight-check.service";
+    const TIMER: &str = "pg-oversight.timer";
+    const SERVICE: &str = "pg-oversight.service";
     let timer = Unit {
         name: TIMER.into(),
         scope: Scope::User,

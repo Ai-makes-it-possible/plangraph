@@ -15,7 +15,7 @@ import { indexItems } from "@/model/details"
 import { jumpTo } from "@/model/jump"
 import { projectOrder } from "@/model/order"
 import { describeQuestion, questionsOf, sections, type Question } from "@/model/questions"
-import { OTHER, OTHER_NAME, phaseLabel, phaseTitle, placeOf, plainTitle } from "@/model/tree"
+import { ofProject, OTHER, OTHER_NAME, phaseLabel, phaseTitle, placeOf, plainTitle } from "@/model/tree"
 import { NowPage } from "@/pages/NowPage"
 import { ALL_PAST, HistoryPage, type PastView } from "@/pages/HistoryPage"
 import { ProjectList } from "@/pages/ProjectList"
@@ -41,16 +41,20 @@ function pathOf(route: Route, groups: GroupsFile, items: Item[]): Crumb[] {
   if (route.page === "project") {
     const { project, phase, item } = route
     path.push({ label: projectName(groups, project), project, route: projectRoute(project) })
-    const group = phase !== null ? (groups.phases.get(phaseKey(project, phase)) ?? OTHER) : route.open.length === 1 ? route.open[0]! : null
-    if (group !== null) {
-      const label = group === OTHER ? OTHER_NAME : (groups.groups.find((g) => g.id === group)?.name ?? OTHER_NAME)
+    const stands = phase !== null ? (groups.phases.get(phaseKey(project, phase)) ?? OTHER) : route.open.length === 1 ? route.open[0]! : null
+    const group = stands === null ? null : (ofProject(projectRoute(project, { open: [stands] }), items, groups).open[0] ?? null)
+    // What no group holds is one list: it has no phase of its own to name.
+    if (group === OTHER) {
+      path.push({ label: OTHER_NAME, route: projectRoute(project, { open: [OTHER] }) })
+    } else if (group !== null) {
+      const label = groups.groups.find((g) => g.id === group)?.name ?? OTHER_NAME
       path.push({ label, route: projectRoute(project, { open: [group] }) })
     }
-    if (phase !== null) {
+    if (phase !== null && stands !== OTHER) {
       const { title, full } = phaseTitle(groups, project, phase, items.find((i) => i.project === project && i.id === phase)?.title)
       const label = phaseLabel(phase)
       const names = title ? { label: title, key: label, tooltip: full ?? title } : { label }
-      path.push({ ...names, route: projectRoute(project, { open: [group!], phase }) })
+      path.push({ ...names, route: projectRoute(project, { open: group === null ? [] : [group], phase }) })
     }
     if (item !== null) path.push({ label: item })
   }
@@ -91,7 +95,8 @@ export function App() {
     // An old phase name of an address opens the box that holds it now.
     const named = asked.phase === null ? asked : { ...asked, phase: resolvePhase(groups, asked.project, asked.phase) }
     const route = follow(named, plan?.items ?? NO_ITEMS, groups)
-    return { route, moved: route !== named }
+    const shown = plan && route.page === "project" ? ofProject(route, plan.items, groups) : route
+    return { route: shown, moved: route !== named }
   }, [hash, data.groups, groups, plan])
   // The address is corrected without a new history entry.
   useEffect(() => {
@@ -144,7 +149,7 @@ export function App() {
       }
     >
       <div className="flex h-full flex-col">
-        <Page {...{ route, data, plan, groups, owner, answers, questions, now, cameFrom, view, pastView }} />
+        <Page {...{ route, address: hash, data, plan, groups, owner, answers, questions, now, cameFrom, view, pastView }} />
       </div>
     </Shell>
     </Colours>
@@ -154,6 +159,8 @@ export function App() {
 /** Every page shows what it can without the files it does not need. */
 interface PageProps {
   route: Route
+  /** The address `route` was read from. */
+  address: string
   data: Data
   plan: PlanFile | null
   groups: GroupsFile
@@ -167,7 +174,7 @@ interface PageProps {
   pastView: [PastView, Dispatch<SetStateAction<PastView>>]
 }
 
-function Page({ route, data, plan, groups, owner, answers, questions, now, cameFrom, view, pastView }: PageProps) {
+function Page({ route, address, data, plan, groups, owner, answers, questions, now, cameFrom, view, pastView }: PageProps) {
   const planNote = !data.plan ? "Loading the plan…" : data.plan.ok ? null : unavailable(data.plan, "the plan", "plan.json")
   const unread = plan && plan.unreadable > 0 && <Note>{plan.unreadable} entries of plan.json could not be read and are not shown.</Note>
   // The pages of agents and pull requests stand without the plan; only the links to items need it.
@@ -195,7 +202,7 @@ function Page({ route, data, plan, groups, owner, answers, questions, now, cameF
       {unread}
       <div className="min-h-0 flex-1 overflow-auto">
         {route.page === "project" ? (
-          <ProjectPage key={route.project} items={plan.items} groups={groups} route={route} answers={owner.state ? savedKeys(owner.state) : undefined} />
+          <ProjectPage key={route.project} address={address} items={plan.items} groups={groups} route={route} answers={owner.state ? savedKeys(owner.state) : undefined} />
         ) : route.page === "questions" ? (
           route.key === null && route.history ? (
             <HistoryPage items={plan.items} groups={groups} owner={owner} now={now} view={pastView} cameFrom={cameFrom} />

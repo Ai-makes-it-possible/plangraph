@@ -109,6 +109,7 @@ fn select_guard_candidate(
     let selector = std::process::Command::new(env!("CARGO_BIN_EXE_plangraph"))
         .current_dir(root)
         .env_remove("GITHUB_OUTPUT")
+        .env_remove("GITHUB_STEP_SUMMARY")
         .args([
             "ci",
             "select",

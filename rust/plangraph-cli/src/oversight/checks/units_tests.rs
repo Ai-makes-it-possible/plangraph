@@ -65,6 +65,9 @@ fn exit_0_with_repeating_warning_fires() {
     let signals = noisy(&probe, &unit, &snapshot, 10).unwrap();
     assert_eq!(signals.len(), 1);
     assert_eq!(signals[0].evidence["count"], 10);
+    // The warning is the unit's own line: the finding counts it and never repeats it.
+    let published = format!("{signals:?}");
+    assert!(!published.contains("invalid JSON"), "{published}");
 }
 
 #[test]

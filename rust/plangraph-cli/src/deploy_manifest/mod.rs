@@ -26,6 +26,7 @@ pub mod live;
 #[cfg(test)]
 mod live_tests;
 pub mod report;
+mod retired;
 pub mod roles;
 pub mod scan;
 pub mod stamp;
@@ -35,6 +36,7 @@ pub mod systemd;
 pub(crate) mod unit_activation;
 mod validate;
 
+pub(crate) use retired::{retired_unit, RETIRED_UNIT_FILES};
 pub use roles::{host_roles, this_host_roles};
 
 /// The role that every host has.
@@ -43,15 +45,6 @@ pub const ALL: &str = "all";
 pub const ROLES: [&str; 3] = ["keeper", "worker", "wsl"];
 /// Where the manifest lives in the tree.
 pub const MANIFEST_PATH: &str = "deploy/manifest.toml";
-
-/// Retired timer first so cleanup disarms it before stopping the service.
-pub(crate) const RETIRED_UNIT_FILES: [&str; 2] =
-    ["pg-land-train-tick.timer", "pg-land-train-tick.service"];
-
-/// D-7331 retired the landing-train tick and both of its unit files.
-pub(crate) fn retired_unit(name: &str) -> bool {
-    name == "pg-land-train-tick" || RETIRED_UNIT_FILES.contains(&name)
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -100,6 +93,8 @@ pub struct UnitEntry {
     /// What proves the unit works after the first start; the status also reads the last run result.
     pub first_run: Option<String>,
     pub not_deployed: Option<String>,
+    /// Role that answers for a failure of this entry.
+    pub owner: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -179,6 +174,8 @@ pub struct BinaryEntry {
     pub hosts: Vec<String>,
     pub first_run: Option<String>,
     pub not_deployed: Option<String>,
+    /// Role that answers for a failure of this entry.
+    pub owner: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]

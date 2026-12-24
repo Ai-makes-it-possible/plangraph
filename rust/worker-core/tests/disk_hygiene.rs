@@ -133,8 +133,10 @@ fn pressure_cli(
     fs::write(&pins, "[]").unwrap();
     let scratch = home.join("scratch");
     fs::create_dir_all(&scratch).unwrap();
+    // The floor of a pass without a usable pressure ledger: half of the filesystem.
     let floor = u64::MAX.to_string();
     let mut command = hygiene_command(home);
+    support::floor::hold_below_floor(&mut command, &home.join(state));
     command
         .args([mode, "--cleanup-free-bytes", &floor, "--repo"])
         .arg(repo)

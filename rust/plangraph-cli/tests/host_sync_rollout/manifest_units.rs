@@ -73,6 +73,21 @@ pub(super) fn write_systemctl(fixture: &Fixture) {
         r#"#!/bin/sh
 printf '%s\n' "$*" >> "$HOME/commands"
 case "$*" in
+  *"list-units --failed"*)
+    if [ -e "$HOME/listing-broken" ]; then exit 1; fi
+    if [ -e "$HOME/failed-units" ]; then /usr/bin/cat "$HOME/failed-units"; fi
+    exit 0 ;;
+  *reset-failed*)
+    if [ -e "$HOME/reset-broken" ]; then exit 1; fi
+    /usr/bin/sed -i "/^$3 /d" "$HOME/failed-units"
+    exit 0 ;;
+  *daemon-reload*)
+    # systemd turns a removed unit into a not-found failed one only once it reloads.
+    if [ -e "$HOME/retired-installed" ] && [ ! -e "$HOME/.config/systemd/user/pg-land-train-tick.service" ]; then
+      printf 'pg-land-train-tick.service not-found failed failed x\n' >> "$HOME/failed-units"
+      /usr/bin/rm "$HOME/retired-installed"
+    fi
+    exit 0 ;;
   *pg-merge-close*.timer*)
     case "$2" in
       is-enabled) printf 'disabled\n'; exit 1 ;;
@@ -81,8 +96,17 @@ case "$*" in
     exit 0 ;;
   *pg-land-train-tick*)
     case "$2" in
+      is-failed)
+        if [ -e "$HOME/state-broken" ]; then exit 1; fi
+        if [ -e "$HOME/retired-state" ]; then /usr/bin/cat "$HOME/retired-state"; exit 1; fi
+        if /usr/bin/grep -q "^$3 " "$HOME/failed-units" 2>/dev/null; then printf 'failed\n'; else printf 'inactive\n'; exit 1; fi
+        exit 0 ;;
       is-enabled) if [ -e "$HOME/retired-enabled" ]; then printf 'enabled\n'; else printf 'disabled\n'; exit 1; fi ;;
-      is-active) if [ -e "$HOME/retired-active" ]; then printf 'active\n'; else printf 'inactive\n'; exit 3; fi ;;
+      is-active)
+        if [ ! -e "$HOME/retired-active" ]; then printf 'inactive\n'; exit 3; fi
+        state=$(/usr/bin/cat "$HOME/retired-active")
+        printf '%s\n' "${state:-active}"
+        case "$state" in ''|active|reloading) ;; *) exit 3 ;; esac ;;
       disable) /usr/bin/rm -f "$HOME/retired-enabled" "$HOME/retired-active" ;;
       stop) /usr/bin/rm -f "$HOME/retired-active" ;;
     esac
@@ -344,27 +368,4 @@ fn release_replaces_symlinked_units_with_committed_files() {
         fs::read_to_string(installed).unwrap(),
         include_str!("../../../../deploy/systemd/pg-feeder.service"),
     );
-}
-
-/// Release sync stops and disarms a retired timer already installed on a host.
-#[test]
-fn release_disarms_installed_retired_landing_timer() {
-    let fixture = with_units();
-    let dir = fixture.home.join(".config/systemd/user");
-    fs::create_dir_all(&dir).unwrap();
-    for suffix in ["service", "timer"] {
-        fs::write(dir.join(format!("pg-land-train-tick.{suffix}")), "retired").unwrap();
-    }
-    for marker in ["retired-enabled", "retired-active"] {
-        fs::write(fixture.home.join(marker), "").unwrap();
-    }
-    let output = fixture.run();
-    assert!(output.status.success(), "{output:?}");
-    let commands = fs::read_to_string(fixture.home.join("commands")).unwrap();
-    assert!(
-        commands.contains("disable --now pg-land-train-tick.timer\n"),
-        "{commands}"
-    );
-    assert!(!fixture.home.join("retired-enabled").exists());
-    assert!(!fixture.home.join("retired-active").exists());
 }

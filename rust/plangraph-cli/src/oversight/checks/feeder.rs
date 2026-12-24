@@ -347,29 +347,7 @@ fn observe_refusals(ctx: &Context<'_>, cursor: &mut Cursor, row: &Value) -> Opti
         all.insert(reason);
     }
     let live_writers = row["capacity"]["running_writers"].as_u64();
-    let routine = match row.get("routine_reasons") {
-        Some(reasons) => reason_set(reasons)?,
-        None if live_writers.is_some() => all
-            .iter()
-            .copied()
-            .filter(|reason| {
-                // The current feeder records resource constraints as named refusal codes.
-                matches!(
-                    *reason,
-                    "ram"
-                        | "disk"
-                        | "max_writers"
-                        | "provider_quota"
-                        | "kill_switch"
-                        | "canary_in_progress"
-                ) || reason.starts_with("cpu_pressure ")
-                    || reason.starts_with("disk_low:")
-                    || reason.starts_with("no_writer_place: ")
-            })
-            .collect(),
-        // Rows without classification or live capacity are incomplete evidence.
-        None => return None,
-    };
+    let routine = routine_codes(row, &all)?;
     if all.is_empty() || !routine.is_subset(&all) {
         return None;
     }
@@ -416,6 +394,33 @@ fn observe_refusals(ctx: &Context<'_>, cursor: &mut Cursor, row: &Value) -> Opti
         cursor.reason_streaks.insert(code, streak);
     }
     Some(signals)
+}
+
+/// The codes of `all` that are the feeder's own limits; nothing when a row does not say.
+pub(super) fn routine_codes<'a>(
+    row: &'a Value,
+    all: &BTreeSet<&'a str>,
+) -> Option<BTreeSet<&'a str>> {
+    if let Some(reasons) = row.get("routine_reasons") {
+        return reason_set(reasons);
+    }
+    // Rows without classification or live capacity are incomplete evidence.
+    row["capacity"]["running_writers"].as_u64()?;
+    let limits = all.iter().copied().filter(|reason| {
+        // The current feeder records resource constraints as named refusal codes.
+        matches!(
+            *reason,
+            "ram"
+                | "disk"
+                | "max_writers"
+                | "provider_quota"
+                | "kill_switch"
+                | "canary_in_progress"
+        ) || reason.starts_with("cpu_pressure ")
+            || reason.starts_with("disk_low:")
+            || reason.starts_with("no_writer_place: ")
+    });
+    Some(limits.collect())
 }
 
 /// Return the stable code for live reasons that include a changing measurement or diagnosis.

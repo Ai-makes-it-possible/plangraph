@@ -120,6 +120,7 @@ mod merge_body;
 mod own_replay;
 mod parallel;
 mod push;
+mod queue_admit;
 pub mod registrar;
 #[cfg(test)]
 mod registrar_tests;

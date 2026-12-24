@@ -1,5 +1,6 @@
 mod definition_preview;
 mod incident;
+mod questions;
 pub(crate) use incident::incident_count;
 
 use super::{flake_artifact::Evidence, logs, Result, Task};

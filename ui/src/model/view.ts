@@ -78,6 +78,12 @@ export const keepCentre = (view: View, from: Size, to: Size): View => ({
   y: view.y + (to.height - from.height) / 2,
 })
 
+/**
+ * How far what starts at `head` and ends at `end` must move up to show between `from` and `to`: all
+ * of it where it fits, and never so far that the head leaves.
+ */
+export const liftFor = (head: number, end: number, from: number, to: number) => Math.max(0, Math.min(end - to, head - from))
+
 /** How far a stretch must move to lie between `lo` and `hi`; of a longer one its start must show. */
 function into(start: number, length: number, lo: number, hi: number): number {
   if (length > hi - lo) return start >= lo && start <= hi - PINNED ? 0 : lo - start
@@ -104,6 +110,24 @@ export function revealIn(view: View, box: Rect, area: Rect | undefined, size: Si
     return reveal(view, both, size)
   }
   return reveal(view, box, size, PINNED + 8)
+}
+
+/** The view moves to show what was opened below `head`: up, and sideways to the whole row or, of a wider one, its start. */
+export function showOpened(view: View, head: Rect, opened: Rect[], size: Size): View {
+  if (!opened.length) return view
+  const onScreenY = (y: number) => y * view.zoom + view.y
+  const end = Math.max(...opened.map((r) => r.y + r.height))
+  const row = boundsOf(opened)
+  const left = row.x * view.zoom + view.x
+  const wide = row.width * view.zoom
+  const spare = (size.width - wide) / 2
+  // A row wider than the view shows its start; one without room for both margins stands in the middle.
+  const sideways = spare < 0 ? PADDING - left : spare < PADDING ? spare - left : into(left, wide, PADDING, size.width - PADDING)
+  return {
+    ...view,
+    x: view.x + sideways,
+    y: view.y - liftFor(onScreenY(head.y), onScreenY(end), PINNED + 8, size.height - PADDING),
+  }
 }
 
 /** All boxes while readable; else the beginning, or the marked box, at the smallest readable size. */

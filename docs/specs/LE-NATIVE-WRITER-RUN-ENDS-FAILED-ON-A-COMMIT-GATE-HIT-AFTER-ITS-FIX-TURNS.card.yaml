@@ -1,0 +1,29 @@
+{
+  "project": "plangraph",
+  "prerequisites": [{"kind": "held_at_dispatch", "value": false}],
+  "cards": {
+    "LE-NATIVE-WRITER-RUN-ENDS-FAILED-ON-A-COMMIT-GATE-HIT-AFTER-ITS-FIX-TURNS": {
+      "outcome": "A native writer run record keeps the failing lines of every check failure and the turn told about them.",
+      "read_set": [
+        "rust/pg-spawnd/src/native_writer.rs",
+        "rust/pg-spawnd/src/native_writer_timing.rs",
+        "rust/pg-spawnd/src/native_writer_commands.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/native_writer_flow.rs",
+        "rust/pg-spawnd/src/native_writer_tests.rs",
+        "rust/pg-spawnd/src/native_writer_test_driver.rs",
+        "docs/native-codex-writer.md",
+        "changelog.d/LE-NATIVE-WRITER-RUN-ENDS-FAILED-ON-A-COMMIT-GATE-HIT-AFTER-ITS-FIX-TURNS.md"
+      ],
+      "exports": [],
+      "forbid_paths": ["src/", "tools/", "CHANGELOG.md"],
+      "smoke_checks": ["git diff --check"],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd native_writer::tests",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [],
+      "estimate_tokens": 25000
+    }
+  }
+}
