@@ -55,7 +55,7 @@ impl Known {
 /// What is held of the change log.
 pub(super) struct Held {
     pub ends: Ends,
-    /// The first reading is still to come.
+    /// The first reading is still to come, and none has failed after a part of it.
     pub loading: bool,
     /// The last reading did not succeed, so what is held is from before it.
     pub failed: bool,
@@ -229,10 +229,11 @@ impl History {
             .unwrap_or_else(PoisonError::into_inner);
         let none = !known.loaded && known.head == 0;
         let nothing = known.failed && none && !known.reading;
+        let failed = known.failed && !none;
         (!nothing).then(|| Held {
             ends: known.ends.clone(),
-            loading: !known.loaded,
-            failed: known.failed && !none,
+            loading: !known.loaded && !failed,
+            failed,
             read_at: known.read_at.clone(),
         })
     }

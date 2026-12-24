@@ -70,8 +70,9 @@ Request to the owner of the login proxy, for the vhost of the page (`plan.exampl
 Until the login proxy passes `history`, `later` and `more`, it answers them 404. The page then says that the
 function is not switched on yet and keeps the text of the reader; answers are saved as before.
 
-Live checks after the step. The writes are `POST /next/api/answer`, `POST /next/api/order`,
-`POST /next/api/undo`, `POST /next/api/later` and `POST /next/api/more`. Each of them must be refused:
+Live checks after the step. The routes are `GET /next/api/state`, `GET /next/api/history`,
+`POST /next/api/answer`, `POST /next/api/order`, `POST /next/api/undo`, `POST /next/api/later` and
+`POST /next/api/more`. Each of the writes, the `POST` ones, must be refused:
 1. without a login;
 2. with another login than `owner_login`;
 3. with a header `Remote-User` sent by the browser, without a login;
