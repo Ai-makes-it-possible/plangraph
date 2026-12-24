@@ -21,7 +21,7 @@ pub const SCHEMA_PATH: &str = "src/plangraph/keeper/schema_pg.py";
 /// Give operators the restart command for the schema being installed.
 pub(super) fn restart_command(version: u32) -> &'static str {
     if version == native::VERSION {
-        "plangraph keeper-restart --deployment-state --apply --go DECISION PR REPOSITORY HEAD --backup-dir DIR CHECKOUT KEEPER_CONFIG MIGRATION_DSN_FILE"
+        "plangraph keeper-restart --deployment-state --apply --go DECISION PR REPOSITORY HEAD --backup-dir DIR --backup-dsn-file FILE CHECKOUT KEEPER_CONFIG MIGRATION_DSN_FILE"
     } else {
         "plangraph keeper-restart CHECKOUT KEEPER_CONFIG MIGRATION_DSN_FILE"
     }

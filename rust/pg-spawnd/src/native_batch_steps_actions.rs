@@ -444,7 +444,7 @@ mod publication_tests;
 mod marker_tests;
 
 #[cfg(test)]
-mod tests {
+pub(in crate::native_writer_host) mod tests {
     use super::*;
     use crate::native_writer_host::{test_seam, Host};
     use pg_spawnd::batch_steps_cli::Args;
@@ -479,7 +479,7 @@ mod tests {
         String::from_utf8(output.stdout).unwrap().trim().to_owned()
     }
 
-    pub(super) fn node(name: &str) -> Vec<String> {
+    pub(in crate::native_writer_host) fn node(name: &str) -> Vec<String> {
         vec![
             std::env::current_exe()
                 .unwrap()
@@ -491,7 +491,12 @@ mod tests {
         ]
     }
 
-    pub(super) fn services(root: &Path, run: &Path, tools: &Path, base: &str) -> Services {
+    pub(in crate::native_writer_host) fn services(
+        root: &Path,
+        run: &Path,
+        tools: &Path,
+        base: &str,
+    ) -> Services {
         Services {
             repo: "demo/repo".into(),
             batch: "fixture".into(),
@@ -506,7 +511,13 @@ mod tests {
         }
     }
 
-    pub(super) fn args(run: &Path, repo: &Path, brief: &Path, provider: &Path, base: &str) -> Args {
+    pub(in crate::native_writer_host) fn args(
+        run: &Path,
+        repo: &Path,
+        brief: &Path,
+        provider: &Path,
+        base: &str,
+    ) -> Args {
         Args {
             repo: repo.into(),
             batch_key: "fixture".into(),
@@ -524,7 +535,12 @@ mod tests {
         json!({"prompt":"fixture prompt\n","card":{}})
     }
 
-    pub(super) fn host(root: &Path, run: &Path, repo: &Path, tools: &Path) -> Host {
+    pub(in crate::native_writer_host) fn host(
+        root: &Path,
+        run: &Path,
+        repo: &Path,
+        tools: &Path,
+    ) -> Host {
         let record = json!({
             "run_id":"run-fixture","run_kind":"native-codex","host":"fixture","status":"running",
             "repo":repo,"cwd":repo,"review_dir":run.join("reviews"),
@@ -657,7 +673,8 @@ mod tests {
         );
     }
 
-    pub(super) fn fixture() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+    pub(in crate::native_writer_host) fn fixture(
+    ) -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
         let root = tempfile::tempdir().unwrap();
         let run = root.path().join("runs/run-fixture");
         fs::create_dir_all(&run).unwrap();
