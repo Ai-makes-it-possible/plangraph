@@ -4,7 +4,11 @@ use crate::ci_watch::github::command;
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const WORKFLOW: &str = ".github/workflows/ci-queue-support.yml";
-pub(super) const CANARY_JOB: &str = "Queue Linux runner canary";
+/// The version of the canary's prerequisites. Raise it with every new check: a green run of another version
+/// renews no place, and a pool record of another version places no job.
+pub(super) const CANARY_VERSION: u32 = 2;
+/// The canary's job name states the version.
+pub(super) const CANARY_JOB: &str = "Queue Linux runner canary (prerequisites 2)";
 const INVENTORY: &str = "actions/runners?per_page=100";
 
 pub(super) trait PoolWriter: Github {
@@ -141,6 +145,7 @@ pub(super) fn refresh(
     }
     let observed_at = now();
     let pool = Pool {
+        canary_version: CANARY_VERSION,
         repository_id: repo,
         label: shared.into(),
         observed_at,

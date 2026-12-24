@@ -193,6 +193,7 @@ fn ci_select_mixed_paths() {
 #[test]
 fn ci_select_gate_requires_linux_archive_for_full_rust() {
     let mut needs = needs(json!({"full": "true"}), &selection::SUITES);
+    needs["postgres-fixtures"] = json!({"result": "success"});
     assert_eq!(gate::problems(&needs, true), ["rust-test: missing"]);
     needs["rust-test"] = json!({"result": "success"});
     assert!(gate::problems(&needs, true).is_empty());
@@ -208,6 +209,72 @@ fn ci_select_gate_requires_linux_archive_for_full_rust() {
     needs["select"]["outputs"]["affected"] = json!("true");
     needs.as_object_mut().unwrap().remove("rust-test");
     assert!(gate::problems(&needs, false).is_empty());
+}
+
+/// The gate for the PostgreSQL fixture job of a run whose shards are green: `full`, `affected`, whether
+/// PostgreSQL is selected, and how the fixture job ended.
+fn postgres_fixture_problems(
+    full: bool,
+    affected: bool,
+    selected: bool,
+    result: Option<&str>,
+) -> Vec<String> {
+    let mut outputs = json!({"full": full.to_string()});
+    for suite in selection::SUITES {
+        outputs[suite] = json!(full.to_string());
+    }
+    outputs["pytest-postgres"] = json!(selected.to_string());
+    if affected {
+        outputs["affected"] = json!("true");
+    }
+    let mut needs = needs(outputs, &selection::SUITES);
+    needs["rust-test"] = json!({"result": "success"});
+    if let Some(result) = result {
+        needs["postgres-fixtures"] = json!({"result": result});
+    }
+    gate::problems(&needs, full)
+}
+
+/// Every form of a run that selects PostgreSQL: full, pull request, and affected.
+fn selected_postgres_runs_fail_with(result: Option<&str>) {
+    let expected = format!("postgres-fixtures: {}", result.unwrap_or("missing"));
+    for (full, affected) in [(true, false), (false, false), (false, true)] {
+        assert_eq!(
+            postgres_fixture_problems(full, affected, true, result),
+            [expected.as_str()],
+            "full {full} affected {affected}"
+        );
+    }
+}
+
+#[test]
+fn ci_select_gate_is_red_when_the_postgres_fixtures_failed() {
+    selected_postgres_runs_fail_with(Some("failure"));
+}
+
+#[test]
+fn ci_select_gate_is_red_when_the_postgres_fixtures_were_cancelled() {
+    selected_postgres_runs_fail_with(Some("cancelled"));
+}
+
+#[test]
+fn ci_select_gate_is_red_when_the_postgres_fixtures_were_skipped() {
+    selected_postgres_runs_fail_with(Some("skipped"));
+}
+
+#[test]
+fn ci_select_gate_is_red_when_the_postgres_fixtures_are_missing() {
+    selected_postgres_runs_fail_with(None);
+}
+
+#[test]
+fn ci_select_gate_accepts_green_or_unselected_postgres_fixtures() {
+    for (full, affected) in [(true, false), (false, false), (false, true)] {
+        assert!(postgres_fixture_problems(full, affected, true, Some("success")).is_empty());
+    }
+    for affected in [false, true] {
+        assert!(postgres_fixture_problems(false, affected, false, Some("skipped")).is_empty());
+    }
 }
 
 /// Reused runs still require today's fast checks.
@@ -266,7 +333,9 @@ fn ci_select_full_candidate() {
         );
     }
     let mut needs = needs(json!({"full": "false"}), &selection::SUITES);
-    needs["rust-test"] = json!({"result": "success"});
+    for job in ["rust-test", "postgres-fixtures"] {
+        needs[job] = json!({"result": "success"});
+    }
     assert_eq!(
         gate::problems(&needs, true),
         ["select: merge candidate ran the affected selection, not the full suite"]
@@ -373,7 +442,9 @@ fn ci_select_temporal_and_browser_paths() {
     }
     assert!(!selection::select(&["src/plangraph/keeper/store.py".into()])[5]);
     let mut needs = needs(json!({"full": "true"}), &selection::SUITES);
-    needs["rust-test"] = json!({"result": "success"});
+    for job in ["rust-test", "postgres-fixtures"] {
+        needs[job] = json!({"result": "success"});
+    }
     needs["browser"]["result"] = json!("failure");
     assert_eq!(gate::problems(&needs, true), ["browser: failure"]);
 }
