@@ -160,8 +160,8 @@ than one merge base, the notice is the single line `TEST-DROP unavailable: <reas
 The notice changes neither the selection, the workflow outputs nor the exit code.
 `plangraph ci reuse-full` prints it too, after it has accepted a proof, when
 `GITHUB_EVENT_NAME` is `pull_request` and `GITHUB_BASE_REF` is `main`, because the workflow
-then ends before `select`. A run whose reused proof the workflow rejects later can print
-the notice twice.
+then ends before `select`. A run whose reused proof the workflow rejects later, or whose
+change touches the selector so that two programs select, can print the notice twice.
 
 ### Docs-only workflow selection
 
