@@ -13,6 +13,8 @@ mod base_policy;
 #[cfg(target_os = "linux")]
 #[path = "ci_workflow_rules/bindings.rs"]
 mod bindings;
+#[path = "ci_workflow_rules/browser_deps.rs"]
+mod browser_deps;
 #[cfg(target_os = "linux")]
 #[path = "ci_workflow_rules/by_base.rs"]
 mod by_base;

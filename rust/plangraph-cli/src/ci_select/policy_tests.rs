@@ -116,6 +116,8 @@ fn ci_select_selection_golden() {
                 | "tests/browser/assets/elk.bundled.js"
                 | "vendor/LICENSE.cytoscape"
                 | "vendor/cytoscape.min.js"
+                // plangraph-cli devstack_script runs the dev stack script.
+                | "tools/devstack.sh"
         ) {
             // These paths gained Rust coverage after the Python snapshot.
             expected[2] = true;

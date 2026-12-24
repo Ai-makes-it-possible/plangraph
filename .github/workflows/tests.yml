@@ -975,6 +975,7 @@ jobs:
           key: apt-chromium-${{ runner.os }}-${{ hashFiles('.ci-apt-packages.txt') }}
       - &browser-chromium
         name: Install Chromium
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
         timeout-minutes: 8
         uses: ./.github/actions/bounded-step
         with:
