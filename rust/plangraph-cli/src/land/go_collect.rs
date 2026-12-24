@@ -214,7 +214,7 @@ pub(super) fn repository_is(value: &Value, repo: &str) -> bool {
 }
 
 /// Read only jobs of the selected attempt and classify its runner tier.
-fn collect_jobs(
+pub(super) fn collect_jobs(
     gh: &mut impl Github,
     target: Target<'_>,
     head: &str,
