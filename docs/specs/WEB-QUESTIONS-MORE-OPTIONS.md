@@ -19,7 +19,7 @@ A question or a task of the owner takes as many options as the keeper holds, and
 - M7 Until it is taken the page says "The request is saved and waits until a session of the project reads it; nobody is told by itself." The page shows "You asked for more information on <time>" until the item's title, description or choices differ from then, after that "The text was changed since".
 - M8 A request can be taken back, with empty words, also after its question has closed; then the page offers nothing but the take-back, also of a reminder. The page adds "The agent may have read it already.", since a session may have read the keeper message without taking it.
 - M9 A request that the page cannot read is named, its number is what a new one replaces, and no older one is shown in its place. `plangraph owner answers --json` lists it under `unreadable` with `"request": true`.
-- M10 A 404 says that this is not switched on yet; the words stay in their field.
+- M10 A reminder or request whose outcome is not known is kept in its tab for the viewer and the item until it is known. Meanwhile the page sends no new one and offers to send the kept one again, unchanged. A 404 says that this is not switched on yet; the words stay in their field.
 
 ## Requests
 

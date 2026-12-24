@@ -123,6 +123,8 @@ export class Stub {
   fail: ("refuse" | "lost" | "unsent" | "gone")[] = []
   /** Paths that the login proxy does not pass on: it answers them 404 itself. */
   unpassed: string[] = []
+  /** Reminders and requests are stored, and their replies are lost. */
+  silent = false
   /** Replies to writes wait for this. */
   gate: Promise<void> | null = null
   /** A status that every request gets instead. */
@@ -285,11 +287,12 @@ export class Stub {
   private write(path: string, text: string, body: Record<string, unknown>, login: string): Sent {
     const id = `${path} ${body.request_id}`
     const stored = this.rows.get(id)
+    if (stored && this.silent) return say("unknown")
     if (stored) return stored.text === text ? stored.reply : say("used")
     if (path === "later" || path === "more") {
       const reply = this.aside(path, body, login)
       if (reply[0] === 200) this.rows.set(id, { text, reply })
-      return reply
+      return this.silent ? say("unknown") : reply
     }
     const key = String(body.key)
     const item = this.items.find((i) => i.key === key)

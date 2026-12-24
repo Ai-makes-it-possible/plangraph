@@ -202,6 +202,44 @@ test("what the login proxy does not pass yet is said so, keeps the words, and an
   await expect(page.getByTestId("your-answer")).toBeVisible()
 })
 
+test("a reminder and a request with no known outcome stay for their item and are sent again unchanged", async ({ app, page }) => {
+  service.silent = true
+  await open(app, page)
+  const status = page.getByTestId("not-yet-status")
+  const words = page.getByLabel("I need more information:")
+  await dayField(page).fill("2099-05-04")
+  await button(page, "Set reminder").click()
+  await expect(button(page, "Try again")).toBeEnabled({ timeout: 15_000 })
+  // Away to another page and back.
+  await app.open("#/questions")
+  await open(app, page)
+  await expect(status).toHaveText("Not confirmed yet")
+  await expect(dayField(page)).toHaveValue("2099-05-04")
+  await expect(dayField(page)).toBeDisabled()
+  await expect(button(page, "Set reminder")).toBeDisabled()
+  service.silent = false
+  await button(page, "Try again").click()
+  await expect(status).toHaveText("Saved")
+  await expect(button(page, "Try again")).toHaveCount(0)
+
+  service.silent = true
+  await words.fill("Which of the two signs?")
+  await button(page, "Ask").click()
+  await expect(button(page, "Try again")).toBeEnabled({ timeout: 15_000 })
+  // The state cannot be read for a while, so the form goes and comes.
+  service.unread = 503
+  await page.evaluate(() => dispatchEvent(new Event("focus")))
+  await expect(words).toHaveCount(0)
+  service.unread = null
+  await page.evaluate(() => dispatchEvent(new Event("focus")))
+  await expect(words).toHaveValue("Which of the two signs?")
+  await expect(button(page, "Ask")).toBeDisabled()
+  service.silent = false
+  await button(page, "Try again").click()
+  await expect(status).toHaveText("Saved")
+  for (const path of ["later", "more"]) expect(new Set(service.posts.filter((p) => p.path === path).map((p) => p.text)).size).toBe(1)
+})
+
 // East and west of Greenwich, so that a day counted in UTC shows on one side or the other.
 for (const { zone, before } of [
   { zone: "Pacific/Auckland", before: "2030-01-05T10:59:30Z" },
