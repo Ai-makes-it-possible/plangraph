@@ -1,6 +1,7 @@
 //! Policy for verified evidence assembled by Keeper.
 
 pub(crate) mod decision_parts;
+pub mod deploy_hold;
 mod deploy_pending;
 mod deploy_snapshot;
 mod lane_ancestry;

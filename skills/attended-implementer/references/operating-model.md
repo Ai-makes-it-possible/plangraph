@@ -180,6 +180,9 @@ with another family's vote without HIGH on exactly this head and green CI; for g
 tests the vote names each and says "no check became weaker", else a third family decides. Gate-Edit and
 Test-Removal trailers cite D-7658. Only money, secrets, public, real personal data, root steps and live
 servers stay with the owner.
+The attended session queues a pull request only with `plangraph land-train queue-admit`:
+first the preview, then the same command with `--apply` (docs/landing-train.md). Do not queue
+with `gh pr merge` or the web page.
 
 - Follow the branch, review and conflict rules in AGENTS.md under “Branches and landing.”
   Use the D-7266 ledger to keep each legacy tranche scoped to its keys and paths.

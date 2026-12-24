@@ -638,7 +638,9 @@ When a row contains additional missing evidence, the row stays deployment
 pending without a row-level reason, and the feeder pairs carry their own hold
 disposition. The listed refusal retains `deploy_pending`.
 The hold explains the refusal in the report. Closing an
-item still requires Keeper's deployment evidence.
+item still requires Keeper's deployment evidence. A hold that a decision row records in its
+`Deploy-Hold:` field has [its own form](keeper-deploy-gate.md#decision-holds) and leaves this
+scan unchanged.
 
 Run `plangraph merge-close --keeper-scope --full` to rebuild the historical
 index, apply eligible items, and repair rewritten cursors. The full

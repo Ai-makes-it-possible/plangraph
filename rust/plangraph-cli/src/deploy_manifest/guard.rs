@@ -9,6 +9,7 @@ const LIMIT_SECONDS: i64 = 86_400;
 
 #[derive(Debug)]
 pub struct Exception {
+    host: String,
     entry: String,
     expires: i64,
 }
@@ -16,6 +17,7 @@ pub struct Exception {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Rule {
+    host: String,
     entry: String,
     until: String,
     decision: String,
@@ -29,7 +31,7 @@ struct Rules {
     exception: Vec<Rule>,
 }
 
-/// Parse dated exceptions from an explicitly supplied policy input.
+/// Parse dated exceptions, each for one entry on one host id, from an explicit policy input.
 pub fn parse_exceptions(text: &str) -> Result<Vec<Exception>, String> {
     let rules: Rules = toml::from_str(text).map_err(|error| format!("exceptions: {error}"))?;
     let mut entries = BTreeSet::new();
@@ -37,7 +39,10 @@ pub fn parse_exceptions(text: &str) -> Result<Vec<Exception>, String> {
         .exception
         .into_iter()
         .map(|rule| {
-            if !entry_key(&rule.entry) || !entries.insert(rule.entry.clone()) {
+            if rule.host.trim().is_empty() {
+                return Err(format!("exception {} needs a host", rule.entry));
+            }
+            if !entry_key(&rule.entry) || !entries.insert((rule.host.clone(), rule.entry.clone())) {
                 return Err(format!(
                     "invalid or duplicate exception entry {}",
                     rule.entry
@@ -62,6 +67,7 @@ pub fn parse_exceptions(text: &str) -> Result<Vec<Exception>, String> {
                     )
                 })?;
             Ok(Exception {
+                host: rule.host,
                 entry: rule.entry,
                 expires: next_day.and_utc().timestamp(),
             })
@@ -127,9 +133,9 @@ pub fn check(fleet: Option<&FleetView<'_>>, exceptions: &[Exception], now: i64) 
                 }
                 (_, Some(age)) if age <= LIMIT_SECONDS => continue,
                 (_, Some(_))
-                    if exceptions
-                        .iter()
-                        .any(|rule| rule.entry == row.entry.key && now < rule.expires) =>
+                    if exceptions.iter().any(|rule| {
+                        rule.host == host.host && rule.entry == row.entry.key && now < rule.expires
+                    }) =>
                 {
                     continue
                 }
