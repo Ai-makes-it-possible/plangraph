@@ -361,3 +361,33 @@ fn a_listed_file_that_cannot_be_read_is_a_fault_and_not_an_empty_value() {
         .iter()
         .all(|row| row["file"] != "deploy/feeder/policy.toml"));
 }
+
+#[test]
+fn a_line_is_the_settings_own_also_where_the_id_comes_after_it() {
+    let fixture = Fixture::new(
+        r#"
+schema = 1
+[[source]]
+file = "hosts.json"
+installed = ".config/plangraph/hosts.json"
+no_example = true
+format = "json"
+hosts = "every computer"
+projects = "all"
+setting = [
+  { key = "hosts.*.writer_places", subject = "Places", name = "Writer places set for {1}" },
+  { key = "hosts.*.id", not_a_setting = "names the row" },
+]
+"#,
+    );
+    fixture.home(
+        ".config/plangraph/hosts.json",
+        "{\"hosts\": [\n {\"writer_places\": 4,\n  \"id\": \"alpha\"},\n\
+         {\"writer_places\": 4,\n  \"id\": \"beta\"}\n]}\n",
+    );
+    let document = fixture.document();
+    for (host, line) in [("alpha", 2), ("beta", 4)] {
+        let places = row(&document, &format!("hosts.json#hosts.{host}.writer_places"));
+        assert_eq!(places["line"], line, "{places}");
+    }
+}

@@ -1,5 +1,7 @@
 //! A settings file as a flat list of keys, each with its value and line.
 use super::list::{Format, Source};
+use serde_json::value::RawValue;
+use std::collections::HashMap;
 use toml_edit::{Item, TableLike, Value};
 
 /// One key with its value as text; a list of plain values is one value.
@@ -102,21 +104,27 @@ fn plain(value: &Value) -> String {
 /// The keys of a JSON file, or of its one section.
 fn json_leaves(text: &str, section: Option<&str>) -> Option<Vec<Leaf>> {
     let document: serde_json::Value = serde_json::from_str(text).ok()?;
-    let (root, start) = match section {
-        Some(name) => (document.get(name)?, text.find(&format!("\"{name}\""))?),
-        None => (&document, 0),
+    let whole: &RawValue = serde_json::from_str(text).ok()?;
+    let (root, raw) = match section {
+        Some(name) => (document.get(name)?, *members(whole).get(name)?),
+        None => (&document, whole),
     };
     let mut found = Vec::new();
-    json(root, &mut Vec::new(), text, start, &mut found);
+    json(root, raw, &mut Vec::new(), text, &mut found);
     Some(found)
 }
 
-/// The keys below one JSON value; `at` is where it starts in the text.
+/// The members of an object as they stand in the text.
+fn members(raw: &RawValue) -> HashMap<String, &RawValue> {
+    serde_json::from_str(raw.get()).unwrap_or_default()
+}
+
+/// The keys below one JSON value; `raw` is the part of `text` that writes it.
 fn json(
     value: &serde_json::Value,
+    raw: &RawValue,
     path: &mut Vec<String>,
     text: &str,
-    at: usize,
     found: &mut Vec<Leaf>,
 ) {
     use serde_json::Value as Json;
@@ -126,26 +134,24 @@ fn json(
     };
     let shown = match value {
         Json::Object(entries) => {
+            let parts = members(raw);
             for (name, inner) in entries {
-                // A key stands after the start of the object that holds it.
-                let quoted = serde_json::to_string(name).unwrap_or_default();
-                let here = text[at..].find(&quoted).map_or(at, |next| at + next);
-                path.push(name.clone());
-                json(inner, path, text, here, found);
-                path.pop();
+                if let Some(part) = parts.get(name) {
+                    path.push(name.clone());
+                    json(inner, part, path, text, found);
+                    path.pop();
+                }
             }
             return;
         }
         Json::Array(rows) if rows.iter().any(Json::is_object) => {
-            let mut at = at;
-            for (index, row) in rows.iter().enumerate() {
-                let label = ["id", "host"].iter().find_map(|key| row[*key].as_str());
-                if let Some(label) = label {
-                    let quoted = serde_json::to_string(label).unwrap_or_default();
-                    at = text[at..].find(&quoted).map_or(at, |next| at + next);
-                }
+            let parts: Vec<&RawValue> = serde_json::from_str(raw.get()).unwrap_or_default();
+            for (index, (row, part)) in rows.iter().zip(parts).enumerate() {
+                let label = ["id", "host", "target"]
+                    .iter()
+                    .find_map(|key| row[*key].as_str());
                 path.push(label.map_or_else(|| index.to_string(), str::to_owned));
-                json(row, path, text, at, found);
+                json(row, part, path, text, found);
                 path.pop();
             }
             return;
@@ -153,6 +159,8 @@ fn json(
         Json::Array(rows) => rows.iter().map(plain).collect::<Vec<_>>().join(", "),
         value => plain(value),
     };
+    // A part of the text is a slice of it, so its place is the distance between the two.
+    let at = raw.get().as_ptr() as usize - text.as_ptr() as usize;
     found.push(Leaf {
         key: path.clone(),
         value: shown,
