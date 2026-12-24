@@ -1,0 +1,1 @@
+- **KEEPER-INCIDENT-ON-DONE-ITEM-CREATES-REGRESSION-CHILD:** An incident on a done item now creates the open item `<ID>-REGRESSION-<n>`, linked by `corrects` and shown as `regression_of`, or appends to the open one. The done item is not changed.

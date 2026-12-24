@@ -3,6 +3,7 @@
 mod edges;
 
 use super::transaction::{scoped, COMMIT, WRITE};
+use super::{super::keeper_rules::question, observed};
 use super::{
     callback, item, kw_method, refuse, resolve, scope, with_preflight, Bound, MethodDef, Object,
     Prepared, Python, Raw, Result, PRELOCK,
@@ -103,11 +104,14 @@ unsafe extern "C" fn create(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
         else {
             return call.forward();
         };
+        let principal = call.get("principal")?;
+        if !question::check_create(py, &store, &principal, &rows, &observed())? {
+            return Ok(None);
+        }
         let keys = rows.iter().filter_map(create_key).collect::<BTreeSet<_>>();
         if keys.is_empty() {
             return call.forward();
         }
-        let principal = call.get("principal")?;
         for row in rows.iter().filter(|row| create_key(row).is_some()) {
             if store
                 .attr("_may_manage")?
@@ -200,10 +204,18 @@ unsafe extern "C" fn edit(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
         else {
             return call.forward();
         };
+        let principal = call.get("principal")?;
+        if question::covers(&row) && row["state"] == "open" {
+            if !authorize_edit(&call, &store, &key, &row, &principal)?
+                || !question::check_edit(py, &store, &key, &row, &fields, &observed())?
+            {
+                return Ok(None);
+            }
+            return call.forward();
+        }
         if !open_lane(&row) {
             return call.forward();
         }
-        let principal = call.get("principal")?;
         if !authorize_edit(&call, &store, &key, &row, &principal)? {
             return Ok(None);
         }
