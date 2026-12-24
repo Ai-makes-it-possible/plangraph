@@ -2,3 +2,4 @@
 The service reads the change log at most once in 30 seconds and says when it did.
 - After a review: History says as of when older entries are when they are not from this moment, and says when they could not be read, then asks again after 30 seconds.
 When the latest reading of the past fails, the service says so and the page at once says as of when its entries are; a single missing reply no longer leaves "Older entries are still loading" for good.
+The past of the questions is read from a change log of any size: an answer of the Keeper is read entry by entry up to 64 MiB and then on after the last whole entry.
