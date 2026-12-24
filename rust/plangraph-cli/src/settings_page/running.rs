@@ -1,0 +1,243 @@
+//! What the running services report. A file's value is never taken for a running one.
+use chrono::{DateTime, SecondsFormat, Utc};
+use serde_json::Value;
+use std::{
+    cell::RefCell,
+    collections::BTreeMap,
+    fs,
+    io::{Read, Seek, SeekFrom},
+    path::Path,
+    process::{Command, Stdio},
+    time::Duration,
+};
+
+const FEEDER_LOG: &str = ".local/state/plangraph/feeder/events.jsonl";
+/// The log grows without bound; the last ticks stand at its end.
+const TAIL: u64 = 1 << 18;
+const ANSWER_LIMIT: Duration = Duration::from_secs(5);
+
+/// A value with the time the service gave it, or why there is none and when it last answered.
+pub type Report = Result<(String, String), (String, Option<String>)>;
+
+/// What one systemd unit says of itself; `None` where the service manager did not answer.
+type Unit = Option<BTreeMap<String, String>>;
+
+pub struct Services<'a> {
+    env: &'a BTreeMap<String, String>,
+    now: DateTime<Utc>,
+    feeder: Option<Value>,
+    feeder_stale: i64,
+    agents: Option<Value>,
+    units: RefCell<BTreeMap<String, Unit>>,
+}
+
+pub fn stamp(time: DateTime<Utc>) -> String {
+    time.to_rfc3339_opts(SecondsFormat::Secs, true)
+}
+
+fn silent(reason: &str) -> Report {
+    Err((reason.into(), None))
+}
+
+/// A plain value, or a list of them, as the files' values are written.
+fn text(value: &Value) -> Option<String> {
+    match value {
+        Value::Null | Value::Object(_) => None,
+        Value::String(text) => Some(text.clone()),
+        Value::Array(rows) => Some(rows.iter().filter_map(text).collect::<Vec<_>>().join(", ")),
+        other => Some(other.to_string()),
+    }
+}
+
+/// The newest tick row that holds the limits it ran with.
+fn last_tick(home: &Path) -> Option<Value> {
+    let mut file = fs::File::open(home.join(FEEDER_LOG)).ok()?;
+    let length = file.metadata().ok()?.len();
+    file.seek(SeekFrom::Start(length.saturating_sub(TAIL)))
+        .ok()?;
+    let mut tail = Vec::new();
+    file.read_to_end(&mut tail).ok()?;
+    String::from_utf8_lossy(&tail)
+        .lines()
+        .rev()
+        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+        .find(|row| row["limits"].as_object().is_some_and(|l| !l.is_empty()))
+}
+
+impl<'a> Services<'a> {
+    pub fn new(
+        env: &'a BTreeMap<String, String>,
+        agents: Option<&[u8]>,
+        now: DateTime<Utc>,
+        feeder_stale: i64,
+    ) -> Self {
+        let home = env.get("HOME").filter(|home| !home.is_empty());
+        Self {
+            env,
+            now,
+            feeder: home.and_then(|home| last_tick(Path::new(home))),
+            feeder_stale,
+            agents: agents.and_then(|bytes| serde_json::from_slice(bytes).ok()),
+            units: RefCell::default(),
+        }
+    }
+
+    /// The publisher is a running service: it reports the environment it runs with.
+    pub fn env(&self, name: &str, default: Option<&str>) -> Report {
+        let value = self.env.get(name).map(String::as_str).or(default);
+        Ok((value.unwrap_or("not set").into(), stamp(self.now)))
+    }
+
+    /// The field of the feeder's last tick; `host` names the computer it must be of.
+    pub fn feeder(&self, pointer: &str, host: Option<&str>) -> Report {
+        let Some(row) = &self.feeder else {
+            return silent("the feeder has recorded no tick with its limits");
+        };
+        let reported = row["host"].as_str().unwrap_or_default();
+        if host.is_some_and(|host| !host.eq_ignore_ascii_case(reported)) {
+            return silent("the feeder of another computer does not report here");
+        }
+        let at = row["at"]
+            .as_str()
+            .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
+            .map(|at| at.with_timezone(&Utc));
+        let Some(at) = at else {
+            return silent("the feeder's last tick has no time");
+        };
+        if (self.now - at).num_seconds() > self.feeder_stale {
+            let minutes = self.feeder_stale / 60;
+            let reason = format!("the feeder last reported more than {minutes} minutes ago");
+            return Err((reason, Some(stamp(at))));
+        }
+        match row.pointer(pointer).and_then(text) {
+            Some(value) => Ok((value, stamp(at))),
+            None => Err((
+                "the feeder's last tick did not report this value".into(),
+                Some(stamp(at)),
+            )),
+        }
+    }
+
+    /// The agent list's computers, each under its name.
+    pub fn computers(&self) -> Vec<(&str, &Value)> {
+        self.agents
+            .iter()
+            .filter_map(|list| list["hosts"].as_array())
+            .flatten()
+            .filter_map(|host| Some((host["host"].as_str()?, host)))
+            .collect()
+    }
+
+    /// The writer places that the agent list reports for one computer.
+    pub fn places(&self, name: &str) -> Report {
+        let Some((_, host)) = self
+            .computers()
+            .into_iter()
+            .find(|(host, _)| host.eq_ignore_ascii_case(name))
+        else {
+            return silent("the spawner's agent list does not name this computer");
+        };
+        let at = reached(host)?;
+        match text(&host["resources"]["places"]["allowed"]) {
+            Some(places) => Ok((places, at)),
+            None => Err((
+                "the computer did not report its writer places".into(),
+                Some(at),
+            )),
+        }
+    }
+
+    /// A property of a loaded unit; a timer must also be active.
+    pub fn systemd(&self, unit: &str, property: &str) -> Report {
+        let mut units = self.units.borrow_mut();
+        let answer = units
+            .entry(unit.to_owned())
+            .or_insert_with(|| self.show(unit));
+        let Some(answer) = answer else {
+            return silent("the service manager did not answer");
+        };
+        if answer.get("LoadState").map(String::as_str) != Some("loaded") {
+            return silent("this computer has no such unit");
+        }
+        if unit.ends_with(".timer")
+            && answer.get("ActiveState").map(String::as_str) != Some("active")
+        {
+            return silent("the timer is not active");
+        }
+        match answer.get(property) {
+            Some(value) => Ok((value.clone(), stamp(self.now))),
+            None => silent("the service does not report this value"),
+        }
+    }
+
+    fn show(&self, unit: &str) -> Unit {
+        let mut command = Command::new("systemctl");
+        command.args(["--user", "show", unit]);
+        for property in [
+            "LoadState",
+            "ActiveState",
+            "TimersMonotonic",
+            "TimersCalendar",
+            "AccuracyUSec",
+            "TimeoutStartUSec",
+        ] {
+            command.args(["-p", property]);
+        }
+        Some(properties(&self.run(command)?))
+    }
+
+    /// The calendar expression in the form systemd reports it.
+    pub fn calendar(&self, expression: &str) -> Option<String> {
+        let mut command = Command::new("systemd-analyze");
+        command.args(["calendar", expression]);
+        self.run(command)?.lines().find_map(|line| {
+            let form = line.trim().strip_prefix("Normalized form:")?;
+            Some(form.trim().to_owned())
+        })
+    }
+
+    fn run(&self, mut command: Command) -> Option<String> {
+        command.env_clear().envs(self.env).stdin(Stdio::null());
+        let output = pg_worker_core::host_command::capture_task(&mut command, ANSWER_LIMIT).ok()?;
+        output
+            .status
+            .success()
+            .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+    }
+}
+
+/// When the list last heard of a computer, or why it does not reach it.
+pub fn reached(host: &Value) -> Result<String, (String, Option<String>)> {
+    let collected = host["collected_at"].as_str();
+    match collected {
+        Some(at) if host["readable"] == true && host["stale"] != true => Ok(at.into()),
+        _ => Err((
+            "the spawner's agent list does not reach this computer".into(),
+            collected
+                .or(host["last_contact_at"].as_str())
+                .map(str::to_owned),
+        )),
+    }
+}
+
+/// `Name=value` lines; a timer's `{ OnBootUSec=2min ; … }` gives the name inside the braces.
+fn properties(text: &str) -> BTreeMap<String, String> {
+    let mut found = BTreeMap::<String, String>::new();
+    for line in text.lines() {
+        let Some((name, value)) = line.split_once('=') else {
+            continue;
+        };
+        let (name, value) = match value.strip_prefix("{ ") {
+            Some(inner) => match inner.split(" ;").next().and_then(|p| p.split_once('=')) {
+                Some(pair) => pair,
+                None => continue,
+            },
+            None => (name, value),
+        };
+        found
+            .entry(name.into())
+            .and_modify(|all| *all = format!("{all}, {value}"))
+            .or_insert_with(|| value.into());
+    }
+    found
+}

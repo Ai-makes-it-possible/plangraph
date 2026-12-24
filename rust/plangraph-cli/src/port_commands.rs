@@ -11,6 +11,7 @@ pub(super) fn dispatch(args: &[String]) -> Option<i32> {
                 root.as_ref(),
             ));
         }
+        ("settings-export", rest) => return Some(plangraph_cli::settings_page::run(rest)),
         ("overflow-fallback-placement", [head, prefix]) => {
             return Some(overflow_fallback_placement(head, prefix));
         }

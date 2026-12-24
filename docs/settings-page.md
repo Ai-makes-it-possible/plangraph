@@ -1,0 +1,35 @@
+# The page Settings
+
+The page `#/settings` shows which settings are in force. It changes nothing.
+
+## settings.json
+
+Each publication writes `settings.json` beside the page. By hand:
+
+```
+plangraph settings-export --tree DIR --out FILE [--agents FILE]
+```
+
+`DIR` is a checkout, `FILE` the document; `--agents` takes the output of `pg-spawnd agents-view --publish`.
+
+## The list
+
+`configuration/settings-page.toml` names each source file and each key once: the words, the subject and,
+where a running service reports the value, where to read it. A tree without the list publishes no settings.
+A key that the list does not name is shown as hidden. Tests fail when a key of a listed repository file is
+missing from the list, and when a configuration, policy or limits file is neither listed nor excluded.
+
+## In force
+
+A running value comes only from a report of a running service:
+
+| Report | Settings |
+| --- | --- |
+| the feeder's last tick row with `limits`, no older than `feeder_stale_seconds` | writer limits, start gates, the computer's feeder setting |
+| the published agent list | writer places per computer, models writing and reviewing now |
+| `systemctl --user show` | timer spans and service time limits |
+| the publisher's environment | the publication's own settings |
+
+Without one the row says `unknown` with the reason and the time of the service's last answer. The feeder of
+one computer reports only on that computer. A value is `hidden` when the list says so or when it looks like
+a secret, a path or a host address.

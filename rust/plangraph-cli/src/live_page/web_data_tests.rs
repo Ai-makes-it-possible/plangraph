@@ -75,3 +75,26 @@ fn a_publication_waits_for_the_lock_beside_the_site() {
     });
     assert!(cfg.out.join("site/current").exists());
 }
+
+#[test]
+fn the_release_holds_the_settings_of_a_tree_that_lists_them() {
+    let mut site = Fixture::new();
+    // The old page needs no build, so this also runs where no jail starts.
+    site.env.insert("PLANGRAPH_WEB_MAIN".into(), "old".into());
+    assert_eq!(site.publish("one"), 0);
+    assert_eq!(site.served("settings.json"), None);
+    site.write(
+        "private/render-tree/configuration/settings-page.toml",
+        "schema = 1\n[[source]]\nfile = \"agents.json\"\nformat = \"agents\"\nhosts = \"{1}\"\n\
+         projects = \"all\"\nsetting = [{ key = \"*.places\", subject = \"Places\", name = \"Places of {1}\" }]\n",
+    );
+    site.write(AGENTS, r#"{"hosts":[{"host":"quiet-falcon"}]}"#);
+    assert_eq!(site.publish("two"), 0);
+    let served = site.served("settings.json").unwrap();
+    assert!(served.contains("Places of quiet-falcon"), "{served}");
+    // The host names are those of the published list, which the word list masks.
+    site.write("scrub-words", "quiet-falcon\n");
+    assert_eq!(site.publish("three"), 0);
+    let served = site.served("settings.json").unwrap();
+    assert!(!served.contains("quiet-falcon"), "{served}");
+}

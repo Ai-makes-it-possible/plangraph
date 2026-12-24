@@ -62,6 +62,7 @@ pub mod router_batch;
 mod router_ruling;
 pub mod routing_policy;
 pub mod runner;
+pub mod settings_page;
 pub mod setup;
 pub mod site;
 pub mod slices;

@@ -249,6 +249,8 @@ fn data(cfg: &Config, web: &Web, html: &str, files: &mut Files) -> io::Result<Ve
             }
         }
     }
+    let settings = crate::settings_page::published(&cfg.export(), &cfg.out, &web.env, &found);
+    found.push(("settings.json", settings));
     for (name, path) in [
         ("groups.json", web.groups.clone()),
         (
