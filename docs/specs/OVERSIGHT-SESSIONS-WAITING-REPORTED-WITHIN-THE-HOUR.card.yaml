@@ -1,0 +1,51 @@
+{
+ "project": "plangraph",
+ "prerequisites": [
+  {
+   "kind": "held_at_dispatch",
+   "value": false
+  }
+ ],
+ "cards": {
+  "OVERSIGHT-SESSIONS-WAITING-REPORTED-WITHIN-THE-HOUR": {
+   "outcome": "The oversight check sessions.waiting reports an idle project with open unblocked items and an unanswered question older than 60 minutes; missing data reads as unreadable.",
+   "read_set": [
+    "rust/plangraph-cli/src/oversight/checks/run_failures.rs",
+    "rust/plangraph-cli/src/ci_watch/github.rs",
+    "skills/fleet-handoff/SKILL.md",
+    "src/plangraph/keeper/snapshot_filter.py"
+   ],
+   "write_set": [
+    "rust/plangraph-cli/src/oversight/checks/sessions_waiting.rs",
+    "docs-map.d/c48c1a109e908de1732a28d651fefaab8e6ab7820fa03613f3b01188c7b0237a.map",
+    "rust/plangraph-cli/src/oversight/checks/sessions_waiting_tests.rs",
+    "docs-map.d/7b3a97741f8744daa7e72d008950e5755c206f3ef54d109a456031ab9f0a4247.map",
+    "rust/plangraph-cli/src/oversight/checks/sessions.rs",
+    "rust/plangraph-cli/src/oversight/checks/sessions/local.rs",
+    "rust/plangraph-cli/src/oversight/checks/sessions_tests.rs",
+    "rust/plangraph-cli/src/oversight/checks/mod.rs",
+    "rust/plangraph-cli/src/oversight/checks.toml",
+    "rust/plangraph-cli/src/site/config.rs",
+    "examples/site.toml.example",
+    "docs/site-config.md",
+    "skills/plangraph-oversight/SKILL.md",
+    "capabilities.d/OVERSIGHT-SESSIONS-WAITING-REPORTED-WITHIN-THE-HOUR.toml",
+    "changelog.d/OVERSIGHT-SESSIONS-WAITING-REPORTED-WITHIN-THE-HOUR.md"
+   ],
+   "exports": [],
+   "forbid_paths": [
+    "capabilities.toml"
+   ],
+   "smoke_checks": [
+    "git diff --check"
+   ],
+   "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- sessions site:: oversight::",
+   "heldout_check": null,
+   "window_class": "256k",
+   "risk_tags": [
+    "live-step"
+   ],
+   "estimate_tokens": 150000
+  }
+ }
+}

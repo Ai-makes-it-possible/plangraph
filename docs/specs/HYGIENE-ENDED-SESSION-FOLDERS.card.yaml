@@ -1,0 +1,45 @@
+{
+ "project": "plangraph",
+ "prerequisites": [
+  {
+   "kind": "held_at_dispatch",
+   "value": false
+  }
+ ],
+ "cards": {
+  "HYGIENE-ENDED-SESSION-FOLDERS": {
+   "outcome": "The hygiene program clears the work folders of ended sessions.",
+   "read_set": [
+    "rust/worker-core/src/disk_finished_runs.rs",
+    "rust/worker-core/src/disk_runtime_cwds.rs",
+    "rust/pg-session-resume/src/host.rs",
+    "deploy/systemd/pg-disk-hygiene.service"
+   ],
+   "write_set": [
+    "rust/worker-core/src/disk_session_tmp.rs",
+    "docs-map.d/164b51505127909bf844720e5fe1e09ea536f47502d3349d8ccc5236294a34b2.map",
+    "rust/worker-core/src/disk_hygiene.rs",
+    "rust/worker-core/src/bin/pg_disk_hygiene/linux_pass.rs",
+    "rust/worker-core/tests/disk_session_tmp.rs",
+    "docs-map.d/fa18e6d02ecf137b5e9a77b052e29c1d822c66328d42b0cc966a46fb6b23b12a.map",
+    "deploy/systemd/disk-hygiene.env.example",
+    "docs/operations/worker-disks.md",
+    "changelog.d/HYGIENE-ENDED-SESSION-FOLDERS.md"
+   ],
+   "exports": [],
+   "forbid_paths": [
+    "capabilities.toml"
+   ],
+   "smoke_checks": [
+    "git diff --check"
+   ],
+   "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test disk_session_tmp --test disk_hygiene",
+   "heldout_check": null,
+   "window_class": "256k",
+   "risk_tags": [
+    "live-step"
+   ],
+   "estimate_tokens": 120000
+  }
+ }
+}
