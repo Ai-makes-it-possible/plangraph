@@ -1,5 +1,6 @@
 //! Findings for writer intake and capacity left unused despite ready work.
 use super::{Context, Observation};
+use crate::feeder::KnownNames;
 use crate::land::git;
 use crate::oversight::{
     finding::{Severity, Signal},
@@ -31,6 +32,8 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         &["rev-parse", "--verify", "refs/remotes/origin/alpha"],
     )
     .ok();
+    // A registry that cannot be read is counted by the writer balance below.
+    let known = ctx.known_names().unwrap_or_default();
     let mut signals = Vec::new();
     let mut starts = BTreeMap::<String, i64>::new();
     let mut invalid = 0;
@@ -45,7 +48,9 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         };
         if let (Some(host), Some(start)) = (record["host"].as_str(), record["started"].as_f64()) {
             let start = start as i64;
-            let latest = starts.entry(host.to_owned()).or_default();
+            let latest = starts
+                .entry(crate::feeder::host_id(host, &known))
+                .or_default();
             *latest = (*latest).max(start);
         }
         let intake = &record["alpha"];
@@ -153,6 +158,43 @@ fn head_alarm(row: &Value, now: i64) -> Option<Signal> {
     Some(signal)
 }
 
+/// Keep each computer's newest idle row and the start of the continuous span it reports.
+pub(super) fn current_idle_rows(
+    stored: impl IntoIterator<Item = (String, Value)>,
+    known: &KnownNames,
+) -> BTreeMap<String, Value> {
+    let at = |row: &Value| row["at"].as_i64().unwrap_or(i64::MIN);
+    let mut grouped = BTreeMap::<_, Vec<Value>>::new();
+    for (name, row) in stored {
+        let host = crate::feeder::host_id(&name, known);
+        grouped.entry(host).or_default().push(row);
+    }
+    let mut rows = BTreeMap::new();
+    for (host, mut group) in grouped {
+        group.sort_by_key(at);
+        let mut row = group.pop().expect("idle group has at least one row");
+        let gap = if row["loaded_host"].is_string() {
+            600
+        } else {
+            300
+        };
+        let spans = std::iter::once(&row)
+            .chain(group.iter().rev())
+            .map_while(|row| Some((row["since"].as_i64()?, at(row))));
+        if let Some(since) = crate::feeder::notices::continuous_start(spans, gap) {
+            row["since"] = json!(since);
+        }
+        if row["host"].is_string() {
+            row["host"] = json!(host);
+        }
+        if let Some(loaded) = row["loaded_host"].as_str() {
+            row["loaded_host"] = json!(crate::feeder::host_id(loaded, known));
+        }
+        rows.insert(host, row);
+    }
+    rows
+}
+
 /// Use only a fresh capacity sample and raise a finding once idle capacity persists.
 pub(super) fn idle_alarm(row: &Value, now: i64) -> Option<Signal> {
     let age = now.saturating_sub(row["since"].as_i64()?);
@@ -184,3 +226,26 @@ pub(super) fn idle_alarm(row: &Value, now: i64) -> Option<Signal> {
 #[cfg(test)]
 #[path = "alpha_tests.rs"]
 mod tests;
+
+/// An overlapping alias span connects idle samples in time for the alarm.
+#[cfg(test)]
+#[test]
+fn an_idle_range_bridges_two_previously_disjoint_ranges() {
+    let names = ["fixture-a", "fixture-b", "fixture-c"];
+    let known = names
+        .into_iter()
+        .map(|name| (name.into(), "fixture".into()))
+        .collect();
+    let rows = names
+        .into_iter()
+        .zip([(0, 100), (800, 900), (350, 1000)])
+        .map(|(name, (since, at))| {
+            (
+                name.into(),
+                json!({"since":since,"at":at,"ready":true,"free":1,"host":name}),
+            )
+        });
+    let rows = current_idle_rows(rows, &known);
+    assert_eq!(rows["fixture"]["since"], 0);
+    assert!(idle_alarm(&rows["fixture"], 1000).is_some());
+}

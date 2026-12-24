@@ -97,7 +97,7 @@ fn hold_unpermitted(home: &Path, env: &Env, o: &mut Options) -> Option<String> {
 /// Evaluate and publish the result of one feeder invocation.
 fn command(home: &Path, env: &Env, args: &[String], public: bool) -> i32 {
     if args.first().is_some_and(|verb| verb == "placement-report") {
-        return placement_record::report_command(home, &args[1..]);
+        return placement_record::report_command(home, env, &args[1..]);
     }
     if let [verb, path] = args {
         if verb == "windows-ram-sample" {
@@ -149,19 +149,19 @@ fn command(home: &Path, env: &Env, args: &[String], public: bool) -> i32 {
         }
     };
     raise_no_progress(&mut row);
+    // Registry lookup is best-effort here so it cannot replace the tick's original error.
+    let mut names = Policy::default();
+    let local = sources::registry_policy(home, &mut names).ok().flatten();
     if row["placement"].is_null() {
-        row["placement"] = placement_record::read(home, env, (o.clock)(), None, &Policy::default());
+        row["placement"] = placement_record::read(home, env, (o.clock)(), None, &names);
     }
     if row["host"]
         .as_str()
         .is_none_or(|host| host.trim().is_empty())
     {
-        // Registry lookup is best-effort here so it cannot replace the tick's original error.
-        let mut policy = Policy::default();
-        let local = sources::registry_policy(home, &mut policy).ok().flatten();
         let host = sources::host_override(env)
             .or(local.as_deref())
-            .map_or_else(|| "unknown".into(), |host| canonical_host(host, &policy));
+            .map_or_else(|| "unknown".into(), |host| canonical_host(host, &names));
         row["host"] = json!(host);
     }
     row["at"] = json!(chrono::Utc::now().to_rfc3339());
@@ -173,7 +173,9 @@ fn command(home: &Path, env: &Env, args: &[String], public: bool) -> i32 {
     if o.dry && held_on_error {
         row["kill_switch_ignored"] = json!(true);
     }
-    if let Err(error) = notices::observe(&state, &mut row, (o.clock)(), !o.dry || o.record_shadow) {
+    let persist = !o.dry || o.record_shadow;
+    let known = &names.host_aliases;
+    if let Err(error) = notices::observe(&state, known, &mut row, (o.clock)(), persist) {
         row["notice_state_error"] = json!(error.to_string());
         eprintln!("cannot read or record feeder notice state: {error}");
     }

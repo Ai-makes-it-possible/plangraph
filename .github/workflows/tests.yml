@@ -239,12 +239,13 @@ jobs:
           PR_ACTION: ${{ github.event.action }}
           # The current Rust cache keys; the restore and save steps of the Rust jobs alias these lines.
           # Whoever changes the path list of a cache changes its key: the push skip checks keys only.
-          CACHE_KEY_RUST_DEV: &cache-key-rust-dev rust-dev-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
+          CACHE_KEY_RUST_DEV: &cache-key-rust-dev rust-deps-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
           CACHE_KEY_RUST_WORKER_DEV: &cache-key-rust-worker-dev rust-worker-dev-${{ runner.os }}-${{ hashFiles('rust/worker/Cargo.lock', 'rust/worker/Cargo.toml', 'rust/worker-core/Cargo.toml', 'rust/pg-spawnd/Cargo.toml', 'rust/Cargo.lock', 'rust/Cargo.toml') }}
           CACHE_KEY_RUST: &cache-key-rust rust-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
           CACHE_KEY_RUST_LINT: &cache-key-rust-lint rust-lint-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
           CACHE_KEY_RUST_CROSS: &cache-key-rust-cross rust-cross-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
         run: |
+          trap 'echo "Select test suites ran ${SECONDS}s" >&2' EXIT
           # A historical Python gate still needs the legacy Windows legs.
           if [ -z "${CI_BASE_POLICY:-}" ] && [ "${{ github.event_name }}" != workflow_dispatch ] &&
             [ -n "$BASE_SHA" ] && [[ ! "$BASE_SHA" =~ ^0+$ ]]; then
@@ -268,6 +269,7 @@ jobs:
             python3 -I .git/workflow_archive_reuse.py "$BASE_SHA"; then
             printf '%s\n' "$proof" >> "$GITHUB_OUTPUT"
             printf 'base=%s\ntree-guard-mode=reused\n' "$BASE_SHA" >> "$GITHUB_OUTPUT"
+            echo "suite selection: a verified dispatch covers this tree" >&2
             exit 0
           fi
           extra=()
@@ -300,7 +302,14 @@ jobs:
           args=(--event "${{ github.event_name }}"
             --base-ref "$PR_BASE_REF" --head-ref "$PR_HEAD_REF" --labels "$PR_LABELS"
             --base "$BASE_SHA" --head "$HEAD_SHA" "${extra[@]}")
-          env -u GH_TOKEN cargo run --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- ci select "${args[@]}"
+          # The base program selects without a build; it runs this command too only for a changed selector.
+          route=()
+          if [ -n "${CI_BASE_POLICY:-}" ] && git cat-file -e "$BASE_SHA:rust/plangraph-cli/src/ci_select/by_base.rs" 2>/dev/null; then
+            route=("$CI_BASE_POLICY" ci select-by-base)
+          else
+            echo "suite selection: the pull request's program, as before (no base program that can select)" >&2
+          fi
+          env -u GH_TOKEN "${route[@]}" cargo run --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- ci select "${args[@]}"
       # Resolve the source once so every shard uses the same weights even if another train lands mid-run.
       - name: Select timings from the latest green full run landed on main
         id: durations
@@ -329,7 +338,7 @@ jobs:
             for suite in general postgres; do
               files=("$source"/pytest-durations-"$suite"-"$attempt"-*-of-*/pytest-durations.json)
               count=${#files[@]}
-              if [ "$count" -lt 3 ] || [ "$count" -gt 4 ]; then continue 2; fi
+              if [ "$count" -lt 3 ] || [ "$count" -gt 6 ]; then continue 2; fi
               for ((shard=0; shard<count; shard++)); do
                 [ -s "$source/pytest-durations-$suite-$attempt-$shard-of-$count/pytest-durations.json" ] || continue 3
               done
@@ -476,7 +485,7 @@ jobs:
             ~/.cargo/git
             rust/target
           key: *cache-key-rust-dev
-          restore-keys: rust-dev-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+          restore-keys: rust-deps-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
       - name: Require MIGRATION on a keeper schema rise
         if: ${{ github.event_name == 'pull_request' && needs.select.outputs.full == 'true' }}
         env:
@@ -763,6 +772,7 @@ jobs:
         uses: ./.github/actions/fleet-helper
         with:
           shared: ${{ needs.select.outputs.full == 'true' }}
+          saves-cache: ${{ matrix.shard == 0 && github.event_name == 'push' }}
       - name: Build the language policy before pytest workers start
         timeout-minutes: 9
         shell: bash
@@ -813,6 +823,8 @@ jobs:
           PYTEST_SHARD_DURATIONS_OUT: ${{ runner.temp }}/pytest-durations.json
           SHARD_DURATIONS_INPUT: ${{ github.workspace }}/deploy/ci-watch/pytest-durations-general.json
           DURATIONS_ARTIFACT: ${{ needs.select.outputs.pytest-durations }}
+          # Skipped tests are listed by location and reason (D-7598); fE keeps pytest's failure lines.
+          PYTEST_ADDOPTS: -rfEs
         uses: ./.github/actions/bounded-step
         with:
           seconds: 1485
@@ -845,7 +857,7 @@ jobs:
               python tools/affected_tests.py --base "$BASE_SHA" "${local_flags[@]}" --within "${general_files[@]}" --run -n auto --maxfail 10
             else
               printf -v ignores ' --ignore=%s' "${keeper_files[@]}"
-              export PYTEST_ADDOPTS="--ignore=tests/contract$ignores$deselect"
+              export PYTEST_ADDOPTS="${PYTEST_ADDOPTS:-} --ignore=tests/contract$ignores"
               python tools/affected_tests.py --base "$BASE_SHA" --full --run -n auto --maxfail 10 --require-tests
             fi
       # The affected plan leaves documentation pages out, and a narrowed queue run is the last one before main.
@@ -1256,6 +1268,7 @@ jobs:
         uses: ./.github/actions/fleet-helper
         with:
           shared: ${{ needs.select.outputs.full == 'true' }}
+          saves-cache: ${{ matrix.shard == 0 && github.event_name == 'push' }}
       - uses: ./.github/actions/cache-save
         timeout-minutes: 3
         if: ${{ matrix.shard == 0 && github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.fleet.outputs.cache-hit != 'true' }}
@@ -1378,7 +1391,9 @@ jobs:
           # The dev profile lives in rust/Cargo.toml: a profile change must not reuse a target directory built with the old one.
           # A changed lock file restores the newest cache of the same toolchain: only changed dependencies rebuild.
           key: *cache-key-rust-dev
-          restore-keys: rust-dev-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+          # A push to main saves its target directory, so it starts without an older one: a cache built on a
+          # restored one keeps both sets of artifacts and doubles with each changed lock file.
+          restore-keys: ${{ github.event_name != 'push' && format('rust-deps-{0}-{1}-', runner.os, hashFiles('rust-toolchain.toml')) || '' }}
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
       - &rust-pytest
@@ -1499,6 +1514,7 @@ jobs:
             rust/target
           key: *cache-key-rust-dev
           prune: ${{ github.workspace }}/rust/target/debug/incremental
+          clean-workspace: ${{ github.workspace }}/rust/Cargo.toml
 
   # fmt and clippy of the Linux workspace: a job of its own, so the test archive does not wait for them.
   rust-lint:
@@ -1532,7 +1548,7 @@ jobs:
           # The dev profile lives in rust/Cargo.toml: a profile change must not reuse a target directory built with the old one.
           # A changed lock file restores the newest cache of the same toolchain: only changed dependencies rebuild.
           key: *cache-key-rust-lint
-          restore-keys: rust-lint-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+          restore-keys: ${{ github.event_name != 'push' && format('rust-lint-{0}-{1}-', runner.os, hashFiles('rust-toolchain.toml')) || '' }}
       - name: cargo fmt --check
         run: cargo fmt --check
       # RUST_PACKAGES names the changed crates and their dependents; empty runs the whole workspace.
@@ -1582,7 +1598,7 @@ jobs:
           # The dev profile lives in rust/Cargo.toml: a profile change must not reuse a target directory built with the old one.
           # A changed lock file restores the newest cache of the same toolchain: only changed dependencies rebuild.
           key: *cache-key-rust-cross
-          restore-keys: rust-cross-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+          restore-keys: ${{ github.event_name != 'push' && format('rust-cross-{0}-{1}-', runner.os, hashFiles('rust-toolchain.toml')) || '' }}
       - name: cargo check (windows-gnu)
         if: needs.select.outputs.rust-packages == '' || contains(format(' {0} ', needs.select.outputs.rust-packages), ' pg-spawnd ') || contains(format(' {0} ', needs.select.outputs.rust-packages), ' pg-worker-core ')
         run: cargo check --target x86_64-pc-windows-gnu -p pg-worker-core -p pg-spawnd --all-targets
@@ -1740,7 +1756,7 @@ jobs:
             rust/target
           # The dev profile lives in rust/Cargo.toml: a profile change must not reuse a target directory built with the old one.
           key: rust-dev-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
-          restore-keys: rust-dev-${{ runner.os }}-
+          restore-keys: ${{ github.event_name != 'push' && format('rust-dev-{0}-', runner.os) || '' }}
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
       - name: Install pinned Python dependencies for Windows Rust tests
@@ -1811,7 +1827,7 @@ jobs:
             rust/target
           # The dev profile lives in rust/Cargo.toml: a profile change must not reuse a target directory built with the old one.
           key: rust-dev-${{ runner.os }}-core-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
-          restore-keys: rust-dev-${{ runner.os }}-core-
+          restore-keys: ${{ github.event_name != 'push' && format('rust-dev-{0}-core-', runner.os) || '' }}
       - name: Build the disk test projection helper
         if: needs.select.outputs.rust-packages == '' || contains(format(' {0} ', needs.select.outputs.rust-packages), ' pg-worker-core ')
         run: *windows-disk-test-helper
@@ -1892,7 +1908,7 @@ jobs:
             ~/.cargo/git
             rust/worker/target
           key: *cache-key-rust-worker-dev
-          restore-keys: rust-worker-dev-${{ runner.os }}-
+          restore-keys: ${{ (matrix.partition != 1 || github.event_name != 'push') && format('rust-worker-dev-{0}-', runner.os) || '' }}
       - uses: ./.github/actions/setup-temporal
       - name: cargo fmt --check
         if: matrix.partition == 1
@@ -1965,7 +1981,7 @@ jobs:
             ~/.cargo/git
             rust/worker/target
           key: rust-worker-guard-${{ runner.os }}-${{ hashFiles('rust/worker/Cargo.lock', 'rust/worker/Cargo.toml', 'rust/worker-core/Cargo.toml', 'rust/pg-spawnd/Cargo.toml', 'rust/Cargo.lock', 'rust/Cargo.toml') }}
-          restore-keys: rust-worker-guard-${{ runner.os }}-
+          restore-keys: ${{ github.event_name != 'push' && format('rust-worker-guard-{0}-', runner.os) || '' }}
       - name: cargo test (admission policy guard)
         env:
           PG_JAIL: "off"
@@ -2087,7 +2103,7 @@ jobs:
             ~/.cargo/git
             rust/target
           key: *cache-key-rust-dev
-          restore-keys: rust-dev-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+          restore-keys: rust-deps-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
       - name: Build the jail command
         timeout-minutes: 20
         run: cargo build --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph

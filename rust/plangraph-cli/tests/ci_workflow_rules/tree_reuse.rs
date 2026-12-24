@@ -60,6 +60,9 @@ fn gate_command(
         needs[job] = json!({"result": "success"});
     }
     needs["rust-test"] = json!({"result": archive});
+    if outputs["pytest-postgres"] == "true" {
+        needs["postgres-fixtures"] = json!({"result": "success"});
+    }
     let run = gate["run"].as_str().unwrap();
     let run = if event == "schedule" {
         format!(

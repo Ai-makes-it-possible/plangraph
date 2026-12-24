@@ -196,6 +196,7 @@ fn each_unit_is_required_only_on_the_hosts_that_hold_its_role() {
         "pg-snapshot-pull.service",
     ];
     expected.extend(pairs(BUILD, &everywhere));
+    expected.extend(pairs(BUILD, &["pg-feeder.service"]));
     expected.extend(pairs(WSL, &everywhere));
     expected.extend(pairs(WSL, &["pg-wsl-cache-guard.service"]));
     expected.sort();
@@ -213,25 +214,19 @@ fn healthy_covering_receipts_leave_no_pair_of_the_waited_units() {
 #[test]
 fn a_failed_unit_holds_beside_a_deploy_row_and_every_other_fact_is_named() {
     let fixture = Fixture::new();
-    let feeder = "fixture-keeper:pg-feeder.service";
-    let mut request = fixture.request(&["pg-feeder.service"]);
+    let unit = "fixture-keeper:pg-merge-close.service";
+    let mut request = fixture.request(&["pg-merge-close.service"]);
     request["coverage"] = receipts(facts("proven"));
     request["coverage"][KEEPER][0] = json!([]);
-    assert_eq!(fixture.missing(&request), [feeder]);
-    prove(&mut request, &[(KEEPER, "pg-feeder.service")]);
+    assert_eq!(fixture.missing(&request), [unit]);
+    prove(&mut request, &[(KEEPER, "pg-merge-close.service")]);
     assert_eq!(fixture.missing(&request), Vec::<String>::new());
     // Failed outweighs the row, also beside a definition that differs.
     request["coverage"] = receipts(json!({"failed": true, "current": false, "run": "proven"}));
-    assert_eq!(
-        fixture.missing(&request),
-        [format!("{feeder} (unit failed)")]
-    );
+    assert_eq!(fixture.missing(&request), [format!("{unit} (unit failed)")]);
     // An earlier release wrote only its one word; its failure still holds.
     request["coverage"] = receipts(json!({"state": "failed", "on": false}));
-    assert_eq!(
-        fixture.missing(&request),
-        [format!("{feeder} (unit failed)")]
-    );
+    assert_eq!(fixture.missing(&request), [format!("{unit} (unit failed)")]);
     prove(&mut request, &[]);
     for (health, note) in [
         (
@@ -246,7 +241,7 @@ fn a_failed_unit_holds_beside_a_deploy_row_and_every_other_fact_is_named() {
         (facts("pending"), "no successful run since install"),
     ] {
         request["coverage"] = receipts(health);
-        assert_eq!(fixture.missing(&request), [format!("{feeder} ({note})")]);
+        assert_eq!(fixture.missing(&request), [format!("{unit} ({note})")]);
     }
 }
 
@@ -357,11 +352,11 @@ fn a_host_with_unreadable_roles_keeps_its_pairs_and_is_named_so() {
 #[test]
 fn naming_only_hosts_without_the_role_does_not_clear_a_deployed_unit() {
     let fixture = Fixture::new();
-    let mut request = fixture.request(&["pg-feeder.service"]);
+    let mut request = fixture.request(&["pg-merge-close.service"]);
     request["named"] = json!([BUILD]);
     assert_eq!(
         fixture.missing(&request),
-        pairs(KEEPER, &["pg-feeder.service"])
+        pairs(KEEPER, &["pg-merge-close.service"])
     );
     fixture.registry(&[host(BUILD, Some("worker"))]);
     assert_eq!(fixture.missing(&request), ["(hosts unnamed)"]);

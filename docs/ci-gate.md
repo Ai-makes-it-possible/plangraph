@@ -23,7 +23,9 @@ worker-core. The command runs the test-source guard, language and retirement
 policy, and Class-Search validation for the supplied range.
 
 The `select` job normally uses `plangraph ci select` to map changed paths to
-`pytest`, `pytest-postgres`, `rust`, `rust-worker`, `rust-spike`, `browser` and `ui`.
+`pytest`, `pytest-postgres`, `rust`, `rust-worker`, `rust-spike`, `browser` and `ui`. The base
+commit's program does this without a build; the pull request's program joins when the change
+touches the selector itself (docs/ci-base-policy.md, "Who selects the suites").
 The normal affected tier also runs `scrub`, `file-size`, `new-code-lang` and
 `changelog-docs`. The hosted workflow runs Windows legs only for historical
 bases whose Python gate requires them. Unknown paths and shared CI inputs
@@ -53,8 +55,10 @@ The run summary lists suite jobs left outside the pull request selection.
 
 The jobs `pytest` and `pytest-postgres` also wait for the job `helper`. A selected
 one runs in a run that is not cancelled when `select` succeeded and the helper
-succeeded or was skipped. The Rust tests that need PostgreSQL run in the job `postgres-fixtures` beside the shards, and ci-gate
-requires that job whenever `pytest-postgres` is selected. After a failed helper both are skipped and
+succeeded or was skipped. The Keeper and Spawner tests of the Rust crates run on
+PostgreSQL in the job `postgres-fixtures` beside the shards, and ci-gate requires
+that job whenever `pytest-postgres` is selected. The `pg-telemetry` parity test
+runs in the first PostgreSQL shard. After a failed helper both are skipped and
 `ci-gate` is red, because a full run needs the helper and every selected suite.
 
 ### Interface checks
@@ -160,6 +164,8 @@ that `origin/main` already holds has nothing to gate. Each Cargo command has 90
 minutes for waiting in the build queue and running together, and each other
 command 2 minutes. A failure names the gate, and the output above it names the
 rule, path and line. `--worktree DIR` before `--base` names another checkout.
+
+The general Python job runs pytest with `-rfEs`, so its log names each skipped test's location and reason.
 
 ### Docs-only workflow selection
 
@@ -376,7 +382,8 @@ use the ordinary caller deadline, including after the verb.
 workspace that can supply it. `plangraph ci data preflight-policy` and
 `plangraph ci data preflight-train`
 check the disk floor and cache cap, then stage build products under the target
-lease. `plangraph ci data preflight-stage` supplies a scratch path for the
+lease. Standalone preflight defaults to 5 GiB and 10 percent free on an unprofiled
+build drive. `plangraph ci data preflight-stage` supplies a scratch path for the
 caller's existing cleanup list. The native build creates that directory only
 when it has an executable to stage. `plangraph ci preflight-policy-check` uses
 the same source-keyed build and cleans up its own staged executable after
@@ -387,6 +394,11 @@ options. A compiler child with an inherited target pin still checks the host's
 disk-pressure hold before using that pin. Managed compilers use the checkout's
 Rust toolchain pin when the caller has no override. Ordinary Windows checks run
 in a job that terminates the tree when its supervisor exits.
+
+The writer publication policy build uses the same unprofiled build-drive floor
+as native writer start and resume. An explicit percentage or generated profile
+still governs the build mount.
+
 Private records are written atomically through the worker-core record helper. A
 caller that manages its own state directory, such as the spawner daemon's RSS
 publisher, uses `atomic_write_private_in_existing_dir`. It gets a write error

@@ -13,9 +13,13 @@ fn host(id: &str, now: i64, load: f64, memory: u64) -> Value {
 }
 
 /// The actual feed command allows the local winner, refuses other winners, and reports coverage.
+#[cfg(target_os = "linux")]
 #[test]
 fn feed_command_applies_shared_ranking_and_records_placement() {
     let feeder = Feeder::new("fixture-local");
+    // A writer host lists a build drive; without one every start on it is refused.
+    let build = feeder.at("build-mount");
+    fs::create_dir_all(build.join("plangraph/cargo-target")).unwrap();
     let policy_path = feeder.at("policy.toml");
     let mut policy = fs::read_to_string(&policy_path).unwrap();
     policy.push_str("\n[host_aliases]\nFiXtUrE-Alias = \"fixture-local\"\n");
@@ -54,6 +58,7 @@ fn feed_command_applies_shared_ranking_and_records_placement() {
         let output = feeder
             .feed_command()
             .env("PLANGRAPH_HOST_NAME", "FIXTURE-ALIAS.")
+            .env("PG_TEST_BUILD_MOUNT", &build)
             .args(&args)
             .output()
             .unwrap();
@@ -129,7 +134,11 @@ fn feed_command_applies_shared_ranking_and_records_placement() {
         .unwrap()
         .contains("need"));
 
-    let live_attempt = feeder.mechanical_command(FIXED_FACTS).output().unwrap();
+    let live_attempt = feeder
+        .mechanical_command(FIXED_FACTS)
+        .env("PG_TEST_BUILD_MOUNT", &build)
+        .output()
+        .unwrap();
     let admitted = tick_row(&live_attempt);
     assert_eq!(admitted["decision"], "refused", "{admitted}");
     assert!(admitted["refusals"]

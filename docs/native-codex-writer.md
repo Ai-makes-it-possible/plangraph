@@ -470,7 +470,7 @@ format check and the pre-review lint calls, and dropping the entry is refused. T
 [writer hooks](operations/spawner-writer-launch.md#writer-clone-hooks).
 Publication tests use a scratch target and disk-pressure state so a hold on
 the host does not affect the fixture build.
-The writer keeps a private target on the work drive across turns and resumes.
+The writer keeps a private target on the work drive across turns and resumes. The run record keeps `first_check_ended` once a check of the writer has passed or failed; from then on the writer no longer counts as one whose build still needs room on its drive, also when a later check runs again.
 Its Cargo commands use incremental compilation according to the host's Rust
 build settings. The pinned sccache 0.21.0 runs incremental compilations locally
 and can serve non-incremental compilations from the host cache. The policy

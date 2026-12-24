@@ -278,6 +278,8 @@ read repository files resolve their checkout from the runner's
 `CARGO_MANIFEST_DIR`. Plain Cargo test runs can use the paths provided at
 compilation.
 
+The fast-check wrapper prints a line of its own once the check program has started. Only a run with that line
+counts as a check that ran; a refusal before it, such as a held cache lease, leaves the writer unbuilt.
 Fleet fast-check dispatch applies the registry's `env.PATH` to capacity probes
 and check commands on remote WSL hosts. The WSL launcher accepts a
 colon-separated list of absolute guest directories.
@@ -524,19 +526,22 @@ inconclusive. The separate stdout and stderr files retain the diagnostics.
 Keeper journal tests use `plangraph ci check-pg-fixture` to detect an absent
 `PG_DSN` before opening the journal. The landing-mode fixture passes the
 checkout-built train CLI to both the test harness and that check.
-The Rust PostgreSQL archive exercises
+The two test steps of the CI job `postgres-fixtures` exercise
 cache integrity, anchoring, CLI administration, and the other migrated keeper
 contracts against disposable schemas. The keeper placement fixture runs in the
-keeper shard. The outbox tests run on PostgreSQL.
+keeper step. The outbox tests run on PostgreSQL.
 
 Rust integration tests hold the disposable cluster open until the fixture
 command exits. When `PLANGRAPH_TEST_PG_DSN` names an authorized database,
 missing Python dependencies are errors. Without that setting, tests can skip
 when the local PostgreSQL tools or `psycopg` are unavailable.
 Without nginx the plan page test of `live_page` prints a `SKIP nginx` line; on a GitHub-hosted runner it fails.
-The PostgreSQL shards select Keeper and Spawner integration tests from the
-archive and require the service DSN. The Spawner shard also selects the
-review-checkout lifecycle case and the worker-core work-copy regressions by
+A rule test over `tests.yml` keeps every job that saves a Rust cache from restoring an older one on a push to
+`main` ([size of the build caches](ci-base-policy.md#size-of-the-build-caches)).
+
+The `postgres-fixtures` job builds the Keeper and Spawner integration tests and
+runs them in its Keeper and Spawner steps, which require the service DSN. The
+Spawner step also selects the review-checkout lifecycle case and the worker-core work-copy regressions by
 name. The latter cover lock waits, record lifecycle, and cleanup of an unborn
 checkout using the service DSN exported as `PLANGRAPH_TEST_WORK_COPY_DSN`.
 The shared Python fixture uses

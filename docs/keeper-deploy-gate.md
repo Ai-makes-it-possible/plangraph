@@ -25,7 +25,8 @@ can mean also owes the release roster.
   need no pair. The last applies only when the scanned repository is the item's
   own. A binary the manifest does not name keeps its pairs.
 - A host without a role of the entry needs no pair. If none of the selected hosts
-  holds the role, every registry host that holds it is required.
+  holds the role, every registry host that holds it is required. `pg-feeder` names
+  the roles `keeper` and `worker`, so each host with one of them owes its pair.
 - A host whose roles cannot be read keeps its pairs, marked `roles unreadable`.
 
 A repository without a readable manifest, or with nothing at its configured path,
