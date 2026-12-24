@@ -36,8 +36,19 @@ pub(super) fn replaced(
     let installed = fs::metadata(binary_dir(home).join(&name))
         .map_err(|error| format!("cannot read the installed {name}: {error}"))?;
     let why = format!("runs another {name} than the installed one");
-    let replaced = (running.dev(), running.ino()) != (installed.dev(), installed.ino());
+    let replaced = !same_file(&running, &installed);
     Ok(replaced.then_some((name, why)))
+}
+
+/// Whether two readings are of one file.
+fn same_file(one: &fs::Metadata, other: &fs::Metadata) -> bool {
+    (one.dev(), one.ino()) == (other.dev(), other.ino())
+}
+
+/// Whether process `pid` executes the very file at `file`. An unread process or file does not.
+pub(super) fn executes(pid: u32, file: &Path) -> bool {
+    let running = fs::metadata(format!("/proc/{pid}/exe"));
+    matches!((running, fs::metadata(file)), (Ok(one), Ok(other)) if same_file(&one, &other))
 }
 
 pub(super) fn file_name(path: &Path) -> String {

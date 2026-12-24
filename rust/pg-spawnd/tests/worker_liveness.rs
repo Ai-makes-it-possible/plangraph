@@ -296,3 +296,25 @@ fn an_outbox_entry_that_is_no_file_is_set_aside_once() {
     let tried = fs::read_to_string(watch.root.path().join("delivered")).unwrap();
     assert_eq!(tried.lines().collect::<Vec<_>>(), [&alert, &alert]);
 }
+
+/// A folder set aside earlier under an alert's name does not keep a refused alert in the outbox.
+#[test]
+fn a_refused_alert_takes_a_free_name_beside_an_earlier_entry() {
+    let watch = Watch::new(&[]);
+    pg_worker_core::executable_test_support::write_private_executable(
+        watch.root.path().join("bin/plangraph"),
+        "#!/bin/sh\nexit 3\n",
+    );
+    let state = watch.root.path().join("state/watchdog");
+    let (outbox, rejected) = (state.join("outbox"), state.join("rejected"));
+    let alert = "00000000000000000001-worker-host-a-1.json";
+    fs::create_dir_all(rejected.join(alert).join("earlier")).unwrap();
+    fs::write(outbox.join(alert), "{}").unwrap();
+
+    let (status, said) = watch.report(&["--deliver"]);
+    assert!(!status.success());
+    assert!(!said.contains("cannot quarantine"), "{said}");
+    assert!(outbox.join(alert).symlink_metadata().is_err(), "{said}");
+    let moved = rejected.join(format!("{alert}.1"));
+    assert_eq!(fs::read_to_string(moved).unwrap(), "{}");
+}

@@ -48,18 +48,36 @@ fn wants_link(dir: &Path) -> PathBuf {
     dir.join("default.target.wants").join(SPAWND)
 }
 
-/// Whether the installed unit under `dir` has an enablement link, persistent or until reboot
-/// (`enable --runtime`).
-fn linked(dir: &Path) -> bool {
-    let runtime = std::env::var_os("XDG_RUNTIME_DIR")
-        .filter(|value| !value.is_empty())
-        .map(|value| PathBuf::from(value).join("systemd/user"));
-    wants_link(dir).is_symlink() || runtime.is_some_and(|dir| wants_link(&dir).is_symlink())
+/// The user manager's runtime folder: the run's own, else the one the manager names, else the
+/// user's default. A run that reaches the manager by its bus address alone has none of its own.
+fn runtime_dir(own: Option<String>, manager: impl FnOnce() -> Option<String>, uid: u32) -> PathBuf {
+    let named = |value: &String| !value.is_empty();
+    own.filter(named)
+        .or_else(|| manager().filter(named))
+        .map_or_else(|| PathBuf::from(format!("/run/user/{uid}")), PathBuf::from)
+}
+
+/// Whether the installed unit is enabled until reboot (`enable --runtime`).
+fn linked_until_reboot(sys: &dyn Sys) -> bool {
+    let manager = || {
+        let (ok, shown) = query(sys, &["show-environment"]).ok()?;
+        let mut lines = shown.lines().filter(|_| ok);
+        let value = lines.find_map(|line| line.strip_prefix("XDG_RUNTIME_DIR="))?;
+        Some(value.to_owned())
+    };
+    let own = std::env::var("XDG_RUNTIME_DIR").ok();
+    // SAFETY: geteuid does not reference caller memory.
+    let dir = runtime_dir(own, manager, unsafe { libc::geteuid() });
+    wants_link(&dir.join("systemd/user")).is_symlink()
 }
 
 /// Whether the installed unit is enabled while its name still means the transient one.
-pub(in crate::host_sync::release) fn enabled_beside_transient(home: &Path, unit: &str) -> bool {
-    unit == SPAWND && linked(&unit_dir(home))
+pub(in crate::host_sync::release) fn enabled_beside_transient(
+    sys: &dyn Sys,
+    home: &Path,
+    unit: &str,
+) -> bool {
+    unit == SPAWND && (wants_link(&unit_dir(home)).is_symlink() || linked_until_reboot(sys))
 }
 
 /// `enable` takes the file's path, because the name still means the transient unit.
@@ -68,7 +86,8 @@ pub(in crate::host_sync::release) fn enable_beside_transient(
     dir: &Path,
     snapshot: Option<&mut Snapshot>,
 ) -> io::Result<()> {
-    if linked(dir) || !transient(sys)? {
+    // The manager is asked for its folder only where a transient unit hides the installed one.
+    if wants_link(dir).is_symlink() || !transient(sys)? || linked_until_reboot(sys) {
         return Ok(());
     }
     if let Some(snapshot) = snapshot {
@@ -226,7 +245,8 @@ fn revived(home: &Path, dir: &Path, why: String) -> String {
 /// The record goes once the installed daemon has answered ready. One that answers otherwise stays
 /// in place, with the record; without an answer the previous daemon runs again.
 fn judge(home: &Path, dir: &Path, manifest: &Manifest, limit: &mut Limit) -> Result<(), String> {
-    match settle(SPAWND, Some("pg-spawnd"), home, manifest, limit) {
+    // The installed unit was just started: it has to run the installed program.
+    match settle(SPAWND, Some("pg-spawnd"), home, manifest, true, limit) {
         Settled::Live(_) => forget_way_back(home),
         Settled::Unready(_) => Ok(()),
         Settled::Absent(why) => Err(revived(home, dir, why)),
@@ -308,7 +328,7 @@ pub(super) fn resume(home: &Path, dir: &Path, manifest: &Manifest) -> Result<(),
                 revive(home, dir)
             } else if started || ended {
                 // It stays only if it answers ready.
-                match settle(SPAWND, Some("pg-spawnd"), home, manifest, &mut limit) {
+                match settle(SPAWND, Some("pg-spawnd"), home, manifest, true, &mut limit) {
                     Settled::Live(_) => forget_way_back(home),
                     Settled::Unready(why) | Settled::Absent(why) => Err(revived(home, dir, why)),
                 }
@@ -321,4 +341,16 @@ pub(super) fn resume(home: &Path, dir: &Path, manifest: &Manifest) -> Result<(),
         // Unknown or still queued when the limit ended, or the previous daemon is down.
         _ => revive(home, dir),
     }
+}
+
+/// The folder comes from the first that names one.
+#[test]
+fn the_runtime_folder_is_the_runs_own_the_managers_or_the_users_default() {
+    let found = |own: Option<&str>, manager: Option<&str>| {
+        runtime_dir(own.map(Into::into), || manager.map(Into::into), 7)
+    };
+    assert_eq!(found(Some("/own"), Some("/manager")), Path::new("/own"));
+    assert_eq!(found(None, Some("/manager")), Path::new("/manager"));
+    assert_eq!(found(Some(""), None), Path::new("/run/user/7"));
+    assert_eq!(found(None, Some("")), Path::new("/run/user/7"));
 }

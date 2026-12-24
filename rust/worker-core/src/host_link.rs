@@ -11,6 +11,9 @@ use std::{
 };
 mod omnigraph;
 pub use omnigraph::enqueue_omnigraph_contract_mismatch;
+mod worker_alerts;
+pub(crate) use worker_alerts::enqueue_worker_alert;
+pub use worker_alerts::{lock_worker_alerts, worker_alert_filename};
 /// File delivery reports this exit code for a permanent Keeper payload refusal.
 pub const WORKER_ALERT_REFUSED_EXIT: i32 = 3;
 pub const DISK_HYGIENE_ZERO_PROGRESS: &str = "disk-hygiene-zero-progress";
@@ -126,36 +129,6 @@ pub(crate) fn enqueue_disk_hygiene_to(
     event["down_since"] = json!(since);
     event["event_id"] = json!(id);
     write_outbox(root, &filename, &event)
-}
-
-pub(crate) fn enqueue_worker_alert(root: &Path, event: &Value) -> io::Result<()> {
-    let host = event["host"]
-        .as_str()
-        .filter(|host| crate::fleet_series::valid_host(host))
-        .ok_or_else(|| io::Error::other("invalid worker alert host"))?;
-    let now = event["observed_at"]
-        .as_u64()
-        .ok_or_else(|| io::Error::other("invalid worker alert time"))?;
-    let sequence = event["sequence"]
-        .as_u64()
-        .ok_or_else(|| io::Error::other("invalid worker alert sequence"))?;
-    let id = format!("{:x}", Sha256::digest(serde_json::to_vec(event)?));
-    let mut event = event.clone();
-    event["event_id"] = json!(id);
-    write_outbox(
-        root,
-        &format!("{now:020}-worker-host-{host}-{sequence:020}-{id}.json"),
-        &event,
-    )
-}
-
-pub fn worker_alert_filename(name: &str) -> bool {
-    name.as_bytes()
-        .get(..20)
-        .is_some_and(|head| head.iter().all(u8::is_ascii_digit))
-        && name
-            .get(20..)
-            .is_some_and(|tail| tail.starts_with("-worker-host-") && tail.ends_with(".json"))
 }
 
 #[derive(Default, Deserialize, Serialize)]
