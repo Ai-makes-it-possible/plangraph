@@ -105,11 +105,16 @@ fn run_cycle(args: &[OsString]) -> i32 {
     if dry_run {
         println!("DRY-RUN configuration {}", path.display());
     }
-    let config = read_config(&path);
+    let config = read_config(&path)
+        .map_err(|error| error.to_string())
+        .and_then(|mut config| {
+            config.with_keeper_backup =
+                super::super::keeper_backup(home, config.keeper_backup_policy)?;
+            Ok(config)
+        });
     let config = match config {
         Ok(config) => config,
         Err(error) => {
-            let error = error.to_string();
             eprintln!("FAIL host-sync configuration: {error}");
             if !dry_run {
                 if let Err(error) = oversight::release_failure(

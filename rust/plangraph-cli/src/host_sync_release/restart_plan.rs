@@ -198,7 +198,11 @@ fn command(args: &[OsString], verb: &str, restarter: Option<&mut dyn Restarter>)
         .home
         .zip(head.to_str())
         .ok_or_else(|| io::Error::other("HOME and a full checkout commit ID are required"))
-        .and_then(|(home, head)| plan(Path::new(repo), head, Path::new(inventory), &home, keeper));
+        .and_then(|(home, head)| {
+            let keeper =
+                super::keeper_backup(&home, keeper.then_some(true)).map_err(io::Error::other)?;
+            plan(Path::new(repo), head, Path::new(inventory), &home, keeper)
+        });
     let (installed_at_ms, mut rows) = match result {
         Ok(planned) => planned,
         Err(error) => {

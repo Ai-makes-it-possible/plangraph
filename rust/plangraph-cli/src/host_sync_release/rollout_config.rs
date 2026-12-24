@@ -17,7 +17,11 @@ pub(super) struct Config {
     pub(super) units: Vec<String>,
     #[serde(default = "super::default_non_release_health_units")]
     pub(super) non_release_health_units: Vec<String>,
-    #[serde(default)]
+    /// `with_keeper_backup` as the policy states it; without it the host role decides.
+    #[serde(default, rename = "with_keeper_backup")]
+    pub(super) keeper_backup_policy: Option<bool>,
+    /// Whether this cycle's release holds `pg-keeper-backup`; settled from the policy and the role.
+    #[serde(skip)]
     pub(super) with_keeper_backup: bool,
     pub(super) build_host: Option<super::super::rollout_artifacts::BuildHost>,
     #[serde(default)]
