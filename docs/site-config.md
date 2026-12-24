@@ -66,6 +66,15 @@ dirs = [
   { path = "~/.local/share/plangraph/handoffs", depth = 3 },
 ]
 allow = ["uv", "uvx", "gitleaks", "shellcheck", "protoc"]   # third-party tools by file name
+
+[lane_cleanup]                                        # plangraph lane-cleanup
+protected_branches = ["release/**"]                   # kept besides the built-in names
+max_deletes = 50
+
+[land_app]                                            # plangraph lane-cleanup --apply
+issuer = "123456"                                     # the App id or client id that signs
+key_file = "~/.config/plangraph/land-app.pem"         # mode 0600
+# installation_id is looked up when unset; api_url is derived from the delete remote
 ```
 
 ## Commands that read it
@@ -77,6 +86,7 @@ allow = ["uv", "uvx", "gitleaks", "shellcheck", "protoc"]   # third-party tools 
 | `plangraph keeper --as ROLE ARGS...` | `paths.checkout`, `keeper.*` | one `pgk-<role>.sh` wrapper per principal |
 | `plangraph resume-digest --role ROLE [--card F] [--tree D]... [--since T] [--job D]` | `paths.keeper_snapshot`, `resume.*` | Keeper, Git and open oversight findings |
 | `plangraph doctor site [--limit N]` | `paths.checkout`, `site_check.*` | nothing: the gate that keeps site directories script-free |
+| `plangraph lane-cleanup` ([branch lifetime](lane-lifetime.md)) | `lane_cleanup.*`, `land_app.*` | hand deletion of finished branches |
 
 Each invocation owns a distinct remote worktree, bundle and temporary Git ref.
 Use `--run-key KEY` to label the worktree. Use `--full-output` to retain the complete command output, including
@@ -126,6 +136,13 @@ For `define --check`, the role profile supplies the same URL, token file and
 timeout to the preview command in the running Plangraph binary. The preview resolves definition files
 against the caller's directory, and it supports JSON output and unambiguous
 option abbreviations even when the configured checkout predates previews.
+On Unix, `show`, `ready`, `blocked`, `critical`, `alerts`, `digest`, and the
+local YAML admin verbs use the native client with the profile's configured
+Python and checkout. The embedded runtime uses UTF-8 under every locale.
+If the configured Python has no compatible shared library, these reads run
+through the profile's Python process with the legacy renderer and offline
+views. The launcher reports the compatibility reason on stderr. The native
+YAML verbs require a compatible shared library.
 
 ### Router evidence
 
@@ -143,6 +160,32 @@ item's `Plan-Item` trailer and a contributing commit carries that same item
 trailer and changes a delivery path. The flag defaults to false and is eligible
 only for peer projects. The usual deployment and seat checks still apply.
 
+For a project that merged without pull requests until a known point, add
+`"plain_merge_landing_until": "<full commit ID on main>"` beside the flag. A
+plain two-parent merge at or before that commit then also counts as the landing
+of an item when a commit below it names the item in its own `Plan-Item` trailer,
+is not reverted later on main and changes a file that is no specification, plan,
+changelog or test. The merge itself needs no trailer. After the fixed commit
+nothing changes: a plain merge there counts only under the rule above, with the
+trailer on the merge itself, or when its subject cites a decision that names the
+merge commit; otherwise the item needs a pull request. Only the missing pull
+request is replaced: reviews, live proof and every other requirement stay.
+
+These paths never make such a commit a proof:
+
+- specification: `docs/specs/`, `docs/spec/`, `specs/`, `spec/`
+- plan: `plan/`, `docs/plan/`, any `plans/` folder, and documents named `plan` or
+  ending in `-plan`, `_plan` or `.plan`
+- changelog: `changelog.d/`, documents named `changelog`, and `docs-map.d/*.map`
+- test: any `test/`, `tests/`, `__tests__/` or `__snapshots__/` folder, test data
+  in `fixtures/`, `__fixtures__/`, `testdata/`, `test_data/`, `test-data/`,
+  `test_fixtures/` or `test-fixtures/`, `test_*`, names ending in `_test`,
+  `_tests`, `_test_support`, `.test` or `.spec`, `tests.rs` and `conftest.py`
+
+A value that is not the full ID of a commit on main leaves this part off. The
+refusal of an affected item then says
+`merged_pr_missing: plain_merge_landing_until is not a commit on main, so it is off`.
+
 ### Named close decisions
 
 During a `merge-close.off` hold, the named pass uses Keeper's configured
@@ -157,6 +200,9 @@ branch, ahead/behind `--base`, dirty count and commits since `--since`. `--job` 
 watcher outcomes of `plangraph resume-digest JOB`.
 The `== Deployment` section prints one line, `deploy-not-live N` with the count per host,
 or `deploy-not-live unknown` when the fleet's deploy record cannot be read.
+It also shows the messages sent to the predecessor that the successor must see. They are found
+through the fleet launch records (`ROUTING_STATE_DIR`), not through the site configuration
+([session lifecycle](SESSION-LIFECYCLE.md#messages-the-successor-must-see)).
 Each Git tree shows the tracked Python line counts for the committed tip and
 the previous UTC day's closing revision when available.
 
@@ -213,7 +259,7 @@ a trusted absolute executable outside the checkout. The gate runs in a separate
 jail against the checked head. `writer_home` identifies a dedicated Codex
 directory with the approved provider's credentials and settings. Configure the
 same profile on the dispatch and target hosts. The target refuses a lab request
-when its local profile is disabled.
+when its local profile is disabled. The held-out gate runs at [build priority](operations/run-priority.md).
 Lab turns receive the writer's Cargo settings, admitted item keys and scrub-word
 path through the jail's environment.
 The jail also passes `PG_WRITER_LANGUAGE_BASE`, the pinned comparison base for

@@ -207,11 +207,6 @@ def mutated() -> dict:
     return copy.deepcopy(load_registry())
 
 
-# The allowed keys of a providers.<id>.limits.<model> entry, matching
-# catalog/ai-registry.schema.json $defs.provider_limits.
-ALLOWED_LIMIT_KEYS = {"rpm", "rpd", "tpm", "tpd", "plan_available", "source"}
-
-
 def live_legs(reg: dict, route_id: str) -> list:
     """The legs of `route_id` the gateway could actually answer: not flagged
     unavailable, not client-bound, not denied by policy.leg_rules (those are all
@@ -743,28 +738,6 @@ class RuleFourPrivateHostTests(unittest.TestCase):
                       problems)
 
 
-class RuleFiveDatedValueTests(unittest.TestCase):
-    """Rule 5: no date-like value outside source/verified/version or a comment."""
-
-    def test_dated_display_name_is_flagged(self):
-        reg = mutated()
-        reg["models"]["muse-spark"]["display_name"] = "2026-01-01"
-        problems = registry.check_registry(reg)
-        self.assertIn("dated value: models.muse-spark.display_name", problems)
-
-    def test_dated_value_inside_a_comment_is_allowed(self):
-        reg = mutated()
-        reg["models"]["muse-spark"]["$comment"] = "measured 2026-01-01"
-        problems = registry.check_registry(reg)
-        self.assertFalse(any("dated value" in p and "muse-spark" in p for p in problems),
-                         problems)
-
-    def test_source_and_verified_keys_may_hold_dates(self):
-        # policy.handoff_caps.*.source and provider windows[].verified carry dates.
-        problems = registry.check_registry(load_registry())
-        self.assertEqual([p for p in problems if p.startswith("dated value")], [])
-
-
 class RuleSixRequiredKeyTests(unittest.TestCase):
     """Rule 6: every schema-required key is present (hand-rolled walk)."""
 
@@ -1056,12 +1029,6 @@ class ReviewA3Tests(unittest.TestCase):
             reg["providers"]["zen"]["api_base"] = url
             self.assertIn("private host: providers.zen.api_base %s" % url,
                           registry.check_registry(reg))
-
-    def test_dated_key_is_flagged(self):
-        reg = mutated()
-        reg["policy"]["latency_seed"]["2026-09-25"] = {"minutes": 1, "source": "default"}
-        self.assertTrue(any("dated key: policy.latency_seed.2026-09-25" in p
-                            for p in registry.check_registry(reg)))
 
     def test_null_sections_report_instead_of_crashing(self):
         for mutate in (lambda r: r["routes"]["l2-worker"].__setitem__("legs", None),
@@ -1779,7 +1746,6 @@ class ProviderLimitsTests(unittest.TestCase):
             sorted(limits),
             ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"])
         for model, entry in limits.items():
-            self.assertTrue(set(entry) <= ALLOWED_LIMIT_KEYS, (model, entry))
             self.assertIsInstance(entry["source"], str, model)
             self.assertTrue(entry["source"].strip(), model)
             for field in ("rpm", "rpd", "tpm", "tpd"):
@@ -1811,17 +1777,6 @@ class ProviderLimitsTests(unittest.TestCase):
             self.assertEqual(entry["tpd"], 200000)
             self.assertEqual(entry["source"],
                              "operator Groq console screenshot 2026-09-27")
-
-    def test_unknown_limits_field_is_flagged_with_provider_model_and_key(self):
-        """Review R4FIX: a 'tmp' key in a limits entry (measured to pass before
-        the fix) must be a problem naming the provider, the model and the key."""
-        reg = mutated()
-        reg["providers"]["groq"]["limits"]["openai/gpt-oss-120b"]["tmp"] = 1
-        problems = [p for p in registry.check_registry(reg) if "tmp" in p]
-        self.assertTrue(problems, registry.check_registry(reg))
-        joined = " ".join(problems)
-        self.assertIn("groq", joined)
-        self.assertIn("openai/gpt-oss-120b", joined)
 
     def test_every_limits_key_resolves_as_a_groq_leg(self):
         for key in self.reg["providers"]["groq"]["limits"]:

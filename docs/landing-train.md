@@ -34,7 +34,8 @@ and Rust input registry as inputs of the CLI, worker core, policy binary and sta
 - **Freeze** (`check_freeze`): the build opens with policy version, base and grant digest; the freeze must carry the same three
   and the same full selection.
 - **No train on a red main**: `build` asks `plangraph main-state` first and refuses with `main_red`, `main_pending`,
-  `state_unknown` or `ref_not_forward_only`.
+  `state_unknown` or `ref_not_forward_only`. A push whose suites its selection skipped, matrix jobs listed under their
+  `${{ }}` name template included (`main_skipped.rs`), is green when its `select` and `ci-gate` jobs succeeded.
 
 - **Resolution by request** (`resolve.rs`, conflict note V12 to V15): the append rules of the keeper's resolve events as
   a state machine. A request (unique per build position, deadline 30 minutes) has at most one open submission; a
@@ -114,11 +115,21 @@ parts that touch it, including replay commits and merge resolutions. The accepte
 each replayed part's item keys and `Deploy:` trailers. Hosts come from the `Deploy-Hosts:` of the
 part's items (`--declared`, item key to hosts), else the `Deploy:` trailers of its commits, and each must be
 authorized. `CMD HOST FAMILY` is the host install dry run. Exit 0 with no output passes.
+Keeper's deployment gate combines the host scopes of all parts that touch
+a newly added binary entry point, including edits from later parts.
 `MISSING binary|file|env|path NAME` identifies an absent prerequisite.
 `UNVERIFIED file NAME` blocks deployment when the probe cannot prove the file is present.
 The command prints `deploy: unit@host, ...` for
 the GO-REQ (only passing targets) and one `blocker` line per refused target; `--blockers-out` writes a
-`pg define` file with a blocker item for each. When a train raises the keeper Postgres schema version (`schema_pg.py MIGRATIONS`), the line also carries `MIGRATION <version>` and `keeper deploy: plangraph keeper-restart CHECKOUT KEEPER_CONFIG MIGRATION_DSN_FILE, never a plain restart`, computed by the shared AST reader (`schema_pg.registry_version`) via `plangraph land-train keeper-schema`.
+`pg define` file with a blocker item for each. When a train raises the Keeper
+Postgres schema, the GO carries `MIGRATION <version>` and the matching
+`plangraph keeper-restart` command. The native deployment migration uses
+`keeper-restart --deployment-state --apply`. The schema reader checks the
+pinned legacy registry and the native migration source.
+In the scope key of a part an added `src/bin` file keeps its path, so two packages with a file of one name keep
+their own hosts; `src/main.rs` counts as `bin:<folder>`.
+
+Joined regression, replay and entry selector commands run at [build priority](operations/run-priority.md).
 
 The WSL cache guard system family also requires a root-owned, non-symlink
 executable without group or other write permission and a positive memory floor.
@@ -157,7 +168,9 @@ run and attempt, and lists every refusal: `moved_head`, `stale_base`, `replay_mi
 `job_not_green`, `mixed_attempt`, `stale_attempt`, `workflow_unpinned`, `ci_unbound`, `approval_missing`,
 `delta_missing`, `operator_path_unauthorized` (a gate path without a `Gate-Edit` grant for this head),
 `migration_regressed`, `migration_missing` (a schema rise without a matching `MIGRATION <version>` on an approval for this head), and
-`main_not_green`. On a remerged train, `verify --replay-out FILE` writes the verified
+`main_not_green`. The full job matrix includes all six PostgreSQL shards, the job that builds and runs the
+PostgreSQL tests of the Rust crates, and both shards of the
+[interface checks](ci-gate.md#interface-checks), which full pull request and dispatch runs select. On a remerged train, `verify --replay-out FILE` writes the verified
 original base, train head, manifest file SHA-256 and the last replayed main commit (`main_in`).
 GO accepts the original base only when the exact replay proves that the train contains both the
 observed main tip and the matching pull-request base. On full-tier pull requests, `ci-gate` also runs `plangraph land-train require-migration` to refuse a schema-raising PR whose body omits `MIGRATION <version>`.
@@ -225,6 +238,16 @@ The offline fixtures for PRs #1303 and #1304 cache the Actions job rows, tested-
 workflow digests. Each snapshot stores the run, attempt and head once for its job rows. The fixtures
 preserve historical run conclusions independently of today's workflow and matrix pins.
 
+## Lane refs after a settlement
+
+Settlement deletes the landed parts' lane refs with `plangraph lane-cleanup --refs ... --apply`.
+Against a hosted repository that run authenticates as the
+[land App](lane-lifetime.md#the-land-app-token). Without the App's issuer and key it exits 2 and
+deletes nothing, and the cleanup step stays open. Set them, then run the settlement again; the daily
+run never closes the step. Settlement's own sweep still finds its holds and keeps the refs, then it
+releases them: the next daily run or a [sweep by hand](lane-lifetime.md#restore-and-retry) judges
+them again and deletes those that may still go.
+
 ## Replan after a train lands
 
 `land-train plan --main SHA --trains FILE` reads a JSON array of train observations in CI completion order
@@ -244,6 +267,8 @@ The builder defaults to `land/train-NAME` and saves the ordered part heads in
 Git's common directory. Use `plangraph land-train push --repo DIR --branch
 land/train-NAME` to push to origin with the installed hook, the manifest and
 fast preflight. The hook uses the installed `plangraph land-train check-chain` command on `PATH`.
+Both `land-train push` and `land-train alpha` first refuse a clone without
+[writer hooks](operations/spawner-writer-launch.md#writer-clone-hooks).
 The command holds a job lock per destination branch in Git's common directory, shared by linked
 worktrees. A concurrent push of that branch returns `REFUSED push_in_flight <unit> <started>`.
 The `.push-result` file beside the corresponding `.heads` manifest records the start time in Unix
@@ -303,9 +328,16 @@ A cancelled or pending rerun leaves a preceding failed attempt in force.
 If an attempt failed before any job failed, replay records that attempt with
 an empty job list and checks earlier attempts for unresolved failures.
 
+The GraphQL read of the shared `gh` client (`ci_watch/github.rs`), which `plangraph pull-requests` uses, keeps an
+answer that carries `errors` although `gh` exits non-zero for it. `plangraph ci-watch` also uses that client to
+[cancel a merge run whose queue branch is gone](ci-watch.md#merge-runs-without-a-queue-branch).
+Its inventory read refuses a paginated listing that holds fewer distinct rows than the `total_count` it states;
+the [merge-queue pool placement](operations/ci-runners.md) counts busy runners from that read.
+
 For Windows replay set `PLANGRAPH_CI_WINDOWS_HOST` to a native Windows registry
 host with Plangraph and Rust installed. An unidentified failure refuses
 admission. Retry a suspected flake with `gh run rerun RUN_ID --failed`.
+A paged GitHub observation requires a JSON page, including an empty array when there are no rows.
 
 ## Close a landed train
 
@@ -411,6 +443,48 @@ subject, head, host, start, end, result. `report --last N` prints, per train, th
 critical path (parallel jobs count once), idle time between stages and the bottleneck stage, then the stage with the most
 critical-path time over the last N trains. The rows live in a JSON-lines ledger under the plangraph state directory; moving
 them into a keeper table needs a keeper schema step that is not part of this change.
+
+### Ready to green telemetry replay
+
+Run `plangraph landing report OWNER/REPO --telemetry --trace FILE` with the
+usual Keeper identity and `PG_TELEMETRY_TOKEN_FILE` for a separate unscoped
+reader. The version 1 index has a `traces` array. Each entry identifies a
+`batch_key` or historical `train_pr`, its exact included `heads` and
+`receipts` identified by `kind`, `source` and `id`. Receipt sources
+are JSON arrays of normalized collector records stored beside the index.
+Optional `actor`, `since` and `until` scope the join to a writer and a
+UTC half-open interval. The default attempt search starts at the earliest
+recorded writer start across all traces in the index, or 30 days before the report if no
+writer start was recorded. Supply `since` for older attempts without a
+recorded start. The unscoped attempt response has a 32 MiB limit. Move
+`since` later if the report refuses an oversized response. `until` filters
+the results after fetching them.
+
+Use `--telemetry --fixture` to replay the same facts offline. Supply
+`{version,repo,index,landing,attempts,receipts,receipt_issues}` on stdin. The `landing`
+object maps batch keys to Keeper timeline responses and historical PR
+numbers to show responses. `attempts` is the raw attempt telemetry object.
+Only owner receipts with exact repository, item, head and run identity can
+join attempt usage. Their resolved plan supplies work mode. A recorded owner
+without a matched attempt stays visible with null usage and a missing-usage
+reason. Unavailable receipt files and references without a matching row
+appear in `missing_receipts` with their kind, source and id. `sources`
+lists resolved references. `missing_receipt_reasons` distinguishes a missing
+reference from an unavailable, malformed or oversized export. A valid row can
+still resolve when another row in its export is malformed.
+Preserve live acquisition diagnostics in the optional `receipt_issues` array.
+Each entry is an object with `reference` and `reason`, in the same shape as
+`missing_receipt_reasons`. Without a captured diagnostic, replay uses
+`reference_not_found` for an unresolved reference.
+
+The report keeps observed stages, failed attempts, alert actions and missing
+coverage. Overlapping intervals count once. Ready-to-green needs observed
+ready and successful CI on the exact merged head. Only included parts
+contribute acceptance times. Stage totals and bottlenecks use the portion
+of each observation inside the ready-to-green interval when both bounds
+are known. The last-ten aggregate
+uses recorded landing time and lists the slowest measured stages. Historical
+attempts can have null elapsed time, work mode or usage.
 
 ## Cutting a plain branch
 
@@ -626,13 +700,18 @@ later of exact-head acceptance and the latest required check completion.
 The same observation feeds the `pr.ready` oversight check.
 Use `--format count` to get a single JSON number for the feeder's landing
 backlog. The count excludes heads whose review evidence no longer qualifies.
+Serving families that are blank or use placeholder identities give no
+single-seat acceptance credit, including placeholders padded with whitespace.
 When ancestry cannot be resolved, the line report starts with `INCOMPLETE`
 and lists the heads it could classify. The count command returns an error
 until the projection is complete.
 
 The `alpha.intake` check uses fresh host readiness and writer caps from the
 Oversight registry. It reports a ready host with unused places after 30 minutes
-without a run while another host is at its writer cap.
+without a run while another host is at its writer cap. Readiness and run records
+under a former computer name count for its
+[registry id](writer-feeder.md#one-name-per-computer). An idle span under one
+alias can bridge a gap between spans under two other aliases.
 
 Provide `--accept-dir DIR` and optionally `--single-seat LEGS` to compare the
 historical receipt with the current train seat policy. The oversight runner
@@ -745,3 +824,10 @@ The Windows replay parser reads the candidate workflow's Windows Rust jobs in
 workflow order. It accepts literal Cargo test commands and rejects malformed
 arguments before the caller constructs a PowerShell invocation.
 The spawner command uses the worker-core parser for both Windows job layouts.
+
+Native Keeper migrations also raise the effective schema version reported by
+`plangraph land-train keeper-schema`. Put the exact `MIGRATION` declaration
+on the protected GO for the reviewed head.
+
+When installing the writer PostgreSQL test fixture, the host deployment step
+passes the landed checkout to the installer for its Python client probe.

@@ -174,6 +174,12 @@ impl Runs {
                 .and_then(|card| crate::lab::repo(card, &repos));
             crate::lab::guard_leg(&lab, repo, leg)?;
         }
+        // A saved plan skips the route selector, so its evidence age is checked where it launches.
+        crate::seat_admission::require_current(
+            plan,
+            leg["id"].as_str().unwrap_or_default(),
+            crate::seat_admission::clock(),
+        )?;
         // The id is claimed before the prompt, the captured config or any record is written
         // into its directory: a refused id leaves every existing run of that id untouched.
         if !dry {
@@ -321,6 +327,9 @@ impl Runs {
             .map(Value::Object)
             .collect();
         crate::records::annotate_item(&mut base, &args["card"], &mut events);
+        if role == "review" && !dry {
+            crate::checked_run_result::admit(&mut base, &args["card"], &pre_isolate_cwd);
+        }
         if plan["effort"].is_object() {
             base["attempt_capture"] = json!(1);
             if let Some(assigned) = plan["effort"]["lowered"].as_str() {

@@ -24,8 +24,35 @@ pub fn write_hygiene_report(state: &Path, report: &serde_json::Value) -> io::Res
     record_io::atomic_write_private(&state.join("disk-hygiene.json"), &bytes)?;
     let mut line = bytes.clone();
     line.push(b'\n');
-    record_io::append_private(&state.join("disk-hygiene.ndjson"), &line)?;
+    append_journal(state, &line)?;
     Ok(bytes)
+}
+
+/// Append one row on its own line. A full journal first takes its one old name, so no row of
+/// another writer is rewritten away; readers read both files.
+pub(crate) fn append_journal(state: &Path, row: &[u8]) -> io::Result<()> {
+    let journal = state.join("disk-hygiene.ndjson");
+    // One rotation at a time. A writer that finds the disk state lease held only appends.
+    let lease = crate::cargo_cache::try_exclusive_lease(&state.join("disk-watermarks.json"))?;
+    let len = fs::metadata(&journal).map_or(0, |meta| meta.len());
+    if lease.is_some() && len > 0 && len + row.len() as u64 > 50_000_000 {
+        fs::rename(&journal, state.join("disk-hygiene.ndjson.1"))?;
+    }
+    record_io::append_private_whole(&journal, row)
+}
+
+/// The line a host's journal gets for a persisted report: counts, and the file with the paths.
+pub fn hygiene_summary(state: &Path, report: &[u8]) -> io::Result<String> {
+    let row: serde_json::Value = serde_json::from_slice(report)?;
+    let file = state.join("disk-hygiene.json");
+    let mut line = serde_json::json!({"report": file.to_string_lossy()});
+    for key in "started_at dry_run freed_bytes would_free_bytes error".split(' ') {
+        line[key] = row[key].clone();
+    }
+    for key in ["actions", "skipped", "kept"] {
+        line[key] = row[key].as_array().map_or(0, Vec::len).into();
+    }
+    Ok(line.to_string())
 }
 
 #[cfg(target_os = "linux")]
@@ -57,9 +84,7 @@ pub struct DiskSpace {
 
 impl DiskSpace {
     pub fn meets_floor(self, min_bytes: u64, min_percent: u8) -> bool {
-        self.total > 0
-            && self.free >= min_bytes
-            && u128::from(self.free) * 100 >= u128::from(self.total) * u128::from(min_percent)
+        self.total > 0 && self.free >= self.required_free(min_bytes, min_percent)
     }
 }
 
@@ -150,7 +175,8 @@ mod hygiene;
 #[path = "disk_runtime_test_support.rs"]
 pub mod test_support;
 
-fn vanished(error: &io::Error) -> bool {
+/// A process that ends before the open gives ENOENT; one that ends before the read gives ESRCH.
+pub(crate) fn vanished(error: &io::Error) -> bool {
     error.kind() == io::ErrorKind::NotFound || error.raw_os_error() == Some(libc::ESRCH)
 }
 pub fn shared_cache(

@@ -323,3 +323,45 @@ fn delivery_only_run_does_not_abort_hygiene() {
         "delivered"
     );
 }
+
+#[test]
+fn a_stated_floor_stands_on_a_small_filesystem_even_when_it_equals_the_built_in_one() {
+    let (tmp, repo, trees) = pressure_tests::support::fixture();
+    let pins = tmp.path().join("pins.json");
+    fs::write(&pins, "[]").unwrap();
+    let floors = |stated: &[&str]| {
+        let mut args = vec!["--dry-run", "--repo", repo.to_str().unwrap()];
+        args.extend(["--root", trees.to_str().unwrap()]);
+        args.extend(["--pins", pins.to_str().unwrap()]);
+        args.extend(stated);
+        let args: Vec<_> = args.into_iter().map(str::to_owned).collect();
+        let report = execute_with(
+            &args,
+            crate::release::ReleasePolicy::Unrestricted,
+            tmp.path(),
+            tmp.path(),
+            &tmp.path().join("units"),
+            vec![],
+            &[],
+            &Budget::new(Instant::now(), &Instant::now),
+            Duration::ZERO,
+            |_| Ok(HygieneInventory::default()),
+            |_| {
+                Ok(disk_runtime::DiskSpace {
+                    free: 6_000_000_000,
+                    total: 20_000_000_000,
+                })
+            },
+            || Ok((vec![], vec![], None)),
+            Default::default(),
+        )
+        .unwrap();
+        let device = report.devices.values().next().unwrap();
+        (device.alarm_floor_bytes, device.cleanup_floor_bytes)
+    };
+    assert_eq!(floors(&[]), (5_000_000_001, 4_000_000_001));
+    let built_in = ["--alarm-free-bytes", "5368709120"];
+    assert_eq!(floors(&built_in), (5_368_709_120, 4_000_000_001));
+    let both = [&built_in[..], &["--cleanup-free-bytes", "10000000000"]].concat();
+    assert_eq!(floors(&both), (5_368_709_120, 10_000_000_000));
+}

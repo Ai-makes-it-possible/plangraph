@@ -46,7 +46,7 @@ fn lane_cleanup_deletes_finished_lanes_and_logs_shas() {
     }
     assert!(text.contains(&live), "{text}");
     assert!(
-        text.contains("reconcile heads=5 eligible=3 protected=0 deleted=3 absent=0"),
+        text.contains("reconcile heads=6 eligible=3 protected=0 deleted=3 absent=0"),
         "{text}"
     );
 }

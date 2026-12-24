@@ -5,6 +5,9 @@ use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path};
 
 mod alpha;
+mod backup;
+#[cfg(all(test, unix))]
+mod backup_tests;
 mod bus;
 #[cfg(test)]
 mod bus_tests;
@@ -24,6 +27,8 @@ pub(super) mod feeder_shadow;
 #[cfg(test)]
 mod feeder_tests;
 pub(super) mod friction;
+mod host_load;
+mod item_review;
 mod keeper;
 #[cfg(test)]
 mod keeper_tests;
@@ -38,6 +43,7 @@ mod repo;
 mod repo_tests;
 mod retirement;
 pub(super) mod run_failures;
+mod run_priority;
 mod sessions;
 #[cfg(test)]
 mod sessions_tests;
@@ -45,6 +51,7 @@ pub(super) mod units;
 #[cfg(test)]
 mod units_tests;
 pub(super) use alpha::ID as ALPHA_ID;
+pub(super) use host_load::ID as HOST_LOAD_ID;
 
 pub(super) const CHECK_IDS: &[&str] = &[
     "feeder.error",
@@ -83,9 +90,13 @@ pub(super) const CHECK_IDS: &[&str] = &[
     cargo_queue::ID,
     cargo_cache::ID,
     memory::ID,
+    host_load::ID,
     ci_variables::ID,
     alpha::ID,
     retirement::ID,
+    backup::ID,
+    run_priority::ID,
+    item_review::ID,
 ];
 #[cfg(test)]
 pub(super) const META_IDS: &[&str] = &["oversight.blind"];
@@ -109,6 +120,14 @@ pub(super) struct Context<'a> {
     pub heartbeat_age: Option<i64>,
 }
 
+impl Context<'_> {
+    /// The names this computer's host registry knows.
+    fn known_names(&self) -> Result<crate::feeder::KnownNames, String> {
+        let config = crate::paths::config_from_env(self.home, self.env);
+        crate::feeder::known_names(&config.join("hosts.json"))
+    }
+}
+
 pub(super) struct Observation {
     pub signals: Vec<Signal>,
     pub data: Value,
@@ -125,9 +144,13 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         cargo_queue::ID => cargo_queue::evaluate(ctx),
         cargo_cache::ID => cargo_cache::evaluate(ctx),
         memory::ID => memory::evaluate(ctx),
+        host_load::ID => host_load::evaluate(ctx),
         ci_variables::ID => ci_variables::evaluate(ctx),
         alpha::ID => alpha::evaluate(ctx),
         retirement::ID => retirement::evaluate(ctx),
+        backup::ID => backup::evaluate(ctx),
+        run_priority::ID => run_priority::evaluate(ctx),
+        item_review::ID => item_review::evaluate(ctx),
         feeder_shadow::ID => feeder_shadow::evaluate(ctx),
         feeder_notice::ID => feeder_notice::evaluate(ctx),
         "feeder.error" | "feeder.refusal" | "feeder.stuck" | "feeder.silent" | "hold.unowned" => {

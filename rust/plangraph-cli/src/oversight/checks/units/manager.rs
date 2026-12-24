@@ -12,7 +12,11 @@ pub(super) fn scope_label(scope: Scope) -> &'static str {
 }
 
 /// Query the requested systemd manager and require a successful exit.
-pub(super) fn systemctl(probe: &dyn Probe, scope: Scope, args: &[&str]) -> Result<String, String> {
+pub(in crate::oversight::checks) fn systemctl(
+    probe: &dyn Probe,
+    scope: Scope,
+    args: &[&str],
+) -> Result<String, String> {
     let mut command = vec![match scope {
         Scope::User => "--user",
         Scope::System => "--system",

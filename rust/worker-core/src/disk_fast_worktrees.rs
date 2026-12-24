@@ -1,4 +1,4 @@
-use super::{disposable_caches, git, scan, Report};
+use super::{disposable_caches, git_by, scan, Report};
 use std::{
     io,
     path::Path,
@@ -8,15 +8,16 @@ use std::{
 #[cfg(target_os = "linux")]
 pub fn registered(
     repo: &Path,
-    time: Duration,
+    end: std::time::Instant,
 ) -> io::Result<Vec<(std::path::PathBuf, bool, bool)>> {
     use std::{ffi::OsStr, os::unix::ffi::OsStrExt, process::Command};
-    let output = crate::host_command::output(
+    let output = crate::host_command::output_before(
         Command::new("git")
             .arg("-C")
             .arg(repo)
             .args(["worktree", "list", "--porcelain", "-z"]),
-        time,
+        super::GIT_LIMIT,
+        Some(end),
     )?;
     let mut rows = Vec::new();
     let mut fields = output.split(|byte| *byte == 0);
@@ -37,6 +38,7 @@ pub fn registered(
 }
 
 /// Remove a clean idle fast-check worktree through the shared cleanup journal.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn remove_old_fast_tree(
     repo: &Path,
     path: &Path,
@@ -44,6 +46,8 @@ pub(super) fn remove_old_fast_tree(
     apply: bool,
     state: Option<&Path>,
     report: &mut Report,
+    end: Option<std::time::Instant>,
+    unlink: &dyn Fn() -> bool,
     safe_to_remove: &impl Fn(&Path) -> io::Result<bool>,
 ) -> io::Result<()> {
     let (bytes, newest) = scan(path)?;
@@ -51,10 +55,10 @@ pub(super) fn remove_old_fast_tree(
         return Ok(());
     }
     let _lock = crate::worktree::mutation_lock(repo).map_err(io::Error::other)?;
-    if disposable_caches(path, report)?.is_none() {
+    if disposable_caches(path, report, end)?.is_none() {
         return Ok(());
     }
-    if git(
+    if git_by(
         path,
         &[
             "for-each-ref",
@@ -62,6 +66,7 @@ pub(super) fn remove_old_fast_tree(
             "--contains=HEAD",
             "--format=%(refname)",
         ],
+        end,
     )?
     .trim()
     .is_empty()
@@ -78,15 +83,18 @@ pub(super) fn remove_old_fast_tree(
             .push(format!("{}: active work or build", path.display()));
         return Ok(());
     }
-    crate::cleanup_policy::Policy::load()?.check(path, Some(repo))?;
+    crate::cleanup_policy::Policy::load()?.check_until(path, Some(repo), end)?;
     if apply {
-        crate::cleanup_policy::remove(path, Some(repo), state, "idle-fast-worktree", || {
+        let rule = "idle-fast-worktree";
+        crate::cleanup_policy::remove_until(path, Some(repo), state, rule, end, || {
             let path = path
                 .to_str()
                 .ok_or_else(|| io::Error::other("non-UTF8 worktree path"))?;
-            crate::git::git(repo, &["worktree", "remove", "--", path])
-                .map(drop)
-                .map_err(io::Error::other)
+            crate::cleanup_policy::last_step(end, unlink, || {
+                crate::git::git(repo, &["worktree", "remove", "--", path])
+                    .map(drop)
+                    .map_err(io::Error::other)
+            })
         })?;
         report.freed_bytes = report.freed_bytes.saturating_add(bytes);
     } else {
@@ -103,12 +111,12 @@ pub(super) fn remove_old_fast_tree(
 #[cfg(target_os = "linux")]
 pub(super) fn ignored_caches(
     tree: &Path,
-    remaining: Duration,
+    end: std::time::Instant,
 ) -> io::Result<Vec<std::path::PathBuf>> {
     let specs = "ls-files --others --ignored --exclude-standard --directory -z -- target node_modules :(glob)**/__pycache__ :(glob)**/.pytest_cache";
     let args: Vec<_> = specs.split_ascii_whitespace().collect();
     use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
-    let raw = crate::main_target::git_until(tree, &args, std::time::Instant::now() + remaining)?;
+    let raw = crate::main_target::git_until(tree, &args, end)?;
     let entries = raw
         .split(|&b| b == 0)
         .filter_map(|name| name.strip_suffix(b"/"));

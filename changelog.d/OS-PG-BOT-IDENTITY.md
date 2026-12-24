@@ -1,0 +1,1 @@
+A real `plangraph lane-cleanup --apply` against a hosted repository authenticates as the land App: it signs the App token from the site config's `land_app.issuer` and a private key file, keeps the one-repository installation token in memory, bound to the delete remote's address, for Git only, and without them names what is missing and changes nothing.

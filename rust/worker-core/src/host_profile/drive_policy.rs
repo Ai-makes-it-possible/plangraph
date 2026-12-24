@@ -1,5 +1,6 @@
 //! Drive selection shared by profile environment generation and live admission.
 use super::{home_form, Drive, Selection};
+use crate::work_disks::FreeShare;
 use std::{
     ffi::OsStr,
     fs, io,
@@ -63,11 +64,42 @@ impl Selection {
     }
 }
 
+/// Whom a drive is chosen for, and what the choice may change.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Choice {
+    /// The start of a new writer, whose default free share asks for no more than a start does.
+    pub(crate) new_writer: bool,
+    /// A question, which takes no round-robin turn.
+    pub(crate) preview: bool,
+    /// The state directory that holds the round-robin cursors.
+    pub(crate) state: Option<PathBuf>,
+}
+
+impl Choice {
+    /// Work of this process that is no new writer's start.
+    pub(crate) fn of_process() -> Self {
+        Self {
+            state: crate::cleanup_policy::site_state().ok(),
+            ..Self::default()
+        }
+    }
+
+    /// `policy` as this choice reads it.
+    pub(crate) fn apply(&self, policy: DrivePolicy) -> DrivePolicy {
+        DrivePolicy {
+            preview: self.preview,
+            state: self.state.clone(),
+            ..policy
+        }
+    }
+}
+
 /// The rule and ordered minimum free space values emitted alongside a mount list.
 pub(crate) struct DrivePolicy {
     rule: Selection,
     floors: Vec<u64>,
     preview: bool,
+    state: Option<PathBuf>,
 }
 
 impl DrivePolicy {
@@ -77,6 +109,7 @@ impl DrivePolicy {
             rule,
             floors: Vec::new(),
             preview: false,
+            state: None,
         })
     }
 
@@ -105,13 +138,8 @@ impl DrivePolicy {
             rule,
             floors,
             preview: false,
+            state: None,
         })
-    }
-
-    /// Read the next eligible drive without advancing the runtime cursor.
-    pub(crate) fn preview(mut self) -> Self {
-        self.preview = true;
-        self
     }
 
     /// A tentative round-robin pick must be reserved again at admission.
@@ -148,7 +176,10 @@ impl DrivePolicy {
             return Ok(None);
         }
         let cursor = if self.round_robin() {
-            let path = crate::cleanup_policy::site_state()?
+            let path = self
+                .state
+                .as_deref()
+                .ok_or_else(|| io::Error::other("cleanup state unavailable"))?
                 .join("drive-selection")
                 .join(format!("{role}.cursor"));
             if self.preview {
@@ -192,8 +223,12 @@ fn read_drive_cursor(path: &Path) -> io::Result<u64> {
     }
 }
 
-/// Resolve an explicit safety floor, or use the legacy default only for unprofiled mounts.
-pub(crate) fn minimum_percent(percent: Option<&OsStr>, profiled: bool) -> io::Result<u8> {
+/// Resolve an explicit safety floor, or use the default only for unprofiled mounts.
+pub(crate) fn free_share(
+    percent: Option<&OsStr>,
+    profiled: bool,
+    new_writer: bool,
+) -> io::Result<FreeShare> {
     match percent {
         Some(value) => value
             .to_str()
@@ -205,9 +240,11 @@ pub(crate) fn minimum_percent(percent: Option<&OsStr>, profiled: bool) -> io::Re
                         "disk_low: free percentage must be in 1..=99",
                     ));
                 }
-                Ok(value)
+                Ok(FreeShare::Set(value))
             }),
-        None => Ok(if profiled { 0 } else { 10 }),
+        None if profiled => Ok(FreeShare::Set(0)),
+        None if new_writer => Ok(FreeShare::NewWriter(10)),
+        None => Ok(FreeShare::Set(10)),
     }
 }
 

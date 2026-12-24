@@ -8,16 +8,31 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 #[cfg(target_os = "linux")]
+#[path = "ci_workflow_rules/base_policy.rs"]
+mod base_policy;
+#[cfg(target_os = "linux")]
+#[path = "ci_workflow_rules/bindings.rs"]
+mod bindings;
+#[cfg(target_os = "linux")]
 #[path = "ci_workflow_rules/docs_only.rs"]
 mod docs_only;
+#[cfg(target_os = "linux")]
+#[path = "ci_workflow_rules/page_selection.rs"]
+mod page_selection;
 #[path = "ci_workflow_rules/pull_request.rs"]
 mod pull_request;
 #[path = "ci_workflow_rules/pytest_selection.rs"]
 mod pytest_selection;
 #[path = "ci_workflow_rules/python_inputs.rs"]
 mod python_inputs;
+#[cfg(target_os = "linux")]
+#[path = "ci_workflow_rules/queue_reuse.rs"]
+mod queue_reuse;
 #[path = "ci_workflow_rules/runner_routing.rs"]
 mod runner_routing;
+#[cfg(unix)]
+#[path = "ci_workflow_rules/shared_helper.rs"]
+mod shared_helper;
 #[cfg(unix)]
 #[path = "ci_workflow_rules/spec_only.rs"]
 mod spec_only;
@@ -26,6 +41,8 @@ mod toolchain;
 #[cfg(target_os = "linux")]
 #[path = "ci_workflow_rules/tree_reuse.rs"]
 mod tree_reuse;
+#[path = "ci_workflow_rules/ui_checks.rs"]
+mod ui_checks;
 const SETUP: &str = "./.github/actions/setup-rust";
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -148,7 +165,10 @@ fn every_job_is_in_the_needs_of_ci_gate_except_the_optional_one() {
     let gate = needs(&wf, "ci-gate");
     for id in jobs(&wf).keys() {
         // The README container job needs Docker Hub and PyPI: no landing requirement (OPTIONAL_JOBS).
-        if id != "ci-gate" && id != "readme-clean" {
+        // The policy publisher only saves later runs a build, so the gate never waits for it (D-7478).
+        if id == "base-policy" {
+            assert!(!gate.contains(id), "ci-gate must not wait for {id}");
+        } else if id != "ci-gate" && id != "readme-clean" {
             assert!(gate.contains(id), "{id} is not in the needs of ci-gate");
         }
     }
@@ -356,8 +376,8 @@ fn only_the_expected_jobs_may_run_on_a_workstation_runner() {
         let runner = job["runs-on"].as_str().unwrap();
         if expected.contains(&id.as_str()) {
             seen.push(id.as_str());
-            if id == "rust-spike" {
-                assert_eq!(runner, runner_routing::SPIKE_RUNNER);
+            if let Some((want, _)) = runner_routing::queue_jobs::expected(id) {
+                assert_eq!(runner, want, "{id}");
                 continue;
             }
             let windows = id.starts_with("rust-windows");

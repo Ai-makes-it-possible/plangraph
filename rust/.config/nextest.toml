@@ -13,13 +13,13 @@ archive.include = [{ path = "debug/pg-jail", relative-to = "target", on-missing 
 fail-fast = false
 failure-output = "immediate-final"
 final-status-level = "slow"
+# The dedicated Keeper PostgreSQL job runs these service acceptance tests. The worker workspace reads this file
+# too: name tests only, because nextest refuses a binary() that a workspace does not have.
+default-filter = 'not (test(=part_credit::part_credit_replay_is_atomic_and_bound_to_original_evidence) | test(=part_credit::part_credit_records_routed_result_on_its_keeper_item))'
 archive.include = [
     { path = "debug/pg-jail", relative-to = "target", on-missing = "error" },
     { path = "debug/libpg_spawnd.so", relative-to = "target", on-missing = "error" },
 ]
-
-[profile.postgres]
-archive.include = [{ path = "debug/libpg_spawnd.so", relative-to = "target", on-missing = "error" }]
 
 # Per-test durations of each slice (target/nextest/ci/junit.xml), uploaded by the job `rust-test`.
 [profile.ci.junit]

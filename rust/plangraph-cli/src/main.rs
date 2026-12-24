@@ -12,6 +12,7 @@ mod keeper_restart;
 mod port_commands;
 
 fn main() {
+    pg_worker_core::review_split::take_result_handle();
     std::process::exit(run());
 }
 /// Dispatch the installed CLI and return the selected command's exit status.
@@ -21,16 +22,28 @@ fn run() -> i32 {
         return pg_worker_core::host_projection_cli::run(native_args);
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|arg| arg == "live-page") {
+        return plangraph_cli::live_page::run(&args[1..]);
+    }
+
+    // Verbs that build or test: their whole process tree runs at build priority. A computer that
+    // GitHub starts for one job has no other work, and its tests need a parent at normal priority.
+    if matches!(
+        args.first().map(String::as_str),
+        Some("affected-test-run" | "ci" | "fast-checks" | "test-vacuity")
+    ) && std::env::var_os("RUNNER_ENVIRONMENT").is_none_or(|runner| runner != "github-hosted")
+    {
+        pg_worker_core::priority::enter(pg_worker_core::priority::Class::BUILD);
+    }
     if let [keeper, define, compat, flags @ ..] = args.as_slice() {
         if keeper == "keeper" && define == "define" && compat == "--compat-preview" {
             return plangraph_cli::keeper_define::run_compat(flags);
         }
     }
-    if args.first().is_some_and(|arg| arg == "launch") {
-        return plangraph_cli::plan_order_launch::run(&args[1..]);
-    }
-    if args.first().map(String::as_str) == Some("spawn-writer") {
-        return writer_launch::run(&args[1..]);
+    // Only the hand writers hand Keeper settings on, so only they load the env file below.
+    let launch = args.first().is_some_and(|arg| arg == "launch");
+    if launch && args.get(1).is_none_or(|kind| kind != "writer") {
+        return plangraph_cli::plan_order_launch::run(&Default::default(), &args[1..]);
     }
     if args.first().map(String::as_str) == Some("skill") {
         return skill_fit::run(&args[1..]);
@@ -64,6 +77,9 @@ fn run() -> i32 {
     }
     if args.first().map(String::as_str) == Some("flow-snapshot") {
         return plangraph_cli::flow_snapshot::cli(&args[1..]);
+    }
+    if args.first().map(String::as_str) == Some("pull-requests") {
+        return plangraph_cli::pull_requests::run(&args[1..]);
     }
     if args.first().map(String::as_str) == Some("snapshot-health") {
         return snapshot_health::run(&args[1..]);
@@ -268,6 +284,17 @@ fn run() -> i32 {
     let env_path = std::env::var_os("PLANGRAPH_ENV_FILE")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".config/plangraph/plangraph.env"));
+    // A writer launch hands on only what is configured, so it gets no built-in defaults.
+    if launch || args.first().is_some_and(|arg| arg == "spawn-writer") {
+        return match env::configured(&env_path, std::env::vars()) {
+            Ok(settings) if launch => plangraph_cli::plan_order_launch::run(&settings, &args[1..]),
+            Ok(settings) => writer_launch::run(&settings, &args[1..]),
+            Err(error) => {
+                eprintln!("{error}");
+                2
+            }
+        };
+    }
     let effective = match env::load(&env_path, std::env::vars()) {
         Ok(values) => values,
         Err(error) => {
@@ -302,6 +329,10 @@ fn run() -> i32 {
                 2
             }
         };
+    }
+    #[cfg(unix)]
+    if args.first().is_some_and(|arg| arg == "owner") {
+        return plangraph_cli::owner_web::run(&home, &effective, &args[1..]);
     }
     if args.first().is_some_and(|arg| arg == "spec") {
         return plangraph_cli::spec::run(&effective, &args[1..]);
@@ -366,6 +397,9 @@ fn run() -> i32 {
     if args.first().is_some_and(|s| s == "feed") {
         return feeder::run(&home, &effective, &args[1..]);
     }
+    if args.first().is_some_and(|s| s == "claim-heartbeat") {
+        return feeder::claim_heartbeat(&home, &effective, &args[1..]);
+    }
     if args.first().is_some_and(|s| s == "quota") {
         return feeder::quota_status(&effective, &args[1..]);
     }
@@ -428,7 +462,7 @@ fn run() -> i32 {
         ["setup", "check", "--component", name] => (setup::Mode::Check, Some(*name)),
         _ => {
             eprintln!(
-                "usage: plangraph setup apply [--component NAME] [--dry-run] | setup check [--component NAME] | env check | base-fresh <repo> | batch audit --manifest FILE | batch-merge-check FACTS.json | ci-watch [--dry-run] [--keeper] | baseline --keeper-only [--since RFC3339] | slices define FILE | keeper events [--since SEQ] [--limit N] | state wait --role ROLE [--once] | land-timeline | land-train | main-state | lane-cleanup | merge-close [--count | --repos] [--project NAME] | merge-close (--dry-run | --apply) --key KEY [--decision D-NNNN] | review-pack HEAD INDEX_ID COMPONENT PATH... | test-vacuity [--mutation] BASE HEAD TEST_FILE -- COMMAND [ARG...] | review inspect-run STATE RUN_ID | review --repo <path> --head <sha> [--base origin/main] [--item <key>] [--focus <file>] | rust-build env [CARGO_POOL_PRIMARY] | runner plan|install|check | feed --once [--dry-run] | fleet-msg <ack|status|unanswered> | flow-snapshot [--json] [--out PATH] | throughput | five-numbers REPO EVIDENCE_DIR | keeper-restart CHECKOUT KEEPER_CONFIG MIGRATION_DSN_FILE | quota [--db PATH] | wait-pid (--pid PID | --pid-file PATH) [--expect SUBSTR] [--check | --timeout SECS] | host-sync [--data-dir PATH] [--bin-dir PATH] | host-run [--host ID] CHECKOUT CMD... | host-profile (check|env|drift) PROFILE | keeper --as ROLE ARGS... | resume-digest --role ROLE [...] | doctor site [--limit N] | host-link-deliver | install-router-liveness TARGET CONFIG | evidence <check|index> [EVIDENCE_DIR] | handoff-form check <handoff.md> | lessons search <terms...> [--limit N] | lessons seen <key> --note <text> | skill <fit|check> SOURCE PROJECT NAME | --version"
+                "usage: plangraph setup apply [--component NAME] [--dry-run] | setup check [--component NAME] | env check | base-fresh <repo> | batch audit --manifest FILE | batch-merge-check FACTS.json | ci-watch [--dry-run] [--keeper] | baseline --keeper-only [--since RFC3339] | slices define FILE | keeper events [--since SEQ] [--limit N] | state wait --role ROLE [--once] | land-timeline | land-train | main-state | lane-cleanup | merge-close [--count | --repos] [--project NAME] | merge-close (--dry-run | --apply) --key KEY [--decision D-NNNN] | review-pack HEAD INDEX_ID COMPONENT PATH... | test-vacuity [--mutation] BASE HEAD TEST_FILE -- COMMAND [ARG...] | review inspect-run STATE RUN_ID | review --repo <path> --head <sha> [--base origin/main] [--item <key>] [--focus <file>] | rust-build env [CARGO_POOL_PRIMARY] | runner plan|install|check | feed --once [--dry-run] | fleet-msg <ack|status|unanswered> | flow-snapshot [--json] [--out PATH] | pull-requests [--json] [--out PATH] | throughput | five-numbers REPO EVIDENCE_DIR | keeper-restart CHECKOUT KEEPER_CONFIG MIGRATION_DSN_FILE | quota [--db PATH] | wait-pid (--pid PID | --pid-file PATH) [--expect SUBSTR] [--check | --timeout SECS] | host-sync [--data-dir PATH] [--bin-dir PATH] | host-run [--host ID] CHECKOUT CMD... | host-profile (check|env|drift) PROFILE | keeper --as ROLE ARGS... | resume-digest --role ROLE [...] | doctor site [--limit N] | host-link-deliver | install-router-liveness TARGET CONFIG | evidence <check|index> [EVIDENCE_DIR] | handoff-form check <handoff.md> | owner <serve|answers|order> | lessons search <terms...> [--limit N] | lessons seen <key> --note <text> | skill <fit|check> SOURCE PROJECT NAME | --version"
             );
             return 2;
         }

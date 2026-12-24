@@ -1,5 +1,8 @@
 # Placement rule loader (R8B A)
 
+The same crate also holds `ci_base_policy`, which fetches the base commit's prebuilt policy
+binary for CI and checks its origin and SHA-256; see [the prebuilt policy binary](ci-base-policy.md).
+
 ## Python spawn overflow (HOST-RUN-CAPS slice 2)
 
 Default CLI/MCP admission and SSH target selection use the registry role RAM
@@ -38,15 +41,18 @@ See docs/SPAWNER.md for registry defaults, host policy installation and receipt
 boundaries. This Python
 integration does not change the Rust placement-rule rollout gates below.
 
+Placement does not call the worker-core `routing_policy` module, which judges
+launch transports ([candidate projection](routing.md#rust-candidate-projection)).
+
 ### Native writer places
 
 The host's `writer_places` value in `configuration/hosts/<host>.toml` overrides
 the hardware default. Set it to zero to disable native writer admission.
 Existing profiles can spell it `max_writers`. When both keys are present,
-`writer_places` takes precedence. A registry
-entry can set `writer_places` for a host whose profile leaves the limit unset.
-A worker's default is the lower of one place per eight CPU cores and one place
-per 12 GiB of total memory. An orchestration-only host defaults to zero and is
+`writer_places` takes precedence. A registry entry can set `writer_places` where the profile leaves the limit
+unset. Admission applies this rule in `overflow.py`; `agents-view` applies its Rust twin (`native-writer-policy places`).
+A worker's default is the lower of one place per four CPU cores and one place
+per 6 GiB of total memory. An orchestration-only host defaults to zero and is
 considered after workers when it has places. The target host counts its running
 and waiting native writers that hold a writer place and publishes a run record
 under the admission lock. Waiting native writers retain their own lane keys.
@@ -57,11 +63,16 @@ Site profiles can put project IDs and independent limits in
 `[project_writer_places]`. The default table is empty. Runs are matched from
 their checkout name or item-key project, and a listed project's writers use
 its own places. Review and research runs consume no native writer places.
+A writer place does not raise a run's priority: a placed run starts below the
+host's own work ([priority of fleet work](operations/run-priority.md)).
 
 If placement runs out of writer places, the capacity queue publishes
 `reason=no_writer_place` and `queue_position`. The supervisor rechecks admission
 for up to 24 hours and records the admitted run ID as `child_run_id`. Health
 reports flag live occupancy above the last recorded capacity.
+
+Review seat admission refuses a saved route plan whose limit evidence is older than six hours
+(`seat_evidence_stale`); see [evidence age](spawner-leg-state.md#evidence-age).
 
 ### Remote-first orchestration (D-5188, slice 1)
 
@@ -98,13 +109,18 @@ snapshot and always serializes the field, including error plans. Without a
 snapshot, plans and route previews explicitly report
 `{host: null, reason: "placement_not_evaluated", free_mb: null}`; `route()` never
 performs readiness/health probing or reads local memory/swap for placement.
+Placement does not read the [host load counters](host-tools.md#host-load-counters); they only
+feed the `host.load` oversight check.
 
 ### Linux workers reached through Windows SSH (D-6967)
 
 Register the WSL guest as its own Linux worker. Its `ssh_target` points to the
 Windows SSH server, and `wsl_distro` names the guest. Use Linux paths for the
 guest's `state_dir` and `repos`. The guest's copy of `hosts.json` names this
-entry in `self`. This excerpt shows the fields used by placement and readiness.
+entry in `self`. The writer launcher also builds the
+[Git hooks of its writer clones](operations/spawner-writer-launch.md#writer-clone-hooks)
+from the host's `repos.plangraph.root`.
+This excerpt shows the fields used by placement and readiness.
 
 ```json
 {
@@ -127,6 +143,10 @@ D-6967. A switch set to `false` closes placement. The generated ps and overflow
 routes carry `wsl_distro` and `env.PATH`. The PATH is a colon-separated list of
 absolute guest directories, using letters, digits and `_./+-`. Include the
 guest's user tool directory and system tool directories.
+
+`plangraph resume-digest` asks `pg_worker_core::session_live` whether a `claude agents` row is a
+live session, and looks only at its own computer. The restart lifecycle of `pg-spawnd` applies the
+same rule in its own code.
 
 ## Operator view: local Rust rule source
 
@@ -381,7 +401,7 @@ closed. A session probe must be configured.
 After fetching origin/main, `behind_main` reports the number of commits in
 `HEAD..origin/main`; unreadable or unreachable means JSON `null`, never zero.
 SHA equality is checked separately, so divergent or ahead checkouts also fail.
-Memory, disk, doctor, keeper reach, session and capacity remain independent checks.
+Memory, disk, doctor, keeper reach, session and capacity remain independent checks. Room for one more writer on the work and build drives is asked separately, in `writer_start.rs` ([writer feeder](writer-feeder.md)).
 
 For routerctl to grep (no private-repository change required), every failure is
 one stable line: `HOST-NOT-READY <host> <check> <reason>`. These lines go to stdout
@@ -411,3 +431,46 @@ The Rust report fixture runs the keeper projection with the Cargo-built placemen
 helper and allocates a fresh PostgreSQL schema for each case. It drops the schema
 after the case finishes. It checks class defaults and host overrides using
 synthetic host IDs. The PostgreSQL CI job supplies the disposable database.
+
+## Writer PostgreSQL test fixture
+
+Package placement reads each assigned member's structured selector from its
+card in the pinned `origin/main` tree. A launch can also request the fixture
+with `requires_postgres_test_fixture: true`. A false bit leaves any positive
+card requirement in effect. The whole batch requires a positive, fresh
+`postgres_test_fixture` observation from its candidate host. An unavailable
+fixture appears as `postgres_test_fixture_unavailable` with the host identity
+in the placement report.
+
+Native admission reads the actual member keys and probes the local fixture
+again before admitting a writer. Attended fixture-dependent launches should
+use this native admission path. A fixture refusal uses the configured host
+label or the local machine name when available.
+
+The requirements lookup resolves checkout subdirectories to their Git root.
+An explicit fixture request with no assigned keys uses the same root to find
+the checkout interpreter. Only requests with assigned keys need a pinned tree.
+An invalid launch roster or unavailable trusted tree refuses the request
+before host selection or lane admission.
+
+The worker library's `remote_auth` module holds the App token of the branch
+deletion in memory for one Git child at a time; it plays no part in placement.
+See [lane lifetime](lane-lifetime.md).
+
+A start reads the size of a Cargo target from the stored measurement of the disk
+hygiene pass and never walks the tree; see
+[Cargo target size](operations/spawner-disk-admission.md#cargo-target-size).
+A hard stop (`hygiene_watchdog` in `pg-worker-core`) ends a hygiene pass that its systemd unit
+started with deletion enabled and that runs past its time. The stored report then stays that of
+the last complete pass, unless the stop came while this pass was already writing its own.
+
+## Home folders
+
+The worker library's `user_database` module reads home folders from the host's user
+database: a named user's for the shared Cargo cache path, and the publisher's own
+account's for the jail of its interface build.
+
+## Spec claims
+
+The worker library's `spec_gate` module is the client of the Keeper's spec gate: it claims
+the writing of a spec and reads the recorded claims for `plangraph spec`. It places nothing.

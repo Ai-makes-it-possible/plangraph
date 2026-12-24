@@ -480,7 +480,7 @@ fn leased_cargo_budget_follows_busy_slots_and_preserves_caller_jobs() {
             format!(
                 "{} {jobs} {}",
                 override_jobs.unwrap_or(jobs),
-                inherited_nice.max(10)
+                inherited_nice.max(15)
             )
         );
         if leases.len() == 1 {

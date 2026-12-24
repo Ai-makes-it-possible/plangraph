@@ -1,4 +1,6 @@
-use crate::feeder::Transport;
+use crate::feeder::{SlowKeeper, Transport};
+#[path = "landing_report_telemetry.rs"]
+mod telemetry;
 use chrono::NaiveDate;
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, io};
@@ -103,7 +105,13 @@ fn batch(data: &Value) -> Result<Value, String> {
     }))
 }
 
-pub(super) fn run(keeper: &dyn Transport, args: &[String]) -> Result<Value, String> {
+/// Dispatch telemetry, batch or daily reports through the authenticated landing transport.
+pub(super) fn run(keeper: &SlowKeeper<'_>, args: &[String]) -> Result<Value, String> {
+    if let [repo, mode, flags @ ..] = args {
+        if mode == "--telemetry" {
+            return telemetry::run(keeper, repo, flags);
+        }
+    }
     let (mut query, day, flags) = match args {
         [repo, mode, date, flags @ ..] if mode == "--day" => {
             let start = NaiveDate::parse_from_str(date, "%Y-%m-%d")

@@ -1,5 +1,6 @@
 //! Exercise the release hooks through Keeper's existing automatic close transaction.
-mod answer;
+mod floor;
+mod page;
 
 use super::{json, Object, Python};
 
@@ -42,7 +43,6 @@ fn exercise_release_refusals(py: &Python) -> crate::keeper_policy::refresh_previ
 
 pub(super) fn exercise_host_sync_close<'py>(py: &'py Python) {
     exercise_release_refusals(py).unwrap();
-    answer::exercise(py).unwrap();
     let mock = py.module("unittest.mock").unwrap().attr("Mock").unwrap();
     let without = |value: &Object<'py>| mock.call(&[], &[("return_value", value)]).unwrap();
     let builtins = py.module("builtins").unwrap();
@@ -279,6 +279,8 @@ pub(super) fn exercise_host_sync_close<'py>(py: &'py Python) {
     assert_eq!(attempt()["state"], "done");
     assert_eq!(claims(&record), 1);
     waiver.set("host_sync_deploy_ref", &before).unwrap();
+    page::exercise(py, &store, &principal).unwrap();
+    floor::exercise(py, &principal).unwrap();
 }
 
 /// Drive the legacy HTTP write with a verified receipt already stored in the item's epoch.

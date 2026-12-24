@@ -1,5 +1,5 @@
 //! The acknowledgement, delivery status and unanswered commands of fleet-msg.
-mod endpoint;
+pub(crate) mod endpoint;
 #[cfg(test)]
 mod tests;
 
@@ -11,7 +11,7 @@ const UNANSWERED: &str = "usage: fleet-msg unanswered [--older-than SECONDS]";
 const HELP: &str = "usage: plangraph fleet-msg {ack,status,unanswered} ...";
 
 #[derive(Debug, PartialEq)]
-enum Failure {
+pub(crate) enum Failure {
     Refused(String),
     Transport(String),
 }
@@ -194,7 +194,7 @@ impl Command {
     }
 }
 
-fn rows(response: &Value) -> Result<&[Value], Failure> {
+pub(crate) fn rows(response: &Value) -> Result<&[Value], Failure> {
     response["rows"]
         .as_array()
         .map(Vec::as_slice)

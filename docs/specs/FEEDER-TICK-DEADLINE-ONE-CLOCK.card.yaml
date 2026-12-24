@@ -1,0 +1,61 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "FEEDER-TICK-DEADLINE-ONE-CLOCK": {
+      "outcome": "Bound Keeper discovery and new attempts by one tick budget, with independent deadlines for admitted batches and cleanup.",
+      "read_set": [
+        "rust/plangraph-cli/src/feeder/workflow.rs",
+        "deploy/systemd/pg-feeder.service",
+        "rust/plangraph-cli/src/feeder/form.rs",
+        "rust/worker-core/src/host_command.rs",
+        "rust/plangraph-cli/src/feeder/batch_admission.rs",
+        "rust/plangraph-cli/src/feeder/receipts.rs",
+        "rust/plangraph-cli/src/feeder/runtime/command.rs",
+        "rust/plangraph-cli/src/feeder/pool.rs",
+        "rust/plangraph-cli/src/feeder/shadow.rs",
+        "rust/plangraph-cli/src/feeder/kill_switch.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/feeder/deadline.rs",
+        "rust/plangraph-cli/src/feeder/adapters.rs",
+        "rust/plangraph-cli/src/feeder/sources.rs",
+        "rust/plangraph-cli/src/feeder/runtime.rs",
+        "rust/plangraph-cli/src/feeder/lanes.rs",
+        "rust/plangraph-cli/src/feeder/runtime/deadline_tests.rs",
+        "rust/plangraph-cli/tests/feeder_slots.rs",
+        "changelog.d/FEEDER-TICK-DEADLINE-ONE-CLOCK.md",
+        "rust/plangraph-cli/src/feeder/capacity.rs",
+        "rust/plangraph-cli/src/feeder/windows_ram.rs",
+        "rust/plangraph-cli/src/feeder/runtime/live_tests.rs",
+        "rust/plangraph-cli/tests/feeder_support/mod.rs",
+        "rust/plangraph-cli/src/feeder/adapters/tests.rs",
+        "docs-map.d/0802a027106665b3d8181f0af5e36582ff92e8a544c57da6e6634eecb8ad9639.map",
+        "rust/plangraph-cli/src/feeder/sources/tests.rs",
+        "docs-map.d/7135d79789770f68cfa77d8b9f2e196efb3df90f0d343d01486b25a93b00b18c.map",
+        "docs/writer-feeder.md",
+        "rust/plangraph-cli/src/feeder/runtime/tests.rs",
+        "docs/feeder-decision-evidence.md",
+        "rust/plangraph-cli/src/feeder/attempts.rs",
+        "rust/plangraph-cli/tests/feeder_safety.rs",
+        "rust/plangraph-cli/tests/feeder_safety_support/mod.rs",
+        "rust/plangraph-cli/tests/feeder_safety/deadline.rs",
+        "docs-map.d/48996de22e96609c46a90464c4da000cf941b7ecf8c1401f699f5e93717487b9.map"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/",
+        "deploy/systemd/",
+        "tools/new_code_allowlist.txt",
+        "src/plangraph/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_slots && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- deadline configured_work_budget_bounds_ready_and_validates_the_range && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_safety keeper_deadline_",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [],
+      "estimate_tokens": 10000
+    }
+  }
+}

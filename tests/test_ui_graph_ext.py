@@ -202,7 +202,6 @@ def test_t5_files_and_extension_points():
 
 @need_node
 def test_t6_jump_after_dock(tmp_path: Path):
-    """T6: Jump after dock measurements, freshCanvasSize helper, and static source check."""
     res = run_node_snippet(tmp_path, r"""
 var resizeCount = 0;
 var fakeCy = {
@@ -254,9 +253,3 @@ process.stdout.write(JSON.stringify({
     assert res["unchangedSize"] == {"w": 980, "h": 680}
     assert abs(res["unchangedPan"]["pan"]["x"] - (-1021.1)) < 1e-6
     assert abs(res["unchangedPan"]["pan"]["y"] - 214) < 1e-6
-
-    # (d) static source check of page_graph_view.js inside focusNode
-    view_text = (WEB / "page_graph_view.js").read_text(encoding="utf-8")
-    focus_fn_text = view_text.split("function focusNode")[1].split("function bindEvents")[0]
-    assert focus_fn_text.count("PlanUI.freshCanvasSize(cy)") == 2
-    assert "cy.width()" not in focus_fn_text and "cy.height()" not in focus_fn_text

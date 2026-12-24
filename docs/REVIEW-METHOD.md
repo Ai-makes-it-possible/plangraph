@@ -4,7 +4,7 @@ A seat without a parseable verdict supplies no approval. Transport resets get
 three bounded retries before recovery tries an unattempted admitted leg.
 Recovery defers MiMo Pro until the other eligible legs have been tried,
 including when the route lists MiMo Pro before those legs. A review with no
-valid answers reports `NOREVIEW`.
+valid answers reports `NOREVIEW`. Review seats start at [agent priority](operations/run-priority.md).
 
 Review policy lives in `plangraph.settings`, never in the keeper database.
 Defaults: `mode = "batch"`, seats `{standard: 1, high: 2}`,
@@ -88,6 +88,13 @@ Only per-fixer refusal and fixer threshold are enforced.
 (published in plan, not enforced): they do not configure routing seats, enforce family diversity,
 limit rounds, or trigger replanning. No seat-count admission API is provided.
 The sample `max_rounds` override above changes displayed policy only.
+## Routed seat coverage
+
+`plangraph routing-policy review-seats` and `review-weak-pair` expose the Rust
+choice of distinct seat families over an admitted leg order. `review-uncovered`
+exposes the matching writer-family coverage check. The Python planner
+and Keeper verdict admission do not call them yet.
+
 Interim (D-2905): opencode free seat legs with every tool denied count by their request-side session-store model (witness_kind request-side-opencode-store); a response-side source (gateway logs) replaces this when it exists.
 
 Batch ONE-review is an advisory plan-time orchestration convention, not an admission
@@ -137,6 +144,17 @@ patch bytes, and three attempts per part. Approved families review every scope.
 An integration scope checks changed contracts against callers and readers
 outside their file scopes. Findings are deduplicated and each needs a check
 against the pinned checkout before it is passed to the writer.
+
+Item attribution uses the same pinned Git comparison as the review patches.
+Each commit that changes a path must carry one canonical `Plan-Item` trailer
+for that path to have an owner. Both names of a rename share one binding.
+Shared paths and commits with multiple trailers retain their candidate owners.
+Missing or malformed trailers leave an unattributed contribution, so the
+path cannot supply an item binding.
+
+For a registered review, native Claude witness capture reads the closed log of
+the terminal attempt. The supervisor keeps the legacy diagnostic tail available
+for unbound reviews.
 
 ### Advisory review of a local checkout
 
@@ -194,6 +212,8 @@ for each scope until it starts or produces a verdict. Canonical CLI review metad
 such as `TEST_GAMING` is read outside Markdown quotes and fences.
 The [split review invariants](specs/MUSE-EMBER-REQUIRED-REVIEW-SEAT-OPENCODE-GO-FIRST.md#split-review-invariants)
 define the join and fallback outcomes.
+A saved route without a `routed_at` time of the last six hours reserves no seat,
+for a first seat or a spare.
 
 Use `plangraph review --report` to read wall time, the slowest part, reviewer
 families, findings by severity and part, and repeated seats. Select a head with
@@ -211,6 +231,9 @@ Review each pull request to main before it enters the GitHub merge queue. Re-rev
 only the diff from the last reviewed head to the new head. A stored pass counts for
 unchanged reviewed blobs, including after a main-only merge or a `.docs-map` union.
 Follow the [landing rules](../AGENTS.md#branches-and-landing) for review coverage.
+
+`plangraph pull-requests` reads the same stored records to tell whether a pull request waits for a review or for an
+open finding; its [spec](specs/WEB-DATA-PULL-REQUESTS-WAIT-REASON.md) holds the rules of both.
 
 ### Legacy train review receipts
 
@@ -316,3 +339,8 @@ I/O failure at publication. Artifact path lookup failures include the underlying
 filesystem error. Exit 0 reports `PASS` when every verified seat
 accepts, or `REQUEST_CHANGES` with the path of the single fix brief. Each output's
 parent directory must already exist.
+
+Checked result sealing uses the same Markdown field parser as the review
+evaluator. A scoped item receives passing credit only from witnessed PASS
+sources that cover its parts. A dissent for a different item is not a
+passing source.

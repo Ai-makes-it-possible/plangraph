@@ -1,4 +1,5 @@
 //! Decide which `host:unit` pairs a merged item still lacks a deployment proof for.
+mod rows;
 mod sources;
 
 use super::HostScope;
@@ -34,8 +35,8 @@ pub(super) struct Request {
     release: BTreeSet<String>,
     /// Hosts each unit's own landed part declares.
     parts: BTreeMap<String, BTreeSet<String>>,
-    /// `(host, unit)` pairs the verified deploy rows prove.
-    proven: Vec<(Value, Value)>,
+    /// Refs of the deploy rows the live check counts, and of the current release proof.
+    rows: Vec<Value>,
     /// The commits a release must hold to have delivered the item.
     landings: BTreeSet<String>,
     coverage: BTreeMap<String, Option<Receipt>>,
@@ -143,8 +144,8 @@ fn is_member(entry: &UnitEntry, unit: &str) -> bool {
 }
 
 struct Gate {
-    /// Entry-point targets as Python names them, to the programs they build.
-    programs: sources::Programs,
+    /// `(host id, unit)` pairs the rows prove.
+    proven: BTreeSet<(String, String)>,
     request: Request,
     roster: Option<Roster>,
     manifest: Option<Manifest>,
@@ -171,15 +172,6 @@ impl Gate {
         hosts
     }
 
-    /// Whether a row or part that says `recorded` speaks of `target`.
-    fn records(&self, recorded: &str, target: &str) -> bool {
-        recorded == target
-            || self
-                .programs
-                .get(recorded)
-                .is_some_and(|built| built.contains(target))
-    }
-
     /// The hosts that owe a proof of `target`.
     fn hosts(&self, target: &str, place: &Place) -> BTreeSet<String> {
         let request = &self.request;
@@ -195,12 +187,7 @@ impl Gate {
             request.named.clone()
         };
         if hosts.is_empty() {
-            hosts = request
-                .parts
-                .iter()
-                .filter(|(unit, _)| self.records(unit, target))
-                .flat_map(|(_, hosts)| hosts.iter().cloned())
-                .collect();
+            hosts = request.parts.get(target).cloned().unwrap_or_default();
         }
         let Place::Roles(wanted) = place else {
             // A target no role places is owed by the whole release roster.
@@ -233,11 +220,8 @@ impl Gate {
             .and_then(|(_, receipt)| receipt.as_ref());
         let health = receipt.and_then(|(_, _, units)| units.get(target));
         // Failed is asked first: neither a release nor a deploy row outweighs it.
-        if !health.is_some_and(|health| health.failed) {
-            let proven = self.request.proven.iter().any(|(name, unit)| {
-                unit.as_str().is_some_and(|unit| self.records(unit, target))
-                    && name.as_str().is_some_and(|name| self.id(name) == id)
-            });
+        if !health.is_some_and(UnitHealth::failed) {
+            let proven = self.proven.contains(&(id, target.to_owned()));
             let released = receipt.is_some_and(|(held, binaries, _)| {
                 let landings = &self.request.landings;
                 !landings.is_empty()
@@ -265,7 +249,7 @@ impl Gate {
 
 /// Why the unit's own reading does not prove it; `None` when the reading is sound.
 fn state_text(health: &UnitHealth) -> Option<&'static str> {
-    Some(match (health.failed, health.run, health.current) {
+    Some(match (health.failed(), health.run, health.current) {
         (true, ..) => "unit failed",
         (_, Run::Missing, _) => "unit missing",
         (_, _, None) | (_, Run::Unknown, _) => "unit health unknown",
@@ -290,6 +274,7 @@ pub(super) fn owes(
     if targets.is_empty() {
         return Ok(false);
     }
+    let repo = present(repo)?;
     let manifest = sources::manifest(repo, Some(head), limit)?;
     let programs = sources::programs(changes, repo, Some(head), limit)?;
     Ok(sources::built(targets, &programs)
@@ -297,19 +282,55 @@ pub(super) fn owes(
         .any(|target| !matches!(place(manifest.as_ref(), target, own_repo), Place::Nowhere)))
 }
 
+/// The repository when something is at its path; only a path that is not there means none.
+fn present(repo: Option<&Path>) -> io::Result<Option<&Path>> {
+    let Some(path) = repo else {
+        return Ok(None);
+    };
+    match std::fs::metadata(path) {
+        Ok(_) => Ok(Some(path)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 impl Request {
     /// The missing pairs, sorted, each with the reason a reader needs.
-    pub(super) fn missing(self) -> io::Result<Vec<String>> {
-        let (repo, head) = (self.repo.as_deref(), self.head.as_deref());
+    pub(super) fn missing(mut self) -> io::Result<Vec<String>> {
+        let configured = self.repo.as_deref();
+        let repo = present(configured)?;
+        // Without the checkout no Cargo.toml names a program, so a proof may be another program's.
+        let unnamed = configured.is_some() && repo.is_none();
+        let head = self.head.as_deref();
         let manifest = sources::manifest(repo, head, GIT_LIMIT)?;
         let programs = sources::programs(&self.changes, repo, head, GIT_LIMIT)?;
         let targets = sources::built(&self.targets, &programs);
-        let gate = Gate {
-            programs,
+        let parts = std::mem::take(&mut self.parts);
+        let proven = rows::proven(&self.rows);
+        let mut gate = Gate {
+            proven: BTreeSet::new(),
             roster: Roster::load(),
             manifest,
             request: self,
         };
+        gate.proven = proven
+            .into_iter()
+            .map(|(host, unit)| (gate.id(&host), unit))
+            .collect();
+        // A part declares hosts under its file, folder or file name; proofs carry the installed one.
+        for (key, mut hosts) in parts {
+            // A name several changed files go by ties its hosts to none of their programs.
+            if sources::shared(&programs, &key) {
+                hosts.extend(gate.every_host());
+            }
+            for name in sources::built([&key], &programs) {
+                gate.request
+                    .parts
+                    .entry(name)
+                    .or_default()
+                    .extend(hosts.clone());
+            }
+        }
         let mut missing = BTreeSet::new();
         for target in &targets {
             let place = place(gate.manifest.as_ref(), target, gate.request.own_repo);
@@ -321,8 +342,12 @@ impl Request {
                 missing.insert(UNNAMED.to_owned());
             }
             for host in hosts {
-                let Some(mut reasons) = gate.gap(&host, target) else {
-                    continue;
+                let mut reasons = match gate.gap(&host, target) {
+                    Some(reasons) => reasons,
+                    None if unnamed && target.starts_with("bin:") => {
+                        vec!["program name unreadable".into()]
+                    }
+                    None => continue,
                 };
                 if matches!(place, Place::Roles(_)) && gate.roles(&host).is_none() {
                     reasons.insert(0, "roles unreadable".into());

@@ -1,0 +1,30 @@
+//! PG-ANSWER-UI: the owner's write path, T1 to T9. Its parts are in `owner_web/`.
+#![cfg(unix)]
+
+#[path = "owner_web/commands.rs"]
+mod commands;
+#[path = "owner_web/doors.rs"]
+mod doors;
+#[path = "owner_web/keeper.rs"]
+mod keeper;
+#[path = "../../test_support/keeper_postgres.rs"]
+mod keeper_postgres;
+#[path = "owner_web/repeats.rs"]
+mod repeats;
+#[path = "owner_web/replies.rs"]
+mod replies;
+#[path = "owner_web/saves.rs"]
+mod saves;
+#[path = "owner_web/shown.rs"]
+mod shown;
+#[path = "owner_web/stub.rs"]
+mod stub;
+#[path = "owner_web/support.rs"]
+mod support;
+#[cfg(test)]
+#[path = "../../test_support/python.rs"]
+mod test_python;
+#[path = "owner_web/unreadable.rs"]
+mod unreadable;
+#[path = "owner_web/words.rs"]
+mod words;

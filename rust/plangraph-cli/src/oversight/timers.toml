@@ -49,6 +49,16 @@ period = 60
 checks = ["timer.failed", "timer.late"]
 
 [[timer]]
+unit = "pg-quota-facts@.timer"
+period = 300
+checks = ["timer.failed", "timer.late"]
+
+[[timer]]
+unit = "plangraph-claim-heartbeat@.timer"
+period = 2700
+checks = ["timer.failed", "timer.late"]
+
+[[timer]]
 unit = "pg-keeper-backup.timer"
 period = 86400
 checks = ["timer.failed", "timer.late"]
@@ -136,6 +146,11 @@ checks = ["timer.failed", "timer.late"]
 [[timer]]
 unit = "plangraph-projector-reconcile.timer"
 period = 86400
+checks = ["timer.failed", "timer.late"]
+
+[[timer]]
+unit = "plangraph-pull-requests.timer"
+period = 120
 checks = ["timer.failed", "timer.late"]
 
 [[timer]]

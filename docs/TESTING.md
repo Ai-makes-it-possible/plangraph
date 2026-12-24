@@ -23,6 +23,8 @@ The hash records symlink targets as text and skips classification when the
 checkout identity cannot be established. For PostgreSQL selection, it calls the
 native source classifier with a deadline. When that helper is unavailable, only
 the explicit Keeper fixture paths are classified as PostgreSQL tests.
+The Rust Keeper targets that need the PostgreSQL fixtures, `keeper_decision_reads` among them, are
+listed by name in `.github/workflows/tests.yml`; `ci_merge_policy` checks that list.
 
 Affected PR CI runs the selector without the local flags. The local selection stops at 39 test files,
 except for a change under `src/plangraph/spawner/`, `planner/` or `routing_support/`, which selects every
@@ -34,10 +36,16 @@ shared replay uses real Git commits to verify fresh full selection for ordinary
 merge groups. The queue gate test rejects affected-only results after the
 comparison-base policy accepts the job rollup. These jobs install the pinned
 Rust toolchain without loading compiler-cache settings from the PR checkout.
-The shared-helper test stages `pg-spawnd`, `plangraph`, and `pg-policy` from the configured
-release target. The exposure test verifies that the Python jobs receive the staged
+The shared-helper test stages `pg-spawnd`, `plangraph`, `pg-policy` and `pg-placement-rules` from the
+configured release target. The exposure test verifies that the Python jobs receive the staged
 `plangraph` and `pg-policy` paths. The B15 priority replay checks stable batch selection
 and compile admission against saved records.
+The job `ui` runs the tests of `ui/` through `plangraph ci ui-check`
+([interface checks](ci-gate.md#interface-checks)). It installs the Python test dependencies as the
+browser job does, for the list of Chromium's system packages.
+
+The gateway transport tests judge Windows launcher names by the CLI lookup's
+default `PATHEXT` suffixes, so they run on every platform.
 
 ### PostgreSQL selection
 
@@ -120,8 +128,11 @@ Pytest CI environment (read by `tests/conftest.py`, implemented in `tests/_split
   The selector publishes one pair of maps from a green landed run with all timing
   artifacts for both backends from the same attempt. Without a retained pair, the
   shards use the committed maps if present or hash sharding.
-  Full runs use four shards per backend. Affected runs keep their smaller matrices
+  Full runs use four general shards and six on PostgreSQL. Affected runs keep their smaller matrices
   where the hosted or Postgres job already uses three shards.
+  The Python shards start after the job that builds the shared release helper,
+  so a waiting shard holds no runner. Affected runs skip that job and run their
+  shards. After a failed helper the shards are skipped and ci-gate is red.
   The shared release helper stages its binary from the runner's Cargo target,
   using `rust/target` when the runner does not specify a target directory. The
   fleet helper exposes that checkout's CLI to the ready and train fixtures
@@ -219,6 +230,9 @@ Fast checks use the same Cargo for listing and metadata, including on hosts
 whose login PATH omits the Cargo bin directory. Metadata resolves member globs
 and exclusions before the check reads the harness declarations.
 
+The suite-selection replay (`rust/test_support/ci_workflow_selection.rs`) runs the workflow's own selection step on a
+local history; `replay_with` also sets the changed file and the answer of the merge-group run listing.
+
 ## Preflight Rust target and sccache
 
 The Linux `stable_slot_build_reuse` fixture runs owned fast checks at fixed heads
@@ -264,6 +278,8 @@ read repository files resolve their checkout from the runner's
 `CARGO_MANIFEST_DIR`. Plain Cargo test runs can use the paths provided at
 compilation.
 
+The fast-check wrapper prints a line of its own once the check program has started. Only a run with that line
+counts as a check that ran; a refusal before it, such as a held cache lease, leaves the writer unbuilt.
 Fleet fast-check dispatch applies the registry's `env.PATH` to capacity probes
 and check commands on remote WSL hosts. The WSL launcher accepts a
 colon-separated list of absolute guest directories.
@@ -360,6 +376,8 @@ answer one real failure.
    resource from a private tempdir. Example: pg-spawnd/src/transport_unix.rs:221
    `concurrent_bind_cannot_replace_live_socket` pins an inode number that the
    filesystem reuses after remove and bind.
+   The Linux idle-target sweep fixture isolates its process so sibling tests
+   cannot recycle descriptors while it scans `/proc/self/fd`.
 7. A test that spawns a child process asserts the child's stderr in the failure
    message and has a deadline that scales with load. Example:
    pg-spawnd/tests/mimo_output_cap.rs:46 prints the child's stderr only after the
@@ -372,21 +390,25 @@ answer one real failure.
 Check a new or changed test by running it alone three times and then once next to
 a CPU-bound process (`taskset`/`stress`), before the head leaves the writer.
 
+A spawner test that writes a seat policy by hand sets `routed_at` to the clock of
+the ports it admits with (the wall clock for `reserve_now`, the fake clock's value
+for injected ports); without it the seat is refused as stale.
+
+`rust/test_support/jail.rs` asks whether a bubblewrap jail starts on this host:
+where none does, a test that needs one prints why and ends, and in a job that sets
+`RUST_ARCHIVE_ROOT` it fails instead.
+
 ## W22 measured evidence (local sandbox)
 
-For the representative two-file change `src/plangraph/live_follow.py` plus
-`tests/test_live_follow.py`, the selector chose that test and
-`tests/test_live_follow_token.py`: 97 passed. Graph construction took 1.223 s;
-serial pytest wall time was 0.455 s and two-worker pytest was 0.498 s (startup
-dominates this small selection). Selection plus parallel execution was 1.721 s,
-well below the 180 s target, but parallelism was not faster on this tiny case.
-Three consecutive two-worker isolation/keeper-door runs each passed all 18 tests:
-3.120 s, 3.118 s and 3.131 s wall time. Live PostgreSQL was not available; schema
-derivation was checked without a server. A broader `mimo_policy.py` selection
-exceeded a 120 s serial measurement budget; affected runs are not universally
-under three minutes. No full-suite timing was taken in the writer loop, so the
-eight-minute full-parallel target remains unverified (the supplied ~25-minute
-serial baseline is not a measurement from this sandbox).
+The live-page gate, export, alert, and setup fixtures run under `cargo test -p plangraph-cli --lib live_page` and `cargo test -p plangraph-cli --lib setup_render` from `rust/`.
+
+## Plan page viewport check
+
+Use `pg-page-check --page FILE [--browser PATH] [--width N --height N] [--no-sandbox] [--timeout-s N]` to check a rendered plan page using the vendored graph libraries built into the checker. The checker accepts both the public CDN addresses and the publisher’s versioned local script addresses. The command defaults to 1600×1000 and reports one line per fault. It uses a private loopback address and waits 60 seconds plus 15 seconds per project, unless `--timeout-s` supplies a different wall-clock limit. A timeout reports the last step reached. Use `--no-sandbox` on a host where Chromium cannot start with its sandbox enabled. Set `PLANGRAPH_BROWSER` or install the Playwright Chromium headless shell to select a browser.
+
+From `rust/`, run `cargo test -p pg-page-check -- --include-ignored` to render the generated snapshot and check 1600×1000, 1024×768, and 390×844. Set `PLANGRAPH_BROWSER_NO_SANDBOX=1` on a host that requires `--no-sandbox`. The check sends clicks and keys through Chromium's DevTools pipe. It exercises compact addresses, table and Activity controls, Back and Forward, visible dependency arrows, and a readable selection after reload.
+
+The checker embeds Cytoscape from `vendor/cytoscape.min.js` and elkjs from `tests/browser/assets/elk.bundled.js`.
 
 ## Opt-in bash_guard test placement
 
@@ -455,6 +477,26 @@ The same service also covers watchdog delivery and hand-run attempt fixtures.
 The `inbox_watermark` integration test uses `PLANGRAPH_TEST_PG_DSN` to start a
 keeper in a disposable schema. It verifies the public 503 response when either
 projection table is missing and checks that reads recover when the table returns.
+The Keeper PostgreSQL job runs both part-credit service tests in
+`keeper_events`. A missing service fails either test. The general Nextest
+`ci` profile leaves these two cases to the PostgreSQL job while keeping the
+part-credit dry run.
+The routed part-credit test requires both native binaries. It starts the
+split route against a disposable checkout and reads both item receipts from
+Keeper after restarting the delivery client. It checks each family's exact
+contributing runs. A family that requests changes can include passing runs
+from other applicable parts, and its receipt must include every dissenting run.
+The retry admission test passes a registry of separate disposable Git roots
+through the real attempt transition. It covers scoped enrollment, a changed
+repository, and the persisted hold when neither checkout is registered.
+The routed review fixtures validate their disposable host registries before
+starting the daemon. The Keeper fixture inherits the repository's patch ignore
+rule from its base commit. Checked split verdict fixtures supply the exact
+reviewed head and terminal serving metadata through the harness stream.
+The checked owner and routed Keeper fixtures create an owner-only socket
+directory within their temporary root. When startup fails, the connection
+wait reports the daemon's captured stderr. The fixtures also print it if a
+later assertion fails, including Keeper assertions after the daemon stops.
 
 ## Replay a Rust test failure
 
@@ -484,18 +526,22 @@ inconclusive. The separate stdout and stderr files retain the diagnostics.
 Keeper journal tests use `plangraph ci check-pg-fixture` to detect an absent
 `PG_DSN` before opening the journal. The landing-mode fixture passes the
 checkout-built train CLI to both the test harness and that check.
-The Rust PostgreSQL archive exercises
+The two test steps of the CI job `postgres-fixtures` exercise
 cache integrity, anchoring, CLI administration, and the other migrated keeper
 contracts against disposable schemas. The keeper placement fixture runs in the
-keeper shard. The outbox tests run on PostgreSQL.
+keeper step. The outbox tests run on PostgreSQL.
 
 Rust integration tests hold the disposable cluster open until the fixture
 command exits. When `PLANGRAPH_TEST_PG_DSN` names an authorized database,
 missing Python dependencies are errors. Without that setting, tests can skip
 when the local PostgreSQL tools or `psycopg` are unavailable.
-The PostgreSQL shards select Keeper and Spawner integration tests from the
-archive and require the service DSN. The Spawner shard also selects the
-review-checkout lifecycle case and the worker-core work-copy regressions by
+Without nginx the plan page test of `live_page` prints a `SKIP nginx` line; on a GitHub-hosted runner it fails.
+A rule test over `tests.yml` keeps every job that saves a Rust cache from restoring an older one on a push to
+`main` ([size of the build caches](ci-base-policy.md#size-of-the-build-caches)).
+
+The `postgres-fixtures` job builds the Keeper and Spawner integration tests and
+runs them in its Keeper and Spawner steps, which require the service DSN. The
+Spawner step also selects the review-checkout lifecycle case and the worker-core work-copy regressions by
 name. The latter cover lock waits, record lifecycle, and cleanup of an unborn
 checkout using the service DSN exported as `PLANGRAPH_TEST_WORK_COPY_DSN`.
 The shared Python fixture uses
@@ -510,5 +556,30 @@ tests still qualify. The compatibility selector calls
 Rust fixtures in relocated test archives resolve checkout files using the
 runner's `CARGO_MANIFEST_DIR`. When Nextest supplies a binary path, the
 fixture uses it before searching the Cargo build directory.
+
+The native per-item credit fixture uses the shared PostgreSQL test runtime
+and requires either an authorized test DSN or local PostgreSQL binaries and
+psycopg. It discovers its service port from the daemon ready file.
+
 Fast-check fixtures copy the production commit gate from the test build's
 source so synthetic checkouts use the same `GATE_PATHS` table.
+
+## Run a selected test with the writer PostgreSQL fixture
+
+From the test checkout, keep the selected check and its required environment
+inside the wrapper. For example, the fixture rehearsal runs this scope.
+
+```sh
+plangraph host-sync --run-writer-test-postgres -- cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test inbox_watermark -- --nocapture
+```
+
+The wrapper reads the writer-owned mode-0600 assignment, probes the live
+database and test interpreter, and serializes selected tests on the host.
+It gives the connection to the selected process through its environment,
+scrubs connection values from captured output, and returns its exit status.
+Do not source the assignment into the writer's global environment. Ordinary
+affected runs continue to support their disposable clusters or explicit opt-in
+connections.
+
+The writer fixture regressions cover both bootstrap and service launch arguments,
+the private socket query, and readiness outcomes from the preflight command.

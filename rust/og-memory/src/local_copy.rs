@@ -21,7 +21,7 @@ use std::{
 };
 
 const FILE: &str = "graph-copy.jsonl";
-const MAX_BYTES: u64 = 64 * 1024 * 1024;
+pub(crate) const MAX_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_HEADER: u64 = 1024;
 
 #[derive(Debug)]
@@ -83,17 +83,17 @@ pub fn refresh(
 /// Measure room for the copy after reserving the disk floor and metadata space.
 fn available(directory: &Path, floor: Option<NonZeroU64>) -> Result<u64, CopyError> {
     let space = disk_space(directory).map_err(|_| CopyError::Storage)?;
+    room(space.total, space.free, floor)
+}
+
+/// Bytes the copy may take on a filesystem of this size and free space.
+fn room(total: u64, free: u64, floor: Option<NonZeroU64>) -> Result<u64, CopyError> {
+    // Not the cleaner's share of the disk: the copy is a few MB (at most MAX_BYTES).
     let floor = floor.map_or_else(
-        || {
-            Thresholds::default()
-                .for_filesystem(space.total)
-                .alarm_free_bytes
-        },
+        || Thresholds::default().alarm_free_bytes.min(total / 10),
         NonZeroU64::get,
     );
-    space
-        .free
-        .checked_sub(floor)
+    free.checked_sub(floor)
         .filter(|bytes| *bytes > MAX_HEADER)
         .ok_or(CopyError::DiskFloor)
 }
@@ -241,10 +241,9 @@ pub(crate) fn load(directory: &Path, project: &str, now: u64) -> Result<(Snapsho
     if commit != info.commit {
         return Err(Error::Unverified);
     }
-    Ok((
-        http::recall::decode(project, &commit, &records, &states)?,
-        info.age(now),
-    ))
+    let snapshot =
+        http::recall::decode(project, &commit, &records, &states).map_err(|_| Error::Unverified)?;
+    Ok((snapshot, info.age(now)))
 }
 
 /// Retain CLI stdin after validation and a central outage for explicit operator replay.

@@ -1,7 +1,8 @@
 # Writer feeder
 
 The shipped `deploy/systemd/pg-feeder.service` and `.timer` run
-`plangraph feed --once` in dry-run mode every two minutes after host setup.
+`plangraph feed --once --dry-run --record-shadow --live-facts` every two minutes after host setup.
+The shipped unit starts no writer; see [live starts](#live-starts) for what a start needs.
 The CLI does not install these example units. For hosts approved for live
 operation, `KillMode=process` lets detached supervisors and writers outlive the
 oneshot tick. Launches disable cross-host overflow so admission and writer caps
@@ -23,7 +24,7 @@ Each row lists admission refusals in check order in `refusals`. A tick that
 starts a writer and then hits a capacity limit reports the final refusal list.
 Routine admission refusals exit 0 so the timer stays healthy; adapter/envelope/
 start errors before the first launch carry `error: true` and exit 2.
-A ready item needs a spec card with a nonempty write set. If any entry is blank or is not a string, the feeder reports the item as `no_spec` before claiming it.
+A ready item needs a specification, `docs/specs/<KEY>.md`, and a spec card with a nonempty write set. If any entry is blank or is not a string, the feeder reports the item as `no_spec` before claiming it.
 When the feeder checks another live claim for overlap, it checks both its recorded files and its spec write set.
 Write sets use repository-relative paths. The feeder collapses redundant slash and dot components, rejects parent components in specs, and treats invalid recorded paths as conflicting.
 Each batch consumes one slot and one run's RAM. The next batch avoids all files
@@ -125,6 +126,8 @@ owned epoch the feeder cannot safely issue a release. The claim lease bounds
 that uncertainty; no further items are claimed in that tick. The item-refusal
 loop is bounded to one attempt per ready key. This avoids a stale
 head item monopolizing every timer tick without overriding the keeper guard.
+A refusal of the spec gate (`needs_spec`, or `unknown` when main could not be read) is such a
+refusal; its row keeps the text of the Keeper, so it names what is missing.
 
 ## Configuration and facts
 
@@ -135,15 +138,16 @@ the HTTP API authenticates the principal from that token. The feeder never mints
 tokens and never prints their contents. HTTP headers travel to curl on stdin.
 
 `--policy PATH` defaults to `deploy/feeder/policy.toml`. Defaults are 3 writers on
-the `coding` host alias, 5 on `dell`, 8 on `workstation`, 4 GB available RAM per additional run, a 10 GB disk floor,
+`coding-vm`, 5 on `dell-build`, 8 on `ws-build`, 2 on `tower-1`,
+4 GB available RAM per additional run, a 10 GB disk floor,
 and provider quota strictly above 10%. Byte units are decimal. Existing writers
 started before the sample are already reflected in free RAM. Reserve one run's
 estimate for the next launch, plus a full estimate for each local writer whose
 start is at/after the sample (or unknown). This prevents repeated two-minute ticks
 from reusing a pre-launch measurement to over-admit.
 Unknown hosts refuse. The facts host must be the spawner's configured host name.
-Policy lookup tries that full name, then its first DNS label, so fully qualified
-coding host names use the public `coding` alias. Keep private full-name overrides
+Policy lookup tries that full name, then the computer's id, then the first DNS
+label ([computer names](#one-name-per-computer)). Keep private full-name overrides
 in a local policy file. Counting uses the same case-insensitive DNS/alias identity
 as admission. Registry IDs/aliases from `~/.config/plangraph/hosts.json` and optional
 policy `[host_aliases]` mappings resolve host names; explicit policy aliases win.
@@ -186,8 +190,8 @@ RAM per writer, `slots_by_ram`, `new_writers_allowed`, `load_paced`, `writer_lim
 (null for a host the policy does not list), disk and quota. It also records both
 RAM views and the Windows reading's source on WSL.
 
-The policy lists the hosts that run writers under `[max_writers]` (`coding`, `dell`,
-`workstation`). A host it does not list refuses as `unknown_host:<name>` under both
+The policy lists the hosts that run writers under `[max_writers]` (`coding-vm`,
+`dell-build`, `ws-build`, `tower-1`). A host it does not list refuses as `unknown_host:<name>` under both
 `--live-facts` and `--facts`; the live budget never writes a limit for it. Under
 `--facts` the configured cap is the limit.
 
@@ -198,7 +202,7 @@ host measurements through your host facts collector at least every two minutes
 
 ```json
 {
-  "host": "dell",
+  "host": "dell-build",
   "free_ram_bytes": 12000000000,
   "free_disk_bytes": 30000000000,
   "quota_remaining_percent": 75.0,
@@ -233,11 +237,13 @@ directory. Set `PLANGRAPH_QUOTA_FACTS` to use another path. The file holds an
 format. The worker applies its own `quota_facts_max_age_seconds` (default 900) to
 the envelope and `quota_max_age_seconds` to observations. Missing, unreadable or
 stale quota adds a counted `quota_stale` notice. A fresh window at or below the
-floor excludes its account. The tick refuses as `provider_quota` when every
+floor excludes its account. Neither age setting may exceed 21600 seconds (six hours);
+a larger one is `invalid_policy`. The tick refuses as `provider_quota` when every
 account with fresh evidence is below the floor or booked. Explicit quota facts
 remain a fallback when no account has a fresh reading.
 
-An active Codex 429 or 402 booking limits its own account or leg. Combo-specific
+An active Codex 429 or 402 booking no older than `quota_max_age_seconds` (at most six hours)
+limits its own account or leg; an older booking is unknown, whatever reset it names. Combo-specific
 bookings apply to their combo. An active unscoped limit on the native writer leg
 stops that leg. Codex harness limits cover all the aliases written for the same
 credential scope. A real success or a verified quota reprobe can clear older
@@ -308,11 +314,11 @@ and
 `install -Dm644 deploy/systemd/pg-feeder.timer ~/.config/systemd/user/pg-feeder.timer`,
 then run `systemctl --user daemon-reload`. After a healthy readback and rollout
 approval, run `systemctl --user enable --now pg-feeder.timer`.
-After installing the units and before enabling the timer or removing
-`feeder.off`, run `plangraph feed --once --live-facts --readback`. Readback
+After installing the units and before enabling the timer, run
+`plangraph feed --once --live-facts --readback`. Readback
 ignores that switch, makes no claims, checks the Keeper principal for role
 `l1` or `worker`, and reports live Windows RAM probe failures even when cached
-RAM is usable. A healthy eligible tick prints `would_spawn`.
+RAM is usable. An eligible tick prints `would_spawn`. See [feeder decision evidence](feeder-decision-evidence.md) for prerequisite holds, placement and start budgets. The [attended inbox](operations/oversight-inbox.md#feeder-shadow) shows shadow coverage.
 
 The feeder reads one day of ended writer attempts from Keeper. Until that
 history includes a successful writer on the host, the feeder admits one writer
@@ -328,6 +334,171 @@ disabled or set `feeder.off`. The host must show positive evidence of one of two
 output, such as `enabled`, `enabled-runtime`, `active` or `activating`, does not count;
 `systemctl --user disable --now pg-feeder.timer` reaches the state), or
 `~/.config/plangraph/feeder.off` exists.
+
+## Native Codex quota observations
+
+Native Codex writers record their rate limit in `~/.codex/sessions` (the `.jsonl` files at the root
+and under year/month/day). On each writer host `plangraph quota native-observe --account ALIAS`
+prints the row the newest `codex` event would add:
+
+```json
+{"rows":[{"provider":"codex","connection_id":"ALIAS","window_key":"weekly","remaining_percentage":75.0,"next_reset_at":1900000000,"created_at":"2027-01-15T08:00:00Z"}]}
+```
+
+Only the event time and the used percent, window and reset time of the primary window are read.
+`ALIAS` is the opaque account name the deployment owner assigns; hosts that share a subscription
+share it, and it equals the gateway's connection id only when both are verified to be one account.
+No row and a named reason (`no_session_source`, `no_codex_observation`, `malformed_record`,
+`invalid_timestamp`, `invalid_reading`, `future_observation`, `ambiguous_observation`,
+`scan_incomplete`) come back, with exit status 1, when there is no usable newest event.
+
+Both commands are report-only until `PLANGRAPH_NATIVE_QUOTA_WRITE=1` is set on that host. With the
+switch, `native-observe` needs `--account` and `--out FILE`, and the file receives this run's rows
+(an empty list after a failed scan), mode 0600; without both it writes nothing and exits 2. The
+center adds those files to its envelope:
+
+```text
+plangraph quota native-merge --envelope DB.json --native ALIAS=FILE [--observation-limits SMALLEST:LARGEST] [--out FILE]
+```
+
+A file with a foreign field, account or value contributes nothing. The newest row of an account
+and window wins over the stored one. With `--observation-limits` (the smallest and largest
+`quota_max_age_seconds` of the receiving workers, at most 21600), a native row no older than the
+smallest limit also drops the same account's other stored windows that are older than the largest
+one; native rows are never dropped. Without it they stay, and the reader refuses that account. To roll a host back, unset its switch and
+remove its `--native` input. Copying the files from the writer hosts to the center is not part of
+these commands.
+
+## Publishing the quota snapshot
+
+`plangraph quota --export PATH` writes the center's envelope and `plangraph quota --push
+SSH_DESTINATION` replaces a worker's `~/.config/plangraph/quota-facts.json` over SSH. Both read the
+quota snapshot store, stamp `observed_at` with the export time and keep the observation times. They
+take the `--native` and `--observation-limits` inputs above. A snapshot without a usable codex
+observation is not published, and a cut transfer leaves the previous file. The publisher applies no
+age limit: an old observation arrives unchanged and the worker refuses it as `quota_stale`.
+
+`pg-quota-facts@.timer` (one instance per worker) pushes every five minutes to the `HOST_LINK_SSH` destination of
+`host-links/WORKER.env`. Set `QUOTA_SNAPSHOT_DB` in `quota-alarms.env`, and extra arguments as
+`QUOTA_PUSH_ARGS`. The native rows are published only when one of those two files also sets
+`PLANGRAPH_NATIVE_QUOTA_WRITE=1`; without it the push reports them and sends the store rows alone.
+Host sync installs the template and enables no instance; enable one when the
+feeder leaves dry mode, after the site's earlier push timer is stopped.
+
+## One name per computer
+
+A computer is known by its id in the host registry: `coding-vm`, `dell-build`,
+`ws-build` or `tower-1`. `feeder/host_names.rs` holds the only table of former
+names:
+
+| former name | id |
+|---|---|
+| `coding` | `coding-vm` |
+| `dell` | `dell-build` |
+| `workstation`, `ws` | `ws-build` |
+
+A name the host registry knows, as an id or an alias, in full or by its first DNS
+label, is that registry entry, whatever the table says. Only a name the registry
+does not know is read by the table. A former name, also as the first DNS label of
+a longer one, is read as the table's target. If that target is a registry alias,
+the alias resolves to its registered id, so
+the decision, the placement candidates and the shadow record carry the id when a
+computer still calls itself by the former name. A name in neither list stays
+itself and refuses as `unknown_host:<name>` unless the policy lists it.
+
+A policy file may still key `[max_writers]` by former or long names. The entry
+under exactly the name the computer came in with counts, then the entry under its
+id, then an entry under another of its names; of several of those, the smallest.
+Two unaliased fully qualified names in different domains cannot inherit each
+other's limits just because they share the first DNS label.
+
+Stored records are mapped to the ids when they are read: the winner and the
+candidates of a journalled placement, the idle places the oversight cursor holds
+and the feeder's notice streaks, so a span or a streak goes on across the change
+of name. The fold joins ranges in start order so that a range can bridge a gap
+between two other aliases before the latest continuous span is chosen. The
+oversight checks `feeder.stuck`, `feeder.shadow` and `feeder.notice`
+read old records the same way. The writer balance first takes the newest
+readiness record of each computer, under whichever name, and then judges whether
+that record is ready.
+
+An unreadable registry leaves idle-place coverage and shadow comparison incomplete.
+Consuming ticks during the outage restarts idle spans when coverage resumes.
+Oversight still reports feeder failures, silence, unowned holds, unpermitted live
+starts, and an enabled timer that runs without writing a shadow record.
+
+## Free disk for a new start
+
+A new writer asks each work and build drive for 60 GB free, which covers
+20 GB for the start and 40 GB left free afterward. Each unbuilt writer on that
+drive adds 20 GB. The shared chooser caps that demand at 15 percent of the
+drive's size. Configured floors still apply. With no other limits or
+reservations, a 1.8 TB work drive can take a writer at 100 GB free and refuses
+at 59 GB free. `work_disks/demand.rs` holds the rule. A refusal names the drive,
+the free space and the required space in GB.
+
+```text
+disk_low: no work mount meets 5 GiB and the free space a new writer asks for (/mnt/work-a: work drive is above the high-water mark: 55 GB free, 60 GB asked for a new start)
+```
+
+`writer_start.rs` answers whether one more writer may start, and on which drives:
+of each drive list, the drive its order takes among those that meet the demand.
+The feeder asks before every start of a tick, counting the starts the tick has
+already made or, on a trial tick, would make, and stops asking once the work
+cutoff passes. The native writer and the native batch ask the same function when
+they take their work drive and build drive, and refuse when no drive meets the
+demand. The feeder passes them no path. A resumed run stays on its drives.
+
+The feeder's question and a native start are one decision. The feeder reads every
+drive setting from its effective environment, and its question takes no
+round-robin turn. It refuses what a native start refuses, also a held disk
+pressure and a registered writer host that lists no build drive. Only for a
+computer that the registry does not mark as a writer host and that lists no build
+drive does it answer without one. Each drive is read once per question. The policy's `disk_floor_bytes` is held against each drive the
+writer would take, by the reading that drive was chosen by, plus 20 GB for each
+unbuilt writer on it. The inventory page asks the same function for its drive.
+
+A native start counts the writers from the run records of its computer. A record
+that cannot be read may be a writer's: the start refuses and names it. Of two
+starts that have not chosen their drives yet, only the later one, by start time and
+then run id, counts the other, so both cannot refuse each other. Only started,
+nonterminal writers reserve disk space. The writer cap and file-overlap checks
+also account for queued writers and active controllers. Standalone affected
+tests and check runs reserve no writer space.
+
+A writer has two drives: that of its checkout, which counts for the work drive,
+and that of its build, which counts for the build drive. A writer that names no
+drive of a kind counts on every drive of that kind, and on a drive that holds both
+it counts once. A started run counts on the drives its receipt names. A receipt
+without them, and a simulated start of a trial tick, counts on every drive.
+For the disk reservations it simulates, a dry run may refuse more than a live tick,
+never less; the claim, start reservation and launch of a live tick can still refuse
+a start that a dry run lists.
+
+A writer is unbuilt until a check program of it was launched and has ended, green
+or red. The check wrapper prints a line of its own once the check program has started,
+and only that line says so: a host run that reports an exit without it leaves the
+writer unbuilt, and so does a program that could not be started. A record whose
+stored checks passed counts as built too, so an older record without that mark
+does. A retry or a recheck that replaces those checks keeps that. A check that
+found the pool busy, that the build host refused or that failed before the launch
+leaves the writer unbuilt.
+
+A measured shortage is an ordinary refusal of the tick, with `first_refused` on a
+trial tick, and `feeder.stuck` counts it as a disk refusal. A drive that cannot be
+read, a work mount that is gone, or an unreadable host profile or registry is a
+failed source: the tick refuses, carries `error: true`, and the shadow does not
+count it as evaluated. If the tick already started work, it records the starts
+and gives the drive fault as its top-level reason for oversight. A pinned build
+drive that is gone or cannot be read is never replaced by another one.
+
+`PLANGRAPH_DISK_MIN_FREE_PERCENT` is a second limit on a mount list without a host
+profile. A set value counts as it stands. For a new writer's start, the unset
+limit is 10 percent free capped at 60 GB. A writer's build drive uses the same
+default on resume and when building the publication policy. Generic build
+probes and standalone Cargo preflight use 10 percent of the drive
+([build pool](specs/WS-WORK-DRIVES-BUILD-POOL.md)). Profile floors apply as before.
+The disk alarm at 85 percent used raises its notice and stops no start.
 
 ## Batch roster admission
 
@@ -370,11 +541,74 @@ candidate and its reason. It emits one `would start <n> keys:` line on stderr.
 The 30-minute `feeder/shadow.json` history retains decisions, notices and idle slots.
 `plangraph oversight run --check feeder.shadow` reports matches, shadow-only and
 actual-only placements, idle slots, and gaps in local placement evidence.
+Run the check on each feeder host.
+A tick with a `quota_stale`, `quota_booking_unreadable` or `windows_ram_live_probe`
+notice, whether it proposes work, idles or refuses, is recorded as `source_unavailable`,
+is not counted as evaluated and has no batch compared that no evaluated tick proposed.
 Live and recorded shadow ticks accumulate `notice_counts` by host and kind in
 `feeder/notices.json`. Readback leaves the totals untouched. The `feeder.notice`
 oversight check warns after 24 hours of repeated notices. A healthy tick or a gap
 over 30 minutes resets the streak while preserving its total.
-See [Switching a feeder from shadow to live](../deploy/systemd/README.md#switching-a-feeder-from-shadow-to-live).
+
+The initial Keeper ready request uses the configured [tick work budget](feeder-decision-evidence.md#tick-deadline).
+
+## Live starts
+
+The shipped unit is dry. Live starts need a separate change of the unit's command, which drops
+`--dry-run`, and the setting below; `feeder.off` is stronger than both.
+
+Only one computer may start writers. `live_host` in `deploy/feeder/policy.toml` names it: exactly
+one name, compared with the canonical name of this computer (`PLANGRAPH_HOST_NAME`, else `self` of
+the host registry, aliases resolved). Every other computer stays dry with `live.held_by`
+`not_the_live_host:<name>`, whatever its own setting says. Without a value, or with an empty one,
+no computer starts (`no_live_host`), and a list of names makes the policy invalid. A tick that is
+given `--policy` never starts (`policy_given_by_hand`). The named computer also needs a writer
+limit under `[max_writers]` for its canonical name, or the tick refuses it as `unknown_host`.
+
+On that computer, `~/.config/plangraph/feeder-live.toml` permits the starts:
+
+```toml
+live = true
+decision = "D-<number>"        # the decision row that permits the first real start
+starts_per_hour = 2
+writers = 2                    # at the same time, parked writers included
+projects = ["plangraph"]
+```
+
+The file is off by default. A missing, unreadable or invalid file, `live = false` or a missing
+decision number keep the tick dry, and so does a tick without `--live-facts`; the row says why in
+`live.held_by`. The kill switch `feeder.off` is stronger than the file. The switch, `live_host` and
+the file are read again before every claim, and once more right before the spawner process runs,
+after the Keeper's dispatch grant. That last check also counts, against `writers`, the writers of
+this computer that started since the tick began, from the spawner's records of this computer and
+from the launcher's session records; when the spawner's records cannot be read, the start is
+stopped (`writers_unreadable`). A start stopped there gives its claims and its reserved start back.
+
+Every start is written to `feeder/starts.jsonl` before the spawner is asked: items, computer,
+reason, decision, status file, estimated tokens and the CPU, memory and disk that were read. A
+second row holds the spawner's answer. A record that cannot be read stops all starts. A start that
+cannot be written is not launched and counts as a failed start of its items; an answer that cannot
+be written appears in the tick row as `start_record_error`. A dry or readback decision on a
+computer with a usable setting refuses once `starts_per_hour` is used up, and proposes no more
+batches than the hour still allows.
+
+## What is taken first
+
+Among the items of one project a started item goes before a new one. An item is started when it
+has a landed part, a pull request, a branch named for exactly that item (`lane/<id>` or
+`lane/feeder-<id>`, locally or on `origin`), or a note `Missing (...)`. Then pull request
+work, CI fixes and other work follow, by priority; among equal priorities `category: speed` goes
+first. With `open_pr_bound` set, more open pull requests than the bound, or a count that cannot be
+read, leave only started items. The count has ten seconds, so a stalled `gh` leaves the tick the
+time to take them.
+
+Never taken: items of `basic-analysis`, items of the owner or the operator, questions and
+decisions, items without a specification, and items of review tier high whose specification has
+an open question (a section headed `Open questions`, `Open points` or `Questions`).
+
+`token_budget_per_hour` in the policy refuses a start once the tokens of the attempts that ended
+in the last hour, plus the estimates of the last hour's starts that have not reported their own,
+reach that number. It is unset until a person sets it.
 
 ## Windows task samples
 
@@ -405,3 +639,17 @@ when the count exceeds the configured maximum or the projection cannot be read.
 The feeder also skips a family after `barren_family_pause_runs` failed ended
 implement attempts across hosts, among its recent attempts in the last day.
 The skip names the family and observed failure count.
+
+## PostgreSQL test fixture admission
+
+Before forming a batch or claiming work, the feeder reads the selected
+items' trusted cards from `origin/main`. An item whose check requires the
+writer PostgreSQL fixture is skipped with
+`postgres_test_fixture_unavailable` when the local probe fails. Other items
+continue through normal batch selection.
+
+Cards are read as YAML, including the JSON subset. Repeated project prefixes
+in Keeper keys resolve to the same trusted card as the canonical key.
+
+The Rust CLI readback fixtures use a real Git executable on their isolated
+PATH and commit the candidate cards to their pinned `origin/main` tree.

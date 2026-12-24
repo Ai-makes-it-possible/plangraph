@@ -183,21 +183,20 @@ fn leg_state(env: &BTreeMap<String, String>, started: u64) -> Result<Value, Stri
         .map_err(|_| "leg-state store unavailable for read")?;
     let mut reader = db
         .prepare(
-            "SELECT leg_key, account, combo, ts, status, reset_at, source
-         FROM leg_events WHERE leg_key=?1 AND ts BETWEEN ?2 AND ?3
-         ORDER BY ts DESC, id DESC LIMIT 1000",
+            // The newest observation of each scope, however old: a limit booked hours ago
+            // still holds. Status 0 only reserves a probe and observes nothing.
+            "SELECT leg_key, account, combo, ts, status, reset_at, source FROM (
+               SELECT *, ROW_NUMBER() OVER (
+                 PARTITION BY account, combo ORDER BY ts DESC, id DESC) AS newest
+               FROM leg_events WHERE leg_key=?1 AND ts<=?2 AND status<>0)
+             WHERE newest=1 LIMIT 1000",
         )
         .map_err(|_| "leg-state observation query unavailable")?;
     let mut output = Vec::new();
     for leg in legs {
         let mut rows = reader
-            .query((
-                leg,
-                started.saturating_sub(pg_worker_core::flow_collect::SAMPLE_MAX_AGE_S),
-                started,
-            ))
+            .query((leg, started))
             .map_err(|_| "leg-state observations unavailable")?;
-        let mut scopes = BTreeSet::new();
         let mut count = 0;
         while let Some(row) = rows
             .next()
@@ -205,25 +204,22 @@ fn leg_state(env: &BTreeMap<String, String>, started: u64) -> Result<Value, Stri
         {
             count += 1;
             let row: rusqlite::Result<Value> = (|| {
-                let account: Option<String> = row.get(1)?;
-                let combo: Option<String> = row.get(2)?;
-                if !scopes.insert((account.clone(), combo.clone())) {
-                    return Ok(Value::Null);
-                }
-                Ok(
-                    json!({"leg":row.get::<_, String>(0)?,"account":account,"combo":combo,
+                Ok(json!({"leg":row.get::<_, String>(0)?,
+                    "account":row.get::<_, Option<String>>(1)?,
+                    "combo":row.get::<_, Option<String>>(2)?,
                     "observed_at":row.get::<_, f64>(3)?,"status":row.get::<_, u16>(4)?,
-                    "reset_at":row.get::<_, Option<f64>>(5)?,"source":row.get::<_, String>(6)?}),
-                )
+                    "reset_at":row.get::<_, Option<f64>>(5)?,"source":row.get::<_, String>(6)?}))
             })();
-            let observation = row.map_err(|_| "malformed leg-state observation")?;
-            if !observation.is_null() {
-                output.push(observation);
-            }
+            output.push(row.map_err(|_| "malformed leg-state observation")?);
         }
-        if count == 0 || count == 1000 {
-            return Err("leg-state observations are missing or hit their read limit".into());
+        // A cut list would decide from an arbitrary part of the scopes.
+        if count == 1000 {
+            return Err("leg-state observations hit their read limit".into());
         }
     }
     Ok(json!(output))
 }
+
+#[cfg(test)]
+#[path = "leg_state_tests.rs"]
+mod leg_state_tests;

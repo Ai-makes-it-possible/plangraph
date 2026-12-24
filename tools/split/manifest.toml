@@ -47,6 +47,12 @@ rule = "token-shape"
 value_sha256 = "48f27ef8fc9d274fbeee761e0171b64e32551784d0b4543998a94085fa0f07e6"
 why = "synthetic HMAC test vector"
 
+[[scrub.allow_value]]
+path = "rust/plangraph-cli/src/live_page/web_jail.rs"
+rule = "credential-shape"
+value_sha256 = "af896a5f354b5297fb7dde9efe8f2b1de11e2fc5315fe28ce1d7468c1953b7ab"
+why = "path of a system file, bound read-only into the build jail"
+
 # Vendored third-party code: minified JS trips entropy/IP/e-mail heuristics.
 [[scrub.allow]]
 path = "vendor/**"
@@ -55,6 +61,11 @@ rules = ["ipv4", "ipv6", "email", "high-entropy", "token-shape", "hostname", "cr
 [[scrub.allow]]
 path = "tests/browser/assets/elk.bundled.js"
 rules = ["ipv4", "ipv6", "email", "high-entropy", "token-shape", "hostname", "credential-shape"]
+
+# npm integrity hashes of public registry packages (high-entropy by shape only).
+[[scrub.allow]]
+path = "ui/package-lock.json"
+rules = ["high-entropy"]
 
 # Tests that deliberately contain obviously fake credential strings (reviewed, synthetic).
 [[scrub.allow]]

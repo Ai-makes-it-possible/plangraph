@@ -1,4 +1,5 @@
 use super::*;
+use crate::run::record_io::synced;
 
 /// Incomplete refreshes leave the preceding directory sample and timestamp intact.
 #[test]
@@ -325,4 +326,64 @@ fn round_two_watermark_survives_optional_measurement_failures() {
             .iter()
             .any(|event| event.starts_with("disk watermark")));
     }
+}
+
+/// One pass over a hot root whose budget ends for good once `over` says so, given the state
+/// folder and whether the capacity probe ran: the files it left and the kinds of its events.
+fn pass_until(over: impl Fn(&Path, bool) -> bool) -> (Vec<String>, Vec<String>) {
+    let fixture = tempfile::tempdir().unwrap();
+    let state = fixture.path().join("state");
+    let root = fixture.path().join("root");
+    std::fs::create_dir(&root).unwrap();
+    let probed = std::cell::Cell::new(false);
+    let sample = |_: &Path| {
+        probed.set(true);
+        Ok((10, 100))
+    };
+    let ended = std::cell::Cell::new(false);
+    let room = || {
+        ended.set(ended.get() || over(&state, probed.get()));
+        !ended.get()
+    };
+    let events = record_sampled(&state, [root.as_path()], 1, sample, &room, &[]).unwrap();
+    let mut files: Vec<String> = std::fs::read_dir(&state)
+        .unwrap()
+        .map(|row| row.unwrap().file_name().into_string().unwrap())
+        .filter(|name| !name.ends_with(".plangraph-lock"))
+        .collect();
+    files.sort();
+    let kind = |event: &String| event.split(" device=").next().unwrap().to_owned();
+    (files, events.iter().map(kind).collect())
+}
+
+const CROSSED: &str = "disk watermark 85%";
+const UNSTORED: &str = "watermark record not stored: disk measurement budget exhausted";
+const UNGROWN: &str = "disk growth unavailable: disk measurement budget exhausted";
+
+#[test]
+fn a_watermark_synced_past_the_budget_is_not_published() {
+    let watermark = |state: &Path, _| synced(&state.join("disk-watermarks.json"));
+    let (files, events) = pass_until(watermark);
+    assert!(files.is_empty(), "{files:?}");
+    assert_eq!(events, [UNSTORED, CROSSED, UNGROWN]);
+}
+
+#[test]
+fn a_growth_sample_synced_past_the_budget_is_not_published() {
+    let growth = |state: &Path, _| synced(&state.join("disk-growth.json"));
+    let (files, events) = pass_until(growth);
+    assert_eq!(files, ["disk-watermarks.json"]);
+    assert_eq!(events, [CROSSED, UNGROWN]);
+}
+
+#[test]
+fn a_capacity_probe_past_the_budget_stores_nothing() {
+    // The budget ends during the probe: its sample is dropped.
+    let (files, events) = pass_until(|_, probed| probed);
+    assert!(files.is_empty(), "{files:?}");
+    assert_eq!(events, [UNGROWN]);
+    // Late before the probe already: the crossing is still reported.
+    let (files, events) = pass_until(|_, _| true);
+    assert!(files.is_empty(), "{files:?}");
+    assert_eq!(events, [UNSTORED, CROSSED]);
 }

@@ -2,7 +2,7 @@
 //! and a feeder run never overlap: each counts toward its host's writers and holds its items.
 //! A session the spawner already lists as a run (the launcher registers one under the same
 //! `run_id`) is that run's business; only sessions the spawner does not list are added here.
-use super::deadline::{check_work, work_deadline, WorkExpired};
+use super::deadline::{check_source, source_deadline, SourceExpired};
 use super::{Env, Value};
 use pg_worker_core::host_command;
 use serde_json::json;
@@ -15,7 +15,7 @@ use std::time::{Duration, SystemTime};
 /// `run_id` prefix of a lane run: lets decoding tell a lane from a spawner run.
 pub(super) const LANE_RUN_PREFIX: &str = "lane:";
 /// A job state file this old no longer proves its session is alive; the Claude roster decides.
-const STATE_FRESH: Duration = Duration::from_secs(6 * 3600);
+pub(super) const STATE_FRESH: Duration = Duration::from_secs(6 * 3600);
 const ROSTER_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The launcher's session records, `$ROUTING_STATE_DIR/launch/sessions` like the launcher itself.
@@ -33,8 +33,8 @@ pub(super) fn jobs_dir(home: &Path, env: &Env) -> PathBuf {
 }
 
 /// What `claude agents --json --all` lists, or `None` when the roster cannot be read.
-pub(super) fn claude_roster(env: &Env) -> Result<Option<Vec<Value>>, WorkExpired> {
-    check_work()?;
+pub(super) fn claude_roster(env: &Env) -> Result<Option<Vec<Value>>, SourceExpired> {
+    check_source()?;
     let mut command = Command::new("claude");
     for key in ["PATH", "CLAUDE_CONFIG_DIR"] {
         if let Some(value) = env.get(key) {
@@ -42,14 +42,14 @@ pub(super) fn claude_roster(env: &Env) -> Result<Option<Vec<Value>>, WorkExpired
         }
     }
     let rows = roster_of(command.args(["agents", "--json", "--all"]));
-    check_work()?;
+    check_source()?;
     Ok(rows)
 }
 
 /// The roster `cmd` prints, read through the bounded host-command capture (output goes to a
 /// file, so a roster larger than a pipe buffer cannot stall the child).
 fn roster_of(cmd: &mut Command) -> Option<Vec<Value>> {
-    let out = host_command::output_before(cmd, ROSTER_TIMEOUT, work_deadline()).ok()?;
+    let out = host_command::output_before(cmd, ROSTER_TIMEOUT, source_deadline()).ok()?;
     serde_json::from_slice(&out).ok()
 }
 
@@ -133,6 +133,8 @@ pub(super) struct Evidence<'a> {
     pub listed: &'a BTreeSet<String>,
     pub roster: &'a dyn Fn() -> Option<Vec<Value>>,
     pub pid_alive: &'a dyn Fn(u64) -> bool,
+    /// How old a `working` job state file may be and still prove its session alive.
+    pub state_fresh: Duration,
 }
 
 /// A fresh working job file, a live roster entry or a live PID is sufficient evidence.
@@ -183,7 +185,7 @@ pub(super) fn live_lane_runs(ev: &Evidence) -> Vec<Value> {
                 .and_then(|f| fs::metadata(f).ok())
                 .and_then(|m| m.modified().ok())
                 .and_then(|at| ev.now.duration_since(at).ok())
-                .is_some_and(|age| age <= STATE_FRESH);
+                .is_some_and(|age| age <= ev.state_fresh);
         let live = fresh
             || record["pid"]
                 .as_u64()

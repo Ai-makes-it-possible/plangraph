@@ -59,6 +59,24 @@ fn feeder_notice_alarms_at_twenty_four_hours_only_for_current_streaks() {
         .is_empty());
 }
 
+/// A notice streak that began under a computer's former name goes on under its id.
+#[test]
+fn feeder_notice_streaks_of_a_former_host_name_go_on_under_the_id() {
+    let mut probe = FakeProbe::default();
+    let path = format!("{HOME}/.local/state/plangraph/feeder/notices.json");
+    let now = 100_000;
+    let [_, (former, id), ..] = crate::feeder::FORMER_HOST_NAMES;
+    let history = serde_json::json!({
+        (former): {"quota_stale": {"count":700,"since":now - 86_400,"last_seen":now - 600}},
+        (id): {"quota_stale": {"count":3,"since":now - 300,"last_seen":now}}
+    });
+    probe.file(&path, 7, now, history.to_string());
+    let observed = check("feeder.notice", &probe, now, Value::Null);
+    assert_eq!(observed.signals.len(), 1, "{:?}", observed.signals);
+    assert_eq!(observed.signals[0].subject, format!("{id}:quota_stale"));
+    assert_eq!(observed.signals[0].evidence["count"], 703);
+}
+
 #[test]
 fn feeder_error_requires_the_error_flag_even_for_a_routine_reason() {
     let mut probe = FakeProbe::default();
@@ -326,4 +344,33 @@ fn beta_regression_feeder_expired_owner() {
             .len(),
         1
     );
+}
+
+/// A recorded tick with a noticed source gap is a coverage gap, not an evaluation.
+#[test]
+fn feeder_shadow_reports_a_noticed_source_gap_as_a_failed_tick() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("shadow.json");
+    let now = 100_000;
+    for (host, kind) in [
+        ("fixture-a", "quota_stale"),
+        ("fixture-b", "windows_ram_live_probe"),
+    ] {
+        let row = serde_json::json!({"host":host,"decision":"would_spawn","notice_kinds":[kind]});
+        crate::feeder::shadow::record(&path, now, &row).unwrap();
+    }
+    let mut probe = FakeProbe::default();
+    probe.file(
+        format!("{HOME}/.local/state/plangraph/feeder/shadow.json"),
+        7,
+        now,
+        std::fs::read_to_string(path).unwrap(),
+    );
+    let observed = check("feeder.shadow", &probe, now, Value::Null);
+    assert_eq!(observed.data["evaluated"], 0);
+    assert_eq!(
+        observed.data["failed_ticks"].as_array().map(Vec::len),
+        Some(2)
+    );
+    assert!(!observed.complete);
 }

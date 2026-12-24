@@ -4,9 +4,10 @@ use crate::keeper_policy::refresh_preview::writer_tests;
 /// Exercise a first scheduled apply through the authenticated native control.
 #[test]
 fn scheduled_bootstrap_uses_recorded_merge_and_closes_older_pending_work() {
-    let Some(py) =
-        test_interpreter("scheduled_bootstrap_uses_recorded_merge_and_closes_older_pending_work")
-    else {
+    let Some(py) = test_interpreter(
+        module_path!(),
+        "scheduled_bootstrap_uses_recorded_merge_and_closes_older_pending_work",
+    ) else {
         return;
     };
     let fixture = Fixture::new(&py, false);
@@ -27,7 +28,10 @@ fn scheduled_bootstrap_uses_recorded_merge_and_closes_older_pending_work() {
 /// A bad pin does not block other repos, and an unwarmed repo is retried after partial settlement.
 #[test]
 fn scheduled_bootstrap_retries_unseeded_repositories() {
-    let Some(py) = test_interpreter("scheduled_bootstrap_retries_unseeded_repositories") else {
+    let Some(py) = test_interpreter(
+        module_path!(),
+        "scheduled_bootstrap_retries_unseeded_repositories",
+    ) else {
         return;
     };
     let fixture = Fixture::new(&py, true);
@@ -48,8 +52,10 @@ fn scheduled_bootstrap_retries_unseeded_repositories() {
 /// A pinned project with no warmed index stays unseeded until a successful later cycle.
 #[test]
 fn scheduled_bootstrap_retries_a_repository_that_did_not_warm() {
-    let Some(py) = test_interpreter("scheduled_bootstrap_retries_a_repository_that_did_not_warm")
-    else {
+    let Some(py) = test_interpreter(
+        module_path!(),
+        "scheduled_bootstrap_retries_a_repository_that_did_not_warm",
+    ) else {
         return;
     };
     let fixture = Fixture::new(&py, true);
@@ -64,9 +70,10 @@ fn scheduled_bootstrap_retries_a_repository_that_did_not_warm() {
 /// The watched report evaluates its pinned index outside the writer lock.
 #[test]
 fn watched_reconcile_reuses_published_index_without_holding_writer_lock() {
-    let Some(py) =
-        test_interpreter("watched_reconcile_reuses_published_index_without_holding_writer_lock")
-    else {
+    let Some(py) = test_interpreter(
+        module_path!(),
+        "watched_reconcile_reuses_published_index_without_holding_writer_lock",
+    ) else {
         return;
     };
     crate::keeper_policy::refresh_preview::python::reconcile_tests::exercise_watched_report(&py)
@@ -76,8 +83,10 @@ fn watched_reconcile_reuses_published_index_without_holding_writer_lock() {
 /// Quiet timing paths do not print tracebacks or modify a previous timing line.
 #[test]
 fn keeper_rss_ignores_unsampled_and_suppressed_timing_lines() {
-    let Some(py) = test_interpreter("keeper_rss_ignores_unsampled_and_suppressed_timing_lines")
-    else {
+    let Some(py) = test_interpreter(
+        module_path!(),
+        "keeper_rss_ignores_unsampled_and_suppressed_timing_lines",
+    ) else {
         return;
     };
     crate::keeper_policy::refresh_preview::python::request_rss::exercise_emissions(&py).unwrap();
@@ -86,9 +95,10 @@ fn keeper_rss_ignores_unsampled_and_suppressed_timing_lines() {
 /// Exercise the native scoped apply route with an unlocked proof and a stale row rollback.
 #[test]
 fn scoped_apply_prepares_evidence_unlocked_and_restores_the_reader() {
-    let Some(py) =
-        test_interpreter("scoped_apply_prepares_evidence_unlocked_and_restores_the_reader")
-    else {
+    let Some(py) = test_interpreter(
+        module_path!(),
+        "scoped_apply_prepares_evidence_unlocked_and_restores_the_reader",
+    ) else {
         return;
     };
     let fixture = Fixture::new(&py, false);
@@ -106,7 +116,10 @@ fn scoped_apply_prepares_evidence_unlocked_and_restores_the_reader() {
 /// Persisted daemon reports carry the failed apply reason across the Python boundary.
 #[test]
 fn scoped_apply_keeps_python_error_in_the_report() {
-    let Some(py) = test_interpreter("scoped_apply_keeps_python_error_in_the_report") else {
+    let Some(py) = test_interpreter(
+        module_path!(),
+        "scoped_apply_keeps_python_error_in_the_report",
+    ) else {
         return;
     };
     let fixture = Fixture::new(&py, false);
@@ -120,7 +133,8 @@ fn scoped_apply_keeps_python_error_in_the_report() {
 /// Reject a broken exact selector even though libtest returns success with zero tests.
 #[test]
 fn bootstrap_reexec_rejects_zero_selected_tests() {
-    let result = std::panic::catch_unwind(|| test_interpreter("missing_bootstrap_test"));
+    let result =
+        std::panic::catch_unwind(|| test_interpreter(module_path!(), "missing_bootstrap_test"));
     let Err(error) = result else {
         panic!("libtest did not execute the requested bootstrap test");
     };
@@ -129,8 +143,8 @@ fn bootstrap_reexec_rejects_zero_selected_tests() {
 }
 
 /// Isolate the embedded interpreter from other libtest threads.
-fn test_interpreter(name: &str) -> Option<Python> {
-    super::test_support::interpreter_for(module_path!(), name)
+fn test_interpreter(module: &str, name: &str) -> Option<Python> {
+    super::test_support::interpreter_for(module, name)
 }
 
 struct Fixture<'py> {
@@ -358,3 +372,4 @@ fn commit(path: &Path, subject: &str) {
 }
 
 include!("daemon_tests/messages_wait.rs");
+include!("daemon_tests/feeder_backoff.rs");

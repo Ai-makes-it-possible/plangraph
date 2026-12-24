@@ -19,6 +19,20 @@ check excludes the `meta/` leg from other roles and refuses its pins. Verify
 review, implement, research and orchestrate routes plus pin refusals on every
 host. Keep the separate OpenRouter policy in force.
 
+### Rust candidate projection
+
+The worker-core projector takes resolved default, installed and restored leg
+facts, the requested role and a single Unix timestamp. Installed rows replace
+default rows with the same ID in place. Restored-only rows supply skip reasons.
+Explicit bindings compare the current launch identity using the effective
+provider, inferred from the qualified model when the resolver omits it.
+
+Native Muse CLI (including default Windows executable suffixes) and direct
+Meta API identities (`meta`, `console-meta`, `meta_api` and `meta-api`) produce
+a permanent `gateway_transport_disabled` skip with `leg_disabled` evidence.
+Ordinary disables expire at their timestamp. A recorded `plan_spawn` run checks
+candidate order, holds and expiry. No route or launch calls the projector yet.
+
 ## Writer and review ordering
 
 The review route policy also carries the [train single-seat rules](spawner-reliability.md#train-part-single-seat-rules).
@@ -554,3 +568,15 @@ The shared review supervisor records quota and silence separately. The router
 can fall back after a quota refusal and suppresses a leg for 24 hours after three
 consecutive terminal reviews without a verdict when another eligible leg remains.
 The supervisor also handles [review attempt Cargo cleanup](operations/spawner-disk-admission.md#review-attempt-cargo-cleanup) before routing to an alternate.
+
+### Checked run references in GO rows
+
+A seat's `review_file` can be `run:<run-id>@<project:item>` when the GO writer
+has an inherited checked-result channel. For a split seat append
+`/<manifest-digest>/<part-index>`. The GO command checks the returned item and
+part head, split binding when present, and witnessed reviewer family before
+evaluating the same review text. This input needs no caller-local review file.
+
+Only a verified broker result can use the checked verdict format in a GO
+row. The evidence reader confirms the serving family against the required
+seat and resolves aliases through the Keeper family table.

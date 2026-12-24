@@ -45,6 +45,7 @@ struct Cargo {
 #[derive(Deserialize)]
 struct Package {
     name: String,
+    autobins: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -53,8 +54,29 @@ struct Bin {
     path: Option<String>,
 }
 
+/// A `src/main.rs` or `src/bin` file: its package's folder, its path there and the `src/bin` stem.
+fn entry_point(path: &str) -> Option<(&str, &str, Option<&str>)> {
+    let (package, file) = path.strip_prefix("rust/")?.split_once('/')?;
+    let stem = file
+        .strip_prefix("src/bin/")
+        .and_then(|name| name.strip_suffix(".rs"))
+        .filter(|name| !name.contains('/'));
+    (stem.is_some() || file == "src/main.rs").then_some((package, file, stem))
+}
+
+/// Whether more than one changed entry point goes by `name`, whether or not each builds a program.
+pub(super) fn shared(programs: &Programs, name: &str) -> bool {
+    programs
+        .keys()
+        .filter_map(|path| entry_point(path))
+        .filter(|(package, _, stem)| name.strip_prefix("bin:") == Some(stem.unwrap_or(package)))
+        .nth(1)
+        .is_some()
+}
+
 /// Name each added entry point as its package's Cargo.toml does: the `[[bin]]` of that file, else
-/// the package for `src/main.rs` and the file stem under `src/bin`.
+/// the package for `src/main.rs` and the file stem under `src/bin`. With `autobins = false` an
+/// undeclared file builds nothing.
 pub(super) fn programs(
     changes: &[Value],
     repo: Option<&Path>,
@@ -68,36 +90,35 @@ pub(super) fn programs(
             None if change[0] == "A" => change[1].as_str().unwrap_or_default(),
             None => continue,
         };
-        let Some((package, file)) = path
-            .strip_prefix("rust/")
-            .and_then(|rest| rest.split_once('/'))
-        else {
+        let Some((package, file, stem)) = entry_point(path) else {
             continue;
         };
-        let stem = file
-            .strip_prefix("src/bin/")
-            .and_then(|name| name.strip_suffix(".rs"))
-            .filter(|name| !name.contains('/'));
-        if stem.is_none() && file != "src/main.rs" {
-            continue;
-        }
         let cargo = blob(repo, head, &format!("rust/{package}/Cargo.toml"), limit)?
             .and_then(|bytes| toml::from_str::<Cargo>(std::str::from_utf8(&bytes).ok()?).ok());
         let Some(cargo) = cargo else {
+            // With no Cargo.toml to name it, a part's hosts stay with the file's own name.
+            let target = format!("bin:{}", stem.unwrap_or(package));
+            programs.entry(path.to_owned()).or_default().insert(target);
             continue;
         };
-        let program = cargo
-            .bin
-            .into_iter()
-            .find(|bin| bin.path.as_deref() == Some(file))
-            .and_then(|bin| bin.name)
-            .or_else(|| stem.map(str::to_owned))
+        let discovered = cargo.package.as_ref().and_then(|package| package.autobins) != Some(false);
+        let default = stem
+            .map(str::to_owned)
             .or_else(|| cargo.package.map(|package| package.name));
-        if let Some(program) = program {
+        let declared = cargo.bin.into_iter().find(|bin| match &bin.path {
+            Some(path) => Path::new(path.trim_start_matches("./")) == Path::new(file),
+            None => bin.name == default,
+        });
+        let program = match declared {
+            Some(bin) => bin.name.or(default),
+            None => default.filter(|_| discovered),
+        };
+        // A target goes by folder or file name, a part may name the one file.
+        for key in [format!("bin:{}", stem.unwrap_or(package)), path.to_owned()] {
             programs
-                .entry(format!("bin:{}", stem.unwrap_or(package)))
+                .entry(key)
                 .or_default()
-                .insert(format!("bin:{program}"));
+                .extend(program.as_ref().map(|program| format!("bin:{program}")));
         }
     }
     Ok(programs)
@@ -147,5 +168,26 @@ mod tests {
             std::io::ErrorKind::TimedOut
         );
         assert!(!ask(&[], Duration::ZERO).unwrap());
+    }
+
+    /// Nothing at the path narrows nothing; a path that cannot be read is an error.
+    #[test]
+    fn a_missing_checkout_still_owes_its_targets() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("file");
+        std::fs::write(&file, "").unwrap();
+        let unit = ["job.service".to_owned()];
+        let ask = |repo: &std::path::Path| {
+            owes(
+                &unit,
+                &[],
+                Some(repo),
+                "HEAD",
+                true,
+                Duration::from_secs(30),
+            )
+        };
+        assert!(ask(&root.path().join("absent")).unwrap());
+        ask(&file.join("below")).unwrap_err();
     }
 }

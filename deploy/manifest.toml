@@ -45,6 +45,15 @@ config_files = ["host-sync.json"]
 first_run = "the host-sync timer reports an installed SHA or a finding in the attended inbox"
 
 [[unit]]
+name = "plangraph-writer-test-postgres"
+files = ["plangraph-writer-test-postgres.service"]
+enable = "plangraph-writer-test-postgres.service"
+hosts = ["worker"]
+env_files = ["writer-test-postgres.env"]
+env_family = "writer-test-postgres"
+first_run = "pg-host-readiness reports postgres_test_fixture present and the scoped Keeper selector executes"
+
+[[unit]]
 name = "liveness-watchdog"
 dir = "liveness"
 files = ["liveness-watchdog@.service", "liveness-watchdog@.timer"]
@@ -98,7 +107,7 @@ enable = "ctx-watchdog.timer"
 [[unit]]
 name = "pg-feeder"
 files = ["pg-feeder.service", "pg-feeder.timer"]
-hosts = ["keeper"]
+hosts = ["keeper", "worker"]
 env_files = ["plangraph.env"]
 first_run = "journalctl --user -u pg-feeder shows a dry-run shadow pass; feeder.off holds the timer"
 
@@ -130,7 +139,7 @@ files = ["pg-disk-hygiene.service", "pg-disk-hygiene.timer"]
 hosts = ["all"]
 env_files = ["plangraph.env", "host-link.env", "hand-writer-reaper.env", "disk-hygiene-service.env|disk-hygiene.env"]
 env_family = "disk-hygiene"
-first_run = "pg-disk-hygiene --repo REPO --root WORKTREES --pins PINS (dry run) lists candidates, then the service exits 0"
+first_run = "pg-disk-hygiene --repo REPO --root WORKTREES --pins PINS (dry run) prints one line naming the report with the candidates, then the service exits 0"
 
 [[unit]]
 name = "pg-disk-pressure"
@@ -311,6 +320,13 @@ env_files = ["watchdog.env"]
 first_run = "systemctl --user start plangraph-review-probe.service exits 0 and every review leg has a probe result"
 
 [[unit]]
+name = "plangraph-pull-requests"
+files = ["plangraph-pull-requests.service", "plangraph-pull-requests.timer"]
+hosts = ["keeper"]
+env_files = ["render.env"]
+first_run = "systemctl --user start plangraph-pull-requests.service exits 0 and pull-requests.json in PLANGRAPH_OUT has error null"
+
+[[unit]]
 name = "plangraph-render"
 files = ["plangraph-render.service", "plangraph-render.timer"]
 hosts = ["keeper"]
@@ -331,6 +347,22 @@ enable = "pg-host-ssh-link@.timer"
 hosts = ["keeper"]
 env_files = ["host-links/%i.env"]
 first_run = "enable one instance per configured worker; its service exits 0 and writes outage evidence"
+
+[[unit]]
+name = "pg-quota-facts"
+files = ["pg-quota-facts@.service", "pg-quota-facts@.timer"]
+enable = "pg-quota-facts@.timer"
+hosts = ["keeper"]
+env_files = ["host-links/%i.env", "quota-alarms.env"]
+first_run = "not enabled while the feeder is dry; later enable one instance per worker: its service exits 0 and the worker holds a new quota-facts.json"
+
+[[unit]]
+name = "plangraph-claim-heartbeat"
+files = ["plangraph-claim-heartbeat@.service", "plangraph-claim-heartbeat@.timer"]
+enable = "plangraph-claim-heartbeat@.timer"
+hosts = ["keeper"]
+env_files = ["plangraph.env", "claim-heartbeat/%i.env"]
+first_run = "not enabled while the feeder is dry; later enable one instance per orchestrator profile: its service exits 0 and reports each held claim"
 
 [[unit]]
 name = "plangraph-state-shadow"
@@ -361,6 +393,13 @@ not_deployed = "no fleet host is assigned the per-user Claude daemon yet; assign
 name = "pg-fleet-lifecycle"
 files = ["pg-fleet-lifecycle.service"]
 not_deployed = "enable with claude-daemon on the controller after configuring fleet ops as documented in docs/SESSION-LIFECYCLE.md"
+
+# The owner's write path of the web page; example configuration: deploy/systemd/owner-web.toml.example.
+[[unit]]
+name = "pg-owner-web"
+files = ["pg-owner-web.service"]
+config_files = ["owner-web.toml"]
+not_deployed = "a live step (PG-ANSWER-EDGE-LIVE) installs it with its token, the sidecar mount and the login proxy paths; see docs/owner-web.md"
 
 # --- binaries (package = the Cargo package that builds it) -------------------------------------
 
@@ -408,7 +447,7 @@ first_run = "pg-run-watch is on PATH and prints its usage"
 package = "pg-worker-core"
 bin = "pg-disk-hygiene"
 hosts = ["all"]
-first_run = "pg-disk-hygiene dry run lists candidates"
+first_run = "pg-disk-hygiene dry run writes its report with the candidates"
 
 [[binary]]
 package = "pg-worker-core"
@@ -532,6 +571,11 @@ package = "pg-mainff"
 bin = "pg-mainff"
 hosts = ["all"]
 first_run = "pg-mainff prints its usage"
+
+[[binary]]
+package = "pg-page-check"
+bin = "pg-page-check"
+not_deployed = "checkout-only check of a rendered page, with no unit or host command invoking it"
 
 [[binary]]
 package = "pg-policy"

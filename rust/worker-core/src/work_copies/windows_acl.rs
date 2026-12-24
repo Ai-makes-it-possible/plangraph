@@ -49,6 +49,14 @@ fn is_managed_checkout(path: &Path, root: &Path) -> bool {
 
 /// Repair the checkout's pytest cache once the writer has stopped.
 pub fn restore_managed_cache_acl(path: &Path) -> io::Result<()> {
+    restore_managed_cache_acl_until(path, None)
+}
+
+/// [`restore_managed_cache_acl`] in a cleanup stage that ends at `end`.
+pub(super) fn restore_managed_cache_acl_until(
+    path: &Path,
+    end: Option<std::time::Instant>,
+) -> io::Result<()> {
     let resolved = match path.canonicalize() {
         Ok(resolved) => git_worktree_path(&resolved),
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -65,7 +73,7 @@ pub fn restore_managed_cache_acl(path: &Path) -> io::Result<()> {
     let cache = path.join(".pytest_cache");
     match cache.symlink_metadata() {
         Ok(meta) if meta.is_dir() && !is_reparse(&meta) => {
-            Policy::load()?.check(&path, None)?;
+            Policy::load()?.check_until(&path, None, end)?;
             restore_cache(&cache)
         }
         Ok(_) => Ok(()),

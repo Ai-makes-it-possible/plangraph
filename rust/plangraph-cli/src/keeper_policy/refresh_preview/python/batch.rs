@@ -33,6 +33,39 @@ impl Python {
 }
 
 impl<'py> Object<'py> {
+    /// Call an existing function with positional and keyword arguments.
+    pub(in super::super) fn call(&self, args: &[&Self], kwargs: &[(&str, &Self)]) -> Result<Self> {
+        self.call_unprinted(args, kwargs)?
+            .ok_or_else(|| self.python.error("call existing Keeper function"))
+    }
+
+    /// Marshal one call and leave any Python exception pending for its caller.
+    pub(super) fn call_unprinted(
+        &self,
+        args: &[&Self],
+        kwargs: &[(&str, &Self)],
+    ) -> Result<Option<Self>> {
+        let py = self.python;
+        let Some(positional) = py.positional(args) else {
+            return Ok(None);
+        };
+        let dict = unsafe { (py.0.dict)() };
+        if dict.is_null() {
+            return Ok(None);
+        }
+        let keywords = Self {
+            python: py,
+            value: dict,
+        };
+        for (key, arg) in kwargs {
+            if unsafe { (py.0.dict_set)(dict, super::cstr(key)?.as_ptr(), arg.value) } != 0 {
+                return Ok(None);
+            }
+        }
+        let value = unsafe { (py.0.call)(self.value, positional.value, keywords.value) };
+        Ok((!value.is_null()).then(|| Self { python: py, value }))
+    }
+
     /// Read an optional attribute without displaying an AttributeError on ordinary absence.
     pub(in super::super) fn attr_or_none(&self, name: &str) -> Result<Self> {
         let py = self.python;
@@ -47,6 +80,21 @@ impl<'py> Object<'py> {
         cleanup: impl FnOnce() -> Result<()>,
     ) -> Result<Option<Self>> {
         self.forward_preserving_error(&self.python.arguments(args)?, cleanup)
+    }
+
+    /// Call with keywords without clearing Keeper's original exception.
+    pub(super) fn call_with_keywords_preserving(
+        &self,
+        args: &[&Self],
+        kwargs: &[(&str, &Self)],
+    ) -> Result<Option<Self>> {
+        let py = self.python;
+        let positional = py.arguments(args)?;
+        let keywords = py.dict()?;
+        for (key, value) in kwargs {
+            keywords.method("__setitem__", &[&py.text(key)?, value])?;
+        }
+        self.forward_keywords(&positional, keywords.value)
     }
 
     /// Pass through a caller's positional and keyword arguments with its exceptions intact.
@@ -74,12 +122,37 @@ impl<'py> Object<'py> {
 }
 
 impl<'py> Python {
+    /// Build a positional tuple for callers that use ordinary bridge diagnostics.
+    pub(in super::super) fn arguments(&self, args: &[&Object<'_>]) -> Result<Object<'_>> {
+        self.positional(args).ok_or_else(|| self.error("arguments"))
+    }
+
+    /// Allocate and fill positional arguments without consuming a Python exception.
+    fn positional(&self, args: &[&Object<'_>]) -> Option<Object<'_>> {
+        let value = unsafe { (self.0.tuple)(args.len() as isize) };
+        if value.is_null() {
+            return None;
+        }
+        let positional = Object {
+            python: self,
+            value,
+        };
+        for (index, arg) in args.iter().enumerate() {
+            // PyTuple_SetItem consumes one reference.
+            unsafe { (self.0.incref)(arg.value) };
+            if unsafe { (self.0.tuple_set)(value, index as isize, arg.value) } != 0 {
+                return None;
+            }
+        }
+        Some(positional)
+    }
+
     /// Clear a Python exception that has been classified and will be replaced.
     pub(super) fn clear_exception(&self) {
         unsafe { (self.0.clear)() };
     }
 
-    fn take_exception(&self) -> Result<(Object<'_>, Object<'_>, Option<Object<'_>>)> {
+    pub(super) fn take_exception(&self) -> Result<(Object<'_>, Object<'_>, Option<Object<'_>>)> {
         let (mut kind, mut error, mut trace) = (ptr::null_mut(), ptr::null_mut(), ptr::null_mut());
         unsafe {
             (self.0.fetch_error)(&mut kind, &mut error, &mut trace);
@@ -146,7 +219,17 @@ impl<'py> Python {
                 return Err(error);
             }
         };
-        self.rollback(exit, &args);
+        let outcome = unsafe { (self.0.call)(exit.value, args.value, ptr::null_mut()) };
+        if outcome.is_null() {
+            // A contextmanager re-raises the same exception after rollback.
+            if let Ok((_, rollback_error, _)) = self.take_exception() {
+                if rollback_error.value != error.value {
+                    eprintln!("keeper: merge transaction raised an additional cleanup exception");
+                }
+            }
+        } else {
+            drop(self.object(outcome, "Keeper transaction cleanup")?);
+        }
         let transfer = |object: Object<'_>| {
             let raw = object.value;
             std::mem::forget(object);
@@ -324,5 +407,37 @@ where
             let _ = py.raise_runtime_error(&error);
             ptr::null_mut()
         }
+    }
+}
+
+/// Register a CPython callback that forwards optional keyword arguments.
+pub(super) const fn keywords(
+    name: &'static std::ffi::CStr,
+    call: unsafe extern "C" fn(Raw, Raw, Raw) -> Raw,
+) -> MethodDef {
+    MethodDef {
+        name: name.as_ptr(),
+        call: MethodCall { keywords: call },
+        flags: 0x0003,
+        doc: ptr::null(),
+    }
+}
+
+impl<'py> Object<'py> {
+    /// Forward arguments and preserve a Keeper refusal across native cleanup.
+    pub(super) fn forward_keywords_then(
+        &self,
+        args: &Self,
+        kwargs: Raw,
+        cleanup: impl FnOnce() -> Result<()>,
+    ) -> Result<Option<Self>> {
+        let py = self.python;
+        let value = unsafe { (py.0.call)(self.value, args.value, kwargs) };
+        if value.is_null() {
+            return py.preserve_error(cleanup);
+        }
+        let result = py.object(value, "Keeper callback result")?;
+        cleanup()?;
+        Ok(Some(result))
     }
 }

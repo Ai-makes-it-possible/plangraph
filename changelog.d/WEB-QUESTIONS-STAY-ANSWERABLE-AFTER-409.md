@@ -1,0 +1,1 @@
+- **WEB-QUESTIONS-STAY-ANSWERABLE:** After "A newer answer is saved" nothing is sent again without a press; a draft aims at the unreadable row of the last reading, and `owner answers --take` offers no row it cannot read.

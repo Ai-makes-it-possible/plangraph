@@ -107,6 +107,8 @@ pub struct Choice {
     /// The readings every host was judged on, refused hosts included.
     pub inputs: BTreeMap<String, String>,
     pub cpu_closed_hosts: BTreeSet<String>,
+    /// Admitted hosts in placement order, with the hysteresis-selected winner first.
+    pub ranking: Vec<String>,
 }
 
 struct Fit {
@@ -326,6 +328,15 @@ pub fn decide(request: &Request) -> Result<Choice, &'static str> {
             })
             .unwrap_or_else(|| &fits[0])
     });
+    let ranking = best
+        .into_iter()
+        .map(|(host, _)| host.host.clone())
+        .chain(
+            fits.iter()
+                .filter(|(host, _)| best.is_none_or(|(winner, _)| winner.host != host.host))
+                .map(|(host, _)| host.host.clone()),
+        )
+        .collect();
     Ok(Choice {
         host: best.map(|(host, _)| host.host.clone()),
         reason: best.map_or_else(
@@ -337,5 +348,6 @@ pub fn decide(request: &Request) -> Result<Choice, &'static str> {
         observations,
         inputs,
         cpu_closed_hosts,
+        ranking,
     })
 }

@@ -80,8 +80,8 @@ The file-size boundary fixtures in `rust/pg-policy/tests/pushed_tree.rs` run the
 pre-push hook with a committed source cap of 1,000 lines in the temporary
 repository. The hook accepts a 1,000-line source file and refuses a 1,001-line
 source file at that cap, even when the pushing checkout exempts the larger file.
-The pre-push fixtures supply the Cargo-built `pg-policy` binary to the hook
-so its changelog check can run without a nested Cargo build.
+The pre-push fixtures supply the Cargo-built `pg-policy` binary, the full hook tests a stand-in through
+`PG_CHANGELOG_DOCS_BIN`: the changelog check has 60 seconds, too few for the nested Cargo build it would start.
 
 The `rust/pg-hook/**` rule maps the hook crate to this doc. The shared workspace
 manifest and lock file remain unmapped under the docs map's shared-file policy.
@@ -98,6 +98,11 @@ Run `tools/hooks/install_hooks.sh --session-rust` with the shared
 `CARGO_TARGET_DIR` set. The installer adds `pg-hook` to the hook directory
 and its checksum manifest. Register the guarded commands printed by the
 installer's `--help` in the harness settings.
+
+The host release build also compiles `pg-hook`: its crate marks it in
+`host-binaries`, so the release publishes a copy to `~/.local/bin`, and
+[host release activation](host-tools.md#host-release-activation) installs the
+hook directory copy from the same build for a release with a candidate.
 
 ### Lesson Stop hook
 
@@ -221,7 +226,8 @@ the worktree, so moving a worktree preserves its hooks. No-editor commits keep
 comment lines under Git's default cleanup; editor `auto` prefixes are inferred
 from Git's generated comment block when no scissors line exists.
 
-Managed worktrees use `commit-msg --install-managed CHECKOUT`. Reinstall repairs
+Managed worktrees use `commit-msg --install-managed CHECKOUT`; every
+[writer launch](operations/spawner-writer-launch.md#writer-clone-hooks) runs it. Reinstall repairs
 dangling links to a managed generation's executable and preserves missing custom
 pre-commit targets so they can be restored. The Rust pre-push shim looks in the
 Cargo bin directory first and prepares protected policy before delegating to the
@@ -294,6 +300,8 @@ for a writer.
 Assistant records marked `isSidechain: true` are skipped. Install the matching
 `pg-spawnd` build with the updated hook. A missing reader, timeout or malformed
 reply leaves usage unknown. Strict hook mode still applies to the other checks.
+The [context watchdog pass](SESSION-LIFECYCLE.md#context-watchdog-pass) takes the same
+reading with the same code, inside `pg-spawnd`.
 The context-guard fixtures use nextest's runtime daemon path when run from an archive.
 
 The hook test suite publishes fake executables, the fixture `commit-msg` binary
@@ -424,3 +432,16 @@ The refusal names the attempt and failed jobs. The checker exposes
 
 Pushed-tree fixtures link the Rust checker directly. The full-hook fixture
 uses the Cargo-built CLI and a local forge response.
+
+## Pre-push branch delete check
+
+For a delete-only push the hook asks `plangraph lane-cleanup delete-gate REMOTE REF SHA`
+(`rust/plangraph-cli/src/land/lane_gate.rs`) and allows the delete only when that exits 0 and replies
+the literal JSON `true`. Every failure of the gate process and every other reply refuse the push with
+the normal message, which the refusal journal records. Without a restore record named by
+`PLANGRAPH_LANE_DELETE_RECORD` the gate replies `false`. The gate allows a branch that
+[may be deleted](lane-lifetime.md#classes) and is not protected by the site config, on a remote
+marked `plangraph-lane-delete=app`, when the record holds that ref and SHA and
+`refs/plangraph/restore/<sha>` pins the commit. The hook calls `plangraph` from `PATH`; the delete
+door puts the directory of its own binary first and hands a relative `PLANGRAPH_SITE_CONFIG` on as an
+absolute path.

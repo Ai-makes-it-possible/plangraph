@@ -3,7 +3,7 @@ use pg_worker_core::{disk_hygiene::HygieneReport, run::record_io};
 use serde_json::json;
 use std::{fs, io, path::Path};
 
-const PREVIEW: &str = "disk-hygiene-delete-preview.json";
+pub(super) const PREVIEW: &str = "disk-hygiene-delete-preview.json";
 
 #[derive(Clone, Copy)]
 pub(super) enum ReleasePolicy {

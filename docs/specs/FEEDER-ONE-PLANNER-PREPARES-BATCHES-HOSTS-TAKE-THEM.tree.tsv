@@ -1,0 +1,110 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/keeper_deployment_schema.rs	write	yes	E1 B1	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/deployment/admin.rs	write	yes	E1 B1	changed
+rust/plangraph-cli/src/land/keeper_schema.rs	write	yes	E1 B1	changed
+rust/plangraph-cli/tests/keeper_merge_refresh/deployment/native/migration.rs	write	yes	E1 B1	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	yes	E2 B3	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	yes	E2 B3	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/batch_stock.rs	write	yes	E2 B3	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/batch_stock/publish.rs	write	yes	E2 B3 B5	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/batch_stock/take.rs	write	yes	E2 B2 B4 B5	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/feeder_backoff.rs	write	yes	E2 B4	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/feeder_backoff/input.rs	write	yes	E2 B4	changed
+rust/plangraph-cli/src/feeder/holds.rs	write	yes	E2 E3 B4 B8	new
+rust/plangraph-cli/src/feeder/adapters.rs	write	yes	E4 B9	changed
+rust/plangraph-cli/tests/batch_stock.rs	write	yes	E2 E6 B2 B3 B4 B5 B11 B15	new
+rust/plangraph-cli/tests/batch_stock_support/mod.rs	write	yes	E2 B2	new
+rust/plangraph-cli/src/feeder/planner.rs	write	yes	E3 B6 B7 B8	new
+rust/plangraph-cli/src/feeder/mod.rs	write	yes	E3 E4 B8 B9	changed
+rust/plangraph-cli/src/feeder/selection.rs	write	yes	E3 B8	changed
+rust/plangraph-cli/src/main.rs	write	yes	E3 E5 E6 B6 B10 B11	changed
+rust/plangraph-cli/tests/batch_planner.rs	write	yes	E3 E5 B6 B7 B8 B10	new
+deploy/systemd/pg-batch-planner.service	write	yes	E3 B6	new
+deploy/systemd/pg-claim-heartbeat.service	write	yes	E6 B11	new
+deploy/systemd/pg-claim-heartbeat.timer	write	yes	E6 B11	new
+deploy/manifest.toml	write	yes	E3 E6 B6 B11	changed
+deploy/systemd/README.md	write	yes	E3 E6 B6 B11	changed
+deploy/feeder/policy.toml	write	yes	E3 B8	changed
+capabilities.d/FEEDER-ONE-PLANNER-PREPARES-BATCHES-HOSTS-TAKE-THEM.toml	write	yes	E3 E5 E6 B8 B10 B11	new
+rust/plangraph-cli/src/feeder/runtime.rs	write	yes	E4 B9	changed
+rust/plangraph-cli/src/feeder/workflow.rs	write	yes	E4 B9	changed
+rust/plangraph-cli/src/feeder/sources.rs	write	yes	E4 B9	changed
+rust/plangraph-cli/src/feeder/take.rs	write	yes	E4 E5 B9 B10	new
+rust/plangraph-cli/src/feeder/batch_admission.rs	write	yes	E5 B10	changed
+rust/plangraph-cli/src/feeder/claim_heartbeat.rs	write	yes	E6 B11 B15	new
+rust/plangraph-cli/src/feeder/specs.rs	write	yes	E3 B8	changed
+rust/plangraph-cli/src/feeder/runtime/tests.rs	write	yes	E4 B9	changed
+rust/plangraph-cli/src/feeder/runtime/live_tests.rs	write	yes	E4 B9	changed
+rust/plangraph-cli/src/feeder/runtime/deadline_tests.rs	write	yes	E4 B9	changed
+rust/plangraph-cli/src/feeder/adapters/tests.rs	write	yes	E4 B9	changed
+rust/plangraph-cli/tests/feeder.rs	write	yes	E4 B9	changed
+rust/plangraph-cli/tests/feeder_alarm.rs	write	yes	E4 B9	changed
+rust/plangraph-cli/tests/feeder_batches.rs	write	yes	E4 B9	changed
+rust/plangraph-cli/tests/feeder_contracts.rs	write	yes	E4 B9	changed
+rust/plangraph-cli/tests/feeder_dry_decision.rs	write	yes	E4 B9	changed
+rust/plangraph-cli/tests/feeder_safety/placement.rs	write	yes	E4 B9	changed
+rust/plangraph-cli/tests/feeder_safety_support/mod.rs	write	yes	E4 B9	changed
+rust/plangraph-cli/tests/feeder_slots.rs	write	yes	E4 B9	changed
+rust/plangraph-cli/tests/feeder_specs.rs	write	yes	E4 B9	changed
+rust/plangraph-cli/tests/feeder_support/mod.rs	write	yes	E4 B9	changed
+rust/plangraph-cli/tests/feeder_transport.rs	write	yes	E4 B9	changed
+rust/plangraph-cli/tests/feeder_transport/backoff.rs	write	yes	E4 B9	changed
+rust/plangraph-cli/tests/feeder_two_host_simulation.rs	write	yes	E4 B9	changed
+rust/pg-spawnd/src/lane_keeper.rs	write	yes	E7 B12	changed
+rust/pg-spawnd/src/lane_launch.rs	write	yes	E7 B12	changed
+rust/pg-spawnd/src/lane_admit.rs	write	yes	E3 E7 B8 B12	changed
+rust/worker-core/src/test_postgres/requirements.rs	write	yes	E3 B8	changed
+rust/pg-spawnd/src/session/external_run.rs	write	yes	E7 B12	changed
+rust/pg-spawnd/src/session/lane_tests.rs	write	yes	E7 B12	changed
+rust/pg-spawnd/src/lane_admit_tests.rs	write	yes	E3 E7 B8 B12	changed
+rust/pg-spawnd/tests/lane_admit.rs	write	yes	E7 B12	changed
+rust/pg-spawnd/tests/lane_admit/keeper.rs	write	yes	E7 B12	changed
+rust/pg-spawnd/tests/native_writer.rs	write	yes	E9 B16	changed
+rust/pg-spawnd/tests/native_writer_mcp.rs	write	yes	E7 B12	changed
+rust/pg-spawnd/src/native_batch_services.rs	write	yes	E8 B13	changed
+rust/pg-spawnd/src/native_batch_steps.rs	write	yes	E8 B13	changed
+rust/pg-spawnd/src/session/mod.rs	write	yes	E9 B16	changed
+rust/pg-spawnd/src/cli.rs	write	yes	E6 B11 B15	changed
+rust/pg-spawnd/src/native_writer_commands.rs	write	yes	E9 B16	changed
+rust/plangraph-cli/src/feeder/selection/prerequisites.rs	write	yes	E2 B4	changed
+rust/pg-spawnd/src/native_batch_services_tests.rs	write	yes	E8 B13	changed
+skills/batch-writer/SKILL.md	write	yes	E5 E7 B10 B12	changed
+skills/implement/SKILL.md	write	yes	E7 B12	changed
+docs/writer-feeder.md	write	yes	E3 E4 E5 B8 B9 B10	changed
+docs/keeper-operations.md	write	yes	E1 E2 E7 B1 B3 B12	changed
+docs/feeder-decision-evidence.md	write	yes	E4 B14	changed
+changelog.d/FEEDER-ONE-PLANNER-PREPARES-BATCHES-HOSTS-TAKE-THEM.md	write	yes	E2 B2	new
+docs-map.d/aa0ce479f1fadd5b08c7ea5af174c84019ef9ecf1b7e54568fa1c41af7700680.map	write	yes	E2 B3	new
+docs-map.d/5375022b72da496dfb3341fd3b4a3d3cbd5d202502ad8aff06db83150b9e8509.map	write	yes	E2 B3	new
+docs-map.d/5b058b4aa2be3d29f55527872b248a56141095921253a5bc4da9807396fe0b97.map	write	yes	E2 B3	new
+docs-map.d/bdee59648a1bca3765180aa30d27269885b8071b1209e37c2ac568723504d6d6.map	write	yes	E3 B8	new
+docs-map.d/48ab4e70f85e4d9d5cb852c649da0a9bbc45f72e51d1759f6eea94d1fc2fe7ec.map	write	yes	E3 B8	new
+docs-map.d/6eed48f3a97a23c4dfa5154526566a89033d224fd1cf43d73cb1164c349a1c32.map	write	yes	E3 B8	new
+docs-map.d/824e45e9e1666001bcf6b830517ba35fa40342ee8bdca4da4df19937f46bcb94.map	write	yes	E6 B11	new
+AGENTS.md	read	yes	E7 B12	unchanged
+rust/plangraph-cli/src/feeder/form.rs	read	yes	E3 B8	unchanged
+rust/plangraph-cli/src/feeder/backoff.rs	read	yes	E3 E4 B8 B9	unchanged
+rust/plangraph-cli/src/feeder/attempts.rs	read	yes	E4 B9	unchanged
+rust/plangraph-cli/src/feeder/capacity.rs	read	yes	E4 B9	unchanged
+rust/plangraph-cli/src/feeder/receipts.rs	read	yes	E6 B11	unchanged
+rust/plangraph-cli/src/feeder/scope.rs	read	yes	E2 B4	unchanged
+rust/plangraph-cli/src/feeder/runtime/command.rs	read	yes	E4 B9	unchanged
+rust/pg-spawnd/src/lane_guard.rs	read	yes	E7 B12	unchanged
+rust/pg-spawnd/src/native_batch_steps_actions.rs	read	yes	E8 B13	unchanged
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/feeder_backoff/ops.rs	read	yes	E2 B3	unchanged
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment.rs	read	yes	E1 B1	unchanged
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon_tests/feeder_backoff/journal.rs	read	yes	E2 B3	unchanged
+rust/plangraph-cli/tests/keeper_merge_refresh/deployment.rs	read	yes	E2 B2	unchanged
+rust/plangraph-cli/tests/keeper_merge_refresh.rs	read	yes	E1 B1	unchanged
+rust/worker-core/src/test_postgres.rs	read	yes	E2 B2	unchanged
+src/plangraph/keeper/store_verbs.py	read	yes	E2 E6 B2 B11	unchanged
+src/plangraph/keeper/store.py	read	yes	E2 B2	unchanged
+src/plangraph/keeper/store_reap.py	read	yes	E2 B5	unchanged
+src/plangraph/keeper/db_pg.py	read	yes	E2 E3 B2 B6	unchanged
+src/plangraph/keeper/config.py	read	yes	E2 B3	unchanged
+src/plangraph/spawner/overflow.py	read	yes	E7 B12	unchanged
+docs/specs/PLAN-CLAIM-GATE.md	read	yes	E7 B12	unchanged
+docs/specs/ORCH-CLAIM-HEARTBEAT-LIVE-ROSTER.md	read	yes	E6 B11	unchanged
+rust/pg-spawnd/src/jobs.rs	read	yes	E6 B15	unchanged
+docs/TESTING.md	read	yes	E1 B1	unchanged
+docs/specs/FEEDER-START-BACKOFF-PER-ITEM.md	read	yes	E3 B8	unchanged

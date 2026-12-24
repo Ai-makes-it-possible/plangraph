@@ -4,6 +4,8 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::Value;
 
+use super::dispatch::{workflow_path, WORKFLOW};
+
 static LAND_AUTH: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\Aattempt \S+ evidence run ([0-9]+) attempt ([0-9]+)\z").unwrap()
 });
@@ -46,6 +48,55 @@ pub(super) fn landing(statuses: &[Value], tree: &str, creator_id: u64) -> Option
     let full = CI_FULL.captures(full["description"].as_str()?)?;
     (auth[1] == full[1] && auth[2] == full[2] && full[3] == *tree)
         .then(|| format!("{} attempt {}", &auth[1], &auth[2]))
+}
+
+/// The newest merge-group run of this workflow for the commit, when it completed successfully.
+/// The queue moves main to the commit it tested, so the head SHA identifies it.
+pub(super) fn merge_group(runs: &Value, head: &str, repository: u64) -> Option<String> {
+    if repository == 0 || head.is_empty() {
+        return None;
+    }
+    let newest = runs["workflow_runs"]
+        .as_array()?
+        .iter()
+        .filter(|run| {
+            run["event"] == "merge_group"
+                && run["head_sha"] == head
+                && workflow_path(run) == WORKFLOW
+                && run["repository"]["id"].as_u64() == Some(repository)
+                && run["head_repository"]["id"].as_u64() == Some(repository)
+        })
+        .max_by_key(|run| run["id"].as_u64())?;
+    if newest["status"] != "completed" || newest["conclusion"] != "success" {
+        return None;
+    }
+    Some(format!(
+        "merge-group run {} attempt {}",
+        newest["id"].as_u64()?,
+        newest["run_attempt"].as_u64()?
+    ))
+}
+
+/// Why main's caches do not cover the space-separated `keys`, or `None` when it holds each one.
+/// `listing` is the pages of the cache listing, one JSON document after another; one that does not
+/// parse leaves no key held.
+pub(super) fn uncached(listing: &[u8], keys: &str) -> Option<String> {
+    let pages: Vec<Value> = serde_json::Deserializer::from_slice(listing)
+        .into_iter()
+        .collect::<Result<_, _>>()
+        .unwrap_or_default();
+    let held = |key: &str| {
+        pages
+            .iter()
+            .filter_map(|page| page["actions_caches"].as_array())
+            .flatten()
+            .any(|cache| cache["ref"] == "refs/heads/main" && cache["key"] == key)
+    };
+    if keys.split_whitespace().next().is_none() {
+        return Some("no cache key was given".into());
+    }
+    let missing: Vec<&str> = keys.split_whitespace().filter(|key| !held(key)).collect();
+    (!missing.is_empty()).then(|| format!("main has no cache for {}", missing.join(" ")))
 }
 
 /// Reuse the latest earlier full gate receipt only if its attempt still has that conclusion.

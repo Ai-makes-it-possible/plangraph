@@ -55,6 +55,43 @@ pub fn capture(command: &mut Command) -> std::process::Output {
         .unwrap_or_else(|error| panic!("fixture command {command:?}: {error}"))
 }
 
+/// Put a `git` first on the child's PATH that runs `delay` when "directory arguments" matches
+/// the shell pattern `slow`.
+#[allow(dead_code)]
+pub fn slow_git(child: &mut Command, tools: &Path, slow: &str, delay: &str) {
+    let path = std::env::var_os("PATH").unwrap();
+    let real = std::env::split_paths(&path)
+        .map(|dir| dir.join("git"))
+        .find(|git| git.is_file())
+        .unwrap();
+    let slow = slow.replace(' ', "\\ ");
+    let script = format!(
+        "#!/bin/sh\ncase \"$(pwd -P) $*\" in {slow}) {delay};; esac\nexec '{}' \"$@\"\n",
+        real.display()
+    );
+    pg_worker_core::executable_test_support::write_script(tools, "git", &script);
+    let dirs = std::iter::once(tools.to_path_buf()).chain(std::env::split_paths(&path));
+    child.env("PATH", std::env::join_paths(dirs).unwrap());
+}
+
+/// A finished native run whose checkout is a worktree of `repo` under `state`.
+#[allow(dead_code)]
+pub fn finished_run(repo: &Path, state: &Path) -> std::path::PathBuf {
+    let run = state.join("runs/run-a");
+    let tree = run.join("worktree");
+    fs::create_dir_all(&run).unwrap();
+    git(
+        repo,
+        &["worktree", "add", "-qb", "run-a", tree.to_str().unwrap()],
+    );
+    let record = serde_json::json!({
+        "repo": repo, "checkout": tree, "status": "completed", "ended": 1,
+        "run_kind": "native-codex"
+    });
+    fs::write(run.join("record.json"), record.to_string()).unwrap();
+    tree
+}
+
 /// Run in-process cleanup probes with private config and journals, as well as private checkouts.
 #[allow(dead_code)]
 pub fn isolated_test(configure: impl FnOnce(&mut Command)) -> bool {
@@ -267,6 +304,13 @@ pub fn aged_rust_target(tree: &Path, size: usize) -> std::path::PathBuf {
     path
 }
 
+/// Decode the report file that the CLI's printed line names.
+#[allow(dead_code)]
+pub fn printed_report(output: &std::process::Output) -> serde_json::Value {
+    let line: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    serde_json::from_slice(&fs::read(line["report"].as_str().unwrap()).unwrap()).unwrap()
+}
+
 /// Require a healthy fixture CLI result and decode its report.
 #[allow(dead_code)]
 pub fn successful_report(output: &std::process::Output) -> serde_json::Value {
@@ -276,7 +320,7 @@ pub fn successful_report(output: &std::process::Output) -> serde_json::Value {
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    let row: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let row = printed_report(output);
     assert_eq!(row.get("error"), Some(&serde_json::Value::Null), "{row:#}");
     row
 }

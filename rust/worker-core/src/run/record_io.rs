@@ -1,7 +1,7 @@
 //! Private, same-directory atomic replacement and bounded Windows sharing retries.
 use std::{
     fs::{self, OpenOptions},
-    io::{self, Write},
+    io::{self, Read, Seek, Write},
     path::Path,
     time::Duration,
 };
@@ -75,19 +75,51 @@ fn transient(error: &io::Error) -> bool {
 }
 
 pub fn atomic_write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    atomic_write_private_with_parent(path, bytes, true)
+    atomic_write_private_checked(path, bytes, &|| Ok(()))
+}
+
+/// [`atomic_write_private`] that asks `check` before it starts and directly before the rename.
+/// On its error nothing is published and no temporary file stays.
+pub(crate) fn atomic_write_private_checked(
+    path: &Path,
+    bytes: &[u8],
+    check: &dyn Fn() -> io::Result<()>,
+) -> io::Result<()> {
+    atomic_write_private_with_parent(path, bytes, true, check)
+}
+
+/// Whether a write of `path` is between its temporary file and its rename.
+#[cfg(test)]
+pub(crate) fn staged(path: &Path) -> bool {
+    let prefix = format!(".{}-", path.file_name().unwrap().to_string_lossy());
+    fs::read_dir(path.parent().unwrap()).is_ok_and(|rows| {
+        rows.flatten()
+            .any(|row| row.file_name().to_string_lossy().starts_with(&prefix))
+    })
+}
+
+#[cfg(test)]
+thread_local!(static SYNCED: std::cell::RefCell<Option<std::path::PathBuf>> = Default::default());
+
+/// Whether this thread's write of `path` is between its file sync and its rename.
+#[cfg(test)]
+pub(crate) fn synced(path: &Path) -> bool {
+    SYNCED.with(|synced| synced.borrow().as_deref() == Some(path))
 }
 
 /// Write a private record atomically in a directory managed by the caller.
 pub fn atomic_write_private_in_existing_dir(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    atomic_write_private_with_parent(path, bytes, false)
+    atomic_write_private_with_parent(path, bytes, false, &|| Ok(()))
 }
 
 fn atomic_write_private_with_parent(
     path: &Path,
     bytes: &[u8],
     create_parent: bool,
+    check: &dyn Fn() -> io::Result<()>,
 ) -> io::Result<()> {
+    // Past a time limit a write makes no file call at all.
+    check()?;
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -113,39 +145,91 @@ fn atomic_write_private_with_parent(
     let result = (|| {
         file.write_all(bytes)?;
         file.sync_all()?;
+        #[cfg(test)]
+        SYNCED.with(|synced| synced.replace(Some(path.to_path_buf())));
         drop(file);
         retry(
             24,
-            || fs::rename(&temp, path),
+            || check().and_then(|()| fs::rename(&temp, path)),
             transient,
             |attempt| std::thread::sleep(retry_delay(attempt)),
         )
     })();
+    #[cfg(test)]
+    SYNCED.with(|synced| synced.take());
     let _ = fs::remove_file(temp);
     result
 }
 
+/// Append `bytes` to an owner-only file and sync it.
 pub fn append_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut file = open_append(path, false)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
+
+/// Append `row` in one write that starts on a line of its own. A write that ends short is an
+/// error and leaves what it wrote, followed by a line break where that byte still fits: nothing
+/// is cut off. The next row written after this call returned stands on its own line.
+pub fn append_private_whole(path: &Path, row: &[u8]) -> io::Result<()> {
+    let mut file = open_append(path, true)?;
+    let mut last = *b"\n";
+    let length = file.seek(io::SeekFrom::End(0))?;
+    if length > 0 {
+        file.seek(io::SeekFrom::Start(length - 1))?;
+        file.read_exact(&mut last)?;
+    }
+    let ends_mid_row = last != *b"\n";
+    let line = [if ends_mid_row { &b"\n"[..] } else { b"" }, row].concat();
+    if write_row(&mut file, &line)? != line.len() {
+        // The next writer may add no break of its own; the short row stays the error.
+        let _ = file.write(b"\n");
+        return Err(io::Error::new(io::ErrorKind::WriteZero, "row ended short"));
+    }
+    file.sync_all()
+}
+
+#[cfg(any(test, feature = "test-support"))]
+thread_local! {
+    static SHORT: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// End this thread's next row write after `bytes`, as a volume that fills up ends it.
+#[cfg(any(test, feature = "test-support"))]
+pub fn end_next_row_after(bytes: usize) {
+    SHORT.set(Some(bytes));
+}
+
+/// The one write of a row.
+fn write_row(file: &mut fs::File, line: &[u8]) -> io::Result<usize> {
+    #[cfg(any(test, feature = "test-support"))]
+    if let Some(bytes) = SHORT.take() {
+        return file.write(&line[..bytes.min(line.len())]);
+    }
+    file.write(line)
+}
+
+/// Open an owner-only file for appending, creating it and its directory.
+fn open_append(path: &Path, read: bool) -> io::Result<fs::File> {
     ensure_private_dir(
         path.parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or(Path::new(".")),
     )?;
     let mut options = OpenOptions::new();
-    options.append(true).create(true);
+    options.read(read).append(true).create(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let mut file = options.open(path)?;
+    let file = options.open(path)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         file.set_permissions(fs::Permissions::from_mode(0o600))?;
     }
-    file.write_all(bytes)?;
-    file.sync_all()
+    Ok(file)
 }
 pub fn read_retry(path: &Path) -> io::Result<String> {
     retry(
@@ -181,6 +265,16 @@ pub(crate) fn read_bounded_regular(path: &Path, limit: usize) -> io::Result<Stri
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_write_without_budget_makes_no_folder_and_no_temporary_file() {
+        let fixture = tempfile::tempdir().unwrap();
+        let folder = fixture.path().join("records");
+        let over = || Err(io::ErrorKind::TimedOut.into());
+        let refused = atomic_write_private_checked(&folder.join("record"), b"late", &over);
+        assert_eq!(refused.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        assert!(!folder.exists());
+    }
 
     #[test]
     fn caller_managed_atomic_write_does_not_create_a_missing_directory() {

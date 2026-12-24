@@ -14,7 +14,7 @@ static RECORD: MethodDef = MethodDef {
     doc: ptr::null(),
 };
 static SNAPSHOT: MethodDef = method(c"native_release_snapshot", snapshot);
-static ANSWER: MethodDef = method(c"native_deploy_answer", answer);
+static PROOF: MethodDef = method(c"native_release_proof", proof);
 
 impl Python {
     /// Collect fleet receipts through the native builder for both scheduled entry points.
@@ -26,20 +26,16 @@ impl Python {
         )
     }
 
-    /// Answer a failed or timed-out policy run of this Store class as a refusal of its item.
-    pub(in super::super) fn bind_deploy_answer(&self, class: &Object<'_>) -> Result<()> {
-        let builtins = self.module("builtins")?;
-        let functools = self.module("functools")?;
-        let name = self.text("_deploy_pending")?;
-        let own = class.attr("__dict__")?.method("get", &[&name])?;
-        let wrapped = builtins.method("isinstance", &[&own, &functools.attr("partialmethod")?])?;
-        if wrapped.truth()? || !builtins.method("hasattr", &[class, &name])?.truth()? {
-            return Ok(());
+    /// Make a failed receipt proof refuse its own item, so the close page goes on.
+    pub(super) fn bind_release_proof(&self) -> Result<()> {
+        let waiver = self.module("plangraph.keeper.store_waiver")?;
+        let original = waiver.attr("host_sync_deploy_ref")?;
+        // A second bind finds the native callable, which is no Python function.
+        let inspect = self.module("inspect")?;
+        if inspect.method("isfunction", &[&original])?.truth()? {
+            let bound = self.scoped_callable(&PROOF, &original)?;
+            waiver.set("host_sync_deploy_ref", &bound)?;
         }
-        let answer = self.scoped_callable(&ANSWER, &builtins.attr("None")?)?;
-        let original = class.attr("_deploy_pending")?;
-        let method = functools.method("partialmethod", &[&answer, &original])?;
-        builtins.method("setattr", &[class, &name, &method])?;
         Ok(())
     }
 
@@ -60,45 +56,34 @@ impl Python {
     }
 }
 
-/// Run the Store's own pair query; which of its errors refuse the item is decided here.
-unsafe extern "C" fn answer(payload: Raw, args: Raw) -> Raw {
-    invoke(payload, args, |py, _, args| {
-        let count = unsafe { (py.0.tuple_size)(args.value) };
-        let original = args.tuple_at(1)?;
-        let mut forwarded = vec![args.tuple_at(0)?];
-        for index in 2..count {
-            forwarded.push(args.tuple_at(index)?);
-        }
-        let forwarded: Vec<_> = forwarded.iter().collect();
-        // Looked up before the call: no Python work is allowed while its error is pending.
-        let builtins = py.module("builtins")?;
-        let policy = [
-            py.module("subprocess")?.attr("SubprocessError")?,
-            builtins.attr("OSError")?,
-            builtins.attr("ValueError")?,
-        ];
-        if let Some(missing) = original.call_preserving_error(&forwarded, || Ok(()))? {
-            return Ok(Some(missing));
-        }
-        if !policy
-            .iter()
-            .any(|kind| unsafe { (py.0.error_matches)(kind.value) != 0 })
-        {
-            return Ok(None);
-        }
-        let failure = py.exception_summary()?;
-        super::delivery::refused(
-            py,
-            "evidence_unverified",
-            &format!("deploy_policy_failed: {failure}"),
-        )
-    })
-}
-
 /// Return the receipt index in the frozen Store's existing coverage format.
 unsafe extern "C" fn snapshot(refresh: Raw, args: Raw) -> Raw {
     invoke(refresh, args, |py, _, args| {
         super::super::release::snapshot(py, &args.tuple_at(0)?).map(Some)
+    })
+}
+
+/// The receipt proof with a failed policy run turned into the item's refusal.
+unsafe extern "C" fn proof(original: Raw, args: Raw) -> Raw {
+    invoke(original, args, |py, original, args| {
+        // Looked up first: no module lookup runs while an error is pending.
+        let builtins = py.module("builtins")?;
+        let failures = [
+            py.module("subprocess")?.attr("SubprocessError")?,
+            builtins.attr("OSError")?,
+            builtins.attr("ValueError")?,
+        ];
+        if let Some(reference) = original.forward_keywords(&args, ptr::null_mut())? {
+            return Ok(Some(reference));
+        }
+        if !failures
+            .iter()
+            .any(|kind| unsafe { (py.0.error_matches)(kind.value) } != 0)
+        {
+            return Ok(None);
+        }
+        let reason = format!("deploy_policy_failed: {}", py.exception_summary()?);
+        super::delivery::refused(py, "evidence_unverified", &reason)
     })
 }
 
@@ -197,25 +182,29 @@ fn pairs_proven(
     let head: String = token.method("__getitem__", &[&py.int(0)?])?.decode_json()?;
     let name = project.as_str().unwrap_or_default();
     let adapter = store.method("_adapter", &[&py.text("git")?])?;
-    let repo: Option<String> = if adapter.truth()? {
+    let mut repo: Option<String> = None;
+    if adapter.truth()? {
         let path = adapter.method("repo_path", &[&py.text(name)?])?;
-        let text = builtins.method("str", &[&path])?;
-        Some(text.decode_json()?)
-    } else {
-        None
-    };
+        if path.truth()? {
+            repo = Some(builtins.method("str", &[&path])?.decode_json()?);
+        }
+    }
     let own: Value = item
         .method("__getitem__", &[&py.text("project")?])?
         .decode_json()?;
     let repo = repo.as_deref().map(std::path::Path::new);
-    let owed = crate::keeper_policy::deploy_pending::owes(
-        &targets,
-        &landed,
-        repo,
-        &head,
-        own == *project,
-        crate::deploy_manifest::stamp::GIT_LIMIT,
-    );
+    let own_repo = own == *project;
+    // Git may take its whole limit: other Keeper requests run meanwhile.
+    let owed = py.native(|| {
+        crate::keeper_policy::deploy_pending::owes(
+            &targets,
+            &landed,
+            repo,
+            &head,
+            own_repo,
+            crate::deploy_manifest::stamp::GIT_LIMIT,
+        )
+    });
     match owed {
         Ok(true) => {}
         Ok(false) => return Ok(Some(false)),

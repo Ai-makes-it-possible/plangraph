@@ -37,6 +37,17 @@ fn date(file: &Path, micros: u64) {
         .unwrap();
 }
 
+/// systemd prints whole seconds unless the call asks for microseconds.
+fn precision(line: &str, argv: &[&str]) -> String {
+    if argv.contains(&"--timestamp=us+utc") || !line.starts_with("ExecMain") {
+        return line.to_owned();
+    }
+    match line.split_once('.') {
+        Some((whole, rest)) => format!("{whole}{}", rest.trim_start_matches(char::is_numeric)),
+        None => line.to_owned(),
+    }
+}
+
 struct Host {
     root: tempfile::TempDir,
     head: String,
@@ -58,6 +69,7 @@ impl Host {
                         line.split_once('=')
                             .is_some_and(|(key, _)| asked.contains(&key))
                     })
+                    .map(|line| precision(line, argv))
                     .collect::<Vec<_>>()
                     .join("\n")
             })
@@ -167,6 +179,9 @@ fn a_timer_driven_service_is_proven_after_a_good_run_of_the_installed_definition
     host.show("job.timer", "ActiveState=inactive\n");
     assert_eq!(host.run_of("job.service"), Run::TimerInactive);
     assert_eq!(host.run_of("job.timer"), Run::Inactive);
+    // Without a reading of the timer nothing says it is off.
+    host.shown.retain(|(name, _)| name != "job.timer");
+    assert_eq!(host.run_of("job.service"), Run::Unknown);
 }
 
 #[test]

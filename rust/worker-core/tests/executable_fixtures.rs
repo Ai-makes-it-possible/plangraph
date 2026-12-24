@@ -103,12 +103,25 @@ fn mode_is_not_a_fixture_write(path: &str, line: &str) -> bool {
         "plangraph-cli/tests/land_train_merge_body.rs" => {
             line.trim() == "fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();"
         }
+        // Folders of the published page: npm's private home, and release folders the web server reads.
+        "plangraph-cli/src/live_page/web_build.rs" => {
+            line.trim() == "builder.mode(0o700).create(&home)?;"
+        }
+        "plangraph-cli/src/live_page/web_release.rs" => {
+            line.trim() == "fs::set_permissions(path, fs::Permissions::from_mode(0o755))"
+        }
+        // Folders of tests, not executables.
+        "plangraph-cli/src/live_page/web_stub_tests.rs" => matches!(
+            line.trim(),
+            "fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();"
+                | "fs::set_permissions(path, fs::Permissions::from_mode(0o500)).unwrap();"
+        ),
         // Python inside a Rust string: a stand-in for an old installed binary that the code under
         // test only finds on PATH (its subprocess calls are patched out).
         "pg-spawnd/tests/named_host_overflow.rs" => line.trim() == "installed.chmod(0o700)",
-        "plangraph-cli/src/keeper_outbox/mod.rs" | "worker-core/src/writer_blob.rs" => {
-            line.trim() == "builder.mode(0o700);"
-        }
+        "pg-page-check/src/lib.rs"
+        | "plangraph-cli/src/keeper_outbox/mod.rs"
+        | "worker-core/src/writer_blob.rs" => line.trim() == "builder.mode(0o700);",
         "worker-core/src/run/record_io.rs" => matches!(
             line.trim(),
             "builder.mode(0o700);" | "directory.permissions(fs::Permissions::from_mode(0o700));"
@@ -142,7 +155,6 @@ fn mode_is_not_a_fixture_write(path: &str, line: &str) -> bool {
         "pg-spawnd/tests/common/mod.rs" => {
             line.contains(".permissions(std::fs::Permissions::from_mode(")
                 || line.contains("set_permissions(dir.path(),")
-                || line.contains("DirBuilder::new().mode(0o700).create(")
         }
         "pg-spawnd/src/transport_unix.rs" => {
             line.contains(".permissions(std::fs::Permissions::from_mode(")

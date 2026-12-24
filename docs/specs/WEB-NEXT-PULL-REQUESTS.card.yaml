@@ -1,0 +1,31 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "WEB-NEXT-PULL-REQUESTS": {
+      "outcome": "The Pull requests page shows every open pull request with the reason it has not landed.",
+      "read_set": [
+        "ui/src/data/pulls.ts"
+      ],
+      "write_set": [
+        "changelog.d/WEB-NEXT-PULL-REQUESTS.md",
+        "ui/src/App.tsx",
+        "ui/src/model/pulls.test.ts",
+        "ui/src/model/pulls.ts",
+        "ui/src/pages/PullsPage.tsx",
+        "ui/tests/pulls.spec.ts"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/",
+        "src/plangraph/web/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "npm --prefix ui ci --ignore-scripts && npm --prefix ui run check",
+      "window_class": "256k",
+      "risk_tags": [],
+      "estimate_tokens": 30000
+    }
+  }
+}

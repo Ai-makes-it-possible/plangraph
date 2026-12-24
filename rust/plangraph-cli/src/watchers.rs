@@ -1,5 +1,6 @@
 //! Session-independent watcher services and durable, non-consuming recovery records.
 use crate::atomic;
+use pg_worker_core::priority::Class;
 use serde::{Deserialize, Serialize};
 use std::collections::hash_map::DefaultHasher;
 use std::fs;
@@ -51,7 +52,7 @@ const MANAGER_VARS: [&str; 12] = [
 
 /// Names of the caller's environment a detached unit inherits: the whole login environment
 /// (PATH with ~/.local/bin, HOME, XDG and opencode config vars), minus what the manager sets.
-fn passthrough_names(vars: impl Iterator<Item = std::ffi::OsString>) -> Vec<String> {
+pub(crate) fn passthrough_names(vars: impl Iterator<Item = std::ffi::OsString>) -> Vec<String> {
     let mut names: Vec<String> = vars
         .filter_map(|name| name.into_string().ok())
         .filter(|name| {
@@ -68,18 +69,17 @@ fn passthrough_names(vars: impl Iterator<Item = std::ffi::OsString>) -> Vec<Stri
     names
 }
 
-fn service(exe: &Path, dir: &Path, unit: &str, env_names: &[String]) -> Command {
+fn service(exe: &Path, dir: &Path, unit: &str, env_names: &[String], class: Class) -> Command {
     let mut cmd = Command::new("systemd-run");
     // A transient service belongs to the user manager, not the caller's scope.
     // Type=exec makes admission wait for the runner's exec, not its completion.
-    cmd.args([
-        "--user",
-        "--quiet",
-        "--collect",
-        "--service-type=exec",
-        "--unit",
-    ])
-    .arg(unit);
+    cmd.args(["--user", "--quiet", "--collect", "--service-type=exec"]);
+    // The manager's service inherits no priority: a run's detached command keeps the run's.
+    #[cfg(target_os = "linux")]
+    cmd.args(pg_worker_core::priority::unit_properties(class));
+    #[cfg(not(target_os = "linux"))]
+    let _ = class;
+    cmd.arg("--unit").arg(unit);
     // `-E NAME` takes the value from systemd-run's own environment: no value on a command line.
     for name in env_names {
         cmd.arg("-E").arg(name);
@@ -117,7 +117,8 @@ pub fn launch(job: &Path, name: &str, argv: &[String]) -> io::Result<()> {
     };
     write(&dir.join("request.toml"), &request)?;
     let names = passthrough_names(std::env::vars_os().map(|(name, _)| name));
-    let admitted = service(&std::env::current_exe()?, &dir, &request.unit, &names).status();
+    let exe = std::env::current_exe()?;
+    let admitted = service(&exe, &dir, &request.unit, &names, Class::AGENT).status();
     let error = match admitted {
         Ok(status) if status.success() => return Ok(()),
         Ok(status) => format!("systemd-run: {status}"),
@@ -255,28 +256,38 @@ mod tests {
     use super::*;
     #[test]
     fn watcher_service_is_detached_and_executes_durable_runner() {
+        // Nice 19 and idle I/O: the test runner's own priority cannot produce these.
+        let class = Class {
+            nice: 19,
+            io_idle: true,
+        };
         let command = service(
             Path::new("/bin/plangraph"),
             Path::new("/job/watchers/push"),
             "pg-watcher-test",
             &[],
+            class,
         );
         assert_eq!(command.get_program(), "systemd-run");
-        assert_eq!(
-            command.get_args().collect::<Vec<_>>(),
-            [
-                "--user",
-                "--quiet",
-                "--collect",
-                "--service-type=exec",
-                "--unit",
-                "pg-watcher-test",
-                "--",
-                "/bin/plangraph",
-                "watcher-run",
-                "/job/watchers/push",
-            ]
-        );
+        let mut expected = vec!["--user", "--quiet", "--collect", "--service-type=exec"];
+        #[cfg(target_os = "linux")]
+        expected.extend([
+            "-p",
+            "Nice=19",
+            "-p",
+            "IOSchedulingClass=idle",
+            "-p",
+            "IOSchedulingPriority=7",
+        ]);
+        expected.extend([
+            "--unit",
+            "pg-watcher-test",
+            "--",
+            "/bin/plangraph",
+            "watcher-run",
+            "/job/watchers/push",
+        ]);
+        assert_eq!(command.get_args().collect::<Vec<_>>(), expected);
     }
 
     #[test]
@@ -302,6 +313,7 @@ mod tests {
             Path::new("/job/watchers/push"),
             "pg-watcher-test",
             &names,
+            Class::AGENT,
         );
         let args = command.get_args().collect::<Vec<_>>();
         let unit = args.iter().position(|a| *a == "pg-watcher-test").unwrap();

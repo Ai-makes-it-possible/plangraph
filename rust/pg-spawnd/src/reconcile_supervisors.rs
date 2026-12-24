@@ -71,33 +71,37 @@ pub(super) fn gone(_: &Value) -> Option<u32> {
     None
 }
 
+/// The run id of the record at `path`: the name of its directory, which must be a real one.
+fn owner(path: &Path) -> Option<&str> {
+    let dir = path.parent()?;
+    dir.symlink_metadata()
+        .is_ok_and(|metadata| metadata.is_dir())
+        .then(|| dir.file_name()?.to_str())
+        .flatten()
+        .filter(|id| pg_worker_core::run::record::valid_run_id(id))
+}
+
+/// The exited supervisor of a record of run `id` that still says running.
+fn dead_supervisor(row: &Value, id: &str) -> Option<u32> {
+    (row["run_id"] == id && row["status"] == "running" && row["ended"].is_null())
+        .then(|| gone(row))
+        .flatten()
+}
+
+/// Whether reconciliation would end the run at `path`, because its supervisor has exited.
+pub(super) fn abandoned(path: &Path, record: &Value) -> bool {
+    owner(path).is_some_and(|id| dead_supervisor(record, id).is_some())
+}
+
 /// Reconcile a local snapshot, returning the current record if another publisher won the race.
 pub(super) fn refresh(state: &Path, path: &Path, record: Value) -> Value {
-    use pg_worker_core::run::{finalize::now, lifecycle::publish_recovered, record::valid_run_id};
+    use pg_worker_core::run::{finalize::now, lifecycle::publish_recovered};
     use serde_json::json;
 
-    let Some(dir) = path.parent() else {
+    let Some((dir, id)) = path.parent().zip(owner(path)) else {
         return record;
     };
-    if !dir
-        .symlink_metadata()
-        .is_ok_and(|metadata| metadata.is_dir())
-    {
-        return record;
-    }
-    let Some(id) = dir
-        .file_name()
-        .and_then(|name| name.to_str())
-        .filter(|id| valid_run_id(id))
-    else {
-        return record;
-    };
-    let dead_supervisor = |row: &Value| {
-        (row["run_id"] == id && row["status"] == "running" && row["ended"].is_null())
-            .then(|| gone(row))
-            .flatten()
-    };
-    if dead_supervisor(&record).is_none() {
+    if dead_supervisor(&record, id).is_none() {
         return record;
     }
     // Match the detached supervisor's save lock and recheck before publishing to the lifecycle journal.
@@ -107,7 +111,7 @@ pub(super) fn refresh(state: &Path, path: &Path, record: Value) -> Value {
     let Ok(current) = super::read_record_file(path) else {
         return record;
     };
-    let Some(pid) = dead_supervisor(&current) else {
+    let Some(pid) = dead_supervisor(&current, id) else {
         return current;
     };
     let mut finished = current.clone();
@@ -152,7 +156,7 @@ mod tests {
         });
         std::fs::write(&path, record.to_string()).unwrap();
 
-        let policy = json!({"legs":{"fixture":1}});
+        let policy = json!({"legs":{"fixture":1},"routed_at":crate::seat_admission::clock()});
         let slot = crate::seat_admission::reserve_now(state.path(), &leg, &policy)
             .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
         assert!(slot.is_some());

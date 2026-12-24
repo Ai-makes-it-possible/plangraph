@@ -1,0 +1,8 @@
+path	disposition	required	row IDs	label
+rust/worker-core/src/executable_test_support.rs	write	yes	E1	S1: busy::wait_for_writer_release, run_with_writer_then (changed)
+rust/plangraph-cli/tests/deploy_host_check.rs	write	yes	E1 X2 X3	S1: plangraph land deploy host steps (changed)
+changelog.d/LE-BUSY-EXECUTABLE-FIXTURE-SECOND-RETRY.md	write	yes	E1	S1: entry line (new)
+rust/worker-core/src/executable_test_support.rs	read	yes	E1	read
+rust/worker-core/src/stall.rs	read	yes	E1	read
+rust/plangraph-cli/src/land/deploy_host.rs	read	yes	E1	read
+rust/plangraph-cli/tests/deploy_host_check.rs	read	yes	E1	read

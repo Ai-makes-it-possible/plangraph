@@ -142,7 +142,7 @@ pub fn submit<T: Transport>(
         }
         match m.remember(&e.project, &e, caps) {
             Ok(_) => report.verified += 1,
-            Err(err) => report.blocked.push((number, format!("{err:?}"))),
+            Err(err) => report.blocked.push((number, err.label())),
         }
     }
     report

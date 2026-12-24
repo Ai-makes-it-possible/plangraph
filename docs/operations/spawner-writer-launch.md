@@ -6,13 +6,22 @@ plangraph spawn-writer --card card.json --prompt-file brief.txt
 
 Use the command from the controller where the host registry enables worker-first
 placement. It submits the card and prompt to implement admission and prints the
-spawner's receipt. Set the writer kind on the card. Use `--leg LEG` when an
+spawner's receipt. It and the plan-order launchers below start the spawner at
+[agent priority](run-priority.md). Set the writer kind on the card. Use `--leg LEG` when an
 assignment names a routed leg, and `--wait SECONDS` to wait for the admitted run.
 
 The spawner ranks ready worker hosts by available memory above their floor.
 It considers the controller after eligible workers are exhausted. The existing
 spawner policy owns repository registration, worker readiness and fallback reasons.
 An ambiguous remote acknowledgement keeps its original host and run receipt.
+
+`spawn-writer` and `launch writer` read the env file and hand its `PG_URL` and
+`PG_TOKEN_FILE` to the spawner, so the writer's lane guard asks the Keeper this
+host is configured with. The token file path is made absolute. A configured
+`PG_URL` without `PG_TOKEN_FILE` refuses the launch before anything starts, the
+built-in address included; without `PG_URL` nothing is handed on. `launch seat`
+reads no env file. A writer placed on another computer is asked there: worker
+readiness refuses a computer whose Keeper identity check fails.
 
 ## Launch a prepared plan-order part
 
@@ -23,6 +32,19 @@ review. The seat card names the source checkout, base and exact head in
 the writer families recorded across the full review range. Both commands
 forward the part roster to the spawner. The caller
 can supply `--state DIR` and `--parent-session NAME`.
+
+## Writer clone hooks
+
+Every writer launch installs the [managed Git hooks](#managed-git-hooks) for the
+worktree it starts in. Git copies that setting into worktrees added from it
+later; worktrees that exist already keep their own. `plangraph spawn-writer`, which also serves an attended writer in a
+clone that exists, builds `commit-msg` from the host's pinned main checkout
+(`hosts.json`, `repos.plangraph.root`) and installs them into the worktree it is
+launched from. The native writer installs them into its worktree with the same
+function from its host repository. `plangraph land-train push`, `plangraph land-train alpha` and
+the native review push refuse a worktree that runs neither the managed hooks nor
+the pinned checkout's runnable `tools/hooks`, and print the command that
+installs them. A launch or push from a directory where Git fails is refused.
 
 ## Managed Git hooks
 

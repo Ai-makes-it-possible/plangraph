@@ -129,6 +129,9 @@ pub(crate) fn execute(
         .collect::<Result<Vec<_>, _>>()?
         .into_iter();
     let first = args.next();
+    if first.as_deref() == Some("result-owner") {
+        return crate::result_owner::execute(args.as_slice(), out);
+    }
     if first.as_deref() == Some("fleet-snapshot") && args.len() == 0 {
         return writeln!(out, "{}", crate::fleet_snapshot::run()?)
             .map_err(|_| "fleet output failed".into());
@@ -229,7 +232,7 @@ pub(crate) fn execute(
         return crate::install_check::execute(rest, out);
     }
     if verb.as_deref() == Some("context-usage") {
-        return crate::context_usage::execute(&rest, out);
+        return pg_spawnd::context_usage::execute(&rest, out);
     }
     if verb.as_deref() == Some("openhands-profile") {
         return crate::openhands_profiles::execute(&rest, std::io::stdin().lock(), out);

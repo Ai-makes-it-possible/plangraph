@@ -2,6 +2,8 @@
 use crate::writer_control::STOPPED;
 use serde_json::{json, Value};
 use std::path::PathBuf;
+#[path = "native_writer_blocked.rs"]
+pub(crate) mod blocked;
 #[path = "native_writer_flow.rs"]
 mod flow;
 use flow::writer_attempt;
@@ -53,6 +55,14 @@ pub(crate) trait Driver {
     fn tracked_changes(&mut self) -> Result<bool, String> {
         Ok(false)
     }
+    /// Verify clean tracked and untracked source state for a no-diff reply.
+    fn clean_source(&mut self) -> Result<bool, String> {
+        Err("writer does not support source verification".into())
+    }
+    /// Locate the private review artifact root for this writer run.
+    fn blocked_artifact_root<'a>(&'a self, record: &'a Value) -> Option<&'a std::path::Path> {
+        record["review_dir"].as_str().map(std::path::Path::new)
+    }
     fn has_commits_beyond(&mut self, base: &str, head: &str) -> Result<bool, String>;
     /// Preserve a terminal writer head and hand it to alpha intake.
     fn collect_alpha(&mut self, _head: &str) -> Result<Option<Value>, String> {
@@ -76,6 +86,11 @@ pub(crate) trait Driver {
     }
     /// Whether the fast-checks stamp for exactly `head` exists.
     fn stamped(&mut self, head: &str) -> bool;
+    /// Whether a check program was launched over `head` and ended; a driver that runs its
+    /// checks itself has launched them.
+    fn check_ended(&mut self, _head: &str) -> bool {
+        true
+    }
     /// Start one review run on `head` and return its structured verdict, read from the
     /// review run record: `verdict` (ACCEPT, REQUEST_CHANGES or no_verdict), `head`,
     /// `run_id`, `text`. `previous` is the last REQUEST_CHANGES review, for a delta review.
@@ -170,6 +185,11 @@ pub(crate) fn infra_cause(failure: &str) -> Option<&'static str> {
         return None;
     }
     INFRA_MARKERS.iter().copied().find(|m| failure.contains(m))
+}
+/// Whether a failed check still ran over the change: no stop, busy pool or refusal of the build
+/// infrastructure.
+pub(crate) fn check_ran(failure: &str) -> bool {
+    failure != STOPPED && !failure.starts_with(FAST_CHECKS_BUSY) && infra_cause(failure).is_none()
 }
 /// Fast checks on `head`, rerun on the same head with backoff while they fail only on an
 /// infrastructure refusal; no writer turn runs in between.
@@ -320,6 +340,7 @@ pub(crate) fn run_recheck(driver: &mut impl Driver, mut record: Value) -> Value 
             Err((7, "review fix turn has not completed".into())),
         );
     }
+    pg_worker_core::writer_start::keep_built(&mut record);
     let fields = record.as_object_mut().unwrap();
     for name in [
         "review",
@@ -345,7 +366,22 @@ fn finish(
         Err((code, why)) => (code, Some(why)),
     };
     // Even a failed writer may have committed; retain the last observable head.
-    if let Ok(head) = driver.head() {
+    let observed_head = driver.head();
+    if record["terminal_outcome"] == "blocked_no_diff"
+        && (reason.as_deref() != Some("blocked_no_diff")
+            || !observed_head
+                .as_ref()
+                .is_ok_and(|head| record["base_sha"] == *head))
+    {
+        let fields = record.as_object_mut().unwrap();
+        fields.remove("terminal_outcome");
+        fields.remove("blocked_inputs");
+        fields.remove("result");
+        if reason.as_deref() == Some("blocked_no_diff") {
+            reason = Some("could not confirm the blocked reply stayed at its base".into());
+        }
+    }
+    if let Ok(head) = observed_head {
         if exit == 0 && record["final_head"] != head {
             exit = 7;
             reason = Some("HEAD changed after review".into());
@@ -549,7 +585,9 @@ pub(crate) const RESUME_REOPEN_FIELDS: &[&str] = &[
 /// Reopen an ended run by clearing the previous outcome, including any supervisor error.
 pub(crate) fn clear_ended(record: &mut Value, fields: &[&str]) {
     if let Some(map) = record.as_object_mut() {
-        map.remove("error");
+        for field in ["error", "terminal_outcome", "blocked_inputs"] {
+            map.remove(field);
+        }
         for key in fields {
             map.remove(*key);
         }

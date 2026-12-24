@@ -14,6 +14,7 @@ pub(super) fn reason(error: &Error) -> Error {
         Error::InvalidScope => Error::InvalidScope,
         Error::Unknown => Error::Unknown,
         Error::Unverified => Error::Unverified,
+        Error::UnfinishedRecord(slug) => Error::UnfinishedRecord(slug.clone()),
         Error::PartialPublication { commit, cause } => Error::PartialPublication {
             commit: commit.clone(),
             cause: Box::new(reason(cause)),

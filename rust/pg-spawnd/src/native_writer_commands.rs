@@ -184,31 +184,20 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
         // No disk is selected for a card that is refused: the terminal record names the sandbox.
         return refuse_card(record, &record_path, reason);
     }
-    let id = record["run_id"]
+    record["run_id"]
         .as_str()
         .filter(|id| valid_run_id(id))
         .ok_or("invalid run id")?;
     let default = directory.join("worktree");
-    let admission = (|| {
-        let cwd = pg_worker_core::work_disks::worktree_disk()
-            .map_err(|error| error.to_string())?
-            .map_or_else(|| default.clone(), |(root, _)| root.join(id));
-        let placement = cargo_admission(request.get("cargo_build"), false, &record)?;
-        Ok::<_, String>((cwd, placement))
-    })();
+    let state = record_path
+        .ancestors()
+        .nth(3)
+        .ok_or("record_path has no state root")?;
+    let pin = request.get("cargo_build");
+    let admission = super::start_drives::start_drives(state, &record, pin, default);
     let (cwd, placement) = match admission {
         Ok(admission) => admission,
-        Err(reason) => {
-            record["cwd"] = json!(default);
-            record["status"] = json!("refused");
-            record["exit_code"] = json!(8);
-            record["reason"] = json!(reason);
-            return pg_worker_core::run::record_io::atomic_write_private(
-                &record_path,
-                record.to_string().as_bytes(),
-            )
-            .map_err(|error| error.to_string());
-        }
+        Err(reason) => return refuse_start(record, &record_path, 8, reason),
     };
     record["cwd"] = json!(cwd);
     record["cargo_build"] = json!(placement);
@@ -216,6 +205,18 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
 }
 
 fn refuse_card(mut record: Value, record_path: &Path, reason: String) -> Result<(), String> {
+    record["requested_model"] = json!(super::WRITER_MODEL);
+    refuse_start(record, record_path, 5, reason)
+}
+
+/// Publish the end of a run that was refused before its writer started, so that its record
+/// holds no room.
+pub(super) fn refuse_start(
+    mut record: Value,
+    record_path: &Path,
+    exit_code: i32,
+    reason: String,
+) -> Result<(), String> {
     let state = record_path
         .ancestors()
         .nth(3)
@@ -225,9 +226,8 @@ fn refuse_card(mut record: Value, record_path: &Path, reason: String) -> Result<
         .ok_or("record directory missing")?
         .join("worktree"));
     record["status"] = json!("refused");
-    record["exit_code"] = json!(5);
+    record["exit_code"] = json!(exit_code);
     record["reason"] = json!(reason);
-    record["requested_model"] = json!(super::WRITER_MODEL);
     record["ended"] = json!(std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
@@ -277,6 +277,7 @@ fn execute_request(request: &Value, mut record: Value) -> Result<(), String> {
             .as_str()
             .ok_or("record_path missing")?,
     );
+    pg_worker_core::priority::enter(pg_worker_core::priority::Class::AGENT);
     mark_process(&mut record);
     pg_spawnd::lane_guard::publish_marker(request, &mut record);
     let mut host = Host::from_request(request, &record, record_path)?;
@@ -301,6 +302,10 @@ fn execute_request(request: &Value, mut record: Value) -> Result<(), String> {
         record["plan"]["static_v0"] = json!("native-codex");
     }
     record["cwd"] = json!(host.cwd);
+    record["review_dir"] = json!(host.reviews);
+    if let Some(reference) = request["card"]["push_ref"].as_str() {
+        record["push_ref"] = json!(reference);
+    }
     for field in ["writer_status_path", "writer_slices_path"] {
         if let Some(path) = request["card"][field].as_str() {
             record[field] = json!(path);

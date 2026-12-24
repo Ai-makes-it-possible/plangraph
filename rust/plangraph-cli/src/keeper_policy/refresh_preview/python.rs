@@ -4,25 +4,32 @@ mod batch;
 #[cfg(test)]
 pub(super) mod budget_test;
 pub(super) mod claim;
+mod commit_alias;
 mod daemon;
+mod decision_reads;
 mod delivery;
+pub(super) mod deployment;
+mod deployment_graph;
+pub(super) mod feeder_backoff;
 mod frozen_apply;
 #[cfg(test)]
 pub(super) mod frozen_apply_tests;
 pub(super) mod named_close;
+mod part_reconcile;
 mod reconcile;
 #[cfg(test)]
 pub(super) mod reconcile_tests;
 mod release;
 pub(super) mod request_rss;
+pub(super) mod review_return;
+pub(super) mod snapshot_cache;
 mod spec_prerequisites;
+mod startup;
 mod trace;
+mod unread_body;
 
 use libc::{c_char, c_int, c_long, c_void, wchar_t};
-use std::{
-    ffi::CString, marker::PhantomData, os::unix::ffi::OsStrExt, path::Path, ptr, rc::Rc,
-    sync::OnceLock,
-};
+use std::{ffi::CString, marker::PhantomData, ptr, rc::Rc, sync::OnceLock};
 
 pub(super) type Result<T> = std::result::Result<T, String>;
 type Raw = *mut c_void;
@@ -87,6 +94,12 @@ macro_rules! python_api {
 
 python_api! {
     initialize: "Py_InitializeEx" => unsafe extern "C" fn(c_int),
+    capsule: "PyCapsule_New" => unsafe extern "C" fn(Raw, *const c_char, unsafe extern "C" fn(Raw)) -> Raw,
+    capsule_pointer: "PyCapsule_GetPointer" => unsafe extern "C" fn(Raw, *const c_char) -> Raw,
+    bytes: "PyBytes_FromStringAndSize" => unsafe extern "C" fn(*const c_char, isize) -> Raw,
+    preconfig: "PyPreConfig_InitPythonConfig" => unsafe extern "C" fn(*mut pyo3::ffi::PyPreConfig),
+    preinitialize: "Py_PreInitialize" => unsafe extern "C" fn(*const pyo3::ffi::PyPreConfig) -> pyo3::ffi::PyStatus,
+    status_exception: "PyStatus_Exception" => unsafe extern "C" fn(pyo3::ffi::PyStatus) -> c_int,
     release_gil: "PyEval_SaveThread" => unsafe extern "C" fn() -> Raw,
     restore_gil: "PyEval_RestoreThread" => unsafe extern "C" fn(Raw),
     decode_locale: "Py_DecodeLocale" => unsafe extern "C" fn(*const c_char, *mut usize) -> *mut wchar_t,
@@ -110,6 +123,7 @@ python_api! {
     restore_error: "PyErr_Restore" => unsafe extern "C" fn(Raw, Raw, Raw),
     normalize_error: "PyErr_NormalizeException" => unsafe extern "C" fn(*mut Raw, *mut Raw, *mut Raw),
     display_error: "PyErr_Display" => unsafe extern "C" fn(Raw, Raw, Raw),
+    print_exception: "PyErr_PrintEx" => unsafe extern "C" fn(c_int),
     set_trace: "PyEval_SetTrace" => unsafe extern "C" fn(Option<TraceFn>, Raw),
     frame_code: "PyFrame_GetCode" => unsafe extern "C" fn(Raw) -> Raw,
     tuple_item: "PyTuple_GetItem" => unsafe extern "C" fn(Raw, isize) -> Raw,
@@ -130,28 +144,6 @@ pub(super) struct Object<'py> {
 }
 
 impl Python {
-    /// Initialize the configured interpreter on the CLI's main thread, retaining its library.
-    pub(super) fn new(library: &Path, executable: &Path) -> Result<Self> {
-        let path = cstr(library.as_os_str().as_bytes())?;
-        let executable = cstr(executable.as_os_str().as_bytes())?;
-        // Extension modules resolve Python symbols globally, as they do under the interpreter.
-        let handle = unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_GLOBAL) };
-        if handle.is_null() {
-            return Err("cannot load the installed Keeper Python shared library".into());
-        }
-        let api = Api::load(handle)?;
-        let name = unsafe { (api.decode_locale)(executable.as_ptr(), ptr::null_mut()) };
-        if name.is_null() {
-            return Err("cannot initialize Keeper Python program name".into());
-        }
-        // The runtime retains its program name and library until this CLI process exits.
-        unsafe {
-            (api.set_program)(name);
-            (api.initialize)(0);
-        }
-        Ok(Self(api, PhantomData))
-    }
-
     /// Import a module using the configured interpreter's installed packages.
     pub(super) fn module(&self, name: &str) -> Result<Object<'_>> {
         self.object(unsafe { (self.0.import)(cstr(name)?.as_ptr()) }, name)
@@ -172,19 +164,6 @@ impl Python {
 
     pub(super) fn dict(&self) -> Result<Object<'_>> {
         self.object(unsafe { (self.0.dict)() }, "dictionary")
-    }
-
-    pub(super) fn arguments(&self, args: &[&Object<'_>]) -> Result<Object<'_>> {
-        let positional =
-            self.object(unsafe { (self.0.tuple)(args.len() as isize) }, "arguments")?;
-        for (index, arg) in args.iter().enumerate() {
-            // PyTuple_SetItem consumes one reference.
-            unsafe { (self.0.incref)(arg.value) };
-            if unsafe { (self.0.tuple_set)(positional.value, index as isize, arg.value) } != 0 {
-                return Err(self.error("set argument"));
-            }
-        }
-        Ok(positional)
     }
 
     pub(super) fn snapshot(&self, values: &[&Object<'_>]) -> Result<Object<'_>> {
@@ -320,22 +299,6 @@ impl<'py> Object<'py> {
         Ok(())
     }
 
-    /// Call an existing function with positional and keyword arguments.
-    pub(super) fn call(&self, args: &[&Self], kwargs: &[(&str, &Self)]) -> Result<Self> {
-        let py = self.python;
-        let positional = py.arguments(args)?;
-        let keywords = py.object(unsafe { (py.0.dict)() }, "keywords")?;
-        for (key, arg) in kwargs {
-            if unsafe { (py.0.dict_set)(keywords.value, cstr(key)?.as_ptr(), arg.value) } != 0 {
-                return Err(py.error("set keyword"));
-            }
-        }
-        py.object(
-            unsafe { (py.0.call)(self.value, positional.value, keywords.value) },
-            "call existing Keeper function",
-        )
-    }
-
     /// Call an existing method by name.
     pub(super) fn method(&self, name: &str, args: &[&Self]) -> Result<Self> {
         self.attr(name)?
@@ -385,4 +348,11 @@ impl Drop for Object<'_> {
 /// Encode an OS path or API identifier as a C string.
 fn cstr(text: impl AsRef<[u8]>) -> Result<CString> {
     CString::new(text.as_ref()).map_err(|_| "unexpected NUL in Keeper Python input".into())
+}
+
+/// Bind an already initialized interpreter through the regular loader and installer.
+pub(super) fn bind_embedded_snapshot_cache() -> Result<()> {
+    let py = Python(Api::load(libc::RTLD_DEFAULT)?, PhantomData);
+    py.bind_deployment()?;
+    py.bind_snapshot_cache()
 }

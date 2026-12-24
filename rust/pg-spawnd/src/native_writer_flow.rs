@@ -110,6 +110,7 @@ fn run_checked_head(
             record["fast_checks"]["output"].as_str().unwrap_or_default()
         ));
     }
+    pg_worker_core::writer_start::keep_built(record);
     record["fast_checks"] = json!({"head":head, "status":"running"});
     driver.save(record).map_err(|e| (6, e))?;
     let started = stage::now();
@@ -117,6 +118,10 @@ fn run_checked_head(
     let stamp_failure = (matches!(&checked, Ok(Ok(()))) && !driver.stamped(head))
         .then(|| format!("fast checks exited successfully without a green stamp for {head}"));
     stage::record(record, "fast_checks", head, started);
+    // The writer stays unbuilt until a check program was launched over its change and ended.
+    if driver.check_ended(head) {
+        record["first_check_ended"] = json!(true);
+    }
     let checked = checked?;
     let failure = checked.as_ref().err().or(stamp_failure.as_ref());
     record["previous_fast_check_failures"] = json!(named_fast_check_failures(
@@ -187,6 +192,8 @@ pub(super) fn writer_attempt(
         // Older resume receipts can lack the admitted SHA.
         None => driver.head().map_err(|e| (6, e))?,
     };
+    let prompt = super::blocked::prompt(record, &base, prompt);
+    let prompt = prompt.as_ref();
     // A head whose gate could not run still needs to be checked on resume.
     let mut checked_head = match record["fast_checks"]["status"].as_str() {
         Some("busy" | "running" | "unavailable") => None,
@@ -248,6 +255,16 @@ pub(super) fn writer_attempt(
         record["final_head"] = json!(head);
         let committed = last_turn_head != head;
         last_turn_head.clone_from(&head);
+        if !committed {
+            if let Some(inputs) = super::blocked::reply(driver, record, &session, &base, &head)
+                .map_err(|error| (7, format!("verify blocked reply: {error}")))?
+            {
+                record["result"] = json!("BLOCKED");
+                record["terminal_outcome"] = json!("blocked_no_diff");
+                record["blocked_inputs"] = json!(inputs);
+                return Err((7, "blocked_no_diff".into()));
+            }
+        }
         if continue_batch(driver, record, &session, committed)? {
             continue;
         }

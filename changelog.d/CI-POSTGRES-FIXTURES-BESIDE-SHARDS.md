@@ -1,0 +1,1 @@
+- The PostgreSQL shards no longer wait for the Rust fixture build: the job `postgres-fixtures` builds and runs those Rust tests itself, on its own service. A full run splits the PostgreSQL suite into six shards (before: four). `ci-gate` requires the fixture job by name whenever `pytest-postgres` is selected, in affected runs too.

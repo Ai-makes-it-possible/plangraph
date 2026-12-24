@@ -8,6 +8,41 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// The byte thresholds as the command line stated them; an absent one is built in.
+#[derive(Clone, Copy, Default)]
+pub struct StatedThresholds {
+    pub alarm_free_bytes: Option<u64>,
+    pub cleanup_free_bytes: Option<u64>,
+}
+
+impl From<Thresholds> for StatedThresholds {
+    /// Both values count as stated.
+    fn from(all: Thresholds) -> Self {
+        Self {
+            alarm_free_bytes: Some(all.alarm_free_bytes),
+            cleanup_free_bytes: Some(all.cleanup_free_bytes),
+        }
+    }
+}
+
+impl StatedThresholds {
+    /// The stated values, with `built_in` in place of each absent one.
+    pub fn or(self, built_in: Thresholds) -> Thresholds {
+        Thresholds {
+            alarm_free_bytes: self.alarm_free_bytes.unwrap_or(built_in.alarm_free_bytes),
+            cleanup_free_bytes: self
+                .cleanup_free_bytes
+                .unwrap_or(built_in.cleanup_free_bytes),
+        }
+    }
+
+    /// Resolve for one filesystem; an absent value is the built-in one of that filesystem.
+    pub fn for_filesystem(self, total: u64) -> Thresholds {
+        self.or(Thresholds::built_in_for(total))
+            .for_filesystem(total)
+    }
+}
+
 impl Layout<'_> {
     /// Sample each filesystem once. A pseudo mount participates only with owned cleanup trees.
     #[allow(clippy::too_many_arguments)]
@@ -19,7 +54,7 @@ impl Layout<'_> {
         writer_roots: &[PathBuf],
         state: Option<&Path>,
         report: &mut HygieneReport,
-        thresholds: Thresholds,
+        thresholds: StatedThresholds,
         sample: impl Fn(&Path) -> io::Result<DiskSpace>,
     ) {
         let held_floors = state
@@ -105,12 +140,13 @@ impl Layout<'_> {
                     alarm_free_bytes: 0,
                     cleanup_free_bytes: 0,
                 }
+                .into()
             } else {
                 thresholds
             };
             let mut limits = limits.for_filesystem(space.total);
             if let Some(resume) = held_floors.get(&id) {
-                limits.cleanup_free_bytes = limits.cleanup_free_bytes.max(*resume);
+                limits = limits.held_until(*resume, space.total);
             }
             let mut device = Device::new(id, root, Some(space.free), limits);
             if let Some(row) = mount {

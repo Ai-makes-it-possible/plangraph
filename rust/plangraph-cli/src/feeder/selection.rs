@@ -1,6 +1,11 @@
 use super::*;
 use std::collections::BTreeSet;
 
+mod choice;
+mod prerequisites;
+pub(super) use choice::{bound_open_pulls, drop_never_taken, started};
+pub(super) use prerequisites::Prerequisites;
+
 /// Current keeper folds unknown create fields into `note` as `name: JSON/value`.
 /// Decode only explicit metadata labels; never infer scope or PRs from prose.
 pub fn decode_task(v: &Value) -> Result<Task, String> {
@@ -42,6 +47,7 @@ pub fn decode_task(v: &Value) -> Result<Task, String> {
                 | "ci_fix"
                 | "in_merge_batch"
                 | "merge_batch"
+                | "category"
         ) {
             continue;
         }
@@ -93,6 +99,16 @@ pub fn prepare_ready(ready: &Value) -> Result<(Value, Vec<Value>), String> {
             }
         });
     Ok((prepared, skipped))
+}
+
+/// Reject blocked work using the same snapshot for every candidate in this pass.
+pub(super) fn prepare_prerequisites(
+    ready: &mut Value,
+    snapshot: &Value,
+    project: &str,
+) -> Result<Vec<Value>, String> {
+    validate_ready(ready)?;
+    Ok(Prerequisites::read(snapshot)?.filter(ready, project))
 }
 /// Resolve the same item family for batching and fleet attempt history.
 pub(super) fn family(key: &str) -> String {
@@ -222,6 +238,7 @@ pub(super) fn eligible(ready: &Value, runs: &[Run]) -> Option<Vec<Task>> {
         !excluded.contains(i.key.as_str())
             && i.fields.get("merged_on_default") != Some(&Value::Bool(true))
             && !reconcile(i)
+            && choice::never_taken(i).is_none()
             && i.state.as_deref().is_none_or(|s| s == "open")
             && !runs.iter().any(|r| r.active() && r.holds(&i.key))
             && !runs.iter().any(|r| r.writer() && overlap(i, r))
@@ -230,9 +247,11 @@ pub(super) fn eligible(ready: &Value, runs: &[Run]) -> Option<Vec<Task>> {
         class(a)
             .cmp(&class(b))
             .then(effective(b).cmp(&effective(a)))
+            .then(choice::speed(b).cmp(&choice::speed(a)))
             .then(age(a).cmp(&age(b)))
             .then(a.key.cmp(&b.key))
     });
+    choice::started_first(&mut items);
     Some(items)
 }
 pub fn pick(ready: &Value, runs: &[Run], _policy: &Policy) -> Option<Task> {

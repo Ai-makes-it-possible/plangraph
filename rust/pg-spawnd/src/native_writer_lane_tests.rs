@@ -18,9 +18,7 @@ fn lane_state(role: &str) -> tempfile::TempDir {
     state
 }
 
-fn lane_args(card_extra: Value) -> serde_json::Map<String, Value> {
-    // An absolute path on every platform: a drive-less POSIX path is relative on Windows.
-    let repo = std::env::temp_dir().join("repo-without-git");
+fn lane_args(repo: &Path, card_extra: Value) -> serde_json::Map<String, Value> {
     let mut card = json!({"run_kind":"native-codex","repo":repo});
     card.as_object_mut()
         .unwrap()
@@ -62,10 +60,11 @@ fn files(state: &Path) -> Vec<String> {
 
 #[test]
 fn native_dispatch_refuses_a_key_held_by_a_live_writer_lane_and_names_it() {
+    let repo = pg_worker_core::git_test_support::main_checkout();
     let state = lane_state("implement");
     let error = refusal(crate::lane_admit::admit_fixture(
         state.path(),
-        &lane_args(json!({})),
+        &lane_args(repo.path(), json!({})),
     ));
     assert!(
         error
@@ -79,10 +78,20 @@ fn native_dispatch_refuses_a_key_held_by_a_live_writer_lane_and_names_it() {
 
 #[test]
 fn native_dispatch_ignores_review_runs_and_free_keys_and_hands_the_keys_to_the_card() {
+    let repo = pg_worker_core::git_test_support::main_checkout();
     let reviewing = lane_state("review");
-    assert!(crate::lane_admit::admit_fixture(reviewing.path(), &lane_args(json!({}))).is_ok());
+    assert!(
+        crate::lane_admit::admit_fixture(reviewing.path(), &lane_args(repo.path(), json!({})))
+            .is_ok()
+    );
     let empty = tempfile::tempdir().unwrap();
-    let forged = lane_args(json!({"lane_admitted":false,"item_keys":["demo:ONE","bad key"]}));
+    let malformed = lane_args(repo.path(), json!({"item_keys":["demo:ONE","bad key"]}));
+    let error = refusal(crate::lane_admit::admit_fixture(empty.path(), &malformed));
+    assert!(error.message.contains("invalid launch card item key"));
+    let forged = lane_args(
+        repo.path(),
+        json!({"lane_admitted":false,"item_keys":["demo:ONE"]}),
+    );
     let admitted = admit(crate::lane_admit::admit_fixture(empty.path(), &forged));
     assert_eq!(
         admitted["card"]["item_keys"],
@@ -90,7 +99,7 @@ fn native_dispatch_ignores_review_runs_and_free_keys_and_hands_the_keys_to_the_c
     );
     assert_eq!(admitted["card"]["lane_admitted"], true);
     // A public card cannot hide keys: a mark with an empty list is recomputed from the brief.
-    let hiding = lane_args(json!({"lane_admitted":true,"item_keys":[]}));
+    let hiding = lane_args(repo.path(), json!({"lane_admitted":true,"item_keys":[]}));
     let admitted = admit(crate::lane_admit::admit_fixture(empty.path(), &hiding));
     assert_eq!(admitted["card"]["item_keys"], json!(["demo:HELD"]));
     // The caller's own card is untouched, and nothing was written to the state.
@@ -116,6 +125,7 @@ fn a_lane_refusal_message_names_its_reason_and_other_messages_name_none() {
 
 #[test]
 fn an_unreadable_run_record_refuses_with_its_own_reason_and_names_the_record() {
+    let repo = pg_worker_core::git_test_support::main_checkout();
     let state = tempfile::tempdir().unwrap();
     write_run(
         state.path(),
@@ -125,7 +135,7 @@ fn an_unreadable_run_record_refuses_with_its_own_reason_and_names_the_record() {
     write_run(state.path(), "run-nostatus", &json!({"role":"implement"}));
     let error = refusal(crate::lane_admit::admit_fixture(
         state.path(),
-        &lane_args(json!({})),
+        &lane_args(repo.path(), json!({})),
     ));
     assert!(
         error.message.starts_with("lane_unreadable:"),
@@ -142,27 +152,28 @@ fn an_unreadable_run_record_refuses_with_its_own_reason_and_names_the_record() {
 
 #[test]
 fn the_key_a_spawner_inherits_from_its_environment_is_admitted_like_a_card_key() {
-    let card = json!({"item_keys":["demo:B", "bad"]});
-    let inherited = Some("demo:demo:ENV".to_owned());
+    use pg_worker_core::writer_batch_input::card_keys;
+    let malformed = json!({"item_keys":["demo:B", "bad"]});
+    assert!(card_keys(&malformed, None).is_err());
+    let card = json!({"item_keys":["demo:B"]});
+    let inherited = Some("demo:demo:ENV");
     assert_eq!(
-        crate::lane_admit::card_keys(&card, inherited.clone()),
+        card_keys(&card, inherited).unwrap(),
         ["demo:demo:ENV", "demo:B"]
     );
     // A key the card names wins over the inherited one, as in the run record.
     let card = json!({"item":"demo:CARD","item_key":""});
-    assert_eq!(
-        crate::lane_admit::card_keys(&card, inherited),
-        ["demo:CARD"]
-    );
+    assert_eq!(card_keys(&card, inherited).unwrap(), ["demo:CARD"]);
 }
 
 #[test]
 fn more_keys_than_a_run_record_keeps_refuse_instead_of_being_dropped_by_the_adapter() {
+    let repo = pg_worker_core::git_test_support::main_checkout();
     let state = tempfile::tempdir().unwrap();
     let members: Vec<String> = (0..51).map(|n| format!("demo:K{n}")).collect();
     let error = refusal(crate::lane_admit::admit_fixture(
         state.path(),
-        &lane_args(json!({"item_keys":members})),
+        &lane_args(repo.path(), json!({"item_keys":members})),
     ));
     assert!(
         error.message.starts_with("lane_too_many_keys:"),
@@ -171,7 +182,7 @@ fn more_keys_than_a_run_record_keeps_refuse_instead_of_being_dropped_by_the_adap
     );
     assert_eq!(error.data.unwrap()["reason"], "lane_too_many_keys");
     let fifty = &members[..50];
-    let mut args = lane_args(json!({"item_keys":fifty}));
+    let mut args = lane_args(repo.path(), json!({"item_keys":fifty}));
     args["prompt"] = json!("Brief\n");
     assert_eq!(
         admit(crate::lane_admit::admit_fixture(state.path(), &args))["card"]["item_keys"]
@@ -184,10 +195,11 @@ fn more_keys_than_a_run_record_keeps_refuse_instead_of_being_dropped_by_the_adap
 
 #[test]
 fn unsupported_dry_run_through_the_mcp_door_reads_no_run_state_and_creates_no_file() {
+    let repo = pg_worker_core::git_test_support::main_checkout();
     let state = tempfile::tempdir().unwrap();
     write_run(state.path(), "run-odd", &json!({"role":"implement"}));
     let before = files(state.path());
-    let mut args = lane_args(json!({"item_key":"demo:HELD"}));
+    let mut args = lane_args(repo.path(), json!({"item_key":"demo:HELD"}));
     args.insert("dry_run".into(), json!(true));
     let error = refusal(crate::placement::native_spawn(state.path(), &args));
     assert!(
@@ -201,6 +213,7 @@ fn unsupported_dry_run_through_the_mcp_door_reads_no_run_state_and_creates_no_fi
 
 #[test]
 fn a_launch_option_the_supervisor_would_refuse_is_refused_at_the_mcp_door_before_the_adapter() {
+    let repo = pg_worker_core::git_test_support::main_checkout();
     let state = tempfile::tempdir().unwrap();
     for (card, expected) in [
         (json!({"push_ref":"main"}), "push_ref must name refs/heads/"),
@@ -212,7 +225,7 @@ fn a_launch_option_the_supervisor_would_refuse_is_refused_at_the_mcp_door_before
     ] {
         let error = refusal(crate::placement::native_spawn(
             state.path(),
-            &lane_args(card),
+            &lane_args(repo.path(), card),
         ));
         assert!(error.message.contains(expected), "{}", error.message);
     }

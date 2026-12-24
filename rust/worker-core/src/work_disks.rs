@@ -2,7 +2,7 @@
 use crate::{
     disk_runtime::DiskSpace,
     host_profile::{
-        drive_policy::{minimum_percent, DrivePolicy},
+        drive_policy::{Choice, DrivePolicy},
         Selection,
     },
 };
@@ -13,13 +13,18 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod demand;
 mod inventory;
 mod placement;
+mod reading;
+pub(crate) use demand::{gigabytes, FreeShare};
+pub use demand::{start_demand, HIGH_WATER_FREE_PERCENT, UNBUILT_WRITER_BYTES};
 use placement::runtime_disk;
 pub use placement::{
-    below_high_water, checkout_tempdir, placement_disk_with_policy, repository_directory,
-    repository_directory_with_probe,
+    below_high_water, checkout_tempdir, repository_directory, repository_directory_with_probe,
 };
+pub(crate) use placement::{placement_space, resolve_worktree};
+pub use reading::{manager_drive_variables, next_writer_drive, DriveReading, DRIVE_VARIABLES};
 #[cfg(windows)]
 mod windows;
 pub use inventory::{outside_work_root, outside_work_roots};
@@ -28,12 +33,27 @@ pub const WORKTREE_MOUNTS: &str = "PLANGRAPH_WORKTREE_MOUNTS";
 pub const WORKTREE_SELECTION: &str = "PLANGRAPH_WORKTREE_MOUNT_SELECTION";
 pub const MIN_FREE_BYTES: u64 = 5 << 30;
 
-/// Read the order preference used by pre-profile mount lists.
-pub(crate) fn ordered_rule(key: &str) -> Selection {
-    match env::var(key).as_deref() {
-        Ok("ordered") => Selection::Ordered,
-        Ok("pinned") => Selection::Pinned,
-        _ => Selection::MostFree,
+/// A failed selection that measured a shortage on one mount and a fault on another.
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+struct MixedMountRefusal(String);
+
+/// Whether admission observed a shortage that reclaiming finished targets could relieve.
+pub fn has_measured_shortage(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::StorageFull
+        || error
+            .get_ref()
+            .is_some_and(|cause| cause.is::<MixedMountRefusal>())
+}
+
+impl Selection {
+    /// The rule an order preference names; without one the drive with most free space wins.
+    pub(crate) fn of_order(value: Option<String>) -> Self {
+        match value.as_deref() {
+            Some("ordered") => Self::Ordered,
+            Some("pinned") => Self::Pinned,
+            _ => Self::MostFree,
+        }
     }
 }
 
@@ -42,17 +62,19 @@ pub fn select_with<'a>(
     min_free_percent: u8,
     sample: impl FnMut(&Path) -> io::Result<DiskSpace>,
 ) -> io::Result<(&'a Path, DiskSpace)> {
-    select_with_policy(mounts, min_free_percent, None, "worktree", sample)
+    let share = FreeShare::Set(min_free_percent);
+    select_with_policy(mounts, share, None, "worktree", sample)
 }
 
 /// Filter and select mount readings using the generated policy, or the legacy floor.
 pub(crate) fn select_with_policy<'a>(
     mounts: &[&'a Path],
-    min_free_percent: u8,
+    share: FreeShare,
     policy: Option<&DrivePolicy>,
     role: &str,
     mut sample: impl FnMut(&Path) -> io::Result<DiskSpace>,
 ) -> io::Result<(&'a Path, DiskSpace)> {
+    let min_free_percent = share.percent();
     if min_free_percent >= 100 || (min_free_percent == 0 && policy.is_none()) {
         return Err(io::Error::other(
             "disk_low: free percentage must be in 1..=99",
@@ -61,10 +83,12 @@ pub(crate) fn select_with_policy<'a>(
     let mut spaces = Vec::new();
     let mut failures = Vec::new();
     let mut below_floor = false;
+    let mut unreadable = false;
+    let mut demand = false;
     for (i, &mount) in mounts.iter().enumerate() {
         let floor = policy.map_or(MIN_FREE_BYTES, |policy| policy.floor(i));
         match sample(mount) {
-            Ok(space) if space.meets_floor(floor, min_free_percent) => {
+            Ok(space) if share.admits(space, floor) => {
                 if policy.is_some_and(DrivePolicy::stops_at_first_eligible) {
                     return Ok((mount, space));
                 }
@@ -73,14 +97,18 @@ pub(crate) fn select_with_policy<'a>(
             }
             Ok(space) => {
                 below_floor = true;
-                failures.push(format!(
-                    "{}: {} of {} bytes free",
-                    mount.display(),
-                    space.free,
-                    space.total
-                ));
+                demand |= share.asks_by_demand(space, floor);
+                let shortage = share.shortage(space, floor);
+                failures.push(format!("{}: {shortage}", mount.display()));
             }
-            Err(error) => failures.push(format!("{}: {error}", mount.display())),
+            Err(error) => {
+                let full = error.kind() == io::ErrorKind::StorageFull;
+                below_floor |= full;
+                unreadable |= !full;
+                // Only the start demand of a new writer refuses a drive while it is read.
+                demand |= full;
+                failures.push(format!("{}: {error}", mount.display()));
+            }
         }
         spaces.push(None);
         if policy.is_some_and(DrivePolicy::pinned) {
@@ -101,17 +129,14 @@ pub(crate) fn select_with_policy<'a>(
             let policy = if policy.is_some_and(DrivePolicy::profiled) {
                 format!("satisfies generated {role} policy")
             } else {
-                format!("meets 5 GiB and {min_free_percent}% free")
+                share.rule(demand)
             };
-            let kind = if below_floor {
-                io::ErrorKind::StorageFull
-            } else {
-                io::ErrorKind::Other
-            };
-            io::Error::new(
-                kind,
-                format!("disk_low: no work mount {policy} ({})", failures.join("; ")),
-            )
+            let message = format!("disk_low: no work mount {policy} ({})", failures.join("; "));
+            match (below_floor, unreadable) {
+                (true, false) => io::Error::new(io::ErrorKind::StorageFull, message),
+                (true, true) => io::Error::other(MixedMountRefusal(message)),
+                (false, _) => io::Error::other(message),
+            }
         })
 }
 
@@ -281,7 +306,14 @@ pub fn worktree_disk_with_rule(
     rule: Selection,
     sample: impl Fn(&Path) -> io::Result<DiskSpace>,
 ) -> io::Result<Option<(PathBuf, DiskSpace)>> {
-    resolve_worktree(configured, percent, None, rule, sample)
+    resolve_worktree(
+        configured,
+        percent,
+        None,
+        rule,
+        &Choice::of_process(),
+        sample,
+    )
 }
 
 /// Apply generated per-drive floors and selection to the live mount probe.
@@ -291,34 +323,15 @@ pub fn worktree_disk_with_policy(
     policy: Option<&OsStr>,
     sample: impl Fn(&Path) -> io::Result<DiskSpace>,
 ) -> io::Result<Option<(PathBuf, DiskSpace)>> {
-    resolve_worktree(configured, percent, policy, Selection::MostFree, sample)
-}
-
-/// Resolve a generated drive policy or an older mount list through the same selector.
-fn resolve_worktree(
-    configured: Option<&OsStr>,
-    percent: Option<&OsStr>,
-    policy: Option<&OsStr>,
-    rule: Selection,
-    sample: impl Fn(&Path) -> io::Result<DiskSpace>,
-) -> io::Result<Option<(PathBuf, DiskSpace)>> {
-    let Some(mounts) = configured_list(configured) else {
-        if policy.is_some() {
-            return Err(io::Error::other(
-                "disk_low: generated worktree policy has no mount list",
-            ));
-        }
-        return Ok(None);
-    };
-    let candidates: Vec<_> = mounts.iter().map(PathBuf::as_path).collect();
-    let policy = policy
-        .map(|value| DrivePolicy::parse(value, mounts.len()))
-        .transpose()?;
-    let percent = minimum_percent(percent, policy.is_some())?;
-    let policy = policy.or_else(|| DrivePolicy::legacy(rule));
-    let (mount, space) =
-        select_with_policy(&candidates, percent, policy.as_ref(), "worktree", sample)?;
-    Ok(Some((worktree_root(mount), space)))
+    let rule = Selection::MostFree;
+    resolve_worktree(
+        configured,
+        percent,
+        policy,
+        rule,
+        &Choice::of_process(),
+        sample,
+    )
 }
 
 /// The kind of Git checkout stored under a project's host work directory.

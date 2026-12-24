@@ -188,3 +188,113 @@ fn the_legacy_readers_keep_an_empty_connection_id_apart_from_the_suffix_account(
     assert_eq!(identity(&rows[0]), Some(("codex", "")));
     assert_eq!(pool_identity(&rows[0]), Some(("codex", "a")));
 }
+
+#[test]
+fn native_quota_x3_round_trips_center_reader() {
+    use super::native_merge::compose;
+    let now = 1_800_000_000_i64;
+    let iso = |at: i64| {
+        chrono::DateTime::from_timestamp(at, 0)
+            .unwrap()
+            .to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true)
+    };
+    let db = |account: &str, window: &str, at: i64, left: f64| {
+        json!({"provider":"codex","connection_id":account,"window_key":window,
+            "remaining_percentage":left,"created_at":iso(at)})
+    };
+    let native = |at: i64| {
+        vec![(
+            "a".to_owned(),
+            json!({"rows":[{"provider":"codex","connection_id":"a","window_key":"5h",
+                "remaining_percentage":60.0,"next_reset_at":now + 3600,"created_at":iso(at)}]}),
+        )]
+    };
+    let base = |rows: Vec<Value>| json!({"observed_at":now - 30,"rows":rows});
+    let read = |doc: &Value, limit: i64| center_rows(Some(&doc.to_string()), now, 900, limit);
+    let limits = Some((10_800, 21_600));
+    let old = vec![
+        db("a", "5h", now - 500_000, 1.0),
+        db("a", "weekly", now - 500_000, 2.0),
+    ];
+    // A key-only overlay keeps the stale sibling window and the account stays refused.
+    let overlay = compose(&base(old.clone()), &native(now - 60), None, now).unwrap();
+    assert!(read(&overlay.envelope, 10_800).is_err());
+    let merged = compose(&base(old.clone()), &native(now - 60), limits, now).unwrap();
+    let rows = read(&merged.envelope, 10_800).unwrap();
+    assert_eq!(remaining(&rows, now, 10_800), Some(60.0));
+    assert_eq!(merged.envelope["observed_at"], now - 30);
+    // A fresh sibling stays and limits the account; the largest limit bounds omission.
+    let mut siblings = old.clone();
+    siblings.push(db("a", "daily", now - 60, 20.0));
+    siblings.push(db("a", "7d", now - 21_600, 30.0));
+    siblings.push(db("a", "8d", now - 21_601, 30.0));
+    let unparseable = json!({"provider":"codex","connection_id":"a","window_key":"9d",
+        "remaining_percentage":40.0,"created_at":"never"});
+    siblings.push(unparseable.clone());
+    let others = [
+        db("b", "weekly", now - 500_000, 3.0),
+        json!({"provider":"agy","connection_id":"a","window_key":"weekly","created_at":"x"}),
+    ];
+    siblings.extend(others.clone());
+    let merged = compose(&base(siblings), &native(now - 60), limits, now).unwrap();
+    let kept = merged.envelope["rows"].as_array().unwrap();
+    let windows: Vec<_> = kept
+        .iter()
+        .filter(|r| r["provider"] == "codex" && r["connection_id"] == "a")
+        .map(|r| r["window_key"].as_str().unwrap())
+        .collect();
+    assert_eq!(windows, ["daily", "7d", "9d", "5h"]);
+    // Without the row whose time is unreadable, the lowest fresh sibling limits the account, and a
+    // reader with the shorter limit refuses the sibling that only the longer limit still accepts.
+    let mut readable = merged.envelope.clone();
+    readable["rows"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|row| row["window_key"] != "9d");
+    assert!(read(&readable, 10_800).is_err());
+    let rows = read(&readable, 21_600).unwrap();
+    assert_eq!(remaining(&rows, now, 21_600), Some(20.0));
+    assert!(others.iter().all(|row| kept.contains(row)));
+    assert!(kept.contains(&unparseable));
+    // No native winner within the smallest limit keeps the stale rows and the refusal.
+    let late = compose(&base(old.clone()), &native(now - 10_801), limits, now).unwrap();
+    assert_eq!(late.envelope["rows"].as_array().unwrap().len(), 2);
+    assert!(read(&late.envelope, 21_600).is_err());
+    // The observation itself still ages out under a fresh envelope.
+    let merged = compose(&base(old), &native(now - 60), limits, now).unwrap();
+    assert!(center_rows(
+        Some(&merged.envelope.to_string()),
+        now + 10_800,
+        20_000,
+        10_800
+    )
+    .is_err());
+    // Same key: an older native row loses, a fresher one replaces, a copy is not added twice.
+    for (at, left, count) in [
+        (now - 120, 60.0, 1),
+        (now - 10, 1.0, 1),
+        (now - 60, 60.0, 1),
+    ] {
+        let existing = db("a", "5h", at, left);
+        let merged = compose(&base(vec![existing]), &native(now - 60), limits, now).unwrap();
+        let rows = merged.envelope["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), count);
+        let expected = if at > now - 60 { 1.0 } else { 60.0 };
+        assert_eq!(rows[0]["remaining_percentage"], expected, "{at}");
+    }
+    assert!(compose(&json!({"rows":[]}), &native(now - 60), limits, now).is_err());
+    assert!(compose(&base(vec![Value::Null]), &native(now - 60), limits, now).is_err());
+    // An older window that a second host contributed is no stored row and is never retired.
+    let mut hosts = native(now - 60);
+    let mut second = native(now - 30_000);
+    second[0].1["rows"][0]["window_key"] = json!("weekly");
+    hosts.extend(second);
+    let merged = compose(&base(vec![]), &hosts, limits, now).unwrap();
+    let windows: Vec<_> = merged.envelope["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["window_key"].as_str().unwrap())
+        .collect();
+    assert_eq!(windows, ["5h", "weekly"]);
+}

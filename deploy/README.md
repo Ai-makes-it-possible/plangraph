@@ -4,58 +4,56 @@ Static templates for the hosts that run plangraph: systemd user units (`systemd/
 example for the plan page location. Nothing here installs itself;
 see `systemd/README.md` for the unit inventory and the gated install procedure.
 
-## Live page: follow main and render
+## Live page
 
-`plangraph-render.service` (user, `Type=oneshot`) plus `plangraph-render.timer` republish the static plan
-page every 5 minutes. Three steps, in order:
+The `plangraph-render.timer` republishes the static plan page every five minutes. The service uses the `plangraph` executable installed by host-sync at `%h/.local/bin/plangraph`.
 
-1. `ExecStartPre` — `python3 -m plangraph.live_follow follow`: fast-forward the live tree
-   (`$PLANGRAPH_LIVE_TREE`) to the head that is allowed to be published. Prefixed with `-`, so a follow
-   failure does not abort the unit; step 2 then still renders only if the checkout is the head the gate
-   recorded as green, otherwise the previous page stays up.
-2. `ExecStart` — `live_follow export` copies exactly the recorded green commit to `render-tree` beside the
-   state file and prints its short sha (it fails, and nothing renders, when the checkout is not that head).
-   Then render `plangraph.keeper.cli render --cdn` from that copy (`PYTHONPATH=<render-tree>/src`) into a temp file under `$PLANGRAPH_OUT`, then
-   publish it with `cat "$T" > plan-cdn.html`. Two properties matter: the page is only published when the
-   temp file is non-empty and contains `</html>`, so a failed render leaves the previous page served; and
-   `cat >` overwrites in place, keeping the destination inode, because the web server bind-mounts that
-   single file (a `mv` would swap the inode and the container would keep exposing the old one).
-   The build stamp is passed in: `PLANGRAPH_BUILD_SHA` is the short sha `live_follow export` printed, because
-   the exported copy has no `.git` for `render.py` to ask.
-3. `ExecStopPost` — `python3 -m plangraph.live_follow check`: compares the published page's stamp against
-   the followed head. It is `ExecStopPost`, not `ExecStartPost`, because a `Type=oneshot` unit skips
-   `ExecStartPost` when `ExecStart` fails and the staleness alert exists exactly for that case:
-   `ExecStopPost` runs even when the render failed. It also runs with `-`, so it can never block the
-   next tick.
+1. `plangraph live-page follow` fetches `origin/main` and scans up to 20 first-parent commits for the newest green head. A completed, successful run must attest its exact SHA and repository on `main` for a push or under `gh-readonly-queue/main/` for a merge group. The workflow path defaults to `.github/workflows/tests.yml` and can be pinned with `PLANGRAPH_CI_WORKFLOW_PATH`. A single GitHub request per commit checks these attestations, including when a newer push run is pending.
+2. `plangraph live-page export` verifies that the live checkout is at the recorded green SHA and exports a Git archive into `render-tree` beside its state file. It prints the ten-character SHA for `PLANGRAPH_BUILD_SHA`. The service renders into a temporary file with `PYTHONPATH` pointing at the exported source. The service then calls `plangraph live-page publish --page TEMPFILE`, which requires a nonempty file containing `</html>` and overwrites `plan-cdn.html` in place. The bind mount keeps serving that inode.
+3. `plangraph live-page check` compares the served build stamp to the followed head after every attempt. If it is stale past `PLANGRAPH_ALERT_GRACE_S` (1800 seconds by default), it sends an alert once per head and rearms when the page catches up.
 
-**The gate.** A head is only fast-forwarded when its PR head sha has a green run of the pinned
-workflow *file* (`PLANGRAPH_CI_WORKFLOW_PATH`, default `.github/workflows/tests.yml`) whose own
-`head_sha` is that sha and whose `head_repository` is `PLANGRAPH_REPO` — a same-NAMED workflow in
-another file, or a fork PR's copy of it, cannot decide the result; the run's `name` is not consulted.
-The runs of a PR head count only when they belong to that PR and its target branch (the run's
-`pull_requests` entry), so a green run of another PR on the same head cannot outweigh a red one.
-A commit with no PR must carry its own green run. The render itself runs only when `live_follow export`
-finds the checkout at the head the gate recorded as green, and it imports an exported copy of exactly that
-commit (`render-tree` beside the state file), never the live checkout; the `live_follow` code itself runs from
-`PLANGRAPH_TRUSTED_SRC`, an installed copy refreshed by hand from a reviewed commit; otherwise the previous page stays up. Docs-only PRs run only the scrub and the `ci-gate` job (the
-workflow selects suites per change), so their heads are followed too. Keep `PLANGRAPH_STATE` outside
-`PLANGRAPH_OUT`: the output directory is the web-served render directory, and the gate state does not
-belong in it (a path inside it is refused; unset, it defaults to `$XDG_STATE_HOME/plangraph/live-follow.json`).
-The `/plan` nginx block requires authentication: the page embeds the keeper snapshot, which is private. The read-only token authorising
-those GitHub queries lives only in the file named by `PLANGRAPH_GH_TOKEN_FILE` — a `KEY=VALUE` file
-holding `GH_TOKEN`; keep it mode 0600 (live_follow does not check permissions) — and it is never printed
-or copied into a unit or into `render.env`.
+`follow` starts a 24-hour clock when main has commits ahead of the checkout or when a fetch or Git command fails. A move to a newer commit or a successful fresh comparison with no commits ahead clears the old clock. After 24 hours, follow files an incident on `PLANGRAPH_ALARM_ITEM` (default `plangraph:PH-UI-STABLE`) and runs `PLANGRAPH_ALERT_CMD` if set. Failed deliveries are logged and retried. Provide an L1 or router token in the file named by `PG_TOKEN_FILE`. The optional alert command receives the alarm line as its last argument. Git, GitHub, archive extraction, and alert commands are limited to 60 seconds each.
 
-**Staleness alert.** If the published page lags the followed head for longer than `PLANGRAPH_ALERT_GRACE_S`
-(default 1800 s, i.e. 30 min), `check` runs `PLANGRAPH_ALERT_CMD` with the alert line as its last argument
-(argv, not stdin), once per green head until the page catches up (re-armed when it does).
+Keep `PLANGRAPH_STATE` outside `PLANGRAPH_OUT`. It defaults to `$XDG_STATE_HOME/plangraph/live-follow.json` or `$HOME/.local/state/plangraph/live-follow.json`. Store the read-only GitHub token in the file named by `PLANGRAPH_GH_TOKEN_FILE`, using `GH_TOKEN=…`. The installed gate passes that value only to `gh` in its environment. Every nginx location of the pages requires authentication because they hold the private Keeper snapshot.
 
-**Install is a separate, gated deploy step** — this lane ships files only. On the render host: copy
-`plangraph-render.service` and `plangraph-render.timer` to `~/.config/systemd/user`, put an edited
-`render.env` at `~/.config/plangraph/render.env`, then `systemctl --user daemon-reload` and
-`systemctl --user enable --now plangraph-render.timer`. Optional drop-ins live in
-`plangraph-render.service.d/` as `.example` files (`kg.conf.example` for the knowledge-graph sidecar,
-`live-tree.conf.example` for overriding the live tree location); copy without the suffix to make one live.
+On the render host, edit `~/.config/plangraph/render.env` using `systemd/render.env.example`, then run `plangraph setup apply --component plangraph-render`. Setup backs up replaced unit files, keeps service drop-ins such as `kg.conf`, and starts the timer. Settings in `render.env` take precedence over drop-in `Environment=` assignments. Remove any old empty `EnvironmentFile=` directive in `live-tree.conf` so the unit reads `render.env`. Use `plangraph setup check --component plangraph-render` to verify the installation.
+
+### Local graph libraries
+
+The web container serves a folder, so the pages, their data and the graph libraries come from us. After `plan-cdn.html`, `publish` builds one complete release and switches to it in one step:
+
+```text
+$PLANGRAPH_OUT/site/            mount this folder read-only
+  current -> releases/<id>      relative link, replaced by a rename
+  releases/<id>/index.html, assets/     the interface built from ui/
+  releases/<id>/*.json                  its data files
+```
+
+Mount `site/` itself, so that `current` is followed inside the mount. The pages load everything by relative address, so the folder can be served at any path, the root included. `nginx/plan-page.conf.example` serves it at the root: every path needs the login, there is no folder listing, `index.html` and the JSON files are sent with `Cache-Control: no-cache`, and the files under `assets/`, which carry a hash in their name, are long-lived. While `current` does not exist, the root still shows the single file `plan-cdn.html`. `/plan` and `/plan/` redirect to `/`, so old links keep working. Create `$PLANGRAPH_OUT/site/` as the render user before the web container mounts it: a container runtime that creates it as root leaves the publisher unable to write it.
+
+The `live_page` tests of `plangraph-cli` check the example and the render units. A text check accepts only `auth_basic "plangraph";` in every location that serves files and refuses `auth_request off`, `satisfy any`, `allow` and `include`. A second test runs the example in a real nginx and asks every location without an account, with a wrong one and with the right one; a new location needs a case there. Without nginx on `PATH` that test prints a `SKIP nginx` line, except on a GitHub-hosted runner: there it fails. The tests read the deploy files in a simple form only and name the file and line that leaves it: no line ends with a backslash, a quoted string ends on its line, and an `Environment=` line holds one assignment.
+
+A release is written into a temporary folder below `releases/`, checked, synced, renamed and only then linked. A stop at any point leaves the old release served, and the next run removes what was left. The three newest releases stay, among them the one served before the switch. Each release also carries the `assets/` files the kept releases brought, so a page loaded before a switch still finds its own; `$PLANGRAPH_OUT/web-assets/` lists them, outside the mount. Publications of one site take turns through a lock beside it in `$PLANGRAPH_OUT`. The folders are mode 0755 and the files 0644.
+
+| Data file | Source |
+| --- | --- |
+| `plan.json` | the plan snapshot inside the rendered page, byte for byte |
+| `groups.json` | the private file named by `PLANGRAPH_WEB_GROUPS` |
+| `agents.json` | `pg-spawnd agents-view --publish`: the list `--write` stored, masked again with the current private-word list and secret redactor |
+| `pull-requests.json` | `$PLANGRAPH_OUT/pull-requests.json`, written by its own timer |
+| `kg-export.json` | `$PLANGRAPH_OUT/kg-export.json`, beside `plan-cdn.html` |
+
+A missing file is left out. A file that is no JSON object is left out and alerted, as is `agents.json` when that publication step fails. Without a readable `plan.json` with its items the interface is not switched. A source that is a link or no regular file refuses the release. Nothing else from `$PLANGRAPH_OUT` or from the build reaches a release.
+
+The interface is built from `ui/` of the verified export with `npm ci --ignore-scripts` and `npm run build`: Node 22.18 or newer on the unit's `PATH`, at most 5 minutes, at [build priority](../docs/operations/run-priority.md). npm gets `PATH` and `PLANGRAPH_BUILD_SHA` from the service, an empty home of its own (`npm-home/`) and its own package cache (`npm-cache/`) beside the state file, and no user or global npm configuration. Both steps run inside bubblewrap, started as `/usr/bin/bwrap` (the host must let that path create user namespaces): npm sees the exported `ui/`, `npm-home/` and `npm-cache/` as its only writable folders, `/usr`, `/bin`, `/lib`, `/lib64` and a few files of `/etc`, and read-only the node installation of the `npm` on `PATH` (a system package below `/usr`, or a folder with `bin/` and `lib/node_modules/npm` that holds neither the home nor the state folder); the `node` on `PATH` must lie in that folder or below `/usr`, and `npm-home/` and `npm-cache/` must be real folders of the account, not links. `npm ci` has the network, `npm run build` has none. When bubblewrap or `node` does not start in the jail, or one of these rules is broken, nothing is built, the last good build is served and one alert is sent; this fault of the host is not recorded as a failed build, so every publication tries again and a repaired host builds on the next one. A build is accepted only when `index.html` has the root element and a script, every file it names exists, and there is nothing but `index.html` and `.js`, `.css`, `.woff2`, `.svg` and `.png` files under `assets/`. The result is kept in `web-builds/` beside the state file under the hash of the content of `ui/`, so an unchanged `ui/` is not built again. When the build fails or is refused, or npm is missing, the last good build is served with fresh data, one alert is sent per content and the same content is built again only after an hour; the output of the failed step is in `web-builds/failed.log`. Without any build nothing is switched. A verified tree without `ui/package-lock.json` is alerted and does not fail the unit.
+
+`plangraph ci ui-check` runs the interface's own tests through the same jail, on a copy of the committed head, with the downloaded browser outside that copy and writable only while it is downloaded ([interface checks](../docs/ci-gate.md#interface-checks)).
+
+`PLANGRAPH_WEB_MAIN=old` is the way back: the next publish writes the old page as `index.html` with `lib/` (both graph libraries and their licences) in place of the interface. Unset or `new` means the interface; any other value is refused with exit status 2 before anything is written. A release that fails ends the command with status 1 and alerts through `PLANGRAPH_ALERT_CMD`; `plan-cdn.html` is already published by then.
+
+A server that still mounts the single file `plan-cdn.html` keeps using the CDN by default. Create `$PLANGRAPH_OUT/lib/` as the render user before the web container mounts it. If the directory is missing, the container runtime can create it as root. With `PLANGRAPH_LOCAL_LIBS=1`, a directory the render user cannot write causes the entire publish to fail and leaves the live page stale. Once the server serves the directory with the same login rule, `PLANGRAPH_LOCAL_LIBS=1` makes the publisher copy Cytoscape and elkjs with their licences from the verified export and point the script tags at `lib/FILE?v=HASH`, the first 12 hexadecimal digits of the library's SHA-256. If either script tag is missing or repeated, publication keeps the original HTML and logs a warning.
+
+The export provides Cytoscape and its licence under `vendor/`. The publisher reads elkjs and its licence from `tests/browser/assets/` and serves them as `lib/elk.bundled.js` and `lib/LICENSE.elkjs`.
 
 ## Host Bootstrap & Spawner Setup
 

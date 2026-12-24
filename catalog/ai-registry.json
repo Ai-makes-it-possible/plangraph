@@ -2022,13 +2022,6 @@
         "opencode/mimo-v2.6-flash-free"
       ]
     },
-    "free_concurrency": {
-      "$comment": [
-        "SPAWNFREE (S2) item 2: how many workers a free provider leg may serve at once on this host, keyed by the provider prefix of the free model id (tools/autoos-agent.py free_concurrency_cap). A run at or above its cap waits instead of starting into a 429.",
-        "Why: 3 Muse free workers started together on one account and all died on 'Rate limit exceeded' (L1-backlog lanes lstby2e, hx4m, rv3, measured 2026-09-27). Zen publishes no rpm for its free tier, so 1 is the measured-safe default until the vendor says more."
-      ],
-      "opencode": 1
-    },
     "handoff_caps": {
       "claude-opus-1m": {
         "cap_fraction": 0.5,
@@ -3294,6 +3287,8 @@
       "limits": {
         "qwen7b": {
           "rpm": 10,
+          "measured_at": "2026-09-27T00:00:00Z",
+          "probe": "vendor-document",
           "source": "Free.ai terms, measured 2026-09-27 (L0 evidence): 30k tokens/day, 10 rpm, public/may-train",
           "tpd": 30000
         }
@@ -3351,6 +3346,8 @@
           "rpd": 1000,
           "tpm": 8000,
           "tpd": 200000,
+          "measured_at": "2026-09-27T00:00:00Z",
+          "probe": "vendor-console",
           "source": "operator Groq console screenshot 2026-09-27"
         },
         "openai/gpt-oss-20b": {
@@ -3358,6 +3355,8 @@
           "rpd": 1000,
           "tpm": 8000,
           "tpd": 200000,
+          "measured_at": "2026-09-27T00:00:00Z",
+          "probe": "vendor-console",
           "source": "operator Groq console screenshot 2026-09-27"
         },
         "qwen/qwen3.8-27b": {
@@ -3365,6 +3364,8 @@
           "rpd": 1000,
           "tpm": 8000,
           "tpd": 200000,
+          "measured_at": "2026-09-27T00:00:00Z",
+          "probe": "vendor-console",
           "source": "operator Groq console screenshot 2026-09-27"
         }
       }
@@ -3424,6 +3425,8 @@
       "limits": {
         "muse-spark-1.3-contributor": {
           "rpm": 100,
+          "measured_at": "2026-09-27T17:25:11Z",
+          "probe": "vendor-document",
           "source": "https://dev.meta.ai/docs/pricing-rate-limits",
           "tpm": 3000000
         }
@@ -3443,16 +3446,22 @@
       "limits": {
         "codestral-latest": {
           "rpm": 125,
+          "measured_at": "2026-09-28T10:50:00Z",
+          "probe": "response-headers",
           "source": "L1-routing 2026-09-28T10:5xZ direct probe x-ratelimit headers (rpm/tpm); L1-routing gateway probe 2026-09-28T11:5xZ (MISTRALREPL.probe.jsonl) 3/3 answers",
           "tpm": 625000
         },
         "mistral-code-latest": {
           "rpm": 125,
+          "measured_at": "2026-09-28T10:50:00Z",
+          "probe": "response-headers",
           "source": "L1-routing direct probe 2026-09-28T10:5xZ x-ratelimit headers",
           "tpm": 625000
         },
         "mistral-small-latest": {
           "rpm": 0,
+          "measured_at": "2026-09-28T10:50:00Z",
+          "probe": "response-headers",
           "source": "L1-routing direct probe 2026-09-28T10:5xZ x-ratelimit headers"
         }
       },
@@ -3894,6 +3903,8 @@
       "limits": {
         "glm-5.3-flash": {
           "plan_available": false,
+          "measured_at": "2026-12-11T00:00:00Z",
+          "probe": "operator-decision",
           "source": "D-7190, 2026-12-11: operator retirement"
         }
       },

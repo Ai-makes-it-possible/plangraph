@@ -10,7 +10,10 @@ pub(super) fn seat_policy(route: &Value, pinned_families: bool) -> Value {
     let mut policy = route["seat_admission"]
         .as_object()
         .cloned()
-        .unwrap_or_default();
+        .unwrap_or_else(|| {
+            let built_in = (crate::seat_admission::UNROUTED.to_owned(), json!(true));
+            std::iter::once(built_in).collect()
+        });
     let mut limits = policy
         .remove("legs")
         .and_then(|limits| limits.as_object().cloned())
@@ -40,7 +43,7 @@ pub(super) fn inspect(
             // A reserved ID without a saved record was interrupted before launch.
             continue;
         };
-        crate::review_health::retain_answer(state, &mut record);
+        crate::result_owner::hydrate_join(state, &mut record);
         latest = Some(record.clone());
         if !crate::runs::terminal(&record) {
             active_since = Some(attempt.dispatched);

@@ -45,16 +45,15 @@ pub(crate) fn scoped_spawn_command(
     make: impl FnOnce(&OsStr) -> Command,
 ) -> io::Result<Command> {
     #[cfg(target_os = "linux")]
-    {
-        scope::scope_spawn(
-            program,
-            std::env::var_os("PLANGRAPH_SUPERVISOR_SCOPE").as_deref(),
-            || std::fs::read_to_string("/proc/self/cgroup"),
-            make,
-        )
-    }
+    let command = scope::scope_spawn(
+        program,
+        std::env::var_os("PLANGRAPH_SUPERVISOR_SCOPE").as_deref(),
+        || std::fs::read_to_string("/proc/self/cgroup"),
+        make,
+    )?;
     #[cfg(not(target_os = "linux"))]
-    Ok(make(program))
+    let command = make(program);
+    Ok(pg_worker_core::priority::agent(command))
 }
 
 fn drain(mut reader: impl Read, cap: usize) -> Vec<u8> {

@@ -2,8 +2,103 @@
 use super::*;
 use state::{append_event, exit_code, lock, raise_no_progress};
 
-/// Evaluate one feeder tick and print its JSON decision.
+/// Parse the feeder's command line over its production defaults.
+pub(super) fn options(home: &Path, args: &[String]) -> Result<Options, String> {
+    let mut o = Options {
+        dry: false,
+        readback: false,
+        record_shadow: false,
+        started: None,
+        live: false,
+        policy: "deploy/feeder/policy.toml".into(),
+        facts: home.join(".config/plangraph/feeder-facts.json"),
+        rules: "deploy/feeder/house-rules.md".into(),
+        repo: std::env::current_dir().map_err(|_| "cwd unavailable")?,
+        proc: "/proc".into(),
+        open_psi: capacity::open_psi,
+        clock: || chrono::Utc::now().timestamp(),
+        disk_usage: pg_worker_core::disk_runtime::disk_usage,
+        local_quota: super::adapters::quota_snapshots,
+        landing_backlog: backlog::sample,
+        open_pulls: backlog::open_pulls,
+        setting: None,
+        policy_by_hand: false,
+    };
+    let mut once = false;
+    let mut explicit_facts = false;
+    let mut args = args.iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--once" => once = true,
+            "--dry-run" => o.dry = true,
+            "--readback" => o.readback = true,
+            "--record-shadow" => o.record_shadow = true,
+            "--live-facts" => o.live = true,
+            "--policy" | "--facts" | "--house-rules" | "--repo" => {
+                let value = PathBuf::from(args.next().ok_or("option requires a path")?);
+                match arg.as_str() { "--policy" => { o.policy=value; o.policy_by_hand = true; }, "--facts" => { o.facts=value; explicit_facts = true; },
+                    "--house-rules" => o.rules=value, _ => o.repo=value }
+            }
+            _ => return Err("usage: plangraph feed --once [--dry-run | --readback] [--record-shadow] [--live-facts | --facts PATH] [--policy PATH] [--house-rules PATH] [--repo PATH]".into()),
+        }
+    }
+    if !once {
+        return Err("feed requires --once; use the systemd timer for repetition".into());
+    }
+    if o.live && explicit_facts {
+        return Err("--live-facts and --facts are mutually exclusive".into());
+    }
+    if !o.repo.is_absolute() {
+        return Err("repo must be an absolute checkout path".into());
+    }
+    o.dry |= o.readback;
+    if o.record_shadow && o.readback {
+        return Err("--record-shadow cannot be used with --readback".into());
+    }
+    Ok(o)
+}
+
+/// Run the public feeder command: real starts only as this computer's setting permits.
 pub fn run(home: &Path, env: &Env, args: &[String]) -> i32 {
+    command(home, env, args, true)
+}
+
+/// Drive the mechanical tick with test-owned state and transports.
+#[doc(hidden)]
+pub fn run_mechanical_tick(home: &Path, env: &Env, args: &[String]) -> i32 {
+    command(home, env, args, false)
+}
+
+/// Read what permits this computer to start: the repository policy names it as the live host and
+/// its own setting allows it. A real tick without both runs dry and is recorded; the kill switch
+/// is stronger than both. Returns why the tick was held.
+fn hold_unpermitted(home: &Path, env: &Env, o: &mut Options) -> Option<String> {
+    let setting = live::Setting::read(home);
+    let held_by = if o.dry {
+        None
+    } else if feeder_off(home) {
+        Some("kill_switch".into())
+    } else if !o.live {
+        Some("live_facts_required".into())
+    } else if o.policy_by_hand {
+        Some("policy_given_by_hand".into())
+    } else {
+        live::host_hold(&o.policy, home, sources::host_override(env))
+            .or_else(|| setting.as_ref().err().map(|reason| (*reason).into()))
+    };
+    if held_by.is_some() {
+        o.dry = true;
+        o.record_shadow = true;
+    }
+    o.setting = setting.ok();
+    held_by
+}
+
+/// Evaluate and publish the result of one feeder invocation.
+fn command(home: &Path, env: &Env, args: &[String], public: bool) -> i32 {
+    if args.first().is_some_and(|verb| verb == "placement-report") {
+        return placement_record::report_command(home, env, &args[1..]);
+    }
     if let [verb, path] = args {
         if verb == "windows-ram-sample" {
             return match super::windows_ram::publish_sample(Path::new(path)) {
@@ -23,6 +118,7 @@ pub fn run(home: &Path, env: &Env, args: &[String]) -> i32 {
             return 2;
         }
     };
+    let held_by = public.then(|| hold_unpermitted(home, env, &mut o));
     o.started = Some(start);
     let state = home.join(".local/state/plangraph/feeder");
     let mut held_lock = None;
@@ -53,43 +149,53 @@ pub fn run(home: &Path, env: &Env, args: &[String]) -> i32 {
         }
     };
     raise_no_progress(&mut row);
+    // Registry lookup is best-effort here so it cannot replace the tick's original error.
+    let mut names = Policy::default();
+    let local = sources::registry_policy(home, &mut names).ok().flatten();
+    if row["placement"].is_null() {
+        row["placement"] = placement_record::read(home, env, (o.clock)(), None, &names);
+    }
     if row["host"]
         .as_str()
         .is_none_or(|host| host.trim().is_empty())
     {
-        // Registry lookup is best-effort here so it cannot replace the tick's original error.
-        let host = sources::host_override(env).map(str::to_owned).or_else(|| {
-            sources::registry_policy(home, &mut Policy::default())
-                .ok()
-                .flatten()
-        });
-        row["host"] = json!(host.as_deref().unwrap_or("unknown"));
+        let host = sources::host_override(env)
+            .or(local.as_deref())
+            .map_or_else(|| "unknown".into(), |host| canonical_host(host, &names));
+        row["host"] = json!(host);
     }
     row["at"] = json!(chrono::Utc::now().to_rfc3339());
     row["dry_run"] = json!(o.dry);
+    if let Some(held_by) = held_by {
+        let held_by = held_by.as_deref();
+        row["live"] = live::report(o.setting.as_ref(), held_by, &state, (o.clock)());
+    }
     if o.dry && held_on_error {
         row["kill_switch_ignored"] = json!(true);
     }
-    if let Err(error) = notices::observe(&state, &mut row, (o.clock)(), !o.dry || o.record_shadow) {
+    let persist = !o.dry || o.record_shadow;
+    let known = &names.host_aliases;
+    if let Err(error) = notices::observe(&state, known, &mut row, (o.clock)(), persist) {
         row["notice_state_error"] = json!(error.to_string());
         eprintln!("cannot read or record feeder notice state: {error}");
     }
     if o.dry {
         dry_decision::log(&row);
     }
+    // The event of a live tick is written first: a failed shadow write must not hide a start.
+    if !o.dry {
+        let log = append_event(&state, &row);
+        if log.is_err() {
+            eprintln!("cannot append feeder event");
+            println!("{row}");
+            return 2;
+        }
+    }
     if o.record_shadow {
         let result = fs::create_dir_all(&state)
             .and_then(|()| shadow::record(&state.join("shadow.json"), (o.clock)(), &row));
         if result.is_err() {
             eprintln!("cannot record feeder shadow");
-            println!("{row}");
-            return 2;
-        }
-    }
-    if !o.dry {
-        let log = append_event(&state, &row);
-        if log.is_err() {
-            eprintln!("cannot append feeder event");
             println!("{row}");
             return 2;
         }

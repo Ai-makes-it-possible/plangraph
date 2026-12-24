@@ -1,0 +1,1 @@
+- Approve `plangraph-linux-tower` as a third per-runner label, with one canary slot and pool entry per approved label, and test that no committed workflow lets an outside pull request reach a pool runner and that self-hosted runners are asked for only under named triggers. Nothing is switched on.

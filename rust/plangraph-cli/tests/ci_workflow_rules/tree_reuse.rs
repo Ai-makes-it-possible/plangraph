@@ -5,7 +5,7 @@ use std::path::Path;
 use std::process::Command;
 
 #[path = "../../../test_support/ci_workflow_selection.rs"]
-mod selector_replay;
+pub(super) mod selector_replay;
 use selector_replay::SUITES;
 const TIER_OUTPUTS: [(&str, &str); 5] = [
     ("full", "SELECT_FULL"),
@@ -172,6 +172,9 @@ fn run_gate(
         needs[job] = json!({"result": "success"});
     }
     needs["rust-test"] = json!({"result": archive});
+    if outputs["pytest-postgres"] == "true" {
+        needs["postgres-fixtures"] = json!({"result": "success"});
+    }
     let mut command = Command::new("bash");
     command
         .args(["-c", gate["run"].as_str().unwrap()])

@@ -1,0 +1,125 @@
+# The owner's write path of the web page
+
+`plangraph owner serve` lets the owner save answers and the project order from the page (D-7480, D-7481).
+Every write is a durable keeper message of the principal `owner-web` under the owner's login name. Another
+login gets the state with `can_write: false` and no answers, order, names or times. Spec: `docs/specs/PG-ANSWER-UI.md`. Code: `rust/plangraph-cli/src/owner_web/`.
+
+Way of a request: browser, login proxy (login and second factor), mutual TLS sidecar
+(`deploy/keeper-proxy/`), unix socket, `plangraph owner serve`, keeper HTTP API.
+
+## Who may write
+
+- The socket admits one peer user id, `proxy_uid`; any other process is closed before a byte is read.
+- Every request names the page's `Host` and one `Remote-User`. Header and body are at most 8 KiB each; a
+  request is read in 10 seconds and answered in 15.
+- A write is a `POST` of JSON by `owner_login`, with the page's `Origin` and, when sent,
+  `Sec-Fetch-Site: same-origin`. A refusal says `not allowed`; the journal names the failed check.
+
+## Paths
+
+| Request below `/next/api/` | Body | Success |
+| --- | --- | --- |
+| `GET state` | | `{can_write, login, answers: {key: {options, labels, text, login, at, seq, to, delivery, item_changed}}, order: {order, login, at, seq}, can_undo}`, and `unreadable: [{key, seq}]` when there is such an item |
+| `POST answer` | `{request_id, key, options, text, replaces, shown}` | `{saved: true, value: {options, labels, text}, login, at, seq, to, delivery}` |
+| `POST order` | `{request_id, order, replaces}` | `{saved: true, value: [project], …}` |
+| `POST undo` | `{request_id, replaces}` | as for the order |
+
+The service takes one write at a time, so a repeat waits for the request it repeats; run one service per keeper.
+
+`request_id` is a UUID of the browser. `replaces` is the `seq` of the value the page shows, 0 for none.
+`shown` names the question the page shows, which may come from a file that is minutes old: the lower-case hex
+SHA-256 of the UTF-8 text of these parts joined by U+001F: title, description, `choices.default`, then for each
+option in the item's order its id, label and consequence. A missing value is the empty text; without choices the
+list ends after the default. It is compared after the lookup of `request_id`, `replaces` and the state of the
+item, and before the options; it is not stored.
+An order without a saved one has `seq` 0, `login` and `at` null and the configured `start_order`.
+
+| Status | Body | Meaning |
+| --- | --- | --- |
+| 400, 408, 413, 422 | `{saved: false, reason}` | The request or the item does not take this write. |
+| 401, 403, 404, 405 | `{saved: false, reason}` | Not allowed. |
+| 409 | `{saved: false, reason, value, login, at, seq, to, delivery}` | Another value is in effect; the fields show it. With none in effect `value` is null and `seq` 0. For an answer it also says `item_changed`, unless the keeper cannot say in time (at most 1 second). A row the service cannot read gives `value: null`, its `seq` and `unreadable: true`. |
+| 409 | `{saved: false, reason: "request_id was used for something else"}` | |
+| 409 | `{saved: false, changed: true, reason, question: {title, description, choices}}` | The question differs from `shown`; show this one and ask again. Nothing was written. |
+| 502 | `{saved: false, reason}` | The keeper refused. |
+| 504 | `{saved: false, unknown: true}` | The outcome is not known. Repeat the identical request: it finds the row or writes it. |
+
+## What is stored
+
+Rows of the keeper table `messages`, bodies of version 1.
+
+| Kind | `trace_id` | `key` | `to` | Body |
+| --- | --- | --- | --- | --- |
+| answer | `owner-answer` | item key | receiver of the project | `v, kind, login, at, source, options, labels, text, replaces, epoch, question_sha256` |
+| order | `owner-order` | empty | `owner-log` | `v, kind, login, at, source, order, replaces, previous`, and `undo_of` for an undo |
+
+A row is the owner's only when `posted_by` and `from` are both `owner-web`, and it counts only when the body
+has exactly these fields. It takes effect only when `replaces` is the number of the row in effect before it,
+so a late or second write changes nothing. The service keeps no state of its own.
+`labels`, the words of the chosen options as the item had them when the answer was saved, is left out when
+nothing is chosen, and when the body would be longer than the keeper takes with them.
+
+A text holds at most 2000 characters and the whole body at most 4096 bytes as the keeper counts them (a
+letter outside ASCII takes 6 or 12). A longer text is refused with the number of characters too many.
+
+`item_changed` is true when the item's `epoch`, title, description, choices or whether it allows several
+answers differ from what the answer was given for, and when the item is not there.
+
+## Read commands
+
+They use the caller's own keeper profile, `PG_URL` and `PG_TOKEN_FILE`.
+
+```
+plangraph owner answers [--since SEQ] [--key KEY] [--json]
+plangraph owner answers --take SEQ [--json]
+plangraph owner order [--json]
+```
+
+Each chosen option is printed with its stored words (`chosen <id>: <label>`, in JSON `labels`).
+`--take` prints the answer with `item_changed` and then acknowledges it; the keeper accepts that only from
+the addressee. `delivery` is `confirmed` once the addressee has acknowledged the message, by `owner answers --take` or by
+`fleet-msg ack`; it means nothing else. When `item_changed` is true,
+read the item again before acting. `--take` reads the channel once and takes the answer, the rows it cannot
+read and the number of a newer answer from that one reading. `--take` of an answer that a newer one replaced is
+refused and names the answer to take, or names the newer row as one that cannot be read. A SEQ whose own row
+cannot be read is refused with that row's `written by a newer program` line, and any other SEQ that is not in
+effect with `message SEQ is not an answer in effect`. The decision row and the close of the item stay a step of
+the receiver (D-1013).
+
+## A row that cannot be read
+
+A row of `owner-web` with a field this program does not know, of another version or of another form is never
+skipped silently. Both read commands name it on stderr, `#123 KEY: written by a newer program, update this one`,
+list it in `--json` as `"unreadable"` and end with an exit code that is not 0. The older answer or order it may
+replace is not shown as the one in effect. The page says "Your answer to this is saved, but this page cannot
+read it yet."
+
+## Updating and going back
+
+Update every computer that runs `plangraph owner` first, then the service, then the page. A program older than
+this rule skips an answer with `labels` without a word, so every computer has the new one before the first
+answer is saved.
+
+After a way back to an older program, answers with `labels` are not read by it: its service shows such an item
+as not answered, or with an older answer, and its commands leave them out. The rows stay in the keeper and are
+read again after the next update.
+
+## Configuration
+
+`~/.config/plangraph/owner-web.toml`, example: `deploy/systemd/owner-web.toml.example`. The principal is
+`owner-web` with role `worker` and no projects, which allows no claim and no item change. `receivers` and
+`default_receiver` are names of keeper principals. The token file belongs to the user of the service and has
+mode 0600; with another owner or mode the service does not start. Unit: `deploy/systemd/pg-owner-web.service`. The proxy
+steps and live checks are in `deploy/keeper-proxy/README.md`.
+
+## Known limits
+
+- A process with root or container rights on this host, or a process of the account that runs the service,
+  can still write in its name. That account already runs the keeper and holds the keys of all its principals.
+- The peer check compares a number. A host account with the user id `proxy_uid` passes it when it can reach
+  the socket, so the home folder of the service's account stays closed to other accounts.
+- An answer stays under the key it was given for; after a rename of the item the page shows the question as
+  unanswered.
+- The keeper stores no `choices.multiple`. A question takes several options when its description has the line
+  `Decision parts:` and below it, on a line of its own and before the first blank line,
+  `Several answers: yes`. With a second `Decision parts:` line the setting counts as missing.
