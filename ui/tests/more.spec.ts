@@ -64,10 +64,10 @@ test("a reminder is no answer: it leaves the list until its day and can be taken
   expect(service.answers).toEqual({})
   await app.open("#/questions")
   await expect(count(page)).not.toHaveText(before!)
-  await expect(page.getByRole("list", { name: "Waiting for your answer" }).locator(`[data-key="${COLOUR}"]`)).toHaveCount(0)
   // The part it is in stands open on the way back from it.
   await expect(button(page, "Later (1)")).toHaveAttribute("aria-expanded", "true")
   await expect(row(page, COLOUR)).toContainText("Remind me on 2099-05-04")
+  await expect(page.getByRole("list", { name: "Waiting for your answer" }).locator(`[data-key="${COLOUR}"]`)).toHaveCount(0)
   await row(page, COLOUR).getByRole("link").click()
   await button(page, "Take it back").click()
   await expect(page.getByTestId("reminder")).toHaveCount(0)
