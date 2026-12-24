@@ -1,6 +1,7 @@
 //! The count of writer places over a state folder that holds thousands of ended runs.
-use super::super::{list_runs, read_open_runs};
+use super::super::{list_runs, read_open_runs, unbuilt_writers};
 use crate::native_writer_policy::{decision, may_hold_place};
+use pg_worker_core::writer_start::Unbuilt;
 use serde_json::{json, Value};
 use std::{
     fs,
@@ -103,4 +104,33 @@ fn admission_counts_a_run_that_starts_again_while_it_reads() {
         count.join().unwrap()
     });
     assert_eq!(counted, json!([1, 8]));
+}
+
+#[test]
+fn a_drive_is_asked_room_for_the_writers_still_to_build_here_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path();
+    let mut gone = std::process::Command::new("true").spawn().unwrap();
+    let pid = gone.id();
+    gone.wait().unwrap();
+    let drives = json!({"status":"running","cwd":"/fixture/work",
+        "cargo_build":{"mount":"/fixture/build"}});
+    record(state, "run-open", drives);
+    record(
+        state,
+        "run-ended",
+        json!({"status":"completed","ended":2.0}),
+    );
+    let built = json!({"status":"running","first_check_ended":true});
+    record(state, "run-built", built);
+    let copy = json!({"status":"running","origin_receipt":true});
+    record(state, "run-copy", copy);
+    let abandoned = json!({"status":"running","supervisor_pid":pid});
+    record(state, "run-gone", abandoned);
+
+    let open = Unbuilt {
+        cwd: Some("/fixture/work".into()),
+        build: Some("/fixture/build".into()),
+    };
+    assert_eq!(unbuilt_writers(state, None).unwrap(), [open]);
 }

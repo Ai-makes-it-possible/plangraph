@@ -67,8 +67,9 @@ enum Listing {
     Open,
 }
 
-/// The paths of the records that have to be read in full for a place count. Every record is
-/// read for its status and end alone, several files at once, so that ended runs cost little.
+/// The paths of the records that have to be parsed in full for a place count. The bytes of
+/// every record are read, several files at once, and only its status and end are taken from
+/// them; an ended run costs its read and no parsed record.
 fn open_only(paths: Vec<std::path::PathBuf>) -> Vec<std::path::PathBuf> {
     let readers = std::thread::available_parallelism().map_or(1, usize::from);
     let share = paths.len().div_ceil(readers.min(8)).max(1);
@@ -116,10 +117,6 @@ pub(crate) fn checked_runs(state: &Path) -> Result<Vec<Value>, String> {
 /// progress; `own` counts it only when it started earlier, by time and then run id, so that of
 /// two starts at once the earlier one goes on.
 pub(crate) fn unbuilt_writers(state: &Path, own: Option<&Value>) -> Result<Vec<Unbuilt>, String> {
-    let runs = listed_runs(state, Listing::Checked, |path, raw| {
-        (!supervisors::abandoned(path, &raw)).then_some(raw)
-    })
-    .map_err(|record| format!("disk_low: run record {record} cannot be read"))?;
     let order = |run: &Value| {
         let started = run["started"].as_f64().unwrap_or(0.0);
         (
@@ -128,12 +125,14 @@ pub(crate) fn unbuilt_writers(state: &Path, own: Option<&Value>) -> Result<Vec<U
         )
     };
     let own = own.map(order);
-    let here = |run: &&Value| {
-        own.as_ref().is_none_or(|(_, id)| run["run_id"] != **id)
-            && run["origin_receipt"] != true
-            && run["overflow_remote"] != true
-    };
-    let counted = |run: &Value| {
+    let counted = |path: &Path, run: Value| {
+        let elsewhere = run["origin_receipt"] == true || run["overflow_remote"] == true;
+        if supervisors::abandoned(path, &run)
+            || own.as_ref().is_some_and(|(_, id)| run["run_id"] == **id)
+            || elsewhere
+        {
+            return None;
+        }
         let to_come = writer_start::build_to_come(
             run["role"].as_str().unwrap_or_default(),
             run["run_kind"].as_str().unwrap_or_default(),
@@ -145,7 +144,7 @@ pub(crate) fn unbuilt_writers(state: &Path, own: Option<&Value>) -> Result<Vec<U
         )?;
         let starting = to_come == Unbuilt::default();
         let later = own.as_ref().is_some_and(|own| {
-            let (started, id) = order(run);
+            let (started, id) = order(&run);
             started
                 .total_cmp(&own.0)
                 .then_with(|| id.cmp(&own.1))
@@ -153,7 +152,8 @@ pub(crate) fn unbuilt_writers(state: &Path, own: Option<&Value>) -> Result<Vec<U
         });
         (!(starting && later)).then_some(to_come)
     };
-    Ok(runs.iter().filter(here).filter_map(counted).collect())
+    kept_of_runs(state, Listing::Checked, counted)
+        .map_err(|record| format!("disk_low: run record {record} cannot be read"))
 }
 
 /// Require a recorded end and release of worktree and process ownership before restart.
@@ -176,12 +176,47 @@ pub(crate) fn idle_for_restart(state: &Path) -> bool {
     })
 }
 
-/// Project the records that `settle` keeps, preserving read failures for ownership callers.
+/// Project the records that `settle` keeps, newest first, preserving read failures for
+/// ownership callers.
 fn listed_runs(
     state: &Path,
     listing: Listing,
     settle: impl Fn(&Path, Value) -> Option<Value>,
 ) -> Result<Vec<Value>, String> {
+    let mut runs = kept_of_runs(state, listing, |path, raw| {
+        let mut record = settle(path, raw)?;
+        for (source, dest) in [("parent_session", "parent_session"), ("item", "item_key")] {
+            if (dest == "item_key" && record[dest].is_null())
+                || (dest != "item_key" && record.get(dest).is_none())
+            {
+                if let Some(value) = record["completion"].get(source).cloned() {
+                    if dest != "item_key" || value.as_str().is_some_and(valid_item) {
+                        record[dest] = value;
+                    }
+                }
+            }
+        }
+        if path.with_file_name("parent.delivered").exists() {
+            record["_completion_acknowledged"] = true.into();
+        }
+        Some(record)
+    })?;
+    runs.sort_by(|a, b| {
+        b["started"]
+            .as_f64()
+            .unwrap_or(0.0)
+            .total_cmp(&a["started"].as_f64().unwrap_or(0.0))
+    });
+    Ok(runs)
+}
+
+/// What `keep` makes of each record, in the order of the paths. A record is judged as soon as it
+/// is read and dropped there, unless `keep` hands it back.
+fn kept_of_runs<T>(
+    state: &Path,
+    listing: Listing,
+    keep: impl Fn(&Path, Value) -> Option<T>,
+) -> Result<Vec<T>, String> {
     use pg_spawnd::record_file::{read_json, ReadError};
     let strict = listing == Listing::Checked;
     let mut paths: Vec<_> = if strict {
@@ -196,7 +231,7 @@ fn listed_runs(
     if listing == Listing::Open {
         paths = open_only(paths);
     }
-    let mut runs = Vec::new();
+    let mut kept = Vec::new();
     for path in paths {
         let directory = path.parent().expect("path names a run record");
         let id = directory
@@ -215,32 +250,9 @@ fn listed_runs(
             _ if !strict => continue,
             _ => return Err(id.into_owned()),
         };
-        let Some(mut record) = settle(&path, raw) else {
-            continue;
-        };
-        for (source, dest) in [("parent_session", "parent_session"), ("item", "item_key")] {
-            if (dest == "item_key" && record[dest].is_null())
-                || (dest != "item_key" && record.get(dest).is_none())
-            {
-                if let Some(value) = record["completion"].get(source).cloned() {
-                    if dest != "item_key" || value.as_str().is_some_and(valid_item) {
-                        record[dest] = value;
-                    }
-                }
-            }
-        }
-        if directory.join("parent.delivered").exists() {
-            record["_completion_acknowledged"] = true.into();
-        }
-        runs.push(record);
+        kept.extend(keep(&path, raw));
     }
-    runs.sort_by(|a, b| {
-        b["started"]
-            .as_f64()
-            .unwrap_or(0.0)
-            .total_cmp(&a["started"].as_f64().unwrap_or(0.0))
-    });
-    Ok(runs)
+    Ok(kept)
 }
 
 #[cfg(all(test, target_os = "linux"))]
