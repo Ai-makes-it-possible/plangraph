@@ -142,14 +142,28 @@ fn a_failed_helper_or_a_skipped_selected_shard_keeps_the_gate_red() {
 #[test]
 fn a_saved_build_cache_starts_from_no_older_one() {
     let workflow = workflow();
+    let action = super::load(".github/actions/fleet-helper/action.yml");
+    let helper = action["runs"]["steps"].as_array().unwrap();
     let mut saving = Vec::new();
     for (id, job) in jobs(&workflow) {
         let steps = super::steps(job);
         let saves = steps
             .iter()
             .any(|step| step["uses"] == "./.github/actions/cache-save");
-        let restores = steps.iter().filter(|step| step["id"] == "rust-cache");
-        for restore in restores.filter(|_| saves) {
+        if !saves {
+            continue;
+        }
+        let taken = steps
+            .iter()
+            .any(|step| step["uses"] == "./.github/actions/fleet-helper");
+        let shared = helper.iter().filter(|_| taken);
+        let restores = steps
+            .iter()
+            .copied()
+            .chain(shared)
+            .filter(|step| step["uses"] == "actions/cache/restore@v4")
+            .filter(|step| step["with"]["path"].as_str().unwrap().contains("rust/"));
+        for restore in restores {
             let older = restore["with"]["restore-keys"].as_str().unwrap();
             assert!(
                 older.starts_with("${{ github.event_name != 'push' && format('")
@@ -159,7 +173,14 @@ fn a_saved_build_cache_starts_from_no_older_one() {
             saving.push(id.as_str());
         }
     }
-    for id in ["rust", "rust-lint", "rust-cross", "rust-worker"] {
+    for id in [
+        "pytest",
+        "pytest-postgres",
+        "rust",
+        "rust-lint",
+        "rust-cross",
+        "rust-worker",
+    ] {
         assert!(saving.contains(&id), "{id} saves no build cache");
     }
 }

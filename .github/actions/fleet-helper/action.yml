@@ -64,7 +64,8 @@ runs:
           ~/.cargo/git
           rust/target
         key: rust-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
-        restore-keys: rust-${{ runner.os }}-
+        # The jobs that restore here on a push to main save the directory: no older cache then (docs/ci-base-policy.md).
+        restore-keys: ${{ github.event_name != 'push' && format('rust-{0}-', runner.os) || '' }}
     - name: Build fleet projection helper
       if: steps.take.outputs.ready != 'true'
       uses: ./.github/actions/bounded-step
