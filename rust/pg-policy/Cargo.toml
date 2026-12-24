@@ -9,6 +9,7 @@ pg-worker-core = { path = "../worker-core" }
 regex = "1"
 serde_json = "1"
 syn = { version = "2", features = ["full", "visit"] }
+toml = "0.8"
 proc-macro2 = { version = "1", features = ["span-locations"] }
 tree-sitter = "0.26"
 tree-sitter-python = "0.25"

@@ -66,6 +66,9 @@ mod native_writer_scope;
 mod native_writer_tool;
 mod native_writer_tools;
 mod openhands_profiles;
+mod overlay;
+mod overlay_diagnostics;
+mod overlay_rewrite;
 mod place;
 mod placement;
 mod placement_admission;
@@ -74,6 +77,8 @@ mod pre_review;
 mod prompt;
 mod prompt_git;
 mod prompt_prefix;
+mod provider_state;
+mod provider_state_config;
 use pg_spawnd::{pyjson, role_header};
 mod reconcile;
 #[allow(dead_code)]

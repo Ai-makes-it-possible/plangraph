@@ -14,7 +14,7 @@ pub(super) const TOKEN_FILE_ENV: &str = "PLANGRAPH_GATEWAY_LOG_TOKEN_FILE";
 const MAX_BODY: usize = 4 * 1024 * 1024;
 
 /// Find the gateway from the operator's environment or the managed host setting.
-pub(super) fn configured_endpoint() -> Option<String> {
+pub(crate) fn configured_endpoint() -> Option<String> {
     for name in ["OMNIROUTE_BASE_URL", "PLANGRAPH_GATEWAY_URL"] {
         if let Ok(value) = std::env::var(name) {
             if !value.trim().is_empty() {
@@ -65,12 +65,7 @@ fn credential_path(explicit: Option<&Path>, home: Option<&Path>, root: &Path) ->
 /// Open an owner-only credential file from the same config root as the endpoint.
 #[cfg(unix)]
 fn credential_file() -> Option<File> {
-    let path = credential_path(
-        std::env::var_os(TOKEN_FILE_ENV).as_deref().map(Path::new),
-        std::env::var_os("HOME").as_deref().map(Path::new),
-        &crate::prompt::config_root(),
-    )?;
-    private_file(&path)
+    private_file(&default_credential_path()?)
 }
 
 /// Hand curl a descriptor only for a regular, owner-only management credential.
@@ -83,6 +78,37 @@ fn private_file(path: &Path) -> Option<File> {
         && metadata.mode() & 0o777 == 0o600
         && (1..=8192).contains(&metadata.len()))
     .then_some(file)
+}
+
+/// The management key file of this host when nothing else names one.
+#[cfg(unix)]
+pub(crate) fn default_credential_path() -> Option<PathBuf> {
+    credential_path(
+        std::env::var_os(TOKEN_FILE_ENV).as_deref().map(Path::new),
+        std::env::var_os("HOME").as_deref().map(Path::new),
+        &crate::prompt::config_root(),
+    )
+}
+
+/// The key of an owner-only credential file, for a reader inside this process.
+#[cfg(unix)]
+pub(crate) fn management_key(path: &Path) -> Option<String> {
+    let mut key = String::new();
+    private_file(path)?.read_to_string(&mut key).ok()?;
+    let key = key.trim();
+    (!key.is_empty()).then(|| key.to_owned())
+}
+
+/// Without Unix mode bits no file can be shown to be private.
+#[cfg(not(unix))]
+pub(crate) fn default_credential_path() -> Option<PathBuf> {
+    None
+}
+
+/// Without Unix mode bits no file can be shown to be private.
+#[cfg(not(unix))]
+pub(crate) fn management_key(_: &Path) -> Option<String> {
+    None
 }
 
 /// Windows uses the environment credential because Unix file mode bits are unavailable.

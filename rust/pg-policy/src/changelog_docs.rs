@@ -1,4 +1,5 @@
-//! Arguments and display for the D-653 range gate.
+//! Arguments and display for the D-653 range gate and the capability registry of its head.
+use pg_policy::capability_registry;
 use pg_worker_core::{changelog_docs, writer_docs_map};
 use std::{env, path::PathBuf};
 
@@ -61,8 +62,10 @@ fn run_inner(args: &[String]) -> Result<i32, String> {
             .filter(|value| !value.is_empty())
     });
     let root = cwd.unwrap_or_else(|| PathBuf::from("."));
-    let report = match changelog_docs::check(&root, &base, &head, today.as_deref()) {
-        Ok(report) => report,
+    let checked = changelog_docs::check(&root, &base, &head, today.as_deref())
+        .and_then(|report| Ok((report, capability_registry::check(&root, &head)?)));
+    let (report, registry) = match checked {
+        Ok(checked) => checked,
         Err(error) if error.starts_with("the cwd is not in a git checkout") => {
             eprintln!("check-changelog-docs: {error}");
             return Ok(1);
@@ -76,7 +79,11 @@ fn run_inner(args: &[String]) -> Result<i32, String> {
     for note in &report.notes {
         println!("{note}");
     }
-    let problems = report.problems.iter().chain(&report.docs_errors);
+    let problems = report
+        .problems
+        .iter()
+        .chain(&report.docs_errors)
+        .chain(&registry);
     let (prefix, warnings, errors) = if warn {
         (
             "warning",
@@ -95,7 +102,8 @@ fn run_inner(args: &[String]) -> Result<i32, String> {
     if let Some(count) = report.unmapped_sources {
         println!("docs-map coverage: {count} existing unmapped source path(s)");
     }
-    let fail = !warn && (!report.problems.is_empty() || errors > 0);
+    let blocked = !report.problems.is_empty() || !registry.is_empty();
+    let fail = !warn && (blocked || errors > 0);
     let verdict = if fail { "FAIL" } else { "ok" };
     println!(
         "check-changelog-docs: {verdict} - {} path(s), changelog {}, docs-map {warnings} warning(s)/{errors} error(s)",
