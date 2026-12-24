@@ -1,0 +1,1 @@
+- Feeder cards request the catalog's GPT writer at medium effort for clear work or high effort for a high review tier or open spec points. The highest effort in a batch governs the launch. At the configured quota floor the feeder refuses the start and records `provider_quota`.
