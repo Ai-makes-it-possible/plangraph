@@ -702,6 +702,9 @@ disposition. The listed refusal retains `deploy_pending`.
 The hold explains why the deployment is missing. The scheduled
 pass closes the item anyway and records the duty, and `reconcile-merged` lists the
 row under `deployment_pending`, not among its refusals.
+A hold that a decision row records in its
+`Deploy-Hold:` field has [its own form](keeper-deploy-gate.md#decision-holds) and leaves this
+scan unchanged.
 
 Run `plangraph merge-close --keeper-scope --full` to rebuild the historical
 index, apply eligible items, and repair rewritten cursors. The full

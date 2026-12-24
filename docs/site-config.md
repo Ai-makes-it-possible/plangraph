@@ -198,6 +198,8 @@ role holds with lease state (`EXPIRED`), `LAPSED` claims the card lists that the
 does not, the project's ready list, open operator tasks for `routing`, and per tree the
 branch, ahead/behind `--base`, dirty count and commits since `--since`. `--job` adds the
 watcher outcomes of `plangraph resume-digest JOB`.
+The `== Deployment` section prints one line, `deploy-not-live N` with the count per host,
+or `deploy-not-live unknown` when the fleet's deploy record cannot be read.
 It also shows the messages sent to the predecessor that the successor must see. They are found
 through the fleet launch records (`ROUTING_STATE_DIR`), not through the site configuration
 ([session lifecycle](SESSION-LIFECYCLE.md#messages-the-successor-must-see)).

@@ -8,6 +8,8 @@ reader, and bounded subprocesses. The Cargo fixture signals readiness after
 naming its process leader and opening its build output. The fixture reader uses
 observations from that child. Each CLI fixture supplies its own configuration,
 state and user bus settings.
+A fixture that needs a cleanup below the floor holds its device in the pressure
+ledger, because `--cleanup-free-bytes` counts up to half of the filesystem only.
 
 `host-sync --check-protoc` compiles a probe that imports
 `google/protobuf/field_mask.proto` and prints its include status. It uses

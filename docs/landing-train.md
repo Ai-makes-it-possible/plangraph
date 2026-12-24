@@ -774,6 +774,43 @@ For an inspection of the existing cache, omit `--refresh` or pass
 `--refresh no`. Supply `--hosts FILE` and `--deploy-ledgers DIR` to read a
 specific registry and ledger directory.
 
+## Queue a reviewed pull request
+
+`plangraph land-train queue-admit --repo DIR --pr N --head SHA --base SHA`
+previews whether a reviewed pull request may enter the merge queue. `--head` is
+the reviewed head and `--base` the tip of `main`; both are full commit ids, and
+`DIR` must hold the base commit. The command refuses a pull request that is not
+open and ready, is at another head, or does not target `main` at that tip. It
+then asks every expected host and runs the same deployment guard for the base.
+A host that does not answer, or reports another release, is named with its
+cause. It needs the GitHub CLI `gh` with access to the repository.
+
+Without `--apply` it changes nothing on GitHub and writes nothing on any host: each
+host is asked with `plangraph deploy-status --json --no-record`, so a host whose release
+does not know that option is refused. With `--apply` it reads the pull request again after
+the hosts have answered, queues exactly that head and reports the queue position. GitHub
+binds the request to the head only: the base is checked again just before it, and the queue
+then builds on whatever `main` holds. A pull request that is already queued at that head is
+reported as such. If the enqueue request fails, run the command again to read what GitHub
+holds.
+
+This command is the attended session's only way into the queue, and nothing calls it by
+itself. `--hosts` and `--deploy-ledgers` select another registry and ledger cache.
+
+An entry that is overdue for a known reason needs a dated exception in
+`deploy/exceptions.toml` of the base commit, for one entry on one host:
+
+```toml
+[[exception]]
+host = "<host id>"
+entry = "unit:<name>"   # or "binary:<package>/<bin>"
+until = "YYYY-MM-DD"
+decision = "D-<number>"
+reason = "why it may wait"
+```
+
+It applies through the end (UTC) of the `until` day.
+
 For the retired intake path, see [alpha intake](landing-train/ALPHA-GATHERS-EVERY-WRITER-HEAD-BY-CODE.md) for automatic writer integration.
 For the retired candidate path, see [accepted-only beta candidates](landing-train/TRAIN-LEAVES-A-STUCK-BATCH-BEHIND.md) for writer range replay and the adaptive cap.
 Parallel admission applies the same cap to READY stack prefixes. Red recovery parks the exact failing part head with its receipt, named CI failures and original writer run when that owner is known. The driver retires a red train observation after publishing its replacement candidates.
