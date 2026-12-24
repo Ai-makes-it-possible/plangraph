@@ -24,6 +24,7 @@ pub(super) mod feeder_shadow;
 #[cfg(test)]
 mod feeder_tests;
 pub(super) mod friction;
+mod item_review;
 mod keeper;
 #[cfg(test)]
 mod keeper_tests;
@@ -88,6 +89,7 @@ pub(super) const CHECK_IDS: &[&str] = &[
     alpha::ID,
     retirement::ID,
     run_priority::ID,
+    item_review::ID,
 ];
 #[cfg(test)]
 pub(super) const META_IDS: &[&str] = &["oversight.blind"];
@@ -139,6 +141,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         alpha::ID => alpha::evaluate(ctx),
         retirement::ID => retirement::evaluate(ctx),
         run_priority::ID => run_priority::evaluate(ctx),
+        item_review::ID => item_review::evaluate(ctx),
         feeder_shadow::ID => feeder_shadow::evaluate(ctx),
         feeder_notice::ID => feeder_notice::evaluate(ctx),
         "feeder.error" | "feeder.refusal" | "feeder.stuck" | "feeder.silent" | "hold.unowned" => {

@@ -72,8 +72,9 @@ idempotent. Imports refuse ambiguous or cyclic alias graphs.
 `plangraph keeper commit-map ancestor --project NAME --repo DIR --ancestor SHA --descendant SHA`
 resolves both full object names through the imported maps before comparing
 them in Git. Its JSON result records the resolved names and whether the
-ancestor is reachable. Keep production history intact until the Keeper server's
-evidence and closure verifiers also resolve those aliases.
+ancestor is reachable. The Keeper service also reads the map for a refused `commit+ci` evidence
+row, see [commit ids after a history rewrite](keeper/merged-close.md#commit-ids-after-a-history-rewrite).
+The other readers listed there do not: keep production history intact until you have checked them.
 
 Committed snapshot readers use an independent PostgreSQL read-only transaction
 at repeatable-read isolation. Oversight checks inspect the PostgreSQL catalog for
@@ -443,7 +444,7 @@ up to 200 characters of its scrubbed message.
 
 Keeper rejects malformed or redacted item IDs at define time. Merge close lists a malformed legacy key with `evidence_unverified: malformed_key` and continues scanning other items. Unexpected scan failures report the exception type, source filename and line in the reply and keeper journal.
 
-When Keeper has `PG_LANDING_HOSTS`, each merge index generation queries each registered Plangraph checkout once with the fleet reader used by `plangraph host-sync --release-receipts REGISTRY`. A receipt proves the installed build revision and binary digests. Keeper logs an unavailable receipt by host and holds items requiring that host. `Deploy-Hosts:` selects exact registered host names. An item without a recognized host name requires every host in the roster. Each required release revision must include all the item's landings in the default-branch index.
+When Keeper has `PG_LANDING_HOSTS`, each merge index generation queries each registered Plangraph checkout once with the fleet reader used by `plangraph host-sync --release-receipts REGISTRY`. A receipt proves the installed build revision and binary digests. Keeper logs an unavailable receipt by host and holds items requiring that host. `Deploy-Hosts:` selects exact registered host names. An item without a recognized host name requires every host in the roster. Each required release revision must include all the item's landings in the default-branch index. The receipt also reports unit health; [the deploy gate](keeper-deploy-gate.md) proves each `host:unit` pair per host with it and asks no pair of a host whose roles do not hold the unit. An item with all its pairs proven gets no further refusal from the receipt gate.
 
 The fleet queries its hosts concurrently within 12 seconds after repository warming in Keeper. For the local host it resolves the installed `plangraph` from the registered PATH and then the release bin directory. It uses the process PATH when the registry supplies none. On Linux, `process_reader_artifact_current` confirms that the privileged reader matches the receipted artifact, ownership, mode and capability. Explicit `host-sync --check-release` also probes the versioned disk-hygiene inventory and reports `process_reader_current`.
 

@@ -409,6 +409,8 @@ hygiene preview and authorize deletion through the host configuration before
 expecting the timer to reclaim files.
 The controller's `host-sync --release-receipts` verifies artifacts concurrently
 within the fleet deadline using each host's installed Plangraph client.
+The same read reports each manifest unit's `unit_health` for
+[Keeper's deploy gate](../../docs/keeper-deploy-gate.md#proof).
 
 A release that changes the push gate goes binary first: stage the approved
 head in a disposable checkout, run `host-sync --install-release` and then

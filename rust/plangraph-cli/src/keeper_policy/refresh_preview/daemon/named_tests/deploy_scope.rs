@@ -1,14 +1,42 @@
 //! Check the native train scan against the frozen deployment gate.
-use super::{interpreter_for, json, namespace, Value};
+use super::{json, namespace, Value};
 use crate::keeper_policy::deploy_snapshot::Request;
+use crate::keeper_policy::refresh_preview::daemon::test_support::interpreter_with;
 use std::fs;
+
+/// Hosts that all hold the manifest unit's role; the first stands for this computer.
+fn roster_of(ids: &[&str]) -> String {
+    let hosts: Vec<Value> = ids
+        .iter()
+        .map(|id| {
+            json!({
+                "id":id, "aliases":[], "transport":"local", "os":"linux",
+                "state_dir":"/fixture/state", "env":{"PG_HOST_ROLES":"keeper"},
+                "caps":{"max_runs":1,"max_writers":1,"max_seats":1,"max_sessions":1,"mem_floor_mb":1},
+                "warmup":{"warmup_s":1,"ramp_mb":{}}, "session_mb":1, "roles":["orchestrate"],
+                "repos":{}
+            })
+        })
+        .collect();
+    json!({"version":1,"self":ids[0],"hosts":hosts}).to_string()
+}
 
 /// Attach hosts to a side service and keep both scopes for a binary added and edited in one train.
 #[test]
 fn manifest_train_scope_clears_the_real_deploy_gate() {
-    let Some(py) = interpreter_for(
+    let Some(py) = interpreter_with(
         module_path!(),
         "manifest_train_scope_clears_the_real_deploy_gate",
+        |child| {
+            let policy = crate::test_python::cargo_binary("plangraph")
+                .expect("build the checkout's plangraph binary for the deploy gate");
+            child.env("PG_KEEPER_POLICY_BIN", std::path::absolute(policy).unwrap());
+            let roster = tempfile::tempdir().unwrap();
+            let file = roster.path().join("hosts.json");
+            fs::write(&file, roster_of(&["own", "fixture-node", "fixture-next"])).unwrap();
+            child.env("PG_LANDING_HOSTS", file);
+            roster
+        },
     ) else {
         return;
     };
@@ -111,6 +139,22 @@ first_run = "start fixture"
             &py.select_page(&py.dict().unwrap()).unwrap(),
         )
         .unwrap();
+    // The gate asks the repository for the manifest and programs at the pinned head.
+    let mock = py.module("unittest.mock").unwrap().attr("Mock").unwrap();
+    let path = py.text(repo.to_str().unwrap()).unwrap();
+    let repo_path = mock.call(&[], &[("return_value", &path)]).unwrap();
+    let adapter = namespace(&py);
+    adapter.set("repo_path", &repo_path).unwrap();
+    let project = py.text("demo").unwrap();
+    let none = py.module("builtins").unwrap().attr("None").unwrap();
+    for (name, value) in [
+        ("_adapter", &adapter),
+        ("_merge_project", &project),
+        ("_landing_floor", &none),
+    ] {
+        let method = mock.call(&[], &[("return_value", value)]).unwrap();
+        store.set(name, &method).unwrap();
+    }
     let gate = py
         .module("plangraph.keeper.store_close")
         .unwrap()
@@ -128,7 +172,8 @@ first_run = "start fixture"
         gate.call(
             &[
                 &store,
-                &py.json(&json!({"key":"demo:CHANGE"})).unwrap(),
+                &py.json(&json!({"key":"demo:CHANGE","project":"demo","epoch":1}))
+                    .unwrap(),
                 &py.json(&proof[1]).unwrap(),
                 &py.json(&proof[0]).unwrap(),
             ],
@@ -147,7 +192,7 @@ first_run = "start fixture"
         ])
     );
     let evidence = |host, unit| {
-        json!({"kind":"deploy","verified":true,
+        json!({"kind":"deploy","verified":true,"epoch":1,
             "ref":{"host":host,"unit":unit,"is_active":"active"}})
     };
     assert_eq!(

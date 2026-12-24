@@ -126,6 +126,8 @@ Postgres schema, the GO carries `MIGRATION <version>` and the matching
 `plangraph keeper-restart` command. The native deployment migration uses
 `keeper-restart --deployment-state --apply`. The schema reader checks the
 pinned legacy registry and the native migration source.
+In the scope key of a part an added `src/bin` file keeps its path, so two packages with a file of one name keep
+their own hosts; `src/main.rs` counts as `bin:<folder>`.
 
 Joined regression, replay and entry selector commands run at [build priority](operations/run-priority.md).
 

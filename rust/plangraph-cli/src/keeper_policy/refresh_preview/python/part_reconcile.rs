@@ -19,7 +19,7 @@ use std::{
 static RECONCILE: MethodDef = method(c"part_review_reconcile", reconcile);
 static PROJECT: MethodDef = method(c"part_review_receipts", projection::read);
 static CONTEXT: MethodDef = method(c"part_review_context", context);
-static AUDITED: MethodDef = method(c"audited_part_review", audited);
+pub(super) static AUDITED: MethodDef = method(c"audited_part_review", audited);
 static APPLY_AUDIT: MethodDef = method(c"apply_audited_part_review", apply_audit);
 static REQUEST_WRITE: MethodDef = method(c"part_review_request_write", request_write);
 

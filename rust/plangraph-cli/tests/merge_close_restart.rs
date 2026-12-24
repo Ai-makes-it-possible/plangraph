@@ -13,14 +13,14 @@ fn timers_retry_when_keeper_restarts_during_refresh() {
         root.path().join("curl"),
         r#"#!/bin/sh
 case "$*" in
-  *'"refresh":"start"'*) printf '{"scan":"running"}\n200' ;;
+  *'"refresh":"start"'*) printf '{"scan":"running","generation":3}\n200' ;;
   *'"refresh":"status"'*)
     if [ -f "$RESUMED" ]; then
       printf '{"scan":"ready"}\n200'
     else
       printf '{"scan":"idle"}\n200'
     fi ;;
-  *'"refresh":"resume"'*) : > "$RESUMED"; printf '{"scan":"running"}\n200' ;;
+  *'"refresh":"resume"'*) : > "$RESUMED"; printf '{"scan":"running","generation":1}\n200' ;;
   *'"refresh":"projects"'*) printf '{"projects":[]}\n200' ;;
   *'"watch":true'*) printf '{"merged_not_done":0,"alert":false,"would_close":[],"listed":[]}\n200' ;;
   *) exit 22 ;;

@@ -69,9 +69,10 @@ fn binary_entry_point(path: &str) -> Option<String> {
 }
 
 /// Key all train parts that touch an artifact by the same deployment target.
+/// A `src/bin` file keeps its path: two packages may each build from that file name.
 pub(crate) fn deploy_scope_key(path: &str) -> std::borrow::Cow<'_, str> {
     family_of("M", path)
-        .or_else(|| binary_entry_point(path))
+        .or_else(|| binary_entry_point(path).filter(|_| path.ends_with("/src/main.rs")))
         .map_or(std::borrow::Cow::Borrowed(path), std::borrow::Cow::Owned)
 }
 

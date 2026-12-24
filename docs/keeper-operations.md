@@ -22,7 +22,8 @@ The owner's saves from the web page are keeper messages of the principal `owner-
 Keeper resolves `Deploy-Hosts:` against the host-sync roster. If the line
 contains no registered host, every registered host must be covered. A registered
 host with an unreadable or missing receipt still belongs to the roster and
-blocks closure if the item requires it.
+blocks closure if the item requires it. [The deploy gate](keeper-deploy-gate.md)
+says which units each host owes and what proves them.
 
 Receipts come from `plangraph host-sync run`. A `--dry-run` preview and the
 handoff child that a rollout starts write no line to the site command log; the
@@ -36,6 +37,13 @@ code commit, and only with a D-row naming the key in `Closes:`; md-sync then clo
 audited: the hash-chained `item_defined` event records `"while": "<state>"` and the new tier
 (the keeper `events` table; the activity page shows recent events), so a retier during review is visible. `withdraw_review` stays the path for items
 that are decision-closable by their own definition.
+
+## Reviewed head of an item in review
+
+The commit that an item in review waits on is the newest `commit` or `commit+ci` evidence row of its current epoch that
+holds a full commit ID (40 or 64 hex digits), read as Keeper verifies it: `ref.sha` before `ref.commit` for `commit`,
+`ref.commit` for `commit+ci`. The `item.review` check and the `review_return` verb read it the same way. Without such a
+row the check also takes the `Closes <key>@<sha>` of the note ([items in review](host-tools.md#items-in-review)).
 
 ## Next item for a heartbeat (PG-READY-OWNER, D-953)
 
@@ -338,9 +346,11 @@ The `deploy_snapshot_ms` counter measures repository deployment history and
 diff work. The `merge_refresh_release_snapshot` record reports the duration
 of the fleet receipt read and coverage indexing, including unavailable hosts.
 When one train part adds a binary entry point and another edits it, the
-snapshot combines their `Deploy:` hosts under the same binary target.
-The compatibility close path sends each part's changed paths and declared
-hosts to `plangraph keeper-policy deploy-part-hosts` and uses the same scope.
+snapshot combines their `Deploy:` hosts under one key: `bin:<folder>` for
+`src/main.rs` and the file's path for a `src/bin` file, so packages that share a
+file name keep their own hosts. The compatibility close path sends each part's
+changed paths and declared hosts to `plangraph keeper-policy deploy-part-hosts`
+and uses the same scope.
 
 Keeper parses GO rows with the installed Rust `plangraph` binary at
 `~/.local/bin/plangraph`. Service deployments can set `PG_KEEPER_POLICY_BIN`
@@ -499,6 +509,10 @@ The deploy smoke requires `keeper: native merge refresh installed` in the journa
 for the restarted invocation. Verify that record before comparing scan counts.
 
 `pg-merge-close.service` calls `plangraph merge-close --keeper-scope` with the Keeper system credential.
+Its apply waits out a refresh of the merge index, see
+[scheduled close during a refresh](keeper/merged-close.md#scheduled-close-during-a-refresh).
+After a history rewrite, see
+[commit ids after a history rewrite](keeper/merged-close.md#commit-ids-after-a-history-rewrite).
 It warms the range, selects candidates and prepares their Git evidence on a
 committed reader. The existing Store transaction borrows the writer connection
 for current-item, pinned-ref and review checks and writes. It reuses the merge
@@ -558,13 +572,14 @@ key as ineligible. Named passes leave the scheduler's cursor and watcher state
 alone. Keeper records the request, mode, decision, elapsed time and outcome
 in a `merge_close_named` journal entry.
 
-The deployment scan reports `owner_hold` for missing feeder units on the local
-host while `feeder.off` is present. It uses the deploy role map for missing
-host and unit pairs, so a keeper-only host has no snapshot-pull requirement.
+The deployment scan reports `owner_hold` for missing feeder units that a
+receipt reads as inactive on the local host while `feeder.off` is present. A
+pair without that reading stays deployment pending. The pairs it lists are the ones
+[the deploy gate](keeper-deploy-gate.md) still misses.
 When a row contains additional missing evidence, the row stays deployment
 pending without a row-level reason, and the feeder pairs carry their own hold
 disposition. The listed refusal retains `deploy_pending`.
-The hold and role exclusions explain the refusal in the report. Closing an
+The hold explains the refusal in the report. Closing an
 item still requires Keeper's deployment evidence.
 
 Run `plangraph merge-close --keeper-scope --full` to rebuild the historical

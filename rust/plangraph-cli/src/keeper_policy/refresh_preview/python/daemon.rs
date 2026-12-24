@@ -61,6 +61,8 @@ impl Python {
         });
         reply["generation"] = json!(generation);
         reply["budget_seconds"] = json!(seconds);
+        reply["phase"] = json!("refresh");
+        reply["apply_started"] = json!(false);
         Ok(reply)
     }
 
@@ -100,6 +102,7 @@ unsafe extern "C" fn ready(settings: Raw, args: Raw) -> Raw {
         let builtins = py.module("builtins")?;
         let none = builtins.attr("None")?;
         let config = builtins.method("getattr", &[&server, &py.text("config")?, &none])?;
+        py.bind_commit_aliases(&config)?;
         let raw = builtins.method("getattr", &[&config, &py.text("_data")?, &py.dict()?])?;
         py.bind_plain_merge_projects(&store, &raw.decode_json()?)?;
         super::super::release::install_gate(py, &store)?;
@@ -115,6 +118,7 @@ unsafe extern "C" fn ready(settings: Raw, args: Raw) -> Raw {
         super::reconcile::install(py, &server)?;
         super::feeder_backoff::install(py)?;
         super::part_reconcile::install(py, &server, &raw)?;
+        super::review_return::install(py)?;
         super::request_rss::install(py)?;
         super::decision_reads::install(py)?;
         let settings: Value = settings.decode_json()?;
@@ -147,9 +151,12 @@ unsafe extern "C" fn control(data: Raw, args: Raw) -> Raw {
             )
             .map(Some);
         }
-        let reply = data
-            .tuple_at(2)?
-            .call_preserving_error(&[&action], || Ok(()))?;
+        let reply = match verb.as_str() {
+            Some("start" | "resume" | "status") => with_generation(py, &data, &action)?,
+            _ => data
+                .tuple_at(2)?
+                .call_preserving_error(&[&action], || Ok(()))?,
+        };
         if let Some(reply) = &reply {
             if reply.decode_json::<Value>()?["scan"] == "failed" {
                 let refresh = data.tuple_at(0)?.attr("merge_refresh")?;
@@ -160,6 +167,28 @@ unsafe extern "C" fn control(data: Raw, args: Raw) -> Raw {
         }
         Ok(reply)
     })
+}
+
+/// Run a control verb and name its generation, both under the refresh lock that guards the state.
+fn with_generation<'py>(
+    py: &'py Python,
+    data: &Object<'py>,
+    action: &Object<'py>,
+) -> Result<Option<Object<'py>>> {
+    let refresh = data.tuple_at(0)?.attr("merge_refresh")?;
+    let lock = refresh.attr("_lock")?;
+    // Everything that can fail is read first: no early return may keep the lock.
+    let control = refresh.attr("_control")?;
+    let arguments = py.arguments(&[action])?;
+    lock.method("acquire", &[])?;
+    let release = || lock.method("release", &[]).map(drop);
+    let Some(reply) = control.forward_preserving_error(&arguments, || Ok(()))? else {
+        return py.preserve_error(release);
+    };
+    let generation = refresh.attr("_generation");
+    release()?;
+    reply.method("__setitem__", &[&py.text("generation")?, &generation?])?;
+    Ok(Some(reply))
 }
 
 /// Return None to the Python builder so its failed scan publishes no index.
