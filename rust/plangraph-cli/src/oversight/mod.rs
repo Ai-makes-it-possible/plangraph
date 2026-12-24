@@ -93,7 +93,8 @@ fn command(
             let end = Instant::now() + send::RUN_LIMIT;
             let runtime = Arc::new(runtime);
             let report = run_checks(clock, Arc::clone(&runtime), &store, forced, CHECK_TIMEOUT)?;
-            // The forced `host.load` only reads, so it neither drains the spool nor writes a receipt.
+            // The forced `host.load` is a diagnostic: it sends nothing, drains no spool and writes no
+            // receipt.
             if forced != Some(checks::HOST_LOAD_ID) {
                 let spool = send::spool_dir(|name| env.get(name).map(String::as_str), home);
                 if let Some(failed) = send::delivery(&store, home, &spool, &report.urgent, end)? {

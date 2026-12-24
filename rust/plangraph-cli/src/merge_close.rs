@@ -360,6 +360,25 @@ impl DeadlineKeeper<'_> {
     }
 }
 
+/// The proposal run inside its pass budget. It applies nothing, so a request that the budget cuts
+/// off is a timeout of the Keeper like any other, not an expired index.
+struct ProposalKeeper<'a>(DeadlineKeeper<'a>);
+
+impl Transport for ProposalKeeper<'_> {
+    fn call(&self, verb: &str, body: Option<Value>) -> Result<Value, String> {
+        self.0.call(verb, body).map_err(cut_off_is_a_timeout)
+    }
+}
+
+/// The local expiry is the bare word; the Keeper's own refusal carries its HTTP diagnostic.
+fn cut_off_is_a_timeout(error: String) -> String {
+    if error == MERGE_INDEX_EXPIRED {
+        KEEPER_TIMEOUT.into()
+    } else {
+        error
+    }
+}
+
 fn run_scheduled(
     env: &Env,
     apply: bool,
@@ -725,9 +744,11 @@ pub fn reconcile(env: &Env, args: &[String]) -> i32 {
     }
     let deadline = Instant::now() + PASS_BUDGET;
     let left = || deadline.saturating_duration_since(Instant::now());
-    let bounded = |max_time_secs| DeadlineKeeper {
-        keeper: SlowKeeper { env, max_time_secs },
-        deadline,
+    let bounded = |max_time_secs| {
+        ProposalKeeper(DeadlineKeeper {
+            keeper: SlowKeeper { env, max_time_secs },
+            deadline,
+        })
     };
     let keeper = bounded(MAX_TIME_SECS);
     let control = bounded(10);
@@ -789,6 +810,24 @@ mod tests {
             });
             assert_eq!(reply, Ok(json!({"merged_not_done": 0})));
         }
+    }
+
+    /// The proposal run counts a request that its budget cut off as a skip, so it stays a timeout;
+    /// an expiry that the Keeper reports stays what it is.
+    #[test]
+    fn a_proposal_cut_off_by_the_budget_is_a_timeout() {
+        let env = Env::new();
+        let keeper = ProposalKeeper(DeadlineKeeper {
+            keeper: SlowKeeper {
+                env: &env,
+                max_time_secs: MAX_TIME_SECS,
+            },
+            deadline: Instant::now(),
+        });
+        let reply = keeper.call("close_merged_auto", None);
+        assert_eq!(reply, Err(KEEPER_TIMEOUT.into()));
+        let refused = format!("{MERGE_INDEX_EXPIRED} http=409");
+        assert_eq!(cut_off_is_a_timeout(refused.clone()), refused);
     }
 
     #[test]

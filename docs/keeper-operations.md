@@ -561,7 +561,7 @@ takes the lock briefly to record the alert observation.
 says that a refresh or another close pass is running: `scan: "running"`, the
 scoped reason `merge close pass already running` or HTTP 409
 `merge_index_running`. The pass is retried once after 30 seconds
-(`PG_MERGE_CLOSE_BUSY_WAIT_SECS`), then exits 0 with a `skip:` line and counts in
+(`PG_MERGE_CLOSE_BUSY_WAIT_SECS`) if its 400 s budget has room, then exits 0 with a `skip:` line and counts in
 `skipped-passes` in the unit's state directory. The third skip in a row exits 1;
 a completed pass starts the count over. A timed-out proposal request of
 `reconcile-merged` is skipped the same way, because it applies nothing. A timed-out scoped close
