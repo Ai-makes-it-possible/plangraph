@@ -89,7 +89,9 @@ selection and withholds the queue verdict.
 The queue's affected pytest run has no local file limit. The independent tree
 guards still run when the affected plan contains no general Python test files.
 When the queue selects Postgres, its shards run the complete Postgres test
-partition because Python tests can call Rust programs indirectly.
+partition because Python tests can call Rust programs indirectly. The Rust
+workflow replay checks that the host-install test stays in this partition,
+so the host-install test is registered as a Rust input.
 
 Every six hours the schedule runs every suite on the default branch. If a
 successful attempt already recorded full coverage of that exact main commit,

@@ -1,3 +1,4 @@
 - Select merge queue suites from their pinned range, require a comparison base for queue verdicts, and run full CI every six hours when main's current commit lacks a green full run.
 - Run affected queue pytest without the local file limit, keep native program consumers in the selected Postgres partition, and skip the changelog range check on scheduled baselines.
 - Exercise the stacked queue range with a preceding crate change and verify that the Rust archive excludes that crate.
+- Register the host-install test as an input to the Rust replay of the queue's Postgres partition.

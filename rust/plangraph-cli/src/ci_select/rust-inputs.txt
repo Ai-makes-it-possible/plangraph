@@ -208,6 +208,8 @@ tests/merge_batch_env.py
 tests/test_spawner_overflow.py
 # Fast-checks fixtures use this path to select the spawner prebuild.
 tests/test_fleet_snapshot.py
+# The merge-group workflow replay checks this worktree-sweep consumer in the Postgres partition.
+tests/test_host_online_install.py
 tests/merge_batch_gh_stub.py
 tests/fixtures/redact_parity.json
 tests/fixtures/replan_slice_definition.json

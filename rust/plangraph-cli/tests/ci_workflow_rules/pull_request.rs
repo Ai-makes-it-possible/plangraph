@@ -19,7 +19,7 @@ fn repository_guards_gate_pull_requests_without_affected_rust() {
                 .is_some_and(|run| run.contains("ci repository-guards"))
         })
         .expect("PR guard job invokes the Rust guard set");
-    assert!(invocation["if"].is_null());
+    assert_eq!(invocation["if"], "github.event_name != 'schedule'");
     assert!(invocation["run"]
         .as_str()
         .unwrap()
