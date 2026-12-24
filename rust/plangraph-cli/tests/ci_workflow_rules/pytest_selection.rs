@@ -1,6 +1,6 @@
 #![cfg(unix)]
 
-use super::{root, steps, workflow, Command, Value};
+use super::{json, root, steps, workflow, Command, Value};
 
 /// Run the actual workflow command with pytest replaced by an argv capture.
 fn invocation(job: &Value, full: bool) -> (String, Vec<String>) {
@@ -244,4 +244,73 @@ fn landing_journal_fixture_reports_when_postgres_is_unconfigured() {
     assert_eq!(check(None), Some(77));
     assert_eq!(check(Some("")), Some(77));
     assert_eq!(check(Some("postgresql://example.invalid/fixture")), Some(0));
+}
+
+/// Run the timing selection of the workflow against one landed run whose PostgreSQL shards are `present` of `total`.
+/// Returns the published PostgreSQL timings, or nothing when the step names no artifact. The step runs on Linux
+/// and calls its `timeout`.
+#[cfg(target_os = "linux")]
+fn published_postgres_timings(present: usize, total: usize) -> Option<Value> {
+    let wf = super::workflow();
+    let name = "Select timings from the latest green full run landed on main";
+    let script = super::step_named(&wf["jobs"]["select"], name).unwrap()["run"].clone();
+    let temp = tempfile::tempdir().unwrap();
+    let (bin, shards) = (temp.path().join("bin"), temp.path().join("shards"));
+    std::fs::create_dir(&bin).unwrap();
+    for (suite, present, total) in [("general", 4, 4), ("postgres", present, total)] {
+        for shard in 0..present {
+            let dir = shards.join(format!("pytest-durations-{suite}-2-{shard}-of-{total}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            let timing = json!({ format!("tests/test_{suite}.py::test_{shard}"): shard + 1 });
+            std::fs::write(dir.join("pytest-durations.json"), timing.to_string()).unwrap();
+        }
+    }
+    let gh = r#"#!/bin/bash
+if [ $# = 0 ]; then exit 0; fi
+if [ "$1" = api ]; then printf '7\t2\tlanded\n'; else cp -r "$SHARDS"/. "${@: -1}"; fi
+"#;
+    for (tool, body) in [("gh", gh), ("git", "#!/bin/bash\nexit 0\n")] {
+        pg_worker_core::executable_test_support::write_ready_script(&bin, tool, body);
+    }
+    let output = temp.path().join("output");
+    std::fs::write(&output, "").unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let result = Command::new("bash")
+        .args(["-c", script.as_str().unwrap()])
+        .env("PATH", path)
+        .env("SHARDS", &shards)
+        .env("RUNNER_TEMP", temp.path())
+        .env("DEFAULT_BRANCH", "main")
+        .env("GITHUB_REPOSITORY", "owner/repo")
+        .env("GITHUB_RUN_ATTEMPT", "1")
+        .env("GITHUB_OUTPUT", &output)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let named = std::fs::read_to_string(&output).unwrap();
+    if named.is_empty() {
+        return None;
+    }
+    assert_eq!(named, "artifact=pytest-durations-pin-1\n");
+    let pin = temp
+        .path()
+        .join("pytest-durations-pin/pytest-durations-postgres.json");
+    Some(serde_json::from_slice(&std::fs::read(pin).unwrap()).unwrap())
+}
+
+/// A run split as the full matrix is split supplies the weights of every PostgreSQL shard; a missing shard supplies none.
+#[cfg(target_os = "linux")]
+#[test]
+fn six_postgres_shards_publish_their_timings() {
+    let pin = published_postgres_timings(6, 6).expect("six complete shards publish a pin");
+    let expected: serde_json::Map<_, _> = (0..6)
+        .map(|shard| {
+            (
+                format!("tests/test_postgres.py::test_{shard}"),
+                json!(shard + 1),
+            )
+        })
+        .collect();
+    assert_eq!(pin, Value::Object(expected));
+    assert_eq!(published_postgres_timings(5, 6), None);
 }

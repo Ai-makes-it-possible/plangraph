@@ -168,7 +168,8 @@ run and attempt, and lists every refusal: `moved_head`, `stale_base`, `replay_mi
 `job_not_green`, `mixed_attempt`, `stale_attempt`, `workflow_unpinned`, `ci_unbound`, `approval_missing`,
 `delta_missing`, `operator_path_unauthorized` (a gate path without a `Gate-Edit` grant for this head),
 `migration_regressed`, `migration_missing` (a schema rise without a matching `MIGRATION <version>` on an approval for this head), and
-`main_not_green`. The full job matrix includes both shards of the
+`main_not_green`. The full job matrix includes all six PostgreSQL shards, the job that builds and runs the
+PostgreSQL tests of the Rust crates, and both shards of the
 [interface checks](ci-gate.md#interface-checks), which full pull request and dispatch runs select. On a remerged train, `verify --replay-out FILE` writes the verified
 original base, train head, manifest file SHA-256 and the last replayed main commit (`main_in`).
 GO accepts the original base only when the exact replay proves that the train contains both the
@@ -330,6 +331,8 @@ an empty job list and checks earlier attempts for unresolved failures.
 The GraphQL read of the shared `gh` client (`ci_watch/github.rs`), which `plangraph pull-requests` uses, keeps an
 answer that carries `errors` although `gh` exits non-zero for it. `plangraph ci-watch` also uses that client to
 [cancel a merge run whose queue branch is gone](ci-watch.md#merge-runs-without-a-queue-branch).
+Its inventory read refuses a paginated listing that holds fewer distinct rows than the `total_count` it states;
+the [merge-queue pool placement](operations/ci-runners.md) counts busy runners from that read.
 
 For Windows replay set `PLANGRAPH_CI_WINDOWS_HOST` to a native Windows registry
 host with Plangraph and Rust installed. An unidentified failure refuses

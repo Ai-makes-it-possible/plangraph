@@ -312,21 +312,23 @@ fn native(root: &Path) -> Command {
     command
 }
 
-/// The DSN-backed test binaries must be included in the fixture archive consumed by CI.
+/// The DSN-backed test binaries must be among the targets the PostgreSQL fixture job builds and runs.
 #[test]
-fn postgres_archive_carries_both_commit_evidence_test_binaries() {
+fn postgres_fixtures_carry_both_commit_evidence_test_binaries() {
     let workflow = include_str!("../../../.github/workflows/tests.yml");
-    let archive = workflow
+    let targets = workflow
         .split_once("  postgres-fixtures:\n")
         .unwrap()
         .1
-        .split_once("--archive-file")
+        .split_once("FIXTURE_TARGETS: >-\n")
+        .unwrap()
+        .1
+        .split_once("    steps:\n")
         .unwrap()
         .0;
     for binary in ["keeper_commit_map", "keeper_commit_remap"] {
-        assert!(archive.contains(&format!("--test {binary}")), "{binary}");
+        assert!(targets.contains(&format!("--test {binary}")), "{binary}");
     }
-    assert!(archive.contains("cargo nextest archive"));
     let run = workflow
         .split_once("- name: Keeper integration fixture on PostgreSQL")
         .unwrap()
@@ -335,6 +337,7 @@ fn postgres_archive_carries_both_commit_evidence_test_binaries() {
         .unwrap()
         .0;
     assert!(run.contains("PLANGRAPH_TEST_PG_DSN="));
+    assert!(run.contains("$FIXTURE_TARGETS"));
     assert!(
         run.contains("kind(test) & (package(plangraph-cli) | binary(=keeper_placement_report))")
     );
