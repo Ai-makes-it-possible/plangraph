@@ -315,14 +315,26 @@ Actions attempt and job IDs.
 
 Before updating a train or an open PR whose branch has a failed Tests job, run
 `plangraph land-train replay-prior-ci --repo . --branch BRANCH --head SHA`.
-Every failed job of every failed attempt on the branch stays open. No later
-success, rerun, full run or `ci-full` run clears it: it is cleared only when
-the command runs its check itself on the candidate head and the check passes.
-The replay runs the named failed tests of a job with one failed step, or the
-pinned Cargo commands of a failed Windows job; a Windows job with more than one
-failed step runs each step's command. The `ci-gate` job whose only failed step
-is `Gate` follows the other failed jobs of its attempt. Any other job, such as
-a lint failure or an expired log, blocks the branch and the error says why.
+Every failed job of every failed attempt on the branch stays open until one of
+two things happens: the command runs its check itself on the candidate head and
+it passes, or a later verified full green run covers it. A full green run is a
+successful Tests attempt whose jobs hold every job of the full matrix
+(`deploy/ci-watch/matrix.toml`) green; it is a `workflow_dispatch` run, or a
+pull request run that also has the publisher's `ci-full` status for its tree.
+It clears the failed jobs of the suites it ran green in attempts that started
+before it was created, and in earlier attempts of the same run. A green run
+without the whole matrix, and a successful job in an otherwise red run, clear
+nothing.
+
+The replay needs a job with exactly one step that did not pass, and that step
+failed. It runs the named failed tests, and each must report that it ran and
+passed: an ignored, skipped or missing test refuses. A failed Windows job
+without a named test runs the pinned Cargo `check`, `build`, `clippy` or `fmt`
+command of its step; a `cargo test` step without a named test has no replay,
+and neither has a step whose name the workflow uses twice. The `ci-gate` job
+whose only failed step is `Gate` follows the other failed jobs of its attempt.
+Any other job, such as a lint failure, a second failed step or an expired log,
+gets no receipt: the error says why, and only a full green run clears it.
 
 One run of the command replays all open jobs, each distinct check once, in a
 disposable checkout. The Linux checks and the Windows jobs must all pass on the
@@ -330,15 +342,16 @@ same head; the routed Windows call allows each of its checks the full budget
 and one more for the remote fetch and checkout.
 The receipt binds the candidate SHA, the branch and every open run, attempt and
 failed job ID, and records each replayed check with its platform and result. It
-is refused when the Tests history changes during the replay, and receipts in the
-earlier form no longer count. Reading the history blocks when the reported run
+is refused when the Tests history changes during the replay. A receipt of an
+earlier version does not count: the refusal says so and the command must run
+again. Reading the history blocks when the reported run
 count differs from the rows read or a run ID repeats. The push hook and train
 publication check the receipt against the latest forge evidence.
 The affected worker runner groups all failed cases from each Cargo target,
 including timeouts, so replay uses Cargo's package and target identity.
 A cancelled or pending rerun leaves a preceding failed attempt in force.
 An attempt that failed before any job did has no check to run; it is recorded
-with an empty job list when no job is open.
+with an empty job list when no job is open and no full green run followed it.
 
 The GraphQL read of the shared `gh` client (`ci_watch/github.rs`), which `plangraph pull-requests` uses, keeps an
 answer that carries `errors` although `gh` exits non-zero for it.

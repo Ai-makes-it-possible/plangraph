@@ -44,18 +44,40 @@ pub(in crate::land) fn assert_libtest_replay() {
     );
 }
 
-/// Keep the Windows job bound to its failed step even if other job steps passed.
+/// Keep the Windows job bound to its failed step even if other job steps passed. A test step has
+/// no replay by exit status, and a step name the workflow uses twice names no step.
 pub(in crate::land) fn assert_windows_step() {
-    let source = "jobs:\n  rust-windows:\n    steps:\n      - name: Setup contract\n        run: cargo test --locked -p demo --test setup\n";
+    let step = "      - name: Setup contract\n        run: cargo check --locked -p demo\n";
+    let source = format!("jobs:\n  rust-windows:\n    steps:\n{step}");
     let row = serde_json::json!({"steps":[{"name":"Setup contract","conclusion":"failure"}]});
     assert_eq!(
-        windows_job(source, "rust-windows", &row).unwrap(),
+        windows_job(&source, "rust-windows", &row).unwrap(),
         BTreeSet::from([Check::Cargo(
-            ["cargo", "test", "--locked", "-p", "demo", "--test", "setup"]
+            ["cargo", "check", "--locked", "-p", "demo"]
                 .map(str::to_owned)
                 .to_vec()
         )])
     );
+    let tests = source.replace("cargo check", "cargo test");
+    assert!(windows_job(&tests, "rust-windows", &row).is_err());
+    let error = windows_job(&format!("{source}{step}"), "rust-windows", &row).unwrap_err();
+    assert!(error.contains("ambiguous"), "{error}");
+}
+
+/// Exit status is not the proof of a named test: an ignored, skipped or missing test is no pass.
+#[test]
+fn only_a_reported_pass_proves_a_named_test() {
+    let rust = Check::Rust("demo::setup one".into());
+    let ran = "        PASS [   0.012s] demo::setup one\n";
+    assert!(reported(&rust, "", ran));
+    for silent in ["", "        SKIP [ 0.0s] demo::setup one\n"] {
+        assert!(!reported(&rust, "", silent), "{silent}");
+    }
+    let pytest = Check::Pytest("a.py::b".into());
+    assert!(reported(&pytest, "PASSED a.py::b\n", ""));
+    for silent in ["", "SKIPPED [1] a.py:1: off\n", "PASSED a.py::bc\n"] {
+        assert!(!reported(&pytest, silent, ""), "{silent}");
+    }
 }
 
 /// The routed call's deadline holds every check's budget and one more for fetch and checkout.

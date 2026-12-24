@@ -1,45 +1,103 @@
-//! An older failed job stays open until the replay runs its check on the candidate.
+//! An older failed job stays open until the replay runs its check on the candidate, or a verified
+//! full green run covers it.
 use super::*;
+use std::path::Path;
 
 const SPIKE: &str = "Rust replay spike tests";
 const LINUX: &str = "Rust workspace on Linux: fmt, clippy, tests";
 const WINDOWS: &str = "Rust spawner and worker core tests on Windows";
 
-/// A job whose named steps all failed.
-fn failed(id: u64, name: &str, steps: &[&str]) -> Value {
-    let mut row = job(id, name, "failure");
-    row["steps"] = steps
-        .iter()
-        .map(|step| json!({"name":step,"conclusion":"failure"}))
-        .collect();
-    row
+/// Every job of the hosted full tier, green.
+fn full_green() -> Vec<Value> {
+    let matrix = crate::land::main_gh::matrix_from_toml(crate::land::main_gh::MATRIX).unwrap();
+    (100..)
+        .zip(matrix.tiers["hosted"].keys())
+        .map(|(id, name)| job(id, name, "success"))
+        .collect()
 }
 
-/// A later run, a rerun of the same run and a full run read as nothing: no job of theirs is read.
+/// The publisher's `ci-full` status for the first attempt of `run`.
+fn witness(run: u64) -> Value {
+    json!({"context":"ci-full","state":"success",
+        "creator":{"id":crate::land::main_gh::ci_publisher()},
+        "description":format!("run {run} attempt 1 tree {}", "d".repeat(40))})
+}
+
+/// A red shard of a narrow run and a lint failure, then one later green run.
+fn red_then_green(event: &str, green: Vec<Value>) -> History {
+    let mut later = tests_run(2, "success");
+    later["event"] = event.into();
+    let mut forge = History {
+        runs: vec![later, tests_run(1, "failure")],
+        ..Default::default()
+    };
+    forge.attempt(
+        1,
+        1,
+        vec![
+            job(10, "Rust lint: fmt and clippy", "failure"),
+            job(11, "Python tests, general (shard 2 of 3)", "failure"),
+        ],
+    );
+    forge.attempt(2, 1, green);
+    forge
+}
+
+/// A full green run clears earlier reds: a dispatch by itself, a pull request run with its witness.
 #[test]
-fn no_later_success_clears_an_earlier_red() {
+fn a_verified_full_green_run_clears_earlier_reds() {
+    let mut dispatch = red_then_green("workflow_dispatch", full_green());
+    assert_eq!(open_jobs(&mut dispatch), []);
+    let mut pull = red_then_green("pull_request", full_green());
+    assert_eq!(open_jobs(&mut pull), [(1, 1, vec![10, 11])]);
+    pull.statuses = vec![witness(2)];
+    assert_eq!(open_jobs(&mut pull), []);
+}
+
+/// A green run that lacks one job of the full matrix, or that ran before the red, clears nothing.
+#[test]
+fn a_narrow_or_earlier_green_run_clears_nothing() {
+    let mut narrow = full_green();
+    narrow.retain(|row| row["name"] != "Rust lint: fmt and clippy");
+    let mut forge = red_then_green("workflow_dispatch", narrow);
+    assert_eq!(open_jobs(&mut forge), [(1, 1, vec![10, 11])]);
+    let mut forge = red_then_green("workflow_dispatch", full_green());
+    forge.runs[1]["run_started_at"] = "2026-01-01T03:00:00Z".into();
+    assert_eq!(open_jobs(&mut forge), [(1, 1, vec![10, 11])]);
+}
+
+/// A full green rerun of the same run covers its failed earlier attempt.
+#[test]
+fn a_full_green_rerun_clears_its_failed_attempt() {
     let mut rerun = tests_run(1, "success");
     rerun["run_attempt"] = 2.into();
+    rerun["event"] = "workflow_dispatch".into();
     let mut forge = History {
-        runs: vec![tests_run(2, "success"), rerun],
+        runs: vec![rerun],
         ..Default::default()
     };
     forge.attempt(1, 1, vec![job(10, SPIKE, "failure")]);
-    assert_eq!(open_jobs(&mut forge), [(1, 1, vec![10])]);
+    forge.attempt(1, 2, full_green());
+    assert_eq!(open_jobs(&mut forge), []);
 }
 
-/// A run that failed before any job did stays on record after a later success.
+/// A run that failed before any job did stays on record until a full run is green after it.
 #[test]
 fn a_jobless_failure_stays_on_record() {
+    let mut later = tests_run(2, "success");
+    later["event"] = "workflow_dispatch".into();
     let mut forge = History {
-        runs: vec![tests_run(2, "success"), tests_run(1, "startup_failure")],
+        runs: vec![later, tests_run(1, "startup_failure")],
         ..Default::default()
     };
     forge.attempt(1, 1, Vec::new());
+    forge.attempt(2, 1, vec![job(20, SPIKE, "success")]);
     assert_eq!(open_jobs(&mut forge), [(1, 1, vec![])]);
+    forge.attempt(2, 1, full_green());
+    assert_eq!(open_jobs(&mut forge), []);
 }
 
-/// A job without a named test blocks with its reason, whatever passed later.
+/// A job without a named test blocks with its reason after a later narrow success.
 #[test]
 fn a_red_the_replay_cannot_run_blocks_and_says_why() {
     let mut forge = History {
@@ -47,6 +105,7 @@ fn a_red_the_replay_cannot_run_blocks_and_says_why() {
         ..Default::default()
     };
     forge.attempt(1, 1, vec![job(10, SPIKE, "failure")]);
+    forge.attempt(2, 1, vec![job(20, SPIKE, "success")]);
     forge.logs.insert(10, "error: lint\n".into());
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("receipt");
@@ -56,55 +115,42 @@ fn a_red_the_replay_cannot_run_blocks_and_says_why() {
     });
     let error = result.unwrap_err();
     assert!(error.contains("has no exact replay"), "{error}");
-    assert!(error.contains("no later run clears it"), "{error}");
+    assert!(error.contains("only a verified full green run"), "{error}");
     assert!(!path.exists());
     assert!(require_with(&mut forge, slug, &path, "topic", &head).is_err());
 }
 
-/// Names from one failed step stand in for no other: Linux blocks, Windows runs each step.
+/// A named test stands in for one failed step only, on Linux and on Windows.
 #[test]
-fn every_failed_step_must_run() {
-    let directory = tempfile::tempdir().unwrap();
-    let root = directory.path();
-    let workflows = root.join(".github/workflows");
-    std::fs::create_dir_all(&workflows).unwrap();
-    std::fs::write(
-        workflows.join("tests.yml"),
-        "jobs:\n  rust-windows:\n    steps:\n      - name: Unit\n        run: cargo test -p demo\n      - name: Contract\n        run: cargo test -p demo --test setup\n",
-    )
-    .unwrap();
-    super::super::git::out(root, &["init", "--quiet"]).unwrap();
-    super::super::git::out(root, &["add", ".github"]).unwrap();
-    let tree = super::super::git::out(root, &["write-tree"]).unwrap();
+fn a_job_with_a_second_unpassed_step_gets_no_replay() {
     let mut forge = History::default();
     forge
         .logs
         .insert(10, "FAIL [ 0.1s] demo::setup one\n".into());
     let red = Red {
-        failed_head: tree,
+        failed_head: "c".repeat(40),
         run: 1,
         attempt: 1,
         jobs: vec![10],
     };
-    let mut ran = Vec::new();
-    let mut replayed = |name| {
-        let open = vec![(red.clone(), vec![failed(10, name, &["Unit", "Contract"])])];
-        replay::run_with(&mut forge, &open, root, &mut |_, checks| {
-            ran.extend(checks);
-            Ok(())
-        })
-        .map(|_| ())
+    let mut replayed = |name, seconds: &[Value]| {
+        let mut row = job(10, name, "failure");
+        row["steps"]
+            .as_array_mut()
+            .unwrap()
+            .extend_from_slice(seconds);
+        let open = vec![(red.clone(), vec![row])];
+        replay::run_with(&mut forge, &open, Path::new("."), &mut |_, _| Ok(()))
     };
-    assert!(replayed(LINUX).unwrap_err().contains("has no exact replay"));
-    replayed(WINDOWS).unwrap();
-    let cargo = |args: &str| replay::Check::Cargo(args.split(' ').map(str::to_owned).collect());
-    assert_eq!(
-        ran,
-        [
-            cargo("cargo test -p demo"),
-            cargo("cargo test -p demo --test setup")
-        ]
-    );
+    for name in [LINUX, WINDOWS] {
+        replayed(name, &[json!({"name":"Post","conclusion":"skipped"})]).unwrap();
+        for second in [json!("failure"), json!("cancelled"), Value::Null] {
+            let error = replayed(name, &[json!({"name":"Contract","conclusion":second})])
+                .err()
+                .expect("a second step must block");
+            assert!(error.contains("has no exact replay"), "{error}");
+        }
+    }
 }
 
 /// A failure that appears while the replay runs leaves no receipt.

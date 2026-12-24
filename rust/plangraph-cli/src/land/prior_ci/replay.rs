@@ -100,12 +100,12 @@ fn windows_job(source: &str, job: &str, row: &Value) -> Result<BTreeSet<Check>, 
     failed_steps(row)
         .into_iter()
         .map(|failed| {
-            let step = steps
-                .iter()
-                .find(|step| {
-                    step.as_mapping_get("name").and_then(Yaml::as_str) == failed["name"].as_str()
-                })
-                .ok_or("failed Windows step is absent")?;
+            let mut same = steps.iter().filter(|step| {
+                step.as_mapping_get("name").and_then(Yaml::as_str) == failed["name"].as_str()
+            });
+            let (Some(step), None) = (same.next(), same.next()) else {
+                return Err("failed Windows step is absent or its name is ambiguous".into());
+            };
             let run = step
                 .as_mapping_get("run")
                 .and_then(Yaml::as_str)
@@ -119,9 +119,10 @@ fn windows_job(source: &str, job: &str, row: &Value) -> Result<BTreeSet<Check>, 
         .collect()
 }
 
-/// Accept direct Cargo argv only. Shell syntax and workflow expressions require a separate recipe.
+/// Accept direct Cargo argv without tests: a test is proven by its own pass line, not by an exit
+/// status. Shell syntax and workflow expressions require a separate recipe.
 fn valid_cargo(args: &[String]) -> bool {
-    matches!(args, [cargo, verb, ..] if cargo == "cargo" && ["test", "check", "build", "clippy", "fmt"].contains(&verb.as_str()))
+    matches!(args, [cargo, verb, ..] if cargo == "cargo" && ["check", "build", "clippy", "fmt"].contains(&verb.as_str()))
         && args.iter().all(|word| {
             word.bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || b"-_./:=,".contains(&byte))
@@ -169,28 +170,25 @@ pub(super) fn run_with(
             "Rust pg-worker-core tests on Windows" => Some("rust-windows-core"),
             _ => None,
         };
-        let log = failed_log(gh, red, id);
-        let mut selected = named(&log);
-        // Test names from one failed step do not run another failed step.
-        let several = failed_steps(job).len() > 1;
-        if several && windows_key.is_none() {
-            selected.clear();
-        }
-        if let Some(key) = windows_key.filter(|_| several || selected.is_empty()) {
-            let source = super::git::out(
-                checkout,
-                &[
-                    "show",
-                    &format!("{}:.github/workflows/tests.yml", red.failed_head),
-                ],
-            )
-            .map_err(|_| "prior CI: pinned Windows workflow object is unavailable")?;
-            selected = windows_job(&source, key, job)
-                .map_err(|error| format!("prior CI: {name}: {error}"))?;
+        let mut selected = BTreeSet::new();
+        if one_failed_step(job) {
+            selected = named(&failed_log(gh, red, id));
+            if let Some(key) = windows_key.filter(|_| selected.is_empty()) {
+                let source = super::git::out(
+                    checkout,
+                    &[
+                        "show",
+                        &format!("{}:.github/workflows/tests.yml", red.failed_head),
+                    ],
+                )
+                .map_err(|_| "prior CI: pinned Windows workflow object is unavailable")?;
+                selected = windows_job(&source, key, job)
+                    .map_err(|error| format!("prior CI: {name}: {error}"))?;
+            }
         }
         if selected.is_empty() {
             return Err(format!(
-                "prior CI: run {} job {id} ({}) has no exact replay: it needs one failed step with a named failed test, or failed Windows Cargo steps; no later run clears it",
+                "prior CI: run {} job {id} ({}) has no exact replay: it needs exactly one failed step with a named failed test or a Windows Cargo build step; only a verified full green run on this branch clears it",
                 red.run,
                 logs::scrub(name)
             ));
@@ -219,6 +217,22 @@ pub(super) fn run_with(
 /// The aggregate Gate step follows red dependencies. Independent gate failures require proof.
 fn gate_failed_on_dependencies(job: &Value) -> bool {
     matches!(failed_steps(job).as_slice(), [step] if step["name"] == "Gate")
+}
+
+/// Names from one failed step prove nothing about a second, an interrupted or an unlisted one.
+fn one_failed_step(job: &Value) -> bool {
+    let unpassed: Vec<_> = job["steps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|step| {
+            !matches!(
+                step["conclusion"].as_str(),
+                Some("success" | "skipped" | "neutral")
+            )
+        })
+        .collect();
+    matches!(unpassed.as_slice(), [step] if step["conclusion"] == "failure")
 }
 
 fn failed_steps(job: &Value) -> Vec<&Value> {
@@ -299,6 +313,22 @@ pub(in crate::land) fn windows_cli(
     Ok(vec![format!("native Windows prior CI passed on {head}")])
 }
 
+/// A named test counts only by its own pass line: a skipped, ignored or missing test prints none.
+fn reported(check: &Check, stdout: &str, stderr: &str) -> bool {
+    match check {
+        Check::Pytest(node) => {
+            let pass = format!("PASSED {node}");
+            stdout
+                .lines()
+                .any(|line| line == pass || line.starts_with(&format!("{pass} ")))
+        }
+        Check::Rust(selector) => stderr
+            .lines()
+            .any(|line| line.contains("PASS") && line.trim_end().ends_with(selector.as_str())),
+        Check::Cargo(_) => true,
+    }
+}
+
 /// Run the exact selector and require a reported pass rather than a skip or zero matches.
 fn execute(
     checkout: &Path,
@@ -306,11 +336,11 @@ fn execute(
     python: &dyn Fn() -> Command,
 ) -> Result<(), String> {
     for check in checks {
-        let (mut command, expected) = match &check {
+        let mut command = match &check {
             Check::Pytest(node) if train_reds::valid_node(node) => {
                 let mut cmd = python();
                 cmd.args(["-B", "-m", "pytest", "-q", "--color=no", "-rp", "--", node]);
-                (cmd, Some(format!("PASSED {node}")))
+                cmd
             }
             Check::Rust(selector) if train_reds::rust_case(selector).is_some() => {
                 let (binary, test) = selector.split_once(' ').unwrap();
@@ -332,16 +362,16 @@ fn execute(
                     "-E",
                     &format!("binary_id(={binary}) & test(={test})"),
                 ]);
-                (cmd, Some(format!("{binary} {test}")))
+                cmd
             }
             Check::Cargo(args) if valid_cargo(args) => {
                 let mut cmd = Command::new(&args[0]);
                 cmd.args(&args[1..]);
-                (cmd, None)
+                cmd
             }
             _ => return Err("prior CI: invalid replay selector".into()),
         };
-        let cwd = if expected.is_none() {
+        let cwd = if matches!(check, Check::Cargo(_)) {
             checkout.join("rust")
         } else {
             checkout.to_path_buf()
@@ -352,15 +382,7 @@ fn execute(
         let output = capture(&mut command, BUDGET).map_err(|error| error.to_string())?;
         let stdout = String::from_utf8_lossy(&output.stdout);
         let stderr = String::from_utf8_lossy(&output.stderr);
-        let reported = match (&check, expected) {
-            (Check::Pytest(_), Some(pass)) => stdout
-                .lines()
-                .any(|line| line == pass || line.starts_with(&format!("{pass} "))),
-            (Check::Rust(_), Some(pass)) => stderr
-                .lines()
-                .any(|line| line.contains("PASS") && line.trim_end().ends_with(&pass)),
-            _ => true,
-        };
+        let reported = reported(&check, &stdout, &stderr);
         super::super::join_check::check_output(output)?;
         if !reported {
             return Err(format!("prior CI: {check:?} did not report a passing test"));

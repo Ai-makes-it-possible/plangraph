@@ -40,7 +40,10 @@ struct Red {
     jobs: Vec<u64>,
 }
 
-/// The pass recorded for one candidate and every attempt it answers. Older forms do not parse.
+/// Receipts of an earlier version were written under weaker replay rules and do not count.
+const VERSION: u32 = 3;
+
+/// The pass recorded for one candidate and every attempt it answers.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Receipt {
     version: u32,
@@ -55,7 +58,7 @@ type Open = Vec<(Red, Vec<Value>)>;
 /// The receipt that a pass of exactly these attempts on `head` must hold.
 fn receipt(branch: &str, head: &str, open: &Open) -> Receipt {
     Receipt {
-        version: 2,
+        version: VERSION,
         branch: branch.into(),
         head: head.into(),
         failed: open.iter().map(|(red, _)| red.clone()).collect(),
@@ -152,9 +155,15 @@ fn require_with(
     let open = unresolved(gh, slug, branch)?;
     if !open.is_empty() {
         let expected = receipt(branch, head, &open);
-        let found = std::fs::read(path)
+        let stored: Option<Value> = std::fs::read(path)
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+        if stored.as_ref().is_some_and(|old| old["version"] != VERSION) {
+            return Err(format!(
+                "prior CI: the receipt for {head} has an earlier version, written under weaker replay rules, and does not count; run plangraph land-train replay-prior-ci --repo . --branch {branch} --head {head} again"
+            ));
+        }
+        let found = stored.and_then(|stored| serde_json::from_value(stored).ok());
         require_receipt(&expected, found.as_ref())?;
     }
     Ok(())

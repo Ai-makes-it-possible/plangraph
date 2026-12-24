@@ -7,16 +7,19 @@ fn run_page(total: usize, rows: &[Value]) -> Value {
     json!({"total_count": total, "workflow_runs": rows})
 }
 
-/// A first attempt of a `topic` branch run.
+/// A first attempt of a `topic` branch run; a higher ID started later.
 fn tests_run(id: u64, conclusion: &str) -> Value {
+    let started = format!("2026-01-01T{:02}:{:02}:00Z", id / 60, id % 60);
     json!({"id":id,"run_attempt":1,"head_sha":"c".repeat(40),
         "head_branch":"topic","head_repository":{"full_name":"fixture/example"},
+        "created_at":started,"run_started_at":started,
         "event":"pull_request","display_title":"Tests: fixture","conclusion":conclusion})
 }
 
-/// A job row; `history` adds the run and attempt it is read under.
+/// A job row with its one step; `history` adds the run and attempt it is read under.
 fn job(id: u64, name: &str, conclusion: &str) -> Value {
-    json!({"id":id,"name":name,"conclusion":conclusion})
+    json!({"id":id,"name":name,"conclusion":conclusion,
+        "steps":[{"name":"Tests","conclusion":conclusion}]})
 }
 
 /// Newest-first runs, the jobs of each attempt and one log per job.
@@ -25,6 +28,7 @@ struct History {
     runs: Vec<Value>,
     jobs: BTreeMap<(u64, u64), Vec<Value>>,
     logs: BTreeMap<u64, String>,
+    statuses: Vec<Value>,
 }
 
 impl History {
@@ -32,19 +36,28 @@ impl History {
         for row in &mut jobs {
             row["run_id"] = run.into();
             row["run_attempt"] = attempt.into();
+            row["head_sha"] = "c".repeat(40).into();
         }
         self.jobs.insert((run, attempt), jobs);
     }
 }
 
 impl Github for History {
-    fn pages(&mut self, _: &str, _: Option<&str>) -> Result<Vec<Value>, String> {
-        unreachable!()
+    fn pages(&mut self, endpoint: &str, field: Option<&str>) -> Result<Vec<Value>, String> {
+        if field.is_none() {
+            assert!(endpoint.contains("/statuses?"), "{endpoint}");
+            return Ok(self.statuses.clone());
+        }
+        let parts: Vec<_> = endpoint.split(['/', '?']).collect();
+        Ok(self.jobs[&(parts[2].parse().unwrap(), parts[4].parse().unwrap())].clone())
     }
     fn page(&mut self, _: &str, _: Option<&str>) -> Result<Vec<Value>, String> {
         unreachable!()
     }
     fn value(&mut self, endpoint: &str) -> Result<Value, String> {
+        if endpoint.starts_with("git/commits/") {
+            return Ok(json!({"tree":{"sha":"d".repeat(40)}}));
+        }
         if endpoint.starts_with("actions/workflows/tests.yml/runs?") {
             return Ok(run_page(self.runs.len(), &self.runs));
         }
@@ -125,7 +138,7 @@ fn prior_ci_scans_past_an_entire_page_of_cancelled_runs() {
 #[test]
 fn fast_checks_require_an_exact_head_receipt_for_the_prior_red() {
     let expected = Receipt {
-        version: 2,
+        version: VERSION,
         branch: "beta".into(),
         head: "a".repeat(40),
         failed: vec![Red {
@@ -304,9 +317,11 @@ fn independent_red_attempts_require_the_union() {
             {"platform":"windows","check":{"Rust":"pg-worker-core::native windows::red"},"passed":true},
         ])
     );
-    let old = json!({"branch":"topic","head":head,"failed_head":"c".repeat(40),
-        "run":4,"attempt":1,"jobs":[40]});
-    assert!(serde_json::from_value::<Receipt>(old).is_err());
+    let mut old = stored.clone();
+    old["version"] = json!(2);
+    std::fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
+    let error = require_with(&mut forge, slug, &path, "topic", &head).unwrap_err();
+    assert!(error.contains("has an earlier version"), "{error}");
 }
 
 #[path = "prior_ci/coverage_tests.rs"]
