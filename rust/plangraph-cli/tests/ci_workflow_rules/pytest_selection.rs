@@ -99,12 +99,12 @@ fn merge_group_pytest_has_no_local_file_cap() {
     let command = check["with"]["command"]
         .as_str()
         .unwrap()
+        .replace("${{ github.event_name }}", "merge_group")
         .replace("${{ needs.select.outputs.full }}", "false");
     let dir = tempfile::tempdir().unwrap();
     let output = Command::new("bash")
         .args(["-ec", &format!("python() {{ if [[ $1 == -c ]]; then cat \"$RUNNER_TEMP/plan.json\"; else printf '%s\\n' \"$@\"; fi; }}\n{command}")])
         .env("BASE_SHA", "fixture-base")
-        .env("GITHUB_EVENT_NAME", "merge_group")
         .env("RUNNER_TEMP", dir.path())
         .output()
         .unwrap();

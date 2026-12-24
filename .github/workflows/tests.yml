@@ -714,7 +714,7 @@ jobs:
           seconds: 165
           command: |
             if [ "${{ needs.select.outputs.full }}" != "true" ]; then
-              if [ "${GITHUB_EVENT_NAME:-}" = merge_group ]; then
+              if [ "${{ github.event_name }}" = merge_group ]; then
                 # The independent tree guards supply coverage even when there are no affected files.
                 python tools/affected_tests.py --base "$BASE_SHA"
                 exit $?
@@ -1201,9 +1201,11 @@ jobs:
               grep -lE "keeper_util|door_util|plangraph\.keeper|from plangraph import" tests/test_*.py
             } | sort -u)
             # Queue Python tests can reach Rust binaries through setup and subprocesses.
-            if [ "${{ needs.select.outputs.full }}" != "true" ] && [ "${GITHUB_EVENT_NAME:-}" != merge_group ]; then
-              python tools/affected_tests.py --base "$BASE_SHA" --within tests/contract "${FILES[@]}" --run -n auto --maxfail 10
-              exit $?
+            if [ "${{ needs.select.outputs.full }}" != "true" ]; then
+              if [ "${GITHUB_EVENT_NAME:-}" != merge_group ]; then
+                python tools/affected_tests.py --base "$BASE_SHA" --within tests/contract "${FILES[@]}" --run -n auto --maxfail 10
+                exit $?
+              fi
             fi
             python tools/affected_tests.py --base "$BASE_SHA" --full --within tests/contract "${FILES[@]}" --run -n auto --maxfail 10 --require-tests
       - name: Upload Postgres per-test durations
