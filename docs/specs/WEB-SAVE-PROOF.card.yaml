@@ -1,0 +1,43 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "WEB-SAVE-PROOF": {
+      "outcome": "A saved answer is proven to be kept over the whole way that we own, by test and in production without the owner's name.",
+      "read_set": [
+        "deploy/keeper-proxy/nginx.conf",
+        "ui/src/data/owner.ts"
+      ],
+      "write_set": [
+        "changelog.d/WEB-SAVE-PROOF.md",
+        "deploy/keeper-proxy/README.md",
+        "deploy/systemd/owner-web.toml.example",
+        "docs/owner-web.md",
+        "rust/plangraph-cli/src/owner_web/mod.rs",
+        "rust/plangraph-cli/src/owner_web/serve.rs",
+        "rust/plangraph-cli/src/owner_web/store.rs",
+        "rust/plangraph-cli/src/owner_web/requests.rs",
+        "rust/plangraph-cli/src/owner_web/test_login.rs",
+        "rust/plangraph-cli/tests/owner_web.rs",
+        "rust/plangraph-cli/tests/owner_web/test_login.rs",
+        "rust/plangraph-cli/tests/owner_web/kept.rs",
+        "rust/plangraph-cli/tests/owner_web/kept_parts.rs",
+        "ui/e2e/kept.spec.ts",
+        "ui/playwright.kept.config.ts",
+        "ui/tsconfig.json"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/",
+        "src/plangraph/",
+        "rust/pg-spawnd/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked -p plangraph-cli --test owner_web && npm --prefix ui run typecheck",
+      "window_class": "256k",
+      "risk_tags": [],
+      "estimate_tokens": 80000
+    }
+  }
+}
