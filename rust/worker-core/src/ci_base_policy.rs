@@ -291,12 +291,13 @@ fn limit(until: Option<Instant>) -> Result<[String; 3], String> {
 
 /// Write one artifact's zip, as GitHub stored it, to a file.
 fn download_zip(artifact: &str, to: &Path, until: Option<Instant>) -> Result<(), String> {
-    let limit = limit(until)?;
+    limit(until)?;
     let repository = variable("GITHUB_REPOSITORY")?;
     let endpoint = format!("repos/{repository}/actions/artifacts/{artifact}/zip");
     let file = fs::File::create(to).map_err(|error| error.to_string())?;
+    // The file may have taken its time, so the allowance is read right before the call.
     let status = Command::new("timeout")
-        .args(limit)
+        .args(limit(until)?)
         .args(["gh", "api", &endpoint])
         .stdout(Stdio::from(file))
         .status()

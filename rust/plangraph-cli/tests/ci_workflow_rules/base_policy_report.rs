@@ -78,4 +78,5 @@ fn a_later_upload_under_the_same_name_is_never_asked_for() {
     assert!(calls.contains("actions/artifacts/31 "), "{calls}");
     assert!(!calls.contains("artifacts/32"), "{calls}");
     assert!(!calls.contains("artifacts?"), "{calls}");
+    assert!(!calls.contains("actions/runs/7/artifacts"), "{calls}");
 }
