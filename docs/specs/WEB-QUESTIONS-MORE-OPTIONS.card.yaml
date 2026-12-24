@@ -2,10 +2,6 @@
   "project": "plangraph",
   "prerequisites": [
     {
-      "kind": "item",
-      "key": "plangraph:OWNER-ANSWER-REACHES-THE-AGENT-BY-ITSELF"
-    },
-    {
       "kind": "held_at_dispatch",
       "value": false
     }
@@ -23,9 +19,8 @@
       ],
       "write_set": [
         "rust/plangraph-cli/src/owner_web/store.rs",
-        "rust/plangraph-cli/src/owner_web/deliver.rs",
         "rust/plangraph-cli/tests/owner_web/words.rs",
-        "rust/plangraph-cli/tests/owner_web/deliver.rs",
+        "rust/plangraph-cli/tests/owner_web/commands.rs",
         "ui/src/model/questions.ts",
         "ui/src/model/questions.test.ts",
         "ui/src/model/history.ts",

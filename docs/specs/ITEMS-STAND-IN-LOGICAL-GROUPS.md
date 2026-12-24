@@ -4,7 +4,7 @@
 - base commit. b104277d467de7baade5c1a3908a0dd94350da79
 - card SHA-256. 1b9ab62471b783fca919f5b89297691f93f2e5b7e55987892591f416150f59ec
 - tree SHA-256. 65afae438e8de2285cdc279b25dd874941486eaa2f7733e4e27319c107e43382
-- evidence_after_deploy. On the served release, `plangraph phases count --site <release folder>` exits 0: no unsorted open item in any visible project and under 2 percent of finished ones. Screenshots of each project before and after are kept outside the repository.
+- evidence_after_deploy. On the served release, `plangraph phases count --site <release folder>` exits 0: no unsorted open item in any visible project and under 2 percent of finished ones, and `keeper define --check` refuses one definition without a `track`. Screenshots of each project before and after are kept outside the repository.
 
 ## Dispatch prerequisites
 
@@ -20,7 +20,7 @@ At the base: `ui/src/model/tree.ts::placeOf` places an item by `itemPhases` of `
 
 Decided:
 
-1. **The phase of an item is its `track`.** The known phases of a project are those `groups.json` gives a group, their `same_as` names, and the constant `UPKEEP`, the holding phase for automatic work.
+1. **The phase of an item is its `track`.** A phase of a project is known when the placement rule of point 4 puts it into a group that exists (not `other`), so a `same_as` name whose target is missing or circular, with no group of its own, is unknown. The constant `UPKEEP`, the holding phase for automatic work, is always known.
 2. **Refusal.** A new Rust hook `create_gate`, installed after the spec hooks, wraps `Store._normalise_create`, `Store._edit` and `Store._insert_item`. It refuses a create without a `track` or with an unknown one, and an edit that removes it or sets an unknown one: code `phase_unknown`, the message lists the known phases (at most 50, then the number left out). The dry run `keeper define --check` refuses the same. A move between projects (`rehomed_from`) whose track is unknown at the destination gets `UPKEEP`. Imports, a project for which the file lists no phase, and a Keeper without `PLANGRAPH_WEB_GROUPS` are not checked. A set file that cannot be read or parsed refuses the create or track edit with the retryable code `placement_unavailable`.
 3. **Automatic creators set a track.** `run_failures.rs` (goal and lanes), `land/docs_audit.rs` and `ci_watch/keeper.rs` (flake task, main goal, fix lanes) set `UPKEEP`. `slices.rs` copies the parent's `track`, and files with `UPKEEP` when there is none or the Keeper answers `phase_unknown`.
 4. **One placement rule in Rust** (`phases.rs`), the same as `placeOf`; `ui/tests/support/placement.json` holds cases that a TypeScript test and a Rust test both read. An item is unsorted when it is not cancelled and its place is the group `other`.
@@ -47,7 +47,7 @@ The hook pattern of `spec_prerequisites.rs` and the typed refusal of `delivery.r
 
 The card's `check_cmd` fails when a Keeper test is skipped for want of a database.
 
-- X1. E1, changed. cargo target plangraph-cli::keeper_policy::refresh_preview::python::create_gate::tests::a_create_without_a_known_phase_is_refused_with_the_list. Asserts B1's refusal, list, edit, dry run, and the move that gets `UPKEEP`.
+- X1. E1, changed. cargo target plangraph-cli::keeper_policy::refresh_preview::python::create_gate::tests::a_create_without_a_known_phase_is_refused_with_the_list. Asserts B1's refusal, list, edit, dry run, the refusal of a `same_as` name with a missing and with a circular target, and the move that gets `UPKEEP`.
 - X2. E1, changed. cargo target plangraph-cli::keeper_policy::refresh_preview::python::create_gate::tests::an_unset_file_refuses_nothing_and_an_unreadable_one_refuses_for_a_retry. Asserts B1's limits and `placement_unavailable`.
 - X3. E4, changed. cargo target plangraph-cli::slices::tests::a_refused_parent_phase_is_filed_as_upkeep. Asserts B1's creators against the refusal; the run-failure, docs-audit and CI-watch module tests assert the `UPKEEP` track of each definition.
 - X4. E2, changed. cargo target plangraph-cli::phases::tests::the_placement_cases_of_the_page_hold. Asserts B2's shared cases.

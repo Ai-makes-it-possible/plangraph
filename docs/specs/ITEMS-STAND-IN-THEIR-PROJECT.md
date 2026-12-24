@@ -4,7 +4,7 @@
 - base commit. 91f6ece84f1b16457aff367514f3404ef5641f70
 - card SHA-256. 7b89d223fa875533ad5d96431ca597075f4eeee898459b73b51e8fe514176b2a
 - tree SHA-256. 67241de58ae632745ef9c18b44b517905dbd2ba336bfef35156d765dba646c20
-- evidence_after_deploy. `plangraph projects strays --terms <file> --plan <file> --project plangraph` exits 0; the list of moved items with one reason each is recorded as evidence on this item.
+- evidence_after_deploy. `plangraph projects strays --terms <file> --plan <file> --project plangraph` exits 0, and a dry-run create that names only another project's service is refused; the list of moved items with one reason each is recorded as evidence on this item.
 
 ## Dispatch prerequisites
 

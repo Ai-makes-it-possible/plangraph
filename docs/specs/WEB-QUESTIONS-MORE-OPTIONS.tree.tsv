@@ -1,8 +1,7 @@
 path	disposition	required	row IDs	label
 rust/plangraph-cli/src/owner_web/store.rs	write	yes	E1 X1 X2	check_choice and words (changed)
-rust/plangraph-cli/src/owner_web/deliver.rs	write	yes	E1 X3	skip x-later (changed)
 rust/plangraph-cli/tests/owner_web/words.rs	write	yes	E1 X1 X2	reply tests (changed)
-rust/plangraph-cli/tests/owner_web/deliver.rs	write	yes	E1 X3	delivery test (changed)
+rust/plangraph-cli/tests/owner_web/commands.rs	write	yes	E1 X3	listing and take of replies (changed)
 ui/src/model/questions.ts	write	yes	E2	sections with replies (changed)
 ui/src/model/questions.test.ts	write	yes	E2	unit tests (changed)
 ui/src/model/history.ts	write	yes	E2	leave replies out (changed)

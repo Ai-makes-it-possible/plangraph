@@ -1,1 +1,1 @@
-- Specifications for the owner view and its neighbours: named proofs at merge, owner answers and replies, the new web interface pages, item grouping, the check of cited decisions, and the rule file cleanup. No deploy needed.
+- Specifications for named proofs at merge, lifting owner marks by the owner's answer, replies that put a question off, item grouping, the check of cited decisions, and the rule file cleanup. No deploy needed.

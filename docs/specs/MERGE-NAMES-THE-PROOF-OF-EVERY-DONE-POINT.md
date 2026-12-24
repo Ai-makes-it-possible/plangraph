@@ -4,7 +4,7 @@
 - base commit. 91f6ece84f1b16457aff367514f3404ef5641f70
 - card SHA-256. 23a71af2972f739da3c566b184c174a2f8aafb3d1b2320a6fb87ef5c21563717
 - tree SHA-256. 29d35bf9fb7fbbf43289a69da038f933ca351e31c2af7dc9bad8ae681bf307fd
-- evidence_after_deploy. The first ten merges after the rollout leave no item that was named complete and is still open without a `Live:` point or a `Missing after PR` line in its note.
+- evidence_after_deploy. After the rollout, a test item whose `Plan-Item` trailer stands only in a pull request body, without a proof file, stays open after its landing with a `Missing after PR` line, and a test item without a `Live:` clause and with every point proved closes from its landing.
 
 ## Dispatch prerequisites
 
@@ -23,7 +23,7 @@ A first version of this gate was written and taken out again before it landed: c
 Decided, to close the ways past that stopped the first version:
 
 1. **Keeper is the authority.** The gate before the merge is early feedback. `delivery.rs::delivery_proofs` (`delivery.rs:166`) accepts a landing as delivery of an item only when the proof file at that merge commit covers every point of the item's current `done_criteria`. It applies on both branches of the function (frozen and not frozen), to every landing Keeper found, also one found through pull request metadata. Without a snapshot, or for an item the snapshot lacks, E1 and E2 check only the points the file lists and print `warning: <key>: completeness not checked`; only Keeper then refuses an omitted point. Otherwise the close is refused with `done_points_unproved: <points>`, and the part note writes one line `Missing after PR #n: <point>` per point. So a skipped gate, a commit without a snapshot and a trailer added in a pull request body all end the same way. A named close that carries an operator or owner decision id is not filtered.
-2. **No source parser.** Drop `done_proofs/definitions.rs`. A proof `path::name` holds when the file exists in the commit and, after comments are blanked (`//` and `/* */`, nested in Rust, not inside string literals; `#` and triple-quoted strings in Python), one of its trimmed lines: in `.rs`, starts a `fn name(` or `fn name<` after optional `pub`, `pub(..)`, `async`, `unsafe`, `const`; in `.py`, starts `def name(` or `async def name(`; in `.ts` or `.tsx`, starts `test("name"` or `it("name"` with either quote. Of `a::b::name` only `name` is looked up. Any other file type is refused. The gate guards against mistakes; a forged proof is the reviewer's finding, and the reviewer gets the file.
+2. **No source parser.** Drop `done_proofs/definitions.rs`. A proof `path::name` holds when the file exists in the commit and, one of its lines that starts outside every comment (`//` and `/* */`, nested in Rust; `#` in Python) and every string literal (Rust raw and multi-line strings, TypeScript template literals, Python triple quotes), trimmed: in `.rs`, starts a `fn name(` or `fn name<` after optional `pub`, `pub(..)`, `async`, `unsafe`, `const`; in `.py`, starts `def name(` or `async def name(`; in `.ts` or `.tsx`, starts `test("name"` or `it("name"` with either quote. Of `a::b::name` only `name` is looked up. Any other file type is refused. The gate guards against mistakes; a forged proof is the reviewer's finding, and the reviewer gets the file.
 3. **No date.** Drop `REQUIRED_SINCE`. The rule is on when the base commit (for Keeper: the first parent of the merge commit) holds `done.d/README.md`. A range cannot switch it off.
 4. **Keeper reads no Git under its lock.** `done_proofs::judge(text, read)` is one pure function over a closure that reads a file of the commit. The gate passes `git show`; Keeper passes the object reader and keeps, per landing and claimed key, the point texts that hold. On the frozen path `observations.rs::warm_landings` fills them after `_warm_landings`, for the delivery commits and those found through pull request metadata. On the other path the `delivery_proofs` hook reads them for the commits `_merged_work_commits` returns, before it hands them on to the write transaction. A landing without facts is unavailable and is tried again.
 5. `trailer_values` moves back to `pg_worker_core::done_proofs`, declared `pub mod` so the other crates reach it; the copy in `deploy_snapshot/objects.rs` is deleted.
@@ -50,7 +50,7 @@ The proof file belongs to the writer of the pull request. Keeper owns the note l
 The restored tests of `rust/pg-policy/tests/done_proofs.rs` stay, except `an_unknown_item_warns_and_old_commits_are_not_checked`, whose date half becomes X3. Restore the two review tests of `b2172e7d~1` in `review_cmd.rs` and `review_part.rs`.
 
 - X1. E1, changed. cargo target pg-policy::done_proofs::a_point_without_proof_is_refused_by_name_and_passes_as_a_part. Asserts B1's refusal with item and point, and the same head passing as a part.
-- X2. E1, changed. cargo target pg-policy::done_proofs::a_path_or_test_that_does_not_exist_is_refused. Asserts B1's refusal of a missing path, a missing test and a name that stands only in a line or block comment, in Rust and TypeScript.
+- X2. E1, changed. cargo target pg-policy::done_proofs::a_path_or_test_that_does_not_exist_is_refused. Asserts B1's refusal of a missing path, a missing test and a name that stands only in a line or block comment, in Rust and TypeScript, or only on a declaration-shaped line inside a Rust raw string or a TypeScript template literal.
 - X3. E1, changed. cargo target pg-policy::done_proofs::the_rule_is_on_only_when_the_base_holds_the_folder. Asserts B1's switch from the base commit, with a head that removes the folder still judged.
 - X4. E1, changed. cargo target pg-policy::done_proofs::a_changed_done_text_is_refused. Asserts B1's word for word comparison, and without a snapshot an incomplete file passing with the warning.
 - X5. E2, changed. cargo target plangraph-cli::review_cmd::a_refused_done_point_claim_reaches_no_seat. Asserts B2's refusal before any seat.
@@ -65,7 +65,7 @@ No new close path, no change of `tools/`, `src/` or a workflow, no new live prob
 
 ## Open for the implementer
 
-How comments are blanked. Default: one small scanner in `done_proofs` that keeps line breaks, no parser crate.
+How comments and literals are found. Default: one small scanner in `done_proofs` that keeps line breaks, no parser crate.
 
 ## Acceptance
 

@@ -4,7 +4,7 @@
 - base commit. 91f6ece84f1b16457aff367514f3404ef5641f70
 - card SHA-256. ec633315cbd977f0be6f19bed17f852b22fe46a84285be2705505c2de38c6ca9
 - tree SHA-256. b083e9c8da2754393263ceb9deada950492c2b90b6a4406153cd5959bd78537d
-- evidence_after_deploy. `plangraph rules check --data-repo DIR` exits 0 with its printed size, and `og-memory project-rules --data-repo DIR --dry-run` reports `changes=0` after the timer ran.
+- evidence_after_deploy. `plangraph rules check --data-repo DIR` exits 0 with its printed size, and `og-memory project-rules --data-repo DIR --dry-run` reports `changes=0` after the timer ran, with as many `router-rule-` nodes in the graph as the status file has rules in force.
 
 ## Dispatch prerequisites
 
@@ -20,7 +20,7 @@ At the base: the rules are `router/DECISIONS.md` and the log `router/docs/decisi
 
 Decided:
 
-1. **Rule grammar** is that of the importer's `parse_rules`: a rule starts on a column 0 line that matches `RULE_RE` (a number such as `3.66` or `0.2a`, bare or inside `**`) and runs to the next such line or heading of level one to six (`HEADING_RE`). `rules_book` is a `pub mod` of `worker-core`, so `og-memory` reads with it too.
+1. **Rule grammar** is that of the importer's `parse_rules`: a rule starts on a column 0 line that matches `RULE_RE` (a number such as `3.66` or `0.2a`, bare or inside `**`) and runs to the next such line or heading of level one to six (`HEADING_RE`). As in `parse_rules`, a group heading is not a rule: a one-line bold title (at most a parenthesis after it), without tag or D-id, whose number has lettered sub-rules (`3.6` over `3.6a`). It stays in place and gets no status row and no graph node. `rules_book` is a `pub mod` of `worker-core`, so `og-memory` reads with it too.
 2. **Marking.** A line (after an optional list marker) starting `[superseded: D-<n>]` is a superseded clause, with its more indented lines. The same mark at the start of a rule line's text retires the whole rule. A decision is superseded when a row with a higher number holds `Supersedes: D-<n>` as a whole token outside code. Rows are read from all `router/docs/decisions-log*.md`, so an archived one counts.
 3. `plangraph rules tidy --data-repo DIR` moves marked text to `router/DECISIONS-history.md`, one entry per block: a line `<!-- moved rule=<number> part=rule|clause by=D-<n> sha256=<of the block> -->`, the block's bytes, `<!-- end -->`. It holds a lock beside the rule file, writes the history whole first (`atomic.rs`), appending only entries whose rule and hash it lacks, then writes the rule file whole. A stop between the two leaves the text in both, and the next run finishes without a second copy.
 4. `plangraph rules status --data-repo DIR [--write]` writes `router/decisions-status.tsv` with `id, status, superseded_by` for every rule and D-id. A rule is `active`; `partial` when it stands in the rule file and history holds a clause of it; `retired` when history holds it as `part=rule`, with `by` as successor. A decision is `accepted` or `superseded`. `decisions-index.tsv` is left alone: it grants operator authority and belongs to DECISIONS-INDEX.
@@ -55,10 +55,10 @@ The importer's grammar, the token reading used for `Waives:` rows, `atomic.rs`, 
 ## Tests
 
 - X1. E1, changed. cargo target pg-worker-core::rules_book::tests::a_superseded_clause_leaves_the_rule_and_stands_in_history. Asserts B1's render without the clause, the clause in history, a second tidy changing nothing and, after a stop between the two writes, one copy; and that a retired rule numbered in `**` before a `#` or `###` heading takes none of that section.
-- X2. E1, changed. cargo target pg-worker-core::rules_book::tests::every_rule_and_decision_has_a_status_and_successor. Asserts B2's rows, including letter rules, tokens inside code, a whole rule moved to history and an archived row.
+- X2. E1, changed. cargo target pg-worker-core::rules_book::tests::every_rule_and_decision_has_a_status_and_successor. Asserts B2's rows, including letter rules, no row for a group heading over them, tokens inside code, a whole rule moved to history and an archived row.
 - X3. E2, changed. cargo target plangraph-cli::rules_cmd::tests::check_refuses_marked_text_bad_successors_stale_status_and_size. Asserts B3's refusals and a clean pass after a whole rule was moved.
 - X4. E3, changed. cargo target og-memory::project_rules::tests::a_superseded_decision_is_marked_with_its_edge. Asserts B4's status, one edge, no second write and no status write without the approval.
-- X5. E3, changed. cargo target og-memory::project_rules::tests::rule_nodes_equal_the_rules_in_force. Asserts B5's add and removal, that look-alike `Rule` and `Decision` nodes stay, and a competing graph commit.
+- X5. E3, changed. cargo target og-memory::project_rules::tests::rule_nodes_equal_the_rules_in_force. Asserts B5's add and removal, no node for a group heading, that look-alike `Rule` and `Decision` nodes stay, and a competing graph commit.
 
 ## Non-goals
 
