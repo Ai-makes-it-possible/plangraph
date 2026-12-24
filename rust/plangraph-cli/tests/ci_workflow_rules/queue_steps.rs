@@ -1,4 +1,5 @@
 //! Replays of the step that hands out the pool.
+use super::expressions::evaluate;
 use crate::bindings::git;
 use crate::toolchain::quoted;
 use crate::{step_named, steps, workflow};
@@ -29,10 +30,12 @@ pub(super) fn replay(script: &str, cwd: &Path, env: &[(&str, &str)]) -> String {
     String::from_utf8(out.stdout).unwrap()
 }
 
+/// The script of a step, its own or the one it hands to the bounded step.
 pub(super) fn script(job: &str, name: &str) -> String {
     let wf = workflow();
     let step = step_named(&wf["jobs"][job], name).unwrap_or_else(|| panic!("{job}: {name}"));
-    step["run"].as_str().unwrap().to_owned()
+    let script = step["run"].as_str().or(step["with"]["command"].as_str());
+    script.unwrap().to_owned()
 }
 
 pub(super) fn position(job: &Value, found: impl Fn(&Value) -> bool) -> usize {
@@ -79,6 +82,8 @@ fn queue_hand_out_runs_before_any_checkout_code() {
             "GH_TOKEN": "${{ github.token }}",
             "CI_SELF_HOSTED": "${{ vars.CI_SELF_HOSTED }}",
             "CI_QUEUE_LINUX_POOL": "${{ vars.CI_QUEUE_LINUX_POOL }}",
+            "CI_QUEUE_PYTEST": "true",
+            "CI_QUEUE_PYTEST_POSTGRES": "true",
             "CI_QUEUE_RUST": "true",
             "CI_QUEUE_RUST_SPIKE": "true",
         })
@@ -96,9 +101,17 @@ fn queue_hand_out_runs_before_any_checkout_code() {
         select["permissions"],
         json!({"actions": "read", "contents": "read", "pull-requests": "read", "statuses": "read"})
     );
-    // The jobs the program knows are the jobs of the workflow.
+    // The jobs of the workflow that the program knows, and the shards it must not place.
     let shards = &wf["jobs"]["rust-test"];
     assert_eq!(shards["strategy"]["matrix"]["shard"], json!([1, 2, 3]));
+    for field in [&shards["runs-on"], &shards["env"]["CI_SELF_HOSTED_RUN"]] {
+        let field = field.as_str().unwrap();
+        assert!(
+            !field.contains("queue-linux"),
+            "{}: {field}",
+            super::NO_SHARD
+        );
+    }
     assert_eq!(
         shards["if"],
         "needs.select.outputs.rust == 'true' && needs.select.outputs.affected != 'true'"
@@ -129,6 +142,16 @@ fn candidate(repo: &Path) -> [String; 3] {
 
 const HOSTED: &str = "label=ubuntu-24.04\njobs=\n";
 
+/// The step's constants; its expressions are the event's and the repository's.
+fn constants() -> Vec<(String, String)> {
+    let wf = workflow();
+    let step = step_named(&wf["jobs"]["select"], RESOLVE).unwrap();
+    let env = step["env"].as_object().unwrap().iter();
+    env.map(|(name, value)| (name.clone(), value.as_str().unwrap().to_owned()))
+        .filter(|(_, value)| !value.starts_with("${{"))
+        .collect()
+}
+
 /// The base program answers with `program`; returns the two outputs the step wrote.
 fn hand_out(program: Option<&str>) -> String {
     let temp = tempfile::tempdir().unwrap();
@@ -141,15 +164,8 @@ fn hand_out(program: Option<&str>) -> String {
         ("GITHUB_OUTPUT", output.to_str().unwrap()),
         ("GITHUB_EVENT_PATH", event.to_str().unwrap()),
     ];
-    // The step's constants; its expressions are the event's and the repository's.
-    let wf = workflow();
-    let step = step_named(&wf["jobs"]["select"], RESOLVE).unwrap();
-    for (name, value) in step["env"].as_object().unwrap() {
-        let value = value.as_str().unwrap();
-        if !value.starts_with("${{") {
-            env.push((name, value));
-        }
-    }
+    let constants = constants();
+    env.extend(constants.iter().map(|(n, v)| (n.as_str(), v.as_str())));
     if let Some(program) = program {
         executable(dir, "plangraph", program);
         env.push(("CI_BASE_POLICY", base.to_str().unwrap()));
@@ -161,16 +177,25 @@ fn hand_out(program: Option<&str>) -> String {
 #[test]
 fn queue_hand_out_step_writes_the_validated_answer() {
     let answer = r#"[ "$1 $2" = "runner select-jobs" ] || exit 9
-echo 'plangraph-queue-linux rust rust-test-1'"#;
+echo 'plangraph-queue-linux rust rust-spike'"#;
     assert_eq!(
         hand_out(Some(answer)),
-        "label=plangraph-queue-linux\njobs=rust rust-test-1\n"
+        "label=plangraph-queue-linux\njobs=rust rust-spike\n"
+    );
+    // Every word of the hand-out passes the step, or its job would never reach the pool.
+    let all = format!("echo 'plangraph-queue-linux {}'", super::ALL);
+    assert_eq!(
+        hand_out(Some(&all)),
+        format!("label=plangraph-queue-linux\njobs={}\n", super::ALL)
     );
     assert_eq!(hand_out(None), HOSTED);
     for bad in [
         "echo ubuntu-24.04",
         "echo plangraph-queue-linux",
-        "echo 'plangraph-queue-linux rust-test-4'",
+        "echo 'plangraph-queue-linux rust-test-1'",
+        "echo 'plangraph-queue-linux rust rust-test-3'",
+        "echo 'plangraph-queue-linux postgres-fixtures'",
+        "echo 'plangraph-queue-linux helpers'",
         "echo 'plangraph-queue-linux rust '",
         "echo 'self-hosted rust'",
         r#"echo '["plangraph-queue-linux"] rust'"#,
@@ -261,30 +286,34 @@ fn real_hand_out(first_online: bool, stated_runs: u64, jobs: Value) -> String {
     let pool = json!({"canary_version": 2, "repository_id": 123, "label": "plangraph-queue-test",
         "observed_at": now - 1, "expires_at": now + 899, "runners": [
             {"id": 1, "online": first_online, "canary_job_id": 11},
-            {"id": 2, "online": true, "canary_job_id": 12}]})
+            {"id": 2, "online": true, "canary_job_id": 12},
+            {"id": 3, "online": true, "canary_job_id": 13}]})
     .to_string();
     let output = dir.join("output");
     let event = dir.join("event.json");
-    replay(
-        &script("select", RESOLVE),
-        &repo,
-        &[
-            ("PATH", &format!("{}:/usr/bin:/bin", dir.display())),
-            ("CI_BASE_POLICY", PROGRAM),
-            ("HOME", dir.to_str().unwrap()),
-            ("CI_SELF_HOSTED", "1"),
-            ("CI_QUEUE_LINUX_POOL", &pool),
-            ("GITHUB_OUTPUT", output.to_str().unwrap()),
-            ("GITHUB_EVENT_PATH", event.to_str().unwrap()),
-            ("GITHUB_EVENT_NAME", "merge_group"),
-            ("GITHUB_REPOSITORY", "fixture/project"),
-            ("GITHUB_REPOSITORY_ID", "123"),
-            ("GITHUB_RUN_ID", "5"),
-            ("GITHUB_RUN_ATTEMPT", "1"),
-            ("GITHUB_SHA", &head),
-            ("GITHUB_REF", branch),
-        ],
-    );
+    let constants = constants();
+    let path = format!("{}:/usr/bin:/bin", dir.display());
+    let mut env: Vec<_> = constants
+        .iter()
+        .map(|(n, v)| (n.as_str(), v.as_str()))
+        .collect();
+    env.extend([
+        ("PATH", path.as_str()),
+        ("CI_BASE_POLICY", PROGRAM),
+        ("HOME", dir.to_str().unwrap()),
+        ("CI_SELF_HOSTED", "1"),
+        ("CI_QUEUE_LINUX_POOL", &pool),
+        ("GITHUB_OUTPUT", output.to_str().unwrap()),
+        ("GITHUB_EVENT_PATH", event.to_str().unwrap()),
+        ("GITHUB_EVENT_NAME", "merge_group"),
+        ("GITHUB_REPOSITORY", "fixture/project"),
+        ("GITHUB_REPOSITORY_ID", "123"),
+        ("GITHUB_RUN_ID", "5"),
+        ("GITHUB_RUN_ATTEMPT", "1"),
+        ("GITHUB_SHA", &head),
+        ("GITHUB_REF", branch),
+    ]);
+    replay(&script("select", RESOLVE), &repo, &env);
     fs::read_to_string(output).unwrap()
 }
 
@@ -292,7 +321,7 @@ fn real_hand_out(first_online: bool, stated_runs: u64, jobs: Value) -> String {
 fn queue_real_hand_out_admits_jobs_on_the_pool_label() {
     assert_eq!(
         real_hand_out(true, 2, json!([])),
-        "label=plangraph-queue-test\njobs=rust rust-test-1\n"
+        "label=plangraph-queue-test\njobs=postgres-fixtures-build helper rust\n"
     );
     // A listing that holds fewer runs than it states may omit a busy one.
     assert_eq!(real_hand_out(true, 3, json!([])), HOSTED);
@@ -304,6 +333,56 @@ fn queue_real_hand_out_uses_the_idle_runner_beside_an_offline_busy_one() {
         "runner_id": 1}]);
     assert_eq!(
         real_hand_out(false, 2, held),
-        "label=plangraph-queue-test\njobs=rust\n"
+        "label=plangraph-queue-test\njobs=postgres-fixtures-build helper\n"
     );
+}
+
+/// What the step tells the program is what a merge run's selection gives, and each pool job starts under it.
+#[test]
+fn queue_hand_out_names_the_suites_a_merge_run_selects() {
+    let selection = script("select", "Select test suites");
+    let full = r#"args=(--full --event merge_group --base "$BASE_SHA" --head "$HEAD_SHA")"#;
+    assert!(selection.contains(full), "{selection}");
+    let temp = tempfile::tempdir().unwrap();
+    let repo = temp.path().join("repo");
+    let [base, _, head] = candidate(&repo);
+    let out = Command::new(PROGRAM)
+        .args(["ci", "select", "--full", "--event", "merge_group"])
+        .args(["--base", &base, "--head", &head])
+        .current_dir(&repo)
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", temp.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let report = String::from_utf8(out.stdout).unwrap();
+    let selected: BTreeMap<_, _> = report.lines().filter_map(|l| l.split_once('=')).collect();
+    assert_ne!(selected.get("affected"), Some(&"true"), "{report}");
+    for (name, value) in constants() {
+        let suite = name.strip_prefix("CI_QUEUE_").unwrap();
+        let suite = suite.to_lowercase().replace('_', "-");
+        assert_eq!(selected[suite.as_str()], value, "{name}: {report}");
+    }
+    let mut context: BTreeMap<String, String> = selected
+        .iter()
+        .map(|(name, value)| (format!("needs.select.outputs.{name}"), value.to_string()))
+        .collect();
+    for (name, value) in [
+        ("github.event_name", "merge_group"),
+        ("github.run_attempt", "1"),
+        ("needs.select.outputs.queue-linux-jobs", super::ALL),
+        (
+            "needs.select.outputs.queue-linux-runner",
+            "plangraph-queue-linux",
+        ),
+    ] {
+        context.insert(name.to_owned(), value.to_owned());
+    }
+    let wf = workflow();
+    for job in super::ALL.split(' ') {
+        let condition = wf["jobs"][job]["if"].as_str().unwrap();
+        let starts = evaluate(&format!("${{{{ {condition} }}}}"), &context).truthy();
+        assert!(starts, "{job}: {condition}");
+    }
 }
