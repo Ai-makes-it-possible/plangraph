@@ -1,0 +1,1 @@
+- Add the provider health overlay to automatic route plans: OmniRoute limits and recorded outcomes reorder legs within a tier and drop OPEN ones, never all. The `health` switch is off.

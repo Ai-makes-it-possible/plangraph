@@ -127,6 +127,10 @@ profiles. Over-cap busy hosts refuse a building role with
 `cargo_target_cap`, which names the measured cache path. If a conflicting lease
 blocks native push preflight, the receipt identifies the holder PIDs visible to
 the Linux worker. The receipt reports when the worker cannot verify a PID.
+A Cargo command refused during a reclaim names the holder the same way:
+`CARGO_TARGET_DIR: shared cache is being reclaimed: cache lease held (holder pid N)`.
+A native child holds its lease for one Cargo command: a trim is deferred while the
+command runs, can take the lease between commands, and a killed child leaves none.
 On Unix, the review launch adapter uses Cargo admission's mount configuration
 from the environment, host registry, or host profile. When mounts are configured,
 it gives the Cargo environment builder a private `cargo-target` inside the run's

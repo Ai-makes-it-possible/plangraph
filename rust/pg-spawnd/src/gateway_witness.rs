@@ -7,6 +7,7 @@ use url::{Host, Url};
 
 #[path = "gateway_witness_http.rs"]
 mod http;
+pub(crate) use http::{configured_endpoint, default_credential_path, management_key};
 #[path = "gateway_witness_rows.rs"]
 mod rows;
 #[cfg(test)]

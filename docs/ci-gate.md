@@ -360,6 +360,15 @@ Preflight uses the Rust policy cache key for `pg-policy`. It incorporates worksp
 
 The coverage inventory `docs-map.d/unmapped.json` lists existing unmapped source paths. New coverage gaps fail with the source path, and the summary shows the remaining inventory count. The Rust writer commit gate checks the proposed commit tree and the pre-push compatibility entry point forwards to the same checker.
 
+### Capability declarations
+
+`pg-policy --check-changelog-docs` also reads `capabilities.toml` and every
+`capabilities.d/<ITEM>.toml` of the head commit as one table set. It refuses a command
+declared twice (both paths are named), a declaration without a `documentation` string,
+a file that is not TOML, and any other entry under `capabilities.d` than `<ITEM>.toml`
+files and `README.md`. A head without `capabilities.d` entries is not checked.
+[How to declare a command](../capabilities.d/README.md).
+
 ### Preflight compiler admission
 
 `plangraph ci data preflight-begin` resolves the base, candidate, and source ref
