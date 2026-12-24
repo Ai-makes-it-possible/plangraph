@@ -357,10 +357,10 @@ fn a_live_start_asks_the_drives_before_it_starts() {
 
 /// Log the fixture computer in under a Keeper role.
 fn log_in_as(feeder: &Feeder, role: &str) {
-    feeder.write(
-        "whoami.json",
-        json!({"name":"fixture","role":role}).to_string(),
-    );
+    for file in ["whoami.json", "whoami-claim.json"] {
+        let principal = json!({"name":"fixture","role":role,"projects":[]});
+        feeder.write(file, principal.to_string());
+    }
 }
 
 fn shadow(feeder: &Feeder) -> Vec<Value> {

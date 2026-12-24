@@ -197,7 +197,9 @@ pub fn tick(
             break json!({"decision":"idle","reason":"tick_budget"});
         }
         // A dry tick proposes no more batches than a real one may still start this hour.
-        let hold = if dry {
+        let hold = if policy.one_start && !rows.is_empty() {
+            Some(("one_start_per_tick".into(), false))
+        } else if dry {
             policy.dry_starts.and_then(|(used, limit)| {
                 super::live::hourly_hold((used.saturating_add(rows.len()), limit))
             })

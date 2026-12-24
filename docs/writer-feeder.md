@@ -36,8 +36,8 @@ started can return a receipt through second 80. Compensation shares the time
 through second 100 among held claims. If the launch receipt is unreadable and
 time remains in the launch window, the feeder uses `plangraph-spawn ps --local`
 to adopt a unique admission that names the status file reserved for that attempt. If the listing is
-empty, unavailable or ambiguous, the feeder keeps the claims until their leases
-expire. A later refusal preserves the
+empty, unavailable or ambiguous, the result is unknown and the claims are kept; see
+[one decision](#one-decision-and-what-is-read-before-each-start). A later refusal preserves the
 successful decision and its earlier launches.
 Set `PLANGRAPH_PYTHON` to choose the adapter interpreter. The default is `python3`.
 There is no LLM in scheduling. Claims never update priority.
@@ -136,8 +136,9 @@ process or `~/.config/plangraph/plangraph.env` (`PLANGRAPH_ENV_FILE` selects ano
 file). Use a dedicated feeder L1/worker principal token with access to plangraph;
 the HTTP API authenticates the principal from that token. A dry tick with
 `--record-shadow`, held ticks included, also accepts a `spawner` token with that
-access and lists its batches; a live tick and a readback refuse it. The feeder never mints
-tokens and never prints their contents. HTTP headers travel to curl on stdin.
+access and lists its batches; a live tick and a readback refuse it. A computer that starts writers
+has [two logins](#two-logins). The feeder never mints tokens and never prints their contents. HTTP
+headers travel to curl on stdin.
 
 `--policy PATH` defaults to `deploy/feeder/policy.toml`. Defaults are 3 writers on
 `coding-vm`, 5 on `dell-build`, 8 on `ws-build`, 2 on `tower-1`,
@@ -601,47 +602,67 @@ which part is missing: `decision_log_unconfigured`, `decision_unreadable`, `deci
 `decision_grants_more_than_once`, `decision_names_another_host`, `installed_release_unknown`,
 `granted_commit_not_in_release` or `installed_release_not_on_main`.
 
-### Right before each start
+### One decision, and what is read before each start
 
-The switch, `live_host` and the file are read again before every claim. After the Keeper's dispatch
-grant, right before the spawner process runs, the last gate is the decision of the tick itself,
-computed a second time under the spawner's `native-writer-admission.lock`. The same function reads
-every source afresh: the computer's name, the policy, the setting, the grant, the attempts, the
-writers and their scopes, the open pull requests, and the items with their state, claim epoch and
-evidence. The writer starts only if the second decision is a start of the same batch on the same
-computer under the same limits. Anything else, or a source that cannot be read, stops it: the claims
-are given back with the reason, and neither the hour nor the token budget counts the start (a
-`withdrawn` row in the start record). If that row cannot be written, the start stays counted and the
-tick is an error.
+A tick decides once. A tick that may write takes its local lock first and then reads, in this
+order: the policy, the computer registry, the writers of this computer, the runs of the fleet, the
+Keeper's items, the attempts and the open pull requests. It decides on those readings, claims the
+items of one batch, reserves the start at the Keeper and starts exactly the card and brief of that
+decision. The Keeper refuses a claim of an item that is no longer open or that has unfinished
+dependencies, and it binds the reservation and its single dispatch grant to the claim epochs. The
+claim itself takes no expected epoch.
 
-The second decision leaves out only what this tick added itself: the claims, the start's row in the
-start record, its reservation of the start budget and the items the tick tried and could not take. A
-claimed item is judged as it was before the claim: open, one claim epoch earlier, with the work now
-on record.
+One tick starts one batch (`one_start_per_tick`), and a dry tick with a usable setting proposes
+one.
+
+From the first reading to the start of the spawner at most 60 seconds pass, on a clock that only
+moves forward. Older readings start nothing (`facts_too_old`): the claims and the reserved start go
+back, and neither the hour nor the token budget counts the start (a `withdrawn` row in the start
+record). If that row cannot be written, the start stays counted and the tick is an error. Right
+before the spawner process the tick also reads the stop switches once more: the kill switch,
+`live_host` and the setting file.
+
+Nothing else is read again. A change in the world within these 60 seconds, for example a grant
+withdrawn, a writer started by hand or an item changed, is accepted: the Keeper reservation, the
+cap of one start per tick and the next tick bound it. This is a decision, not an open point.
 
 * Writer places. The limit is the smallest of `writers`, the policy cap of this computer
   (`[max_writers]`), the ceiling of its host profile and what free memory allows. `writers` counts
   parked writers; the cap counts those that hold a place. Until the computer has a successful writer
   in the last day, any writer present, a parked or hand started one included, stops the start
-  (`canary_in_progress`). The writers are counted from the spawner's records of this computer and
-  the launcher's session records, under the spawner's `native-writer-admission.lock`; while another
+  (`canary_in_progress`).
+* The writers of this computer are listed from the spawner's records of this computer and the
+  launcher's session records. That list decides their places and their write sets, also where the
+  listing of the fleet says otherwise; a writer whose records name no host is one of this computer.
+  A tick that may write lists them under the spawner's `native-writer-admission.lock`; while another
   start holds that lock the feeder does not start (`writer_admission_busy`). A run record without
   its `run_id` or `status`, a writer's session record without its `name`, `session_name` or `host`,
   any other record that cannot be read, a session roster that is needed and not answered, or a run
-  of unknown state counts as a full computer (`writers_unreadable`); such a record also stops a
-  tick before it claims.
-* The second decision has 60 seconds from its first read, on a clock that only moves forward. The
-  spawner process and its retries get that moment or the tick's launch cutoff, whichever comes first;
-  after it nothing starts (`facts_too_old`). A change made after its source was read, for example a
-  grant withdrawn or a writer started by hand in those seconds, does not stop this start; the next
-  tick reads it and decides on it.
+  of unknown state counts as a full computer (`writers_unreadable`).
 * The lock is given back before the spawner runs, because the spawner takes it itself. The spawner
   counts native writers against the host profile, not against the feeder's cap, and a hand launch
   takes no lock.
-* All reads of this gate end with the tick's launch cutoff or after those 60 seconds, so the time
-  to give claims back stays.
-* The host pause counts failed attempts of every project. With a usable setting, a login that sees
-  only some projects leaves the history unknown, and nothing starts (`attempt_history_unknown`).
+* The host pause counts failed attempts of every project. With a usable setting, a reading login
+  that sees only some projects leaves the history unknown, and nothing starts
+  (`attempt_history_unknown`). Attempts or a token total that cannot be read are a fault: the tick
+  row carries `error` and the finding `no_progress`, and the tick exits 2.
+
+A spawner call that is killed at the launch cutoff, dies or answers nothing usable has an unknown
+result. The claims and the reserved start stay, and nothing else starts for these items. Later
+ticks settle it from the run records. While a run record names the start, it is carried on and
+settles by how the run ends. Without any run record the start is given back, as capacity, once the
+claim leases have ended or the items are no longer claimed under them, and only by a tick that read
+every record of this computer.
+
+### Two logins
+
+A live computer has two Keeper logins. `PG_TOKEN_FILE` stays the login of the dry tick: it reads the
+ready list, the items and the attempt history, so it must see all projects (`whoami` shows an empty
+`projects` list). `PG_FEEDER_TOKEN_FILE` names the token file of the login that claims, releases and
+reserves starts, a worker login limited to plangraph. Without it a real tick runs dry
+(`live_login_missing`). The claims belong to this second login, so the claim heartbeat profile that
+renews them (`plangraph-claim-heartbeat@.service`) must use it. Without such a profile the claims of
+a long run lapse when the claim lease ends, two hours by default.
 
 Every start is written to `feeder/starts.jsonl` before the spawner is asked: items, computer,
 reason, decision, status file, estimated tokens and the CPU, memory and disk that were read. A

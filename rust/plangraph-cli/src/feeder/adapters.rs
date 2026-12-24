@@ -153,6 +153,10 @@ pub trait Transport {
                 error,
             })
     }
+    /// The login that claims, when it is not the one that reads.
+    fn claimant(&self) -> Option<&dyn Transport> {
+        None
+    }
 }
 /// A request that got no usable reply.
 pub struct CallError {
@@ -180,6 +184,64 @@ fn release_before(
 }
 pub(super) struct Keeper<'a> {
     pub env: &'a Env,
+}
+/// Names the token file of the login that claims and reserves on a live computer. That login is
+/// limited to its project; the attempt history needs a login that sees every project.
+pub(super) const CLAIM_TOKEN: &str = "PG_FEEDER_TOKEN_FILE";
+/// The environment of the claiming login; without one of its own, the reading login claims.
+pub(super) fn claim_env(env: &Env) -> Env {
+    let mut claiming = env.clone();
+    if let Some(path) = env.get(CLAIM_TOKEN).filter(|path| !path.is_empty()) {
+        claiming.insert("PG_TOKEN_FILE".into(), path.clone());
+    }
+    claiming
+}
+/// The feeder's two logins: claims and reservations go to `claims`, every other read to `reads`.
+pub(super) struct Logins<'a> {
+    reads: Keeper<'a>,
+    claims: Keeper<'a>,
+}
+impl<'a> Logins<'a> {
+    pub(super) fn new(env: &'a Env, claiming: &'a Env) -> Self {
+        Self {
+            reads: Keeper { env },
+            claims: Keeper { env: claiming },
+        }
+    }
+    fn of(&self, verb: &str) -> &Keeper<'a> {
+        let reserves = ["claim?", "release?", "feeder_backoff"]
+            .iter()
+            .any(|prefix| verb.starts_with(prefix));
+        if reserves {
+            &self.claims
+        } else {
+            &self.reads
+        }
+    }
+}
+impl Transport for Logins<'_> {
+    fn call(&self, verb: &str, body: Option<Value>) -> Result<Value, String> {
+        self.of(verb).call(verb, body)
+    }
+    fn call_before(
+        &self,
+        verb: &str,
+        body: Option<Value>,
+        end: Option<Instant>,
+    ) -> Result<Value, String> {
+        self.of(verb).call_before(verb, body, end)
+    }
+    fn send(
+        &self,
+        verb: &str,
+        body: Option<Value>,
+        end: Option<Instant>,
+    ) -> Result<Value, CallError> {
+        self.of(verb).send(verb, body, end)
+    }
+    fn claimant(&self) -> Option<&dyn Transport> {
+        Some(&self.claims)
+    }
 }
 /// The same keeper transport with a caller-chosen request limit, for verbs that read git.
 pub struct SlowKeeper<'a> {
@@ -365,9 +427,6 @@ impl<T: Transport> Launch for Adapters<'_, T> {
             )
             .map_err(|e| {
                 if let Some(code) = e.strip_prefix("item_refused:") {
-                    if let Some(gate) = &self.gate {
-                        gate.pass_over(key);
-                    }
                     ClaimError::Refused(code.into())
                 } else {
                     ClaimError::Unavailable(e)
@@ -518,9 +577,6 @@ impl<T: Transport> Launch for Adapters<'_, T> {
                 Err(_) => true,
             };
             if note_conflict || spec_conflict {
-                if let Some(gate) = &self.gate {
-                    gate.pass_over(key);
-                }
                 return Ok(Some(name.to_owned()));
             }
         }
@@ -652,25 +708,15 @@ impl<T: Transport> Adapters<'_, T> {
         .arg(prompt_path)
         .args(["--wait", "0"]);
         pg_worker_core::priority::apply(&mut cmd, pg_worker_core::priority::Class::AGENT);
-        // The dispatch grant above can take long: the whole decision is computed once more.
-        let status = card["writer_status_path"].as_str().unwrap_or_default();
-        let fresh = self
-            .gate
-            .as_ref()
-            .map(|gate| gate.stop_before_spawn(claims, status))
-            .transpose()
-            .map_err(|reason| io::Error::other(receipts::NotSent(reason)))?;
-        let launch = deadlines().map(|d| d.launch);
-        let window = launch.into_iter().chain(fresh).min().map(|end| (end, end));
+        // The dispatch grant above can take long: a stop switch set meanwhile still stops the
+        // start, and so do readings that have grown too old.
+        if let Some(reason) = self.gate.as_ref().and_then(live::Gate::stop_before_spawn) {
+            return Err(io::Error::other(receipts::NotSent(reason)));
+        }
+        let window = deadlines().map(|d| (d.launch, d.launch));
         let receipt = capture_until(cmd.stdin(Stdio::null()), window, spawner_ran, true, |out| {
             receipts::parse_launch(&out.stdout, out.status.code())
         });
-        if let (Some(gate), Some(end), false) = (&self.gate, fresh, *spawner_ran) {
-            if Instant::now() >= end {
-                gate.expired();
-                return Err(io::Error::other(receipts::NotSent("facts_too_old".into())));
-            }
-        }
         let mut run = match receipt {
             Ok(run) => run,
             Err(error) if *spawner_ran && !receipts::definitive(&error) => {

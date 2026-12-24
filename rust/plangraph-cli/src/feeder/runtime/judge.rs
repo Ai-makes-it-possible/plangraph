@@ -1,5 +1,4 @@
-//! What stands against a start, judged on one set of readings. The tick and the last gate before
-//! a start both call `judge`, so the gate has every rule the tick has.
+//! What stands against a start, judged on the one set of readings of a tick.
 
 use super::super::deadline::check_source;
 use super::*;
@@ -79,14 +78,16 @@ pub(in crate::feeder) fn principal_refusal(
     if !o.readback && !o.record_shadow {
         return Ok(None);
     }
-    match keeper.call_before("whoami?fmt=json", None, end) {
+    // The login that would claim, which a live computer keeps apart from the reading one.
+    let claimant = keeper.claimant().unwrap_or(keeper);
+    match claimant.call_before("whoami?fmt=json", None, end) {
         Ok(principal) => {
             let role = principal["role"].as_str().unwrap_or("unknown");
             let name = principal["name"].as_str().unwrap_or("unknown");
             let accepted = match role {
                 "l1" | "worker" => true,
                 // A recorded dry tick only lists; a computer may log in as its spawner.
-                "spawner" => o.lists_only() && o.record_shadow,
+                "spawner" => o.dry && o.record_shadow,
                 _ => false,
             };
             Ok((!accepted).then(|| format!("keeper_principal:{name}:{role}")))
@@ -106,8 +107,8 @@ pub(in crate::feeder) struct Readings<'a> {
     /// The Keeper's start budgets.
     pub(in crate::feeder) budget: Option<&'a Result<Value, String>>,
     pub(in crate::feeder) principal: Option<String>,
-    /// The strict list of this computer's writers could not be read.
-    pub(in crate::feeder) writers_unread: bool,
+    /// Why the strict list of this computer's writers was not read, and whether that is a fault.
+    pub(in crate::feeder) writers_unread: Option<(&'static str, bool)>,
     pub(in crate::feeder) now: i64,
 }
 
@@ -115,7 +116,7 @@ pub(in crate::feeder) struct Readings<'a> {
 pub(in crate::feeder) struct Judged {
     pub(in crate::feeder) facts: HostFacts,
     pub(in crate::feeder) reasons: Vec<String>,
-    /// A record of this computer cannot be read.
+    /// A record of this computer or the attempt history cannot be read: the tick is a fault.
     pub(in crate::feeder) lost: bool,
     pub(in crate::feeder) withheld: Vec<Value>,
     pub(in crate::feeder) family_skips: Vec<Value>,
@@ -267,14 +268,23 @@ pub(in crate::feeder) fn judge(
         reasons.push(format!("feeder_backoff_unavailable: {error}"));
     }
     let budgeted = policy.token_budget_per_hour.is_some();
-    let lost = live::unreadable(env, home, state, o.setting.is_some(), budgeted)
-        .or(writers_unread.then_some("writers_unreadable"));
-    if let Some(reason) = lost {
+    let record = live::unreadable(env, home, state, o.setting.is_some(), budgeted);
+    let lost = record.map(|reason| (reason, true)).or(writers_unread);
+    if let Some((reason, _)) = lost {
         reasons.insert(0, reason.into());
     }
     // A dry decision states the hourly start limit a real one would meet.
     let limit = o.setting.as_ref().zip(starts);
     reasons.extend(limit.and_then(|(setting, rows)| setting.used_up(rows, now)));
+    let unread_history = reasons.iter().any(|reason| {
+        [
+            "attempts_unavailable",
+            "token_total_unknown",
+            "attempt_history_unknown",
+        ]
+        .iter()
+        .any(|unread| reason.starts_with(unread))
+    });
     check_source()?;
     let backlog = landing_backlog(policy.landing_backlog_max);
     if let Some(reason) = &backlog.refusal {
@@ -291,7 +301,8 @@ pub(in crate::feeder) fn judge(
     Ok(Judged {
         facts,
         reasons,
-        lost: lost.is_some(),
+        // A history or a token total that was not read is a fault too, not an ordinary hold.
+        lost: lost.is_some_and(|(_, fault)| fault) || unread_history,
         withheld,
         family_skips,
         budget_skips,

@@ -2,23 +2,25 @@
 //! each start. The repository policy names that computer in `live_host`; its setting is
 //! `~/.config/plangraph/feeder-live.toml`, and a missing or unusable one is off.
 //! The kill switch `feeder.off` is read before both and wins over them.
+//!
+//! A tick decides once, on one set of readings, and starts what it decided. The spawner starts at
+//! most [`AGE_LIMIT`] after the first of those readings. A change in the world within that time is
+//! accepted: the Keeper reservation, the cap of one start per tick and the next tick bound it.
 
 use super::capacity::Cpu;
-use super::deadline::{deadlines, Deadlines};
-use super::runtime::{decision, hold_unpermitted, Options, OwnStart};
+use super::runtime::Options;
 use super::start_record::{append, records, starts_last_hour};
 use super::{canonical_host, places, same_host, sources, Env, HostFacts, Policy, Run, Task};
 use pg_worker_core::host_launch::feeder_off;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const SETTING: &str = ".config/plangraph/feeder-live.toml";
-/// How long after its first read the second decision may still start a writer.
-const DECISION_LIFE: Duration = Duration::from_secs(60);
+/// How long after the first reading of a tick the spawner may still be started.
+const AGE_LIMIT: Duration = Duration::from_secs(60);
 
 /// What a person allows on this computer.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -172,28 +174,20 @@ pub(super) fn report(
 pub(super) struct Gate {
     pub(super) home: PathBuf,
     pub(super) state: PathBuf,
-    /// The tick's command: its repository policy, checkout, clock and probes.
+    /// The tick's command: its repository policy, checkout, clock and first reading.
     pub(super) options: Options,
     pub(super) setting: Setting,
     pub(super) computer: String,
-    /// The policy the tick decided under.
-    pub(super) limits: Policy,
     pub(super) estimate_tokens: u64,
     /// The free CPU, memory and disk read for this tick.
     pub(super) resources: Value,
     pub(super) env: Env,
-    /// Items this tick tried and could not take.
-    pub(super) passed_over: RefCell<BTreeSet<String>>,
     /// The hold that stopped the last start right before the spawner process.
     pub(super) stopped: RefCell<Option<(String, bool)>>,
 }
 
 fn held(reason: impl Into<String>) -> (String, bool) {
     (reason.into(), false)
-}
-
-fn fault(reason: impl Into<String>) -> (String, bool) {
-    (reason.into(), true)
 }
 
 impl Gate {
@@ -222,93 +216,16 @@ impl Gate {
         }
     }
 
-    /// The last gate before the spawner process: the tick's own decision, computed again under
-    /// the spawner's admission lock. Returns the instant after which nothing starts, one minute
-    /// after the second decision's first read.
-    fn last_gate(
-        &self,
-        claims: &BTreeMap<String, u64>,
-        status: &str,
-    ) -> Result<Instant, (String, bool)> {
-        let life = (self.options.monotonic)() + DECISION_LIFE;
-        let end = deadlines().map_or(life, |d| d.launch.min(life));
-        // Every read ends here, so the claims can still be given back.
-        let _bounded = Deadlines {
-            work: end,
-            launch: end,
-            hard: end,
-        }
-        .install();
-        let _lock = places::admission_lock(&self.env, &self.home)
-            .ok_or_else(|| held("writer_admission_busy"))?;
-        let chosen = self.choose_again(claims, status);
-        if Instant::now() >= life {
-            return Err(held("facts_too_old"));
-        }
-        chosen.map(|()| life)
-    }
-
-    /// Run the tick's decision again, read-only, then its permission reads and switches, which
-    /// come last. Only a start of the same batch on this computer under the same limits passes.
-    fn choose_again(
-        &self,
-        claims: &BTreeMap<String, u64>,
-        status: &str,
-    ) -> Result<(), (String, bool)> {
-        let setting = Setting::read(&self.home).map_err(held)?;
-        if setting != self.setting {
-            return Err(held("setting_changed"));
-        }
-        let mut options = self.options.clone();
-        options.started = None;
-        options.dry = true;
-        options.setting = Some(setting);
-        options.own = Some(OwnStart {
-            claims: claims.clone(),
-            status: status.into(),
-            passed_over: self.passed_over.borrow().clone(),
-        });
-        let row = decision(&self.home, &self.env, &options, &self.state).map_err(fault)?;
-
-        let mut permit = self.options.clone();
-        permit.dry = false;
-        if let Some(reason) = hold_unpermitted(&self.home, &self.env, &mut permit) {
-            return Err(held(reason));
-        }
-        if let Some(held) = self.switched_off() {
-            return Err(held);
-        }
-        same_start(&row, claims, &self.computer)?;
-        let mut limits = super::runtime::load_policy(&self.options.policy).map_err(fault)?;
-        sources::registry_policy(&self.home, &mut limits).map_err(fault)?;
-        if limits != self.limits {
-            return Err(held("limits_changed"));
-        }
-        Ok(())
-    }
-
-    /// Why a claimed start may no longer happen, decided right before the spawner process runs,
-    /// else the instant after which it may not run. The cause stays in `stopped`.
-    pub(super) fn stop_before_spawn(
-        &self,
-        claims: &BTreeMap<String, u64>,
-        status: &str,
-    ) -> Result<Instant, String> {
-        self.last_gate(claims, status).map_err(|cause| {
-            let reason = cause.0.clone();
-            self.stopped.replace(Some(cause));
-            reason
-        })
-    }
-
-    /// The second decision outlived its bound before the spawner process could run.
-    pub(super) fn expired(&self) {
-        self.stopped.replace(Some(held("facts_too_old")));
-    }
-
-    /// The tick tried `key` and could not take it.
-    pub(super) fn pass_over(&self, key: &str) {
-        self.passed_over.borrow_mut().insert(key.into());
+    /// Why a claimed start may no longer happen, read right before the spawner process runs: a
+    /// stop switch set meanwhile, or readings older than [`AGE_LIMIT`]. The cause stays in
+    /// `stopped`.
+    pub(super) fn stop_before_spawn(&self) -> Option<String> {
+        let too_old =
+            || (self.options.read_at.elapsed() >= AGE_LIMIT).then(|| held("facts_too_old"));
+        let cause = self.switched_off().or_else(too_old);
+        let reason = cause.as_ref().map(|(reason, _)| reason.clone());
+        self.stopped.replace(cause);
+        reason
     }
 
     /// Why no further writer may start now, and whether that is a fault of this computer.
@@ -382,49 +299,6 @@ impl Gate {
         eprintln!("cannot record the feeder start result: {error}");
         Some(error)
     }
-}
-
-/// Whether the second decision starts exactly the claimed batch on this computer; else why not.
-fn same_start(
-    row: &Value,
-    claims: &BTreeMap<String, u64>,
-    computer: &str,
-) -> Result<(), (String, bool)> {
-    let claimed: BTreeSet<&str> = claims.keys().map(String::as_str).collect();
-    let chosen: BTreeSet<&str> = row["would_start"][0]["item_keys"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect();
-    let starts = row["decision"] == "would_spawn";
-    if starts && chosen == claimed && row["host"] == computer {
-        return Ok(());
-    }
-    // What the decision says against one of the claimed items.
-    let member = ["skipped", "parked"]
-        .iter()
-        .filter_map(|list| row[*list].as_array())
-        .flatten()
-        .find(|skip| {
-            skip["item_key"]
-                .as_str()
-                .is_some_and(|key| claimed.contains(key))
-        })
-        .and_then(|skip| skip["reason"].as_str());
-    let general = row["reason"]
-        .as_str()
-        .filter(|reason| !starts && *reason != "no_eligible_item");
-    // A full computer is named before the canary it also is.
-    let full = row["refusals"]
-        .as_array()
-        .is_some_and(|reasons| reasons.iter().any(|reason| reason == "max_writers"));
-    let general = match general {
-        Some("canary_in_progress") if full => Some("max_writers"),
-        other => other,
-    };
-    let reason = general.or(member).unwrap_or("batch_changed");
-    Err((reason.into(), row["error"] == true))
 }
 
 /// The free CPU, memory and disk a start of this tick is decided on.

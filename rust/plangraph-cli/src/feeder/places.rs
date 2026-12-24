@@ -2,7 +2,7 @@
 //! or cannot be read counts as a full computer.
 
 use super::adapters::{output_within, spawner_listing};
-use super::{lanes, same_host, sources, Env, Policy, Run};
+use super::{lanes, same_host, sources, Env, Policy};
 use serde_json::{json, Value};
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -105,22 +105,23 @@ pub(super) fn records_unreadable(env: &Env, home: &Path) -> bool {
 
 /// Read every writer of `computer` now: the launcher's sessions, then the spawner's records,
 /// which hold a launch before its session is published. A writer that gave its place back is
-/// listed with that mark.
+/// listed with that mark. The rows are those of a run listing, each with its host.
 pub(super) fn writers(
     env: &Env,
     home: &Path,
     repo: &Path,
-    computer: &str,
-    names: &Policy,
-) -> Result<Vec<Run>, String> {
+    (computer, names): (&str, &Policy),
+    read_only: bool,
+) -> Result<Vec<Value>, String> {
     let roster_failed = Cell::new(false);
     let roster = || {
         let rows = lanes::claude_roster(env).ok().flatten();
         roster_failed.set(rows.is_none());
         rows
     };
+    let sessions = lanes::sessions_dir(home, env);
     let lanes = lanes::live_lane_runs(&lanes::Evidence {
-        sessions: &lanes::sessions_dir(home, env),
+        sessions: &sessions,
         jobs: &lanes::jobs_dir(home, env),
         now: std::time::SystemTime::now(),
         listed: &BTreeSet::new(),
@@ -130,7 +131,12 @@ pub(super) fn writers(
     });
     let mut listing = spawner_listing(env, repo);
     listing.arg("--local");
-    let listing = output_within(listing, LISTING_CAP)?;
+    let _read_only = match read_only {
+        true => super::read_only_ssh::apply(&mut listing, env)?,
+        false => None,
+    };
+    let mut listing = output_within(listing, LISTING_CAP)?;
+    lanes::mark_lane_cards(&mut listing, &lanes::lane_cards(&sessions));
     let runs = sources::read_runs(&listing)?;
     if roster_failed.get() || records_unreadable(env, home) {
         return Err("writer records unreadable".into());
@@ -138,26 +144,27 @@ pub(super) fn writers(
     if runs.iter().any(|run| run.status == "unknown") {
         return Err("the spawner does not know the state of every run".into());
     }
-    let mut rows = listing["runs"].as_array().into_iter().flatten();
-    if !rows.all(whole_run) {
+    let rows = listing["runs"].as_array().ok_or("ps missing runs")?;
+    if !rows.iter().all(whole_run) {
         return Err("the spawner lists a run without its id or state".into());
     }
     // The spawner's row decides for a run it lists: an ended one's open session holds no place.
-    let listed: BTreeSet<String> = runs.iter().map(|run| run.run_id.clone()).collect();
-    let mut here: BTreeMap<String, Run> = sources::read_runs(&json!({"runs":lanes}))?
+    let listed: BTreeSet<&str> = runs.iter().map(|run| run.run_id.as_str()).collect();
+    let mut here: BTreeMap<String, Value> = lanes
         .into_iter()
-        .filter(|run| !listed.contains(&run.run_id))
-        .map(|run| (run.run_id.clone(), run))
+        .filter_map(|row| Some((row["run_id"].as_str()?.to_owned(), row)))
+        .filter(|(id, _)| !listed.contains(id.as_str()))
         .collect();
-    here.extend(runs.into_iter().filter(Run::writer).map(|mut run| {
+    for (row, run) in rows.iter().zip(&runs).filter(|(_, run)| run.writer()) {
+        let mut row = row.clone();
         if run.host.is_empty() {
-            run.host = computer.into();
+            row["host"] = json!(computer);
         }
-        (run.run_id.clone(), run)
-    }));
+        here.insert(run.run_id.clone(), row);
+    }
     Ok(here
         .into_values()
-        .filter(|run| same_host(&run.host, computer, names))
+        .filter(|row| same_host(row["host"].as_str().unwrap_or_default(), computer, names))
         .collect())
 }
 

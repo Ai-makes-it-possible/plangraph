@@ -89,7 +89,7 @@ pub const MAX_BATCH_ITEMS: usize = batch_admission::MAX_ITEMS;
 pub const TICK_WORK_SECS: u64 = 60;
 pub const TICK_LAUNCH_SECS: u64 = 80;
 pub const TICK_DEADLINE_SECS: u64 = 100;
-#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Policy {
     pub max_writers: BTreeMap<String, usize>,
@@ -121,6 +121,9 @@ pub struct Policy {
     /// Set by a dry tick of a computer that may start: starts of the last hour and their limit.
     #[serde(skip)]
     pub dry_starts: Option<(usize, usize)>,
+    /// Set by a tick of a computer that may start: it starts one batch and no more.
+    #[serde(skip)]
+    pub one_start: bool,
 }
 impl Default for Policy {
     fn default() -> Self {
@@ -152,6 +155,7 @@ impl Default for Policy {
             token_budget_per_hour: None,
             live_host: None,
             dry_starts: None,
+            one_start: false,
         }
     }
 }
@@ -395,7 +399,7 @@ pub(crate) fn settle_unstarted(
     if killed {
         backoff::dispatch(&keeper, state, claims, "status", None, &mut false).unwrap_err();
         before_settling();
-        backoff::reconcile(&keeper, state, &[], None);
+        backoff::reconcile(&keeper, state, &[], None, None);
     } else {
         let launch = std::time::Instant::now() + std::time::Duration::from_secs(2);
         let hard = launch + std::time::Duration::from_secs(60);

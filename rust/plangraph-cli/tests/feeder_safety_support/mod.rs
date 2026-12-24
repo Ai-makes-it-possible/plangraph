@@ -33,6 +33,7 @@ impl Feeder {
             fs::create_dir_all(f.at(dir)).unwrap();
         }
         f.write("token", "fixture-token");
+        f.write("claim-token", "fixture-claim-token");
         f.write("fixture.env", "");
         f.write("rules.md", "fixture rules");
         f.write(
@@ -64,6 +65,12 @@ for arg do
     case "$arg" in http://fixture.invalid/v1/*) verb=${arg##*/} ;; esac
     previous=$arg
 done
+# Two logins, as the Keeper sees them: the reading one sees every project and writes nothing,
+# the claiming one is limited to its project.
+auth=
+IFS= read -r auth
+case "$auth" in *fixture-claim-token*) login=claim ;; *) login=read ;; esac
+if [ -f "$HOME/delay-${verb%%\?*}" ]; then /bin/sleep "$(/bin/cat "$HOME/delay-${verb%%\?*}")"; fi
 [ "$write_out" = "$(printf '\n%%{http_code}\n%%{content_type}\n%%{size_download}')" ] || exit 1
 if [ "$verb" = "$FIXTURE_SLOW_KEEPER_VERB" ] && [ -n "$verb" ]; then
     printf '%s\n' "$verb" > "$HOME/slow-keeper-started"
@@ -78,6 +85,14 @@ if [ "$status" = 204 ]; then
     exit 0
 fi
 body=$(
+case "$login:$verb" in
+    read:claim\?* | read:release\?* | read:feeder_backoff\?*)
+        printf 'the Keeper refuses a login without the project: %s\n' "$verb" >> "$HOME/unexpected"
+        exit 1 ;;
+    claim:attempts\?*)
+        printf 'the history of one project only: %s\n' "$verb" >> "$HOME/unexpected"
+        exit 1 ;;
+esac
 case "$verb" in
     ready\?*) /bin/cat "$HOME/ready.json" ;;
     attempts\?*) if [ -f "$HOME/attempts.json" ]; then /bin/cat "$HOME/attempts.json"; else printf '[]'; fi ;;
@@ -103,7 +118,11 @@ case "$verb" in
             if [ -f "$HOME/held-$epoch" ]; then state=claimed; else state=open; fi
             printf '{"state":"%s","epoch":%s,"evidence":[],"work_exists":{"commits":[],"lanes":[]}}' "$state" "$epoch"
         fi ;;
-    whoami\?*) if [ -f "$HOME/whoami.json" ]; then /bin/cat "$HOME/whoami.json"; else printf '{"name":"fixture","role":"worker","projects":[]}'; fi ;;
+    whoami\?*)
+        if [ "$login" = claim ]; then
+            if [ -f "$HOME/whoami-claim.json" ]; then /bin/cat "$HOME/whoami-claim.json"; else printf '{"name":"fixture","role":"worker","projects":["plangraph"]}'; fi
+        elif [ -f "$HOME/whoami.json" ]; then /bin/cat "$HOME/whoami.json"
+        else printf '{"name":"fixture","role":"worker","projects":[]}'; fi ;;
     claim\?*)
         printf '%s\n' "$data" >> "$HOME/claims"
         if [ -f "$HOME/off-on-claim" ]; then : > "$HOME/.config/plangraph/feeder.off"; fi
@@ -293,6 +312,7 @@ esac
             .env("PLANGRAPH_ENV_FILE", self.at("fixture.env"))
             .env("PG_URL", "http://fixture.invalid")
             .env("PG_TOKEN_FILE", self.at("token"))
+            .env("PG_FEEDER_TOKEN_FILE", self.at("claim-token"))
             .env("FIXTURE_TIME", self.now.to_string());
         command
     }

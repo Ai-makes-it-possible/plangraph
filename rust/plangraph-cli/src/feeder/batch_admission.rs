@@ -141,7 +141,7 @@ fn only_started(
 /// The facts of one item: its row of the snapshot, which holds the state, the claim epoch and the
 /// evidence of one instant, with the work on record that only `show` says. `show` gives no epoch
 /// per evidence row, so it is taken only while it names the state and epoch of the row.
-pub(super) fn item_facts(keeper: &impl Transport, key: &str, row: &Value) -> Result<Value, String> {
+fn item_facts(keeper: &impl Transport, key: &str, row: &Value) -> Result<Value, String> {
     let shown = keeper.call(&format!("show?fmt=json&key={key}"), None)?;
     if shown["state"] != row["state"] || shown["epoch"] != row["epoch"] {
         return Err(format!("{key} changed while it was read"));

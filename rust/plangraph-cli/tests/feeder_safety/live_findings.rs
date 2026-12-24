@@ -1,6 +1,6 @@
 //! Limits that a live start must not pass: tokens of all projects, writer places and the record.
 
-use super::feeder_safety_support::{tick_row, Feeder, MARKER, STATE};
+use super::feeder_safety_support::{tick_row, Feeder, FIXED_FACTS, MARKER, STATE};
 use super::live::{live_computer, scheduled, starts, ON, POLICY, SETTING};
 use super::live_guard::assert_stopped;
 use serde_json::{json, Value};
@@ -81,19 +81,6 @@ fn a_scoped_login_starts_nothing_without_a_token_budget_either() {
     assert!(!feeder.at("claims").exists() && !feeder.at("spawns").exists());
 }
 
-/// A review that ends during the dispatch and takes the total over the budget stops the start.
-#[test]
-fn the_token_total_is_read_again_before_the_spawn() {
-    let feeder = with_policy("token_budget_per_hour = 1000000\n");
-    feeder.write("later.json", attempt(1_200_000));
-    feeder.write(
-        "on-dispatch",
-        "/bin/cp \"$HOME/later.json\" \"$HOME/attempts.json\"\n",
-    );
-    let (_, row) = scheduled(&feeder);
-    assert_stopped(&feeder, &row, "token_budget:1200000/1000000");
-}
-
 /// The start's own estimate does not count against it: the budget still admits one start.
 #[test]
 fn the_estimate_of_the_start_itself_does_not_stop_it() {
@@ -102,30 +89,28 @@ fn the_estimate_of_the_start_itself_does_not_stop_it() {
     assert_eq!(row["decision"], "spawned", "{row}");
 }
 
-/// Shell lines that leave `path` under the home holding `text`.
-pub(super) fn put(path: &str, text: &str) -> String {
-    let dir = path.rsplit_once('/').map_or(".", |(dir, _)| dir);
-    format!("cd \"$HOME\"\n/bin/mkdir -p {dir}\nprintf '%s' '{text}' > {path}\n")
-}
-
 /// The policy cap holds although the local setting allows two writers, and whatever cannot be
 /// read about the writers counts as a full computer.
 #[test]
-fn a_writer_that_appears_during_the_dispatch_stops_the_spawn() {
+fn another_writer_or_an_unreadable_record_stops_before_a_claim() {
     let session = r#"{"name":"writer","session_name":"hand","host":"fixture-writer","pid":1}"#;
     let sessions = ".local/state/routing/launch/sessions/hand.json";
     let record = format!("{RUNS}/run-hand/record.json");
     let registered = r#"{"runs":[{"run_id":"run-hand","run_kind":"fleet-session","role":"writer","status":"running","host":"fixture-writer"}]}"#;
-    for (during, reason) in [
-        (put(sessions, session), "max_writers"),
-        (put("runs.json", registered), "max_writers"),
-        (put(sessions, "{torn"), "writers_unreadable"),
-        (put(&record, "{torn"), "writers_unreadable"),
+    for (path, text, reason) in [
+        (sessions, session, "max_writers"),
+        ("runs.json", registered, "max_writers"),
+        (sessions, "{torn", "writers_unreadable"),
+        (record.as_str(), "{torn", "writers_unreadable"),
     ] {
         let feeder = with_policy("");
-        feeder.write("on-dispatch", &during);
+        // A recent success, so that only the cap holds the second writer.
+        feeder.write("attempts.json", attempt(0));
+        fs::create_dir_all(feeder.at(path).parent().unwrap()).unwrap();
+        feeder.write(path, text);
         let (_, row) = scheduled(&feeder);
-        assert_stopped(&feeder, &row, reason);
+        assert_eq!(row["reason"], reason, "{row}");
+        assert!(!feeder.at("claims").exists() && !feeder.at("spawns").exists());
     }
 }
 
@@ -155,7 +140,8 @@ fn a_start_in_progress_elsewhere_stops_the_spawn() {
         .unwrap();
     let (_, row) = scheduled(&feeder);
     drop(held);
-    assert_stopped(&feeder, &row, "writer_admission_busy");
+    assert_eq!(row["reason"], "writer_admission_busy", "{row}");
+    assert!(!feeder.at("claims").exists() && !feeder.at("spawns").exists());
 }
 
 /// A spawner that never ran used none of the hour: the next tick starts.
@@ -208,8 +194,24 @@ fn the_batch_the_hour_holds_back_is_named() {
 /// A tick that started a batch and then failed is an error, not an evaluated tick.
 #[test]
 fn a_tick_that_fails_after_a_start_is_recorded_as_unavailable() {
-    let feeder = two_batches("");
-    let (exit, row) = scheduled(&feeder);
+    // Only the mechanical tick without a setting starts a second batch.
+    let feeder = Feeder::new("fixture-writer");
+    let policy = fs::read_to_string(feeder.at("policy.toml")).unwrap();
+    feeder.write(
+        "policy.toml",
+        policy.replace("fixture-writer = 1", "fixture-writer = 2"),
+    );
+    feeder.write("attempts.json", attempt(0));
+    feeder.write("ready.json", TWO_BATCHES);
+    let output = feeder
+        .mechanical_command(&[FIXED_FACTS, &["--record-shadow"]].concat())
+        .env(
+            "FIXTURE_RECEIPT",
+            r#"{"run_id":"run-live","status":"running"}"#,
+        )
+        .output()
+        .unwrap();
+    let (exit, row) = (output.status.code().unwrap(), tick_row(&output));
     // The started batch stays reported; the tick itself failed, for the unit and for oversight.
     assert_eq!(exit, 2, "{row}");
     assert_eq!(row["decision"], "spawned", "{row}");

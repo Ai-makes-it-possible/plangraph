@@ -88,18 +88,6 @@ pub(super) fn fetch(
     Ok(Answer { rows, unknown })
 }
 
-/// One read judged at once.
-pub(super) fn read(
-    keeper: &dyn Transport,
-    host: &str,
-    policy: &Policy,
-    now: i64,
-    end: Option<Instant>,
-    complete: bool,
-) -> Result<Fleet, String> {
-    Ok(fetch(keeper, end, complete)?.judged(host, policy, now))
-}
-
 /// Keep local health history and per-family failure counts across writer hosts.
 fn reduce(rows: &Value, host: &str, policy: &Policy, now: i64) -> Fleet {
     let Some(rows) = rows.as_array() else {
@@ -322,7 +310,8 @@ mod tests {
             }
         }
         let p = policy();
-        let fleet = read(&Offline, HOST, &p, 1000, None, false).unwrap();
+        let history = fetch(&Offline, None, false).unwrap();
+        let fleet = history.judged(HOST, &p, 1000);
         assert_eq!(refusals(&facts(fleet), &p, None), ["attempts_unavailable"]);
     }
     /// A host with no recent success waits for its first writer before admitting another.
