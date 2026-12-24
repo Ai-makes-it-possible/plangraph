@@ -538,7 +538,8 @@ or launches work. Hosts whose registry entry has explicit roles without
 
 The dry tick records proposed keys, host, and leg, plus the first refused
 candidate and its reason. It emits one `would start <n> keys:` line on stderr.
-The 30-minute `feeder/shadow.json` history retains decisions, notices and idle slots.
+The 30-minute `feeder/shadow.json` history retains decisions, notices and idle slots,
+and each tick's limits and live setting, which [Settings](settings-page.md) reads as the feeder's report.
 `plangraph oversight run --check feeder.shadow` reports matches, shadow-only and
 actual-only placements, idle slots, and gaps in local placement evidence.
 Run the check on each feeder host.

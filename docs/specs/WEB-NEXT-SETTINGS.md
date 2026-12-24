@@ -2,8 +2,8 @@
 
 - plan_source. Keeper item `plangraph:WEB-NEXT-SETTINGS` (owner orders 2026-12-22, D-7464); SHA-256 of the item's block in the writer brief `00cf114a14937fa38028c63e41aa7a39129e43bb3d649127780937d7b9a235ca`.
 - base commit. cfe252b6b449883fa748e2d63a37e3bb1f5846eb
-- card SHA-256. f8d645f844329b29147ab86562e696ae05cfaa4f76377854b76b7c97d154cafa
-- tree SHA-256. 0c2af3cc3652e29fe4016f4aa68b508380c19a7b3ac7cf3f539f35b07bfeb611
+- card SHA-256. a6d676ab9be5c48f60c1555d9f647e7857ef43e65178bd8a0f602591db8f4719
+- tree SHA-256. e98ac7b183c1c1340f1d63a72ecc065c050fcbe2d23a24631f7fa1ea51781152
 - evidence_after_deploy. Open Settings on the live page and compare five settings on the three hosts with what the reporting service says.
 
 Written by the implementer together with the change; no separate design review ran.

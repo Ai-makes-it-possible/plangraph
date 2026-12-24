@@ -52,3 +52,6 @@ ui/src/model/settings.ts	write	yes	E3	new
 ui/src/pages/SettingsPage.tsx	write	yes	E3	new
 ui/src/shell/Shell.tsx	write	yes	E3	changed
 ui/tests/settings.spec.ts	write	yes	E3	new
+docs/SPAWNER.md	write	yes	E2	changed
+docs/placement-rules.md	write	yes	E2	changed
+docs/writer-feeder.md	write	yes	E2	changed

@@ -4,7 +4,7 @@ pub(crate) use pg_worker_core::hosts::{host_row, trusted_checkout};
 use serde_json::{json, Value};
 use std::{
     io::{Read, Write},
-    path::{Path, PathBuf},
+    path::Path,
 };
 
 /// Whether a record can still hold a writer place: it is running or waiting and has not ended.
