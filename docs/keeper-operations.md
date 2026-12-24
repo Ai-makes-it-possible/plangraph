@@ -563,8 +563,8 @@ scoped reason `merge close pass already running` or HTTP 409
 `merge_index_running`. The pass is retried once after 30 seconds
 (`PG_MERGE_CLOSE_BUSY_WAIT_SECS`), then exits 0 with a `skip:` line and counts in
 `skipped-passes` in the unit's state directory. The third skip in a row exits 1;
-a completed pass starts the count over. A timed-out `reconcile-merged` request
-is skipped the same way, because it applies nothing. A timed-out scoped close
+a completed pass starts the count over. A timed-out proposal request of
+`reconcile-merged` is skipped the same way, because it applies nothing. A timed-out scoped close
 fails at once: its apply may have committed, and the next tick reconciles from
 the durable cursors. Every other error fails at once. A hand run has no state
 directory and counts nothing. A first scoped pass without a cursor state file

@@ -9,6 +9,8 @@ use std::{
 
 const SKIP_LIMIT: u32 = 3;
 const RETRY_WAIT_SECS: u64 = 30;
+/// The least time a second try must have left after the pause.
+const RETRY_ROOM: Duration = Duration::from_secs(30);
 
 /// Whether the keeper said that a refresh or pass is occupied, so nothing was applied.
 pub(super) fn running(error: &str) -> bool {
@@ -23,9 +25,11 @@ pub(super) fn counter(env: &Env) -> Option<PathBuf> {
         .map(|directory| Path::new(directory).join("skipped-passes"))
 }
 
-/// Retry once after a bounded wait while the keeper is occupied.
+/// Retry once after a bounded wait while the keeper is occupied. When `left`, the rest of the pass
+/// budget, holds no pause and second try, the busy answer stands and the pass can still count it.
 pub(super) fn retry<T>(
     env: &Env,
+    left: impl Fn() -> Duration,
     mut pass: impl FnMut() -> Result<T, String>,
 ) -> Result<T, String> {
     match pass() {
@@ -34,7 +38,11 @@ pub(super) fn retry<T>(
                 .get("PG_MERGE_CLOSE_BUSY_WAIT_SECS")
                 .and_then(|value| value.parse().ok())
                 .unwrap_or(RETRY_WAIT_SECS);
-            thread::sleep(Duration::from_secs(seconds));
+            let pause = Duration::from_secs(seconds);
+            if left() < pause.saturating_add(RETRY_ROOM) {
+                return Err(error);
+            }
+            thread::sleep(pause);
             pass()
         }
         result => result,
@@ -75,5 +83,29 @@ pub(super) fn skip(command: &str, counter: Option<&Path>, reason: &str) -> i32 {
 pub(super) fn ran(counter: Option<&Path>) {
     if let Some(path) = counter {
         let _ = fs::remove_file(path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A pause that would outlive the unit's time is not taken: the skip must still be counted.
+    #[test]
+    fn a_busy_answer_is_retried_only_inside_the_budget() {
+        let env = Env::from([("PG_MERGE_CLOSE_BUSY_WAIT_SECS".into(), "1".into())]);
+        for (left, tries) in [(400, 2), (31, 2), (30, 1), (0, 1)] {
+            let mut calls = 0;
+            let result: Result<(), String> = retry(
+                &env,
+                || Duration::from_secs(left),
+                || {
+                    calls += 1;
+                    Err(super::super::PASS_RUNNING.into())
+                },
+            );
+            assert_eq!(result, Err(super::super::PASS_RUNNING.into()));
+            assert_eq!(calls, tries, "{left}");
+        }
     }
 }

@@ -641,8 +641,16 @@ pub fn reconcile_with(
     state: &std::path::Path,
     refresh_timeout: Duration,
 ) -> Result<String, String> {
-    if let Refresh::Pending { waited_secs } = refresh_index(control, refresh_timeout, false, true)?
-    {
+    // A timeout here showed no refresh and no restart. Name the step, so that it stays a failure:
+    // only a timeout of the proposal request below is a skip.
+    let refresh = refresh_index(control, refresh_timeout, false, true).map_err(|error| {
+        if error == KEEPER_TIMEOUT {
+            format!("merge index status: {error}")
+        } else {
+            error
+        }
+    })?;
+    if let Refresh::Pending { waited_secs } = refresh {
         return Ok(format!(
             "refresh_pending\t{waited_secs}\tdisposition=skipped-refresh"
         ));
@@ -715,18 +723,18 @@ pub fn reconcile(env: &Env, args: &[String]) -> i32 {
         eprintln!("usage: plangraph reconcile-merged --dry-run --state PATH");
         return 2;
     }
-    let keeper = SlowKeeper {
-        env,
-        max_time_secs: MAX_TIME_SECS,
+    let deadline = Instant::now() + PASS_BUDGET;
+    let left = || deadline.saturating_duration_since(Instant::now());
+    let bounded = |max_time_secs| DeadlineKeeper {
+        keeper: SlowKeeper { env, max_time_secs },
+        deadline,
     };
-    let control = SlowKeeper {
-        env,
-        max_time_secs: 10,
-    };
+    let keeper = bounded(MAX_TIME_SECS);
+    let control = bounded(10);
     let result = require_seats(env).and_then(|seats| {
         let wait = refresh_wait(env, REFRESH_TIMEOUT)?;
-        busy::retry(env, || {
-            reconcile_with(&keeper, &control, seats, state.as_ref(), wait)
+        busy::retry(env, left, || {
+            reconcile_with(&keeper, &control, seats, state.as_ref(), wait.min(left()))
         })
     });
     let counter = busy::counter(env);

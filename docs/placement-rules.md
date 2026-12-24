@@ -481,4 +481,6 @@ the writing of a spec and reads the recorded claims for `plangraph spec`. It pla
 not part of the rule loader. It reads Rust test names for the test inventory and the
 [test-loss notice](ci-gate.md#test-loss-notice).
 
+## Fleet bus receipts
+
 The worker library's `bus_receipt` module reads the receipt line of `fleet-msg send` for the round replan and the oversight alarm sender; a queued or unnumbered line is no receipt.

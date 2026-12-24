@@ -93,9 +93,12 @@ fn command(
             let end = Instant::now() + send::RUN_LIMIT;
             let runtime = Arc::new(runtime);
             let report = run_checks(clock, Arc::clone(&runtime), &store, forced, CHECK_TIMEOUT)?;
-            let spool = send::spool_dir(|name| env.get(name).map(String::as_str), home);
-            if let Some(failed) = send::delivery(&store, home, &spool, &report.urgent, end)? {
-                record_unrecorded(&store, &runtime, clock.now(), &failed)?;
+            // The forced `host.load` only reads, so it neither drains the spool nor writes a receipt.
+            if forced != Some(checks::HOST_LOAD_ID) {
+                let spool = send::spool_dir(|name| env.get(name).map(String::as_str), home);
+                if let Some(failed) = send::delivery(&store, home, &spool, &report.urgent, end)? {
+                    record_unrecorded(&store, &runtime, clock.now(), &failed)?;
+                }
             }
             println!(
                 "OVERSIGHT checked={} blind={} dropped={}",

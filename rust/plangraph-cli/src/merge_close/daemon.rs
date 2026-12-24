@@ -65,7 +65,7 @@ pub(super) fn run(env: &Env, args: &[String]) -> i32 {
                     request["refresh"]["scheduled"] = json!(true);
                 }
             }
-            Ok(Waited::Pending(secs)) => return skipped(secs, counter.as_deref()),
+            Ok(Waited::Pending(secs)) => return skipped(secs, counter.as_deref(), scheduled),
             Err(error) => {
                 eprintln!("merge-close: {error}");
                 return 1;
@@ -74,7 +74,11 @@ pub(super) fn run(env: &Env, args: &[String]) -> i32 {
     }
     let marked = request["refresh"]["scheduled"] == true;
     let waited = begun.elapsed().as_secs();
-    let report = busy::retry(env, || {
+    let left = || match full {
+        true => Duration::MAX,
+        false => super::PASS_BUDGET.saturating_sub(begun.elapsed()),
+    };
+    let report = busy::retry(env, left, || {
         // A second try gets only what the first one left of the pass budget.
         let keeper = SlowKeeper {
             env,
@@ -92,7 +96,7 @@ pub(super) fn run(env: &Env, args: &[String]) -> i32 {
         }
     });
     match report {
-        Ok(report) if report["scan"] == "pending" => skipped(waited, counter.as_deref()),
+        Ok(report) if report["scan"] == "pending" => skipped(waited, counter.as_deref(), scheduled),
         Ok(report) => {
             busy::ran(counter.as_deref());
             print!("{}", render(&report, apply));
@@ -110,12 +114,13 @@ pub(super) fn run(env: &Env, args: &[String]) -> i32 {
 }
 
 /// Journal a tick that a running refresh took. It is no failure of the unit until the skip
-/// counter of the scheduled unit reaches its limit.
-fn skipped(waited_secs: u64, counter: Option<&Path>) -> i32 {
+/// counter of the scheduled unit reaches its limit. A hand run did not close, so it fails.
+fn skipped(waited_secs: u64, counter: Option<&Path>, scheduled: bool) -> i32 {
     println!("refresh_pending\t{waited_secs}\tdisposition=skipped-refresh");
-    counter.map_or(0, |counter| {
-        busy::skip("merge-close", Some(counter), super::REFRESH_STILL_RUNNING)
-    })
+    if scheduled && counter.is_none() {
+        return 0;
+    }
+    busy::skip("merge-close", counter, super::REFRESH_STILL_RUNNING)
 }
 
 /// The Keeper's complete answer for a refresh that was running before any page was applied.
