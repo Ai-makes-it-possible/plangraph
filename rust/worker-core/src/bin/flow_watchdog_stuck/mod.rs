@@ -52,6 +52,7 @@ pub(super) fn writer_host_idle_alerts(
                         row.ready
                     ),
                     recipient: None,
+                    since: Some(since),
                 });
             }
         }
@@ -93,7 +94,8 @@ struct Row {
 }
 
 impl Snapshot {
-    pub fn messages(&self) -> Vec<String> {
+    /// One alert per stalled item of the six rules; `at` is the time the ages count back from.
+    pub(super) fn alerts(&self, at: u64) -> Vec<super::Alert> {
         type Rule<'a> = (&'static str, &'a [Row], u64, fn(&Row) -> bool);
         let rules: [Rule<'_>; 6] = [
             ("lapsed-lease", &self.lapsed_leases, 30, |r| r.open_lane),
@@ -111,7 +113,7 @@ impl Snapshot {
                 r.in_review
             }),
         ];
-        let mut messages = Vec::new();
+        let mut messages = std::collections::BTreeMap::<String, u64>::new();
         for (name, rows, threshold, eligible) in rules {
             for row in rows {
                 if row.age_minutes > threshold && eligible(row) {
@@ -120,13 +122,17 @@ impl Snapshot {
                         serde_json::to_string(&row.item).unwrap(),
                         serde_json::to_string(&row.owner).unwrap()
                     );
-                    if !messages.contains(&message) {
-                        messages.push(message);
-                    }
+                    let oldest = messages.entry(message).or_default();
+                    *oldest = (*oldest).max(row.age_minutes);
                 }
             }
         }
-        messages.sort();
         messages
+            .into_iter()
+            .map(|(message, minutes)| super::Alert {
+                since: Some(at.saturating_sub(minutes.saturating_mul(60))),
+                ..super::Alert::from(message)
+            })
+            .collect()
     }
 }

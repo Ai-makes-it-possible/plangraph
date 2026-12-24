@@ -397,9 +397,12 @@ bootstrap; the format is the item fields of section 3, one mapping per item.
 new}, activity[], decision_text{}, progress{}}`. `items[]` carry the item
 fields of section 3 plus `reviews` (`[{reviewer, family}]` of the current
 round), `evidence` (`[{kind, ref, verified, at}]`) and `answer`
-(`{text, decision_id}` or `null`). The keeper also keeps a file copy
-(`plan.snapshot.json`, same body) up to date: it is rewritten atomically
-(temp file then rename) after every committed write and by the reaper.
+(`{text, decision_id}` or `null`). The installed daemon captures one graph
+for each observed committed head and reuses it for authorized reads. Item and
+alias values reflect that head. Fleet, decision and delivery observations,
+activity cutoff and `generated` are sampled at capture and can age while that
+head is idle. The file writer publishes the same capture with fleet fields
+at startup and on its existing write, flush and reaper schedule.
 Optionally (a signing key configured) a detached signature
 `<snapshot>.sig` is written first: base64 of the 64-byte ed25519 signature
 over `b"plangraph-snapshot-v1\n" + <exact file bytes>`. A reader holding the

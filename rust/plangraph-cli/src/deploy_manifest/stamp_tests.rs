@@ -59,3 +59,27 @@ fn exceptions_only_change_changes_release_stamp() {
         .to_string()
         .contains("deploy/exceptions.toml"));
 }
+
+/// A killed or failing Git says nothing about whether the path exists.
+#[cfg(unix)]
+#[test]
+fn a_bounded_read_answers_none_only_for_a_path_the_commit_lacks() {
+    let root = tempfile::tempdir().unwrap();
+    let repo = root.path().join("repo");
+    fs::create_dir(&repo).unwrap();
+    pg_worker_core::git::git(&repo, &["init", "-q"]).unwrap();
+    fs::write(repo.join("present"), "content").unwrap();
+    commit(&repo, "one");
+    let limit = std::time::Duration::from_secs(30);
+    let read = |path| super::stamp::committed_blob_within(&repo, "HEAD", path, limit);
+    assert_eq!(read("present").unwrap(), Some(b"content".to_vec()));
+    assert_eq!(read("absent").unwrap(), None);
+    assert!(super::stamp::committed_blob_within(&repo, &"0".repeat(40), "present", limit).is_err());
+    let killed = pg_worker_core::executable_test_support::write_script(
+        root.path(),
+        "git",
+        "#!/bin/sh\nkill -KILL $$\n",
+    );
+    let failure = super::stamp::blob_from(&killed, &repo, "HEAD", "present", limit).unwrap_err();
+    assert!(failure.to_string().contains("signal"), "{failure}");
+}

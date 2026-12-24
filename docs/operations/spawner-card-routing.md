@@ -57,6 +57,10 @@ Route JSON `candidates` exposes each leg's tier, `u_core` (null without a row), 
 
 `benchmark_rows_from_db(path)` returns `(rows_by_model_id, errors)` using SQLite
 read-only mode and prefers the catalog view by effort and harness. It never creates a database.
+`plangraph routing-policy benchmark-rows` reads such a snapshot in Rust, and
+`phase-plan` and `phase-startable` assemble a routed phase plan and list its
+startable keys. The Python planner does not call these yet.
+
 Older images expose `catalog_benchmarks` or OmniRoute `model_benchmarks`.
 `BENCHMARK_COLUMNS` documents the small column alias map. Missing/unreadable files,
 missing tables and malformed model IDs return an empty mapping with explicit errors. Shared default registrations do not change explicit effort-model alias resolution.

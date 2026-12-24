@@ -68,7 +68,7 @@ pub(super) fn non_writer_host(home: &Path, name: &str, policy: &Policy) -> Resul
     }))
 }
 // Older run producers stored the identity only in the launch card.
-fn read_runs(data: &Value) -> Result<Vec<Run>, String> {
+pub(super) fn read_runs(data: &Value) -> Result<Vec<Run>, String> {
     let rows = data.get("runs").ok_or("ps missing runs")?;
     let mut runs: Vec<Run> =
         serde_json::from_value(rows.clone()).map_err(|_| "invalid runs JSON")?;
@@ -194,6 +194,7 @@ fn merge_hand_lanes(data: &mut Value, home: &Path, env: &Env) -> Result<(), Stri
             })
         },
         pid_alive: &lanes::pid_alive,
+        state_fresh: lanes::STATE_FRESH,
     });
     if let Some(expired) = roster_failure.into_inner() {
         return Err(expired.into());
@@ -270,6 +271,16 @@ fn apply_facts(
     Ok(f)
 }
 pub(super) type LocalQuota = fn(&Env, &Path) -> Result<Value, String>;
+/// Read the space of one configured work mount.
+pub(super) type DiskSample =
+    fn(&Env, &Path) -> std::io::Result<pg_worker_core::disk_runtime::DiskSpace>;
+
+pub(super) fn mounted_sample(
+    env: &Env,
+    mount: &Path,
+) -> std::io::Result<pg_worker_core::disk_runtime::DiskSpace> {
+    work_disks::mounted_space_before(mount, source_deadline(), env.get("PATH").map(OsStr::new))
+}
 
 #[derive(Debug)]
 pub(super) struct TickFacts {
@@ -291,23 +302,12 @@ pub(super) fn facts(
     now: i64,
     off: bool,
     read_quota: LocalQuota,
+    sample: DiskSample,
 ) -> Result<TickFacts, String> {
     check_source()?;
-    let mounts = work_disks::placement_disk_with_policy(
-        env.get(work_disks::WORKTREE_MOUNTS).map(OsStr::new),
-        env.get("PLANGRAPH_DISK_MIN_FREE_PERCENT").map(OsStr::new),
-        env.get(pg_worker_core::host_profile::WORKTREE_POLICY)
-            .map(OsStr::new),
-        |mount| {
-            work_disks::mounted_space_before(
-                mount,
-                source_deadline(),
-                env.get("PATH").map(OsStr::new),
-            )
-        },
-    );
+    let disk = placeable_disk(env, f.free_disk_bytes, |mount| sample(env, mount));
     check_source()?;
-    f.free_disk_bytes = disk_limit(f.free_disk_bytes, mounts)?;
+    f.free_disk_bytes = disk?;
     let center = env
         .get("PLANGRAPH_QUOTA_FACTS")
         .filter(|path| !path.is_empty())
@@ -379,6 +379,23 @@ fn finish_facts(
     }
 }
 
+/// The disk a new placement may count on: no more than the work drive has free. A host whose
+/// work drives are all above the high-water mark has none, and gets no new placement.
+fn placeable_disk(
+    env: &Env,
+    reported: u64,
+    sample: impl Fn(&Path) -> std::io::Result<pg_worker_core::disk_runtime::DiskSpace>,
+) -> Result<u64, String> {
+    let disk = work_disks::placement_disk_with_policy(
+        env.get(work_disks::WORKTREE_MOUNTS).map(OsStr::new),
+        env.get("PLANGRAPH_DISK_MIN_FREE_PERCENT").map(OsStr::new),
+        env.get(pg_worker_core::host_profile::WORKTREE_POLICY)
+            .map(OsStr::new),
+        sample,
+    );
+    disk_limit(reported, disk)
+}
+
 fn disk_limit(
     reported: u64,
     work_disk: std::io::Result<Option<(PathBuf, pg_worker_core::disk_runtime::DiskSpace)>>,
@@ -389,3 +406,7 @@ fn disk_limit(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[path = "sources/high_water_tests.rs"]
+mod high_water_tests;

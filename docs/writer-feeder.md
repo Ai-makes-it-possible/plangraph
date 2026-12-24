@@ -1,7 +1,8 @@
 # Writer feeder
 
 The shipped `deploy/systemd/pg-feeder.service` and `.timer` run
-`plangraph feed --once` in dry-run mode every two minutes after host setup.
+`plangraph feed --once --dry-run --record-shadow --live-facts` every two minutes after host setup.
+The shipped unit starts no writer; see [live starts](#live-starts) for what a start needs.
 The CLI does not install these example units. For hosts approved for live
 operation, `KillMode=process` lets detached supervisors and writers outlive the
 oneshot tick. Launches disable cross-host overflow so admission and writer caps
@@ -23,7 +24,7 @@ Each row lists admission refusals in check order in `refusals`. A tick that
 starts a writer and then hits a capacity limit reports the final refusal list.
 Routine admission refusals exit 0 so the timer stays healthy; adapter/envelope/
 start errors before the first launch carry `error: true` and exit 2.
-A ready item needs a spec card with a nonempty write set. If any entry is blank or is not a string, the feeder reports the item as `no_spec` before claiming it.
+A ready item needs a specification, `docs/specs/<KEY>.md`, and a spec card with a nonempty write set. If any entry is blank or is not a string, the feeder reports the item as `no_spec` before claiming it.
 When the feeder checks another live claim for overlap, it checks both its recorded files and its spec write set.
 Write sets use repository-relative paths. The feeder collapses redundant slash and dot components, rejects parent components in specs, and treats invalid recorded paths as conflicting.
 Each batch consumes one slot and one run's RAM. The next batch avoids all files
@@ -125,6 +126,8 @@ owned epoch the feeder cannot safely issue a release. The claim lease bounds
 that uncertainty; no further items are claimed in that tick. The item-refusal
 loop is bounded to one attempt per ready key. This avoids a stale
 head item monopolizing every timer tick without overriding the keeper guard.
+A refusal of the spec gate (`needs_spec`, or `unknown` when main could not be read) is such a
+refusal; its row keeps the text of the Keeper, so it names what is missing.
 
 ## Configuration and facts
 
@@ -233,11 +236,13 @@ directory. Set `PLANGRAPH_QUOTA_FACTS` to use another path. The file holds an
 format. The worker applies its own `quota_facts_max_age_seconds` (default 900) to
 the envelope and `quota_max_age_seconds` to observations. Missing, unreadable or
 stale quota adds a counted `quota_stale` notice. A fresh window at or below the
-floor excludes its account. The tick refuses as `provider_quota` when every
+floor excludes its account. Neither age setting may exceed 21600 seconds (six hours);
+a larger one is `invalid_policy`. The tick refuses as `provider_quota` when every
 account with fresh evidence is below the floor or booked. Explicit quota facts
 remain a fallback when no account has a fresh reading.
 
-An active Codex 429 or 402 booking limits its own account or leg. Combo-specific
+An active Codex 429 or 402 booking no older than `quota_max_age_seconds` (at most six hours)
+limits its own account or leg; an older booking is unknown, whatever reset it names. Combo-specific
 bookings apply to their combo. An active unscoped limit on the native writer leg
 stops that leg. Codex harness limits cover all the aliases written for the same
 credential scope. A real success or a verified quota reprobe can clear older
@@ -329,6 +334,56 @@ output, such as `enabled`, `enabled-runtime`, `active` or `activating`, does not
 `systemctl --user disable --now pg-feeder.timer` reaches the state), or
 `~/.config/plangraph/feeder.off` exists.
 
+## Native Codex quota observations
+
+Native Codex writers record their rate limit in `~/.codex/sessions` (the `.jsonl` files at the root
+and under year/month/day). On each writer host `plangraph quota native-observe --account ALIAS`
+prints the row the newest `codex` event would add:
+
+```json
+{"rows":[{"provider":"codex","connection_id":"ALIAS","window_key":"weekly","remaining_percentage":75.0,"next_reset_at":1900000000,"created_at":"2027-01-15T08:00:00Z"}]}
+```
+
+Only the event time and the used percent, window and reset time of the primary window are read.
+`ALIAS` is the opaque account name the deployment owner assigns; hosts that share a subscription
+share it, and it equals the gateway's connection id only when both are verified to be one account.
+No row and a named reason (`no_session_source`, `no_codex_observation`, `malformed_record`,
+`invalid_timestamp`, `invalid_reading`, `future_observation`, `ambiguous_observation`,
+`scan_incomplete`) come back, with exit status 1, when there is no usable newest event.
+
+Both commands are report-only until `PLANGRAPH_NATIVE_QUOTA_WRITE=1` is set on that host. With the
+switch, `native-observe` needs `--account` and `--out FILE`, and the file receives this run's rows
+(an empty list after a failed scan), mode 0600; without both it writes nothing and exits 2. The
+center adds those files to its envelope:
+
+```text
+plangraph quota native-merge --envelope DB.json --native ALIAS=FILE [--observation-limits SMALLEST:LARGEST] [--out FILE]
+```
+
+A file with a foreign field, account or value contributes nothing. The newest row of an account
+and window wins over the stored one. With `--observation-limits` (the smallest and largest
+`quota_max_age_seconds` of the receiving workers, at most 21600), a native row no older than the
+smallest limit also drops the same account's other stored windows that are older than the largest
+one; native rows are never dropped. Without it they stay, and the reader refuses that account. To roll a host back, unset its switch and
+remove its `--native` input. Copying the files from the writer hosts to the center is not part of
+these commands.
+
+## Publishing the quota snapshot
+
+`plangraph quota --export PATH` writes the center's envelope and `plangraph quota --push
+SSH_DESTINATION` replaces a worker's `~/.config/plangraph/quota-facts.json` over SSH. Both read the
+quota snapshot store, stamp `observed_at` with the export time and keep the observation times. They
+take the `--native` and `--observation-limits` inputs above. A snapshot without a usable codex
+observation is not published, and a cut transfer leaves the previous file. The publisher applies no
+age limit: an old observation arrives unchanged and the worker refuses it as `quota_stale`.
+
+`pg-quota-facts@.timer` (one instance per worker) pushes every five minutes to the `HOST_LINK_SSH` destination of
+`host-links/WORKER.env`. Set `QUOTA_SNAPSHOT_DB` in `quota-alarms.env`, and extra arguments as
+`QUOTA_PUSH_ARGS`. The native rows are published only when one of those two files also sets
+`PLANGRAPH_NATIVE_QUOTA_WRITE=1`; without it the push reports them and sends the store rows alone.
+Host sync installs the template and enables no instance; enable one when the
+feeder leaves dry mode, after the site's earlier push timer is stopped.
+
 ## Batch roster admission
 
 Implement and native writer cards with an explicit batch roster pass through
@@ -381,7 +436,63 @@ over 30 minutes resets the streak while preserving its total.
 
 The initial Keeper ready request uses the configured [tick work budget](feeder-decision-evidence.md#tick-deadline).
 
-The public CLI enforces the production dry-only hold. Live rollout requires a separate operator-approved release.
+## Live starts
+
+The shipped unit is dry. Live starts need a separate change of the unit's command, which drops
+`--dry-run`, and the setting below; `feeder.off` is stronger than both.
+
+Only one computer may start writers. `live_host` in `deploy/feeder/policy.toml` names it: exactly
+one name, compared with the canonical name of this computer (`PLANGRAPH_HOST_NAME`, else `self` of
+the host registry, aliases resolved). Every other computer stays dry with `live.held_by`
+`not_the_live_host:<name>`, whatever its own setting says. Without a value, or with an empty one,
+no computer starts (`no_live_host`), and a list of names makes the policy invalid. A tick that is
+given `--policy` never starts (`policy_given_by_hand`). The named computer also needs a writer
+limit under `[max_writers]` for its canonical name, or the tick refuses it as `unknown_host`.
+
+On that computer, `~/.config/plangraph/feeder-live.toml` permits the starts:
+
+```toml
+live = true
+decision = "D-<number>"        # the decision row that permits the first real start
+starts_per_hour = 2
+writers = 2                    # at the same time, parked writers included
+projects = ["plangraph"]
+```
+
+The file is off by default. A missing, unreadable or invalid file, `live = false` or a missing
+decision number keep the tick dry, and so does a tick without `--live-facts`; the row says why in
+`live.held_by`. The kill switch `feeder.off` is stronger than the file. The switch, `live_host` and
+the file are read again before every claim, and once more right before the spawner process runs,
+after the Keeper's dispatch grant. That last check also counts, against `writers`, the writers of
+this computer that started since the tick began, from the spawner's records of this computer and
+from the launcher's session records; when the spawner's records cannot be read, the start is
+stopped (`writers_unreadable`). A start stopped there gives its claims and its reserved start back.
+
+Every start is written to `feeder/starts.jsonl` before the spawner is asked: items, computer,
+reason, decision, status file, estimated tokens and the CPU, memory and disk that were read. A
+second row holds the spawner's answer. A record that cannot be read stops all starts. A start that
+cannot be written is not launched and counts as a failed start of its items; an answer that cannot
+be written appears in the tick row as `start_record_error`. A dry or readback decision on a
+computer with a usable setting refuses once `starts_per_hour` is used up, and proposes no more
+batches than the hour still allows.
+
+## What is taken first
+
+Among the items of one project a started item goes before a new one. An item is started when it
+has a landed part, a pull request, a branch named for exactly that item (`lane/<id>` or
+`lane/feeder-<id>`, locally or on `origin`), or a note `Missing (...)`. Then pull request
+work, CI fixes and other work follow, by priority; among equal priorities `category: speed` goes
+first. With `open_pr_bound` set, more open pull requests than the bound, or a count that cannot be
+read, leave only started items. The count has ten seconds, so a stalled `gh` leaves the tick the
+time to take them.
+
+Never taken: items of `basic-analysis`, items of the owner or the operator, questions and
+decisions, items without a specification, and items of review tier high whose specification has
+an open question (a section headed `Open questions`, `Open points` or `Questions`).
+
+`token_budget_per_hour` in the policy refuses a start once the tokens of the attempts that ended
+in the last hour, plus the estimates of the last hour's starts that have not reported their own,
+reach that number. It is unset until a person sets it.
 
 ## Windows task samples
 

@@ -7,6 +7,12 @@ You write specs: the files a writer works from. You change only `docs/specs/` on
 The planning rules (task contract, cards) are `skills/plangraph-planning/SKILL.md` sections 3
 and 4; this skill is how a spec is made and checked.
 
+An item may be defined and planned before its spec lands. An ordinary claim of an open lane then
+asks whether the three files are on main and the card parses. A claim without that proof is
+recorded and then goes on (`notice`) or is refused (`refuse`), as the project says. Claim an item to write or refresh its spec with `plangraph spec claim PROJECT:KEY`,
+which the gate never refuses (the ordinary claim checks still apply;
+[the gate](../../docs/spec-tools.md#require-a-spec-on-main-before-a-claim)).
+
 ## Before you write
 
 1. **Reuse a reviewed spec.** Search main and every open lane first:

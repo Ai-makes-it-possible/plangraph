@@ -417,6 +417,8 @@ Selection check (`python3 tools/ci_select.py select --files ...`): `docs/` and `
 The Rust input inventory includes the MCP configuration and the batch writer
 procedures that the repository configuration tests embed. Editing the
 procedures selects both `pytest` and `rust`.
+The snapshot cache rehearsal runs the installed page timestamp formatter.
+Edits to `src/plangraph/web/page_stamp.js` therefore select Rust checks.
 
 The OmniRoute deployment guide and train selection model write set also
 select Rust checks because Rust fixtures embed both files.
@@ -485,6 +487,13 @@ Audit of what a full run executes (no job was merged or re-wired; that needs a r
 | `rust-spike` | Rust replay spike tests | `rust/spikes/temporal-spike` replay test. In merge groups this job, `rust` and the `rust-test` shards use the [canary-qualified Linux pool](operations/ci-runners.md#which-jobs-use-the-pool) for as many jobs as it has free runners, and GitHub-hosted Linux otherwise. | none |
 | `ci-gate` | ci-gate | aggregates the jobs above | none |
 
+
+## Catalog limits
+
+The policy command also reads `catalog/ai-registry.json` of the checked head
+(`rust/pg-policy/src/catalog_limits.rs`). It fails on a provider or concurrency limit without
+`measured_at`, on a limit older than six hours without a known `probe` source, on an unknown key in
+a limit, and on a date in any catalog key or value outside the citation and date keys.
 
 ## Language policy comparison base
 

@@ -20,7 +20,7 @@ pub use hygiene_report::{Device, HygieneReport, KeptPath};
 #[cfg(target_os = "linux")]
 pub use plan::{
     rank_candidates, reclaim, reclaim_with_final_protection, refresh_ranking, Budget, Candidate,
-    FinalProof, Layout, Ranked, ReclaimChecks,
+    FinalProof, Layout, Ranked, ReclaimChecks, StatedThresholds,
 };
 
 use crate::host_command;
@@ -29,7 +29,7 @@ use std::{
     fs, io,
     path::{Path, PathBuf},
     process::Command,
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 #[derive(Default)]
@@ -67,6 +67,22 @@ pub struct Report {
     #[cfg(target_os = "linux")]
     #[serde(skip)]
     pub automatic: crate::automatic_reap::AutomaticDetails,
+    /// Some operation ran out of its stage's time.
+    #[serde(skip)]
+    pub budget_exhausted: bool,
+}
+
+impl Report {
+    /// Note a path an operation failed on: one that ran out of time is kept as `run_budget`.
+    pub(crate) fn skip_failed(&mut self, path: &Path, context: &str, error: &io::Error) {
+        let late = error.kind() == io::ErrorKind::TimedOut;
+        self.budget_exhausted |= late;
+        let path = path.display();
+        self.skipped.push(match late {
+            true => format!("{path}: run_budget"),
+            false => format!("{path}: {context}{error}"),
+        });
+    }
 }
 
 #[cfg(any(target_os = "linux", windows))]
@@ -307,6 +323,17 @@ impl Thresholds {
         Ok(self)
     }
 
+    /// The floors of a filesystem where none is stated: below 64 GB a built-in byte figure is
+    /// at most a tenth of its size.
+    pub fn built_in_for(total: u64) -> Self {
+        let mut bytes = Self::default();
+        if total < 64_000_000_000 {
+            bytes.alarm_free_bytes = bytes.alarm_free_bytes.min(total / 10);
+            bytes.cleanup_free_bytes = bytes.cleanup_free_bytes.min(total / 10);
+        }
+        bytes.for_filesystem(total)
+    }
+
     /// Trigger at the absolute thresholds or when 75%/80% of the filesystem is used. An absolute
     /// threshold counts up to half of the filesystem, so a small one that is empty is no alarm.
     pub fn for_filesystem(self, total: u64) -> Self {
@@ -328,15 +355,24 @@ impl Thresholds {
         self
     }
 }
+/// The limit of one Git read of the cleaner.
+pub(crate) const GIT_LIMIT: Duration = Duration::from_secs(30);
+
 /// Probe Git without refreshing the index or its timestamps.
 pub fn git(repo: &Path, args: &[&str]) -> io::Result<String> {
-    let bytes = host_command::output(
+    git_by(repo, args, None)
+}
+
+/// [`git`] in a cleanup stage: the read ends by `end`, and within the cleaner's limit.
+pub(crate) fn git_by(repo: &Path, args: &[&str], end: Option<Instant>) -> io::Result<String> {
+    let bytes = host_command::output_before(
         Command::new("git")
             .arg("-C")
             .arg(repo)
             .args(["--no-optional-locks", "-c", "core.hooksPath=/dev/null"])
             .args(args),
-        Duration::from_secs(30),
+        GIT_LIMIT,
+        end,
     )?;
     String::from_utf8(bytes).map_err(io::Error::other)
 }
@@ -506,7 +542,7 @@ pub(crate) fn scan_children_until(
 }
 
 /// Visit the paths accepted by the caller and apply its guard at every depth.
-fn scan_with(
+pub(crate) fn scan_with(
     path: &Path,
     visit: &mut impl FnMut(u64) -> bool,
     guard: &mut impl FnMut(&Path) -> io::Result<()>,
@@ -568,7 +604,11 @@ fn collect_caches(root: &Path, path: &Path, caches: &mut Vec<PathBuf>) -> io::Re
     Ok(())
 }
 
-fn disposable_caches(path: &Path, report: &mut Report) -> io::Result<Option<Vec<PathBuf>>> {
+fn disposable_caches(
+    path: &Path,
+    report: &mut Report,
+    end: Option<Instant>,
+) -> io::Result<Option<Vec<PathBuf>>> {
     let mut caches = Vec::new();
     collect_caches(path, path, &mut caches)?;
     if caches.iter().any(|p| {
@@ -590,10 +630,14 @@ fn disposable_caches(path: &Path, report: &mut Report) -> io::Result<Option<Vec<
         })
         .collect::<io::Result<_>>()?;
     tracked_args.extend(relative.iter().copied());
-    if !git(path, &["status", "--porcelain=v1", "--untracked-files=all"])?
-        .trim()
-        .is_empty()
-        || (!caches.is_empty() && !git(path, &tracked_args)?.trim().is_empty())
+    if !git_by(
+        path,
+        &["status", "--porcelain=v1", "--untracked-files=all"],
+        end,
+    )?
+    .trim()
+    .is_empty()
+        || (!caches.is_empty() && !git_by(path, &tracked_args, end)?.trim().is_empty())
     {
         report
             .skipped
@@ -616,7 +660,7 @@ fn disposable_caches(path: &Path, report: &mut Report) -> io::Result<Option<Vec<
         ".",
     ];
     ignored_args.extend(exclusions.iter().map(String::as_str));
-    let ignored = git(path, &ignored_args)?;
+    let ignored = git_by(path, &ignored_args, end)?;
     if !ignored.is_empty() {
         report
             .skipped
@@ -636,9 +680,11 @@ fn clean_caches(
     apply: bool,
     state: Option<&Path>,
     report: &mut Report,
+    end: Option<Instant>,
+    unlink: &dyn Fn() -> bool,
     safe_to_remove: &impl Fn(&Path) -> io::Result<bool>,
 ) -> io::Result<()> {
-    let Some(caches) = disposable_caches(path, report)? else {
+    let Some(caches) = disposable_caches(path, report, end)? else {
         return Ok(());
     };
     if caches.is_empty() {
@@ -651,13 +697,17 @@ fn clean_caches(
     for cache in caches {
         if guards.protects(path)
             || !cache.canonicalize()?.starts_with(path)
-            || !git(path, &["status", "--porcelain=v1", "--untracked-files=all"])?
-                .trim()
-                .is_empty()
+            || !git_by(
+                path,
+                &["status", "--porcelain=v1", "--untracked-files=all"],
+                end,
+            )?
+            .trim()
+            .is_empty()
         {
             continue;
         }
-        crate::cleanup_policy::Policy::load()?.check(&cache, Some(repo))?;
+        crate::cleanup_policy::Policy::load()?.check_until(&cache, Some(repo), end)?;
         let bytes = scan(&cache)?.0;
         if !safe_to_remove(path)? {
             report
@@ -666,12 +716,13 @@ fn clean_caches(
             break;
         }
         if apply {
-            crate::cleanup_policy::remove(
+            crate::cleanup_policy::remove_until(
                 &cache,
                 Some(repo),
                 state,
                 "idle-worktree-cache",
-                || fs::remove_dir_all(&cache),
+                end,
+                || crate::cleanup_policy::last_step(end, unlink, || fs::remove_dir_all(&cache)),
             )?;
             report.freed_bytes = report.freed_bytes.saturating_add(bytes);
         } else {
@@ -729,11 +780,14 @@ pub fn sweep_checked(
         thresholds,
         apply,
         None,
+        None,
+        &|| true,
         safe_to_remove,
     )
 }
 
-/// Reclaim worktree contents using the invocation's cleanup journal.
+/// Reclaim worktree contents using the invocation's cleanup journal. Identity reads end by
+/// `end`; `unlink` notes each removal at its last step and may refuse it.
 #[allow(clippy::too_many_arguments)]
 pub fn sweep_checked_in(
     repo: &Path,
@@ -744,6 +798,8 @@ pub fn sweep_checked_in(
     thresholds: Thresholds,
     apply: bool,
     state: Option<&Path>,
+    end: Option<Instant>,
+    unlink: &dyn Fn() -> bool,
     safe_to_remove: impl Fn(&Path) -> io::Result<bool>,
 ) -> io::Result<Report> {
     let root = root.canonicalize()?;
@@ -758,8 +814,20 @@ pub fn sweep_checked_in(
         ..Default::default()
     };
     let policy = crate::cleanup_policy::Policy::load()?;
-    let protected_repo = policy.protects_repo(repo)?;
-    let listing = git(repo, &["worktree", "list", "--porcelain", "-z"])?;
+    let protected_repo = match policy.protects_repo_until(repo, end) {
+        Err(error) if error.kind() == io::ErrorKind::TimedOut => {
+            report.skip_failed(repo, "", &error);
+            return Ok(report);
+        }
+        protected => protected?,
+    };
+    let listing = match git_by(repo, &["worktree", "list", "--porcelain", "-z"], end) {
+        Err(error) if error.kind() == io::ErrorKind::TimedOut => {
+            report.skip_failed(repo, "", &error);
+            return Ok(report);
+        }
+        listing => listing?,
+    };
     for (index, block) in listing.split("\0\0").filter(|s| !s.is_empty()).enumerate() {
         let fields: Vec<_> = block.split('\0').collect();
         let Some(original) = fields.iter().find_map(|s| s.strip_prefix("worktree ")) else {
@@ -807,6 +875,8 @@ pub fn sweep_checked_in(
                 apply,
                 state,
                 &mut report,
+                end,
+                unlink,
                 &safe_to_remove,
             )
         } else {
@@ -818,14 +888,13 @@ pub fn sweep_checked_in(
                 apply,
                 state,
                 &mut report,
+                end,
+                unlink,
                 &safe_to_remove,
             )
         };
         if let Err(error) = result {
-            report.skipped.push(format!(
-                "{}: probe/cleanup unavailable: {error}",
-                path.display()
-            ));
+            report.skip_failed(&path, "probe/cleanup unavailable: ", &error);
         }
     }
     Ok(report)

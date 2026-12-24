@@ -61,11 +61,13 @@ unverified host.
 | pg-lane-cleanup.service + .timer | daily `plangraph lane-cleanup --apply` (delete finished branches and close ended probes); needs `lane-cleanup.env` (`PG_GH_REPO`, `PG_LANE_STATE`, `PG_LANE_DELETE_REMOTE`), the site config's App issuer and key file and the App remote; enable the timer only after the dry run was read; see [branch lifetime](../../docs/lane-lifetime.md) | land host |
 | pg-owner-web.service | `plangraph owner serve`, the owner's write path of the web page. Not activated yet; see [owner web](../../docs/owner-web.md). Needs `~/.config/plangraph/owner-web.toml` (template `owner-web.toml.example`). | keeper host |
 | plangraph-keeper.service | Persistent daemon launched by `plangraph keeper-policy serve-merge-refresh`. Set `PG_KEEPER_PYTHON` for a matching virtualenv. The [Keeper deployment smoke](keeper-deploy.md) checks the new invocation's startup record. | keeper host |
-| pg-keeper-backup.service + .timer | daily keeper schema dump (newest 14 verified kept, ledger, restore test); see [keeper backup](../../docs/keeper-backup.md); needs `~/.config/plangraph/keeper-backup.env` (mode 0600, template `keeper-backup.env.example`) | keeper host |
+| pg-keeper-backup.service + .timer | daily keeper schema dump (restore test, ledger, 14 daily and 8 weekly kept, verified copies on the registry hosts that name a Keeper dump folder); see [keeper backup](../../docs/keeper-backup.md); needs `~/.config/plangraph/keeper-backup.env` (mode 0600, template `keeper-backup.env.example`) | keeper host |
 | plangraph-projector.service | continuous projector run loop (30 s poll): attempts reach the keeper | keeper host |
 | plangraph-projector-reconcile.service | one nightly run: reconcile open Temporal workflows vs keeper state | keeper host |
 | plangraph-projector-reconcile.timer | nightly timer (03:30) starting the reconcile service | keeper host |
 | plangraph-oversight-check.service + .timer | Keeper digest and `projector_alarms` every 30 min, after host oversight | keeper host |
+| pg-quota-facts@.service + .timer | push the quota snapshot every 5 min to the worker named by the host-link instance; installed, no instance enabled while the feeder is dry; see [publishing](../../docs/writer-feeder.md#publishing-the-quota-snapshot) | keeper host |
+| plangraph-claim-heartbeat@.service + .timer | renew the claims of one orchestrator profile that have live work every 45 min; installed, no instance enabled; see [claim heartbeat](../../docs/keeper-operations.md#claim-heartbeat) | keeper host |
 | pg-oversight.service + .timer | Host findings and inbox heartbeat every minute | hosts with the timer installed |
 | plangraph-agents-view.service + .timer | every 5 min the running agents of this host and, over SSH (`overflow-hosts.json`), of the other hosts, into `~/.local/state/plangraph/agents-view.json`; a silent host keeps its last rows marked with `collected_at` and `stale`. The unit restricts socket families, not addresses | keeper host |
 | plangraph-pull-requests.service + .timer | every 2 min `plangraph pull-requests` writes `$PLANGRAPH_OUT/pull-requests.json`: every open pull request with the one reason it waits for; reads `render.env`, whose read-only token needs pull request, commit status, check and merge queue read access | keeper host |
@@ -409,6 +411,8 @@ hygiene preview and authorize deletion through the host configuration before
 expecting the timer to reclaim files.
 The controller's `host-sync --release-receipts` verifies artifacts concurrently
 within the fleet deadline using each host's installed Plangraph client.
+The same read reports each manifest unit's `unit_health` for
+[Keeper's deploy gate](../../docs/keeper-deploy-gate.md#proof).
 
 A release that changes the push gate goes binary first: stage the approved
 head in a disposable checkout, run `host-sync --install-release` and then
@@ -464,6 +468,8 @@ to give both units the same checkout roots as the reaper. Configure
 `plangraph.env` and give the long-lived worker the same environment.
 See [disk admission and build mounts](../../docs/operations/spawner-disk-admission.md)
 for filesystem requirements and rollout checks.
+The disk hygiene unit journals one JSON line per pass, with counts and the path
+of `disk-hygiene.json`; that report holds the candidates, paths and reasons.
 
 On the WSL worker, preview the system install with
 `plangraph host-sync --install-wsl-guard POLICY HOST --dry-run`. The plan
@@ -526,19 +532,45 @@ See [Keeper deployment](keeper-deploy.md) for the guarded restart, registry,
 smoke checks, and recovery when the candidate Keeper is unavailable. The smoke
 success message goes to stderr so the train receives the invocation ID on stdout.
 
-## Feeder dry-only hold
+## Feeder live starts
 
-Scheduled ticks run `plangraph feed --once --dry-run --record-shadow --live-facts`.
-Check the effective `ExecStart` with `systemctl --user cat pg-feeder.service`.
-Remove any override that replaces it with a launching invocation and reload the
-user manager with `systemctl --user daemon-reload`. The public command rejects
-launching invocations with `production_dry_only` before it records a tick.
-Enabling live launch requires a separate approved release.
+The shipped unit is dry: scheduled ticks run
+`plangraph feed --once --dry-run --record-shadow --live-facts`, and such a tick
+starts nothing. Live starts need a separate change of the unit's command, which
+drops `--dry-run`, and `feeder-live.toml` on tower-1; `feeder.off` is stronger
+than both.
 
-While `feeder.off` is present, host sync installs the dry-run feeder files and
-keeps the timer stopped and disabled. The release receipt and deployment scan
-report `owner_hold` after the timer is inactive and disabled. When the owner
-lifts the switch, host sync can enable scheduled dry observations.
+With that change, only the one computer that `live_host` of
+`deploy/feeder/policy.toml` names may start a writer; every other one stays dry,
+and so does every computer while the value is missing or empty. A tick given
+`--policy` never starts. On the named computer,
+`~/.config/plangraph/feeder-live.toml`, which a person writes there, decides:
+
+```toml
+live = true
+decision = "D-<number>"        # the decision row that permits the first real start
+starts_per_hour = 2
+writers = 2                    # at the same time, parked writers included
+projects = ["plangraph"]
+```
+
+All five lines are read on every tick. Without the file, with a file that cannot
+be read or parsed, with `live = false` or without a decision number, the tick runs
+dry: it records its shadow decision, claims nothing and starts nothing. The row
+names the reason in `live.held_by`. `feeder.off` is stronger than the file: while
+it exists no tick starts a writer, and a start that is already claimed gives its
+claims back. Every start is written to
+`~/.local/state/plangraph/feeder/starts.jsonl` with its items, computer, reason
+and the free CPU, memory and disk that were read.
+
+Check the effective `ExecStart` with `systemctl --user cat pg-feeder.service`. A
+local override that drops `--record-shadow` leaves the oversight without a shadow
+record, and the `feeder.shadow` check reports it.
+
+While `feeder.off` is present, host sync installs the feeder files and keeps the
+timer stopped and disabled. The release receipt and deployment scan report
+`owner_hold` after the timer is inactive and disabled. When the owner lifts the
+switch, host sync can enable scheduled observations.
 
 Keep both merge-close timers inactive and the merge-close marker present while
 rehearsing or installing the additive Keeper deployment schema. See the

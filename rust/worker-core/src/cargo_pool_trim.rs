@@ -20,21 +20,32 @@ use {
 #[cfg(target_os = "linux")]
 const PROCESS_INVENTORY_BUDGET: Duration = Duration::from_secs(5);
 
-fn remove_path(path: &Path) -> io::Result<()> {
-    if path.is_symlink() || path.is_file() {
-        fs::remove_file(path)
-    } else if path.is_dir() {
-        fs::remove_dir_all(path).or_else(|error| {
-            if error.kind() != io::ErrorKind::PermissionDenied {
-                return Err(error);
-            }
-            // Read-only directories (a test fixture's) keep their entries: open them, retry.
-            grant_write(path)?;
-            fs::remove_dir_all(path)
-        })
-    } else {
-        Ok(())
-    }
+fn remove_path(
+    path: &Path,
+    end: Option<std::time::Instant>,
+    timed: impl FnOnce() -> bool,
+) -> io::Result<()> {
+    // Every probe of the path is done before the last step.
+    let file = path.is_symlink() || path.is_file();
+    let directory = !file && path.is_dir();
+    cleanup_policy::last_step(end, timed, || {
+        if file {
+            fs::remove_file(path)
+        } else if directory {
+            fs::remove_dir_all(path).or_else(|error| {
+                if error.kind() != io::ErrorKind::PermissionDenied {
+                    return Err(error);
+                }
+                // Read-only directories (a test fixture's) keep their entries: open them, retry.
+                grant_write(path)?;
+                // The repair takes its own time: ask again before the second unlink.
+                cleanup_policy::in_time(end)?;
+                fs::remove_dir_all(path)
+            })
+        } else {
+            Ok(())
+        }
+    })
 }
 
 #[cfg(not(unix))]
@@ -93,8 +104,22 @@ pub(crate) fn remove_guarded_if(
     boundary: &Path,
     path: &Path,
     apply: bool,
-    (repo, state, rule): (Option<&Path>, Option<&Path>, &str),
+    journal: (Option<&Path>, Option<&Path>, &str),
     confirm: impl FnOnce(&Path) -> bool,
+) -> io::Result<bool> {
+    remove_guarded_until(boundary, path, apply, journal, None, confirm, || true)
+}
+
+/// [`remove_guarded_if`] in a cleanup stage that ends at `end`. `last` runs after the last
+/// read, directly before the unlink; its refusal or a passed deadline keeps the path.
+pub(crate) fn remove_guarded_until(
+    boundary: &Path,
+    path: &Path,
+    apply: bool,
+    (repo, state, rule): (Option<&Path>, Option<&Path>, &str),
+    end: Option<std::time::Instant>,
+    confirm: impl FnOnce(&Path) -> bool,
+    last: impl FnOnce() -> bool,
 ) -> io::Result<bool> {
     let boundary = boundary.canonicalize()?;
     let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
@@ -109,9 +134,11 @@ pub(crate) fn remove_guarded_if(
         return Ok(false);
     }
     if apply {
-        cleanup_policy::remove(&resolved, repo, state, rule, || remove_path(&resolved))?;
+        cleanup_policy::remove_until(&resolved, repo, state, rule, end, || {
+            remove_path(&resolved, end, last)
+        })?;
     } else {
-        Policy::load()?.check(&resolved, repo)?;
+        Policy::load()?.check_until(&resolved, repo, end)?;
     }
     Ok(true)
 }

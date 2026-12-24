@@ -1,0 +1,5 @@
+["plangraph quota native-observe"]
+documentation = "docs/writer-feeder.md#native-codex-quota-observations"
+
+["plangraph quota native-merge"]
+documentation = "docs/writer-feeder.md#native-codex-quota-observations"

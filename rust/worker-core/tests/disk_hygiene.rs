@@ -81,7 +81,7 @@ fn active_build_in_a_keeps_only_a() {
     assert!(applied.status.success(), "{applied:?}");
     assert!(a.is_dir());
     assert!(!b.exists(), "{}", String::from_utf8_lossy(&applied.stdout));
-    let row: serde_json::Value = serde_json::from_slice(&applied.stdout).unwrap();
+    let row = support::printed_report(&applied);
     for path in [&a, &deep] {
         assert!(path.is_dir());
         assert!(row["kept"]
@@ -197,7 +197,7 @@ if [ -e "$0.seen" ]; then echo '{busy}'; else touch "$0.seen"; echo '{empty}'; f
         );
         let output = run_pressure_cli(tmp.path(), &repo, &root, &reader, state, mode);
         assert_eq!(output.status.code(), Some(i32::from(mode == "--apply")));
-        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let report = support::printed_report(&output);
         let state = tmp.path().join(state);
         for filename in ["disk-hygiene.json", "disk-hygiene.ndjson"] {
             assert_eq!(read(state.join(filename)), report);

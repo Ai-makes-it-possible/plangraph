@@ -50,7 +50,7 @@ fn plan_for(report: &str, action: &str, path: &Path) -> String {
         .to_string()
 }
 
-fn mature_slot(f: &Fixture) -> PathBuf {
+pub(super) fn mature_slot(f: &Fixture) -> PathBuf {
     let slot = fs::read_dir(f.state.join("reap-quarantine"))
         .unwrap()
         .next()
@@ -243,6 +243,11 @@ fn approved_run_directory_deletion_leaves_creation_unlocked() {
     let opts = options(&f);
     let report = reap_with_authority(&opts, None, authority).unwrap();
     let stage = plan_for(&report, "would-quarantine", &run);
+    assert!(stage.contains(r#""kind":"run-dir""#), "{stage}");
+    assert!(
+        stage.contains(r#""reason":"terminal-landed-no-checkout-older-than-7d""#),
+        "{stage}"
+    );
     reap_with_authority(&opts, Some(("D-123", &stage)), authority).unwrap();
     let slot = mature_slot(&f);
     let staged = slot.join("run-dir");

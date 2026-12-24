@@ -360,6 +360,8 @@ fn verdict_error(verdict: Verdict, code: i32) -> String {
     }
 }
 
+#[path = "fast_check_fleet_load.rs"]
+pub mod load;
 #[cfg(test)]
 #[path = "fast_check_fleet_tests.rs"]
 mod tests;

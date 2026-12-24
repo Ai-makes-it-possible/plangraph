@@ -1,0 +1,1 @@
+The flow watchdog alerts when fewer watched model legs are usable than the floor (`leg-floor`), every `FLOW-WATCHDOG:` line ends with `stalled_at` and `noticed_at`, and the flow collector reads the newest observation of each leg however old.

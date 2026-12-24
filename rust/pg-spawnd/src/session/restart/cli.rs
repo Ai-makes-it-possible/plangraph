@@ -1,6 +1,7 @@
 //! `pg-spawnd session-lifecycle successor <ready marker>|pre-shutdown|boot-resume|retire`.
 
 use super::{
+    context_watch,
     lifecycle::{read_json, row_is_live, worker_is_live, Ctx, Host, CONFIRM_S},
     retire,
     shutdown::{boot_resume, pre_shutdown, Resume},
@@ -18,26 +19,30 @@ use std::{
 };
 
 const USAGE: &str =
-    "usage: session-lifecycle successor <ready-marker.json> | pre-shutdown | boot-resume | retire | watch-stalled";
+    "usage: session-lifecycle successor <ready-marker.json> | pre-shutdown | boot-resume | retire | watch-stalled | context-watchdog [--apply]";
 
 /// Field 22 of /proc/<pid>/stat, the process start time the daemon roster records.
-fn process_start(pid: i64) -> Option<String> {
+pub(super) fn process_start(pid: i64) -> Option<String> {
     let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     let (_, after_name) = stat.rsplit_once(')')?;
     after_name.split_whitespace().nth(19).map(str::to_owned)
 }
 
-struct Machine {
-    config: PathBuf,
+pub(super) struct Machine {
+    pub(super) config: PathBuf,
     state: PathBuf,
 }
 
 impl Machine {
+    /// The file of the daemon's current session-to-worker mapping.
+    pub(super) fn daemon_roster(&self) -> PathBuf {
+        var("CLAUDE_DAEMON_ROSTER")
+            .map_or_else(|| self.config.join("daemon/roster.json"), PathBuf::from)
+    }
+
     /// The daemon's current session-to-worker mapping.
     fn workers(&self) -> Value {
-        let roster = var("CLAUDE_DAEMON_ROSTER")
-            .map_or_else(|| self.config.join("daemon/roster.json"), PathBuf::from);
-        read_json(&roster).map_or(Value::Null, |mut row| row["workers"].take())
+        read_json(&self.daemon_roster()).map_or(Value::Null, |mut row| row["workers"].take())
     }
 }
 
@@ -116,21 +121,7 @@ impl Host for Machine {
     }
 
     fn alert(&self, line: &str) {
-        eprintln!("session-lifecycle: {line}");
-        // The L0 inbox the watchdog alerts to, unless the watchdog's own override is set.
-        let path =
-            var("CTX_WATCHDOG_INBOX").map_or_else(|| self.state.join("inbox/L0.md"), PathBuf::from);
-        if let Some(parent) = path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        let entry = format!("{} session-lifecycle: {line}\n", self.now() as i64);
-        if let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(path) {
-            let _ = io::Write::write_all(&mut file, entry.as_bytes());
-        }
-        if let Some(mut argv) = push_command() {
-            argv.push(line.to_owned());
-            let _ = self.run(&argv);
-        }
+        self.stored_alert(line);
     }
 
     fn now(&self) -> f64 {
@@ -141,6 +132,38 @@ impl Host for Machine {
 
     fn wait(&self, seconds: f64) {
         std::thread::sleep(Duration::from_secs_f64(seconds));
+    }
+}
+
+impl Machine {
+    /// Append the alert to the inbox and push it; false when the inbox did not take it.
+    pub(super) fn stored_alert(&self, line: &str) -> bool {
+        eprintln!("session-lifecycle: {line}");
+        // The L0 inbox the watchdog alerts to, unless the watchdog's own override is set.
+        let path =
+            var("CTX_WATCHDOG_INBOX").map_or_else(|| self.state.join("inbox/L0.md"), PathBuf::from);
+        if let Some(parent) = path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        // An outage alert carries its id: one already in the inbox was stored before the pass
+        // could record that, so it is not told again.
+        if let Some(at) = line.find("[outage ") {
+            if fs::read_to_string(&path).is_ok_and(|inbox| inbox.contains(&line[at..])) {
+                return true;
+            }
+        }
+        let entry = format!("{} session-lifecycle: {line}\n", self.now() as i64);
+        let stored = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .and_then(|mut file| io::Write::write_all(&mut file, entry.as_bytes()))
+            .is_ok();
+        if let Some(mut argv) = push_command() {
+            argv.push(line.to_owned());
+            let _ = self.run(&argv);
+        }
+        stored
     }
 }
 
@@ -242,6 +265,7 @@ pub fn main(args: &[String], ops: &Path) -> i32 {
                 }
             }
         }
+        Some("context-watchdog") => context_watch::machine::main(&host, &ctx, &args[1..], ops),
         Some("successor") if args.len() == 2 => {
             match successor::run(&host, &ctx, Path::new(&args[1])) {
                 Outcome::Started(id) => {

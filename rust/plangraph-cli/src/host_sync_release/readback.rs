@@ -119,6 +119,9 @@ fn readback_with(
             }
         },
     )?;
+    // The fleet's read is the one Keeper closes on.
+    let unit_health = matches!(scope, Readback::Artifacts)
+        .then(|| super::receipt_health::observe_host(repo, receipt.activated_head()));
     Ok(serde_json::json!({
         "status": "current",
         "schema": 1,
@@ -130,6 +133,7 @@ fn readback_with(
         "process_reader_current": process_reader_current,
         "process_reader_artifact_current": process_reader_artifact_current,
         "units": receipt.units,
+        "unit_health": unit_health,
         "binaries": receipt.binaries.into_iter().map(|(name, artifact)| (name, artifact.sha256)).collect::<BTreeMap<_, _>>(),
     }))
 }

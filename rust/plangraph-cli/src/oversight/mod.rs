@@ -101,6 +101,9 @@ fn command(
             if let Some(shadow) = report.shadow {
                 println!("FEEDER-SHADOW {shadow}");
             }
+            if let Some(hosts) = report.diagnostic {
+                println!("HOST-LOAD {hosts}");
+            }
             for row in store.read()?.list("overseer", clock.now()) {
                 if !row.is_open() || forced.is_some_and(|id| id != row.check) {
                     continue;

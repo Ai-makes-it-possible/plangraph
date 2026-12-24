@@ -209,72 +209,111 @@ pub(super) static GO: MethodDef = MethodDef {
     doc: std::ptr::null(),
 };
 
-/// Give Keeper a separately established named merge when the delivery-head set is empty.
+/// Prove a GO and keep the head it named.
 unsafe extern "C" fn go(original: Raw, args: Raw, kwargs: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
-        let store = args.tuple_at(0)?;
-        let item = args.tuple_at(1)?;
-        let decision = args.tuple_at(2)?;
-        let now = args.tuple_at(3)?;
-        let all_work = all_work_arg(py, &args, kwargs, 4)?;
-        let partial = py.module("functools")?.attr("partial")?;
-        let call = |view| {
-            partial.call(
-                &[&original, view, &item, &decision, &now],
-                &[("all_work", &all_work)],
-            )
-        };
-        let Some(repository) = store
-            .attr("_merge_repository")?
-            .call_preserving_error(&[&item], || Ok(()))?
-        else {
+        let Some(proof) = go_proof(py, &original, &args, kwargs)? else {
             return Ok(None);
         };
-        let home = item.method("__getitem__", &[&py.text("project")?])?;
-        let pinned = item.method("get", &[&py.text("_close_head")?])?;
-        if py.decode(&repository.tuple_at(0)?)? != py.decode(&home)?
-            || repository.tuple_at(1)?.truth()?
-            || !pinned.truth()?
-        {
-            return call(&store)?.call_preserving_error(&[], || Ok(()));
-        }
-        let Some(heads) = store
-            .attr("_merged_heads")?
-            .call_preserving_error(&[&item, &all_work], || Ok(()))?
-        else {
-            return Ok(None);
-        };
-        let view = py.module("copy")?.method("copy", &[&store])?;
-        view.set("_merged_heads", &py.select_page(&heads)?)?;
-        if heads.truth()? {
-            return call(&view)?.call_preserving_error(&[], || Ok(()));
-        }
-
-        // The established proof builder still verifies the decision and its item scope.
-        // Both reads use the same DecisionsAdapter snapshot for this evaluation.
-        let snapshot = store.method("_decisions_snapshot", &[&item, &now])?;
-        let exit = snapshot.attr("__exit__")?;
-        let none = py.module("builtins")?.attr("None")?;
-        snapshot.method("__enter__", &[])?;
-        let finish = || exit.call(&[&none, &none, &none], &[]).map(|_| ());
-        let prepared = (|| {
-            let Some(proof) = named_pr(py, &store, &item, &home, &decision, &now)? else {
-                return Ok(None);
-            };
-            if proof.truth()? {
-                view.set("_named_merge_proof", &py.select_page(&proof)?)?;
-            }
-            call(&view).map(Some)
-        })();
-        match prepared {
-            Ok(Some(proof)) => proof.call_preserving_error(&[], finish),
-            Ok(None) => py.preserve_error(finish),
-            Err(error) => {
-                finish()?;
-                Err(error)
-            }
-        }
+        remember_head(
+            py,
+            &args.tuple_at(0)?,
+            &args.tuple_at(1)?,
+            &proof.tuple_at(0)?,
+        )?;
+        Ok(Some(proof))
     })
+}
+
+/// A GO-named head is a landing of the item's work, so deploy rows from before it do not count.
+fn remember_head<'py>(
+    py: &'py Python,
+    store: &Object<'py>,
+    item: &Object<'py>,
+    head: &Object<'py>,
+) -> Result<()> {
+    let key = py.arguments(&[
+        &item.method("__getitem__", &[&py.text("key")?])?,
+        &item.method("get", &[&py.text("_close_head")?])?,
+    ])?;
+    let heads = py.module("builtins")?.method("set", &[])?;
+    store
+        .attr("__dict__")?
+        .method("setdefault", &[&py.text("_go_heads")?, &py.dict()?])?
+        .method("setdefault", &[&key, &heads])?
+        .method("add", &[head])?;
+    Ok(())
+}
+
+/// Give Keeper a separately established named merge when the delivery-head set is empty.
+fn go_proof<'py>(
+    py: &'py Python,
+    original: &Object<'py>,
+    args: &Object<'py>,
+    kwargs: Raw,
+) -> Result<Option<Object<'py>>> {
+    let store = args.tuple_at(0)?;
+    let item = args.tuple_at(1)?;
+    let decision = args.tuple_at(2)?;
+    let now = args.tuple_at(3)?;
+    let all_work = all_work_arg(py, args, kwargs, 4)?;
+    let partial = py.module("functools")?.attr("partial")?;
+    let call = |view| {
+        partial.call(
+            &[original, view, &item, &decision, &now],
+            &[("all_work", &all_work)],
+        )
+    };
+    let Some(repository) = store
+        .attr("_merge_repository")?
+        .call_preserving_error(&[&item], || Ok(()))?
+    else {
+        return Ok(None);
+    };
+    let home = item.method("__getitem__", &[&py.text("project")?])?;
+    let pinned = item.method("get", &[&py.text("_close_head")?])?;
+    if py.decode(&repository.tuple_at(0)?)? != py.decode(&home)?
+        || repository.tuple_at(1)?.truth()?
+        || !pinned.truth()?
+    {
+        return call(&store)?.call_preserving_error(&[], || Ok(()));
+    }
+    let Some(heads) = store
+        .attr("_merged_heads")?
+        .call_preserving_error(&[&item, &all_work], || Ok(()))?
+    else {
+        return Ok(None);
+    };
+    let view = py.module("copy")?.method("copy", &[&store])?;
+    view.set("_merged_heads", &py.select_page(&heads)?)?;
+    if heads.truth()? {
+        return call(&view)?.call_preserving_error(&[], || Ok(()));
+    }
+
+    // The established proof builder still verifies the decision and its item scope.
+    // Both reads use the same DecisionsAdapter snapshot for this evaluation.
+    let snapshot = store.method("_decisions_snapshot", &[&item, &now])?;
+    let exit = snapshot.attr("__exit__")?;
+    let none = py.module("builtins")?.attr("None")?;
+    snapshot.method("__enter__", &[])?;
+    let finish = || exit.call(&[&none, &none, &none], &[]).map(|_| ());
+    let prepared = (|| {
+        let Some(proof) = named_pr(py, &store, &item, &home, &decision, &now)? else {
+            return Ok(None);
+        };
+        if proof.truth()? {
+            view.set("_named_merge_proof", &py.select_page(&proof)?)?;
+        }
+        call(&view).map(Some)
+    })();
+    match prepared {
+        Ok(Some(proof)) => proof.call_preserving_error(&[], finish),
+        Ok(None) => py.preserve_error(finish),
+        Err(error) => {
+            finish()?;
+            Err(error)
+        }
+    }
 }
 
 /// Bind the exact reviewed head and matching merged PR using Keeper's existing resolver.

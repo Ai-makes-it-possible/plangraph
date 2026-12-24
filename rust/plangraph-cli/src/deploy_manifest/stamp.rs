@@ -239,3 +239,48 @@ pub(crate) fn committed_blob(repo: &Path, head: &str, path: &str) -> io::Result<
     }
     git_bytes(repo, &["cat-file", "blob", &id]).map(Some)
 }
+
+/// How long a caller that holds a lock or a close page waits for one Git read.
+pub(crate) const GIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// One Git read under `limit`; only a successful command answers.
+fn git_within(
+    program: &Path,
+    repo: &Path,
+    args: &[&str],
+    limit: std::time::Duration,
+) -> io::Result<Vec<u8>> {
+    let mut git = Command::new(program);
+    git.arg("-C").arg(repo).args(args);
+    let output = pg_worker_core::host_command::capture(&mut git, limit)?;
+    if !output.status.success() {
+        let failed = format!("git {}: {}", args[0], output.status);
+        return Err(io::Error::other(failed));
+    }
+    Ok(output.stdout)
+}
+
+pub(super) fn blob_from(
+    program: &Path,
+    repo: &Path,
+    head: &str,
+    path: &str,
+    limit: std::time::Duration,
+) -> io::Result<Option<Vec<u8>>> {
+    // An empty listing is the one answer that says the commit has no such path.
+    if git_within(program, repo, &["ls-tree", head, "--", path], limit)?.is_empty() {
+        return Ok(None);
+    }
+    let blob = format!("{head}:{path}");
+    git_within(program, repo, &["cat-file", "blob", &blob], limit).map(Some)
+}
+
+/// The blob at `head:path`, `None` when the commit has no such path; any failed read is an error.
+pub(crate) fn committed_blob_within(
+    repo: &Path,
+    head: &str,
+    path: &str,
+    limit: std::time::Duration,
+) -> io::Result<Option<Vec<u8>>> {
+    blob_from(Path::new("git"), repo, head, path, limit)
+}
