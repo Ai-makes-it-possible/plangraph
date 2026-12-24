@@ -61,6 +61,7 @@ fn the_schema_accepts_the_real_output_and_a_silent_host_keeps_its_data() {
         .env("PLANGRAPH_SPAWN_STATE", path.join("state"))
         .env("PLANGRAPH_OVERFLOW_HOSTS", path.join("overflow.json"))
         .env("PLANGRAPH_SCRUB_WORDS", path.join("words.txt"))
+        .env("PLANGRAPH_AGENTS_PROC", path)
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
@@ -127,6 +128,7 @@ fn a_written_inventory_is_named_in_one_line() {
             .env("PLANGRAPH_SPAWN_STATE", path.join("state"))
             .env("PLANGRAPH_OVERFLOW_HOSTS", path.join("overflow.json"))
             .env("PLANGRAPH_SCRUB_WORDS", path.join("words.txt"))
+            .env("PLANGRAPH_AGENTS_PROC", path)
             .output()
             .unwrap();
         assert!(output.status.success(), "{output:?}");

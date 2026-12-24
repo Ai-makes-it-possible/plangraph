@@ -9,6 +9,10 @@ export interface Agent {
   project: string | null
   state: string | null
   ageS: number | null
+  /** Who started it: "hand", "spawner" or "claude". */
+  startedBy: string | null
+  /** The last name of the folder it works in. */
+  folder: string | null
 }
 
 /** A null number was not measured. */
@@ -100,6 +104,8 @@ export function readAgents(value: unknown): AgentsFile {
               project: str(a.project),
               state: str(a.state),
               ageS: measured(a.age_s),
+              startedBy: str(a.started_by),
+              folder: str(a.folder),
             })),
     }
   })

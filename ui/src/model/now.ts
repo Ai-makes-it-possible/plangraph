@@ -1,6 +1,6 @@
 import type { Agent, AgentsFile, Amount, Resources } from "@/data/agents"
 import type { Item, HostSample } from "@/data/plan"
-import { bytes } from "@/lib/format"
+import { bytes, plural } from "@/lib/format"
 import type { ItemIndex } from "./details"
 
 export interface Run {
@@ -13,6 +13,9 @@ export interface Run {
   itemText: string | null
   ageS: number | null
   state: string | null
+  /** It has no record of the spawner: a person or a script started it. */
+  byHand: boolean
+  folder: string | null
 }
 
 export interface HostCard {
@@ -62,13 +65,16 @@ function meter(label: string, unit: string, { used, allowed, total }: Amount, ma
   return { label, text: main + size, share: used !== null && allowed !== null && allowed > 0 ? Math.min(used / allowed, 1) : null }
 }
 
-export function meters(r: Resources, load: HostCard["load"] = { cpu: null, ram: null, disk: null }, failed: HostCard["failed"] = []): Meter[] {
+export function meters(r: Resources, load: HostCard["load"] = { cpu: null, ram: null, disk: null }, failed: HostCard["failed"] = [], byHand = 0): Meter[] {
+  const places = meter("Places", "places", r.places, false, null, failed.some((f) => f.source === "places"))
+  // Places count the spawner's runs alone, so the agents beside them are said with them.
+  if (byHand) places.text += `, and ${plural(byHand, "agent")} started by hand`
   const cut = (number: string) => failed.some((f) => f.source === number)
   return [
     meter("Cores", "cores", r.cores, true, load.cpu && `${load.cpu} of CPU in use`, cut("cores")),
     meter("Memory", "GB memory", r.memoryGb, true, load.ram && `${load.ram} free`, cut("memory")),
     meter("Disk", "GB disk", r.diskGb, true, load.disk && `${load.disk} free`, cut("disk")),
-    meter("Places", "places", r.places, false, null, cut("places")),
+    places,
   ]
 }
 
@@ -87,7 +93,7 @@ const REASONS: Record<string, string> = {
   invalid: "Something in it is not valid.",
   scrub_words_unavailable: "The list of words to hold back could not be used, so nothing of it is published.",
 }
-const RUNTIMES: Record<string, string> = { claude: "Claude session", opencode: "OpenCode", "spawner-run": "Spawned run" }
+const RUNTIMES: Record<string, string> = { claude: "Claude session", codex: "Codex", opencode: "OpenCode", gemini: "Gemini", agy: "agy", "spawner-run": "Spawned run" }
 
 const words = (code: string) => code.replaceAll("_", " ")
 export const reasonWords = (code: string | null) => (code === null ? "No reason is given." : (REASONS[code] ?? `Reason: ${code}`))
@@ -106,6 +112,8 @@ function run(agent: Agent, index: ItemIndex): Run {
     itemText: item ? null : agent.item,
     ageS: agent.ageS,
     state: agent.state === null ? null : stateWords(agent.state),
+    byHand: agent.startedBy === "hand",
+    folder: agent.folder,
   }
 }
 

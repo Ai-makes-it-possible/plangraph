@@ -104,7 +104,7 @@ function Host({ card, age, contact, groups }: { card: HostCard; age: number | nu
         </div>
         {card.resources ? (
           <div data-testid="load" className="flex flex-col gap-1">
-            {meters(card.resources, card.load, card.failed).map((meter) => (
+            {meters(card.resources, card.load, card.failed, card.runs.filter((run) => run.byHand).length).map((meter) => (
               <Bar key={meter.label} meter={meter} />
             ))}
           </div>
@@ -165,6 +165,8 @@ function RunRow({ run, groups }: { run: Run; groups: GroupsFile }) {
       <p className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
         {run.state && <span className="font-medium text-foreground">{run.state}</span>}
         <span>{run.ageS === null ? "running time unknown" : `running ${duration(run.ageS)}`}</span>
+        {run.byHand && <span>Started by hand</span>}
+        {run.folder && <span className="min-w-0 [overflow-wrap:anywhere]">Folder {run.folder}</span>}
         {run.name && <span className="min-w-0 font-mono [overflow-wrap:anywhere]">{run.name}</span>}
       </p>
       {run.item ? (

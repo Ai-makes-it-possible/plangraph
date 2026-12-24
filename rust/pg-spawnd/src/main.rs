@@ -10,6 +10,8 @@ mod agent_view;
 mod agent_view_journal;
 mod agent_view_liveness;
 mod agent_view_measure;
+mod agent_view_processes;
+mod agent_view_programs;
 mod agent_view_projection;
 mod agent_view_remote;
 mod agent_view_resources;

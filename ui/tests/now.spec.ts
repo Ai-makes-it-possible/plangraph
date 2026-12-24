@@ -121,3 +121,21 @@ test("WEB-NEXT-NOW: a broken agents.json is said, not shown as an error page", a
   await app.open("#/now")
   await expect(page.locator("main")).toContainText("agents.json could not be read.")
 })
+
+test("WEB-NOW-EVERY-AGENT-KIND: an agent started by hand says so and its place is counted", async ({ app, page }) => {
+  const resources = { cores: {}, memory_gb: {}, disk_gb: {}, places: { used: 2, allowed: 5 } }
+  const agents = [
+    row("host-one", { name: "codex-41", runtime: "codex", state: "running", age_s: 60, started_by: "hand", folder: "build" }),
+    row("host-one", { name: "w1", runtime: "spawner-run", state: "running", age_s: 90, started_by: "spawner" }),
+  ]
+  app.files = { "plan.json": plan(items), "agents.json": { generated_at: stamp(60), hosts: [host("host-one", { agents, resources })] } }
+  await app.open("#/now")
+  const card = page.getByTestId("host-card")
+  const hand = card.getByTestId("run").filter({ hasText: "codex-41" })
+  await expect(hand).toContainText("Codex")
+  await expect(hand).toContainText("Started by hand")
+  await expect(hand).toContainText("Folder build")
+  await expect(card.getByTestId("run").filter({ hasText: "w1" })).not.toContainText("by hand")
+  await expect(card.getByTestId("load")).toContainText("2 of 5 places, and 1 agent started by hand")
+  await noSidewaysOverflow(page)
+})

@@ -1,0 +1,321 @@
+//! The rows of one computer: its records, joined with its running agent processes.
+use super::{read, why};
+use crate::agent_view_liveness::{ended, life, Found, Life, Roster, Source};
+use crate::agent_view_processes::Running;
+use crate::agent_view_projection::project;
+use serde_json::{json, Value};
+use std::{
+    collections::{BTreeSet, HashMap, HashSet},
+    fs, io,
+    path::{Path, PathBuf},
+};
+
+fn children(path: &Path) -> io::Result<Vec<PathBuf>> {
+    fs::read_dir(path)?
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect()
+}
+/// What a record says of the processes that are it.
+struct Claim {
+    /// Its row; a record that is over has none.
+    row: Option<usize>,
+    pids: Vec<(u32, u64)>,
+    session: Option<String>,
+}
+impl Claim {
+    fn of(record: &Value, row: Option<usize>) -> Self {
+        let pids = [
+            (&record["proc"], "pid", "start_time"),
+            (record, "pid", "pid_start"),
+            (record, "supervisor_pid", "supervisor_pid_start"),
+            (&record["external_child"], "pid", "start"),
+        ]
+        .into_iter()
+        .filter_map(|(at, pid, start)| {
+            Some((u32::try_from(at[pid].as_u64()?).ok()?, at[start].as_u64()?))
+        })
+        .collect();
+        // A session that is over may be taken up again by hand.
+        let session = row
+            .and(
+                record["session_id"]
+                    .as_str()
+                    .or_else(|| record["sessionId"].as_str()),
+            )
+            .map(str::to_owned);
+        Self { row, pids, session }
+    }
+}
+
+pub(super) struct Inventory<'a> {
+    host: &'a str,
+    now: f64,
+    roster: Roster,
+    agents: Vec<Value>,
+    /// The row of each record id and path that has one.
+    seen: HashMap<(Option<String>, Option<PathBuf>), usize>,
+    claims: Vec<Claim>,
+    /// The row of each session id that a record other than a job lists.
+    sessions: HashMap<String, usize>,
+    failed: BTreeSet<(&'static str, &'static str)>,
+    read: bool,
+}
+impl<'a> Inventory<'a> {
+    pub(super) fn new(host: &'a str, now: f64, roster: Roster) -> Self {
+        Self {
+            host,
+            now,
+            roster,
+            agents: vec![],
+            seen: HashMap::new(),
+            claims: vec![],
+            sessions: HashMap::new(),
+            failed: BTreeSet::new(),
+            read: false,
+        }
+    }
+    fn fail(&mut self, source: &'static str, error: &io::Error) {
+        self.failed.insert((source, why(error)));
+    }
+    fn list(&mut self, source: &'static str, path: &Path) -> Vec<PathBuf> {
+        match children(path) {
+            Ok(entries) => {
+                self.read = true;
+                entries
+            }
+            Err(error) => {
+                self.fail(source, &error);
+                vec![]
+            }
+        }
+    }
+    /// The record in `path`, if it can get a row. One that is over is dropped here, so it is
+    /// not kept and hides no other.
+    pub(super) fn find(
+        &mut self,
+        source: &'static str,
+        kind: Source,
+        path: PathBuf,
+        optional: bool,
+    ) -> Option<Found> {
+        let record = match read(&path) {
+            Ok(record) => record,
+            // Empty/in-progress run and job directories are absent records, not failed sources.
+            Err(error) if optional && error.kind() == io::ErrorKind::NotFound => return None,
+            Err(error) => {
+                self.fail(source, &error);
+                return None;
+            }
+        };
+        // A mirror of another host's run is listed by the host that runs it.
+        if pg_worker_core::run::review_signal::is_origin_copy(&record) {
+            return None;
+        }
+        let life = life(kind, &record, folder(&path), &self.roster);
+        if life == Life::Dead {
+            self.claims.push(Claim::of(&record, None));
+            return None;
+        }
+        Some(Found {
+            kind,
+            path,
+            record,
+            life,
+        })
+    }
+    /// Give the record its row, unless its session has one. Of the records other than jobs the
+    /// live ones come first (`Life`), so one of them counts before one that proves nothing.
+    fn enter(&mut self, found: Found) {
+        let Found {
+            kind,
+            path,
+            record,
+            life,
+        } = found;
+        let job = folder(&path);
+        let own = matches!(kind, Source::ClaudeJob);
+        let key = if own { "sessionId" } else { "session_id" };
+        let session = record[key].as_str();
+        let ids: Vec<_> = ["run_id", key]
+            .into_iter()
+            .filter_map(|key| record[key].as_str())
+            .map(|id| (Some(id.to_owned()), None))
+            .collect();
+        let ids = if ids.is_empty() {
+            vec![(None, Some(path.clone()))]
+        } else {
+            ids
+        };
+        let runtime = match kind {
+            Source::Run | Source::Session => "spawner-run",
+            Source::ClaudeJob => "claude",
+            Source::Lane => "opencode",
+        };
+        let mut row = project(&record, self.host, Some(runtime), Some(self.now));
+        if row["name"].is_null() && matches!(kind, Source::ClaudeJob) {
+            row["name"] = json!(job);
+        }
+        row["state"] = json!(match (life, row["state"].as_str()) {
+            // Only a Claude job is listed although it says it is over: its session waits.
+            (Life::Alive, _) if ended(&record) => "waiting",
+            (Life::Alive, Some(state)) if state != "unknown" => state,
+            (Life::Alive, _) => "running",
+            _ => "unknown",
+        });
+        row["started_by"] = json!(if own { "claude" } else { "spawner" });
+        if let Some(&first) = ids.iter().find_map(|id| self.seen.get(id)) {
+            self.claims.push(Claim::of(&record, Some(first)));
+            // One session is one row: the job's own state wins over a record's word.
+            let listed = session.and_then(|id| self.sessions.get(id));
+            if let (true, Some(&at)) = (own, listed) {
+                self.agents[at]["state"] = row["state"].take();
+            }
+            return;
+        }
+        let at = self.agents.len();
+        self.claims.push(Claim::of(&record, Some(at)));
+        self.seen.extend(ids.into_iter().map(|id| (id, at)));
+        if let (false, Some(id)) = (own, session) {
+            self.sessions.insert(id.to_owned(), self.agents.len());
+        }
+        self.agents.push(row);
+    }
+    /// Join each running agent to the row of its record, or give it a row of its own.
+    fn join(&mut self, running: Vec<Running>) {
+        let mut joined = HashSet::new();
+        for process in running {
+            self.read = true;
+            let by_pid = |claim: &&Claim| {
+                process
+                    .identities
+                    .iter()
+                    .any(|one| claim.pids.contains(one))
+            };
+            let by_session =
+                |claim: &&Claim| process.session.is_some() && claim.session == process.session;
+            let claim = (self.claims.iter().find(|c| c.row.is_some() && by_pid(c)))
+                .or_else(|| self.claims.iter().find(by_session))
+                .or_else(|| self.claims.iter().find(by_pid));
+            match claim.map(|claim| claim.row) {
+                // Further processes of one record are parts of that run.
+                Some(Some(at)) => {
+                    if joined.insert(at) {
+                        self.fill(at, process);
+                    }
+                }
+                over => self.add(process, if over.is_some() { "spawner" } else { "hand" }),
+            }
+        }
+    }
+    /// What only the process of a record's run says, put into its row.
+    fn fill(&mut self, at: usize, process: Running) {
+        let mut row = self.agents[at].take();
+        row["folder"] = json!(process.folder);
+        for (key, value) in [("model", process.model), ("item", process.item)] {
+            if row[key].is_null() {
+                row[key] = json!(value);
+            }
+        }
+        if row["state"] == "unknown" {
+            row["state"] = json!("running");
+        }
+        self.agents[at] = project(&row, self.host, None, None);
+    }
+    fn add(&mut self, process: Running, by: &str) {
+        let age = process.started.map(|started| (self.now - started).max(0.0));
+        let source = json!({"name":process.name,"model":process.model,"item":process.item,
+            "state":"running","age_s":age,"started_by":by,"folder":process.folder});
+        let row = project(&source, self.host, Some(process.program), None);
+        self.agents.push(row);
+    }
+    fn lanes(&mut self, home: &Path, records: &mut Vec<Found>) {
+        let source = "opencode-lanes";
+        let config = match read(&home.join(".config/autoos/oc-l1.json")) {
+            Ok(config) => config,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return,
+            Err(error) => return self.fail(source, &error),
+        };
+        let lanes = config.get("lanes").unwrap_or(&config);
+        let lanes: Vec<_> = match lanes {
+            Value::Object(map) => map.values().collect(),
+            Value::Array(array) => array.iter().collect(),
+            _ => {
+                self.failed.insert((source, "invalid"));
+                return;
+            }
+        };
+        self.read = true;
+        for lane in lanes {
+            if !lane.is_object() {
+                self.failed.insert((source, "invalid"));
+                continue;
+            }
+            if let Some(file) = lane["state_file"].as_str() {
+                let path = file
+                    .strip_prefix("~/")
+                    .map(|file| home.join(file))
+                    .unwrap_or_else(|| file.into());
+                records.extend(self.find(source, Source::Lane, path, false));
+            }
+        }
+    }
+}
+/// The name of the folder that holds `path`: for a job, its id.
+fn folder(path: &Path) -> Option<&str> {
+    path.parent()?.file_name()?.to_str()
+}
+/// The rows of this computer: one per live record and one per agent process without one.
+pub(crate) fn local(
+    home: &Path,
+    state: &Path,
+    host: &str,
+    now: f64,
+    running: io::Result<Vec<Running>>,
+) -> Value {
+    let (roster, roster_error) = Roster::read(home);
+    let mut inventory = Inventory::new(host, now, roster);
+    if let Some(error) = roster_error {
+        inventory.fail("claude-roster", &error);
+    }
+    // All records are read before any gets a row, so that of several records of one session
+    // a live one counts before one that proves nothing, whatever the order of reading.
+    let mut records = Vec::new();
+    for path in inventory.list("runs", &state.join("runs")) {
+        if fs::metadata(&path).is_ok_and(|m| !m.is_dir()) {
+            continue;
+        }
+        records.extend(inventory.find("runs", Source::Run, path.join("record.json"), true));
+    }
+    for path in inventory.list("sessions", &state.join("sessions")) {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if name.ends_with(".json") && name != "_counters.json" && !name.ends_with(".ready.json") {
+            records.extend(inventory.find("sessions", Source::Session, path, false));
+        }
+    }
+    inventory.lanes(home, &mut records);
+    records.sort_by_key(|found| found.life);
+    for found in records {
+        inventory.enter(found);
+    }
+    for path in inventory.list("claude-jobs", &home.join(".claude/jobs")) {
+        if fs::metadata(&path).is_ok_and(|m| !m.is_dir()) {
+            continue;
+        }
+        let path = path.join("state.json");
+        if let Some(job) = inventory.find("claude-jobs", Source::ClaudeJob, path, true) {
+            inventory.enter(job);
+        }
+    }
+    match running {
+        Ok(running) => inventory.join(running),
+        Err(error) => inventory.fail("processes", &error),
+    }
+    let failed: Vec<_> = inventory
+        .failed
+        .iter()
+        .map(|(source, reason)| json!({"source":source,"reason":reason}))
+        .collect();
+    json!({"host":host,"readable":inventory.read,
+        "reason":(!inventory.read).then_some("source_unreadable"),
+        "agents":inventory.agents,"failed_sources":failed,"collected_at":null,"stale":false})
+}

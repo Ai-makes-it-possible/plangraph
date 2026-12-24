@@ -1,0 +1,15 @@
+path	disposition	required	row IDs	label
+capabilities.d/WEB-NOW-EVERY-AGENT-KIND.toml	write	yes	E1	new
+changelog.d/WEB-NOW-EVERY-AGENT-KIND.md	write	yes	E1	new
+rust/pg-spawnd/src/agent_view.rs	write	yes	E1	changed
+rust/pg-spawnd/src/agent_view_inventory.rs	write	yes	E1	new, moved from agent_view.rs
+rust/pg-spawnd/src/agent_view_processes.rs	write	yes	E1	new
+rust/pg-spawnd/src/agent_view_processes_tests.rs	write	yes	E1	new
+rust/pg-spawnd/src/agent_view_programs.rs	write	yes	E1	new
+src/plangraph/web/agents_schema.json	write	yes	E1	changed
+ui/src/data/agents.ts	write	yes	E1	changed
+ui/src/model/now.ts	write	yes	E1	changed
+ui/src/pages/NowPage.tsx	write	yes	E1	changed
+ui/tests/now.spec.ts	write	yes	E1	changed
+rust/pg-spawnd/src/agent_view_liveness.rs	read	yes	E1	base reference
+rust/pg-spawnd/src/agent_view_projection.rs	read	yes	E1	base reference

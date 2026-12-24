@@ -1,0 +1,39 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "WEB-NOW-EVERY-AGENT-KIND": {
+      "outcome": "Page Now lists every running agent, also those started by hand, and counts their places.",
+      "read_set": [
+        "rust/pg-spawnd/src/agent_view_liveness.rs",
+        "rust/pg-spawnd/src/agent_view_projection.rs"
+      ],
+      "write_set": [
+        "capabilities.d/WEB-NOW-EVERY-AGENT-KIND.toml",
+        "changelog.d/WEB-NOW-EVERY-AGENT-KIND.md",
+        "rust/pg-spawnd/src/agent_view.rs",
+        "rust/pg-spawnd/src/agent_view_inventory.rs",
+        "rust/pg-spawnd/src/agent_view_processes.rs",
+        "rust/pg-spawnd/src/agent_view_processes_tests.rs",
+        "rust/pg-spawnd/src/agent_view_programs.rs",
+        "src/plangraph/web/agents_schema.json",
+        "ui/src/data/agents.ts",
+        "ui/src/model/now.ts",
+        "ui/src/pages/NowPage.tsx",
+        "ui/tests/now.spec.ts"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/",
+        "rust/plangraph-cli/src/owner_web/",
+        "ui/src/shell/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd && npm --prefix ui run check",
+      "window_class": "256k",
+      "risk_tags": [],
+      "estimate_tokens": 60000
+    }
+  }
+}
