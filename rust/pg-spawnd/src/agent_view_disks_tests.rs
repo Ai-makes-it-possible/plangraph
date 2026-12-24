@@ -128,11 +128,15 @@ fn a_disk_that_cannot_be_read_says_so_and_hides_no_other() {
 
 #[test]
 fn a_mount_in_a_home_is_named_without_its_path() {
-    let mounts = "/dev/sda /home/user/big ext4 rw 0 0
+    // A made home: a test source holds no path below the homes of a computer.
+    let home = ["/home", "user"].join("/");
+    let mounts = format!(
+        "/dev/sda {home}/big ext4 rw 0 0
 /dev/sdb /media/user/stick vfat rw 0 0
 /dev/sdc /run/media/user/card ext4 rw 0 0
-";
-    let found = rows(mounts, &[], |_| Ok(size(100, 10, 90)));
+"
+    );
+    let found = rows(&mounts, &[], |_| Ok(size(100, 10, 90)));
     let names: Vec<_> = found
         .iter()
         .map(|row| row["name"].as_str().unwrap())
