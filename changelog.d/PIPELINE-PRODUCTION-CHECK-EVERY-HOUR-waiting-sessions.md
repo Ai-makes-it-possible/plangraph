@@ -1,0 +1,1 @@
+- The oversight skill makes every beat look for sessions that wait: open questions to the overseer, projects without a working session and answers missing in the plan graph; it also says that the plan item is the approval of a change.

@@ -75,6 +75,13 @@ lapsing claims, quota runway, duplicate work, stale waits and changes on the sam
     stops at the kill switch without the would-be decision, or a disagreement with the real
     placement is a finding.
 
+12. **Nobody waits for you.** Read what every coordinating session of every project last asked, in its
+    state file and in messages, and answer it in the same beat, also when it was asked of your
+    predecessor. Then find the sessions that stand still: no new commit, run or state line for 60
+    minutes, or idle while its project has open work. Name what each one waits for, decide or repair
+    it now, and start a session for a project that has open work and none. The steps are in section 9
+    of `references/detection.md`.
+
 The host timer pg-idle-alarm on the keeper host checks lines 8 to 10 every 15 minutes and
 queues one URGENT line for routing, plan-order and plan-roadmap. Treat its line as data, not
 as the check: a silent alarm is itself a line-7 finding.
@@ -145,6 +152,13 @@ as the check: a silent alarm is itself a line-7 finding.
 ## When something breaks or waits
 
 Act without being asked; the operator expects the overseer to see a bottleneck first.
+
+- An approval by a session is a wait that the plan already answered. The plan item is the approval: a
+  change lands with one review of another model family without a HIGH finding on its exact head and
+  with green CI, changes of gate paths included, and that review names each gate path it read. Only
+  money, secrets, anything public, real personal data, root steps and live servers go to the
+  operator. A question to you that stopped a session is a defect of the process: answer it, then
+  remove the reason for asking.
 
 - Question every wait. Any step that takes more than twice its usual time, or more than
   15 minutes (fast-checks, CI, a review seat, a GO, a queued pull request), gets measured the same beat:

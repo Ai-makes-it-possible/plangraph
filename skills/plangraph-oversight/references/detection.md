@@ -89,6 +89,24 @@ Work that exists is merged or fixed, not redone.
 A run, unit, pull request, merge queue entry or GO request with no state change for two beats is a
 finding. Find what it waits on and unblock it or report who must.
 
+Sessions wait more quietly than runs do. In every beat:
+
+1. List the projects with open items in the Keeper and the session that coordinates each one. A project
+   with open work and no running session, or with one that has been idle since a pause that is over, is a
+   finding: start or wake it in this beat. The end of a saving order or of a pause wakes every session
+   that it stopped, not only those of the largest project.
+2. Read each session's state file from its last update on, with its section for the overseer. Every line
+   that asks, blocks or names a default "after your answer" gets its answer now. Compare the time it was
+   written with the time of the last beat: a line older than one beat was missed, so say so in the
+   checkpoint and answer it first.
+3. Read the open questions and tasks of the operator in the Keeper. An answer that was given in a chat and
+   is missing there is written there now. A question whose reason is gone is closed.
+4. For a session without a new commit, run or state line for 60 minutes, read the end of its transcript.
+   Waiting for a run that has ended, for a dead session or for an approval is repaired by you; a hung
+   session is stopped and started again from its handoff.
+
+Write the count into the checkpoint line: sessions running, sessions waiting, lines answered.
+
 ## 10. Changes on the same path
 
 When two or more changes to one path (build, leases, disk hygiene, host moves, routes) went
