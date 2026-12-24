@@ -362,7 +362,6 @@ fn queue_policy_cli_emits_hosted_fallback() {
                 .env("GITHUB_REPOSITORY_ID", "123")
                 .env("GITHUB_RUN_ID", "5")
                 .env("GITHUB_RUN_ATTEMPT", "1")
-                .env("CI_QUEUE_RUST", "true")
                 .env("CI_QUEUE_LINUX_POOL", record.to_string())
                 .output()
                 .unwrap();

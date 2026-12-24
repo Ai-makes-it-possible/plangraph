@@ -259,12 +259,17 @@ fn the_fleet_helper_hands_every_built_binary_to_its_users() {
 
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
-    let release = dir.join("target/release");
-    std::fs::create_dir_all(&release).unwrap();
-    for name in &built {
-        write_ready_script(&release, name, "#!/bin/sh\nexit 0\n");
-    }
-    std::fs::write(release.join("libpg_spawnd.so"), "routing library").unwrap();
+    let ran = dir.join("helper-ran");
+    // The stubs name their source, so a swapped one is seen.
+    let stub = |source: &str| format!("#!/bin/sh\necho {source} >> '{}'\n", ran.display());
+    let build = |release: &std::path::Path, source: &str| {
+        std::fs::create_dir_all(release).unwrap();
+        for name in &built {
+            write_ready_script(release, name, &stub(source));
+        }
+        std::fs::write(release.join("libpg_spawnd.so"), "routing library").unwrap();
+    };
+    build(&dir.join("target/release"), "shared");
     let run = |script: &str, env: &[(&str, &std::path::Path)]| {
         let out = Command::new("bash")
             .args(["-c", script])
@@ -296,22 +301,24 @@ fn the_fleet_helper_hands_every_built_binary_to_its_users() {
     let source = dir.join("source.rs");
     std::fs::write(&source, "").unwrap();
     let staged = dir.join("fleet-helper");
+    let aside = dir.join("fleet-helper-aside");
     let expose = step(&action["runs"], "Expose the fleet helper");
     let configured = dir.join("configured target");
     let checkout = dir.join("checkout/rust/target");
     let fallback = dir.join("fallback");
     std::fs::create_dir(&fallback).unwrap();
-    for ready in ["true", ""] {
+    // A shared run has no local release build; a fallback run has no shared artifact.
+    for (ready, from) in [("true", "shared"), ("", "local")] {
+        if ready.is_empty() {
+            std::fs::rename(&staged, &aside).unwrap();
+        }
         for (target, variable, value) in [
             (&configured, "CARGO_TARGET_DIR", &configured),
             (&checkout, "GITHUB_WORKSPACE", &dir.join("checkout")),
         ] {
-            let release = target.join("release");
-            std::fs::create_dir_all(&release).unwrap();
-            for name in &built {
-                write_ready_script(&release, name, "#!/bin/sh\nexit 0\n");
+            if ready.is_empty() {
+                build(&target.join("release"), from);
             }
-            std::fs::write(release.join("libpg_spawnd.so"), "routing library").unwrap();
             let ready = std::path::Path::new(ready);
             run(
                 &expose,
@@ -320,15 +327,58 @@ fn the_fleet_helper_hands_every_built_binary_to_its_users() {
             let exposed = target.join("debug").join(PLACEMENT);
             let written = |path: &std::path::Path| path.metadata().unwrap().modified().unwrap();
             assert!(written(&exposed) >= written(&source), "{exposed:?}");
-            let runs = Command::new(&exposed).status().unwrap();
-            assert!(runs.success());
+            assert_eq!(std::fs::read_to_string(&exposed).unwrap(), stub(from));
+            assert!(Command::new(&exposed).status().unwrap().success());
             std::fs::remove_file(exposed).unwrap();
         }
     }
+    std::fs::rename(&aside, &staged).unwrap();
     std::fs::remove_file(staged.join(PLACEMENT)).unwrap();
     assert_eq!(taken("incomplete"), "");
 
-    let fixture = std::fs::read_to_string(root().join("tests/test_keeper_placement_bridge.py"));
-    let lookup = format!("built_rust_binary('{PLACEMENT}', cargo_cwd=root / 'rust')");
-    assert!(fixture.unwrap().contains(&lookup), "{lookup}");
+    // The Python fixture runs what the action exposed and starts no cargo build of its own.
+    run(
+        &expose,
+        &[
+            ("SHARED_HELPER_READY", std::path::Path::new("")),
+            ("CARGO_TARGET_DIR", &configured),
+        ],
+    );
+    let bin = dir.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let cargo = dir.join("cargo-ran");
+    let log = format!("#!/bin/sh\necho \"$@\" >> '{}'\nexit 9\n", cargo.display());
+    write_ready_script(&bin, "cargo", &log);
+    // Publishing a fixture runs it once.
+    std::fs::remove_file(&cargo).unwrap();
+    let _ = std::fs::remove_file(&ran);
+    let mut python = super::python_inputs::test_python::command();
+    let inherited = python
+        .get_envs()
+        .find_map(|(name, value)| (name == "PATH").then_some(value).flatten())
+        .unwrap()
+        .to_owned();
+    let path = std::iter::once(bin).chain(std::env::split_paths(&inherited));
+    let out = python
+        .current_dir(root())
+        .env("PATH", std::env::join_paths(path).unwrap())
+        .env("CARGO_TARGET_DIR", &configured)
+        .env_remove("PYTEST_ADDOPTS")
+        .env_remove("PYTEST_SHARD")
+        .args(["-m", "pytest", "-q", "-p", "no:cacheprovider", "--basetemp"])
+        .arg(dir.join("pytest"))
+        .args([
+            "tests/test_keeper_placement_bridge.py",
+            "-k",
+            "real_rust_helper",
+        ])
+        .output()
+        .unwrap();
+    // The stub answers no request, so only what ran counts here, not the verdict of that test.
+    assert_eq!(
+        std::fs::read_to_string(&ran).unwrap_or_default(),
+        "local\n",
+        "{out:?}"
+    );
+    assert!(!cargo.exists(), "{out:?}");
 }

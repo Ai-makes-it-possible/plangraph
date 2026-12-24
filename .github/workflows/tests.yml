@@ -164,6 +164,42 @@ jobs:
           if-no-files-found: warn
           overwrite: true
           retention-days: 1
+      - id: spike-runner
+        name: Resolve the merge-queue runner jobs
+        # Runs before any step executes a file of the checkout, so only base code holds the token. A merge-group
+        # run selects every suite (--full), so no selection output is needed; a runner placed for a job that then
+        # does not start is only a lost place.
+        if: github.event_name == 'merge_group' && steps.docs-only.outputs.head == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CI_SELF_HOSTED: ${{ vars.CI_SELF_HOSTED }}
+          CI_QUEUE_LINUX_POOL: ${{ vars.CI_QUEUE_LINUX_POOL }}
+        run: |
+          answer=
+          if [ -n "${CI_BASE_POLICY:-}" ]; then
+            status=0
+            answer=$(timeout 40s "$CI_BASE_POLICY" runner select-jobs "$GITHUB_EVENT_PATH") || status=$?
+            if [ "$status" = 2 ]; then
+              # An older base program refuses the subcommand; it places the replay job alone.
+              if answer=$(timeout 40s "$CI_BASE_POLICY" runner select-pool "$GITHUB_EVENT_PATH"); then
+                answer="$answer rust-spike"
+              else
+                answer=
+              fi
+            elif [ "$status" != 0 ]; then
+              answer=
+            fi
+          fi
+          label=ubuntu-24.04
+          jobs=
+          line='^(plangraph-queue-[a-z0-9-]+)(( (rust|rust-test-[1-3]|rust-spike))+)$'
+          if [[ $answer =~ $line ]]; then
+            label=${BASH_REMATCH[1]}
+            jobs=${BASH_REMATCH[2]# }
+          else
+            echo "::notice title=Queue runner placement::Every pool job of this run uses the hosted runner"
+          fi
+          printf 'label=%s\njobs=%s\n' "$label" "$jobs" >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/setup-rust
         if: steps.docs-only.outputs.head == ''
         with: &ci-policy-toolchain
@@ -253,48 +289,6 @@ jobs:
           fi
           env -u GH_TOKEN cargo run --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- ci select "${args[@]}"
       # Resolve the source once so every shard uses the same weights even if another train lands mid-run.
-      - id: spike-runner
-        name: Resolve the merge-queue runner jobs
-        # After the suite selection: a runner goes only to a job this run starts.
-        if: github.event_name == 'merge_group' && steps.docs-only.outputs.head == ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CI_SELF_HOSTED: ${{ vars.CI_SELF_HOSTED }}
-          CI_QUEUE_LINUX_POOL: ${{ vars.CI_QUEUE_LINUX_POOL }}
-          CI_QUEUE_RUST: ${{ steps.sel.outputs.rust }}
-          CI_QUEUE_AFFECTED: ${{ steps.sel.outputs.affected }}
-          CI_QUEUE_RUST_SPIKE: ${{ steps.sel.outputs.rust-spike }}
-          POLICY_ARCHIVE: ${{ steps.base-policy.outputs.path }}
-          POLICY_SHA256: ${{ steps.base-policy.outputs.sha256 }}
-        run: |
-          answer=
-          # Head code ran before this step: take the base program from the archive whose digest was recorded before it.
-          if [ -n "$POLICY_SHA256" ] && echo "$POLICY_SHA256  $POLICY_ARCHIVE" | sha256sum -c --status; then
-            policy=$(mktemp -d "$RUNNER_TEMP/queue-policy.XXXXXX")
-            tar -xf "$POLICY_ARCHIVE" -C "$policy" plangraph
-            status=0
-            answer=$(timeout 40s "$policy/plangraph" runner select-jobs "$GITHUB_EVENT_PATH") || status=$?
-            if [ "$status" = 2 ]; then
-              # An older base program refuses the subcommand; it places the replay job alone.
-              if answer=$(timeout 40s "$policy/plangraph" runner select-pool "$GITHUB_EVENT_PATH"); then
-                answer="$answer rust-spike"
-              else
-                answer=
-              fi
-            elif [ "$status" != 0 ]; then
-              answer=
-            fi
-          fi
-          label=ubuntu-24.04
-          jobs=
-          line='^(plangraph-queue-[a-z0-9-]+)(( (rust|rust-test-[1-3]|rust-spike))+)$'
-          if [[ $answer =~ $line ]]; then
-            label=${BASH_REMATCH[1]}
-            jobs=${BASH_REMATCH[2]# }
-          else
-            echo "::notice title=Queue runner placement::Every pool job of this run uses the hosted runner"
-          fi
-          printf 'label=%s\njobs=%s\n' "$label" "$jobs" >> "$GITHUB_OUTPUT"
       - name: Select timings from the latest green full run landed on main
         id: durations
         if: steps.sel.outputs.full == 'true' && (steps.sel.outputs.pytest == 'true' || steps.sel.outputs.pytest-postgres == 'true')

@@ -101,7 +101,14 @@ struct Fake {
     reads: HashMap<String, Value>,
     runners: Vec<Value>,
     jobs: Vec<Value>,
-    lists: HashMap<String, Vec<Value>>,
+    lists: HashMap<(String, String), Vec<Value>>,
+}
+
+impl Fake {
+    /// Serve one listing under exactly this endpoint and response field.
+    fn list(&mut self, path: &str, field: &str, rows: Vec<Value>) {
+        self.lists.insert((path.into(), field.into()), rows);
+    }
 }
 
 impl Github for Fake {
@@ -117,12 +124,15 @@ impl Github for Fake {
         match (path, field) {
             ("actions/runners?per_page=100", Some("runners")) => Ok(self.runners.clone()),
             ("actions/runs/11/attempts/2/jobs?per_page=100", Some("jobs")) => Ok(self.jobs.clone()),
-            _ => self
-                .lists
-                .get(path)
-                .cloned()
-                .ok_or_else(|| format!("unexpected page {path}")),
+            _ => Err(format!("unexpected page {path}")),
         }
+    }
+    /// Read one complete listing of the capacity check.
+    fn inventory(&mut self, path: &str, field: &str) -> Result<Vec<Value>, String> {
+        self.lists
+            .get(&(path.into(), field.into()))
+            .cloned()
+            .ok_or_else(|| format!("unexpected listing {path} {field}"))
     }
     /// Pool policy uses the complete inventory.
     fn page(&mut self, _: &str, _: Option<&str>) -> Result<Vec<Value>, String> {

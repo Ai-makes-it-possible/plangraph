@@ -109,7 +109,11 @@ impl Run {
     fn on_pool(&self) -> Vec<String> {
         self.places()
             .into_iter()
-            .filter(|(_, runner)| format!("{runner:?}").contains("plangraph-queue-"))
+            .filter(|(_, runner)| {
+                // GitHub matches runner labels without regard to case.
+                let labels = format!("{runner:?}").to_lowercase();
+                labels.contains("plangraph-queue-")
+            })
             .map(|(job, _)| job)
             .collect()
     }
@@ -191,6 +195,32 @@ fn queue_placement_gives_a_runner_only_to_the_handed_jobs() {
             );
         }
     }
+}
+
+/// The runbook clears the legacy label variable before the pool is enabled: the legacy branch is then never
+/// evaluated, so other events stay hosted and the pool jobs of a merge group still reach the pool.
+#[test]
+fn queue_placement_works_with_the_legacy_labels_cleared() {
+    for (event, head) in [
+        ("pull_request", "o/r"),
+        ("push", ""),
+        ("workflow_dispatch", ""),
+    ] {
+        let run = Run {
+            event,
+            head,
+            variable: "",
+            ..Run::queued()
+        };
+        for (job, runner) in run.places() {
+            assert_eq!(runner, Value::Text(HOSTED.into()), "{event} {job}");
+        }
+    }
+    let queued = Run {
+        variable: "",
+        ..Run::queued()
+    };
+    assert_eq!(queued.on_pool(), ALL.split(' ').collect::<Vec<_>>());
 }
 
 /// A repeat of failed jobs reuses the first attempt's outputs, so the expression itself asks for the attempt.

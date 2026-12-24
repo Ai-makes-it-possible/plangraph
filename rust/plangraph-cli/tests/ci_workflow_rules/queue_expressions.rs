@@ -30,6 +30,8 @@ struct Parser<'a> {
     tokens: Vec<String>,
     at: usize,
     context: &'a BTreeMap<String, String>,
+    /// Above zero inside an operand that GitHub does not evaluate: it is read, and no function runs.
+    skipped: usize,
 }
 
 /// Evaluate one `${{ ... }}`. A context name that is not listed panics, except an unwritten `needs` output.
@@ -48,6 +50,7 @@ pub(super) fn evaluate(text: &str, context: &BTreeMap<String, String>) -> Value 
         tokens,
         at: 0,
         context,
+        skipped: 0,
     };
     let value = parser.or();
     assert_eq!(parser.at, parser.tokens.len(), "unread tokens in {text}");
@@ -64,7 +67,10 @@ impl Parser<'_> {
     fn or(&mut self) -> Value {
         let mut value = self.and();
         while self.take("||") {
+            let decided = value.truthy();
+            self.skipped += usize::from(decided);
             let right = self.and();
+            self.skipped -= usize::from(decided);
             if !value.truthy() {
                 value = right;
             }
@@ -75,7 +81,10 @@ impl Parser<'_> {
     fn and(&mut self) -> Value {
         let mut value = self.comparison();
         while self.take("&&") {
+            let decided = !value.truthy();
+            self.skipped += usize::from(decided);
             let right = self.comparison();
+            self.skipped -= usize::from(decided);
             if value.truthy() {
                 value = right;
             }
@@ -116,6 +125,9 @@ impl Parser<'_> {
             arguments.push(self.or());
         }
         assert!(self.take(")"), "unclosed call of {token}");
+        if self.skipped > 0 {
+            return Value::Flag(false);
+        }
         match (token.as_str(), arguments.as_slice()) {
             ("contains", [all, part]) => Value::Flag(all.text().contains(&part.text())),
             ("startsWith", [all, start]) => Value::Flag(all.text().starts_with(&start.text())),
