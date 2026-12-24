@@ -241,9 +241,26 @@ fn native_sonnet_accept_without_a_test_run_counts_and_records_the_gap() {
     let paths = ["src/lib.rs".to_owned()];
     for (answer, verdict, gap) in [
         (
-            "FILES READ: src/lib.rs\nTESTS: none: no shell access, Bash denied\nVERDICT: ACCEPT",
+            "FILES READ: src/lib.rs\nTESTS: none: Bash denied\nVERDICT: ACCEPT",
             "ACCEPT",
-            Some("none: no shell access, Bash denied"),
+            Some("none: Bash denied"),
+        ),
+        // A seat that says it had no access is refused, wherever it says so.
+        (
+            "FILES READ: src/lib.rs\nTESTS: none: no shell access, Bash denied\nVERDICT: ACCEPT",
+            "no_verdict",
+            None,
+        ),
+        (
+            "FILES READ: src/lib.rs\nTESTS: none: no tool access at all\nVERDICT: ACCEPT",
+            "no_verdict",
+            None,
+        ),
+        // Only a changed file counts as read, with or without a line number.
+        (
+            "FILES READ: src/unrelated.rs:12\nTESTS: none: Bash denied\nVERDICT: ACCEPT",
+            "no_verdict",
+            None,
         ),
         (
             "FILES READ: src/lib.rs\nVERDICT: ACCEPT",
@@ -257,7 +274,7 @@ fn native_sonnet_accept_without_a_test_run_counts_and_records_the_gap() {
         ),
         // No vote counts that did not read the head.
         (
-            "TESTS: none: no shell access, Bash denied\nVERDICT: ACCEPT",
+            "TESTS: none: Bash denied\nVERDICT: ACCEPT",
             "no_verdict",
             None,
         ),

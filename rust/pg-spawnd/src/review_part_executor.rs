@@ -26,7 +26,7 @@ const HEDGE_SECONDS: u64 = 25 * 60;
 const LAUNCH_FAILURE_LIMIT: usize = 3;
 #[path = "review_part_attempt.rs"]
 mod attempt;
-use attempt::{inspect, needs_attempt};
+use attempt::{inspect, inspect_read, needs_attempt};
 #[path = "review_part_state.rs"]
 mod state_file;
 use state_file::Saved;
@@ -133,9 +133,10 @@ pub(crate) fn run<L: Into<PreparedLaunch>>(
     let writer = args
         .get("card")
         .and_then(|card| card["native_writer_run"].as_str());
-    let mut refused = stop::Refused::load(state, writer.unwrap_or(&group));
-    let mut ended = None;
-    let mut no_leg_left = false;
+    let owner = writer.unwrap_or(&group);
+    let stopped = stop::Stopped::of(state, args, &manifest_digest);
+    // Seats that found no leg, for the reason that ends the review.
+    let mut stuck = Vec::new();
     let deadline = Instant::now() + crate::runs::wait_duration(args.get("wait_seconds"));
     let policy = attempt::seat_policy(route, args["card"]["review_parts"] == true);
     let mut inherited = args.contains_key(TOKEN_FIELD);
@@ -145,22 +146,22 @@ pub(crate) fn run<L: Into<PreparedLaunch>>(
     let mut full_legs = BTreeSet::new();
     let mut unavailable = BTreeSet::new();
     let mut spare_refusals = BTreeMap::new();
-    loop {
+    'review: loop {
         if !dry {
-            if stop::settle(state, &mut saved.attempts, &mut saved.streak, &mut refused) {
+            if stop::settle(state, owner, &mut saved, &stopped)? {
                 saved.save(&path)?;
             }
-            ended = stop::writer_ended(state, writer)
-                .map(str::to_owned)
-                .or_else(|| stop::stopped(&saved.streak).map(stop::Answer::describe));
-            if ended.is_some() {
+            if stopped.reason().is_some() {
                 break;
             }
         }
         full_legs.clear();
-        no_leg_left = false;
+        stuck.clear();
         let mut complete = true;
         for index in 0..total {
+            if !dry && stopped.reason().is_some() {
+                break 'review;
+            }
             if scopes.covered.contains(&index) {
                 continue;
             }
@@ -171,7 +172,11 @@ pub(crate) fn run<L: Into<PreparedLaunch>>(
                 continue;
             }
             let attempts = &mut saved.attempts[index];
-            let (accepted, active, latest) = inspect(state, attempts);
+            let (accepted, active, latest) = if dry {
+                inspect(state, attempts)
+            } else {
+                inspect_read(state, attempts)
+            };
             if let Some((verdict, record)) = accepted {
                 spare_refusals.remove(&index);
                 complete &= active.is_none() || verdict != SeatVerdict::Pass;
@@ -194,7 +199,7 @@ pub(crate) fn run<L: Into<PreparedLaunch>>(
                 complete &= active.is_none();
                 continue;
             }
-            let refused_legs = refused.legs();
+            let refused_legs = stop::Refused::load(state, owner).legs();
             let spent = attempts.iter().filter(|attempt| !attempt.gone).count();
             let next_leg = attempt::next_leg(
                 state,
@@ -216,7 +221,9 @@ pub(crate) fn run<L: Into<PreparedLaunch>>(
             let exhausted = spent >= scopes.limits.max_attempts_per_part || next_leg.is_none();
             complete &= exhausted && active.is_none();
             let Some(next_leg) = next_leg else {
-                no_leg_left |= !refused_legs.is_empty() && active.is_none();
+                if !refused_legs.is_empty() && active.is_none() {
+                    stuck.push(index);
+                }
                 continue;
             };
             if !needs_attempt(
@@ -273,10 +280,16 @@ pub(crate) fn run<L: Into<PreparedLaunch>>(
                 }
                 Err(error) => return Err(error),
             };
-            // The slot may be free because a seat just ended with an answer that changes this.
-            if !dry && stop::settle(state, &mut saved.attempts, &mut saved.streak, &mut refused) {
-                saved.save(&path)?;
-                if refused.legs().contains(leg_id) || stop::stopped(&saved.streak).is_some() {
+            // The slot may be free because a seat just ended with an answer that changes this,
+            // and another review of this writer run may have refused the leg meanwhile.
+            if !dry {
+                if stop::settle(state, owner, &mut saved, &stopped)? {
+                    saved.save(&path)?;
+                }
+                if stopped.reason().is_some() {
+                    break 'review;
+                }
+                if stop::Refused::load(state, owner).legs().contains(leg_id) {
                     complete = false;
                     continue;
                 }
@@ -348,10 +361,18 @@ pub(crate) fn run<L: Into<PreparedLaunch>>(
             break;
         }
     }
-    if !dry && stop::settle(state, &mut saved.attempts, &mut saved.streak, &mut refused) {
+    if !dry && stop::settle(state, owner, &mut saved, &stopped)? {
         saved.save(&path)?;
     }
-    let no_answer_left = refused.answers().last().filter(|_| no_leg_left);
+    let refused = stop::Refused::load(state, owner);
+    let stuck: Vec<&str> = stuck
+        .iter()
+        .flat_map(|&index| &saved.attempts[index])
+        .map(|attempt| attempt.id.as_str())
+        .collect();
+    let no_answer_left = (!stuck.is_empty())
+        .then(|| refused.explaining(&stuck, route))
+        .flatten();
     let envelope = envelope::Group {
         state,
         id: &group,
@@ -361,7 +382,8 @@ pub(crate) fn run<L: Into<PreparedLaunch>>(
         reused,
         dry,
         waiting_for_slots: !full_legs.is_empty(),
-        ended: ended.or_else(|| no_answer_left.map(stop::Answer::describe)),
+        stopped: (!dry).then(|| stopped.reason()).flatten(),
+        ended: no_answer_left.map(stop::Answer::describe),
     }
     .join(records, spare_refusals.into_values().collect(), &refused);
     save_seat_group(state, &envelope)?;

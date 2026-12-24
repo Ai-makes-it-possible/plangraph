@@ -115,7 +115,8 @@ pub(crate) fn hook_with_group(
             && !record.path().with_file_name("cancelled").exists()
             && record.get("survivors").is_none()
             && status != Status::DryRun;
-        if can_start && transport {
+        // A gone model answers a second request the same way, whatever else the attempt printed.
+        if can_start && transport && !gone {
             if let Some(spec) = retry_transport(record, &args, &leg, attempt, &group, &mut followup)
             {
                 return Some(spec);

@@ -31,10 +31,20 @@ pub(super) fn seat_policy(route: &Value, pinned_families: bool) -> Value {
 }
 
 /// Read the best verdict, latest attempt and active start from persisted records.
-pub(super) fn inspect(
-    state: &Path,
-    attempts: &[Attempt],
-) -> (Option<(SeatVerdict, Value)>, Option<u64>, Option<Value>) {
+pub(super) fn inspect(state: &Path, attempts: &[Attempt]) -> Inspected {
+    inspect_ended(state, attempts, |_| true)
+}
+
+/// [`inspect`] that counts an attempt as ended only after the stop scan has read it. A seat that
+/// ends between the scan and this look stays active until the next scan, so it is counted once.
+pub(super) fn inspect_read(state: &Path, attempts: &[Attempt]) -> Inspected {
+    inspect_ended(state, attempts, |attempt| attempt.settled)
+}
+
+/// The best verdict, the start of the active attempt and the latest record.
+pub(super) type Inspected = (Option<(SeatVerdict, Value)>, Option<u64>, Option<Value>);
+
+fn inspect_ended(state: &Path, attempts: &[Attempt], read: impl Fn(&Attempt) -> bool) -> Inspected {
     let mut best: Option<(SeatVerdict, Value)> = None;
     let mut active_since = None;
     let mut latest = None;
@@ -45,7 +55,7 @@ pub(super) fn inspect(
         };
         crate::result_owner::hydrate_join(state, &mut record);
         latest = Some(record.clone());
-        if !crate::runs::terminal(&record) {
+        if !crate::runs::terminal(&record) || !read(attempt) {
             active_since = Some(attempt.dispatched);
         } else if let Some(verdict) = seat_verdict(state, &record) {
             if best.as_ref().is_none_or(|(prior_verdict, prior)| {

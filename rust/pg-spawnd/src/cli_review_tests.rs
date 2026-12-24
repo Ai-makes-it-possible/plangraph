@@ -238,6 +238,16 @@ pub(super) fn finished_review_fixture(
     leg: Value,
     card: &Value,
 ) -> (RunRecord, String, String) {
+    finished_review_with(dir, answer, leg, |_| card.clone())
+}
+
+/// The same with a card that depends on the reviewed head.
+pub(super) fn finished_review_with(
+    dir: &Path,
+    answer: &str,
+    leg: Value,
+    card: impl FnOnce(&str) -> Value,
+) -> (RunRecord, String, String) {
     git_ok(dir, &["init", "-q"]);
     git_ok(
         dir,
@@ -277,7 +287,8 @@ pub(super) fn finished_review_fixture(
     .unwrap();
     record.set("live_log", json!(log));
     let none = Default::default();
-    crate::runs::finish_with_allowlist(&mut record, Status::Completed, &leg, 1, &none, card, None);
+    let card = card(&head);
+    crate::runs::finish_with_allowlist(&mut record, Status::Completed, &leg, 1, &none, &card, None);
     (record, head, id)
 }
 

@@ -10,8 +10,9 @@ use std::{
 #[path = "writer_publish_protected.rs"]
 mod protected;
 pub use protected::{
-    check, check_prepared, default_scrub_words, is_managed_repository, prepare_publication,
-    private_remote, publication_git, python_interpreter, resolve_protected_base,
+    check, check_prepared, check_with, default_scrub_words, is_managed_repository,
+    prepare_publication, private_remote, publication_git, python_interpreter,
+    resolve_protected_base,
 };
 
 pub const WRITER_MODEL: &str = "PG_WRITER_MODEL";
@@ -167,7 +168,7 @@ pub fn policy_lease(checkout: &Path, command: &mut Command) -> Result<Lease, Str
             .env("CARGO_BUILD_BUILD_DIR", &build.primary);
         return crate::cargo_lease_wait::wait_for_lease(
             &build.primary,
-            crate::cargo_lease_wait::LEASE_WAIT,
+            crate::cargo_lease_wait::bound(),
             || cargo_cache::build_writer_lease(&build, &build.primary),
             |holder| {
                 eprintln!("the gate policy build waits for a Cargo lease: {holder}");

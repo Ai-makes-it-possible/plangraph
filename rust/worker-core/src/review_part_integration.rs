@@ -271,24 +271,32 @@ fn add_reference_scopes(
         by_definition.entry(edge.0.clone()).or_default().push(edge);
     }
     let definitions: Vec<_> = by_definition.into_values().collect();
-    let chunks: Vec<Vec<&Edge>> = definitions
-        .chunks(SCOPE_CONTRACT_FILES)
-        .map(|chunk| chunk.iter().flatten().collect())
-        .collect();
-    let empty = chunks.is_empty().then(Vec::new);
-    for (index, chunk) in chunks.into_iter().chain(empty).enumerate() {
+    let chunks: Vec<&[Vec<Edge>]> = definitions.chunks(SCOPE_CONTRACT_FILES).collect();
+    let empty = chunks.is_empty().then_some(&[][..]);
+    for (index, contracts) in chunks.into_iter().chain(empty).enumerate() {
         let name = scope_name(index);
         let mut evidence = format!("Integration scope {name} for {}\nCheck that these callers and readers still fit their changed contracts.\n", plan.manifest.head);
         if fallback {
             evidence.push_str("The pinned symbol index was incomplete. Text-search references require verification.\n");
         }
-        for (_, _, edge, _, _) in chunk.iter().take(INTEGRATION_EDGE_LIMIT) {
+        // Every contract and symbol is named before the caller examples are capped, and the
+        // examples are taken from the contracts in turn.
+        for edges in contracts {
+            let symbols: BTreeSet<&str> = edges.iter().map(|edge| edge.3.as_str()).collect();
+            let symbols: Vec<_> = symbols.into_iter().collect();
+            evidence.push_str(&format!("{}: {}\n", edges[0].0, symbols.join(", ")));
+        }
+        let chunk: Vec<&Edge> = contracts.iter().flatten().collect();
+        let longest = contracts.iter().map(Vec::len).max().unwrap_or(0);
+        let in_turn =
+            (0..longest).flat_map(|turn| contracts.iter().filter_map(move |edges| edges.get(turn)));
+        for (_, _, edge, _, _) in in_turn.take(INTEGRATION_EDGE_LIMIT) {
             evidence.push_str(edge);
             evidence.push('\n');
         }
         if let Some(more @ 1..) = chunk.len().checked_sub(INTEGRATION_EDGE_LIMIT) {
             evidence.push_str(&format!(
-                "{more} further references are not listed; search the pinned checkout for these names.\n"
+                "{more} further references are not listed; search the pinned checkout for the names above.\n"
             ));
         }
         let paths = chunk

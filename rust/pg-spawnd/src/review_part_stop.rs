@@ -1,6 +1,9 @@
 //! Stop a review from repeating a provider answer that cannot change within one run.
-use super::Attempt;
-use crate::placement::Args;
+use super::{inspect, state_file::Saved};
+use crate::{
+    errors::ToolError,
+    placement::{parameter, Args},
+};
 use pg_worker_core::{
     outcome::markers::{permanent, Permanent},
     review_run::fallback_legs,
@@ -10,7 +13,7 @@ use pg_worker_core::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
 };
 
@@ -66,17 +69,19 @@ pub(super) struct Refused {
 }
 
 impl Refused {
-    /// Read the refusals earlier review groups of the same run stored.
+    /// Read the refusals stored for this run. Each admission and each launch reads them again,
+    /// since another review of the same run may have added one since.
     pub(super) fn load(state: &Path, run: &str) -> Self {
         let directory = state
             .join("review-refused")
             .join(&digest(run.as_bytes())[..32]);
-        let answers = std::fs::read_dir(&directory)
+        let mut answers: Vec<Answer> = std::fs::read_dir(&directory)
             .into_iter()
             .flatten()
             .filter_map(|entry| std::fs::read(entry.ok()?.path()).ok())
             .filter_map(|bytes| serde_json::from_slice(&bytes).ok())
             .collect();
+        answers.sort_by(|left, right| left.leg.cmp(&right.leg));
         Self { directory, answers }
     }
 
@@ -88,34 +93,102 @@ impl Refused {
         &self.answers
     }
 
+    /// The refusal that names why `stuck` seats have no leg left: the one such a seat received,
+    /// else the refusal of a leg in their route. A leg outside the route explains nothing.
+    pub(super) fn explaining(&self, stuck: &[&str], route: &Value) -> Option<&Answer> {
+        let routed = |one: &&Answer| fallback_route(route).any(|leg| leg["id"] == one.leg.as_str());
+        self.answers
+            .iter()
+            .find(|one| stuck.contains(&one.run_id.as_str()))
+            .or_else(|| self.answers.iter().find(routed))
+    }
+
     /// Refuse the leg. One file per leg lets the families of one run write without a lock.
-    fn add(&mut self, answer: &Answer) {
+    fn add(&mut self, answer: &Answer) -> std::io::Result<()> {
         if self.answers.iter().any(|one| one.leg == answer.leg) {
-            return;
+            return Ok(());
         }
         let path = self
             .directory
             .join(format!("{}.json", &digest(answer.leg.as_bytes())[..32]));
         let bytes = serde_json::to_vec(answer).expect("refusal serializes");
-        if std::fs::create_dir_all(&self.directory).is_err()
-            || atomic_write_private(&path, &bytes).is_err()
-        {
-            eprintln!("review leg {}: could not store its refusal", answer.leg);
-        }
+        std::fs::create_dir_all(&self.directory)?;
+        atomic_write_private(&path, &bytes)?;
         self.answers.push(answer.clone());
+        Ok(())
     }
 }
 
-/// Read each finished seat once: refuse a gone leg and extend or end the streak of equal answers.
+fn fallback_route(route: &Value) -> impl Iterator<Item = &Value> {
+    route["legs"].as_array().into_iter().flatten()
+}
+
+/// The early end of one split review: the single result that both family slots, a spare seat and
+/// a resumed call read. After it no part starts, no spare starts and no verdict passes.
+pub(crate) struct Stopped {
+    state: PathBuf,
+    writer: Option<String>,
+    path: PathBuf,
+}
+
+impl Stopped {
+    /// A review is named by what was asked, not by the leg that answers it.
+    pub(crate) fn of(state: &Path, args: &Args, manifest_digest: &str) -> Self {
+        let review = digest(
+            &serde_json::to_vec(&json!([
+                "review-stop-v1",
+                manifest_digest,
+                args.get("card"),
+                args.get("prompt"),
+                args.get("review_of")
+            ]))
+            .expect("review identity serializes"),
+        );
+        Self {
+            state: state.into(),
+            writer: writer(args).map(str::to_owned),
+            path: state.join("review-parts").join(format!("{review}.stopped")),
+        }
+    }
+
+    /// Why the review ended. The writer run is asked again on each call.
+    pub(crate) fn reason(&self) -> Option<String> {
+        if let Some(ended) = writer_ended(&self.state, self.writer.as_deref()) {
+            return Some(ended.into());
+        }
+        match std::fs::read_to_string(&self.path) {
+            Ok(reason) => Some(reason),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(_) => Some("review_stop_unreadable".into()),
+        }
+    }
+
+    fn store(&self, reason: &str) -> std::io::Result<()> {
+        if self.path.try_exists()? {
+            return Ok(());
+        }
+        atomic_write_private(&self.path, reason.as_bytes())
+    }
+}
+
+/// Read each finished seat once, part by part. Each answer refuses a gone leg, sets its part's
+/// place in the row of permanent answers and may stop the review, before the next one is read.
 /// Returns whether any seat was read, so the caller persists the change.
 pub(super) fn settle(
     state: &Path,
-    attempts: &mut [Vec<Attempt>],
-    streak: &mut Vec<Answer>,
-    refused: &mut Refused,
-) -> bool {
+    owner: &str,
+    saved: &mut Saved,
+    stopped: &Stopped,
+) -> Result<bool, ToolError> {
+    let mut refused = Refused::load(state, owner);
     let mut read = false;
+    let Saved { attempts, answers } = saved;
     for (part, attempts) in attempts.iter_mut().enumerate() {
+        // A part with a verdict breaks the row, whatever its other seats answered.
+        let passed = inspect(state, attempts).0.is_some();
+        if passed {
+            answers.remove(&part);
+        }
         for attempt in attempts.iter_mut().filter(|attempt| !attempt.settled) {
             let Ok(mut record) = crate::records::read_record(state, &Value::from(&*attempt.id))
             else {
@@ -125,8 +198,6 @@ pub(super) fn settle(
             if !crate::runs::terminal(&record) {
                 continue;
             }
-            attempt.settled = true;
-            read = true;
             let found = crate::review_split::seat_verdict(state, &record)
                 .is_none()
                 .then(|| {
@@ -137,21 +208,43 @@ pub(super) fn settle(
                     Answer::read(part, &attempt.id, &last["leg"], stdout, stderr)
                 })
                 .flatten();
-            let Some((kind, answer)) = found else {
-                streak.clear();
-                continue;
-            };
-            if streak.last().is_some_and(|one| one.reason != answer.reason) {
-                streak.clear();
-            }
-            if kind == Permanent::ModelGone {
+            if let Some((Permanent::ModelGone, answer)) = &found {
+                refused.add(answer).map_err(|_| {
+                    parameter(format!(
+                        "review leg {}: could not store its refusal",
+                        answer.leg
+                    ))
+                })?;
                 attempt.gone = true;
-                refused.add(&answer);
             }
-            streak.push(answer);
+            attempt.settled = true;
+            read = true;
+            match found {
+                Some((_, answer)) if !passed => {
+                    let reason = answer.describe();
+                    answers.insert(part, answer);
+                    if in_a_row(answers, part) {
+                        stopped
+                            .store(&reason)
+                            .map_err(|_| parameter("could not store the review stop"))?;
+                    }
+                }
+                _ => {
+                    answers.remove(&part);
+                }
+            }
         }
     }
-    read
+    Ok(read)
+}
+
+/// Whether `part` and the parts next to it received one reason often enough to stop.
+fn in_a_row(answers: &BTreeMap<usize, Answer>, part: usize) -> bool {
+    let reason = &answers[&part].reason;
+    let same = |index: &usize| answers.get(index).is_some_and(|one| one.reason == *reason);
+    let before = (0..part).rev().take_while(same).count();
+    let after = (part + 1..).take_while(same).count();
+    before + 1 + after >= SAME_REASON_PARTS
 }
 
 /// Refuse the leg of a failed seat whose model the provider no longer serves, and name the model
@@ -169,10 +262,15 @@ pub(crate) fn refuse_gone(
     else {
         return false;
     };
-    if let Some(writer) = writer {
-        Refused::load(state, writer).add(&answer);
+    let stored = writer.map_or(Ok(()), |writer| Refused::load(state, writer).add(&answer));
+    // A surviving child process stays the seat's reason.
+    if record.get("survivors").is_none() {
+        let reason = match stored {
+            Ok(()) => answer.describe(),
+            Err(error) => format!("{}; refusal not stored: {error}", answer.describe()),
+        };
+        record.set("reason", json!(reason));
     }
-    record.set("reason", json!(answer.describe()));
     let mut refused = record.get("refused_legs").cloned().unwrap_or(json!([]));
     if let Some(rows) = refused.as_array_mut() {
         rows.push(json!(answer));
@@ -191,37 +289,51 @@ pub(crate) fn writer(args: &Args) -> Option<&str> {
     args.get("card")?["native_writer_run"].as_str()
 }
 
-/// Leave legs refused for the writer run out of a new route, and say so in it. A pinned request
-/// and a route with no other leg stay as they are: the leg answers again and says why.
-pub(crate) fn skip_refused(state: &Path, args: &Args, plan: &mut Value) {
+/// The legs of `legs` that no refusal of the writer run names, and the route's note for each
+/// other one. The refusals are read on every call. A pinned request and a list without another
+/// leg stay whole: the leg answers again and says why.
+pub(crate) fn open_legs(state: &Path, args: &Args, legs: &[Value]) -> (Vec<Value>, Vec<Value>) {
+    let whole = || (legs.to_vec(), Vec::new());
     if args.get("no_fallthrough") == Some(&json!(true))
         || args.get("leg").is_some_and(|leg| !leg.is_null())
     {
-        return;
+        return whole();
     }
-    let Some(run) = writer(args) else { return };
-    let refused = Refused::load(state, run);
-    let Some(legs) = plan["legs"].as_array() else {
-        return;
+    let Some(run) = writer(args) else {
+        return whole();
     };
+    let refused = Refused::load(state, run);
     let answer = |leg: &Value| refused.answers.iter().find(|one| leg["id"] == *one.leg);
     let open: Vec<Value> = legs
         .iter()
         .filter(|leg| answer(leg).is_none())
         .cloned()
         .collect();
-    let skipped: Vec<Value> = legs
+    if fallback_legs(&open).next().is_none() {
+        return whole();
+    }
+    let skipped = legs
         .iter()
         .filter_map(answer)
         .map(|one| crate::spawn::route_skip(&json!(one.leg), &one.describe(), json!(one.run_id)))
         .collect();
-    let Some(next) = fallback_legs(&open).next().cloned() else {
+    (open, skipped)
+}
+
+/// Leave legs refused for the writer run out of a new route, and say so in it.
+pub(crate) fn skip_refused(state: &Path, args: &Args, plan: &mut Value) {
+    let Some(legs) = plan["legs"].as_array() else {
         return;
     };
+    let (open, skipped) = open_legs(state, args, legs);
     if skipped.is_empty() {
         return;
     }
-    if answer(&plan["first_leg"]).is_some() {
+    if !open.iter().any(|leg| leg["id"] == plan["first_leg"]["id"]) {
+        let Some(next) = fallback_legs(&open).next().cloned() else {
+            return;
+        };
+        need_two_seats_unless_smart(plan, &next);
         plan["first_leg"] = next;
     }
     plan["legs"] = json!(open);
@@ -233,12 +345,23 @@ pub(crate) fn skip_refused(state: &Path, args: &Args, plan: &mut Value) {
     }
 }
 
-/// The answer that ends the review: the same reason on enough different parts in a row.
-pub(super) fn stopped(streak: &[Answer]) -> Option<&Answer> {
-    let parts: BTreeSet<_> = streak.iter().map(|one| one.part).collect();
-    (parts.len() >= SAME_REASON_PARTS)
-        .then(|| streak.last())
-        .flatten()
+/// A route tagged for one smart seat keeps the tag only while a smart leg leads it. A weak leg
+/// that moves up reviews as one of two.
+fn need_two_seats_unless_smart(plan: &mut Value, next: &Value) {
+    let smart = plan["smart_review_candidates"]
+        .as_array()
+        .is_some_and(|rows| {
+            rows.iter()
+                .any(|row| *row == next["id"] || row["id"] == next["id"])
+        });
+    if smart {
+        return;
+    }
+    for tag in plan["reasons"].as_array_mut().into_iter().flatten() {
+        if *tag == "smart_review_seat" || *tag == "smart_review_muse_seat" {
+            *tag = json!("smart_review_weak_pair");
+        }
+    }
 }
 
 /// Why the writer run that asked for this review no longer needs a verdict.

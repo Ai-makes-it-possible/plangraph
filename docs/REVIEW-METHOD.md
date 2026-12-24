@@ -156,11 +156,14 @@ seat that met the answer takes the next leg of its route or of its paired slot, 
 a later review of the writer run leaves the refused leg out and lists it under
 `plan.skipped` with the model and the answer. A pinned leg, a request with
 `no_fallthrough` and a route with no other leg end with that answer as the reason
-(`model_gone: MODEL answered: ANSWER`). When three parts in a row end with the same
-permanent reason the review dispatches nothing more and reports that reason. A
-review for a native writer run that was cancelled or has published ends at once
-with `review_writer_cancelled` or `review_writer_published`. Seats already running
-finish on their own.
+(`model_gone: MODEL answered: ANSWER`). When three parts that follow each other end
+with the same permanent reason, a split review is stopped: a part with a verdict
+breaks the row. A split review for a native writer run that was cancelled or has
+published is stopped as well (`review_writer_cancelled`, `review_writer_published`),
+also between two seat starts. A stopped review records `stopped` with the reason,
+starts no later part and no spare, never passes, and stays stopped when resumed.
+Seats already running finish on their own. A review that is not split starts its
+seats once and does not watch the writer run.
 
 Item attribution uses the same pinned Git comparison as the review patches.
 Each commit that changes a path must carry one canonical `Plan-Item` trailer

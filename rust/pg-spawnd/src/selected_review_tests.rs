@@ -75,6 +75,52 @@ fn selected_pair_records_an_exhausted_slot_and_keeps_the_other_seat() {
     assert_eq!(saved["seat_group"], output["seat_group"]);
 }
 
+/// Refusals of the writer run filter the list the slot really retries, not only its first leg.
+#[test]
+fn selected_pair_never_retries_into_a_refused_leg() {
+    let root = tempfile::tempdir().unwrap();
+    let state = root.path();
+    let writer = "run-00000000000000000000000000000001";
+    for (id, leg) in [("2", "primary-b"), ("3", "spare-b-alias")] {
+        let run = format!("run-0000000000000000000000000000000{id}");
+        let extra = json!({"stderr_tail":"HTTP 410: gone"});
+        let mut record = crate::runs::create(state, &run, "fixture", extra, Status::Failed)
+            .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+        assert!(crate::review_part_executor::stop::refuse_gone(
+            state,
+            Some(writer),
+            &mut record,
+            &json!({"id":leg,"model":leg})
+        ));
+    }
+    let leg = |id: &str, family: &str| json!({"id":id,"family":family});
+    let a = leg("primary-a", "muse");
+    let b = leg("primary-b", "google");
+    let route = json!({
+        "legs": [a, b, leg("spare-a", "subq"), leg("spare-b", "claude"),
+            leg("spare-b-alias", "anthropic"), leg("writer", "gpt")],
+        "review_seats": [a,b], "reasons": [],
+    });
+    let args = json!({"role":"review","card":{"native_writer_run":writer},
+        "writer_families":["openai"]});
+    let started = std::cell::RefCell::new(Vec::new());
+    dispatch_using(
+        state,
+        "fixture",
+        args.as_object().unwrap(),
+        &route,
+        crate::test_python::command(),
+        |_, plan| {
+            let id = plan["first_leg"]["id"].as_str().unwrap().to_owned();
+            assert!(!plan["legs"].to_string().contains("primary-b"), "{plan}");
+            started.borrow_mut().push(id);
+            Err(refused("seat_queue_timeout: fixture".into()))
+        },
+    )
+    .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    assert_eq!(started.into_inner(), ["primary-a", "spare-a", "spare-b"]);
+}
+
 /// Neither slot can claim a reviewer family inherited from the reviewed run.
 #[test]
 fn selected_pair_refuses_the_reviewed_runs_family_before_launch() {

@@ -85,9 +85,11 @@ target of an unfinished run even between leases. A lease that another
 process holds (a reclaim of the run's target, the shared primary before the gate
 policy build) is waited for, at most 30 minutes, which covers one real build. The
 record shows it as `cargo_lease_wait` with `status` `waiting`, `holder` (`cache
-lease held (holder pid N)`), `since` and later `ended`; a stop request ends the
-wait, and after the bound the refusal `cargo lease unavailable` names the live
-holder. The launch itself takes no lease. The worker releases the writer
+lease held (holder pid N)`), `since` and later `ended`. Every wait ends before
+`writer-control.lock` is taken, so `writer-stop` is accepted while a writer waits and
+ends the wait at once. After the bound the run ends `BLOCKED` with exit 12 and
+`cargo_lease_timeout`, which names the live holder; it is not retried as a
+preparation error. The launch itself takes no lease. The worker releases the writer
 lease before host push preflight and acquires a target lease for the Git push.
 At terminal exit the worker can remove the target under its lease. A live Cargo
 lock defers removal to the idle-target sweep. Removal also requires process evidence that no
@@ -172,9 +174,13 @@ report. A successful run exposes `review_test_status` as `reported` or `untested
 in its terminal record. An absent report or `TESTS: none:` is untested. A seat
 that cannot run commands still votes: the driver runs the affected checks on the
 accepted head before the push, the ACCEPT counts and `review.test_gap` keeps the
-seat's reason. A statement that it had no shell does not discard the verdict; a
-missing changed path on `FILES READ:`, or a statement that it had no repository
-access or tools, still does.
+seat's reason. This holds only for a review the driver started itself: it writes a
+`review-ticket-` file with the head into its run folder and names it on the card,
+so a `native_writer_run` field alone waives nothing, and a seat whose record settles
+on another computer needs its own `TESTS:` report. The `FILES READ:` line must name a
+changed file of the seat's part (of the change, for an integration scope that lists
+none). A statement that the seat had no repository, shell or tool access discards the
+verdict, also in its `TESTS:` line.
 When the host sandbox starts, the Sonnet seat runs scoped Bash commands in a
 read-only checkout with writable build and test scratch space. If the sandbox
 is unavailable, the seat receives the diff and uses Read, Grep and Glob. The

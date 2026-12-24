@@ -3,14 +3,15 @@ use super::{stop::Answer, Attempt};
 use crate::{errors::ToolError, placement::parameter};
 use pg_worker_core::run::{record::valid_run_id, record_io::atomic_write_private};
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
 #[derive(Serialize, Deserialize)]
 pub(super) struct Saved {
     pub(super) attempts: Vec<Vec<Attempt>>,
-    /// Permanent answers in a row with one reason, so a resumed group counts them too.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(super) streak: Vec<Answer>,
+    /// The permanent answer each part's last finished seat received, so a resumed group counts
+    /// the parts in a row too.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) answers: BTreeMap<usize, Answer>,
 }
 
 impl Saved {
@@ -32,7 +33,7 @@ impl Saved {
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Self {
                 attempts: vec![vec![]; total],
-                streak: vec![],
+                answers: BTreeMap::new(),
             }),
             Err(_) => Err(parameter("review part state is unavailable")),
         }

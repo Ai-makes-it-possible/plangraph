@@ -181,7 +181,10 @@ impl Host {
         self.checks_run(None).map(|(log, _)| log)
     }
     pub(super) fn gates_with_scrub(&mut self, scrub: Option<&Path>) -> Result<(), String> {
-        let _guard = crate::writer_control::mutation_guard(&self.record_path)?;
+        let _guard = self.lock_worktree(super::lease_wait::Needs {
+            policy: self.gates_need_policy_lease(),
+            ..Default::default()
+        })?;
         self.git(&["diff", "--exit-code", "HEAD", "--"])?;
         self.checks_run(scrub).map(|_| ())
     }
@@ -386,7 +389,7 @@ impl Host {
             Some((prev, text)) => prompt.push_str(&format!("The previous review judged head {prev}. Review the whole change {base}..{head} from the recorded destination and check that every earlier HIGH and MED finding is fixed or refuted with evidence.\n----- previous review -----\n{text}\n----- end of previous review -----\n")),
             None => prompt.push_str(&format!("The diff is base {base}..head {head}.\n")),
         }
-        prompt.push_str(&format!("{REVIEW_OUTPUT_SECTION}Name each finding as file:line and end it with ` - ENTRY POINT path:line` naming the caller or command that triggers the defect. Include one TEST-GAMING: line and a FILES READ: line using the seat's required formats. If you cannot run commands, write `TESTS: none: <reason>` and vote on the head you read: the driver runs the affected checks on it and records the gap. End with the line HEAD: {head} and then the line VERDICT: ACCEPT or VERDICT: REQUEST_CHANGES.\n"));
+        prompt.push_str(&format!("{REVIEW_OUTPUT_SECTION}Name each finding as file:line and end it with ` - ENTRY POINT path:line` naming the caller or command that triggers the defect. Include one TEST-GAMING: line and a FILES READ: line using the seat's required formats. If a command is refused, write `TESTS: none: <what was refused>` and vote on the head you read: the driver runs the affected checks on it and records the gap. A vote without access to the repository or to tools does not count. End with the line HEAD: {head} and then the line VERDICT: ACCEPT or VERDICT: REQUEST_CHANGES.\n"));
         Ok(prompt)
     }
     /// One review run through the spawner, role review with every writer family of the range excluded,
@@ -470,6 +473,13 @@ impl Host {
         if let Some(item) = item {
             card["item_key"] = json!(item);
         }
+        let folder = self
+            .record_path
+            .parent()
+            .ok_or("record directory missing")?;
+        card["native_review_ticket"] =
+            json!(crate::review_test_evidence::issue_ticket(folder, head)
+                .map_err(|error| format!("review ticket: {error}"))?);
         if self.lab.enabled {
             self.lab_review_card(&mut card, diff_base, head)?;
         }

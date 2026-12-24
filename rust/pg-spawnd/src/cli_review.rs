@@ -326,7 +326,9 @@ pub(crate) fn finish(record: &mut RunRecord, status: Status, leg: &Value, card: 
     };
     if let Some(gap) = crate::review_test_evidence::gap(&text).filter(|_| verdict == "pass") {
         // A native writer's driver runs the checks itself; other callers need the seat's run.
-        if card["native_writer_run"].is_string() {
+        let state = record.path().ancestors().nth(3);
+        if state.is_some_and(|state| crate::review_test_evidence::driver_started(state, card, head))
+        {
             record.set("test_gap", json!(gap));
         } else if crate::review_test_evidence::required(leg) {
             record.set("stdout_tail", json!(text));

@@ -20,14 +20,31 @@ pub(crate) fn live_writer(row: &Value) -> bool {
 }
 
 /// Whether a record of this computer counts against a caller's writer cap. Every writer counts,
-/// however it was started; a queued start holds no place yet.
+/// however it was started; a queued start holds no place yet, a stopped or ended run none any more.
 fn counts_against_cap(row: &Value) -> bool {
     let text = |key: &str| row[key].as_str().unwrap_or_default();
     pg_worker_core::run::record::holds_writer_place(text("role"), text("status"))
-        && !matches!(text("status"), "queued" | "unknown")
+        && !matches!(text("status"), "queued" | "unknown" | "stopped")
+        && row["ended"].is_null()
         && row["writer_place_released"] != true
         && row["origin_receipt"] != true
         && row["overflow_remote"] != true
+}
+
+/// The records a writer cap counts, or the refusal that names the one which cannot be read.
+fn countable_runs(state: &Path) -> Result<Vec<Value>, String> {
+    crate::records::checked_runs(state).map_err(|run| {
+        let runs = state.join("runs");
+        let unread = if run.starts_with("runs directory") {
+            runs
+        } else {
+            runs.join(run).join("record.json")
+        };
+        format!(
+            "writer cap: cannot count writers, {} cannot be read",
+            unread.display()
+        )
+    })
 }
 
 fn project_keys(row: &Value) -> Value {
@@ -218,9 +235,11 @@ pub(crate) fn decision(request: &Value, action: &str) -> Result<Value, String> {
                 "limit" => capped,
                 "record" => json!({"writer_places":places,"writer_capacity_scope":project}),
                 _ => {
-                    let records = request["state"]
-                        .as_str()
-                        .map(|state| crate::records::list_runs(Path::new(state)));
+                    // A cap counts every record: one that cannot be read may be a writer's.
+                    let records = match request["state"].as_str().map(Path::new) {
+                        Some(state) if cap.is_some() => Some(countable_runs(state)?),
+                        state => state.map(crate::records::list_runs),
+                    };
                     // The native admission holds its lock here, so no writer registers between
                     // this count and the saved record.
                     if let (Some(cap), Some(records)) = (cap, &records) {
@@ -410,11 +429,41 @@ mod tests {
             json!({"status":"queued"}),
             json!({"status":"completed"}),
             json!({"writer_place_released":true}),
+            json!({"status":"stopped", "ended":1.0}),
+            json!({"status":"stopped"}),
+            json!({"status":"limited", "ended":1.0}),
             json!({"overflow_remote":true}),
             json!({"origin_receipt":true}),
             json!({"role":"research"}),
         ] {
             assert!(!row(free.clone()), "{free}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cap_counts_nothing_past_a_record_it_cannot_read() {
+        let state = tempfile::tempdir().unwrap();
+        let run = state
+            .path()
+            .join("runs/run-00000000000000000000000000000007");
+        std::fs::create_dir_all(&run).unwrap();
+        std::fs::write(run.join("record.json"), "{").unwrap();
+        let request = |card: Value| {
+            json!({"profile":{}, "card":card, "places":4,
+            "state":state.path()})
+        };
+
+        let refusal = decision(&request(json!({"writer_cap":1})), "capacity").unwrap_err();
+
+        assert!(
+            refusal.contains(run.join("record.json").to_str().unwrap()),
+            "{refusal}"
+        );
+        // Without a cap the count stays the best effort it was.
+        assert_eq!(
+            decision(&request(json!({})), "capacity").unwrap(),
+            json!([0, 4])
+        );
     }
 }

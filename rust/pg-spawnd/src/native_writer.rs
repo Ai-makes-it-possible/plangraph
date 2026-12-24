@@ -195,6 +195,16 @@ pub(crate) fn infra_cause(failure: &str) -> Option<&'static str> {
 pub(crate) fn check_ran(failure: &str) -> bool {
     failure != STOPPED && !failure.starts_with(FAST_CHECKS_BUSY) && infra_cause(failure).is_none()
 }
+/// The exit of a turn or gate whose Cargo lease wait used up its bound. Nothing retries it.
+pub(super) const LEASE_SPENT: i32 = 12;
+/// `code`, or `LEASE_SPENT` for a failure that carries a spent lease wait.
+pub(super) fn exit_of(code: i32, failure: &str) -> i32 {
+    if pg_worker_core::cargo_lease_wait::is_spent(failure) {
+        LEASE_SPENT
+    } else {
+        code
+    }
+}
 /// Fast checks on `head`, rerun on the same head with backoff while they fail only on an
 /// infrastructure refusal; no writer turn runs in between.
 fn fast_checks_through_infra(
@@ -227,6 +237,9 @@ fn fast_checks_through_infra(
         };
         if failure == STOPPED {
             return Err((10, STOPPED.into()));
+        }
+        if exit_of(7, &failure) == LEASE_SPENT {
+            return Err((LEASE_SPENT, failure));
         }
         let wait_reason = if failure.starts_with(FAST_CHECKS_BUSY) {
             // The writer's host is the fallback when the remote cannot complete these checks.
@@ -411,7 +424,7 @@ fn finish(
             "untested"
         });
     }
-    if matches!(exit, 4 | 9)
+    if matches!(exit, 4 | 9 | LEASE_SPENT)
         || (exit == 7
             && reason
                 .as_deref()
@@ -781,7 +794,7 @@ fn final_gates(
     let started = stage::now();
     let gates = driver.pre_review_gates();
     stage::record(record, "final_gates", head, started);
-    gates.map_err(|e| (7, e))?;
+    gates.map_err(|e| (exit_of(7, &e), e))?;
     if driver.head().map_err(|e| (7, e))? != head {
         return Err((7, "HEAD changed during final gates".into()));
     }

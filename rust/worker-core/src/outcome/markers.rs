@@ -117,28 +117,53 @@ fn structured(line: &str) -> Option<Marker> {
 /// A provider answer that no later request of the same run can change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Permanent {
-    /// The provider no longer serves the model: HTTP 410, a deprecation or an unknown model.
+    /// The provider no longer serves the model: HTTP 410 or its retirement notice.
     ModelGone,
     /// The provider rejects the credential: HTTP 401.
     Unauthorized,
 }
 
 fn permanent_status(status: Option<i64>, message: &str) -> Option<Permanent> {
-    static GONE: OnceLock<Regex> = OnceLock::new();
-    let gone = GONE.get_or_init(|| {
-        Regex::new(r"(?i)\bmodel\b.*\b(?:deprecated|not found)\b|ModelDeprecated|unknown model")
-            .expect("permanent pattern compiles")
+    static RETIRED: OnceLock<Regex> = OnceLock::new();
+    static SERVER_ERROR: OnceLock<Regex> = OnceLock::new();
+    let server_error = SERVER_ERROR
+        .get_or_init(|| Regex::new(r"(?i)\bHTTP 5\d\d\b").expect("status pattern compiles"));
+    let retired = RETIRED.get_or_init(|| {
+        Regex::new(r"\bModel \S+ has been deprecated\. Use \S+ instead\b")
+            .expect("retirement pattern compiles")
     });
     match status {
         Some(410) => Some(Permanent::ModelGone),
         Some(401) => Some(Permanent::Unauthorized),
-        _ => gone.is_match(message).then_some(Permanent::ModelGone),
+        // A server error can clear, whatever its words say.
+        Some(500..=599) => None,
+        _ => (retired.is_match(message) && !server_error.is_match(message))
+            .then_some(Permanent::ModelGone),
     }
+}
+
+/// A stream as a terminal shows it: no colour codes, and each progress update on its own line.
+fn normalized(stream: &str) -> String {
+    patterns()
+        .ansi
+        .replace_all(stream, "")
+        .replace("\r\n", "\n")
+        .replace('\r', "\n")
+}
+
+/// The status of a text line that starts like `HTTP 410:`.
+fn line_status(line: &str) -> Option<i64> {
+    static STATUS: OnceLock<Regex> = OnceLock::new();
+    STATUS
+        .get_or_init(|| Regex::new(r"(?i)^HTTP (\d{3}):").expect("status pattern compiles"))
+        .captures(line)
+        .and_then(|found| found[1].parse().ok())
 }
 
 /// The provider's permanent refusal and its message. Only error frames and error-shaped lines
 /// count, so a reviewed text that quotes such a message is not evidence.
 pub fn permanent(stdout: &str, stderr: &str) -> Option<(Permanent, String)> {
+    let (stdout, stderr) = (normalized(stdout), normalized(stderr));
     stdout.lines().chain(stderr.lines()).find_map(|line| {
         let line = line.trim();
         if line.starts_with('{') {
@@ -151,11 +176,7 @@ pub fn permanent(stdout: &str, stderr: &str) -> Option<(Permanent, String)> {
         if !patterns().error.is_match(line) {
             return None;
         }
-        let status = ["410", "401"].into_iter().find(|code| {
-            line.to_ascii_uppercase()
-                .starts_with(&format!("HTTP {code}:"))
-        });
-        permanent_status(status.and_then(|code| code.parse().ok()), line)
+        permanent_status(line_status(line), line)
             .map(|kind| (kind, line.chars().take(300).collect()))
     })
 }
@@ -181,15 +202,9 @@ fn text_marker(line: &str, stderr: bool) -> Option<Marker> {
 
 /// Select by class priority, then first line in stdout-before-stderr order.
 pub fn scan(i: &Input<'_>) -> Option<Hit> {
-    let p = patterns();
     let mut best: Option<Hit> = None;
     for (stream, stderr) in [(i.stdout, false), (i.stderr, true)] {
-        let normalized = p
-            .ansi
-            .replace_all(stream, "")
-            .replace("\r\n", "\n")
-            .replace('\r', "\n");
-        for line in normalized.lines() {
+        for line in normalized(stream).lines() {
             let event = line.starts_with('{')
                 && serde_json::from_str::<Value>(line)
                     .ok()

@@ -156,26 +156,17 @@ pub(crate) fn with_sandbox_test_status(record: &Value, review: String) -> String
         None => review,
     }
 }
-/// A native ACCEPT needs a reported repository read and cannot disavow tool access.
+/// A native ACCEPT needs a changed file on its `FILES READ:` line and cannot disavow tool access.
 pub(crate) fn has_repository_evidence(text: &str, paths: &[String]) -> bool {
-    static NO_REPOSITORY: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     static NO_TOOLS: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    let unread = NO_REPOSITORY
+    let disavowed = NO_TOOLS
         .get_or_init(|| regex::Regex::new(
-            r"(?i)\b(?:no (?:repository|repo) (?:access|tools?)[, .]|no repository, shell|(?:without|could not|couldn't) access (?:to )?(?:the )?repo(?:sitory)?\b|only (?:the )?inline diff\b)"
+            r"(?i)\b(?:no (?:repository|repo|shell|test) (?:access|tools?)[, .]|no (?:tools?|tool access)\b|no repository, shell|(?:without|could not|couldn't) access (?:to )?(?:the )?(?:repo(?:sitory)?|tools?)\b|only (?:the )?inline diff\b)"
         ).unwrap())
         .is_match(text);
-    // A missing shell does not stop a seat from reading, and the TESTS line reports only why
-    // no command ran.
-    let untooled = NO_TOOLS
-        .get_or_init(|| regex::Regex::new(
-            r"(?i)\b(?:no (?:tools?|tool access)\b|(?:without|could not|couldn't) access (?:to )?(?:the )?tools?\b)"
-        ).unwrap())
-        .is_match(&crate::review_test_evidence::set_tests_line(text.to_owned(), ""));
-    !unread
-        && !untooled
+    !disavowed
         && pg_worker_core::review_split::files_read_text(text)
-            .is_some_and(|files| crate::review_citation::names_file(&files, paths))
+            .is_some_and(|files| crate::review_citation::names_path(&files, paths))
 }
 
 #[cfg(test)]

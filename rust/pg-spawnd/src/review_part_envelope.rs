@@ -1,5 +1,5 @@
 //! Join the saved seats of one split review into the envelope its consumers read.
-use super::{inspect, state_file::Saved, stop::Refused};
+use super::{inspect_read, state_file::Saved, stop::Refused};
 use crate::{
     review_part_scope::ScopePlan,
     review_split::{aggregate_group_seats, SeatVerdict},
@@ -25,7 +25,9 @@ pub(super) struct Group<'a> {
     pub(super) reused: Vec<&'a Value>,
     pub(super) dry: bool,
     pub(super) waiting_for_slots: bool,
-    /// Why no later call can finish this review.
+    /// The early end of the split review. No verdict passes after it.
+    pub(super) stopped: Option<String>,
+    /// Why no later call can finish this group.
     pub(super) ended: Option<String>,
 }
 
@@ -56,7 +58,7 @@ impl Group<'_> {
                         started += 1;
                         return Some(record.clone());
                     }
-                    let (verdict, active, latest) = inspect(self.state, attempts);
+                    let (verdict, active, latest) = inspect_read(self.state, attempts);
                     let record = match verdict {
                         Some((SeatVerdict::Pass, _)) if active.is_some() => {
                             latest.filter(|record| !crate::runs::terminal(record))
@@ -90,7 +92,10 @@ impl Group<'_> {
         // Only a consumer that joins every independently served family may accept this head.
         if !self.dry {
             envelope["passed"] = json!(false);
-            if usable != target_count || envelope["verdict"] == "PASS" {
+            if let Some(stopped) = &self.stopped {
+                envelope["stopped"] = json!(stopped);
+            }
+            if usable != target_count || envelope["verdict"] == "PASS" || self.stopped.is_some() {
                 if envelope["verdict"] != "REQUEST_CHANGES" && envelope["verdict"] != "NOREVIEW" {
                     envelope["verdict"] = json!("FAIL");
                 }
@@ -111,6 +116,7 @@ impl Group<'_> {
                     .filter_map(|(_, attempts)| attempts.last())
                     .find_map(|attempt| attempt.failure.as_deref());
                 let ended = self.ended.as_deref().filter(|_| usable != target_count);
+                let ended = self.stopped.as_deref().or(ended);
                 let reason = ended.or(failure).unwrap_or(if self.waiting_for_slots {
                     "review_parts_waiting_for_slots"
                 } else if usable == target_count {

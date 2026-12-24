@@ -175,9 +175,28 @@ fn a_paired_review_gives_the_dead_seat_to_the_next_leg_of_its_slot() {
         .as_array()
         .unwrap_or_else(|| panic!("{group}"));
     assert_eq!(ids.len(), 2, "{group}");
+    let mut chosen = Vec::new();
     for row in ids {
         let seat = finished(&mut f, json!({"run_id":row["run_id"], "status":"queued"}));
         assert_eq!(seat["status"], "completed", "{seat}");
+        chosen.push(seat["chosen_leg"]["id"].as_str().unwrap().to_owned());
     }
+    // The dead seat takes the spare of its own slot, never the peer's leg.
+    assert_eq!(chosen, ["deepseek", "sonnet"]);
     assert_eq!(asked(&f), 1);
+}
+
+/// The same leg is not retried for a transport error that came with the permanent answer.
+#[test]
+fn a_deleted_model_is_not_retried_for_a_broken_pipe_beside_its_answer() {
+    let dead =
+        json!({"id":"opencode-go-muse-ember","harness":"opencode","model":DEAD,"family":"muse"});
+    let next =
+        json!({"id":"sonnet","harness":"claude","model":"claude-sonnet-5-5","family":"anthropic"});
+    let mut f = fixture(&dead, &next, "write EPIPE: broken pipe");
+
+    let result = review(&mut f, json!({}));
+    assert_eq!(result["status"], "completed", "{result}");
+    assert_eq!(result["chosen_leg"], next, "{result}");
+    assert_eq!(asked(&f), 1, "{result}");
 }

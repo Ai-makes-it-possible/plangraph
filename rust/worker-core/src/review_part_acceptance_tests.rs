@@ -300,6 +300,18 @@ fn split_join_accepts_later_chain_families_without_muse() {
         validate_review_join(&group, &manifest.head, &[]).unwrap(),
         SeatVerdict::Pass
     );
+    // A stopped split review cannot pass, whatever seats it holds, nor can its receipt.
+    let mut stopped = group.clone();
+    stopped["stopped"] = "review_writer_cancelled".into();
+    for receipt in [
+        stopped.clone(),
+        crate::review_split::compact_receipt(&stopped),
+    ] {
+        assert_eq!(
+            validate_review_join(&receipt, &manifest.head, &[]).unwrap(),
+            SeatVerdict::Fail
+        );
+    }
     assert!(validate_review_join(&group, &manifest.head, &["deepseek".into()]).is_err());
     let state = tempfile::tempdir().unwrap();
     assert!(

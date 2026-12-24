@@ -1,10 +1,98 @@
-//! A native writer waits for a held Cargo lease and records who holds it.
+//! A native writer waits for a held Cargo lease and records who holds it. It takes every lease
+//! a worktree step needs before `writer-control.lock`, so `writer-stop` is never refused while a
+//! lease wait runs.
 use super::Host;
-use pg_worker_core::{cargo_lease_wait, run::lifecycle};
+use pg_worker_core::{cargo_cache, cargo_lease_wait, lockfile::LockGuard, run::lifecycle};
 use serde_json::{json, Value};
-use std::{io, path::Path};
+use std::{any::Any, io, path::Path, process::Command, time::Duration};
+
+#[cfg(test)]
+thread_local! {
+    /// The bound of this test's waits.
+    pub(super) static TEST_BOUND: std::cell::Cell<Option<Duration>> =
+        const { std::cell::Cell::new(None) };
+}
+
+fn bound() -> Duration {
+    #[cfg(test)]
+    if let Some(bound) = TEST_BOUND.get() {
+        return bound;
+    }
+    cargo_lease_wait::bound()
+}
+
+/// The leases a worktree step takes: the run's own target, and the shared target of the gate
+/// policy build.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Needs {
+    pub(super) target: bool,
+    pub(super) policy: bool,
+}
+
+/// The control lock of a worktree step, with the shared lease taken for it.
+pub(super) struct Locked {
+    _control: LockGuard,
+    _policy: Option<Box<dyn Any>>,
+}
 
 impl Host {
+    /// Wait for the leases of `needs`, then take the control lock. A stop request ends the wait.
+    pub(super) fn lock_worktree(&self, needs: Needs) -> Result<Locked, String> {
+        crate::writer_control::stop_requested(&self.record_path)?;
+        if needs.target {
+            self.cargo_slot(&self.cargo_build()?)?;
+        }
+        let mut policy: Option<Box<dyn Any>> = None;
+        if needs.policy {
+            let pin = self.cargo_build()?;
+            let lease = self
+                .wait_for_cargo_lease(&pin.primary, || {
+                    cargo_cache::build_writer_lease(&pin, &pin.primary)
+                })
+                .map_err(|error| error.to_string())?;
+            policy = Some(Box::new(lease));
+        }
+        Ok(Locked {
+            _control: crate::writer_control::mutation_guard(&self.record_path)?,
+            _policy: policy,
+        })
+    }
+
+    /// The lock of a fast-check run: a local one builds in the run's target, a remote one only
+    /// runs the head gates here.
+    pub(super) fn lock_fast_checks(&self, local: bool) -> Result<Locked, String> {
+        self.lock_worktree(Needs {
+            target: local,
+            policy: !local && self.gates_need_policy_lease(),
+        })
+    }
+
+    /// Whether the head gates of this worktree take the shared lease for their policy build.
+    pub(super) fn gates_need_policy_lease(&self) -> bool {
+        cfg!(target_os = "linux")
+            && self.cwd.join("rust/pg-policy/Cargo.toml").is_file()
+            && self.cargo_slot.get().is_none()
+    }
+
+    /// The build lease of the publication check, which runs under the control lock and therefore
+    /// does not wait: `lock_worktree` took the same shared lease before.
+    pub(super) fn held_policy_lease(
+        &self,
+        root: &Path,
+        cargo: &mut Command,
+    ) -> Result<pg_worker_core::writer_publish::Lease, String> {
+        if !root.join("rust/pg-policy/Cargo.toml").is_file() {
+            return Ok(None);
+        }
+        let pin = self.cargo_build()?;
+        cargo
+            .env("CARGO_TARGET_DIR", &pin.primary)
+            .env("CARGO_BUILD_BUILD_DIR", &pin.primary);
+        let lease = cargo_cache::build_writer_lease(&pin, &pin.primary)
+            .map_err(|error| error.to_string())?;
+        Ok(Some(Box::new(lease)))
+    }
+
     /// Acquire a lease, waiting while another process holds it. A stop request ends the wait.
     pub(super) fn wait_for_cargo_lease<T>(
         &self,
@@ -12,26 +100,22 @@ impl Host {
         acquire: impl FnMut() -> io::Result<T>,
     ) -> io::Result<T> {
         let mut waited: Option<Value> = None;
-        let outcome = cargo_lease_wait::wait_for_lease(
-            target,
-            cargo_lease_wait::LEASE_WAIT,
-            acquire,
-            |holder| {
-                crate::writer_control::stop_requested(&self.record_path)
-                    .map_err(io::Error::other)?;
-                if waited.as_ref().is_none_or(|row| row["holder"] != holder) {
-                    eprintln!(
-                        "native writer {} waits for a Cargo lease: {holder}",
-                        self.run_id
-                    );
-                    let since = chrono::Utc::now().to_rfc3339();
-                    let row = json!({"status":"waiting", "holder":holder, "since":since});
-                    self.record_lease_wait(&row);
-                    waited = Some(row);
-                }
-                Ok(())
-            },
-        );
+        let bound = bound();
+        let outcome = cargo_lease_wait::wait_for_lease(target, bound, acquire, |holder| {
+            crate::writer_control::stop_requested(&self.record_path).map_err(io::Error::other)?;
+            if waited.as_ref().is_none_or(|row| row["holder"] != holder) {
+                eprintln!(
+                    "native writer {} waits for a Cargo lease: {holder}",
+                    self.run_id
+                );
+                let since = chrono::Utc::now().to_rfc3339();
+                let row = json!({"status":"waiting", "holder":holder, "since":since,
+                        "contention_observed":true, "wait_budget_ms":bound.as_millis() as u64});
+                self.record_lease_wait(&row);
+                waited = Some(row);
+            }
+            Ok(())
+        });
         if let Some(mut row) = waited {
             row["status"] = json!(if outcome.is_ok() {
                 "acquired"
@@ -68,6 +152,7 @@ impl Host {
 mod tests {
     use super::super::sandbox_tests::fixture_host;
     use super::super::Placement;
+    use super::{Needs, TEST_BOUND};
     use pg_worker_core::{cargo_cache, cargo_run_target};
     use serde_json::{json, Value};
     use std::{fs, time::Duration};
@@ -153,5 +238,124 @@ mod tests {
         assert_eq!(host.lease_wait().unwrap()["status"], "refused");
         drop(held);
         assert!(cargo_cache::try_exclusive_lease(&target).unwrap().is_some());
+    }
+
+    /// A writer on a held lease, with the record its stop marker sits beside.
+    fn held_target() -> (tempfile::TempDir, tempfile::TempDir, super::Host, Placement) {
+        let pool = tempfile::tempdir().unwrap();
+        let run = tempfile::tempdir().unwrap();
+        let (host, _, _) = fixture_host(&run);
+        let pin = Placement::legacy(pool.path().join("target"));
+        fs::create_dir_all(host.record_path.parent().unwrap()).unwrap();
+        let started = json!({"run_id":host.run_id, "status":"running", "cargo_build":pin});
+        fs::write(&host.record_path, started.to_string()).unwrap();
+        (pool, run, host, pin)
+    }
+
+    /// While a worktree step waits, for the run's target or the shared one, `writer-stop` can take
+    /// the control lock, and its marker ends the wait.
+    #[test]
+    fn the_control_lock_stays_free_while_a_step_waits_and_a_stop_ends_the_wait() {
+        for needs in [
+            Needs {
+                target: true,
+                policy: false,
+            },
+            Needs {
+                target: false,
+                policy: true,
+            },
+        ] {
+            let (_pool, _run, host, pin) = held_target();
+            let path = if needs.target {
+                cargo_run_target::run_target_path(&pin.primary, &host.run_id).unwrap()
+            } else {
+                pin.primary.clone()
+            };
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let _held = cargo_cache::try_exclusive_lease(&path).unwrap().unwrap();
+            let record = host.record_path.clone();
+            let stop = std::thread::spawn(move || {
+                for _ in 0..600 {
+                    let saved = fs::read_to_string(&record).unwrap_or_default();
+                    if saved.contains("\"waiting\"") {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                let free = crate::writer_control::mutation_guard(&record).map(drop);
+                fs::write(record.with_file_name("landing-stop.json"), "{}").unwrap();
+                free
+            });
+
+            let locked = host.lock_worktree(needs);
+
+            assert_eq!(stop.join().unwrap(), Ok(()));
+            assert_eq!(
+                locked.err().as_deref(),
+                Some(crate::writer_control::STOPPED)
+            );
+        }
+    }
+
+    /// Port of the launch that kept a local lease failure: a lease that stays held refuses the
+    /// turn with a typed result, records the contention and starts no turn.
+    #[test]
+    fn a_launch_whose_cargo_lease_stays_held_fails_typed_and_starts_no_turn() {
+        let (_pool, _run, host, pin) = held_target();
+        let target = cargo_run_target::run_target_path(&pin.primary, &host.run_id).unwrap();
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        let _held = cargo_cache::try_exclusive_lease(&target).unwrap().unwrap();
+        TEST_BOUND.set(Some(Duration::from_millis(100)));
+
+        let turn = super::super::session::execute(&host, None, "prompt");
+
+        TEST_BOUND.set(None);
+        let refusal = turn.unwrap_err();
+        assert!(refusal.starts_with("cargo_lease_timeout: "), "{refusal}");
+        let holder = format!("holder pid {}", std::process::id());
+        assert!(refusal.contains(&holder), "{refusal}");
+        let row = host.lease_wait().unwrap();
+        assert_eq!(row["status"], "refused");
+        assert_eq!(row["contention_observed"], true);
+        assert_eq!(row["wait_budget_ms"], 100);
+        let log = fs::read_to_string(host.record_path.with_file_name("native.log")).unwrap();
+        assert_eq!(log, "");
+    }
+
+    /// The whole run of a writer whose target stays held: the Rust successor of the deleted launch
+    /// case. It ends with the typed reason and the contention, keeps its item and starts no turn.
+    #[test]
+    fn a_writer_run_whose_cargo_lease_stays_held_ends_failed_with_the_typed_reason() {
+        let (_pool, _run, mut host, pin) = held_target();
+        let target = cargo_run_target::run_target_path(&pin.primary, &host.run_id).unwrap();
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        let _held = cargo_cache::try_exclusive_lease(&target).unwrap().unwrap();
+        let record = json!({"run_id":host.run_id, "status":"running", "item_key":"project:item",
+            "cargo_build":pin, "cwd":host.cwd});
+        let repo = host.repo.to_str().unwrap().to_owned();
+        let worktree = host.cwd.to_str().unwrap().to_owned();
+        // The run itself creates its worktree, from the fetched base.
+        for args in [
+            ["branch", "-M", "main"].as_slice(),
+            &["remote", "add", "origin", &repo],
+            &["worktree", "remove", &worktree],
+        ] {
+            let mut git = pg_worker_core::git_test_support::command(&host.repo);
+            assert!(git.args(args).status().unwrap().success());
+        }
+        TEST_BOUND.set(Some(Duration::from_millis(100)));
+
+        let ended = crate::native_writer::run(&mut host, record, "brief");
+
+        TEST_BOUND.set(None);
+        assert_eq!(ended["status"], "failed", "{ended}");
+        assert_eq!(ended["exit_code"], 12, "{ended}");
+        let reason = ended["reason"].as_str().unwrap();
+        assert!(reason.starts_with("cargo_lease_timeout: "), "{ended}");
+        assert_eq!(ended["item_key"], "project:item");
+        assert_eq!(host.lease_wait().unwrap()["contention_observed"], true);
+        // The run ends while preparing its first turn, before there is a turn log.
+        assert!(!host.record_path.with_file_name("native.log").exists());
     }
 }

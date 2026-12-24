@@ -45,6 +45,9 @@ struct Fake {
     alpha_heads: Vec<String>,
     push_failures: usize,
     push_error: Option<&'static str>,
+    /// The step, `turn` or `gates`, whose Cargo lease wait uses up its bound.
+    lease_spent_at: &'static str,
+    lease_waits: usize,
     /// Turns from this call number on return the Codex usage-limit error.
     quota_from: Option<usize>,
     quota_booked: Vec<crate::native_writer::quota::Limit>,
@@ -235,7 +238,19 @@ impl Driver for Fake {
         Ok(Vec::new())
     }
 
+    fn prepare_turn(&mut self, _: &mut serde_json::Value) -> Result<(), String> {
+        if self.lease_spent_at != "turn" {
+            return Ok(());
+        }
+        self.lease_waits += 1;
+        Err(SPENT_LEASE.into())
+    }
+
     fn pre_review_gates(&mut self) -> Result<(), String> {
+        if self.lease_spent_at == "gates" {
+            self.lease_waits += 1;
+            return Err(SPENT_LEASE.into());
+        }
         if self.pre_review_passes {
             Ok(())
         } else {
@@ -295,6 +310,8 @@ impl Driver for Fake {
         self.skill.clone().ok_or_else(|| "skill unavailable".into())
     }
 }
+const SPENT_LEASE: &str =
+    "cargo_lease_timeout: cargo lease unavailable: cache lease held after 1800 s: busy";
 fn fake() -> Fake {
     Fake {
         disk: 5,
