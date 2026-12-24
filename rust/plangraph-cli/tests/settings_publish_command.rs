@@ -84,3 +84,38 @@ fn a_publication_that_fails_early_still_withdraws_settings_of_a_lost_word_list()
         assert_eq!(releases_with_settings(root), Vec::<PathBuf>::new());
     }
 }
+
+/// The registry holds limits outside its routes.
+#[test]
+fn the_export_of_this_repository_has_the_settings_of_every_part_of_the_registry() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    put(root, "words", "");
+    let tree = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let output = publisher(root)
+        .args(["settings-export", "--tree"])
+        .arg(tree)
+        .arg("--out")
+        .arg(root.join("settings.json"))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let text = fs::read(root.join("settings.json")).unwrap();
+    let document: serde_json::Value = serde_json::from_slice(&text).unwrap();
+    let ids: Vec<&str> = document["settings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["id"].as_str().unwrap())
+        .collect();
+    for id in [
+        "routes.l3-implementer.legs",
+        "host_admission.max_live_workers",
+        "host_admission.by_platform.win32.commit_charge_max_pct",
+        "policy.paid_local_cap_usd",
+        "policy.review_counts.high.cross_family",
+    ] {
+        let id = format!("catalog/ai-registry.json#{id}");
+        assert!(ids.contains(&id.as_str()), "no {id}");
+    }
+}

@@ -303,6 +303,10 @@ fn the_name_of_a_computer_that_is_an_address_is_published_nowhere() {
         "private/render-tree/configuration/hosts/192.0.2.7.toml",
         "writer_places = 2\n",
     );
+    site.write(
+        "private/render-tree/deploy/feeder/policy.toml",
+        "landing_backlog_max = 4\n",
+    );
     let at = chrono::Utc::now().to_rfc3339();
     let answered = serde_json::json!({"host":"192.0.2.9","readable":true,"stale":false,
         "collected_at":at,"last_contact_at":at,"agents":[],

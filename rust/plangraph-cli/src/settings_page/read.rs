@@ -17,7 +17,7 @@ pub struct Leaf {
 pub fn leaves(source: &Source, text: &str, commented: bool) -> Option<Vec<Leaf>> {
     match source.format {
         Format::Toml => toml_leaves(text),
-        Format::Json => json_leaves(text, source.section.as_deref()),
+        Format::Json => json_leaves(text),
         Format::Env => Some(env_leaves(text, commented)),
         Format::Unit => Some(unit_leaves(text)),
         Format::Agents => None,
@@ -101,16 +101,12 @@ fn plain(value: &Value) -> String {
     }
 }
 
-/// The keys of a JSON file, or of its one section.
-fn json_leaves(text: &str, section: Option<&str>) -> Option<Vec<Leaf>> {
+/// The keys of a JSON file.
+fn json_leaves(text: &str) -> Option<Vec<Leaf>> {
     let document: serde_json::Value = serde_json::from_str(text).ok()?;
-    let whole: &RawValue = serde_json::from_str(text).ok()?;
-    let (root, raw) = match section {
-        Some(name) => (document.get(name)?, *members(whole).get(name)?),
-        None => (&document, whole),
-    };
+    let raw: &RawValue = serde_json::from_str(text).ok()?;
     let mut found = Vec::new();
-    json(root, raw, &mut Vec::new(), text, &mut found);
+    json(&document, raw, &mut Vec::new(), text, &mut found);
     Some(found)
 }
 

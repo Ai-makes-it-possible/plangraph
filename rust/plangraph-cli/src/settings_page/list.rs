@@ -94,8 +94,6 @@ pub struct Source {
     #[serde(default)]
     #[allow(dead_code, reason = "the tests hold the list against the files")]
     pub no_example: bool,
-    /// The one top-level key of a JSON file that holds settings.
-    pub section: Option<String>,
     pub hosts: String,
     pub projects: String,
     pub setting: Vec<Entry>,
