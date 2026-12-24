@@ -201,7 +201,7 @@ pub(super) struct Inventory {
 
 /// The writers of the computer `here` as the strict reader lists them. A tick that may write
 /// lists them under the spawner's admission lock, so that no admission is half written.
-fn strict_writers(
+pub(super) fn strict_writers(
     env: &Env,
     home: &Path,
     repo: &Path,

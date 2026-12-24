@@ -7,26 +7,47 @@ use std::fs;
 
 const RECORD: &str = ".local/state/plangraph/feeder/starts.jsonl";
 
-/// A stop switch set while the Keeper answers the dispatch still stops the writer: the claims and
-/// the reserved start go back.
+/// What a person does while the Keeper answers the dispatch still stops the writer: the claims
+/// and the reserved start go back.
 #[test]
 fn a_hold_set_during_dispatch_stops_the_spawn() {
-    let off = ON.replace("live = true", "live = false");
+    let other_writer = concat!(
+        "/bin/mkdir -p .local/state/routing/launch/sessions\n",
+        r#"printf '{"name":"writer","session_name":"hand","host":"fixture-writer","pid":1}' "#,
+        "> .local/state/routing/launch/sessions/hand.json\n",
+    );
+    let one_writer = ON.replace("writers = 2", "writers = 1");
+    let off = one_writer.replace("live = true", "live = false");
+    // A launcher registers its writer with the spawner before it writes a session record.
+    let registered = concat!(
+        r#"printf '{"runs":[{"run_id":"run-hand","run_kind":"fleet-session","role":"writer","#,
+        r#""status":"running","host":"fixture-writer"}]}' > runs.json"#,
+        "\n",
+    );
     for (during, reason) in [
         (format!(": > {MARKER}\n"), "kill_switch"),
         (format!("printf '{off}' > {SETTING}\n"), "setting_off"),
+        (other_writer.to_owned(), "max_writers"),
+        (registered.to_owned(), "max_writers"),
         (
             "/bin/cp elsewhere deploy/feeder/policy.toml\n".to_owned(),
             "not_the_live_host:other",
         ),
+        (
+            "printf 'broken' > runs.json\n".to_owned(),
+            "writers_unreadable",
+        ),
     ] {
         let feeder = live_computer();
-        feeder.write(SETTING, ON);
+        feeder.write(SETTING, &one_writer);
         let policy = fs::read_to_string(feeder.at("policy.toml")).unwrap();
         feeder.write("elsewhere", format!("live_host = \"other\"\n{policy}"));
         feeder.write("on-dispatch", format!("cd \"$HOME\"\n{during}"));
-        let (_, row) = scheduled(&feeder);
+        let (exit, row) = scheduled(&feeder);
         assert_stopped(&feeder, &row, reason);
+        // A listing that cannot be read is a fault; a hold is not.
+        let fault = reason == "writers_unreadable";
+        assert_eq!(exit, if fault { 2 } else { 0 }, "{row}");
     }
 }
 
@@ -68,6 +89,58 @@ fn an_ended_run_resumed_takes_a_writer_place() {
             assert!(!feeder.at("claims").exists());
         }
     }
+}
+
+/// A run that had ended holds no place. Resumed during the dispatch it takes one; while it stays
+/// ended, the session record it left open takes none.
+#[test]
+fn an_ended_run_resumed_during_the_dispatch_takes_a_writer_place() {
+    let inventory = |status: &str| {
+        let run = json!({"run_id":"run-old","role":"implement","status":status,
+            "host":"fixture-writer"});
+        json!({"runs":[run]}).to_string()
+    };
+    let session = json!({"name":"writer","session_name":"hand","host":"fixture-writer",
+        "run_id":"run-old","pid":1});
+    for resumed in [true, false] {
+        let feeder = live_computer();
+        feeder.write(SETTING, ON.replace("writers = 2", "writers = 1"));
+        feeder.write("runs.json", inventory("completed"));
+        let sessions = feeder.at(".local/state/routing/launch/sessions");
+        fs::create_dir_all(&sessions).unwrap();
+        fs::write(sessions.join("hand.json"), session.to_string()).unwrap();
+        if resumed {
+            feeder.write("resumed.json", inventory("running"));
+            feeder.write(
+                "on-dispatch",
+                "/bin/cp \"$HOME/resumed.json\" \"$HOME/runs.json\"\n",
+            );
+        }
+        let (_, row) = scheduled(&feeder);
+        if resumed {
+            assert_stopped(&feeder, &row, "max_writers");
+        } else {
+            assert_eq!(row["decision"], "spawned", "{row}");
+        }
+    }
+}
+
+/// The session scan before the spawn can take seconds: a hold set during it still counts.
+#[test]
+fn a_hold_set_during_the_session_scan_stops_the_spawn() {
+    let feeder = live_computer();
+    feeder.write(SETTING, ON);
+    feeder.script("claude", &format!(": > \"$HOME/{MARKER}\"\nprintf '[]'\n"));
+    feeder.write(
+        "on-dispatch",
+        concat!(
+            "/bin/mkdir -p \"$HOME/.local/state/routing/launch/sessions\"\n",
+            r#"printf '{"name":"writer","session_name":"hand","host":"fixture-writer","session_id":"s"}' "#,
+            "> \"$HOME/.local/state/routing/launch/sessions/hand.json\"\n",
+        ),
+    );
+    let (_, row) = scheduled(&feeder);
+    assert_stopped(&feeder, &row, "kill_switch");
 }
 
 /// A hold between two claims is reported with the release that failed, as an error.
