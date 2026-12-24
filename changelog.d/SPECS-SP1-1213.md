@@ -1,1 +1,1 @@
-- Specifications for the owner view and its neighbours: named proofs at merge, owner questions and answers, the new web interface pages, item grouping, decision and batch rules, and the rule file cleanup. No deploy needed.
+- Specifications for the owner view and its neighbours: named proofs at merge, owner answers and replies, the new web interface pages, item grouping, the check of cited decisions, and the rule file cleanup. No deploy needed.

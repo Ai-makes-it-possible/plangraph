@@ -1,10 +1,10 @@
 path	disposition	required	row IDs	label
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python/lift.rs	write	yes	E1 E3 X1 X2 X3 X4 X5	verbs, table and transaction (new)
-docs-map.d/ac596d8b91df7c9ff05af3985946e7f7e001dae1be1feba74d190daecf08e3e0.map	write	yes	E1 E3 X1 X2 X3 X4 X5	docs-map entry of plangraph-cli/src/keeper_policy/refresh_preview/python/lift.rs (new)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/lift.rs	write	yes	E1 E3 X1 X2 X3 X4 X5 X7	verbs, table and transaction (new)
+docs-map.d/ac596d8b91df7c9ff05af3985946e7f7e001dae1be1feba74d190daecf08e3e0.map	write	yes	E1 E3 X1 X2 X3 X4 X5 X7	docs-map entry of plangraph-cli/src/keeper_policy/refresh_preview/python/lift.rs (new)
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	yes	E1 X1	module line (changed)
 rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	yes	E1 X1	install (changed)
 rust/plangraph-cli/src/owner_web/requests.rs	write	yes	E2 X6	list in state and answer (changed)
-rust/plangraph-cli/src/owner_web/store.rs	write	yes	E2 E3 X6 X4	hash field and shared chain rule (changed)
+rust/plangraph-cli/src/owner_web/store.rs	write	yes	E2 E3 X6 X4 X7	hash field and shared chain rule (changed)
 rust/plangraph-cli/src/owner_web/mod.rs	write	yes	E3 X4	share the chain rule (changed)
 rust/plangraph-cli/src/site/keeper_as/router_write.rs	write	yes	E1 E3 X1	the two router commands (changed)
 rust/plangraph-cli/src/site/keeper_as.rs	write	yes	E1 X1	dispatch and usage (changed)

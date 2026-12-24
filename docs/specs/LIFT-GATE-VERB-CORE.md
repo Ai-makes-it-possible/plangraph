@@ -3,7 +3,7 @@
 - plan_source. keeper item plangraph:LIFT-GATE-VERB-CORE. Source digest SHA-256 51d9000115f1f3258f8e6cdb8b364dd98329b82a628912e6d9f40b88173f88e6 (of the item's block in the writer brief).
 - base commit. 91f6ece84f1b16457aff367514f3404ef5641f70
 - card SHA-256. 7d4354255cc0092f6977fcee6d55f6bd1e4ad886d03ab5af277c8949ec3161ec
-- tree SHA-256. c0fe954e053b53871eb6dd9763a7531496e6e93a324e9764804b4064fcb3f966
+- tree SHA-256. 676ecf9162f01be928c965d3d4f35019b5df4917db0ae576662475f9577dd677
 - evidence_after_deploy. After the owner's yes on the page, `plangraph keeper --as router lift --answer SEQ` prints every key of the list of Q-MARKS-OFF-27-TASKS, and those items read `operator=false`.
 
 ## Dispatch prerequisites
@@ -23,7 +23,7 @@ Decided:
 
 1. **The list field** is a Keeper table `lift_lists` (created by Rust if absent): `key` (the question item), `option_id` (the option that lifts, one of the item's choices), `keys` (ordered, 1 to 200, distinct, existing items), `revision` (grows with every write, never reused). The router writes it with `lift-list QUESTION --option ID KEY...`; writing again replaces it; an empty list removes it and keeps the row with no keys and a new revision. `lift_list` reads it and is open to every principal that may show the question, so the owner service needs no router right.
 2. **Its hash** is SHA-256 of the revision, the option id and the keys joined by U+001F, so a removed and re-created list has a new hash. The owner service sends with the state, per question with a list, `{option, sha256, items: [{key, title}]}`; the page shows exactly these and returns `lift_shown` with the answer. Another hash than the current one is answered 409 like a changed question. The stored answer carries `lift_sha256`.
-3. **The command** `lift --answer SEQ [KEY...]` is router only. In one Store transaction it checks, in this order, and refuses with the named cause: `not_owner` (row not posted by `owner-web` or login not the Keeper's `[lift] owner_login`), `replaced` (the row in effect among the message rows that this transaction reads for the key is not SEQ; the new `store.rs::answer_head(rows) -> i64` applies the owner service's chain rule `Chains::take` to them), `withdrawn` (question cancelled or list removed), `no_list` (no row was ever written), `question_changed` (the answer's `epoch` or `question_sha256` is not that of the question now, by `store.rs::stored_digest`, as `requests.rs::answer` pins them; `owner_web/mod.rs` re-exports `answer_head` and `stored_digest` to the crate, and no type of the store leaves `owner_web`), `list_changed` (stored hash differs), `other_option` (chosen options are not exactly the lifting option), `has_text` (the answer holds free text), `not_in_list` (a named KEY), `unknown_key`. The question and the list are read again inside that transaction. Any refusal changes nothing. Without keys the whole list is taken.
+3. **The command** `lift --answer SEQ [KEY...]` is router only. In one Store transaction it checks, in this order, and refuses with the named cause: `not_owner` (row not posted by `owner-web` or login not the Keeper's `[lift] owner_login`), `replaced` (`answer_head` of the key's message rows, read in this transaction in the shape `GET messages` returns them, is not SEQ; the new `store.rs::answer_head(rows) -> Option<i64>` is the whole fold of `follow`, one step shared with it: `take` for a readable row, `cannot_read` for an unreadable row of the service, and no number when the row in effect cannot be read), `withdrawn` (question cancelled or list removed), `no_list` (no row was ever written), `question_changed` (the answer's `epoch` or `question_sha256` is not that of the question now, by `store.rs::stored_digest`, as `requests.rs::answer` pins them; `owner_web/mod.rs` re-exports `answer_head` and `stored_digest` to the crate, and no type of the store leaves `owner_web`), `list_changed` (stored hash differs), `other_option` (chosen options are not exactly the lifting option), `has_text` (the answer holds free text), `not_in_list` (a named KEY), `unknown_key`. The question and the list are read again inside that transaction. Any refusal changes nothing. Without keys the whole list is taken.
 4. **The effect** per open item with `operator=true`: `operator=false` and one `kind_set` event `{kind, was, wait, operator: false, answer_seq}` with the current kind and wait. The existing fold and integrity check read it, so neither changes. An item already unmarked gets no event; a done or cancelled item is skipped and printed.
 5. **"Some"** is a different option and lifts nothing: a session writes the remaining list as a new question, and the owner confirms it with one click.
 6. Without `[lift]` in the Keeper configuration the verbs are not registered.
@@ -42,7 +42,7 @@ The Keeper owns the list and the effect. The owner service only shows the list a
 
 ## Reuse
 
-The verb registration and transaction of `review_return.rs`, `store.rs::in_effect` and its chain rule, the router write path `site/keeper_as/router_write.rs`, the `shown` check of `requests.rs::answer`.
+The verb registration and transaction of `review_return.rs`, the fold of `store.rs::follow` (`take` and `cannot_read`), the router write path `site/keeper_as/router_write.rs`, the `shown` check of `requests.rs::answer`.
 
 ## Tests
 
@@ -54,6 +54,7 @@ The Keeper tests start a test Keeper with the hooks. They skip without PostgreSQ
 - X4. E3, changed. cargo target plangraph-cli::keeper_policy::refresh_preview::python::lift::tests::each_wrong_answer_is_refused_with_its_cause. Asserts B4's other causes and unchanged items.
 - X5. E3, changed. cargo target plangraph-cli::keeper_policy::refresh_preview::python::lift::tests::one_event_per_item_and_integrity_holds. Asserts B5's events, second run and `verify_integrity`.
 - X6. E2, changed. cargo target plangraph-cli::owner_web::lists::the_state_shows_the_list_and_the_answer_stores_its_hash. Asserts B6's items, 409 and `lift_sha256`.
+- X7. E3, changed. cargo target plangraph-cli::keeper_policy::refresh_preview::python::lift::tests::a_hidden_answer_lifts_nothing. Asserts B4's `replaced` for the old and the new number after the unreadable replacement of `unreadable.rs::a_row_no_program_knows_is_named_and_hides_the_older_answer`, and a lift past a row that replaced nothing.
 
 Page tests, failing today: `ui/tests/lists.spec.ts` "shows exactly the keys and titles of the list", "sends the shown hash with the answer" and "a list changed meanwhile is shown anew and nothing is saved" (409).
 
@@ -68,7 +69,7 @@ No other way to clear the mark, no parsing of text, no lift from a decision reco
 | B1 | E1 | Only the router sets the list, of existing items. | X1 |
 | B2 | E3 | A list or question changed after the answer lifts nothing. | X2 |
 | B3 | E3 | "Some" and free text lift nothing. | X3 |
-| B4 | E3 | Every other wrong case is refused with its cause. | X4 |
+| B4 | E3 | Every other wrong case is refused with its cause. | X4 X7 |
 | B5 | E3 | One event per item, none on a second run, integrity holds. | X5 |
 | B6 | E2 E4 | The page shows exactly the list and the answer keeps its hash. | X6<br>judged E4: the check format takes no TypeScript test / the named page tests pass / `npm --prefix ui run check` |
 
