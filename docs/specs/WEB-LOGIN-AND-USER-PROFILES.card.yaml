@@ -15,6 +15,7 @@
         "deploy/keeper-proxy/nginx.conf",
         "deploy/systemd/owner-web.toml.example",
         "deploy/systemd/render.env.example",
+        "docs/host-tools.md",
         "docs/owner-web.md",
         "rust/Cargo.lock",
         "rust/plangraph-cli/Cargo.toml",

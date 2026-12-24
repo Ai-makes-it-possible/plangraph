@@ -6,6 +6,7 @@ deploy/keeper-proxy/README.md	write	yes	E3	changed: profile route and login head
 deploy/keeper-proxy/nginx.conf	write	yes	E2	changed: passes the login header
 deploy/systemd/owner-web.toml.example	write	yes	E2	changed (5 lines)
 deploy/systemd/render.env.example	write	yes	E5	changed: the readers file
+docs/host-tools.md	write	yes	E2	changed: the added crate
 docs/owner-web.md	write	yes	E1,E2,E3,E5	changed (60 lines)
 rust/Cargo.lock	write	yes	E2	changed: one dependency
 rust/plangraph-cli/Cargo.toml	write	yes	E2	changed: url
