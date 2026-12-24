@@ -119,6 +119,18 @@ describe("host cards", () => {
     expect(host([...late("disk"), { source: "sessions", reason: "denied" }]).partial).toBe(true)
   })
 
+  test("a number of the fleet sample is named as older, and a timeout stays said beside it", () => {
+    const nothing = { used: null, allowed: null, total: null }
+    const resources = { cores: nothing, memoryGb: { ...nothing, allowed: 25 }, diskGb: nothing, places: nothing }
+    const load = { cpu: "12 %", ram: "8.0 GB", disk: "200.0 GB" }
+    const texts = meters(resources, load, [{ source: "disk", reason: "" }]).map((m) => m.text)
+    expect(texts.slice(0, 3)).toEqual([
+      "older sample: 12 % of CPU in use, machine size not measured",
+      "older sample: 8.0 GB free, 25 GB memory allowed, machine size not measured",
+      "not read, older sample: 200.0 GB free, machine size not read",
+    ])
+  })
+
   test("reasons and states are words, unknown ones stay readable", () => {
     expect(reasonWords("not_collected")).toBe("Its agents have not been collected.")
     expect(reasonWords("scrub_words_unavailable")).toContain("published")
