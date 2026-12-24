@@ -13,6 +13,10 @@ export interface Agent {
   startedBy: string | null
   /** The last name of the folder it works in. */
   folder: string | null
+  /** Seconds since its last sign of life, as of the data. */
+  signS: number | null
+  /** Silent for longer than the watchdog allows its role. */
+  quiet: boolean
 }
 
 /** A null number was not measured. */
@@ -125,6 +129,8 @@ export function readAgents(value: unknown): AgentsFile {
               ageS: measured(a.age_s),
               startedBy: str(a.started_by),
               folder: str(a.folder),
+              signS: measured(a.sign_s),
+              quiet: a.quiet === true,
             })),
     }
   })

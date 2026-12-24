@@ -3,6 +3,7 @@ use super::{read, why};
 use crate::agent_view_liveness::{ended, life, Found, Life, Roster, Source};
 use crate::agent_view_processes::Running;
 use crate::agent_view_projection::project;
+use crate::agent_view_signs::{mark, newer, record_age};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
@@ -163,8 +164,10 @@ impl<'a> Inventory<'a> {
             _ => "unknown",
         });
         row["started_by"] = json!(if own { "claude" } else { "spawner" });
+        row["sign_s"] = json!(record_age(&record, self.now));
         if let Some(&first) = ids.iter().find_map(|id| self.seen.get(id)) {
             self.claims.push(Claim::of(&record, Some(first)));
+            newer(&mut self.agents[first], record_age(&record, self.now));
             // One session is one row: the job's own state wins over a record's word.
             let listed = session.and_then(|id| self.sessions.get(id));
             if let (true, Some(&at)) = (own, listed) {
@@ -211,6 +214,10 @@ impl<'a> Inventory<'a> {
     fn fill(&mut self, at: usize, process: Running) {
         let mut row = self.agents[at].take();
         row["folder"] = json!(process.folder);
+        newer(
+            &mut row,
+            process.sign.map(|sign| (self.now - sign).max(0.0)),
+        );
         for (key, value) in [("model", process.model), ("item", process.item)] {
             if row[key].is_null() {
                 row[key] = json!(value);
@@ -224,7 +231,8 @@ impl<'a> Inventory<'a> {
     fn add(&mut self, process: Running, by: &str) {
         let age = process.started.map(|started| (self.now - started).max(0.0));
         let source = json!({"name":process.name,"model":process.model,"item":process.item,
-            "state":"running","age_s":age,"started_by":by,"folder":process.folder});
+            "state":"running","age_s":age,"started_by":by,"folder":process.folder,
+            "sign_s":process.sign.map(|sign| (self.now - sign).max(0.0))});
         let row = project(&source, self.host, Some(process.program), None);
         self.agents.push(row);
     }
@@ -310,6 +318,7 @@ pub(crate) fn local(
         Ok(running) => inventory.join(running),
         Err(error) => inventory.fail("processes", &error),
     }
+    mark(&mut inventory.agents);
     let failed: Vec<_> = inventory
         .failed
         .iter()

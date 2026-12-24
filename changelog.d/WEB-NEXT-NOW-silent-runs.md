@@ -1,0 +1,1 @@
+- **WEB-NEXT-NOW:** Page Now gives each run its role and last sign of life, marks a run that is silent longer than the watchdog allows, and marks the kept runs of a computer that stopped answering as old.

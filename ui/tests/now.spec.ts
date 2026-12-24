@@ -157,3 +157,34 @@ test("WEB-NOW-EVERY-DISK: a computer with five disks lists them with their numbe
   await expect(page.getByTestId("host-card").filter({ hasText: "host-two" }).getByTestId("disk")).toHaveCount(0)
   await noSidewaysOverflow(page)
 })
+
+test("WEB-NEXT-NOW: a run gives its role and last sign of life, a silent one is marked, kept ones are old", async ({ app, page }) => {
+  const kept = row("host-two", { name: "kept", role: "implement" })
+  app.files = {
+    "plan.json": plan(items),
+    "agents.json": {
+      generated_at: stamp(60),
+      hosts: [
+        host("host-one", {
+          agents: [
+            row("host-one", { name: "silent", role: "implement", sign_s: 1800, quiet: true }),
+            row("host-one", { name: "lively", role: "review", sign_s: 120, quiet: false }),
+            row("host-one", { name: "mute", runtime: "codex" }),
+          ],
+        }),
+        host("host-two", { readable: false, reason: "timeout", collected_at: stamp(3 * 3600), last_contact_at: stamp(3 * 3600), agents: [kept] }),
+      ],
+    },
+  }
+  await app.open("#/now")
+  const run = (name: string) => page.getByTestId("run").filter({ hasText: name })
+  await expect(run("silent")).toContainText("implement")
+  await expect(run("silent").getByTestId("quiet")).toHaveText("No sign of life for 30 min")
+  await expect(run("lively")).toContainText("review")
+  await expect(run("lively")).toContainText("sign of life 2 min before")
+  await expect(run("lively").getByTestId("quiet")).toHaveCount(0)
+  await expect(run("mute")).not.toContainText("sign of life")
+  await expect(run("silent").getByTestId("old")).toHaveCount(0)
+  await expect(run("kept").getByTestId("old")).toHaveText("Old: last known before the computer stopped answering")
+  await noSidewaysOverflow(page)
+})

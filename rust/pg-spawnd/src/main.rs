@@ -16,6 +16,7 @@ mod agent_view_programs;
 mod agent_view_projection;
 mod agent_view_remote;
 mod agent_view_resources;
+mod agent_view_signs;
 mod agent_view_ssh;
 mod attempt_coverage;
 mod attempt_outcome;

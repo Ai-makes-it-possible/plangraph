@@ -16,6 +16,10 @@ export interface Run {
   /** It has no record of the spawner: a person or a script started it. */
   byHand: boolean
   folder: string | null
+  signS: number | null
+  quiet: boolean
+  /** Its computer did not answer: this is what was last known of it. */
+  old: boolean
 }
 
 export interface HostCard {
@@ -103,7 +107,7 @@ export const stateWords = (state: string) => {
   return text.charAt(0).toUpperCase() + text.slice(1)
 }
 
-function run(agent: Agent, index: ItemIndex): Run {
+function run(agent: Agent, index: ItemIndex, old: boolean): Run {
   const item = agent.item === null ? undefined : (index.byKey.get(agent.item) ?? index.byKey.get(`${agent.project}:${agent.item}`))
   return {
     name: agent.name,
@@ -115,6 +119,9 @@ function run(agent: Agent, index: ItemIndex): Run {
     state: agent.state === null ? null : stateWords(agent.state),
     byHand: agent.startedBy === "hand",
     folder: agent.folder,
+    signS: agent.signS,
+    quiet: agent.quiet,
+    old,
   }
 }
 
@@ -155,7 +162,7 @@ export function hostCards(file: AgentsFile | null, fleet: HostSample[], index: I
       resources: h.resources,
       limit: h.limitedByDrive && `Limited by drive ${h.limitedByDrive}`,
       disks: h.disks?.map(disk) ?? null,
-      runs: (h.agents ?? []).map((a) => run(a, index)).sort((a, b) => (a.ageS ?? Infinity) - (b.ageS ?? Infinity)),
+      runs: (h.agents ?? []).map((a) => run(a, index, !h.readable)).sort((a, b) => (a.ageS ?? Infinity) - (b.ageS ?? Infinity)),
     }
   })
   // The fleet part may still use older names, which would show one computer twice.

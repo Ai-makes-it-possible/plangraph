@@ -11,14 +11,14 @@ use std::{
 };
 
 const BOOT: f64 = 1_000_000.0;
-const NOW: f64 = BOOT + 500.0;
-const HERE: &str = "here";
+pub(super) const NOW: f64 = BOOT + 500.0;
+pub(super) const HERE: &str = "here";
 
 /// A computer in a temporary folder: a home, its spawner state and a made process table.
-struct Computer(PathBuf);
+pub(super) struct Computer(PathBuf);
 
 impl Computer {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
         let root = std::env::temp_dir().join(format!("pg-processes-{}-{n}", std::process::id()));
@@ -29,16 +29,16 @@ impl Computer {
         }
         computer
     }
-    fn path(&self, at: &str) -> PathBuf {
+    pub(super) fn path(&self, at: &str) -> PathBuf {
         self.0.join(at)
     }
-    fn put(&self, at: &str, text: impl ToString) {
+    pub(super) fn put(&self, at: &str, text: impl ToString) {
         let path = self.path(at);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text.to_string()).unwrap();
     }
     /// A process that started `after` seconds after the boot, in the folder `cwd`.
-    fn process(&self, pid: u32, parent: u32, after: u64, argv: &[&str], cwd: &str) {
+    pub(super) fn process(&self, pid: u32, parent: u32, after: u64, argv: &[&str], cwd: &str) {
         let start = after * 100;
         self.started(pid, parent, start, argv, cwd);
     }
@@ -54,12 +54,12 @@ impl Computer {
         fs::create_dir_all(&folder).unwrap();
         symlink(folder, self.path(&format!("proc/{pid}/cwd"))).unwrap();
     }
-    fn view(&self) -> Value {
+    pub(super) fn view(&self) -> Value {
         let home = self.path("home");
         let found = scan(&self.path("proc"), &home);
         local(&home, &self.path("state"), HERE, NOW, found)
     }
-    fn rows(&self) -> Vec<Value> {
+    pub(super) fn rows(&self) -> Vec<Value> {
         let mut rows = self.view()["agents"].as_array().unwrap().clone();
         rows.sort_by_key(|row| row["name"].as_str().unwrap().to_owned());
         rows
@@ -73,10 +73,10 @@ impl Drop for Computer {
 }
 
 /// Real processes, whose identities a record can hold and prove alive.
-struct Sleeper(Child, u64);
+pub(super) struct Sleeper(pub(super) Child, pub(super) u64);
 
 impl Sleeper {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let child = Command::new("sleep").arg("60").spawn().unwrap();
         let start = proc_start_time(Path::new("/proc"), child.id()).unwrap();
         Self(child, start)

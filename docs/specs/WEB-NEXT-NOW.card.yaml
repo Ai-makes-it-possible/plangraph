@@ -4,29 +4,39 @@
     "WEB-NEXT-NOW": {
       "outcome": "The Now page shows what runs on each host and what was not read.",
       "read_set": [
-        "ui/src/data/agents.ts",
         "ui/src/data/plan.ts"
       ],
       "write_set": [
-        "changelog.d/WEB-NEXT-NOW.md",
-        "ui/src/App.tsx",
-        "ui/src/model/now.test.ts",
+        "changelog.d/WEB-NEXT-NOW-silent-runs.md",
+        "src/plangraph/web/agents_schema.json",
+        "rust/pg-spawnd/src/agent_view_inventory.rs",
+        "ui/src/data/agents.ts",
         "ui/src/model/now.ts",
         "ui/src/pages/NowPage.tsx",
+        "docs-map.d/1773541b82d2bee4f14908234f278c639cbca2063af954d7426851f802f6755c.map",
+        "docs-map.d/fe77b67af599a41b400f681cb39b388027738ea142ca890b9bc3ff74a0f258b3.map",
+        "rust/pg-spawnd/src/agent_view_signs.rs",
+        "rust/pg-spawnd/src/agent_view_signs_tests.rs",
+        "rust/pg-spawnd/src/agent_view_processes.rs",
+        "rust/pg-spawnd/src/agent_view_processes_tests.rs",
+        "rust/pg-spawnd/src/agent_view_projection.rs",
+        "rust/pg-spawnd/src/agent_view_projection_tests.rs",
+        "rust/pg-spawnd/src/main.rs",
         "ui/tests/now.spec.ts"
       ],
       "exports": [],
       "forbid_paths": [
         ".github/",
-        "src/plangraph/web/"
+        "rust/plangraph-cli/src/owner_web/",
+        "ui/src/shell/"
       ],
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "npm --prefix ui ci --ignore-scripts && npm --prefix ui run check",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd && npm --prefix ui run check",
       "window_class": "256k",
       "risk_tags": [],
-      "estimate_tokens": 30000
+      "estimate_tokens": 60000
     }
   }
 }

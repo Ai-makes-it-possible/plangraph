@@ -158,7 +158,7 @@ fn flag<'a>(flags: &'a Value, name: &str) -> Option<&'a str> {
     let at = flags.iter().position(|v| v == name)?;
     flags.get(at + 1)?.as_str()
 }
-fn epoch(stamp: &Value) -> Option<f64> {
+pub(super) fn epoch(stamp: &Value) -> Option<f64> {
     stamp.as_f64().or_else(|| {
         let text = stamp.as_str()?;
         text.parse::<f64>().ok().or_else(|| {

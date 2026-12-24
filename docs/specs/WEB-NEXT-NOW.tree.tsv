@@ -1,9 +1,18 @@
 path	disposition	required	row IDs	label
-changelog.d/WEB-NEXT-NOW.md	write	yes	E1	new (1 lines)
-ui/src/App.tsx	write	yes	E1	changed (96 lines)
-ui/src/model/now.test.ts	write	yes	E1	new (60 lines)
-ui/src/model/now.ts	write	yes	E1	new (82 lines)
-ui/src/pages/NowPage.tsx	write	yes	E1	new (116 lines)
-ui/tests/now.spec.ts	write	yes	E1	new (75 lines)
-ui/src/data/agents.ts	read	yes	E1	base reference
+changelog.d/WEB-NEXT-NOW-silent-runs.md	write	yes	E1	new
+src/plangraph/web/agents_schema.json	write	yes	E1	changed
+rust/pg-spawnd/src/agent_view_inventory.rs	write	yes	E1	changed
+ui/src/data/agents.ts	write	yes	E1	changed
+ui/src/model/now.ts	write	yes	E1	changed
+ui/src/pages/NowPage.tsx	write	yes	E1	changed
+docs-map.d/1773541b82d2bee4f14908234f278c639cbca2063af954d7426851f802f6755c.map	write	yes	E1	new
+docs-map.d/fe77b67af599a41b400f681cb39b388027738ea142ca890b9bc3ff74a0f258b3.map	write	yes	E1	new
+rust/pg-spawnd/src/agent_view_signs.rs	write	yes	E1	new
+rust/pg-spawnd/src/agent_view_signs_tests.rs	write	yes	E1	new
+rust/pg-spawnd/src/agent_view_processes.rs	write	yes	E1	changed
+rust/pg-spawnd/src/agent_view_processes_tests.rs	write	yes	E1	shared test computer
+rust/pg-spawnd/src/agent_view_projection.rs	write	yes	E1	changed
+rust/pg-spawnd/src/agent_view_projection_tests.rs	write	yes	E1	row length
+rust/pg-spawnd/src/main.rs	write	yes	E1	changed
+ui/tests/now.spec.ts	write	yes	E1	changed
 ui/src/data/plan.ts	read	yes	E1	base reference

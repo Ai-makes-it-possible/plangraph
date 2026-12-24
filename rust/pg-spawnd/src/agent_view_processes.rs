@@ -2,6 +2,7 @@
 //!
 //! A command line is read and dropped: only the fields of `Running` leave this module.
 use crate::agent_view_programs::{classify, item_key, Agent};
+use crate::agent_view_signs::session_sign;
 use serde_json::Value;
 use std::{
     collections::HashMap,
@@ -32,6 +33,8 @@ pub(super) struct Running {
     pub(super) identities: Vec<(u32, u64)>,
     /// The id of its Claude session.
     pub(super) session: Option<String>,
+    /// Its last sign of life, in seconds since the epoch.
+    pub(super) sign: Option<f64>,
 }
 
 struct Process {
@@ -255,6 +258,7 @@ pub(super) fn scan(proc: &Path, home: &Path) -> io::Result<Vec<Running>> {
             started: boot.map(|boot| boot + first.start as f64 / ticks),
             identities,
             session: session["sessionId"].as_str().map(str::to_owned),
+            sign: session_sign(home, cwd.as_deref(), &session),
         });
     }
     Ok(found)
@@ -275,6 +279,9 @@ pub(super) fn running(home: &Path) -> io::Result<Vec<Running>> {
         .unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()))
 }
 
+#[cfg(all(test, target_os = "linux"))]
+#[path = "agent_view_signs_tests.rs"]
+mod signs_tests;
 #[cfg(all(test, target_os = "linux"))]
 #[path = "agent_view_processes_tests.rs"]
 mod tests;

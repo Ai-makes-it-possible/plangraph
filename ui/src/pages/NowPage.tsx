@@ -183,10 +183,21 @@ function RunRow({ run, groups }: { run: Run; groups: GroupsFile }) {
       <p className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
         {run.state && <span className="font-medium text-foreground">{run.state}</span>}
         <span>{run.ageS === null ? "running time unknown" : `running ${duration(run.ageS)}`}</span>
+        {run.signS !== null && !run.quiet && <span>sign of life {duration(run.signS)} before this data</span>}
         {run.byHand && <span>Started by hand</span>}
         {run.folder && <span className="min-w-0 [overflow-wrap:anywhere]">Folder {run.folder}</span>}
         {run.name && <span className="min-w-0 font-mono [overflow-wrap:anywhere]">{run.name}</span>}
       </p>
+      {run.quiet && run.signS !== null && (
+        <p data-testid="quiet" className="text-xs font-medium text-warn">
+          No sign of life for {duration(run.signS)}
+        </p>
+      )}
+      {run.old && (
+        <p data-testid="old" className="text-xs text-warn">
+          Old: last known before the computer stopped answering
+        </p>
+      )}
       {run.item ? (
         <a
           href={hrefOf(jumpTo(run.item, groups, { page: "now" }))}
