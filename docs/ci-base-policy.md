@@ -50,9 +50,15 @@ The fetcher takes it only when all of this holds:
 - The SHA-256 of the downloaded zip is the reported one.
 
 The fetcher asks once. It does not wait or retry: when the entry ahead has not handed over yet, the
-base is compiled. The lookup and the download share one limit of 60 seconds. Each GitHub call gets
-what the earlier ones left, and is killed when that runs out. The log of the step "Build the base CI
-policy" shows which way a run went:
+base is compiled. The git reads, the lookup and the download share one limit of 60 seconds. Each git
+read and GitHub call gets what the earlier ones left, and is killed with its children when that runs
+out. Nothing starts after it.
+
+The hand-over step of the entry ahead is best effort: it has one minute, and its failure does not fail
+the select job. It only reports what the upload step put out, so every check above still applies. When
+it leaves no readable report, the entry behind compiles the base.
+
+The log of the step "Build the base CI policy" shows which way a run went:
 
 ```
 Base CI policy binary: handed on by the queue entry ahead, run <run>, for its base <commit>

@@ -9,6 +9,10 @@ use pg_worker_core::executable_test_support::write_ready_script;
 use std::fs;
 use std::io::Write as _;
 
+#[path = "base_policy_report.rs"]
+mod report;
+use report::reported;
+
 /// No push run has published; the entry ahead is merge-group run 7, whose upload step made artifact 31.
 const GH: &str = r#"#!/bin/sh
 [ -n "${FIXTURE:-}" ] || exit 0
@@ -21,6 +25,9 @@ case "$2" in
   "repos/owner/name/actions/runs/7/jobs?filter=latest&per_page=100") file=queue_jobs ;;
   "repos/owner/name/actions/artifacts/31") [ -f "$FIXTURE/queue_artifact.json" ] || exit 1; file=queue_artifact ;;
   "repos/owner/name/actions/artifacts/31/zip") exec cat "$FIXTURE/artifacts/31.zip" ;;
+  "repos/owner/name/actions/artifacts/32") file=later_artifact ;;
+  "repos/owner/name/actions/artifacts/32/zip") exec cat "$FIXTURE/artifacts/32.zip" ;;
+  "repos/owner/name/actions/runs/7/artifacts"*) file=later_list ;;
   *) exit 1 ;;
 esac
 exec jq -r "$4" "$FIXTURE/$file.json"
@@ -40,21 +47,6 @@ struct Stack {
     fixture: Fixture,
     entry_base: String,
     queue_base: String,
-}
-
-/// The name GitHub reports for the step after the upload, filled from the workflow with these outputs.
-fn reported(id: &str, digest: &str) -> String {
-    let workflow = workflow();
-    let select = steps(&workflow["jobs"]["select"]);
-    let upload = select
-        .iter()
-        .position(|step| step["name"] == HAND_OVER_STEP)
-        .unwrap();
-    let outputs = [("artifact-id", id), ("artifact-digest", digest)];
-    expand(
-        select[upload + 1]["name"].as_str().unwrap(),
-        &step_outputs("hand-over", outputs),
-    )
 }
 
 /// What GitHub says about the entry ahead (`run`, its select `job`, its `artifact`), and the zip.
@@ -301,12 +293,12 @@ fn every_missing_or_wrong_artifact_is_compiled_over_after_one_attempt() {
             (case, changed)
         })
         .collect();
-    // A later upload, which GitHub records with its own digest: only the upload step's counts.
+    // Other bytes than reported, which GitHub records with their own digest: only the reported one counts.
     let replacement = stack.artifact("#!/bin/sh\n: replaced\n");
     let mut replaced = records.clone();
     replaced.said["artifact"]["digest"] = json!(format!("sha256:{}", stack.digest(&replacement)));
     replaced.zip = Some(replacement);
-    cases.push(("replaced", replaced));
+    cases.push(("altered bytes", replaced));
     let mut failing = records.clone();
     failing.zip = None;
     cases.push(("download fails", failing));
@@ -336,7 +328,7 @@ fn every_missing_or_wrong_artifact_is_compiled_over_after_one_attempt() {
         assert!(downloads <= 1, "{case}: {}", outcome.calls);
         let reason = match case {
             "download fails" => "artifact 31 is unavailable",
-            "replaced" | "wrong digest" => "differs from the expected one",
+            "altered bytes" | "wrong digest" => "differs from the expected one",
             "no program in the artifact" | "not a zip" => "unzip failed",
             _ => "",
         };
@@ -344,7 +336,7 @@ fn every_missing_or_wrong_artifact_is_compiled_over_after_one_attempt() {
     }
 }
 
-/// The lookup and the download share one limit of 60 seconds: each call gets what the earlier ones left.
+/// Git reads, lookup and download share one limit of 60 seconds: each call gets what is left of it.
 #[test]
 fn the_lookup_and_the_download_share_one_deadline() {
     let stack = Stack::new(&[UNLISTED]);
@@ -354,22 +346,30 @@ fn the_lookup_and_the_download_share_one_deadline() {
     let outcome = stack.step("select");
     outcome.assert_fetched(PROGRAM.as_bytes());
     let calls = fs::read_to_string(stack.fixture.path("limits")).unwrap();
+    let timed = [
+        "rev-list",
+        " diff ",
+        "event=merge_group",
+        "runs/7/jobs",
+        "artifacts/31",
+    ];
     let limits: Vec<f64> = calls
         .lines()
-        .filter(|call| {
-            ["event=merge_group", "runs/7/jobs", "artifacts/31"]
-                .iter()
-                .any(|query| call.contains(query))
-        })
+        .filter(|call| timed.iter().any(|query| call.contains(query)))
         .map(|call| {
             let limit = call.strip_prefix("-s KILL ").expect(call);
             limit.split(' ').next().unwrap().parse().unwrap()
         })
         .collect();
-    assert_eq!(limits.len(), 4, "{calls}");
+    assert_eq!(limits.len(), 6, "{calls}");
     assert!(limits[0] <= 60.0, "{limits:?}");
+    // The two git reads come first; each delayed request then takes its time from the next call.
     assert!(
-        limits.windows(2).all(|pair| pair[1] <= pair[0] - 0.3),
+        limits.windows(2).all(|pair| pair[1] <= pair[0]),
+        "{limits:?}"
+    );
+    assert!(
+        limits[2..].windows(2).all(|pair| pair[1] <= pair[0] - 0.3),
         "{limits:?}"
     );
 }

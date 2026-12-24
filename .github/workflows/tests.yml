@@ -174,9 +174,12 @@ jobs:
           overwrite: true
           retention-days: 1
       # The next queue entry reads this step's name through the jobs API, and takes only that artifact.
+      # Best effort: without a readable report it compiles by itself.
       - id: report-hand-over
         name: Handed over artifact ${{ steps.hand-over.outputs.artifact-id }} sha256 ${{ steps.hand-over.outputs.artifact-digest }}
         if: steps.hand-over.outputs.artifact-id != ''
+        continue-on-error: true
+        timeout-minutes: 1
         run: 'true'
       - id: spike-runner
         name: Resolve the merge-queue runner jobs

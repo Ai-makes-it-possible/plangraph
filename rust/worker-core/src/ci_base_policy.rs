@@ -25,7 +25,7 @@ pub const HAND_OVER_STEP: &str = "Hand the base CI policy to ci-gate";
 pub const HANDED_OVER: &str = "Handed over artifact ";
 /// The ref GitHub builds a queue entry on: `.../pr-<number>-<the commit the entry is based on>`.
 const QUEUE_REF: &str = "gh-readonly-queue/main/pr-";
-/// What the lookup and the download of the entry ahead may take together.
+/// What the git reads, the lookup and the download for the entry ahead may take together.
 const QUEUE_LIMIT: Duration = Duration::from_secs(60);
 /// Path prefixes of what the selector is built from. `ci select-by-base` also builds the candidate's
 /// program when one changed, and a queue entry's program is not taken over such a change. Cargo.lock
@@ -170,7 +170,7 @@ fn runs_at(
 fn queue_ahead(into: &Path) -> Result<String, String> {
     let until = Some(Instant::now() + QUEUE_LIMIT);
     let base = variable("BASE_SHA")?;
-    let entry_base = unchanged_entry_base(&base)?;
+    let entry_base = unchanged_entry_base(&base, until)?;
     let queue_ref = |branch: &str| {
         branch
             .strip_prefix(QUEUE_REF)
@@ -204,12 +204,15 @@ fn queue_ahead(into: &Path) -> Result<String, String> {
 }
 
 /// The base of the queue entry whose merge commit is `commit`, when that entry left the program alone.
-fn unchanged_entry_base(commit: &str) -> Result<String, String> {
-    let line = git(&["rev-list", "--parents", "--max-count=1", commit])?;
+fn unchanged_entry_base(commit: &str, until: Option<Instant>) -> Result<String, String> {
+    let line = git(&["rev-list", "--parents", "--max-count=1", commit], until)?;
     let [_, base, _] = line.split_whitespace().collect::<Vec<_>>()[..] else {
         return Err(format!("{commit} is no merge commit of the queue"));
     };
-    let changed = git(&["diff", "--no-renames", "--name-only", "-z", base, commit])?;
+    let changed = git(
+        &["diff", "--no-renames", "--name-only", "-z", base, commit],
+        until,
+    )?;
     let built_from = |path: &str| {
         let name = path.rsplit('/').next().unwrap_or(path);
         SOURCES.iter().any(|prefix| path.starts_with(prefix))
@@ -276,22 +279,24 @@ fn check_artifact(
 }
 
 /// The arguments of `timeout` for one call: 120 seconds, or what is left until `until`.
-fn limit(until: Option<Instant>) -> [String; 3] {
-    let seconds = until.map_or("120".into(), |until| {
-        // Never zero, which `timeout` reads as no limit.
-        let left = until.saturating_duration_since(Instant::now());
-        format!("{:.3}", left.max(Duration::from_millis(1)).as_secs_f64())
-    });
-    ["-s".into(), "KILL".into(), seconds]
+fn limit(until: Option<Instant>) -> Result<[String; 3], String> {
+    let left = until.map(|until| until.saturating_duration_since(Instant::now()));
+    // `timeout` reads zero as no limit, so nothing starts with less than a millisecond left.
+    if left.is_some_and(|left| left < Duration::from_millis(1)) {
+        return Err("the time for the lookup is over".into());
+    }
+    let seconds = left.map_or("120".into(), |left| format!("{:.3}", left.as_secs_f64()));
+    Ok(["-s".into(), "KILL".into(), seconds])
 }
 
 /// Write one artifact's zip, as GitHub stored it, to a file.
 fn download_zip(artifact: &str, to: &Path, until: Option<Instant>) -> Result<(), String> {
+    let limit = limit(until)?;
     let repository = variable("GITHUB_REPOSITORY")?;
     let endpoint = format!("repos/{repository}/actions/artifacts/{artifact}/zip");
     let file = fs::File::create(to).map_err(|error| error.to_string())?;
     let status = Command::new("timeout")
-        .args(limit(until))
+        .args(limit)
         .args(["gh", "api", &endpoint])
         .stdout(Stdio::from(file))
         .status()
@@ -303,13 +308,8 @@ fn download_zip(artifact: &str, to: &Path, until: Option<Instant>) -> Result<(),
 }
 
 /// Read the checkout's history, ignoring replaced objects.
-fn git(args: &[&str]) -> Result<String, String> {
-    let all: Vec<&OsStr> = ["--no-replace-objects"]
-        .iter()
-        .chain(args)
-        .map(OsStr::new)
-        .collect();
-    output("git", &all)
+fn git(args: &[&str], until: Option<Instant>) -> Result<String, String> {
+    bounded("git", &[&["--no-replace-objects"], args].concat(), until)
 }
 
 /// Download one named artifact of one run into an empty directory.
@@ -369,15 +369,14 @@ fn variable(name: &str) -> Result<String, String> {
 
 /// Run one bounded GitHub CLI call.
 fn gh(args: &[&str], until: Option<Instant>) -> Result<String, String> {
-    let limit = limit(until);
-    let bounded: Vec<&OsStr> = limit
-        .iter()
-        .map(String::as_str)
-        .chain(["gh"])
-        .chain(args.iter().copied())
-        .map(OsStr::new)
-        .collect();
-    output("timeout", &bounded)
+    bounded("gh", args, until)
+}
+
+/// Run one program under `timeout`, which kills it and its children when its limit is over.
+fn bounded(program: &str, args: &[&str], until: Option<Instant>) -> Result<String, String> {
+    let limit = limit(until)?;
+    let all = [&limit.each_ref().map(String::as_str)[..], &[program], args].concat();
+    output("timeout", &all.iter().map(OsStr::new).collect::<Vec<_>>())
 }
 
 /// Return a successful command's text output, or its error text.
@@ -395,3 +394,7 @@ fn output(program: &str, args: &[&OsStr]) -> Result<String, String> {
     }
     String::from_utf8(result.stdout).map_err(|error| error.to_string())
 }
+
+#[cfg(all(test, unix))]
+#[path = "ci_base_policy_tests.rs"]
+mod tests;
