@@ -91,19 +91,24 @@ finding. Find what it waits on and unblock it or report who must.
 
 Sessions wait more quietly than runs do. In every beat:
 
-1. List the projects with open items in the Keeper and the session that coordinates each one. A project
-   with open work and no running session, or with one that has been idle since a pause that is over, is a
-   finding: start or wake it in this beat. The end of a saving order or of a pause wakes every session
-   that it stopped, not only those of the largest project.
-2. Read each session's state file from its last update on, with its section for the overseer. Every line
-   that asks, blocks or names a default "after your answer" gets its answer now. Compare the time it was
-   written with the time of the last beat: a line older than one beat was missed, so say so in the
-   checkpoint and answer it first.
-3. Read the open questions and tasks of the operator in the Keeper. An answer that was given in a chat and
-   is missing there is written there now. A question whose reason is gone is closed.
+1. List the projects with open items in the Keeper and the session that coordinates each one. Check
+   every active pause, hold and saving order first: a session it stopped stays stopped until it ends.
+   A project with open work, no active hold and no running session, or with one idle since a hold that is
+   over, is a finding: send the orchestrator (not yourself) the request to start, restart or wake it in
+   this beat. The end of a saving order or of a pause wakes every session it stopped, not only those of
+   the largest project.
+2. Read the unresolved questions of every session across all its state updates, its section for the
+   overseer, its inbox messages and its predecessors' files, from the last point you acknowledged; the
+   latest update alone can hide an earlier open question. Every line that asks, blocks or names a
+   default "after your answer" gets its answer now. A line older than one beat was missed, so say so in
+   the checkpoint and answer it first. Record the new acknowledged point.
+3. Read the open questions and tasks of the operator in the Keeper. An answer that was given in a chat
+   goes to routing first; once routing has issued its decision id, write it there with that id. A question
+   whose reason is gone is closed.
 4. For a session without a new commit, run or state line for 60 minutes, read the end of its transcript.
-   Waiting for a run that has ended, for a dead session or for an approval is repaired by you; a hung
-   session is stopped and started again from its handoff.
+   Waiting for a run that has ended, for a dead session or for an approval is repaired by you or, for a
+   start or restart, by the orchestrator on your request; a hung session is stopped and started again
+   from its handoff by the orchestrator.
 
 Write the count into the checkpoint line: sessions running, sessions waiting, lines answered.
 

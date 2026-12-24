@@ -106,7 +106,9 @@ owner switches it on.
   the stamp before push. Only the driver may carry acceptance to a qualifying small check fix. Verify
   `accepted_check_fix` against the reviewed and resulting heads. Follow the pull request delta
   review and queue CI rules for landing.
-- Resolve or refute every HIGH and MED with evidence. Verify each finding against code before reporting
+- Resolve or refute every HIGH and MED with evidence; with HIGH at 0 after the last repair round the
+  coordinator may accept one MED that only stops or delays and does not touch login, secrets or the close
+  decision (D-7733), recording that in one line. Verify each finding against code before reporting
   or fixing it. Drop or label unverified claims and send the writer all verified findings of the round
   together. Record LOW, NEW-REQ and PROCESS separately. Missing input leaves the scope uncovered.
 - At most twelve native writers run on the workstation, six on the second build host and three on the controller (owner, 2026-12-12, raising D-7204 two- to threefold); the controller is used last. A build host without an explicit limit uses the smaller of one writer per four cores and one per 6 GiB of RAM.
@@ -173,7 +175,11 @@ Start each batch on green `main` and open its own pull request into `main`. The 
 session owns admission to the GitHub merge queue. Coordinators return bound heads, receipts
 and blockers. Review and check independent pull requests in parallel. Once a pull request has
 the required review and checks, queue it. GitHub merges it automatically when the required
-queue checks are green. A ready pull request needs no separate owner approval.
+queue checks are green. The plan item is the approval (D-7658): a head naming a prior plan item lands
+by itself with another family's vote without HIGH on exactly this head and green CI, guarded paths and
+removed tests included when the vote names each and says "no check became weaker" (else a third family
+decides). Gate-Edit and Test-Removal trailers cite D-7658; routing is asked only for what stays with the
+owner: money, secrets, public, real personal data, root steps, live servers.
 
 - Follow the branch, review and conflict rules in AGENTS.md under “Branches and landing.”
   Use the D-7266 ledger to keep each legacy tranche scoped to its keys and paths.
