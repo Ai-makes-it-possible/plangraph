@@ -191,6 +191,20 @@ describe("a path that is not passed on yet", () => {
   })
 })
 
+describe("a 404 on a replay", () => {
+  const request = { request_id: "0b9d3c52-1111-4222-8333-944455556666", key: "alpha:Q-1", day: "2030-02-01", replaces: 0 }
+
+  // The first try may have been stored before the service was rolled back.
+  test("says nothing of the first try, whose reply was lost", async () => {
+    for (const reply of [new Response("", { status: 404 }), json({ saved: false, reason: "unknown path" }, 404)]) {
+      const { sent, get } = service("lost", reply)
+      expect(await saveLater(request, { get, pauseMs: 0 })).toEqual({ kind: "unknown" })
+      expect(new Set(sent.map((each) => each.body)).size).toBe(1)
+      expect(await saveLater(request, { get: service(reply.clone()).get, unsure: true, pauseMs: 0 })).toEqual({ kind: "unknown" })
+    }
+  })
+})
+
 describe("what ends an uncertainty, and what is held after a save", () => {
   const request = { request_id: "0b9d3c52-1111-4222-8333-944455556666", key: "alpha:Q-1", options: ["a"], text: "yes", replaces: 7, shown: "00" }
   const page = (status: number) => new Response("<html>", { status, headers: { "content-type": "text/html" } })
