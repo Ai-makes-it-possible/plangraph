@@ -1,0 +1,87 @@
+{
+  "project": "plangraph",
+  "prerequisites": [
+    {
+      "kind": "item",
+      "key": "plangraph:PG-ANSWER-EDGE-LIVE"
+    },
+    {
+      "kind": "held_at_dispatch",
+      "value": false
+    }
+  ],
+  "cards": {
+    "LIFT-GATE-VERB-CORE": {
+      "outcome": "A router command takes the owner's mark off exactly the items listed in a question that the owner answered with the lifting option.",
+      "read_set": [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/review_return.rs",
+        "rust/plangraph-cli/src/owner_web/store.rs",
+        "rust/plangraph-cli/src/owner_web/requests.rs",
+        "src/plangraph/keeper/events.py",
+        "src/plangraph/keeper/store_kind.py",
+        "ui/src/pages/QuestionView.tsx"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/lift.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "rust/plangraph-cli/src/owner_web/requests.rs",
+        "rust/plangraph-cli/src/owner_web/store.rs",
+        "rust/plangraph-cli/src/owner_web/mod.rs",
+        "rust/plangraph-cli/src/site/keeper_as/router_write.rs",
+        "rust/plangraph-cli/src/site/keeper_as.rs",
+        "rust/plangraph-cli/tests/owner_web.rs",
+        "rust/plangraph-cli/tests/owner_web/lists.rs",
+        "ui/src/data/owner.ts",
+        "ui/src/pages/QuestionView.tsx",
+        "ui/src/pages/AnswerForm.tsx",
+        "ui/tests/lists.spec.ts",
+        "ui/tests/support/owner.ts",
+        "docs/KEEPER.md",
+        "docs/owner-web.md",
+        "capabilities.d/LIFT-GATE-VERB-CORE.toml",
+        "changelog.d/LIFT-GATE-VERB-CORE.md",
+        "docs/keeper-operations.md",
+        "docs/site-config.md",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/lift/apply.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/lift/list.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/lift/tests.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/lift/tests/world.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/review_return.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/tests.rs",
+        "rust/plangraph-cli/src/owner_web/lists.rs",
+        "rust/plangraph-cli/src/site/mod.rs",
+        "rust/plangraph-cli/tests/owner_web/stub.rs",
+        "ui/src/data/useAnswers.ts",
+        "ui/src/pages/LiftList.tsx",
+        "docs/keeper/lift.md",
+        "docs-map.d/ac596d8b91df7c9ff05af3985946e7f7e001dae1be1feba74d190daecf08e3e0.map",
+        "docs-map.d/f650c1367e6cd2aae7c7672b2b92def06ae9d23aa113d34663e7e87d76f496ab.map",
+        "docs/host-tools.md"
+      ],
+      "exports": [
+        "keeper verbs lift-list, lift_list, lift-answer and lift",
+        "list rows of `messages` with trace lift-list",
+        "answer field lift_sha256"
+      ],
+      "forbid_paths": [
+        "src/",
+        "tools/",
+        ".github/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "log=$(mktemp) && { cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- lift owner_web keeper_as --nocapture >\"$log\" 2>&1 || { cat \"$log\"; false; }; } && ! grep -q \"SKIP keeper fixture\" \"$log\" && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test owner_web && npm --prefix ui ci --ignore-scripts && npm --prefix ui run check",
+      "heldout_check": null,
+      "window_class": "1m",
+      "risk_tags": [
+        "auth",
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 160000
+    }
+  }
+}

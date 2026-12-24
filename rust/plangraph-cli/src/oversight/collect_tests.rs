@@ -37,12 +37,10 @@ pub(super) fn fire(store: &Store, now: i64, severity: Severity) -> Vec<super::fi
                 period: 120,
                 clear_after: 3,
             };
-            Ok(inbox
-                .observe(
-                    &reading,
-                    vec![Signal::new("log", severity, "feeder refused")],
-                )
-                .urgent)
+            let signal = Signal::new("log", severity, "feeder refused");
+            let urgent = inbox.observe(&reading, vec![signal]).urgent;
+            inbox.owe(&urgent);
+            Ok(urgent)
         })
         .unwrap()
 }

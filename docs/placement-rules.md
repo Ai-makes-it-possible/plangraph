@@ -470,6 +470,12 @@ The worker library's `user_database` module reads home folders from the host's u
 database: a named user's for the shared Cargo cache path, and the publisher's own
 account's for the jail of its interface build.
 
+## Readiness of the spawner service
+
+The worker library's `readiness_receipt` module is the one reading of a `pg-spawnd ready`
+answer. The watchdog and the release switch of host sync use it: an incomplete answer
+counts as no answer.
+
 ## Spec claims
 
 The worker library's `spec_gate` module is the client of the Keeper's spec gate: it claims

@@ -1,10 +1,12 @@
 //! The owner's write path of the web interface: the service behind `/next/api/`.
 //! Every write is a keeper message of the principal `owner-web`; reference: `docs/owner-web.md`.
+mod lists;
 mod requests;
 mod serve;
 mod store;
 
 pub use serve::{bind, serve};
+pub(crate) use store::{answer_head, stored_digest, ANSWER_TRACE, SENDER};
 pub use store::{body_bytes, question_digest};
 
 use crate::fleet_msg::endpoint::Keeper;
