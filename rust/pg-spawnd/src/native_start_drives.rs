@@ -1,7 +1,7 @@
 //! The work drive and build drive a native writer or batch takes when it starts: the chooser the
 //! feeder asks, so the first drive of each list with room for one more start beside the writers
 //! of this computer whose first check has not ended.
-use crate::records::read_runs;
+use crate::records::unbuilt_writers;
 use pg_worker_core::{
     cargo_build_target::Placement,
     writer_start::{self, Drives, Unbuilt},
@@ -38,31 +38,11 @@ fn start_drives_with(
         .transpose()
         .map_err(|_| "disk_low: invalid admitted cargo target")?;
     let host = record["host"].as_str().unwrap_or("local");
-    let drives = take(&unbuilt(state, id), pin.as_ref(), host).map_err(|e| e.to_string())?;
+    let others = unbuilt_writers(state, Some(record))?;
+    let drives = take(&others, pin.as_ref(), host).map_err(|e| e.to_string())?;
     let work = drives.work.map_or(default, |(root, _)| root.join(id));
     let build = drives.build.ok_or("disk_low: no build drive was chosen")?;
     Ok((work, build))
-}
-
-/// The builds still to come of the other writers that run on this computer.
-fn unbuilt(state: &Path, own: &str) -> Vec<Unbuilt> {
-    let here = |run: &&Value| {
-        run["run_id"] != own && run["origin_receipt"] != true && run["overflow_remote"] != true
-    };
-    read_runs(state)
-        .iter()
-        .filter(here)
-        .filter_map(|run| {
-            writer_start::build_to_come(
-                run["role"].as_str().unwrap_or_default(),
-                run["status"].as_str().unwrap_or_default(),
-                &run["first_check_ended"],
-                &run["fast_checks"],
-                &run["cwd"],
-                &run["cargo_build"],
-            )
-        })
-        .collect()
 }
 
 #[cfg(all(test, target_os = "linux"))]

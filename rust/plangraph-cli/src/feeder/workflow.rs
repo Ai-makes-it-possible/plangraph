@@ -164,6 +164,8 @@ pub fn tick(
     }
     let mut rows = Vec::new();
     let mut parked = Vec::new();
+    // A drive that cannot be read fails the tick, whatever it had listed before.
+    let mut drive_fault = false;
     let stop = loop {
         let mut reasons = refusals(&sim_facts, policy, None);
         let batch = pick_batch(&ready, &sim_runs, policy);
@@ -176,8 +178,13 @@ pub fn tick(
             if !launch.time_left() {
                 break json!({"decision":"idle","reason":"tick_budget"});
             }
-            if let Err(refusal) = launch.may_start(&sim_runs, policy) {
-                reasons.push(refusal);
+            match launch.may_start(&sim_runs, policy) {
+                Ok(()) => {}
+                Err(NoStart::Full(reason)) => reasons.push(reason),
+                Err(NoStart::Fault(reason)) => {
+                    reasons.push(reason);
+                    drive_fault = true;
+                }
             }
         }
         if let Some(reason) = reasons.first() {
@@ -389,6 +396,9 @@ pub fn tick(
     };
     result["refusals"] = reasons;
     result["skipped"] = json!(skipped);
+    if drive_fault {
+        result["error"] = json!(true);
+    }
     if !parked.is_empty() {
         result["parked"] = json!(parked);
     }

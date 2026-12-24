@@ -1,8 +1,8 @@
 //! Compare the local feeder's last 30 minutes of shadow batches with real writer runs.
 use super::{Context, Observation};
 use crate::deploy_manifest::Scope;
-use crate::feeder::host_id;
 use crate::feeder::shadow::{item_keys, Outcome, Shadow, WINDOW_SECONDS};
+use crate::feeder::{host_id, KnownNames};
 use crate::oversight::finding::{Severity, Signal};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -93,7 +93,8 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         Ok(permitted) => (permitted, None),
         Err(error) => (BTreeSet::new(), Some(error)),
     };
-    let mut data = comparison(&samples, &runs, &permitted, ctx.host, ctx.now);
+    let known = ctx.known_names()?;
+    let mut data = comparison(&samples, &runs, &permitted, &known, ctx.host, ctx.now);
     let records = unit_records(ctx, &samples);
     let has_rows = |field: &str| data[field].as_array().is_some_and(|rows| !rows.is_empty());
     let live_inventory_complete =
@@ -223,6 +224,7 @@ fn comparison(
     samples: &[Shadow],
     runs: &[Value],
     permitted: &BTreeSet<String>,
+    known: &KnownNames,
     host: &str,
     now: i64,
 ) -> Value {
@@ -243,7 +245,7 @@ fn comparison(
         proposals.extend(
             row.batches
                 .iter()
-                .map(|keys| (host_id(&row.host), keys.clone())),
+                .map(|keys| (host_id(&row.host, known), keys.clone())),
         );
     }
     not_compared.retain(|pair| !shadow.contains(pair));
@@ -262,7 +264,7 @@ fn comparison(
             .as_str()
             .or_else(|| row["host"].as_str())
             .unwrap_or(host);
-        (!keys.is_empty()).then_some((host_id(placement), keys))
+        (!keys.is_empty()).then_some((host_id(placement, known), keys))
     };
     let placements_seen: BTreeSet<_> = real().filter_map(pair).collect();
     let waiting: BTreeSet<_> = runs
@@ -285,7 +287,7 @@ fn comparison(
         .iter()
         .filter(|row| row.idle_slots > 0 || row.batches.is_empty())
         .map(|row| {
-            json!({"at":row.at,"host":host_id(&row.host),"slots":row.idle_slots,
+            json!({"at":row.at,"host":host_id(&row.host, known),"slots":row.idle_slots,
                          "reason":row.reason,"refusals":row.refusals})
         })
         .collect();
@@ -295,14 +297,16 @@ fn comparison(
         "latest_at": recent.iter().map(|row| row.at).max(),
         "evaluated": recent.iter().filter(|row| evaluated(row)).count(),
         "failed_ticks": recent.iter().filter(|row| row.outcome == Outcome::Unavailable)
-            .map(|row| json!({"host":host_id(&row.host),"at":row.at,"reason_code":row.reason_code,"reason":row.reason}))
+            .map(|row| json!({"host":host_id(&row.host, known),"at":row.at,
+                "reason_code":row.reason_code,"reason":row.reason}))
             .collect::<Vec<_>>(),
         "live_feeder_runs": origins().filter(|row| feeder_origin(row) == Some(true))
             .filter(|row| status_path(row).is_none_or(|path| !permitted.contains(path)))
             .map(|row| {
                 let mut items = item_keys(row);
                 if items.is_empty() { items = item_keys(&row["card"]); }
-                json!({"run_id":row["run_id"],"items":items,"host":row["host"].as_str().map(host_id)})
+                let host = row["host"].as_str().map(|host| host_id(host, known));
+                json!({"run_id":row["run_id"],"items":items,"host":host})
             })
             .collect::<Vec<_>>(),
         "unattributed_runs": origins().filter(|row| feeder_origin(row).is_none())
@@ -341,7 +345,8 @@ mod tests {
             json!({"started":2004,"role":"implement","dry_run":true,"item_key":"demo:DRY"}),
             json!({"started":2004,"role":"implement","status":"queued","item_key":"demo:QUEUE"}),
         ];
-        let row = comparison(&samples, &runs, &BTreeSet::new(), "fixture-a", 2005);
+        let known = KnownNames::new();
+        let row = comparison(&samples, &runs, &BTreeSet::new(), &known, "fixture-a", 2005);
         assert_eq!(row["matched"], 1);
         assert_eq!(
             row["shadow_only"],
@@ -371,7 +376,8 @@ mod tests {
         .unwrap();
         let runs = [json!({"started":2001,"host":"fixture-a","role":"implement",
                            "item_key":"demo:A"})];
-        let row = comparison(&samples, &runs, &BTreeSet::new(), "fixture-a", 2005);
+        let known = KnownNames::new();
+        let row = comparison(&samples, &runs, &BTreeSet::new(), &known, "fixture-a", 2005);
         assert_eq!(row["evaluated"], 0);
         assert_eq!(row["matched"], 0);
         assert_eq!(row["placed_only"], json!([]));
@@ -392,7 +398,8 @@ mod tests {
             json!({"started":2001,"host":"dell-build","role":"implement",
                            "item_key":"demo:A"}),
         ];
-        let row = comparison(&samples, &runs, &BTreeSet::new(), former, 2005);
+        let known = KnownNames::new();
+        let row = comparison(&samples, &runs, &BTreeSet::new(), &known, former, 2005);
         assert_eq!(row["matched"], 1);
         assert_eq!(row["shadow_only"], json!([]));
         assert_eq!(row["placed_only"], json!([]));

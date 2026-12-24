@@ -1,6 +1,6 @@
 //! Findings for writer intake and capacity left unused despite ready work.
 use super::{Context, Observation};
-use crate::feeder::by_current_name;
+use crate::feeder::KnownNames;
 use crate::land::git;
 use crate::oversight::{
     finding::{Severity, Signal},
@@ -32,6 +32,8 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         &["rev-parse", "--verify", "refs/remotes/origin/alpha"],
     )
     .ok();
+    // A registry that cannot be read is counted by the writer balance below.
+    let known = ctx.known_names().unwrap_or_default();
     let mut signals = Vec::new();
     let mut starts = BTreeMap::<String, i64>::new();
     let mut invalid = 0;
@@ -46,7 +48,9 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         };
         if let (Some(host), Some(start)) = (record["host"].as_str(), record["started"].as_f64()) {
             let start = start as i64;
-            let latest = starts.entry(crate::feeder::host_id(host)).or_default();
+            let latest = starts
+                .entry(crate::feeder::host_id(host, &known))
+                .or_default();
             *latest = (*latest).max(start);
         }
         let intake = &record["alpha"];
@@ -154,33 +158,39 @@ fn head_alarm(row: &Value, now: i64) -> Option<Signal> {
     Some(signal)
 }
 
-/// Stored idle rows under the computers' current names. Of two rows for one computer the newer
-/// sample stays, and keeps the start of an older span that it continues.
+/// Stored idle rows under the computers' current names, taken oldest sample first. Of the rows of
+/// one computer the newest stays, and keeps the start of an older span that it continues: one
+/// whose last sample is close enough to where the newer span starts.
 pub(super) fn current_idle_rows(
     stored: impl IntoIterator<Item = (String, Value)>,
+    known: &KnownNames,
 ) -> BTreeMap<String, Value> {
     let at = |row: &Value| row["at"].as_i64().unwrap_or(i64::MIN);
-    let mut rows = by_current_name(stored, |row, mut older| {
-        if at(&older) > at(row) {
-            std::mem::swap(row, &mut older);
-        }
-        let fresh = if row["loaded_host"].is_string() {
-            600
-        } else {
-            300
-        };
-        if let (Some(since), Some(before)) = (row["since"].as_i64(), older["since"].as_i64()) {
-            if at(row).saturating_sub(at(&older)) <= fresh {
-                row["since"] = json!(since.min(before));
+    let mut oldest_first: Vec<_> = stored.into_iter().collect();
+    oldest_first.sort_by_key(|(_, row)| at(row));
+    let mut rows = BTreeMap::<String, Value>::new();
+    for (name, mut row) in oldest_first {
+        let host = crate::feeder::host_id(&name, known);
+        if let Some(older) = rows.get(&host) {
+            let fresh = if row["loaded_host"].is_string() {
+                600
+            } else {
+                300
+            };
+            if let (Some(since), Some(before)) = (row["since"].as_i64(), older["since"].as_i64()) {
+                if since.saturating_sub(at(older)) <= fresh {
+                    row["since"] = json!(since.min(before));
+                }
             }
         }
-    });
+        rows.insert(host, row);
+    }
     for (host, row) in &mut rows {
         if row["host"].is_string() {
             row["host"] = json!(host);
         }
-        if let Some(loaded) = row["loaded_host"].as_str().map(crate::feeder::host_id) {
-            row["loaded_host"] = json!(loaded);
+        if let Some(loaded) = row["loaded_host"].as_str() {
+            row["loaded_host"] = json!(crate::feeder::host_id(loaded, known));
         }
     }
     rows

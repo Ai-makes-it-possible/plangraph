@@ -70,20 +70,32 @@ impl Notice {
 
 pub(crate) type History = BTreeMap<String, BTreeMap<String, Notice>>;
 
-/// A stored history under the computers' current names, with the streaks of one computer joined.
-pub(crate) fn parse(bytes: &[u8]) -> serde_json::Result<History> {
+/// A stored history under the computers' current names. The streaks one computer kept under
+/// several names are joined oldest first.
+pub(crate) fn parse(bytes: &[u8], known: &super::KnownNames) -> serde_json::Result<History> {
     let stored: History = serde_json::from_slice(bytes)?;
-    Ok(super::by_current_name(stored, |kinds, others| {
-        for (kind, notice) in others {
-            kinds.entry(kind).or_default().join(notice);
-        }
-    }))
+    let mut rows: Vec<_> = stored
+        .into_iter()
+        .flat_map(|(host, kinds)| {
+            let host = super::host_id(&host, known);
+            kinds
+                .into_iter()
+                .map(move |(kind, notice)| (host.clone(), kind, notice))
+        })
+        .collect();
+    rows.sort_by_key(|(_, _, notice)| notice.last_seen);
+    let mut current = History::new();
+    for (host, kind, notice) in rows {
+        let kinds = current.entry(host).or_default();
+        kinds.entry(kind).or_default().join(notice);
+    }
+    Ok(current)
 }
 
 /// Read a single atomic snapshot, accepting the first tick on a new installation.
-fn read(path: &Path) -> io::Result<History> {
+fn read(path: &Path, known: &super::KnownNames) -> io::Result<History> {
     match fs::read(path) {
-        Ok(bytes) => Ok(parse(&bytes)?),
+        Ok(bytes) => Ok(parse(&bytes, known)?),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(History::new()),
         Err(error) => Err(error),
     }
@@ -91,12 +103,18 @@ fn read(path: &Path) -> io::Result<History> {
 
 /// Publish one observation for a live or recorded shadow tick. Diagnostic dry ticks expose
 /// existing counts and report a newly seen kind once without writing state.
-pub(super) fn observe(state: &Path, row: &mut Value, now: i64, persist: bool) -> io::Result<()> {
+pub(super) fn observe(
+    state: &Path,
+    known: &super::KnownNames,
+    row: &mut Value,
+    now: i64,
+    persist: bool,
+) -> io::Result<()> {
     let Some(kinds) = row["notice_kinds"].as_array() else {
         return Ok(());
     };
     let kinds: BTreeSet<&str> = kinds.iter().filter_map(Value::as_str).collect();
-    let host = super::host_id(row["host"].as_str().unwrap_or("unknown"));
+    let host = super::host_id(row["host"].as_str().unwrap_or("unknown"), known);
     let path = state.join(FILE);
     let _lock = if persist {
         fs::create_dir_all(state)?;
@@ -104,7 +122,7 @@ pub(super) fn observe(state: &Path, row: &mut Value, now: i64, persist: bool) ->
     } else {
         None
     };
-    let mut history = read(&path)?;
+    let mut history = read(&path, known)?;
     let entries = history.entry(host).or_default();
     if persist {
         for (kind, entry) in entries.iter_mut() {
@@ -142,9 +160,10 @@ mod tests {
     #[test]
     fn notice_history_keeps_hosts_and_kinds_independent() {
         let state = tempfile::tempdir().unwrap();
+        let known = super::super::KnownNames::new();
         let tick = |host: &str, kinds: &[&str], now| {
             let mut row = json!({"host":host,"notice_kinds":kinds});
-            observe(state.path(), &mut row, now, true).unwrap();
+            observe(state.path(), &known, &mut row, now, true).unwrap();
             row["notice_counts"].clone()
         };
         tick(
@@ -158,7 +177,7 @@ mod tests {
             json!({"quota_stale":2,"windows_ram_live_probe":1})
         );
         tick("fixture-b", &["quota_stale"], 10_120 + MAX_GAP + 1);
-        let history = read(&state.path().join(FILE)).unwrap();
+        let history = read(&state.path().join(FILE), &known).unwrap();
         assert_eq!(history["fixture-a"]["quota_stale"].since, Some(10_000));
         assert_eq!(history["fixture-a"]["windows_ram_live_probe"].since, None);
         assert_eq!(history["fixture-b"]["quota_stale"].count, 2);
@@ -166,5 +185,20 @@ mod tests {
             history["fixture-b"]["quota_stale"].since,
             Some(10_120 + MAX_GAP + 1)
         );
+    }
+
+    /// Three names of one computer, each with a part of one streak, join in the order it ran.
+    #[test]
+    fn a_streak_kept_under_three_names_joins_oldest_first() {
+        let part = |from: i64| {
+            json!({"quota_stale":{"since":from * MAX_GAP,"last_seen":(from + 1) * MAX_GAP,
+                "count":1}})
+        };
+        let stored = json!({"workstation":part(0),"ws":part(2),"ws-build":part(4)});
+        let known = super::super::KnownNames::new();
+        let history = parse(stored.to_string().as_bytes(), &known).unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history["ws-build"]["quota_stale"].since, Some(0));
+        assert_eq!(history["ws-build"]["quota_stale"].count, 3);
     }
 }

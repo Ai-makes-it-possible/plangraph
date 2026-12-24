@@ -38,6 +38,48 @@ pub fn next_drives(
     )
 }
 
+/// Why no drive takes one more writer.
+#[derive(Debug)]
+pub enum NoStart {
+    /// A drive has no room for it.
+    Full(String),
+    /// A drive or its configuration could not be read, so the tick failed.
+    Fault(String),
+}
+
+impl NoStart {
+    fn of(error: io::Error) -> Self {
+        match error.kind() {
+            io::ErrorKind::StorageFull => Self::Full(error.to_string()),
+            _ => Self::Fault(error.to_string()),
+        }
+    }
+}
+
+/// [`next_drives`], and then the disk floor of the policy on each drive the writer would take,
+/// by the reading that drive was chosen by.
+pub fn may_start(
+    env: &Env,
+    host: &str,
+    runs: &[Run],
+    policy: &Policy,
+    work_sample: impl Fn(&Path) -> io::Result<DiskSpace>,
+    build_probe: &impl MountProbe,
+) -> Result<(), NoStart> {
+    let drives = next_drives(env, host, runs, policy, work_sample, build_probe);
+    let drives = drives.map_err(NoStart::of)?;
+    let lookup = |key: &str| env.get(key).map(OsString::from);
+    let unbuilt = builds_to_come(runs, host, policy);
+    let short = drives.below_floor(&lookup, &unbuilt, policy.disk_floor_bytes);
+    short.map_or(Ok(()), |reason| Err(NoStart::Full(reason)))
+}
+
+/// The reading of a work drive mounted on this computer.
+fn mounted(env: &Env) -> impl Fn(&Path) -> io::Result<DiskSpace> + '_ {
+    let path = env.get("PATH").map(OsStr::new);
+    move |mount| work_disks::mounted_space_before(mount, source_deadline(), path)
+}
+
 /// [`next_drives`] on the mounted drives of this computer.
 pub(super) fn drives_here(
     env: &Env,
@@ -45,10 +87,19 @@ pub(super) fn drives_here(
     runs: &[Run],
     policy: &Policy,
 ) -> io::Result<Drives> {
-    let path = env.get("PATH").map(OsStr::new);
-    let sample = |mount: &Path| work_disks::mounted_space_before(mount, source_deadline(), path);
     let probe = writer_start::system_probe();
-    next_drives(env, host, runs, policy, sample, &probe)
+    next_drives(env, host, runs, policy, mounted(env), &probe)
+}
+
+/// [`may_start`] on the mounted drives of this computer.
+pub(super) fn may_start_here(
+    env: &Env,
+    host: &str,
+    runs: &[Run],
+    policy: &Policy,
+) -> Result<(), NoStart> {
+    let probe = writer_start::system_probe();
+    may_start(env, host, runs, policy, mounted(env), &probe)
 }
 
 /// The writers of `host` in `runs` whose first check has not ended, with the drives of each.

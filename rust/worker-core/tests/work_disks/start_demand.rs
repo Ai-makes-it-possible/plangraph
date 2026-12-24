@@ -1,4 +1,5 @@
 /// The free space a drive must have for new work; sizes below are decimal GB.
+#[cfg(unix)]
 mod start_demand {
     use pg_worker_core::disk_runtime::DiskSpace;
     use pg_worker_core::work_disks::{start_demand, worktree_disk_with_policy, WORKTREE_MOUNTS};
@@ -25,9 +26,20 @@ mod start_demand {
             _ => None,
         };
         let unbuilt = vec![Unbuilt::default(); unbuilt];
-        next_work_drive(&lookup, &unbuilt, Intent::Ask, drive(total, free))
-            .err()
-            .map(|error| error.to_string())
+        match next_work_drive(&lookup, &unbuilt, Intent::Ask, drive(total, free)) {
+            Ok(taken) => {
+                let root = taken.expect("the listed work drive").0;
+                assert!(root.starts_with("/work-a"), "{}", root.display());
+                None
+            }
+            Err(error) => Some(error.to_string()),
+        }
+    }
+
+    /// The answer to a resumed writer or a preflight on that drive, which is no new start.
+    fn kept(total: u64, free: u64) -> io::Result<()> {
+        let mounts = Some(OsStr::new("/work-a"));
+        worktree_disk_with_policy(mounts, None, None, drive(total, free)).map(drop)
     }
 
     #[test]
@@ -64,12 +76,10 @@ mod start_demand {
         let set = refusal(1800, 150, 0, Some("10")).expect("10 percent of 1800 GB");
         assert!(set.contains("10% free"), "{set}");
         assert_eq!(refusal(1800, 150, 0, None), None);
-        let admit = |free| {
-            worktree_disk_with_policy(Some(OsStr::new("/work-a")), None, None, drive(1800, free))
-        };
-        assert!(admit(70).is_ok());
-        let low = admit(55).unwrap_err().to_string();
-        assert!(low.contains("55 GB free, 60 GB asked"), "{low}");
+        // Outside the start of a new writer the default stays 10 percent of the drive.
+        assert!(kept(1800, 180).is_ok());
+        let low = kept(1800, 179).unwrap_err().to_string();
+        assert!(low.contains("10% free"), "{low}");
     }
 
     /// Neither the start demand nor the floor of running builds jumps with the drive's size.
@@ -80,14 +90,12 @@ mod start_demand {
         assert_eq!(refusal(390, 59, 3, None), None);
         assert_eq!(refusal(410, 62, 3, None), None);
         assert!(refusal(410, 61, 3, None).is_some());
-        // The floor of running builds is 10 percent, at most 60 GB, on every size.
-        for (total, floor) in [(390, 39), (410, 41), (500, 50), (600, 60), (1800, 60)] {
-            let admit = |free| {
-                let mounts = Some(OsStr::new("/work-a"));
-                worktree_disk_with_policy(mounts, None, None, drive(total, free))
-            };
-            assert!(admit(floor).is_ok(), "{total}");
-            assert!(admit(floor - 1).is_err(), "{total}");
+        // A new writer is asked for at most 60 GB on every size; a resume keeps 10 percent.
+        for (total, share) in [(500, 50), (600, 60), (1800, 180)] {
+            assert_eq!(refusal(total, 60, 0, None), None, "{total}");
+            assert!(refusal(total, 59, 0, None).is_some(), "{total}");
+            assert!(kept(total, share).is_ok(), "{total}");
+            assert!(kept(total, share - 1).is_err(), "{total}");
         }
     }
 }

@@ -2,6 +2,7 @@ use super::{Context, Observation};
 
 #[path = "feeder_holds.rs"]
 mod feeder_holds;
+use crate::feeder::KnownNames;
 use crate::oversight::finding::{one_line, Severity, Signal};
 use crate::oversight::probe::FileRead;
 use feeder_holds::holds;
@@ -30,7 +31,9 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     } else {
         serde_json::from_value(ctx.prior.clone()).map_err(|_| "invalid feeder cursor")?
     };
-    cursor.idle_places = super::alpha::current_idle_rows(std::mem::take(&mut cursor.idle_places));
+    let known = ctx.known_names()?;
+    let stored = std::mem::take(&mut cursor.idle_places);
+    cursor.idle_places = super::alpha::current_idle_rows(stored, &known);
     let id = ctx.check.id.as_str();
     if id == "hold.unowned" {
         return result(holds(ctx)?, cursor, true);
@@ -66,7 +69,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
             }
         }
         if id == "feeder.error" {
-            observe_idle_places(&mut cursor, row);
+            observe_idle_places(&mut cursor, row, &known);
         }
     }
     if id == "feeder.error" {
@@ -114,7 +117,7 @@ fn silence(ctx: &Context<'_>, mut cursor: Cursor) -> Result<Observation, String>
 }
 
 /// Accumulate consecutive feeder samples with free slots and remaining eligible work.
-pub(super) fn observe_idle_places(cursor: &mut Cursor, row: &Value) {
+pub(super) fn observe_idle_places(cursor: &mut Cursor, row: &Value, known: &KnownNames) {
     let (Some(host), Some(at), Some(slots)) = (
         row["host"].as_str(),
         row["at"]
@@ -124,7 +127,7 @@ pub(super) fn observe_idle_places(cursor: &mut Cursor, row: &Value) {
     ) else {
         return;
     };
-    let host = crate::feeder::host_id(host);
+    let host = crate::feeder::host_id(host, known);
     let at = at.timestamp();
     let free = slots.saturating_sub(row["slots"].as_u64().unwrap_or(0));
     let ready = row["decision"] == "refused"
@@ -318,6 +321,7 @@ fn observe_refusals(ctx: &Context<'_>, cursor: &mut Cursor, row: &Value) -> Opti
                         | "kill_switch"
                         | "canary_in_progress"
                 ) || reason.starts_with("cpu_pressure ")
+                    || reason.starts_with("disk_low:")
                     || reason.starts_with("no_writer_place: ")
             })
             .collect(),
@@ -377,6 +381,7 @@ fn refusal_code(reason: &str) -> &str {
     [
         "cpu_pressure ",
         "barren_rate:",
+        "disk_low:",
         "quota_stale:",
         "no_writer_place:",
     ]

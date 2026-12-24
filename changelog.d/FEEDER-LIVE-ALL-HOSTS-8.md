@@ -1,0 +1,1 @@
+The feeder now asks for drives with the same settings and refusals as a native start, and holds its disk floor on the drive the start would use. The 60 GB limit applies to new writers only. A name the host registry knows is never read as a former name, and of two starts at once the earlier one goes on.

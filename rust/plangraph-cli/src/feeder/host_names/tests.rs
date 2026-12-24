@@ -41,7 +41,7 @@ fn each_name_and_former_name_finds_its_limit() {
 fn a_name_in_neither_list_has_no_limit_and_stays_itself() {
     for policy in policies() {
         for name in ["delta", "dell-build-2", "tower-9.example"] {
-            assert_eq!(host_id(name), name);
+            assert_eq!(host_id(name, &policy.host_aliases), name);
             assert_eq!(canonical_host(name, &policy), name);
             assert_eq!(writer_limit(name, &policy), None, "{name}");
         }
@@ -78,4 +78,26 @@ fn the_entry_under_the_name_that_came_in_wins_then_the_current_name_then_the_sma
     let former = limits("[max_writers]\nworkstation = 4\nws = 2\n");
     assert_eq!(writer_limit("ws-build", &former), Some(2));
     assert_eq!(writer_limit("workstation", &former), Some(4));
+}
+
+#[test]
+fn a_name_the_registry_knows_is_not_read_as_a_former_name() {
+    let mut policy = Policy::default();
+    for id in ["dell", "dell-build"] {
+        policy.host_aliases.insert(id.into(), id.into());
+    }
+    assert_eq!(canonical_host("dell", &policy), "dell");
+    assert_eq!(canonical_host("Dell.example", &policy), "dell");
+    assert!(!same_host("dell", "dell-build", &policy));
+    assert_eq!(names_of("dell-build", &policy.host_aliases), ["dell-build"]);
+    // A limit under that computer's name is not the other one's.
+    policy.max_writers = [("dell".to_owned(), 1)].into();
+    assert_eq!(writer_limit("dell", &policy), Some(1));
+    assert_eq!(writer_limit("dell-build", &policy), None);
+}
+
+#[test]
+fn a_full_dns_name_finds_the_limit_kept_under_a_former_name() {
+    let policy: Policy = toml::from_str("[max_writers]\ndell = 4\n").unwrap();
+    assert_eq!(writer_limit("dell-build.example", &policy), Some(4));
 }

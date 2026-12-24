@@ -1,6 +1,6 @@
 //! Feeder readback of the existing native spawner placement decision.
 use super::{Env, Policy, Run};
-use crate::feeder::{by_current_name, host_id};
+use crate::feeder::{by_current_name, host_id, known_names, names_of, KnownNames};
 use pg_worker_core::{
     admission::{self, Request},
     host_probe::CpuHeadroom,
@@ -52,37 +52,56 @@ pub(super) fn read(
             "winner":null,"evaluated":false,"reason":"placement readings unavailable","candidates":{}
         })
     });
+    let known = &policy.host_aliases;
     if let Some(roster) = roster {
         for host in roster {
-            let id = host_id(&host.id);
+            let id = host_id(&host.id, known);
             if record["candidates"].get(&id).is_none() {
-                let ready = reading(
-                    &home
-                        .join(".local/state/plangraph/host-ready")
-                        .join(format!("{}.json", host.id)),
-                )
-                .filter(|row| {
-                    row["host"].as_str().map(host_id).as_ref() == Some(&id)
-                        && row["checked_at"]
+                // A renamed computer's files may still carry its former name.
+                let mut names = names_of(&id, known);
+                names.push(host.id.clone());
+                names.sort();
+                names.dedup();
+                let checked = |row: &Value| {
+                    let at = chrono::DateTime::parse_from_rfc3339(row["checked_at"].as_str()?);
+                    let at = at.ok()?.timestamp();
+                    (now.saturating_sub(120)..=now).contains(&at).then_some(at)
+                };
+                let ready = names
+                    .iter()
+                    .filter_map(|name| {
+                        reading(
+                            &home
+                                .join(".local/state/plangraph/host-ready")
+                                .join(format!("{name}.json")),
+                        )
+                    })
+                    .filter(|row| {
+                        row["host"]
                             .as_str()
-                            .and_then(|raw| chrono::DateTime::parse_from_rfc3339(raw).ok())
-                            .is_some_and(|at| {
-                                (now.saturating_sub(120)..=now).contains(&at.timestamp())
-                            })
-                });
-                let series = pg_worker_core::fleet_series::read(
-                    &path.join("fleet").join(format!("{}.ndjson", host.id)),
-                )
-                .ok();
-                let sample = series.as_ref().and_then(|rows| {
-                    rows.iter()
-                        .filter(|row| {
-                            host_id(&row.host) == id
-                                && row.reachable
-                                && (now.saturating_sub(120)..=now).contains(&(row.ts as i64))
-                        })
-                        .max_by_key(|row| row.ts)
-                });
+                            .map(|host| host_id(host, known))
+                            .as_ref()
+                            == Some(&id)
+                    })
+                    .filter_map(|row| Some((checked(&row)?, row)))
+                    .max_by_key(|(at, _)| *at)
+                    .map(|(_, row)| row);
+                let series: Vec<_> = names
+                    .iter()
+                    .filter_map(|name| {
+                        let file = path.join("fleet").join(format!("{name}.ndjson"));
+                        pg_worker_core::fleet_series::read(&file).ok()
+                    })
+                    .flatten()
+                    .collect();
+                let sample = series
+                    .iter()
+                    .filter(|row| {
+                        host_id(&row.host, known) == id
+                            && row.reachable
+                            && (now.saturating_sub(120)..=now).contains(&(row.ts as i64))
+                    })
+                    .max_by_key(|row| row.ts);
                 let load = sample
                     .and_then(|row| CpuHeadroom::new(row.cpu_load, row.cores as u64, None))
                     .map(|cpu| cpu.load_per_core);
@@ -130,19 +149,21 @@ fn evaluate(
     policy: &Policy,
 ) -> Result<Value, &'static str> {
     let choice = admission::decide(request)?;
+    let known = &policy.host_aliases;
     let candidates: BTreeMap<_, _> = request.hosts.iter().map(|host| {
         let load = CpuHeadroom::new(host.load1, host.cpus.unwrap_or_default() as u64, None)
             .map(|cpu| cpu.load_per_core);
         let refusal = choice.refusals.iter().find(|item| item.host == host.host).map(|item| &item.reason);
         let rank = choice.ranking.iter().position(|id| id == &host.host).map(|index| index + 1);
-        (host_id(&host.host), json!({
+        (host_id(&host.host, known), json!({
             "at":host.ts,"load_per_core":load,"free_memory_mb":host.mem_available_mb,
             "build_free_bytes":host.cargo_free_bytes,"running_writers":runs.map(|runs| occupancy(runs, &host.host, policy)),
             "rank":rank,"refusal":refusal
         }))
     }).collect();
     Ok(
-        json!({"winner":choice.host.as_deref().map(host_id),"evaluated":true,"reason":choice.reason,"candidates":candidates}),
+        json!({"winner":choice.host.as_deref().map(|host| host_id(host, known)),
+            "evaluated":true,"reason":choice.reason,"candidates":candidates}),
     )
 }
 
@@ -170,7 +191,7 @@ pub(super) fn attach(row: &mut Value, placement: &Value) {
 }
 
 /// Count unique admitted runs in the requested window and include their placement readings.
-fn report(input: impl BufRead, now: i64, hours: u32) -> Result<Value, String> {
+fn report(input: impl BufRead, known: &KnownNames, now: i64, hours: u32) -> Result<Value, String> {
     let from = now.saturating_sub(i64::from(hours) * 3600);
     let mut hosts: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     let mut seen = BTreeSet::new();
@@ -193,9 +214,9 @@ fn report(input: impl BufRead, now: i64, hours: u32) -> Result<Value, String> {
             let (id, host) = start_identity(start, &row).expect("validated journal start");
             if seen.insert(id.to_owned()) {
                 let placement = start.get("placement").unwrap_or(&row["placement"]);
-                hosts.entry(host_id(host)).or_default().push(json!({
+                hosts.entry(host_id(host, known)).or_default().push(json!({
                     "at":at,"run_id":id,
-                    "placement":current_placement(placement)
+                    "placement":current_placement(placement, known)
                 }));
             }
         }
@@ -208,16 +229,16 @@ fn report(input: impl BufRead, now: i64, hours: u32) -> Result<Value, String> {
 }
 
 /// A journalled placement with its winner and candidates under the computers' current names.
-fn current_placement(stored: &Value) -> Value {
+fn current_placement(stored: &Value, known: &KnownNames) -> Value {
     let mut placement = stored.clone();
     if let Some(winner) = stored["winner"].as_str() {
-        placement["winner"] = json!(host_id(winner));
+        placement["winner"] = json!(host_id(winner, known));
     }
     if let Some(candidates) = stored["candidates"].as_object() {
         let rows = candidates
             .iter()
             .map(|(name, row)| (name.clone(), row.clone()));
-        placement["candidates"] = json!(by_current_name(rows, |_, _| {}));
+        placement["candidates"] = json!(by_current_name(rows, known, |_, _| {}));
     }
     placement
 }
@@ -252,7 +273,7 @@ fn start_identity<'a>(start: &'a Value, tick: &'a Value) -> Option<(&'a str, &'a
 }
 
 /// Read a bounded time window in the feeder's journal without touching feeder state.
-pub(super) fn report_command(home: &Path, args: &[String]) -> i32 {
+pub(super) fn report_command(home: &Path, env: &Env, args: &[String]) -> i32 {
     let parsed = (|| {
         let hours = match args {
             [] => 24,
@@ -264,10 +285,11 @@ pub(super) fn report_command(home: &Path, args: &[String]) -> i32 {
             _ => return Err("usage: plangraph feed placement-report [--hours HOURS]".into()),
         };
         let now = chrono::Utc::now().timestamp();
+        let known = known_names(&crate::paths::config_from_env(home, env).join("hosts.json"))?;
         match File::open(home.join(".local/state/plangraph/feeder/events.jsonl")) {
-            Ok(file) => report(BufReader::new(file), now, hours),
+            Ok(file) => report(BufReader::new(file), &known, now, hours),
             Err(error) if error.kind() == ErrorKind::NotFound => {
-                report(std::io::empty(), now, hours)
+                report(BufReader::new(std::io::empty()), &known, now, hours)
             }
             Err(_) => Err("cannot open feeder events".into()),
         }

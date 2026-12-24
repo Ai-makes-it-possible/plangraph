@@ -343,7 +343,10 @@ names:
 | `dell` | `dell-build` |
 | `workstation`, `ws` | `ws-build` |
 
-A former name, also as the first DNS label of a longer one, is read as its id, so
+A name the host registry knows, as an id or an alias, in full or by its first DNS
+label, is that registry entry, whatever the table says. Only a name the registry
+does not know is read by the table. A former name, also as the first DNS label of
+a longer one, is then read as its id, so
 the decision, the placement candidates and the shadow record carry the id when a
 computer still calls itself by the former name. A name in neither list stays
 itself and refuses as `unknown_host:<name>` unless the policy lists it.
@@ -370,7 +373,7 @@ for each such writer. No drive is asked for more than 15 percent of its size.
 and the GB asked for:
 
 ```text
-disk_low: no work mount meets 5 GiB and 10% free (/mnt/work-a: work drive is above the high-water mark: 55 GB free, 60 GB asked for a new start)
+disk_low: no work mount meets 5 GiB and the free space a new writer asks for (/mnt/work-a: work drive is above the high-water mark: 55 GB free, 60 GB asked for a new start)
 ```
 
 `writer_start.rs` answers whether one more writer may start, and on which drives:
@@ -380,6 +383,21 @@ already made or, on a trial tick, would make, and stops asking once the work
 cutoff passes. The native writer and the native batch ask the same function when
 they take their work drive and build drive, and refuse when no drive meets the
 demand. The feeder passes them no path. A resumed run stays on its drives.
+
+The feeder's question and a native start are one decision. The feeder reads every
+drive setting from its effective environment, and its question takes no
+round-robin turn. It refuses what a native start refuses, also a held disk
+pressure and a registered writer host that lists no build drive. Only for a
+computer that the registry does not mark as a writer host and that lists no build
+drive does it answer without one. Each drive is read once per question. The policy's `disk_floor_bytes` is held against each drive the
+writer would take, by the reading that drive was chosen by, plus 20 GB for each
+unbuilt writer on it. The inventory page asks the same function for its drive.
+
+A native start counts the writers from the run records of its computer. A record
+that cannot be read may be a writer's: the start refuses and names it. Of two
+starts that have not chosen their drives yet, only the later one, by start time and
+then run id, counts the other, so both cannot refuse each other. A refused start
+closes its record and keeps no room.
 
 A writer has two drives: that of its checkout, which counts for the work drive,
 and that of its build, which counts for the build drive. A writer that names no
@@ -400,14 +418,18 @@ found the pool busy, that the build host refused or that failed before the launc
 leaves the writer unbuilt.
 
 A measured shortage is an ordinary refusal of the tick, with `first_refused` on a
-trial tick. A drive that cannot be read, or an unreadable host profile or
-registry, refuses too, in the feeder as in a native start. A pinned build drive
-that is gone or cannot be read is never replaced by another one.
+trial tick, and `feeder.stuck` counts it as a disk refusal. A drive that cannot be
+read, a work mount that is gone, or an unreadable host profile or registry is a
+failed source: the tick refuses, carries `error: true`, and the shadow does not
+count it as evaluated. A pinned build drive that is gone or cannot be read is never
+replaced by another one.
 
 `PLANGRAPH_DISK_MIN_FREE_PERCENT` is a second limit on a mount list without a host
-profile. A set value counts as it stands. Unset, the drive keeps 10 percent free,
-and never more than 60 GB, on a drive of any size. Profile floors apply as before. The disk alarm at
-85 percent used raises its notice and stops no start.
+profile. A set value counts as it stands. Unset, the start of a new writer keeps
+10 percent free and never more than 60 GB. A standalone Cargo preflight and the
+resume of a saved writer keep 10 percent of the drive, whatever its size
+([build pool](specs/WS-WORK-DRIVES-BUILD-POOL.md)). Profile floors apply as before.
+The disk alarm at 85 percent used raises its notice and stops no start.
 
 ## Batch roster admission
 

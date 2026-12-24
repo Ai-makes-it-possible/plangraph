@@ -17,7 +17,8 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
             blind: None,
         });
     };
-    let history = parse(&bytes).map_err(|_| "invalid feeder notice history")?;
+    let known = ctx.known_names()?;
+    let history = parse(&bytes, &known).map_err(|_| "invalid feeder notice history")?;
     let mut signals = Vec::new();
     for (host, kinds) in &history {
         for (kind, notice) in kinds {

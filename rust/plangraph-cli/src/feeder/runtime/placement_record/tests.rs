@@ -58,7 +58,7 @@ fn feeder_placement_records_rank_refusals_and_counts() {
     let input = [live.clone(), dry, future, live]
         .map(|row| row.to_string())
         .join("\n");
-    let report = report(std::io::Cursor::new(input), now, 24).unwrap();
+    let report = report(std::io::Cursor::new(input), &KnownNames::new(), now, 24).unwrap();
     assert_eq!(report["hosts"]["free"]["count"], 1);
     assert_eq!(report["hosts"]["free"]["starts"][0]["placement"], record);
 }
@@ -79,7 +79,8 @@ fn a_report_reads_a_former_host_name_as_the_current_computer() {
             .to_string()
         })
         .join("\n");
-    let report = report(std::io::Cursor::new(input), 100_000, 1).unwrap();
+    let known = KnownNames::new();
+    let report = report(std::io::Cursor::new(input), &known, 100_000, 1).unwrap();
     assert_eq!(report["hosts"]["dell-build"]["count"], 2, "{report}");
     for start in report["hosts"]["dell-build"]["starts"].as_array().unwrap() {
         assert_eq!(start["placement"]["winner"], "dell-build", "{start}");
@@ -88,4 +89,48 @@ fn a_report_reads_a_former_host_name_as_the_current_computer() {
             json!({"dell-build":{"rank":2},"ws-build":{"rank":1}})
         );
     }
+}
+
+/// A renamed computer may still write its files under the former name; the freshest counts.
+#[test]
+fn readings_stored_under_a_former_name_are_read_for_the_computer() {
+    let [_, (former, id), ..] = crate::feeder::FORMER_HOST_NAMES;
+    let home = tempfile::tempdir().unwrap();
+    let write = |relative: &str, text: String| {
+        let file = home.path().join(relative);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    };
+    let host = json!({"id":id,"class":"worker","roles":["implement"],"aliases":[],
+        "transport":"local","os":"linux","state_dir":home.path(),
+        "caps":{"max_runs":1,"max_writers":1,"max_seats":0,"max_sessions":1,"mem_floor_mb":1024},
+        "warmup":{"warmup_s":1,"ramp_mb":{}},"session_mb":1,"repos":{}});
+    write(
+        ".config/plangraph/hosts.json",
+        json!({"version":1,"self":id,"hosts":[host]}).to_string(),
+    );
+    let now = 100_000;
+    for (name, at, memory) in [(id, now - 50, 1), (former, now - 10, 4321)] {
+        let at = chrono::DateTime::from_timestamp(at, 0)
+            .unwrap()
+            .to_rfc3339();
+        let row = json!({"host":name,"checked_at":at,"mem_available_mb":memory,
+            "cargo_build":{"free_bytes":77}});
+        write(
+            &format!(".local/state/plangraph/host-ready/{name}.json"),
+            row.to_string(),
+        );
+    }
+    let sample = json!({"host":former,"ts":now,"cpu_load":2.0,"cores":8,"runs":0,"ready":0,
+        "sessions":[],"sessions_lost":[],"top_rss":[],"reachable":true});
+    write(
+        &format!(".local/state/plangraph/fleet/{former}.ndjson"),
+        format!("{sample}\n"),
+    );
+    let policy = super::super::Policy::default();
+    let record = read(home.path(), &Env::new(), now, None, &policy);
+    let row = &record["candidates"][id];
+    assert_eq!(row["free_memory_mb"], 4321, "{record}");
+    assert_eq!(row["build_free_bytes"], 77, "{record}");
+    assert_eq!(row["load_per_core"], 0.25, "{record}");
 }

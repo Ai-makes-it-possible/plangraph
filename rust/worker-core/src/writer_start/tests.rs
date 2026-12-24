@@ -104,6 +104,7 @@ fn a_writer_counts_by_its_drive_of_the_role_and_everywhere_when_that_is_unknown(
 }
 
 /// The work drive has 65 GB free and the writer builds on another drive.
+#[cfg(unix)]
 #[test]
 fn a_writer_that_builds_elsewhere_still_takes_room_on_its_work_drive() {
     let dir = tempfile::tempdir().unwrap();
@@ -138,6 +139,7 @@ fn a_writer_that_builds_elsewhere_still_takes_room_on_its_work_drive() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn a_short_build_drive_is_named_with_what_it_has_and_what_was_asked() {
     let dir = tempfile::tempdir().unwrap();
@@ -167,6 +169,7 @@ fn a_short_build_drive_is_named_with_what_it_has_and_what_was_asked() {
 }
 
 /// The first drive of an ordered list has no room for a second start; work and build both move on.
+#[cfg(unix)]
 #[test]
 fn both_drives_of_a_start_are_the_first_in_order_with_room_for_it() {
     let dir = tempfile::tempdir().unwrap();
@@ -244,15 +247,26 @@ fn both_drives_of_a_start_are_the_first_in_order_with_room_for_it() {
         &probe,
     );
     let full = refused.unwrap_err().to_string();
-    for part in ["disk_low:", "a-small", "65 GB free", "150 GB asked"] {
+    let each = ["a-small", "b-large"];
+    for part in ["disk_low:", "65 GB free", "150 GB asked"]
+        .iter()
+        .chain(&each)
+    {
         assert!(full.contains(part), "{full}");
     }
 }
 
-/// The refusals of the question and of the take on a host configured under `config`.
+/// The refusals of the question and of the take on a host configured under `config`, which
+/// lists a build drive with room.
 fn refusals_under(config: &Path) -> [String; 2] {
-    let lookup = |key: &str| (key == "XDG_CONFIG_HOME").then(|| config.into());
-    let probe = Mounts(vec![]);
+    let drive = config.join("build-large");
+    std::fs::create_dir_all(&drive).unwrap();
+    let lookup = |key: &str| match key {
+        "XDG_CONFIG_HOME" => Some(config.into()),
+        cargo_build_target::BUILD_MOUNTS => Some(drive.clone().into_os_string()),
+        _ => None,
+    };
+    let probe = Mounts(vec![drive.clone()]);
     [Intent::Ask, Intent::Take].map(|intent| {
         let sample = |path: &Path| Ok(room(path));
         let refused = next_start(&lookup, &[], None, "fixture", intent, sample, &probe);
@@ -265,8 +279,12 @@ fn refusals_under(config: &Path) -> [String; 2] {
 #[test]
 fn an_unreadable_host_registry_refuses_the_question_and_the_take() {
     let dir = tempfile::tempdir().unwrap();
-    std::os::unix::fs::symlink("plangraph", dir.path().join("plangraph")).unwrap();
-    refusals_under(dir.path());
+    let root = dir.path().canonicalize().unwrap();
+    std::os::unix::fs::symlink("plangraph", root.join("plangraph")).unwrap();
+    let link = std::fs::read(root.join("plangraph/hosts.json")).unwrap_err();
+    for refused in refusals_under(&root) {
+        assert_eq!(refused, link.to_string());
+    }
 }
 
 /// The registry reads and names the checkout, but the host profile in it cannot be read.
@@ -290,12 +308,12 @@ fn an_unreadable_host_profile_refuses_the_question_and_the_take() {
     }
 }
 
-/// [`Mounts`] where one drive detaches after its first reading and leaves its directory on a
-/// filesystem that is short of space.
+/// [`Mounts`] where one drive detaches as it is read and leaves its directory on a filesystem
+/// that is short of space.
 struct Detaches {
     mounts: Mounts,
     drive: PathBuf,
-    samples: std::cell::Cell<u32>,
+    detached: std::cell::Cell<bool>,
 }
 
 impl MountProbe for Detaches {
@@ -303,7 +321,7 @@ impl MountProbe for Detaches {
         self.mounts.mount_points()
     }
     fn identity(&self, path: &Path) -> io::Result<(u64, u64)> {
-        if path == self.drive && self.samples.get() > 1 {
+        if path == self.drive && self.detached.get() {
             return Ok((99, 1));
         }
         self.mounts.identity(path)
@@ -315,15 +333,15 @@ impl MountProbe for Detaches {
         if path != self.drive {
             return self.mounts.sample(path);
         }
-        self.samples.set(self.samples.get() + 1);
-        let free = if self.samples.get() > 1 { 65 } else { 500 };
+        self.detached.set(true);
         Ok(DiskSpace {
-            free: free * GB,
+            free: 65 * GB,
             total: 1000 * GB,
         })
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn a_pinned_drive_that_detaches_refuses_and_no_other_drive_is_taken_for_it() {
     let dir = tempfile::tempdir().unwrap();
@@ -353,7 +371,7 @@ fn a_pinned_drive_that_detaches_refuses_and_no_other_drive_is_taken_for_it() {
     let detaches = || Detaches {
         mounts: Mounts(drives.to_vec()),
         drive: drives[0].clone(),
-        samples: Default::default(),
+        detached: Default::default(),
     };
     let mounted = Mounts(drives.to_vec());
     let first = next_start(
@@ -370,4 +388,124 @@ fn a_pinned_drive_that_detaches_refuses_and_no_other_drive_is_taken_for_it() {
     let writers = [unbuilt(drives[0].join("run-a"), &drives[0])];
     let lost = take(Some(&pin), &writers, &detaches()).unwrap_err();
     assert!(lost.to_string().contains("mount unavailable"), "{lost}");
+}
+
+/// The answer to a registry that names this host with `role` and lists no build drive.
+fn without_build_drives(role: &str, intent: Intent) -> io::Result<Drives> {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("plangraph")).unwrap();
+    let registry = json!({"self":"fixture","hosts":[{"id":"fixture","roles":[role]}]});
+    std::fs::write(
+        dir.path().join("plangraph/hosts.json"),
+        registry.to_string(),
+    )
+    .unwrap();
+    let lookup = |key: &str| (key == "XDG_CONFIG_HOME").then(|| dir.path().into());
+    let sample = |path: &Path| Ok(room(path));
+    let probe = Mounts(vec![]);
+    next_start(&lookup, &[], None, "fixture", intent, sample, &probe)
+}
+
+#[test]
+fn a_writer_host_without_build_drives_refuses_the_question_and_the_take() {
+    for intent in [Intent::Ask, Intent::Take] {
+        let refused = without_build_drives("implement", intent).unwrap_err();
+        let refused = refused.to_string();
+        assert!(refused.contains("missing build drives"), "{refused}");
+    }
+    let other = without_build_drives("keeper", Intent::Ask).unwrap();
+    assert!(other.build.is_none());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_question_takes_no_round_robin_turn() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let drives = [root.join("a-large"), root.join("b-large")];
+    for drive in &drives {
+        std::fs::create_dir(drive).unwrap();
+    }
+    let list = std::env::join_paths(&drives).unwrap();
+    let state = root.join("state");
+    let lookup = |key: &str| match key {
+        work_disks::WORKTREE_MOUNTS | cargo_build_target::BUILD_MOUNTS => Some(list.clone()),
+        "PLANGRAPH_WORKTREE_DRIVE_POLICY" | "PLANGRAPH_BUILD_DRIVE_POLICY" => {
+            Some(OsStr::new("round-robin:8:8").into())
+        }
+        "PLANGRAPH_SPAWN_STATE" => Some(state.clone().into_os_string()),
+        _ => None,
+    };
+    let probe = Mounts(drives.to_vec());
+    let drives_of = |intent| {
+        let sample = |path: &Path| Ok(room(path));
+        let taken = next_start(&lookup, &[], None, "fixture", intent, sample, &probe).unwrap();
+        let work = taken.work.unwrap().0;
+        let work = drives.iter().position(|drive| work.starts_with(drive));
+        let build = taken.build.unwrap().mount.unwrap();
+        let build = drives.iter().position(|drive| *drive == build);
+        (work.unwrap(), build.unwrap())
+    };
+    assert_eq!(drives_of(Intent::Ask), (0, 0));
+    assert_eq!(drives_of(Intent::Ask), (0, 0));
+    assert!(!state.join("drive-selection").exists());
+    assert_eq!(drives_of(Intent::Take), (0, 0));
+    assert_eq!(drives_of(Intent::Ask), (1, 1));
+    assert_eq!(drives_of(Intent::Ask), (1, 1));
+    assert_eq!(drives_of(Intent::Take), (1, 1));
+    assert_eq!(drives_of(Intent::Ask), (0, 0));
+}
+
+/// [`Mounts`] that counts how often each drive is read.
+struct Counted(Mounts, std::cell::RefCell<Vec<PathBuf>>);
+
+impl MountProbe for Counted {
+    fn mount_points(&self) -> io::Result<Vec<PathBuf>> {
+        self.0.mount_points()
+    }
+    fn identity(&self, path: &Path) -> io::Result<(u64, u64)> {
+        self.0.identity(path)
+    }
+    fn writable(&self, path: &Path, directory: bool) -> bool {
+        self.0.writable(path, directory)
+    }
+    fn sample(&self, path: &Path) -> io::Result<DiskSpace> {
+        self.1.borrow_mut().push(path.to_path_buf());
+        self.0.sample(path)
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_start_reads_each_build_drive_once_and_keeps_a_floor_on_the_drives_it_uses() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let [work, build] = ["work-large", "build-small"].map(|name| root.join(name));
+    for drive in [&work, &build] {
+        std::fs::create_dir(drive).unwrap();
+    }
+    let lookup = |key: &str| match key {
+        work_disks::WORKTREE_MOUNTS => Some(work.clone().into_os_string()),
+        cargo_build_target::BUILD_MOUNTS => Some(build.clone().into_os_string()),
+        _ => None,
+    };
+    let sample = |path: &Path| Ok(room(path));
+    let probe = Counted(Mounts(vec![build.clone()]), Default::default());
+    let take = |pin| next_start(&lookup, &[], pin, "fixture", Intent::Take, sample, &probe);
+    let pin = take(None).unwrap().build.unwrap();
+    probe.1.borrow_mut().clear();
+    let drives = take(Some(&pin)).unwrap();
+    assert_eq!(*probe.1.borrow(), [build.as_path()]);
+    assert_eq!(drives.below_floor(&lookup, &[], 40 * GB), None);
+    let full = drives.below_floor(&lookup, &[], 75 * GB).unwrap();
+    for part in ["disk_low:", "build-small", "65 GB free", "75 GB asked"] {
+        assert!(full.contains(part), "{full}");
+    }
+    // A writer still to build takes its room on the same drive.
+    let writers = [unbuilt(
+        work_disks::worktree_root(&work).join("run-a"),
+        &build,
+    )];
+    let full = drives.below_floor(&lookup, &writers, 50 * GB).unwrap();
+    assert!(full.contains("65 GB free, 70 GB asked"), "{full}");
 }

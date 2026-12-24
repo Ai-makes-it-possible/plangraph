@@ -405,13 +405,13 @@ impl Host {
             return Err(format!("worktree is not at {head}").into());
         }
         let stamp = self.stamp(head)?;
+        // A check program that once ran over this head stays marked: a retry that never
+        // launches one must not take that back.
         let ran = stamp.with_extension("ran");
-        for file in [&stamp, &ran] {
-            match fs::remove_file(file) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e.into()),
-            }
+        match fs::remove_file(&stamp) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
         }
         fs::create_dir_all(stamp.parent().ok_or("stamp directory missing")?)?;
         self.session_excerpt(&stamp)?;

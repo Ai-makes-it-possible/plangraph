@@ -7,7 +7,7 @@ use super::{
     reading::drive_rules,
     select_with_policy, worktree_root, CheckoutKind, DiskSpace, Selection, DRIVE_VARIABLES,
 };
-use crate::host_profile::drive_policy::DrivePolicy;
+use crate::host_profile::drive_policy::Choice;
 use std::{
     env,
     ffi::OsStr,
@@ -20,14 +20,14 @@ pub fn below_high_water(space: DiskSpace) -> bool {
     space.meets_floor(0, HIGH_WATER_FREE_PERCENT)
 }
 
-/// Resolve a generated drive policy or an older mount list through the same selector. A
-/// `preview` takes no round-robin turn.
+/// Resolve a generated drive policy or an older mount list through the same selector, for
+/// whom `choice` says.
 pub(crate) fn resolve_worktree(
     configured: Option<&OsStr>,
     percent: Option<&OsStr>,
     policy: Option<&OsStr>,
     rule: Selection,
-    preview: bool,
+    choice: &Choice,
     sample: impl Fn(&Path) -> io::Result<DiskSpace>,
 ) -> io::Result<Option<(PathBuf, DiskSpace)>> {
     let Some(mounts) = configured_list(configured) else {
@@ -39,12 +39,7 @@ pub(crate) fn resolve_worktree(
         return Ok(None);
     };
     let candidates: Vec<_> = mounts.iter().map(PathBuf::as_path).collect();
-    let (percent, policy) = drive_rules(mounts.len(), percent, policy, rule)?;
-    let policy = if preview {
-        policy.map(DrivePolicy::preview)
-    } else {
-        policy
-    };
+    let (percent, policy) = drive_rules(mounts.len(), percent, policy, rule, choice)?;
     let (mount, space) =
         select_with_policy(&candidates, percent, policy.as_ref(), "worktree", sample)?;
     Ok(Some((worktree_root(mount), space)))
@@ -101,12 +96,16 @@ pub(super) fn runtime_disk(
     probe: impl Fn(&Path) -> io::Result<DiskSpace>,
 ) -> io::Result<Option<(PathBuf, DiskSpace)>> {
     let [mounts, policy, selection, percent] = DRIVE_VARIABLES.map(env::var_os);
+    let choice = Choice {
+        new_writer: for_spawn,
+        ..Choice::of_process()
+    };
     let selected = resolve_worktree(
         mounts.as_deref(),
         percent.as_deref(),
         policy.as_deref(),
         Selection::of_order(selection.and_then(|value| value.into_string().ok())),
-        false,
+        &choice,
         |mount| {
             let space = probe(mount)?;
             if for_spawn {

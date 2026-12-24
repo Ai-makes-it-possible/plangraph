@@ -45,6 +45,8 @@ fn fixture(home: &Path, first: &str, rule: &str) -> (BuildConfig, Drives) {
             mounts: generated.remove(BUILD_MOUNTS).map(Into::into),
             policy: generated.remove(BUILD_POLICY).map(Into::into),
             managed_writer: true,
+            selection: None,
+            state: crate::cleanup_policy::site_state().ok(),
         },
         Drives {
             paths,
@@ -54,7 +56,11 @@ fn fixture(home: &Path, first: &str, rule: &str) -> (BuildConfig, Drives) {
 }
 
 fn resolve_profile(config: &BuildConfig, drives: &Drives, advance: bool) -> io::Result<PathBuf> {
-    let chosen = config.resolve_with(None, !advance, Some(OsStr::new("10")), drives)?;
+    let admission = Admission {
+        preview: !advance,
+        ..Admission::default()
+    };
+    let chosen = config.resolve_with(None, admission, Some(OsStr::new("10")), drives)?;
     Ok(chosen.mount.unwrap())
 }
 
@@ -65,12 +71,22 @@ fn fresh_native_pin_rechecks_current_headroom() {
     fs::create_dir(&home).unwrap();
     let (config, drives) = fixture(&home, home.to_str().unwrap(), "ordered");
     let percent = Some(OsStr::new("18"));
-    let pin = config.resolve_with(None, true, percent, &drives).unwrap();
+    let question = Admission {
+        preview: true,
+        ..Admission::default()
+    };
+    let pin = config
+        .resolve_with(None, question, percent, &drives)
+        .unwrap();
     let admit = |resume, floor| {
+        let admission = Admission {
+            resume,
+            ..Admission::default()
+        };
         resolve_native_with(
             &config,
             Some(&pin),
-            resume,
+            admission,
             "fixture",
             Some(OsStr::new(floor)),
             &drives,

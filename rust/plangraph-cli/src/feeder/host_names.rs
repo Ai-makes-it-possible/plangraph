@@ -1,6 +1,11 @@
 //! The one name of each computer: its id in the host registry.
 use super::Policy;
-use std::collections::{btree_map::Entry, BTreeMap};
+use serde_json::Value;
+use std::{
+    collections::{btree_map::Entry, BTreeMap},
+    fs, io,
+    path::Path,
+};
 
 /// Former names a computer may still call itself by, each with the registry id it is now.
 pub const FORMER_HOST_NAMES: [(&str, &str); 4] = [
@@ -10,15 +15,81 @@ pub const FORMER_HOST_NAMES: [(&str, &str); 4] = [
     ("ws", "ws-build"),
 ];
 
-/// The registry id behind a former name, or behind the first DNS label of one; any other
-/// name stays as it is. Readers of feeder records use this on every host they read.
-pub fn host_id(name: &str) -> String {
+/// The names a host registry knows, each with the id it names; an id names itself.
+pub type KnownNames = BTreeMap<String, String>;
+
+/// Add the ids and aliases of a registry document to `known`, keeping what it already says.
+pub(super) fn add_names(registry: &Value, known: &mut KnownNames) -> Result<(), String> {
+    for host in registry["hosts"]
+        .as_array()
+        .ok_or("invalid host registry")?
+    {
+        let id = host["id"]
+            .as_str()
+            .ok_or("invalid registry host id")?
+            .to_ascii_lowercase();
+        known.entry(id.clone()).or_insert(id.clone());
+        for alias in host["aliases"].as_array().into_iter().flatten() {
+            let alias = alias.as_str().ok_or("invalid registry alias")?;
+            known
+                .entry(alias.to_ascii_lowercase())
+                .or_insert(id.clone());
+        }
+    }
+    Ok(())
+}
+
+/// The names of the registry file `path`; a computer without the file knows none.
+pub fn known_names(path: &Path) -> Result<KnownNames, String> {
+    let mut known = KnownNames::new();
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(known),
+        Err(error) => return Err(format!("host registry unreadable: {error}")),
+    };
+    let registry = serde_json::from_slice(&bytes).map_err(|_| "invalid host registry")?;
+    add_names(&registry, &mut known)?;
+    Ok(known)
+}
+
+/// The one identity behind a name. A name the registry knows, or whose first DNS label it
+/// knows, is the registry's id. Only a name it does not know is read as a former name, and any
+/// other name stays as it is.
+pub fn host_id(name: &str, known: &KnownNames) -> String {
     let name = name.trim_end_matches('.').to_ascii_lowercase();
     let label = name.split('.').next().unwrap_or_default();
-    FORMER_HOST_NAMES
-        .iter()
-        .find(|(former, _)| *former == label)
-        .map_or(name, |(_, id)| (*id).to_owned())
+    let listed = |wanted: &str| {
+        known
+            .iter()
+            .find(|(known, _)| known.eq_ignore_ascii_case(wanted))
+            .map(|(_, id)| id.to_ascii_lowercase())
+    };
+    let former = |name: &str| {
+        let label = name.split('.').next().unwrap_or_default();
+        FORMER_HOST_NAMES
+            .iter()
+            .find(|(former, _)| *former == label)
+            .map_or_else(|| name.to_owned(), |(_, id)| (*id).to_owned())
+    };
+    match listed(&name).or_else(|| listed(label)) {
+        Some(id) if listed(&id).is_some() => id,
+        Some(id) => former(&id),
+        None => former(&name),
+    }
+}
+
+/// Every name records of the computer `id` may be stored under.
+pub fn names_of(id: &str, known: &KnownNames) -> Vec<String> {
+    let former = FORMER_HOST_NAMES.iter().map(|(former, _)| *former);
+    let mut names: Vec<String> = former
+        .chain(known.keys().map(String::as_str))
+        .filter(|name| host_id(name, known) == id)
+        .map(str::to_owned)
+        .chain([id.to_owned()])
+        .collect();
+    names.sort();
+    names.dedup();
+    names
 }
 
 /// A stored record's map by computer, under the current names: every reader of what was
@@ -26,13 +97,14 @@ pub fn host_id(name: &str) -> String {
 /// one name, `join` folds each other one into the entry under its current name.
 pub fn by_current_name<V>(
     stored: impl IntoIterator<Item = (String, V)>,
+    known: &KnownNames,
     join: impl Fn(&mut V, V),
 ) -> BTreeMap<String, V> {
     let mut rows: Vec<_> = stored.into_iter().collect();
-    rows.sort_by_key(|(name, _)| host_id(name) != *name);
+    rows.sort_by_key(|(name, _)| host_id(name, known) != *name);
     let mut current = BTreeMap::new();
     for (name, value) in rows {
-        match current.entry(host_id(&name)) {
+        match current.entry(host_id(&name, known)) {
             Entry::Vacant(entry) => {
                 entry.insert(value);
             }
@@ -44,12 +116,7 @@ pub fn by_current_name<V>(
 
 /// Registry aliases, former names and short DNS names share one identity for policy and counting.
 pub fn canonical_host(host: &str, p: &Policy) -> String {
-    let host = host.trim_end_matches('.').to_ascii_lowercase();
-    let alias = p
-        .host_aliases
-        .iter()
-        .find(|(alias, _)| alias.eq_ignore_ascii_case(&host));
-    host_id(alias.map_or(host.as_str(), |(_, id)| id))
+    host_id(host, &p.host_aliases)
 }
 
 /// Whether two names mean the same computer.

@@ -186,7 +186,13 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
     } else {
         let pin = request.get("cargo_build");
         let default = directory.join("worktree");
-        super::start_drives::start_drives(&state, &record, pin, default)?
+        match super::start_drives::start_drives(&state, &record, pin, default) {
+            Ok(drives) => drives,
+            Err(reason) => {
+                commands::refuse_start(record, &path, 8, reason.clone())?;
+                return Err(reason);
+            }
+        }
     };
     record["cargo_build"] = json!(placement);
     record["cwd"] = json!(worktree);

@@ -1,5 +1,5 @@
 //! Detect an unused worker while another worker is at its writer limit.
-use crate::feeder::host_id;
+use crate::feeder::{host_id, known_names};
 use crate::oversight::inbox::{entries, read_json};
 use pg_worker_core::{host_profile::HostProfile, hosts::HostRegistry};
 use serde_json::{json, Value};
@@ -28,6 +28,7 @@ pub(super) fn observe(
     if !registry.try_exists().map_err(|error| error.to_string())? {
         return Ok((BTreeMap::new(), 0));
     }
+    let known = known_names(&registry)?;
     let registry = HostRegistry::load(&registry).map_err(|error| error.to_string())?;
     let mut samples = Vec::new();
     let mut invalid = 0;
@@ -41,8 +42,12 @@ pub(super) fn observe(
         let Some(name) = path.file_stem().and_then(|name| name.to_str()) else {
             continue;
         };
-        let host = host_id(name);
-        let Some(entry) = registry.hosts.iter().find(|row| host_id(&row.id) == host) else {
+        let host = host_id(name, &known);
+        let Some(entry) = registry
+            .hosts
+            .iter()
+            .find(|row| host_id(&row.id, &known) == host)
+        else {
             continue;
         };
         if entry.orchestration_only || !(entry.remote_placement || entry.id == registry.self_host) {
@@ -62,7 +67,7 @@ pub(super) fn observe(
         else {
             continue;
         };
-        let other = |named: &str| host_id(named) != host;
+        let other = |named: &str| host_id(named, &known) != host;
         if row["host"].as_str().is_some_and(other) {
             continue;
         }
@@ -121,7 +126,8 @@ pub(super) fn observe(
         return Ok((BTreeMap::new(), invalid));
     };
     let stored = prior.as_object().into_iter().flatten();
-    let prior = super::current_idle_rows(stored.map(|(host, row)| (host.clone(), row.clone())));
+    let stored = stored.map(|(host, row)| (host.clone(), row.clone()));
+    let prior = super::current_idle_rows(stored, &known);
     Ok((samples.iter().filter(|row| row.live_runs == 0 && row.writers == 0).map(|row| {
         let old = prior.get(&row.host).unwrap_or(&Value::Null);
         let since = old["at"].as_i64()

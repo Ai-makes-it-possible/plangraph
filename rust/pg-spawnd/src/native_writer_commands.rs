@@ -197,17 +197,7 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
     let admission = super::start_drives::start_drives(state, &record, pin, default.clone());
     let (cwd, placement) = match admission {
         Ok(admission) => admission,
-        Err(reason) => {
-            record["cwd"] = json!(default);
-            record["status"] = json!("refused");
-            record["exit_code"] = json!(8);
-            record["reason"] = json!(reason);
-            return pg_worker_core::run::record_io::atomic_write_private(
-                &record_path,
-                record.to_string().as_bytes(),
-            )
-            .map_err(|error| error.to_string());
-        }
+        Err(reason) => return refuse_start(record, &record_path, 8, reason),
     };
     record["cwd"] = json!(cwd);
     record["cargo_build"] = json!(placement);
@@ -215,6 +205,18 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
 }
 
 fn refuse_card(mut record: Value, record_path: &Path, reason: String) -> Result<(), String> {
+    record["requested_model"] = json!(super::WRITER_MODEL);
+    refuse_start(record, record_path, 5, reason)
+}
+
+/// Publish the end of a run that was refused before its writer started, so that its record
+/// holds no room.
+pub(super) fn refuse_start(
+    mut record: Value,
+    record_path: &Path,
+    exit_code: i32,
+    reason: String,
+) -> Result<(), String> {
     let state = record_path
         .ancestors()
         .nth(3)
@@ -224,9 +226,8 @@ fn refuse_card(mut record: Value, record_path: &Path, reason: String) -> Result<
         .ok_or("record directory missing")?
         .join("worktree"));
     record["status"] = json!("refused");
-    record["exit_code"] = json!(5);
+    record["exit_code"] = json!(exit_code);
     record["reason"] = json!(reason);
-    record["requested_model"] = json!(super::WRITER_MODEL);
     record["ended"] = json!(std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()

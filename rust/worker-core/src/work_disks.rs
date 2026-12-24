@@ -1,7 +1,10 @@
 //! Admission for a configured pool of mounted worktree filesystems.
 use crate::{
     disk_runtime::DiskSpace,
-    host_profile::{drive_policy::DrivePolicy, Selection},
+    host_profile::{
+        drive_policy::{Choice, DrivePolicy},
+        Selection,
+    },
 };
 use std::{
     env,
@@ -14,8 +17,8 @@ mod demand;
 mod inventory;
 mod placement;
 mod reading;
-pub(crate) use demand::FreeShare;
-pub use demand::{start_demand, HIGH_WATER_FREE_PERCENT};
+pub(crate) use demand::{gigabytes, FreeShare};
+pub use demand::{start_demand, HIGH_WATER_FREE_PERCENT, UNBUILT_WRITER_BYTES};
 use placement::runtime_disk;
 pub use placement::{
     below_high_water, checkout_tempdir, repository_directory, repository_directory_with_probe,
@@ -29,11 +32,6 @@ pub use inventory::{outside_work_root, outside_work_roots};
 pub const WORKTREE_MOUNTS: &str = "PLANGRAPH_WORKTREE_MOUNTS";
 pub const WORKTREE_SELECTION: &str = "PLANGRAPH_WORKTREE_MOUNT_SELECTION";
 pub const MIN_FREE_BYTES: u64 = 5 << 30;
-
-/// Read the order preference used by pre-profile mount lists.
-pub(crate) fn ordered_rule(key: &str) -> Selection {
-    Selection::of_order(env::var(key).ok())
-}
 
 impl Selection {
     /// The rule an order preference names; without one the drive with most free space wins.
@@ -72,6 +70,8 @@ pub(crate) fn select_with_policy<'a>(
     let mut spaces = Vec::new();
     let mut failures = Vec::new();
     let mut below_floor = false;
+    let mut unreadable = false;
+    let mut demand = false;
     for (i, &mount) in mounts.iter().enumerate() {
         let floor = policy.map_or(MIN_FREE_BYTES, |policy| policy.floor(i));
         match sample(mount) {
@@ -84,11 +84,16 @@ pub(crate) fn select_with_policy<'a>(
             }
             Ok(space) => {
                 below_floor = true;
+                demand |= share.asks_by_demand(space, floor);
                 let shortage = share.shortage(space, floor);
                 failures.push(format!("{}: {shortage}", mount.display()));
             }
             Err(error) => {
-                below_floor |= error.kind() == io::ErrorKind::StorageFull;
+                let full = error.kind() == io::ErrorKind::StorageFull;
+                below_floor |= full;
+                unreadable |= !full;
+                // Only the start demand of a new writer refuses a drive while it is read.
+                demand |= full && matches!(share, FreeShare::NewWriter(_));
                 failures.push(format!("{}: {error}", mount.display()));
             }
         }
@@ -111,9 +116,10 @@ pub(crate) fn select_with_policy<'a>(
             let policy = if policy.is_some_and(DrivePolicy::profiled) {
                 format!("satisfies generated {role} policy")
             } else {
-                format!("meets 5 GiB and {min_free_percent}% free")
+                share.rule(demand)
             };
-            let kind = if below_floor {
+            // A shortage only where every refused drive was read and found too full.
+            let kind = if below_floor && !unreadable {
                 io::ErrorKind::StorageFull
             } else {
                 io::ErrorKind::Other
@@ -291,7 +297,14 @@ pub fn worktree_disk_with_rule(
     rule: Selection,
     sample: impl Fn(&Path) -> io::Result<DiskSpace>,
 ) -> io::Result<Option<(PathBuf, DiskSpace)>> {
-    resolve_worktree(configured, percent, None, rule, false, sample)
+    resolve_worktree(
+        configured,
+        percent,
+        None,
+        rule,
+        &Choice::of_process(),
+        sample,
+    )
 }
 
 /// Apply generated per-drive floors and selection to the live mount probe.
@@ -302,7 +315,14 @@ pub fn worktree_disk_with_policy(
     sample: impl Fn(&Path) -> io::Result<DiskSpace>,
 ) -> io::Result<Option<(PathBuf, DiskSpace)>> {
     let rule = Selection::MostFree;
-    resolve_worktree(configured, percent, policy, rule, false, sample)
+    resolve_worktree(
+        configured,
+        percent,
+        policy,
+        rule,
+        &Choice::of_process(),
+        sample,
+    )
 }
 
 /// The kind of Git checkout stored under a project's host work directory.

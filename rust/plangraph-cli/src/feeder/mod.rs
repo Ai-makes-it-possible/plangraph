@@ -35,7 +35,10 @@ pub(crate) use adapters::{quota_export_history, KEEPER_TIMEOUT, MERGE_INDEX_EXPI
 pub use adapters::{CallError, Env, SlowKeeper, Transport};
 pub(crate) use deadline::request_limit;
 pub use form::run as form_batches;
-pub use host_names::{by_current_name, canonical_host, host_id, same_host, FORMER_HOST_NAMES};
+pub use host_names::{
+    by_current_name, canonical_host, host_id, known_names, names_of, same_host, KnownNames,
+    FORMER_HOST_NAMES,
+};
 pub use launch::Launch;
 pub use quota::run_status as quota_status;
 pub use run::Run;
@@ -44,7 +47,7 @@ pub use selection::{decode_task, pick, pick_batch, prepare_ready, validate_ready
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 pub use specs::with_spec_write_sets;
-pub use start_disk::{builds_to_come, next_drives};
+pub use start_disk::{builds_to_come, may_start, next_drives, NoStart};
 use std::collections::BTreeMap;
 pub use workflow::{tick, ClaimError, SpawnError};
 
@@ -278,7 +281,7 @@ pub fn writer_limit(host: &str, p: &Policy) -> Option<usize> {
         .or_else(|| {
             p.max_writers
                 .iter()
-                .filter(|(name, _)| canonical_host(name, p) == canonical)
+                .filter(|(name, _)| same_host(name, &canonical, p))
                 .map(|(_, limit)| limit)
                 .min()
         })

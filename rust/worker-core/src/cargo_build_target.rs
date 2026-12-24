@@ -3,7 +3,7 @@ pub use crate::cargo_target_links::native_directory;
 use crate::{
     disk_runtime::DiskSpace,
     host_profile::{
-        drive_policy::{free_share, DrivePolicy},
+        drive_policy::{free_share, Choice, DrivePolicy},
         Selection,
     },
     work_disks as disks,
@@ -218,7 +218,12 @@ pub fn resolve_with_rule(
     legacy: impl FnOnce() -> io::Result<PathBuf>,
     probe: &impl MountProbe,
 ) -> io::Result<Placement> {
-    resolve_with_policy(list, percent, None, pin, rule, legacy, probe)
+    let rules = BuildRules {
+        percent,
+        policy: None,
+        rule,
+    };
+    resolve_with_policy(list, rules, pin, &Choice::of_process(), legacy, probe)
 }
 
 /// Resolve the mounts declared by an explicit request without consulting the supervisor's profile.
@@ -238,12 +243,16 @@ pub fn resolve_requested_mounts<'a>(
             DrivePolicy::parse(OsStr::new(value), count)
         })
         .transpose()?;
+    let rules = BuildRules {
+        percent: get(FREE_PERCENT).map(OsStr::new),
+        policy,
+        rule: selection,
+    };
     resolve_with_policy(
         list,
-        get(FREE_PERCENT).map(OsStr::new),
-        policy,
+        rules,
         None,
-        selection,
+        &Choice::of_process(),
         || {
             Err(io::Error::other(
                 "preflight-cargo requires a configured build mount",
@@ -253,39 +262,48 @@ pub fn resolve_requested_mounts<'a>(
     )
 }
 
+/// What a mount list is admitted by: the set free percentage, the generated drive policy and,
+/// without one, the drive preference.
+struct BuildRules<'a> {
+    percent: Option<&'a OsStr>,
+    policy: Option<DrivePolicy>,
+    rule: Selection,
+}
+
 /// Admit a build against a generated drive policy or the legacy mount rule.
 fn resolve_with_policy(
     list: Option<&OsStr>,
-    percent: Option<&OsStr>,
-    policy: Option<DrivePolicy>,
+    rules: BuildRules<'_>,
     pin: Option<&Placement>,
-    rule: Selection,
+    choice: &Choice,
     legacy: impl FnOnce() -> io::Result<PathBuf>,
     probe: &impl MountProbe,
 ) -> io::Result<Placement> {
+    let BuildRules {
+        percent,
+        policy,
+        rule,
+    } = rules;
     let paths = configured_mounts(list);
     if let Some(pin) = pin {
         pin.validate_with(probe)?;
         if let Some(mount) = &pin.mount {
-            if let Some(policy) = &policy {
-                let i = paths
-                    .as_ref()
-                    .and_then(|paths| paths.iter().position(|path| path == mount))
-                    .ok_or_else(|| pin.lost_mount())?;
-                if !free_share(percent, true)?.admits(probe.sample(mount)?, policy.floor(i)) {
-                    return Err(io::Error::new(
-                        io::ErrorKind::StorageFull,
-                        format!(
-                            "disk_low: pinned build mount below configured floor: {}",
-                            mount.display()
-                        ),
-                    ));
-                }
-            } else {
-                let share = free_share(percent, false)?;
-                disks::select_with_policy(&[mount], share, None, "worktree", |path| {
-                    probe.sample(path)
-                })?;
+            let listed = paths.as_deref().unwrap_or_default();
+            let index = listed.iter().position(|path| path == mount);
+            if policy.is_some() && index.is_none() {
+                return Err(pin.lost_mount());
+            }
+            let space = probe.sample(mount)?;
+            let share = free_share(percent, policy.is_some(), choice.new_writer)?;
+            if !pin_room(share, policy.as_ref(), index, space) {
+                return Err(io::Error::new(
+                    io::ErrorKind::StorageFull,
+                    format!(
+                        "disk_low: pinned build mount below configured floor: {}: {}",
+                        mount.display(),
+                        share.shortage(space, pin_floor(policy.as_ref(), index))
+                    ),
+                ));
             }
         }
         return Ok(pin.clone());
@@ -295,8 +313,10 @@ fn resolve_with_policy(
         validate_legacy_links(&primary, probe)?;
         return Ok(Placement::legacy(primary));
     };
-    let share = free_share(percent, policy.is_some())?;
-    let policy = policy.or_else(|| DrivePolicy::legacy(rule));
+    let share = free_share(percent, policy.is_some(), choice.new_writer)?;
+    let policy = policy
+        .or_else(|| DrivePolicy::legacy(rule))
+        .map(|policy| choice.apply(policy));
     let points = probe.mount_points();
     let paths: Vec<_> = paths.iter().map(PathBuf::as_path).collect();
     let mut samples = Vec::new();
@@ -358,6 +378,23 @@ fn resolve_with_policy(
         skipped,
         samples: Some(samples),
     })
+}
+
+/// The byte floor of a pinned drive, by its place `index` in the list.
+fn pin_floor(policy: Option<&DrivePolicy>, index: Option<usize>) -> u64 {
+    policy
+        .zip(index)
+        .map_or(disks::MIN_FREE_BYTES, |(policy, i)| policy.floor(i))
+}
+
+/// Whether a drive read as `space` still takes the build pinned to it.
+fn pin_room(
+    share: disks::FreeShare,
+    policy: Option<&DrivePolicy>,
+    index: Option<usize>,
+    space: DiskSpace,
+) -> bool {
+    share.admits(space, pin_floor(policy, index))
 }
 
 /// Check relocated legacy cache paths without imposing mounted-layout rules on normal directories.

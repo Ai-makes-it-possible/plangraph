@@ -139,3 +139,35 @@ fn a_native_start_is_refused_beside_an_unbuilt_writer_that_builds_elsewhere() {
         assert!(full.contains(part), "{full}");
     }
 }
+
+/// Of two starts that name no drive yet the earlier one counts for the later one alone, so
+/// both cannot refuse each other; a record that cannot be read refuses and is named.
+#[test]
+fn a_native_start_counts_an_earlier_start_and_refuses_an_unreadable_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    let write = |id: &str, row: &str| {
+        let run = state.join("runs").join(id);
+        fs::create_dir_all(&run).unwrap();
+        fs::write(run.join("record.json"), row).unwrap();
+    };
+    let starting = |id: &str, started: u64| {
+        let row = json!({"run_id":id,"role":"implement","status":"running","started":started});
+        write(id, &row.to_string());
+        row
+    };
+    let first = starting("run-bfirst", 10);
+    let second = starting("run-asecond", 20);
+    let tied = starting("run-ctied", 20);
+    let count = |own: &Value| unbuilt_writers(&state, Some(own)).unwrap().len();
+    assert_eq!((count(&first), count(&second), count(&tied)), (0, 1, 2));
+    assert_eq!(unbuilt_writers(&state, None).unwrap().len(), 3);
+    // A writer that has its drives counts whenever it started.
+    let row = json!({"run_id":"run-dlate","role":"implement","status":"running","started":30,
+        "cwd":"/fixture/drive/run-dlate"});
+    write("run-dlate", &row.to_string());
+    assert_eq!(count(&first), 1);
+    write("run-ebroken", "{");
+    let refused = unbuilt_writers(&state, Some(&first)).unwrap_err();
+    assert_eq!(refused, "disk_low: run record run-ebroken cannot be read");
+}

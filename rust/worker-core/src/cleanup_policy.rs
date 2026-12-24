@@ -288,17 +288,24 @@ pub(crate) fn enclosing_repo(path: &Path) -> io::Result<Option<&Path>> {
 
 /// Resolve the host state directory when a command does not accept an explicit state.
 pub fn site_state() -> io::Result<PathBuf> {
-    env::var_os("PLANGRAPH_SPAWN_STATE")
+    site_state_from(&|key| env::var_os(key))
+}
+
+/// [`site_state`] in the environment that `lookup` reads.
+pub(crate) fn site_state_from(
+    lookup: &dyn Fn(&str) -> Option<std::ffi::OsString>,
+) -> io::Result<PathBuf> {
+    lookup("PLANGRAPH_SPAWN_STATE")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
         .or_else(|| {
-            env::var_os("XDG_STATE_HOME")
+            lookup("XDG_STATE_HOME")
                 .filter(|v| !v.is_empty())
                 .map(|p| PathBuf::from(p).join("plangraph"))
         })
         .or_else(|| {
-            env::var_os("HOME")
-                .or_else(|| env::var_os("USERPROFILE"))
+            lookup("HOME")
+                .or_else(|| lookup("USERPROFILE"))
                 .map(|p| PathBuf::from(p).join(".local/state/plangraph"))
         })
         .ok_or_else(|| io::Error::other("cleanup state unavailable"))

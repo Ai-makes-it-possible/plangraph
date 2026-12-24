@@ -5,12 +5,14 @@
 use crate::{
     cargo_build_target::{self, MountProbe, Placement},
     disk_runtime::DiskSpace,
-    host_profile::Selection,
+    host_profile::{drive_policy::Choice, Selection},
     run::record::releases_ownership,
     work_disks,
 };
 use serde_json::Value;
 use std::{
+    cell::RefCell,
+    collections::HashMap,
     ffi::OsString,
     io,
     path::{Path, PathBuf},
@@ -96,18 +98,57 @@ pub enum Intent {
     Take,
 }
 
-/// The drives one more writer uses; `None` where the host lists none of that kind.
+/// The drives one more writer uses: no work drive where the host lists none, and no build drive
+/// only in the answer to a question about a host that is not registered as a writer host and
+/// lists none.
 #[derive(Debug)]
 pub struct Drives {
     pub work: Option<(PathBuf, DiskSpace)>,
     pub build: Option<Placement>,
 }
 
+impl Drives {
+    /// The refusal of a byte `floor` on a drive of this start: the reading the drive was chosen
+    /// by, less the room of the `unbuilt` writers on it. `lookup` is the one the drives were
+    /// chosen with.
+    pub fn below_floor(
+        &self,
+        lookup: &dyn Fn(&str) -> Option<OsString>,
+        unbuilt: &[Unbuilt],
+        floor: u64,
+    ) -> Option<String> {
+        let mounts = work_drives(lookup(work_disks::DRIVE_VARIABLES[0]));
+        let short = |mount: &Path, role, free| {
+            let writers = writers_on(unbuilt, &mounts, mount, role);
+            let reserved = work_disks::UNBUILT_WRITER_BYTES.saturating_mul(writers as u64);
+            let asked = floor.saturating_add(reserved);
+            (free < asked).then(|| {
+                format!(
+                    "disk_low: {} is below the disk floor: {}",
+                    mount.display(),
+                    work_disks::gigabytes(free, asked)
+                )
+            })
+        };
+        let work = self.work.as_ref().and_then(|(root, space)| {
+            let mount = mounts
+                .iter()
+                .find(|mount| work_disks::worktree_root(mount) == *root);
+            short(mount.map_or(root, PathBuf::as_path), Role::Work, space.free)
+        });
+        work.or_else(|| {
+            let build = self.build.as_ref()?;
+            short(build.mount.as_deref()?, Role::Build, build.free_bytes?)
+        })
+    }
+}
+
 /// May one more writer of `host` start now beside the `unbuilt` ones? The drive of each list
 /// that its own rule takes among those that meet the start demand, or the refusal that names
-/// each drive with what it has and what was asked. `pin` is the build drive admission chose:
-/// one whose mount is gone or unreadable refuses, and it is kept while it has room. `lookup`
-/// gives the drive variables of the host.
+/// each drive with what it has and what was asked. A held build pressure refuses. `pin` is the
+/// build drive admission chose: one whose mount is gone or unreadable refuses, and it is kept
+/// while it has room. `lookup` gives every variable the choice reads. `intent` only says
+/// whether a round-robin turn is used.
 pub fn next_start(
     lookup: &dyn Fn(&str) -> Option<OsString>,
     unbuilt: &[Unbuilt],
@@ -117,24 +158,28 @@ pub fn next_start(
     work_sample: impl Fn(&Path) -> io::Result<DiskSpace>,
     build_probe: &impl MountProbe,
 ) -> io::Result<Drives> {
+    crate::disk_pressure::admit_with(lookup)?;
+    let once = OneReading {
+        inner: build_probe,
+        read: RefCell::default(),
+    };
     if let Some(pin) = pin {
-        pin.check_supplied(build_probe)?;
+        pin.check_supplied(&once)?;
     }
     let work = next_work_drive(lookup, unbuilt, intent, work_sample)?;
     let probe = StartProbe {
-        inner: build_probe,
+        inner: &once,
         unbuilt,
         work: work_drives(lookup(work_disks::DRIVE_VARIABLES[0])),
     };
-    let take = intent == Intent::Take;
-    let build = cargo_build_target::start_build(lookup, pin, host, take, &probe)?;
+    let preview = intent == Intent::Ask;
+    let build = cargo_build_target::start_build(lookup, pin, host, preview, &probe)?;
     Ok(Drives { work, build })
 }
 
 /// Take the drives of a writer that starts on this computer now, from its own drive variables
-/// and mounts, under the disk pressure admission of every build.
+/// and mounts.
 pub fn take_drives(unbuilt: &[Unbuilt], pin: Option<&Placement>, host: &str) -> io::Result<Drives> {
-    crate::disk_pressure::admit()?;
     let lookup = |key: &str| std::env::var_os(key);
     let sample = work_disks::mounted_space;
     let probe = system_probe();
@@ -151,12 +196,17 @@ pub fn next_work_drive(
     let [mounts, policy, selection, percent] = work_disks::DRIVE_VARIABLES.map(lookup);
     let rule = Selection::of_order(selection.and_then(|value| value.into_string().ok()));
     let work = work_drives(mounts.clone());
+    let choice = Choice {
+        new_writer: true,
+        preview: intent == Intent::Ask,
+        state: crate::cleanup_policy::site_state_from(lookup).ok(),
+    };
     work_disks::resolve_worktree(
         mounts.as_deref(),
         percent.as_deref(),
         policy.as_deref(),
         rule,
-        intent == Intent::Ask,
+        &choice,
         |mount| {
             let writers = writers_on(unbuilt, &work, mount, Role::Work);
             work_disks::placement_space(sample(mount)?, writers)
@@ -167,6 +217,38 @@ pub fn next_work_drive(
 /// The work drives a host lists.
 fn work_drives(mounts: Option<OsString>) -> Vec<PathBuf> {
     work_disks::configured_list(mounts.as_deref()).unwrap_or_default()
+}
+
+/// The first answer of a drive: its space, or the kind and text of the error.
+type Reading = Result<DiskSpace, (io::ErrorKind, String)>;
+
+/// A build mount probe that reads each drive once: a later question gets the first answer.
+struct OneReading<'a, P> {
+    inner: &'a P,
+    read: RefCell<HashMap<PathBuf, Reading>>,
+}
+
+impl<P: MountProbe> MountProbe for OneReading<'_, P> {
+    fn mount_points(&self) -> io::Result<Vec<PathBuf>> {
+        self.inner.mount_points()
+    }
+    fn identity(&self, path: &Path) -> io::Result<(u64, u64)> {
+        self.inner.identity(path)
+    }
+    fn writable(&self, path: &Path, directory: bool) -> bool {
+        self.inner.writable(path, directory)
+    }
+    fn sample(&self, path: &Path) -> io::Result<DiskSpace> {
+        let read = || {
+            let sample = self.inner.sample(path);
+            sample.map_err(|error| (error.kind(), error.to_string()))
+        };
+        let mut known = self.read.borrow_mut();
+        let first = known.entry(path.to_path_buf()).or_insert_with(read);
+        first
+            .clone()
+            .map_err(|(kind, reason)| io::Error::new(kind, reason))
+    }
 }
 
 /// A build mount probe whose samples refuse a drive without room for one more start.

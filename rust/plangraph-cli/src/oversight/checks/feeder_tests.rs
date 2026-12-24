@@ -157,12 +157,52 @@ fn idle_places_of_a_former_host_name_belong_to_the_current_computer() {
     };
     let mut cursor = super::feeder::Cursor::default();
     let [_, (former, _), ..] = crate::feeder::FORMER_HOST_NAMES;
-    super::feeder::observe_idle_places(&mut cursor, &row(former, "2026-01-01T00:00:00Z"));
-    super::feeder::observe_idle_places(&mut cursor, &row("dell-build", "2026-01-01T00:04:00Z"));
+    let known = crate::feeder::KnownNames::new();
+    let mut observe = |row| super::feeder::observe_idle_places(&mut cursor, &row, &known);
+    observe(row(former, "2026-01-01T00:00:00Z"));
+    observe(row("dell-build", "2026-01-01T00:04:00Z"));
     assert_eq!(cursor.idle_places.len(), 1);
     let span = &cursor.idle_places["dell-build"];
     assert_eq!(
         span["at"].as_i64().unwrap() - span["since"].as_i64().unwrap(),
         240
     );
+}
+
+/// The span under the current name starts soon after the last sample under the former one, so it
+/// continues that span, however long it has run since.
+#[test]
+fn an_idle_span_continues_across_a_change_of_name() {
+    let [_, (former, _), ..] = crate::feeder::FORMER_HOST_NAMES;
+    let row = |since, at| serde_json::json!({"since":since,"at":at});
+    let stored = [
+        ("dell-build".to_owned(), row(10_120, 10_480)),
+        (former.to_owned(), row(9_000, 10_000)),
+    ];
+    let known = crate::feeder::KnownNames::new();
+    let rows = super::alpha::current_idle_rows(stored, &known);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows["dell-build"]["since"], 9_000);
+}
+
+/// A measured shortage of a drive is a routine disk refusal, one streak whatever it measured.
+#[test]
+fn a_disk_shortage_counts_toward_the_stall_and_not_as_a_refusal() {
+    let events: String = (0..30)
+        .map(|free| {
+            format!(
+                "{}\n",
+                serde_json::json!({"decision":"refused","capacity":{"running_writers":0},
+                    "reason":format!("disk_low: no work mount ({free} GB free, 60 GB asked)")})
+            )
+        })
+        .collect();
+    let mut probe = FakeProbe::default();
+    probe.file(EVENTS, 1, 100, &events);
+    let stuck = check("feeder.stuck", &probe, 100, Value::Null);
+    assert_eq!(stuck.signals.len(), 1, "{:?}", stuck.signals);
+    assert_eq!(stuck.signals[0].subject, "disk_low");
+    assert_eq!(stuck.signals[0].evidence["consecutive"], 30);
+    let refusal = check("feeder.refusal", &probe, 100, Value::Null);
+    assert!(refusal.signals.is_empty(), "{:?}", refusal.signals);
 }

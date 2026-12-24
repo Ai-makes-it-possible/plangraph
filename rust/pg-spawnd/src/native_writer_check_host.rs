@@ -215,6 +215,8 @@ mod tests {
         for (output, ran) in [
             ("== rc=2".to_string(), false),
             (format!("{launch}\n== rc=1"), true),
+            // A later try that finds the pool busy launches nothing and keeps the mark.
+            ("== rc=76".to_string(), true),
         ] {
             pg_worker_core::executable_test_support::write_script(
                 directory.path(),

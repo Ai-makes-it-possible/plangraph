@@ -1,5 +1,5 @@
 //! The effects of one launch, behind a trait so a tick can be driven without them.
-use super::{ClaimError, Policy, Run, Task};
+use super::{ClaimError, NoStart, Policy, Run, Task};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -10,7 +10,7 @@ pub trait Launch {
     }
     /// Whether the drives take one more writer beside `runs`, asked before every start, or the
     /// refusal. The default has no drives to ask.
-    fn may_start(&mut self, _runs: &[Run], _policy: &Policy) -> Result<(), String> {
+    fn may_start(&mut self, _runs: &[Run], _policy: &Policy) -> Result<(), NoStart> {
         Ok(())
     }
     fn claim(&mut self, key: &str) -> Result<u64, ClaimError>;

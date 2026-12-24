@@ -23,24 +23,7 @@ pub(super) fn registry_policy(home: &Path, p: &mut Policy) -> Result<Option<Stri
         Err(_) if !path.exists() => return Ok(None),
         Err(e) => return Err(e),
     };
-    for host in r["hosts"].as_array().ok_or("invalid host registry")? {
-        let id = host["id"]
-            .as_str()
-            .ok_or("invalid registry host id")?
-            .to_ascii_lowercase();
-        p.host_aliases.entry(id.clone()).or_insert(id.clone());
-        if let Some(aliases) = host["aliases"].as_array() {
-            for a in aliases {
-                p.host_aliases
-                    .entry(
-                        a.as_str()
-                            .ok_or("invalid registry alias")?
-                            .to_ascii_lowercase(),
-                    )
-                    .or_insert(id.clone());
-            }
-        }
-    }
+    super::host_names::add_names(&r, &mut p.host_aliases)?;
     Ok(r["self"]
         .as_str()
         .filter(|host| !host.trim().is_empty())
