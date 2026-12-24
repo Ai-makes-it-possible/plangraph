@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use super::{
     affected, args::Args, dispatch, entry, evidence, facts, gate, guards, merge_only, selection,
+    test_loss,
 };
 
 /// Append a GitHub Actions output or environment record.
@@ -113,6 +114,9 @@ fn select(root: &Path, argv: &[String]) -> Result<(), String> {
             "cache-keys",
         ],
     )?;
+    if args.get("event") == "pull_request" && args.get("base-ref") == "main" {
+        test_loss::report(root, args.get("base"), args.get("head"));
+    }
     let resolved = dispatch::comparison_base(root, &args);
     let base = resolved.as_deref().unwrap_or(args.get("base"));
     let base_line = if args.has("base") || !base.is_empty() {
@@ -308,6 +312,11 @@ fn reuse_full(root: &Path, argv: &[String]) -> Result<(), String> {
         "reuse-full: head {}, verified run {proof}",
         coordinates.head
     );
+    // The workflow leaves here without reaching `select`, which carries the same notice.
+    let event = |name, value: &str| env::var(name).is_ok_and(|found| found == value);
+    if event("GITHUB_EVENT_NAME", "pull_request") && event("GITHUB_BASE_REF", "main") {
+        test_loss::report(root, coordinates.base, coordinates.head);
+    }
     let mut selected = [false; 7];
     selected[6] = true;
     print!(
