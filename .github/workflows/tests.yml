@@ -1270,7 +1270,9 @@ jobs:
           # The dev profile lives in rust/Cargo.toml: a profile change must not reuse a target directory built with the old one.
           # A changed lock file restores the newest cache of the same toolchain: only changed dependencies rebuild.
           key: *cache-key-rust-dev
-          restore-keys: rust-dev-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+          # A push to main saves its target directory, so it starts without an older one: a cache built on a
+          # restored one keeps both sets of artifacts and doubles with each changed lock file.
+          restore-keys: ${{ github.event_name != 'push' && format('rust-dev-{0}-{1}-', runner.os, hashFiles('rust-toolchain.toml')) || '' }}
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
       - &rust-pytest
@@ -1417,7 +1419,7 @@ jobs:
           # The dev profile lives in rust/Cargo.toml: a profile change must not reuse a target directory built with the old one.
           # A changed lock file restores the newest cache of the same toolchain: only changed dependencies rebuild.
           key: *cache-key-rust-lint
-          restore-keys: rust-lint-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+          restore-keys: ${{ github.event_name != 'push' && format('rust-lint-{0}-{1}-', runner.os, hashFiles('rust-toolchain.toml')) || '' }}
       - name: cargo fmt --check
         run: cargo fmt --check
       # RUST_PACKAGES names the changed crates and their dependents; empty runs the whole workspace.
@@ -1467,7 +1469,7 @@ jobs:
           # The dev profile lives in rust/Cargo.toml: a profile change must not reuse a target directory built with the old one.
           # A changed lock file restores the newest cache of the same toolchain: only changed dependencies rebuild.
           key: *cache-key-rust-cross
-          restore-keys: rust-cross-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+          restore-keys: ${{ github.event_name != 'push' && format('rust-cross-{0}-{1}-', runner.os, hashFiles('rust-toolchain.toml')) || '' }}
       - name: cargo check (windows-gnu)
         if: needs.select.outputs.rust-packages == '' || contains(format(' {0} ', needs.select.outputs.rust-packages), ' pg-spawnd ') || contains(format(' {0} ', needs.select.outputs.rust-packages), ' pg-worker-core ')
         run: cargo check --target x86_64-pc-windows-gnu -p pg-worker-core -p pg-spawnd --all-targets
@@ -1624,7 +1626,7 @@ jobs:
             rust/target
           # The dev profile lives in rust/Cargo.toml: a profile change must not reuse a target directory built with the old one.
           key: rust-dev-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
-          restore-keys: rust-dev-${{ runner.os }}-
+          restore-keys: ${{ github.event_name != 'push' && format('rust-dev-{0}-', runner.os) || '' }}
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
       - name: Install pinned Python dependencies for Windows Rust tests
@@ -1695,7 +1697,7 @@ jobs:
             rust/target
           # The dev profile lives in rust/Cargo.toml: a profile change must not reuse a target directory built with the old one.
           key: rust-dev-${{ runner.os }}-core-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
-          restore-keys: rust-dev-${{ runner.os }}-core-
+          restore-keys: ${{ github.event_name != 'push' && format('rust-dev-{0}-core-', runner.os) || '' }}
       - name: Build the disk test projection helper
         if: needs.select.outputs.rust-packages == '' || contains(format(' {0} ', needs.select.outputs.rust-packages), ' pg-worker-core ')
         run: *windows-disk-test-helper
@@ -1776,7 +1778,7 @@ jobs:
             ~/.cargo/git
             rust/worker/target
           key: *cache-key-rust-worker-dev
-          restore-keys: rust-worker-dev-${{ runner.os }}-
+          restore-keys: ${{ github.event_name != 'push' && format('rust-worker-dev-{0}-', runner.os) || '' }}
       - uses: ./.github/actions/setup-temporal
       - name: cargo fmt --check
         if: matrix.partition == 1
@@ -1849,7 +1851,7 @@ jobs:
             ~/.cargo/git
             rust/worker/target
           key: rust-worker-guard-${{ runner.os }}-${{ hashFiles('rust/worker/Cargo.lock', 'rust/worker/Cargo.toml', 'rust/worker-core/Cargo.toml', 'rust/pg-spawnd/Cargo.toml', 'rust/Cargo.lock', 'rust/Cargo.toml') }}
-          restore-keys: rust-worker-guard-${{ runner.os }}-
+          restore-keys: ${{ github.event_name != 'push' && format('rust-worker-guard-{0}-', runner.os) || '' }}
       - name: cargo test (admission policy guard)
         env:
           PG_JAIL: "off"

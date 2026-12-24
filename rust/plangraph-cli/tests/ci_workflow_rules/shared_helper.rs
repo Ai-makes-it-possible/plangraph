@@ -136,3 +136,30 @@ fn a_failed_helper_or_a_skipped_selected_shard_keeps_the_gate_red() {
         assert_eq!(judge(&[(job, "skipped")]), (false, true), "{job}");
     }
 }
+
+/// A push to main saves a target directory that holds its own build only. One built on an older cache keeps
+/// both sets of artifacts, grows with each changed lock file and fills the runner's disk.
+#[test]
+fn a_saved_build_cache_starts_from_no_older_one() {
+    let workflow = workflow();
+    let mut saving = Vec::new();
+    for (id, job) in jobs(&workflow) {
+        let steps = super::steps(job);
+        let saves = steps
+            .iter()
+            .any(|step| step["uses"] == "./.github/actions/cache-save");
+        let restores = steps.iter().filter(|step| step["id"] == "rust-cache");
+        for restore in restores.filter(|_| saves) {
+            let older = restore["with"]["restore-keys"].as_str().unwrap();
+            assert!(
+                older.starts_with("${{ github.event_name != 'push' && format('")
+                    && older.ends_with(") || '' }}"),
+                "{id}: {older}"
+            );
+            saving.push(id.as_str());
+        }
+    }
+    for id in ["rust", "rust-lint", "rust-cross", "rust-worker"] {
+        assert!(saving.contains(&id), "{id} saves no build cache");
+    }
+}

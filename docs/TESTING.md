@@ -534,6 +534,9 @@ command exits. When `PLANGRAPH_TEST_PG_DSN` names an authorized database,
 missing Python dependencies are errors. Without that setting, tests can skip
 when the local PostgreSQL tools or `psycopg` are unavailable.
 Without nginx the plan page test of `live_page` prints a `SKIP nginx` line; on a GitHub-hosted runner it fails.
+A rule test over `tests.yml` keeps every job that saves a Rust cache from restoring an older one on a push to
+`main` ([size of the build caches](ci-base-policy.md#size-of-the-build-caches)).
+
 The PostgreSQL shards select Keeper and Spawner integration tests from the
 archive and require the service DSN. The Spawner shard also selects the
 review-checkout lifecycle case and the worker-core work-copy regressions by
