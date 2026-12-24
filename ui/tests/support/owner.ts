@@ -97,6 +97,8 @@ export class Stub {
   historyStale = 0
   /** How often the history was asked for, and when the service says it read what it holds. */
   historyReads = 0
+  /** How long an answer to the history takes once it is counted, in milliseconds. */
+  historySlow = 0
   historyReadAt?: string
   /** When the keeper recorded the end of an item, by key. */
   history: Record<string, { answered?: { at: string; by: string }; cancelled?: { at: string } }> = {}
@@ -225,6 +227,7 @@ export class Stub {
     }
     if (path === "history" && request.method() === "GET") {
       this.historyReads++
+      if (this.historySlow) await new Promise((done) => setTimeout(done, this.historySlow))
       if (this.historyLoading-- > 0) return reply([200, { items: {}, loading: true }])
       if (this.historyMissing-- > 0) return route.fulfill({ status: 404, body: "" })
       if (this.historyBroken-- > 0) return route.fulfill({ status: 504, body: "" })
