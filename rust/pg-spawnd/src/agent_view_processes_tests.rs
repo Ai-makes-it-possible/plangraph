@@ -254,10 +254,10 @@ fn the_item_comes_from_the_brief_on_the_input_or_else_from_the_branch() {
     symlink(computer.path("brief.md"), computer.path("proc/61/fd/0")).unwrap();
     computer.process(62, 1, 100, &["codex", "exec"], "home/trees/two/deep");
     computer.put("home/trees/two/.git", "gitdir: ../../git-two\n");
-    computer.put("home/git-two/HEAD", "ref: refs/heads/codex/WEB-BUILD-3\n");
+    computer.put("home/git-two/HEAD", "ref: refs/heads/codex/WEB-A-3\n");
     let rows = computer.rows();
     assert_eq!(rows[0]["item"], "alpha:BUILD-2");
-    assert_eq!(rows[1]["item"], "WEB-BUILD-3");
+    assert_eq!(rows[1]["item"], "WEB-A-3");
 }
 
 #[test]
