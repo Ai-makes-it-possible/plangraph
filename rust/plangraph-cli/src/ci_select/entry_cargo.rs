@@ -175,6 +175,21 @@ mod tests {
         );
     }
 
+    /// pg-hook installs and runs a Python audit: an edit of either file alone selects its test.
+    #[test]
+    fn ci_select_entry_cargo_python_audit() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let target = ["-p", "pg-hook", "--test", "prod_audit_detached"].map(String::from);
+        for file in ["drift.py", "head_audit.py"] {
+            let changed = [format!("src/plangraph/fleet_sync/{file}")];
+            let commands = rust_plan(&root, &changed).unwrap();
+            assert!(
+                commands.iter().any(|args| args.ends_with(&target)),
+                "{file}: {commands:?}"
+            );
+        }
+    }
+
     /// A nested standalone crate owns its files even under a workspace member.
     #[test]
     fn ci_select_entry_cargo_nested_standalone() {

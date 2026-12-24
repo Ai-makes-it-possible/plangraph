@@ -3,3 +3,6 @@ documentation = "docs/ci-base-policy.md"
 
 ["plangraph runner select-jobs"]
 documentation = "docs/operations/ci-runners.md#which-jobs-use-the-pool"
+
+["plangraph ci select-by-base"]
+documentation = "docs/ci-base-policy.md#who-selects-the-suites"

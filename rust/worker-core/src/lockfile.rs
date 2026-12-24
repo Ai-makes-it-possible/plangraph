@@ -86,6 +86,24 @@ fn lock_open_file(file: File) -> Result<Option<LockGuard>, LockError> {
     }
 }
 
+/// Whether somebody holds the exclusive lock of `file`. The probe takes a shared lock, so two
+/// probes never read each other as a holder, and it works on a read-only descriptor.
+#[cfg(target_os = "linux")]
+pub(crate) fn held_exclusively(file: &File) -> std::io::Result<bool> {
+    use std::os::unix::io::AsRawFd;
+    // SAFETY: flock on a valid descriptor that outlives both calls.
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) } == 0 {
+        unlock(file);
+        return Ok(false);
+    }
+    let error = std::io::Error::last_os_error();
+    if error.kind() == std::io::ErrorKind::WouldBlock {
+        Ok(true)
+    } else {
+        Err(error)
+    }
+}
+
 /// Keep trying `try_lock` until the deadline, sleeping 5-50 ms (jittered via
 /// `rng`) between attempts. Never blocks in a lock call: each attempt is
 /// non-blocking, and `LockError::Timeout` means the deadline passed while the

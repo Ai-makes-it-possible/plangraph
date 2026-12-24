@@ -1,0 +1,1 @@
+A caller in its own process namespace no longer takes the slot tickets, slots and Cargo slot leases of live runs outside for dead. A held lock now says that a ticket holder lives, and a record from another namespace without one is unknown and is not taken away.

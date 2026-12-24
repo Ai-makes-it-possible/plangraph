@@ -1,0 +1,86 @@
+{
+  "project": "plangraph",
+  "prerequisites": [
+    {
+      "kind": "held_at_dispatch",
+      "value": false
+    }
+  ],
+  "cards": {
+    "MERGE-NAMES-THE-PROOF-OF-EVERY-DONE-POINT": {
+      "outcome": "Every done point of a merged item has a named proof, and Keeper closes from a merge only a fully proved item.",
+      "read_set": [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/review_return.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/classify.rs",
+        "rust/plangraph-cli/src/keeper_policy/deploy_snapshot/objects.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/claim_landings.rs",
+        "rust/plangraph-cli/src/review.rs",
+        "tools/ci_commit_gate.py",
+        "src/plangraph/keeper/store_close.py",
+        "src/plangraph/keeper/evidence_types.py"
+      ],
+      "write_set": [
+        "rust/worker-core/src/done_proofs.rs",
+        "docs-map.d/99881b551c9649f470f786105826bee4924746270ef9b2e4e536afb656a28ece.map",
+        "rust/worker-core/src/lib.rs",
+        "rust/pg-policy/src/done_proofs.rs",
+        "docs-map.d/2e2833ac0ef4d3dcdb0b1ee4aa511deb3baeb4e3e3682905bc47a0ae7617a11a.map",
+        "rust/pg-policy/src/main.rs",
+        "rust/pg-policy/tests/done_proofs.rs",
+        "docs-map.d/15e3a8bcfed1ee3bfe0d158814180ffd6e8562da862e8eb54a4c4829c707720c.map",
+        "rust/plangraph-cli/src/review.rs",
+        "rust/plangraph-cli/tests/review_cmd.rs",
+        "rust/plangraph-cli/tests/review_part.rs",
+        "rust/pg-spawnd/src/native_writer_review.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/part_note.rs",
+        "docs-map.d/e7a5052015b4ae5d5acf9c955e46c5a59e080cb68024550bab801c2a9fc754d0.map",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/review_return.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/classify.rs",
+        "rust/plangraph-cli/src/keeper_policy/deploy_snapshot/objects.rs",
+        "rust/plangraph-cli/src/keeper_policy/merge_scope.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/claim_landings.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/tests.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/delivery.rs",
+        "done.d/README.md",
+        "done.d/plangraph/MERGE-NAMES-THE-PROOF-OF-EVERY-DONE-POINT.toml",
+        "docs/ci-gate.md",
+        "docs/keeper-delivery-evidence.md",
+        "docs/REVIEW-METHOD.md",
+        "skills/batch-writer/SKILL.md",
+        "skills/implement/SKILL.md",
+        "capabilities.d/MERGE-NAMES-THE-PROOF-OF-EVERY-DONE-POINT.toml",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/observations.rs",
+        "changelog.d/MERGE-NAMES-THE-PROOF-OF-EVERY-DONE-POINT.md",
+        "docs/host-tools.md",
+        "docs/keeper-operations.md"
+      ],
+      "exports": [
+        "done.d/<project>/<ID>.toml",
+        "pg-policy --done-proofs BASE HEAD",
+        "pg-policy --done-proofs-draft KEY",
+        "refusal done_points_unproved"
+      ],
+      "forbid_paths": [
+        "src/",
+        "tools/",
+        ".github/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test done_proofs && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test review_cmd --test review_part && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- keeper_policy::refresh_preview",
+      "heldout_check": null,
+      "window_class": "1m",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 150000
+    }
+  }
+}

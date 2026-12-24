@@ -5,6 +5,8 @@ export type ProjectRoute = {
   project: string
   /** Ids of the opened groups. */
   open: string[]
+  /** Ids of the groups whose finished phases are shown; absent for none. */
+  unfolded?: string[]
   phase: string | null
   /** Id of the marked item within the project. */
   item: string | null
@@ -101,10 +103,13 @@ export function parseHash(hash: string): Route {
     const raw = params.get(name)
     return raw ? decode(raw) : null
   }
+  const listed = (name: string) => (params.get(name) ?? "").split(",").filter(Boolean).map(decode)
+  const unfolded = listed("done")
   return {
     page: "project",
     project: decode(project),
-    open: (params.get("open") ?? "").split(",").filter(Boolean).map(decode),
+    open: listed("open"),
+    ...(unfolded.length && { unfolded }),
     // An empty phase is the name of the box of the unsorted.
     phase: params.has("phase") ? decode(params.get("phase")!) : null,
     item: value("item"),
@@ -125,6 +130,7 @@ export function hrefOf(route: Route): string {
   }
   const query = [
     route.open.length ? `open=${route.open.map(e).join(",")}` : "",
+    route.unfolded?.length ? `done=${route.unfolded.map(e).join(",")}` : "",
     route.phase !== null ? `phase=${e(route.phase)}` : "",
     route.item !== null ? `item=${e(route.item)}` : "",
     route.graph ? "view=graph" : "",

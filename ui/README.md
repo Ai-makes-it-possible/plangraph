@@ -107,9 +107,19 @@ While the service of a known owner does not answer, "Copy answer" takes it along
 `src/data/viewer.ts` alone knows who is logged in. Everything read, typed, sent or retried belongs
 to the number of one viewer, and a change of login or right to write, or a 401 or 403, ends it.
 
+## A project
+
+A project opens with its groups closed; a group opens to its phases and a phase to its items. Every
+group, phase and project has a bar and the counts "done", "in work", "waiting" (for another item or
+the owner) and "missing" (open and ready), which add up to its items that are not cancelled
+(`src/model/counts.ts`). The finished phases of a group are one box, "N finished phases", that opens;
+a finished group stands last and grey. What no group holds is one line, "Not sorted yet: N", that
+opens the list. The rules are in `../docs/specs/WEB-NEXT-GRAPH.md`.
+
 Addresses are in the hash, so no server rule is needed: `#/`, `#/now`, `#/pulls`, `#/questions`,
-`#/project/<name>?open=<groups>&phase=<phase>&item=<id>&view=graph` and `#sel=<item key>`. The
-groups stand in the order they were opened; an empty `phase=` is the box of the unsorted items.
+`#/project/<name>?open=<groups>&done=<groups>&phase=<phase>&item=<id>&view=graph` and `#sel=<item key>`.
+The groups stand in the order they were opened, `done` names those whose finished phases are shown, and
+`open=other` or an empty `phase=` is the list of what is not sorted yet.
 
 Links of the old page still work: `#sel=<item key>`, `?sel=<item key>` and its other `#` fields open
 the item, else the project they name, else the page of the old tab, and the address takes its new

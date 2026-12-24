@@ -1,0 +1,28 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/build_call.rs	write	yes	E1	S1: run (new)
+docs-map.d/6cf53dfe992b08c842bc4c76904a2974e78fa95113aea4876e6a53d5feef3488.map	write	yes	E1	docs map of build_call.rs (new)
+rust/plangraph-cli/src/build_call/frame.rs	write	yes	E1	S1: frames (new)
+docs-map.d/1451541aa30846e35e19e0ebf50eb18866f83bc58f048c56cee1ed44edb7d3ec.map	write	yes	E1	docs map of frame.rs (new)
+rust/plangraph-cli/src/build_call/client.rs	write	yes	E1 X1 X2 X4	S1: client (new)
+docs-map.d/4b8d247444898167651291c9c55f174032138d0e76c25b29d5fdbbaa0e348f25.map	write	yes	E1 X1 X2 X4	docs map of client.rs (new)
+rust/plangraph-cli/src/build_call/agent.rs	write	yes	E1 X5	S1: agent and pack (new)
+docs-map.d/8845501d35b22781dafd1a251649323519ed10fea9e4e3e57422f91d797473e7.map	write	yes	E1 X5	docs map of agent.rs (new)
+rust/plangraph-cli/src/build_call/relay.rs	write	yes	E1 X4	S1: relay, places, log (new)
+docs-map.d/170b537756bf5bf20db8136291e25bbaa5df39765cc90f16fb33ef38907e9b52.map	write	yes	E1 X4	docs map of relay.rs (new)
+rust/plangraph-cli/src/build_call/exec.rs	write	yes	E1 X1 X2 X3	S1: exec and sandbox (new)
+docs-map.d/6da61b4ad3c43bb5e87e528cffcdfd3303cb3f167b590f8d00d47cab733dbf46.map	write	yes	E1 X1 X2 X3	docs map of exec.rs (new)
+rust/plangraph-cli/src/build_call/tests.rs	write	yes	X1 X2 X3 X4 X5	S1: tests (new)
+docs-map.d/f8eda25ab47fc6855c52390eb2c1db47f7b5e179dff84cfc303ffff7ab44fd94.map	write	yes	X1 X2 X3 X4 X5	docs map of tests.rs (new)
+rust/plangraph-cli/src/lib.rs	write	yes	E1	S1: module (changed)
+rust/plangraph-cli/src/main.rs	write	yes	E1	S1: dispatch and usage (changed)
+rust/plangraph-cli/src/site/config.rs	write	yes	E1	S1: BuildCall table (changed)
+rust/plangraph-cli/src/site/host_run.rs	write	yes	E1	S1: route visibility (changed)
+deploy/systemd/plangraph-build-relay.service	write	yes	E2	S1: unit (new)
+deploy/manifest.toml	write	yes	E2	S1: unit entry (changed)
+docs/build-calls.md	write	yes	E1	S1: operation (new)
+docs/site-config.md	write	yes	E1	S1: build_call table (changed)
+examples/site.toml.example	write	yes	E1	S1: build_call example (changed)
+changelog.d/BUILD-CALLS-RUN-ON-THE-HOST-WITH-A-FREE-PLACE.md	write	yes	E1	S1: fragment (new)
+rust/worker-core/src/hosts.rs	read	yes	E1	S1: registry
+rust/worker-core/src/host_profile.rs	read	yes	E1	S1: repo_of_origin
+deploy/systemd/plangraph-pull-requests.service	read	yes	E2	S1: unit form

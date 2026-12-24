@@ -369,18 +369,22 @@ mod tests {
         fn list_dir(&self, path: &Path) -> Result<Vec<std::path::PathBuf>, String> {
             self.before.list_dir(path)
         }
-        fn run(
+        fn run_within(
             &self,
             program: &str,
             args: &[&str],
+            limit: std::time::Duration,
         ) -> Result<crate::oversight::probe::CommandOutput, String> {
-            self.before.run(program, args)
+            self.before.run_within(program, args, limit)
         }
         fn statvfs(&self, path: &Path) -> Result<crate::oversight::probe::Disk, String> {
             self.before.statvfs(path)
         }
         fn http_get(&self, path: &str, authenticated: bool) -> Result<Vec<u8>, String> {
             self.before.http_get(path, authenticated)
+        }
+        fn keeper_view(&self, path: &str, limit: std::time::Duration) -> Result<Vec<u8>, String> {
+            self.before.keeper_view(path, limit)
         }
     }
 

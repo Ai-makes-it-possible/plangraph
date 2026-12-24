@@ -122,4 +122,4 @@ steps and live checks are in `deploy/keeper-proxy/README.md`.
   unanswered.
 - The keeper stores no `choices.multiple`. A question takes several options when its description has the line
   `Decision parts:` and below it, on a line of its own and before the first blank line,
-  `Several answers: yes`. With a second `Decision parts:` line the setting counts as missing.
+  `Several answers: yes`. With a second `Decision parts:` line the setting counts as missing. The Keeper [question rule](keeper/question-parts.md) reads the same block.

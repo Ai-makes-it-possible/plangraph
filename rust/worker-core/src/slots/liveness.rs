@@ -18,6 +18,9 @@
 
 use std::path::{Path, PathBuf};
 
+mod holder;
+pub use holder::{hold_ticket, HolderLock};
+
 #[cfg(target_os = "linux")]
 pub(crate) mod linux;
 #[cfg(all(test, target_os = "linux"))]
@@ -70,6 +73,32 @@ pub trait GroupLiveness {
             ProcessState::Unknown
         }
     }
+
+    /// State of the holder of the row of `run_id`, keyed `(pid, start_time)`: what its ticket
+    /// file proves where one is read, else the process identity.
+    fn holder_state(&self, _run_id: &str, pid: u32, start_time: u64) -> ProcessState {
+        self.process_state(pid, start_time)
+    }
+
+    /// Whether the row of `run_id` was written in another process id namespace, where its group
+    /// cannot be judged either.
+    fn foreign(&self, _run_id: &str, _pid: u32, _start_time: u64) -> bool {
+        false
+    }
+}
+
+/// Inode of the process id namespace of the calling process; `None` where the system has none.
+/// A process id recorded beside another value proves nothing about that process.
+pub fn pid_namespace() -> Option<u64> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata("/proc/self/ns/pid")
+            .ok()
+            .map(|meta| meta.ino())
+    }
+    #[cfg(not(target_os = "linux"))]
+    None
 }
 
 /// What a seat `index.lock` file looks like right now.

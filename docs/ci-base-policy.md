@@ -43,10 +43,24 @@ same stretch; the candidate's toolchain setup follows. All steps of a job share 
 so later steps can still write that folder: what they cannot change is the digest output and the
 uploaded artifact, and `ci-gate` gives its verdict before its own candidate setup.
 
+## Who selects the suites
+
+The base program selects, so a run does not compile the pull request's program for it
+(`plangraph ci select-by-base`). It reads the diff and the Cargo manifests from the pull request's
+tree, so a new test target or crate is selected; its suite tables are its own. When the change
+touches a path the selector is built from, the pull request's program is compiled and selects too,
+and the job takes the union: a suite either names runs, and a run stays affected, limited to
+packages or skipped for an earlier result only when both say so. The tree guard mode is the base
+program's, the one its `ci-gate` expects, as long as the base program selects. When it cannot
+select, every suite runs and the mode is the pull request program's. The list of paths is `SOURCES` in
+`rust/plangraph-cli/src/ci_select/by_base.rs`; the base program prints it. `Cargo.lock` and the
+toolchain pin are not on it: the selector matches their names and never reads them. Without a base
+program that has this command, the pull request's program selects alone.
+
 ## One dependency build in select
 
 When `select` compiles the base, it builds into `ci-shared-target` in the runner's temporary folder,
-copies the binary out, records its digest and uploads it. The head build uses the same folder and so
+copies the binary out, records its digest and uploads it. A head build for the selection uses the same folder and so
 reuses the compiled dependencies. Cargo judges workspace crates by mtime, and the head checkout is
 older than the base outputs, so the step touches every tracked file first.
 
@@ -68,6 +82,11 @@ other caches out of the repository's 10 GB.
 The job `rust` removes the build products of the workspace's own crates before it saves `rust-deps`
 (input `clean-workspace` of `cache-save`). A new checkout gives every source file a new time, so Cargo
 rebuilds these crates in any case, and unpacking them cost each job minutes.
+
+Every job that restores `rust-deps` sets `CARGO_PROFILE_DEV_DEBUG=0` and
+`CARGO_PROFILE_DEV_STRIP=debuginfo`. The stripped test binaries make the nextest archive smaller for
+the jobs that download it; a backtrace in CI names functions but no source lines. A job without both
+settings would compile every cached dependency again, so a change of them needs a new cache key.
 
 ## Limits
 

@@ -289,13 +289,14 @@ fn checked(command: &mut Command, step: &str) -> Result<(), String> {
 fn deployment_state(args: &[String]) -> Result<serde_json::Value, String> {
     use plangraph_cli::keeper_deployment_schema as deployment;
     match args {
-        [mode, flag, keys, checkout, config, dsn] if mode == "--dry-run" && flag == "--close-keys" => {
+        [mode, flag, keys, backup_dsn_flag, backup_dsn, checkout, config, dsn]
+            if mode == "--dry-run" && flag == "--close-keys" && backup_dsn_flag == "--backup-dsn-file" =>
+        {
             deployment_environment(Path::new(checkout))?;
-            // The rehearsal opens only the copy's runtime reader.
-            deployment::rehearse(Path::new(config), Path::new(keys), Path::new(dsn))
+            deployment::rehearse(Path::new(config), Path::new(keys), Path::new(dsn), Path::new(backup_dsn))
         }
-        [mode, go_flag, decision, pr, slug, head, backup_flag, backup, checkout, config, dsn]
-            if mode == "--apply" && go_flag == "--go" && backup_flag == "--backup-dir" =>
+        [mode, go_flag, decision, pr, slug, head, backup_flag, backup, backup_dsn_flag, backup_dsn, checkout, config, dsn]
+            if mode == "--apply" && go_flag == "--go" && backup_flag == "--backup-dir" && backup_dsn_flag == "--backup-dsn-file" =>
         {
             deployment_environment(Path::new(checkout))?;
             require_merge_hold()?;
@@ -317,24 +318,26 @@ fn deployment_state(args: &[String]) -> Result<serde_json::Value, String> {
             if !service.status.success() || service.stdout != b"inactive\n" {
                 return Err("Keeper traffic must be quiesced and the Keeper unit inactive".into());
             }
-            let report = deployment::migrate(Path::new(config), Path::new(dsn), Path::new(checkout),
+            let report = deployment::migrate(Path::new(config), Path::new(dsn), Path::new(backup_dsn), Path::new(checkout),
                 &[decision.clone(), pr.clone(), slug.clone(), head.clone()], Path::new(backup))?;
             println!("{report}");
             let startup = checked(Command::new("systemctl").args(["--user", "start", SERVICE]),
                 "start Keeper after native migration")
-                .and_then(|()| plangraph_cli::keeper_deploy::verify_migration_startup());
+                .and_then(|()| plangraph_cli::keeper_deploy::verify_migration_startup()
+                    .map_err(|error| format!("verify native Keeper startup: {error}")));
             if let Err(reason) = startup {
-                return Err(match checked(
+                let recovery = match checked(
                     Command::new("systemctl").args(["--user", "stop", SERVICE]),
                     "keep Keeper quiesced after failed migration startup",
                 ) {
-                    Ok(()) => format!("{reason}; Keeper remains offline for protected recovery"),
-                    Err(stop) => format!("{reason}; {stop}; Keeper may still be running"),
-                });
+                    Ok(()) => "Keeper remains offline for protected recovery".into(),
+                    Err(stop) => format!("{stop}. Keeper may still be running"),
+                };
+                return Err(format!("Keeper schema change is committed. {reason}. {recovery}"));
             }
             Ok(serde_json::json!({"migration": deployment::VERSION,"startup":"verified"}))
         }
-        _ => Err("usage: keeper-restart --deployment-state --dry-run --close-keys FILE CHECKOUT KEEPER_CONFIG MIGRATION_DSN_FILE | --deployment-state --apply --go DECISION PR REPOSITORY HEAD --backup-dir DIR CHECKOUT KEEPER_CONFIG MIGRATION_DSN_FILE".into()),
+        _ => Err("usage: keeper-restart --deployment-state --dry-run --close-keys FILE --backup-dsn-file FILE CHECKOUT KEEPER_CONFIG MIGRATION_DSN_FILE | --deployment-state --apply --go DECISION PR REPOSITORY HEAD --backup-dir DIR --backup-dsn-file FILE CHECKOUT KEEPER_CONFIG MIGRATION_DSN_FILE".into()),
     }
 }
 

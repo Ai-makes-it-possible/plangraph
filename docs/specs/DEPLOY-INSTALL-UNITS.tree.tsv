@@ -1,0 +1,15 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/host_sync_release/unit_apply.rs	write	yes	E1 E2 X1 X2 X3 X4 X5	S1: revision, record, actions (new)
+docs-map.d/9cc5024598af4331dd2c33b58fbe76a0e17e1784a85a31334ba8f5968dd075e8.map	write	yes	E1 E2 X1 X2 X3 X4 X5	docs map of unit_apply.rs (new)
+rust/plangraph-cli/src/host_sync_release.rs	write	yes	E1	S1: declare the module (changed)
+rust/plangraph-cli/src/host_sync_release/units.rs	write	yes	E1	S2: call after enable (changed)
+rust/plangraph-cli/src/host_sync_release/rollout_preflight.rs	write	yes	E2	S3: retry on a receipted release (changed)
+rust/plangraph-cli/tests/host_sync_rollout/unit_apply.rs	write	yes	X1 X2 X3 X4 X5	S4: tests (new)
+docs-map.d/1a5a03b017f743353effbd106a3526e94793cd23adeb095abbf8f4a0e47171e5.map	write	yes	X1 X2 X3 X4 X5	docs map of unit_apply.rs (new)
+rust/plangraph-cli/tests/host_sync_rollout.rs	write	yes	X1	S4: declare the test module (changed)
+deploy/systemd/README.md	write	yes	E1	S5: what a release restarts (changed)
+changelog.d/DEPLOY-INSTALL-UNITS.md	write	yes	E1	S5: changelog fragment with the deploy step (new)
+rust/plangraph-cli/src/host_sync_release/unit_plan.rs	read	yes	E1	family selection
+rust/plangraph-cli/src/host_sync_release/unit_preconditions.rs	read	yes	E1	withheld families
+deploy/manifest.toml	read	yes	E1	families
+rust/plangraph-cli/tests/host_sync_rollout/manifest_units.rs	read	yes	X1	fixture use

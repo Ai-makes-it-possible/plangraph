@@ -162,7 +162,7 @@
         "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_merge_refresh undeployed_view_uses_scoped_obligations # X4 native",
         "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test merge_close undeployed_view_uses_scoped_obligations # X4 query and client",
         "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_storage_schema deployment_backfill_and_restore_preserve_legacy_rows # X5 rollback",
-        "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_merge_refresh deployment_migration_apply_uses_real_psycopg_connection_info # X5 apply",
+        "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_merge_refresh deployment_migration_apply_uses_a_separate_backup_login # X5 apply",
         "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib manifest_train_scope_clears_the_real_deploy_gate",
         "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_merge_refresh native_keeper_client"
       ],

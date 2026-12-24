@@ -32,7 +32,7 @@ pub fn release_pre_exec(
     let never_started = |run_id: &str, pid: u32, start: u64| {
         pid != 0
             && start != 0
-            && live.process_state(pid, start) == ProcessState::Dead
+            && live.holder_state(run_id, pid, start) == ProcessState::Dead
             && RunRecord::read(slots_dir, run_id)
                 .is_ok_and(|record| queued_before_launch(&record, run_id, (pid, start)))
             && proof.scope_started(run_id) == Started::No
@@ -111,7 +111,7 @@ fn settle_abandoned(
             continue;
         };
         if !queued_before_launch(&record, &run_id, (pid, start))
-            || live.process_state(pid, start) != ProcessState::Dead
+            || live.holder_state(&run_id, pid, start) != ProcessState::Dead
             || proof.scope_started(&run_id) != Started::No
         {
             continue;

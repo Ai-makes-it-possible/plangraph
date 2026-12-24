@@ -8,6 +8,7 @@ use crate::adapter::{run_command, Adapter};
 use crate::errors::ToolError;
 use crate::placement::parameter;
 use crate::round_replan::{self as replan, FileChange, Leg, PlanInput, Ports, Slice};
+use pg_worker_core::bus_receipt::receipt_id;
 use pg_worker_core::run::record_io::atomic_write_private;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -340,26 +341,12 @@ impl Ports for CommandPorts<'_> {
         // `fleet-msg` exits 0 for a line it only queued locally ("queued <id> (will retry)");
         // the receiver's receipt is "sent <id> seq=<n>" with the id we sent and a numeric
         // sequence. Anything else is not an acknowledgment.
-        if is_receipt(&out, key) {
+        if receipt_id(&out) == Some(key) {
             Ok(())
         } else {
             Err(parameter("replan_bus_unacknowledged: no receiver receipt"))
         }
     }
-}
-
-/// `sent <key> seq=<digits>`: the receipt of a line the receiver took under `key`.
-fn is_receipt(out: &str, key: &str) -> bool {
-    let mut words = out.split_whitespace();
-    let (Some("sent"), Some(id), Some(seq), None) =
-        (words.next(), words.next(), words.next(), words.next())
-    else {
-        return false;
-    };
-    id == key
-        && seq
-            .strip_prefix("seq=")
-            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
 /// One pass over the queued jobs with `exec`.

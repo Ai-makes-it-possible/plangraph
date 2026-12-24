@@ -8,6 +8,8 @@ reader, and bounded subprocesses. The Cargo fixture signals readiness after
 naming its process leader and opening its build output. The fixture reader uses
 observations from that child. Each CLI fixture supplies its own configuration,
 state and user bus settings.
+A fixture that needs a cleanup below the floor holds its device in the pressure
+ledger, because `--cleanup-free-bytes` counts up to half of the filesystem only.
 
 `host-sync --check-protoc` compiles a probe that imports
 `google/protobuf/field_mask.proto` and prints its include status. It uses
@@ -127,6 +129,10 @@ When the configured target moves, hygiene also checks the original
 The timer checks each candidate's owning path against process references and
 rechecks protection under its lease immediately before removal. A live build
 protects its own target while unrelated idle candidates can be reclaimed.
+A pool slot's lease record names the holder's process id and, on Linux, its process namespace.
+A process id from another namespace, for example that of a sandboxed caller, says nothing here,
+so the slot's file lock decides for such a record: while the lock is held the slot stays leased,
+and once it is free the record is removed and hygiene treats the slot as idle.
 Discovery checks marked `preflight-cargo-*` targets beside the configured
 shared target and recognizable test directories under scratch. The selector's in-directory
 lease protects active affected-test runs.
@@ -556,12 +562,16 @@ The versioned `pg-worker-liveness` service and timer use a coordinator
 both updated binaries on the service PATH. The liveness command delivers
 through the host-link watchdog outbox and retries pending events. Events
 with a permanent payload refusal move to `watchdog/rejected`. Use one
-coordinator timer for the fleet to avoid redundant SSH monitors.
+coordinator timer for the fleet to avoid redundant SSH monitors. A failed pass
+names each undelivered alert with the exit code of
+`plangraph host-link-deliver`; its output is not repeated.
 
 ### Oversight handoff
 
 The keeper host runs oversight every minute. The [oversight inbox guide](operations/oversight-inbox.md)
 covers schedules, collection, acknowledgements and the failed-unit baseline.
+The same guide describes `units.service-failed` (one line per failed manifest
+unit) and `keeper.waiting`, which replaced the Python oversight-check unit.
 On workers, `plangraph oversight run --check feeder.notice` reads persisted feeder
 counters and warns when a current host and notice kind spans 24 hours. See the
 [feeder state and recovery rules](writer-feeder.md#scheduled-shadow-decisions).

@@ -2,6 +2,7 @@
 
 mod affected;
 mod args;
+mod by_base;
 mod command;
 mod dispatch;
 mod entry;
@@ -21,6 +22,7 @@ mod preflight_disk;
 mod preflight_session;
 pub(crate) mod repository_guards;
 mod selection;
+mod test_loss;
 
 #[cfg(test)]
 mod input_tests;

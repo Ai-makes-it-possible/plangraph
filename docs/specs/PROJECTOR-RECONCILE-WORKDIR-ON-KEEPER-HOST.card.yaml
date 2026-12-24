@@ -1,37 +1,40 @@
-project: plangraph
-cards:
-  PROJECTOR-RECONCILE-WORKDIR-ON-KEEPER-HOST:
-    outcome: Withhold nightly projector reconciliation with a working-directory receipt and disarm a previously installed timer while the family is parked.
-    read_set:
-      - deploy/systemd/plangraph-projector-reconcile.service
-      - deploy/systemd/plangraph-projector-reconcile.timer
-      - rust/plangraph-cli/src/deploy_manifest/unit_activation.rs
-      - rust/plangraph-cli/src/deploy_manifest/stamp.rs
-      - rust/plangraph-cli/src/host_sync_release/rollout.rs
-      - rust/plangraph-cli/tests/host_sync_rollout.rs
-      - rust/plangraph-cli/tests/host_sync_rollout/review_units.rs
-      - docs/specs/HOST-UNITS-ON-CURRENT.md
-    write_set:
-      - deploy/manifest.toml
-      - rust/plangraph-cli/src/deploy_manifest/mod.rs
-      - rust/plangraph-cli/src/deploy_manifest/validate.rs
-      - rust/plangraph-cli/src/host_sync_release/unit_preconditions.rs
-      - rust/plangraph-cli/src/host_sync_release/unit_plan.rs
-      - rust/plangraph-cli/src/host_sync_release/units.rs
-      - rust/plangraph-cli/src/host_sync_release/rollout_preview.rs
-      - rust/plangraph-cli/tests/host_sync_rollout/unit_regressions.rs
-      - rust/plangraph-cli/tests/host_sync_rollout/manifest_units.rs
-      - deploy/systemd/README.md
-      - docs/projector.md
-      - changelog.d/PROJECTOR-RECONCILE-WORKDIR-ON-KEEPER-HOST.md
-    exports:
-      - "host-sync release receipt: missing site inputs: <dir>"
-      - "E1: projector_reconcile_reports_missing_workdir"
-      - "E2: projector_reconcile_disarms_an_installed_timer"
-    forbid_paths: [src/, .github/, deploy/systemd/plangraph-projector.service]
-    smoke_checks: [git diff --check]
-    check_cmd: "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_rollout"
-    heldout_check: null
-    window_class: 128k
-    risk_tags: [live-step]
-    estimate_tokens: 16000
+{
+  "project": "plangraph",
+  "cards": {
+    "PROJECTOR-RECONCILE-WORKDIR-ON-KEEPER-HOST": {
+      "outcome": "Take the projector reconcile unit out of the release so no release leaves it failed.",
+      "read_set": [
+        "rust/plangraph-cli/src/deploy_manifest/mod.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/deploy_manifest/retired.rs",
+        "rust/plangraph-cli/src/host_sync_release/units.rs",
+        "rust/plangraph-cli/src/host_sync_release/units/removal.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout/retired_units.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout/manifest_units.rs",
+        "rust/plangraph-cli/tests/deploy_manifest.rs",
+        "deploy/manifest.toml",
+        "deploy/systemd/plangraph-projector-reconcile.service",
+        "deploy/systemd/plangraph-projector-reconcile.timer",
+        "docs/projector.md",
+        "tests/test_systemd_units.py",
+        "changelog.d/PROJECTOR-RECONCILE-WORKDIR-ON-KEEPER-HOST.md"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        "CHANGELOG.md",
+        "tools/new_code_allowlist.txt"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_rollout",
+      "window_class": null,
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 4000
+    }
+  }
+}
