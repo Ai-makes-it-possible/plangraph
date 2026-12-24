@@ -153,8 +153,22 @@ async function recording(page: Page, app: App, over: Partial<Stub>) {
   service.history = { "harbour:Q-COLOUR": { answered: { at: "2029-03-04T09:00:00Z", by: "desk" } } }
   Object.assign(service, over)
   await service.attach(page)
+  // How many answers to the history the page has had; the service counts an ask before it answers.
+  await page.addInitScript(() => {
+    const ask = window.fetch
+    const had = window as unknown as { past: number }
+    had.past = 0
+    window.fetch = async (input, init) => {
+      const answer = await ask(input, init)
+      if (String(input).endsWith("/history")) had.past++
+      return answer
+    }
+  })
   return service
 }
+
+/** Waits until the page has had that many answers: only then has it started the pause after the last. */
+const has = (page: Page, answers: number) => expect.poll(() => page.evaluate(() => (window as unknown as { past: number }).past)).toBe(answers)
 
 test("older entries that are not from this moment say as of when they are", async ({ app, page }) => {
   const service = await recording(page, app, { historyReadAt: "2029-03-04T10:30:00Z" })
@@ -198,22 +212,24 @@ test("entries the service holds from before a failed reading say at once as of w
 })
 
 test("one missing answer while the past is loading is tried again after the pause", async ({ app, page }) => {
-  const service = await recording(page, app, { historyLoading: 1, historyMissing: 1 })
+  const service = await recording(page, app, { historyLoading: 1, historyMissing: 1, historySlow: 2000 })
   await page.clock.install()
   await app.open("#/questions/history")
   await expect(page.getByTestId("past-loading")).toBeVisible()
   await expect.poll(async () => (await page.clock.runFor(500), service.historyReads)).toBe(2)
+  await has(page, 2)
   await page.clock.runFor(31_000)
   await expect(rowOf(page, "harbour:Q-COLOUR")).toContainText("recorded by desk")
   await expect(page.getByTestId("past-loading")).toHaveCount(0)
 })
 
 test("a service that stays missing ends the loading line and is said not to be readable", async ({ app, page }) => {
-  const service = await recording(page, app, { historyLoading: 1, historyMissing: 2 })
+  const service = await recording(page, app, { historyLoading: 1, historyMissing: 2, historySlow: 2000 })
   await page.clock.install()
   await app.open("#/questions/history")
   await expect(page.getByTestId("past-loading")).toBeVisible()
   await expect.poll(async () => (await page.clock.runFor(500), service.historyReads)).toBe(2)
+  await has(page, 2)
   await page.clock.runFor(31_000)
   await expect(page.getByTestId("past-failed")).toHaveText("Older entries could not be read now.")
   await expect(page.getByTestId("past-loading")).toHaveCount(0)
@@ -222,13 +238,13 @@ test("a service that stays missing ends the loading line and is said not to be r
 })
 
 test("a history that is not passed on yet is asked twice and said not to be switched on", async ({ app, page }) => {
-  const service = await recording(page, app, { historyMissing: 100 })
+  const service = await recording(page, app, { historyMissing: 100, historySlow: 2000 })
   await page.clock.install()
   await app.open("#/questions/history")
   await expect(rowOf(page, "harbour:Q-COLOUR")).toBeVisible()
-  await expect.poll(() => service.historyReads).toBe(1)
+  await has(page, 1)
   await page.clock.runFor(31_000)
-  await expect.poll(() => service.historyReads).toBe(2)
+  await has(page, 2)
   await page.clock.runFor(95_000)
   expect(service.historyReads).toBe(2)
   await expect(page.getByTestId("past-loading")).toHaveCount(0)

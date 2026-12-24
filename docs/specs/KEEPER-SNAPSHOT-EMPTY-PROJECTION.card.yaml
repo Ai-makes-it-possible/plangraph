@@ -1,0 +1,53 @@
+{
+  "project": "plangraph",
+  "prerequisites": [
+    {
+      "kind": "held_at_dispatch",
+      "value": false
+    }
+  ],
+  "cards": {
+    "KEEPER-SNAPSHOT-EMPTY-PROJECTION": {
+      "outcome": "An explicit empty fields projection returns key-only items with a filter echo.",
+      "read_set": [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache/views.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache/projection.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment/read.rs",
+        "rust/plangraph-cli/tests/keeper_snapshot_cache/protocol.rs",
+        "rust/plangraph-cli/tests/keeper_snapshot_cache/fixture.rs",
+        "rust/plangraph-cli/tests/keeper_snapshot_cache/deployment.rs",
+        "rust/plangraph-cli/tests/keeper_snapshot_cache/mod.rs",
+        "src/plangraph/keeper/snapshot_filter.py",
+        "src/plangraph/keeper/api.py",
+        "tests/test_snapshot_filter.py"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache/views.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment/read.rs",
+        "rust/plangraph-cli/tests/keeper_snapshot_cache/protocol.rs",
+        "docs/KEEPER.md",
+        "docs/keeper-operations.md",
+        "docs/keeper-snapshot-staleness.md",
+        "docs/contract/keeper-contract-v1-routes.md",
+        "changelog.d/KEEPER-SNAPSHOT-EMPTY-PROJECTION.md"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        "src/",
+        "tools/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "plangraph host-sync --run-writer-test-postgres -- cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_storage_schema keeper_snapshot_cache",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "public-contract"
+      ],
+      "estimate_tokens": 35000
+    }
+  }
+}

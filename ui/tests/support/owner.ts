@@ -97,6 +97,8 @@ export class Stub {
   historyStale = 0
   /** How often the history was asked for, and when the service says it read what it holds. */
   historyReads = 0
+  /** How long an answer to the history takes once it is counted, in milliseconds. */
+  historySlow = 0
   historyReadAt?: string
   /** When the keeper recorded the end of an item, by key. */
   history: Record<string, { answered?: { at: string; by: string }; cancelled?: { at: string } }> = {}
@@ -114,6 +116,8 @@ export class Stub {
   heldReads: { status: number | null; after: Promise<void> }[] = []
   /** The items as the keeper holds them now; an answer is checked against them. */
   items: FixtureItem[] = []
+  /** The lift lists of the keeper, by question key. */
+  lists: Record<string, { option: string; sha256: string; items: { key: string; title: string }[] }> = {}
   /** Every write as it arrived. */
   posts: { path: string; text: string; body: Record<string, unknown> }[] = []
   reads = 0
@@ -201,6 +205,7 @@ export class Stub {
     return say("state_saved", {
       login,
       answers,
+      ...(Object.keys(this.lists).length && { lists: this.lists }),
       ...(unreadable.length && { unreadable }),
       later: this.later,
       asked: this.requests,
@@ -225,6 +230,7 @@ export class Stub {
     }
     if (path === "history" && request.method() === "GET") {
       this.historyReads++
+      if (this.historySlow) await new Promise((done) => setTimeout(done, this.historySlow))
       if (this.historyLoading-- > 0) return reply([200, { items: {}, loading: true }])
       if (this.historyMissing-- > 0) return route.fulfill({ status: 404, body: "" })
       if (this.historyBroken-- > 0) return route.fulfill({ status: 504, body: "" })
@@ -236,7 +242,9 @@ export class Stub {
     const body = JSON.parse(text) as Record<string, unknown>
     this.posts.push({ path, text, body })
     const type = (await request.allHeaders())["content-type"]
-    if (type !== "application/json" || String(Object.keys(body).sort()) !== String(FIELDS[path]) || !UUID.test(String(body.request_id))) {
+    // An answer names the hash of a lift list only when one was on the page.
+    const fields = Object.keys(body).filter((name) => path !== "answer" || name !== "lift_shown")
+    if (type !== "application/json" || String(fields.sort()) !== String(FIELDS[path]) || !UUID.test(String(body.request_id))) {
       this.wrong.push(`${path} ${type} ${text}`)
       return reply(say("bad_request"))
     }
@@ -300,7 +308,7 @@ export class Stub {
     const current = path === "answer" ? (this.answers[key] ?? { seq: this.unreadable[key] ?? 0 }) : this.order
     if (body.replaces !== current.seq) return this.inEffect(path, key)
     if (path === "answer") {
-      if (digestOf(item!) !== body.shown) {
+      if (digestOf(item!) !== body.shown || body.lift_shown !== this.lists[key]?.sha256) {
         const { title = null, description = null, choices = null } = item!
         return say("changed", { question: { title, description, choices } })
       }
