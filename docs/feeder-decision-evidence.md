@@ -12,8 +12,6 @@ The [`feeder.shadow` check](operations/oversight-inbox.md#feeder-shadow) compare
 these observations with the writers that run. A feeder writer whose status file is
 on no start row of `feeder/starts.jsonl` raises an urgent finding, and a running
 feeder timer without an observation in the last ten minutes raises its own.
-Such a finding whose urgent line the fleet bus has not confirmed stays open, marked
-`recovered:`, for up to a day after the condition ends.
 
 ## Placement report
 

@@ -18,21 +18,21 @@ than its pass limit of 400 seconds).
 
 At the end of the wait the job prints
 `refresh_pending	<seconds>	disposition=skipped-refresh` and exits 0 when it saw a
-refresh or a restart. A restart is seen when `plangraph-keeper.service` has a
+refresh or a restart. The unit counts such skips and exits 1 on the third in a
+row; `merge-close --keeper-scope` started by hand, without `--scheduled`, exits 1
+on the first. A restart is seen when `plangraph-keeper.service` has a
 new `InvocationID`. A Keeper that was not restarted since the upgrade names no
 generation: the scheduled close fails on its `running` reply at once, and the
 reconciler fails at the end of its wait unless it saw a restart. The next timer
 run does the work, and the reconciler keeps its last proposal file. A refresh
 that starts between the wait and the apply is also a skipped tick: the Keeper
-answers `pending` and applies nothing. A scheduled unit counts these skipped
-ticks and exits 1 on the third in a row, see
-[scheduled Keeper merge close](../keeper-operations.md#scheduled-keeper-merge-close).
+answers `pending` and applies nothing.
 
 The job still fails on a `failed` refresh status, a refused request, a rejected
 token, a lost reply of the apply request, or a Keeper that does not answer and
-shows no restart. A request timeout of the scheduled `reconcile-merged` is the
-exception: it applies nothing, so it counts as a skipped tick, with or without a
-restart. The full rebuild and the preview do not wait.
+shows no restart. A timed-out proposal request of `reconcile-merged` is the
+exception: it applies nothing and counts as a skipped tick. The full rebuild and
+the preview do not wait.
 
 ## Commit ids after a history rewrite
 

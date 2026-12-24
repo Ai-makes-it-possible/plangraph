@@ -32,7 +32,7 @@ pub(super) fn run(home: &Path, mode: Mode) -> (i32, Vec<String>) {
 
 /// Stage the units before asking systemd to load them and enable the timer.
 fn configure(home: &Path, mode: Mode, rows: &mut Vec<String>) -> Result<(), String> {
-    configure_units(home, mode, rows, COMPONENT, &SOURCES, None)
+    configure_units(home, mode, rows, COMPONENT, &SOURCES)
 }
 
 /// Stage a deployment manifest's user unit family and activate its timer.
@@ -42,7 +42,6 @@ pub(super) fn configure_units(
     rows: &mut Vec<String>,
     component: &str,
     sources: &[(&str, &str)],
-    dependency: Option<&str>,
 ) -> Result<(), String> {
     let manifest = Manifest::parse(include_str!("../../../deploy/manifest.toml"))?;
     let family = manifest
@@ -50,17 +49,7 @@ pub(super) fn configure_units(
         .iter()
         .find(|unit| unit.name == component && unit.scope == Scope::User)
         .ok_or("user unit family missing from deployment manifest")?;
-    let extra = dependency
-        .map(|dependency| {
-            manifest
-                .unit
-                .iter()
-                .find(|unit| unit.name == dependency && unit.scope == Scope::User)
-                .and_then(|unit| unit.installed_service_unit())
-                .ok_or("dependency service missing from deployment manifest")
-        })
-        .transpose()?;
-    for file in extra.iter().chain(&family.files) {
+    for file in &family.files {
         let (_, source) = sources
             .iter()
             .find(|(name, _)| name == file)

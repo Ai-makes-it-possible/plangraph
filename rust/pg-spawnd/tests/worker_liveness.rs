@@ -144,14 +144,15 @@ fn delivery_continues_past_failed_events_and_quarantines_permanent_refusals() {
     assert!(!result.status.success());
     let stderr = String::from_utf8_lossy(&result.stderr);
     let retried = format!(
-        "{} Keeper did not acknowledge worker alert (host-link-deliver exit 1: keeper unreachable)",
+        "{} Keeper did not acknowledge worker alert (host-link-deliver exit 1)",
         names[0]
     );
     assert!(stderr.contains(&retried), "{stderr}");
+    assert!(!stderr.contains("keeper unreachable"), "{stderr}");
     assert!(stderr.contains(&format!("{} Keeper refused worker alert", names[1])));
     let kept = format!(
         "{stuck} could not acknowledge delivered worker alert locally \
-         (host-link-deliver exit 0: no message); cannot remove: "
+         (host-link-deliver exit 0); cannot remove: "
     );
     assert!(stderr.contains(&kept), "{stderr}");
     assert!(outbox.join(&names[0]).exists());

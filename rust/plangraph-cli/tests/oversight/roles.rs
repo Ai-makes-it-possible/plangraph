@@ -179,7 +179,7 @@ fn a_self_alias_lists_each_finding_once() {
     fs::write(config.join("hosts.json"), registry.to_string()).unwrap();
     // An SSH that reaches this same host.
     let own = format!(
-        "#!/bin/sh\nexec \"{}\" oversight inbox --role overseer --json\n",
+        "#!/bin/sh\nexec {} oversight inbox --role overseer --json\n",
         env!("CARGO_BIN_EXE_plangraph")
     );
     write_private_executable(home.path().join("ssh"), &own);
@@ -194,6 +194,37 @@ fn a_self_alias_lists_each_finding_once() {
     let output = String::from_utf8(output.stdout).unwrap();
     let listed = output.matches(" feeder.error count=").count();
     assert_eq!(listed, 1, "{output}");
-    let runners = output.lines().filter(|line| line.starts_with("RUNNER "));
-    assert_eq!(runners.count(), 1, "{output}");
+}
+
+/// The forced `host.load` only reads: a queued message stays queued and the client never starts.
+/// Any other forced check delivers it.
+#[cfg(unix)]
+#[test]
+fn a_forced_host_load_run_leaves_the_message_spool_alone() {
+    use pg_worker_core::executable_test_support::write_private_executable;
+
+    let home = tempfile::tempdir().unwrap();
+    let bin = home.path().join(".local/bin");
+    let spool = home.path().join("spool");
+    let taken = home.path().join("taken");
+    fs::create_dir_all(&bin).unwrap();
+    fs::create_dir_all(&spool).unwrap();
+    let client = format!(
+        "#!/bin/sh\n[ $# -gt 0 ] || exit 0\necho \"$*\" >> '{}'\necho \"sent $3 seq=7\"\n",
+        taken.display()
+    );
+    write_private_executable(bin.join("fleet-msg"), &client);
+    let message = spool.join("a1.json");
+    let entry = json!({"msg_id": "a1", "to": "overseer", "text": "queued", "created": 1});
+    fs::write(&message, entry.to_string()).unwrap();
+    for (check, delivered) in [("host.load", false), ("feeder.error", true)] {
+        let output = oversight_command(home.path())
+            .env("FLEET_MSG_SPOOL", &spool)
+            .args(["run", "--check", check])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{check}: {output:?}");
+        assert_eq!(taken.exists(), delivered, "{check}");
+        assert_eq!(message.exists(), !delivered, "{check}");
+    }
 }

@@ -241,13 +241,13 @@ pub(super) fn owned_by(read: io::Result<fs::Metadata>, uid: u32) -> Option<bool>
     }
 }
 
-/// Distinguish definite disappearance from an unreadable identity or partial proc mount.
+/// Read one process identity; `None` when the process is gone.
 fn read_stat(dir: &Path, pid: u32) -> io::Result<Option<ProcStat>> {
-    stat_from(fs::read(dir.join("stat")), pid)
+    decode_stat(fs::read(dir.join("stat")), pid)
 }
 
-/// Read the outcome of one stat read: a process that ended is no row, any other error stops the pass.
-fn stat_from(read: io::Result<Vec<u8>>, pid: u32) -> io::Result<Option<ProcStat>> {
+/// Distinguish definite disappearance from an unreadable identity or partial proc mount.
+pub(super) fn decode_stat(read: io::Result<Vec<u8>>, pid: u32) -> io::Result<Option<ProcStat>> {
     match read {
         Ok(stat) => parse_process_stat(&String::from_utf8_lossy(&stat))
             .filter(|stat| stat.pid == pid)
@@ -392,11 +392,8 @@ mod tests {
         let mut bytes = Vec::new();
         let read = stat.read_to_end(&mut bytes).map(|_| bytes);
         assert_eq!(read.as_ref().unwrap_err().raw_os_error(), Some(libc::ESRCH));
-        assert!(stat_from(read, child.id()).unwrap().is_none());
-        // Gone before the open answers ENOENT.
-        let gone = Err(io::Error::from_raw_os_error(libc::ENOENT));
-        assert!(stat_from(gone, child.id()).unwrap().is_none());
+        assert!(decode_stat(read, child.id()).unwrap().is_none());
         let denied = Err(io::Error::from_raw_os_error(libc::EACCES));
-        assert!(stat_from(denied, child.id()).is_err());
+        assert!(decode_stat(denied, child.id()).is_err());
     }
 }

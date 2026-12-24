@@ -237,15 +237,15 @@ impl Probe for SystemProbe {
         statvfs(path)
     }
 
+    #[cfg(target_os = "linux")]
+    fn io_priority(&self, pid: u32) -> Option<c_long> {
+        pg_worker_core::priority::io_priority(pid)
+    }
+
     fn keeper_view(&self, path: &str, limit: Duration) -> Result<Vec<u8>, String> {
         let client = crate::keeper_events::Client::new(&self.env)?;
         let value: serde_json::Value = client.get_within(path, limit)?;
         serde_json::to_vec(&value).map_err(|e| e.to_string())
-    }
-
-    #[cfg(target_os = "linux")]
-    fn io_priority(&self, pid: u32) -> Option<c_long> {
-        pg_worker_core::priority::io_priority(pid)
     }
 
     /// Read a bounded keeper response.

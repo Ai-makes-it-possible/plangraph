@@ -32,6 +32,7 @@ pub(super) struct Settings {
 
 /// Start the installed Keeper daemon with the regular config, locks, and authentication.
 pub(in crate::keeper_policy) fn serve(args: &[String]) -> i32 {
+    crate::keeper_policy::signal_sender::record_senders();
     let result = (|| {
         let mut settings = BTreeMap::new();
         let (pairs, remainder) = args.as_chunks::<2>();

@@ -40,7 +40,7 @@ fn due_operational_writer_alarms_route_to_attended_and_routing() {
     fs::create_dir_all(&bin).unwrap();
     write_private_executable(
         bin.join("fleet-msg"),
-        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$HOME/deliveries\"\necho 'sent 1f seq=1'\n",
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$HOME/deliveries\"\n",
     );
     let state = home.path().join(".local/state/plangraph");
     let now = chrono::Utc::now().timestamp();

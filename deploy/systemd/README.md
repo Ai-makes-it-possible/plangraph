@@ -60,7 +60,7 @@ unverified host.
 | pg-five-numbers.service + .timer | Publish the [weekly landing metrics](../../docs/weekly-five-numbers.md) to telemetry and the evidence directory on Mondays | keeper host |
 | pg-lane-cleanup.service + .timer | daily `plangraph lane-cleanup --apply` (delete finished branches and close ended probes); needs `lane-cleanup.env` (`PG_GH_REPO`, `PG_LANE_STATE`, `PG_LANE_DELETE_REMOTE`), the site config's App issuer and key file and the App remote; enable the timer only after the dry run was read; see [branch lifetime](../../docs/lane-lifetime.md) | land host |
 | pg-owner-web.service | `plangraph owner serve`, the owner's write path of the web page. Not activated yet; see [owner web](../../docs/owner-web.md). Needs `~/.config/plangraph/owner-web.toml` (template `owner-web.toml.example`). | keeper host |
-| plangraph-keeper.service | Persistent daemon launched by `plangraph keeper-policy serve-merge-refresh`. Set `PG_KEEPER_PYTHON` for a matching virtualenv. The [Keeper deployment smoke](keeper-deploy.md) checks the new invocation's startup record. | keeper host |
+| plangraph-keeper.service | Persistent daemon launched by `plangraph keeper-policy serve-merge-refresh`. Set `PG_KEEPER_PYTHON` for a matching virtualenv. The [Keeper deployment smoke](keeper-deploy.md) checks the new invocation's startup record. The unit has `Restart=always`: the Keeper starts again after any exit that nobody ordered, and `systemctl --user stop` still stops it. On SIGTERM or SIGINT the journal gets one line `keeper: SIGTERM from pid N uid N: COMMAND`. | keeper host |
 | pg-keeper-backup.service + .timer | daily keeper schema dump (restore test, ledger, 14 daily and 8 weekly kept, verified copies on the registry hosts that name a Keeper dump folder); see [keeper backup](../../docs/keeper-backup.md); needs `~/.config/plangraph/keeper-backup.env` (mode 0600, template `keeper-backup.env.example`) | keeper host |
 | plangraph-projector.service | continuous projector run loop (30 s poll): attempts reach the keeper | keeper host |
 | pg-quota-facts@.service + .timer | push the quota snapshot every 5 min to the worker named by the host-link instance; installed, no instance enabled while the feeder is dry; see [publishing](../../docs/writer-feeder.md#publishing-the-quota-snapshot) | keeper host |
@@ -188,6 +188,8 @@ leg and runs before Cargo admission. The card supplies the spawner's minimum
 positive token estimate because the probe makes no model request. A site-specific
 probe wrapper without the `spawn` subcommand still receives its configured `--dry-run`
 arguments.
+The identity check is asked again every two seconds for up to 45 seconds, the
+time a restarted Keeper needs before it answers.
 Host sync installs the release's eligible manifest files as regular files,
 replacing checkout symlinks atomically. It enables and starts eligible user
 timers and services. The release receipt's `units` map
@@ -525,6 +527,8 @@ must be available before the first throughput tick.
 See [Keeper deployment](keeper-deploy.md) for the guarded restart, registry,
 smoke checks, and recovery when the candidate Keeper is unavailable. The smoke
 success message goes to stderr so the train receives the invocation ID on stdout.
+After a native schema migration commits, startup verification can take up to
+180 seconds. A failure names the startup step and reports the committed change.
 
 ## Feeder live starts
 

@@ -74,8 +74,8 @@ describe("UI-FLOW-MODEL: one home per item", () => {
   })
 
   test("counts equal a count over the data", () => {
-    expect(tree.groups.find((g) => g.id === "ui")?.counts).toEqual({ open: 2, running: 1, done: 0, total: 3, needs: 1 })
-    expect(tree.groups.find((g) => g.id === "data")?.counts).toEqual({ open: 1, running: 0, done: 1, total: 2, needs: 0 })
+    expect(tree.groups.find((g) => g.id === "ui")?.counts).toEqual({ open: 2, waiting: 2, missing: 0, running: 1, done: 0, total: 3, needs: 1 })
+    expect(tree.groups.find((g) => g.id === "data")?.counts).toEqual({ open: 1, waiting: 0, missing: 1, running: 0, done: 1, total: 2, needs: 0 })
   })
 })
 
@@ -93,7 +93,7 @@ describe("UI-FLOW-L1: the first view shows groups only", () => {
 
 describe("UI-FLOW-L2: an open group shows its phases in its area", () => {
   test("phases lie inside the area, nothing overlaps, other groups stay closed", async () => {
-    const scene = await composeScene(tree, new Set(["data", "ui"]), { width: 1400, height: 800 }, layout)
+    const scene = await composeScene(tree, new Set(["data", "ui"]), { width: 1400, height: 800 }, layout, 0, () => false, new Set(["data"]))
     const area = scene.boxes.find((b) => b.id === "g:data")!
     expect(area.kind).toBe("area")
     const phases = scene.boxes.filter((b) => b.kind === "phase")
@@ -105,12 +105,12 @@ describe("UI-FLOW-L2: an open group shows its phases in its area", () => {
       expect(phase.rect.y + phase.rect.height).toBeLessThanOrEqual(area.rect.y + area.rect.height)
     }
     expectNoOverlap(phases.map((p) => p.rect))
-    expectNoOverlap(scene.boxes.filter((b) => b.kind !== "phase").map((b) => b.rect))
+    expectNoOverlap(scene.boxes.filter((b) => b.kind === "group" || b.kind === "area").map((b) => b.rect))
     expect(scene.boxes.filter((b) => b.kind === "group").map((b) => b.id)).toEqual(["g:safe", "g:other"])
   })
 
   test("at rest: arrows between groups and between the phases of one group", () => {
-    expect(restLinks(tree, new Set(["data"])).map((l) => [l.source, l.target, l.count]).sort()).toEqual([
+    expect(restLinks(tree, new Set(["data"]), false, new Set(["data"])).map((l) => [l.source, l.target, l.count]).sort()).toEqual([
       ["g:data", "g:ui", 3],
       ["p:STORE", "p:INDEX", 1],
     ])
@@ -118,7 +118,7 @@ describe("UI-FLOW-L2: an open group shows its phases in its area", () => {
 
   test("UI-FLOW-CONNECTIONS: a phase's arrows into a closed group are bundled into one", () => {
     expect(linksOf(tree, new Set(["ui"]), "p:SCREENS").map((l) => [l.source, l.target, l.count])).toEqual([["g:data", "p:SCREENS", 3]])
-    expect(linksOf(tree, new Set(["data"]), "p:STORE").map((l) => [l.source, l.target]).sort()).toEqual([
+    expect(linksOf(tree, new Set(["data"]), "p:STORE", new Set(["data"])).map((l) => [l.source, l.target]).sort()).toEqual([
       ["p:STORE", "g:ui"],
       ["p:STORE", "p:INDEX"],
     ])

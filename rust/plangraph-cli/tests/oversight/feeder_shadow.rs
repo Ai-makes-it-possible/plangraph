@@ -209,13 +209,6 @@ fn feeder_shadow_reports_a_silent_unit_and_knows_permitted_starts() {
             shown.display()
         ),
     );
-    // A bus client that confirms each line: an unconfirmed urgent line stays open until sent.
-    let client = home.join(".local/bin");
-    fs::create_dir_all(&client).unwrap();
-    write_private_executable(
-        client.join("fleet-msg"),
-        "#!/bin/sh\necho 'sent 1f seq=1'\n",
-    );
     let now = chrono::Utc::now().timestamp();
     let timer_since = |at: i64| {
         let at = chrono::DateTime::from_timestamp(at, 0).unwrap();

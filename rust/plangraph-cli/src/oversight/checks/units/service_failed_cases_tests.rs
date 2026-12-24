@@ -5,8 +5,6 @@ use crate::oversight::probe_fake::FakeProbe;
 use std::collections::BTreeSet;
 use std::path::Path;
 
-const ID_RUN: &str = "fedcba9876543210fedcba9876543210";
-
 /// A host whose user manager answers `failed` and lists `units`.
 fn host(failed: &str, units: &str) -> FakeProbe {
     let mut probe = FakeProbe::default();
@@ -21,23 +19,6 @@ fn host(failed: &str, units: &str) -> FakeProbe {
         );
     }
     probe
-}
-
-/// Answer the cause of `unit` with the program's line and then systemd's.
-fn journal(probe: &mut FakeProbe, unit: &str, own: &str) {
-    probe.commands.insert(
-        format!("systemctl --user show {unit} --property=InvocationID --value"),
-        (0, format!("{ID_RUN}\n")),
-    );
-    let rows = [
-        json!({"MESSAGE": own, "SYSLOG_IDENTIFIER": "program"}),
-        json!({"MESSAGE": "Main process exited, code=exited, status=2/INVALIDARGUMENT",
-               "SYSLOG_IDENTIFIER": "systemd"}),
-    ];
-    probe.commands.insert(
-        format!("journalctl --user _SYSTEMD_INVOCATION_ID={ID_RUN} + INVOCATION_ID={ID_RUN} + USER_INVOCATION_ID={ID_RUN} -n 30 --output=json --output-fields=MESSAGE,SYSLOG_IDENTIFIER --no-pager"),
-        (0, format!("{}\n{}\n", rows[0], rows[1])),
-    );
 }
 
 /// The alarm lines of a host that holds `role` and whose home is `home`.
@@ -58,24 +39,6 @@ fn alarms(probe: &FakeProbe, role: &str, home: &Path) -> Vec<String> {
     let observation = evaluate(&ctx).unwrap();
     assert!(observation.complete, "{:?}", observation.blind);
     observation.signals.into_iter().map(|s| s.summary).collect()
-}
-
-/// A dump service that ended with exit 2 is named with the program's own line.
-#[test]
-fn a_unit_that_ended_with_an_exit_code_is_named() {
-    let mut probe = host(
-        "pg-keeper-backup.service loaded failed failed Keeper dump\n",
-        "",
-    );
-    journal(
-        &mut probe,
-        "pg-keeper-backup.service",
-        "error: unexpected argument '--copy' found",
-    );
-    assert_eq!(
-        alarms(&probe, "keeper", Path::new("/fixture")),
-        ["pg-keeper-backup.service failed: error: unexpected argument '--copy' found"]
-    );
 }
 
 /// systemd keeps the failed state of a unit whose file is gone; it is named all the same.

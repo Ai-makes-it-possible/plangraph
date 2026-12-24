@@ -16,11 +16,11 @@ D-6893 and the writer brief. `KEEPER-TIMERS-WAIT-FOR-RESTART-REFRESH.md` keeps a
 
 ## State and ownership
 
-The unit state directory (`STATE_DIRECTORY`) holds `skipped-passes`; a completed pass removes it. A hand run has no counter: it never writes one, a timeout or another running pass exits 1, and a refresh still running at the end of the wait exits 0.
+The unit state directory (`STATE_DIRECTORY`) holds `skipped-passes`; a completed pass removes it. A hand run has no counter: it never writes one, a timeout or a running refresh exits 1, and a pending refresh of `reconcile-merged` exits 0.
 
 ## Call paths
 
-- E1. `merge-close --keeper-scope`: a refresh still running at the end of the wait is skipped; a running pass or a busy index is retried once after 30 s, then skipped. Only the exact busy answers count.
+- E1. `merge-close --keeper-scope`: a running refresh or pass is retried once after 30 s, then skipped. Only the exact busy answers count.
 - E2. `reconcile-merged`: the same, and a pending refresh or a timeout counts as a skip.
 
 ## Reuse

@@ -8,6 +8,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 
 mod inventory;
+pub(super) mod journal_runs;
 pub(super) mod keeper_runner;
 mod manager;
 mod oversight;
@@ -296,10 +297,49 @@ pub(super) fn noisy(
             );
             signal.subject = format!("{}:{}", unit.name, &hash[..12]);
             signal.key = Some(format!("timer.noisy:{}:{}", unit.key(), &hash[..12]));
-            signal.evidence = json!({"unit": unit.name, "count": count, "normalized": text});
+            signal.evidence = json!({"unit": unit.name, "count": count});
             signal
         })
         .collect())
+}
+
+/// The result words systemd records for a failed service or socket.
+const RESULTS: [&str; 12] = [
+    "core-dump",
+    "exec-condition",
+    "exit-code",
+    "oom-kill",
+    "protocol",
+    "resources",
+    "service-start-limit-hit",
+    "signal",
+    "start-limit-hit",
+    "timeout",
+    "trigger-limit-hit",
+    "watchdog",
+];
+
+/// The cause of a unit's failure from systemd's result word and number, never from text.
+/// `code` says whether the number is an exit status or the signal that ended the process.
+pub(super) fn result_cause(
+    result: Option<&str>,
+    code: Option<&str>,
+    status: Option<&str>,
+) -> String {
+    // `systemctl show` writes the number of the code, the journal its word.
+    let number = if matches!(code, Some("2" | "3" | "killed" | "dumped")) {
+        "signal"
+    } else {
+        "exit status"
+    };
+    let result = result.filter(|word| RESULTS.contains(word));
+    let status = status.and_then(|number| number.parse::<u32>().ok());
+    match (result, status.filter(|number| *number != 0)) {
+        (Some(result), Some(status)) => format!("result {result}, {number} {status}"),
+        (Some(result), None) => format!("result {result}"),
+        (None, Some(status)) => format!("{number} {status}"),
+        (None, None) => "result not recorded".into(),
+    }
 }
 
 /// Group warnings whose variable numeric fields differ.

@@ -37,10 +37,12 @@ pub(super) fn fire(store: &Store, now: i64, severity: Severity) -> Vec<super::fi
                 period: 120,
                 clear_after: 3,
             };
-            let signal = Signal::new("log", severity, "feeder refused");
-            let urgent = inbox.observe(&reading, vec![signal]).urgent;
-            inbox.owe(&urgent);
-            Ok(urgent)
+            Ok(inbox
+                .observe(
+                    &reading,
+                    vec![Signal::new("log", severity, "feeder refused")],
+                )
+                .urgent)
         })
         .unwrap()
 }
@@ -204,29 +206,6 @@ fn oversight_hops_through_the_configured_wsl_guest() {
     );
 }
 
-/// The own host is left out of the remote hosts by its canonical id, also when `self` is an alias.
-#[test]
-fn a_self_alias_is_no_remote_target() {
-    let dir = tempfile::tempdir().unwrap();
-    let host = |id: &str, aliases: &[&str]| {
-        serde_json::json!({
-            "id":id,"aliases":aliases,"transport":"ssh","os":"linux","state_dir":"/fixture/state",
-            "env":{},"session_mb":1,"roles":["implement"],
-            "caps":{"max_runs":1,"max_writers":1,"max_seats":1,"max_sessions":1,"mem_floor_mb":1},
-            "warmup":{"warmup_s":1,"ramp_mb":{"implement":1}},"repos":{}
-        })
-    };
-    let registry = serde_json::json!({"version":1,"self":"Own Box",
-        "hosts":[host("own",&["own box"]),host("other",&[])]});
-    std::fs::write(dir.path().join("hosts.json"), registry.to_string()).unwrap();
-    let ids: Vec<_> = super::collect::targets(dir.path())
-        .unwrap()
-        .into_iter()
-        .map(|target| target.id)
-        .collect();
-    assert_eq!(ids, ["other"]);
-}
-
 /// Coverage travels in a runner reply even when the remote inbox has no findings.
 #[test]
 fn healthy_remote_feeder_coverage_does_not_depend_on_findings() {
@@ -264,4 +243,27 @@ fn healthy_remote_feeder_coverage_does_not_depend_on_findings() {
     assert!(coverage
         .iter()
         .any(|line| line == "FEEDER-SHADOW compact missing or stale comparison"));
+}
+
+/// The own host is left out of the remote hosts by its canonical id, also when `self` is an alias.
+#[test]
+fn a_self_alias_is_no_remote_target() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = |id: &str, aliases: &[&str]| {
+        serde_json::json!({
+            "id":id,"aliases":aliases,"transport":"ssh","os":"linux","state_dir":"/fixture/state",
+            "env":{},"session_mb":1,"roles":["implement"],
+            "caps":{"max_runs":1,"max_writers":1,"max_seats":1,"max_sessions":1,"mem_floor_mb":1},
+            "warmup":{"warmup_s":1,"ramp_mb":{"implement":1}},"repos":{}
+        })
+    };
+    let registry = serde_json::json!({"version":1,"self":"Own Box",
+        "hosts":[host("own",&["own box"]),host("other",&[])]});
+    std::fs::write(dir.path().join("hosts.json"), registry.to_string()).unwrap();
+    let ids: Vec<_> = super::collect::targets(dir.path())
+        .unwrap()
+        .into_iter()
+        .map(|target| target.id)
+        .collect();
+    assert_eq!(ids, ["other"]);
 }

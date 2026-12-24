@@ -1,20 +1,22 @@
-//! A pass that a busy Keeper took is a skip, and a scheduled unit fails on the third in a row.
-//! `preflight` and `refresh` wait for a running refresh; `retry` covers the refusals they do not
-//! see: another pass holding the lock and a busy merge index.
+//! A running refresh or pass is waited for, then skipped; three skips in a row fail.
 use crate::feeder::{Env, KEEPER_TIMEOUT, MERGE_INDEX_RUNNING};
 use std::{
     fs,
     path::{Path, PathBuf},
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 const SKIP_LIMIT: u32 = 3;
 const RETRY_WAIT_SECS: u64 = 30;
+/// The least time a second try must have left after the pause.
+const RETRY_ROOM: Duration = Duration::from_secs(30);
 
-/// Whether the keeper said that a pass or its merge index is occupied, so nothing was applied.
+/// Whether the keeper said that a refresh or pass is occupied, so nothing was applied.
 pub(super) fn running(error: &str) -> bool {
-    error == super::PASS_RUNNING || error.split_whitespace().next() == Some(MERGE_INDEX_RUNNING)
+    error == super::REFRESH_STILL_RUNNING
+        || error == super::PASS_RUNNING
+        || error.split_whitespace().next() == Some(MERGE_INDEX_RUNNING)
 }
 
 /// The skip counter of a scheduled unit; a hand run has no state directory and counts nothing.
@@ -23,11 +25,11 @@ pub(super) fn counter(env: &Env) -> Option<PathBuf> {
         .map(|directory| Path::new(directory).join("skipped-passes"))
 }
 
-/// Retry once after a bounded wait while the keeper is occupied. A pass with an `end` retries
-/// only with as long again as that wait left for the request; else the refusal stands.
+/// Retry once after a bounded wait while the keeper is occupied. When `left`, the rest of the pass
+/// budget, holds no pause and second try, the busy answer stands and the pass can still count it.
 pub(super) fn retry<T>(
     env: &Env,
-    end: Option<Instant>,
+    left: impl Fn() -> Duration,
     mut pass: impl FnMut() -> Result<T, String>,
 ) -> Result<T, String> {
     match pass() {
@@ -37,8 +39,7 @@ pub(super) fn retry<T>(
                 .and_then(|value| value.parse().ok())
                 .unwrap_or(RETRY_WAIT_SECS);
             let pause = Duration::from_secs(seconds);
-            let left = end.map(|end| end.saturating_duration_since(Instant::now()));
-            if left.is_some_and(|left| left <= pause.saturating_mul(2)) {
+            if left() < pause.saturating_add(RETRY_ROOM) {
                 return Err(error);
             }
             thread::sleep(pause);
@@ -82,5 +83,29 @@ pub(super) fn skip(command: &str, counter: Option<&Path>, reason: &str) -> i32 {
 pub(super) fn ran(counter: Option<&Path>) {
     if let Some(path) = counter {
         let _ = fs::remove_file(path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A pause that would outlive the unit's time is not taken: the skip must still be counted.
+    #[test]
+    fn a_busy_answer_is_retried_only_inside_the_budget() {
+        let env = Env::from([("PG_MERGE_CLOSE_BUSY_WAIT_SECS".into(), "1".into())]);
+        for (left, tries) in [(400, 2), (31, 2), (30, 1), (0, 1)] {
+            let mut calls = 0;
+            let result: Result<(), String> = retry(
+                &env,
+                || Duration::from_secs(left),
+                || {
+                    calls += 1;
+                    Err(super::super::PASS_RUNNING.into())
+                },
+            );
+            assert_eq!(result, Err(super::super::PASS_RUNNING.into()));
+            assert_eq!(calls, tries, "{left}");
+        }
     }
 }

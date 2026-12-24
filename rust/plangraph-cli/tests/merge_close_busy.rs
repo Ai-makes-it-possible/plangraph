@@ -19,18 +19,25 @@ fn command(root: &std::path::Path) -> Command {
         .env("STATE_DIRECTORY", root.join("state"))
         .env("PG_MERGE_CLOSE_BUSY_WAIT_SECS", "0")
         .env("PG_MERGE_CLOSE_REFRESH_WAIT_SECS", "0")
+        .env("CONTROL", root.join("control"))
         .env("MODE", root.join("mode"));
     command
 }
 
-/// Run one command against a fake keeper whose answer the `mode` file chooses.
-fn run(root: &std::path::Path, mode: &str, args: &[&str]) -> Output {
-    fs::write(root.join("mode"), mode).unwrap();
+/// Run one command against a fake keeper: `control` answers the refresh requests, `mode` the
+/// apply or proposal request that follows.
+fn run(root: &std::path::Path, control: &str, mode: &str, args: &[&str]) -> Output {
+    answers(root, control, mode);
     command(root).args(args).output().unwrap()
 }
 
-/// A fake `curl` covering the locked, occupied, running, ready, pending, timed-out and broken keeper.
-/// Refresh control requests are answered apart and only the other requests are counted.
+fn answers(root: &std::path::Path, control: &str, mode: &str) {
+    fs::write(root.join("control"), control).unwrap();
+    fs::write(root.join("mode"), mode).unwrap();
+}
+
+/// A fake `curl` covering the locked, occupied, running, ready, timed-out and broken keeper. Only
+/// the apply and proposal requests are logged.
 fn fixture() -> tempfile::TempDir {
     let root = tempfile::tempdir().unwrap();
     fs::write(root.path().join("token"), "fixture").unwrap();
@@ -39,25 +46,26 @@ fn fixture() -> tempfile::TempDir {
         root.path().join("curl"),
         r#"#!/bin/sh
 /bin/cat >/dev/null
-mode="$(/bin/cat "$MODE")"
 case "$*" in
   *'"refresh":"'*)
-    case "$mode:$*" in
-      running:*) printf '{"scan":"running","generation":1}\n200' ;;
-      occupied:*) printf '{"scan":"ready","generation":1}\n200' ;;
-      timeout:*'"refresh":"start"'*) exit 28 ;;
-      *) printf '{"scan":"idle","generation":1}\n200' ;;
+    case "$(/bin/cat "$CONTROL")" in
+      timeout) exit 28 ;;
+      running) printf '{"scan":"running","generation":3}\n200' ;;
+      *) printf '{"scan":"ready","generation":2}\n200' ;;
     esac
     exit 0 ;;
+  *'"apply":true'*) ready='{"scan":"ready","closed":[],"merged_not_done":0}\n200' ;;
+  *'"watch":true'*) ready='{"merged_not_done":0,"alert":false,"would_close":[],"listed":[]}\n200' ;;
+  *) exit 22 ;;
 esac
 printf 'call\n' >> "$MODE.calls"
 locked='{"scan":"failed","within_budget":false,"reason":"merge close pass already running"}\n200'
-case "$mode" in
+case "$(/bin/cat "$MODE")" in
   locked) printf "$locked" ;;
-  pending) printf '{"scan":"pending","phase":"refresh","reason":"merge_index_running","generation":1,"apply_started":false}\n200' ;;
+  running) printf '{"scan":"running","generation":3}\n200' ;;
   timeout) exit 28 ;;
   occupied) printf '{"error":"merge_index_running"}\n409' ;;
-  ready) printf '{"scan":"ready","closed":[],"merged_not_done":0}\n200' ;;
+  ready) printf "$ready" ;;
   once) printf 'ready' > "$MODE"; printf "$locked" ;;
   quoted) printf '{"scan":"failed","reason":"git failed: merge_index_running"}\n200' ;;
   *) printf '{"scan":"failed","error":"broken"}\n200' ;;
@@ -67,7 +75,7 @@ esac
     root
 }
 
-/// Count the keeper requests made since the last call of this function.
+/// Count the apply and proposal requests made since the last call of this function.
 fn requests(root: &std::path::Path) -> usize {
     let path = root.join("mode.calls");
     let count = fs::read_to_string(&path).map_or(0, |calls| calls.lines().count());
@@ -81,7 +89,7 @@ fn keeper_scope_skips_twice_then_fails_and_a_ready_pass_resets() {
     let root = fixture();
     let args = ["merge-close", "--keeper-scope"];
     for count in 1..=2 {
-        let output = run(root.path(), "locked", &args);
+        let output = run(root.path(), "ready", "locked", &args);
         assert_eq!(output.status.code(), Some(0), "{output:?}");
         assert_eq!(requests(root.path()), 2);
         let line = String::from_utf8_lossy(&output.stderr).into_owned();
@@ -90,24 +98,21 @@ fn keeper_scope_skips_twice_then_fails_and_a_ready_pass_resets() {
             "{line}"
         );
     }
-    let third = run(root.path(), "locked", &args);
+    let third = run(root.path(), "ready", "locked", &args);
     assert_eq!(third.status.code(), Some(1), "{third:?}");
     assert!(String::from_utf8_lossy(&third.stderr).contains("3 passes skipped in a row"));
-    assert_eq!(run(root.path(), "ready", &args).status.code(), Some(0));
-    let again = run(root.path(), "running", &args);
-    assert!(String::from_utf8_lossy(&again.stderr).starts_with("skip: refresh running count=1/3"));
-}
-
-/// A refresh that began after the status request is answered as pending to the marked timer apply.
-#[test]
-fn a_marked_apply_the_keeper_did_not_start_is_a_counted_skip() {
-    let root = fixture();
-    let args = ["merge-close", "--keeper-scope", "--scheduled"];
-    for code in [0, 0, 1] {
-        let output = run(root.path(), "pending", &args);
-        assert_eq!(output.status.code(), Some(code), "{output:?}");
-        assert_eq!(requests(root.path()), 1);
-        assert!(String::from_utf8_lossy(&output.stdout).contains("disposition=skipped-refresh"));
+    // A refresh seen before or at the apply counts the same way, and a pass starts the count over.
+    for (control, mode, applies) in [("ready", "running", 2), ("running", "ready", 0)] {
+        let ready = run(root.path(), "ready", "ready", &args);
+        assert_eq!(ready.status.code(), Some(0), "{ready:?}");
+        requests(root.path());
+        let again = run(root.path(), control, mode, &args);
+        assert_eq!(again.status.code(), Some(0), "{again:?}");
+        assert_eq!(requests(root.path()), applies, "{control} {mode}");
+        assert!(
+            String::from_utf8_lossy(&again.stderr).starts_with("skip: refresh running count=1/3"),
+            "{again:?}"
+        );
     }
 }
 
@@ -117,13 +122,30 @@ fn keeper_scope_never_skips_or_repeats_a_pass_that_may_have_applied() {
     let root = fixture();
     let args = ["merge-close", "--keeper-scope"];
     for mode in ["timeout", "quoted", "broken"] {
-        let output = run(root.path(), mode, &args);
+        let output = run(root.path(), "ready", mode, &args);
         assert_eq!(output.status.code(), Some(1), "{mode}: {output:?}");
         assert_eq!(requests(root.path()), 1, "{mode}");
         assert!(!String::from_utf8_lossy(&output.stderr).contains("skip: "));
     }
 }
 
+/// A hand run closed nothing when a refresh took the whole wait, so it does not report success.
+#[test]
+fn a_hand_run_of_the_scope_fails_on_a_refresh() {
+    let root = fixture();
+    answers(root.path(), "running", "ready");
+    let output = command(root.path())
+        .env_remove("STATE_DIRECTORY")
+        .args(["merge-close", "--keeper-scope"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("refresh is still running"));
+    assert_eq!(requests(root.path()), 0);
+}
+
+/// Only a timeout of the proposal request is a skip. A status request that times out without a
+/// sign of a refresh or a restart is an outage.
 #[test]
 fn reconcile_merged_counts_a_pending_refresh_and_a_timeout_as_skips() {
     let root = fixture();
@@ -134,12 +156,24 @@ fn reconcile_merged_counts_a_pending_refresh_and_a_timeout_as_skips() {
         "--state",
         state.to_str().unwrap(),
     ];
-    for mode in ["running", "timeout"] {
-        let output = run(root.path(), mode, &args);
-        assert_eq!(output.status.code(), Some(0), "{mode}: {output:?}");
-        assert!(String::from_utf8_lossy(&output.stderr).contains("skip: "));
+    for (control, mode, count) in [("running", "ready", 1), ("ready", "timeout", 2)] {
+        let output = run(root.path(), control, mode, &args);
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "{control} {mode}: {output:?}"
+        );
+        let line = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(line.contains(&format!("count={count}/3")), "{line}");
+        let outage = run(root.path(), "timeout", "ready", &args);
+        assert_eq!(outage.status.code(), Some(1), "{outage:?}");
+        let line = String::from_utf8_lossy(&outage.stderr).into_owned();
+        assert!(
+            line.contains("curl_exit=28") && !line.contains("skip"),
+            "{line}"
+        );
     }
-    let third = run(root.path(), "running", &args);
+    let third = run(root.path(), "running", "ready", &args);
     assert_eq!(third.status.code(), Some(1), "{third:?}");
 }
 
@@ -149,8 +183,8 @@ fn a_hand_run_keeps_its_state_path_and_fails_on_a_timeout() {
     let root = fixture();
     let state = root.path().join("state/skipped-passes");
     fs::write(&state, "last proposal").unwrap();
-    for (mode, code) in [("running", 0), ("timeout", 1)] {
-        fs::write(root.path().join("mode"), mode).unwrap();
+    for (control, mode, code) in [("running", "ready", 0), ("ready", "timeout", 1)] {
+        answers(root.path(), control, mode);
         let output = command(root.path())
             .env_remove("STATE_DIRECTORY")
             .args(["reconcile-merged", "--dry-run", "--state"])
@@ -165,13 +199,15 @@ fn a_hand_run_keeps_its_state_path_and_fails_on_a_timeout() {
 #[test]
 fn a_pass_that_ends_within_the_wait_completes_the_close() {
     let root = fixture();
-    let output = run(root.path(), "once", &["merge-close", "--keeper-scope"]);
+    let args = ["merge-close", "--keeper-scope"];
+    let output = run(root.path(), "ready", "once", &args);
     assert_eq!(output.status.code(), Some(0), "{output:?}");
     assert!(String::from_utf8_lossy(&output.stdout).contains("merged-not-done\t0"));
     assert!(output.stderr.is_empty(), "{output:?}");
 }
 
-/// A retry the pass has no time left for is not slept for, and the refusal is counted as a skip.
+/// Both commands hand the retry what is left of their pass: a pause the pass cannot hold is not
+/// slept, and the refusal is counted as a skip.
 #[test]
 fn a_busy_keeper_is_not_retried_past_the_pass_budget() {
     let root = fixture();
@@ -179,7 +215,7 @@ fn a_busy_keeper_is_not_retried_past_the_pass_budget() {
     let state = state.to_str().unwrap();
     let close: &[&str] = &["merge-close", "--keeper-scope"];
     let reconcile: &[&str] = &["reconcile-merged", "--dry-run", "--state", state];
-    fs::write(root.path().join("mode"), "occupied").unwrap();
+    answers(root.path(), "ready", "occupied");
     for args in [close, reconcile] {
         let mut child = command(root.path())
             .env("PG_MERGE_CLOSE_BUSY_WAIT_SECS", "600")

@@ -13,6 +13,8 @@ pub(super) struct FakeProbe {
     pub commands: BTreeMap<String, (i32, String)>,
     pub reads_fail: bool,
     pub disk: Option<Disk>,
+    #[cfg(target_os = "linux")]
+    pub io: BTreeMap<u32, c_long>,
     pub http: BTreeMap<String, Vec<u8>>,
     /// Commands that answer only after this long.
     pub slow: BTreeMap<String, Duration>,
@@ -20,8 +22,6 @@ pub(super) struct FakeProbe {
     pub limits: Mutex<Vec<(String, Duration)>>,
     /// A directory put in place once a command runs, so that no file can be written there.
     pub obstruct: Option<PathBuf>,
-    #[cfg(target_os = "linux")]
-    pub io: BTreeMap<u32, c_long>,
 }
 
 impl FakeProbe {
@@ -106,14 +106,14 @@ impl Probe for FakeProbe {
         self.disk.ok_or_else(|| "disk has no fixture".into())
     }
 
-    fn keeper_view(&self, path: &str, limit: Duration) -> Result<Vec<u8>, String> {
-        self.limit(path, limit);
-        self.http_get(path, true)
-    }
-
     #[cfg(target_os = "linux")]
     fn io_priority(&self, pid: u32) -> Option<c_long> {
         self.io.get(&pid).copied()
+    }
+
+    fn keeper_view(&self, path: &str, limit: Duration) -> Result<Vec<u8>, String> {
+        self.limit(path, limit);
+        self.http_get(path, true)
     }
 
     fn http_get(&self, path: &str, _: bool) -> Result<Vec<u8>, String> {

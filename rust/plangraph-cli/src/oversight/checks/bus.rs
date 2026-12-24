@@ -1,7 +1,7 @@
 use super::{sessions, Context, Observation};
 use crate::oversight::finding::{Severity, Signal};
 use crate::oversight::probe::Probe;
-use crate::oversight::send::spool_dir;
+use crate::oversight::send::{spool_dir, STAGING};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -222,7 +222,9 @@ pub(super) fn spool(
 ) -> Result<Vec<Signal>, String> {
     let mut old = 0;
     let mut oldest = 0;
-    for file in probe.list_dir(path)? {
+    // Also what a killed oversight run left in its staging folder.
+    let staged = probe.list_dir(&path.join(STAGING))?;
+    for file in probe.list_dir(path)?.into_iter().chain(staged) {
         if file.extension().is_none_or(|ext| ext != "json") {
             continue;
         }

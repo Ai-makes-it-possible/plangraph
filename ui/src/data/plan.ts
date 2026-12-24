@@ -221,8 +221,10 @@ function readItem(value: Raw): Item | null {
 export function readPlan(value: unknown): PlanFile {
   const file = need(value, "items")
   const entries = list(file.items)
-  const items = entries.flatMap((entry) => (isRaw(entry) ? (readItem(entry) ?? []) : []))
-  const byKey = new Map(items.map((item) => [item.key, item]))
+  const read = entries.flatMap((entry) => (isRaw(entry) ? (readItem(entry) ?? []) : []))
+  // A key that stands in two rows is one item, so that counts, lists and its address agree; the later row holds.
+  const byKey = new Map(read.map((item) => [item.key, item]))
+  const items = [...byKey.values()]
   for (const item of items) {
     item.waitsOn =
       item.dependsOn.find((key) => {
@@ -246,7 +248,7 @@ export function readPlan(value: unknown): PlanFile {
     generated: str(file.generated),
     headSeq: num(file.head_seq),
     items,
-    unreadable: entries.length - items.length,
+    unreadable: entries.length - read.length,
     fleet: list(raw(file.fleet).hosts)
       .map(raw)
       .flatMap((h) => {

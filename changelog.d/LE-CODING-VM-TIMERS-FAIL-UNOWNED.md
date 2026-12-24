@@ -1,1 +1,1 @@
-Manifest entries carry an `owner`; a failed worker alert delivery names the alert, the delivery command's exit code and its last error line.
+Manifest entries carry an `owner`; a failed worker alert delivery names the alert and the delivery command's exit code. The process reaper leaves out a process that ends while its `/proc` files are read (ESRCH) instead of failing the whole pass.

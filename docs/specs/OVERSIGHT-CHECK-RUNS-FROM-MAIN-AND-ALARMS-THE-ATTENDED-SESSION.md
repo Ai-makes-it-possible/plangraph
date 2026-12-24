@@ -56,7 +56,7 @@ Deleting the Python oversight modules, the hand-run `oversight-check` and `overs
 
 ## Acceptance
 
-The card check passes. On the keeper host the old timer is gone, pg-oversight.service exits 0 and a failed manifest unit reaches the attended-impl inbox with its last error line.
+The card check passes. On the keeper host the old timer is gone, pg-oversight.service exits 0 and a failed manifest unit reaches the attended-impl inbox with systemd's result word and exit status or signal number, never a line the unit printed.
 
 | ID | Entry point | Observable result | Evidence |
 | --- | --- | --- | --- |

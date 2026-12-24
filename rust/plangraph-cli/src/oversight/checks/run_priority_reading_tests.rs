@@ -10,7 +10,6 @@ use std::{
     io,
     path::{Path, PathBuf},
     sync::Mutex,
-    time::Duration,
 };
 
 #[test]
@@ -102,9 +101,13 @@ impl Probe for Changing {
         &self,
         program: &str,
         args: &[&str],
-        limit: Duration,
+        limit: std::time::Duration,
     ) -> Result<CommandOutput, String> {
         self.before.run_within(program, args, limit)
+    }
+
+    fn keeper_view(&self, path: &str, limit: std::time::Duration) -> Result<Vec<u8>, String> {
+        self.before.keeper_view(path, limit)
     }
 
     fn statvfs(&self, path: &Path) -> Result<Disk, String> {
@@ -118,10 +121,6 @@ impl Probe for Changing {
             std::fs::write(group.join("cgroup.procs"), members).unwrap();
         }
         self.before.io_priority(pid)
-    }
-
-    fn keeper_view(&self, path: &str, limit: Duration) -> Result<Vec<u8>, String> {
-        self.before.keeper_view(path, limit)
     }
 
     fn http_get(&self, path: &str, authenticated: bool) -> Result<Vec<u8>, String> {

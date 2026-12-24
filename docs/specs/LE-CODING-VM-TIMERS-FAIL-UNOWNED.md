@@ -31,7 +31,7 @@ A manifest entry owns its `owner` role. Every owner is a recipient of `units.ser
 
 - X1. E1, changed. cargo target worker_liveness::delivery_continues_past_failed_events_and_quarantines_permanent_refusals. Asserts B1's observable result.
 - X2. E2, changed. cargo target lib::oversight::checks::units::service_failed::tests::every_manifest_owner_receives_the_unit_alarm. Asserts B2's observable result.
-- X3. E1, preserved. cargo target lib::ended_run_processes::processes::tests::a_process_that_ends_during_the_read_is_no_row. Asserts B1's observable result.
+- X3. E1, changed. cargo target lib::ended_run_processes::safety_tests::a_process_that_ends_during_the_read_is_left_out. Asserts B1's observable result.
 
 ## Non-goals
 
@@ -43,5 +43,5 @@ The card check passes and `docs/host-tools.md` describes the failure line.
 
 | ID | Entry point | Observable result | Evidence |
 | --- | --- | --- | --- |
-| B1 | E1 | The final error names each alert, the outcome, the delivery exit code, its last error line and a failed removal or quarantine. | X1 X3 |
+| B1 | E1 | The final error names each alert, the outcome, the delivery exit code (never its output) and a failed removal or quarantine. | X1 X3 |
 | B2 | E2 | Every manifest owner is a recipient of the unit alarm. | X2 |

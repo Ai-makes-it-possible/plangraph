@@ -470,12 +470,17 @@ The worker library's `user_database` module reads home folders from the host's u
 database: a named user's for the shared Cargo cache path, and the publisher's own
 account's for the jail of its interface build.
 
-## Receipts of the message bus
-
-The worker library's `bus_receipt` module reads the receipt of a sent message for the
-oversight inbox and the replan of a writer round. It places nothing.
-
 ## Spec claims
 
 The worker library's `spec_gate` module is the client of the Keeper's spec gate: it claims
 the writing of a spec and reads the recorded claims for `plangraph spec`. It places nothing.
+
+## Rust test name reader
+
+`pg_worker_core::rust_test_inventory` is exported beside the placement modules but is
+not part of the rule loader. It reads Rust test names for the test inventory and the
+[test-loss notice](ci-gate.md#test-loss-notice).
+
+## Fleet bus receipts
+
+The worker library's `bus_receipt` module reads the receipt line of `fleet-msg send` for the round replan and the oversight alarm sender; a queued or unnumbered line is no receipt.

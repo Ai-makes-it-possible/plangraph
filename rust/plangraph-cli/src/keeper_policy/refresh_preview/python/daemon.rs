@@ -9,8 +9,19 @@ use serde_json::{json, Value};
 static READY: super::MethodDef = method(c"native_merge_ready", ready);
 static CONTROL: super::MethodDef = method(c"native_merge_control", control);
 static RECORD_FAILURE: super::MethodDef = method(c"native_merge_scan_failure", record_scan_failure);
+static SIGNAL_HANDLERS: super::MethodDef = method(c"native_signal_handlers", signals);
 
 impl Python {
+    /// Wrap the function of `module` that takes the signals, so that they stay recorded.
+    pub(in super::super) fn record_senders_after(
+        &self,
+        module: &Object<'_>,
+        name: &str,
+    ) -> Result<()> {
+        let original = module.attr(name)?;
+        module.set(name, &self.scoped_callable(&SIGNAL_HANDLERS, &original)?)
+    }
+
     pub(in super::super) fn json<T: Serialize>(&self, value: &T) -> Result<Object<'_>> {
         let data =
             serde_json::to_string(value).map_err(|err| format!("encode Keeper exchange: {err}"))?;
@@ -21,19 +32,30 @@ impl Python {
         self.scoped_callable(&READY, settings)
     }
 
-    /// Run the Keeper with the spec gate on its Store class, installed here because the daemon
-    /// serves requests before it calls `ready`.
+    /// Run the installed daemon. Its `ready` callback comes after the HTTP thread started, so
+    /// the Store rules and the spec gate are bound on the Store class before.
     pub(in super::super) fn run_daemon(
         &self,
         config: &Object<'_>,
         settings: &Object<'_>,
     ) -> Result<i32> {
+        self.bind_store_rules()?;
         let store = self.module("plangraph.keeper.store")?.attr("Store")?;
         self.bind_spec_gate(&store, &config.attr("_data")?)?;
-        let ready = self.daemon_ready(settings)?;
-        self.module("plangraph.keeper.daemon")?
+        self.call_daemon(config, &self.daemon_ready(settings)?)
+    }
+
+    /// Run the daemon until it stops, with the sender of a signal recorded ahead of its handlers.
+    pub(in super::super) fn call_daemon(
+        &self,
+        config: &Object<'_>,
+        ready: &Object<'_>,
+    ) -> Result<i32> {
+        let daemon = self.module("plangraph.keeper.daemon")?;
+        self.record_senders_after(&daemon, "_install_signals")?;
+        daemon
             .attr("run")?
-            .call(&[config], &[("ready", &ready)])?
+            .call(&[config], &[("ready", ready)])?
             .decode_json()
     }
 
@@ -115,6 +137,7 @@ unsafe extern "C" fn ready(settings: Raw, args: Raw) -> Raw {
         py.bind_delivery_gate()?;
         let store = server.attr("store")?;
         py.bind_spec_prerequisites(&store)?;
+        py.bind_keeper_rules(&store)?;
         let builtins = py.module("builtins")?;
         let none = builtins.attr("None")?;
         let config = builtins.method("getattr", &[&server, &py.text("config")?, &none])?;
@@ -149,6 +172,15 @@ unsafe extern "C" fn ready(settings: Raw, args: Raw) -> Raw {
             .map_err(|e| e.to_string())?;
         }
         eprintln!("{}", crate::keeper_policy::NATIVE_REFRESH_READY);
+        Ok(Some(py.module("builtins")?.attr("None")?))
+    })
+}
+
+/// Record the sender again after the Keeper took the signals for itself.
+unsafe extern "C" fn signals(original: Raw, args: Raw) -> Raw {
+    invoke(original, args, |py, original, args| {
+        original.call(&[&args.tuple_at(0)?], &[])?;
+        crate::keeper_policy::signal_sender::record_senders();
         Ok(Some(py.module("builtins")?.attr("None")?))
     })
 }

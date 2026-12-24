@@ -119,35 +119,34 @@ that baseline produce `units.failed` findings.
 
 `units.service-failed` runs on every host every five minutes. It takes its
 units from `deploy/manifest.toml` and, for each one systemd holds as failed,
-sends `attended-impl` one urgent line with the unit's last error line: when the
+sends `attended-impl` one urgent line with systemd's result word and the exit status
+or signal number for it, never a line that the unit printed: when the
 failure starts and once a day while it lasts, until the finding is
 acknowledged. A manifest entry's `owner` names the role that answers for it;
 every owner must be a recipient of this check.
 
-The check also covers failed sockets. The last error line is read from the
-failed invocation's journal; a unit without an invocation is reported as
-`no invocation recorded`. When systemd or the journal does not answer in time,
-the line says `cause not read` and the error follows once it can be read. The
-inventories of the two managers run beside each other, as do the journal reads,
-each unit with its own limit of 8 seconds. An error that has gone out keeps its
-daily rhythm when a later journal read fails. The time of the last line is part
+The check also covers failed sockets. When systemd does not answer in time, the
+line says `cause not read` and the result follows once it can be read. The
+inventories of the two managers run beside each other, as do the unit reads,
+each unit with its own limit of 8 seconds. A result that has gone out keeps its
+daily rhythm when a later read fails. The time of the last line is part
 of the finding's record: a unit that fails again after its finding closed starts
 fresh.
 
 Every urgent line, one-time alerts and reminders alike, counts as sent only once
-`fleet-msg` reports it `sent` with a sequence number. Until then it is due: every
-run sends what is due, so a line can arrive more than once. A finding whose line
-is due stays open for up to 24 hours after its condition ended, and its summary
-then starts with `recovered:`. The delivery has a lock of its own: a run that finds it
+`fleet-msg` reports it `sent` with a sequence number, so a `queued` line or a
+failed or interrupted run sends it again at a later observation, and a line can
+arrive more than once. The delivery has a lock of its own: a run that finds it
 taken sends nothing. A receipt that cannot be written is filed as
 `oversight.blind:delivery` and the other recipients are still served. No command
 ends later than 75 seconds after the run started, inside the unit's 90; each
 recipient gets at most 8 seconds and no more than its share of what is left.
 
 The client writes each line into `oversight/` inside the shared spool, so that
-older queued messages do not delay it. What stands there is a copy of a due line:
-it is deleted at the start of a delivery and after every send. The run neither
-reads nor sends the messages of the shared spool.
+older queued messages do not delay it; a line that is only queued moves to the
+shared spool, as does what an earlier run left in `oversight/`. After the last
+recipient each queued message is sent again under its own id with the time that
+is left, and removed on its receipt. The backlog check counts both folders.
 
 On the keeper host `keeper.waiting` reports:
 
@@ -174,6 +173,38 @@ the Keeper's view of the item shows no event in that time. An item whose view is
 not read, or carries no readable `last_activity`, and every such item while the
 open questions cannot be read, is `not checked`. A stored
 `watermark_stale` alarm is reported only while the watermark cannot be read.
+
+`checks.always-failing` runs on every host every hour. It reads the journal of
+the services in `deploy/manifest.toml`, the spawner's run records (by role and by
+route) and the feeder's events of the last 30 hours. A group opens when every run
+of the last 24 hours failed, there were at least four, and the failures began a
+day or more ago. A run that exits 0 counts as failed when a line of it reports an
+error or a refusal (`ALERT`, `ERROR`, `error:`, `BLOCKED`, `REFUSED`, or a JSON
+line with `error`, a refusing `decision` or `status`, or `alarm` with no freed
+byte). A cause is made of systemd's or the run record's result word and exit
+number, or of fixed words such as `reported an error`: no finding or incident
+repeats a line that a service or a run printed, or a recorded reason. Dry runs and the feeder's routine refusals do not count as failures. A
+service whose timer is off, or that is inactive and not enabled, opens nothing.
+Each group is one finding for `attended-impl`. When an open item declares
+`Friction-Signature:` for the cause, for the recorded reason of its runs (matched only, never
+repeated) or for `failed systemd unit NAME`, that item
+gets one incident, and one more when a run succeeds and the group ends. The check
+never defines an item. An unreadable record or journal is reported as unreadable.
+
+`disk.refusals` alarms when three or more native writers ended with `disk_low`
+within an hour although a fresh reading of the named filesystem shows more than
+20 GB free.
+
+`disk.used` alarms `orchestrator` and `overseer` once while the root filesystem is
+above 85% used, naming the five largest directories that `pg-disk-hygiene`
+measured on it.
+
+`install.current` warns when an installed program differs from the release receipt
+of this host, or the receipt's Rust source differs from the checkout's
+`origin/main`.
+
+`keeper.health` reads the Keeper each minute and alarms on the second read in a
+row that gets no answer.
 
 A runner that no longer starts cannot report itself. `oversight.keeper-runner`
 runs on the worker and WSL hosts, reads the heartbeat of every registry host

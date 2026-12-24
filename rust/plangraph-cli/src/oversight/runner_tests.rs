@@ -325,21 +325,11 @@ fn the_run_record_holds_every_unchecked_name() {
     assert_eq!(lanes.as_array().unwrap().len(), 3, "{record}");
 }
 
-/// A forced `host.load` neither updates nor sends what earlier runs left open or unsent.
+/// A forced `host.load` files nothing: open overflow and receipt findings stay as they are.
 #[test]
-fn a_forced_host_load_run_leaves_earlier_lines_and_receipts_alone() {
+fn a_forced_host_load_run_leaves_open_findings_alone() {
     let home = tempfile::tempdir().unwrap();
     let store = Store::new(&home.path().join(".local/state/plangraph/oversight"));
-    let client = home.path().join(".local/bin");
-    std::fs::create_dir_all(&client).unwrap();
-    let sent = home.path().join("sent");
-    pg_worker_core::executable_test_support::write_private_executable(
-        client.join("fleet-msg"),
-        format!(
-            "#!/bin/sh\n: > '{}'\necho 'sent 1f seq=1'\n",
-            sent.display()
-        ),
-    );
     let now = chrono::Utc::now().timestamp();
     let to = ["overseer".to_owned()];
     let flood = Reading {
@@ -354,9 +344,8 @@ fn a_forced_host_load_run_leaves_earlier_lines_and_receipts_alone() {
     };
     store
         .edit(|inbox| {
-            let line = Signal::new("", Severity::Urgent, "an earlier line");
-            let change = inbox.observe(&flood, vec![line]);
-            inbox.owe(&change.urgent);
+            let signal = Signal::new("", Severity::Warn, "an earlier overflow");
+            inbox.observe(&flood, vec![signal]);
             Ok(())
         })
         .unwrap();
@@ -369,12 +358,12 @@ fn a_forced_host_load_run_leaves_earlier_lines_and_receipts_alone() {
         probe: Arc::new(FakeProbe::default()),
     };
     record_unrecorded(&store, &runtime, now, &["a lost receipt".into()]).unwrap();
-    let lines = || {
+    let findings = || {
         let inbox = store.read().unwrap();
         let rows = inbox.list("overseer", now).into_iter().cloned();
         rows.collect::<Vec<_>>()
     };
-    let before = lines();
+    let before = findings();
     assert_eq!(before.len(), 2);
     let env = [
         ("PG_HOST_ROLES", "keeper"),
@@ -383,6 +372,5 @@ fn a_forced_host_load_run_leaves_earlier_lines_and_receipts_alone() {
     let env = env.map(|(name, value)| (name.to_owned(), value.to_owned()));
     let args = ["run", "--check", "host.load"].map(str::to_owned);
     assert_eq!(super::run(home.path(), &env.into(), &args), 0);
-    assert_eq!(lines(), before);
-    assert!(!sent.exists(), "a diagnostic sends nothing");
+    assert_eq!(findings(), before);
 }

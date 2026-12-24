@@ -48,8 +48,8 @@ pub(super) fn run(env: &Env, args: &[String]) -> i32 {
     };
     let mut request =
         json!({"refresh": {"full": full, "apply": apply, "since": since, "require_seats": seats}});
-    let begun = Instant::now();
     let counter = busy::counter(env);
+    let begun = Instant::now();
     // The timer's apply waits for a refresh a restart started; a full rebuild and a preview do not.
     if apply && !full {
         let status = |max_time_secs| {
@@ -65,7 +65,7 @@ pub(super) fn run(env: &Env, args: &[String]) -> i32 {
                     request["refresh"]["scheduled"] = json!(true);
                 }
             }
-            Ok(Waited::Pending(secs)) => return skipped(counter.as_deref(), secs),
+            Ok(Waited::Pending(secs)) => return skipped(secs, counter.as_deref(), scheduled),
             Err(error) => {
                 eprintln!("merge-close: {error}");
                 return 1;
@@ -74,8 +74,12 @@ pub(super) fn run(env: &Env, args: &[String]) -> i32 {
     }
     let marked = request["refresh"]["scheduled"] == true;
     let waited = begun.elapsed().as_secs();
-    // The wait above does not see another pass or an index refusal; these are retried once.
-    let report = busy::retry(env, (!full).then(|| begun + super::PASS_BUDGET), || {
+    let left = || match full {
+        true => Duration::MAX,
+        false => super::PASS_BUDGET.saturating_sub(begun.elapsed()),
+    };
+    let report = busy::retry(env, left, || {
+        // A second try gets only what the first one left of the pass budget.
         let keeper = SlowKeeper {
             env,
             max_time_secs: close_limit(full, begun.elapsed()),
@@ -83,20 +87,21 @@ pub(super) fn run(env: &Env, args: &[String]) -> i32 {
         let report = keeper.call("close_merged_auto", Some(request.clone()))?;
         match report["scan"].as_str() {
             Some("ready") => Ok(report),
+            Some("pending") if marked && not_started(&report) => Ok(report),
+            Some("running") => Err(super::REFRESH_STILL_RUNNING.into()),
             Some("failed") if report["reason"] == super::PASS_RUNNING => {
                 Err(super::PASS_RUNNING.into())
             }
-            _ if marked && not_started(&report) => Ok(report),
             _ => Err(super::refresh::refresh_error("keeper-scope", &report)),
         }
     });
     match report {
-        Ok(report) if report["scan"] == "ready" => {
+        Ok(report) if report["scan"] == "pending" => skipped(waited, counter.as_deref(), scheduled),
+        Ok(report) => {
             busy::ran(counter.as_deref());
             print!("{}", render(&report, apply));
             0
         }
-        Ok(_) => skipped(counter.as_deref(), waited),
         // A timed-out apply may have committed pages, so only a pass that never started is skipped.
         Err(error) if busy::running(&error) => {
             busy::skip("merge-close", counter.as_deref(), &error)
@@ -108,13 +113,14 @@ pub(super) fn run(env: &Env, args: &[String]) -> i32 {
     }
 }
 
-/// Journal a tick that a running refresh took. That is no failure of the unit, until a scheduled
-/// unit has counted three skips in a row.
-fn skipped(counter: Option<&Path>, waited_secs: u64) -> i32 {
+/// Journal a tick that a running refresh took. It is no failure of the unit until the skip
+/// counter of the scheduled unit reaches its limit. A hand run did not close, so it fails.
+fn skipped(waited_secs: u64, counter: Option<&Path>, scheduled: bool) -> i32 {
     println!("refresh_pending\t{waited_secs}\tdisposition=skipped-refresh");
-    counter.map_or(0, |counter| {
-        busy::skip("merge-close", Some(counter), super::REFRESH_STILL_RUNNING)
-    })
+    if scheduled && counter.is_none() {
+        return 0;
+    }
+    busy::skip("merge-close", counter, super::REFRESH_STILL_RUNNING)
 }
 
 /// The Keeper's complete answer for a refresh that was running before any page was applied.

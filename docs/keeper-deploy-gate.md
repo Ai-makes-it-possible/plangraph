@@ -23,15 +23,15 @@ can mean also owes the release roster.
 
 - A retired unit, a `not_deployed` entry, and a unit the manifest does not name
   need no pair. The last applies only when the scanned repository is the item's
-  own. A binary the manifest does not name keeps its pairs. The retired
-  `plangraph-oversight-check` service and timer are such units.
+  own. A binary the manifest does not name keeps its pairs.
 - A host without a role of the entry needs no pair. If none of the selected hosts
   holds the role, every registry host that holds it is required. `pg-feeder` names
   the roles `keeper` and `worker`, so each host with one of them owes its pair.
 - A host whose roles cannot be read keeps its pairs, marked `roles unreadable`.
 
 A repository without a readable manifest, or with nothing at its configured path,
-narrows nothing, except that retired units never count. A path that holds
+narrows nothing, except that retired units never count. The retired
+units are the list in `rust/plangraph-cli/src/deploy_manifest/retired.rs`. A path that holds
 something else, or cannot be read, is an error, and the close is refused. With no
 host to require, the answer is `(hosts unnamed)`.
 
