@@ -110,6 +110,7 @@ fn run_checked_head(
             record["fast_checks"]["output"].as_str().unwrap_or_default()
         ));
     }
+    pg_worker_core::writer_start::keep_built(record);
     record["fast_checks"] = json!({"head":head, "status":"running"});
     driver.save(record).map_err(|e| (6, e))?;
     let started = stage::now();
@@ -117,6 +118,10 @@ fn run_checked_head(
     let stamp_failure = (matches!(&checked, Ok(Ok(()))) && !driver.stamped(head))
         .then(|| format!("fast checks exited successfully without a green stamp for {head}"));
     stage::record(record, "fast_checks", head, started);
+    // The writer stays unbuilt until a check program was launched over its change and ended.
+    if driver.check_ended(head) {
+        record["first_check_ended"] = json!(true);
+    }
     let checked = checked?;
     let failure = checked.as_ref().err().or(stamp_failure.as_ref());
     record["previous_fast_check_failures"] = json!(named_fast_check_failures(

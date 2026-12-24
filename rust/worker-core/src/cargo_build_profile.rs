@@ -1,9 +1,12 @@
 //! Build drives from the receiving host's product profile and fleet registry.
 use super::{
-    configured_mounts, resolve_with_policy, BuildMountProbe, MountProbe, Placement, BUILD_MOUNTS,
-    BUILD_SELECTION, FREE_PERCENT,
+    configured_mounts, pin_room, resolve_with_policy, BuildMountProbe, BuildRules, MountProbe,
+    Placement, BUILD_MOUNTS, BUILD_SELECTION, FREE_PERCENT,
 };
-use crate::host_profile::{drive_policy::DrivePolicy, expand_home, HostProfile, BUILD_POLICY};
+use crate::host_profile::{
+    drive_policy::{free_share, Choice, DrivePolicy},
+    expand_home, HostProfile, Selection, BUILD_POLICY,
+};
 use serde_json::Value;
 use std::{
     env,
@@ -17,6 +20,19 @@ pub(super) struct BuildConfig {
     pub(super) mounts: Option<OsString>,
     policy: Option<OsString>,
     managed_writer: bool,
+    selection: Option<OsString>,
+    state: Option<PathBuf>,
+}
+
+/// The kind of build admission.
+#[derive(Clone, Copy, Default)]
+struct Admission {
+    /// The saved run of a writer comes back to its drive.
+    resume: bool,
+    /// A writer starts for the first time.
+    new_writer: bool,
+    /// A question, which takes no round-robin turn.
+    preview: bool,
 }
 
 /// Check whether Cargo build mounts are configured, without probing the filesystems.
@@ -40,9 +56,13 @@ pub fn preview() -> io::Result<Placement> {
 
 /// Resolve local placement independently of the host's sampled admission hold.
 pub(super) fn resolve_local(pin: Option<&Placement>, preview: bool) -> io::Result<Placement> {
+    let admission = Admission {
+        preview,
+        ..Admission::default()
+    };
     BuildConfig::local()?.resolve_with(
         pin,
-        preview,
+        admission,
         env::var_os(FREE_PERCENT).as_deref(),
         &BuildMountProbe,
     )
@@ -52,21 +72,72 @@ pub(super) fn resolve_local(pin: Option<&Placement>, preview: bool) -> io::Resul
 pub fn resolve_native(pin: Option<&Placement>, resume: bool, host: &str) -> io::Result<Placement> {
     crate::disk_pressure::admit()?;
     let config = BuildConfig::local()?;
+    let admission = Admission {
+        resume,
+        ..Admission::default()
+    };
     resolve_native_with(
         &config,
         pin,
-        resume,
+        admission,
         host,
         env::var_os(FREE_PERCENT).as_deref(),
         &BuildMountProbe,
     )
 }
 
+/// The build drive of a writer that is about to start, on a `probe` that reads each drive once
+/// and whose samples refuse a drive without room for the start. A pinned drive is kept while it
+/// has room. A `preview` takes no round-robin turn and refuses as taking does; only a host that
+/// the registry does not mark as a writer host and that lists no build drive gets `None`.
+pub(crate) fn start_build(
+    lookup: &dyn Fn(&str) -> Option<OsString>,
+    pin: Option<&Placement>,
+    host: &str,
+    preview: bool,
+    probe: &impl MountProbe,
+) -> io::Result<Option<Placement>> {
+    let config = BuildConfig::local_with(lookup)?;
+    if preview && config.mounts.is_none() && !config.managed_writer {
+        return Ok(None);
+    }
+    let admission = Admission {
+        new_writer: true,
+        preview,
+        ..Admission::default()
+    };
+    let percent = lookup(FREE_PERCENT);
+    let listed = configured_mounts(config.mounts.as_deref()).unwrap_or_default();
+    // A pinned drive the host still lists but that has no room is passed over; any other pin
+    // goes on to admission, which refuses what it cannot keep. A filesystem that detached can
+    // leave its directory behind on another one, so a short sample counts only while the mount
+    // still has the pinned identity: otherwise the pin is lost and no other drive is taken.
+    let mut full = false;
+    if let Some((pin, mount)) = pin.and_then(|pin| Some((pin, pin.mount.as_ref()?))) {
+        if let Some(index) = listed.iter().position(|path| path == mount) {
+            full = match probe.sample(mount) {
+                Err(error) if error.kind() == io::ErrorKind::StorageFull => true,
+                Err(error) => return Err(error),
+                Ok(space) => {
+                    let policy = config.policy()?;
+                    let share = free_share(percent.as_deref(), policy.is_some(), true)?;
+                    !pin_room(share, policy.as_ref(), Some(index), space)
+                }
+            };
+            if full {
+                pin.validate_with(probe)?;
+            }
+        }
+    }
+    let pin = pin.filter(|_| !full);
+    resolve_native_with(&config, pin, admission, host, percent.as_deref(), probe).map(Some)
+}
+
 /// Apply native admission to the receiving host's mount readings.
 fn resolve_native_with(
     config: &BuildConfig,
     pin: Option<&Placement>,
-    resume: bool,
+    admission: Admission,
     host: &str,
     percent: Option<&OsStr>,
     probe: &impl MountProbe,
@@ -83,11 +154,7 @@ fn resolve_native_with(
                 config.host.as_deref().unwrap_or(host)
             )));
         }
-        if !resume
-            && config
-                .policy(false)?
-                .is_some_and(|policy| policy.round_robin())
-        {
+        if !admission.resume && config.policy()?.is_some_and(|policy| policy.round_robin()) {
             // A round-robin preview only suggests a mount. Admit from current readings.
             pin.validate_with(probe)?;
             None
@@ -100,7 +167,7 @@ fn resolve_native_with(
     if config.mounts.is_none() {
         return Err(config.missing_mounts(host));
     }
-    config.resolve_with(retained, false, percent, probe)
+    config.resolve_with(retained, admission, percent, probe)
 }
 
 /// Read one local JSON configuration file, distinguishing a missing file from a bad one.
@@ -134,10 +201,13 @@ impl BuildConfig {
             mounts: lookup(BUILD_MOUNTS).filter(|value| !value.is_empty()),
             policy: lookup(BUILD_POLICY).filter(|value| !value.is_empty()),
             managed_writer: false,
+            selection: lookup(BUILD_SELECTION),
+            state: crate::cleanup_policy::site_state_from(lookup).ok(),
         };
         #[cfg(all(target_os = "linux", debug_assertions, feature = "test-support"))]
         if result.mounts.is_none() {
-            result.mounts = super::probe::test_build_mount().map(PathBuf::into_os_string);
+            result.mounts =
+                lookup(super::probe::TEST_BUILD_MOUNT).filter(|mount| Path::new(mount).is_dir());
         }
         let Some(config) = config else {
             return Ok(result);
@@ -221,16 +291,26 @@ impl BuildConfig {
     fn resolve_with(
         &self,
         pin: Option<&Placement>,
-        preview: bool,
+        admission: Admission,
         percent: Option<&OsStr>,
         probe: &impl MountProbe,
     ) -> io::Result<Placement> {
+        let selection = self.selection.clone();
+        let choice = Choice {
+            new_writer: admission.new_writer,
+            preview: admission.preview,
+            state: self.state.clone(),
+        };
+        let rules = BuildRules {
+            percent,
+            policy: self.policy()?.map(|policy| choice.apply(policy)),
+            rule: Selection::of_order(selection.and_then(|value| value.into_string().ok())),
+        };
         resolve_with_policy(
             self.mounts.as_deref(),
-            percent,
-            self.policy(preview)?,
+            rules,
             pin,
-            crate::work_disks::ordered_rule(BUILD_SELECTION),
+            &choice,
             || {
                 if self.managed_writer {
                     return Err(self.missing_mounts("local"));
@@ -242,14 +322,13 @@ impl BuildConfig {
     }
 
     /// Parse the drive rule and mount floors emitted together by the profile.
-    fn policy(&self, preview: bool) -> io::Result<Option<DrivePolicy>> {
+    fn policy(&self) -> io::Result<Option<DrivePolicy>> {
         self.policy
             .as_deref()
             .map(|value| {
                 let count =
                     configured_mounts(self.mounts.as_deref()).map_or(0, |mounts| mounts.len());
-                let policy = DrivePolicy::parse(value, count)?;
-                Ok(if preview { policy.preview() } else { policy })
+                DrivePolicy::parse(value, count)
             })
             .transpose()
     }

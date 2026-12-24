@@ -1,4 +1,5 @@
 [ "$1 $2" = "fast-checks --owned-worktree" ] || exit 9
+echo PG_FAST_CHECK_LAUNCHED
 head=$(git rev-parse HEAD)
 common=$(git rev-parse --path-format=absolute --git-common-dir)
 mkdir -p "$common/plangraph-state/fast-checks"

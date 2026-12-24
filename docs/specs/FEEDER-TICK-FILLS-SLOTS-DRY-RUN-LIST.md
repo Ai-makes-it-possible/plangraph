@@ -1,6 +1,6 @@
 # FEEDER-TICK-FILLS-SLOTS-DRY-RUN-LIST
 
-Outcome. Use one feeder tick loop to fill available host slots and list the same eligible batches in dry-run mode.
+Outcome. Use one feeder tick loop to fill available host slots and list the same eligible batches in dry-run mode. For the disk reservations it simulates, a dry run may refuse more than a live tick, never less; the claim, start reservation and launch of a live tick can still refuse a start that a dry run lists.
 
 - plan_source. Keeper card FEEDER-TICK-FILLS-SLOTS-DRY-RUN-LIST and D-6826, slice 3 of the FEEDER-LIVE-ALL-HOSTS replan.
 - base commit. d948affa1da9565f12c58fb981bbf2dbc04974ad

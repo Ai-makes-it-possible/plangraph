@@ -15,6 +15,10 @@ The local listing skips unreadable records. Native batch admission requires a
 readable ownership inventory and refuses if a run record or its relevant
 private launch request is malformed.
 
+A writer start also counts the builds that other writers on this computer have still
+to make. A run record that cannot be read refuses the start as `disk_low`, because it may be a
+writer's. Of two starts at once, the one that started earlier does not count the later one.
+
 The explicit Python compatibility collector needs `python3` and plangraph
 available to the SSH shell on each POSIX host.
 Windows entries use `win_src`, for example `C:/source space/plangraph/src`;

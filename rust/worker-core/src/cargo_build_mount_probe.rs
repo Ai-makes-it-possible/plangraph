@@ -6,10 +6,14 @@ use std::{
 
 pub(crate) struct BuildMountProbe;
 
+/// Names the isolated filesystem fixture of integration-test binaries.
+#[cfg(all(target_os = "linux", debug_assertions, feature = "test-support"))]
+pub(crate) const TEST_BUILD_MOUNT: &str = "PG_TEST_BUILD_MOUNT";
+
 /// Use an isolated filesystem fixture when compiling integration-test binaries.
 #[cfg(all(target_os = "linux", debug_assertions, feature = "test-support"))]
 pub(crate) fn test_build_mount() -> Option<PathBuf> {
-    let mount = PathBuf::from(std::env::var_os("PG_TEST_BUILD_MOUNT")?);
+    let mount = PathBuf::from(std::env::var_os(TEST_BUILD_MOUNT)?);
     mount.is_dir().then_some(mount)
 }
 

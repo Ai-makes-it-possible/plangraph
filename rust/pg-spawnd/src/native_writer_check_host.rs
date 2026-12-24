@@ -192,6 +192,44 @@ mod tests {
         assert_eq!(error(0), None);
     }
 
+    /// A host run whose build step was refused reports an exit too; only the launch line says that
+    /// the check program ran.
+    #[cfg(unix)]
+    #[test]
+    fn a_remote_check_counts_as_run_only_with_its_launch_line() {
+        let directory = tempfile::tempdir().unwrap();
+        let (mut host, _, _) = super::super::sandbox_tests::fixture_host(&directory);
+        let head = host.git(&["rev-parse", "HEAD"]).unwrap();
+        host.git(&["update-ref", "refs/remotes/origin/main", &head])
+            .unwrap();
+        host.git(&["update-ref", &host.base_pin(), &head]).unwrap();
+        std::fs::create_dir_all(host.record_path.parent().unwrap()).unwrap();
+        host.tool_path = std::env::join_paths(
+            std::iter::once(directory.path().to_path_buf())
+                .chain(std::env::split_paths(&host.tool_path)),
+        )
+        .unwrap()
+        .into_string()
+        .unwrap();
+        let launch = pg_worker_core::fast_check_stamp::CHECK_LAUNCHED;
+        for (output, ran) in [
+            ("== rc=2".to_string(), false),
+            (format!("{launch}\n== rc=1"), true),
+            // A later try that finds the pool busy launches nothing and keeps the mark.
+            ("== rc=76".to_string(), true),
+        ] {
+            pg_worker_core::executable_test_support::write_script(
+                directory.path(),
+                "plangraph",
+                &format!("#!/bin/sh\ncat <<'END'\n{output}\nEND\nexit 1\n"),
+            );
+            host.fast_checks_with_scrub_at(&head, None, &json!({"remote":"fixture"}))
+                .unwrap_err();
+            let stamp = host.stamp(&head).unwrap();
+            assert_eq!(stamp.with_extension("ran").is_file(), ran, "{output}");
+        }
+    }
+
     /// The remote host-run wrapper reports a loaded-host timeout through its status line.
     #[cfg(unix)]
     #[test]

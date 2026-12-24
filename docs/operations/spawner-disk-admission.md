@@ -24,7 +24,8 @@ It never creates the mount directory.
 
 Legacy mount lists default to the verified filesystem with the most free bytes.
 The first listed mount wins a tie. An eligible legacy filesystem needs at least
-5 GiB and 10 percent free by default. Host profiles supply their build selection
+5 GiB and 10 percent free by default, and at most 60 GB
+([start demand](../writer-feeder.md#free-disk-for-a-new-start)). Host profiles supply their build selection
 rule and each drive's `min_free_gb`. Set `PLANGRAPH_DISK_MIN_FREE_PERCENT` to
 apply a percentage floor from 1 through 99. A nonempty list with no eligible
 mounts refuses with `disk_low` and reports the bytes or rejection reason.

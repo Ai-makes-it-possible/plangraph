@@ -20,12 +20,17 @@ event journal. Each host's count includes admitted runs in the chosen window.
 Each run includes the observed placement candidates, including refusal, rank,
 load per core, free memory in MiB, free bytes on the build mount, and occupied
 writer places. A legacy start can lack placement evidence. The report skips
-malformed journal lines and returns their count in `skipped_lines`.
+malformed journal lines and returns their count in `skipped_lines`. Starts and
+candidates recorded under a former computer name appear under its
+[registry id](writer-feeder.md#one-name-per-computer).
 
 The site operator must publish the writer request at
 `placement-shadow/implement.json` under the spawner state directory. This
 repository ships the readers. Each host reading and its readiness check must
 be at most 120 seconds old, and neither timestamp can be in the future.
+When several names identify the same host, fractional seconds determine which
+readiness measurement is newest. Only single-component names are used to open
+readiness and fleet files.
 The feeder and the spawner's route observation prepare the same request using
 the registered writer roster and completed native runs for learned demand.
 The shared chooser ranks and explains every supplied candidate. The record
