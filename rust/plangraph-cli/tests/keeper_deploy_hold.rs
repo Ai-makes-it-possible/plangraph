@@ -86,7 +86,7 @@ impl Fixture {
     /// The pairs one unit still misses, as the merge-close gate asks for them.
     fn missing(&self) -> Vec<String> {
         let request = json!({
-            "targets": [UNIT], "named": [], "release": [], "parts": {}, "proven": [],
+            "targets": [UNIT], "named": [], "release": [], "parts": {}, "rows": [],
             "landings": ["landed"], "coverage": {}, "changes": [],
             "repo": null, "head": null, "own_repo": true,
         });
