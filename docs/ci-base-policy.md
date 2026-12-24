@@ -65,7 +65,7 @@ the `fleet-helper` action (input `saves-cache`): it saves what it built, and a c
 built on an older one would keep both sets of artifacts, grow with a changed lock file and push the
 other caches out of the repository's 10 GB.
 
-The job `rust` removes the build products of the workspace's own crates before it saves `rust-dev`
+The job `rust` removes the build products of the workspace's own crates before it saves `rust-deps`
 (input `clean-workspace` of `cache-save`). A new checkout gives every source file a new time, so Cargo
 rebuilds these crates in any case, and unpacking them cost each job minutes.
 

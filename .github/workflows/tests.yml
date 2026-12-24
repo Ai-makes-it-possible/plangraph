@@ -207,7 +207,7 @@ jobs:
           PR_ACTION: ${{ github.event.action }}
           # The current Rust cache keys; the restore and save steps of the Rust jobs alias these lines.
           # Whoever changes the path list of a cache changes its key: the push skip checks keys only.
-          CACHE_KEY_RUST_DEV: &cache-key-rust-dev rust-dev-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
+          CACHE_KEY_RUST_DEV: &cache-key-rust-dev rust-deps-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
           CACHE_KEY_RUST_WORKER_DEV: &cache-key-rust-worker-dev rust-worker-dev-${{ runner.os }}-${{ hashFiles('rust/worker/Cargo.lock', 'rust/worker/Cargo.toml', 'rust/worker-core/Cargo.toml', 'rust/pg-spawnd/Cargo.toml', 'rust/Cargo.lock', 'rust/Cargo.toml') }}
           CACHE_KEY_RUST: &cache-key-rust rust-${{ runner.os }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
           CACHE_KEY_RUST_LINT: &cache-key-rust-lint rust-lint-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-${{ hashFiles('rust/Cargo.lock', 'rust/Cargo.toml') }}
@@ -443,7 +443,7 @@ jobs:
             ~/.cargo/git
             rust/target
           key: *cache-key-rust-dev
-          restore-keys: rust-dev-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+          restore-keys: rust-deps-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
       - name: Require MIGRATION on a keeper schema rise
         if: ${{ github.event_name == 'pull_request' && needs.select.outputs.full == 'true' }}
         env:
@@ -1274,7 +1274,7 @@ jobs:
           key: *cache-key-rust-dev
           # A push to main saves its target directory, so it starts without an older one: a cache built on a
           # restored one keeps both sets of artifacts and doubles with each changed lock file.
-          restore-keys: ${{ github.event_name != 'push' && format('rust-dev-{0}-{1}-', runner.os, hashFiles('rust-toolchain.toml')) || '' }}
+          restore-keys: ${{ github.event_name != 'push' && format('rust-deps-{0}-{1}-', runner.os, hashFiles('rust-toolchain.toml')) || '' }}
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
       - &rust-pytest
@@ -1975,7 +1975,7 @@ jobs:
             ~/.cargo/git
             rust/target
           key: *cache-key-rust-dev
-          restore-keys: rust-dev-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
+          restore-keys: rust-deps-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml') }}-
       - name: Build the jail command
         timeout-minutes: 20
         run: cargo build --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph
