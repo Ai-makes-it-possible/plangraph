@@ -75,6 +75,9 @@ max_deletes = 50
 issuer = "123456"                                     # the App id or client id that signs
 key_file = "~/.config/plangraph/land-app.pem"         # mode 0600
 # installation_id is looked up when unset; api_url is derived from the delete remote
+
+[ci_waiting]                                          # plangraph runner waiting
+owners = ["example-org"]                              # every repository of these owners is read
 ```
 
 ## Commands that read it
@@ -87,6 +90,7 @@ key_file = "~/.config/plangraph/land-app.pem"         # mode 0600
 | `plangraph resume-digest --role ROLE [--card F] [--tree D]... [--since T] [--job D]` | `paths.keeper_snapshot`, `resume.*` | Keeper, Git and open oversight findings |
 | `plangraph doctor site [--limit N]` | `paths.checkout`, `site_check.*` | nothing: the gate that keeps site directories script-free |
 | `plangraph lane-cleanup` ([branch lifetime](lane-lifetime.md)) | `lane_cleanup.*`, `land_app.*` | hand deletion of finished branches |
+| `plangraph runner waiting` ([CI jobs no runner takes](ci-waiting.md)) | `ci_waiting.owners` | reading the queued runs of each repository by hand |
 
 Each invocation owns a distinct remote worktree, bundle and temporary Git ref.
 Use `--run-key KEY` to label the worktree. Use `--full-output` to retain the complete command output, including

@@ -118,7 +118,7 @@ pub(super) fn capped_log(reader: impl Read) -> std::io::Result<(Vec<u8>, bool)> 
 }
 
 /// Decode every page, requiring a response even when the result set is empty.
-pub(super) fn parse_pages(raw: &str, field: Option<&str>) -> Result<Vec<Value>, String> {
+pub(crate) fn parse_pages(raw: &str, field: Option<&str>) -> Result<Vec<Value>, String> {
     // --paginate emits successive JSON values, including on older gh releases
     // that do not support --slurp.
     if raw.trim().is_empty() {
@@ -137,18 +137,23 @@ pub(super) fn parse_pages(raw: &str, field: Option<&str>) -> Result<Vec<Value>, 
     Ok(result)
 }
 
-/// Decode every page of a listing that states its size: the distinct rows must reach the largest stated total.
-pub(super) fn parse_inventory(raw: &str, field: &str) -> Result<Vec<Value>, String> {
-    let mut rows = std::collections::BTreeMap::new();
-    for row in parse_pages(raw, Some(field))? {
-        rows.insert(row["id"].as_u64().ok_or("unknown gh row")?, row);
-    }
+/// The largest `total_count` the pages state.
+pub(crate) fn stated_total(raw: &str) -> Result<u64, String> {
     let mut total = 0;
     for page in serde_json::Deserializer::from_str(raw).into_iter::<Value>() {
         let page = page.map_err(|_| "invalid gh JSON")?;
         total = total.max(page["total_count"].as_u64().ok_or("missing gh total")?);
     }
-    if (rows.len() as u64) < total {
+    Ok(total)
+}
+
+/// Decode every page of a listing that states its size: the distinct rows must reach the largest stated total.
+pub(crate) fn parse_inventory(raw: &str, field: &str) -> Result<Vec<Value>, String> {
+    let mut rows = std::collections::BTreeMap::new();
+    for row in parse_pages(raw, Some(field))? {
+        rows.insert(row["id"].as_u64().ok_or("unknown gh row")?, row);
+    }
+    if (rows.len() as u64) < stated_total(raw)? {
         return Err("incomplete gh listing".into());
     }
     Ok(rows.into_values().collect())

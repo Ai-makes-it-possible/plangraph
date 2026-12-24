@@ -4,10 +4,10 @@ use crate::ci_watch::github::Github;
 use serde_json::Value;
 use std::path::Path;
 
-pub(super) type Required = Vec<(String, Option<u64>)>;
+pub(crate) type Required = Vec<(String, Option<u64>)>;
 
 /// Read the branch's required contexts and app restrictions.
-pub(super) fn required_checks(gh: &mut impl Github) -> Result<Required, String> {
+pub(crate) fn required_checks(gh: &mut (impl Github + ?Sized)) -> Result<Required, String> {
     let settings = gh.value("branches/main/protection/required_status_checks")?;
     let mut required: Required = settings["checks"]
         .as_array()
@@ -34,7 +34,7 @@ pub(super) fn required_checks(gh: &mut impl Github) -> Result<Required, String> 
     Ok(required)
 }
 
-pub(super) enum Gate {
+pub(crate) enum Gate {
     Green(Option<i64>),
     Red(String),
     Pending,
@@ -86,8 +86,8 @@ pub(super) fn pull_status(
 }
 
 /// Name a failing required context for the exact head even when another context is still pending.
-pub(super) fn gates(
-    gh: &mut impl Github,
+pub(crate) fn gates(
+    gh: &mut (impl Github + ?Sized),
     head: &str,
     required: &[(String, Option<u64>)],
 ) -> Result<Gate, String> {

@@ -512,3 +512,22 @@ hosts = ["all"]
 dedup = "disk.used:<host>:<subject>"
 to = ["orchestrator", "overseer"]
 clear_after = 1
+
+[[check]]
+id = "landing.queue"
+signal = "the land-queue tick cannot read a source or does not run"
+algorithm = "absence"
+period = 300
+hosts = ["keeper"]
+to = ["overseer"]
+dedup = "landing.queue:<host>"
+clear_after = 1
+
+[[check]]
+id = "ci.waiting"
+signal = "a CI job that no runner takes, seen twice"
+algorithm = "threshold"
+period = 3600
+hosts = ["keeper"]
+to = ["overseer"]
+dedup = "ci.waiting:<subject>"

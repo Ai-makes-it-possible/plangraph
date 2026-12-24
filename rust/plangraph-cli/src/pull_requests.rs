@@ -18,11 +18,12 @@ use std::{
 };
 
 #[path = "pull_requests_github.rs"]
-mod listing;
+pub(crate) mod listing;
 pub(crate) use listing::merge_queue_commits;
 #[path = "pull_requests_reviews.rs"]
 mod reviews;
 use listing::Pull;
+pub(crate) use reviews::head_sha as record_head;
 use reviews::{Reviews, Store};
 
 const USAGE: &str = "usage: plangraph pull-requests [--json] [--out PATH]";
@@ -101,27 +102,44 @@ fn reason(
     Ok(wait("decision_missing", None))
 }
 
-/// Keys of `Plan-Item:` lines, else the keys the body mentions.
-fn items(messages: &[String], body: &str) -> Vec<String> {
-    fn trailers(text: &str, keys: &mut BTreeSet<String>) {
-        for line in text.lines() {
-            let Some(value) = line.strip_prefix("Plan-Item:") else {
-                continue;
-            };
-            keys.extend(key(value.split_whitespace().next().unwrap_or_default()));
-        }
+/// The token as a normalized, valid plan item key.
+fn key(token: &str) -> Option<String> {
+    let key = normalize_item_key(token.trim_end_matches(['.', ':']));
+    valid_item_key(&key).then_some(key)
+}
+
+/// Add the keys of the `text` lines that begin with one of `trailers`.
+fn trailers(text: &str, names: &[&str], keys: &mut BTreeSet<String>) {
+    for line in text.lines() {
+        let Some(value) = names.iter().find_map(|name| line.strip_prefix(name)) else {
+            continue;
+        };
+        keys.extend(key(value.split_whitespace().next().unwrap_or_default()));
     }
-    fn key(token: &str) -> Option<String> {
-        let key = normalize_item_key(token.trim_end_matches(['.', ':']));
-        valid_item_key(&key).then_some(key)
-    }
+}
+
+/// The keys of the commits' trailers, else of those lines in the body.
+fn from_trailers(messages: &[String], body: &str, names: &[&str]) -> BTreeSet<String> {
     let mut keys = BTreeSet::new();
     for message in messages {
-        trailers(message, &mut keys);
+        trailers(message, names, &mut keys);
     }
     if keys.is_empty() {
-        trailers(body, &mut keys);
+        trailers(body, names, &mut keys);
     }
+    keys
+}
+
+/// Keys of `Plan-Item:` and `Plan-Item-Part:` lines; a free mention does not count.
+pub(crate) fn trailer_items(messages: &[String], body: &str) -> Vec<String> {
+    from_trailers(messages, body, &["Plan-Item:", "Plan-Item-Part:"])
+        .into_iter()
+        .collect()
+}
+
+/// Keys of `Plan-Item:` lines, else the keys the body mentions.
+fn items(messages: &[String], body: &str) -> Vec<String> {
+    let mut keys = from_trailers(messages, body, &["Plan-Item:"]);
     if keys.is_empty() {
         let separate = |c: char| !(c.is_ascii_alphanumeric() || "._:-".contains(c));
         keys.extend(
@@ -284,7 +302,7 @@ fn replace(path: &Path, fill: impl FnOnce(&mut fs::File) -> io::Result<()>) -> i
 }
 
 /// The token of `PLANGRAPH_GH_TOKEN_FILE`, when that is set. No error names the file's content.
-fn token(env: &Env) -> Result<Option<String>, String> {
+pub(crate) fn token(env: &Env) -> Result<Option<String>, String> {
     let Some(file) = env.get("PLANGRAPH_GH_TOKEN_FILE") else {
         return Ok(None);
     };
@@ -302,14 +320,14 @@ fn token(env: &Env) -> Result<Option<String>, String> {
 
 /// Leave `gh` no other credential: with these set it reads neither another variable nor its
 /// stored login, whichever host it addresses.
-fn use_only(token: &str) {
+pub(crate) fn use_only(token: &str) {
     std::env::remove_var("GITHUB_TOKEN");
     std::env::remove_var("GITHUB_ENTERPRISE_TOKEN");
     std::env::set_var("GH_TOKEN", token);
     std::env::set_var("GH_ENTERPRISE_TOKEN", token);
 }
 
-fn repository(env: &Env, repo: &Path) -> Result<String, String> {
+pub(crate) fn repository(env: &Env, repo: &Path) -> Result<String, String> {
     match env.get("PLANGRAPH_REPO") {
         Some(name) => github::repository(name),
         None => github::repository(&crate::land::git::out(

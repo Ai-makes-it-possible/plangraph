@@ -319,6 +319,13 @@ env_files = ["watchdog.env"]
 first_run = "systemctl --user start plangraph-review-probe.service exits 0 and every review leg has a probe result"
 
 [[unit]]
+name = "plangraph-land-queue"
+files = ["plangraph-land-queue.service", "plangraph-land-queue.timer"]
+hosts = ["keeper"]
+env_files = ["render.env", "land-queue.env|render.env"]
+first_run = "systemctl --user start plangraph-land-queue.service exits 0 and land-queue/last.json names no unreadable source"
+
+[[unit]]
 name = "plangraph-pull-requests"
 files = ["plangraph-pull-requests.service", "plangraph-pull-requests.timer"]
 hosts = ["keeper"]

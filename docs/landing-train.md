@@ -360,6 +360,8 @@ A paged GitHub observation requires a JSON page, including an empty array when t
    worktree of the data repository, opens the pull request (REST), waits for its checks
    (`--data-workflow`, default `router-tests.yml`) and merges it at the pushed commit. A data PR
    whose checks are not green stays open and nothing is closed.
+   `plangraph decision record` publishes its row through the same data pull request steps
+   ([decision record](decision-record.md)).
 4. It writes one deploy evidence row per key and `--deploy` (l1 role). It then runs
    `plangraph merge-close --project <project>` once with the system Keeper credentials.
    The pass reports closed and outstanding items using the standing merge-close decision.
@@ -784,6 +786,9 @@ open and ready, is at another head, or does not target `main` at that tip. It
 then asks every expected host and runs the same deployment guard for the base.
 A host that does not answer, or reports another release, is named with its
 cause. It needs the GitHub CLI `gh` with access to the repository.
+
+`plangraph land-queue tick` ([land queue](land-queue.md)) uses this same admission and records each
+send right before the enqueue; when the record cannot be written, nothing is sent.
 
 Without `--apply` it changes nothing on GitHub and writes nothing on any host: each
 host is asked with `plangraph deploy-status --json --no-record`, so a host whose release
