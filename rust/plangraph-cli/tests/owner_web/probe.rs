@@ -123,7 +123,7 @@ fn it_saves_for_its_one_item_and_the_row_is_no_answer_of_the_owner() {
     assert!(text.contains("a test, not an answer"), "{text}");
     let taken = command(&web, &["answers", "--take", "2"]);
     assert_eq!(taken.status.code(), Some(2), "{taken:?}");
-    assert_eq!(web.keeper().acks, 0);
+    assert!(web.keeper().acks.is_empty());
     let both = command(&web, &["answers", "--test", "--take", "2"]);
     assert_eq!(both.status.code(), Some(2), "{both:?}");
 }

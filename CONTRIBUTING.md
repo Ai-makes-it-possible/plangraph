@@ -511,7 +511,7 @@ public file (`<host>`, `<user-path>`, `<private>` placeholders); the keeper item
 - `plangraph lessons seen <key> --note <text>` sends one incident to Keeper for an active
   item. Use the full key for an item that exists only in Keeper. For a cancelled or done
   item it prints the `pg define` command for a `<ID>-RECUR-<n>` successor. The archive is
-  read-only. Search uses Keeper incident counts where available and archived counts otherwise.
+  read-only. Search uses Keeper incident counts where available and archived counts otherwise. Keeper itself files an incident sent to a done item on a [regression item](docs/keeper/regression-items.md).
 
 Search finds the catalogue by walking up from the working directory, or takes `--catalogue PATH`.
 `rust/plangraph-cli/tests/lessons_catalogue.rs` fails CI when a line misses a required field.

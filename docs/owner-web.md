@@ -79,7 +79,7 @@ The published files are served outside the service. The publisher writes files o
 | `POST answer` | `{request_id, key, options, text, replaces, shown}` | `{saved: true, value: {options, labels, text}, login, at, seq, to, delivery}` |
 | `POST later` | `{request_id, key, day, replaces}`; an empty `day` takes the reminder back | `{saved: true, value: {day}, …}` |
 | `POST more` | `{request_id, key, text, replaces, shown}` | `{saved: true, value: {text}, …}` |
-| `GET history` | | `{items: {key: {answered: {at, by}, cancelled: {at, by}}}}` from the keeper's change log, read at most once in 30 seconds, with `read_at`, the time of that reading, `loading: true` while the first one runs and `failed: true` when the last one did not succeed and what it gives is from before; the owner's login only |
+| `GET history` | | `{items: {key: {answered: {at, by}, cancelled: {at, by}}}}` from the keeper's change log, read at most once in 30 seconds, an answer of the keeper entry by entry up to 64 MiB and then on after the last whole entry, with `read_at`, the time of that reading, `loading: true` until the log was once read to its end and `failed: true` when the last one did not succeed and what it gives is from before; the owner's login only |
 | `POST order` | `{request_id, order, replaces}` | `{saved: true, value: [project], …}` |
 | `POST undo` | `{request_id, replaces}` | as for the order |
 | `POST profile` | `{request_id, name, colours, order, replaces}`; `order` is empty for the owner | `{saved: true, value: {name, colours, order}, …}` |
@@ -212,4 +212,4 @@ of this is offered.
   unanswered.
 - The keeper stores no `choices.multiple`. A question takes several options when its description has the line
   `Decision parts:` and below it, on a line of its own and before the first blank line,
-  `Several answers: yes`. With a second `Decision parts:` line the setting counts as missing.
+  `Several answers: yes`. With a second `Decision parts:` line the setting counts as missing. The Keeper [question rule](keeper/question-parts.md) reads the same block.

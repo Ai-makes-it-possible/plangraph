@@ -157,7 +157,7 @@ fn scheduled(
         &budget,
         Duration::ZERO,
         |_| Ok(HygieneInventory::default()),
-        pg_worker_core::disk_runtime::disk_space,
+        support::floor::full_disk,
         || Ok((vec![], vec![], None)),
         Default::default(),
     )

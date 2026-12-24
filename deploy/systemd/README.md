@@ -41,6 +41,14 @@ An unreadable sample leaves the host's status unknown and preserves pending
 ages for its next successful sample. The landing guard still refuses an
 unverified host.
 
+Both forms of `plangraph resume-digest` and the daily landing report count the
+same debt from the fleet ledger cache, per host: `deploy-not-live 3 (build 2, wsl
+1)`. A host without a current observation makes the total unknown and is named
+with its cause, for example `deploy-not-live unknown (build 2, wsl observation
+stale)`. The causes are a missing, stale or outdated observation, `ledger unreadable`
+and `sample failed:` with the first line of the reason. The daily report carries the total as `deploy_not_live` and the hosts as
+`deploy_not_live_hosts`.
+
 ## 1. Files
 
 | File | Role | Host |
@@ -60,12 +68,9 @@ unverified host.
 | pg-five-numbers.service + .timer | Publish the [weekly landing metrics](../../docs/weekly-five-numbers.md) to telemetry and the evidence directory on Mondays | keeper host |
 | pg-lane-cleanup.service + .timer | daily `plangraph lane-cleanup --apply` (delete finished branches and close ended probes); needs `lane-cleanup.env` (`PG_GH_REPO`, `PG_LANE_STATE`, `PG_LANE_DELETE_REMOTE`), the site config's App issuer and key file and the App remote; enable the timer only after the dry run was read; see [branch lifetime](../../docs/lane-lifetime.md) | land host |
 | pg-owner-web.service | `plangraph owner serve`, the owner's write path of the web page. Not activated yet; see [owner web](../../docs/owner-web.md). Needs `~/.config/plangraph/owner-web.toml` (template `owner-web.toml.example`). | keeper host |
-| plangraph-keeper.service | Persistent daemon launched by `plangraph keeper-policy serve-merge-refresh`. Set `PG_KEEPER_PYTHON` for a matching virtualenv. The [Keeper deployment smoke](keeper-deploy.md) checks the new invocation's startup record. | keeper host |
+| plangraph-keeper.service | Persistent daemon launched by `plangraph keeper-policy serve-merge-refresh`. Set `PG_KEEPER_PYTHON` for a matching virtualenv. The [Keeper deployment smoke](keeper-deploy.md) checks the new invocation's startup record. The unit has `Restart=always`: the Keeper starts again after any exit that nobody ordered, and `systemctl --user stop` still stops it. On SIGTERM or SIGINT the journal gets one line `keeper: SIGTERM from pid N uid N: COMMAND`. | keeper host |
 | pg-keeper-backup.service + .timer | daily keeper schema dump (restore test, ledger, 14 daily and 8 weekly kept, verified copies on the registry hosts that name a Keeper dump folder); see [keeper backup](../../docs/keeper-backup.md); needs `~/.config/plangraph/keeper-backup.env` (mode 0600, template `keeper-backup.env.example`) | keeper host |
 | plangraph-projector.service | continuous projector run loop (30 s poll): attempts reach the keeper | keeper host |
-| plangraph-projector-reconcile.service | one nightly run: reconcile open Temporal workflows vs keeper state | keeper host |
-| plangraph-projector-reconcile.timer | nightly timer (03:30) starting the reconcile service | keeper host |
-| plangraph-oversight-check.service + .timer | Keeper digest and `projector_alarms` every 30 min, after host oversight | keeper host |
 | pg-quota-facts@.service + .timer | push the quota snapshot every 5 min to the worker named by the host-link instance; installed, no instance enabled while the feeder is dry; see [publishing](../../docs/writer-feeder.md#publishing-the-quota-snapshot) | keeper host |
 | plangraph-claim-heartbeat@.service + .timer | renew the claims of one orchestrator profile that have live work every 45 min; installed, no instance enabled; see [claim heartbeat](../../docs/keeper-operations.md#claim-heartbeat) | keeper host |
 | pg-oversight.service + .timer | Host findings and inbox heartbeat every minute | hosts with the timer installed |
@@ -80,44 +85,36 @@ unverified host.
 | plangraph-render.service.d/kg.conf.example | drop-in example: knowledge-graph sidecar endpoints | render host |
 | plangraph-render.service.d/live-tree.conf.example | drop-in example with the live tree path set in `render.env` | render host |
 
-## 2. Install (keeper host)
+## 2. Retired units
 
-```sh
-mkdir -p ~/.config/systemd/user
-cp plangraph-projector-reconcile.service plangraph-projector-reconcile.timer ~/.config/systemd/user/
-systemctl --user daemon-reload
-systemctl --user enable --now plangraph-projector-reconcile.timer
-loginctl enable-linger "$USER"
-```
+`plangraph host-sync` removes these unit files and clears their failed state:
+`pg-land-train-tick` (D-7331); `plangraph-oversight-check`, whose checks run in
+`pg-oversight` (see [oversight](../../docs/setup.md#keeper-oversight-timer)); and
+`plangraph-projector-reconcile`, which needed a checkout directory no host has and
+ran Python (D-7207).
 
-Linger makes the timer fire with no login session. A user timer cannot wake a suspended host; `Persistent=true` runs a missed
-nightly pass at the next start.
+Host-sync runs `systemctl --user reset-failed` for every failed `pg-*` or
+`plangraph-*` unit whose file is gone, so a removed unit leaves no failed state.
 
-## 3. Verify
+Host-sync writes no site inputs. `pg-host-link`, `plangraph-prod-checkout` and
+`pg-snapshot-pull` skip (condition not met) on a host without their environment
+file or `reader.json`. A configured host that lacks the checkout the unit runs
+from fails, and the failed-unit alarm reports it.
 
-```sh
-systemctl --user list-timers plangraph-projector-reconcile.timer
-systemctl --user start plangraph-projector-reconcile.service
-journalctl --user -u plangraph-projector-reconcile.service -n 20
-```
+## 3. Paths
 
-The last stdout line is one JSON object with `raised`, `cleared`, `open_alarms`, `counts`.
-
-## 4. Paths
-
-- Edit `WorkingDirectory`/`PYTHONPATH` if the checkout lives elsewhere.
 - `keeper.json` is the same file the keeper daemon reads.
 - Optional `projector.env` (`%h/.config/plangraph/projector.env`) for `TEMPORAL_ADDRESS`/`TEMPORAL_NAMESPACE`.
 
-## 5. Alarms
+## 4. Alarms
 
 A mismatch becomes an open row in `projector_alarms` (`cleared_at IS NULL`); the next pass clears it when the condition is gone. See `docs/projector.md` "Operations".
 
-## 6. Deploy note
+## 5. Deploy note
 
 This lane ships files only; install on the keeper host is a separate, gated deploy step.
 
-## 7. Projector run loop
+## 6. Projector run loop
 
 Install:
 
@@ -128,7 +125,7 @@ systemctl --user daemon-reload
 systemctl --user enable --now plangraph-projector.service
 ```
 
-Linger is covered in section 2.
+Run `loginctl enable-linger "$USER"` so the service runs with no login session.
 
 Verify:
 
@@ -147,8 +144,8 @@ After `RestartSec` (5 s) status shows active again; `Restart=on-failure` restart
 
 Notes:
 
-- Reads the same `projector.env` (`%h/.config/plangraph/projector.env`) as the reconcile service.
-- Does not replace the nightly reconcile timer.
+- Reads the same `projector.env` (`%h/.config/plangraph/projector.env`) as the projector.
+- Does not replace the hand-run reconcile (see `docs/projector.md`).
 - Production placement stays with the release/deploy item.
 
 ### Worker SSH link
@@ -199,6 +196,8 @@ leg and runs before Cargo admission. The card supplies the spawner's minimum
 positive token estimate because the probe makes no model request. A site-specific
 probe wrapper without the `spawn` subcommand still receives its configured `--dry-run`
 arguments.
+The identity check is asked again every two seconds for up to 45 seconds, the
+time a restarted Keeper needs before it answers.
 Host sync installs the release's eligible manifest files as regular files,
 replacing checkout symlinks atomically. It enables and starts eligible user
 timers and services. The release receipt's `units` map

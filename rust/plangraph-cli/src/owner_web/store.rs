@@ -6,6 +6,7 @@ use super::rights::Who;
 use super::Config;
 use crate::fleet_msg::endpoint::Keeper;
 use crate::fleet_msg::{rows, Failure};
+use crate::keeper_policy::decision_parts;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -22,7 +23,7 @@ pub(super) const BODY_MAX: usize = 4096;
 /// Rows of one `messages` response of the keeper.
 const PAGE: usize = 1000;
 
-#[derive(PartialEq)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) enum Action {
     State,
     Answer,
@@ -428,22 +429,6 @@ pub(super) fn check_length<B: Body>(body: &B, sent: &Value) -> Result<(), Reply>
     }
 }
 
-/// The value of the one line `name` of the block `Decision parts:` of a description. The
-/// block ends at the first blank line; a second heading or a second line leaves it missing.
-fn decision_part<'a>(description: &'a str, name: &str) -> Option<&'a str> {
-    let lines: Vec<&str> = description.lines().map(str::trim).collect();
-    let mut headings = (0..lines.len()).filter(|at| lines[*at] == "Decision parts:");
-    let (Some(at), None) = (headings.next(), headings.next()) else {
-        return None;
-    };
-    let mut values = lines[at + 1..]
-        .iter()
-        .take_while(|line| !line.is_empty())
-        .filter_map(|line| line.strip_prefix(name));
-    let value = values.next()?.trim();
-    values.next().is_none().then_some(value)
-}
-
 /// E5: whether an item allows several answers. The field wins when it exists; the keeper
 /// stores none, so a line of the block `Decision parts:` says it.
 fn several_answers(item: &Value) -> bool {
@@ -452,7 +437,7 @@ fn several_answers(item: &Value) -> bool {
         return field == true;
     }
     let description = item["description"].as_str().unwrap_or_default();
-    decision_part(description, "Several answers:") == Some("yes")
+    decision_parts::only(&decision_parts::lines(description), "Several answers:") == Some("yes")
 }
 
 /// The form of an item key or of an old name of an item.

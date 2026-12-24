@@ -20,6 +20,16 @@ fn go_statement_uses_the_keeper_prefix_grammar() {
     assert_eq!(statement("RULINGS. (1) (2) GO #12"), Some("GO #12"));
 }
 
+/// The collector reads a timestamp with repeated spaces as the document parser does.
+#[test]
+fn repeated_spaces_in_a_timestamp_keep_the_ruling() {
+    for cell in ["(18:30Z,  date -u) GO #12", "(18:30Z, date  -u)  GO #12"] {
+        assert_eq!(statement(cell), Some("GO #12"), "{cell}");
+        let rows = super::go_document::rows(&format!("| D-1 | demo | {cell} |\n"));
+        assert!(rows.contains_key("D-1"), "{cell}");
+    }
+}
+
 /// Keep the dated prefix in a single implementation across the tracked source tree.
 #[test]
 fn test_no_second_go_prefix_pattern_in_this_repository() {

@@ -1,5 +1,7 @@
 [Unit]
 Description=Check the Tailscale link to the coordinator
+# Host-sync does not write site inputs: a host without them skips the unit.
+ConditionPathExists=%h/.config/plangraph/host-link.env
 
 [Service]
 Type=oneshot

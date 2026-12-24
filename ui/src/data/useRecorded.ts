@@ -21,8 +21,8 @@ export function useRecorded(admitted: boolean): PastRead {
         if (!live) return
         if (found === null) {
           missing++
-          // One missing answer may be a restart. Without a service nothing is said of it.
-          if (heard && missing > 1) setPast((held) => ({ ...held, loading: false, failed: true }))
+          // One missing answer may be a restart. Two, and none before, say that the path is not passed on.
+          if (missing > 1) setPast((held) => ({ ...held, loading: false, failed: true, off: !heard }))
           if (heard || missing === 1) timer = setTimeout(read, PAUSE_MS)
           return
         }

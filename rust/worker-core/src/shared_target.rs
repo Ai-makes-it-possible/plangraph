@@ -215,6 +215,8 @@ pub struct Candidate {
     pub(crate) cap: Option<PoolCap>,
     /// Legacy review cache maintenance tries old variants before whole profiles.
     pub(crate) review_order: Option<usize>,
+    /// The caller holds the exclusive lock of `lease_root`.
+    pub(crate) lease_held: bool,
 }
 
 #[cfg(target_os = "linux")]
@@ -240,6 +242,7 @@ impl Candidate {
             fixtures: false,
             nested: Vec::new().into(),
             variant: false,
+            lease_held: false,
             cap: None,
             review_order: None,
         })

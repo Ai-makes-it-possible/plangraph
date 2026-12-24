@@ -191,8 +191,9 @@ pub(super) fn start(state: &Path) -> Measurement {
 
 impl Measurement {
     /// The numbers that arrived within the time limit, waiting only for what is left of it,
-    /// and one failed source for each section that was cut off: what is late is null and named.
-    pub(super) fn finish(self) -> (Value, Vec<Value>) {
+    /// the Windows drive that limits the disk, if one does, and one failed source for each
+    /// section that was cut off: what is late is null and named.
+    pub(super) fn finish(self) -> (Value, Option<String>, Vec<Value>) {
         let mut found = Map::new();
         while let Ok(line) = self
             .lines
@@ -216,7 +217,9 @@ impl Measurement {
             .map(|(name, _)| json!({"source":source(name),"reason":why}))
             .collect();
         let found = Value::Object(found);
-        (super::agent_view_projection::resources(&found), late)
+        let drive = found["disk_gb"]["limited_by_drive"].as_str();
+        let drive = drive.map(str::to_owned);
+        (super::agent_view_projection::resources(&found), drive, late)
     }
 }
 
@@ -324,7 +327,7 @@ mod tests {
             read_until: until,
             until,
         };
-        let (numbers, late) = measurement.finish();
+        let (numbers, _, late) = measurement.finish();
         let late: Vec<_> = late.iter().map(|failed| &failed["source"]).collect();
         assert_eq!(late, ["cores", "disk", "places"]);
         assert_eq!(

@@ -242,6 +242,11 @@ fn release_preview_samples_tmpfs_only_when_it_has_cleanup_trees() {
     fs::create_dir(&repo).unwrap();
     fs::create_dir(&proc).unwrap();
     fs::write(&pins, "[]").unwrap();
+    // The disk watermark reads the real disk, not the sample below. With the crossing of the
+    // fixture's filesystem on record as reported, a nearly full computer raises no alarm here.
+    let device = std::os::unix::fs::MetadataExt::dev(&fs::metadata(&root).unwrap());
+    let reported = format!(r#"{{"{device}":{{"free":0,"total":1,"directories":[]}}}}"#);
+    fs::write(root.join("disk-watermarks.json"), reported).unwrap();
     assert!(pg_worker_core::git_test_support::command(&repo)
         .args(["init", "--quiet"])
         .status()

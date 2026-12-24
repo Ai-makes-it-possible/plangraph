@@ -59,7 +59,8 @@ pub struct Keeper {
     pub order_delay: Option<Duration>,
     /// The paths asked for, in order.
     pub asked: Vec<String>,
-    pub acks: usize,
+    /// The sequence number each acknowledgement named.
+    pub acks: Vec<Value>,
     /// `messages` ignores the message id it is asked for.
     pub blind: bool,
     /// The parked rows arrive right after the next lookup of a message id.
@@ -213,7 +214,7 @@ impl Keeper {
                 reply
             }
             "/v1/ack_message" => {
-                self.acks += 1;
+                self.acks.push(body["seq"].clone());
                 found(json!({}))
             }
             "/v1/changelog" if self.changelog_broken => {

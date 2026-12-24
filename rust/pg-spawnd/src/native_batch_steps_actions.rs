@@ -114,11 +114,13 @@ impl Actions {
             return Err("worktree step requested another batch claim".into());
         }
         self.renew()?;
-        disk_free(&mut self.host)?.require(native_writer::DISK_FLOOR_GB)?;
+        let sample = disk_free(&mut self.host)?;
+        self.require_disk(sample)?;
         let _guard = crate::writer_control::mutation_guard(&self.host.record_path)?;
         self.host.prepare_at(Some(base))?;
         // Worktree creation can consume disk after admission, exactly as in the native driver.
-        disk_free(&mut self.host)?.require(native_writer::DISK_FLOOR_GB)?;
+        let sample = disk_free(&mut self.host)?;
+        self.require_disk(sample)?;
         self.record["base_admitted"] = json!(true);
         self.record["admitted_base_sha"] = json!(base);
         self.host.save(&self.record)?;
@@ -130,6 +132,21 @@ impl Actions {
                 .ok_or("worktree path is not UTF-8")?
                 .into(),
         })
+    }
+
+    /// Apply the start floor; a refusal stays in the record that the step's end saves.
+    fn require_disk(&mut self, sample: DiskSample) -> Result<(), String> {
+        let admitted = sample.require(native_writer::DISK_FLOOR_GB);
+        let refused = |reason: &str| reason.starts_with("disk_low:");
+        if let Err(reason) = &admitted {
+            self.record["reason"] = json!(reason);
+        } else if self.record["reason"].as_str().is_some_and(refused) {
+            // An admitted retry leaves no refusal of an earlier try behind.
+            if let Some(record) = self.record.as_object_mut() {
+                record.remove("reason");
+            }
+        }
+        admitted
     }
 
     fn renew(&self) -> Result<(), String> {
@@ -759,6 +776,12 @@ pub(in crate::native_writer_host) mod tests {
                 )
             );
             assert_eq!(worktree.exists(), created);
+            actions.finish(4).unwrap();
+            let saved: Value =
+                serde_json::from_slice(&fs::read(run.join("record.json")).unwrap()).unwrap();
+            assert_eq!(saved["reason"], error);
+            actions.require_disk(DiskSample::fixture(64)).unwrap();
+            assert!(actions.record.get("reason").is_none());
         }
     }
 

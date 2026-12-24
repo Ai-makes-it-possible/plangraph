@@ -54,7 +54,7 @@ function meter(label: string, unit: string, { used, allowed, total }: Amount, ma
       : used !== null
         ? `${figure(used)} ${unit} used, allowance ${missing}`
         : sample !== null
-          ? sample + (allowed === null ? "" : `, ${figure(allowed)} ${unit} allowed`)
+          ? `${cut ? "not read, " : ""}older sample: ${sample}` + (allowed === null ? "" : `, ${figure(allowed)} ${unit} allowed`)
           : allowed !== null
             ? `use ${missing}, ${figure(allowed)} ${unit} allowed`
             : missing

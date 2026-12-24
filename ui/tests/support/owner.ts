@@ -127,6 +127,10 @@ export class Stub {
   wrong: string[] = []
   /** The next writes: refused by the keeper, stored with the reply lost, nothing stored and the reply lost, or answered by something else than the service. */
   fail: ("refuse" | "lost" | "unsent" | "gone")[] = []
+  /** Paths that the login proxy does not pass on: it answers them 404 itself. */
+  unpassed: string[] = []
+  /** Reminders and requests are stored, and their replies are lost. */
+  silent = false
   /** Replies to writes wait for this. */
   gate: Promise<void> | null = null
   /** A status that every request gets instead. */
@@ -232,6 +236,7 @@ export class Stub {
     const path = new URL(request.url()).pathname.replace("/next/api/", "")
     const reply = ([status, body]: Sent) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) })
     if (this.down !== null) return route.fulfill({ status: this.down, body: "" })
+    if (this.unpassed.includes(path)) return route.fulfill({ status: 404, body: "" })
     if (path === "state" && request.method() === "GET") {
       this.reads++
       const held = this.heldReads.shift()
@@ -304,6 +309,7 @@ export class Stub {
   private write(path: string, text: string, body: Record<string, unknown>, login: string): Sent {
     const id = `${path} ${body.request_id}`
     const stored = this.rows.get(id)
+    if (stored && this.silent) return say("unknown")
     if (stored) return stored.text === text ? stored.reply : say("used")
     if (path === "profile") {
       const seq = ++this.seq
@@ -314,7 +320,7 @@ export class Stub {
     if (path === "later" || path === "more") {
       const reply = this.aside(path, body, login)
       if (reply[0] === 200) this.rows.set(id, { text, reply })
-      return reply
+      return this.silent ? say("unknown") : reply
     }
     const key = String(body.key)
     const item = this.items.find((i) => i.key === key)

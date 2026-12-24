@@ -162,15 +162,16 @@ export function sections(questions: Question[], answers: Keys | undefined, remin
   const open = questions.filter((q) => !answers?.has(q.item.key))
   const listed = new Set(questions.map((q) => q.item.key))
   const day = (q: Question) => reminders.get(q.item.key)!
-  const reminded = open.filter((q) => waitsForOwner(q.item) && reminders.has(q.item.key)).sort((a, b) => day(a).localeCompare(day(b)))
-  const waits = open.filter((q) => waitsForOwner(q.item) && !reminders.has(q.item.key))
+  const reminded = open.filter((q) => !isClosed(q.item) && reminders.has(q.item.key)).sort((a, b) => day(a).localeCompare(day(b)))
+  const others = open.filter((q) => !reminded.includes(q))
+  const waits = others.filter((q) => waitsForOwner(q.item))
   const unguided = (q: Question) => q.guide?.steps === 0
   return {
     gone: [...(answers?.keys() ?? [])].filter((key) => !listed.has(key)),
     waiting: waits.filter((q) => !unguided(q)),
     unguided: waits.filter(unguided),
     answered: questions.filter((q) => answers?.has(q.item.key) && !isRule(q.item)),
-    later: open.filter((q) => !waitsForOwner(q.item)),
+    later: others.filter((q) => !waitsForOwner(q.item)),
     /** Put off until a day that has not come; the earliest first. */
     reminded,
   }

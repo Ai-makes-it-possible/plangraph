@@ -59,16 +59,22 @@ On this host, in this order:
    later change of the file.
 
 Request to the owner of the login proxy, for the vhost of the page (`plan.example.invalid` here):
-- Send exactly `GET /next/api/state`, `POST /next/api/answer`, `POST /next/api/order` and `POST /next/api/undo`
-  to the sidecar (`https://keeper.example.invalid:8788`, the mutual TLS client of step PG-PROXY-VHOST), after the
-  login check with second factor. Keep the request's `Host`.
+- Send exactly `GET /next/api/state`, `GET /next/api/history`, `POST /next/api/answer`, `POST /next/api/order`,
+  `POST /next/api/undo`, `POST /next/api/later`, `POST /next/api/more` and `POST /next/api/profile` to the sidecar
+  (`https://keeper.example.invalid:8788`, the mutual TLS client of step PG-PROXY-VHOST), after the login check
+  with second factor. Keep the request's `Host`.
 - Remove any `Remote-User` the browser sends before the login check; set it only from the login check.
 - Answer 404 for every other path below `/next/api/`.
 - On the vhost of the keeper's address, answer 404 for every path below `/next/api/`.
 
-Live checks after the step. Each of these writes must be refused:
+Until the login proxy passes `history`, `later`, `more` and `profile`, it answers them 404. The page then says that the
+function is not switched on yet and keeps the text of the reader; answers are saved as before.
+
+Live checks after the step. The writes are `POST /next/api/answer`, `POST /next/api/order`,
+`POST /next/api/undo`, `POST /next/api/later`, `POST /next/api/more` and `POST /next/api/profile`. Each of them must be refused:
 1. without a login;
-2. with another login than `owner_login`;
+2. with another login than `owner_login` (`profile` is also open to a login of `[readers]`, with its own name in
+   the request's `login`);
 3. with a header `Remote-User` sent by the browser, without a login;
 4. by the keeper's address;
 5. by the clear-text port of the static page;
@@ -77,16 +83,20 @@ Live checks after the step. Each of these writes must be refused:
    as the guest: `GET /next/api/state` names the guest with `can_write: false`, and the write gets 403.
 
 Evidence that nothing was written is the keeper's raw message list, the same before and after:
-`GET /v1/messages?trace_id=owner-answer` and `GET /v1/messages?trace_id=owner-order` (past 1000 rows go on with
-`since=`). `plangraph owner answers` shows only the answers in effect and is no such evidence.
+`GET /v1/messages?trace_id=owner-answer` and the same with `owner-order`, `owner-later`, `owner-more` and
+`owner-profile` (past
+1000 rows go on with `since=`). `plangraph owner answers` shows only the answers in effect and is no such evidence.
 
-The last check shows that the new routes answer, through the proxy and as the owner: `GET /next/api/state` returns
-200 with `can_write: true`. A sidecar with the old `nginx.conf` answers 404 there, and it refuses the writes above
-just the same. Then save one real answer as the owner and have its receiver run `plangraph owner answers --take SEQ`. When
+The last check shows that the routes answer, through the proxy and as the owner: `GET /next/api/state` returns
+200 with `can_write: true`, and `GET /next/api/history` returns 200. A sidecar with the old `nginx.conf` answers
+404 there, and it refuses the writes above just the same. On one real question as the owner, send a reminder
+(`POST /next/api/later`) and take it back, and ask for more information (`POST /next/api/more`) and take that
+back; each returns 200. Save the profile once on the page (`POST /next/api/profile`); it returns 200, also after
+a change of user, under the other name. Then save one real answer as the owner and have its receiver run `plangraph owner answers --take SEQ`. When
 a request fails and the service's journal says `closed a peer that is not the proxy`, `proxy_uid` is wrong.
 
 To prove later that a save is still kept, without the owner's name, set `test_login` and `test_key` in
 `owner-web.toml` (`docs/owner-web.md`, "The test login"): the login proxy needs a user of that name, who may
 pass to the page like the owner. With it, these writes must be refused too: an answer to any other item, an
-order, an undo, `later` and `more`; and its answer to the test item must not appear in
+order, an undo, `later`, `more` and `profile`; and its answer to the test item must not appear in
 `GET /v1/messages?trace_id=owner-answer`.

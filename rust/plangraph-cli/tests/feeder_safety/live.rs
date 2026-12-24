@@ -1,6 +1,6 @@
 //! Real starts by the public command: off by default, per-computer limits and the start record.
 
-use super::feeder_safety_support::{tick_row, Feeder, MARKER, STATE};
+use super::feeder_safety_support::{tick_row, Feeder, FIXED_FACTS, MARKER, STATE};
 use serde_json::{json, Value};
 use std::fs;
 
@@ -351,4 +351,79 @@ fn a_live_start_asks_the_drives_before_it_starts() {
     assert!(reason.contains(drive.to_str().unwrap()), "{row}");
     assert!(!feeder.at("claims").exists() && !feeder.at("spawns").exists());
     assert!(starts(&feeder).is_empty());
+}
+
+/// Log the fixture computer in under a Keeper role.
+fn log_in_as(feeder: &Feeder, role: &str) {
+    feeder.write(
+        "whoami.json",
+        json!({"name":"fixture","role":role}).to_string(),
+    );
+}
+
+fn shadow(feeder: &Feeder) -> Vec<Value> {
+    serde_json::from_slice(&fs::read(feeder.at(STATE).join("shadow.json")).unwrap()).unwrap()
+}
+
+fn assert_no_principal_reason(row: &Value) {
+    assert!(
+        !row["refusals"].to_string().contains("keeper_principal"),
+        "{row}"
+    );
+}
+
+/// A computer that logs in as its spawner still lists what a dry tick would start.
+#[test]
+fn a_dry_tick_lists_its_batches_for_the_spawner_login() {
+    let feeder = computer("fixture-worker", Some("\"fixture-writer\""));
+    log_in_as(&feeder, "spawner");
+    let flagged = [FIXED_FACTS, &["--dry-run", "--record-shadow"]].concat();
+    let (exit, row) = feeder.feed("", &flagged);
+    assert_eq!(exit, 0, "{row}");
+    assert_eq!(row["decision"], "would_spawn", "{row}");
+    assert_no_principal_reason(&row);
+    // A tick that is held dry is a dry tick with the shadow record too.
+    assert_stays_dry(&feeder, "not_the_live_host:fixture-writer");
+    let saved = shadow(&feeder);
+    assert_eq!(saved.len(), 2, "{saved:?}");
+    for sample in saved {
+        assert_eq!(sample["batches"][0][0], "plangraph:AAA-1", "{sample}");
+        assert_no_principal_reason(&sample);
+    }
+}
+
+/// The spawner login starts nothing: a live tick and a readback refuse it.
+#[test]
+fn a_live_tick_and_a_readback_refuse_the_spawner_login() {
+    let feeder = live_computer();
+    feeder.write(SETTING, ON);
+    log_in_as(&feeder, "spawner");
+    let refusal = "keeper_principal:fixture:spawner";
+    let (exit, row) = scheduled(&feeder);
+    assert_eq!(exit, 0, "{row}");
+    assert_eq!(row["dry_run"], false, "{row}");
+    assert_eq!(row["decision"], "refused", "{row}");
+    assert_eq!(row["reason"], refusal, "{row}");
+    let (_, row) = feeder.feed("", &["--live-facts", "--readback"]);
+    assert_eq!(row["decision"], "refused", "{row}");
+    assert_eq!(row["reason"], refusal, "{row}");
+    for file in ["claims", "releases", "spawns"] {
+        assert!(!feeder.at(file).exists(), "{file}");
+    }
+    assert!(starts(&feeder).is_empty());
+}
+
+/// Only the spawner role is added for dry ticks; any other role is still refused.
+#[test]
+fn a_dry_tick_refuses_a_role_that_is_no_feeder_login() {
+    let feeder = Feeder::new("fixture-worker");
+    log_in_as(&feeder, "fixture-role");
+    let args = [FIXED_FACTS, &["--dry-run", "--record-shadow"]].concat();
+    let (_, row) = feeder.feed("", &args);
+    assert_eq!(row["decision"], "refused", "{row}");
+    assert_eq!(
+        row["reason"], "keeper_principal:fixture:fixture-role",
+        "{row}"
+    );
+    assert_eq!(shadow(&feeder)[0]["batches"], json!([]));
 }
