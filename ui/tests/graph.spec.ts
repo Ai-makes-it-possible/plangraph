@@ -252,19 +252,55 @@ test("UI-FLOW-LAYOUT: without a working layout worker the reason and a plain lis
   await app.open(`${PROJECT}?open=data`)
   if (phone(page)) await page.getByRole("button", { name: "Show graph" }).click()
   await expect(page.getByText(/The graph could not be laid out: .+/)).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByRole("button", { name: "Load again" })).toBeVisible()
   await expect(page.getByTestId("group-list")).toBeVisible()
   await expect(page.getByTestId("phase-row")).toHaveCount(3)
   app.problems.splice(0, app.problems.length, ...app.problems.filter((p) => !p.includes("Failed to load resource")))
 })
 
-test("UI-FLOW-SCALE: the scripts stay within 700 kB compressed", async ({}, info) => {
+/** Every page by an address of its own, what shows that it stands, and whether it draws a graph. */
+const PAGES: { name: string; hash: string; stands: (page: Page) => Promise<unknown>; draws?: true }[] = [
+  { name: "projects", hash: "#/", stands: (page) => expect(page.getByTestId("project-row").first()).toBeVisible() },
+  { name: "a project", hash: PROJECT, stands: painted, draws: true },
+  { name: "a phase as a graph", hash: `${PROJECT}?phase=STORE&view=graph`, stands: (page) => expect(page.getByTestId("item-node").first()).toBeVisible(), draws: true },
+  { name: "an old link to an item", hash: "#sel=harbour%3ASCREEN-1", stands: (page) => expect(page.getByTestId("details")).toBeVisible(), draws: true },
+  { name: "now", hash: "#/now", stands: (page) => expect(page.getByRole("heading", { level: 1, name: "Now" })).toBeAttached() },
+  { name: "pull requests", hash: "#/pulls", stands: (page) => expect(page.getByText("No data about pull requests yet.")).toBeVisible() },
+  { name: "questions", hash: "#/questions", stands: (page) => expect(page.getByRole("heading", { level: 1, name: "Questions" })).toBeVisible() },
+  { name: "one question", hash: "#/questions/harbour:SCREEN-1", stands: (page) => expect(page.getByTestId("question-view")).toBeVisible() },
+  { name: "history", hash: "#/questions/history", stands: (page) => expect(page.getByRole("heading", { level: 1, name: "Questions" })).toBeVisible() },
+]
+
+// The sum of all files may reach 1 MB; what a reader's browser loads for one page may not pass 700 kB.
+test("UI-FLOW-SCALE: the scripts stay within 700 kB compressed", async ({ app, page }, info) => {
   test.skip(info.project.name !== "desktop", "one check is enough")
   const { readdir, readFile } = await import("node:fs/promises")
   const { gzipSync } = await import("node:zlib")
   const folder = new URL("../dist/assets/", import.meta.url)
-  let total = 0
+  const scripts = new Map<string, { bytes: number; drawing: boolean }>()
   for (const name of await readdir(folder)) {
-    if (name.endsWith(".js")) total += gzipSync(await readFile(new URL(name, folder)), { level: 9 }).length
+    if (!name.endsWith(".js")) continue
+    const text = await readFile(new URL(name, folder))
+    // The graph library names its boxes so; the layout worker is a script of its own.
+    scripts.set(name, { bytes: gzipSync(text, { level: 9 }).length, drawing: name.startsWith("elk-worker") || text.includes("react-flow__renderer") })
   }
-  expect(total).toBeLessThan(700_000)
+  expect([...scripts.values()].reduce((sum, each) => sum + each.bytes, 0)).toBeLessThan(1_000_000)
+  const asked = new Set<string>()
+  page.on("request", (request) => {
+    const name = new URL(request.url()).pathname.split("/").at(-1)!
+    if (name.endsWith(".js")) asked.add(name)
+  })
+  for (const { name, hash, stands, draws = false } of PAGES) {
+    await page.goto("about:blank")
+    asked.clear()
+    await app.open(hash)
+    await stands(page)
+    await page.waitForLoadState("networkidle")
+    const loaded = [...asked].map((file) => scripts.get(file)!)
+    const bytes = loaded.reduce((sum, each) => sum + each.bytes, 0)
+    console.log(`UI-FLOW-SCALE ${name}: ${bytes} bytes of ${[...asked].sort().join(" ")}`)
+    expect.soft(bytes, name).toBeLessThan(700_000)
+    // Only a page that draws a graph loads the graph library and the layout.
+    expect.soft([loaded.some((each) => each.drawing), [...asked].some((file) => file.startsWith("elk-worker"))], name).toEqual([draws, draws])
+  }
 })

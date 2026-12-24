@@ -20,7 +20,7 @@ The page holds no server state. `ui/src/data/` owns the reading of each file bes
 
 ## Call paths
 
-`ui/src/main.tsx` renders `App`; `ui/src/data/useData.ts::useData` loads the files through `ui/src/data/load.ts::loadFile`; `ui/src/shell/Shell.tsx::Shell` frames every page.
+`ui/src/main.tsx` renders `App`; `ui/src/data/useData.ts::useData` loads the files through `ui/src/data/load.ts::loadFile`; `ui/src/shell/Shell.tsx::Shell` frames every page. `App` loads the script of a page when the page is first opened (`ui/src/shell/lazyPage.tsx`), so the graph library and the layout come only with a page that draws a graph. While a script is on its way the frame stands and says "Loading the page…"; one that cannot be had is said, with "Load again". `ui/tests/graph.spec.ts` "UI-FLOW-SCALE" holds the compressed scripts of every page under 700 kB and of all pages together under 1 MB.
 
 ## Reuse
 

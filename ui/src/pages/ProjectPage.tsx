@@ -21,6 +21,7 @@ import { groupBox, linkPath, linksOf, phaseBox, restLinks, type Link } from "@/m
 import { boxedOf, buildTree, OTHER, UNSORTED, unsortedOf, type PhaseNode } from "@/model/tree"
 import { READABLE_ZOOM } from "@/model/view"
 import { Legend } from "@/shell/Legend"
+import { LoadAgain } from "@/shell/lazyPage"
 import { Note } from "@/shell/Note"
 import { ItemDetails } from "./ItemDetails"
 
@@ -292,7 +293,7 @@ export function ProjectPage({ items, groups, route, address, answers, picked }: 
             list
           ) : shown?.error ? (
             <>
-              <Note>The graph could not be laid out: {shown.error}. The list shows the same groups.</Note>
+              <Note>The graph could not be laid out: {shown.error}. The list shows the same groups. <LoadAgain /></Note>
               {list}
             </>
           ) : scene ? (

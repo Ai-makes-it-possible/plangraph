@@ -9,6 +9,7 @@ import type { Layout } from "@/model/layout"
 import { Recent } from "@/model/recent"
 import type { Link } from "@/model/scene"
 import { READABLE_ZOOM } from "@/model/view"
+import { LoadAgain } from "@/shell/lazyPage"
 import { Note } from "@/shell/Note"
 import { Canvas, FitButton, nodeTypesOf, type BoxView, type CanvasNode } from "./Canvas"
 import { STATE } from "./states"
@@ -126,7 +127,7 @@ export function ItemGraph({
       <div className="min-h-0 flex-1">
         {result?.key === key && result.error ? (
           <div className="h-full overflow-auto">
-            <Note>The graph could not be laid out: {result.error}. The list shows the same items.</Note>
+            <Note>The graph could not be laid out: {result.error}. The list shows the same items. <LoadAgain /></Note>
             {list}
           </div>
         ) : layout ? (

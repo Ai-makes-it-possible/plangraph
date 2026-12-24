@@ -1,2 +1,3 @@
 - **WEB-NEXT-SHELL:** New web interface under `ui/` (React 19, Vite, TypeScript, Tailwind 4): page frame, hash addresses, data age and build stamp, light and dark, phone navigation.
 - **WEB-NEXT-SHELL:** A file that is absent, one that could not be read (server fault, time limit of 20 s, wrong form, redirect) and broken entries are told apart and named; each page shows what it can without the files it does not need, and old `#sel=` addresses open their item.
+- **WEB-NEXT-SHELL:** Each page loads its own script when it is first opened, and only pages that draw a graph load the graph library and the layout; a script that cannot be had is said, with "Load again".

@@ -9,24 +9,17 @@ import { day, plural, secondsSince, SKEW_S, stamp } from "@/lib/format"
 import { hrefOf } from "@/lib/route"
 import { historyOf, narrow, type Narrowing, type Past } from "@/model/history"
 import { Parts } from "./Parts"
+import { PORTION, type PastView } from "./pastView"
 import { PastAnswer } from "./PastAnswer"
 import { ProjectFilter } from "./ProjectFilter"
 import { ProjectMark, useColour } from "./ProjectMark"
 
-const PORTION = 50
 const TIMES = [
   [null, "All time"],
   [7, "Last 7 days"],
   [30, "Last 30 days"],
   [90, "Last 90 days"],
 ] as const
-
-export interface PastView extends Narrowing {
-  /** How many rows are shown. */
-  shown: number
-}
-
-export const ALL_PAST: PastView = { project: null, days: null, query: "", shown: PORTION }
 
 interface Props {
   items: Item[]
