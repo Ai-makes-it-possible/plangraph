@@ -19,7 +19,7 @@ A new oversight check `sessions.waiting` reports two things.
 
 ## Decision sources
 
-- Decided: open unblocked items are the Keeper items of the project in state `ready`, `claimed` or `running`. `open` (waits for something), `parked`, `needs_input`, `waiting` and `failed` do not count.
+- Decided: open unblocked items are the project's `items` group of the Keeper's ready answer (`ready?fmt=json&agent=1&all=1`: stored state `open`, dependencies satisfied, nothing that waits on the operator) and its items in state `claimed` or `running`. Dependency-blocked, `parked`, `needs_input`, `waiting` and `failed` items do not count.
 - Decided: a project is working when one of these is at most 60 minutes old: a Keeper item of the project with a newer `updated_at` (the state change), a run record with an `item_key` of the project (file time, the run), a commit in the checkout of a census session of the project (the commit). Transcript writes do not count.
 - Decided: a session belongs to the project that `[resume.projects]` of the site file names for its role, else to the project whose name equals the repository name of the `origin` of its working folder. A session with neither belongs to none.
 - Decided: a question is a list line in the section `## For the overseer` (up to the next heading) that ends with `?`, starts with `Q-`, or contains `| default `.
@@ -37,12 +37,12 @@ A new oversight check `sessions.waiting` reports two things.
 ## Call paths
 
 - E1. `plangraph oversight run --check sessions.waiting`, and the timer of the other checks, call `sessions_waiting::evaluate`, which reads the inputs and calls the pure function `judge(projects, activity, questions, paused, now)`.
-- Row in `checks.toml`: `id = "sessions.waiting"`, `period = 600`, `hosts = ["keeper"]`, `to = ["overseer"]`, `dedup = "sessions.waiting:<host>:<subject>"`, `urgent = 2`, `clear_after = 1`.
+- Row in `checks.toml`: `id = "sessions.waiting"`, `signal = "open work without a working session, or an unanswered question"`, `algorithm = "threshold"`, `period = 600`, `hosts = ["keeper"]`, `to = ["overseer"]`, `dedup = "sessions.waiting:<host>:<subject>"`, `urgent = 2`, `clear_after = 1`.
 
 ## Reuse
 
 - `sessions::read_sessions` and its `local.rs` reader.
-- The Keeper snapshot read of `oversight/checks/run_failures.rs`, with `fields=state,updated_at,project&blocks=items`.
+- The Keeper snapshot read of `oversight/checks/run_failures.rs`, with `fields=state,updated_at,project&blocks=items`, and the ready answer named above.
 - `ci_watch::github::repository` for the name of an `origin` remote; `site::config::SiteConfig::load`.
 
 ## Open points
@@ -53,8 +53,8 @@ A new oversight check `sessions.waiting` reports two things.
 
 In `rust/plangraph-cli/src/oversight/checks/sessions_waiting_tests.rs`, with a fake probe, stored Keeper answers and a real Git repository. All fail today, because the module does not exist.
 
-- X1. E1, changed. cargo target plangraph-cli::oversight::checks::sessions_waiting_tests::an_idle_project_with_ready_items_is_reported_with_its_last_activity. Asserts B1's report.
-- X2. E1, changed. cargo target plangraph-cli::oversight::checks::sessions_waiting_tests::paused_blocked_and_recent_projects_are_not_reported. Asserts B2's silence: paused, only `open` items, and a commit, a run or a state change 59 minutes ago, each alone.
+- X1. E1, changed. cargo target plangraph-cli::oversight::checks::sessions_waiting_tests::an_idle_project_with_ready_items_is_reported_with_its_last_activity. Asserts B1's report for an eligible item stored as `open`.
+- X2. E1, changed. cargo target plangraph-cli::oversight::checks::sessions_waiting_tests::paused_blocked_and_recent_projects_are_not_reported. Asserts B2's silence: paused, only dependency-blocked `open` items, and a commit, a run or a state change 59 minutes ago, each alone.
 - X3. E1, changed. cargo target plangraph-cli::oversight::checks::sessions_waiting_tests::an_old_unanswered_question_is_reported_with_file_and_line. Asserts B3's report at 61 minutes, and none for an answered one or one of 59 minutes.
 - X4. E1, changed. cargo target plangraph-cli::oversight::checks::sessions_waiting_tests::an_unreadable_input_is_blind_never_quiet. Asserts B4's blind result for a state file, the session list and the Keeper.
 

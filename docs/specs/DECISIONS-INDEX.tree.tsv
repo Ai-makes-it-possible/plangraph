@@ -7,6 +7,9 @@ rust/plangraph-cli/src/lib.rs	write	yes	E1	S2: declare the module (changed)
 rust/plangraph-cli/src/main.rs	write	yes	E1	S2: dispatch (changed)
 docs/decisions-index.md	write	yes	E1	S3: form and rules (new)
 changelog.d/DECISIONS-INDEX.md	write	yes	E1	S3: changelog fragment (new)
+rust/plangraph-cli/src/land/finish_data.rs	write	yes	E1 X6	S2: index in the data commit (changed)
+rust/plangraph-cli/src/land/go_publish.rs	write	yes	E1 X6	S2: pending branch may hold the index (changed)
+rust/plangraph-cli/src/land/finish_flow_tests.rs	write	yes	X6	S2: data branch test (changed)
 rust/plangraph-cli/src/operator_turns.rs	read	yes	E1	turns reader
 docs/operator-turns-v1.md	read	yes	E1	citation rules
 rust/plangraph-cli/src/land/finish_row.rs	read	yes	E1	log path

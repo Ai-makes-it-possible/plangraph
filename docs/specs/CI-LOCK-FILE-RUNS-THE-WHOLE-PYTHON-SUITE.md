@@ -21,6 +21,7 @@ A pull request that changes a file that fixes the versions of the Python test en
 - Decided: playwright changed means the lines of `requirements-ci.txt` that start with `playwright==` or `pytest-playwright==` differ between base and head; then `browser=true`. When base or head cannot be read, `browser=true`.
 - Decided: in `tests.yml` every place that chooses between the affected plan and `tests` in the two Python jobs treats `pytest-whole` like `full`, and their extra shards are added for it too. The select job exports the output. The shared helper build stays tied to `full`; a shard builds its own.
 - Decided: a merge group is unchanged.
+- The shard count needs no change: the step that runs pytest in each of the two jobs sets `PYTEST_SHARD` from `strategy.job-total`, which overrides the job value, so an added shard counts itself.
 
 ## State and ownership
 
@@ -43,12 +44,12 @@ A pull request that changes a file that fixes the versions of the Python test en
 
 ## Tests
 
-All tests fail today, because no output `pytest-whole` exists.
+X1, X3 and X4 fail today, because no output `pytest-whole` exists. X2 is a preservation check that holds today.
 
-- X1. E1, changed. cargo target plangraph-cli::ci_select_entry::a_lock_file_change_selects_the_whole_python_suite. Asserts B1's outputs for a diff of only `requirements-ci.txt`, with `full` absent or false.
+- X1. E1, changed. cargo target plangraph-cli::ci_select_entry::a_lock_file_change_selects_the_whole_python_suite. Asserts B1's outputs for a diff of only `requirements-ci.txt` and for one of only `pyproject.toml`, with `full` absent or false.
 - X2. E1, changed. cargo target plangraph-cli::ci_select_entry::a_python_source_change_keeps_the_affected_selection. Asserts B2's missing `pytest-whole`.
 - X3. E1, changed. cargo target plangraph-cli::ci_select_entry::only_a_playwright_change_selects_the_browser_suite. Asserts B3's two diffs.
-- X4. E2, changed. cargo target plangraph-cli::ci_workflow_rules::pytest_selection::every_affected_plan_guard_also_reads_pytest_whole. Asserts B4's guards, shard lists and exported output.
+- X4. E2, changed. cargo target plangraph-cli::ci_workflow_rules::pytest_selection::every_affected_plan_guard_also_reads_pytest_whole. Asserts B4's guards, shard lists, exported output and that both pytest run steps keep `strategy.job-total` as the shard count.
 
 ## Acceptance
 

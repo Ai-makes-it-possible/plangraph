@@ -1,8 +1,8 @@
 path	disposition	required	row IDs	label
 rust/plangraph-cli/src/runner/waiting.rs	write	yes	E1	S1: collect, verb (new)
 docs-map.d/0438fdf3345c77ae4bf305ef1d43cd39155c6447af8a18cb53965e9c7f46b1f9.map	write	yes	E1	docs map of waiting.rs (new)
-rust/plangraph-cli/src/runner/waiting_tests.rs	write	yes	X1 X2 X3 X4	S1: tests (new)
-docs-map.d/6c4e8bb2f9d3fcac42202fd588597c593a0120436dfe471bfb41eea6c29f59c0.map	write	yes	X1 X2 X3 X4	docs map of waiting_tests.rs (new)
+rust/plangraph-cli/src/runner/waiting_tests.rs	write	yes	X1 X2 X3 X4 X6	S1: tests (new)
+docs-map.d/6c4e8bb2f9d3fcac42202fd588597c593a0120436dfe471bfb41eea6c29f59c0.map	write	yes	X1 X2 X3 X4 X6	docs map of waiting_tests.rs (new)
 rust/plangraph-cli/src/runner/mod.rs	write	yes	E1	S1: run_inner, usage (changed)
 rust/plangraph-cli/src/site/config.rs	write	yes	E1	S1: SiteConfig table (changed)
 rust/plangraph-cli/src/oversight/checks/ci_waiting.rs	write	yes	E2	S1: evaluate (new)

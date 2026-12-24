@@ -4,6 +4,10 @@
   {
    "kind": "held_at_dispatch",
    "value": false
+  },
+  {
+   "kind": "item",
+   "key": "plangraph:DECISIONS-INDEX"
   }
  ],
  "cards": {
@@ -12,7 +16,8 @@
    "read_set": [
     "rust/plangraph-cli/src/land/finish_row.rs",
     "src/plangraph/keeper/evidence_decisions.py",
-    "rust/plangraph-cli/src/router_batch.rs"
+    "rust/plangraph-cli/src/router_batch.rs",
+    "rust/plangraph-cli/src/decisions_index.rs"
    ],
    "write_set": [
     "rust/plangraph-cli/src/decision_record.rs",
@@ -38,7 +43,7 @@
    "smoke_checks": [
     "git diff --check"
    ],
-   "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- decision_record land::",
+   "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- decision_record land:: decisions_index",
    "heldout_check": null,
    "window_class": "256k",
    "risk_tags": [

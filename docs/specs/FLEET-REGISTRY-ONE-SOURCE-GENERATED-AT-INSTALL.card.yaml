@@ -34,7 +34,8 @@
     "examples/site.toml.example",
     "skills/host-setup/SKILL.md",
     "skills/host-setup/references/register.md",
-    "changelog.d/FLEET-REGISTRY-ONE-SOURCE-GENERATED-AT-INSTALL.md"
+    "changelog.d/FLEET-REGISTRY-ONE-SOURCE-GENERATED-AT-INSTALL.md",
+    "rust/plangraph-cli/tests/genconfig.rs"
    ],
    "exports": [],
    "forbid_paths": [
@@ -43,7 +44,7 @@
    "smoke_checks": [
     "git diff --check"
    ],
-   "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib -- host_registry_source host_projection && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- host_sync::release::projections && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_registry_source",
+   "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib -- host_registry_source host_projection && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- host_sync::release::projections && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_registry_source && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test genconfig",
    "heldout_check": null,
    "window_class": "256k",
    "risk_tags": [

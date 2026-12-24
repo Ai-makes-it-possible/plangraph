@@ -20,7 +20,9 @@
     "rust/plangraph-cli/src/oversight/checks/run_failures.rs",
     "tools/ci_commit_gate.py",
     "deploy/systemd/plangraph-pull-requests.service",
-    "capabilities.d/README.md"
+    "capabilities.d/README.md",
+    "rust/plangraph-cli/src/land/deploy_guard.rs",
+    "rust/plangraph-cli/tests/deploy_guard_core/queue.rs"
    ],
    "write_set": [
     "rust/plangraph-cli/src/land_queue.rs",
@@ -52,7 +54,9 @@
     "deploy/manifest.toml",
     "docs/land-queue.md",
     "capabilities.d/LANDING-PROGRAM-QUEUES-VOTED-GREEN-HEADS.toml",
-    "changelog.d/LANDING-PROGRAM-QUEUES-VOTED-GREEN-HEADS.md"
+    "changelog.d/LANDING-PROGRAM-QUEUES-VOTED-GREEN-HEADS.md",
+    "rust/plangraph-cli/src/land/mod.rs",
+    "rust/plangraph-cli/src/land/queue_admit.rs"
    ],
    "exports": [],
    "forbid_paths": [

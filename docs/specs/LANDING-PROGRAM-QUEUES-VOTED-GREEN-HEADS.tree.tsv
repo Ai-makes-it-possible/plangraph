@@ -17,7 +17,7 @@ rust/plangraph-cli/src/oversight/mod.rs	write	yes	E1	S1: re-export of the gate r
 rust/plangraph-cli/src/main.rs	write	yes	E1	S1: dispatch land-queue (changed)
 rust/plangraph-cli/src/lib.rs	write	yes	E1	S1: module (changed)
 rust/plangraph-cli/src/pull_requests.rs	write	yes	E1	S1: share items, repository, token (changed)
-rust/plangraph-cli/src/pull_requests_github.rs	write	yes	E1 X4	S1: node id and enqueue (changed)
+rust/plangraph-cli/src/pull_requests_github.rs	write	yes	E1	S1: share the readers (changed)
 rust/plangraph-cli/src/pull_requests_reviews.rs	write	yes	E1	S1: share the stores (changed)
 rust/plangraph-cli/src/ci_select/mod.rs	write	yes	E1	S1: share test_loss (changed)
 rust/plangraph-cli/src/ci_select/test_loss.rs	write	yes	E1 X2	S1: share losses (changed)
@@ -29,6 +29,8 @@ deploy/manifest.toml	write	yes	E3	S3: unit entry (changed)
 docs/land-queue.md	write	yes	E1 E2 E3	S3: rule, mode, state files (new)
 capabilities.d/LANDING-PROGRAM-QUEUES-VOTED-GREEN-HEADS.toml	write	yes	E1	S3: capability (new)
 changelog.d/LANDING-PROGRAM-QUEUES-VOTED-GREEN-HEADS.md	write	yes	E3	S3: fragment with the live step (new)
+rust/plangraph-cli/src/land/mod.rs	write	yes	E1	S1: visibility of queue_admit (changed)
+rust/plangraph-cli/src/land/queue_admit.rs	write	yes	E1 X4	S1: visibility of run_cli (changed)
 rust/plangraph-cli/src/land/main_state.rs	read	yes	E1	admit
 rust/plangraph-cli/src/land/main_gh.rs	read	yes	E1	live main state
 rust/plangraph-cli/src/review_gate.rs	read	yes	E1	stored approvals
@@ -40,3 +42,5 @@ rust/plangraph-cli/src/oversight/checks/run_failures.rs	read	yes	E1 E2	Keeper re
 tools/ci_commit_gate.py	read	yes	E1 X2	gate path table, not to be edited
 deploy/systemd/plangraph-pull-requests.service	read	yes	E3	unit form
 capabilities.d/README.md	read	yes	E1	capability form
+rust/plangraph-cli/src/land/deploy_guard.rs	read	yes	E1	guard behind queue-admit
+rust/plangraph-cli/tests/deploy_guard_core/queue.rs	read	yes	E1	guard tests

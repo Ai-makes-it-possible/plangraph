@@ -19,6 +19,7 @@ examples/site.toml.example	write	yes	E1	S7: the key (changed)
 skills/host-setup/SKILL.md	write	yes	E1	S7: phase 12 (changed)
 skills/host-setup/references/register.md	write	yes	E1	S7: R3 (changed)
 changelog.d/FLEET-REGISTRY-ONE-SOURCE-GENERATED-AT-INSTALL.md	write	yes	E1	S7: changelog fragment (new)
+rust/plangraph-cli/tests/genconfig.rs	write	yes	X5	S1: digest command test (changed)
 rust/worker-core/src/hosts.rs	read	yes	E1	registry type and validation
 rust/plangraph-cli/src/host_sync_release/rollout_restore.rs	read	yes	E1	restore caller
 docs/schemas/examples/hosts.example.json	read	yes	E1	registry form

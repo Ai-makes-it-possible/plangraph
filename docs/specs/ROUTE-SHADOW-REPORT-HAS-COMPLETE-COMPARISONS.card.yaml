@@ -50,7 +50,7 @@
    "smoke_checks": [
     "git diff --check"
    ],
-   "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd -- attempt_outcome && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli -- route_shadow bench_fetch route_benchmarks every_model a_cell a_comparison runs_without",
+   "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd -- attempt_outcome && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli -- route_shadow bench_fetch route_benchmarks every_model a_cell a_comparison runs_without oversight::",
    "heldout_check": null,
    "window_class": "256k",
    "risk_tags": [

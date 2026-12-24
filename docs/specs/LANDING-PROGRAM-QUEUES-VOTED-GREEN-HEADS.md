@@ -1,9 +1,9 @@
 # LANDING-PROGRAM-QUEUES-VOTED-GREEN-HEADS
 
 - plan_source. `plangraph:LANDING-PROGRAM-QUEUES-VOTED-GREEN-HEADS`, owner order of 2026-12-24 16:42 UTC, rule D-7658. SHA-256 cf9fe2af5edb1996dc350646e5775056a07d43672a75ed8ef05ffe470fd82258 (item block of the spec brief).
-- base commit. 449f75c430c5e0fab1cdc0fe165feb2d920c79de
-- card SHA-256. cb959f5cab0694367d3ca32d655377eae736d8afa6eb2ea331c7d10c5964d371
-- tree SHA-256. 2e729f237a562f8fe72486728d3180a729fb951aa69904a9521330291aeebe8d
+- base commit. f5f1f3bf609adf8d327d26f1b8a0bf3f503ca097
+- card SHA-256. f034c6ee9462b4f666c5bebebc96e05c154b3635e11fe1e95f01a3672cdf8191
+- tree SHA-256. 37d95f17ff21f724956b809fb1f2445bf13fdb65447420e1c23806b9558de031
 - evidence_after_deploy. One day of `~/.local/state/plangraph/land-queue/shadow.jsonl` beside the hand scripts, both lists compared and every difference named; then three pull requests that reached `main` with no script running, each with its `queued` line; `pipe.py`, `goauto.py` and `gate.sh` are gone from the computer that ran them.
 
 ## Dispatch prerequisites
@@ -29,6 +29,7 @@ A head is queued only when all of this holds. Each failed line is one refusal wo
 | `main-red` | `land::main_state::admit` refuses. A body line `EXCEPTION:main-red-fix` is passed to it as the exception. |
 | `queue-full` | It changes code and 3 code pull requests are already queued. A pull request whose paths pass `ci_docs_only::spec_only_paths` is not code and is not capped. |
 | `queued-before` | The program queued this head once and it is no longer in the queue. |
+| `deploy` | The deployment guard of `queue-admit` refuses the tip of `main`. It is asked only for a head with no other refusal. |
 
 The tick never removes a queue entry and never cancels or reruns a run.
 
@@ -45,7 +46,7 @@ The tick never removes a queue entry and never cancels or reruns a run.
 ## State and ownership
 
 - GitHub owns the queue. The program reads it at each tick, so a restart never queues a head twice.
-- `~/.local/state/plangraph/land-queue/queued.json` holds `{pr, head, at}` of each head the program queued. A missing file is empty. A file that cannot be parsed is an unreadable source.
+- `~/.local/state/plangraph/land-queue/queued.json` holds `{pr, head, at}` of each head the program sent. A head whose answer was lost, or whose tick was killed during the call, stays `queued-before`; it is sent again only with a new head or after a person removes its entry. A missing file is empty. A file that cannot be parsed is an unreadable source.
 - `~/.local/state/plangraph/land-queue/last.json` holds the last tick: time, mode, unreadable sources, and per pull request its refusals or `queued`.
 - In the shadow, the tick appends the same object as one line to `shadow.jsonl`, and adds `in_queue` per pull request, so a head the scripts queued is still judged.
 - Unreadable sources are: the pull request list, the queue, the required checks, the Keeper item list, the run records, the main state, `queued.json`, the gate path table. When one of them cannot be read the tick queues nothing. When only one pull request's commits, paths or checks cannot be read, that pull request is refused and the others go on.
@@ -56,13 +57,14 @@ A change of a gate path or a lost Rust test needs, in the answer of a counting r
 
 ## Call paths
 
-- E1. `rust/plangraph-cli/src/main.rs` dispatches `land-queue` to `land_queue::run`. `land_queue::run` collects the input, calls `land_queue::judge::judge` (no I/O), writes the state files and, in mode `act`, calls `pull_requests_github::enqueue` with the pull request node id and `expectedHeadOid` = the judged head. It writes `queued.json` after GitHub accepted. A refused enqueue is one line in `last.json` and is listed as unreadable source `enqueue`.
-- E2. `plangraph oversight run --check landing.queue` (`oversight/checks/land_queue.rs`) reads `last.json`. It raises one alarm while the last tick names an unreadable source, or while the file is older than 10 minutes. The runner's dedup keeps it to one alarm, and it clears by itself.
+- E1. `rust/plangraph-cli/src/main.rs` dispatches `land-queue` to `land_queue::run`. It holds `crate::atomic::try_lock` on `land-queue/tick` in the state folder from the queue read to the last enqueue, so two ticks never send at once; a tick that does not get the lock writes nothing. It collects the input, calls `land_queue::judge::judge` (no I/O) and passes each head without a refusal, oldest first, to `land::queue_admit::run_cli` with `--repo`, `--pr`, `--head` (the judged head), `--base` (the judged tip of `main`) and, only in mode `act`, `--apply`. That command runs the deployment guard and enqueues. Its answer `queue admission refused` is the refusal `deploy`. A head sent in this tick counts against the cap. Before a call with `--apply` the tick writes the receipt to `queued.json`; it removes it only when the call returns an error without the words `may have reached GitHub`. An error other than the refusal is listed in `last.json` as unreadable source `enqueue`.
+- E2. `plangraph oversight run --check landing.queue` (`oversight/checks/land_queue.rs`) reads `last.json`. It raises one alarm while the last tick names an unreadable source, or while the file is older than 10 minutes. The runner's dedup keeps it to one alarm, and it clears by itself. Row in `checks.toml`: `id = "landing.queue"`, `signal = "the land-queue tick cannot read a source or does not run"`, `algorithm = "absence"`, `period = 300`, `hosts = ["keeper"]`, `to = ["overseer"]`, `dedup = "landing.queue:<host>"`, `clear_after = 1`.
 - E3. `deploy/systemd/plangraph-land-queue.timer` starts the service each minute. The unit follows `plangraph-pull-requests.service` (env file, working directory). `deploy/manifest.toml` lists it for `hosts = ["keeper"]`.
 
 ## Reuse
 
-- `pull_requests_github::{open_pulls, merge_queue}`; add the node id to the `LIST` query and `Pull`.
+- `pull_requests_github::{open_pulls, merge_queue}`; made visible to the crate.
+- `land::queue_admit::run_cli` (on `main` since pull request 1677), made visible to the crate; build no second enqueue and no second guard.
 - `pull_requests`: `items`, `repository`, the token handling.
 - `pull_requests_reviews::Store`, `review::part_report::findings`, `review::gate::approved`, `review_text::{record_answer, completed_seat_verdict}`, `writer_families::{writer_families, keeper_families}`.
 - `oversight::checks::ready` `ready_gate::{required_checks, gates}`; only `Gate::Green` passes.
@@ -72,7 +74,7 @@ A change of a gate path or a lost Rust test needs, in the answer of a counting r
 
 ## The other part of the program
 
-LANDING-PROGRAM-STOPS-RUNS-NOBODY-NEEDS adds a step to this tick that stops test runs nobody needs. This item owns the command, reading pull requests and queue, judging, enqueueing, the state files, the timer and the alarm. It stops no run.
+Stopping test runs nobody needs is item LANDING-PROGRAM-STOPS-RUNS-NOBODY-NEEDS, which has no specification yet. This item owns the command, reading pull requests and queue, judging, enqueueing, the state files, the timer and the alarm. It stops no run.
 
 ## Open points
 
@@ -82,12 +84,12 @@ LANDING-PROGRAM-STOPS-RUNS-NOBODY-NEEDS adds a step to this tick that stops test
 
 ## Tests
 
-X1 to X6 are in `rust/plangraph-cli/src/land_queue/tests.rs`, X7 in `rust/plangraph-cli/src/oversight/checks/land_queue_tests.rs`. They use stored GitHub answers, a real Git repository for paths and trailers, and stored review records. All fail today, because the modules do not exist.
+X1 to X6 are in `rust/plangraph-cli/src/land_queue/tests.rs`, X7 in `rust/plangraph-cli/src/oversight/checks/land_queue_tests.rs`. They use stored GitHub answers, a real Git repository for paths and trailers, and stored review records. All fail today, because the modules do not exist. The tick takes the queue admission as a parameter; the command passes `land::queue_admit::run_cli`, whose guard `tests/deploy_guard_core/queue.rs` covers.
 
-- X1. E1, changed. cargo target plangraph-cli::land_queue::tests::each_refusal_names_its_reason. Asserts B1's refusals: no item, unknown item, vote on another head, HIGH 1, vote of a writer family, red CI, missing CI, draft, parked, other base, red main.
+- X1. E1, changed. cargo target plangraph-cli::land_queue::tests::each_refusal_names_its_reason. Asserts B1's refusals: no item, unknown item, vote on another head, HIGH 1, vote of a writer family, red CI, missing CI, draft, parked, other base, red main, and a green, reviewed head whose queue admission is refused for deployment evidence (`deploy`).
 - X2. E1, changed. cargo target plangraph-cli::land_queue::tests::a_gate_path_or_renamed_test_needs_the_sentence. Asserts B2's three cases: no line refused, a line that misses one path refused, a line that names all queued.
-- X3. E1, changed. cargo target plangraph-cli::land_queue::tests::a_fourth_code_pull_request_waits_and_a_spec_one_does_not. Asserts B3's cap.
-- X4. E1, changed. cargo target plangraph-cli::land_queue::tests::the_complete_head_is_queued_once_also_after_a_restart. Asserts B4's single enqueue: a second tick with the entry in the queue, and one with the entry gone and only `queued.json` left.
+- X3. E1, changed. cargo target plangraph-cli::land_queue::tests::a_fourth_code_pull_request_waits_and_a_spec_one_does_not. Asserts B3's cap: with a full queue, and with two overlapping ticks on a queue of two code entries and two fit heads, of which exactly one is sent.
+- X4. E1, changed. cargo target plangraph-cli::land_queue::tests::the_complete_head_is_queued_once_also_after_a_restart. Asserts B4's single enqueue: a second tick with the entry in the queue, one with the entry gone and only `queued.json` left, and one after a tick cut off between the accepted call and its answer.
 - X5. E1, changed. cargo target plangraph-cli::land_queue::tests::an_unreadable_source_queues_nothing. Asserts B5's rule once per unreadable source.
 - X6. E1, changed. cargo target plangraph-cli::land_queue::tests::the_shadow_enqueues_nothing_and_logs_the_same_judgement. Asserts B6's shadow.
 - X7. E2, changed. cargo target plangraph-cli::oversight::checks::land_queue_tests::one_alarm_for_an_unreadable_source_or_a_silent_tick. Asserts B7's single alarm and its clearing.

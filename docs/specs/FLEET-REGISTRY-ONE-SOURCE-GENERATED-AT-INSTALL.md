@@ -2,8 +2,8 @@
 
 - plan_source. `plangraph:FLEET-REGISTRY-ONE-SOURCE-GENERATED-AT-INSTALL`, D-6962, D-6965, D-7009. SHA-256 0aa38f69334888caa9d831fa2211d41fdaf8666542f2a9accdd85dc66536c87e (item block of the spec brief).
 - base commit. 449f75c430c5e0fab1cdc0fe165feb2d920c79de
-- card SHA-256. 28a9e1f9ad2438b4577eb21f8ca2644053364f374ffcc68fb46dcc616156142a
-- tree SHA-256. 374590cec391f581606359ff934de0ce272addaced8e4db35fb272c1a3c5888d
+- card SHA-256. 53de52402fead998daa1031d7f9f340d64c3e13d14fb3462943a2fe73a31871a
+- tree SHA-256. 298bee283d94408b12006c25ae56c6db1ba81832d7b7abd839d1c5342fbf1485
 - evidence_after_deploy. `plangraph genconfig digest`, run once on the keeper host, on the second Linux writer host and on a Linux writer inside Windows, prints the same SHA-256 three times.
 
 ## Dispatch prerequisites
@@ -62,12 +62,12 @@ All fail today: the module, the digest operation and the site key do not exist, 
 - X2. E1, changed. cargo target plangraph-cli::host_sync::release::projections::tests::a_hand_edited_file_is_reported_kept_and_replaced. Asserts B2's line, copy and new file.
 - X3. E1, changed. cargo target plangraph-cli::host_sync::release::projections::tests::a_bad_source_or_unknown_name_keeps_the_file_and_names_the_cause. Asserts B3's rule.
 - X4. E2, changed. cargo target plangraph-cli::host_registry_source::the_timer_cycle_writes_from_the_source_and_a_dry_run_does_not. Asserts B4's two runs of the installed command with a temporary home.
-- X5. E3, changed. cargo target pg-worker-core::host_registry_source::tests::the_digest_ignores_self_and_key_order. Asserts B5's equal and unequal digests.
+- X5. E3, changed. cargo target plangraph-cli::genconfig::the_digest_command_ignores_self_and_key_order. Asserts B5's equal and unequal digests and the number of hosts in the output of `plangraph genconfig digest --registry FILE`.
 - X6. E4, changed. cargo target pg-worker-core::host_projection::tests::the_own_entry_gets_no_route. Asserts B6's routes.
 
 ## Acceptance
 
-Commands: `cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib -- host_registry_source host_projection`, `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- host_sync::release::projections` and `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_registry_source`.
+Commands: `cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib -- host_registry_source host_projection`, `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- host_sync::release::projections` and `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_registry_source`; for X5 `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test genconfig`.
 
 | Row | Entry | Observable result | Evidence |
 | --- | --- | --- | --- |

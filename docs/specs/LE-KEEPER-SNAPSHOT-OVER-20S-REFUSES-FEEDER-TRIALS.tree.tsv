@@ -15,5 +15,7 @@ docs/contract/keeper-contract-v1.json	write	yes	E1	S1: snapshot query list (chan
 docs/contract/keeper-contract-v1-routes.md	write	yes	E1	S1: snapshot route (changed)
 docs/keeper-snapshot-staleness.md	write	yes	E1	S1: max_age rule (changed)
 changelog.d/LE-KEEPER-SNAPSHOT-OVER-20S-REFUSES-FEEDER-TRIALS.md	write	yes	E1	S1: fragment (new)
+rust/plangraph-cli/src/feeder/sources/tests.rs	write	yes	X7	S1: discovery query test (changed)
+rust/plangraph-cli/src/feeder/runtime/tests.rs	write	yes	X8	S1: review count query test (changed)
 rust/plangraph-cli/tests/keeper_snapshot_cache/fixture.rs	read	yes	X4	S1: daemon fixture
 docs/specs/KEEPER-SNAPSHOT-SERVE-COST.md	read	yes	E1	S1: the landed cache

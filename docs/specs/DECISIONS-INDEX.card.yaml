@@ -23,7 +23,10 @@
     "rust/plangraph-cli/src/lib.rs",
     "rust/plangraph-cli/src/main.rs",
     "docs/decisions-index.md",
-    "changelog.d/DECISIONS-INDEX.md"
+    "changelog.d/DECISIONS-INDEX.md",
+    "rust/plangraph-cli/src/land/finish_data.rs",
+    "rust/plangraph-cli/src/land/go_publish.rs",
+    "rust/plangraph-cli/src/land/finish_flow_tests.rs"
    ],
    "exports": [],
    "forbid_paths": [
@@ -32,7 +35,7 @@
    "smoke_checks": [
     "git diff --check"
    ],
-   "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- decisions_index",
+   "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- decisions_index land::",
    "heldout_check": null,
    "window_class": "256k",
    "risk_tags": [

@@ -2,7 +2,7 @@
 
 - plan_source. `plangraph:MANAGED-HOOKS-SURVIVE-REMOVED-SOURCE-WORKTREE`, review gsg3-1155 of 2026-12-23, D-7599. SHA-256 b72b0478fb57ffb55a6244a64231266c8e90251fb2f145972436ff78124422f8 (item block of the spec brief).
 - base commit. 449f75c430c5e0fab1cdc0fe165feb2d920c79de
-- card SHA-256. 183a03407123a334a367385cbf8efda9bf597a7ae6574b45869b3f85b45ab9c3
+- card SHA-256. 692d94fb2de52db4f5c1cf57183b4a4868799e31064b07700ad1148dd6eaf352
 - tree SHA-256. 6a529dd3514c0ab0f97918cfac229579708b8b6e84ea5480c4289dc0e1adbec1
 - evidence_after_deploy. On one host, after a new writer launch, `git config --get core.hooksPath` of its worktree names a folder under the common Git directory.
 

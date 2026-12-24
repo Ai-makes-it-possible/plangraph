@@ -2,8 +2,8 @@
 
 - plan_source. `plangraph:LE-KEEPER-SNAPSHOT-OVER-20S-REFUSES-FEEDER-TRIALS`, incident of 2026-12-24. SHA-256 e506c36486a0504899bec564246f4a9cab7f9ed7109499824d93f0c58fa5fc83 (item block of the spec brief).
 - base commit. 449f75c430c5e0fab1cdc0fe165feb2d920c79de
-- card SHA-256. 18336d76d4d727393d92c2158ef58abb61d9f51fd0bef5ceab9139d16767f665
-- tree SHA-256. e495249e3bc0b17941bb8fd817592964d3f15bce20897192d5d4497a0568f027
+- card SHA-256. a4b02cbee2fe568fd9f7276ef691cc5ea94461bc87805116bdb91c309ed8b046
+- tree SHA-256. 869c9667fb0fec6b92a6d09e528c7ecd8e9f64ef7835e7bbbc74ce68e85de88f
 - evidence_after_deploy. One hour of the live Keeper journal before and after: no `snapshot_serve_timing` line has `serve_ms` above 20000 and no feeder line has `curl_exit=28`.
 
 ## Dispatch prerequisites
@@ -25,7 +25,7 @@ What is missing, read in `snapshot_cache/cache.rs`:
 ## Decision sources
 
 - Decided: keep the newest successful generation by event number, also when it is already behind. An exact-head hit still compares the whole head.
-- Decided: a request keeps the first head it saw as `required` over all its retries. It accepts the required head, or any finished generation with a higher event number. The file writer's retry loop follows the same rule.
+- Decided: a request keeps the first head it saw as `required` over all its retries. It accepts a finished generation with the whole required head, with a higher event number, or with the same number and hash and a capture that began after the request read `required`. Deployment marks have no order of their own, so an earlier capture with another mark is never taken. The file writer's retry loop follows the same rule.
 - Decided: a new query argument `max_age`, whole seconds from 1 to 600. With it, a kept generation whose capture began at most that long ago is served at once, with no wait and no build. Any other value, or the argument twice, is HTTP 400 naming `max_age`. An older Keeper ignores the argument.
 - Decided: without `max_age` the contract stays: a request that starts after a commit sees that commit.
 - Decided: the feeder sends `max_age=60` where it only chooses or counts work: `feeder/sources.rs`, the ready-review count in `feeder/runtime.rs`, `related_ready` in `feeder/batch_admission.rs`. The reads after a claim, the rival read, the claim heartbeat and card admission stay strict. A stale choice is still refused by the Keeper at the claim.
@@ -52,14 +52,16 @@ What is missing, read in `snapshot_cache/cache.rs`:
 
 ## Tests
 
-X1 to X3 are in the new `snapshot_cache/cache_tests.rs`, X4 and X6 in `tests/keeper_snapshot_cache`, X5 in `feeder/batch_admission.rs`. All fail today, except X6, which holds the contract that stands.
+X1 to X3 are in the new `snapshot_cache/cache_tests.rs`, X4 and X6 in `tests/keeper_snapshot_cache`, X5, X7 and X8 in the tests of `feeder/batch_admission.rs`, `sources.rs` and `runtime.rs`. All fail today, except X6, which holds the contract that stands.
 
 - X1. E1, changed. cargo target plangraph-cli::keeper_policy::refresh_preview::python::snapshot_cache::cache::tests::a_generation_overtaken_by_a_commit_is_kept. Asserts B1's kept generation.
-- X2. E1, changed. cargo target plangraph-cli::keeper_policy::refresh_preview::python::snapshot_cache::cache::tests::a_waiter_accepts_a_newer_generation_and_never_an_older_one. Asserts B2's rule.
+- X2. E1, changed. cargo target plangraph-cli::keeper_policy::refresh_preview::python::snapshot_cache::cache::tests::a_waiter_accepts_a_newer_generation_and_never_an_older_one. Asserts B2's rule, with one event number: a generation with the older deployment mark is refused and one captured after the request's read, with the newer mark, is taken.
 - X3. E1, changed. cargo target plangraph-cli::keeper_policy::refresh_preview::python::snapshot_cache::cache::tests::max_age_is_counted_from_the_capture. Asserts B3's bound at 59 s and 61 s.
-- X4. E1, changed. cargo target plangraph-cli::keeper_snapshot_cache::max_age_is_served_and_validated. Asserts B3's answer with no second build after a commit, and the 400 replies. Needs the PostgreSQL fixture.
+- X4. E1, changed. cargo target plangraph-cli::keeper_storage_schema::keeper_snapshot_cache::max_age_is_served_and_validated. Asserts B3's answer with no second build after a commit, and the 400 replies. Needs the PostgreSQL fixture.
 - X5. E2, changed. cargo target plangraph-cli::feeder::batch_admission::tests::related_ready_reads_a_bounded_age_snapshot. Asserts B5's query.
-- X6. E1, changed. cargo target plangraph-cli::keeper_snapshot_cache::a_request_without_max_age_sees_its_own_commit. Asserts B4's answer. Needs the PostgreSQL fixture.
+- X6. E1, changed. cargo target plangraph-cli::keeper_storage_schema::keeper_snapshot_cache::a_request_without_max_age_sees_its_own_commit. Asserts B4's answer. Needs the PostgreSQL fixture.
+- X7. E2, changed. cargo target plangraph-cli::feeder::sources::tests::the_runs_read_uses_a_bounded_age_snapshot. Asserts B5's query.
+- X8. E2, changed. cargo target plangraph-cli::feeder::runtime::tests::the_ready_review_count_reads_a_bounded_age_snapshot. Asserts B5's query.
 
 ## Non-goals
 
@@ -68,7 +70,7 @@ X1 to X3 are in the new `snapshot_cache/cache_tests.rs`, X4 and X6 in `tests/kee
 
 ## Acceptance
 
-Commands: `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- snapshot_cache batch_admission` and, with the fixture database, `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_storage_schema -- keeper_snapshot_cache`.
+Commands: `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- snapshot_cache batch_admission feeder::sources feeder::runtime` and, with the fixture database, `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_storage_schema -- keeper_snapshot_cache`.
 
 | Row | Entry | Observable result | Evidence |
 | --- | --- | --- | --- |
@@ -76,5 +78,5 @@ Commands: `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli 
 | B2 | E1 | A waiting request is answered by the next finished build that is new enough. | X2 |
 | B3 | E1 | A reader with max_age is answered at once within the bound. | X3 X4 |
 | B4 | E1 | A reader without max_age still sees its own commit. | X6 |
-| B5 | E2 | The feeder's choosing reads send max_age. | X5 |
+| B5 | E2 | The feeder's choosing reads send max_age. | X5 X7 X8 |
 | B6 | E1 | No live request passes 20 s and no feeder decision ends with curl_exit=28. | judged: needs one hour of the live Keeper / no line above the limit in either journal / `journalctl --user -u plangraph-keeper -u pg-feeder --since '1 hour ago'` filtered for `snapshot_serve_timing` and `curl_exit=28` |

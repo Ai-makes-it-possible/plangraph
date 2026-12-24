@@ -32,7 +32,7 @@
    "smoke_checks": [
     "git diff --check"
    ],
-   "check_cmd": "cargo test --offline --locked --manifest-path rust/Cargo.toml -p pg-spawnd --lib -- lane_guard",
+   "check_cmd": "cargo test --offline --locked --manifest-path rust/Cargo.toml -p pg-spawnd --lib -- lane_guard && cargo test --offline --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd -- lane_admit",
    "heldout_check": null,
    "window_class": "256k",
    "risk_tags": [

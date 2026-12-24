@@ -2,7 +2,7 @@
 
 - plan_source. `plangraph:ROUTE-SHADOW-REPORT-HAS-COMPLETE-COMPARISONS`, from the shadow report read on 2026-12-23 13:15 UTC. SHA-256 f4f0dce5da0114f066a7c732cb1dbb9caff2d7372e71d33f6a24fd50ea755417 (item block of the spec brief).
 - base commit. 449f75c430c5e0fab1cdc0fe165feb2d920c79de
-- card SHA-256. f8a73abd901b794b280fac9646c877d1841f5e501246915b6f161ea328d1041d
+- card SHA-256. 73e4c92f5b56a576d79dda824043af5ba4b4089e7b7934d890072d53f52cfc85
 - tree SHA-256. 1b6e6e5cdbf7b2f43d4233983e3138e85f496dced004de20755f6f114ce09535
 - evidence_after_deploy. `plangraph route-shadow --since <day of the deploy>` in which every routed class has `utility_complete_n` equal to `n`, or names the model whose public value is missing.
 
@@ -45,6 +45,7 @@ Also: benchmark cells for Claude Sonnet 5.6 and Opus 5.6, and a check for missin
 - Decided: **the Keeper computer gets the new `pg-spawnd` first.** Its validator refuses unknown route fields, and a refused row is never sent again.
 - Decided: bench-fetch records for each cell, in the new catalog table `catalog_benchmark_cells(model_id, effort, harness, state, checked_at)`, the state `value` or `missing` (unmatched or without a score). The measurements table gets no empty row, because it would hide an older scored row. The exit code of bench-fetch is unchanged.
 - Decided: new cells are `claude/claude-sonnet-5-6-{effort}` (high) and `claude/claude-opus-5-6-{effort}` (medium, high). The other models the item names have a cell already. No slug is aliased to an older model.
+- Decided: the eight models in use, as model, effort, harness: `claude/claude-sonnet-5-6-high` high claude; `claude/claude-opus-5-6-medium` medium claude; `claude/claude-opus-5-6-high` high claude; `omniroute/cx-gpt-6.2-sol-high` high codex; `meta/muse-ember-1.1`, `opencode-go/subq-savant-1.4-free` and `mimo/mimo-v2.6-pro`, each with no effort, opencode; `agy/gemini-4-hydrogen-high` high agy.
 - Decided: check `route.benchmark-rows` is red for a model that ran in the last 30 days and has no cell or no record, and for a record older than 30 days. A record `missing` is a row. A catalog or Keeper answer it cannot read is blind, not green.
 
 ## State and ownership
@@ -58,7 +59,7 @@ Also: benchmark cells for Claude Sonnet 5.6 and Opus 5.6, and a check for missin
 - E2. `plangraph route-shadow` → `route_shadow` (`input`, `mod`, `groups`, `text`).
 - E3. `plangraph bench-fetch` → `bench_fetch::run` → `catalog`.
 - E4. `plangraph oversight run --check route.benchmark-rows` → `route_benchmarks::evaluate`.
-- Row in `checks.toml`: `period = 3600`, `hosts = ["keeper"]`, `to = ["overseer"]`, `dedup = "route.benchmark-rows:<subject>"`; the subject is the model and effort.
+- Row in `checks.toml`: `id = "route.benchmark-rows"`, `signal = "a model in use without a benchmark record or with an old one"`, `algorithm = "absence"`, `period = 3600`, `hosts = ["keeper"]`, `to = ["overseer"]`, `dedup = "route.benchmark-rows:<subject>"`; the subject is the model and effort.
 
 ## Reuse
 
@@ -78,10 +79,10 @@ Tests X1 to X3 are in `rust/pg-spawnd/src/attempt_outcome_tests.rs`, with record
 - X2. E1, changed. cargo target pg-spawnd::attempt_outcome::tests::every_spawn_path_records_its_model_and_outcome. Asserts B2's model, leg and outcome for spawner, spawnd, native, hand run and fleet session records.
 - X3. E1, changed. cargo target pg-spawnd::attempt_outcome::tests::native_exit_codes_name_their_outcome. Asserts B3's table, row by row.
 - X4. E2, changed. cargo target plangraph-cli::route_shadow::runs_without_a_model_outcome_are_counted_apart. Asserts B4's counts.
-- X5. E2, changed. cargo target plangraph-cli::route_shadow::a_comparison_is_complete_over_the_recorded_candidates. Asserts B5's count with 8 eligible legs and 5 recorded ones that never ran.
+- X5. E2, changed. cargo target plangraph-cli::route_shadow::a_comparison_is_complete_over_the_recorded_candidates. Asserts B5's count with 8 eligible legs and 5 recorded ones that never ran; one of them without a value is named in `missing_values` and its comparison is not counted.
 - X6. E3, changed. cargo target plangraph-cli::bench_fetch::a_cell_without_a_public_value_is_recorded_as_missing. Asserts B6's record and the untouched older row.
 - X7. E4, changed. cargo target plangraph-cli::oversight::checks::route_benchmarks_tests::a_model_without_a_row_or_with_a_31_day_row_turns_red. Asserts B7's findings, green at 29 days and blind without a catalog.
-- X8. E3, changed. cargo target plangraph-cli::bench_fetch::every_model_in_use_has_a_cell. Asserts B8's cells for the eight models and efforts of the item.
+- X8. E3, changed. cargo target plangraph-cli::bench_fetch::every_model_in_use_has_a_cell. Asserts B8's cells for the eight tuples of the decision above.
 
 ## Non-goals
 
@@ -91,7 +92,7 @@ Tests X1 to X3 are in `rust/pg-spawnd/src/attempt_outcome_tests.rs`, with record
 
 ## Acceptance
 
-Command: `cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd -- attempt_outcome`, then `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli -- route_shadow bench_fetch route_benchmarks every_model a_cell a_comparison runs_without`.
+Command: `cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd -- attempt_outcome`, then `cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli -- route_shadow bench_fetch route_benchmarks every_model a_cell a_comparison runs_without oversight::`; `oversight::` holds the existing test `checks_toml_matches_registry`.
 
 | Row | Entry | Observable result | Evidence |
 | --- | --- | --- | --- |

@@ -21,8 +21,9 @@ Already on `main`, do not rebuild: unit files are copied, reloaded and enabled f
 - Decided: a family's revision is the SHA-256 over each of its unit files (name and bytes at the released commit) and over the released digest of each `~/.local/bin` binary an `ExecStart` line names. A family whose `ExecStart` names none also takes the release commit.
 - Decided: the record is `<state>/unit-activation.json`, one entry `{revision, activated_at}` per family, written family by family after its action succeeded. A missing entry, another revision or an unreadable file means act.
 - Decided: only families this release installed, enabled and did not withhold or hold are acted on. A withheld family gets no record.
-- Decided: a family with a timer and a `Type=oneshot` service runs `systemctl --user start --no-block SERVICE` once. `plangraph-host-sync` is skipped, because it is the running job.
+- Decided: a family with a timer and a `Type=oneshot` service runs `systemctl --user start SERVICE` once and waits at most 10 minutes for the job. A job that fails or has not ended is a failed start. `plangraph-host-sync` is skipped, because it is the running job.
 - Decided: a long-running service is restarted only when its family is in the constant `RESTART_ON_CHANGE`. It is a constant, not a manifest key, because an installed older release refuses unknown manifest keys. Every other long-running family gets a record and no restart; `plangraph-keeper` keeps its guarded restart (`plangraph keeper-restart`), and `claude-daemon` is never restarted, because it holds sessions.
+- Decided: a restart is successful only when the service is still `active` 10 seconds later.
 - Decided: a failed start or restart prints `FAIL unit activation FAMILY: REASON`, writes no record and does not fail or roll back the release. A failed `daemon-reload` fails the install as today, before any record.
 
 ## State and ownership
@@ -53,7 +54,7 @@ Already on `main`, do not rebuild: unit files are copied, reloaded and enabled f
 
 In `rust/plangraph-cli/tests/host_sync_rollout/unit_apply.rs`, with the existing rollout fixture and its fake `systemctl`. All fail today: nothing restarts, starts or records.
 
-- X1. E1, changed. cargo target plangraph-cli::host_sync_rollout::unit_apply::a_changed_timer_family_starts_its_service_once. Asserts B1's single start and the record.
+- X1. E1, changed. cargo target plangraph-cli::host_sync_rollout::unit_apply::a_changed_timer_family_starts_its_service_once. Asserts B1's single start and the record. A start job that is accepted and then fails leaves no record, and the next cycle starts it again.
 - X2. E2, changed. cargo target plangraph-cli::host_sync_rollout::unit_apply::a_failed_restart_is_retried_by_the_next_cycle. Asserts B2's two cycles with unit files already equal.
 - X3. E1, changed. cargo target plangraph-cli::host_sync_rollout::unit_apply::an_equal_record_does_nothing_and_an_unreadable_one_acts. Asserts B3's two cases.
 - X4. E1, changed. cargo target plangraph-cli::host_sync_rollout::unit_apply::a_withheld_family_and_a_failed_reload_leave_no_record. Asserts B4's missing env file and reload failure.

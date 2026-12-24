@@ -2,7 +2,7 @@
 
 - plan_source. `plangraph:LANE-GUARD-REMOTE-BRANCH-LANES`, D-6826. SHA-256 05398068596bb41dcbec2e13f60270c244c24238e688e58df848bb1e54fcb4b9 (item block of the spec brief).
 - base commit. 449f75c430c5e0fab1cdc0fe165feb2d920c79de
-- card SHA-256. 2b1da0891ae62e4583c3c8f18531caa4c5e39976f5b6a324a4f1a39915b51d3b
+- card SHA-256. 3df102220ad0b4a4005524dfe56f8fec973c53185cb67627cb6e94ae8135b98f
 - tree SHA-256. 7d010d3c74714eb5d951d10246e207db1dcd210b740dd5644ccb177faced51ab
 - evidence_after_deploy. After the spawner restart, a writer launch for a key whose slug an unmerged remote branch carries is refused with `lane_collision` and the branch name.
 
@@ -57,7 +57,7 @@ X1 to X5 in the new `rust/pg-spawnd/src/lane_guard_branch_tests.rs` with a real 
 - X2. E1, changed. cargo target pg-spawnd::lane_guard::branch_tests::branch_slug_matches_whole_tokens_only. Asserts B2's cases, `fix` against `fixture` included.
 - X3. E1, changed. cargo target pg-spawnd::lane_guard::branch_tests::the_remote_name_is_not_part_of_a_branch_slug. Asserts B3's case.
 - X4. E1, changed. cargo target pg-spawnd::lane_guard::branch_tests::a_branch_holds_a_key_with_a_second_colon_by_all_its_id_tokens. Asserts B4's rule.
-- X5. E2, changed. cargo target pg-spawnd::lane_guard::branch_tests::the_own_branch_and_an_unlistable_repository_hold_nothing. Asserts B5's admission for the checked-out branch and for a folder that is not a repository.
+- X5. E2, changed. cargo target pg-spawnd::lane_guard::branch_tests::the_own_branch_and_an_unlistable_repository_hold_nothing. Asserts B5's rule in a fixture where a foreign unmerged branch carries the slug: a launch with no `push_ref` (the fleet writer) is refused, then admitted once that branch is checked out in the launch repository; a folder that is not a repository admits.
 - X6. E1, changed. cargo target pg-spawnd::lane_admit::tests::the_push_ref_branch_does_not_refuse_its_own_launch. Asserts B6's admission with `push_ref` and the refusal without it.
 
 ## Acceptance

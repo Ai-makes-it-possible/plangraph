@@ -1,1 +1,1 @@
-- Specs: 16 items have a specification with card and tree, among them the landing program that queues voted green heads and stops test runs nobody needs.
+- Specs: 15 items have a specification with card and tree, among them the landing program that queues voted green heads.

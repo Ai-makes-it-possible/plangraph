@@ -33,7 +33,7 @@
    "smoke_checks": [
     "git diff --check"
    ],
-   "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-hook --test git_install",
+   "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-hook --test git_install && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib -- writer_hooks worktree && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --lib -- step_runner_shell",
    "heldout_check": null,
    "window_class": "256k",
    "risk_tags": [],
