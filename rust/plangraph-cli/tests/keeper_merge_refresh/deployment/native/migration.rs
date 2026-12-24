@@ -162,12 +162,13 @@ fn deployment_migration_apply_uses_a_separate_backup_login() {
     let role = format!("{}_runtime", keeper.schema);
     let auth = format!("{role}_fixture");
     let migration_role = format!("{}_ddl", keeper.schema);
+    let ddl_auth = format!("{migration_role}_first\nsecond");
     let backup_role = format!("{}_backup", keeper.schema);
     keeper
         .db
         .batch_execute(&format!(
             "CREATE ROLE {role} LOGIN PASSWORD '{auth}';
-             CREATE ROLE {migration_role} LOGIN NOCREATEDB PASSWORD '{auth}';
+             CREATE ROLE {migration_role} LOGIN NOCREATEDB PASSWORD '{ddl_auth}';
              CREATE ROLE {backup_role} LOGIN CREATEDB PASSWORD '{auth}';
              ALTER SCHEMA {0} OWNER TO {migration_role};
              GRANT USAGE ON SCHEMA {0} TO {role}, {backup_role};
@@ -247,7 +248,7 @@ fn deployment_migration_apply_uses_a_separate_backup_login() {
     let backup_dsn_file = root.join("backup-dsn");
     write_dsn(
         &dsn_file,
-        &role_dsn(&dsn, &runtime.migration_role, &auth, None),
+        &role_dsn(&dsn, &runtime.migration_role, &ddl_auth, None),
     );
     write_dsn(
         &backup_dsn_file,
@@ -351,11 +352,33 @@ fn deployment_migration_apply_uses_a_separate_backup_login() {
     assert!(!refused.status.success());
     let stderr = String::from_utf8_lossy(&refused.stderr);
     assert!(stderr.contains("InsufficientPrivilege: permission denied for schema"));
-    for private in [&auth, &runtime.backup_role, &runtime.migration_role] {
-        assert!(!stderr.contains(private.as_str()), "{stderr}");
-    }
     assert!(!stop_log.exists());
     admin.batch_execute(&create("GRANT", "TO")).unwrap();
+    // A failure that names every login value, one of them with a line break.
+    admin
+        .batch_execute(&format!(
+            "CREATE FUNCTION {0}.refuse_version() RETURNS trigger LANGUAGE plpgsql AS $$
+             BEGIN RAISE EXCEPTION 'refused {1} / {ddl_auth} / {2} / {auth} / {3} end'; END $$;
+             CREATE TRIGGER refuse_version BEFORE INSERT ON {0}.schema_migrations
+             FOR EACH ROW EXECUTE FUNCTION {0}.refuse_version()",
+            keeper.schema, runtime.migration_role, runtime.role, runtime.backup_role
+        ))
+        .unwrap();
+    let echoed = apply("D-42", &backup_dsn_file, false, false);
+    assert!(!echoed.status.success());
+    let stderr = String::from_utf8_lossy(&echoed.stderr);
+    let hidden = ["[REDACTED]"; 5].join(" / ");
+    assert!(
+        stderr.contains(&format!("RaiseException: refused {hidden} end")),
+        "{stderr}"
+    );
+    assert!(!stop_log.exists());
+    admin
+        .batch_execute(&format!(
+            "DROP FUNCTION {}.refuse_version() CASCADE",
+            keeper.schema
+        ))
+        .unwrap();
     let failed = apply("D-42", &backup_dsn_file, false, true);
     assert!(!failed.status.success());
     let stderr = String::from_utf8_lossy(&failed.stderr);

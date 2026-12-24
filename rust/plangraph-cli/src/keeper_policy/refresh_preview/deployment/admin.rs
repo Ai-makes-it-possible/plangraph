@@ -20,10 +20,10 @@ pub(super) fn load_config<'py>(
 }
 
 /// Run `work` with Python's error output held back, since a traceback can carry connection values.
-/// `shown` picks what a failure may tell from its first exception line.
+/// `shown` picks from the whole printed text what a failure may tell.
 fn privately<T>(
     py: &refresh::Python,
-    shown: impl FnOnce(&str) -> String,
+    shown: impl FnOnce(&str) -> Option<String>,
     work: impl FnOnce() -> refresh::Result<T>,
 ) -> refresh::Result<T> {
     let sink = py.module("io")?.method("StringIO", &[])?;
@@ -39,8 +39,8 @@ fn privately<T>(
         return Err(failure);
     }
     let printed = py.decode(&sink.method("getvalue", &[])?)?;
-    Err(match exception_line(&printed) {
-        Some(line) => format!("{failure} ({})", shown(line)),
+    Err(match shown(&printed) {
+        Some(reason) => format!("{failure} ({reason})"),
         None => failure,
     })
 }
@@ -52,9 +52,9 @@ fn exception_line(printed: &str) -> Option<&str> {
     })
 }
 
-/// The class of an exception line, without the message.
-fn exception_class(line: &str) -> String {
-    line.split(':').next().unwrap_or_default().to_owned()
+/// The class of the first exception, without the message.
+fn exception_class(printed: &str) -> Option<String> {
+    exception_line(printed).map(|line| line.split(':').next().unwrap_or_default().to_owned())
 }
 
 /// Use the same owner, file mode and libpq format checks for both DSN files.
@@ -278,7 +278,9 @@ pub(crate) fn migrate(
     }
     let command = |sql: &str| admin.method("execute", &[&py.text(sql)?]);
     let scalar = |sql: &str| scalar::<Value>(&py, admin, sql);
-    let masked = |line: &str| redact_connection(&database, line);
+    // Mask before the line is picked: a login value can hold a line break.
+    let masked =
+        |printed: &str| exception_line(&redact_connection(&database, printed)).map(str::to_owned);
     privately(&py, masked, || {
         command("BEGIN")?;
         let result = (|| {
