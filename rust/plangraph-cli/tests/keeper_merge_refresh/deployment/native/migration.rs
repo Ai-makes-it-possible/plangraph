@@ -121,7 +121,7 @@ if [ "${KEEPER_FIXTURE_FAIL_RESTORE:-0}" = 1 ]; then
     exit 9
 fi
 pg_restore --dbname="$scratch" --no-owner --no-acl --exit-on-error "$8/fixture.dump"
-printf 'verified=yes seq=%s\n' "$seq"
+printf 'verified=yes seq=%s file=%s-30.dump\n' "$seq" "$PGDATABASE"
 "#,
     );
     tools
@@ -339,6 +339,21 @@ fn deployment_migration_apply_uses_a_separate_backup_login() {
         assert_eq!(before, 29, "{reason}");
         assert!(!stop_log.exists());
     }
+    let mut admin = Client::connect(&dsn, NoTls).expect("connect as fixture administrator");
+    let create = |verb, word| {
+        format!(
+            "{verb} CREATE ON SCHEMA {} {word} {}",
+            keeper.schema, runtime.migration_role
+        )
+    };
+    admin.batch_execute(&create("REVOKE", "FROM")).unwrap();
+    let refused = apply("D-42", &backup_dsn_file, false, false);
+    assert!(!refused.status.success());
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(stderr.contains("InsufficientPrivilege: permission denied for schema"));
+    assert!(!stderr.contains(&auth) && !stderr.contains(&runtime.backup_role));
+    assert!(!stop_log.exists());
+    admin.batch_execute(&create("GRANT", "TO")).unwrap();
     let failed = apply("D-42", &backup_dsn_file, false, true);
     assert!(!failed.status.success());
     let stderr = String::from_utf8_lossy(&failed.stderr);
@@ -350,6 +365,12 @@ fn deployment_migration_apply_uses_a_separate_backup_login() {
     ] {
         assert!(stderr.contains(reason), "missing startup refusal: {reason}");
     }
+    let database: String = admin
+        .query_one("SELECT current_database()", &[])
+        .unwrap()
+        .get(0);
+    // The receipt names the backup file as it is, also when the name holds a connection value.
+    assert!(String::from_utf8_lossy(&failed.stdout).contains(&format!("file={database}-30.dump")));
     assert!(stop_log.is_file());
     assert!(archive.join("fixture.dump").is_file());
     assert!(fs::read_to_string(archive.join("contents"))

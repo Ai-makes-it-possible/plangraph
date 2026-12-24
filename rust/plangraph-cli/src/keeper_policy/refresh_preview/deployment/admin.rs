@@ -19,16 +19,41 @@ pub(super) fn load_config<'py>(
     )
 }
 
-/// Keep libpq diagnostics in memory when a Python operation touches credentials.
+/// Run `work` with Python's error output held back, since a traceback can carry connection values.
+/// `shown` picks what a failure may tell from its first exception line.
 fn privately<T>(
     py: &refresh::Python,
+    shown: impl FnOnce(&str) -> String,
     work: impl FnOnce() -> refresh::Result<T>,
 ) -> refresh::Result<T> {
     let sink = py.module("io")?.method("StringIO", &[])?;
     let redirect = py
         .module("contextlib")?
         .method("redirect_stderr", &[&sink])?;
-    py.with(&redirect, |_| work())
+    let failure = match py.with(&redirect, |_| Ok(work()))? {
+        Ok(done) => return Ok(done),
+        Err(failure) => failure,
+    };
+    if !failure.starts_with("Keeper Python failed to ") {
+        return Err(failure);
+    }
+    let printed = py.decode(&sink.method("getvalue", &[])?)?;
+    Err(match exception_line(&printed) {
+        Some(line) => format!("{failure} ({})", shown(line)),
+        None => failure,
+    })
+}
+
+/// The first `Class: message` line of a printed traceback; the root cause precedes later exceptions.
+fn exception_line(printed: &str) -> Option<&str> {
+    printed.lines().find(|line| {
+        !line.is_empty() && !line.starts_with([' ', '\t']) && !line.starts_with("Traceback ")
+    })
+}
+
+/// The class of an exception line, without the message.
+fn exception_class(line: &str) -> String {
+    line.split(':').next().unwrap_or_default().to_owned()
 }
 
 /// Use the same owner, file mode and libpq format checks for both DSN files.
@@ -61,7 +86,7 @@ impl<'py> MigrationDatabase<'py> {
         dsn_file: &Path,
         backup_dsn_file: &Path,
     ) -> refresh::Result<Self> {
-        privately(py, || {
+        privately(py, exception_class, || {
             let db = py.module("plangraph.keeper.db")?;
             let opts = cfg.attr("db_options")?;
             let pg = py.module("plangraph.keeper.db_pg")?;
@@ -243,7 +268,8 @@ pub(crate) fn migrate(
     }
     let command = |sql: &str| admin.method("execute", &[&py.text(sql)?]);
     let scalar = |sql: &str| scalar::<Value>(&py, admin, sql);
-    privately(&py, || {
+    let masked = |line: &str| redact_connection(&database, line);
+    privately(&py, masked, || {
         command("BEGIN")?;
         let result = (|| {
             command(&format!("SET LOCAL search_path TO \"{schema}\""))?;
@@ -302,7 +328,7 @@ pub(crate) fn migrate(
             }
             Ok(
                 json!({"migration":VERSION,"outcome":"installed","event_seq":before,
-                "backup": redact_backup_output(&database, output.trim())}),
+                "backup": output.trim()}),
             )
         })();
         match result {
@@ -369,7 +395,7 @@ pub(super) fn backup_database(
         .map_err(|_| "pg-keeper-backup is unavailable")?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        let reason = redact_backup_output(database, stderr.trim());
+        let reason = redact_connection(database, stderr.trim());
         return Err(if reason.is_empty() {
             format!("pg-keeper-backup failed ({})", output.status)
         } else {
@@ -386,8 +412,8 @@ pub(super) fn backup_database(
     Ok(receipt)
 }
 
-/// Retain the backup tool's reason while masking any libpq fields it echoed.
-fn redact_backup_output(database: &MigrationDatabase<'_>, text: &str) -> String {
+/// Retain an error text while masking any libpq fields it echoes.
+fn redact_connection(database: &MigrationDatabase<'_>, text: &str) -> String {
     let mut values: Vec<_> = database
         .backup_env
         .iter()
