@@ -37,6 +37,7 @@ Each pass of `pg-disk-hygiene` on Linux looks at every session folder under the 
 - Decided: handoff and card folders are `PG_HYGIENE_HANDOFF_DIRS` (colon list). A regular file there that contains `jobs/<id>/tmp` keeps the folder.
 - Decided: a linked worktree leaves through `git worktree remove` without `--force`; a refusal keeps the whole `tmp/` as `git_not_saved`. All checks run again right before the removal.
 - Decided: a job folder has no owner lock, so identity and a rename protect it. Discovery records `disk_hygiene::file_identity` of the session folder and of `tmp/`. After the second checks, `tmp/` is renamed to `tmp.reap` beside it, `state.json` and the processes are checked once more and both identities compared. It is removed only when all hold, else renamed back with `changed`.
+- Decided: neither rename replaces a folder (`libc::renameat2` with `RENAME_NOREPLACE`). When a new `tmp/` exists at the restore, both stay and `tmp.reap` is listed `changed`. Discovery judges a `tmp.reap` it finds by the same rules as `tmp/`, so the next pass takes up what a killed one left.
 
 ## State and ownership
 
@@ -62,7 +63,7 @@ Each pass of `pg-disk-hygiene` on Linux looks at every session folder under the 
 In `rust/worker-core/tests/disk_session_tmp.rs`, each case in a folder of its own with real Git. All fail today.
 
 - X1. E1, changed. cargo target pg-worker-core::disk_session_tmp::an_ended_old_folder_loses_tmp_and_keeps_its_record. Asserts B1's removal at 49 hours, a clean pushed worktree removed included.
-- X2. E1, changed. cargo target pg-worker-core::disk_session_tmp::each_unfit_folder_is_kept_with_its_reason. Asserts B2's reason for each row of the table, a change 1 hour ago and a dirty and an unpushed worktree included, and a `tmp/` swapped after discovery (`changed`).
+- X2. E1, changed. cargo target pg-worker-core::disk_session_tmp::each_unfit_folder_is_kept_with_its_reason. Asserts B2's reason for each row of the table, a change 1 hour ago and a dirty and an unpushed worktree included, a `tmp/` swapped after discovery (`changed`), a pass killed after the rename (the next one removes `tmp.reap`) and a `tmp/` made again before the restore (both stay).
 - X3. E1, changed. cargo target pg-worker-core::disk_session_tmp::a_dry_run_deletes_nothing_and_lists_each_folder. Asserts B3's list, for `--dry-run` and for an unset switch.
 
 ## Acceptance

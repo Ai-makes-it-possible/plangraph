@@ -1,10 +1,10 @@
 path	disposition	required	row IDs	label
-rust/plangraph-cli/src/land_queue.rs	write	yes	E1 X1 X4 X5 X6	S1: tick, inputs, state files (new)
-docs-map.d/45ff7fcfd527a23fa69ddf5615c3892132280c97c955a61e83477cffed84b72a.map	write	yes	E1 X1 X4 X5 X6	docs map of land_queue.rs (new)
+rust/plangraph-cli/src/land_queue.rs	write	yes	E1 X1 X4 X5 X6 X8	S1: tick, inputs, state files (new)
+docs-map.d/45ff7fcfd527a23fa69ddf5615c3892132280c97c955a61e83477cffed84b72a.map	write	yes	E1 X1 X4 X5 X6 X8	docs map of land_queue.rs (new)
 rust/plangraph-cli/src/land_queue/judge.rs	write	yes	E1 X1 X2 X3	S1: pure judgement (new)
 docs-map.d/bd24093bed19cff5a342c7da3a226ba1e38a353ce2e500f3fcf14f8f7b2bd745.map	write	yes	E1 X1 X2 X3	docs map of judge.rs (new)
-rust/plangraph-cli/src/land_queue/tests.rs	write	yes	X1 X2 X3 X4 X5 X6	S1: tests (new)
-docs-map.d/18b6eaa49c805848a59a9b137aa8b59ef04d65d7b8938a22025c446b6030801e.map	write	yes	X1 X2 X3 X4 X5 X6	docs map of tests.rs (new)
+rust/plangraph-cli/src/land_queue/tests.rs	write	yes	X2 X3 X4 X5 X6 X8	S1: tests (new)
+docs-map.d/18b6eaa49c805848a59a9b137aa8b59ef04d65d7b8938a22025c446b6030801e.map	write	yes	X2 X3 X4 X5 X6 X8	docs map of tests.rs (new)
 rust/plangraph-cli/src/oversight/checks/land_queue.rs	write	yes	E2 X7	S2: alarm check (new)
 docs-map.d/b26c24f09b7e3ad326e213b0933c2d31f5d138c702bc176eefa54d0d29d0c02b.map	write	yes	E2 X7	docs map of land_queue.rs (new)
 rust/plangraph-cli/src/oversight/checks/land_queue_tests.rs	write	yes	X7	S2: tests (new)
@@ -30,7 +30,9 @@ docs/land-queue.md	write	yes	E1 E2 E3	S3: rule, mode, state files (new)
 capabilities.d/LANDING-PROGRAM-QUEUES-VOTED-GREEN-HEADS.toml	write	yes	E1	S3: capability (new)
 changelog.d/LANDING-PROGRAM-QUEUES-VOTED-GREEN-HEADS.md	write	yes	E3	S3: fragment with the live step (new)
 rust/plangraph-cli/src/land/mod.rs	write	yes	E1	S1: visibility of queue_admit (changed)
-rust/plangraph-cli/src/land/queue_admit.rs	write	yes	E1 X4	S1: visibility of run_cli (changed)
+rust/plangraph-cli/src/land/queue_admit.rs	write	yes	E1 X4	S1: visibility of run_cli, hook before the enqueue (changed)
+rust/plangraph-cli/tests/land_queue_tick.rs	write	yes	X1	S1: production tick test (new)
+docs-map.d/7eed7d328e88c6f25100a80ebf14688d358a09932e11a3332f1bb610cf1a3a46.map	write	yes	X1	docs map of land_queue_tick.rs (new)
 rust/plangraph-cli/src/land/main_state.rs	read	yes	E1	admit
 rust/plangraph-cli/src/land/main_gh.rs	read	yes	E1	live main state
 rust/plangraph-cli/src/review_gate.rs	read	yes	E1	stored approvals

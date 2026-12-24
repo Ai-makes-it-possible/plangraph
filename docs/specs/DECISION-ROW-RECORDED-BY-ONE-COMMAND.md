@@ -24,6 +24,7 @@
 - Decided: the reservation is a commit on the empty tree whose message is the SHA-256 of project, by, text and why. A second call with the same four values reuses that id, and when the row is already on `main` it only prints it. So a restart at any point ends with one row.
 - Decided: when `main` moved and the branch `decision/D-N` no longer equals `insert_row(main log, row)`, the command rebuilds its own branch from the new `main`. It never edits or removes another row. When `main` holds D-N with another text, it reserves a new id.
 - Decided: the pull request carries the decisions index, because `land_row` writes it in the same commit (item DECISIONS-INDEX). A rebuilt branch gets a rebuilt index. When a step of `land_row` fails and `main` already holds the row, the call prints it and exits 0.
+- Decided: from the reservation of D-N to the read-back the command holds `crate::atomic::lock` on `decision-D-N` in the data repository's common Git directory, so identical calls never publish at once; the second then reads `main` again and only prints the row. Under the lock it deletes a local `decision/D-N` that a killed call left, and takes a remote one whose log equals `insert_row(main log, row)` to `merge_pr_checked` without building it again.
 - Decided: it waits at most 30 minutes for the checks. After that it exits 1 and names the pull request; the same call later goes on with it.
 
 ## State and ownership
@@ -56,7 +57,7 @@ In `rust/plangraph-cli/src/decision_record_tests.rs`, with a real bare Git remot
 - X2. E1, changed. cargo target plangraph-cli::decision_record::tests::a_refused_row_is_not_published. Asserts B2's refusal: no ref, no branch, no pull request.
 - X3. E1, changed. cargo target plangraph-cli::decision_record::tests::a_restart_in_the_middle_ends_with_one_row. Asserts B3's single row after a stop after the reservation, after the push and after the merge.
 - X4. E1, changed. cargo target plangraph-cli::decision_record::tests::a_pipe_or_line_break_is_refused. Asserts B4's refusal for each of the four values.
-- X5. E1, changed. cargo target plangraph-cli::decision_record::tests::two_identical_calls_at_once_end_with_one_row. Asserts B6's single reservation and single row, with the same id printed by both calls.
+- X5. E1, changed. cargo target plangraph-cli::decision_record::tests::two_identical_calls_at_once_end_with_one_row. Asserts B6's single reservation and single row, with the second call started while the first waits for its checks and the row is not on `main`; both print the same id.
 
 ## Acceptance
 

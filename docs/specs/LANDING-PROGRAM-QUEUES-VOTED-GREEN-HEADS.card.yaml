@@ -56,7 +56,9 @@
     "capabilities.d/LANDING-PROGRAM-QUEUES-VOTED-GREEN-HEADS.toml",
     "changelog.d/LANDING-PROGRAM-QUEUES-VOTED-GREEN-HEADS.md",
     "rust/plangraph-cli/src/land/mod.rs",
-    "rust/plangraph-cli/src/land/queue_admit.rs"
+    "rust/plangraph-cli/src/land/queue_admit.rs",
+    "rust/plangraph-cli/tests/land_queue_tick.rs",
+    "docs-map.d/7eed7d328e88c6f25100a80ebf14688d358a09932e11a3332f1bb610cf1a3a46.map"
    ],
    "exports": [],
    "forbid_paths": [
@@ -65,7 +67,7 @@
    "smoke_checks": [
     "git diff --check"
    ],
-   "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- land_queue oversight:: && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib gate_path",
+   "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- land_queue oversight:: && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib gate_path && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test land_queue_tick",
    "heldout_check": null,
    "window_class": "256k",
    "risk_tags": [

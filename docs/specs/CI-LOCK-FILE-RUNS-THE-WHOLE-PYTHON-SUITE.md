@@ -49,7 +49,7 @@ X1, X3 and X4 fail today, because no output `pytest-whole` exists. X2 is a prese
 - X1. E1, changed. cargo target plangraph-cli::ci_select_entry::a_lock_file_change_selects_the_whole_python_suite. Asserts B1's outputs for a diff of only `requirements-ci.txt` and for one of only `pyproject.toml`, with `full` absent or false.
 - X2. E1, changed. cargo target plangraph-cli::ci_select_entry::a_python_source_change_keeps_the_affected_selection. Asserts B2's missing `pytest-whole`.
 - X3. E1, changed. cargo target plangraph-cli::ci_select_entry::only_a_playwright_change_selects_the_browser_suite. Asserts B3's two diffs.
-- X4. E2, changed. cargo target plangraph-cli::ci_workflow_rules::pytest_selection::every_affected_plan_guard_also_reads_pytest_whole. Asserts B4's guards, shard lists, exported output and that both pytest run steps keep `strategy.job-total` as the shard count.
+- X4. E2, changed. cargo target plangraph-cli::ci_workflow_rules::pytest_selection::every_affected_plan_guard_also_reads_pytest_whole. Asserts B4's guards, shard lists, exported output and that both pytest run steps keep `matrix.shard` as the shard index and `strategy.job-total` as the count.
 
 ## Acceptance
 
