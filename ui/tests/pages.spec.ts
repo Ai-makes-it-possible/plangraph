@@ -116,3 +116,31 @@ test("UI-FLOW-SCALE: the groups under a phase graph that an address opens are dr
   await expect(left).toBeInViewport()
   await expect(left).toBeFocused()
 })
+
+for (const { script, hash, said, list } of [
+  { script: "GroupCanvas", hash: PROJECT, said: "This graph could not be loaded. A newer release may have replaced it.", list: "group-list" },
+  { script: "ItemGraph", hash: `${PROJECT}?open=data&phase=STORE&view=graph`, said: "This graph could not be loaded. A newer release may have replaced it.", list: "item-list" },
+  { script: "engine", hash: `${PROJECT}?open=data`, said: "The graph could not be laid out:", list: "group-list" },
+]) {
+  test(`UI-FLOW-LAYOUT: without the script ${script} the list stands, and Load again brings the graph`, async ({ app, page }) => {
+    app.files = { "plan.json": plan(harbourItems()), "groups.json": harbourGroups }
+    let there = false
+    await page.route(new RegExp(`/assets/${script}-[^/]*\\.js$`), (route) => (there ? route.continue() : route.abort()))
+    const items = script === "ItemGraph"
+    // On the phone the graph of the groups is behind a button.
+    const ask = async () => {
+      if (phone(page) && !items) await page.getByRole("button", { name: "Show graph" }).click()
+    }
+    await app.open(hash)
+    await ask()
+    const where = items ? page.getByTestId("panel") : page.locator("main")
+    await expect(where.getByText(said)).toBeVisible()
+    await expect(where.getByTestId(list)).toBeVisible()
+    there = true
+    await where.getByRole("button", { name: "Load again" }).click()
+    await ask()
+    if (items) await expect(page.getByTestId("item-node").first()).toBeVisible()
+    else await painted(page)
+    app.problems.splice(0, app.problems.length, ...app.problems.filter((p) => !p.includes("Failed to load resource")))
+  })
+}
