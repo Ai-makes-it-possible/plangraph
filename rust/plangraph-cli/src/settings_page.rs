@@ -216,13 +216,19 @@ fn location(source: &Source, inputs: &Inputs, computer: &Computer) -> Option<Pat
     if source.profile {
         return computer.profile(inputs.tree);
     }
-    match &source.installed {
-        Some(path) => {
-            let home = inputs.env.get("HOME").filter(|home| !home.is_empty())?;
-            Some(Path::new(home).join(path))
-        }
-        None => Some(inputs.tree.join(&source.file)),
+    let Some(path) = &source.installed else {
+        return Some(inputs.tree.join(&source.file));
+    };
+    // As the service that uses the file finds it.
+    let get = |name: &str| inputs.env.get(name).filter(|value| !value.is_empty());
+    if let Some(named) = source.named_by.as_deref().and_then(get) {
+        return Some(named.into());
     }
+    let below = path.strip_prefix(".config/").filter(|_| source.xdg);
+    if let (Some(below), Some(config)) = (below, get("XDG_CONFIG_HOME")) {
+        return Some(Path::new(config).join(below));
+    }
+    Some(Path::new(get("HOME")?).join(path))
 }
 
 /// The rows of one file; `None` where it cannot be read. A computer's own file may be absent.

@@ -77,6 +77,11 @@ pub struct Source {
     pub format: Format,
     /// The computer's own file below the home, where the values are read there.
     pub installed: Option<String>,
+    /// The service reads the installed file below `XDG_CONFIG_HOME` where that is set.
+    #[serde(default)]
+    pub xdg: bool,
+    /// The variable that names the installed file instead.
+    pub named_by: Option<String>,
     /// The values are read from this computer's profile in the trusted checkout, as admission does.
     #[serde(default)]
     pub profile: bool,

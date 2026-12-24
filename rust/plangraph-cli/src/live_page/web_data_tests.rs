@@ -369,3 +369,56 @@ fn a_word_list_lost_during_a_publication_withdraws_the_kept_settings_too() {
     assert_eq!(site.served("settings.json"), None);
     assert_eq!(releases_with_settings(&site), 0);
 }
+
+#[test]
+fn a_computers_own_file_is_read_where_the_running_service_reads_it() {
+    let mut site = receivers();
+    site.write("scrub-words", "");
+    let registry = |runs: u8| {
+        format!(
+            r#"{{"version":1,"self":"alpha","hosts":[{{"id":"alpha","aliases":[],"caps":{{"max_runs":{runs}}}}}]}}"#
+        )
+    };
+    let current = site.path("private/site-current.toml").display().to_string();
+    let xdg = site.path("xdg").display().to_string();
+    site.env.insert("XDG_CONFIG_HOME".into(), xdg);
+    site.env.insert("PLANGRAPH_SITE_CONFIG".into(), current);
+    for (name, text) in [
+        ("home/.config/plangraph/hosts.json", registry(3)),
+        ("xdg/plangraph/hosts.json", registry(7)),
+        (
+            "xdg/plangraph/owner-web.toml",
+            "default_receiver = \"current-lead\"\n".into(),
+        ),
+        (
+            "home/.config/plangraph/work-mode.json",
+            r#"{"work_mode":"batch"}"#.into(),
+        ),
+        (
+            "xdg/plangraph/work-mode.json",
+            r#"{"work_mode":"piecewise"}"#.into(),
+        ),
+        (
+            "home/.config/plangraph/site.toml",
+            "[keeper]\ntimeout_s = 3\n".into(),
+        ),
+        (
+            "private/site-current.toml",
+            "[keeper]\ntimeout_s = 9\n".into(),
+        ),
+    ] {
+        site.write(name, &text);
+    }
+    assert_eq!(site.publish("one"), 0);
+    for (id, value) in [
+        ("hosts.json#hosts.alpha.caps.max_runs", "7"),
+        (
+            "deploy/systemd/owner-web.toml.example#default_receiver",
+            "current-lead",
+        ),
+        ("work-mode.json#work_mode", "piecewise"),
+        ("examples/site.toml.example#keeper.timeout_s", "9"),
+    ] {
+        assert_eq!(published_row(&site, id)["value"], value, "{id}");
+    }
+}
