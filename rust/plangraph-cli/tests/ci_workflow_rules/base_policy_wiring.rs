@@ -5,7 +5,8 @@ use super::super::bindings::{
 use super::super::{step_named, steps, workflow, Command, Value};
 use super::{bash, member, sha256};
 use pg_worker_core::ci_base_policy::{
-    ARCHIVE, BUILD_STEP, HAND_OVER_STEP, MAIN_ARTIFACT, PUBLISHER, RUN_ARTIFACT, SELECT_JOB,
+    ARCHIVE, BUILD_STEP, HANDED_OVER, HAND_OVER_STEP, MAIN_ARTIFACT, PUBLISHER, RUN_ARTIFACT,
+    SELECT_JOB,
 };
 use pg_worker_core::executable_test_support::write_ready_script;
 use std::fs;
@@ -281,6 +282,18 @@ fn the_workflow_uploads_the_hand_over_before_any_job_of_the_change_starts() {
         .position(|name| name == HAND_OVER_STEP)
         .unwrap();
     assert_eq!(names[at - 1], BUILD_STEP);
+    // The next step only reports, in its name, what the upload step itself put out.
+    let select = steps(&jobs["select"]);
+    assert_eq!(select[at]["id"], "hand-over");
+    assert_eq!(
+        select[at + 1]["name"],
+        format!("{HANDED_OVER}${{{{ steps.hand-over.outputs.artifact-id }}}} sha256 ${{{{ steps.hand-over.outputs.artifact-digest }}}}")
+    );
+    assert_eq!(
+        select[at + 1]["if"],
+        "steps.hand-over.outputs.artifact-id != ''"
+    );
+    assert_eq!(select[at + 1]["run"], "true");
     for (name, job) in jobs {
         let needs = &job["needs"];
         let waits = needs == "select"

@@ -1,9 +1,10 @@
 //! Fetch the CI policy binary of the comparison base, refusing it unless its origin and SHA-256 hold.
 //!
 //! The workflow compiles this one file with `rustc` from the base commit before any Cargo build, so it
-//! uses only the standard library and the runner image's `git`, `gh`, `sha256sum`, `unzip`, `tar`,
-//! `date` and `timeout`.
+//! uses only the standard library and the runner image's `git`, `gh`, `sha256sum`, `unzip`, `tar`
+//! and `timeout`.
 
+use std::time::{Duration, Instant};
 use std::{env, ffi::OsStr, fs, path::Path, process::Command, process::Stdio};
 
 /// The only workflow whose push runs may publish the binary.
@@ -20,14 +21,19 @@ pub const SELECT_JOB: &str = "Select suites for this change";
 pub const BUILD_STEP: &str = "Build the base CI policy";
 /// Its step that uploads RUN_ARTIFACT, before any step of the candidate checkout.
 pub const HAND_OVER_STEP: &str = "Hand the base CI policy to ci-gate";
+/// How the next step's name begins: `<this><artifact id> sha256 <digest>`, the upload step's outputs.
+pub const HANDED_OVER: &str = "Handed over artifact ";
 /// The ref GitHub builds a queue entry on: `.../pr-<number>-<the commit the entry is based on>`.
 const QUEUE_REF: &str = "gh-readonly-queue/main/pr-";
+/// What the lookup and the download of the entry ahead may take together.
+const QUEUE_LIMIT: Duration = Duration::from_secs(60);
 /// Path prefixes of what the selector is built from. `ci select-by-base` also builds the candidate's
 /// program when one changed, and a queue entry's program is not taken over such a change. Cargo.lock
 /// and the toolchain pin are not on it: the selector matches their names and never reads them.
-pub const SOURCES: [&str; 17] = [
+pub const SOURCES: [&str; 18] = [
     "rust/plangraph-cli/Cargo.toml",
     "rust/plangraph-cli/src/ci_select/",
+    "rust/plangraph-cli/src/ci_watch/github.rs",
     "rust/plangraph-cli/src/deploy_manifest/scan.rs",
     "rust/plangraph-cli/src/fast_check_packages.rs",
     "rust/plangraph-cli/src/land/main_gh.rs",
@@ -101,16 +107,19 @@ fn fetch(into: &Path) -> Result<String, String> {
 fn publisher_run() -> Result<String, String> {
     let repository = variable("GITHUB_REPOSITORY")?;
     let base = variable("BASE_SHA")?;
-    for (run, event, branch) in runs_at("event=push&branch=main", &base)? {
+    for (run, event, branch) in runs_at("event=push&branch=main", &base, None)? {
         if event != "push" || branch != "main" {
             continue;
         }
-        let jobs = gh(&[
-            "api",
-            &format!("repos/{repository}/actions/runs/{run}/jobs?filter=latest&per_page=100"),
-            "--jq",
-            ".jobs[] | [.name, .conclusion] | @tsv",
-        ])?;
+        let jobs = gh(
+            &[
+                "api",
+                &format!("repos/{repository}/actions/runs/{run}/jobs?filter=latest&per_page=100"),
+                "--jq",
+                ".jobs[] | [.name, .conclusion] | @tsv",
+            ],
+            None,
+        )?;
         if jobs
             .lines()
             .any(|job| job.split_once('\t') == Some((PUBLISHER, "success")))
@@ -122,7 +131,11 @@ fn publisher_run() -> Result<String, String> {
 }
 
 /// The tests workflow's runs of this repository at exactly `head`, as (run, event, head branch).
-fn runs_at(filter: &str, head: &str) -> Result<Vec<(String, String, String)>, String> {
+fn runs_at(
+    filter: &str,
+    head: &str,
+    until: Option<Instant>,
+) -> Result<Vec<(String, String, String)>, String> {
     let repository = variable("GITHUB_REPOSITORY")?;
     let id = variable("GITHUB_REPOSITORY_ID")?;
     let runs = gh(&[
@@ -130,7 +143,7 @@ fn runs_at(filter: &str, head: &str) -> Result<Vec<(String, String, String)>, St
         &format!("repos/{repository}/actions/workflows/tests.yml/runs?{filter}&head_sha={head}&per_page=20"),
         "--jq",
         ".workflow_runs[] | [.id, .repository.id, .head_repository.id, .path, .event, .head_branch, .head_sha] | @tsv",
-    ])?;
+    ], until)?;
     let mut ours = Vec::new();
     for line in runs.lines() {
         let fields: Vec<_> = line.split('\t').collect();
@@ -152,9 +165,10 @@ fn runs_at(filter: &str, head: &str) -> Result<Vec<(String, String, String)>, St
 ///
 /// The entry built it, or took it, for its own base. It serves here only when that entry changed
 /// nothing the program is built from, so this run's base would compile the same program, and only
-/// when the artifact is the one its select job uploaded before any file of its change ran.
-/// One attempt: whatever is not there yet is compiled instead.
+/// as the artifact its upload step itself reported. One attempt, within QUEUE_LIMIT: whatever is
+/// not there yet is compiled instead.
 fn queue_ahead(into: &Path) -> Result<String, String> {
+    let until = Some(Instant::now() + QUEUE_LIMIT);
     let base = variable("BASE_SHA")?;
     let entry_base = unchanged_entry_base(&base)?;
     let queue_ref = |branch: &str| {
@@ -163,17 +177,17 @@ fn queue_ahead(into: &Path) -> Result<String, String> {
             .and_then(|entry| entry.split_once('-'))
             .is_some_and(|(_, onto)| onto == entry_base)
     };
-    let (run, ..) = runs_at("event=merge_group", &base)?
+    let (run, ..) = runs_at("event=merge_group", &base, until)?
         .into_iter()
         .find(|(_, event, branch)| event == "merge_group" && queue_ref(branch))
         .ok_or_else(|| format!("no merge queue run of {base} on {entry_base}"))?;
-    let uploaded = hand_over_time(&run)?;
-    let (artifact, digest) = handed_artifact(&run, &base, uploaded)?;
+    let (artifact, digest) = handed_over(&run, until)?;
+    check_artifact(&artifact, &run, &base, until)?;
     let dir = into.join("artifact");
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     let zip = dir.join("artifact.zip");
-    download_zip(&artifact, &zip)?;
+    download_zip(&artifact, &zip, until)?;
     verify(&zip, &digest)?;
     let unpack = [
         OsStr::new("-q"),
@@ -199,13 +213,8 @@ fn unchanged_entry_base(commit: &str) -> Result<String, String> {
     let built_from = |path: &str| {
         let name = path.rsplit('/').next().unwrap_or(path);
         SOURCES.iter().any(|prefix| path.starts_with(prefix))
-            || [
-                "Cargo.toml",
-                "Cargo.lock",
-                "rust-toolchain.toml",
-                "rust-toolchain",
-            ]
-            .contains(&name)
+            || name.starts_with("rust-toolchain")
+            || matches!(name, "Cargo.toml" | "Cargo.lock")
             || path.split('/').any(|part| part == ".cargo")
     };
     match changed.split('\0').find(|path| built_from(path)) {
@@ -216,93 +225,74 @@ fn unchanged_entry_base(commit: &str) -> Result<String, String> {
     }
 }
 
-/// When the run's select job uploaded its program: the start and end of that step, both successful.
+/// The artifact and the SHA-256 of its zip that the upload step of the run's select job reported.
 ///
-/// Every other job of a run waits for select, so within that step only base code has run.
-fn hand_over_time(run: &str) -> Result<(i64, i64), String> {
+/// The step right after the upload carries both in its name; the runner fills it from the upload
+/// step's outputs, so no later upload changes it.
+fn handed_over(run: &str, until: Option<Instant>) -> Result<(String, String), String> {
     let repository = variable("GITHUB_REPOSITORY")?;
     let steps = gh(&[
         "api",
         &format!("repos/{repository}/actions/runs/{run}/jobs?filter=latest&per_page=100"),
         "--jq",
-        &format!(".jobs[] | select(.name == \"{SELECT_JOB}\") | .steps[] | [.name, .conclusion, .started_at, .completed_at] | @tsv"),
-    ])?;
-    let mut built = false;
-    for line in steps.lines() {
-        let fields: Vec<_> = line.split('\t').collect();
-        let [name, "success", started, completed] = fields[..] else {
-            continue;
-        };
-        built |= name == BUILD_STEP;
-        if built && name == HAND_OVER_STEP {
-            if let (Some(from), Some(to)) = (seconds(started), seconds(completed)) {
-                return Ok((from, to));
-            }
-        }
-    }
-    Err(format!("run {run} has not finished handing over a program"))
+        &format!(".jobs[] | select(.name == \"{SELECT_JOB}\") | .steps[] | [.name, .conclusion] | @tsv"),
+    ], until)?;
+    let succeeded: Vec<_> = steps
+        .lines()
+        .map(|line| match line.split_once('\t') {
+            Some((name, "success")) => name,
+            _ => "",
+        })
+        .collect();
+    succeeded
+        .windows(3)
+        .find(|three| three[0] == BUILD_STEP && three[1] == HAND_OVER_STEP)
+        .and_then(|three| three[2].strip_prefix(HANDED_OVER)?.split_once(" sha256 "))
+        .filter(|(artifact, _)| artifact.bytes().all(|byte| byte.is_ascii_digit()))
+        .map(|(artifact, digest)| {
+            let digest = digest.strip_prefix("sha256:").unwrap_or(digest);
+            (artifact.to_owned(), digest.to_owned())
+        })
+        .ok_or_else(|| format!("run {run} has not reported a handed over program"))
 }
 
-/// The run's one hand-over artifact, uploaded within `step`, as (artifact, SHA-256 of its zip).
-fn handed_artifact(run: &str, head: &str, step: (i64, i64)) -> Result<(String, String), String> {
+/// Accept the reported artifact only as an unexpired hand-over of that run, repository and commit.
+fn check_artifact(
+    artifact: &str,
+    run: &str,
+    head: &str,
+    until: Option<Instant>,
+) -> Result<(), String> {
     let repository = variable("GITHUB_REPOSITORY")?;
     let id = variable("GITHUB_REPOSITORY_ID")?;
-    let list = gh(&[
-        "api",
-        &format!("repos/{repository}/actions/runs/{run}/artifacts?name={RUN_ARTIFACT}&per_page=100"),
-        "--jq",
-        ".artifacts[] | [.id, .name, .expired, .digest, .created_at, .updated_at, .workflow_run.id, .workflow_run.repository_id, .workflow_run.head_repository_id, .workflow_run.head_sha] | @tsv",
-    ])?;
-    let [line] = list.lines().collect::<Vec<_>>()[..] else {
-        return Err(format!(
-            "run {run} has not exactly one artifact {RUN_ARTIFACT}"
-        ));
-    };
-    let fields: Vec<_> = line.split('\t').collect();
-    let [artifact, name, expired, digest, created, updated, of_run, owner, head_owner, commit] =
-        fields[..]
-    else {
-        return Err(format!("the artifact of run {run} is not described"));
-    };
-    if name != RUN_ARTIFACT || of_run != run || owner != id || head_owner != id || commit != head {
-        return Err(format!(
-            "artifact {artifact} is not the hand-over of run {run}"
-        ));
-    }
-    if expired != "false" {
-        return Err(format!("artifact {artifact} has expired"));
-    }
-    let within = |time: &str| seconds(time).is_some_and(|at| step.0 <= at && at <= step.1);
-    if !within(created) || !within(updated) {
-        return Err(format!(
-            "artifact {artifact} ({created} to {updated}) was not uploaded by the hand-over step"
-        ));
-    }
-    let digest = digest
-        .strip_prefix("sha256:")
-        .ok_or_else(|| format!("artifact {artifact} has no SHA-256"))?;
-    Ok((artifact.to_owned(), digest.to_owned()))
+    let endpoint = format!("repos/{repository}/actions/artifacts/{artifact}");
+    let fields = "[.id, .name, .expired, .workflow_run.id, .workflow_run.repository_id, .workflow_run.head_repository_id, .workflow_run.head_sha] | @tsv";
+    let record = gh(&["api", &endpoint, "--jq", fields], until)?;
+    // The record in the order asked for, `false` being `expired`.
+    let expected = [artifact, RUN_ARTIFACT, "false", run, &id, &id, head].join("\t");
+    (record.trim_end() == expected)
+        .then_some(())
+        .ok_or_else(|| format!("artifact {artifact} is expired or not the hand-over of run {run}"))
 }
 
-/// Seconds since 1970 of a time as GitHub writes it, with `Z` or an offset.
-fn seconds(time: &str) -> Option<i64> {
-    // `date` reads words such as "today" too, so only a full timestamp reaches it.
-    if time.len() < 20 || time.as_bytes()[10] != b'T' {
-        return None;
-    }
-    let args = ["-u", "-d", time, "+%s"].map(OsStr::new);
-    output("date", &args).ok()?.trim().parse().ok()
+/// The arguments of `timeout` for one call: 120 seconds, or what is left until `until`.
+fn limit(until: Option<Instant>) -> [String; 3] {
+    let seconds = until.map_or("120".into(), |until| {
+        // Never zero, which `timeout` reads as no limit.
+        let left = until.saturating_duration_since(Instant::now());
+        format!("{:.3}", left.max(Duration::from_millis(1)).as_secs_f64())
+    });
+    ["-s".into(), "KILL".into(), seconds]
 }
 
 /// Write one artifact's zip, as GitHub stored it, to a file.
-fn download_zip(artifact: &str, to: &Path) -> Result<(), String> {
+fn download_zip(artifact: &str, to: &Path, until: Option<Instant>) -> Result<(), String> {
     let repository = variable("GITHUB_REPOSITORY")?;
+    let endpoint = format!("repos/{repository}/actions/artifacts/{artifact}/zip");
     let file = fs::File::create(to).map_err(|error| error.to_string())?;
     let status = Command::new("timeout")
-        .args(["120", "gh", "api"])
-        .arg(format!(
-            "repos/{repository}/actions/artifacts/{artifact}/zip"
-        ))
+        .args(limit(until))
+        .args(["gh", "api", &endpoint])
         .stdout(Stdio::from(file))
         .status()
         .map_err(|error| format!("gh: {error}"))?;
@@ -327,17 +317,20 @@ fn download(run: &str, name: &str, dir: &Path) -> Result<(), String> {
     let repository = variable("GITHUB_REPOSITORY")?;
     let _ = fs::remove_dir_all(dir);
     let dir = dir.to_str().ok_or("the download path is not UTF-8")?;
-    gh(&[
-        "run",
-        "download",
-        run,
-        "--repo",
-        &repository,
-        "--name",
-        name,
-        "--dir",
-        dir,
-    ])
+    gh(
+        &[
+            "run",
+            "download",
+            run,
+            "--repo",
+            &repository,
+            "--name",
+            name,
+            "--dir",
+            dir,
+        ],
+        None,
+    )
     .map(drop)
     .map_err(|error| format!("artifact {name} of run {run} is unavailable: {error}"))
 }
@@ -375,8 +368,15 @@ fn variable(name: &str) -> Result<String, String> {
 }
 
 /// Run one bounded GitHub CLI call.
-fn gh(args: &[&str]) -> Result<String, String> {
-    let bounded: Vec<&OsStr> = ["120", "gh"].iter().chain(args).map(OsStr::new).collect();
+fn gh(args: &[&str], until: Option<Instant>) -> Result<String, String> {
+    let limit = limit(until);
+    let bounded: Vec<&OsStr> = limit
+        .iter()
+        .map(String::as_str)
+        .chain(["gh"])
+        .chain(args.iter().copied())
+        .map(OsStr::new)
+        .collect();
     output("timeout", &bounded)
 }
 

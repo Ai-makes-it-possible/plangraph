@@ -37,19 +37,22 @@ The fetcher takes it only when all of this holds:
 
 - The base of this run is a merge commit. Its first parent is the base of the entry ahead.
 - The entry ahead changed no path the program is built from. That is `SOURCES` in the fetcher (the
-  selector, the runner placement, the fetcher and the `tests` workflow) and, by file name, any
-  `Cargo.toml`, `Cargo.lock` or toolchain pin and anything under `.cargo`.
+  selector, the runner placement with its GitHub adapter, the fetcher and the `tests` workflow) and, by
+  file name, any `Cargo.toml`, `Cargo.lock` or toolchain pin and anything under `.cargo`.
 - The run is a `merge_group` run of the `tests` workflow of this repository. Its head commit is the
   base of this run, and its queue ref names the base of the entry ahead.
-- In that run the select job finished its build step and its hand-over step with success.
-- The run has one `ci-policy-run` artifact. It belongs to that run, repository and commit, has not
-  expired, and was created and finished within the hand-over step. Every other job of a run waits
-  for select, so no file of the entry's change has run by then. A later upload under the same name
-  has a later time and is refused.
-- The SHA-256 of the downloaded zip is the one GitHub records for the artifact.
+- In that run the select job finished its build step, its hand-over step and the step after it with
+  success. That last step carries in its name the artifact id and the SHA-256 that the upload step
+  itself put out: `Handed over artifact <id> sha256 <digest>`.
+- The reported artifact is a `ci-policy-run` of that run, repository and commit and has not expired.
+  Only that artifact is taken. A later upload under the same name has another id and is never asked
+  for.
+- The SHA-256 of the downloaded zip is the reported one.
 
 The fetcher asks once. It does not wait or retry: when the entry ahead has not handed over yet, the
-base is compiled. The log of the step "Build the base CI policy" shows which way a run went:
+base is compiled. The lookup and the download share one limit of 60 seconds. Each GitHub call gets
+what the earlier ones left, and is killed when that runs out. The log of the step "Build the base CI
+policy" shows which way a run went:
 
 ```
 Base CI policy binary: handed on by the queue entry ahead, run <run>, for its base <commit>
@@ -64,7 +67,7 @@ built it.
 The fetch and the checks are `rust/worker-core/src/ci_base_policy.rs`. The workflow reads that one
 file from the **base commit** (`git show`), compiles it alone with the runner image's `rustc` in an
 empty directory, and runs it before any Cargo build. It uses only the standard library, `git`, `gh`,
-`sha256sum`, `unzip`, `tar`, `date` and `timeout`. A candidate's copy of the file never runs; a change to it takes effect
+`sha256sum`, `unzip`, `tar` and `timeout`. A candidate's copy of the file never runs; a change to it takes effect
 after it has merged. A base without the file compiles as before, so the first pull request with
 this route, and every run against an older base, gain nothing.
 
@@ -77,7 +80,7 @@ export's `rust-toolchain.toml` names. `select` records the digest and uploads th
 same stretch; the candidate's toolchain setup follows. All steps of a job share one runner user,
 so later steps can still write that folder. What they cannot change is the digest output, and
 `ci-gate` gives its verdict before its own candidate setup. They can replace the uploaded artifact:
-the digest catches that inside the run, and the upload time catches it for the entry behind.
+the digest output catches that inside the run, and the reported id and digest for the entry behind.
 
 ## Who selects the suites
 

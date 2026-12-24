@@ -65,7 +65,8 @@ fn queue_hand_out_runs_before_any_checkout_code() {
             "actions/checkout@v4",
             "docs-only",
             "base-policy",
-            "actions/upload-artifact@v4",
+            "hand-over",
+            "report-hand-over",
         ]
     );
     let step = step_named(select, RESOLVE).unwrap();

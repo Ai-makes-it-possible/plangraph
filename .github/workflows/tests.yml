@@ -162,7 +162,8 @@ jobs:
               printf 'sha256=%s\npath=%s\n' "${digest%% *}" "$policy/plangraph.tar" >> "$GITHUB_OUTPUT"
             fi
           fi
-      - name: Hand the base CI policy to ci-gate
+      - id: hand-over
+        name: Hand the base CI policy to ci-gate
         if: steps.base-policy.outputs.sha256 != ''
         continue-on-error: true
         uses: actions/upload-artifact@v4
@@ -172,6 +173,11 @@ jobs:
           if-no-files-found: warn
           overwrite: true
           retention-days: 1
+      # The next queue entry reads this step's name through the jobs API, and takes only that artifact.
+      - id: report-hand-over
+        name: Handed over artifact ${{ steps.hand-over.outputs.artifact-id }} sha256 ${{ steps.hand-over.outputs.artifact-digest }}
+        if: steps.hand-over.outputs.artifact-id != ''
+        run: 'true'
       - id: spike-runner
         name: Resolve the merge-queue runner jobs
         # Runs before any step executes a file of the checkout, so only base code holds the token. It therefore
