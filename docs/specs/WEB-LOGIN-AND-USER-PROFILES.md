@@ -63,9 +63,11 @@ reader gets only the projects given to them.
 The published files are served by the web container, outside the service. Until this step is in place a
 reader must not be let through to the page. The step, in the login proxy and the web container of the page:
 
-1. The login proxy passes `POST /next/api/profile` to the sidecar, after the login check, with the other routes
-   of `deploy/keeper-proxy/README.md`, and passes the header `Plangraph-Login` on. It answers every route that it
-   does not list with 404, and "Save profile" then says that it is not switched on, to the owner and to readers.
+1. The login proxy passes the profile route,
+   `POST /next/api/profile`,
+   to the sidecar after its check, with the other routes of `deploy/keeper-proxy/README.md`, and passes the
+   header `Plangraph-Login` on. It answers every route that it does not list with 404, and "Save profile" then
+   says that it is not switched on, to the owner and to readers.
 2. The login proxy removes any `Remote-User` of the browser, sets it from the login check and passes it to
    the web container too.
 3. The web container chooses by that name and denies everyone else. What a login may see and the folder of a
