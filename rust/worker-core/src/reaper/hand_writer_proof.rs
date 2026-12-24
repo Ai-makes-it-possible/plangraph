@@ -1,6 +1,7 @@
 //! Git and process evidence bound to a single hand-writer checkout.
 use super::super::{checkout_target_paths, reject_protected, target_lease, CARGO_TARGETS};
 use super::git::{checkout_leases, head, ignored_lease, origin, published};
+use super::idle::{ignored_modules, newest_change, require_age};
 use super::{keep, unavailable, Pass};
 use crate::{
     cleanup_policy::Policy,
@@ -13,11 +14,12 @@ use std::{
     io,
     os::unix::ffi::OsStrExt,
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 #[derive(Debug, thiserror::Error)]
 #[error("status_unreadable: {0}")]
-pub(in crate::automatic_reap) struct StatusUnreadable(io::Error);
+pub(in crate::automatic_reap) struct StatusUnreadable(pub(super) io::Error);
 
 pub(super) struct CloneProof<'a> {
     pass: &'a Pass<'a>,
@@ -28,6 +30,7 @@ pub(super) struct CloneProof<'a> {
     origin: Vec<u8>,
     initial_publication: Cell<bool>,
     default_branch: Cell<bool>,
+    newest: Cell<Option<SystemTime>>,
 }
 
 impl<'a> CloneProof<'a> {
@@ -44,11 +47,12 @@ impl<'a> CloneProof<'a> {
             branch,
             initial_publication: Cell::new(false),
             default_branch: Cell::new(false),
+            newest: Cell::new(None),
         })
     }
 
-    /// Only a fresh origin HEAD advertisement can bypass the feature-branch pull gate.
-    fn origin_default(&self) -> io::Result<bool> {
+    /// A clone whose origin is a local path is left alone: nothing of it can be fetched again.
+    pub(super) fn hosted(&self) -> io::Result<()> {
         if !self.pass.allow_local_origins {
             let destination =
                 crate::lane_repo::parse_at(self.clone, &String::from_utf8_lossy(&self.origin))
@@ -57,6 +61,12 @@ impl<'a> CloneProof<'a> {
                 return Err(io::Error::other(sweep_facts::NoHostedOrigin));
             }
         }
+        Ok(())
+    }
+
+    /// Only a fresh origin HEAD advertisement can bypass the feature-branch pull gate.
+    fn origin_default(&self) -> io::Result<bool> {
+        self.hosted()?;
         let rows = crate::main_target::git_until(
             self.clone,
             &["ls-remote", "--symref", "origin", "HEAD"],
@@ -129,11 +139,11 @@ impl<'a> CloneProof<'a> {
         Ok(policy)
     }
 
-    /// Require a real, tagged target which Git considers entirely ignored output.
+    /// Require real build output which Git considers entirely ignored; a Cargo target is tagged.
     fn cache(&self, relative: &str) -> io::Result<()> {
         let path = self.clone.join(relative);
         reap_journal::directory(&path)?;
-        if !private_targets::has_cache_tag(&path) {
+        if CARGO_TARGETS.contains(&relative) && !private_targets::has_cache_tag(&path) {
             return Err(io::Error::other("missing or invalid Cargo cache tag"));
         }
         if !ignored_target(self.clone, relative, self.pass.cleanup.end)
@@ -146,8 +156,9 @@ impl<'a> CloneProof<'a> {
         Ok(())
     }
 
-    /// Confirm Git's own checkout identity and refuse local work outside verified Cargo caches.
-    fn clean(&self, target: Option<&str>, nested: &[PathBuf]) -> io::Result<()> {
+    /// Confirm Git's own checkout identity and refuse local work. With `output_only`, ignored files
+    /// beside the removed build output are no work; a removed clone may lose build output alone.
+    fn clean(&self, target: Option<&str>, output_only: bool, nested: &[PathBuf]) -> io::Result<()> {
         let end = self.pass.cleanup.end;
         if !standalone_checkout(self.clone, end)
             .map_err(|error| unavailable("checkout identity unavailable", error))?
@@ -196,7 +207,10 @@ impl<'a> CloneProof<'a> {
             .filter(|row| !row.is_empty())
         {
             if let Some(ignored) = row.strip_prefix(b"!! ") {
-                if ignored_lease(self.clone, ignored)? {
+                if output_only
+                    || (target.is_none() && ignored_modules(row).is_some())
+                    || ignored_lease(self.clone, ignored)?
+                {
                     continue;
                 }
             }
@@ -260,7 +274,7 @@ impl<'a> CloneProof<'a> {
         let proof = CloneProof::new(self.pass, self.root, repo)?;
         proof.finished()?;
         proof.policy(repo)?;
-        proof.clean(None, nested)?;
+        proof.clean(None, false, nested)?;
         for (relative, _) in checkout_target_paths(repo) {
             proof.cache(relative)?;
         }
@@ -274,6 +288,7 @@ impl<'a> CloneProof<'a> {
         &self,
         path: &Path,
         target: Option<&str>,
+        idle: bool,
         report: &mut Report,
     ) -> io::Result<()> {
         let cleanup = self.pass.cleanup;
@@ -303,7 +318,7 @@ impl<'a> CloneProof<'a> {
                 return Err(io::Error::other("nested Git repository retained"));
             }
         }
-        self.clean(target, &nested)?;
+        self.clean(target, idle, &nested)?;
         self.unchanged()?;
         if !self.initial_publication.get() {
             published(self.clone, cleanup.end)?;
@@ -315,7 +330,14 @@ impl<'a> CloneProof<'a> {
             .filter(|relative| report.projected.covers(&self.clone.join(relative)))
             .collect();
         self.caches_cleared(target, &projected)?;
-        let process_scope = if self.default_branch.get() {
+        let newest = match self.newest.get() {
+            Some(newest) => newest,
+            None => newest_change(cleanup, self.clone)?,
+        };
+        self.newest.set(Some(newest));
+        require_age(cleanup, self.clone, target.is_some(), newest, self.pass.now)?;
+        // An idle clone, like one of the default branch, has no process anywhere inside it.
+        let process_scope = if idle || self.default_branch.get() {
             self.clone
         } else {
             path
@@ -324,10 +346,10 @@ impl<'a> CloneProof<'a> {
         let mut measured = Vec::new();
         let bytes = cleanup.scan_tree(path, own_git, &policy, true, &mut measured)?;
         same_nested(&mut nested, &mut measured)?;
-        let rule = if target.is_some() {
-            "finished-cargo-target"
-        } else {
-            "finished-hand-writer-clone"
+        let rule = match target {
+            Some(_) if idle => "idle-build-output",
+            Some(_) => "finished-cargo-target",
+            None => "finished-hand-writer-clone",
         };
         let mut leases = Vec::new();
         let mut nested_fault = None;
@@ -339,7 +361,9 @@ impl<'a> CloneProof<'a> {
             bytes,
             (self.pass.apply, rule),
             || {
-                self.finished()?;
+                if !idle {
+                    self.finished()?;
+                }
                 let mut refreshed = Vec::new();
                 cleanup.scan_tree(path, own_git, &self.policy(path)?, false, &mut refreshed)?;
                 same_nested(&mut nested, &mut refreshed)?;
@@ -349,11 +373,11 @@ impl<'a> CloneProof<'a> {
                         io::Error::other("nested Git repository retained")
                     })?;
                 }
-                self.clean(target, &refreshed)?;
+                self.clean(target, idle, &refreshed)?;
                 self.caches_cleared(target, &projected)?;
                 published(self.clone, cleanup.end)?;
                 self.unchanged()?;
-                let scope = if self.default_branch.get() {
+                let scope = if idle || self.default_branch.get() {
                     self.clone
                 } else {
                     path
@@ -364,14 +388,16 @@ impl<'a> CloneProof<'a> {
                 cleanup.check_use(scope)?;
                 // A scan before acquisition sees producers' descriptors without
                 // mistaking this reaper's own cache locks for producer references.
-                leases = if target.is_some() {
+                leases = if target.is_some() && !idle {
                     target_lease(path, false)?.into_iter().collect()
                 } else {
                     checkout_leases(
                         std::iter::once(self.clone).chain(refreshed.iter().map(PathBuf::as_path)),
                     )?
                 };
-                Ok(())
+                // A build that wrote since the first look keeps what it wrote.
+                let newest = newest_change(cleanup, self.clone)?;
+                require_age(cleanup, self.clone, target.is_some(), newest, self.pass.now)
             },
             report,
         );

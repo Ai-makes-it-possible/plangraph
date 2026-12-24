@@ -1,0 +1,2 @@
+["plangraph oversight run --check keeper.backup"]
+documentation = "docs/keeper-backup.md#alarms"

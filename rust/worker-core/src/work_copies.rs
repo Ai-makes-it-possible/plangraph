@@ -168,6 +168,13 @@ pub fn remove<T>(path: &Path, operation: impl FnOnce() -> io::Result<T>) -> io::
     remove_registered(&mut registry, &local_host()?, path, operation)
 }
 
+/// Record that a run's checkout has ended before it is removed: a process stopped after the
+/// delete then leaves a row the next pass records as absent.
+#[cfg(target_os = "linux")]
+pub(crate) fn ending(registry: &mut Registry, host: &str, path: &Path) -> io::Result<()> {
+    registry.observe(host, &checkout_path(path)?, CopyState::Ended)
+}
+
 /// Remove with the same registry connection used to select a candidate.
 pub(crate) fn remove_registered<T>(
     registry: &mut Registry,

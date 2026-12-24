@@ -41,6 +41,9 @@ See docs/SPAWNER.md for registry defaults, host policy installation and receipt
 boundaries. This Python
 integration does not change the Rust placement-rule rollout gates below.
 
+Placement does not call the worker-core `routing_policy` module, which judges
+launch transports ([candidate projection](routing.md#rust-candidate-projection)).
+
 ### Native writer places
 
 The host's `writer_places` value in `configuration/hosts/<host>.toml` overrides
@@ -67,6 +70,9 @@ If placement runs out of writer places, the capacity queue publishes
 `reason=no_writer_place` and `queue_position`. The supervisor rechecks admission
 for up to 24 hours and records the admitted run ID as `child_run_id`. Health
 reports flag live occupancy above the last recorded capacity.
+
+Review seat admission refuses a saved route plan whose limit evidence is older than six hours
+(`seat_evidence_stale`); see [evidence age](spawner-leg-state.md#evidence-age).
 
 ### Remote-first orchestration (D-5188, slice 1)
 
@@ -103,6 +109,8 @@ snapshot and always serializes the field, including error plans. Without a
 snapshot, plans and route previews explicitly report
 `{host: null, reason: "placement_not_evaluated", free_mb: null}`; `route()` never
 performs readiness/health probing or reads local memory/swap for placement.
+Placement does not read the [host load counters](host-tools.md#host-load-counters); they only
+feed the `host.load` oversight check.
 
 ### Linux workers reached through Windows SSH (D-6967)
 
@@ -135,6 +143,10 @@ D-6967. A switch set to `false` closes placement. The generated ps and overflow
 routes carry `wsl_distro` and `env.PATH`. The PATH is a colon-separated list of
 absolute guest directories, using letters, digits and `_./+-`. Include the
 guest's user tool directory and system tool directories.
+
+`plangraph resume-digest` asks `pg_worker_core::session_live` whether a `claude agents` row is a
+live session, and looks only at its own computer. The restart lifecycle of `pg-spawnd` applies the
+same rule in its own code.
 
 ## Operator view: local Rust rule source
 
@@ -389,7 +401,7 @@ closed. A session probe must be configured.
 After fetching origin/main, `behind_main` reports the number of commits in
 `HEAD..origin/main`; unreadable or unreachable means JSON `null`, never zero.
 SHA equality is checked separately, so divergent or ahead checkouts also fail.
-Memory, disk, doctor, keeper reach, session and capacity remain independent checks.
+Memory, disk, doctor, keeper reach, session and capacity remain independent checks. Room for one more writer on the work and build drives is asked separately, in `writer_start.rs` ([writer feeder](writer-feeder.md)).
 
 For routerctl to grep (no private-repository change required), every failure is
 one stable line: `HOST-NOT-READY <host> <check> <reason>`. These lines go to stdout
@@ -448,9 +460,17 @@ See [lane lifetime](lane-lifetime.md).
 A start reads the size of a Cargo target from the stored measurement of the disk
 hygiene pass and never walks the tree; see
 [Cargo target size](operations/spawner-disk-admission.md#cargo-target-size).
+A hard stop (`hygiene_watchdog` in `pg-worker-core`) ends a hygiene pass that its systemd unit
+started with deletion enabled and that runs past its time. The stored report then stays that of
+the last complete pass, unless the stop came while this pass was already writing its own.
 
 ## Home folders
 
 The worker library's `user_database` module reads home folders from the host's user
 database: a named user's for the shared Cargo cache path, and the publisher's own
 account's for the jail of its interface build.
+
+## Spec claims
+
+The worker library's `spec_gate` module is the client of the Keeper's spec gate: it claims
+the writing of a spec and reads the recorded claims for `plangraph spec`. It places nothing.

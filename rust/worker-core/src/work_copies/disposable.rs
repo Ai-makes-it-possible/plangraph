@@ -90,5 +90,5 @@ impl Drop for Disposable {
 /// Keep an interrupted checkout available to reconciliation until deletion has succeeded.
 fn delete(path: &Path) -> io::Result<()> {
     observe(path, CopyState::Ended)?;
-    remove(path, || delete_clone(path))
+    remove(path, || delete_clone(path, None, &|| true))
 }

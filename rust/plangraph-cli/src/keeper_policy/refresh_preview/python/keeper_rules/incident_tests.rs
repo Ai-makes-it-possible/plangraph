@@ -609,8 +609,11 @@ fn the_daemon_binds_the_rules_before_it_serves() {
     let none = py.module("builtins").unwrap().attr("None").unwrap();
     let run = py.scoped_callable(&BOUND, &none).unwrap();
     daemon.set("run", &run).unwrap();
-    let settings = py.dict().unwrap();
-    assert_eq!(py.run_daemon(&settings, &settings), Ok(0));
+    // The daemon reads the spec gate modes from the data of its config.
+    let types = py.module("types").unwrap();
+    let config = types.method("SimpleNamespace", &[]).unwrap();
+    config.set("_data", &py.dict().unwrap()).unwrap();
+    assert_eq!(py.run_daemon(&config, &py.dict().unwrap()), Ok(0));
 }
 
 /// Start through the production entry point: a server started without the rules fails here.

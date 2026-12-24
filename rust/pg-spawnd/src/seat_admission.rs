@@ -2,6 +2,7 @@
 //! `review_seat_admission`), the rest queue, and a leg that gets limited while they queue is dropped
 //! at once because every pass routes again and reads the quota state.
 use crate::errors::ToolError;
+use pg_worker_core::usage_evidence::is_current;
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path, path::PathBuf, time::Duration};
 
@@ -9,6 +10,9 @@ use std::{collections::BTreeMap, path::Path, path::PathBuf, time::Duration};
 const LOCK_NAME: &str = "admission.lock";
 const LOCK_WAIT_WITHOUT_QUEUE: Duration = Duration::from_secs(30);
 const RESERVATION_TTL: f64 = 120.0;
+const CLOCK_STEP: f64 = 60.0;
+/// Marks a seat policy that no route made, so it has no route time to age.
+pub(crate) const UNROUTED: &str = "unrouted";
 /// The run-record field that names the reservation a seat was admitted under.
 pub(crate) const TOKEN_FIELD: &str = "seat_reservation";
 
@@ -54,13 +58,50 @@ pub(crate) trait Ports {
 pub(crate) fn is_queue_refusal(error: &ToolError) -> bool {
     is_rate_limited(error)
         || matches!(error, ToolError::Refused { message, .. }
-        if message.starts_with("seat_queue_timeout:"))
+        if message.starts_with("seat_queue_timeout:")
+            || message.starts_with("seat_evidence_stale:"))
 }
 
 /// Distinguish a rate limit from a transient full seat reservation.
 pub(crate) fn is_rate_limited(error: &ToolError) -> bool {
     matches!(error, ToolError::Refused { message, .. }
         if message.starts_with("seat_leg_limited:"))
+}
+
+/// Refuse a routed plan whose route is older than the evidence limit or names no time. Checked
+/// wherever a plan starts something, because a saved plan may have aged since it was routed.
+pub(crate) fn require_current(plan: &Value, id: &str, now: f64) -> Result<(), ToolError> {
+    let Some(policy) = plan["seat_admission"].as_object() else {
+        return Ok(());
+    };
+    // The wall clock may step back a little between the route and its admission.
+    let routed = policy.get("routed_at").and_then(Value::as_f64).map(|at| {
+        if at - now <= CLOCK_STEP {
+            at.min(now)
+        } else {
+            at
+        }
+    });
+    if policy.contains_key(UNROUTED) || is_current(routed, now) {
+        return Ok(());
+    }
+    Err(refused(format!(
+        "seat_evidence_stale: the route of {id} has no limit evidence of the last six hours; use the fallback seats"
+    )))
+}
+
+/// Record when a fresh route read its limit evidence; a saved plan carries it to admission.
+pub(crate) fn stamp_route(text: String, now: f64) -> Result<String, ToolError> {
+    if !text.contains("\"seat_admission\"") {
+        return Ok(text);
+    }
+    let mut plan: Value = serde_json::from_str(&text)
+        .map_err(|_| ToolError::Internal("route adapter returned invalid output".into()))?;
+    let Some(policy) = plan["seat_admission"].as_object_mut() else {
+        return Ok(text);
+    };
+    policy.insert("routed_at".into(), json!(now));
+    Ok(plan.to_string())
 }
 
 fn monotonic_clock() -> f64 {
@@ -71,7 +112,7 @@ fn monotonic_clock() -> f64 {
         .as_secs_f64()
 }
 
-fn clock() -> f64 {
+pub(crate) fn clock() -> f64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0.0, |d| d.as_secs_f64())
@@ -287,6 +328,7 @@ pub(crate) fn admit<P: Ports>(
                 )));
             }
         }
+        require_current(&plan, &id, ports.now())?;
         let Some(policy) = Policy::from_plan(&plan) else {
             return Ok((plan, None));
         };
@@ -312,6 +354,8 @@ pub(crate) fn admit<P: Ports>(
         // A seat that queued past its budget goes to the fallback even when a slot just freed.
         let expired = queued.is_some() && waited >= policy.wait.as_secs_f64();
         if count < limit && !expired {
+            // The lock wait and the occupancy scan can outlast the evidence.
+            require_current(&plan, &id, ports.now())?;
             let path = slot_dir(state, &id).join(format!("{}-{}", std::process::id(), nonce()));
             std::fs::write(&path, format!("{}\n", ports.now()))
                 .map_err(|e| ToolError::Internal(e.to_string()))?;

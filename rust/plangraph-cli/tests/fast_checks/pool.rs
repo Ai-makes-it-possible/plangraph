@@ -4,6 +4,13 @@ use super::{
     commit_fixture, fast_checks_with_fixture_target, fixture_pytest, fs, gate_fixture, git, replay,
 };
 
+/// Whether the wrapper said that it started the check program.
+fn launched(output: &std::process::Output) -> bool {
+    String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .any(|line| line == pg_worker_core::fast_check_stamp::CHECK_LAUNCHED)
+}
+
 #[test]
 fn owned_fast_checks_removes_checkout_and_keeps_exact_head_stamp() {
     let repo = tempfile::tempdir().unwrap();
@@ -52,6 +59,7 @@ fn owned_fast_checks_removes_checkout_and_keeps_exact_head_stamp() {
         assert!(String::from_utf8_lossy(&output.stdout)
             .lines()
             .any(|line| line == "fixture-owned-stdout"));
+        assert!(launched(&output), "{output:?}");
         assert!(String::from_utf8_lossy(&output.stderr)
             .lines()
             .any(|line| line == "fixture-owned-stderr"));
@@ -188,6 +196,7 @@ fn a_busy_pool_exits_75_and_prints_the_holders() {
     let start = std::time::Instant::now();
     let busy = run("1", &["--owned-worktree"], None);
     assert_eq!(busy.status.code(), Some(75), "{busy:?}");
+    assert!(!launched(&busy), "{busy:?}");
     assert!(start.elapsed() >= std::time::Duration::from_secs(1));
     let stderr = String::from_utf8(busy.stderr).unwrap();
     assert!(stderr.contains("waiting up to 1s for a slot"), "{stderr}");
@@ -270,6 +279,7 @@ fn a_busy_pool_exits_75_and_prints_the_holders() {
     drop(held);
     let failed = run("0", &["--owned-worktree"], None);
     assert_eq!(failed.status.code(), Some(1), "{failed:?}");
+    assert!(launched(&failed), "{failed:?}");
     assert!(String::from_utf8_lossy(&failed.stderr).contains("fixture-cargo-ran"));
     let red = fs::read_to_string(&stamp).unwrap();
     assert!(

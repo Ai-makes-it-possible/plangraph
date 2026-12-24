@@ -13,6 +13,7 @@ import { jumpTo } from "@/model/jump"
 import { hostCards, meters, type HostCard, type Meter, type Run } from "@/model/now"
 import { Note } from "@/shell/Note"
 import { OwnerMark } from "./OwnerMark"
+import { ProjectMark } from "./ProjectMark"
 
 export function NowPage({ plan, agents, groups }: { plan: PlanFile | null; agents: Loaded<AgentsFile> | undefined; groups: GroupsFile }) {
   const now = useNow()
@@ -170,8 +171,11 @@ function RunRow({ run, groups }: { run: Run; groups: GroupsFile }) {
           href={hrefOf(jumpTo(run.item, groups, { page: "now" }))}
           className="flex min-h-11 flex-col justify-center rounded-lg border px-2.5 py-1 outline-none hover:bg-muted/60 focus-visible:ring-[3px] focus-visible:ring-ring"
         >
-          <span className="truncate font-mono text-xs text-muted-foreground">
-            {projectName(groups, run.item.project)} · {run.item.id}
+          <span className="flex min-w-0 items-center gap-1.5 font-mono text-xs text-muted-foreground">
+            <ProjectMark project={run.item.project} />
+            <span className="truncate">
+              {projectName(groups, run.item.project)} · {run.item.id}
+            </span>
           </span>
           <span className="line-clamp-2 text-sm [overflow-wrap:anywhere]">{run.item.title}</span>
         </a>

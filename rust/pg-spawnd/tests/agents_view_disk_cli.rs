@@ -37,6 +37,13 @@ fn disk_and_admission(home: &Path, search: &str, drives: &[(&str, String)]) -> (
     )
 }
 
+/// What a new start asks to stay free on a drive beside `unbuilt` writers: 60 GB and 20 GB for
+/// each of them, and no more than 15 percent of the drive.
+fn asked(disk: DiskSpace, unbuilt: u64) -> u64 {
+    let share = (u128::from(disk.total) * 15).div_ceil(100) as u64;
+    (60_000_000_000 + unbuilt * 20_000_000_000).min(share)
+}
+
 /// The limit of a drive that keeps `bytes` free.
 fn allowed(disk: DiskSpace, bytes: u64) -> f64 {
     tenth(disk.total.saturating_sub(bytes) as f64 / GIB)
@@ -55,9 +62,12 @@ fn the_limit_is_the_floor_and_the_free_share_of_the_admission_drive() {
         )
     };
 
-    let (disk, _) = disk_and_admission(home.path(), &search, &[mounts.clone(), policy(7)]);
+    // A floor above what a start asks stays the limit. The fixture has one writer that has not
+    // built yet.
+    let (disk, _) = disk_and_admission(home.path(), &search, &[mounts.clone(), policy(100)]);
     assert_eq!(disk["total"], tenth(space.total as f64 / GIB));
-    assert_eq!(disk["allowed"], allowed(space, 7 << 30));
+    let kept = asked(space, 1).max(100 << 30);
+    assert_eq!(disk["allowed"], allowed(space, kept));
 
     // A free share that the drive does not have: admission refuses it, so there is no headroom.
     let share = ("PLANGRAPH_DISK_MIN_FREE_PERCENT", "99".to_owned());
@@ -68,14 +78,30 @@ fn the_limit_is_the_floor_and_the_free_share_of_the_admission_drive() {
     assert_eq!(disk["allowed"], allowed(space, kept));
     assert!(disk["used"].as_f64().unwrap() > disk["allowed"].as_f64().unwrap());
 
-    // A drive list without a policy keeps the 10 percent that admission keeps.
-    let (disk, _) = disk_and_admission(home.path(), &search, std::slice::from_ref(&mounts));
-    let kept = (space.total.div_ceil(10)).max(5 << 30);
-    assert_eq!(disk["allowed"], allowed(space, kept));
+    // A new start asks its demand, however low the floor of the drive is; a drive list without
+    // a policy or a set percentage asks the same.
+    for drives in [vec![mounts.clone()], vec![mounts.clone(), policy(1)]] {
+        let (disk, _) = disk_and_admission(home.path(), &search, &drives);
+        assert_eq!(
+            disk["allowed"],
+            allowed(space, asked(space, 1).max(5 << 30))
+        );
+    }
 
-    // The writer starts with 5 GiB free, however low the floor of the drive is.
-    let (disk, _) = disk_and_admission(home.path(), &search, &[mounts, policy(1)]);
-    assert_eq!(disk["allowed"], allowed(space, 5 << 30));
+    // Without the writer of the fixture its room is not asked for.
+    fs::remove_dir_all(home.path().join("state/runs/run-writer")).unwrap();
+    let (disk, _) = disk_and_admission(home.path(), &search, std::slice::from_ref(&mounts));
+    assert_eq!(
+        disk["allowed"],
+        allowed(space, asked(space, 0).max(5 << 30))
+    );
+
+    // A record that cannot be read may be a writer's, so no number is given.
+    let broken = home.path().join("state/runs/run-broken");
+    fs::create_dir_all(&broken).unwrap();
+    fs::write(broken.join("record.json"), "{").unwrap();
+    let (disk, _) = disk_and_admission(home.path(), &search, &[mounts]);
+    assert_eq!(disk, json!({"used":null,"allowed":null,"total":null}));
 }
 
 #[test]
@@ -106,7 +132,10 @@ fn a_missing_drive_gives_no_disk_numbers() {
     let (disk, admitted) = disk_and_admission(home.path(), &search, &drives);
     assert!(admitted);
     let space = disk_space(&drive).unwrap();
-    assert_eq!(disk["allowed"], allowed(space, 5 << 30));
+    assert_eq!(
+        disk["allowed"],
+        allowed(space, asked(space, 1).max(5 << 30))
+    );
 }
 
 #[test]
@@ -117,7 +146,7 @@ fn the_profiled_drive_list_stands_in_where_the_process_has_none() {
         home.path(),
         "box-a",
         &format!(
-            "[[drives]]\npath = '{}'\nroles = ['worktree']\norder = 1\nmin_free_gb = 6\n",
+            "[[drives]]\npath = '{}'\nroles = ['worktree']\norder = 1\nmin_free_gb = 90\n",
             drive.display()
         ),
     );
@@ -125,7 +154,7 @@ fn the_profiled_drive_list_stands_in_where_the_process_has_none() {
     let space = disk_space(&drive).unwrap();
     assert_eq!(
         data["hosts"][0]["resources"]["disk_gb"]["allowed"],
-        allowed(space, 6 << 30)
+        allowed(space, asked(space, 1).max(90 << 30))
     );
     fs::remove_dir_all(drive.join("plangraph")).unwrap();
     let data = view(home.path(), &search, &["--json", "--local"]);
@@ -182,7 +211,7 @@ fn the_drive_variables_of_the_spawner_come_from_the_user_manager() {
     // The manager quotes a value with a space, and holds names that are none of the disk's.
     let mut lines = vec![
         format!("PLANGRAPH_WORKTREE_MOUNTS=$'{}'", drive.display()),
-        "PLANGRAPH_WORKTREE_DRIVE_POLICY=ordered:7".to_owned(),
+        "PLANGRAPH_WORKTREE_DRIVE_POLICY=ordered:100".to_owned(),
         "PLANGRAPH_HOST_NAME=elsewhere".to_owned(),
         "OTHER_TOKEN=never-printed".to_owned(),
     ];
@@ -192,7 +221,8 @@ fn the_drive_variables_of_the_spawner_come_from_the_user_manager() {
     let printed = String::from_utf8(output.stdout).unwrap();
     let data: Value = serde_json::from_str(&printed).unwrap();
     let resources = &data["hosts"][0]["resources"];
-    assert_eq!(resources["disk_gb"]["allowed"], allowed(space, 7 << 30));
+    let kept = asked(space, 1).max(100 << 30);
+    assert_eq!(resources["disk_gb"]["allowed"], allowed(space, kept));
     assert!(
         resources["memory_gb"]["allowed"].as_f64().is_some(),
         "{data}"
@@ -209,9 +239,10 @@ fn the_drive_variables_of_the_spawner_come_from_the_user_manager() {
     // A process that has disk variables of its own asks no manager.
     let own = [
         ("PLANGRAPH_WORKTREE_MOUNTS", drive.display().to_string()),
-        ("PLANGRAPH_WORKTREE_DRIVE_POLICY", "ordered:6".to_owned()),
+        ("PLANGRAPH_WORKTREE_DRIVE_POLICY", "ordered:90".to_owned()),
     ];
     let data = self::printed(on_drives(home.path(), &search, &args, &own));
     let disk = &data["hosts"][0]["resources"]["disk_gb"];
-    assert_eq!(disk["allowed"], allowed(space, 6 << 30));
+    let kept = asked(space, 1).max(90 << 30);
+    assert_eq!(disk["allowed"], allowed(space, kept));
 }

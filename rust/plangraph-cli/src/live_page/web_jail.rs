@@ -1,4 +1,4 @@
-//! The bubblewrap jail in which npm installs and builds the interface.
+//! The bubblewrap jail in which npm installs, builds and checks the interface.
 
 use pg_worker_core::{host_command, host_readiness};
 use std::{
@@ -84,6 +84,15 @@ fn installation(program: &Path, private: &[&Path]) -> Result<PathBuf, Failure> {
     Ok(install.to_path_buf())
 }
 
+/// What a step gets beyond the build's own folders; a build gets nothing.
+#[derive(Default)]
+pub(super) struct Extra {
+    /// Read-only where it is there.
+    pub readable: Vec<PathBuf>,
+    pub writable: Vec<PathBuf>,
+    pub env: Vec<(&'static str, OsString)>,
+}
+
 /// One build's jail: the only folders npm can write, and what it gets from the service.
 pub(super) struct Jail<'a> {
     pub bwrap: &'a Path,
@@ -93,11 +102,17 @@ pub(super) struct Jail<'a> {
     pub packages: PathBuf,
     pub path: &'a OsStr,
     pub sha: &'a str,
+    pub extra: Extra,
 }
 
 /// The start of every jail: nothing of the host is there but the system, read-only, and what
-/// the caller binds.
-fn argv(network: bool, install: Option<&Path>, writable: &[&Path]) -> Vec<OsString> {
+/// the caller binds. A writable folder may lie inside a readable one, so it is bound later.
+fn argv(
+    network: bool,
+    install: Option<&Path>,
+    readable: &[PathBuf],
+    writable: &[&Path],
+) -> Vec<OsString> {
     let mut argv = Vec::new();
     let mut add = |words: &[&dyn AsRef<OsStr>]| {
         argv.extend(words.iter().map(|word| word.as_ref().to_owned()));
@@ -132,6 +147,9 @@ fn argv(network: bool, install: Option<&Path>, writable: &[&Path]) -> Vec<OsStri
     if let Some(install) = install {
         add(&[&"--ro-bind", &install, &install]);
     }
+    for path in readable {
+        add(&[&"--ro-bind-try", path, path]);
+    }
     for folder in writable {
         add(&[&"--bind", folder, folder]);
     }
@@ -148,7 +166,7 @@ fn bare(bwrap: &Path, argv: Vec<OsString>) -> Command {
 /// The command that gives the owner his rights on `folder` back. Only that folder is there to
 /// write, so that a link put into it leads nowhere.
 pub(super) fn give_back(bwrap: &Path, folder: &Path) -> Command {
-    let mut argv = argv(false, None, &[folder]);
+    let mut argv = argv(false, None, &[], &[folder]);
     argv.extend(["--chdir", "/", "--", "/bin/chmod", "-R", "u+rwX"].map(OsString::from));
     argv.push(folder.into());
     bare(bwrap, argv)
@@ -179,21 +197,23 @@ impl Jail<'_> {
     /// The command of one npm step: the build's folders are writable and npm starts in the
     /// sources.
     pub(super) fn command(&self, network: bool, program: &Path, args: &[&str]) -> Command {
-        let folders = [&*self.work, &*self.home, &*self.packages];
-        self.start(network, &folders, &self.work, program, args)
+        let mut folders = vec![&*self.work, &*self.home, &*self.packages];
+        folders.extend(self.extra.writable.iter().map(PathBuf::as_path));
+        let readable = &self.extra.readable;
+        self.start(network, (readable, &folders), &self.work, program, args)
     }
 
     /// Run `program` in `folder` of the jail with what npm gets from the service.
     fn start(
         &self,
         network: bool,
-        writable: &[&Path],
+        (readable, writable): (&[PathBuf], &[&Path]),
         folder: &Path,
         program: &Path,
         args: &[&str],
     ) -> Command {
         let install = self.tool.install.as_deref();
-        let mut argv = argv(network, install, writable);
+        let mut argv = argv(network, install, readable, writable);
         let mut add = |words: &[&dyn AsRef<OsStr>]| {
             argv.extend(words.iter().map(|word| word.as_ref().to_owned()));
         };
@@ -219,6 +239,9 @@ impl Jail<'_> {
         for (name, value) in env {
             add(&[&"--setenv", &name, &value]);
         }
+        for (name, value) in &self.extra.env {
+            add(&[&"--setenv", name, value]);
+        }
         add(&[&"--chdir", &folder, &"--", &program]);
         for arg in args {
             add(&[arg]);
@@ -230,7 +253,8 @@ impl Jail<'_> {
     /// taken for a fault of the source. It binds and enters nothing a build can change.
     pub(super) fn probe(&self, limit: Duration) -> Result<(), Failure> {
         let root = Path::new("/");
-        let mut command = self.start(false, &[], root, Path::new("node"), &["--version"]);
+        let node = Path::new("node");
+        let mut command = self.start(false, (&[], &[]), root, node, &["--version"]);
         outcome(&mut command, "node --version", limit)
             .map_err(|reason| Failure::Host(host_readiness::sandbox_unavailable(&reason)))
     }

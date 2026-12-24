@@ -57,10 +57,8 @@ pub(super) fn validate<'a>(
         }
     }
     let ids = rows::validate(spec)?;
-    let yaml = Yaml::load_from_str(card).map_err(|e| format!("card: {e}"))?;
-    let [card_doc] = yaml.as_slice() else {
-        return Err("card: expected one YAML document".into());
-    };
+    let yaml = load_card(card)?;
+    let card_doc = &yaml[0];
     validate_scope(id, project, tree, card_doc, &ids)?;
     let owner = card_doc
         .as_mapping_get("project")
@@ -93,6 +91,15 @@ pub(super) fn validate<'a>(
         prerequisites,
         design,
     })
+}
+
+/// Parse a card as the spec tools do: exactly one YAML document.
+pub(super) fn load_card(card: &str) -> Result<Vec<Yaml<'_>>, String> {
+    let yaml = Yaml::load_from_str(card).map_err(|e| format!("card: {e}"))?;
+    if yaml.len() != 1 {
+        return Err("card: expected one YAML document".into());
+    }
+    Ok(yaml)
 }
 
 /// Require a single nonempty header value for a canonical field.

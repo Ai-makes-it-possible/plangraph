@@ -1,5 +1,5 @@
 //! Options shared by filesystem preview and application.
-use pg_worker_core::disk_hygiene::Thresholds;
+use pg_worker_core::disk_hygiene::{StatedThresholds, Thresholds};
 use std::{io, path::PathBuf};
 
 pub(super) struct Options {
@@ -9,7 +9,7 @@ pub(super) struct Options {
     pub tmp_root: Option<PathBuf>,
     pub shm_root: Option<PathBuf>,
     pub apply: bool,
-    pub thresholds: Thresholds,
+    pub thresholds: StatedThresholds,
     pub cap: u64,
 }
 
@@ -20,7 +20,7 @@ impl Options {
         let mut roots = Vec::new();
         let (mut tmp_root, mut shm_root) = (None, None);
         let (mut apply, mut dry) = (false, false);
-        let mut thresholds = Thresholds::default();
+        let mut thresholds = StatedThresholds::default();
         let mut cap = pg_worker_core::cargo_pool::configured_cap_bytes();
         let mut args = args.iter();
         while let Some(flag) = args.next() {
@@ -32,8 +32,8 @@ impl Options {
                         .parse()
                         .map_err(io::Error::other)?;
                     match flag.as_str() {
-                        "--alarm-free-bytes" => thresholds.alarm_free_bytes = value,
-                        "--cleanup-free-bytes" => thresholds.cleanup_free_bytes = value,
+                        "--alarm-free-bytes" => thresholds.alarm_free_bytes = Some(value),
+                        "--cleanup-free-bytes" => thresholds.cleanup_free_bytes = Some(value),
                         _ => cap = value,
                     }
                 }
@@ -65,7 +65,7 @@ impl Options {
             return Err(io::Error::other("--root required"));
         }
         let pins = pins.ok_or_else(|| io::Error::other("--pins required"))?;
-        let thresholds = thresholds.validate()?;
+        thresholds.or(Thresholds::default()).validate()?;
         Ok(Self {
             repo,
             pins,

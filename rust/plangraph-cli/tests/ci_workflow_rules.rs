@@ -14,6 +14,9 @@ mod base_policy;
 #[path = "ci_workflow_rules/bindings.rs"]
 mod bindings;
 #[cfg(target_os = "linux")]
+#[path = "ci_workflow_rules/by_base.rs"]
+mod by_base;
+#[cfg(target_os = "linux")]
 #[path = "ci_workflow_rules/docs_only.rs"]
 mod docs_only;
 #[cfg(target_os = "linux")]
@@ -31,6 +34,9 @@ mod queue_reuse;
 #[path = "ci_workflow_rules/runner_routing.rs"]
 mod runner_routing;
 #[cfg(unix)]
+#[path = "ci_workflow_rules/shared_helper.rs"]
+mod shared_helper;
+#[cfg(unix)]
 #[path = "ci_workflow_rules/spec_only.rs"]
 mod spec_only;
 #[path = "ci_workflow_rules/toolchain.rs"]
@@ -38,6 +44,8 @@ mod toolchain;
 #[cfg(target_os = "linux")]
 #[path = "ci_workflow_rules/tree_reuse.rs"]
 mod tree_reuse;
+#[path = "ci_workflow_rules/ui_checks.rs"]
+mod ui_checks;
 const SETUP: &str = "./.github/actions/setup-rust";
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -371,8 +379,8 @@ fn only_the_expected_jobs_may_run_on_a_workstation_runner() {
         let runner = job["runs-on"].as_str().unwrap();
         if expected.contains(&id.as_str()) {
             seen.push(id.as_str());
-            if id == "rust-spike" {
-                assert_eq!(runner, runner_routing::SPIKE_RUNNER);
+            if let Some((want, _)) = runner_routing::queue_jobs::expected(id) {
+                assert_eq!(runner, want, "{id}");
                 continue;
             }
             let windows = id.starts_with("rust-windows");

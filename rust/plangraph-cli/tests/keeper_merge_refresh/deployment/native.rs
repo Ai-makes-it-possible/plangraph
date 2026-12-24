@@ -229,10 +229,16 @@ impl Keeper {
 /// Keep preview and apply on the same definitions, including the required brief sections.
 fn fixture_items(mut items: Value) -> Value {
     for item in items.as_array_mut().unwrap() {
-        item["description"] = json!(concat!(
+        let mut description = concat!(
             "Why: Exercise Keeper lifecycle rules on a disposable graph.\n",
             "How: Submit the definition and check its lifecycle through Keeper."
-        ));
+        )
+        .to_owned();
+        // The Keeper refuses an operator task that does not state whether it asks about a live state.
+        if item["kind"] == "operator_task" {
+            description.push_str("\n\nDecision parts:\nLive: no");
+        }
+        item["description"] = json!(description);
     }
     items
 }
@@ -620,7 +626,13 @@ fn deployed_edge_gates_ready_and_claim_through_native_verbs() {
     assert_eq!(status, 200, "{claimed}");
     assert_eq!(claimed["key"], "demo:EDIT");
     keeper.define(json!([
-        {"project":"demo","id":"OPERATOR","title":"Operator input","kind":"operator_task"},
+        {"project":"demo","id":"OPERATOR","title":"Operator input","kind":"operator_task","choices":{
+            "options":[
+                {"id":"give","label":"Give the input","consequence":"The dependent work can start."},
+                {"id":"wait","label":"Wait","consequence":"The dependent work stays blocked."}
+            ],
+            "default":"wait","blocks":"demo:OPERATOR-GOAL","refs":["item:demo:TARGET"]
+        }},
         {"project":"demo","id":"OPERATOR-GOAL","title":"Track operator input","kind":"goal","depends_on":["OPERATOR"]}
     ]));
     let (status, refusal) = keeper.request(

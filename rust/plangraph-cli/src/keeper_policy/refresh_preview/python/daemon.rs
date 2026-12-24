@@ -21,14 +21,16 @@ impl Python {
         self.scoped_callable(&READY, settings)
     }
 
-    /// Run the installed daemon. Its `ready` callback comes after the HTTP thread started,
-    /// so the Store rules are bound before.
+    /// Run the installed daemon. Its `ready` callback comes after the HTTP thread started, so
+    /// the Store rules and the spec gate are bound on the Store class before.
     pub(in super::super) fn run_daemon(
         &self,
         config: &Object<'_>,
         settings: &Object<'_>,
     ) -> Result<i32> {
         self.bind_store_rules()?;
+        let store = self.module("plangraph.keeper.store")?.attr("Store")?;
+        self.bind_spec_gate(&store, &config.attr("_data")?)?;
         let ready = self.daemon_ready(settings)?;
         self.module("plangraph.keeper.daemon")?
             .attr("run")?
@@ -134,6 +136,7 @@ unsafe extern "C" fn ready(settings: Raw, args: Raw) -> Raw {
         super::reconcile::install(py, &server)?;
         super::feeder_backoff::install(py)?;
         super::part_reconcile::install(py, &server, &raw)?;
+        super::review_return::install(py)?;
         super::request_rss::install(py)?;
         super::decision_reads::install(py)?;
         let settings: Value = settings.decode_json()?;

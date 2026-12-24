@@ -1,4 +1,5 @@
-//! The short-lived Rust spike placement record and the protected CLI entry points.
+//! The short-lived merge-queue placement record and the protected CLI entry points.
+mod hand_out;
 mod origin;
 mod refresh;
 #[cfg(test)]
@@ -6,7 +7,8 @@ mod refresh;
 mod tests;
 
 use crate::ci_watch::github::{Gh, Github};
-use refresh::refresh;
+pub(super) use hand_out::select_jobs;
+use refresh::{refresh, CANARY_VERSION};
 #[cfg(test)]
 use refresh::{PoolWriter, CANARY_JOB, WORKFLOW};
 use serde::de::{self, MapAccess, Visitor};
@@ -20,6 +22,12 @@ pub(super) const ITEM: &str = "plangraph:CI-MERGE-GROUP-WITHIN-25-MIN";
 const POOL_VARIABLE: &str = "CI_QUEUE_LINUX_POOL";
 const HOSTED: &str = "ubuntu-24.04";
 const TTL: i64 = 900;
+/// Per-runner labels approved by policy; the pool holds at most one runner for each.
+const APPROVED_LABELS: [&str; 3] = [
+    "plangraph-linux-dell",
+    "plangraph-linux-ws",
+    "plangraph-linux-tower",
+];
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -32,6 +40,8 @@ struct Admitted {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Pool {
+    /// Version of the canary checks its runners have passed; a record without it, or of another version, places no job.
+    canary_version: u32,
     repository_id: u64,
     label: String,
     observed_at: i64,
@@ -74,6 +84,9 @@ impl Pool {
         if repository_id == 0 || self.repository_id != repository_id || !pool_label(&self.label) {
             return Err("wrong_repositories_or_pool_label");
         }
+        if self.canary_version != CANARY_VERSION {
+            return Err("other_canary_version");
+        }
         if self.observed_at <= 0
             || now < self.observed_at
             || now >= self.expires_at
@@ -83,7 +96,7 @@ impl Pool {
         }
         let mut ids = BTreeSet::new();
         let mut jobs = BTreeSet::new();
-        if self.runners.len() > 2
+        if self.runners.len() > APPROVED_LABELS.len()
             || !self.runners.iter().all(|r| {
                 r.id > 0 && r.canary_job_id > 0 && ids.insert(r.id) && jobs.insert(r.canary_job_id)
             })
@@ -111,7 +124,7 @@ pub(super) fn repository_slug(raw: &str) -> bool {
 
 /// Only these policy-approved labels may be bound to enrollment slots.
 pub(super) fn per_runner_label(label: &str) -> bool {
-    matches!(label, "plangraph-linux-dell" | "plangraph-linux-ws")
+    APPROVED_LABELS.contains(&label)
 }
 
 /// Require an unambiguous scalar custom label from the dedicated pool namespace.
@@ -135,7 +148,7 @@ fn canary_labels(raw: &str) -> Result<BTreeMap<String, String>, String> {
         .map_err(|_| "CI_QUEUE_CANARY_LABELS must map slots to scalar labels")?;
     let distinct: BTreeSet<_> = labels.values().collect();
     if labels.is_empty()
-        || labels.len() > 2
+        || labels.len() > APPROVED_LABELS.len()
         || distinct.len() != labels.len()
         || !labels
             .iter()
@@ -187,27 +200,32 @@ pub(super) fn publish() -> Result<i32, String> {
 pub(super) fn select(event_path: &Path) -> Result<i32, String> {
     let now = chrono::Utc::now().timestamp();
     let choice = selection(event_path, now);
-    let (label, reason) = choice.as_deref().map_or_else(
+    let (label, reason) = choice.as_ref().map_or_else(
         |reason| (HOSTED, *reason),
-        |label| (label, "admitted_runner_online"),
+        |(_, pool)| (pool.label.as_str(), "admitted_runner_online"),
     );
+    report(now, "rust-spike".into(), label, reason);
+    println!("{label}");
+    Ok(0)
+}
+
+/// Write the placement and its reason to the selector log; stdout carries only what the workflow reads.
+fn report(now: i64, job: Value, label: &str, reason: &str) {
     eprintln!(
         "{}",
         serde_json::json!({
             "item": ITEM, "at": now, "run_id": var("GITHUB_RUN_ID"),
-            "attempt": var("GITHUB_RUN_ATTEMPT"), "head": var("GITHUB_SHA"), "job": "rust-spike",
+            "attempt": var("GITHUB_RUN_ATTEMPT"), "head": var("GITHUB_SHA"), "job": job,
             "tier": if label == HOSTED { "hosted" } else { "self-hosted" }, "reason": reason,
         })
     );
     if reason == "no_admitted_runner_online" || reason == "stale_pool_record" {
         eprintln!("::warning title=Queue runner unavailable::{reason}");
     }
-    println!("{label}");
-    Ok(0)
 }
 
 /// Validate readback and event coordinates before doing an authenticated candidate lookup.
-fn selection(event_path: &Path, now: i64) -> Result<String, &'static str> {
+fn selection(event_path: &Path, now: i64) -> Result<(Gh, Pool), &'static str> {
     if var("CI_SELF_HOSTED") != "1" {
         return Err("master_switch_off");
     }
@@ -220,11 +238,11 @@ fn selection(event_path: &Path, now: i64) -> Result<String, &'static str> {
         return Err("missing_pool_record");
     }
     let pool = serde_json::from_str::<Pool>(&raw).map_err(|_| "malformed_pool_record")?;
-    let label = pool.placement(repo_id, now)?;
+    pool.placement(repo_id, now)?;
     let body = std::fs::read(event_path).map_err(|_| "missing_merge_group_event")?;
     let event: Value = serde_json::from_slice(&body).map_err(|_| "invalid_merge_group_event")?;
     origin::candidate(&mut api, repo_id, &event)?;
-    Ok(label.into())
+    Ok((api, pool))
 }
 
 /// Instantiate the GitHub adapter from the Actions repository context.

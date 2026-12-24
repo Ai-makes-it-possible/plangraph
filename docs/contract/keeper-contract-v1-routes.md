@@ -102,6 +102,26 @@ Any role. [Snapshot]: `{generated, head, head_seq, items[], aliases{}, activity[
 decision_text{}, progress{}}`. `head` is the 64-hex hash of the newest event
 (`null` if none), `head_seq` its `seq`. See contract section 8.
 
+Use `open=1` for nonterminal items or `closed=1` for done and cancelled
+items. `since` is an inclusive UTC timestamp ending in `Z` that selects by
+item update or completion time and cuts the captured activity at that time.
+`fields` is a comma-separated list of item fields and always retains `key`.
+`blocks` selects among `items,aliases,activity,decision_text,progress`.
+Aliases and progress describe the full graph. Decision text covers the
+selected evidence. The [FilteredSnapshot] response echoes the selectors, the
+selected item total and the returned count.
+
+`fields` also accepts `deployment`, `effective_state` and `depends_on_deployed`
+(see Deployment projection). `effective_counts` summarizes the returned items and
+is absent when `blocks` leaves out `items`. A deployment row change is served on
+the next read, although `head_seq` stays the same without an event.
+
+Blank or unknown arguments are ignored. Repeating a nonblank known argument,
+combining `open` and `closed`, providing an invalid selector, or combining
+a selector with `fmt=text` returns HTTP 400 and names the affected parameter.
+Without filters, `fmt=text` uses the existing text formatter and any other
+format value uses JSON.
+
 ### `GET /v1/aliases`
 Any role. Default text. `fmt=json`: `[{old,new,ts,actor,reason}]` left by
 `rehome` [Aliases].
@@ -378,6 +398,15 @@ evidence_unverified|bad_state`.
 Router. `{key, kind:"question"|"operator_task"}` for an `open` `lane`; sets
 `operator` true and the kind's default `wait`. `200 {key, kind, was:"lane"}`
 [SetKind]. `400 validation|bad_state`.
+
+### `POST /v1/spec_gate`
+One of two bodies. `{claim_for_spec: key}` (l1, worker) claims an item to write
+its spec, replies like `claim` and asks for no packet. `{report_hours: N}` (l1,
+worker, spawner, router) returns `200 {project: {needs_spec|unknown: {starts,
+keys}}}`, the recorded claims of the caller's projects (router: all).
+Phase-worker tokens get `403`. A claim that the gate refuses replies
+`409 needs_spec` or `409 unknown`. Served by the native daemon; see
+[the spec gate](../spec-tools.md#require-a-spec-on-main-before-a-claim).
 
 ### Deployment projection
 

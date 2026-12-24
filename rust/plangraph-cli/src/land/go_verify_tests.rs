@@ -130,11 +130,11 @@ fn a_skipped_required_job_and_a_missing_shard_are_refused_by_name() {
     e.ci.jobs.retain(|j| j.name != shard);
     let r = verify(&e, &pins());
     assert_eq!((r[0].code, r[0].detail.as_str()), ("job_missing", shard));
-    // The hosted tier also requires the fourth Postgres shard.
+    // The hosted tier also requires the last Postgres shard.
     let mut e = green();
     e.ci.tier = "hosted".into();
     e.ci.jobs = jobs(&pins(), "hosted", 2);
-    let shard = "Python tests, Postgres keeper: contract and storage (shard 4 of 4)";
+    let shard = "Python tests, Postgres keeper: contract and storage (shard 6 of 6)";
     e.ci.jobs.retain(|j| j.name != shard);
     let r = verify(&e, &pins());
     assert_eq!((r[0].code, r[0].detail.as_str()), ("job_missing", shard));
@@ -443,7 +443,9 @@ fn a_failed_or_missing_job_that_hosts_the_early_policy_checks_is_refused_by_name
 
 /// The jobs that run beside the suites and that ci-gate reads on top of the Python job list: the pinned matrix
 /// names them, so a run without one, or with one that did not succeed, is refused by name in every full tier.
-const ADDED_JOBS: [&str; 6] = [
+const ADDED_JOBS: [&str; 8] = [
+    "Interface checks in the npm jail (shard 1 of 2)",
+    "Interface checks in the npm jail (shard 2 of 2)",
     "Rust lint: fmt and clippy",
     "Rust cross check and doc tests",
     "Rust worker admission-policy guard tests",

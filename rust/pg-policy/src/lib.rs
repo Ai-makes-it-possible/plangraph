@@ -1,4 +1,5 @@
 //! Policy for the net source changes in an exact Git range.
+pub mod catalog_limits;
 mod line_policy;
 mod python_ports;
 
@@ -239,6 +240,7 @@ pub fn check(old: &str, head: &str) -> Result<Vec<String>, String> {
         &operator_patterns,
     )?);
     errors.extend(python_ports::check(old, head)?);
+    errors.extend(catalog_limits::check_revision(head)?);
     Ok(errors)
 }
 

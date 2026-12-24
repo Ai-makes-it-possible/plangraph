@@ -11,6 +11,10 @@ inputs:
     description: Paths removed before the save (incremental state is large and never reused), one per line
     required: false
     default: ''
+  clean-workspace:
+    description: Manifest of a workspace whose own build products are removed before the save (a new checkout rebuilds them); only for a job's last step
+    required: false
+    default: ''
 runs:
   using: composite
   steps:
@@ -23,6 +27,12 @@ runs:
         while IFS= read -r dir; do
           if [ -n "$dir" ]; then rm -rf -- "$dir"; fi
         done <<< "$PRUNE"
+    - name: Keep only the dependencies
+      if: inputs.clean-workspace != ''
+      shell: bash
+      env:
+        MANIFEST: ${{ inputs.clean-workspace }}
+      run: cargo clean --workspace --manifest-path "$MANIFEST"
     - uses: actions/cache/save@v4
       with:
         path: ${{ inputs.path }}

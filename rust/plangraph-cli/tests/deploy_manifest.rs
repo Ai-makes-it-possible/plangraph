@@ -210,6 +210,27 @@ fn roles(items: &[&str]) -> BTreeSet<String> {
     items.iter().map(|r| (*r).to_owned()).collect()
 }
 
+/// The committed manifest enables the feeder timer on a worker without the keeper role.
+#[test]
+fn deploy_manifest_selects_feeder_timer_for_a_worker() {
+    let manifest = Manifest::load_from_repo(&repo()).unwrap();
+    let has_feeder = |manifest: &Manifest| {
+        manifest.units_for(&roles(&["worker"])).iter().any(|unit| {
+            unit.name == "pg-feeder" && unit.installed_enable_unit().ok() == Some("pg-feeder.timer")
+        })
+    };
+    assert!(has_feeder(&manifest));
+
+    let mut keeper_only = manifest;
+    keeper_only
+        .unit
+        .iter_mut()
+        .find(|unit| unit.name == "pg-feeder")
+        .unwrap()
+        .hosts = vec!["keeper".into()];
+    assert!(!has_feeder(&keeper_only));
+}
+
 #[test]
 fn deploy_manifest_pg_spawnd_paths_follow_host_roles() {
     let repo = repo();

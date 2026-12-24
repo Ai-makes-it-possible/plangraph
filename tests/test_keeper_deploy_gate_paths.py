@@ -493,6 +493,7 @@ def test_train_deploy_hosts_are_read_from_the_part_that_ships_the_unit(env):  # 
 
     from plangraph.keeper.evidence import VERIFIERS
     env.store.verifiers["deploy"] = VERIFIERS["deploy"]
+    env.clock.t = int(git(root, "show", "-s", "--format=%ct", "main")) + 1
     for host in ("alpha", "beta"):
         env.store.add_evidence_router(env.p("router"), "demo:B", "deploy",
                                       {"host": host, "unit": "train.service", "is_active": "active"})

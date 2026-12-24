@@ -98,7 +98,7 @@ fn read(
         return Ok(stored(state, &target));
     }
     // The holder of the lease is about to delete.
-    reset(state, &target)
+    reset(state, &target, None)
         .and_then(|()| walk(&target))
         .map(Reading::Walked)
         .map_err(|error| io::Error::new(error.kind(), format!("{error}; nothing is deleted")))
@@ -161,7 +161,8 @@ fn publish_walking(
 /// Announce a deletion at or under `path`, before it starts: the stored size of every
 /// directory holding it goes, and a walk already under way is not stored. An error means a
 /// reset was not recorded: the caller must not delete.
-pub(crate) fn reset(state: &Path, path: &Path) -> io::Result<()> {
+pub(crate) fn reset(state: &Path, path: &Path, end: Option<Instant>) -> io::Result<()> {
+    let room = || crate::cleanup_policy::in_time(end).is_ok();
     let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     for held in path.ancestors() {
         if !record(state, held).try_exists()? {
@@ -173,7 +174,7 @@ pub(crate) fn reset(state: &Path, path: &Path) -> io::Result<()> {
                 size: None,
             }
         };
-        update(state, held, &|| true, change).map_err(|error| {
+        update(state, held, &room, change).map_err(|error| {
             let told = format!("cargo size of {} not reset: {error}", held.display());
             io::Error::new(error.kind(), told)
         })?;
