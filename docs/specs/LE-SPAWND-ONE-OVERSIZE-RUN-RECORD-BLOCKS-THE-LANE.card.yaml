@@ -1,0 +1,33 @@
+{
+  "project": "plangraph",
+  "prerequisites": [{"kind": "held_at_dispatch", "value": false}],
+  "cards": {
+    "LE-SPAWND-ONE-OVERSIZE-RUN-RECORD-BLOCKS-THE-LANE": {
+      "outcome": "An oversized run record holds only the keys it names, a finished one holds none, and routing gets one alert.",
+      "read_set": [
+        "rust/worker-core/src/sweep_runs.rs",
+        "rust/worker-core/src/run/record_file.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/lane_guard.rs",
+        "rust/pg-spawnd/src/lane_guard_tests.rs",
+        "rust/pg-spawnd/src/record_file.rs",
+        "rust/pg-spawnd/src/record_projection.rs",
+        "rust/pg-spawnd/src/lane_oversize_alert.rs",
+        "docs-map.d/63b5a23dc6b0355c6b630e1e0acf715c462f2a3d0cb1d67da3fffff5b359d288.map",
+        "docs-map.d/6c44da7e677a83573dfbe10738de9d6dbc10777fab9fb012028a3c201cea9fb4.map",
+        "docs/native-writer-progress-admission.md",
+        "docs/placement-rules.md",
+        "changelog.d/LE-SPAWND-ONE-OVERSIZE-RUN-RECORD-BLOCKS-THE-LANE.md"
+      ],
+      "exports": [],
+      "forbid_paths": ["src/", "tools/", "CHANGELOG.md"],
+      "smoke_checks": ["git diff --check"],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --lib lane_guard",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [],
+      "estimate_tokens": 25000
+    }
+  }
+}
