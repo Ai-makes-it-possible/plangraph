@@ -1,22 +1,29 @@
 //! Scheduled keeper schema dump with retention, a ledger and a restore test.
 //!
-//! `dump` writes `keeper-schema-seq<SEQ>-<stamp>.dump` (mode 0600), appends one ledger
-//! line (seq, size, sha256), then (after the optional restore test) keeps the newest N dumps. `restore-test` refuses any
+//! `dump` writes `keeper-schema-seq<SEQ>-<stamp>.dump` (mode 0600) and appends one ledger
+//! line (seq, size, sha256). A dump that passed its restore test is followed by copies to the
+//! other hosts ([`copy`], with `--copy`) and by retention ([`retention`]). `restore-test` refuses any
 //! dump below [`names::MIN_SEQ`] (D-5796), lists the dump and loads it into a scratch
 //! database, which is dropped again. The live schema is only ever read.
 
+pub mod copy;
 pub mod docker;
 pub mod ledger;
 pub mod names;
 pub mod pg;
+mod resume;
 pub mod retention;
 
 use pg::{check_ident, count_tables, Pg};
+use pg_worker_core::run::record_io::ensure_private_dir;
 use std::fs::{self, OpenOptions};
+use std::io;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
 pub const KEEP: usize = 14;
+/// The file in the backup folder whose lock a dump run holds from its start to its end.
+pub const LOCK_NAME: &str = ".keeper-backup.lock";
 
 pub struct DumpOutcome {
     pub entry: ledger::Entry,
@@ -31,14 +38,7 @@ pub struct Verify {
     pub min_seq: u64,
 }
 
-/// One dump run. The dump is written to a `.part` file that is verified (with `verify`)
-/// BEFORE it gets any retention-eligible name:
-///
-/// * passed (or no verification asked): published as `<name>.dump` by hard link, which
-///   refuses to overwrite, then a ledger line, then retention;
-/// * failed: published as `<name>.dump.unverified` (also never overwriting), a
-///   `verified=no` line, the oldest `.unverified` beyond the cap pruned, verified dumps
-///   untouched, and the run fails. A bad dump can never evict a verified one.
+/// One dump run without copies: [`publish_dump`], then [`prune_dumps`].
 pub fn run_dump(
     pg: &dyn Pg,
     dir: &Path,
@@ -47,12 +47,47 @@ pub fn run_dump(
     now: u64,
     verify: Option<&Verify>,
 ) -> Result<DumpOutcome, String> {
+    let entry = publish_dump(pg, dir, schema, now, verify, None)?;
+    let pruned = prune_dumps(dir, &entry, keep).map_err(|e| e.to_string())?;
+    Ok(DumpOutcome { entry, pruned })
+}
+
+/// Retention in the backup folder: only after a passed restore test does a dump go.
+pub fn prune_dumps(dir: &Path, entry: &ledger::Entry, keep: usize) -> io::Result<Vec<String>> {
+    if entry.verified == "yes" {
+        retention::prune(dir, keep)
+    } else {
+        retention::prune_unverified(dir)
+    }
+}
+
+/// Dump, restore test, publish, ledger line, for a caller that holds the lock on
+/// [`LOCK_NAME`]; what earlier runs left is taken up first. The dump is written to a `.part`
+/// file that is verified (with `verify`) before it gets a name, so the name alone says what it is:
+///
+/// * passed: `<name>.dump`;
+/// * no verification asked: `<name>.skipped.dump`, which nothing counts as a backup;
+/// * failed: `<name>.dump.unverified`, a `verified=no` line, the oldest `.unverified` beyond
+///   the cap pruned, verified dumps untouched, and the run fails.
+///
+/// A name is given by hard link, which refuses to overwrite. An archive of this minute that
+/// holds the same bytes and no earlier run had recorded is taken as it is, with one ledger
+/// line. `copies` is the hosts registry and the retention days for what earlier runs left.
+pub fn publish_dump(
+    pg: &dyn Pg,
+    dir: &Path,
+    schema: &str,
+    now: u64,
+    verify: Option<&Verify>,
+    copies: Option<(&Path, usize)>,
+) -> Result<ledger::Entry, String> {
     check_ident(schema)?;
-    fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    ensure_private_dir(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let taken = resume::left_over(pg, dir, schema, now, verify, copies)?;
     let live = pg.live_state(schema)?;
     let seq = live.seq;
     let name = names::dump_name(seq, now);
-    let part = dir.join(format!(".{name}.part"));
+    let part = dir.join(names::part_name(&name));
     let file = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -76,6 +111,7 @@ pub fn run_dump(
             schema,
             verify,
             live.tables,
+            &taken,
         ),
         Err(error) => Err(error),
     };
@@ -83,18 +119,18 @@ pub fn run_dump(
     let (entry, failure) = outcome?;
     if let Some(error) = failure {
         // Quarantine only: verified backups are never pruned for a bad dump.
-        let _ = retention::prune(dir, usize::MAX);
+        let _ = retention::prune_unverified(dir);
         return Err(format!(
             "restore test failed, dump kept as {}: {error}",
             entry.file
         ));
     }
-    let pruned = retention::prune(dir, keep).map_err(|e| e.to_string())?;
-    Ok(DumpOutcome { entry, pruned })
+    Ok(entry)
 }
 
 type Published = (ledger::Entry, Option<String>);
 
+/// Restore-test the `.part` file (with `verify`), give it its name and record it.
 #[allow(clippy::too_many_arguments)]
 fn publish(
     pg: &dyn Pg,
@@ -107,6 +143,7 @@ fn publish(
     schema: &str,
     verify: Option<&Verify>,
     live_tables: usize,
+    taken: &[String],
 ) -> Result<Published, String> {
     fs::File::open(part)
         .and_then(|f| f.sync_all())
@@ -130,18 +167,12 @@ fn publish(
         (Some(_), None) => "yes",
         (Some(_), Some(_)) => "no",
     };
-    let file = if failure.is_some() {
-        format!("{name}{}", names::UNVERIFIED)
-    } else {
-        name.to_owned()
+    let file = match verified {
+        "yes" => name.to_owned(),
+        "skipped" => names::skipped(name),
+        _ => format!("{name}{}", names::UNVERIFIED),
     };
     let target = dir.join(&file);
-    if target.exists() {
-        return Err(format!(
-            "{}: a dump of seq {seq} already exists for this minute",
-            target.display()
-        ));
-    }
     let entry = ledger::Entry {
         stamp: names::stamp(now),
         seq,
@@ -150,19 +181,29 @@ fn publish(
         file,
         verified,
     };
-    // Ledger line first: an archive never gets a retention-eligible name without its
-    // record, whatever interrupts the run. (A line without a file is harmless.)
-    ledger::append(dir, &entry).map_err(|e| format!("ledger: {e}; dump not published"))?;
-    fs::hard_link(part, &target).map_err(|e| {
-        format!(
-            "{}: {e} (ledger line for {} has no file)",
-            target.display(),
-            entry.file
-        )
-    })?;
+    // Read now, so that a line this run has written already counts.
+    let unrecorded =
+        ledger::read(dir).is_ok_and(|text| ledger::records(&text).all(|r| r.file != entry.file));
+    let (taken, there) = (taken.contains(&entry.file), target.exists());
+    if !there {
+        fs::hard_link(part, &target).map_err(|e| format!("{}: {e}", target.display()))?;
+    } else if verified == "no"
+        || !(unrecorded || taken)
+        || !resume::hashed(&target).is_ok_and(|(sha256, _)| sha256 == entry.sha256)
+    {
+        return Err(format!(
+            "{}: a dump of seq {seq} already exists for this minute",
+            target.display()
+        ));
+    }
     fs::File::open(dir)
         .and_then(|d| d.sync_all())
         .map_err(|e| format!("{}: {e}", dir.display()))?;
+    // A line that was here without its file says nothing about the archive just linked.
+    if !(there && taken) {
+        ledger::append(dir, &entry)
+            .map_err(|e| format!("ledger: {e}; {} has no ledger line", entry.file))?;
+    }
     Ok((entry, failure))
 }
 
@@ -188,7 +229,7 @@ pub fn restore_test(
         .and_then(|n| n.to_str())
         .ok_or("dump name")?;
     let (seq, _) =
-        names::parse(name).ok_or_else(|| format!("{name}: not a keeper schema dump name"))?;
+        names::parse_any(name).ok_or_else(|| format!("{name}: not a keeper schema dump name"))?;
     check_dump(pg, dump, name, seq, schema, expected_tables, min_seq)
 }
 

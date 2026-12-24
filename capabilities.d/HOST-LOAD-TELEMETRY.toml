@@ -1,0 +1,5 @@
+["pg-spawnd host-load"]
+documentation = "docs/operations/oversight-inbox.md#why-a-computer-is-loaded"
+
+["plangraph oversight run --check host.load"]
+documentation = "docs/operations/oversight-inbox.md#why-a-computer-is-loaded"

@@ -405,6 +405,9 @@ impl Host {
             return Err(format!("worktree is not at {head}").into());
         }
         let stamp = self.stamp(head)?;
+        // A check program that once ran over this head stays marked: a retry that never
+        // launches one must not take that back.
+        let ran = stamp.with_extension("ran");
         match fs::remove_file(&stamp) {
             Ok(()) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -440,7 +443,13 @@ impl Host {
             shared.status, if stdout.ends_with('\n') { "" } else { "\n" });
         log.push_str(&block);
         pg_worker_core::run::record_io::atomic_write_private(&stamp.with_extension("log"), log.as_bytes())?;
-        if let Some(error) = check_host::shared_check_error(&shared.status, remote.map(|_| stdout.as_ref()), &block) {
+        let error = check_host::shared_check_error(&shared.status, remote.map(|_| stdout.as_ref()), &block);
+        // Only the wrapper's launch line says that the check program ran; a host run's exit does not.
+        let launched = stdout.lines().any(|line| line == pg_worker_core::fast_check_stamp::CHECK_LAUNCHED);
+        if launched && error.as_deref().is_none_or(crate::native_writer::check_ran) {
+            fs::write(&ran, "")?;
+        }
+        if let Some(error) = error {
             return Err(error.into());
         }
         let receipt = pg_worker_core::worktree::fast_check_stamp(&self.cwd, head)?;
@@ -468,7 +477,7 @@ fn receipt_text(text: &str) -> &str {
     if actual.is_some() && actual == count { receipt } else { text }
 }
 impl Host {
-    /// Create and provision the owned checkout at the pinned admission revision.
+    /// Create the owned checkout at the pinned admission revision.
     fn prepare_at(&self, expected: Option<&str>) -> Result<String, String> {
         if !self.base_ref.starts_with("refs/heads/") && !self.base_ref.starts_with("refs/tags/") {
             return Err("base_ref must name a refs/heads/ or refs/tags/ ref".into());
@@ -509,7 +518,6 @@ impl Host {
             )?;
         }
         fs::create_dir_all(&self.reviews).map_err(|e| e.to_string())?;
-        self.install_writer_hooks()?;
         Ok(base)
     }
 }
@@ -594,10 +602,19 @@ fn run_review_stand_in(host: &Host, argv: &[String], head: &str) -> Result<Value
 impl Driver for Host {
     /// Report the limiting filesystem and its available bytes.
     fn disk_free(&mut self) -> Result<DiskSample, String> {
+        #[cfg(all(test, unix))]
+        if let Some(sample) = publication::tests::fixture_disk() {
+            return Ok(sample);
+        }
         self.free()
     }
+    /// Create the worktree before the second disk check.
     fn prepare(&mut self) -> Result<String, String> {
         self.prepare_at(None)
+    }
+    /// Provision the admitted worktree for a fresh writer.
+    fn prepare_hooks(&mut self) -> Result<(), String> {
+        self.install_writer_hooks()
     }
     fn refresh_base(&mut self) -> Result<String, String> {
         let _guard = crate::writer_control::mutation_guard(&self.record_path)?;
@@ -627,7 +644,19 @@ impl Driver for Host {
     fn end_cargo_target(&mut self, completed: bool) {
         Host::end_cargo_target(self, completed);
     }
+    /// Provision a new batch's hooks and finish build admission before opening a writer turn.
     fn prepare_turn(&mut self, record: &mut Value) -> Result<(), String> {
+        // The batch worktree step already saved admission before dispatching its first turn.
+        if record["batch_steps_file"].is_string()
+            && record["writer_turns"].as_array().is_none_or(Vec::is_empty)
+        {
+            let prepared = self
+                .prepare_hooks()
+                .and_then(|()| native_writer::admit_disk(self).map_err(|(_, reason)| reason));
+            record["reason"] = json!(prepared.as_ref().err());
+            self.save(record)?;
+            prepared?;
+        }
         #[cfg(test)]
         if test_seam::turn().is_some() {
             return Ok(());
@@ -756,6 +785,10 @@ impl Driver for Host {
         self.check_writer_test_inventory(head)?;
         self.fast_checks_with_scrub_at(head, review::scrub_words().as_deref(), placement)
             .map_err(|error| error.to_string())
+    }
+    fn check_ended(&mut self, head: &str) -> bool {
+        self.stamp(head)
+            .is_ok_and(|stamp| stamp.with_extension("ran").is_file())
     }
     fn stamped(&mut self, head: &str) -> bool {
         let Ok(_guard) = crate::writer_control::mutation_guard(&self.record_path) else {
@@ -890,6 +923,8 @@ impl Driver for Host {
 }
 #[path = "native_writer_commands.rs"]
 mod commands;
+#[path = "native_start_drives.rs"]
+mod start_drives;
 pub(crate) use commands::{execute, resume, resume_saved};
 #[cfg(target_os = "linux")]
 #[path = "native_batch_steps.rs"]

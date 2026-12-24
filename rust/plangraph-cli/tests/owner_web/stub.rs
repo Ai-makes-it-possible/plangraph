@@ -50,6 +50,8 @@ pub struct Keeper {
     pub deliver_after_lookup: bool,
     /// Runs once, right after the next `show` or `aliases` was answered.
     pub after_read: Option<fn(&mut Keeper)>,
+    /// Runs once, right after the next `messages` was answered.
+    pub after_rows: Option<fn(&mut Keeper)>,
     hold: bool,
     append_held: bool,
     parked: Vec<Value>,
@@ -170,6 +172,9 @@ impl Keeper {
                 let reply = found(json!({ "rows": rows }));
                 if query.contains_key("msg_id") && std::mem::take(&mut self.deliver_after_lookup) {
                     self.deliver_parked();
+                }
+                if let Some(then) = self.after_rows.take() {
+                    then(self);
                 }
                 reply
             }

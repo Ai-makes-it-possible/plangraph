@@ -79,9 +79,12 @@ Each chosen option is printed with its stored words (`chosen <id>: <label>`, in 
 `--take` prints the answer with `item_changed` and then acknowledges it; the keeper accepts that only from
 the addressee. `delivery` is `confirmed` once the addressee has acknowledged the message, by `owner answers --take` or by
 `fleet-msg ack`; it means nothing else. When `item_changed` is true,
-read the item again before acting. `--take` of an answer that a newer one replaced is refused and names the
-answer to take, or names the newer row as one that cannot be read. The decision row and the close of the item stay a step of the receiver
-(D-1013).
+read the item again before acting. `--take` reads the channel once and takes the answer, the rows it cannot
+read and the number of a newer answer from that one reading. `--take` of an answer that a newer one replaced is
+refused and names the answer to take, or names the newer row as one that cannot be read. A SEQ whose own row
+cannot be read is refused with that row's `written by a newer program` line, and any other SEQ that is not in
+effect with `message SEQ is not an answer in effect`. The decision row and the close of the item stay a step of
+the receiver (D-1013).
 
 ## A row that cannot be read
 
@@ -119,4 +122,4 @@ steps and live checks are in `deploy/keeper-proxy/README.md`.
   unanswered.
 - The keeper stores no `choices.multiple`. A question takes several options when its description has the line
   `Decision parts:` and below it, on a line of its own and before the first blank line,
-  `Several answers: yes`. With a second `Decision parts:` line the setting counts as missing.
+  `Several answers: yes`. With a second `Decision parts:` line the setting counts as missing. The Keeper [question rule](keeper/question-parts.md) reads the same block.

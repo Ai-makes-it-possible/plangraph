@@ -130,6 +130,16 @@ to = ["orchestrator", "overseer"]
 clear_after = 1
 
 [[check]]
+id = "host.load"
+signal = "task creation rate, CPU by program group and restarting units of every work host"
+algorithm = "threshold"
+period = 300
+hosts = ["keeper"]
+dedup = "host.load:<host>:<subject>"
+to = ["orchestrator", "overseer"]
+clear_after = 1
+
+[[check]]
 id = "feeder.refusal"
 signal = "non-routine feeder refusals"
 algorithm = "threshold"
@@ -316,7 +326,8 @@ limit = 10800
 id = "keeper.health"
 signal = "keeper health response, reachability and expected schema version"
 algorithm = "threshold"
-period = 120
+# Two unanswered reads in a row, 60 seconds apart, raise the alarm; a minute timer may start a little early.
+period = 55
 hosts = ["keeper"]
 dedup = "keeper.health:<host>:<subject>"
 to = ["overseer"]
@@ -331,6 +342,17 @@ hosts = ["keeper"]
 dedup = "oversight.unit:<subject>:<host>"
 to = ["attended-impl", "routing"]
 limit = 1
+
+[[check]]
+id = "oversight.keeper-runner"
+signal = "the keeper host's oversight heartbeat, read from another host, stale or unreadable"
+algorithm = "absence"
+period = 300
+hosts = ["worker", "wsl"]
+dedup = "oversight.keeper-runner:<subject>"
+to = ["attended-impl", "routing"]
+limit = 2
+clear_after = 1
 
 [[check]]
 id = "landing.train-age"
@@ -410,3 +432,83 @@ period = 300
 hosts = ["all"]
 dedup = "run.priority:<host>:<subject>"
 to = ["overseer"]
+
+[[check]]
+id = "item.review"
+signal = "an item in review for 30 minutes without a review run for its head; it starts one review per head and returns the item to open"
+algorithm = "threshold"
+period = 600
+hosts = ["keeper"]
+dedup = "item.review:<host>:<subject>"
+to = ["attended-impl"]
+clear_after = 1
+
+[[check]]
+id = "keeper.waiting"
+signal = "keeper alarms, overdue questions, projector and burn limits, idle gate work and lanes, operator steps"
+algorithm = "threshold"
+period = 1800
+hosts = ["keeper"]
+dedup = "keeper.waiting:<host>:<subject>"
+to = ["attended-impl", "routing"]
+clear_after = 1
+
+[[check]]
+id = "units.service-failed"
+signal = "a unit of deploy/manifest.toml is failed; one line with systemd's result word and number, daily while it lasts"
+algorithm = "threshold"
+period = 300
+hosts = ["all"]
+dedup = "units.service-failed:<host>:<subject>"
+to = ["attended-impl"]
+
+[[check]]
+id = "checks.always-failing"
+signal = "a unit, route, spawner role or feeder that failed every run for 24 hours, at least four runs"
+algorithm = "threshold"
+period = 3600
+hosts = ["all"]
+dedup = "checks.always-failing:<host>:<subject>"
+to = ["attended-impl"]
+clear_after = 1
+
+[[check]]
+id = "keeper.backup"
+signal = "seconds since the newest verified keeper dump on each host that holds one, or since a host was last read"
+algorithm = "absence"
+period = 1800
+hosts = ["keeper"]
+dedup = "keeper.backup:<host>:<subject>"
+to = ["overseer"]
+clear_after = 1
+limit = 93600
+
+[[check]]
+id = "disk.refusals"
+signal = "three or more native disk_low refusals in an hour while the named filesystem has over 20 GB free"
+algorithm = "threshold"
+period = 300
+hosts = ["all"]
+dedup = "disk.refusals:<host>:<subject>"
+to = ["overseer", "orchestrator"]
+clear_after = 1
+
+[[check]]
+id = "install.current"
+signal = "an installed program that is not the released build, or a release built from an older source than main"
+algorithm = "absence"
+period = 3600
+hosts = ["all"]
+dedup = "install.current:<host>:<subject>"
+to = ["attended-impl"]
+clear_after = 1
+
+[[check]]
+id = "disk.used"
+signal = "the root filesystem above 85% used, with the five largest directories measured on it"
+algorithm = "threshold"
+period = 300
+hosts = ["all"]
+dedup = "disk.used:<host>:<subject>"
+to = ["orchestrator", "overseer"]
+clear_after = 1

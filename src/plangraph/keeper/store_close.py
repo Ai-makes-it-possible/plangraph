@@ -44,7 +44,6 @@ from functools import partial
 
 from . import context_sources, timing
 from .errors import Refused
-from .evidence import deploy_hosts, deploy_missing, deploy_targets
 from .evidence_pr import deploy_landed_changes, tagged_deploy, unnamed_deploy
 from .evidence_repo import repo_key
 from .evidence_types import valid_commit_ref
@@ -497,19 +496,10 @@ class CloseMixin:
 
     def _deploy_pending(self, item, changes, token, release=None):
         """``host:unit`` pairs a merged item ships but has no verified ``deploy`` proof for."""
-        targets = deploy_targets(changes)
-        if not targets:
-            return []
-        coverage = self._frozen_release_coverage(item)
-        hosts = sorted(release["hosts"]) if release else __import__("json").loads(__import__("subprocess").run([os.path.abspath(os.environ.get("PG_KEEPER_POLICY_BIN", os.path.expanduser("~/.local/bin/plangraph"))), "keeper-policy", "required-deploy-hosts"], input=__import__("json").dumps(dict(named=deploy_hosts(item), reporting=sorted(coverage))), encoding="utf-8", capture_output=True, check=True, timeout=5, env={}).stdout) if coverage else deploy_hosts(item)
-        evidence = self._evidence(item["key"])
-        if release:
-            evidence.append({"kind": "deploy", "verified": True, "ref": release})
-        per_unit = token[2] if token is not None else {}
-        if hosts or not per_unit:
-            return deploy_missing(targets, hosts, evidence)
-        return sorted({pair for unit in targets
-                       for pair in deploy_missing([unit], sorted(per_unit.get(unit, ())), evidence)})
+        try:
+            return (lambda ev, kinds, rows: (lambda targets, landings: __import__("json").loads(__import__("subprocess").run([os.path.abspath(os.environ.get("PG_KEEPER_POLICY_BIN", os.path.expanduser("~/.local/bin/plangraph"))), "keeper-policy", "deploy-pending"], input=__import__("json").dumps(dict(targets=targets, changes=list(changes), named=ev.deploy_hosts(item), release=sorted(release["hosts"]) if release else [], parts={unit: sorted(hosts) for unit, hosts in ((token and token[2]) or {}).items()}, rows=(lambda floor: [row["ref"] for row in rows if kinds.has_live_proof(item, [dict(row, ref={"is_active": "active"})], floor)] + ([release] if release else []))((item["_live_floor"] if "_live_floor" in item else self._landing_floor(item, self.__dict__.get("_go_heads", {}).get((item["key"], item.get("_close_head")), ()))) if rows else None), landings=landings, coverage={host: [sorted(set(receipt[1]) & set(landings)), sorted(receipt[2]), (receipt[3] or {}) if len(receipt) > 3 else {}] if receipt else None for host, receipt in self._frozen_release_coverage(item).items()}, repo=str(self._adapter("git").repo_path(self._merge_project(item))) if token else None, head=token[0] if token else None, own_repo=bool(token) and self._merge_project(item) == item["project"])), encoding="utf-8", capture_output=True, check=True, timeout=15).stdout) if targets else [])(ev.deploy_targets(changes), [sha for sha in [*token[1], self.__dict__.get("_named_landings", {}).get((item["key"], token[0]))] if sha] if token else []))(__import__("plangraph.keeper.evidence", fromlist=["_"]), __import__("plangraph.keeper.evidence_types", fromlist=["_"]), [row for row in self._evidence(item["key"]) if row["kind"] == "deploy"])
+        except (OSError, ValueError, __import__("subprocess").SubprocessError) as error:
+            raise Refused("evidence_unverified", f"deploy_policy_failed: {type(error).__name__}") from None
 
     def _frozen_release_coverage(self, item):
         """Use release evidence only from the published scan for this repository."""

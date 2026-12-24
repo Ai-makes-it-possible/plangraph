@@ -1,6 +1,10 @@
 use super::super::checkout_path;
 use super::{verify_disposable, CopyState, WorkCopy};
 use crate::{git::git, testutil, work_disks::CheckoutKind, workspace_launch::git_worktree_path};
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 /// Owner-ended partial clones can be recovered only if they contain no unique data.
 #[test]
@@ -142,16 +146,20 @@ fn reap_checks_live_state_and_refuses_an_unpushed_commit() {
 
 #[test]
 fn a_placement_skips_hot_drives_in_order_and_refuses_an_all_hot_host() {
-    use crate::{disk_runtime::DiskSpace, work_disks};
-    use std::ffi::OsStr;
+    use crate::{disk_runtime::DiskSpace, work_disks, writer_start};
 
     let mounts = std::env::join_paths(["/preferred", "/fallback"]).unwrap();
     let select = |fallback_free| {
-        work_disks::placement_disk_with_policy(
-            Some(&mounts),
-            None,
-            Some(OsStr::new("ordered:8:8")),
-            |drive| {
+        let lookup = |key: &str| match key {
+            work_disks::WORKTREE_MOUNTS => Some(mounts.clone()),
+            "PLANGRAPH_WORKTREE_DRIVE_POLICY" => Some("ordered:8:8".into()),
+            _ => None,
+        };
+        writer_start::next_work_drive(
+            &lookup,
+            &[],
+            writer_start::Intent::Ask,
+            |drive: &std::path::Path| {
                 Ok(DiskSpace {
                     free: (if drive.ends_with("preferred") {
                         14
@@ -280,6 +288,7 @@ fn disposable_clone_pass_reclaims_an_idle_clone_and_keeps_a_nested_project() {
                 Some(layout.path()),
                 end,
                 guard,
+                &|| true,
             )?;
             Ok(fresh.size_bytes)
         };
@@ -313,6 +322,7 @@ fn beta_regression_reaper_rechecks_after_process_inventory() {
                 }
                 Ok(true)
             },
+            &|| true,
         );
         assert!(result.unwrap_err().to_string().contains(if commit {
             "unpushed"
@@ -338,6 +348,7 @@ fn round3_reaper_retains_clone_after_inventory_error() {
         Some(layout.path()),
         Instant::now() + Duration::from_secs(30),
         |_| Err(io::Error::other("fixture process inventory incomplete")),
+        &|| true,
     )
     .unwrap_err();
     assert_eq!(error.to_string(), "fixture process inventory incomplete");
@@ -386,11 +397,18 @@ fn reaper_stops_before_journaling_when_inventory_exhausts_the_budget() {
     let (layout, root, row) = terminal_clone(source.path(), &base);
     let ran_inventory = std::cell::Cell::new(false);
     let end = Instant::now() + Duration::from_secs(2);
-    let error = super::remove_disposable(&row, &[root], Some(layout.path()), end, |_| {
-        ran_inventory.set(true);
-        std::thread::sleep(end.saturating_duration_since(Instant::now()));
-        Ok(true)
-    })
+    let error = super::remove_disposable(
+        &row,
+        &[root],
+        Some(layout.path()),
+        end,
+        |_| {
+            ran_inventory.set(true);
+            std::thread::sleep(end.saturating_duration_since(Instant::now()));
+            Ok(true)
+        },
+        &|| true,
+    )
     .unwrap_err();
     assert!(ran_inventory.get());
     assert!(row.path.join(".git").is_dir());
@@ -416,4 +434,114 @@ fn round_two_ref_only_work_prevents_reaping() {
             .to_string()
             .contains("unpushed"));
     }
+}
+
+/// A removal that may not be timed does not happen.
+#[test]
+fn a_refused_last_step_keeps_the_clone() {
+    let (source, base) = testutil::repo();
+    let (layout, root, row) = terminal_clone(source.path(), &base);
+    let end = Instant::now() + Duration::from_secs(60);
+    let refused = super::remove_disposable(
+        &row,
+        &[root],
+        Some(layout.path()),
+        end,
+        |_| Ok(true),
+        &|| false,
+    );
+    assert_eq!(refused.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
+    assert!(row.path.join(".git").is_dir());
+}
+
+/// Only an ended checkout that is gone from a directory that still stands counts as removed.
+#[test]
+fn a_gone_checkout_is_told_apart_from_an_unmounted_drive_and_a_live_run() {
+    let (source, base) = testutil::repo();
+    let (_layout, _, row) = terminal_clone(source.path(), &base);
+    assert!(!super::removal_unrecorded(&row));
+    std::fs::remove_dir_all(&row.path).unwrap();
+    assert!(super::removal_unrecorded(&row));
+    let live = WorkCopy {
+        state: CopyState::Live,
+        ..row.clone()
+    };
+    assert!(!super::removal_unrecorded(&live));
+    let unmounted = WorkCopy {
+        path: row.path.join("below/gone"),
+        ..row.clone()
+    };
+    assert!(!super::removal_unrecorded(&unmounted));
+}
+
+/// Needs the registry fixture database.
+#[test]
+fn a_removal_a_stopped_process_left_unrecorded_is_recorded_on_the_next_pass() {
+    let Some(dsn) = super::super::store::registry_test_dsn() else {
+        eprintln!("SKIP work-copy lifecycle fixture: test DSN is unset");
+        return;
+    };
+    let host = crate::run::record::new_run_id();
+    let mut registry = super::super::Registry::connect(&dsn).unwrap();
+    let (source, base) = testutil::repo();
+    let (_layout, _, mut row) = terminal_clone(source.path(), &base);
+    row.host = host.clone();
+    let path = row.path.clone();
+    registry.created(row, || Ok(())).unwrap();
+    registry.observe(&host, &path, CopyState::Ended).unwrap();
+    std::fs::remove_dir_all(&path).unwrap();
+    super::record_removals(&mut registry, &host).unwrap();
+    let rows = registry.local_copies(&host).unwrap();
+    assert!(!rows[0].present, "{rows:?}");
+}
+
+/// The Git of a clone verification that never returns: the process is ended from its watchdog.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_hard_stop_ends_a_clone_verification_that_never_returns() {
+    const CHILD: &str = "PG_HYGIENE_HARD_STOP_CHILD";
+    let name = std::thread::current().name().unwrap().to_owned();
+    if let Some(state) = std::env::var_os(CHILD).map(PathBuf::from) {
+        let (source, base) = testutil::repo();
+        let (_layout, root, row) = terminal_clone(source.path(), &base);
+        std::fs::write(state.join("slow"), "").unwrap();
+        let now = Instant::now();
+        let second = Duration::from_secs(1);
+        crate::hygiene_watchdog::watch(state.clone(), Duration::ZERO, now + second, second);
+        crate::hygiene_watchdog::stage("work_copies");
+        let end = now + Duration::from_secs(3600);
+        let free = |_: &std::path::Path| Ok(true);
+        let _ = super::remove_disposable(&row, &[root], Some(&state), end, free, &|| true);
+        panic!("the verification returned");
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let state = tmp.path().join("state");
+    std::fs::create_dir(&state).unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    let real = std::env::split_paths(&path)
+        .map(|dir| dir.join("git"))
+        .find(|git| git.is_file())
+        .unwrap();
+    let script = format!(
+        "#!/bin/sh\ncase \"$*\" in *status*) [ -e '{}' ] && sleep 60;; esac\nexec '{}' \"$@\"\n",
+        state.join("slow").display(),
+        real.display()
+    );
+    crate::executable_test_support::write_script(tmp.path(), "git", &script);
+    let dirs = std::iter::once(tmp.path().to_path_buf()).chain(std::env::split_paths(&path));
+    let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+    child
+        .args(["--exact", &name, "--nocapture"])
+        .env(CHILD, &state);
+    child
+        .env("PATH", std::env::join_paths(dirs).unwrap())
+        .env("TMPDIR", tmp.path());
+    let began = Instant::now();
+    let output = crate::host_command::capture(&mut child, Duration::from_secs(40)).unwrap();
+    assert!(began.elapsed() < Duration::from_secs(20));
+    assert!(output.status.success(), "{output:?}");
+    let printed = String::from_utf8_lossy(&output.stdout);
+    assert!(printed.contains("\"hard_stop\":true"), "{printed}");
+    let journal = std::fs::read_to_string(state.join("disk-hygiene.ndjson")).unwrap();
+    assert!(journal.contains("\"stage\":\"work_copies\""), "{journal}");
 }

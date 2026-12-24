@@ -1,9 +1,13 @@
 //! High-water admission on host-profile work drives.
 
 use super::{
-    mounted_space, prepare_project_root, resolve_worktree, worktree_disk_with_policy, CheckoutKind,
-    DiskSpace, Selection, DRIVE_VARIABLES,
+    configured_list,
+    demand::{gigabytes, start_demand, HIGH_WATER_FREE_PERCENT},
+    mounted_space, prepare_project_root,
+    reading::drive_rules,
+    select_with_policy, worktree_root, CheckoutKind, DiskSpace, Selection, DRIVE_VARIABLES,
 };
+use crate::host_profile::drive_policy::Choice;
 use std::{
     env,
     ffi::OsStr,
@@ -11,29 +15,47 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub const HIGH_WATER_FREE_PERCENT: u8 = 15;
-
-/// Determine whether a filesystem has reached the placement high-water mark.
+/// Determine whether a filesystem is below the high-water mark that the disk alarm watches.
 pub fn below_high_water(space: DiskSpace) -> bool {
     space.meets_floor(0, HIGH_WATER_FREE_PERCENT)
 }
 
-/// Apply the high-water mark before the profile selects an eligible drive.
-pub fn placement_disk_with_policy(
+/// Resolve a generated drive policy or an older mount list through the same selector, for
+/// whom `choice` says.
+pub(crate) fn resolve_worktree(
     configured: Option<&OsStr>,
     percent: Option<&OsStr>,
     policy: Option<&OsStr>,
+    rule: Selection,
+    choice: &Choice,
     sample: impl Fn(&Path) -> io::Result<DiskSpace>,
 ) -> io::Result<Option<(PathBuf, DiskSpace)>> {
-    worktree_disk_with_policy(configured, percent, policy, |mount| {
-        placement_space(sample(mount)?)
-    })
+    let Some(mounts) = configured_list(configured) else {
+        if policy.is_some() {
+            return Err(io::Error::other(
+                "disk_low: generated worktree policy has no mount list",
+            ));
+        }
+        return Ok(None);
+    };
+    let candidates: Vec<_> = mounts.iter().map(PathBuf::as_path).collect();
+    let (percent, policy) = drive_rules(mounts.len(), percent, policy, rule, choice)?;
+    let (mount, space) =
+        select_with_policy(&candidates, percent, policy.as_ref(), "worktree", sample)?;
+    Ok(Some((worktree_root(mount), space)))
 }
 
-/// Reject a sample above the placement high-water mark.
-pub(super) fn placement_space(space: DiskSpace) -> io::Result<DiskSpace> {
-    if !below_high_water(space) {
-        return Err(io::Error::other("work drive is above the high-water mark"));
+/// Reject a sample with less free space than a start asks for.
+pub(crate) fn placement_space(space: DiskSpace, unbuilt_writers: usize) -> io::Result<DiskSpace> {
+    let asked = start_demand(space.total, unbuilt_writers, HIGH_WATER_FREE_PERCENT);
+    if space.total == 0 || space.free < asked {
+        return Err(io::Error::new(
+            io::ErrorKind::StorageFull,
+            format!(
+                "work drive is above the high-water mark: {} for a new start",
+                gigabytes(space.free, asked)
+            ),
+        ));
     }
     Ok(space)
 }
@@ -74,15 +96,20 @@ pub(super) fn runtime_disk(
     probe: impl Fn(&Path) -> io::Result<DiskSpace>,
 ) -> io::Result<Option<(PathBuf, DiskSpace)>> {
     let [mounts, policy, selection, percent] = DRIVE_VARIABLES.map(env::var_os);
+    let choice = Choice {
+        new_writer: for_spawn,
+        ..Choice::of_process()
+    };
     let selected = resolve_worktree(
         mounts.as_deref(),
         percent.as_deref(),
         policy.as_deref(),
         Selection::of_order(selection.and_then(|value| value.into_string().ok())),
+        &choice,
         |mount| {
             let space = probe(mount)?;
             if for_spawn {
-                placement_space(space)
+                placement_space(space, 0)
             } else {
                 Ok(space)
             }

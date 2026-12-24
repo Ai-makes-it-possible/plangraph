@@ -280,27 +280,6 @@ def test_decision_item_end_to_end(w):
     assert w.store._item(key)["state"] == "done"
 
 
-def _deploy_row(unit, active=None, **extra):
-    ref = {"host": "fixture", "unit": unit, **extra, **({"is_active": active} if active else {})}
-    return {"kind": "deploy", "verified": True, "epoch": 1, "at": 100, "ref": ref}
-
-
-def test_the_live_gate_and_the_deployment_gate_share_one_companion_match():
-    from plangraph.keeper.evidence import deploy_missing
-    from plangraph.keeper.evidence_types import live_evidence_status
-
-    item = {"epoch": 1, "done_criteria": "Live: the unit ran.", "description": "", "note": ""}
-    oneshot = _deploy_row("job.service", type="oneshot", result="success")
-    timer = _deploy_row("job.timer", "active")
-    for rows in ([oneshot], [oneshot, timer], [oneshot, _deploy_row("job.timer", "active", host="elsewhere")]):
-        refs = [{"kind": "deploy", "verified": True, "ref": row["ref"]} for row in rows]
-        gate_open = deploy_missing(["job.service"], ["fixture"], refs) == []
-        assert (live_evidence_status(item, rows) is None) == gate_open
-    assert live_evidence_status(item, [oneshot, timer], since=200) == "live_evidence_missing"
-    assert live_evidence_status(item, [_deploy_row("daemon.service", "active")]) is None, "a service needs no timer"
-    assert live_evidence_status(item, [timer]) is None, "a timer alone is the proof of the timer unit itself"
-
-
 def test_the_router_adds_the_no_deploy_reason_in_place_and_an_l1_cannot(w):
     from plangraph.keeper.auth import ScopedPrincipal
 

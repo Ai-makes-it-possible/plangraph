@@ -5,11 +5,12 @@ import type { Item } from "@/data/plan"
 import { STATE } from "@/graph/states"
 import { day } from "@/lib/format"
 import { hrefOf, type ProjectRoute } from "@/lib/route"
-import { isRule } from "@/model/counts"
+import { isRule, waitsForOwner } from "@/model/counts"
 import { dependenciesOf, evidenceRows, waitsFor, type Dependency, type ItemIndex } from "@/model/details"
 import { jumpTo } from "@/model/jump"
 import { phaseLabel, phaseTitle, placeOf } from "@/model/tree"
 import { AnswerLink, OwnerMark } from "./OwnerMark"
+import { ProjectMark } from "./ProjectMark"
 
 const SHOWN = 30
 const TEXT = "text-sm whitespace-pre-wrap [overflow-wrap:anywhere]"
@@ -43,6 +44,7 @@ function ItemLinks({ deps, groups, route }: { deps: Dependency[] } & LinkContext
                 <span className="flex items-center gap-2 text-xs text-muted-foreground">
                   <span className={`size-2 shrink-0 rounded-full ${STATE[item.state].dot}`} />
                   <span className="shrink-0">{STATE[item.state].label}</span>
+                  {item.project !== route.project && <ProjectMark project={item.project} />}
                   <span className="min-w-0 truncate font-mono">
                     {item.project === route.project ? item.id : `${projectName(groups, item.project)} · ${item.id}`}
                   </span>
@@ -99,6 +101,7 @@ export function ItemDetails({
   }
   const state = STATE[item.state]
   const wait = waitsFor(item, index)
+  const asked = waitsForOwner(item)
   const needs = unfinishedFirst(dependenciesOf(item, index))
   const neededBy = unfinishedFirst((index.dependents.get(item.key) ?? []).filter((i) => !isRule(i)).map((i) => ({ key: i.key, item: i })))
   const rows = evidenceRows(item.evidence)
@@ -127,20 +130,24 @@ export function ItemDetails({
     <article data-testid="details" data-key={item.key} className="flex flex-col gap-4 px-3 py-3">
       <header className="flex flex-col gap-1.5">
         <h3 className="text-base font-bold [overflow-wrap:anywhere]">{item.title || item.id}</h3>
+        <p className="flex items-center gap-1.5 text-sm [overflow-wrap:anywhere]">
+          <ProjectMark project={item.project} />
+          {projectName(groups, item.project)}
+        </p>
         <p className="font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">{item.key}</p>
         <p className="flex flex-wrap items-center gap-2 text-sm">
           <span data-testid="state" className={`flex items-center gap-1.5 rounded-full border px-2 py-0.5 font-medium ${state.tint}`}>
             <span className={`size-2 rounded-full ${state.dot}`} />
             {state.label}
           </span>
-          {wait.owner && <OwnerMark itemKey={item.key} />}
+          {asked && <OwnerMark itemKey={item.key} />}
           {answered && <AnswerLink itemKey={item.key} />}
         </p>
       </header>
 
       <Section title="Waits for" id="waits">
         {wait.on.length > 0 && <ItemLinks deps={wait.on} groups={groups} route={route} />}
-        {wait.owner && <p className="text-sm">The owner: a question or a task only the owner can do.</p>}
+        {wait.owner && <p className="text-sm">{asked ? "The owner: a question or a task only the owner can do." : "The owner. Nothing is asked yet."}</p>}
         {!wait.on.length && !wait.owner && <p className="text-sm">{IDLE[item.state]}</p>}
       </Section>
 

@@ -5,6 +5,8 @@ export type ProjectRoute = {
   project: string
   /** Ids of the opened groups. */
   open: string[]
+  /** Ids of the groups whose finished phases are shown; absent for none. */
+  unfolded?: string[]
   phase: string | null
   /** Id of the marked item within the project. */
   item: string | null
@@ -16,8 +18,8 @@ export type Route =
   | { page: "projects" }
   | { page: "now" }
   | { page: "pulls" }
-  /** The list of what waits for the owner, or one of them by its key. */
-  | { page: "questions"; key: string | null }
+  /** The list of what waits for the owner or of the past, or one of them by its key. */
+  | { page: "questions"; key: string | null; history?: boolean }
   /** The old page's `#sel=<key>` address. */
   | { page: "item"; key: string }
   | ProjectRoute
@@ -84,7 +86,8 @@ export function parseHash(hash: string): Route {
   if (head === "now") return { page: "now" }
   if (head === "pulls") return { page: "pulls" }
   const project = rest.join("/")
-  if (head === "questions") return { page: "questions", key: project ? decode(project) : null }
+  // A key holds a colon, so no key reads "history".
+  if (head === "questions") return project === "history" ? { page: "questions", key: null, history: true } : { page: "questions", key: project ? decode(project) : null }
   if (head !== "project" || !project) return { page: "projects" }
   // Split before decoding, so that an encoded separator stays part of its value.
   const params = new Map(
@@ -100,10 +103,13 @@ export function parseHash(hash: string): Route {
     const raw = params.get(name)
     return raw ? decode(raw) : null
   }
+  const listed = (name: string) => (params.get(name) ?? "").split(",").filter(Boolean).map(decode)
+  const unfolded = listed("done")
   return {
     page: "project",
     project: decode(project),
-    open: (params.get("open") ?? "").split(",").filter(Boolean).map(decode),
+    open: listed("open"),
+    ...(unfolded.length && { unfolded }),
     // An empty phase is the name of the box of the unsorted.
     phase: params.has("phase") ? decode(params.get("phase")!) : null,
     item: value("item"),
@@ -118,9 +124,13 @@ export function hrefOf(route: Route): string {
   if (route.page === "item") return `#sel=${encodeURIComponent(route.key)}`
   const e = encodeURIComponent
   // A colon is part of every key and needs no escape here.
-  if (route.page === "questions") return route.key === null ? "#/questions" : `#/questions/${e(route.key).replace(/%3A/g, ":")}`
+  if (route.page === "questions") {
+    if (route.key === null) return route.history ? "#/questions/history" : "#/questions"
+    return `#/questions/${e(route.key).replace(/%3A/g, ":")}`
+  }
   const query = [
     route.open.length ? `open=${route.open.map(e).join(",")}` : "",
+    route.unfolded?.length ? `done=${route.unfolded.map(e).join(",")}` : "",
     route.phase !== null ? `phase=${e(route.phase)}` : "",
     route.item !== null ? `item=${e(route.item)}` : "",
     route.graph ? "view=graph" : "",

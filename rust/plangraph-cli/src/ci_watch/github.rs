@@ -3,7 +3,7 @@ use serde_json::Value;
 use std::cell::Cell;
 use std::io::Read;
 use std::process::{Command, Output, Stdio};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub trait Github {
     fn pages(&mut self, endpoint: &str, field: Option<&str>) -> Result<Vec<Value>, String>;
@@ -33,6 +33,10 @@ pub trait Github {
     fn value(&mut self, _endpoint: &str) -> Result<Value, String> {
         Err("single-object reads are not supported here".into())
     }
+    /// Every row of a listing that states `total_count`; an answer holding fewer distinct rows is an error.
+    fn inventory(&mut self, _endpoint: &str, _field: &str) -> Result<Vec<Value>, String> {
+        Err("complete listings are not supported here".into())
+    }
 }
 pub struct Gh {
     pub repo: String,
@@ -42,6 +46,17 @@ thread_local!(static DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) }
 /// Bound every later `command` of this thread by one shared deadline.
 pub(crate) fn set_deadline(deadline: Instant) {
     DEADLINE.set(Some(deadline));
+}
+/// Run `call` under its own deadline, then restore the thread's earlier one.
+pub(crate) fn bounded<T>(limit: Duration, call: impl FnOnce() -> T) -> T {
+    let earlier = DEADLINE.replace(Some(Instant::now() + limit));
+    let out = call();
+    DEADLINE.set(earlier);
+    out
+}
+#[cfg(test)]
+pub(crate) fn deadline() -> Option<Instant> {
+    DEADLINE.get()
 }
 
 pub fn command(program: &str, args: &[&str]) -> Result<String, String> {
@@ -122,6 +137,23 @@ pub(super) fn parse_pages(raw: &str, field: Option<&str>) -> Result<Vec<Value>, 
     Ok(result)
 }
 
+/// Decode every page of a listing that states its size: the distinct rows must reach the largest stated total.
+pub(super) fn parse_inventory(raw: &str, field: &str) -> Result<Vec<Value>, String> {
+    let mut rows = std::collections::BTreeMap::new();
+    for row in parse_pages(raw, Some(field))? {
+        rows.insert(row["id"].as_u64().ok_or("unknown gh row")?, row);
+    }
+    let mut total = 0;
+    for page in serde_json::Deserializer::from_str(raw).into_iter::<Value>() {
+        let page = page.map_err(|_| "invalid gh JSON")?;
+        total = total.max(page["total_count"].as_u64().ok_or("missing gh total")?);
+    }
+    if (rows.len() as u64) < total {
+        return Err("incomplete gh listing".into());
+    }
+    Ok(rows.into_values().collect())
+}
+
 /// Read the larger failed-step excerpt within the forge request deadline.
 fn read_failed_log(command: &mut Command) -> Result<String, String> {
     let output = pg_worker_core::host_command::capture_with_stdout_limit(
@@ -134,6 +166,16 @@ fn read_failed_log(command: &mut Command) -> Result<String, String> {
         return Err("failed step log unavailable".into());
     }
     String::from_utf8(output.stdout).map_err(|_| "non-UTF8 failed step log".into())
+}
+
+#[test]
+fn run_verb_past_the_deadline_sends_nothing() {
+    set_deadline(Instant::now());
+    let mut gh = Gh { repo: "o/r".into() };
+    assert_eq!(
+        gh.run_verb(1, "cancel").unwrap_err(),
+        "unknown outcome: gh time limit reached"
+    );
 }
 
 #[cfg(unix)]
@@ -155,6 +197,11 @@ impl Github for Gh {
             ],
         )?;
         parse_pages(&raw, field)
+    }
+    fn inventory(&mut self, endpoint: &str, field: &str) -> Result<Vec<Value>, String> {
+        let endpoint = format!("repos/{}/{endpoint}", self.repo);
+        let raw = command("gh", &["api", "--paginate", &endpoint])?;
+        parse_inventory(&raw, field)
     }
     fn page(&mut self, endpoint: &str, field: Option<&str>) -> Result<Vec<Value>, String> {
         let raw = command("gh", &["api", &format!("repos/{}/{endpoint}", self.repo)])?;
@@ -242,10 +289,7 @@ impl Github for Gh {
             "cancel" => vec!["run", "cancel", &run, "--repo", &self.repo],
             _ => return Err("refused: unknown run verb".into()),
         };
-        let out = Command::new("gh")
-            .args(&args)
-            .output()
-            .map_err(|_| "unknown outcome: cannot execute gh".to_owned())?;
+        let out = self::run("gh", &args).map_err(|error| format!("unknown outcome: {error}"))?;
         if out.status.success() {
             return Ok(());
         }

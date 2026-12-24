@@ -27,7 +27,8 @@ pub(super) fn definitive(error: &io::Error) -> bool {
         .is_some_and(|inner| inner.is::<DefinitiveRefusal>())
 }
 
-/// The dispatch request never left this host, so the reserved start is given back.
+/// No writer was asked for: the dispatch request never left this host, or a hold stopped the
+/// spawn. The reserved start is given back.
 #[derive(Debug)]
 pub(super) struct NotSent(pub String);
 

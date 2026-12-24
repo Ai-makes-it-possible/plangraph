@@ -31,6 +31,7 @@ Call the reaper in-process without requiring an installed disk-hygiene executabl
 
 - `finished_run_targets_reap_only_verified_inactive_caches` drives shared run target cleanup against temporary terminal, active and protected records in worktrees and Cargo pools. The lease receipt persists for preserved caches and is removed with a reclaimed cache.
 - `disk_admission` exercises the real release build's admission wrapper with controlled readings, including healthy, recoverable, still-low, cleanup error, and unrelated-refusal cases.
+- `disk_admission_reclaims_a_full_mount_beside_an_unreadable_mount` verifies that a measured shortage still triggers reclamation when another mount is unreadable.
 
 ## Non-goals
 

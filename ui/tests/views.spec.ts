@@ -1,29 +1,12 @@
 // What the graph shows and does while pictures are laid out, kept and changed.
 import type { Page } from "@playwright/test"
-import { item, plan, type FixtureItem } from "./support/fixtures.ts"
-import { painted } from "./support/painted.ts"
+import { chained, item, plan, type FixtureItem } from "./support/fixtures.ts"
+import { painted, still } from "./support/painted.ts"
 import { expect, test, type App } from "./support/test.ts"
 
 const PROJECT = "#/project/harbour"
 const phone = (page: Page) => (page.viewportSize()?.width ?? 0) < 640
 const READABLE = 12 / 14 - 0.001
-
-/** Groups whose phases depend on one another in a row, so that each open group needs the worker. */
-function chained(ids: string[], phases: number, each = 1) {
-  const items = ids.flatMap((_, g) =>
-    Array.from({ length: phases }, (_, p) =>
-      Array.from({ length: each }, (_, i) =>
-        item("harbour", `G${g}P${p}-${i}`, "open", `G${g}P${p}`, i ? [`G${g}P${p}-${i - 1}`] : p ? [`G${g}P${p - 1}-0`] : []),
-      ),
-    ).flat(),
-  )
-  const table = {
-    schema: 1,
-    groups: ids.map((id, g) => ({ id, name: `Group number ${g}`, order: g + 1 })),
-    phases: ids.flatMap((group, g) => Array.from({ length: phases }, (_, p) => ({ project: "harbour", phase: `G${g}P${p}`, group }))),
-  }
-  return { "plan.json": plan(items), "groups.json": table }
-}
 
 interface Seen {
   layouts: string[]
@@ -124,8 +107,7 @@ test("of groups opened before either is painted, the last one is shown readably"
   await page.locator('[data-box="g:g,0"]').dispatchEvent("click")
   await expect(page).toHaveURL(/open=g1,g%2C0$/)
   await release(page)
-  await painted(page)
-  await page.waitForTimeout(350)
+  await still(page, () => painted(page))
   expect(await zoomOf(page)).toBeGreaterThanOrEqual(READABLE)
   const name = (id: string) => page.locator(`[data-testid="group-area"][data-group="${id}"] [data-testid="group-name"]`)
   await expect(name("g,0")).toBeInViewport()
@@ -134,8 +116,7 @@ test("of groups opened before either is painted, the last one is shown readably"
   await app.open(`${PROJECT}?open=g2,g%2C0,g1`)
   await page.reload()
   if (phone(page)) await page.getByRole("button", { name: "Show graph" }).click()
-  await painted(page)
-  await page.waitForTimeout(350)
+  await still(page, () => painted(page))
   expect(await zoomOf(page)).toBeGreaterThanOrEqual(READABLE)
   await expect(name("g1")).toBeInViewport()
 })
@@ -149,8 +130,7 @@ test("a new order of the same groups during the layout moves the camera to the g
   await expect.poll(() => seen(page, (s) => s.held.length)).toBe(1)
   await go(page, `${PROJECT}?open=g1,g0`)
   await release(page)
-  await painted(page)
-  await page.waitForTimeout(350)
+  await still(page, () => painted(page))
   expect(await zoomOf(page)).toBeGreaterThanOrEqual(READABLE)
   // The group named last starts inside the view; a part of a neighbour may show beside it.
   const view = (await page.getByTestId("graph").first().boundingBox())!
@@ -165,8 +145,9 @@ test("closing the panel with the keyboard brings the phase into view, no further
   const phase = page.locator('[data-testid="phase-node"][data-phase="G0P0"]')
   await phase.focus()
   await page.keyboard.press("Enter")
-  await expect(page.getByTestId("panel")).toBeVisible()
-  await page.waitForTimeout(500)
+  // The panel shows that the phase is picked; its move follows two frames later and may end where
+  // it began, so the view need not change.
+  await still(page, () => expect(page.getByTestId("panel")).toBeVisible())
   if (!phone(page)) {
     const view = (await page.getByTestId("graph").first().boundingBox())!
     for (let i = 0; i < 3; i++) {
@@ -182,7 +163,8 @@ test("closing the panel with the keyboard brings the phase into view, no further
   await page.keyboard.press("Enter")
   await expect(page.getByTestId("panel")).toHaveCount(0)
   await expect(phase).toBeFocused()
-  await page.waitForTimeout(500)
+  // The target of the move: the phase inside the view.
+  await still(page, () => expect(phase).toBeInViewport({ ratio: 0.99 }))
   const gaps = await phase.evaluate((el) => {
     const view = document.querySelector('[data-testid="graph"]')!.getBoundingClientRect()
     const r = el.getBoundingClientRect()
@@ -192,6 +174,7 @@ test("closing the panel with the keyboard brings the phase into view, no further
   if (!phone(page)) expect(Math.min(...gaps)).toBeLessThan(48)
 })
 
+// The unsorted are a list, not a box; the name is older.
 test("the box of the unsorted opens itself, also where a phase of its old name stands for another", async ({ app, page }) => {
   app.files = {
     "plan.json": plan([item("harbour", "STORE-1", "open", "STORE"), item("harbour", "UNSURE-1", "open", "STORE")]),
@@ -203,15 +186,13 @@ test("the box of the unsorted opens itself, also where a phase of its old name s
     },
   }
   await app.open(`${PROJECT}?open=other`)
-  if (!phone(page)) await painted(page)
-  await page.getByRole("button", { name: /to be placed/ }).click()
   const panel = page.getByTestId("panel")
-  await expect(panel.getByRole("heading", { level: 2 })).toHaveText("to be placed")
+  await expect(panel.getByRole("heading", { level: 2 })).toHaveText("Not sorted yet")
   await expect(panel.getByTestId("item-row")).toContainText(["UNSURE-1"])
-  await expect(page.getByTestId("path")).toContainText("Not sorted yet›to be placed")
+  await expect(page.getByTestId("path")).toContainText("Not sorted yet")
   await page.reload()
-  await expect(panel.getByRole("heading", { level: 2 })).toHaveText("to be placed")
-  await expect(page).toHaveTitle(/^to be placed/)
+  await expect(panel.getByRole("heading", { level: 2 })).toHaveText("Not sorted yet")
+  await expect(page).toHaveTitle(/^Not sorted yet/)
 })
 
 test("with all links, a group of more than 40 phases shows its arrows as simple curves", async ({ app, page }) => {
@@ -235,7 +216,8 @@ test("phases whose item keys read the same when joined keep their own graphs", a
     keyed("TWO", "harbour:a", 5),
     keyed("TWO", "harbour:b harbour:c", 3),
   ]
-  app.files = { "plan.json": plan(items), "groups.json": { schema: 1, groups: [] } }
+  const phases = ["ONE", "TWO"].map((phase) => ({ project: "harbour", phase, group: "both" }))
+  app.files = { "plan.json": plan(items), "groups.json": { schema: 1, groups: [{ id: "both", name: "Both" }], phases } }
   const panel = page.getByTestId("panel")
   await app.open(`${PROJECT}?phase=ONE&view=graph`)
   await expect(panel.getByTestId("item-node")).toHaveCount(2)

@@ -4,9 +4,10 @@ use crate::keeper_policy::refresh_preview::writer_tests;
 /// Exercise a first scheduled apply through the authenticated native control.
 #[test]
 fn scheduled_bootstrap_uses_recorded_merge_and_closes_older_pending_work() {
-    let Some(py) =
-        test_interpreter("scheduled_bootstrap_uses_recorded_merge_and_closes_older_pending_work")
-    else {
+    let Some(py) = test_interpreter(
+        module_path!(),
+        "scheduled_bootstrap_uses_recorded_merge_and_closes_older_pending_work",
+    ) else {
         return;
     };
     let fixture = Fixture::new(&py, false);
@@ -27,7 +28,10 @@ fn scheduled_bootstrap_uses_recorded_merge_and_closes_older_pending_work() {
 /// A bad pin does not block other repos, and an unwarmed repo is retried after partial settlement.
 #[test]
 fn scheduled_bootstrap_retries_unseeded_repositories() {
-    let Some(py) = test_interpreter("scheduled_bootstrap_retries_unseeded_repositories") else {
+    let Some(py) = test_interpreter(
+        module_path!(),
+        "scheduled_bootstrap_retries_unseeded_repositories",
+    ) else {
         return;
     };
     let fixture = Fixture::new(&py, true);
@@ -48,8 +52,10 @@ fn scheduled_bootstrap_retries_unseeded_repositories() {
 /// A pinned project with no warmed index stays unseeded until a successful later cycle.
 #[test]
 fn scheduled_bootstrap_retries_a_repository_that_did_not_warm() {
-    let Some(py) = test_interpreter("scheduled_bootstrap_retries_a_repository_that_did_not_warm")
-    else {
+    let Some(py) = test_interpreter(
+        module_path!(),
+        "scheduled_bootstrap_retries_a_repository_that_did_not_warm",
+    ) else {
         return;
     };
     let fixture = Fixture::new(&py, true);
@@ -64,9 +70,10 @@ fn scheduled_bootstrap_retries_a_repository_that_did_not_warm() {
 /// The watched report evaluates its pinned index outside the writer lock.
 #[test]
 fn watched_reconcile_reuses_published_index_without_holding_writer_lock() {
-    let Some(py) =
-        test_interpreter("watched_reconcile_reuses_published_index_without_holding_writer_lock")
-    else {
+    let Some(py) = test_interpreter(
+        module_path!(),
+        "watched_reconcile_reuses_published_index_without_holding_writer_lock",
+    ) else {
         return;
     };
     crate::keeper_policy::refresh_preview::python::reconcile_tests::exercise_watched_report(&py)
@@ -76,8 +83,10 @@ fn watched_reconcile_reuses_published_index_without_holding_writer_lock() {
 /// Quiet timing paths do not print tracebacks or modify a previous timing line.
 #[test]
 fn keeper_rss_ignores_unsampled_and_suppressed_timing_lines() {
-    let Some(py) = test_interpreter("keeper_rss_ignores_unsampled_and_suppressed_timing_lines")
-    else {
+    let Some(py) = test_interpreter(
+        module_path!(),
+        "keeper_rss_ignores_unsampled_and_suppressed_timing_lines",
+    ) else {
         return;
     };
     crate::keeper_policy::refresh_preview::python::request_rss::exercise_emissions(&py).unwrap();
@@ -86,9 +95,10 @@ fn keeper_rss_ignores_unsampled_and_suppressed_timing_lines() {
 /// Exercise the native scoped apply route with an unlocked proof and a stale row rollback.
 #[test]
 fn scoped_apply_prepares_evidence_unlocked_and_restores_the_reader() {
-    let Some(py) =
-        test_interpreter("scoped_apply_prepares_evidence_unlocked_and_restores_the_reader")
-    else {
+    let Some(py) = test_interpreter(
+        module_path!(),
+        "scoped_apply_prepares_evidence_unlocked_and_restores_the_reader",
+    ) else {
         return;
     };
     let fixture = Fixture::new(&py, false);
@@ -106,7 +116,10 @@ fn scoped_apply_prepares_evidence_unlocked_and_restores_the_reader() {
 /// Persisted daemon reports carry the failed apply reason across the Python boundary.
 #[test]
 fn scoped_apply_keeps_python_error_in_the_report() {
-    let Some(py) = test_interpreter("scoped_apply_keeps_python_error_in_the_report") else {
+    let Some(py) = test_interpreter(
+        module_path!(),
+        "scoped_apply_keeps_python_error_in_the_report",
+    ) else {
         return;
     };
     let fixture = Fixture::new(&py, false);
@@ -120,7 +133,8 @@ fn scoped_apply_keeps_python_error_in_the_report() {
 /// Reject a broken exact selector even though libtest returns success with zero tests.
 #[test]
 fn bootstrap_reexec_rejects_zero_selected_tests() {
-    let result = std::panic::catch_unwind(|| test_interpreter("missing_bootstrap_test"));
+    let result =
+        std::panic::catch_unwind(|| test_interpreter(module_path!(), "missing_bootstrap_test"));
     let Err(error) = result else {
         panic!("libtest did not execute the requested bootstrap test");
     };
@@ -129,8 +143,8 @@ fn bootstrap_reexec_rejects_zero_selected_tests() {
 }
 
 /// Isolate the embedded interpreter from other libtest threads.
-fn test_interpreter(name: &str) -> Option<Python> {
-    super::test_support::interpreter_for(module_path!(), name)
+fn test_interpreter(module: &str, name: &str) -> Option<Python> {
+    super::test_support::interpreter_for(module, name)
 }
 
 struct Fixture<'py> {
@@ -359,3 +373,101 @@ fn commit(path: &Path, subject: &str) {
 
 include!("daemon_tests/messages_wait.rs");
 include!("daemon_tests/feeder_backoff.rs");
+
+/// A Keeper child that gets SIGTERM names its sender and then stops by its own handler. The
+/// database and the HTTP server are stand-ins; the daemon's loop and handlers are the real ones.
+#[test]
+fn a_keeper_child_names_the_sender_of_its_sigterm_and_stops() {
+    use std::io::{BufRead, BufReader, Read};
+    use std::process::{Command, Stdio};
+
+    let name = "a_keeper_child_names_the_sender_of_its_sigterm_and_stops";
+    let child_setting = "PG_KEEPER_BOOTSTRAP_TEST_CHILD";
+    if std::env::var_os(child_setting).is_some() {
+        crate::keeper_policy::signal_sender::record_senders();
+        let py = super::test_support::interpreter_for(module_path!(), name).unwrap();
+        assert_eq!(run_stand_in_keeper(&py), 0);
+        return;
+    }
+    let (_, module) = module_path!().split_once("::").unwrap();
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", &format!("{module}::{name}"), "--nocapture"])
+        .env(child_setting, "1")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut output = BufReader::new(child.stdout.take().unwrap());
+    let mut line = String::new();
+    while !line.contains("keeper-ready") {
+        line.clear();
+        if output.read_line(&mut line).unwrap() == 0 {
+            let mut errors = String::new();
+            child
+                .stderr
+                .take()
+                .unwrap()
+                .read_to_string(&mut errors)
+                .unwrap();
+            panic!("the Keeper ended before it was ready: {errors}");
+        }
+    }
+    let mut shell = Command::new("sh")
+        .args(["-c", &format!("kill -TERM {}; sleep 2", child.id())])
+        .spawn()
+        .unwrap();
+    let status = child.wait().unwrap();
+    let mut errors = String::new();
+    child.stderr.unwrap().read_to_string(&mut errors).unwrap();
+    assert!(status.success(), "{status:?} {errors}");
+    // SAFETY: getuid takes no arguments.
+    let uid = unsafe { libc::getuid() };
+    let sender = format!("keeper: SIGTERM from pid {} uid {uid}: sh", shell.id());
+    assert!(errors.lines().any(|line| line == sender), "{errors}");
+    shell.wait().unwrap();
+}
+
+/// Run the real daemon over stand-ins for everything it would open.
+fn run_stand_in_keeper(py: &Python) -> i32 {
+    let builtins = py.module("builtins").unwrap();
+    let none = builtins.attr("None").unwrap();
+    let mocks = py.module("unittest.mock").unwrap();
+    let stand_in = || mocks.attr("MagicMock").unwrap().call(&[], &[]).unwrap();
+    let daemon = py.module("plangraph.keeper.daemon").unwrap();
+    for part in [
+        "kdb",
+        "_make_store",
+        "write_loaded_state",
+        "outage",
+        "timing",
+    ] {
+        daemon.set(part, &stand_in()).unwrap();
+    }
+    let anchor = stand_in();
+    let disabled = anchor.attr("enabled").unwrap();
+    disabled
+        .set("return_value", &builtins.attr("False").unwrap())
+        .unwrap();
+    daemon.set("anchor", &anchor).unwrap();
+    let api = stand_in();
+    let server = api.attr("make_server").unwrap();
+    let server = server.attr("return_value").unwrap();
+    for field in ["fatal_reason", "anchorer", "read_path"] {
+        server.set(field, &none).unwrap();
+    }
+    daemon.set("api", &api).unwrap();
+    let config = stand_in();
+    config.set("backup_prune", &none).unwrap();
+    let print = builtins.attr("print").unwrap();
+    let ready = py
+        .module("functools")
+        .unwrap()
+        .attr("partial")
+        .unwrap()
+        .call(
+            &[&print, &py.text("keeper-ready").unwrap()],
+            &[("flush", &builtins.attr("True").unwrap())],
+        )
+        .unwrap();
+    py.call_daemon(&config, &ready).unwrap()
+}

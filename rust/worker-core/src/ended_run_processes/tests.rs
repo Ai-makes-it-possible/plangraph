@@ -160,6 +160,15 @@ impl Backend for Signals {
     fn pause(&self, duration: Duration) {
         std::thread::sleep(duration);
     }
+
+    /// These fixtures list no probe folder.
+    fn check_folder(&self, _: &probes::ProbeFolder, _: Instant) -> io::Result<()> {
+        unreachable!("no probe folder in this fixture")
+    }
+
+    fn remove_folder(&self, _: &probes::ProbeFolder, _: Instant) -> io::Result<()> {
+        unreachable!("no probe folder in this fixture")
+    }
 }
 
 /// Report and apply use the same selection, with signals and confirmation only in apply.

@@ -33,11 +33,52 @@ impl Python {
 }
 
 impl<'py> Object<'py> {
+    /// Call an existing function with positional and keyword arguments.
+    pub(in super::super) fn call(&self, args: &[&Self], kwargs: &[(&str, &Self)]) -> Result<Self> {
+        self.call_unprinted(args, kwargs)?
+            .ok_or_else(|| self.python.error("call existing Keeper function"))
+    }
+
+    /// Marshal one call and leave any Python exception pending for its caller.
+    pub(super) fn call_unprinted(
+        &self,
+        args: &[&Self],
+        kwargs: &[(&str, &Self)],
+    ) -> Result<Option<Self>> {
+        let py = self.python;
+        let Some(positional) = py.positional(args) else {
+            return Ok(None);
+        };
+        let dict = unsafe { (py.0.dict)() };
+        if dict.is_null() {
+            return Ok(None);
+        }
+        let keywords = Self {
+            python: py,
+            value: dict,
+        };
+        for (key, arg) in kwargs {
+            if unsafe { (py.0.dict_set)(dict, super::cstr(key)?.as_ptr(), arg.value) } != 0 {
+                return Ok(None);
+            }
+        }
+        let value = unsafe { (py.0.call)(self.value, positional.value, keywords.value) };
+        Ok((!value.is_null()).then(|| Self { python: py, value }))
+    }
+
     /// Read an optional attribute without displaying an AttributeError on ordinary absence.
     pub(in super::super) fn attr_or_none(&self, name: &str) -> Result<Self> {
         let py = self.python;
         let builtins = py.module("builtins")?;
         builtins.method("getattr", &[self, &py.text(name)?, &builtins.attr("None")?])
+    }
+
+    /// Call a method and leave its exception pending, so that a refusal or a lost
+    /// connection reaches Keeper with its own class.
+    pub(in super::super) fn raising(&self, name: &str, args: &[&Self]) -> Result<Self> {
+        self.attr(name)?
+            .call_preserving_error(args, || Ok(()))?
+            .ok_or_else(|| format!("{name} raised"))
     }
 
     /// Leave a Python exception set for the native callback's caller after restoring its adapter.
@@ -89,12 +130,51 @@ impl<'py> Object<'py> {
 }
 
 impl<'py> Python {
+    /// Build a positional tuple for callers that use ordinary bridge diagnostics.
+    pub(in super::super) fn arguments(&self, args: &[&Object<'_>]) -> Result<Object<'_>> {
+        self.positional(args).ok_or_else(|| self.error("arguments"))
+    }
+
+    /// Allocate and fill positional arguments without consuming a Python exception.
+    fn positional(&self, args: &[&Object<'_>]) -> Option<Object<'_>> {
+        let value = unsafe { (self.0.tuple)(args.len() as isize) };
+        if value.is_null() {
+            return None;
+        }
+        let positional = Object {
+            python: self,
+            value,
+        };
+        for (index, arg) in args.iter().enumerate() {
+            // PyTuple_SetItem consumes one reference.
+            unsafe { (self.0.incref)(arg.value) };
+            if unsafe { (self.0.tuple_set)(value, index as isize, arg.value) } != 0 {
+                return None;
+            }
+        }
+        Some(positional)
+    }
+
     /// Clear a Python exception that has been classified and will be replaced.
     pub(super) fn clear_exception(&self) {
         unsafe { (self.0.clear)() };
     }
 
-    fn take_exception(&self) -> Result<(Object<'_>, Object<'_>, Option<Object<'_>>)> {
+    /// Whether a Python exception waits for the caller.
+    pub(in super::super) fn pending(&self) -> bool {
+        !unsafe { (self.0.error_set)() }.is_null()
+    }
+
+    /// Drop the pending exception when it is one of `class`; every other one stays.
+    pub(in super::super) fn clear_if(&self, class: &Object<'_>) -> bool {
+        let matched = unsafe { (self.0.error_matches)(class.value) } != 0;
+        if matched {
+            self.clear_exception();
+        }
+        matched
+    }
+
+    pub(super) fn take_exception(&self) -> Result<(Object<'_>, Object<'_>, Option<Object<'_>>)> {
         let (mut kind, mut error, mut trace) = (ptr::null_mut(), ptr::null_mut(), ptr::null_mut());
         unsafe {
             (self.0.fetch_error)(&mut kind, &mut error, &mut trace);
@@ -346,7 +426,10 @@ where
         }
         Ok(None) => ptr::null_mut(),
         Err(error) => {
-            let _ = py.raise_runtime_error(&error);
+            // A pending exception already says what happened, and better.
+            if !py.pending() {
+                let _ = py.raise_runtime_error(&error);
+            }
             ptr::null_mut()
         }
     }

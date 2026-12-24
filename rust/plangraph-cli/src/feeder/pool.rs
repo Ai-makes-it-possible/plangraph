@@ -9,7 +9,7 @@ use std::path::Path;
 
 const NANOS: f64 = 1e9;
 /// A reading older than this is not a current observation (hourly store default: 3 hours).
-const MAX_AGE_S: i64 = 10_800;
+pub(crate) const MAX_AGE_S: i64 = 10_800;
 const PACE_SAMPLE_S: i64 = 600;
 
 /// Keeper items in review that have no live review run holding their keys.

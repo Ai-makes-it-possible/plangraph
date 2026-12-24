@@ -5,6 +5,7 @@ use super::requests::Session;
 use super::Config;
 use crate::fleet_msg::endpoint::Keeper;
 use crate::fleet_msg::{rows, Failure};
+use crate::keeper_policy::decision_parts;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -362,16 +363,7 @@ fn several_answers(item: &Value) -> bool {
         return field == true;
     }
     let description = item["description"].as_str().unwrap_or_default();
-    let lines: Vec<&str> = description.lines().map(str::trim).collect();
-    let mut headings = (0..lines.len()).filter(|at| lines[*at] == "Decision parts:");
-    let (Some(at), None) = (headings.next(), headings.next()) else {
-        return false;
-    };
-    let mut values = lines[at + 1..]
-        .iter()
-        .take_while(|line| !line.is_empty())
-        .filter_map(|line| line.strip_prefix("Several answers:"));
-    values.next().map(str::trim) == Some("yes") && values.next().is_none()
+    decision_parts::only(&decision_parts::lines(description), "Several answers:") == Some("yes")
 }
 
 /// The form of an item key or of an old name of an item.
@@ -485,11 +477,25 @@ pub fn question_digest(item: &Value) -> String {
 
 /// The answers in effect as the commands print them, oldest first, and the rows of the channel
 /// that this program cannot read.
+/// The answers in effect, the rows that cannot be read and, when a newer answer replaced the one asked
+/// for, the number in effect instead of it.
+type Read = (Vec<Value>, Vec<Value>, Option<i64>);
+
+/// All three from one reading of the rows.
 pub(super) fn answers(
     keeper: &Keeper,
     key: Option<&str>,
-) -> Result<(Vec<Value>, Vec<Value>), Failure> {
-    let chains = in_effect::<AnswerBody>(keeper, key, None)?;
+    take: Option<i64>,
+) -> Result<Read, Failure> {
+    let mut taken = None;
+    let chains = follow::<AnswerBody>(keeper, key, None, |row| {
+        if Some(row.seq) == take {
+            taken = Some(row.key.clone());
+        }
+    })?;
+    let newer = taken
+        .map(|key| chains.head(&key))
+        .filter(|now| Some(*now) != take);
     let mut rows: Vec<Row<AnswerBody>> = chains.rows.into_values().collect();
     rows.sort_by_key(|row| row.seq);
     let answers = rows
@@ -502,19 +508,7 @@ pub(super) fn answers(
                 "question_sha256": body.question_sha256})
         })
         .collect();
-    Ok((answers, chains.unreadable))
-}
-
-/// The number of the answer in effect instead of answer `seq`, when a newer one replaced it.
-pub(super) fn replaced_by(keeper: &Keeper, seq: i64) -> Result<Option<i64>, Failure> {
-    let mut key = None;
-    let chains = follow::<AnswerBody>(keeper, None, None, |row| {
-        if row.seq == seq {
-            key = Some(row.key.clone());
-        }
-    })?;
-    let now = key.map(|key| chains.head(&key));
-    Ok(now.filter(|now| *now != seq))
+    Ok((answers, chains.unreadable, newer))
 }
 
 /// Whether the item differs from the one an answer of `answers` was given for.

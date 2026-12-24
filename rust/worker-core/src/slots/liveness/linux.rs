@@ -1,7 +1,7 @@
 //! Linux probes: cgroup v2 directories for groups, `/proc` for processes and
 //! open fds. Both roots are injectable so tests can use tempdirs.
 
-use super::{GroupLiveness, GroupState, LockState, ProcessState, SeatLocks};
+use super::{holder, GroupLiveness, GroupState, LockState, ProcessState, SeatLocks};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
@@ -10,6 +10,8 @@ use std::path::{Path, PathBuf};
 pub struct LinuxLiveness {
     proc_root: PathBuf,
     cgroup_root: PathBuf,
+    /// State directory whose ticket files answer for the holders of the rows.
+    tickets: Option<PathBuf>,
 }
 
 impl LinuxLiveness {
@@ -24,7 +26,14 @@ impl LinuxLiveness {
         LinuxLiveness {
             proc_root: proc_root.into(),
             cgroup_root: cgroup_root.into(),
+            tickets: None,
         }
+    }
+
+    /// Ask the ticket files under `state_dir` before a process id.
+    pub fn with_tickets(mut self, state_dir: impl Into<PathBuf>) -> Self {
+        self.tickets = Some(state_dir.into());
+        self
     }
 }
 
@@ -86,6 +95,19 @@ impl GroupLiveness for LinuxLiveness {
             }
             _ => ProcessState::Unknown,
         }
+    }
+
+    fn holder_state(&self, run_id: &str, pid: u32, start_time: u64) -> ProcessState {
+        self.tickets
+            .as_deref()
+            .and_then(|dir| holder::state(dir, run_id, pid, start_time))
+            .unwrap_or_else(|| self.process_state(pid, start_time))
+    }
+
+    fn foreign(&self, run_id: &str, _pid: u32, _start_time: u64) -> bool {
+        self.tickets
+            .as_deref()
+            .is_some_and(|dir| holder::foreign(dir, run_id))
     }
 }
 

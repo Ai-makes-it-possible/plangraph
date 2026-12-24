@@ -66,6 +66,14 @@ item link to its page as "your answer". A saved choice is shown in the words the
 the answer, never by the present label; an answer without stored words is shown by its option ids.
 "If you do not answer: …" stands whole in the list.
 
+The page Questions lists what can be answered or done now: questions with options and tasks with a
+guide that wait for nothing, filtered as "All", "Questions" or "Tasks" and by project. Tasks without a
+guide stand in a closed group below. A task's text reads as a guide:
+numbered steps, a copy button at every command, how long it takes and how one sees that it worked,
+where the text says so (`src/model/guide.ts`). "History" (`#/questions/history`) lists what was
+answered, done or cancelled, and says where the plan does not hold the answer. Every project has one
+colour on every page, given by the age of its oldest item (`src/model/colours.ts`), always with its name.
+
 An answer the service cannot read is said to be saved and unreadable, never replaced by an older one; so
 is a saved order. Where the service leaves out whether an item changed, the page says it could not check
 and takes the care of a changed one. A failed read of the state does not push aside what a read under
@@ -99,9 +107,19 @@ While the service of a known owner does not answer, "Copy answer" takes it along
 `src/data/viewer.ts` alone knows who is logged in. Everything read, typed, sent or retried belongs
 to the number of one viewer, and a change of login or right to write, or a 401 or 403, ends it.
 
+## A project
+
+A project opens with its groups closed; a group opens to its phases and a phase to its items. Every
+group, phase and project has a bar and the counts "done", "in work", "waiting" (for another item or
+the owner) and "missing" (open and ready), which add up to its items that are not cancelled
+(`src/model/counts.ts`). The finished phases of a group are one box, "N finished phases", that opens;
+a finished group stands last and grey. What no group holds is one line, "Not sorted yet: N", that
+opens the list. The rules are in `../docs/specs/WEB-NEXT-GRAPH.md`.
+
 Addresses are in the hash, so no server rule is needed: `#/`, `#/now`, `#/pulls`, `#/questions`,
-`#/project/<name>?open=<groups>&phase=<phase>&item=<id>&view=graph` and `#sel=<item key>`. The
-groups stand in the order they were opened; an empty `phase=` is the box of the unsorted items.
+`#/project/<name>?open=<groups>&done=<groups>&phase=<phase>&item=<id>&view=graph` and `#sel=<item key>`.
+The groups stand in the order they were opened, `done` names those whose finished phases are shown, and
+`open=other` or an empty `phase=` is the list of what is not sorted yet.
 
 Links of the old page still work: `#sel=<item key>`, `?sel=<item key>` and its other `#` fields open
 the item, else the project they name, else the page of the old tab, and the address takes its new

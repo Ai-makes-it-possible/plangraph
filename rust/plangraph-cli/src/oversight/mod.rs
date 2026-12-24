@@ -10,6 +10,7 @@ mod probe;
 mod release;
 mod runner;
 mod schedule;
+mod send;
 
 #[cfg(test)]
 mod collect_tests;
@@ -26,8 +27,9 @@ use clock::{Clock, SystemClock};
 use config::{Config, BUILTIN};
 use finding::Finding;
 use inbox::Store;
+use pg_worker_core::hosts::HostRegistry;
 use probe::SystemProbe;
-use runner::{run_checks, runner_line, Runtime};
+use runner::{record_unrecorded, run_checks, runner_line, Runtime};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -87,12 +89,17 @@ fn command(
                 home: home.into(),
                 probe: Arc::new(SystemProbe { env: env.clone() }),
             };
-            let report = run_checks(clock, Arc::new(runtime), &store, forced, CHECK_TIMEOUT)?;
-            let push_deadline = Instant::now() + Duration::from_secs(8);
-            for (id, reason) in collect::notify_transitions(&report.urgent, |role, message| {
-                collect::push(home, role, message, push_deadline)
-            }) {
-                eprintln!("NOTIFY-FAILED {id} {reason}");
+            // Taken before the run waits for its lock: that wait counts against the unit too.
+            let end = Instant::now() + send::RUN_LIMIT;
+            let runtime = Arc::new(runtime);
+            let report = run_checks(clock, Arc::clone(&runtime), &store, forced, CHECK_TIMEOUT)?;
+            // The forced `host.load` is a diagnostic: it sends nothing, drains no spool and writes no
+            // receipt.
+            if forced != Some(checks::HOST_LOAD_ID) {
+                let spool = send::spool_dir(|name| env.get(name).map(String::as_str), home);
+                if let Some(failed) = send::delivery(&store, home, &spool, &report.urgent, end)? {
+                    record_unrecorded(&store, &runtime, clock.now(), &failed)?;
+                }
             }
             println!(
                 "OVERSIGHT checked={} blind={} dropped={}",
@@ -100,6 +107,9 @@ fn command(
             );
             if let Some(shadow) = report.shadow {
                 println!("FEEDER-SHADOW {shadow}");
+            }
+            if let Some(hosts) = report.diagnostic {
+                println!("HOST-LOAD {hosts}");
             }
             for row in store.read()?.list("overseer", clock.now()) {
                 if !row.is_open() || forced.is_some_and(|id| id != row.check) {
@@ -146,7 +156,17 @@ fn command(
                 &["--json", "--open", "--actionable", "--coverage"],
             )?;
             let target = role.get("--role").copied().unwrap_or("overseer");
-            let line = runner_line(&store, clock, host);
+            // Who answers: a caller on another host takes no reply that names a different one.
+            let named = env
+                .get("PLANGRAPH_HOST_NAME")
+                .filter(|name| config::valid_id(name))
+                .cloned()
+                .or_else(|| {
+                    let registry = HostRegistry::load(&config_dir.join("hosts.json")).ok()?;
+                    // The canonical id: `self` may be an alias that no runner line can carry.
+                    Some(registry.self_host().id.clone())
+                });
+            let line = runner_line(&store, clock, host, named.as_deref());
             let all_hosts = role.get("--hosts") == Some(&"all");
             let show_coverage = all_hosts && !role.contains_key("--json") && target == "overseer";
             let export_coverage = role.contains_key("--coverage");
@@ -270,7 +290,7 @@ fn command(
 /// Open overseer findings for the role-based resume digest.
 pub(crate) fn open_inbox(home: &Path, now: i64) -> Result<Vec<String>, String> {
     let store = Store::new(&home.join(".local/state/plangraph/oversight"));
-    let mut lines = vec![runner_line(&store, &SystemClock, "local")];
+    let mut lines = vec![runner_line(&store, &SystemClock, "local", None)];
     lines.extend(
         store
             .read()?

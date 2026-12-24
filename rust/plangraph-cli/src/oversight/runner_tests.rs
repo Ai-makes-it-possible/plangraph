@@ -42,7 +42,7 @@ fn check_error_becomes_blind_finding_and_exit_0() {
     assert_eq!(row.severity, Severity::Warn);
     assert_eq!(row.evidence["reason"], "signal unreadable");
     assert_eq!(
-        runner_line(&store, &clock, "fixture"),
+        runner_line(&store, &clock, "fixture", None),
         "RUNNER OK fixture 0s"
     );
 }
@@ -54,7 +54,7 @@ fn stale_heartbeat_prints_runner_stale_on_empty_inbox() {
     let clock = FakeClock(10_000);
     assert!(store.read().unwrap().list("overseer", 10_000).is_empty());
     assert_eq!(
-        runner_line(&store, &clock, "fixture"),
+        runner_line(&store, &clock, "fixture", None),
         "RUNNER STALE fixture unknown"
     );
 }
@@ -106,12 +106,12 @@ fn stale_finding_checks_prior_heartbeat_then_clears_after_recovery() {
 
     let clock = FakeClock(10_481);
     assert_eq!(
-        runner_line(&store, &clock, "fixture"),
+        runner_line(&store, &clock, "fixture", None),
         "RUNNER STALE fixture 181s"
     );
     assert_eq!(run(clock.0, Some("oversight.stale")).checked, 1);
     assert_eq!(
-        runner_line(&store, &clock, "fixture"),
+        runner_line(&store, &clock, "fixture", None),
         "RUNNER OK fixture 0s"
     );
     let stale = read(clock.0);
@@ -136,7 +136,7 @@ fn oversight_unit_faults_reach_routing_and_attended_session() {
         ),
     ] {
         probe.commands.insert(
-            format!("systemctl --user show plangraph-oversight-check.{suffix} --property=Result,ExecMainStatus,ActiveState,LastTriggerUSec,UnitFileState,LoadState"),
+            format!("systemctl --user show pg-oversight.{suffix} --property=Result,ExecMainStatus,ActiveState,LastTriggerUSec,UnitFileState,LoadState"),
             (0, properties.into()),
         );
     }
@@ -160,11 +160,11 @@ fn oversight_unit_faults_reach_routing_and_attended_session() {
     };
     let report = run(10_000);
     let mut deliveries = Vec::new();
-    let failures = super::collect::notify_transitions(&report.urgent, |role, line| {
+    let unrecorded = super::runner::deliver(&store, &report.urgent, |role, line| {
         deliveries.push((role.to_owned(), line.to_owned()));
         Ok(())
     });
-    assert!(failures.is_empty());
+    assert!(unrecorded.is_empty());
     for role in ["attended-impl", "routing"] {
         let inbox = store.read().unwrap();
         assert_eq!(inbox.list(role, 10_000).len(), 2);
@@ -174,12 +174,10 @@ fn oversight_unit_faults_reach_routing_and_attended_session() {
             .map(|(_, line)| line.as_str())
             .collect();
         assert_eq!(lines.len(), 2);
+        assert!(lines.iter().any(|line| line.contains("pg-oversight.timer")));
         assert!(lines
             .iter()
-            .any(|line| line.contains("plangraph-oversight-check.timer")));
-        assert!(lines
-            .iter()
-            .any(|line| line.contains("plangraph-oversight-check.service")));
+            .any(|line| line.contains("pg-oversight.service")));
     }
     assert!(run(10_360).urgent.is_empty());
 }
@@ -262,4 +260,67 @@ fn scheduled_oversight_checks_start_in_the_checkout() {
             .any(|line| line == "WorkingDirectory=-%h/code/plangraph"),
         "the timer defaults to the home directory without a checkout setting"
     );
+}
+
+/// A forced `host.load` diagnoses; the schedule's baseline and the findings stay untouched.
+#[test]
+fn a_forced_host_load_run_writes_no_state_and_no_finding() {
+    let state = tempfile::tempdir().unwrap();
+    let store = Store::new(state.path());
+    let runtime = Runtime {
+        env: Default::default(),
+        home: state.path().into(),
+        host: "fixture".into(),
+        roles: BTreeSet::from(["keeper".into()]),
+        config: Config::parse(BUILTIN).unwrap(),
+        probe: Arc::new(FakeProbe::default()),
+    };
+    let report = run_checks(
+        &FakeClock(10_000),
+        Arc::new(runtime),
+        &store,
+        Some("host.load"),
+        Duration::from_secs(5),
+    )
+    .unwrap();
+    assert_eq!(report.checked, 1);
+    assert!(!state.path().join("state/host.load.json").exists());
+    assert!(store.read().unwrap().list("overseer", 10_000).is_empty());
+}
+
+/// The run's log record holds every name the finding line has no room for.
+#[test]
+fn the_run_record_holds_every_unchecked_name() {
+    let state = tempfile::tempdir().unwrap();
+    let store = Store::new(state.path());
+    let mut probe = FakeProbe::default();
+    let refs: String = ["one", "two", "three"]
+        .iter()
+        .map(|lane| format!("refs/remotes/origin/lane/{lane} 0\n"))
+        .collect();
+    let repo = state.path().join("code/plangraph");
+    probe.commands.insert(
+        format!("git -C {} for-each-ref --format=%(refname) %(committerdate:unix) refs/remotes/origin/lane/", repo.display()),
+        (0, refs),
+    );
+    let runtime = Runtime {
+        env: Default::default(),
+        home: state.path().into(),
+        host: "fixture".into(),
+        roles: BTreeSet::from(["keeper".into()]),
+        config: Config::parse(BUILTIN).unwrap(),
+        probe: Arc::new(probe),
+    };
+    run_checks(
+        &FakeClock(200_000),
+        Arc::new(runtime),
+        &store,
+        Some("keeper.waiting"),
+        Duration::from_secs(5),
+    )
+    .unwrap();
+    let log = std::fs::read_to_string(state.path().join("runs.jsonl")).unwrap();
+    let record: serde_json::Value = serde_json::from_str(log.trim()).unwrap();
+    let lanes = &record["not_checked"]["keeper.waiting"]["lanes"];
+    assert_eq!(lanes.as_array().unwrap().len(), 3, "{record}");
 }

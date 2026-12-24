@@ -230,6 +230,7 @@ def _ships(w, monkeypatch, paths, hosts="alpha, beta"):
     w.store.verifiers["deploy"] = VERIFIERS["deploy"]
     w.conn.execute("UPDATE items SET description=? WHERE key='demo:A'",
                    (f"Why: x\nHow: y\nDeploy-Hosts: {hosts}\n" if hosts else "Why: x\nHow: y\n",))
+    w.clock.t = 1_800_000_000
 
 
 def _deploy(w, host, unit, is_active="active"):

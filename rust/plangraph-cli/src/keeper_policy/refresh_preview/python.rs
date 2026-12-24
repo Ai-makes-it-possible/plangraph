@@ -4,6 +4,7 @@ mod batch;
 #[cfg(test)]
 pub(super) mod budget_test;
 pub(super) mod claim;
+mod commit_alias;
 mod daemon;
 mod decision_reads;
 mod delivery;
@@ -13,6 +14,7 @@ pub(super) mod feeder_backoff;
 mod frozen_apply;
 #[cfg(test)]
 pub(super) mod frozen_apply_tests;
+mod keeper_rules;
 pub(super) mod named_close;
 mod part_reconcile;
 mod reconcile;
@@ -20,6 +22,8 @@ mod reconcile;
 pub(super) mod reconcile_tests;
 mod release;
 pub(super) mod request_rss;
+pub(super) mod review_return;
+pub(super) mod snapshot_cache;
 mod spec_prerequisites;
 mod startup;
 mod trace;
@@ -91,6 +95,9 @@ macro_rules! python_api {
 
 python_api! {
     initialize: "Py_InitializeEx" => unsafe extern "C" fn(c_int),
+    capsule: "PyCapsule_New" => unsafe extern "C" fn(Raw, *const c_char, unsafe extern "C" fn(Raw)) -> Raw,
+    capsule_pointer: "PyCapsule_GetPointer" => unsafe extern "C" fn(Raw, *const c_char) -> Raw,
+    bytes: "PyBytes_FromStringAndSize" => unsafe extern "C" fn(*const c_char, isize) -> Raw,
     preconfig: "PyPreConfig_InitPythonConfig" => unsafe extern "C" fn(*mut pyo3::ffi::PyPreConfig),
     preinitialize: "Py_PreInitialize" => unsafe extern "C" fn(*const pyo3::ffi::PyPreConfig) -> pyo3::ffi::PyStatus,
     status_exception: "PyStatus_Exception" => unsafe extern "C" fn(pyo3::ffi::PyStatus) -> c_int,
@@ -158,19 +165,6 @@ impl Python {
 
     pub(super) fn dict(&self) -> Result<Object<'_>> {
         self.object(unsafe { (self.0.dict)() }, "dictionary")
-    }
-
-    pub(super) fn arguments(&self, args: &[&Object<'_>]) -> Result<Object<'_>> {
-        let positional =
-            self.object(unsafe { (self.0.tuple)(args.len() as isize) }, "arguments")?;
-        for (index, arg) in args.iter().enumerate() {
-            // PyTuple_SetItem consumes one reference.
-            unsafe { (self.0.incref)(arg.value) };
-            if unsafe { (self.0.tuple_set)(positional.value, index as isize, arg.value) } != 0 {
-                return Err(self.error("set argument"));
-            }
-        }
-        Ok(positional)
     }
 
     pub(super) fn snapshot(&self, values: &[&Object<'_>]) -> Result<Object<'_>> {
@@ -306,22 +300,6 @@ impl<'py> Object<'py> {
         Ok(())
     }
 
-    /// Call an existing function with positional and keyword arguments.
-    pub(super) fn call(&self, args: &[&Self], kwargs: &[(&str, &Self)]) -> Result<Self> {
-        let py = self.python;
-        let positional = py.arguments(args)?;
-        let keywords = py.object(unsafe { (py.0.dict)() }, "keywords")?;
-        for (key, arg) in kwargs {
-            if unsafe { (py.0.dict_set)(keywords.value, cstr(key)?.as_ptr(), arg.value) } != 0 {
-                return Err(py.error("set keyword"));
-            }
-        }
-        py.object(
-            unsafe { (py.0.call)(self.value, positional.value, keywords.value) },
-            "call existing Keeper function",
-        )
-    }
-
     /// Call an existing method by name.
     pub(super) fn method(&self, name: &str, args: &[&Self]) -> Result<Self> {
         self.attr(name)?
@@ -371,4 +349,11 @@ impl Drop for Object<'_> {
 /// Encode an OS path or API identifier as a C string.
 fn cstr(text: impl AsRef<[u8]>) -> Result<CString> {
     CString::new(text.as_ref()).map_err(|_| "unexpected NUL in Keeper Python input".into())
+}
+
+/// Bind an already initialized interpreter through the regular loader and installer.
+pub(super) fn bind_embedded_snapshot_cache() -> Result<()> {
+    let py = Python(Api::load(libc::RTLD_DEFAULT)?, PhantomData);
+    py.bind_deployment()?;
+    py.bind_snapshot_cache()
 }

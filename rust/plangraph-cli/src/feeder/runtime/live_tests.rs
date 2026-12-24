@@ -191,6 +191,9 @@ mod proc_fixture {
                     )
                 },
                 landing_backlog: backlog::sample,
+                open_pulls: backlog::open_pulls,
+                setting: None,
+                policy_by_hand: false,
             };
             let ready = json!({"items":[{"key":"plangraph:X","title":"x","priority":5,
                 "created_at":"2026-01-01T00:00:00Z","state":"open","files":[]}]});
@@ -424,7 +427,7 @@ esac"
             fn call(&self, verb: &str, body: Option<Value>) -> Result<Value, String> {
                 assert!(body.is_none(), "readback writes nothing: {verb}");
                 match verb {
-                    "attempts?fmt=json&since=1d" => Ok(json!([])),
+                    "attempts?fmt=json&since=7d" => Ok(json!([])),
                     "feeder_backoff?fmt=json&project=plangraph" => {
                         Ok(json!({"limits":{},"items":{}}))
                     }
@@ -466,7 +469,7 @@ esac"
                 if verb == "snapshot?fmt=json" {
                     return Err(DEADLINE.into());
                 }
-                if verb == "attempts?fmt=json&since=1d" {
+                if verb == "attempts?fmt=json&since=7d" {
                     return Ok(json!([]));
                 }
                 // The start budget is the last read before admission.
@@ -811,5 +814,17 @@ esac"
         let row = live.decide();
         assert_eq!(row["reason"], "unknown_host:mystery");
         assert!(row.get("capacity").is_none());
+    }
+    /// The tick keeps the name the computer came in with long enough to find its own entry.
+    #[test]
+    fn a_tick_takes_the_cap_listed_under_the_name_the_computer_came_in_with() {
+        let policy = "[host_aliases]\nfixture-alias = \"fixture-host\"\n\
+                      [max_writers]\nfixture-host = 1\nfixture-alias = 2\n";
+        let live = Live::new("fixture-alias", policy);
+        fs::write(live.proc("loadavg"), "0.1 0.1 0.1 1/2 3\n").unwrap();
+        let row = live.decide();
+        assert_eq!(row["host"], "fixture-host", "{row}");
+        assert_eq!(row["capacity"]["writer_limit"], 2, "{row}");
+        assert_eq!(row["slots"], 1, "{row}");
     }
 }

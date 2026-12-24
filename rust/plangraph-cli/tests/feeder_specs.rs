@@ -50,6 +50,7 @@ fn only_an_item_with_a_spec_write_set_is_claimed_and_its_card_carries_files_and_
         json!({"project":"plangraph","cards":{"WITH-SPEC":{"write_set":write_set}}}).to_string(),
     )
     .unwrap();
+    std::fs::write(specs.join("WITH-SPEC.md"), "# WITH-SPEC\n").unwrap();
     std::fs::write(
         specs.join("EMPTY-SPEC.card.yaml"),
         json!({"project":"plangraph","cards":{"EMPTY-SPEC":{"write_set":[]}}}).to_string(),
@@ -134,6 +135,7 @@ fn feeder_specs_canonicalizes_aliases_and_rejects_parent_components() {
         r#"{"cards":{"ALIAS.1":{"write_set":["src//./shared.rs"]}}}"#,
     )
     .unwrap();
+    std::fs::write(specs.join("ALIAS.1.md"), "# ALIAS.1\n").unwrap();
     std::fs::write(
         specs.join("PARENT.card.yaml"),
         r#"{"cards":{"PARENT":{"write_set":["src/sub/../shared.rs"]}}}"#,

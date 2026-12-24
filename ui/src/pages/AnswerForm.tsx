@@ -5,7 +5,8 @@ import { chosenWords, type Answer } from "@/data/owner"
 import { changeOf, type Answers, type AnswerStatus } from "@/data/useAnswers"
 import type { Owner } from "@/data/useOwner"
 import { changeNote, savedUnder, UNREADABLE } from "@/lib/format"
-import { isClosed, waitsForOwner } from "@/model/counts"
+import { copyText } from "@/lib/clipboard"
+import { hasOptions, isClosed, waitsForOwner } from "@/model/counts"
 import { answerable, marks, unanswered, type Question } from "@/model/questions"
 
 /** The most that the service takes. */
@@ -30,7 +31,7 @@ export function AnswerForm({ question, owner, answers }: { question: Question; o
   // An answer to the question as it is now leaves nothing to happen without one.
   const otherwise = question.later || unreadable || answer?.itemChanged === false ? null : unanswered(question, answer ? null : owner.readAt)
   // Only what is asked offers options; words are taken for all that is the owner's.
-  const offered = waitsForOwner(item) ? item.choices!.options : []
+  const offered = waitsForOwner(item) && hasOptions(item) ? item.choices!.options : []
   const { multiple } = question
   const saved = answer?.itemChanged === false ? answer : EMPTY
   // A choice counts only while the option reads as it did when it was chosen.
@@ -220,11 +221,7 @@ export function AnswerForm({ question, owner, answers }: { question: Question; o
 function CopyAnswer({ blank, text }: { blank: boolean; text: string }) {
   const [copied, setCopied] = useState<{ text: string; done: boolean } | null>(null)
   const current = copied?.text === text ? copied : null
-  const copy = async () => {
-    // A page without a secure connection has no clipboard.
-    const done = await (navigator.clipboard?.writeText(text).then(() => true, () => false) ?? false)
-    setCopied({ text, done })
-  }
+  const copy = async () => setCopied({ text, done: await copyText(text) })
   return (
     <div className="flex flex-col gap-2">
       <p data-testid="answer-reason" className="text-sm text-muted-foreground">

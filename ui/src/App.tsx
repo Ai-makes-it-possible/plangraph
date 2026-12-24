@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, type RefObject } from "react"
+import { useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react"
 import { noGroups, phaseKey, projectName, resolvePhase, type GroupsFile } from "@/data/groups"
 import type { Failure, Loaded } from "@/data/load"
 import type { Item, PlanFile } from "@/data/plan"
@@ -10,16 +10,19 @@ import { useAnswers, type Answers } from "@/data/useAnswers"
 import { useOwner, type Owner } from "@/data/useOwner"
 import { navigate, parseHash, projectRoute, redirect, useHash, type Route } from "@/lib/route"
 import { useNow } from "@/lib/useNow"
+import { projectColours } from "@/model/colours"
 import { indexItems } from "@/model/details"
 import { jumpTo } from "@/model/jump"
 import { projectOrder } from "@/model/order"
 import { describeQuestion, questionsOf, sections, type Question } from "@/model/questions"
-import { OTHER, OTHER_NAME, phaseLabel, phaseTitle, placeOf, plainTitle } from "@/model/tree"
+import { ofProject, OTHER, OTHER_NAME, phaseLabel, phaseTitle, placeOf, plainTitle } from "@/model/tree"
 import { NowPage } from "@/pages/NowPage"
+import { ALL_PAST, HistoryPage, type PastView } from "@/pages/HistoryPage"
 import { ProjectList } from "@/pages/ProjectList"
+import { Colours } from "@/pages/ProjectMark"
 import { ProjectPage } from "@/pages/ProjectPage"
 import { PullsPage } from "@/pages/PullsPage"
-import { QuestionsPage } from "@/pages/QuestionsPage"
+import { QuestionsPage, type QuestionsView } from "@/pages/QuestionsPage"
 import { QuestionView } from "@/pages/QuestionView"
 import { Note } from "@/shell/Note"
 import { Search } from "@/shell/Search"
@@ -30,23 +33,28 @@ function pathOf(route: Route, groups: GroupsFile, items: Item[]): Crumb[] {
   if (route.page === "now") return [{ label: "Now" }]
   if (route.page === "pulls") return [{ label: "Pull requests" }]
   if (route.page === "questions") {
+    if (route.key === null && route.history) return [{ label: "Questions", route: { page: "questions", key: null } }, { label: "History" }]
     if (route.key === null) return [{ label: "Questions" }]
     return [{ label: "Questions", route: { page: "questions", key: null } }, { label: route.key.slice(route.key.indexOf(":") + 1) }]
   }
   const path: Crumb[] = [{ label: "Projects", route: { page: "projects" } }]
   if (route.page === "project") {
     const { project, phase, item } = route
-    path.push({ label: projectName(groups, project), route: projectRoute(project) })
-    const group = phase !== null ? (groups.phases.get(phaseKey(project, phase)) ?? OTHER) : route.open.length === 1 ? route.open[0]! : null
-    if (group !== null) {
-      const label = group === OTHER ? OTHER_NAME : (groups.groups.find((g) => g.id === group)?.name ?? OTHER_NAME)
+    path.push({ label: projectName(groups, project), project, route: projectRoute(project) })
+    const stands = phase !== null ? (groups.phases.get(phaseKey(project, phase)) ?? OTHER) : route.open.length === 1 ? route.open[0]! : null
+    const group = stands === null ? null : (ofProject(projectRoute(project, { open: [stands] }), items, groups).open[0] ?? null)
+    // What no group holds is one list: it has no phase of its own to name.
+    if (group === OTHER) {
+      path.push({ label: OTHER_NAME, route: projectRoute(project, { open: [OTHER] }) })
+    } else if (group !== null) {
+      const label = groups.groups.find((g) => g.id === group)?.name ?? OTHER_NAME
       path.push({ label, route: projectRoute(project, { open: [group] }) })
     }
-    if (phase !== null) {
+    if (phase !== null && stands !== OTHER) {
       const { title, full } = phaseTitle(groups, project, phase, items.find((i) => i.project === project && i.id === phase)?.title)
       const label = phaseLabel(phase)
       const names = title ? { label: title, key: label, tooltip: full ?? title } : { label }
-      path.push({ ...names, route: projectRoute(project, { open: [group!], phase }) })
+      path.push({ ...names, route: projectRoute(project, { open: group === null ? [] : [group], phase }) })
     }
     if (item !== null) path.push({ label: item })
   }
@@ -87,7 +95,8 @@ export function App() {
     // An old phase name of an address opens the box that holds it now.
     const named = asked.phase === null ? asked : { ...asked, phase: resolvePhase(groups, asked.project, asked.phase) }
     const route = follow(named, plan?.items ?? NO_ITEMS, groups)
-    return { route, moved: route !== named }
+    const shown = plan && route.page === "project" ? ofProject(route, plan.items, groups) : route
+    return { route: shown, moved: route !== named }
   }, [hash, data.groups, groups, plan])
   // The address is corrected without a new history entry.
   useEffect(() => {
@@ -96,6 +105,9 @@ export function App() {
   // Hidden projects are not searched.
   const searched = useMemo(() => plan?.items.filter((i) => !groups.projects.get(i.project)?.hidden) ?? NO_ITEMS, [plan, groups])
   const now = useNow(60_000, plan)
+  const colours = useMemo(() => projectColours(plan?.items ?? NO_ITEMS), [plan])
+  const view = useState<QuestionsView>({ project: null, show: "all" })
+  const pastView = useState<PastView>(ALL_PAST)
   const order = owner.state?.order ?? null
   const saved = useMemo(() => (owner.state ? savedKeys(owner.state) : undefined), [owner.state])
   const questions = useMemo(
@@ -119,6 +131,7 @@ export function App() {
     if (item) redirect(jumpTo(item, groups, { page: "projects" }))
   }, [oldKey, plan, data.groups])
   return (
+    <Colours value={colours}>
     <Shell
       route={route}
       waiting={waiting}
@@ -136,15 +149,18 @@ export function App() {
       }
     >
       <div className="flex h-full flex-col">
-        <Page {...{ route, data, plan, groups, owner, answers, questions, now, cameFrom }} />
+        <Page {...{ route, address: hash, data, plan, groups, owner, answers, questions, now, cameFrom, view, pastView }} />
       </div>
     </Shell>
+    </Colours>
   )
 }
 
 /** Every page shows what it can without the files it does not need. */
 interface PageProps {
   route: Route
+  /** The address `route` was read from. */
+  address: string
   data: Data
   plan: PlanFile | null
   groups: GroupsFile
@@ -153,9 +169,12 @@ interface PageProps {
   questions: Question[] | null
   now: number
   cameFrom: RefObject<string | null>
+  /** What the list of questions is narrowed to; it lasts while one of them is open. */
+  view: [QuestionsView, Dispatch<SetStateAction<QuestionsView>>]
+  pastView: [PastView, Dispatch<SetStateAction<PastView>>]
 }
 
-function Page({ route, data, plan, groups, owner, answers, questions, now, cameFrom }: PageProps) {
+function Page({ route, address, data, plan, groups, owner, answers, questions, now, cameFrom, view, pastView }: PageProps) {
   const planNote = !data.plan ? "Loading the plan…" : data.plan.ok ? null : unavailable(data.plan, "the plan", "plan.json")
   const unread = plan && plan.unreadable > 0 && <Note>{plan.unreadable} entries of plan.json could not be read and are not shown.</Note>
   // The pages of agents and pull requests stand without the plan; only the links to items need it.
@@ -183,10 +202,12 @@ function Page({ route, data, plan, groups, owner, answers, questions, now, cameF
       {unread}
       <div className="min-h-0 flex-1 overflow-auto">
         {route.page === "project" ? (
-          <ProjectPage key={route.project} items={plan.items} groups={groups} route={route} answers={owner.state ? savedKeys(owner.state) : undefined} />
+          <ProjectPage key={route.project} address={address} items={plan.items} groups={groups} route={route} answers={owner.state ? savedKeys(owner.state) : undefined} />
         ) : route.page === "questions" ? (
-          route.key === null ? (
-            <QuestionsPage questions={questions!} groups={groups} owner={owner} now={now} cameFrom={cameFrom} />
+          route.key === null && route.history ? (
+            <HistoryPage items={plan.items} groups={groups} owner={owner} now={now} view={pastView} cameFrom={cameFrom} />
+          ) : route.key === null ? (
+            <QuestionsPage questions={questions!} groups={groups} owner={owner} now={now} cameFrom={cameFrom} view={view} />
           ) : (
             <OneQuestion itemKey={route.key} questions={questions!} {...{ plan, groups, owner, answers, now }} />
           )

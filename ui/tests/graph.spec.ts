@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test"
 import { harbourGroups, harbourItems, item, plan } from "./support/fixtures.ts"
-import { painted } from "./support/painted.ts"
+import { moving, painted, still } from "./support/painted.ts"
 import { expect, noSidewaysOverflow, test, touchTargets, type App } from "./support/test.ts"
 
 const PROJECT = "#/project/harbour"
@@ -17,9 +17,12 @@ async function graph(app: App, page: Page, hash = PROJECT) {
   await painted(page)
 }
 
-/** No two boxes overlap, except a phase inside its area; the opened level lies inside the view. */
-async function wellPlaced(page: Page, opened?: string) {
-  await page.waitForTimeout(300)
+/**
+ * At rest after its step (see `still`): no two boxes overlap, except a phase inside its area, and
+ * the opened level lies inside the view.
+ */
+async function wellPlaced(page: Page, reached: () => Promise<unknown>, opened?: string) {
+  await still(page, reached)
   const problems = await page.evaluate((opened) => {
     const view = document.querySelector('[data-testid="graph"]')!.getBoundingClientRect()
     const boxes = [...document.querySelectorAll<HTMLElement>('[data-testid="graph"] .react-flow__node')].map((n) => ({
@@ -58,21 +61,22 @@ const links = (page: Page, tone?: string) =>
 
 test("UI-FLOW-L1: the first view shows only the groups, one arrow per direction", async ({ app, page }) => {
   await graph(app, page)
-  await expect(page.getByTestId("group-node")).toHaveCount(4)
+  await expect(page.getByTestId("group-node")).toHaveCount(3)
   await expect(page.getByTestId("phase-node")).toHaveCount(0)
   const data = page.locator('[data-testid="group-node"][data-group="data"]')
   await expect(data).toContainText("Data")
-  await expect(data).toContainText("3open")
+  await expect(data).toContainText("3missing")
   await expect(data.getByRole("progressbar")).toBeVisible()
   await expect(page.locator('[data-testid="group-node"][data-group="interface"]').getByTestId("needs")).toContainText("1")
-  // A group without open or running items is drawn quieter, not hidden.
-  await expect(page.locator('[data-testid="group-node"][data-group="other"]')).toHaveAttribute("data-quiet", "true")
+  // What no group holds is a line, not a group.
+  await expect(page.getByTestId("unsorted")).toHaveText("Not sorted yet: 1")
   // At rest no arrow between groups; the switch shows one per direction.
   expect(await links(page)).toEqual([])
   await page.getByRole("switch", { name: "Show all links" }).click()
   await expect.poll(() => links(page)).toEqual(["g:data>g:interface", "g:data>g:safety"])
   await expect(page.locator('[data-testid="link"][data-source="g:data"][data-target="g:interface"]')).toHaveAttribute("data-count", "2")
-  await wellPlaced(page)
+  // The switch moves nothing: the move to wait out is that of the first picture.
+  await wellPlaced(page, () => painted(page))
 })
 
 test("UI-FLOW-L2: a group opens in place and closes by its name, Close all and Escape", async ({ app, page }) => {
@@ -81,23 +85,22 @@ test("UI-FLOW-L2: a group opens in place and closes by its name, Close all and E
   await expect(page.getByTestId("phase-node")).toHaveCount(3)
   await expect(page).toHaveURL(/open=data$/)
   await expect(page.getByTestId("path")).toContainText("Data")
-  await expect(page.getByTestId("group-node")).toHaveCount(3)
-  await painted(page)
-  await wellPlaced(page, "data")
+  await expect(page.getByTestId("group-node")).toHaveCount(2)
+  await wellPlaced(page, () => painted(page), "data")
   await page.getByRole("button", { name: "Close group Data" }).click()
   await expect(page.getByTestId("phase-node")).toHaveCount(0)
 
   await page.locator('[data-testid="group-node"][data-group="data"]').click()
   await page.locator('[data-testid="group-node"][data-group="interface"]').click()
-  await expect(page.getByTestId("phase-node")).toHaveCount(6)
-  await painted(page)
-  await wellPlaced(page, "interface")
+  await expect(page.getByTestId("phase-node")).toHaveCount(5)
+  await wellPlaced(page, () => painted(page), "interface")
   await page.getByRole("button", { name: "Close all" }).click()
-  await expect(page.getByTestId("group-node")).toHaveCount(4)
+  await expect(page.getByTestId("group-node")).toHaveCount(3)
   // Closing does not move the view; the reader asks for all of it.
   await painted(page)
+  const fitted = await moving(page)
   await page.getByRole("button", { name: "Fit the graph" }).click()
-  await wellPlaced(page)
+  await wellPlaced(page, fitted)
 
   await page.locator('[data-testid="group-node"][data-group="data"]').click()
   await expect(page.getByTestId("phase-node")).toHaveCount(3)
@@ -167,11 +170,11 @@ test("UI-FLOW-NAV: keyboard reaches every box; Enter opens and Escape closes", a
   await graph(app, page)
   await page.locator('[data-box="g:data"]').focus()
   const reached = new Set(["g:data"])
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 2; i++) {
     await page.keyboard.press("Tab")
     reached.add((await page.evaluate(() => document.activeElement?.getAttribute("data-box"))) ?? "")
   }
-  expect([...reached].sort()).toEqual(["g:data", "g:interface", "g:other", "g:safety"])
+  expect([...reached].sort()).toEqual(["g:data", "g:interface", "g:safety"])
   await page.locator('[data-box="g:data"]').focus()
   await page.keyboard.press("Enter")
   await expect(page.getByTestId("phase-node")).toHaveCount(3)
@@ -226,7 +229,7 @@ test("UI-FLOW-NAV: search finds by id and title and jumps to the item", async ({
 test("UI-FLOW-TESTS: the phone shows the groups as a readable list first", async ({ app, page }) => {
   test.skip(!phone(page), "phone only")
   await app.open(PROJECT)
-  await expect(page.getByTestId("group-row")).toHaveCount(4)
+  await expect(page.getByTestId("group-row")).toHaveCount(3)
   await expect(page.getByTestId("graph")).toHaveCount(0)
   await page.locator('[data-testid="group-row"][data-group="data"]').click()
   await expect(page.getByTestId("phase-row")).toHaveCount(3)

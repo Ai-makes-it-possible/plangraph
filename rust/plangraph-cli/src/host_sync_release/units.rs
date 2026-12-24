@@ -8,10 +8,11 @@ use crate::deploy_manifest::stamp::{UnitRecord, UnitRecords};
 use crate::deploy_manifest::systemd::{enabled, held_inactive};
 use crate::land::deploy_host::{RealSys, Sys};
 use serde::{Deserialize, Serialize};
-use std::{
-    fs, io,
-    path::{Path, PathBuf},
-};
+use std::{fs, io, path::Path};
+
+#[path = "units/removal.rs"]
+mod removal;
+use removal::{missing_failed, remove_retired};
 
 #[derive(Default)]
 pub(super) struct Changes<'a> {
@@ -67,6 +68,11 @@ pub(super) fn install(
     }
     if reload {
         systemctl(sys, &["daemon-reload"])?;
+    }
+    if cfg!(target_os = "linux") && (reload || !records.is_empty()) {
+        for unit in missing_failed(sys)? {
+            systemctl(sys, &["reset-failed", &unit])?;
+        }
     }
 
     for (unit, disarm) in disarm {
@@ -163,6 +169,13 @@ pub(super) fn verify(
     }
     if activate.iter().any(|target| target.resume.is_some()) {
         return Err(io::Error::other("released timer hold needs reconciliation"));
+    }
+    if cfg!(target_os = "linux") && !records.is_empty() {
+        if let Some(unit) = missing_failed(&RealSys)?.first() {
+            return Err(io::Error::other(format!(
+                "{unit} has no unit file and is still failed"
+            )));
+        }
     }
     for name in disarm.keys() {
         let (_, state) = query(&RealSys, &["is-enabled", name])?;
@@ -342,32 +355,4 @@ pub(super) fn query(sys: &dyn Sys, args: &[&str]) -> io::Result<(bool, String)> 
     let mut argv = vec!["systemctl", "--user"];
     argv.extend(args);
     sys.run(&argv).map_err(io::Error::other)
-}
-
-/// Disarm and remove retired user definitions. Retirement survives a release rollback.
-fn remove_retired(sys: &dyn Sys, paths: &[PathBuf]) -> io::Result<()> {
-    for path in paths {
-        let name = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .ok_or_else(|| io::Error::other("invalid retired unit path"))?;
-        if name.ends_with(".timer") {
-            systemctl(sys, &["disable", "--now", name])?;
-        } else if query(sys, &["is-active", name])?.0 {
-            systemctl(sys, &["stop", name])?;
-        }
-    }
-    for path in paths {
-        match fs::remove_file(path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(io::Error::other(format!(
-                    "remove retired unit {}: {error}",
-                    path.display()
-                )))
-            }
-        }
-    }
-    Ok(())
 }

@@ -1,0 +1,1 @@
+New oversight check `install.current` warns when an installed program differs from this host's release receipt, also at a second install path, or the release was built from other source or deploy inputs than the remote's main.

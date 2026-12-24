@@ -114,11 +114,13 @@ impl Actions {
             return Err("worktree step requested another batch claim".into());
         }
         self.renew()?;
-        disk_free(&mut self.host)?.require(native_writer::DISK_FLOOR_GB)?;
+        let sample = disk_free(&mut self.host)?;
+        self.require_disk(sample)?;
         let _guard = crate::writer_control::mutation_guard(&self.host.record_path)?;
         self.host.prepare_at(Some(base))?;
         // Worktree creation can consume disk after admission, exactly as in the native driver.
-        disk_free(&mut self.host)?.require(native_writer::DISK_FLOOR_GB)?;
+        let sample = disk_free(&mut self.host)?;
+        self.require_disk(sample)?;
         self.record["base_admitted"] = json!(true);
         self.record["admitted_base_sha"] = json!(base);
         self.host.save(&self.record)?;
@@ -130,6 +132,21 @@ impl Actions {
                 .ok_or("worktree path is not UTF-8")?
                 .into(),
         })
+    }
+
+    /// Apply the start floor; a refusal stays in the record that the step's end saves.
+    fn require_disk(&mut self, sample: DiskSample) -> Result<(), String> {
+        let admitted = sample.require(native_writer::DISK_FLOOR_GB);
+        let refused = |reason: &str| reason.starts_with("disk_low:");
+        if let Err(reason) = &admitted {
+            self.record["reason"] = json!(reason);
+        } else if self.record["reason"].as_str().is_some_and(refused) {
+            // An admitted retry leaves no refusal of an earlier try behind.
+            if let Some(record) = self.record.as_object_mut() {
+                record.remove("reason");
+            }
+        }
+        admitted
     }
 
     fn renew(&self) -> Result<(), String> {
@@ -313,7 +330,13 @@ impl StepActions for Actions {
         {
             return Err("native review basis differs from the active batch".into());
         }
-        self.host.fast_checks(head)?;
+        let checked = self.host.fast_checks(head);
+        // A check program that ran and failed has ended too: the writer is no longer unbuilt.
+        if self.host.check_ended(head) {
+            self.record["first_check_ended"] = json!(true);
+            self.host.save(&self.record)?;
+        }
+        checked?;
         let stamp = self.stamp(head, None)?;
         self.record["review_base"] = json!(basis);
         self.record["final_head"] = json!(head);
@@ -434,7 +457,11 @@ impl StepActions for Actions {
 mod publication_tests;
 
 #[cfg(test)]
-mod tests {
+#[path = "native_batch_steps_marker_tests.rs"]
+mod marker_tests;
+
+#[cfg(test)]
+pub(in crate::native_writer_host) mod tests {
     use super::*;
     use crate::native_writer_host::{test_seam, Host};
     use pg_spawnd::batch_steps_cli::Args;
@@ -469,7 +496,7 @@ mod tests {
         String::from_utf8(output.stdout).unwrap().trim().to_owned()
     }
 
-    pub(super) fn node(name: &str) -> Vec<String> {
+    pub(in crate::native_writer_host) fn node(name: &str) -> Vec<String> {
         vec![
             std::env::current_exe()
                 .unwrap()
@@ -481,7 +508,12 @@ mod tests {
         ]
     }
 
-    pub(super) fn services(root: &Path, run: &Path, tools: &Path, base: &str) -> Services {
+    pub(in crate::native_writer_host) fn services(
+        root: &Path,
+        run: &Path,
+        tools: &Path,
+        base: &str,
+    ) -> Services {
         Services {
             repo: "demo/repo".into(),
             batch: "fixture".into(),
@@ -496,7 +528,13 @@ mod tests {
         }
     }
 
-    pub(super) fn args(run: &Path, repo: &Path, brief: &Path, provider: &Path, base: &str) -> Args {
+    pub(in crate::native_writer_host) fn args(
+        run: &Path,
+        repo: &Path,
+        brief: &Path,
+        provider: &Path,
+        base: &str,
+    ) -> Args {
         Args {
             repo: repo.into(),
             batch_key: "fixture".into(),
@@ -514,7 +552,12 @@ mod tests {
         json!({"prompt":"fixture prompt\n","card":{}})
     }
 
-    pub(super) fn host(root: &Path, run: &Path, repo: &Path, tools: &Path) -> Host {
+    pub(in crate::native_writer_host) fn host(
+        root: &Path,
+        run: &Path,
+        repo: &Path,
+        tools: &Path,
+    ) -> Host {
         let record = json!({
             "run_id":"run-fixture","run_kind":"native-codex","host":"fixture","status":"running",
             "repo":repo,"cwd":repo,"review_dir":run.join("reviews"),
@@ -647,7 +690,8 @@ mod tests {
         );
     }
 
-    pub(super) fn fixture() -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+    pub(in crate::native_writer_host) fn fixture(
+    ) -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
         let root = tempfile::tempdir().unwrap();
         let run = root.path().join("runs/run-fixture");
         fs::create_dir_all(&run).unwrap();
@@ -732,6 +776,12 @@ mod tests {
                 )
             );
             assert_eq!(worktree.exists(), created);
+            actions.finish(4).unwrap();
+            let saved: Value =
+                serde_json::from_slice(&fs::read(run.join("record.json")).unwrap()).unwrap();
+            assert_eq!(saved["reason"], error);
+            actions.require_disk(DiskSample::fixture(64)).unwrap();
+            assert!(actions.record.get("reason").is_none());
         }
     }
 

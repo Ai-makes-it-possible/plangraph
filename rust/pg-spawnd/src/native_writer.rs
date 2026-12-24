@@ -1,7 +1,7 @@
 //! Native CLI writer lifecycle, independent of placement and transport.
 use crate::writer_control::STOPPED;
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 #[path = "native_writer_blocked.rs"]
 pub(crate) mod blocked;
 #[path = "native_writer_flow.rs"]
@@ -30,6 +30,10 @@ pub(super) use timing::{begin_fix_round, complete_fix_round, verify_round_head};
 /// Drive the whole batch through review, affected checks and publication in one session.
 pub(crate) trait Driver {
     fn prepare(&mut self) -> Result<String, String>;
+    /// Provision writer hooks once the base admission is saved.
+    fn prepare_hooks(&mut self) -> Result<(), String> {
+        Ok(())
+    }
     fn refresh_base(&mut self) -> Result<String, String>;
     fn prepare_review(&mut self, _head: &str) -> Result<Option<ReviewBase>, String> {
         Ok(None)
@@ -86,6 +90,11 @@ pub(crate) trait Driver {
     }
     /// Whether the fast-checks stamp for exactly `head` exists.
     fn stamped(&mut self, head: &str) -> bool;
+    /// Whether a check program was launched over `head` and ended; a driver that runs its
+    /// checks itself has launched them.
+    fn check_ended(&mut self, _head: &str) -> bool {
+        true
+    }
     /// Start one review run on `head` and return its structured verdict, read from the
     /// review run record: `verdict` (ACCEPT, REQUEST_CHANGES or no_verdict), `head`,
     /// `run_id`, `text`. `previous` is the last REQUEST_CHANGES review, for a delta review.
@@ -180,6 +189,11 @@ pub(crate) fn infra_cause(failure: &str) -> Option<&'static str> {
         return None;
     }
     INFRA_MARKERS.iter().copied().find(|m| failure.contains(m))
+}
+/// Whether a failed check still ran over the change: no stop, busy pool or refusal of the build
+/// infrastructure.
+pub(crate) fn check_ran(failure: &str) -> bool {
+    failure != STOPPED && !failure.starts_with(FAST_CHECKS_BUSY) && infra_cause(failure).is_none()
 }
 /// Fast checks on `head`, rerun on the same head with backoff while they fail only on an
 /// infrastructure refusal; no writer turn runs in between.
@@ -330,6 +344,7 @@ pub(crate) fn run_recheck(driver: &mut impl Driver, mut record: Value) -> Value 
             Err((7, "review fix turn has not completed".into())),
         );
     }
+    pg_worker_core::writer_start::keep_built(&mut record);
     let fields = record.as_object_mut().unwrap();
     for name in [
         "review",
@@ -452,9 +467,10 @@ impl DiskSample {
     pub(crate) fn require(&self, floor_gib: u64) -> Result<(), String> {
         if self.bytes < floor_gib << 30 {
             return Err(format!(
-                "disk_low: need {floor_gib} GiB free at {}; available_bytes={}",
+                "disk_low: need {floor_gib} GiB free at {}; available_bytes={}{}",
                 self.path.display(),
-                self.bytes
+                self.bytes,
+                device_of(&self.path)
             ));
         }
         Ok(())
@@ -469,13 +485,26 @@ impl DiskSample {
     }
 }
 
+/// The filesystem of the measured path, so that a later reading of another one is told apart.
+fn device_of(path: &Path) -> String {
+    #[cfg(unix)]
+    // Like the oversight probe, do not follow a link.
+    if let Ok(meta) = std::fs::symlink_metadata(path) {
+        use std::os::unix::fs::MetadataExt;
+        return format!("; device={}", meta.dev());
+    }
+    let _ = path;
+    String::new()
+}
+
 /// Apply the start floor to the writer's limiting filesystem.
-fn admit_disk(driver: &mut impl Driver) -> Result<(), (i32, String)> {
+pub(super) fn admit_disk(driver: &mut impl Driver) -> Result<(), (i32, String)> {
     driver
         .disk_free()
         .and_then(|sample| sample.require(DISK_FLOOR_GB))
         .map_err(|e| (8, e))
 }
+/// Admit the pinned base before provisioning the checkout for the first writer turn.
 fn lifecycle(
     driver: &mut impl Driver,
     record: &mut Value,
@@ -499,6 +528,8 @@ fn lifecycle(
     record["base_admitted"] = json!(true);
     driver.save(record).map_err(|e| (6, e))?;
     if saved_session.is_none() {
+        driver.prepare_hooks().map_err(|error| (5, error))?;
+        admit_disk(driver)?;
         nav::admit(driver, record, 5)?;
     }
     let skill = driver.skill(crate::role_header::skill_name(brief)).ok();

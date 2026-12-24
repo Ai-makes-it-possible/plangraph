@@ -1,4 +1,7 @@
 //! Exercise the release hooks through Keeper's existing automatic close transaction.
+mod floor;
+mod page;
+
 use super::{json, Object, Python};
 
 fn exercise_release_refusals(py: &Python) -> crate::keeper_policy::refresh_preview::Result<()> {
@@ -181,6 +184,51 @@ pub(super) fn exercise_host_sync_close<'py>(py: &'py Python) {
         json!(["host_sync_release_receipt_unavailable: two"])
     );
     assert_eq!(claims(&closed), 0);
+    // The pairs decide: an item that owes some and lacks none gets nothing from this gate.
+    let shipped = py
+        .json(&json!([["M", "deploy/systemd/pg-feeder.service"]]))
+        .unwrap();
+    let scan = |changes: &Object<'py>| without(&py.arguments(&[&token, changes]).unwrap());
+    store.set("_auto_deploy_scan", &scan(&shipped)).unwrap();
+    assert_eq!(attempt()["state"], "done");
+    assert_eq!(claims(&closed), 1);
+    // The close left its transaction-local floor on the fixture item.
+    item.method("pop", &[&py.text("_live_floor").unwrap()])
+        .unwrap();
+    let still = py.json(&json!(["two:pg-feeder.service"])).unwrap();
+    let asked = without(&still);
+    store.set("_deploy_pending", &asked).unwrap();
+    assert_eq!(
+        attempt()["deployment_pending"]["missing"],
+        json!([
+            "two:pg-feeder.service",
+            "host_sync_release_receipt_unavailable: two"
+        ])
+    );
+    // The gate asks for pairs with the floor its live check was given.
+    let calls = asked.attr("call_args_list").unwrap();
+    let first = calls
+        .method("__getitem__", &[&py.int(0).unwrap()])
+        .unwrap()
+        .attr("args")
+        .unwrap()
+        .tuple_at(0)
+        .unwrap();
+    let floor = first
+        .method("__getitem__", &[&py.text("_live_floor").unwrap()])
+        .unwrap();
+    assert_eq!(floor.decode_json::<serde_json::Value>().unwrap(), json!(1));
+    store.set("_deploy_pending", &without(&pages)).unwrap();
+    // A retired unit owes no pair, so the gate keeps its job.
+    let retired = py
+        .json(&json!([["D", "deploy/systemd/pg-land-train-tick.service"]]))
+        .unwrap();
+    store.set("_auto_deploy_scan", &scan(&retired)).unwrap();
+    assert_eq!(
+        attempt()["deployment_pending"]["missing"],
+        json!(["host_sync_release_receipt_unavailable: two"])
+    );
+    store.set("_auto_deploy_scan", &scan(&pages)).unwrap();
     store
         .set("_frozen_release_coverage", &without(&py.dict().unwrap()))
         .unwrap();
@@ -231,6 +279,8 @@ pub(super) fn exercise_host_sync_close<'py>(py: &'py Python) {
     assert_eq!(attempt()["state"], "done");
     assert_eq!(claims(&record), 1);
     waiver.set("host_sync_deploy_ref", &before).unwrap();
+    page::exercise(py, &store, &principal).unwrap();
+    floor::exercise(py, &principal).unwrap();
 }
 
 /// Drive the legacy HTTP write with a verified receipt already stored in the item's epoch.

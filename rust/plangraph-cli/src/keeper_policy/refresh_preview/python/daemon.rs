@@ -9,8 +9,19 @@ use serde_json::{json, Value};
 static READY: super::MethodDef = method(c"native_merge_ready", ready);
 static CONTROL: super::MethodDef = method(c"native_merge_control", control);
 static RECORD_FAILURE: super::MethodDef = method(c"native_merge_scan_failure", record_scan_failure);
+static SIGNAL_HANDLERS: super::MethodDef = method(c"native_signal_handlers", signals);
 
 impl Python {
+    /// Wrap the function of `module` that takes the signals, so that they stay recorded.
+    pub(in super::super) fn record_senders_after(
+        &self,
+        module: &Object<'_>,
+        name: &str,
+    ) -> Result<()> {
+        let original = module.attr(name)?;
+        module.set(name, &self.scoped_callable(&SIGNAL_HANDLERS, &original)?)
+    }
+
     pub(in super::super) fn json<T: Serialize>(&self, value: &T) -> Result<Object<'_>> {
         let data =
             serde_json::to_string(value).map_err(|err| format!("encode Keeper exchange: {err}"))?;
@@ -19,6 +30,33 @@ impl Python {
 
     pub(in super::super) fn daemon_ready(&self, settings: &Object<'_>) -> Result<Object<'_>> {
         self.scoped_callable(&READY, settings)
+    }
+
+    /// Run the installed daemon. Its `ready` callback comes after the HTTP thread started, so
+    /// the Store rules and the spec gate are bound on the Store class before.
+    pub(in super::super) fn run_daemon(
+        &self,
+        config: &Object<'_>,
+        settings: &Object<'_>,
+    ) -> Result<i32> {
+        self.bind_store_rules()?;
+        let store = self.module("plangraph.keeper.store")?.attr("Store")?;
+        self.bind_spec_gate(&store, &config.attr("_data")?)?;
+        self.call_daemon(config, &self.daemon_ready(settings)?)
+    }
+
+    /// Run the daemon until it stops, with the sender of a signal recorded ahead of its handlers.
+    pub(in super::super) fn call_daemon(
+        &self,
+        config: &Object<'_>,
+        ready: &Object<'_>,
+    ) -> Result<i32> {
+        let daemon = self.module("plangraph.keeper.daemon")?;
+        self.record_senders_after(&daemon, "_install_signals")?;
+        daemon
+            .attr("run")?
+            .call(&[config], &[("ready", ready)])?
+            .decode_json()
     }
 
     /// Save the caught scan exception before Keeper publishes the failed generation.
@@ -61,6 +99,8 @@ impl Python {
         });
         reply["generation"] = json!(generation);
         reply["budget_seconds"] = json!(seconds);
+        reply["phase"] = json!("refresh");
+        reply["apply_started"] = json!(false);
         Ok(reply)
     }
 
@@ -97,9 +137,11 @@ unsafe extern "C" fn ready(settings: Raw, args: Raw) -> Raw {
         py.bind_delivery_gate()?;
         let store = server.attr("store")?;
         py.bind_spec_prerequisites(&store)?;
+        py.bind_keeper_rules(&store)?;
         let builtins = py.module("builtins")?;
         let none = builtins.attr("None")?;
         let config = builtins.method("getattr", &[&server, &py.text("config")?, &none])?;
+        py.bind_commit_aliases(&config)?;
         let raw = builtins.method("getattr", &[&config, &py.text("_data")?, &py.dict()?])?;
         py.bind_plain_merge_projects(&store, &raw.decode_json()?)?;
         super::super::release::install_gate(py, &store)?;
@@ -115,6 +157,7 @@ unsafe extern "C" fn ready(settings: Raw, args: Raw) -> Raw {
         super::reconcile::install(py, &server)?;
         super::feeder_backoff::install(py)?;
         super::part_reconcile::install(py, &server, &raw)?;
+        super::review_return::install(py)?;
         super::request_rss::install(py)?;
         super::decision_reads::install(py)?;
         let settings: Value = settings.decode_json()?;
@@ -133,6 +176,15 @@ unsafe extern "C" fn ready(settings: Raw, args: Raw) -> Raw {
     })
 }
 
+/// Record the sender again after the Keeper took the signals for itself.
+unsafe extern "C" fn signals(original: Raw, args: Raw) -> Raw {
+    invoke(original, args, |py, original, args| {
+        original.call(&[&args.tuple_at(0)?], &[])?;
+        crate::keeper_policy::signal_sender::record_senders();
+        Ok(Some(py.module("builtins")?.attr("None")?))
+    })
+}
+
 /// Preserve the legacy control verbs and enrich a failed status with the builder's reason.
 unsafe extern "C" fn control(data: Raw, args: Raw) -> Raw {
     invoke(data, args, |py, data, args| {
@@ -147,9 +199,12 @@ unsafe extern "C" fn control(data: Raw, args: Raw) -> Raw {
             )
             .map(Some);
         }
-        let reply = data
-            .tuple_at(2)?
-            .call_preserving_error(&[&action], || Ok(()))?;
+        let reply = match verb.as_str() {
+            Some("start" | "resume" | "status") => with_generation(py, &data, &action)?,
+            _ => data
+                .tuple_at(2)?
+                .call_preserving_error(&[&action], || Ok(()))?,
+        };
         if let Some(reply) = &reply {
             if reply.decode_json::<Value>()?["scan"] == "failed" {
                 let refresh = data.tuple_at(0)?.attr("merge_refresh")?;
@@ -160,6 +215,28 @@ unsafe extern "C" fn control(data: Raw, args: Raw) -> Raw {
         }
         Ok(reply)
     })
+}
+
+/// Run a control verb and name its generation, both under the refresh lock that guards the state.
+fn with_generation<'py>(
+    py: &'py Python,
+    data: &Object<'py>,
+    action: &Object<'py>,
+) -> Result<Option<Object<'py>>> {
+    let refresh = data.tuple_at(0)?.attr("merge_refresh")?;
+    let lock = refresh.attr("_lock")?;
+    // Everything that can fail is read first: no early return may keep the lock.
+    let control = refresh.attr("_control")?;
+    let arguments = py.arguments(&[action])?;
+    lock.method("acquire", &[])?;
+    let release = || lock.method("release", &[]).map(drop);
+    let Some(reply) = control.forward_preserving_error(&arguments, || Ok(()))? else {
+        return py.preserve_error(release);
+    };
+    let generation = refresh.attr("_generation");
+    release()?;
+    reply.method("__setitem__", &[&py.text("generation")?, &generation?])?;
+    Ok(Some(reply))
 }
 
 /// Return None to the Python builder so its failed scan publishes no index.

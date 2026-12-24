@@ -91,6 +91,9 @@ fn select(
 /// Whether a top-level conjunct of the condition requires a flag the selection set to false.
 /// A parenthesized group decides nothing here, and an alternative beside the conjuncts refuses.
 fn skipped(condition: &str, outputs: &BTreeMap<String, String>) -> bool {
+    let inner = condition.strip_prefix("${{");
+    let inner = inner.and_then(|text| text.strip_suffix("}}"));
+    let condition = inner.unwrap_or(condition);
     // Parentheses and operators inside a string literal are text, not structure.
     let mut quoted = false;
     let masked = condition.chars().map(|c| {
@@ -196,6 +199,10 @@ fn a_push_of_a_passed_merge_group_commit_skips_every_suite_and_the_gate_names_th
     assert!(!skipped(hidden, &outputs));
     let literal = "needs.select.outputs.rust == 'true' && github.ref != '(a || b)'";
     assert!(skipped(literal, &outputs));
+    let wrapped = "${{ !cancelled() && needs.select.outputs.rust == 'true' }}";
+    assert!(skipped(wrapped, &outputs));
+    let either = "${{ !cancelled() || needs.select.outputs.rust == 'true' }}";
+    assert!(!skipped(either, &outputs));
     let summary = gate(&outputs);
     assert!(summary.contains(PROOF), "{summary}");
 }

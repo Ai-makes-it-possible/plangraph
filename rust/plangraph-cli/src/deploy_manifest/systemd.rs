@@ -35,16 +35,21 @@ pub trait Systemctl {
     fn show(&self, scope: Scope, unit: &str) -> Result<String, String>;
 }
 
+/// The `systemctl show` call for one unit, for a caller that runs it under its own limit.
+pub(crate) fn show_command(scope: Scope, unit: &str) -> Command {
+    let mut command = Command::new("systemctl");
+    if scope == Scope::User {
+        command.arg("--user");
+    }
+    command.args(["show", "-p", SHOW_PROPERTIES, "--", unit]);
+    command
+}
+
 pub struct HostSystemctl;
 
 impl Systemctl for HostSystemctl {
     fn show(&self, scope: Scope, unit: &str) -> Result<String, String> {
-        let mut command = Command::new("systemctl");
-        if scope == Scope::User {
-            command.arg("--user");
-        }
-        let output = command
-            .args(["show", "-p", SHOW_PROPERTIES, "--", unit])
+        let output = show_command(scope, unit)
             .output()
             .map_err(|err| format!("systemctl show {unit}: {err}"))?;
         if !output.status.success() {

@@ -35,8 +35,8 @@ impl Policy {
     pub(super) fn build(
         paths: &Value,
         always: &[&'static str],
-        suites: &[&'static str; 6],
-        select: fn(&[String]) -> [bool; 7],
+        suites: &[&'static str; 7],
+        select: fn(&[String]) -> [bool; 8],
         supplemental: &str,
         doors: &str,
     ) -> Option<Self> {
@@ -63,7 +63,7 @@ impl Policy {
             })
             .unwrap_or_default();
         let selected = select(&paths);
-        if selected[6] && !selected[..6].iter().all(|&suite| suite) {
+        if selected[7] && !selected[..7].iter().all(|&suite| suite) {
             return None;
         }
         let required = ["ci-gate", "select"]

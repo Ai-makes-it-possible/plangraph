@@ -137,7 +137,7 @@ function Flow(props: CanvasProps) {
   const [hover, setHover] = useState<string | null>(null)
   const [focus, setFocus] = useState<string | null>(null)
   const root = useRef<HTMLDivElement>(null)
-  const { ready, fit, show, showReturned } = useView(props)
+  const { ready, fit, show, showReturned, takeOver, ask } = useView(props)
   useImperativeHandle(props.fitRef, () => fit, [fit])
   const placing = useRef(false)
   const present = useMemo(() => new Set(nodes.map((n) => n.id)), [nodes])
@@ -288,6 +288,10 @@ function Flow(props: CanvasProps) {
       data-open={open?.join(",")}
       className="relative size-full"
       onKeyDown={onKeyDown}
+      onClick={(e) => {
+        const box = boxOfEvent(e.target)
+        if (nodes.some((n) => n.id === box && n.type === "fold" && !n.data.unfolded)) ask(box!)
+      }}
       onPointerOver={onPointerOver}
       onPointerMove={onPointerMove}
       onPointerLeave={() => {
@@ -318,6 +322,8 @@ function Flow(props: CanvasProps) {
         edgesFocusable={false}
         elementsSelectable={false}
         disableKeyboardA11y
+        // Only a move by the reader comes with its event.
+        onMove={(event) => event && takeOver()}
         // A focused box must not scroll the pane away from its transform.
         onScroll={(e) => e.currentTarget.scrollTo(0, 0)}
       />

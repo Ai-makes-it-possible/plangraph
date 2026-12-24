@@ -1,9 +1,7 @@
 //! Require the configured host-sync release while preserving Keeper's close transaction.
 use super::{Object, Python, Result};
 use crate::{
-    deploy_manifest::stamp::object_id,
-    host_sync::release::fleet,
-    keeper_policy::{HostScope, Release},
+    deploy_manifest::stamp::object_id, host_sync::release::fleet, keeper_policy::HostScope,
 };
 use serde::de::IgnoredAny;
 use serde_json::{json, Value};
@@ -15,6 +13,8 @@ use std::{
 
 const RELEASE_SECONDS: f64 = 14.;
 type History = BTreeMap<String, (Vec<String>, IgnoredAny)>;
+/// A host's release, its ancestry, its binaries and the unit health it reported.
+type Coverage = BTreeMap<String, Option<(String, BTreeSet<String>, BTreeSet<String>, Value)>>;
 
 /// Read the roster once after ref and candidate warming, then index coverage by release SHA.
 pub(super) fn snapshot<'py>(py: &'py Python, scan: &Object<'py>) -> Result<Object<'py>> {
@@ -24,7 +24,7 @@ pub(super) fn snapshot<'py>(py: &'py Python, scan: &Object<'py>) -> Result<Objec
         BTreeMap::new()
     });
     for (host, receipt) in &coverage {
-        if receipt.is_none() {
+        if !comparable(receipt) {
             eprintln!(
                 "{}",
                 json!({"event":"host_sync_release_receipt_unavailable", "host":host})
@@ -35,11 +35,7 @@ pub(super) fn snapshot<'py>(py: &'py Python, scan: &Object<'py>) -> Result<Objec
 }
 
 /// Keep transport and ancestry reads within the time reserved for receipts.
-fn read_coverage(
-    py: &Python,
-    scan: &Object<'_>,
-    project: &str,
-) -> Result<BTreeMap<String, Option<Release>>> {
+fn read_coverage(py: &Python, scan: &Object<'_>, project: &str) -> Result<Coverage> {
     let Some(registry) = std::env::var_os("PG_LANDING_HOSTS").filter(|path| !path.is_empty())
     else {
         return Ok(BTreeMap::new());
@@ -64,51 +60,63 @@ fn read_coverage(
             "event": "merge_refresh_release_snapshot",
             "elapsed_ms": started.elapsed().as_millis(),
             "hosts": coverage.len(),
-            "unavailable": coverage.values().filter(|receipt| receipt.is_none()).count(),
+            "unavailable": coverage.values().filter(|receipt| !comparable(receipt)).count(),
         })
     );
     Ok(coverage)
 }
 
+/// Whether the receipt's revision could be placed in the warmed copy.
+fn comparable(receipt: &Option<(String, BTreeSet<String>, BTreeSet<String>, Value)>) -> bool {
+    receipt
+        .as_ref()
+        .is_some_and(|(_, ancestors, ..)| !ancestors.is_empty())
+}
+
 /// Share ancestry for equal revisions while retaining every host with an unavailable receipt.
+/// Unit health needs no ancestry: without one the receipt proves no landing but keeps its health.
 fn coverage(
     history: &History,
     reports: BTreeMap<String, Option<Value>>,
     deadline: Instant,
-) -> BTreeMap<String, Option<Release>> {
+) -> Coverage {
     let mut ancestors = BTreeMap::new();
     reports
         .into_iter()
         .map(|(host, report)| {
             let evidence = report.and_then(|report| {
                 let revision = report["revision"].as_str().filter(|sha| object_id(sha))?;
-                if !history.contains_key(revision) {
-                    return None;
-                }
                 let binaries = report["binaries"].as_object()?;
-                let included = ancestors.entry(revision.to_owned()).or_insert_with(|| {
-                    let mut seen = BTreeSet::new();
-                    let mut todo = vec![revision];
-                    while let Some(sha) = todo.pop() {
-                        if Instant::now() >= deadline {
-                            return None;
+                let included = history.contains_key(revision).then(|| {
+                    ancestors.entry(revision.to_owned()).or_insert_with(|| {
+                        let mut seen = BTreeSet::new();
+                        let mut todo = vec![revision];
+                        while let Some(sha) = todo.pop() {
+                            if Instant::now() >= deadline {
+                                return None;
+                            }
+                            if seen.insert(sha.to_owned()) {
+                                todo.extend(
+                                    history
+                                        .get(sha)
+                                        .into_iter()
+                                        .flat_map(|row| row.0.iter().map(String::as_str)),
+                                );
+                            }
                         }
-                        if seen.insert(sha.to_owned()) {
-                            todo.extend(
-                                history
-                                    .get(sha)
-                                    .into_iter()
-                                    .flat_map(|row| row.0.iter().map(String::as_str)),
-                            );
-                        }
-                    }
-                    Some(seen)
+                        Some(seen)
+                    })
                 });
                 let installed = binaries
                     .keys()
                     .map(|name| name.strip_suffix(".exe").unwrap_or(name).to_owned())
                     .collect();
-                Some((revision.to_owned(), included.as_ref()?.clone(), installed))
+                Some((
+                    revision.to_owned(),
+                    included.and_then(|seen| seen.clone()).unwrap_or_default(),
+                    installed,
+                    report["unit_health"].clone(),
+                ))
             });
             (host, evidence)
         })
@@ -221,7 +229,10 @@ mod tests {
         let reports = BTreeMap::from([
             (
                 "ready".into(),
-                Some(json!({"revision": revision, "binaries": {"plangraph.exe": "digest"}})),
+                Some(
+                    json!({"revision": revision, "binaries": {"plangraph.exe": "digest"},
+                    "unit_health": {"job.service": {"failed": false, "current": true, "run": "proven"}}}),
+                ),
             ),
             ("silent".into(), None),
         ]);
@@ -233,6 +244,10 @@ mod tests {
         assert_eq!(
             coverage["ready"].as_ref().unwrap().2,
             BTreeSet::from(["plangraph".into()])
+        );
+        assert_eq!(
+            coverage["ready"].as_ref().unwrap().3["job.service"]["run"],
+            "proven"
         );
         assert!(coverage["silent"].is_none());
         let unavailable = |named| {
@@ -246,6 +261,33 @@ mod tests {
             Some("host_sync_release_receipt_unavailable: silent")
         );
         assert!(unavailable(BTreeSet::from(["ready".into()])).is_none());
+    }
+
+    #[test]
+    /// A failed unit must stay known when the ancestry proof cannot be made.
+    fn unit_health_survives_a_revision_the_warmed_copy_cannot_compare() {
+        let (known, newer) = ("a".repeat(40), "c".repeat(40));
+        let history = serde_json::from_value(json!({&known:[[], null]})).unwrap();
+        let health = json!({"job.service": {"failed": true}});
+        let report = |revision: &str| {
+            Some(
+                json!({"revision": revision, "binaries": {"plangraph": "digest"},
+                        "unit_health": health}),
+            )
+        };
+        for (revision, deadline) in [
+            (&newer, Instant::now() + Duration::from_secs(1)),
+            (&known, Instant::now()),
+        ] {
+            let coverage = coverage(
+                &history,
+                BTreeMap::from([("ahead".into(), report(revision))]),
+                deadline,
+            );
+            let receipt = coverage["ahead"].as_ref().unwrap();
+            assert!(receipt.1.is_empty());
+            assert_eq!(receipt.3, health);
+        }
     }
 
     #[test]

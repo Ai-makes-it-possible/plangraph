@@ -158,3 +158,25 @@ Missing tools or paths fail rather than skip. The rust-worker job passed in
 Bubblewrap is not available and unprivileged user namespaces are blocked on the
 target host. Landlock and `systemd-run --user --scope` work there, so this layer
 uses them.
+
+## Callers in their own process namespace
+
+A sandboxed caller sees other process ids than the callers outside, so a process id alone does
+not say whether the holder of a slot ticket or a Cargo slot lease lives.
+
+- A slot ticket keeps a locked file at `<state>/runs/<run_id>/holder.json`. A held lock means the
+  holder lives; a free lock on a record that still says `locked` means it was killed. The tickets
+  of one daemon are links to one locked file, so a queue of any depth costs it one descriptor.
+- A ticket is released only once its row is off the saved table. A row that could not be taken
+  off keeps its ticket until the daemon's next saved write takes it off.
+- A row that moved on to the started process leaves the file as it is. That process id is of the
+  holder's namespace, so it is judged there and is unknown elsewhere.
+- A record from another process namespace that was released, or whose row moved on, is
+  `unknown`. Unknown is never taken away from a bound slot or a slot with a process group. A
+  queued unknown ticket is dropped only after the ticket time limit (30 minutes), so that it
+  cannot block the queue for ever.
+- A Cargo slot lease records its process namespace. For a lease of another namespace only the
+  slot's file lock counts.
+
+The holder file exists on Linux only. A ticket written before this file existed is judged by its
+process id, as before.

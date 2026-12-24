@@ -417,3 +417,154 @@ fn protected_project_cargo_pool_is_retained_in_apply_and_dry_run() {
             .any(|line| line.contains("protected project")));
     }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn every_probe_of_a_removal_is_done_before_its_last_step() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let target = root.join("target");
+    fs::create_dir(&target).unwrap();
+    // A probe after the last step would see the file and remove it.
+    let last = || {
+        fs::remove_dir(&target).unwrap();
+        fs::write(&target, "kept").unwrap();
+        true
+    };
+    let journal = (None, Some(root.as_path()), "fixture");
+    let removal = remove_guarded_until(&root, &target, true, journal, None, |_| true, last);
+    assert!(removal.is_err());
+    assert_eq!(fs::read(&target).unwrap(), b"kept");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn the_unlink_after_a_permission_repair_asks_the_deadline_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let locked = root.join("target/locked");
+    fs::create_dir_all(&locked).unwrap();
+    fs::write(locked.join("kept"), "kept").unwrap();
+    let mut read_only = fs::metadata(&locked).unwrap().permissions();
+    read_only.set_readonly(true);
+    fs::set_permissions(&locked, read_only).unwrap();
+    let end = Instant::now() + Duration::from_millis(500);
+    // The first unlink starts on time and the deadline passes while it runs.
+    let last = || {
+        std::thread::sleep(Duration::from_millis(700));
+        true
+    };
+    let journal = (None, Some(root.as_path()), "fixture");
+    let target = root.join("target");
+    let removal = remove_guarded_until(&root, &target, true, journal, Some(end), |_| true, last);
+    assert_eq!(removal.unwrap_err().kind(), io::ErrorKind::TimedOut);
+    assert!(locked.join("kept").exists());
+}
+
+/// A lease written in another process id namespace is judged by the lock, never by its pid.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_lease_of_another_process_id_namespace_lives_exactly_as_long_as_its_lock() {
+    use crate::cargo_pool::{lease_file_path, reap_stale_leases, SlotLeaseRecord};
+    let dir = tempfile::tempdir().unwrap();
+    let slot = dir.path().join("slot-1");
+    let state = dir.path().join("state");
+    std::fs::create_dir_all(&slot).unwrap();
+    std::fs::create_dir_all(state.join("runs/outside")).unwrap();
+    std::fs::write(
+        state.join("runs/outside/record.json"),
+        r#"{"status":"running"}"#,
+    )
+    .unwrap();
+    let record = SlotLeaseRecord {
+        run_id: "outside".into(),
+        pid: u32::MAX / 2,
+        acquired_at: 1,
+        pid_ns: crate::slots::pid_namespace().map(|own| own + 1),
+    };
+    let path = lease_file_path(&slot).unwrap();
+    std::fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+
+    let lock = crate::cargo_cache::try_exclusive_lease(&slot)
+        .unwrap()
+        .unwrap();
+    assert!(hygiene_slot_leased(&slot, &state, false).unwrap());
+    assert_eq!(
+        reap_stale_leases(std::slice::from_ref(&slot), Some(&state)).unwrap(),
+        0
+    );
+    // A check slot has no run record; the held lock alone keeps it.
+    std::fs::remove_file(state.join("runs/outside/record.json")).unwrap();
+    assert!(hygiene_slot_leased(&slot, &state, false).unwrap());
+    drop(lock);
+    assert!(!hygiene_slot_leased(&slot, &state, false).unwrap());
+    assert_eq!(
+        reap_stale_leases(std::slice::from_ref(&slot), Some(&state)).unwrap(),
+        1
+    );
+}
+
+/// The final protection check runs while the pass holds the slot's lock: its own lock is no
+/// foreign holder.
+#[cfg(target_os = "linux")]
+#[test]
+fn hygiene_reclaims_a_slot_whose_foreign_holder_is_gone_under_its_own_lock() {
+    use crate::{
+        cargo_pool::{hygiene_variants, lease_file_path, SlotLeaseRecord},
+        disk_hygiene::{
+            reclaim, Budget, Candidate, Device, HygieneReport, Layout, ReclaimChecks, Thresholds,
+        },
+        shared_target::PoolCap,
+    };
+    use std::time::Instant;
+    let tmp = tempfile::tempdir().unwrap();
+    let (slot, old) = review_slot(&primary(tmp.path()), "test");
+    let state = tmp.path().join("state");
+    std::fs::create_dir_all(state.join("runs/outside")).unwrap();
+    std::fs::write(
+        state.join("runs/outside/record.json"),
+        r#"{"status":"running"}"#,
+    )
+    .unwrap();
+    let record = SlotLeaseRecord {
+        run_id: "outside".into(),
+        pid: u32::MAX / 2,
+        acquired_at: 1,
+        pid_ns: crate::slots::pid_namespace().map(|own| own + 1),
+    };
+    let path = lease_file_path(&slot).unwrap();
+    std::fs::write(path, serde_json::to_vec(&record).unwrap()).unwrap();
+
+    let cutoff = SystemTime::now() - Duration::from_secs(3600);
+    let mut profile = Candidate::new(slot.join("debug"), slot.clone(), cutoff).unwrap();
+    profile.scope = slot.clone();
+    profile.lease_root = slot.clone();
+    profile.maintenance = true;
+    profile.cap = Some(PoolCap(1, 1, vec![slot.clone()].into()));
+    assert_eq!(hygiene_variants(&profile, || true).len(), 1);
+    let id = profile.identity.0;
+    let mut report = HygieneReport::new(Duration::ZERO, false);
+    report.devices.insert(
+        id,
+        Device::new(id, slot.clone(), Some(u64::MAX), Thresholds::default()),
+    );
+    let mut budget = Budget::new(Instant::now(), &Instant::now);
+    budget.rank_entries = 0;
+    let layout = Layout {
+        repo: tmp.path(),
+        roots: &[],
+        scratch: &[],
+        shared: &[],
+        home: tmp.path(),
+        cache: None,
+        shm: None,
+        cap: 1,
+    };
+    let checks = ReclaimChecks {
+        inventory: &|_| Ok(Default::default()),
+        space: &|_| Ok(u64::MAX),
+        protection: &|item, end| layout.protection(item, &state, end),
+    };
+    assert!(reclaim(&mut report, vec![profile], &budget, &checks));
+    assert!(!old.exists(), "{report:?}");
+}
