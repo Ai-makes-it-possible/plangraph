@@ -96,6 +96,14 @@ fn run() -> io::Result<u8> {
     policy.apply_registry(&registry, role);
     policy.worker_host_state = Some(state.clone());
     let mut hosts = package_placement::load_for_role(&registry, &state, now, role);
+    let checkout = match &spawn_request {
+        Some(request) => request_repo(&request["card"]).map_err(io::Error::other)?,
+        None => None,
+    };
+    policy.apply_shares(
+        checkout.unwrap_or(Path::new(".")),
+        hosts.iter().map(|h| h.id.as_str()),
+    );
     if let Some(order) = order {
         let ids: Vec<_> = order.split(',').collect();
         let unique: std::collections::BTreeSet<_> = ids.iter().copied().collect();

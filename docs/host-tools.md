@@ -794,6 +794,11 @@ healthy new instance and compare it with the persisted restart decision before e
 five minutes. What it reads and when it warns is in
 [Why a computer is loaded](operations/oversight-inbox.md#why-a-computer-is-loaded).
 
+### Fleet share
+
+`host-sync` renders a profile's `[fleet_share]` into the user's `agent.slice` and names that slice in the worker service drop-ins. `pg-package-host` does not choose a host whose share cannot take the start, and the `host.fleet_share` oversight check reads the slice back. See [the fleet's share](operations/fleet-share.md).
+
+
 ### Host work root
 
 `plangraph work-root --project PROJECT --kind runs|clones|trains|review` prints

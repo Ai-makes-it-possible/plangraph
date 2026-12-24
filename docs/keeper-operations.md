@@ -176,6 +176,9 @@ known legacy outcomes.
 The landing, launch and placement adopters name the receipt model's verbs in
 [external-action receipts: adopters](ext-action-receipts-adopters.md).
 
+On a host whose profile states a [fleet share](operations/fleet-share.md), those verbs also move into a scope under `agent-tests.slice`.
+
+
 ### Seat verdict receipts
 
 The spawner registers the item, claim epoch, review round, verified head, and seat run before

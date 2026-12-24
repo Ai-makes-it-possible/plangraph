@@ -205,6 +205,7 @@ impl Runs {
         }) {
             base["effort_decision"] = json!(decision);
         }
+        pg_worker_core::fleet_slice::record_class(&args["card"], &mut base);
         if role == "review" {
             base["given_writer_families"] =
                 args.get("writer_families").cloned().unwrap_or(json!([]));

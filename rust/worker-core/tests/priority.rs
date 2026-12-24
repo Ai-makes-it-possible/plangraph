@@ -216,7 +216,8 @@ fn a_parent_already_lower_keeps_its_priority() {
                 "-p",
                 "IOSchedulingClass=idle",
                 "-p",
-                "IOSchedulingPriority=7"
+                "IOSchedulingPriority=7",
+                "--slice=agent-runs.slice"
             ]
         );
     })
@@ -235,7 +236,8 @@ fn entering_a_class_is_inherited_and_a_unit_names_it() {
                 "-p",
                 "IOSchedulingClass=idle",
                 "-p",
-                "IOSchedulingPriority=7"
+                "IOSchedulingPriority=7",
+                "--slice=agent-runs.slice"
             ]
         );
         let (nice, io) = (own_nice().max(10), expected_io());

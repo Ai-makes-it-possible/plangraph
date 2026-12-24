@@ -20,10 +20,12 @@ impl Default for Confinement {
         }
     }
 }
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct RunLimits {
     /// The priority the group starts in.
     pub class: crate::priority::Class,
+    /// The run card's class, which weighs the group inside the fleet's slice.
+    pub priority_class: Option<String>,
     pub memory_max: Option<String>,
     pub tasks_max: Option<u32>,
     pub windows_holder_max_s: Option<u64>,
@@ -83,9 +85,28 @@ pub trait Launcher: Send + Sync {
         confinement: &Confinement,
         limits: &RunLimits,
     ) -> Result<Grouped, LaunchError>;
+
+    /// Why this host takes no further start now; asked before anything is written.
+    fn refusal(&self, confinement: &Confinement) -> Option<String> {
+        let _ = confinement;
+        None
+    }
 }
 pub struct SystemLauncher;
 impl Launcher for SystemLauncher {
+    /// Refuse a confined start when the fleet's slice is full.
+    fn refusal(&self, confinement: &Confinement) -> Option<String> {
+        #[cfg(target_os = "linux")]
+        if matches!(confinement, Confinement::Scope { .. }) {
+            return crate::fleet_slice::start_refusal(
+                &crate::fleet_slice::manager_cgroup().join(crate::fleet_slice::SLICE),
+                crate::package_placement::Policy::default().reservation_mb,
+            );
+        }
+        let _ = confinement;
+        None
+    }
+
     fn launch(
         &self,
         unit: &str,

@@ -132,7 +132,7 @@ fn attempt(
             &unit_name(&spec.run_id),
             &launch,
             &rt.cfg.confinement,
-            &rt.cfg.limits,
+            &crate::fleet_slice::limits_for(&rt.cfg.limits, &spec.base),
         ) {
             Ok(g) => Some(g),
             Err(e) => {
