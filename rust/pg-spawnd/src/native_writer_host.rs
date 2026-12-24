@@ -468,7 +468,7 @@ fn receipt_text(text: &str) -> &str {
     if actual.is_some() && actual == count { receipt } else { text }
 }
 impl Host {
-    /// Create and provision the owned checkout at the pinned admission revision.
+    /// Create the owned checkout at the pinned admission revision.
     fn prepare_at(&self, expected: Option<&str>) -> Result<String, String> {
         if !self.base_ref.starts_with("refs/heads/") && !self.base_ref.starts_with("refs/tags/") {
             return Err("base_ref must name a refs/heads/ or refs/tags/ ref".into());
@@ -509,7 +509,6 @@ impl Host {
             )?;
         }
         fs::create_dir_all(&self.reviews).map_err(|e| e.to_string())?;
-        self.install_writer_hooks()?;
         Ok(base)
     }
 }
@@ -594,10 +593,19 @@ fn run_review_stand_in(host: &Host, argv: &[String], head: &str) -> Result<Value
 impl Driver for Host {
     /// Report the limiting filesystem and its available bytes.
     fn disk_free(&mut self) -> Result<DiskSample, String> {
+        #[cfg(all(test, unix))]
+        if let Some(sample) = publication::tests::fixture_disk() {
+            return Ok(sample);
+        }
         self.free()
     }
+    /// Create the worktree before the second disk check.
     fn prepare(&mut self) -> Result<String, String> {
         self.prepare_at(None)
+    }
+    /// Provision the admitted worktree for a fresh writer.
+    fn prepare_hooks(&mut self) -> Result<(), String> {
+        self.install_writer_hooks()
     }
     fn refresh_base(&mut self) -> Result<String, String> {
         let _guard = crate::writer_control::mutation_guard(&self.record_path)?;
@@ -627,10 +635,22 @@ impl Driver for Host {
     fn end_cargo_target(&mut self, completed: bool) {
         Host::end_cargo_target(self, completed);
     }
+    /// Provision a new batch's hooks and finish build admission before opening a writer turn.
     fn prepare_turn(&mut self, record: &mut Value) -> Result<(), String> {
         #[cfg(test)]
         if test_seam::turn().is_some() {
             return Ok(());
+        }
+        // The batch worktree step already saved admission before dispatching its first turn.
+        if record["batch_steps_file"].is_string()
+            && record["writer_turns"].as_array().is_none_or(Vec::is_empty)
+        {
+            let installation = self.prepare_hooks();
+            if let Err(reason) = &installation {
+                record["reason"] = json!(reason);
+                self.save(record)?;
+            }
+            installation?;
         }
         if record["nav_index"].is_null() {
             native_writer::nav::admit(self, record, 5).map_err(|(_, error)| error)?;

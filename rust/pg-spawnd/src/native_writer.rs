@@ -30,6 +30,10 @@ pub(super) use timing::{begin_fix_round, complete_fix_round, verify_round_head};
 /// Drive the whole batch through review, affected checks and publication in one session.
 pub(crate) trait Driver {
     fn prepare(&mut self) -> Result<String, String>;
+    /// Provision writer hooks once the base admission is saved.
+    fn prepare_hooks(&mut self) -> Result<(), String> {
+        Ok(())
+    }
     fn refresh_base(&mut self) -> Result<String, String>;
     fn prepare_review(&mut self, _head: &str) -> Result<Option<ReviewBase>, String> {
         Ok(None)
@@ -476,6 +480,7 @@ fn admit_disk(driver: &mut impl Driver) -> Result<(), (i32, String)> {
         .and_then(|sample| sample.require(DISK_FLOOR_GB))
         .map_err(|e| (8, e))
 }
+/// Admit the pinned base before provisioning the checkout for the first writer turn.
 fn lifecycle(
     driver: &mut impl Driver,
     record: &mut Value,
@@ -499,6 +504,7 @@ fn lifecycle(
     record["base_admitted"] = json!(true);
     driver.save(record).map_err(|e| (6, e))?;
     if saved_session.is_none() {
+        driver.prepare_hooks().map_err(|error| (5, error))?;
         nav::admit(driver, record, 5)?;
     }
     let skill = driver.skill(crate::role_header::skill_name(brief)).ok();
