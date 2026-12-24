@@ -105,6 +105,49 @@
 }
 .hue-phase:hover { border-color: var(--hue); }
 
+/* One colour per project, the same on every page. It never stands without the project's name. */
+[data-project-colour="0"] { --project: #0c6ce4; }
+[data-project-colour="1"] { --project: #603c0c; }
+[data-project-colour="2"] { --project: #6c0c84; }
+[data-project-colour="3"] { --project: #cc3c00; }
+[data-project-colour="4"] { --project: #007884; }
+[data-project-colour="5"] { --project: #846c00; }
+[data-project-colour="6"] { --project: #9048cc; }
+[data-project-colour="7"] { --project: #9c0048; }
+[data-project-colour="8"] { --project: #2430a8; }
+[data-project-colour="9"] { --project: #006000; }
+[data-project-colour="10"] { --project: #906078; }
+[data-project-colour="11"] { --project: #004860; }
+@media (prefers-color-scheme: dark) {
+  [data-project-colour="0"] { --project: #48b4e4; }
+  [data-project-colour="1"] { --project: #fca800; }
+  [data-project-colour="2"] { --project: #c060b4; }
+  [data-project-colour="3"] { --project: #c06c18; }
+  [data-project-colour="4"] { --project: #009084; }
+  [data-project-colour="5"] { --project: #90a800; }
+  [data-project-colour="6"] { --project: #cc9cfc; }
+  [data-project-colour="7"] { --project: #fcccd8; }
+  [data-project-colour="8"] { --project: #6078e4; }
+  [data-project-colour="9"] { --project: #c0f06c; }
+  [data-project-colour="10"] { --project: #fc8490; }
+  [data-project-colour="11"] { --project: #6cf0fc; }
+}
+.project-mark {
+  display: inline-block;
+  width: 0.625rem;
+  height: 0.625rem;
+  flex-shrink: 0;
+  border-radius: 2px;
+  background: var(--project);
+}
+.project-edge { border-left: 5px solid var(--project); }
+.project-chip { border: 2px solid var(--project, var(--border)); }
+.project-chip[aria-pressed="true"] {
+  background: var(--project, var(--primary));
+  color: var(--background);
+}
+.project-chip[aria-pressed="true"] .project-mark { background: var(--background); }
+
 /* The group of the unsorted is quieter than the real ones. */
 [data-unsorted].hue-card, [data-unsorted].hue-area, [data-unsorted].hue-head {
   background: var(--background);

@@ -562,6 +562,7 @@ fn dry_tick_records_the_batch_and_first_refused_candidate() {
         "docs/specs/BBB-1.card.yaml",
         r#"{"cards":{"BBB-1":{"write_set":["src/three.rs"]}}}"#,
     );
+    feeder.write("docs/specs/BBB-1.md", "# BBB-1\n");
     let (row, log) = dry(
         &mut feeder.feed_command(),
         &[FIXED_FACTS, &["--record-shadow"]].concat(),
@@ -584,5 +585,24 @@ fn dry_tick_records_the_batch_and_first_refused_candidate() {
     assert_eq!(lines, ["would start 2 keys: plangraph:AAA-1, plangraph:AAA-2; host=fixture-writer leg=native-codex; first refused plangraph:BBB-1: canary_in_progress"]);
     for file in ["claims", "releases", "spawns"] {
         assert!(!feeder.at(file).exists(), "{file}");
+    }
+}
+
+/// A limit booked more than six hours ago is unknown, whatever reset it names.
+#[test]
+fn stale_booking_with_future_reset_is_not_a_quota_refusal() {
+    let feeder = Feeder::new(HOST);
+    let db = booking_store(&feeder);
+    let now = chrono::Utc::now().timestamp();
+    for (age, refused) in [(7 * 3_600, false), (3_600, true)] {
+        db.execute("DELETE FROM leg_events", []).unwrap();
+        db.execute(
+            "INSERT INTO leg_events (leg_key, status, reset_at, ts, caller, source)
+             VALUES ('gpt-6.2-sol', 429, ?1, ?2, 'spawner:harness', 'harness-stderr')",
+            rusqlite::params![now + 2 * 86_400, now - age],
+        )
+        .unwrap();
+        let (row, _) = dry(&mut feeder.feed_command(), FIXED_FACTS);
+        assert_eq!(row["reason"] == "provider_quota", refused, "{age}: {row}");
     }
 }

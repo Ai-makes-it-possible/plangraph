@@ -24,7 +24,8 @@ It never creates the mount directory.
 
 Legacy mount lists default to the verified filesystem with the most free bytes.
 The first listed mount wins a tie. An eligible legacy filesystem needs at least
-5 GiB and 10 percent free by default. Host profiles supply their build selection
+5 GiB and 10 percent free by default. Writer starts, resumes and publication cap
+the default percentage at 60 GB ([start demand](../writer-feeder.md#free-disk-for-a-new-start)). Host profiles supply their build selection
 rule and each drive's `min_free_gb`. Set `PLANGRAPH_DISK_MIN_FREE_PERCENT` to
 apply a percentage floor from 1 through 99. A nonempty list with no eligible
 mounts refuses with `disk_low` and reports the bytes or rejection reason.
@@ -75,7 +76,8 @@ After rollout, retain an accepted run record with `cargo_build` and compare its
 admission samples with the selected mount. Confirm the filesystem with
 `df -PB1 -- "$CARGO_PRIMARY"`. After an operator-observed restart with a mount
 unavailable, run the bridge again and confirm it names the missing mount and
-leaves its placeholder untouched. Retain the `pg-disk-hygiene --dry-run` output
+leaves its placeholder untouched. Retain the report that the printed line of
+`pg-disk-hygiene --dry-run` names,
 from the service environment and verify that both present build pools appear
 when they contain Cargo artifacts.
 
@@ -174,7 +176,7 @@ Hygiene resolves `PLANGRAPH_CARGO_TARGET_DIR` with the same home expansion and
 absolute-path rules as `host_ready.shared_cargo_target`, defaulting to
 `~/.cache/plangraph/cargo-target`; it also checks `~/.cache/pg-target-po`.
 Its alarm triggers at 75% used or under 5 GiB free. Cleanup starts at 80% used
-or under 10 GB (decimal) free. On a filesystem smaller than twice such a limit, the limit is half its size. A held filesystem is cleaned up to the resume mark of admission, or to half its size when it is not larger than that mark; the higher of the ordinary cleaning limit and this mark counts.
+or under 10 GB (decimal) free. On a filesystem smaller than twice such a limit, the limit is half its size. A held filesystem is cleaned up to the resume mark of admission, or to half its size when it is not larger than that mark; the higher of the ordinary cleaning limit and this mark counts. On a filesystem below 64 GB neither built-in byte figure counts for more than a tenth of its size.
 `pg-disk-hygiene` checks ignored `target` and `node_modules` roots and nested
 `__pycache__` and `.pytest_cache` directories in eligible idle worktrees.
 Tracked cache files and protection records
@@ -370,6 +372,11 @@ Build readiness probes leave the round-robin cursor unchanged. The receiving nat
 writer advances it when admitting a new build mount. Maintenance inventory
 uses the configured environment mount list if the registry or profile is
 unreadable.
+
+On an unprofiled build mount, a native writer's start and resume use the default
+free percentage capped at 60 GB. The writer publication policy build uses the
+same floor. An explicit percentage or a generated drive floor still applies.
+Generic build probes and standalone Cargo use the uncapped default percentage.
 
 Seeding a run uses a shared lease on the primary target while Cargo's own
 locks protect active build output. The copy is capped at 4 GiB and admission

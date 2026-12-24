@@ -232,7 +232,7 @@ pub(crate) fn execute(
         return crate::install_check::execute(rest, out);
     }
     if verb.as_deref() == Some("context-usage") {
-        return crate::context_usage::execute(&rest, out);
+        return pg_spawnd::context_usage::execute(&rest, out);
     }
     if verb.as_deref() == Some("openhands-profile") {
         return crate::openhands_profiles::execute(&rest, std::io::stdin().lock(), out);

@@ -226,9 +226,6 @@ documentation = "deploy/systemd/README.md#host-release-binaries"
 ["plangraph base-fresh --merges-cleanly"]
 documentation = "docs/REVIEW-METHOD.md#review-a-landed-head"
 
-["pg-spawnd ready"]
-documentation = "deploy/systemd/README.md#installed-is-what-runs"
-
 ["pg-spawnd base-fresh --merges-cleanly"]
 documentation = "docs/REVIEW-METHOD.md#review-a-landed-head"
 

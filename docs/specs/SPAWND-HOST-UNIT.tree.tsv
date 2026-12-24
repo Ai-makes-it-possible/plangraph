@@ -70,3 +70,8 @@ rust/worker-core/src/host_link.rs	read	yes	E3	existing
 rust/pg-spawnd/src/tools_list.json	read	yes	E1	existing
 tests/test_spawnd_tools_fixture.py	read	yes	E1	existing
 rust/pg-spawnd/tests/common/installed_mcp.rs	read	yes	E1	existing
+CONTRIBUTING.md	write	yes	E2	changed (1 lines)
+docs/TESTING.md	write	yes	E2	changed (2 lines)
+docs/placement-rules.md	write	yes	E1	changed (6 lines)
+tools/split/scrub_ci.toml	write	yes	E2	changed (12 lines)
+capabilities.d/SPAWND-HOST-UNIT.toml	write	yes	E1	new (2 lines)

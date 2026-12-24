@@ -11,6 +11,7 @@ import { hrefOf, projectRoute } from "@/lib/route"
 import { fullOrder, savedOrder, step } from "@/model/order"
 import { orderRows, projectRows, reorder, type ProjectRow } from "@/model/projects"
 import { OrderBar } from "./OrderBar"
+import { ProjectMark } from "./ProjectMark"
 import { useOrderEdit } from "./useOrderEdit"
 import { useRowDrag } from "./useRowDrag"
 
@@ -25,7 +26,7 @@ export function ProjectList({ items, groups, owner }: { items: Item[]; groups: G
   const order = owner.state?.order ?? null
   // While there is a newer order than the one being edited, the list shows that one.
   const listed =
-    status?.kind === "conflict" ? fullOrder(items, groups, status.order) : (draft?.order ?? savedOrder(order))
+    status?.kind === "conflict" ? fullOrder(items, groups, order) : (draft?.order ?? savedOrder(order))
   const rows = orderRows(projectRows(items, groups), listed, groups)
   const active = rows.filter((r) => !r.finished)
   const rest = rows.filter((r) => r.finished)
@@ -136,8 +137,9 @@ function Row({ row, move }: { row: ProjectRow; move: Move | null }) {
       >
         <a
           href={hrefOf(projectRoute(row.name))}
-          className="flex min-h-10 min-w-10 items-center rounded-sm text-base font-medium break-all underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 md:text-sm"
+          className="flex min-h-10 min-w-10 items-center gap-2 rounded-sm text-base font-medium break-all underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 md:text-sm"
         >
+          <ProjectMark project={row.name} />
           {row.label}
         </a>
         {row.paused !== null && (

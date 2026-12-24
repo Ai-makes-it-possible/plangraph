@@ -138,7 +138,7 @@ pub fn find_cli(name: &str, path: Option<&OsStr>) -> Option<PathBuf> {
 /// The file names that satisfy `name`: the bare name, and on Windows, for a name
 /// without an extension, the name with each `PATHEXT` suffix (Windows' default list
 /// when the variable is unset or empty).
-fn cli_names(name: &str, windows: bool, pathext: Option<&str>) -> Vec<String> {
+pub(crate) fn cli_names(name: &str, windows: bool, pathext: Option<&str>) -> Vec<String> {
     let mut names = vec![name.to_owned()];
     if windows && Path::new(name).extension().is_none() {
         let suffixes = pathext
@@ -169,19 +169,28 @@ fn on_path(path: &OsStr, names: &[String]) -> bool {
     find_on_path(path, names).is_some()
 }
 
-/// Whether this process's user may execute the file.
-#[cfg(unix)]
-pub fn is_executable(path: &Path) -> bool {
-    use std::os::unix::ffi::OsStrExt;
-    // Executable for this process's user, as the launch's `shutil.which` asks, not by any x bit.
-    std::ffi::CString::new(path.as_os_str().as_bytes())
-        .is_ok_and(|path| unsafe { libc::access(path.as_ptr(), libc::X_OK) } == 0)
+/// True for a regular file this process may execute (`X_OK` on Unix).
+pub fn can_execute(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::{ffi::CString, os::unix::ffi::OsStrExt};
+        CString::new(path.as_os_str().as_bytes())
+            // SAFETY: the name is terminated and readable for the duration of this call.
+            .is_ok_and(|path| unsafe { libc::access(path.as_ptr(), libc::X_OK) == 0 })
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
 }
 
-/// Every file counts as executable where there are no execute permissions.
-#[cfg(not(unix))]
-pub fn is_executable(_: &Path) -> bool {
-    true
+/// [`can_execute`] under the name the callers in this crate use. The permission of this process's
+/// user counts, as the launch's `shutil.which` asks, not any execute bit.
+pub(crate) fn is_executable(path: &Path) -> bool {
+    can_execute(path)
 }
 
 /// Run every preflight check over `root`; the caller refuses when the list is nonempty.

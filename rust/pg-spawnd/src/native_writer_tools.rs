@@ -1,4 +1,5 @@
 //! Resolve writer prerequisites in the target host's effective environment.
+use pg_worker_core::env_check::can_execute;
 use pg_worker_core::host_readiness::{Native, Probe, Runner, SandboxStatus, WRITER_SANDBOX};
 use serde_json::{json, Value};
 use std::{
@@ -6,18 +7,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
-fn executable(path: &Path) -> bool {
-    path.is_file() && pg_worker_core::env_check::is_executable(path)
-}
-
 pub(crate) fn resolve_on_path(path: &OsStr, cwd: &Path, program: &str) -> Result<PathBuf, String> {
     let executable_path = if Path::new(program).components().count() > 1 {
         let candidate = cwd.join(program);
-        executable(&candidate).then_some(candidate)
+        can_execute(&candidate).then_some(candidate)
     } else {
         std::env::split_paths(path)
             .map(|directory| cwd.join(directory).join(program))
-            .find(|candidate| executable(candidate))
+            .find(|candidate| can_execute(candidate))
     };
     executable_path.ok_or_else(|| format!("tool_missing: {program}"))
 }

@@ -20,6 +20,7 @@
         "deploy/manifest.toml",
         "deploy/systemd/README.md",
         "capabilities.toml",
+        "capabilities.d/SPAWND-HOST-UNIT.toml",
         "changelog.d/SPAWND-HOST-UNIT.md",
         "docs/REVIEW-METHOD.md",
         "docs/host-tools.md",
@@ -76,7 +77,11 @@
         "rust/plangraph-cli/tests/host_sync_rollout/serve_wait.rs",
         "docs-map.d/65848b11f35cd76ba25174ae14d78ce4f0bbe1953e18c6b9b9a5f5fdaa8b5acd.map",
         "rust/plangraph-cli/src/host_sync_release/live_limit.rs",
-        "docs-map.d/10d4d9294b67a624d2a2aeb24cd36b783b40adde9d1e6fffa9daa8504bf55347.map"
+        "docs-map.d/10d4d9294b67a624d2a2aeb24cd36b783b40adde9d1e6fffa9daa8504bf55347.map",
+        "CONTRIBUTING.md",
+        "docs/TESTING.md",
+        "docs/placement-rules.md",
+        "tools/split/scrub_ci.toml"
       ],
       "exports": [
         "pg-spawnd-serve.service",

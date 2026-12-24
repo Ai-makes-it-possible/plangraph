@@ -57,7 +57,7 @@ See [MiMo seats](operations/spawner-mimo-seats.md) for seat timeout retries and 
 A review card with an empty diff fails once with `empty_diff` before any leg.
 
 ### Writer result finalization
-Managed Git attribution and publication are described in the [writer launch guide](operations/spawner-writer-launch.md#managed-git-hooks).
+Managed Git attribution and publication are described in the [writer launch guide](operations/spawner-writer-launch.md#managed-git-hooks). Every writer clone also needs its [clone hooks](operations/spawner-writer-launch.md#writer-clone-hooks). The publication policy build uses the native writer's build-drive floor, including the default cap on an unprofiled mount.
 Terminal saves dispatch review verdicts to the keeper:
 - `verdict.json` audits outcomes; `verdict.delivered` stops replay.
 - Invalid evidence, missing keys, unwitnessed families and unparseable verdicts skip.
@@ -98,7 +98,7 @@ credential ID. This selection also applies to mixed legacy/v2 stores. A failed q
 `no row / inactive or store error`, not a login instruction; credentials stay out of logs and events.
 ### Doctor host source checks
 
-See [doctor checks](operations/spawner-doctor.md). To check Omnigraph health and read the plangraph project hub, run `python3 -m plangraph.spawner.doctor --memory-probe` with `og-memory` on PATH, `OG_MEMORY_BASE_URL` set to the graph route, and `OG_MEMORY_TOKEN_FILE` set to a private token file. See [queue](operations/spawner-admission-queue.md) for session names and the admission window, and [land-go](operations/spawner-land-go.md) for landing a batch on a GO row.
+See [doctor checks](operations/spawner-doctor.md). To check Omnigraph health and read the plangraph project hub, run `python3 -m plangraph.spawner.doctor --memory-probe` with `og-memory` on PATH, `OG_MEMORY_BASE_URL` set to the graph route, and `OG_MEMORY_TOKEN_FILE` set to a private token file. See [queue](operations/spawner-admission-queue.md) for session names, the admission window and the age limit of route evidence, and [land-go](operations/spawner-land-go.md) for landing a batch on a GO row.
 
 On Linux, doctor and MCP skip Windows-mounted PATH entries (see [doctor checks](operations/spawner-doctor.md#linux-tool-search)).
 
@@ -139,7 +139,7 @@ Dry runs launch nothing; a workspace review's dry run still records the `placeme
 Repository-required reviews that use the existing checkout apply orchestration fallback
 health thresholds. In-worker native reviews with a disposable checkout can run locally
 without host registration if worker placement is allowed and the host meets disk and RAM limits.
-Native writer capacity and its queue are described in [placement rules](placement-rules.md). `overflow.py` applies the place limit and the host-profile lookup; `pg-spawnd native-writer-policy places` and `host-profile` are their Rust counterparts, not yet called by it. `agents-view` shows these numbers per computer ([inventory](specs/WEB-DATA-AGENTS-ALL-HOSTS.md#hardware-numbers-per-computer)).
+[Placement rules](placement-rules.md) cover native writer capacity and queues. `overflow.py` checks the place limit and host profile. The Rust counterparts are `pg-spawnd native-writer-policy places` and `host-profile`. `agents-view` reports them [per computer](specs/WEB-DATA-AGENTS-ALL-HOSTS.md#hardware-numbers-per-computer). The feeder, native writer, and native batch use `worker-core` to select drives and refuse starts during pressure holds. A launched check that ends, green or red, records `first_check_ended` and releases the [unbuilt writer’s disk reservation](writer-feeder.md#free-disk-for-a-new-start). Pool and infrastructure refusals keep the reservation. Standalone checks add none.
 An explicit checkout launch validates the requested leg before forwarding it.
 A null checkout field uses normal spawn admission.
 Overflow placements carry the transferred checkout ref when one exists. The launch
@@ -218,7 +218,7 @@ and retains ordered creation evidence in `worktree_attempts`; `base_sha` is the
 attempt's starting commit (main head or continuation tip). A failed fixer creation
 records no worktree and a null cwd, never its parent's path. Runner `JobInfo.cwd`,
 process cwd and child PWD use that path. With the flag off, cwd is unchanged;
-dry runs create nothing. Admission fetches origin's default branch (an `origin/HEAD` that names a branch the remote lacks, as in a clone of a lane checkout, is unknown and the default is `main`) and refuses stale workers and continuations (`base_stale`); a review or judge of a `diff_ref` head is admitted on a lagging checkout or head when that head merges into the fetched origin tip without a conflict (`pg-spawnd base-fresh --merges-cleanly` runs Git merge-tree; the run records `base_behind`), and refused `base_stale` on a conflict or a failed fetch; a card `base_decision` needs scoped operator proof from the configured decision authority to waive known lag; cleanup removes only unadmitted attempts created by this run and never continuations; detached CLI waits for admission (180-second timeout: `base_admission_timeout`, exit 1); the pre-launch leg probes inside that wait get a third of the timeout each and half in all per spawn (`leg_probe.ProbeBudget`), so a dispatched probe timeout books a probe failure and the spawn can fail over until it refuses `probe_budget_exhausted`; no pg-reap lock sharing is
+dry runs create nothing. Admission fetches origin's default branch (an `origin/HEAD` that names a branch the remote lacks, as in a clone of a lane checkout, is unknown and the default is `main`) and refuses stale workers and continuations (`base_stale`); a review or judge of a `diff_ref` head is admitted on a lagging checkout or head when that head merges into the fetched origin tip without a conflict (`pg-spawnd base-fresh --merges-cleanly` runs Git merge-tree, as the changelog and docs check of `pg-policy` does; the run records `base_behind`), and refused `base_stale` on a conflict or a failed fetch; a card `base_decision` needs scoped operator proof from the configured decision authority to waive known lag; cleanup removes only unadmitted attempts created by this run and never continuations; detached CLI waits for admission (180-second timeout: `base_admission_timeout`, exit 1); the pre-launch leg probes inside that wait get a third of the timeout each and half in all per spawn (`leg_probe.ProbeBudget`), so a dispatched probe timeout books a probe failure and the spawn can fail over until it refuses `probe_budget_exhausted`; no pg-reap lock sharing is
 implemented, and enabling by default and the Rust port remain later slices. A refusal record names the refused card (`card_hash`, and `diff_head` for a `diff_ref`). A failed run that launched no spawner leg (native Codex, an external harness) keeps its own `reason` as `error` instead of the unlaunched legs' `run_terminated_before_leg` label.
 
 Session `launch` uses the same fetched-base admission before preparing launch arguments, reserving its counter or writing its prompt. A stale checkout refuses with the spawn `base_stale` reason and leaves only the session refusal audit.

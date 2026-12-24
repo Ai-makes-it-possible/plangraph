@@ -5,6 +5,8 @@ use std::path::Path;
 
 pub(super) mod booked;
 mod center;
+pub(super) mod native_merge;
+pub(super) mod native_observation;
 pub(super) use center::{rows_for_host, StaleQuota};
 /// Read the first non-null alias supplied by the producer.
 pub(crate) fn field<'a>(r: &'a Value, names: &[&str]) -> Option<&'a Value> {
@@ -297,8 +299,14 @@ pub(crate) fn shadow_rows(
 /// Print the most recent available observation for each provider, account and window;
 /// `pool` prints the per-window readout of the codex pool instead.
 pub fn run_status(env: &Env, args: &[String]) -> i32 {
-    if args.first().is_some_and(|a| a == "pool") {
-        return super::pool::run_pool(env, &args[1..]);
+    match args.first().map(String::as_str) {
+        Some("pool") => return super::pool::run_pool(env, &args[1..]),
+        Some("native-observe") => return native_observation::run(env, &args[1..]),
+        Some("native-merge") => return native_merge::run(env, &args[1..]),
+        Some(verb @ ("--export" | "--push")) => {
+            return super::quota_publish::run(env, verb, &args[1..])
+        }
+        _ => {}
     }
     let mut effective = env.clone();
     match args {
@@ -307,7 +315,7 @@ pub fn run_status(env: &Env, args: &[String]) -> i32 {
             effective.insert("QUOTA_SNAPSHOT_DB".into(), path.clone());
         }
         _ => {
-            eprintln!("usage: plangraph quota [--db PATH]");
+            eprintln!("usage: plangraph quota [--db PATH | --export PATH | --push SSH_DESTINATION | pool | native-observe | native-merge]");
             return 2;
         }
     }

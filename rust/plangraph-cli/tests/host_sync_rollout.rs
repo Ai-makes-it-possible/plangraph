@@ -199,8 +199,14 @@ fi
 
     /// Run either the release cycle or the inbox in the same isolated home.
     fn command(&self, args: &[&str]) -> Output {
+        self.command_with(&[("PLANGRAPH_RESTART_STALE_SERVICES", "1")], args)
+    }
+
+    /// Run the CLI with `extra` as its only host settings.
+    fn command_with(&self, extra: &[(&str, &str)], args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_plangraph"))
             .env_clear()
+            .envs(extra.iter().copied())
             .env("HOME", &self.home)
             .env("CARGO_TARGET_DIR", self.home.join("target"))
             .env("PLANGRAPH_CARGO_TARGET_DIR", self.home.join("target"))

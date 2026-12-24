@@ -1,9 +1,17 @@
 # Feeder decision evidence
 
-The public `plangraph feed --once` command requires dry-run or readback mode
-while the production hold is in force. With `--record-shadow` it publishes an
-atomic 30-minute observation, including a reason code for a failed evaluation.
-Readback makes no Keeper writes and publishes no scheduled observation.
+The public `plangraph feed --once` command starts writers only on the one
+computer that `live_host` of `deploy/feeder/policy.toml` names, and only as that
+computer's [live setting](writer-feeder.md#live-starts) permits. Every other tick
+is dry, and `live.held_by` says why a tick was held. With `--record-shadow` it
+publishes an atomic 30-minute observation, including a reason code for a failed
+evaluation. Readback makes no Keeper writes and publishes no scheduled
+observation.
+
+The [`feeder.shadow` check](operations/oversight-inbox.md#feeder-shadow) compares
+these observations with the writers that run. A feeder writer whose status file is
+on no start row of `feeder/starts.jsonl` raises an urgent finding, and a running
+feeder timer without an observation in the last ten minutes raises its own.
 
 ## Placement report
 
@@ -12,12 +20,17 @@ event journal. Each host's count includes admitted runs in the chosen window.
 Each run includes the observed placement candidates, including refusal, rank,
 load per core, free memory in MiB, free bytes on the build mount, and occupied
 writer places. A legacy start can lack placement evidence. The report skips
-malformed journal lines and returns their count in `skipped_lines`.
+malformed journal lines and returns their count in `skipped_lines`. Starts and
+candidates recorded under a former computer name share the count and placement history of its
+[registry id](writer-feeder.md#one-name-per-computer).
 
 The site operator must publish the writer request at
 `placement-shadow/implement.json` under the spawner state directory. This
 repository ships the readers. Each host reading and its readiness check must
 be at most 120 seconds old, and neither timestamp can be in the future.
+When several names identify the same host, fractional seconds determine which
+readiness measurement is newest. Only single-component names are used to open
+readiness and fleet files.
 The feeder and the spawner's route observation prepare the same request using
 the registered writer roster and completed native runs for learned demand.
 The shared chooser ranks and explains every supplied candidate. The record
@@ -25,6 +38,9 @@ also lists registered writer hosts without readings. An available request
 limits proposals to the ranked winner and refuses when no candidate qualifies.
 A missing request remains visible as unavailable placement evidence, with the
 ordinary local gates still determining the dry decision.
+
+A tick reads work disks before quota: an ordered drive policy stops at the first eligible
+disk, a pinned one reads only the first, else all are read. With none eligible, it ends there.
 
 ## Parked work
 
@@ -64,8 +80,11 @@ as `feeder_backoff_unavailable` and records the observation as unavailable.
 When the read reaches the work cutoff of the tick, the decision and the recorded
 observation carry `tick_deadline` instead.
 
-A live tick claims, reserves one start of every batch member, and takes a single
-dispatch grant before the spawner runs. A refused reservation releases the claims
+A live tick reads the kill switch, `live_host`, the live setting and the start
+record again before each claim, writes the start to `feeder/starts.jsonl` before
+the spawner is asked, and reads the switch, the host, the setting and the writer
+places once more after the dispatch grant. It claims, reserves one start
+of every batch member, and takes a single dispatch grant before the spawner runs. A refused reservation releases the claims
 before any spawn or model call. The reservation is saved in the state directory as
 `attempt-<id>.json` until the Keeper confirms its settlement; without that record
 nothing is dispatched. From the dispatch request on, a writer counts as possibly
@@ -93,3 +112,8 @@ settle as capacity; every other known end, a quota stop inside a run included, i
 a failure. A later tick settles from the spawner inventory once the run, or the
 last child it handed off to, has ended with no surviving process. An attempt whose
 outcome cannot be proven stays reserved until a router release.
+
+## Waiting reviews
+
+The flow snapshot counts waiting reviews from the spawner listing through the feeder adapters. The
+rules for stale runs and unlisted hosts are in [flow watchdog](flow-watchdog.md), "Pool use".

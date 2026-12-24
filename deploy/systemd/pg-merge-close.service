@@ -11,6 +11,6 @@ StateDirectoryMode=0700
 # PG_URL and PG_TOKEN_FILE name a keeper token of role `system`; the closed and the flagged keys go to the journal.
 # PG_MERGE_CLOSE_REQUIRE_SEATS unset follows the keeper setting require_seats (off: a missing seat is flagged); 1 demands seats, 0 flags.
 # Keeper runs and checkpoints the authenticated scope before returning the close report.
-ExecStart=%h/.local/bin/plangraph merge-close --keeper-scope
+ExecStart=%h/.local/bin/plangraph merge-close --keeper-scope --scheduled
 TimeoutStartSec=420
 UMask=0077

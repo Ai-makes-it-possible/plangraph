@@ -177,6 +177,19 @@ pub(in super::super) fn exercise_manual<'py>(
             .unwrap(),
         before + 4
     );
+    // The head a GO named is kept as a landing of its item, for the deploy floor.
+    let pinned = py
+        .arguments(&[
+            &py.text("demo:CODE").unwrap(),
+            &py.text(&git_sha(repo, "main")).unwrap(),
+        ])
+        .unwrap();
+    let named = store
+        .attr("_go_heads")
+        .and_then(|heads| heads.method("__getitem__", &[&pinned]))
+        .and_then(|heads| heads.method("__contains__", &[&py.text(code).unwrap()]))
+        .and_then(|held| held.truth());
+    assert!(named.unwrap(), "{code} is not remembered");
 }
 
 /// Preserve the original Keeper refusal from the independently bound PR resolver.

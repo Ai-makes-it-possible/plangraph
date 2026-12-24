@@ -1,7 +1,7 @@
 //! Scheduled cleanup of terminal native run worktrees, while retaining their run records.
 use crate::{
     cleanup_policy::{self, Policy},
-    disk_hygiene::{git, scan_hygiene_tree, Guards, HygieneInventory, Report, HYGIENE_IDLE},
+    disk_hygiene::{git_by, scan_hygiene_tree, Guards, HygieneInventory, Report, HYGIENE_IDLE},
     merged_sweep, reap_journal, reap_run_dirs, sweep_runs, work_copies, worktree,
 };
 use std::{
@@ -37,9 +37,18 @@ pub fn sweep_finished_runs_in(
     inventory: impl Fn(Instant) -> io::Result<HygieneInventory>,
     managed: &[PathBuf],
 ) -> io::Result<(Report, BTreeMap<u64, u64>)> {
-    sweep_finished_runs_with_units(state, pins, now, end, apply, inventory, managed, |_| {
-        Ok(false)
-    })
+    let free = |_: &Path| Ok(false);
+    sweep_finished_runs_with_units(
+        state,
+        pins,
+        now,
+        end,
+        apply,
+        inventory,
+        managed,
+        free,
+        &|| true,
+    )
 }
 
 /// Sweep terminal run checkouts after rechecking unit references and checkout ownership.
@@ -53,6 +62,7 @@ pub fn sweep_finished_runs_with_units(
     inventory: impl Fn(Instant) -> io::Result<HygieneInventory>,
     managed: &[PathBuf],
     referenced_by_unit: impl Fn(&Path) -> io::Result<bool>,
+    unlink: &dyn Fn() -> bool,
 ) -> io::Result<(Report, BTreeMap<u64, u64>)> {
     let mut freed = BTreeMap::<u64, u64>::new();
     let mut report = Report {
@@ -114,7 +124,7 @@ pub fn sweep_finished_runs_with_units(
             };
             reap_journal::directory(&run)?;
             let meta = reap_journal::directory(&worktree)?;
-            let Some((repo, row)) = owner(&run, &worktree)? else {
+            let Some((repo, row)) = owner(&run, &worktree, Some(end))? else {
                 return Ok(None);
             };
             let ended = !registry_unavailable && ended_locally(&row);
@@ -122,7 +132,7 @@ pub fn sweep_finished_runs_with_units(
             if !finished && !ended && !old_enough {
                 return Ok(None);
             }
-            Policy::load()?.check(&worktree, Some(&repo))?;
+            Policy::load()?.check_until(&worktree, Some(&repo), Some(end))?;
             if guards.protects(&worktree) {
                 return Err(io::Error::other("pinned or in use"));
             }
@@ -131,7 +141,8 @@ pub fn sweep_finished_runs_with_units(
             if apply {
                 _creation = worktree::mutation_lock(&repo).map_err(io::Error::other)?;
                 _writer = reap_run_dirs::lock_writer(&run)?;
-                if !owner(&run, &worktree)?.is_some_and(|fresh| fresh.0 == repo && fresh.1 == row)
+                if !owner(&run, &worktree, Some(end))?
+                    .is_some_and(|fresh| fresh.0 == repo && fresh.1 == row)
                     || Guards::load(pins, state)?.protects(&worktree)
                     || !reap_journal::directory(&worktree).is_ok_and(|fresh| {
                         crate::disk_hygiene::file_identity(&fresh)
@@ -147,20 +158,26 @@ pub fn sweep_finished_runs_with_units(
                     !tree.is_main && tree.protection.is_none() && Path::new(&tree.path) == worktree
                 })
                 .ok_or_else(|| io::Error::other("linked worktree unavailable or locked"))?;
-            let merged_tip = ended
+            let published = ended
                 && (registration.branch.is_some()
                     || (row["final_head"] == registration.head
                         && row["base_sha"]
                             .as_str()
-                            .is_some_and(|base| base != registration.head)))
-                && require_merged_main(&repo, &registration.head).is_ok();
+                            .is_some_and(|base| base != registration.head)));
+            let merged_tip = published
+                && match require_merged_main(&repo, &registration.head, end) {
+                    Ok(()) => true,
+                    // A check that ran out of time says nothing about the merge.
+                    Err(error) if error.kind() == io::ErrorKind::TimedOut => return Err(error),
+                    Err(_) => false,
+                };
             let bypass_idle = finished || merged_tip;
             if !bypass_idle && !old_enough {
                 return Ok(None);
             }
             reap_journal::check_mounts(&worktree)?;
-            merged_sweep::verify_checkout(&registration)?;
-            verify_published_head(&repo, &registration.head)?;
+            merged_sweep::verify_checkout_by(&registration, Some(end))?;
+            verify_published_head(&repo, &registration.head, end)?;
             let (bytes, newest) = scan_hygiene_tree(&worktree, end)?;
             let idle = if bypass_idle { HYGIENE_IDLE } else { IDLE };
             if now.duration_since(newest).unwrap_or_default() <= idle {
@@ -177,31 +194,34 @@ pub fn sweep_finished_runs_with_units(
                 ));
             }
             if apply {
-                verify_published_head(&repo, &registration.head)?;
+                verify_published_head(&repo, &registration.head, end)?;
                 if merged_tip && !finished {
-                    require_merged_main(&repo, &registration.head)?;
+                    require_merged_main(&repo, &registration.head, end)?;
                 }
                 let remove = || {
-                    cleanup_policy::remove(
+                    cleanup_policy::remove_until(
                         &worktree,
                         Some(&repo),
                         Some(state),
                         "finished-run-worktree",
+                        Some(end),
                         || {
-                            if git(&worktree, &["rev-parse", "HEAD"])?.trim() != registration.head {
+                            let head = git_by(&worktree, &["rev-parse", "HEAD"], Some(end))?;
+                            if head.trim() != registration.head {
                                 return Err(io::Error::other("run worktree HEAD changed"));
                             }
-                            merged_sweep::verify_checkout(&registration)?;
-                            crate::git::git(
-                                &repo,
-                                &["worktree", "remove", "--", &registration.path],
-                            )
-                            .map(drop)
-                            .map_err(io::Error::other)
+                            merged_sweep::verify_checkout_by(&registration, Some(end))?;
+                            let remove = ["worktree", "remove", "--", &registration.path];
+                            cleanup_policy::last_step(Some(end), unlink, || {
+                                crate::git::git(&repo, &remove)
+                                    .map(drop)
+                                    .map_err(io::Error::other)
+                            })
                         },
                     )
                 };
                 if let Some(registry) = &mut registry {
+                    work_copies::ending(&mut registry.connection, &registry.host, &worktree)?;
                     work_copies::remove_registered(
                         &mut registry.connection,
                         &registry.host,
@@ -222,6 +242,9 @@ pub fn sweep_finished_runs_with_units(
                     worktree.display()
                 ));
                 if apply {
+                    crate::hygiene_watchdog::freed(bytes);
+                }
+                if apply {
                     report.freed_bytes = report.freed_bytes.saturating_add(bytes);
                     let total = freed.entry(device).or_default();
                     *total = total.saturating_add(bytes);
@@ -230,9 +253,7 @@ pub fn sweep_finished_runs_with_units(
                 }
             }
             Ok(None) => {}
-            Err(error) => report
-                .skipped
-                .push(format!("{}: {error}", worktree.display())),
+            Err(error) => report.skip_failed(&worktree, "", &error),
         }
         if reader_failed {
             break;
@@ -267,9 +288,9 @@ fn registered_copies() -> io::Result<Option<RegisteredCopies>> {
 }
 
 /// Require local evidence of publication to origin, including a pushed lane awaiting merge.
-fn verify_published_head(repo: &Path, head: &str) -> io::Result<()> {
+fn verify_published_head(repo: &Path, head: &str, end: Instant) -> io::Result<()> {
     // Ignore origin's default-branch alias. Ask for one extra match in case it appears first.
-    let references = git(
+    let references = git_by(
         repo,
         &[
             "--no-replace-objects",
@@ -279,6 +300,7 @@ fn verify_published_head(repo: &Path, head: &str) -> io::Result<()> {
             &format!("--contains={head}"),
             "refs/remotes/origin/",
         ],
+        Some(end),
     )?;
     if !references
         .lines()
@@ -292,8 +314,8 @@ fn verify_published_head(repo: &Path, head: &str) -> io::Result<()> {
 }
 
 /// Require the saved tip to be contained in the repository's local main tracking branch.
-fn require_merged_main(repo: &Path, head: &str) -> io::Result<()> {
-    git(
+fn require_merged_main(repo: &Path, head: &str, end: Instant) -> io::Result<()> {
+    git_by(
         repo,
         &[
             "--no-replace-objects",
@@ -302,15 +324,20 @@ fn require_merged_main(repo: &Path, head: &str) -> io::Result<()> {
             head,
             "refs/remotes/origin/main",
         ],
+        Some(end),
     )
     .map(drop)
-    .map_err(|_| io::Error::other("run worktree HEAD is not contained in origin/main"))
+    .map_err(|error| match error.kind() {
+        io::ErrorKind::TimedOut => error,
+        _ => io::Error::other("run worktree HEAD is not contained in origin/main"),
+    })
 }
 
 /// Read the terminal run and its recorded checkout and repository identity.
 pub(crate) fn owner(
     run: &Path,
     checkout: &Path,
+    end: Option<Instant>,
 ) -> io::Result<Option<(PathBuf, serde_json::Value)>> {
     let path = run.join("record.json");
     if !path.symlink_metadata()?.is_file() {
@@ -328,7 +355,7 @@ pub(crate) fn owner(
         .map(Path::new)
         .filter(|path| path.is_absolute())
         .ok_or_else(|| io::Error::other("run repository ownership unavailable"))?;
-    Policy::load()?.check(checkout, Some(repo))?;
+    Policy::load()?.check_until(checkout, Some(repo), end)?;
     Ok(Some((repo.canonicalize()?, row)))
 }
 

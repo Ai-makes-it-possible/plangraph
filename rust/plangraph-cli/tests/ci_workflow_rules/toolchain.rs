@@ -63,6 +63,22 @@ fn check_steps(list: &[&Value], name: &str, shared_installer: bool) -> bool {
     installs
 }
 
+/// The fallback builds in one bounded step what the shared job builds, so it needs as many cargo jobs.
+#[test]
+fn the_fallback_helper_build_is_the_shared_build() {
+    let build = |owner: &Value| {
+        let step = steps(owner).into_iter().find(|step| {
+            step["with"]["command"]
+                .as_str()
+                .is_some_and(|command| command.starts_with("cargo build "))
+        });
+        let with = &step.expect("a bounded cargo build")["with"];
+        (with["command"].clone(), with["seconds"].clone())
+    };
+    let action = load(".github/actions/fleet-helper/action.yml");
+    assert_eq!(build(&action["runs"]), build(&workflow()["jobs"]["helper"]));
+}
+
 fn shell_commands(step: &Value) -> impl Iterator<Item = &str> {
     let command = (step["uses"] == "./.github/actions/bounded-step")
         .then(|| step["with"]["command"].as_str())
@@ -211,4 +227,168 @@ fn windows_spawner_tests_prepare_pytest_and_a_staged_policy() {
 #[test]
 fn self_hosted_rust_jobs_use_local_target_and_skip_cache() {
     super::runner_routing::assert_rust_runner_setup();
+}
+
+const PLACEMENT: &str = "pg-placement-rules";
+
+/// `path` as one word of a shell script.
+pub(super) fn quoted(path: &std::path::Path) -> String {
+    format!("'{}'", path.display().to_string().replace('\'', "'\\''"))
+}
+
+/// The shared job, the fallback build, the staging and the action's check handle one set of binaries, and the
+/// placement helper lands where the Python fixture looks before it starts its own build.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_fleet_helper_hands_every_built_binary_to_its_users() {
+    use pg_worker_core::executable_test_support::write_ready_script;
+    let workflow = workflow();
+    let action = load(".github/actions/fleet-helper/action.yml");
+    let step = |owner: &Value, name: &str| {
+        let found = super::step_named(owner, name).unwrap_or_else(|| panic!("{name}"));
+        let script = found["run"].as_str().or(found["with"]["command"].as_str());
+        script.unwrap().to_owned()
+    };
+    let binaries = |command: String| {
+        let named = Regex::new(r"--bin (\S+)").unwrap();
+        let found = named.captures_iter(&command).map(|c| c[1].to_owned());
+        found.collect::<std::collections::BTreeSet<_>>()
+    };
+    let shared = &workflow["jobs"]["helper"];
+    let built = binaries(step(shared, "Build Rust CLIs for Python integration tests"));
+    assert_eq!(
+        built,
+        binaries(step(&action["runs"], "Build fleet projection helper"))
+    );
+    assert!(built.contains(PLACEMENT), "{built:?}");
+
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let ran = dir.join("helper-ran");
+    // The stubs name their source and their binary, so a swapped one is seen.
+    let marker = quoted(&ran);
+    let stub = |source: &str, name: &str| format!("#!/bin/sh\necho {source}:{name} >> {marker}\n");
+    let build = |release: &std::path::Path, source: &str| {
+        std::fs::create_dir_all(release).unwrap();
+        for name in &built {
+            write_ready_script(release, name, &stub(source, name));
+        }
+        std::fs::write(release.join("libpg_spawnd.so"), "routing library").unwrap();
+    };
+    build(&dir.join("target/release"), "shared");
+    let run = |script: &str, env: &[(&str, &std::path::Path)]| {
+        let out = Command::new("bash")
+            .args(["-c", script])
+            .current_dir(root())
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("RUNNER_TEMP", dir)
+            .env("GITHUB_PATH", dir.join("path"))
+            .env("GITHUB_ENV", dir.join("env"))
+            .envs(env.iter().copied())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    };
+    run(
+        &step(shared, "Stage the helper with its tree id"),
+        &[("CARGO_TARGET_DIR", &dir.join("target"))],
+    );
+
+    let take = step(&action["runs"], "Take the shared helper");
+    let taken = |name: &str| {
+        let output = dir.join(name);
+        run(&take, &[("GITHUB_OUTPUT", &output)]);
+        std::fs::read_to_string(output).unwrap_or_default()
+    };
+    assert_eq!(taken("complete"), "ready=true\n");
+
+    // The fixture compares the helper's time with every Rust source of the checkout.
+    let source = dir.join("source.rs");
+    std::fs::write(&source, "").unwrap();
+    let staged = dir.join("fleet-helper");
+    let aside = dir.join("fleet-helper-aside");
+    let expose = step(&action["runs"], "Expose the fleet helper");
+    let configured = dir.join("configured target");
+    let checkout = dir.join("checkout/rust/target");
+    let fallback = dir.join("fallback");
+    std::fs::create_dir(&fallback).unwrap();
+    // A shared run has no local release build; a fallback run has no shared artifact.
+    for (ready, from) in [("true", "shared"), ("", "local")] {
+        if ready.is_empty() {
+            std::fs::rename(&staged, &aside).unwrap();
+        }
+        for (target, variable, value) in [
+            (&configured, "CARGO_TARGET_DIR", &configured),
+            (&checkout, "GITHUB_WORKSPACE", &dir.join("checkout")),
+        ] {
+            if ready.is_empty() {
+                build(&target.join("release"), from);
+            }
+            let ready = std::path::Path::new(ready);
+            run(
+                &expose,
+                &[("SHARED_HELPER_READY", ready), (variable, value)],
+            );
+            let exposed = target.join("debug").join(PLACEMENT);
+            let written = |path: &std::path::Path| path.metadata().unwrap().modified().unwrap();
+            assert!(written(&exposed) >= written(&source), "{exposed:?}");
+            let held = std::fs::read_to_string(&exposed).unwrap();
+            assert_eq!(held, stub(from, PLACEMENT));
+            assert!(Command::new(&exposed).status().unwrap().success());
+            std::fs::remove_file(exposed).unwrap();
+        }
+    }
+    std::fs::rename(&aside, &staged).unwrap();
+    std::fs::remove_file(staged.join(PLACEMENT)).unwrap();
+    assert_eq!(taken("incomplete"), "");
+
+    // The Python fixture runs what the action exposed and starts no cargo build of its own.
+    run(
+        &expose,
+        &[
+            ("SHARED_HELPER_READY", std::path::Path::new("")),
+            ("CARGO_TARGET_DIR", &configured),
+        ],
+    );
+    let bin = dir.join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let cargo = dir.join("cargo-ran");
+    let log = quoted(&cargo);
+    let log = format!("#!/bin/sh\necho \"$@\" >> {log}\nexit 9\n");
+    write_ready_script(&bin, "cargo", &log);
+    // Publishing a fixture runs it once.
+    std::fs::remove_file(&cargo).unwrap();
+    let _ = std::fs::remove_file(&ran);
+    let mut python = super::python_inputs::test_python::command();
+    let inherited = python
+        .get_envs()
+        .find_map(|(name, value)| (name == "PATH").then_some(value).flatten())
+        .unwrap()
+        .to_owned();
+    let path = std::iter::once(bin).chain(std::env::split_paths(&inherited));
+    // A CI run selects and reorders tests through these; the probe runs the one it names.
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("PYTEST_") {
+            python.env_remove(name);
+        }
+    }
+    let out = python
+        .current_dir(root())
+        .env("PATH", std::env::join_paths(path).unwrap())
+        .env("CARGO_TARGET_DIR", &configured)
+        .args(["-m", "pytest", "-q", "-p", "no:cacheprovider", "--basetemp"])
+        .arg(dir.join("pytest"))
+        .args([
+            "tests/test_keeper_placement_bridge.py",
+            "-k",
+            "real_rust_helper",
+        ])
+        .output()
+        .unwrap();
+    // The stub answers no request, so that test fails; an interrupted or empty run ends with another status.
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let called = std::fs::read_to_string(&ran).unwrap_or_default();
+    assert_eq!(called, format!("local:{PLACEMENT}\n"), "{out:?}");
+    assert!(!cargo.exists(), "{out:?}");
 }

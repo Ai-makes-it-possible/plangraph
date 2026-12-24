@@ -88,6 +88,13 @@ Only per-fixer refusal and fixer threshold are enforced.
 (published in plan, not enforced): they do not configure routing seats, enforce family diversity,
 limit rounds, or trigger replanning. No seat-count admission API is provided.
 The sample `max_rounds` override above changes displayed policy only.
+## Routed seat coverage
+
+`plangraph routing-policy review-seats` and `review-weak-pair` expose the Rust
+choice of distinct seat families over an admitted leg order. `review-uncovered`
+exposes the matching writer-family coverage check. The Python planner
+and Keeper verdict admission do not call them yet.
+
 Interim (D-2905): opencode free seat legs with every tool denied count by their request-side session-store model (witness_kind request-side-opencode-store); a response-side source (gateway logs) replaces this when it exists.
 
 Batch ONE-review is an advisory plan-time orchestration convention, not an admission
@@ -205,6 +212,8 @@ for each scope until it starts or produces a verdict. Canonical CLI review metad
 such as `TEST_GAMING` is read outside Markdown quotes and fences.
 The [split review invariants](specs/MUSE-EMBER-REQUIRED-REVIEW-SEAT-OPENCODE-GO-FIRST.md#split-review-invariants)
 define the join and fallback outcomes.
+A saved route without a `routed_at` time of the last six hours reserves no seat,
+for a first seat or a spare.
 
 Use `plangraph review --report` to read wall time, the slowest part, reviewer
 families, findings by severity and part, and repeated seats. Select a head with

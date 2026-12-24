@@ -96,6 +96,7 @@ impl Host {
     pub(super) fn spawn_run(&self, report: std::process::Stdio) -> std::process::Child {
         Command::new(env!("CARGO_BIN_EXE_plangraph"))
             .env_clear()
+            .env("PLANGRAPH_RESTART_STALE_SERVICES", "1")
             .env("HOME", &self.fixture.home)
             .env("CARGO_TARGET_DIR", self.fixture.home.join("target"))
             .env(

@@ -113,13 +113,13 @@ fn prepared_start_reports_the_claim_cause_and_preserves_duplicate_text() {
         reservation_mb: 0,
     });
     let runs = Runs::new(Arc::new(Supervisor::new(cfg).unwrap()));
-    let start = |run_id| {
+    let start = |run_id, plan: &Value| {
         runs.start_prepared(
             state,
             &Args::new(),
             "fixture",
             &json!("implement"),
-            &Value::Null,
+            plan,
             &Value::Null,
             run_id,
             "job-fixture",
@@ -147,10 +147,18 @@ fn prepared_start_reports_the_claim_cause_and_preserves_duplicate_text() {
     let duplicate = state.join("runs").join(&duplicate_run);
     std::fs::create_dir_all(&duplicate).unwrap();
     std::fs::write(duplicate.join("claim"), "another owner").unwrap();
-    assert_eq!(start(&duplicate_run), "run id already started or claimed");
+    // A saved seat plan without a route time does not launch and claims nothing.
+    let unknown_run = new_run_id();
+    let message = start(&unknown_run, &json!({"seat_admission":{"legs":{}}}));
+    assert!(message.starts_with("seat_evidence_stale:"), "{message}");
+    assert!(!state.join("runs").join(&unknown_run).exists());
+    assert_eq!(
+        start(&duplicate_run, &Value::Null),
+        "run id already started or claimed"
+    );
     std::fs::create_dir(state.join("slots.json")).unwrap();
     let io_run = new_run_id();
-    let message = start(&io_run);
+    let message = start(&io_run, &Value::Null);
     assert!(message.contains("slot table: io:"), "{message}");
     assert!(!state.join("runs").join(&io_run).join("prompt.txt").exists());
 }

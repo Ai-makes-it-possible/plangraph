@@ -79,7 +79,7 @@ fn classification(decision: &Value, reason: &str) -> (Outcome, String) {
         (Outcome::Unavailable, "source_unavailable")
     } else {
         match decision["decision"].as_str() {
-            Some("would_spawn") => (Outcome::Proposed, "eligible"),
+            Some("would_spawn" | "spawned" | "pending") => (Outcome::Proposed, "eligible"),
             Some("excluded") => (Outcome::Excluded, "host_excluded"),
             Some("idle") => (Outcome::Refused, "idle"),
             _ => (Outcome::Refused, "admission_refused"),
@@ -113,8 +113,10 @@ pub(crate) fn record(path: &Path, at: i64, decision: &Value) -> io::Result<()> {
         Err(error) => return Err(error),
     };
     samples.retain(|row| (at.saturating_sub(WINDOW_SECONDS)..=at).contains(&row.at));
+    // A dry tick proposes `would_start`; a live tick reports what it `started`.
     let batches: Vec<_> = decision["would_start"]
         .as_array()
+        .or_else(|| decision["started"].as_array())
         .into_iter()
         .flatten()
         .map(item_keys)

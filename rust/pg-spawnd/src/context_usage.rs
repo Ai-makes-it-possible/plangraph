@@ -15,7 +15,7 @@ const FIELDS: [&str; 3] = [
 ];
 
 /// Return the newest usable main-transcript fill from the bounded tail.
-fn transcript_fill(path: &Path) -> Option<i128> {
+pub(crate) fn transcript_fill(path: &Path) -> Option<i128> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -59,7 +59,7 @@ fn transcript_fill(path: &Path) -> Option<i128> {
 }
 
 /// Emit a JSON number or null for the hook's transcript query.
-pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String> {
+pub fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String> {
     let [path] = args else {
         return Err("usage: pg-spawnd context-usage TRANSCRIPT".into());
     };

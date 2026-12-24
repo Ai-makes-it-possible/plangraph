@@ -156,10 +156,13 @@ fn run_cycle(args: &[OsString]) -> i32 {
 }
 
 impl Cycle<'_> {
-    /// Restart what still runs a replaced file, also after a run that installed nothing.
+    /// Restart what still runs a replaced file, also after a run that installed nothing. Only a host
+    /// that opts in does so; a dry run lists on every host.
     fn sweep_services(&mut self) -> i32 {
         #[cfg(target_os = "linux")]
-        if self.config.validate().is_ok() {
+        let opted_in = std::env::var("PLANGRAPH_RESTART_STALE_SERVICES").is_ok_and(|v| v == "1");
+        #[cfg(target_os = "linux")]
+        if (opted_in || self.dry_run) && self.config.validate().is_ok() {
             let sweep = |dry_run| {
                 let config = self.config;
                 super::super::live_services::sweep(&config.repo, self.home, &config.host, dry_run)

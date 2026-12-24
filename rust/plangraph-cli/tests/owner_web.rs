@@ -24,3 +24,7 @@ mod support;
 #[cfg(test)]
 #[path = "../../test_support/python.rs"]
 mod test_python;
+#[path = "owner_web/unreadable.rs"]
+mod unreadable;
+#[path = "owner_web/words.rs"]
+mod words;

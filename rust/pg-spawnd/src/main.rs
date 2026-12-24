@@ -19,7 +19,6 @@ mod card_sandbox;
 mod checked_run_result;
 mod cli;
 mod cli_review;
-mod context_usage;
 mod doctor_sources;
 mod empty_diff;
 #[cfg(test)]
@@ -196,6 +195,17 @@ fn main() {
             std::env::args().skip(2).collect(),
             &ops,
         ));
+    }
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("host-load")) {
+        // The load counters of this computer, read by the `host.load` oversight check.
+        match serde_json::to_string(&pg_worker_core::host_load::local()) {
+            Ok(counters) => println!("{counters}"),
+            Err(error) => {
+                eprintln!("host-load: {error}");
+                std::process::exit(1);
+            }
+        }
+        return;
     }
     #[cfg(target_os = "linux")]
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("session-lifecycle")) {

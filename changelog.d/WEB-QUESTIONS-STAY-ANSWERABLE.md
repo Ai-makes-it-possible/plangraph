@@ -6,4 +6,7 @@
 - **WEB-QUESTIONS-STAY-ANSWERABLE:** A rule is never shown as something an item waits for; a time of reading ahead of now is shown as no check.
 - **WEB-QUESTIONS-STAY-ANSWERABLE:** What is recommended and what is taken without an answer are marked apart; without a default the page shows what the item says happens without an answer, and no longer that it waits.
 - **WEB-QUESTIONS-STAY-ANSWERABLE:** Questions with a deadline ahead stand first, then they follow the saved order of the projects; where no item waits for it the page says what it holds up instead of "Blocks 0 items".
-- **WEB-QUESTIONS-STAY-ANSWERABLE:** After a question changed, a saved choice is named by its option id and never by the new label, and a changed text stays open until the next save.
+- **WEB-QUESTIONS-STAY-ANSWERABLE:** A saved choice is shown in the words it was saved with, never by a later label; a text that changed stays open until the next save, also after a reload.
+- **WEB-QUESTIONS-STAY-ANSWERABLE:** Every item with a saved answer stays reachable on the page Questions under "Answered" and from its details, also when it is done, cancelled, no longer the owner's or gone from the plan.
+- **WEB-QUESTIONS-STAY-ANSWERABLE:** "If you do not answer" stands whole in the list; a read that fails after a refused save no longer takes "Save answer" away.
+- **WEB-QUESTIONS-STAY-ANSWERABLE:** An answer or order the service cannot read is said to be there, and a change that could not be checked is said to be unchecked; a slower failed read no longer takes "Save answer" away.

@@ -8,7 +8,7 @@ pub(super) fn admit_with_reclaim<T>(
     reclaim: impl FnOnce() -> io::Result<Report>,
 ) -> io::Result<T> {
     match sample() {
-        Err(error) if error.kind() == io::ErrorKind::StorageFull => {}
+        Err(error) if pg_worker_core::work_disks::has_measured_shortage(&error) => {}
         result => return result,
     }
     let cleanup = match reclaim() {
@@ -31,6 +31,35 @@ pub(super) fn admit_with_reclaim<T>(
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    /// A full mount can be reclaimed even when another mount cannot be read.
+    #[test]
+    fn disk_admission_reclaims_a_full_mount_beside_an_unreadable_mount() {
+        use pg_worker_core::{disk_runtime::DiskSpace, work_disks};
+        use std::path::Path;
+
+        let full = Path::new("full");
+        let unreadable = Path::new("unreadable");
+        let reclaimed = Cell::new(false);
+        let sample = || {
+            work_disks::select_with(&[full, unreadable], 10, |mount| {
+                if mount == unreadable {
+                    return Err(io::ErrorKind::PermissionDenied.into());
+                }
+                Ok(DiskSpace {
+                    free: if reclaimed.get() { 15 << 30 } else { 0 },
+                    total: 100 << 30,
+                })
+            })
+        };
+        assert_eq!(sample().unwrap_err().kind(), io::ErrorKind::Other);
+        let (mount, _) = admit_with_reclaim(sample, || {
+            reclaimed.set(true);
+            Ok(Report::default())
+        })
+        .unwrap();
+        assert_eq!(mount, full);
+    }
 
     /// Exercise recovery, persistent low space, cleanup failure and unrelated refusals.
     #[test]

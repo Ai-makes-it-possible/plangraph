@@ -1,5 +1,5 @@
 //! Attribute changed paths to the authored commits of one immutable landing.
-use super::plain::PlainLanding;
+use super::plain::{self, PlainLanding};
 use crate::keeper_policy::{
     deploy_snapshot::{objects::Objects, topology::Topology, History},
     refresh_preview::claim_landings::{names_item, Observation},
@@ -31,6 +31,7 @@ pub(super) fn classify<'a>(
     history: &History,
     shas: &'a BTreeSet<String>,
     plain_main: bool,
+    fixed: Option<&str>,
     deadline: Instant,
 ) -> BTreeMap<&'a str, Delivery> {
     let (Ok(mut objects), Ok(topology)) = (
@@ -39,13 +40,15 @@ pub(super) fn classify<'a>(
     ) else {
         return BTreeMap::new();
     };
+    let before = fixed.map(|fixed| plain::ancestors(history, fixed));
     shas.iter()
         .filter_map(|sha| {
             let mut delivery = Delivery::default();
             let names = objects.raw_plan_items(sha).ok()?;
-            if plain_main && !names.is_empty() {
-                delivery.plain = PlainLanding::from_commit(history.get(sha)?, &names);
-            }
+            let old = before
+                .as_ref()
+                .is_some_and(|before| before.contains(sha.as_str()));
+            let mut early = BTreeSet::new();
             for commit in topology.landing_commits(sha).ok()? {
                 // The pinned index retains ancestry but removes cancelled work receipts.
                 if history.get(commit)?.1.is_none() {
@@ -55,6 +58,12 @@ pub(super) fn classify<'a>(
                 delivery
                     .code
                     .extend(observation.delivery_names().iter().cloned());
+                if old {
+                    early.extend(observation.code_names().iter().cloned());
+                }
+            }
+            if plain_main && !(names.is_empty() && early.is_empty()) {
+                delivery.plain = PlainLanding::from_commit(history.get(sha)?, &names, early);
             }
             Some((sha.as_str(), delivery))
         })

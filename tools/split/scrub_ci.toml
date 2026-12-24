@@ -1297,3 +1297,27 @@ path = "rust/plangraph-cli/src/feeder/windows_ram.rs"
 rule = "high-entropy"
 value_sha256 = "05e4d30f3c68edbf929342512ad1ea9fc0ff35a6c0c956f6b1cf54f1812ba97a"
 why = "fixed Windows system path of PowerShell; not a secret"
+
+[[scrub.allow_value]]
+path = "docs/specs/LAND-BUILD-TO-GREEN-TIMELINE.card.yaml"
+rule = "high-entropy"
+value_sha256 = "c5edf807cce722b97d9ae6d0bbaaa30f0a09db636c8cc130ba8e71c24215a174"
+why = "Checked-in CI export path for the original train 1303 run, named in the specification read set"
+
+[[scrub.allow_value]]
+path = "docs/specs/LAND-BUILD-TO-GREEN-TIMELINE.card.yaml"
+rule = "high-entropy"
+value_sha256 = "073b20ae5d1a7845976bcf973e41780422d8c6e0d549bb3e1bf41a2ead92eddb"
+why = "Checked-in CI export path for the failed train 1304 run, named in the specification read set"
+
+[[scrub.allow_value]]
+path = "docs/specs/LAND-BUILD-TO-GREEN-TIMELINE.card.yaml"
+rule = "high-entropy"
+value_sha256 = "f068960db91f632025c14036fec905923019e9d51631ff2951478e39dac9320f"
+why = "Checked-in CI export path for the successful train 1304 repair, named in the specification read set"
+
+[[scrub.allow_value]]
+path = "rust/plangraph-cli/tests/keeper_snapshot_cache/protocol.rs"
+rule = "credential-shape"
+value_sha256 = "2d474f8f26c4fcc9d82168fab6bff3265b795ac6fcda45fb513411c07979fc8f"
+why = "Rust test doc comment describing authorization checks against an already warmed snapshot"

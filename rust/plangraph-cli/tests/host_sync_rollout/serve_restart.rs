@@ -31,6 +31,29 @@ fn running_host(units: &[(&str, &str)], flags: &[String]) -> Host {
     host
 }
 
+/// Without the host's setting nothing is restarted, recorded or failed; the dry run still lists.
+#[test]
+fn host_sync_leaves_replaced_files_running_on_a_host_that_has_not_opted_in() {
+    let host = running_host(&[(IDLE, "plangraph")], &[]);
+    host.install("plangraph");
+    let before = host.pid(IDLE);
+    let config = host.fixture.config.to_str().unwrap().to_owned();
+    for extra in [&[][..], &[("PLANGRAPH_RESTART_STALE_SERVICES", "0")][..]] {
+        let run = host
+            .fixture
+            .command_with(extra, &["host-sync", "run", &config]);
+        assert!(run.status.success(), "{run:?}");
+        assert!(not_live(&run).is_empty(), "{run:?}");
+        assert_eq!(host.pid(IDLE), before);
+        assert!(!host.sightings().exists());
+    }
+    let preview = host
+        .fixture
+        .command_with(&[], &["host-sync", "run", "--dry-run", &config]);
+    let log = text(&preview.stdout);
+    assert!(log.contains(&format!("PLAN restart {IDLE}")), "{log}");
+}
+
 /// Idle services restart, a busy one is retried by a run that installs nothing, Keeper is only
 /// reported, and a service left on a replaced file for an hour fails the run.
 #[test]

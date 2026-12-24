@@ -40,7 +40,7 @@ export function plan(items: FixtureItem[] = defaultItems(), extra: Record<string
   return { generated: new Date().toISOString(), head_seq: 41, items, fleet: { hosts: [] }, ...extra }
 }
 
-/** What makes an item of the owner one that waits for him. */
+/** What makes an item of the owner one that waits for the owner. */
 export const asked = {
   waits_on_operator: true,
   choices: { options: [{ id: "yes", label: "Yes", consequence: "It is done." }, { id: "no", label: "No", consequence: "It stays." }] },
@@ -128,3 +128,20 @@ export const pullsFile = (pull_requests: unknown[], over: Record<string, unknown
   pull_requests,
   ...over,
 })
+
+/** Groups whose phases depend on one another in a row, so that each open group needs the worker. */
+export function chained(ids: string[], phases: number, each = 1) {
+  const items = ids.flatMap((_, g) =>
+    Array.from({ length: phases }, (_, p) =>
+      Array.from({ length: each }, (_, i) =>
+        item("harbour", `G${g}P${p}-${i}`, "open", `G${g}P${p}`, i ? [`G${g}P${p}-${i - 1}`] : p ? [`G${g}P${p - 1}-0`] : []),
+      ),
+    ).flat(),
+  )
+  const table = {
+    schema: 1,
+    groups: ids.map((id, g) => ({ id, name: `Group number ${g}`, order: g + 1 })),
+    phases: ids.flatMap((group, g) => Array.from({ length: phases }, (_, p) => ({ project: "harbour", phase: `G${g}P${p}`, group }))),
+  }
+  return { "plan.json": plan(items), "groups.json": table }
+}

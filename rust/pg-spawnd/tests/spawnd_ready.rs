@@ -140,22 +140,26 @@ fn spawnd_ready_checks_actual_launch_environment() {
     assert_eq!(probes, [kept]);
 
     // Another user's execute bit does not make a file runnable by the daemon.
-    let harness = |name: &str, mode| {
-        write_executable_with_mode(tools.join(name), "#!/bin/sh\nexit 0\n", mode);
-    };
-    for name in ["claude", "agy"] {
-        harness(name, 0o641);
-    }
-    let others = ready_with(home, &daemon.socket, &["--receipt"]);
-    assert!(matches!(
-        parse(&others.stdout),
-        Some(Receipt::Unready { .. })
-    ));
-    let reply = answer(&others, 0);
-    assert_eq!(reply["status"], "unready");
-    for name in ["claude", "agy"] {
-        assert_eq!(reply["checks"][name], "missing", "{reply}");
-        harness(name, 0o755);
+    // Root may execute a file with any execute bit, so the case says nothing for uid 0.
+    // SAFETY: geteuid has no preconditions.
+    if unsafe { libc::geteuid() } != 0 {
+        let harness = |name: &str, mode| {
+            write_executable_with_mode(tools.join(name), "#!/bin/sh\nexit 0\n", mode);
+        };
+        for name in ["claude", "agy"] {
+            harness(name, 0o641);
+        }
+        let others = ready_with(home, &daemon.socket, &["--receipt"]);
+        assert!(matches!(
+            parse(&others.stdout),
+            Some(Receipt::Unready { .. })
+        ));
+        let reply = answer(&others, 0);
+        assert_eq!(reply["status"], "unready");
+        for name in ["claude", "agy"] {
+            assert_eq!(reply["checks"][name], "missing", "{reply}");
+            harness(name, 0o755);
+        }
     }
 
     // A blank token is not a credential.

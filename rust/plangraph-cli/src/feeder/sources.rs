@@ -1,10 +1,9 @@
 use super::adapters::{output, spawner_listing, Env, Keeper, Transport};
 use super::deadline::{check_source, source_deadline};
 use super::lanes;
+use super::start_disk::{disk_limit, drives_here, DiskSample};
 use super::*;
-use pg_worker_core::work_disks;
 use std::collections::BTreeSet;
-use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 pub(super) fn read_json(path: &Path) -> Result<Value, String> {
@@ -24,24 +23,7 @@ pub(super) fn registry_policy(home: &Path, p: &mut Policy) -> Result<Option<Stri
         Err(_) if !path.exists() => return Ok(None),
         Err(e) => return Err(e),
     };
-    for host in r["hosts"].as_array().ok_or("invalid host registry")? {
-        let id = host["id"]
-            .as_str()
-            .ok_or("invalid registry host id")?
-            .to_ascii_lowercase();
-        p.host_aliases.entry(id.clone()).or_insert(id.clone());
-        if let Some(aliases) = host["aliases"].as_array() {
-            for a in aliases {
-                p.host_aliases
-                    .entry(
-                        a.as_str()
-                            .ok_or("invalid registry alias")?
-                            .to_ascii_lowercase(),
-                    )
-                    .or_insert(id.clone());
-            }
-        }
-    }
+    super::host_names::add_names(&r, &mut p.host_aliases)?;
     Ok(r["self"]
         .as_str()
         .filter(|host| !host.trim().is_empty())
@@ -68,7 +50,7 @@ pub(super) fn non_writer_host(home: &Path, name: &str, policy: &Policy) -> Resul
     }))
 }
 // Older run producers stored the identity only in the launch card.
-fn read_runs(data: &Value) -> Result<Vec<Run>, String> {
+pub(super) fn read_runs(data: &Value) -> Result<Vec<Run>, String> {
     let rows = data.get("runs").ok_or("ps missing runs")?;
     let mut runs: Vec<Run> =
         serde_json::from_value(rows.clone()).map_err(|_| "invalid runs JSON")?;
@@ -194,6 +176,7 @@ fn merge_hand_lanes(data: &mut Value, home: &Path, env: &Env) -> Result<(), Stri
             })
         },
         pid_alive: &lanes::pid_alive,
+        state_fresh: lanes::STATE_FRESH,
     });
     if let Some(expired) = roster_failure.into_inner() {
         return Err(expired.into());
@@ -291,23 +274,12 @@ pub(super) fn facts(
     now: i64,
     off: bool,
     read_quota: LocalQuota,
+    sample: DiskSample,
 ) -> Result<TickFacts, String> {
     check_source()?;
-    let mounts = work_disks::placement_disk_with_policy(
-        env.get(work_disks::WORKTREE_MOUNTS).map(OsStr::new),
-        env.get("PLANGRAPH_DISK_MIN_FREE_PERCENT").map(OsStr::new),
-        env.get(pg_worker_core::host_profile::WORKTREE_POLICY)
-            .map(OsStr::new),
-        |mount| {
-            work_disks::mounted_space_before(
-                mount,
-                source_deadline(),
-                env.get("PATH").map(OsStr::new),
-            )
-        },
-    );
+    let drives = drives_here(env, &f.host, runs, p, sample);
     check_source()?;
-    f.free_disk_bytes = disk_limit(f.free_disk_bytes, mounts)?;
+    f.free_disk_bytes = disk_limit(f.free_disk_bytes, drives)?;
     let center = env
         .get("PLANGRAPH_QUOTA_FACTS")
         .filter(|path| !path.is_empty())
@@ -377,14 +349,6 @@ fn finish_facts(
             Ok(FactsOutcome::QuotaStale { reason, facts })
         }
     }
-}
-
-fn disk_limit(
-    reported: u64,
-    work_disk: std::io::Result<Option<(PathBuf, pg_worker_core::disk_runtime::DiskSpace)>>,
-) -> Result<u64, String> {
-    let disk = work_disk.map_err(|error| error.to_string())?;
-    Ok(disk.map_or(reported, |(_, space)| reported.min(space.free)))
 }
 
 #[cfg(test)]

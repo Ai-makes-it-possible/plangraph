@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 mod daemon;
 pub(crate) mod deploy_scan;
 pub(crate) mod named;
+mod preflight;
 mod refresh;
 pub mod undeployed;
 
@@ -46,6 +47,7 @@ pub struct ScheduleTiming {
     refresh_timeout: Duration,
     deadline: Instant,
     resume: bool,
+    rides_out_restarts: bool,
 }
 
 impl ScheduleTiming {
@@ -54,7 +56,14 @@ impl ScheduleTiming {
             refresh_timeout,
             deadline: Instant::now() + budget,
             resume: false,
+            rides_out_restarts: false,
         }
+    }
+
+    /// A timer's pass waits out a Keeper restart; a command somebody runs fails at once.
+    pub(crate) fn riding_out_restarts(mut self) -> Self {
+        self.rides_out_restarts = true;
+        self
     }
 
     /// Continue a pending scan: reuse a fresh completed scan another caller already consumed.
@@ -435,8 +444,9 @@ pub fn run_pass(
         refresh_timeout,
         deadline,
         resume,
+        rides_out_restarts,
     } = timing;
-    let first = refresh_index(control, refresh_timeout, resume)?;
+    let first = refresh_index(control, refresh_timeout, resume, rides_out_restarts)?;
     on_refresh(&first)?;
     if let Refresh::Pending { waited_secs } = first {
         return Ok(Pass::Pending { waited_secs });
@@ -470,7 +480,7 @@ pub fn run_pass(
                     let remaining = deadline.saturating_duration_since(Instant::now());
                     // Only the first refresh of a pass counts toward the pending streak: a
                     // refresh that is still running here keeps the expiry the pass reports.
-                    match refresh_index(control, refresh_timeout.min(remaining), false)? {
+                    match refresh_index(control, refresh_timeout.min(remaining), false, false)? {
                         Refresh::Ready => call(),
                         Refresh::Pending { .. } => Err(error),
                     }
@@ -626,8 +636,11 @@ pub fn reconcile_with(
     state: &std::path::Path,
     refresh_timeout: Duration,
 ) -> Result<String, String> {
-    if let Refresh::Pending { waited_secs } = refresh_index(control, refresh_timeout, false)? {
-        return Ok(format!("refresh_pending\t{waited_secs}"));
+    if let Refresh::Pending { waited_secs } = refresh_index(control, refresh_timeout, false, true)?
+    {
+        return Ok(format!(
+            "refresh_pending\t{waited_secs}\tdisposition=skipped-refresh"
+        ));
     }
     let mut request = json!({"apply": false, "watch": true});
     if let Some(required) = seats {
@@ -674,7 +687,7 @@ pub fn reconcile_with(
                 deployment_pending.push(row);
                 continue;
             }
-            "seats_missing" | "owner_hold" | "role_not_applicable" => continue,
+            "seats_missing" | "owner_hold" => continue,
             _ => "RESCOPE",
         };
         proposals.push(json!({"action": action, "item": row}));
