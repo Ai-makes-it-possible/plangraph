@@ -41,6 +41,8 @@ mod toolchain;
 #[cfg(target_os = "linux")]
 #[path = "ci_workflow_rules/tree_reuse.rs"]
 mod tree_reuse;
+#[path = "ci_workflow_rules/ui_checks.rs"]
+mod ui_checks;
 const SETUP: &str = "./.github/actions/setup-rust";
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -374,8 +376,8 @@ fn only_the_expected_jobs_may_run_on_a_workstation_runner() {
         let runner = job["runs-on"].as_str().unwrap();
         if expected.contains(&id.as_str()) {
             seen.push(id.as_str());
-            if id == "rust-spike" {
-                assert_eq!(runner, runner_routing::SPIKE_RUNNER);
+            if let Some((want, _)) = runner_routing::queue_jobs::expected(id) {
+                assert_eq!(runner, want, "{id}");
                 continue;
             }
             let windows = id.starts_with("rust-windows");

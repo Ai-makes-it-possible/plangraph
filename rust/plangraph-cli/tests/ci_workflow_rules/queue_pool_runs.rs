@@ -1,0 +1,212 @@
+//! What a pool run keeps to itself and needs from its runner: its state, the archive namespace, the canary.
+use super::expressions::evaluate;
+use super::steps::{assignments, executable, position, replay, script};
+use crate::toolchain::quoted;
+use crate::{load, step_named, steps, workflow};
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+const ISOLATION: &str = "Pool run isolation";
+const NAMESPACE: &str = "Set up Rust archive namespace";
+
+/// The whole condition of a cache step is false once a run is on the pool, for a merge group and for the push
+/// that would otherwise save.
+fn assert_off_in_a_pool_run(step: &serde_json::Value) {
+    let condition = step["if"].as_str().unwrap();
+    let condition = condition.trim_start_matches("${{").trim_end_matches("}}");
+    for event in ["merge_group", "push"] {
+        let context: BTreeMap<String, String> = [
+            ("env.CI_SELF_HOSTED_RUN", "1"),
+            ("github.event_name", event),
+            ("github.event.repository.default_branch", "main"),
+            ("github.ref", "refs/heads/main"),
+            ("github.run_attempt", "1"),
+            ("steps.rust-cache.outputs.cache-hit", "false"),
+        ]
+        .into_iter()
+        .map(|(name, value)| (name.to_owned(), value.to_owned()))
+        .collect();
+        let holds = evaluate(&format!("${{{{ {condition} }}}}"), &context).truthy();
+        assert!(!holds, "{event}: {step}");
+    }
+}
+
+/// A pool run builds, fetches and installs inside its own folder under RUNNER_TEMP.
+#[test]
+fn queue_pool_runs_keep_cargo_and_python_state_to_the_run() {
+    let wf = workflow();
+    let mut scripts = vec![];
+    let mut caches_of_jobs = 0;
+    for id in ["rust", "rust-test", "rust-spike"] {
+        let job = &wf["jobs"][id];
+        let step = step_named(job, ISOLATION).unwrap_or_else(|| panic!("{id}"));
+        assert_eq!(
+            step["if"],
+            "github.event_name == 'merge_group' && env.CI_SELF_HOSTED_RUN == '1'"
+        );
+        scripts.push(step["run"].as_str().unwrap().to_owned());
+        let at = position(job, |step| step["name"] == ISOLATION);
+        // Only the checkout, the system packages and the toolchain come first.
+        for earlier in &steps(job)[..at] {
+            let uses = earlier["uses"].as_str().unwrap_or_default();
+            assert!(
+                uses.starts_with("actions/checkout@")
+                    || uses == "./.github/actions/setup-rust"
+                    || earlier["name"] == "Install protobuf compiler"
+                    || earlier["name"] == "Hosted cargo build settings"
+                    || earlier["name"] == "Self-hosted cargo build settings",
+                "{id}: {earlier}"
+            );
+        }
+        for step in steps(job) {
+            if step["uses"]
+                .as_str()
+                .is_some_and(|uses| uses.contains("cache"))
+            {
+                assert_off_in_a_pool_run(step);
+                caches_of_jobs += 1;
+            }
+        }
+    }
+    assert_eq!(caches_of_jobs, 3);
+    assert!(scripts.windows(2).all(|pair| pair[0] == pair[1]));
+
+    let temp = tempfile::tempdir().unwrap();
+    let written = |name: &str| {
+        let env = temp.path().join(name);
+        replay(
+            &scripts[0],
+            temp.path(),
+            &[
+                ("PATH", "/usr/bin:/bin"),
+                ("RUNNER_TEMP", temp.path().to_str().unwrap()),
+                ("GITHUB_ENV", env.to_str().unwrap()),
+            ],
+        );
+        assignments(&env)
+    };
+    let (first, second) = (written("first"), written("second"));
+    for name in ["CARGO_HOME", "PIP_CACHE_DIR", "PYTHONUSERBASE"] {
+        let folder = Path::new(&first[name]);
+        assert!(folder.starts_with(temp.path()), "{name}");
+        assert_ne!(first[name], second[name], "{name}");
+    }
+    assert_eq!(first["RUSTC_WRAPPER"], "");
+    assert_eq!(first["CARGO_INCREMENTAL"], "0");
+
+    let nextest = load(".github/actions/setup-nextest/action.yml");
+    let caches: Vec<_> = steps(&nextest["runs"])
+        .into_iter()
+        .filter(|step| {
+            step["uses"]
+                .as_str()
+                .is_some_and(|uses| uses.starts_with("actions/cache"))
+        })
+        .collect();
+    assert_eq!(caches.len(), 1);
+    assert_eq!(
+        caches[0]["if"],
+        "github.event_name != 'merge_group' || env.CI_SELF_HOSTED_RUN != '1'"
+    );
+}
+
+/// The archive is built in `rust` and run by shards that may be on another computer: `env!("CARGO")` must
+/// name the same file in both.
+#[test]
+fn queue_archive_namespace_gives_the_toolchain_one_path() {
+    for (job, users) in [
+        ("rust", &["cargo nextest archive"][..]),
+        (
+            "rust-test",
+            &[
+                "Extract Rust test archive",
+                "cargo nextest run",
+                "Native writer lifecycle (Python 3.14)",
+            ][..],
+        ),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        executable(dir, "bwrap", r#"printf '%s\n' "$@""#);
+        // Only the namespace may run cargo; the fake one above starts nothing.
+        executable(dir, "cargo", "exit 9");
+        let sysroot = dir.join("toolchains/pinned");
+        fs::create_dir_all(sysroot.join("bin")).unwrap();
+        executable(dir, "rustc", &format!("echo {}", quoted(&sysroot)));
+        fs::create_dir(dir.join(".config")).unwrap();
+        fs::write(dir.join(".config/nextest.toml"), "").unwrap();
+        let env_file = dir.join("env");
+        let path = format!("{}:/usr/bin:/bin", dir.display());
+        let base = [
+            ("PATH", path.as_str()),
+            ("CI_SELF_HOSTED_RUN", "1"),
+            ("RUNNER_TEMP", dir.to_str().unwrap()),
+            ("RUST_SHARD_DIR", dir.to_str().unwrap()),
+            ("RUST_PACKAGES", ""),
+            ("GITHUB_ENV", env_file.to_str().unwrap()),
+            ("GITHUB_WORKSPACE", dir.to_str().unwrap()),
+        ];
+        replay(&script(job, NAMESPACE), dir, &base);
+        let exported = assignments(&env_file);
+        let mut env = base.to_vec();
+        env.extend(exported.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+        let mount = format!(
+            "--ro-bind\n{}\n/.plangraph-ci/toolchain\n--setenv\nPATH\n/.plangraph-ci/toolchain/bin:{path}\n",
+            sysroot.display()
+        );
+        for name in users {
+            let script = script(job, name).replace("${{ matrix.shard }}", "1");
+            let args = replay(&script, dir, &env);
+            assert!(args.contains(&mount), "{job} {name}: {args}");
+            assert!(args.contains("\ncargo\nnextest\n"), "{job} {name}: {args}");
+        }
+    }
+}
+
+/// The canary is where a runner earns its label, so it refuses one that could not run a pool job.
+#[test]
+fn queue_canary_refuses_a_runner_without_the_archive_prerequisites() {
+    let support = load(".github/workflows/ci-queue-support.yml");
+    let script = steps(&support["jobs"]["runner-canary"])[0]["run"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let admits = |os: &str, uid: u32, bwrap: Option<i32>, glibc: &str, pythons: &[&str]| {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        executable(dir, "id", &format!("[ \"$1\" = -u ] || exit 9\necho {uid}"));
+        let answer = format!("[ \"$1\" = GNU_LIBC_VERSION ] || exit 9\necho '{glibc}'");
+        executable(dir, "getconf", &answer);
+        if let Some(status) = bwrap {
+            // Installed bubblewrap reports its version also where user namespaces are off.
+            let probe = "[ \"$1\" = --version ] && exit 0\n[ \"$1\" = --unshare-user ] || exit 9";
+            executable(dir, "bwrap", &format!("{probe}\nexit {status}"));
+        }
+        for python in pythons {
+            let installed = dir.join("Python").join(python);
+            fs::create_dir_all(&installed).unwrap();
+            fs::write(installed.join("x64.complete"), "").unwrap();
+        }
+        Command::new("/bin/bash")
+            .args(["-e", "-c", &script])
+            .env_clear()
+            .env("PATH", dir)
+            .env("RUNNER_OS", os)
+            .env("RUNNER_TOOL_CACHE", dir)
+            .status()
+            .unwrap()
+            .success()
+    };
+    let both = &["3.12.9", "3.14.2"][..];
+    assert!(admits("Linux", 1000, Some(0), "glibc 2.39", both));
+    assert!(!admits("macOS", 1000, Some(0), "glibc 2.39", both));
+    assert!(!admits("Linux", 0, Some(0), "glibc 2.39", both));
+    assert!(!admits("Linux", 1000, None, "glibc 2.39", both));
+    assert!(!admits("Linux", 1000, Some(1), "glibc 2.39", both));
+    assert!(!admits("Linux", 1000, Some(0), "glibc 2.35", both));
+    for one in both {
+        assert!(!admits("Linux", 1000, Some(0), "glibc 2.39", &[one]));
+    }
+}

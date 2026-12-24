@@ -1,6 +1,6 @@
 //! Python inputs run by the spawnd Rust tests select Rust CI, and the scan stays inside the checkout.
 #[path = "../../../test_support/python.rs"]
-mod test_python;
+pub(super) mod test_python;
 
 /// Run the scanner against the policy binary Cargo or nextest built for this test.
 fn python(source: &str) {

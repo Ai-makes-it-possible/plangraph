@@ -65,7 +65,7 @@ fn text_merge(root: &Path, head: &str) -> bool {
 
 /// Record workflow selection in the same order as the job outputs.
 pub(super) fn write_selection(
-    selected: [bool; 7],
+    selected: [bool; 8],
     affected: bool,
     packages: &[String],
     proof: Option<&str>,
@@ -143,6 +143,17 @@ fn select(root: &Path, argv: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// The paths a change from `base` to `head` touches, when the checkout can tell.
+fn range_paths(root: &Path, base: &str, head: &str) -> Option<Vec<String>> {
+    if base.is_empty() || head.is_empty() {
+        return None;
+    }
+    let range = format!("{base}...{head}");
+    git_bytes(root, &["diff", "--no-renames", "--name-only", "-z", &range])
+        .ok()
+        .map(|diff| paths(&diff))
+}
+
 /// Compute selection without changing stdout or the workflow output file.
 fn selection_report(root: &Path, args: &Args<'_>, base: &str) -> Result<String, String> {
     let candidate = args.candidate()?;
@@ -151,24 +162,13 @@ fn selection_report(root: &Path, args: &Args<'_>, base: &str) -> Result<String, 
     let changed = if full {
         None
     } else if !base.is_empty() && !head.is_empty() {
-        git_bytes(
-            root,
-            &[
-                "diff",
-                "--no-renames",
-                "--name-only",
-                "-z",
-                &format!("{base}...{head}"),
-            ],
-        )
-        .ok()
-        .map(|diff| paths(&diff))
+        range_paths(root, base, head)
     } else if !args.map.contains_key("base") && !args.map.contains_key("head") {
         args.files.clone()
     } else {
         None
     };
-    let mut selected = changed.as_deref().map_or([true; 7], selection::select);
+    let mut selected = changed.as_deref().map_or([true; 8], selection::select);
     if affected {
         selected = selection::budget(changed.as_deref(), selected);
         if args.get("event") == "pull_request" {
@@ -176,6 +176,14 @@ fn selection_report(root: &Path, args: &Args<'_>, base: &str) -> Result<String, 
             selected[1] = changed.iter().any(|path| selection::example_input(path));
             selected[5] = changed.iter().any(|path| selection::page_input(path));
         }
+    }
+    // The interface follows the change itself, on a pull request and in a merge group, which
+    // otherwise tests everything.
+    let reaches = |paths: Option<&[String]>| paths.is_none_or(|paths| selection::select(paths)[6]);
+    if full && args.get("event") == "merge_group" {
+        selected[6] = reaches(range_paths(root, base, head).as_deref());
+    } else if affected && args.get("event") == "pull_request" {
+        selected[6] = reaches(changed.as_deref());
     }
     let statuses: Vec<Value> = fs::read(args.get("statuses"))
         .ok()
@@ -216,7 +224,7 @@ fn selection_report(root: &Path, args: &Args<'_>, base: &str) -> Result<String, 
         None
     };
     if proof.is_some() || duplicate.is_some() {
-        selected = [false; 7];
+        selected = [false; 8];
     }
     let guard_mode = guards::mode(root, args.get("event"), base, head, affected);
     if guard_mode == "required" {
@@ -317,8 +325,8 @@ fn reuse_full(root: &Path, argv: &[String]) -> Result<(), String> {
     if event("GITHUB_EVENT_NAME", "pull_request") && event("GITHUB_BASE_REF", "main") {
         test_loss::report(root, coordinates.base, coordinates.head);
     }
-    let mut selected = [false; 7];
-    selected[6] = true;
+    let mut selected = [false; 8];
+    selected[7] = true;
     print!(
         "{}",
         write_selection(selected, false, &[], Some(&proof), None)
@@ -353,7 +361,7 @@ fn landing_fixture_executable(args: &[String]) -> Result<(), String> {
 /// Dispatch CI workflow commands and preserve their pass or fail exit status.
 pub(super) fn run(argv: &[String]) -> i32 {
     let Some((command, args)) = argv.split_first() else {
-        eprintln!("usage: plangraph ci select|gate|repository-guards|writer-gates|ci-full|reuse-full|run-affected-rust|entry-set|part-cost");
+        eprintln!("usage: plangraph ci select|ui-check|gate|repository-guards|writer-gates|ci-full|reuse-full|run-affected-rust|entry-set|part-cost");
         return 1;
     };
     let root = Path::new(".");
@@ -361,6 +369,7 @@ pub(super) fn run(argv: &[String]) -> i32 {
         "preflight-process" => return super::preflight_cargo::process(args),
         "preflight-policy-check" => return super::preflight_cargo::policy_check(args),
         "select" => select(root, args),
+        "ui-check" => return crate::live_page::ui_check(args),
         "gate" => gate::run(root, args),
         "run-tree-guards" | "tree-guard-ids" | "verify-tree-guard-receipt" => {
             guards::command(root, command, args)

@@ -4,6 +4,8 @@
 mod folder;
 #[path = "web_jail.rs"]
 mod jail;
+#[path = "web_ui_check.rs"]
+pub(super) mod ui_check;
 
 use super::{
     web_check,
@@ -196,6 +198,7 @@ fn build(cache: &Path, hash: &str, tree: &Files, npm: &Npm) -> Result<Files, Fai
         packages,
         path: &npm.path,
         sha: &npm.sha,
+        extra: jail::Extra::default(),
     };
     let deadline = Instant::now() + npm.limit;
     jail.probe(npm.limit)?;

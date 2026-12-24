@@ -80,8 +80,8 @@ The file-size boundary fixtures in `rust/pg-policy/tests/pushed_tree.rs` run the
 pre-push hook with a committed source cap of 1,000 lines in the temporary
 repository. The hook accepts a 1,000-line source file and refuses a 1,001-line
 source file at that cap, even when the pushing checkout exempts the larger file.
-The pre-push fixtures supply the Cargo-built `pg-policy` binary to the hook
-so its changelog check can run without a nested Cargo build.
+The pre-push fixtures supply the Cargo-built `pg-policy` binary, the full hook tests a stand-in through
+`PG_CHANGELOG_DOCS_BIN`: the changelog check has 60 seconds, too few for the nested Cargo build it would start.
 
 The `rust/pg-hook/**` rule maps the hook crate to this doc. The shared workspace
 manifest and lock file remain unmapped under the docs map's shared-file policy.
