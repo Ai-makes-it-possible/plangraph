@@ -166,6 +166,13 @@ fn a_changed_selector_that_selects_less_does_not_select_less() {
 }
 
 #[test]
+fn a_changed_dispatch_of_the_command_line_counts_as_the_selector() {
+    let dispatch = ("rust/plangraph-cli/src/main.rs", "fn main() {}\n");
+    let ran = select(true, true, &[dispatch], NOTHING);
+    assert!(ran.candidate_ran, "{}", ran.log);
+}
+
+#[test]
 fn a_changed_selector_may_select_more() {
     let report = NOTHING.replace("rust-spike=false", "rust-spike=true");
     let ran = select(true, true, &[RUST_CHANGE, SELECTOR_CHANGE], &report);

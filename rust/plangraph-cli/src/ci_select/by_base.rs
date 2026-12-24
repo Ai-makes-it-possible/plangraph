@@ -48,7 +48,8 @@ fn fields(report: &str) -> BTreeMap<&str, String> {
         .collect()
 }
 
-/// Keep every suite either report names; whatever narrows a run needs both.
+/// Keep every suite either report names; whatever narrows a run needs both. The tree guard mode is the
+/// base's: its ci-gate computes the mode itself and takes no other.
 fn union(base: &str, candidate: &str) -> String {
     let (base, candidate) = (fields(base), fields(candidate));
     let either = [&base, &candidate];
@@ -107,13 +108,6 @@ fn union(base: &str, candidate: &str) -> String {
             Some(names) => drop(both.insert("rust-packages", names.clone())),
             None => drop(both.remove("rust-packages")),
         }
-    }
-    if either.iter().any(|report| {
-        report
-            .get("tree-guard-mode")
-            .is_some_and(|v| v == "required")
-    }) {
-        both.insert("tree-guard-mode", "required".into());
     }
     both.iter()
         .map(|(key, value)| format!("{key}={value}\n"))

@@ -76,10 +76,10 @@ fn a_reason_to_skip_needs_both_programs() {
 }
 
 #[test]
-fn tree_guards_either_program_requires_are_required() {
+fn the_tree_guard_mode_is_the_one_the_base_gate_computes() {
     for (base, candidate, expected) in [
         ("required", "text-only", "required"),
-        ("off", "required", "required"),
+        ("off", "required", "off"),
         ("text-only", "off", "text-only"),
     ] {
         let both = union(
