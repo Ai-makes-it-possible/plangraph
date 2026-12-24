@@ -76,7 +76,7 @@ format = "toml"
 hosts = "this computer"
 projects = "all"
 setting = [
-  { key = "live", subject = "Places and limits", name = "The feeder of this computer starts writers", default = "false", running = { feeder = "/live/live" } },
+  { key = "live", subject = "Places and limits", name = "The feeder of this computer starts writers", default = "false", running = { feeder = "/live/live", starts = true } },
   { key = "decision", subject = "Places and limits", name = "Decision that permits the starts", running = { feeder = "/live/decision" } },
   { key = "starts_per_hour", subject = "Places and limits", name = "Writer starts per hour on this computer", running = { feeder = "/live/starts_per_hour" } },
   { key = "writers", subject = "Places and limits", name = "Writers at once on this computer, parked ones included", running = { feeder = "/live/writers" } },

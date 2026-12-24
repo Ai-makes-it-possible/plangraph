@@ -332,7 +332,10 @@ fn row(
     // Looked up under the name itself; what is shown of it is masked.
     let host = running.host.as_deref().map(|host| filled(host, captured));
     if let Some(pointer) = &running.feeder {
-        row.report(services.feeder(pointer, host.as_deref()));
+        row.report(match running.starts {
+            true => services.starts(pointer, host.as_deref()),
+            false => services.feeder(pointer, host.as_deref()),
+        });
     } else if let (Some(property), Some(unit)) = (&running.systemd, &running.unit) {
         row.report(services.systemd(unit, property));
     } else if let Some(name) = &running.env {

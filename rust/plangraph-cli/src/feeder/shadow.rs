@@ -36,6 +36,8 @@ pub(crate) struct Shadow {
     pub limits: Value,
     #[serde(default, skip_serializing_if = "Value::is_null")]
     pub live: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dry_run: Option<bool>,
 }
 
 /// Old samples can be displayed but cannot attest to successful evaluation.
@@ -165,6 +167,7 @@ pub(crate) fn record(path: &Path, at: i64, decision: &Value) -> io::Result<()> {
         first_refused,
         limits: decision["limits"].clone(),
         live: decision["live"].clone(),
+        dry_run: decision["dry_run"].as_bool(),
     });
     const SAMPLE_CAP: usize = 128;
     samples.drain(..samples.len().saturating_sub(SAMPLE_CAP));

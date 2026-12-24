@@ -24,6 +24,8 @@ pub struct Running {
     pub feeder: Option<String>,
     /// The computer the report must be of, as a name template.
     pub host: Option<String>,
+    /// The feeder field says that it starts writers: a dry or held tick starts none.
+    pub starts: bool,
     /// Property of the systemd unit `unit`.
     pub systemd: Option<String>,
     pub unit: Option<String>,

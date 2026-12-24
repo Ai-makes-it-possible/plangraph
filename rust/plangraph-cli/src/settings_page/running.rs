@@ -140,6 +140,27 @@ impl<'a> Services<'a> {
         self.feeder.as_ref()?["host"].as_str()
     }
 
+    /// The feeder's live setting, with what kept its last tick from starting anything.
+    pub fn starts(&self, pointer: &str, host: Option<&str>) -> Report {
+        let (value, at) = self.feeder(pointer, host)?;
+        if value != "true" {
+            return Ok((value, at));
+        }
+        let row = self.feeder.as_ref();
+        match row.and_then(|row| row["dry_run"].as_bool()) {
+            Some(false) => Ok((value, at)),
+            Some(true) => {
+                let held = row.and_then(|row| row["live"]["held_by"].as_str());
+                let held = held.map_or_else(String::new, |held| format!(", held: {held}"));
+                Ok((format!("{value}, dry run{held}"), at))
+            }
+            None => Err((
+                "the feeder's last tick does not say whether it ran dry".into(),
+                Some(at),
+            )),
+        }
+    }
+
     /// The field of the feeder's last tick; `host` names the computer it must be of.
     pub fn feeder(&self, pointer: &str, host: Option<&str>) -> Report {
         let Some(row) = &self.feeder else {
