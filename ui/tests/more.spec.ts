@@ -182,6 +182,26 @@ test("a request this page cannot read is named, and the older one is not shown a
   expect(service.posts.at(-1)!.body.replaces).toBe(42)
 })
 
+test("what the login proxy does not pass yet is said so, keeps the words, and answers are saved", async ({ app, page }) => {
+  service.unpassed = ["later", "more", "history"]
+  await open(app, page)
+  const status = page.getByTestId("not-yet-status")
+  await dayField(page).fill("2099-05-04")
+  await button(page, "Set reminder").click()
+  await expect(status).toHaveText("Not saved: not switched on yet")
+  await expect(dayField(page)).toHaveValue("2099-05-04")
+  const words = page.getByLabel("I need more information:")
+  await words.fill("Which of the two signs?")
+  await button(page, "Ask").click()
+  await expect(status).toHaveText("Not saved: not switched on yet")
+  await expect(words).toHaveValue("Which of the two signs?")
+  await expect(button(page, "Try again")).toHaveCount(0)
+  await noSidewaysOverflow(page)
+  await page.getByRole("radio", { name: /^Green/ }).click()
+  await button(page, "Save answer").click()
+  await expect(page.getByTestId("your-answer")).toBeVisible()
+})
+
 // East and west of Greenwich, so that a day counted in UTC shows on one side or the other.
 for (const { zone, before } of [
   { zone: "Pacific/Auckland", before: "2030-01-05T10:59:30Z" },
