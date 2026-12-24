@@ -191,8 +191,9 @@ pub(super) fn start(state: &Path) -> Measurement {
 
 impl Measurement {
     /// The numbers that arrived within the time limit, waiting only for what is left of it,
-    /// and one failed source for each section that was cut off: what is late is null and named.
-    pub(super) fn finish(self) -> (Value, Vec<Value>) {
+    /// the Windows drive that limits the disk, if one does, and one failed source for each
+    /// section that was cut off: what is late is null and named.
+    pub(super) fn finish(self) -> (Value, Option<String>, Vec<Value>) {
         let mut found = Map::new();
         while let Ok(line) = self
             .lines
@@ -221,13 +222,20 @@ impl Measurement {
         if let Some(disks) = disks {
             numbers["disks"] = disks;
         }
-        (numbers, late)
+        let drive = found["disk_gb"]["limited_by_drive"].as_str();
+        let drive = drive.map(str::to_owned);
+        (numbers, drive, late)
     }
 }
 
 /// Put what one measurement found into the entry of this computer. Disks that are missing
 /// are named like a number that is.
-pub(super) fn enter(host: &mut Value, mut numbers: Value, mut late: Vec<Value>) {
+pub(super) fn enter(
+    host: &mut Value,
+    mut numbers: Value,
+    drive: Option<String>,
+    mut late: Vec<Value>,
+) {
     let disks = numbers
         .as_object_mut()
         .and_then(|numbers| numbers.remove("disks"))
@@ -240,6 +248,9 @@ pub(super) fn enter(host: &mut Value, mut numbers: Value, mut late: Vec<Value>) 
     }
     host["resources"] = numbers;
     host["disks"] = disks;
+    if let Some(drive) = drive {
+        host["limited_by_drive"] = json!(drive);
+    }
     if let Some(failed) = host["failed_sources"].as_array_mut() {
         failed.extend(late);
     }
@@ -349,7 +360,7 @@ mod tests {
             read_until: until,
             until,
         };
-        let (numbers, late) = measurement.finish();
+        let (numbers, _, late) = measurement.finish();
         let late: Vec<_> = late.iter().map(|failed| &failed["source"]).collect();
         assert_eq!(late, ["cores", "disk", "places"]);
         assert_eq!(

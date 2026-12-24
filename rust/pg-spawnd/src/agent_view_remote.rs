@@ -3,7 +3,7 @@ use super::agent_view::{clock, read, stamp, why};
 use super::agent_view_journal::report;
 use super::agent_view_measure::about_a_number;
 use super::agent_view_projection::{
-    config_broken, failed_sources, project, unavailable, HOST_CONFIG,
+    config_broken, failed_sources, keep_drive, project, unavailable, HOST_CONFIG,
 };
 use super::agent_view_ssh::ask;
 use pg_worker_core::hosts::HostRegistry;
@@ -42,6 +42,7 @@ pub(super) fn response(host: &str, bytes: &[u8]) -> Value {
         unread["failed_sources"] = failed_sources(entry);
         unread["resources"] = resources;
         unread["disks"] = entry["disks"].clone();
+        keep_drive(&mut unread, entry);
         return unread;
     }
     let Some(rows) = entry["agents"]
@@ -50,10 +51,12 @@ pub(super) fn response(host: &str, bytes: &[u8]) -> Value {
     else {
         return unavailable(host, "invalid_response");
     };
-    json!({"host":host,"readable":true,"reason":null,
+    let mut read = json!({"host":host,"readable":true,"reason":null,
         "agents":rows.iter().map(|r| project(r,host,None,None)).collect::<Vec<_>>(),
         "failed_sources":failed_sources(entry),"collected_at":null,"stale":false,
-        "resources":resources,"disks":entry["disks"]})
+        "resources":resources,"disks":entry["disks"]});
+    keep_drive(&mut read, entry);
+    read
 }
 /// Date the answer of a host that gave rows or numbers by the time it arrived.
 pub(super) fn dated(mut entry: Value) -> Value {
@@ -278,6 +281,7 @@ pub(super) fn carry(data: &mut Value, previous: &Value) {
         if entry["resources"].is_null() {
             entry["resources"] = old["resources"].clone();
             entry["disks"] = old["disks"].clone();
+            keep_drive(entry, old);
             // A file from before `last_contact_at` dates the answer by its rows.
             entry["last_contact_at"] = match &old["last_contact_at"] {
                 Value::Null => old["collected_at"].clone(),

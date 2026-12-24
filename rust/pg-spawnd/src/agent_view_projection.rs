@@ -138,7 +138,8 @@ pub(super) fn unavailable(host: &str, reason: &str) -> Value {
     json!({"host":host,"readable":false,"reason":reason,"agents":[],
         "failed_sources":[],"collected_at":null,"stale":false})
 }
-/// Keep only the schema's source names and reasons: nothing else about a source is published.
+/// Keep only the schema's pairs of a source and its reason: nothing else about a source is
+/// published.
 pub(super) fn failed_sources(entry: &Value) -> Value {
     let schema = schema();
     entry["failed_sources"]
@@ -148,7 +149,7 @@ pub(super) fn failed_sources(entry: &Value) -> Value {
         .filter_map(|failed| {
             let source = failed["source"].as_str()?;
             let reason = failed["reason"].as_str()?;
-            (listed(&schema, "sources", source) && listed(&schema, "source_reasons", reason))
+            listed(&schema["failed_sources"], source, reason)
                 .then(|| json!({"source":source,"reason":reason}))
         })
         .collect()
@@ -244,7 +245,7 @@ fn disks(found: &Value) -> Value {
             let number = |key: &str| row[key].as_f64();
             let reason = row["reason"]
                 .as_str()
-                .filter(|reason| listed(&schema, "source_reasons", reason));
+                .filter(|reason| listed(&schema, "disk_reasons", reason));
             json!({"name":row["name"],"used_gb":number("used_gb"),"free_gb":number("free_gb"),
                 "total_gb":number("total_gb"),"watched":row["watched"] == true,"reason":reason})
         })
@@ -280,12 +281,7 @@ pub(super) fn project_view(data: &Value) -> Value {
                 json!(entry["last_contact_at"].as_str().filter(|s| valid_stamp(s)));
             view["resources"] = entry["resources"].clone();
             view["disks"] = disks(&entry["disks"]);
-            // The drive, as `D:`, that limits the disk of a Linux inside Windows.
-            if let Some(drive) = entry["limited_by_drive"].as_str() {
-                if matches!(drive.as_bytes(), [b'A'..=b'Z', b':']) {
-                    view["limited_by_drive"] = json!(drive);
-                }
-            }
+            keep_drive(&mut view, entry);
             view
         })
         .collect();
@@ -293,6 +289,15 @@ pub(super) fn project_view(data: &Value) -> Value {
         "hosts":hosts});
     complete(&mut view);
     view
+}
+/// Give `to` the drive, as `D:`, that limits the disk of the Linux inside Windows that `from`
+/// describes; anything else is no drive.
+pub(super) fn keep_drive(to: &mut Value, from: &Value) {
+    if let Some(drive) = from["limited_by_drive"].as_str() {
+        if matches!(drive.as_bytes(), [b'A'..=b'Z', b':']) {
+            to["limited_by_drive"] = json!(drive);
+        }
+    }
 }
 /// The numbers of the schema's resources; a missing, negative or non-numeric one is null.
 pub(super) fn resources(found: &Value) -> Value {

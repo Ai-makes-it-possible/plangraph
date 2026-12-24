@@ -13,7 +13,7 @@
 //! [`ReclaimPolicy::lock_grace_ms`] is deleted, a [`LockState::Unknown`] lock
 //! is kept and listed in [`ReclaimReport::index_locks_unknown`].
 
-use super::liveness::{GroupLiveness, GroupState, LockState, SeatLocks};
+use super::liveness::{GroupLiveness, GroupState, LockState, ProcessState, SeatLocks};
 use super::{SlotClass, SlotTable};
 use std::path::{Path, PathBuf};
 
@@ -27,6 +27,9 @@ pub struct ReclaimPolicy {
     /// 10 s. Git closes its lock fd just before the rename, so a lock younger
     /// than this may still be in flight; it is kept and counted as held.
     pub lock_grace_ms: u64,
+    /// Age from which a queued ticket whose holder cannot be judged is dropped: 30 minutes, the
+    /// age at which [`super::AgingPolicy`] stops it from reserving.
+    pub unknown_ticket_ttl_ms: u64,
 }
 
 impl Default for ReclaimPolicy {
@@ -34,6 +37,7 @@ impl Default for ReclaimPolicy {
         ReclaimPolicy {
             pending_ttl_ms: 60_000,
             lock_grace_ms: 10_000,
+            unknown_ticket_ttl_ms: super::AgingPolicy::default().release_after_ms,
         }
     }
 }
@@ -68,14 +72,18 @@ pub struct ReclaimReport {
 /// - a bound slot with a group is freed only when its group is
 ///   [`GroupState::Empty`] or [`GroupState::Gone`]; [`GroupState::Live`] keeps
 ///   it even when its pid is dead or reused, [`GroupState::Unknown`] keeps it
-///   and lists it in [`ReclaimReport::kept_unknown`];
-/// - a bound slot without a group is freed when its `(pid, start_time)`
-///   process is no longer alive;
+///   and lists it in [`ReclaimReport::kept_unknown`]; a row of another process
+///   id namespace ([`GroupLiveness::foreign`]) is kept and listed the same
+///   way, whatever its group looks like from here;
+/// - a bound slot without a group is freed when its holder
+///   ([`GroupLiveness::holder_state`]) is dead; an unknown holder keeps it and
+///   lists it in [`ReclaimReport::kept_unknown`];
 /// - an unbound (pending) slot is freed when `now_ms - created_ms >=
-///   pending_ttl_ms` (the boundary itself frees), or at once when its creator
-///   is not alive;
-/// - a queued ticket is dropped when its waiter is not alive; the other
-///   tickets keep their order;
+///   pending_ttl_ms` (the boundary itself frees), or at once when its holder
+///   is dead;
+/// - a queued ticket is dropped when its holder is dead, and one of an unknown
+///   holder once it is `unknown_ticket_ttl_ms` old; the other tickets keep
+///   their order;
 /// - for every freed seat slot a leftover `.git/worktrees/seat-NN/index.lock`
 ///   is removed only when [`SeatLocks`] answers [`LockState::Free`] for it and
 ///   it is older than [`ReclaimPolicy::lock_grace_ms`]; a held or
@@ -94,21 +102,28 @@ pub fn reclaim(
     let mut kept = Vec::with_capacity(table.active.len());
     let mut lock_paths: Vec<PathBuf> = Vec::new();
     for slot in std::mem::take(&mut table.active) {
+        let holder = || live.holder_state(&slot.run_id, slot.pid, slot.start_time);
         let stale = if slot.bound {
-            match &slot.group {
+            let verdict = match &slot.group {
+                Some(_) if live.foreign(&slot.run_id, slot.pid, slot.start_time) => None,
                 Some(group) => match live.group_state(group) {
-                    GroupState::Empty | GroupState::Gone => true,
-                    GroupState::Live(_) => false,
-                    GroupState::Unknown => {
-                        report.kept_unknown.push(slot.run_id.clone());
-                        false
-                    }
+                    GroupState::Empty | GroupState::Gone => Some(true),
+                    GroupState::Live(_) => Some(false),
+                    GroupState::Unknown => None,
                 },
-                None => !live.process_alive(slot.pid, slot.start_time),
+                None => match holder() {
+                    ProcessState::Dead => Some(true),
+                    ProcessState::Alive => Some(false),
+                    ProcessState::Unknown => None,
+                },
+            };
+            if verdict.is_none() {
+                report.kept_unknown.push(slot.run_id.clone());
             }
+            verdict.unwrap_or(false)
         } else {
             now_ms.saturating_sub(slot.created_ms) >= policy.pending_ttl_ms
-                || !live.process_alive(slot.pid, slot.start_time)
+                || holder() == ProcessState::Dead
         };
         if stale {
             report.freed += 1;
@@ -127,7 +142,14 @@ pub fn reclaim(
     reclaim_index_locks(seats, lock_paths, now_ms, policy, &mut report);
 
     for ticket in std::mem::take(&mut table.queued) {
-        if live.process_alive(ticket.pid, ticket.start_time) {
+        let keep = match live.holder_state(&ticket.run_id, ticket.pid, ticket.start_time) {
+            ProcessState::Alive => true,
+            ProcessState::Dead => false,
+            ProcessState::Unknown => {
+                now_ms.saturating_sub(ticket.enqueued_ms) < policy.unknown_ticket_ttl_ms
+            }
+        };
+        if keep {
             table.queued.push(ticket);
         } else {
             report.tickets_dropped += 1;

@@ -221,7 +221,7 @@ test("a service that stays missing ends the loading line and is said not to be r
   await expect(rowOf(page, "harbour:Q-COLOUR")).toContainText("recorded by desk")
 })
 
-test("a page without a history service asks twice and says nothing of it", async ({ app, page }) => {
+test("a history that is not passed on yet is asked twice and said not to be switched on", async ({ app, page }) => {
   const service = await recording(page, app, { historyMissing: 100 })
   await page.clock.install()
   await app.open("#/questions/history")
@@ -232,7 +232,7 @@ test("a page without a history service asks twice and says nothing of it", async
   await page.clock.runFor(95_000)
   expect(service.historyReads).toBe(2)
   await expect(page.getByTestId("past-loading")).toHaveCount(0)
-  await expect(page.getByTestId("past-failed")).toHaveCount(0)
+  await expect(page.getByTestId("past-failed")).toHaveText("Older entries are not switched on yet.")
   await expect(rowOf(page, "harbour:Q-COLOUR")).not.toContainText("recorded by desk")
 })
 

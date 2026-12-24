@@ -12,7 +12,8 @@ Read before a landing, a close, or a keeper verb.
 
 ## Pull requests and merge queue
 
-- The assigned attended session admits reviewed pull requests to the GitHub merge queue.
+- The assigned attended session admits reviewed pull requests to the GitHub merge queue,
+  only with `plangraph land-train queue-admit` (docs/landing-train.md).
   Open each against `main` from its own batch branch. Run pull request checks in parallel
   and require the applicable review coverage and required checks before queueing. Verify
   each review's binding to the exact PR head and keep legacy approvals confined to legacy jobs.

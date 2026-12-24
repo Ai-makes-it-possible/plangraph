@@ -137,8 +137,8 @@ test("each of CPU, memory and disk comes from the resources, else the fleet samp
   const resources = { cores: { used: null, allowed: 6, total: 12 }, memoryGb: none, diskGb: { used: 400, allowed: 700, total: 900 }, places: none }
   const texts = (load: { cpu: string | null; ram: string | null; disk: string | null }) => (meters as (...a: unknown[]) => { text: string }[])(resources, load).map((m) => m.text)
   expect(texts({ cpu: "40 %", ram: "12.0 GB", disk: "200.0 GB" })).toEqual([
-    "40 % of CPU in use, 6 cores allowed, machine has 12",
-    "12.0 GB free, machine size not measured",
+    "older sample: 40 % of CPU in use, 6 cores allowed, machine has 12",
+    "older sample: 12.0 GB free, machine size not measured",
     "400 of 700 GB disk, machine has 900",
     "not measured",
   ])

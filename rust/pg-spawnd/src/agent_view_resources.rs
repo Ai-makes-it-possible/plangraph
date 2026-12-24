@@ -75,16 +75,30 @@ impl Configured {
         self.row.as_ref()?["id"].as_str()
     }
 
+    /// This computer's host profile in the trusted checkout.
+    fn profile(&self) -> Option<HostProfile> {
+        let (at, id) = self.checkout.as_deref().zip(self.id())?;
+        let profile = HostProfile::load(&HostProfile::path_in(at, id)).ok()?;
+        (profile.host == id).then_some(profile)
+    }
+
     /// The drive variables that this computer's host profile generates for its units.
     fn profiled_drives(&self, home: &Path) -> BTreeMap<String, String> {
-        self.checkout
-            .as_deref()
-            .zip(self.id())
-            .and_then(|(at, id)| {
-                let profile = HostProfile::load(&HostProfile::path_in(at, id)).ok()?;
-                (profile.host == id).then(|| profile.env(&home.to_string_lossy(), 0, &|_| None))
-            })
+        self.profile()
+            .map(|profile| profile.env(&home.to_string_lossy(), 0, &|_| None))
             .unwrap_or_default()
+    }
+
+    /// The Windows drive, as `D:`, that holds the disk mounted at `mount`: the profile names
+    /// the file behind a disk of a Linux inside Windows, and of no other disk.
+    fn windows_drive(&self, mount: &Path) -> Option<String> {
+        let drives = self.profile()?.drives;
+        let disk = drives
+            .into_iter()
+            .find(|d| Path::new(&d.path) == mount)?
+            .wsl?;
+        let letter = disk.vhdx.chars().next()?.to_ascii_uppercase();
+        Some(format!("{letter}:"))
     }
 }
 
@@ -163,10 +177,10 @@ pub(super) fn watched(from: &Sources) -> Vec<PathBuf> {
     }
 }
 
-/// The work drive of the next writer and what admission keeps free on it, as admission reads
+/// The work drive of the next writer, what admission keeps free on it and its mount, as admission reads
 /// both; without a drive list the worktrees stay on the filesystem of the state directory. A
 /// process without drive variables takes those of the user manager, else of the host profile.
-fn work_drive(from: &Sources) -> io::Result<(DiskSpace, u64)> {
+fn work_drive(from: &Sources) -> io::Result<(DiskSpace, u64, Option<PathBuf>)> {
     let writers = crate::records::unbuilt_writers(&from.state, None).map_err(io::Error::other)?;
     let drive = work_disks::next_writer_drive(
         || held_drives(from),
@@ -174,23 +188,31 @@ fn work_drive(from: &Sources) -> io::Result<(DiskSpace, u64)> {
         |mount| work_disks::mounted_space_before(mount, Some(from.until), None),
     )?;
     if let Some(drive) = drive {
-        return Ok((drive.space, drive.required_free));
+        return Ok((drive.space, drive.required_free, Some(drive.mount)));
     }
     // A state directory that no run has created yet lies on the filesystem of its parent.
     let root = from.state.ancestors().find(|path| path.exists());
-    Ok((disk_space(root.unwrap_or(&from.state))?, 0))
+    Ok((disk_space(root.unwrap_or(&from.state))?, 0, None))
 }
 
-/// The work drive; a writer also needs its start floor free there.
-fn disk(from: &Sources, _: &Early) -> Value {
-    let drive = work_drive(from).ok();
-    let used = drive.map(|(space, _)| gib(space.total.saturating_sub(space.free)));
-    let allowed = drive.map(|(space, required)| {
-        gib(space
-            .total
-            .saturating_sub(required.max(DISK_FLOOR_GB << 30)))
-    });
-    json!({"used":used,"allowed":allowed,"total":drive.map(|(space, _)| gib(space.total))})
+/// The work drive; a writer also needs its start floor free there. A Linux inside Windows
+/// also names the Windows drive that limits it.
+fn disk(from: &Sources, early: &Early) -> Value {
+    let Ok((space, required, mount)) = work_drive(from) else {
+        return json!({"used":null,"allowed":null,"total":null});
+    };
+    let kept = required.max(DISK_FLOOR_GB << 30);
+    let mut found = json!({"used":gib(space.total.saturating_sub(space.free)),
+        "allowed":gib(space.total.saturating_sub(kept)),"total":gib(space.total)});
+    let profiled = from.host.id().is_some() && from.host.checkout.is_some();
+    if let Some(mount) = mount.filter(|_| profiled) {
+        // The drive comes from a profile file of the checkout.
+        early(found.clone());
+        if let Some(drive) = from.host.windows_drive(&mount) {
+            found["limited_by_drive"] = drive.into();
+        }
+    }
+    found
 }
 
 /// The CPUs this process may run on, as writer admission counts them: a CPU quota does not

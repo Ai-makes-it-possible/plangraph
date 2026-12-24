@@ -54,11 +54,11 @@ pub(super) struct Inventory<'a> {
     now: f64,
     roster: Roster,
     agents: Vec<Value>,
-    /// The row of each record id and path that has one.
-    seen: HashMap<(Option<String>, Option<PathBuf>), usize>,
+    /// The row of each id and nameless record that is listed, and whether it is a job's.
+    seen: HashMap<(Option<String>, Option<PathBuf>), (usize, bool)>,
     claims: Vec<Claim>,
-    /// The row of each session id that a record other than a job lists.
-    sessions: HashMap<String, usize>,
+    /// Ids that one record names together: they are one session.
+    joined: HashMap<String, String>,
     /// The role of each run id.
     roles: HashMap<String, String>,
     failed: BTreeSet<(&'static str, &'static str)>,
@@ -73,7 +73,7 @@ impl<'a> Inventory<'a> {
             agents: vec![],
             seen: HashMap::new(),
             claims: vec![],
-            sessions: HashMap::new(),
+            joined: HashMap::new(),
             roles: HashMap::new(),
             failed: BTreeSet::new(),
             read: false,
@@ -128,6 +128,23 @@ impl<'a> Inventory<'a> {
             life,
         })
     }
+    /// The one id that stands for `id` and every id joined to it.
+    fn root<'id>(&'id self, mut id: &'id str) -> String {
+        while let Some(next) = self.joined.get(id) {
+            id = next;
+        }
+        id.to_owned()
+    }
+    /// Join the run id and the session id that one record names. All records are joined before
+    /// any gets a row, so the order of reading them says nothing.
+    fn join(&mut self, record: &Value) {
+        let id = |key: &str| record[key].as_str().map(|id| self.root(id));
+        if let (Some(run), Some(session)) = (id("run_id"), id("session_id")) {
+            if run != session {
+                self.joined.insert(session, run);
+            }
+        }
+    }
     /// Give the record its row, unless its session has one. Of the records other than jobs the
     /// live ones come first (`Life`), so one of them counts before one that proves nothing.
     fn enter(&mut self, found: Found) {
@@ -140,11 +157,10 @@ impl<'a> Inventory<'a> {
         let job = folder(&path);
         let own = matches!(kind, Source::ClaudeJob);
         let key = if own { "sessionId" } else { "session_id" };
-        let session = record[key].as_str();
         let ids: Vec<_> = ["run_id", key]
             .into_iter()
             .filter_map(|key| record[key].as_str())
-            .map(|id| (Some(id.to_owned()), None))
+            .map(|id| (Some(self.root(id)), None))
             .collect();
         let ids = if ids.is_empty() {
             vec![(None, Some(path.clone()))]
@@ -178,26 +194,23 @@ impl<'a> Inventory<'a> {
         let role = record["run_id"].as_str().zip(record["role"].as_str());
         self.roles
             .extend(role.map(|(id, role)| (id.to_owned(), role.to_owned())));
-        if let Some(&first) = ids.iter().find_map(|id| self.seen.get(id)) {
+        if let Some(&(first, of_job)) = ids.iter().find_map(|id| self.seen.get(id)) {
             self.claims.push(Claim::of(&record, Some(first)));
             newer(&mut self.agents[first], record_age(&record, self.now));
-            // One session is one row: the job's own state wins over a record's word.
-            let listed = session.and_then(|id| self.sessions.get(id));
-            if let (true, Some(&at)) = (own, listed) {
-                self.agents[at]["state"] = row["state"].take();
+            // One session is one row: the job's own state wins over a record's word, unless
+            // the job proves nothing.
+            if own && !of_job && row["state"] != "unknown" {
+                self.agents[first]["state"] = row["state"].take();
             }
             return;
         }
         let at = self.agents.len();
         self.claims.push(Claim::of(&record, Some(at)));
-        self.seen.extend(ids.into_iter().map(|id| (id, at)));
-        if let (false, Some(id)) = (own, session) {
-            self.sessions.insert(id.to_owned(), self.agents.len());
-        }
+        self.seen.extend(ids.into_iter().map(|id| (id, (at, own))));
         self.agents.push(row);
     }
     /// Join each running agent to the row of its record, or give it a row of its own.
-    fn join(&mut self, running: Vec<Running>) {
+    fn attach(&mut self, running: Vec<Running>) {
         let mut joined = HashSet::new();
         let mut related = Vec::new();
         for mut process in running {
@@ -327,6 +340,9 @@ pub(crate) fn local(
     }
     inventory.lanes(home, &mut records);
     records.sort_by_key(|found| found.life);
+    for found in &records {
+        inventory.join(&found.record);
+    }
     for found in records {
         inventory.enter(found);
     }
@@ -340,7 +356,7 @@ pub(crate) fn local(
         }
     }
     match running {
-        Ok(running) => inventory.join(running),
+        Ok(running) => inventory.attach(running),
         Err(error) => inventory.fail("processes", &error),
     }
     mark(&mut inventory.agents);

@@ -68,6 +68,9 @@ src/plangraph/keeper/schema_pg.py
 src/plangraph/__init__.py
 # spawnd tests patch its projection binary.
 src/plangraph/fleet_snapshot.py
+# pg-hook prod_audit_detached installs and runs the detached HEAD audit.
+src/plangraph/fleet_sync/drift.py
+src/plangraph/fleet_sync/head_audit.py
 # pg-policy checks the genconfig entry point.
 src/plangraph/fleet_sync/__main__.py
 src/plangraph/fleet_sync/genconfig.py
@@ -246,6 +249,7 @@ deploy/omniroute/clients/*.jsonc
 deploy/omniroute/clients/models.md
 # plangraph-cli owner_web tests read the proxy files and the example configuration.
 deploy/keeper-proxy/docker-compose.yml
+deploy/keeper-proxy/README.md
 deploy/keeper-proxy/nginx.conf
 deploy/systemd/owner-web.toml.example
 deploy/nginx/plan-page.conf.example

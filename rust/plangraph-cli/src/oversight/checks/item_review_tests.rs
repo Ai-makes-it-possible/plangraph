@@ -6,6 +6,7 @@ use crate::oversight::{
 };
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
+use std::time::Duration;
 
 /// Answers git and records every review unit that would start.
 struct Recorder {
@@ -35,7 +36,12 @@ impl Probe for Recorder {
     fn list_dir(&self, path: &Path) -> Result<Vec<PathBuf>, String> {
         self.files.list_dir(path)
     }
-    fn run(&self, program: &str, args: &[&str]) -> Result<CommandOutput, String> {
+    fn run_within(
+        &self,
+        program: &str,
+        args: &[&str],
+        _: Duration,
+    ) -> Result<CommandOutput, String> {
         if program == "systemd-run" {
             let args = args.iter().map(|arg| (*arg).to_owned()).collect();
             self.started.lock().unwrap().push(args);
@@ -52,6 +58,9 @@ impl Probe for Recorder {
     }
     fn http_get(&self, path: &str, authenticated: bool) -> Result<Vec<u8>, String> {
         self.files.http_get(path, authenticated)
+    }
+    fn keeper_view(&self, path: &str, limit: Duration) -> Result<Vec<u8>, String> {
+        self.files.keeper_view(path, limit)
     }
 }
 

@@ -1,1 +1,2 @@
 `agents.json` may name the drive that limits the disk of a computer whose Linux runs inside Windows (`hosts[].limited_by_drive`, as `D:`); `pg-spawnd agents-view` publishes a drive letter and nothing else, and the page shows "Limited by drive D:".
+The drive behind a computer's disk is now measured: a Linux inside Windows takes it from the `vhdx` file that its host profile names for the chosen work drive, and it reaches the page from this computer and over SSH.

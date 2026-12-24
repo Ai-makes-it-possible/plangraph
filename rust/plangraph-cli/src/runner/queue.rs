@@ -22,12 +22,16 @@ pub(super) const ITEM: &str = "plangraph:CI-MERGE-GROUP-WITHIN-25-MIN";
 const POOL_VARIABLE: &str = "CI_QUEUE_LINUX_POOL";
 const HOSTED: &str = "ubuntu-24.04";
 const TTL: i64 = 900;
-/// Per-runner labels approved by policy; the pool holds at most one runner for each.
-const APPROVED_LABELS: [&str; 3] = [
+/// Per-runner labels approved by policy, one runner for each; a computer with several runners has several labels.
+const APPROVED_LABELS: [&str; 5] = [
     "plangraph-linux-dell",
     "plangraph-linux-ws",
+    "plangraph-linux-ws-2",
+    "plangraph-linux-ws-3",
     "plangraph-linux-tower",
 ];
+/// The pool holds at most this many runners, whichever approved labels they carry.
+const MAX_RUNNERS: usize = 3;
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -96,7 +100,7 @@ impl Pool {
         }
         let mut ids = BTreeSet::new();
         let mut jobs = BTreeSet::new();
-        if self.runners.len() > APPROVED_LABELS.len()
+        if self.runners.len() > MAX_RUNNERS
             || !self.runners.iter().all(|r| {
                 r.id > 0 && r.canary_job_id > 0 && ids.insert(r.id) && jobs.insert(r.canary_job_id)
             })
@@ -148,7 +152,7 @@ fn canary_labels(raw: &str) -> Result<BTreeMap<String, String>, String> {
         .map_err(|_| "CI_QUEUE_CANARY_LABELS must map slots to scalar labels")?;
     let distinct: BTreeSet<_> = labels.values().collect();
     if labels.is_empty()
-        || labels.len() > APPROVED_LABELS.len()
+        || labels.len() > MAX_RUNNERS
         || distinct.len() != labels.len()
         || !labels
             .iter()

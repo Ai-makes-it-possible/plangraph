@@ -1,0 +1,13 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/merge_close/busy.rs	write	yes	E1 E2	new
+rust/plangraph-cli/src/merge_close/daemon.rs	write	yes	E1	changed
+rust/plangraph-cli/src/merge_close.rs	write	yes	E2	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs	write	yes	E1	busy reason constant
+rust/plangraph-cli/src/feeder/mod.rs	write	yes	E1 E2	export
+rust/plangraph-cli/src/feeder/adapters.rs	write	yes	E1 E2	export
+rust/plangraph-cli/src/feeder/adapters/http.rs	write	yes	E1 E2	export
+rust/plangraph-cli/tests/merge_close_busy.rs	write	yes	E1 E2	new
+docs/keeper-operations.md	write	yes	E1 E2	changed
+changelog.d/LE-MERGE-CLOSE-REFRESH-RUNNING-FAILS-UNIT.md	write	yes	E1 E2	new fragment
+rust/plangraph-cli/src/merge_close/refresh.rs	read	yes	E1	waiting
+rust/plangraph-cli/src/merge_close_unit.rs	read	yes	E1 E2	scheduled mode, unchanged

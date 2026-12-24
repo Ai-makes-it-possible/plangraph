@@ -4,8 +4,10 @@ import { Button } from "@/components/ui/button"
 import { digest, reminding, type LaterRequest, type MoreRequest } from "@/data/owner"
 import type { Answers } from "@/data/useAnswers"
 import type { Owner } from "@/data/useOwner"
+import { slotOf } from "@/data/viewer"
 import { stamp } from "@/lib/format"
 import { useNow } from "@/lib/useNow"
+import { dropStored, readStored, writeStored } from "@/lib/useStored"
 import { requestLine } from "@/model/answerWay"
 import { localDay, type Question } from "@/model/questions"
 
@@ -39,25 +41,31 @@ export function NotYet({ question, owner, learn, closed = false }: { question: Q
   const [day, setDay] = useState("")
   const [text, setText] = useState("")
   const [busy, setBusy] = useState(false)
-  const [open, setOpen] = useState<Kept | null>(null)
   const [said, setSaid] = useState<string | null>(null)
+  // Kept for the viewer and the item until its outcome is known, whatever becomes of this form.
+  const slot = `plangraph-ui.ask:${slotOf(owner.viewer.login!, key)}`
+  const open: Kept | null = JSON.parse(readStored(slot) ?? "null")
+  /** Nothing new is asked before that. */
+  const held = busy || !!open
 
   const send = async (kept: Kept) => {
     const service = owner.service()
-    const sending = { unsure: kept === open, onUnknown: () => setSaid("Not confirmed yet") }
+    const sending = { unsure: !!open, onUnknown: () => setSaid("Not confirmed yet") }
+    writeStored(slot, JSON.stringify(kept))
     setBusy(true)
     setSaid("Saving…")
     const outcome = kept.kind === "later" ? await service.later(kept.request, sending) : await service.more(kept.request, sending)
     setBusy(false)
-    setOpen(outcome.kind === "unknown" ? kept : null)
     if (outcome.kind === "unknown") return setSaid("Not confirmed yet")
+    // The late reply of an earlier send leaves a newer request in its place.
+    if (JSON.parse(readStored(slot) ?? "null")?.request.request_id === kept.request.request_id) dropStored(slot)
+    // What was not saved goes back into its field, also into a form that was opened again.
+    const words = kept.kind === "later" ? kept.request.day : kept.request.text
+    if (words) (kept.kind === "later" ? setDay : setText)(outcome.kind === "saved" ? "" : words)
     if (outcome.kind === "refused") return setSaid(`Not saved: ${outcome.reason}`)
     if (outcome.kind === "changed") learn(key, outcome.question)
     if (outcome.kind === "saved") {
       setSaid("Saved")
-      // Taking a request back leaves the words that are being written.
-      if (kept.kind === "later") setDay("")
-      else if (kept.request.text) setText("")
     } else {
       setSaid(outcome.kind === "changed" ? "The question has changed. Please read it again." : "Not saved: something else was saved meanwhile. Please try again.")
     }
@@ -71,7 +79,7 @@ export function NotYet({ question, owner, learn, closed = false }: { question: Q
   }
   const warning = passed(question, day)
   const reminded = !!set && set.day > today
-  if (closed && !asked && !reminded && !said) return null
+  if (closed && !asked && !reminded && !said && !open) return null
 
   return (
     <div data-testid="not-yet" className="flex flex-col gap-4 border-t pt-3">
@@ -81,7 +89,7 @@ export function NotYet({ question, owner, learn, closed = false }: { question: Q
             <p data-testid="reminder" className="text-sm">
               Reminder set for {set.day}.
             </p>
-            <Button variant="outline" className="h-10" disabled={busy} onClick={() => later("")}>
+            <Button variant="outline" className="h-10" disabled={held} onClick={() => later("")}>
               Take it back
             </Button>
           </div>
@@ -90,9 +98,9 @@ export function NotYet({ question, owner, learn, closed = false }: { question: Q
           <div className="flex flex-wrap items-end gap-2">
             <label className="flex min-w-0 flex-col gap-1 text-sm font-medium">
               Later, remind me on
-              <input type="date" min={today} value={day} disabled={busy} onChange={(event) => setDay(event.target.value)} className={`${FIELD} h-10 py-1`} />
+              <input type="date" min={today} value={(open?.kind === "later" && open.request.day) || day} disabled={held} onChange={(event) => setDay(event.target.value)} className={`${FIELD} h-10 py-1`} />
             </label>
-            <Button variant="outline" className="h-10" disabled={busy || !(day > today)} onClick={() => later(day)}>
+            <Button variant="outline" className="h-10" disabled={held || !(day > today)} onClick={() => later(day)}>
               Set reminder
             </Button>
           </div>
@@ -117,7 +125,7 @@ export function NotYet({ question, owner, learn, closed = false }: { question: Q
               </p>
             )}
             {request && (
-              <Button variant="outline" className="mt-1 h-10 self-start" disabled={busy} onClick={() => void more("")}>
+              <Button variant="outline" className="mt-1 h-10 self-start" disabled={held} onClick={() => void more("")}>
                 Take the question back
               </Button>
             )}
@@ -127,19 +135,19 @@ export function NotYet({ question, owner, learn, closed = false }: { question: Q
           <>
             <label className="flex flex-col gap-1 text-sm font-medium">
               I need more information:
-              <textarea rows={2} maxLength={TEXT_MAX} disabled={busy} value={text} onChange={(event) => setText(event.target.value)} className={FIELD} />
+              <textarea rows={2} maxLength={TEXT_MAX} disabled={held} value={(open?.kind === "more" && open.request.text) || text} onChange={(event) => setText(event.target.value)} className={FIELD} />
             </label>
-            <Button variant="outline" className="h-10 self-start" disabled={busy || !text.trim()} onClick={() => void more(text)}>
+            <Button variant="outline" className="h-10 self-start" disabled={held || !text.trim()} onClick={() => void more(text)}>
               Ask
             </Button>
           </>
         )}
       </div>
       <p role="status" data-testid="not-yet-status" className="text-sm font-medium empty:hidden">
-        {said}
+        {said ?? (open && "Not confirmed yet")}
       </p>
-      {open && (
-        <Button variant="outline" className="h-10 self-start" disabled={busy} onClick={() => void send(open)}>
+      {open && !busy && (
+        <Button variant="outline" className="h-10 self-start" onClick={() => void send(open)}>
           Try again
         </Button>
       )}

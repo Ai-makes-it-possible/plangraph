@@ -387,7 +387,8 @@ pub fn reclaim_with_final_protection(
                 }
             }
             let (item, row) = &mut rows[idx];
-            let result = proof.as_ref().unwrap().remove(
+            let held = proof.as_ref().unwrap();
+            let result = held.remove(
                 apply,
                 state,
                 Some(end),
@@ -411,7 +412,7 @@ pub fn reclaim_with_final_protection(
                     if now() >= end {
                         return Ok(false);
                     }
-                    match final_protection(item, end) {
+                    match final_protection(&held.item, end) {
                         Ok(None) => (),
                         Ok(reason) => {
                             row.reason = reason;

@@ -78,15 +78,18 @@ fn the_schema_accepts_the_real_output_and_a_silent_host_keeps_its_data() {
         let hosts = view["hosts"].as_array().unwrap();
         assert_eq!(hosts.len(), 2);
         for host in hosts {
-            assert_eq!(keys(host), listed(&schema, &["host_fields"]));
+            // No computer here has a drive that limits it, so that field is not there.
+            let mut fields = listed(&schema, &["host_fields"]);
+            fields.retain(|field| *field != "limited_by_drive");
+            assert_eq!(keys(host), fields);
             if let Some(reason) = host["reason"].as_str() {
                 assert!(listed(&schema, &["reasons"]).contains(&reason), "{reason}");
             }
             for failed in host["failed_sources"].as_array().unwrap() {
                 let source = failed["source"].as_str().unwrap();
                 let reason = failed["reason"].as_str().unwrap();
-                assert!(listed(&schema, &["sources"]).contains(&source));
-                assert!(listed(&schema, &["source_reasons"]).contains(&reason));
+                let reasons = listed(&schema["failed_sources"], &[source]);
+                assert!(reasons.contains(&reason), "{source} {reason}");
             }
             for row in host["agents"].as_array().unwrap() {
                 assert_eq!(keys(row), listed(&schema, &["fields", "data_fields"]));

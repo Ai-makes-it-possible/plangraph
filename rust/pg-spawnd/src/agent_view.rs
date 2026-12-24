@@ -145,8 +145,8 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
                     .then(|| local_run_hosts(&config, &me))
             }
         });
-        let (numbers, late) = measurement.finish();
-        super::agent_view_measure::enter(&mut hosts[0], numbers, late);
+        let (numbers, drive, late) = measurement.finish();
+        super::agent_view_measure::enter(&mut hosts[0], numbers, drive, late);
         hosts[0]["last_contact_at"] = json!(stamp(clock()?)?);
         others
             .join()

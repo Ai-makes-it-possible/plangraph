@@ -20,19 +20,57 @@ pub(super) fn retry<T>(
     })
 }
 
+/// The Keeper needs about 40 seconds from its start until it answers.
+pub(super) const KEEPER_START: Duration = Duration::from_secs(45);
+
+/// Ask again until the probe answers within `limit` of the first try. Each try gets the time
+/// that is left, so that a slow one cannot pass the limit.
+pub(super) fn wait_for<T>(
+    step: &str,
+    limit: Duration,
+    mut clock: impl FnMut() -> Duration,
+    mut pause: impl FnMut(Duration),
+    mut probe: impl FnMut(Duration) -> Result<T, String>,
+) -> Result<T, String> {
+    let start = clock();
+    let mut told = false;
+    let mut left = limit;
+    loop {
+        let error = match probe(left.min(PROBE_BUDGET)) {
+            Ok(answer) if clock().saturating_sub(start) <= limit => return Ok(answer),
+            Ok(_) => format!("no answer within {} s", limit.as_secs()),
+            Err(error) => error,
+        };
+        if !told {
+            eprintln!("RETRY host-sync {step}: {}", redact::redact(&error));
+            told = true;
+        }
+        pause(Duration::from_secs(2).min(limit.saturating_sub(clock().saturating_sub(start))));
+        left = limit.saturating_sub(clock().saturating_sub(start));
+        if left.is_zero() {
+            return Err(error);
+        }
+    }
+}
+
 /// Run one bounded command on the candidate checkout and surface its sanitized failure.
 pub(super) fn command(repo: &Path, program: &OsStr, args: &[&str]) -> Result<String, String> {
     capture(repo, Command::new(program).args(args))
 }
 
+/// The longest one health command may take.
+const PROBE_BUDGET: Duration = Duration::from_secs(30);
+
 /// Run a fully configured health command within the rollout probe budget.
 fn capture(repo: &Path, command: &mut Command) -> Result<String, String> {
+    capture_within(repo, command, PROBE_BUDGET)
+}
+
+/// Run a fully configured health command within `budget`.
+fn capture_within(repo: &Path, command: &mut Command, budget: Duration) -> Result<String, String> {
     let program = command.get_program().to_string_lossy().into_owned();
-    let output = host_command::capture(
-        command.current_dir(repo).stdin(Stdio::null()),
-        Duration::from_secs(30),
-    )
-    .map_err(|error| format!("{program}: {error}"))?;
+    let output = host_command::capture(command.current_dir(repo).stdin(Stdio::null()), budget)
+        .map_err(|error| format!("{program}: {error}"))?;
     if !output.status.success() {
         return Err(format!(
             "{program} exited {}: {}",
@@ -95,8 +133,13 @@ fn binary_probe(repo: &Path, exe: &Path, isolated: &Path, name: &str) -> Result<
 
 /// Dispatch a configured read-only health probe without a shell.
 pub(super) fn health(repo: &Path, argv: &[String]) -> Result<(), String> {
+    health_within(repo, argv, PROBE_BUDGET)
+}
+
+/// The same probe within `budget`.
+pub(super) fn health_within(repo: &Path, argv: &[String], budget: Duration) -> Result<(), String> {
     let args = argv[1..].iter().map(String::as_str).collect::<Vec<_>>();
-    command(repo, OsStr::new(&argv[0]), &args).map(|_| ())
+    capture_within(repo, Command::new(&argv[0]).args(args), budget).map(|_| ())
 }
 
 /// Plan a research seat with the configured spawner's own routing and harness admission.
@@ -293,3 +336,7 @@ fn list_units(repo: &Path, state: &str) -> Result<BTreeSet<String>, String> {
         })
         .collect())
 }
+
+#[cfg(test)]
+#[path = "rollout_health_wait_tests.rs"]
+mod wait_tests;

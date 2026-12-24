@@ -53,7 +53,7 @@ fn take_of_a_taken_answer_says_so_shows_it_and_acknowledges_nothing() {
     assert!(said.contains("message 1 is taken already"), "{said}");
     let taken: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(
-        (&taken["answers"][0]["seq"], web.keeper().acks),
+        (&taken["answers"][0]["seq"], web.keeper().acks.len()),
         (&json!(1), 0)
     );
 }

@@ -1,0 +1,8 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/records.rs	write	yes	E1 X1 X2	receipt bound and test (changed)
+rust/pg-spawnd/src/spawn.rs	write	yes	E2 X3 X4	origin check and tests (changed)
+docs/SPAWNER.md	write	yes	E1 E2	reply bound and refusal reason (changed)
+changelog.d/LE-SPAWNER-COMPACT-REPLIES-AND-CWD-CHECK.md	write	yes	E1 E2	entry line (new)
+rust/pg-spawnd/src/tools.rs	read	yes	E1	callers of mcp_run_text
+rust/pg-spawnd/src/empty_diff.rs	read	yes	E2	pattern for a pre-route git check
+src/plangraph/spawner/base_fresh.py	read	yes	E2	default branch rule the check must not contradict

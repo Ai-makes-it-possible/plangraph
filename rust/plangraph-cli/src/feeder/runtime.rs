@@ -247,7 +247,13 @@ fn decide(
                 Ok(principal) => {
                     let role = principal["role"].as_str().unwrap_or("unknown");
                     let name = principal["name"].as_str().unwrap_or("unknown");
-                    if !matches!(role, "l1" | "worker") {
+                    let accepted = match role {
+                        "l1" | "worker" => true,
+                        // A recorded dry tick only lists; a computer may log in as its spawner.
+                        "spawner" => o.dry && o.record_shadow,
+                        _ => false,
+                    };
+                    if !accepted {
                         reasons.push(format!("keeper_principal:{name}:{role}"));
                     }
                 }

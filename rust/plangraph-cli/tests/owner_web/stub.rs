@@ -52,6 +52,8 @@ pub struct Keeper {
     pub changelog_held: bool,
     /// `changelog` answers with an error.
     pub changelog_broken: bool,
+    /// `changelog` leaves out its `head_seq`: the reading fails after its last entry.
+    pub changelog_headless: bool,
     /// The `since` of each reading of the change log.
     pub changelog_reads: Vec<i64>,
     pub snapshots: usize,
@@ -59,7 +61,8 @@ pub struct Keeper {
     pub order_delay: Option<Duration>,
     /// The paths asked for, in order.
     pub asked: Vec<String>,
-    pub acks: usize,
+    /// The sequence number each acknowledgement named.
+    pub acks: Vec<Value>,
     /// `messages` ignores the message id it is asked for.
     pub blind: bool,
     /// The parked rows arrive right after the next lookup of a message id.
@@ -213,7 +216,7 @@ impl Keeper {
                 reply
             }
             "/v1/ack_message" => {
-                self.acks += 1;
+                self.acks.push(body["seq"].clone());
                 found(json!({}))
             }
             "/v1/changelog" if self.changelog_broken => {
@@ -225,6 +228,7 @@ impl Keeper {
                 let seq = |entry: &&Value| entry["seq"].as_i64().unwrap();
                 let new: Vec<&Value> = self.changes.iter().filter(|e| seq(e) > since).collect();
                 let head = self.changes.iter().map(|e| seq(&e)).max().unwrap_or(0);
+                let head = (!self.changelog_headless).then_some(head);
                 found(json!({"since": query["since"], "head_seq": head, "entries": new}))
             }
             "/v1/snapshot" => {
