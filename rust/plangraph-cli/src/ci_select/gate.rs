@@ -5,10 +5,11 @@ use std::{env, path::Path};
 use regex::Regex;
 use serde_json::Value;
 
-use super::{args::Args, guards, selection::SUITES};
+use super::{args::Args, guards, selection};
 
 pub(super) use pg_worker_core::ci_docs_only::ALWAYS;
 use pg_worker_core::ci_docs_only::{failure, verdict as docs_only_verdict};
+use selection::SUITES;
 const FOLLOWERS: [(&str, &str); 1] = [("rust-test", "rust")];
 
 static DISPATCH_EVIDENCE: LazyLock<Regex> = LazyLock::new(|| {
@@ -21,6 +22,9 @@ pub(super) fn full_required(event: &str, base: &str, head: &str, labels: &[Value
     let has_label = |name| labels.iter().any(|value| value == name);
     if event == "workflow_dispatch" {
         return train || head.starts_with("batch/") || head.starts_with("train/");
+    }
+    if event == "schedule" {
+        return true;
     }
     event == "pull_request"
         && base == "main"
@@ -112,7 +116,28 @@ pub(super) fn run(root: &Path, argv: &[String]) -> Result<(), String> {
         return Ok(());
     }
     let candidate = args.candidate()?;
-    check_guard_mode(root, &args, &needs, candidate)?;
+    let workflow_base = env::var("CI_TREE_GUARD_BASE").unwrap_or_default();
+    let workflow_head = env::var("CI_TREE_GUARD_HEAD").unwrap_or_default();
+    let base = args.optional("base").unwrap_or(&workflow_base);
+    let head = args.optional("head").unwrap_or(&workflow_head);
+    let event = args.get("event");
+    if needs["select"]["result"] == "success" {
+        let outputs = &needs["select"]["outputs"];
+        check_guard_mode(root, event, base, head, outputs, candidate)?;
+        if event == "merge_group" {
+            check_queue_selection(root, base, head, outputs)?;
+        }
+        if event == "schedule"
+            && (outputs["full"] != "true"
+                || outputs["affected"] == "true"
+                || outputs["rust-packages"]
+                    .as_str()
+                    .is_some_and(|value| !value.is_empty())
+                || claims_reuse(outputs))
+        {
+            return Err("select: a scheduled baseline requires fresh full coverage".into());
+        }
+    }
     let problems = problems(&needs, candidate);
     if !problems.is_empty() {
         return Err(problems.join("\n"));
@@ -127,49 +152,64 @@ pub(super) fn run(root: &Path, argv: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// Full or selected merge runs must establish coverage in the current attempt.
+fn claims_reuse(outputs: &Value) -> bool {
+    outputs["tested"] == "true"
+        || outputs["duplicate"]
+            .as_str()
+            .is_some_and(|value| !value.is_empty())
+}
+
+/// Recompute the canonical job flags and package scope with the comparison-base program.
+fn check_queue_selection(
+    root: &Path,
+    base: &str,
+    head: &str,
+    outputs: &Value,
+) -> Result<(), String> {
+    let (selected, packages) = selection::queue(root, base, head);
+    for (key, enabled) in selection::KEYS.into_iter().zip(selected) {
+        if outputs[key].as_str() != Some(if enabled { "true" } else { "false" }) {
+            return Err(format!(
+                "select: {key} must be {enabled} for the merge-group range"
+            ));
+        }
+    }
+    if outputs["affected"]
+        .as_str()
+        .is_some_and(|value| !value.is_empty())
+    {
+        return Err("select: affected must be empty for the merge-group archive".into());
+    }
+    if outputs["rust-packages"].as_str().unwrap_or_default() != packages.join(" ") {
+        return Err("select: rust-packages differs from the merge-group dependency closure".into());
+    }
+    Ok(())
+}
+
 /// Verify live selection against the same pinned range, retaining legacy callers without coordinates.
 fn check_guard_mode(
     root: &Path,
-    args: &Args<'_>,
-    needs: &Value,
+    event: &str,
+    base: &str,
+    head: &str,
+    outputs: &Value,
     candidate: bool,
 ) -> Result<(), String> {
-    if needs["select"]["result"] != "success" {
-        return Ok(());
-    }
-    let outputs = &needs["select"]["outputs"];
     let mode = outputs["tree-guard-mode"]
         .as_str()
         .filter(|mode| !mode.is_empty());
-    let guarded_event = matches!(args.get("event"), "pull_request" | "merge_group");
-    if args.get("event") == "merge_group"
-        && (reused(outputs)
-            || outputs["tested"] == "true"
-            || outputs["duplicate"]
-                .as_str()
-                .is_some_and(|value| !value.is_empty()))
-    {
+    let guarded_event = matches!(event, "pull_request" | "merge_group");
+    if event == "merge_group" && claims_reuse(outputs) {
         return Err("select: a merge group cannot reuse previous test coverage".into());
     }
-    let workflow_base = env::var("CI_TREE_GUARD_BASE").unwrap_or_default();
-    let workflow_head = env::var("CI_TREE_GUARD_HEAD").unwrap_or_default();
-    let base = if args.has("base") {
-        args.get("base")
-    } else {
-        &workflow_base
-    };
-    let head = if args.has("head") {
-        args.get("head")
-    } else {
-        &workflow_head
-    };
     if mode.is_none() && (!guarded_event || base.is_empty() || head.is_empty()) {
         return Ok(());
     }
     let expected = if reused(outputs) {
         "reused"
     } else {
-        guards::mode(root, args.get("event"), base, head, !candidate)
+        guards::mode(root, event, base, head, !candidate)
     };
     if mode != Some(expected) || (expected == "required" && outputs["pytest"] != "true") {
         return Err(format!(

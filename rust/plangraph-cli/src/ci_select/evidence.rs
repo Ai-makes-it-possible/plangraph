@@ -15,6 +15,8 @@ static TRAIN_CI: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\A([0-9a-f]{40}) pr ([1-9][0-9]*) run ([1-9][0-9]*) attempt ([1-9][0-9]*)\z")
         .unwrap()
 });
+static MAIN_FULL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\Afull run ([1-9][0-9]*) attempt ([1-9][0-9]*)\z").unwrap());
 
 /// Select the newest recorded GitHub status in a context by its numeric ID.
 fn newest<'a>(statuses: &'a [Value], context: &str) -> Option<&'a Value> {
@@ -75,6 +77,44 @@ pub(super) fn merge_group(runs: &Value, head: &str, repository: u64) -> Option<S
         newest["id"].as_u64()?,
         newest["run_attempt"].as_u64()?
     ))
+}
+
+/// Confirm that a full receipt belongs to a successful, current attempt on this exact main SHA.
+pub(super) fn main_has_full(statuses: &[Value], runs: &Value, head: &str, repository: u64) -> bool {
+    if repository == 0 || !super::is_full_sha(head) {
+        return false;
+    }
+    let known = statuses.iter().filter_map(|status| {
+        if status["context"] != "ci-main-coverage"
+            || status["state"] != "success"
+            || status["creator"]["id"].as_u64() != Some(crate::land::main_gh::ci_publisher())
+        {
+            return None;
+        }
+        let receipt = MAIN_FULL.captures(status["description"].as_str()?)?;
+        Some((
+            receipt[1].parse::<u64>().ok()?,
+            receipt[2].parse::<u64>().ok()?,
+        ))
+    });
+    let Some(rows) = runs["workflow_runs"].as_array() else {
+        return false;
+    };
+    let proven: std::collections::BTreeSet<_> = known.collect();
+    rows.iter().any(|run| {
+        matches!(run["event"].as_str(), Some("merge_group" | "schedule"))
+            && (run["event"] != "schedule" || run["head_branch"] == "main")
+            && run["head_sha"] == head
+            && workflow_path(run) == WORKFLOW
+            && run["repository"]["id"].as_u64() == Some(repository)
+            && run["head_repository"]["id"].as_u64() == Some(repository)
+            && run["status"] == "completed"
+            && run["conclusion"] == "success"
+            && run["id"]
+                .as_u64()
+                .zip(run["run_attempt"].as_u64())
+                .is_some_and(|attempt| proven.contains(&attempt))
+    })
 }
 
 /// Why main's caches do not cover the space-separated `keys`, or `None` when it holds each one.

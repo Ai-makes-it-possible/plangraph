@@ -242,7 +242,7 @@ fn ci_select_full_candidate() {
         ("pull_request", "alpha", "batch/a", &full, false),
         ("push", "main", "land/train-a", &full, false),
         ("merge_group", "main", "land/train-a", &full, false),
-        ("schedule", "main", "land/train-a", &full, false),
+        ("schedule", "main", "main", &[], true),
         ("workflow_dispatch", "", "train/a", &[][..], true),
         ("workflow_dispatch", "", "batch/a", &[][..], true),
         ("workflow_dispatch", "", "land/train-a", &[][..], true),

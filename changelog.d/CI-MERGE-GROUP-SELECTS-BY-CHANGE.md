@@ -1,0 +1,1 @@
+- Select merge queue suites from the comparison range and run full CI on main every six hours when the tip lacks a green full run.

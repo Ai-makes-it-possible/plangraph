@@ -143,7 +143,10 @@ fn every_job_has_a_distinct_name_and_every_pinned_name_exists() {
         );
     }
     assert!(pinned.is_empty(), "pinned jobs missing: {pinned:?}");
-    assert_eq!(wf["jobs"]["ci-gate"]["if"], json!("${{ always() }}"));
+    assert_eq!(
+        wf["jobs"]["ci-gate"]["if"],
+        json!("${{ always() && needs.select.outputs.schedule-idle != 'true' }}")
+    );
     for (id, prefix) in python_table("SHARD_DISPLAY") {
         let name = all
             .get(&id)
@@ -189,7 +192,7 @@ fn ci_gate_needs_every_always_job_and_passes_the_ratchet_bases() {
         assert_eq!(job["needs"], "select");
         assert_eq!(
             job["if"],
-            "${{ !cancelled() && needs.select.outputs.duplicate == '' && needs.select.result != 'skipped' }}"
+            "${{ !cancelled() && needs.select.outputs.schedule-idle != 'true' && needs.select.outputs.duplicate == '' && needs.select.result != 'skipped' }}"
         );
     }
     assert!(gate.iter().any(|id| id == "changelog-docs"));

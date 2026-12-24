@@ -10,7 +10,7 @@ fn repository_guards_gate_pull_requests_without_affected_rust() {
         .any(|id| id == "changelog-docs"));
     let guard = &jobs["changelog-docs"];
     assert_eq!(guard["needs"], "select");
-    assert_eq!(guard["if"], "${{ !cancelled() && needs.select.result != 'skipped' && (github.event_name == 'pull_request' || needs.select.outputs.duplicate == '') }}");
+    assert_eq!(guard["if"], "${{ !cancelled() && needs.select.outputs.schedule-idle != 'true' && needs.select.result != 'skipped' && (github.event_name == 'pull_request' || needs.select.outputs.duplicate == '') }}");
     let invocation = steps(guard)
         .into_iter()
         .find(|step| {
@@ -45,5 +45,8 @@ fn pull_request_body_and_title_edits_do_not_start_the_required_workflow() {
         .expect("explicit pull_request event types");
     assert!(!types.iter().any(|action| action == "edited"));
     assert_eq!(types, &["opened", "synchronize", "reopened", "labeled"]);
-    assert_eq!(wf["jobs"]["ci-gate"]["if"], "${{ always() }}");
+    assert_eq!(
+        wf["jobs"]["ci-gate"]["if"],
+        "${{ always() && needs.select.outputs.schedule-idle != 'true' }}"
+    );
 }

@@ -7,6 +7,8 @@ use std::process::Command;
 #[path = "../../../test_support/ci_workflow_selection.rs"]
 pub(super) mod selector_replay;
 use selector_replay::SUITES;
+#[path = "queue_selection.rs"]
+mod queue_selection;
 const TIER_OUTPUTS: [(&str, &str); 5] = [
     ("full", "SELECT_FULL"),
     ("affected", "SELECT_AFFECTED"),
@@ -14,134 +16,6 @@ const TIER_OUTPUTS: [(&str, &str); 5] = [
     ("duplicate", "SELECT_DUPLICATE"),
     ("rust-packages", "SELECT_RUST_PACKAGES"),
 ];
-
-/// Replay the workflow with the real CLI and a token-free Cargo shim.
-#[test]
-fn only_the_queue_forces_full_selection() {
-    let source =
-        std::fs::read_to_string(super::root().join(".github/workflows/tests.yml")).unwrap();
-    let selector = selector_replay::selector(&source);
-    let cli = Path::new(env!("CARGO_BIN_EXE_plangraph"));
-    for (event, head_ref, full) in [
-        ("merge_group", "queue/fixture", "true"),
-        ("pull_request", "feature/fixture", "false"),
-        ("pull_request", "land/train-fixture", "true"),
-        ("workflow_dispatch", "batch/fixture", "true"),
-        ("workflow_dispatch", "main", "false"),
-        ("push", "main", "false"),
-    ] {
-        let outputs = selector_replay::replay(&selector, cli, event, head_ref);
-        assert_eq!(outputs["full"], full, "{event} {head_ref}: {outputs:?}");
-        if event == "merge_group" {
-            selector_replay::assert_fresh_full(&outputs);
-        }
-    }
-}
-
-/// A successful affected rollup cannot satisfy a queue's required gate.
-#[test]
-fn queue_gate_requires_fresh_full_coverage() {
-    let workflow = workflow();
-    let gate = step_named(&workflow["jobs"]["ci-gate"], "Gate").unwrap();
-    let mut full = json!({"full": "true"});
-    let mut affected = json!({"full": "false", "affected": "true"});
-    for suite in SUITES {
-        full[suite] = json!("true");
-        affected[suite] = json!("false");
-    }
-    affected["pytest"] = json!("true");
-    let mut missing_tier = affected.clone();
-    missing_tier.as_object_mut().unwrap().remove("full");
-
-    let mut cases = vec![
-        ("pull_request", affected.clone(), true),
-        ("merge_group", affected, false),
-        ("merge_group", missing_tier, false),
-        ("merge_group", full.clone(), true),
-    ];
-    for (output, value) in [
-        ("affected", "true"),
-        ("tested", "true"),
-        ("duplicate", "success"),
-        ("rust-packages", "pg-spawnd"),
-    ] {
-        let mut inconsistent = full.clone();
-        inconsistent[output] = json!(value);
-        cases.push(("merge_group", inconsistent, false));
-    }
-    for (event, outputs, succeeds) in cases {
-        let result = run_gate(
-            gate,
-            event,
-            "feature/fixture",
-            &outputs,
-            "success",
-            env!("CARGO_BIN_EXE_plangraph"),
-        );
-        let stderr = String::from_utf8_lossy(&result.stderr);
-        assert_eq!(
-            result.status.success(),
-            succeeds,
-            "{event} {outputs}: {stderr}"
-        );
-        if outputs["tested"] == "true" || outputs["duplicate"] == "success" {
-            assert!(stderr.contains("merge group cannot reuse"), "{stderr}");
-        } else {
-            assert!(String::from_utf8_lossy(&result.stdout).contains("ci-gate: ok"));
-        }
-        if !succeeds && outputs["tested"] != "true" && outputs["duplicate"] != "success" {
-            assert!(stderr.contains("Wrong CI tier for merge_group"), "{stderr}");
-        }
-    }
-    let result = run_gate(
-        gate,
-        "merge_group",
-        "feature/fixture",
-        &full,
-        "skipped",
-        env!("CARGO_BIN_EXE_plangraph"),
-    );
-    assert!(!result.status.success());
-    assert!(String::from_utf8_lossy(&result.stderr).contains("rust-test: skipped"));
-    for (output, variable) in TIER_OUTPUTS {
-        assert_eq!(
-            gate["env"][variable],
-            format!("${{{{ needs.select.outputs.{output} }}}}")
-        );
-    }
-}
-
-/// Older base policy can pass reuse, so the workflow must still check both reuse outputs.
-#[test]
-fn queue_gate_rejects_reuse_with_an_older_base_policy() {
-    let workflow = workflow();
-    let gate = step_named(&workflow["jobs"]["ci-gate"], "Gate").unwrap();
-    for (key, value) in [("tested", "true"), ("duplicate", "success")] {
-        let mut outputs = json!({"full": "true", "pytest": "true"});
-        let fresh = run_gate(
-            gate,
-            "merge_group",
-            "feature/fixture",
-            &outputs,
-            "success",
-            "true",
-        );
-        assert!(fresh.status.success(), "{fresh:?}");
-        outputs[key] = json!(value);
-        let reused = run_gate(
-            gate,
-            "merge_group",
-            "feature/fixture",
-            &outputs,
-            "success",
-            "true",
-        );
-        assert!(!reused.status.success(), "{reused:?}");
-        let stderr = String::from_utf8_lossy(&reused.stderr);
-        assert!(stderr.contains("Wrong CI tier for merge_group"), "{stderr}");
-        assert!(stderr.contains(&format!("{key}={value}")), "{stderr}");
-    }
-}
 
 /// Replay the gate step with the supplied comparison-base policy command.
 fn run_gate(

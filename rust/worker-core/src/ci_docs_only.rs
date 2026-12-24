@@ -4,7 +4,7 @@ use std::{path::Path, sync::LazyLock};
 use regex::Regex;
 use serde_json::Value;
 
-use crate::git::git_bytes;
+use crate::git::{git, git_bytes};
 
 /// Verify the selector's coordinates and require the always-on policy checks on the docs-only path.
 pub fn verdict(
@@ -114,7 +114,7 @@ pub fn spec_only_paths(paths: &[String]) -> bool {
         })
 }
 
-/// Decode the exact committed diff and include both names of every rename.
+/// Decode the exact committed diff, including both names of renames and requiring an ancestral queue base.
 pub fn committed_paths(
     root: &Path,
     event: &str,
@@ -126,7 +126,20 @@ pub fn committed_paths(
     }
     let range = match event {
         "pull_request" => format!("{base}...{head}"),
-        "merge_group" => format!("{base}..{head}"),
+        "merge_group" => {
+            git(
+                root,
+                &[
+                    "--no-replace-objects",
+                    "merge-base",
+                    "--is-ancestor",
+                    base,
+                    head,
+                ],
+            )
+            .map_err(|_| format!("CI comparison base {base} is unreachable from {head}"))?;
+            format!("{base}..{head}")
+        }
         _ => return Err(format!("unsupported CI comparison event {event}")),
     };
     let diff = [

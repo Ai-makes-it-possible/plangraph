@@ -3,10 +3,12 @@ use std::path::Path;
 use std::sync::LazyLock;
 
 pub(super) use pg_worker_core::ci_docs_only::{committed_paths, KEYS, SUITES};
+use pg_worker_core::git::{git, git_bytes};
 use regex::Regex;
 
 use super::inputs::{contains as rust_input, worker_input};
 use crate::deploy_manifest::scan::UNIT_EXTENSIONS;
+use crate::fast_check_packages::{packages as affected_packages, workspace_wide};
 
 const PYTHON: [&str; 4] = ["src/", "tests/", "tools/", "vendor/"];
 static SKILL: LazyLock<Regex> =
@@ -171,6 +173,117 @@ pub(super) fn budget(paths: Option<&[String]>, mut selected: [bool; 7]) -> [bool
     selected
 }
 
+/// Apply the regular PR suite rules to its affected paths.
+pub(super) fn pr_suites(paths: Option<&[String]>, selected: [bool; 7]) -> [bool; 7] {
+    let mut selected = budget(paths, selected);
+    let paths = paths.unwrap_or_default();
+    selected[1] = paths.iter().any(|path| example_input(path));
+    selected[5] = paths.iter().any(|path| page_input(path));
+    selected
+}
+
+/// A queue comparison may narrow coverage only for known, suite-specific inputs.
+fn queue_shared(path: &str) -> bool {
+    is_ci_dependency(path)
+        || rust_input(path)
+        || workspace_wide(path)
+        || path.contains('\\')
+        || path.starts_with("rust/plangraph-cli/src/ci_select/")
+        || path.starts_with("rust/.config/")
+        || matches!(
+            path,
+            "rust/worker-core/src/ci_docs_only.rs"
+                | "rust/plangraph-cli/src/fast_check_packages.rs"
+        )
+}
+
+/// Read the exact stacked range and compute the same plan for selection and the protected gate.
+pub(super) fn queue(root: &Path, base: &str, head: &str) -> ([bool; 7], Vec<String>) {
+    narrowed_queue(root, base, head).unwrap_or(([true; 7], Vec::new()))
+}
+
+/// Validate the comparison and compute the affected package closure from the checkout.
+fn narrowed_queue(root: &Path, base: &str, head: &str) -> Option<([bool; 7], Vec<String>)> {
+    let paths = committed_paths(root, "merge_group", base, head).ok()?;
+    let selected = select(&paths);
+    if selected[6] || paths.iter().any(|path| queue_shared(path)) {
+        return None;
+    }
+    let mut selected = pr_suites(Some(&paths), selected);
+    // Code and non-spec text still need the queue's independent tree-guard receipt.
+    selected[0] = true;
+    let mut packages = Vec::new();
+    if paths
+        .iter()
+        .any(|path| path.starts_with("rust/") && !is_text(path))
+    {
+        for path in paths
+            .iter()
+            .filter(|path| path.starts_with("rust/") && !is_text(path))
+        {
+            if !Path::new(path)
+                .ancestors()
+                .skip(1)
+                .take_while(|dir| *dir != Path::new("rust"))
+                .any(|dir| root.join(dir).join("Cargo.toml").is_file())
+            {
+                return None;
+            }
+        }
+        for package in affected_packages(root, &paths, false, false).ok()? {
+            if package.standalone {
+                selected[3] |= package.manifest == "rust/worker/Cargo.toml";
+            } else {
+                packages.push(package.name);
+            }
+        }
+        packages.sort();
+        if selected[2] && packages.is_empty() {
+            return None;
+        }
+        selected[2] |= !packages.is_empty();
+    }
+    Some((selected, packages))
+}
+
+/// Normalize a NUL-separated Git path listing for the ordinary affected selector.
+pub(super) fn paths(bytes: &[u8]) -> Vec<String> {
+    String::from_utf8_lossy(bytes)
+        .split_terminator('\0')
+        .map(str::to_owned)
+        .collect()
+}
+
+/// Determine whether all first-parent changes in a pushed merge are text.
+pub(super) fn text_merge(root: &Path, head: &str) -> bool {
+    if head.is_empty() {
+        return false;
+    }
+    let Ok(parents) = git(root, &["rev-list", "--parents", "-n1", head]) else {
+        return false;
+    };
+    if parents.split_whitespace().count() < 3 {
+        return false;
+    }
+    let Ok(diff) = git_bytes(
+        root,
+        &[
+            "diff",
+            "--no-renames",
+            "--name-only",
+            "-z",
+            &format!("{head}^1"),
+            head,
+        ],
+    ) else {
+        return false;
+    };
+    !diff.is_empty()
+        && paths(&diff)
+            .iter()
+            .all(|p| !p.contains('\u{fffd}') && is_text(p))
+}
+
 /// Compute affected Rust workspace packages using the shared crate graph.
 pub(super) fn packages(root: &Path, paths: &[String], selected: &[bool; 7]) -> Vec<String> {
     if !selected[2]
@@ -181,7 +294,7 @@ pub(super) fn packages(root: &Path, paths: &[String], selected: &[bool; 7]) -> V
     {
         return Vec::new();
     }
-    let Ok(packages) = crate::fast_check_packages::packages(root, paths, false, false) else {
+    let Ok(packages) = affected_packages(root, paths, false, false) else {
         return Vec::new();
     };
     let mut names: Vec<_> = packages

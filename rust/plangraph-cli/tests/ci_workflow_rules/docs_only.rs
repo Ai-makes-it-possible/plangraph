@@ -83,7 +83,10 @@ fn completion_batch_main_dispatch_refusal_cannot_publish_ci_gate() {
     main_dispatch_refuses_a_head_without_a_first_parent();
     let workflow = workflow();
     let gate = &workflow["jobs"]["ci-gate"];
-    assert_eq!(gate["if"], "${{ always() }}");
+    assert_eq!(
+        gate["if"],
+        "${{ always() && needs.select.outputs.schedule-idle != 'true' }}"
+    );
     let display_name = gate["name"].as_str().unwrap();
     assert!(
         display_name.contains(concat!(
@@ -290,6 +293,7 @@ pub(super) fn replay() {
             (&base, &docs, true),
             (&base, &indexed, true),
             (&docs, &indexed, true),
+            (&indexed, &docs, false),
             (&indexed, &allowlisted, false),
             (&base, &rust, false),
             (&base, &python, false),
@@ -326,6 +330,7 @@ pub(super) fn replay() {
         for (base, head, claim, skipped_job, passes) in [
             (&base, &docs, &docs, None, true),
             (&base, &indexed, &indexed, None, true),
+            (&indexed, &docs, &docs, None, false),
             (&base, &indexed, &indexed, Some("new-code-lang"), false),
             (&indexed, &allowlisted, &allowlisted, None, false),
             (&base, &docs, &rust, None, false),

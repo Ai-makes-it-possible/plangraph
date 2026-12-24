@@ -9,9 +9,11 @@ on:
     types: [checks_requested]
   push:
     branches: [main]
+  schedule:
+    - cron: '0 */6 * * *'
   workflow_dispatch:
 
-# The merge queue runs the full suite unless the candidate changes only policy documentation.
+# The merge queue selects by its committed range, with full coverage for shared or unknown inputs.
 # PRs, main pushes and manual dispatches use the event-based selector, which can select full CI for train or ci-full PRs and eligible
 # dispatches. Affected Rust jobs test the changed crates and their dependents (select output
 # rust-packages; empty means the whole workspace).
@@ -23,7 +25,7 @@ on:
 # Dispatches get a unique group. The group is the pull request, not its head: a push
 # cancels the older head's run. Open and label events preserve an active run and reuse its completed result.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ (github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title))) && github.run_id || 'pr' }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || (github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title))) && github.run_id || 'pr' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'labeled' && github.event.action != 'opened' && !(github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title)) }}
 
 permissions:
@@ -48,6 +50,7 @@ jobs:
       windows-required: ${{ steps.sel.outputs.windows-required }}
       tested: ${{ steps.sel.outputs.tested }}
       evidence: ${{ steps.sel.outputs.evidence }}
+      schedule-idle: ${{ steps.sel.outputs.schedule-idle }}
       rust-packages: ${{ steps.sel.outputs.rust-packages }}
       base: ${{ steps.docs-only.outputs.base || steps.sel.outputs.base }}
       docs-only-head: ${{ steps.docs-only.outputs.head }}
@@ -78,7 +81,11 @@ jobs:
           mapfile -t patterns <<< "$policy"
           mapfile -t inputs <<< "$registry"
           range="$BASE_SHA..$HEAD_SHA"
-          if [ "$EVENT" = pull_request ]; then range="$BASE_SHA...$HEAD_SHA"; fi
+          if [ "$EVENT" = pull_request ]; then
+            range="$BASE_SHA...$HEAD_SHA"
+          else
+            git --no-replace-objects merge-base --is-ancestor "$BASE_SHA" "$HEAD_SHA" || exit 0
+          fi
           docs_only_paths() {
             local path input changed=
             while IFS= read -r -d '' path; do
@@ -258,14 +265,15 @@ jobs:
             if gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?ref=refs/heads/main&per_page=100" > "$RUNNER_TEMP/main-caches.json"; then
               extra+=(--caches "$RUNNER_TEMP/main-caches.json")
             fi
+          elif [ "${{ github.event_name }}" = schedule ]; then
+            if gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA/statuses?per_page=100" > "$RUNNER_TEMP/statuses.json" &&
+              gh api "repos/$GITHUB_REPOSITORY/actions/workflows/tests.yml/runs?head_sha=$HEAD_SHA&status=success&per_page=100" > "$RUNNER_TEMP/runs.json"; then
+              extra=(--statuses "$RUNNER_TEMP/statuses.json" --runs "$RUNNER_TEMP/runs.json" --repo-id "$GITHUB_REPOSITORY_ID")
+            fi
           fi
-          if [ "${{ github.event_name }}" = merge_group ]; then
-            args=(--full --event merge_group --base "$BASE_SHA" --head "$HEAD_SHA")
-          else
-            args=(--event "${{ github.event_name }}"
-              --base-ref "$PR_BASE_REF" --head-ref "$PR_HEAD_REF" --labels "$PR_LABELS"
-              --base "$BASE_SHA" --head "$HEAD_SHA" "${extra[@]}")
-          fi
+          args=(--event "${{ github.event_name }}"
+            --base-ref "$PR_BASE_REF" --head-ref "$PR_HEAD_REF" --labels "$PR_LABELS"
+            --base "$BASE_SHA" --head "$HEAD_SHA" "${extra[@]}")
           env -u GH_TOKEN cargo run --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- ci select "${args[@]}"
       # Resolve the source once so every shard uses the same weights even if another train lands mid-run.
       - name: Select timings from the latest green full run landed on main
@@ -366,7 +374,7 @@ jobs:
   scrub:
     name: 'Public scrub: no private names or secrets'
     needs: select
-    if: ${{ !cancelled() && needs.select.outputs.duplicate == '' && needs.select.result != 'skipped' }}
+    if: ${{ !cancelled() && needs.select.outputs.schedule-idle != 'true' && needs.select.outputs.duplicate == '' && needs.select.result != 'skipped' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -382,7 +390,7 @@ jobs:
   file-size:
     name: 'File size limit (400 lines)'
     needs: select
-    if: ${{ !cancelled() && needs.select.outputs.duplicate == '' && needs.select.result != 'skipped' }}
+    if: ${{ !cancelled() && needs.select.outputs.schedule-idle != 'true' && needs.select.outputs.duplicate == '' && needs.select.result != 'skipped' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -396,7 +404,7 @@ jobs:
   new-code-lang:
     name: 'New code is Rust'
     needs: select
-    if: ${{ !cancelled() && needs.select.outputs.duplicate == '' && needs.select.result != 'skipped' }}
+    if: ${{ !cancelled() && needs.select.outputs.schedule-idle != 'true' && needs.select.outputs.duplicate == '' && needs.select.result != 'skipped' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -458,7 +466,7 @@ jobs:
   changelog-docs:
     name: 'Changelog fragment and docs'
     needs: select
-    if: ${{ !cancelled() && needs.select.result != 'skipped' && (github.event_name == 'pull_request' || needs.select.outputs.duplicate == '') }}
+    if: ${{ !cancelled() && needs.select.outputs.schedule-idle != 'true' && needs.select.result != 'skipped' && (github.event_name == 'pull_request' || needs.select.outputs.duplicate == '') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -484,7 +492,7 @@ jobs:
         if: ${{ github.event_name == 'workflow_dispatch' }}
         run: git fetch origin main:refs/remotes/origin/main
       - env:
-          CHANGELOG_BASE: ${{ github.event_name == 'workflow_dispatch' && github.ref_name == 'main' && needs.select.outputs.base || github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before || github.event.merge_group.base_sha || '' }}
+          CHANGELOG_BASE: ${{ github.event_name == 'workflow_dispatch' && github.ref_name == 'main' && needs.select.outputs.base || github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before || github.event.merge_group.base_sha || github.event_name == 'schedule' && github.sha || '' }}
           DOCS_ONLY_BASE: ${{ needs.select.outputs.docs-only-head != '' && needs.select.outputs.base || '' }}
           PRECHECK_BASE: ${{ github.event.pull_request.base.sha }}
           PRECHECK_HEAD: ${{ github.event.pull_request.head.sha }}
@@ -505,7 +513,7 @@ jobs:
     name: 'Clean container: README 15-minute path'
     continue-on-error: true
     needs: select
-    if: ${{ !cancelled() && needs.select.result != 'skipped' && needs.select.outputs.docs-only-head == '' }}
+    if: ${{ !cancelled() && needs.select.outputs.schedule-idle != 'true' && needs.select.result != 'skipped' && needs.select.outputs.docs-only-head == '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     services:
@@ -1927,7 +1935,7 @@ jobs:
     name: ${{ github.event_name == 'pull_request' && github.event.action == 'edited' && !github.event.changes.base && (github.event.changes.body || github.event.changes.title) && 'ci-pr-description' || github.event_name == 'workflow_dispatch' && github.ref_name == 'main' && needs.select.result != 'success' && needs.select.outputs.base == '' && 'ci-dispatch-refused' || 'ci-gate' }}
     runs-on: ubuntu-24.04
     needs: [select, scrub, file-size, new-code-lang, changelog-docs, helper, pytest, postgres-fixtures, pytest-postgres, rust, rust-lint, rust-cross, rust-test, rust-worker, rust-worker-guard, rust-spike, rust-windows, rust-windows-core, browser]
-    if: ${{ always() }}
+    if: ${{ always() && needs.select.outputs.schedule-idle != 'true' }}
     permissions:
       actions: read
       contents: read
@@ -2002,13 +2010,19 @@ jobs:
               export CI_TREE_GUARD_BASE="$BASE_SHA" CI_TREE_GUARD_HEAD="$HEAD_SHA"
             fi
             "$CI_BASE_POLICY" ci gate "${args[@]}"
-          elif [ "$EVENT" = workflow_dispatch ] || [[ "$BASE_SHA" =~ ^0+$ ]]; then
+          elif [ "$EVENT" = workflow_dispatch ] || [ "$EVENT" = schedule ] || [[ "$BASE_SHA" =~ ^0+$ ]]; then
             cargo run --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- ci gate "${args[@]}"
           else
+            if [ "$EVENT" = merge_group ] && [ -z "$BASE_SHA" ]; then
+              echo 'ci-gate: merge-group comparison base is unavailable' >&2
+              exit 1
+            fi
             git show "$BASE_SHA:tools/ci_select.py" > "$RUNNER_TEMP/ci_select_base.py"
             python3 -I "$RUNNER_TEMP/ci_select_base.py" gate "${args[@]}"
           fi
+          # Before the comparison base understands queue selection, its rollup must still be full.
           if [[ "$EVENT" == merge_group ]] &&
+            ! git cat-file -e "$BASE_SHA:capabilities.d/CI-MERGE-GROUP-WITHIN-25-MIN-1.toml" 2>/dev/null &&
             [[ "$SELECT_FULL" != true || -n "$SELECT_AFFECTED$SELECT_TESTED$SELECT_DUPLICATE$SELECT_RUST_PACKAGES" ]]; then
             printf 'Wrong CI tier for %s: full=%s affected=%s tested=%s duplicate=%s rust-packages=%s\n' \
               "$EVENT" "$SELECT_FULL" "$SELECT_AFFECTED" "$SELECT_TESTED" "$SELECT_DUPLICATE" "$SELECT_RUST_PACKAGES" >&2
@@ -2149,3 +2163,12 @@ jobs:
         run: |
           gh api "repos/$GITHUB_REPOSITORY/statuses/$PR_HEAD" -f state="$RESULT" -f context=train-ci \
             -f description="$GITHUB_SHA pr $PR_NUMBER run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT"
+      - name: Record main coverage
+        if: ${{ success() && needs.select.outputs.docs-only-head == '' && (github.event_name == 'merge_group' || github.event_name == 'schedule') }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COVERAGE: ${{ needs.select.outputs.full == 'true' && 'full' || 'selected' }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f state=success -f context=ci-main-coverage \
+            -f description="$COVERAGE run $GITHUB_RUN_ID attempt $GITHUB_RUN_ATTEMPT"

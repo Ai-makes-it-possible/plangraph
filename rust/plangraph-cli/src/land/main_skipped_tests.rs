@@ -53,6 +53,11 @@ fn job_of(name: &str, conclusion: &str) -> Job {
 
 /// The state of a tip with this push run and the merge-group run that tested the same commit.
 fn state(jobs: Vec<Job>) -> State {
+    state_with_schedule(jobs, None)
+}
+
+/// Exercise the same observation used by CI Watch and the legacy admissions.
+fn state_with_schedule(jobs: Vec<Job>, schedule: Option<(Vec<Job>, &str)>) -> State {
     let run = |id, event: &str, refname: &str, jobs| Run {
         id,
         event: event.into(),
@@ -68,11 +73,42 @@ fn state(jobs: Vec<Job>) -> State {
         refname: refname.into(),
         fast: false,
     };
-    let runs = [
+    let mut runs = vec![
         run(2, "push", "main", jobs),
         run(1, "merge_group", "gh-readonly-queue/main/pr-1", vec![]),
     ];
+    if let Some((jobs, conclusion)) = schedule {
+        let mut scheduled = run(3, "schedule", "main", jobs);
+        scheduled.attempts[0].conclusion = Some(conclusion.into());
+        runs.push(scheduled);
+    }
     evaluate(&matrix_from_toml(MATRIX).unwrap(), &runs, 0, 100, 1800)
+}
+
+/// A select-only baseline provides no coverage, and a red full run still triggers red main.
+#[test]
+fn an_unchanged_schedule_is_neutral_but_a_red_baseline_blocks_admission() {
+    let idle = skipped_push_jobs()
+        .into_iter()
+        .map(|mut job| {
+            if job.name != "Select suites for this change" {
+                job.conclusion = Some("skipped".into());
+            }
+            job
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        state_with_schedule(skipped_push_jobs(), Some((idle.clone(), "success"))),
+        State::Green
+    );
+    let mut failed = idle;
+    failed.last_mut().unwrap().conclusion = Some("failure".into());
+    let state = state_with_schedule(skipped_push_jobs(), Some((failed, "failure")));
+    let State::Red { blocking } = &state else {
+        panic!("{state:?}")
+    };
+    assert_eq!(blocking[0].event, "schedule");
+    assert!(super::super::main_state::admit(&state, None).is_err());
 }
 
 /// Every skipped job, matrix templates included, is no missing check.

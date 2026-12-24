@@ -136,6 +136,15 @@ fn full_tier_needs_every_workflow_job() {
             .expect("the workspace fixture build must include plangraph");
         let selector = selector_replay::selector(&workflow);
         let outputs = selector_replay::replay(&selector, &cli, "merge_group", "queue/fixture");
+        assert_eq!(outputs["full"], "false");
+        let (outputs, _) = selector_replay::replay_with(
+            &selector,
+            &cli,
+            "merge_group",
+            "queue/fixture",
+            "rust/Cargo.lock",
+            &[],
+        );
         selector_replay::assert_fresh_full(&outputs);
     }
     for input in ["--event", "--base-ref", "--head-ref", "--labels"] {
@@ -167,7 +176,10 @@ fn draft_lane_admission_keeps_the_required_check_without_suite_selection() {
     let lane = "github.event.pull_request.draft && startsWith(github.head_ref, 'lane/') && !github.event.changes.base";
     assert!(select.contains(&format!("&& {lane})")), "{select}");
     let gate = &jobs["ci-gate"];
-    assert_eq!(gate["if"].as_str(), Some("${{ always() }}"));
+    assert_eq!(
+        gate["if"].as_str(),
+        Some("${{ always() && needs.select.outputs.schedule-idle != 'true' }}")
+    );
     assert!(gate["name"].as_str().unwrap().ends_with("|| 'ci-gate' }}"));
     let step = gate["steps"]
         .as_sequence()

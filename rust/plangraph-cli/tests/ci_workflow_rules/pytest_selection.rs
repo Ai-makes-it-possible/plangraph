@@ -73,13 +73,12 @@ fn tree_guard_deselect_keeps_spaces_and_brackets_in_one_option() {
     }
 }
 
-/// Every CI event uses affected selection unless the selector explicitly requests a full run.
+/// Both pytest jobs use the suite tier from select, including the scheduled baseline.
 #[test]
-fn test_ci_uses_affected_on_every_non_full_event_and_has_no_nightly_full_run() {
+fn test_ci_uses_affected_on_every_non_full_event_and_runs_scheduled_baselines() {
     let wf = workflow();
     assert!(wf["on"].is_object());
-    assert!(wf["on"].get("schedule").is_none());
-    for event in ["push", "merge_group", "workflow_dispatch"] {
+    for event in ["push", "merge_group", "schedule", "workflow_dispatch"] {
         assert!(wf["on"].get(event).is_some(), "missing {event} trigger");
     }
     let general = &wf["jobs"]["pytest"];

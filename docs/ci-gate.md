@@ -1,6 +1,6 @@
 # CI gate
 
-`tests.yml` runs on every pull request to `main`, every push to `main`, a merge queue event and manual dispatch; there is no scheduled run.
+`tests.yml` runs on pull requests, pushes to `main`, merge queue events, manual dispatch and a six-hour schedule on `main`.
 
 Opening, synchronizing, reopening, or labeling a pull request starts `tests.yml`.
 Editing the title, description, or base starts no run, so editing a green PR's
@@ -49,9 +49,7 @@ suite runs the check of the committed examples, in the test
 `keeper_storage_schema/examples_inputs.rs`, which also fails when the generator
 reads a file whose change would not select the suite.
 
-The run summary of a pull request names every suite job that a merge run starts
-and this run left out, one line each:
-`runs only in the merge queue: <job>`.
+The run summary lists suite jobs left outside the pull request selection.
 
 The jobs `pytest` and `pytest-postgres` also wait for the job `helper`. A selected
 one runs in a run that is not cancelled when `select` succeeded and the helper
@@ -70,11 +68,28 @@ and local `plangraph fast-checks`.
 `ci-gate` requires that job's success independently of affected suite selection.
 Each Cargo test guard must report at least one passing test.
 
-GitHub merge groups outside the docs-only path select the full suite with
-`plangraph ci select --full` against the queue candidate. The required
-`ci-gate` verifies the job rollup with the comparison-base policy and
-requires a fresh, full-workspace selection. Rust tests replay a real Git diff
-to verify those outputs. See the [queue CI spec](specs/CI-RUNS-ONCE-PER-TREE.md).
+### Queue and scheduled coverage
+
+Merge groups select suites from the exact event range `base_sha..head_sha`,
+including all changes in a stacked group. Known paths use the regular PR suite
+rules. The Rust archive includes the changed workspace packages and their local
+dependents. An empty, unreadable or unclassifiable range selects every suite.
+Changes to workflow files, the selector, shared inputs, the Rust toolchain, the
+workspace manifest or lockfile also select every suite. Spec-only changes retain
+their existing fast path.
+
+The required `ci-gate` runs the comparison-base policy. That policy recomputes the
+suite flags and package scope before accepting the job results. A base that
+predates range selection still requires full coverage on the code path.
+
+Every six hours the schedule runs every suite on the default branch. If a
+successful attempt already recorded full coverage of that exact main commit,
+the workflow reports this in `select` and skips the remaining jobs. Code merge
+groups and scheduled baselines record `full` or `selected` in
+`ci-main-coverage`, bound to the workflow run and attempt. Proof requires both
+the trusted status and a successful matching attempt. Pushes can still skip
+suites using a successful queue attempt when the cache keys exist. A push that
+reuses coverage publishes no full receipt or full-run timing artifacts.
 
 ### Writer gates
 
@@ -262,7 +277,7 @@ and base edits leave the existing gate result in place.
 
 ### Tree-wide guard evidence
 
-Affected code PRs and full merge groups run the independently listed pytest nodes on shard zero, which verifies
+Affected code PRs and non-docs-only merge groups run the independently listed pytest nodes on shard zero, which verifies
 and uploads the version 1 receipt for the candidate checkout and exact base. The gate verifies the selector mode
 and requires the pytest result. Ordinary shards use prefix-safe options from `plangraph ci tree-guard-ids --deselect-options`.
 A matching sibling leaves that guard in the ordinary shards. The dedicated process clears inherited pytest shard variables.
