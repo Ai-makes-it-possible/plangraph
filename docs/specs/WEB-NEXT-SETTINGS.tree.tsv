@@ -1,6 +1,5 @@
 path	disposition	required	row IDs	label
 deploy/feeder/policy.toml	read	yes	E2	reused
-rust/plangraph-cli/src/feeder/mod.rs	read	yes	E2	reused
 rust/plangraph-cli/src/ci_watch/logs.rs	read	yes	E2	reused
 rust/plangraph-cli/src/site/config.rs	read	yes	E2	reused
 rust/worker-core/src/redact.rs	read	yes	E2	reused
@@ -18,8 +17,10 @@ rust/pg-spawnd/src/agent_view_projection.rs	write	yes	E2	changed
 rust/pg-spawnd/src/native_writer_policy.rs	write	yes	E2	changed
 rust/pg-spawnd/tests/settings_models_cli.rs	write	yes	E2	new
 rust/plangraph-cli/Cargo.toml	write	yes	E2	changed
+rust/plangraph-cli/src/feeder/mod.rs	write	yes	E2	changed
 rust/plangraph-cli/src/feeder/runtime.rs	write	yes	E2	changed
 rust/plangraph-cli/src/feeder/shadow.rs	write	yes	E2	changed
+rust/plangraph-cli/src/feeder/sources.rs	write	yes	E2	changed
 rust/plangraph-cli/src/lib.rs	write	yes	E2	changed
 rust/plangraph-cli/src/live_page.rs	write	yes	E1	changed
 rust/plangraph-cli/src/live_page/web.rs	write	yes	E1	changed
@@ -38,6 +39,7 @@ rust/plangraph-cli/src/settings_page/tests.rs	write	yes	E2	new
 rust/plangraph-cli/src/settings_page/tests/coverage.rs	write	yes	E2	new
 rust/plangraph-cli/src/settings_page/tests/private.rs	write	yes	E2	new
 rust/plangraph-cli/tests/settings_feeder.rs	write	yes	E2	new
+rust/plangraph-cli/tests/settings_publish_command.rs	write	yes	E1	new
 rust/plangraph-cli/tests/settings_spec_packet.rs	write	yes	E2	new
 rust/worker-core/src/hosts.rs	write	yes	E2	changed
 rust/worker-core/src/lib.rs	write	yes	E2	changed

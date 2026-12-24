@@ -5,3 +5,4 @@
 - The settings read the scheduled dry feeder's record and this computer's profile in the trusted checkout, name the computer a running value was read on, and account for every configuration file.
 - The published agent list names each agent's `role`; the model rows are made from it.
 - `settings.json` passes the same mask of private words and secrets as `agents.json`. Without a readable word list none is published and the earlier ones are removed.
+- The settings of the whole model registry are listed, with the spawner's limits and the review policy; each installed file is read where its service reads it, computer names are compared as the feeder compares them, and a dry or held feeder tick is said as such.

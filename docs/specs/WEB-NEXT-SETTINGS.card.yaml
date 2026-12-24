@@ -11,7 +11,6 @@
       "outcome": "A page Settings shows every listed setting with value, source, scope and whether the running service uses it, with no private word in the published file.",
       "read_set": [
         "deploy/feeder/policy.toml",
-        "rust/plangraph-cli/src/feeder/mod.rs",
         "rust/plangraph-cli/src/ci_watch/logs.rs",
         "rust/plangraph-cli/src/site/config.rs",
         "rust/worker-core/src/redact.rs",
@@ -35,8 +34,10 @@
         "rust/pg-spawnd/src/native_writer_policy.rs",
         "rust/pg-spawnd/tests/settings_models_cli.rs",
         "rust/plangraph-cli/Cargo.toml",
+        "rust/plangraph-cli/src/feeder/mod.rs",
         "rust/plangraph-cli/src/feeder/runtime.rs",
         "rust/plangraph-cli/src/feeder/shadow.rs",
+        "rust/plangraph-cli/src/feeder/sources.rs",
         "rust/plangraph-cli/src/lib.rs",
         "rust/plangraph-cli/src/live_page.rs",
         "rust/plangraph-cli/src/live_page/web.rs",
@@ -55,6 +56,7 @@
         "rust/plangraph-cli/src/settings_page/tests/coverage.rs",
         "rust/plangraph-cli/src/settings_page/tests/private.rs",
         "rust/plangraph-cli/tests/settings_feeder.rs",
+        "rust/plangraph-cli/tests/settings_publish_command.rs",
         "rust/plangraph-cli/tests/settings_spec_packet.rs",
         "rust/worker-core/src/hosts.rs",
         "rust/worker-core/src/lib.rs",
@@ -78,7 +80,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- settings live_page && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test settings_feeder --test settings_spec_packet && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test settings_models_cli && npm --prefix ui run check",
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- settings live_page && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test settings_feeder --test settings_publish_command --test settings_spec_packet && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test settings_models_cli && npm --prefix ui run check",
       "window_class": "256k",
       "risk_tags": [],
       "estimate_tokens": 150000
