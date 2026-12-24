@@ -249,6 +249,7 @@ deploy/omniroute/clients/*.jsonc
 deploy/omniroute/clients/models.md
 # plangraph-cli owner_web tests read the proxy files and the example configuration.
 deploy/keeper-proxy/docker-compose.yml
+deploy/keeper-proxy/README.md
 deploy/keeper-proxy/nginx.conf
 deploy/systemd/owner-web.toml.example
 deploy/nginx/plan-page.conf.example

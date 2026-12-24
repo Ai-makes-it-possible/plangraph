@@ -27,6 +27,25 @@ const READ_LIMIT: Duration = Duration::from_secs(10);
 const REQUEST_LIMIT: Duration = Duration::from_secs(15);
 /// The part of the request limit kept back to send the answer after the last keeper call.
 const SEND_TIME: Duration = Duration::from_secs(1);
+/// Every path that is answered, and what it asks for. The login proxy has to pass exactly
+/// these: `deploy/keeper-proxy/README.md` asks its owner for them.
+const ROUTES: [(&str, Action); 7] = [
+    ("/next/api/state", Action::State),
+    ("/next/api/history", Action::History),
+    ("/next/api/answer", Action::Answer),
+    ("/next/api/order", Action::Order),
+    ("/next/api/undo", Action::Undo),
+    ("/next/api/later", Action::Later),
+    ("/next/api/more", Action::More),
+];
+
+/// A read is a GET, a write a POST.
+fn method_of(action: Action) -> Method {
+    match action {
+        Action::State | Action::History => Method::GET,
+        _ => Method::POST,
+    }
+}
 
 struct Service {
     config: Config,
@@ -218,20 +237,9 @@ fn admit(
     let login = one(headers, "remote-user")
         .filter(|login| !login.is_empty())
         .ok_or((401, "no single login"))?;
-    let action = match path {
-        "/next/api/state" => Action::State,
-        "/next/api/answer" => Action::Answer,
-        "/next/api/order" => Action::Order,
-        "/next/api/undo" => Action::Undo,
-        "/next/api/later" => Action::Later,
-        "/next/api/more" => Action::More,
-        "/next/api/history" => Action::History,
-        _ => return Err((404, "unknown path")),
-    };
-    let expected = match action {
-        Action::State | Action::History => Method::GET,
-        _ => Method::POST,
-    };
+    let action = ROUTES.iter().find(|(route, _)| *route == path);
+    let action = action.ok_or((404, "unknown path"))?.1;
+    let expected = method_of(action);
     if *method != expected {
         return Err((405, "wrong method"));
     }
@@ -302,6 +310,35 @@ mod tests {
             let next = in_turn(Some(writes), later(), || store::refuse(200, "next"));
             assert_eq!(next.await.0, 200);
         });
+    }
+
+    /// The login proxy is not ours to change: its owner is asked for the routes by name, and
+    /// checks them by name, so both parts name every route of the service and no other.
+    #[test]
+    fn the_login_proxy_is_asked_for_and_checked_on_exactly_the_routes_of_the_service() {
+        let readme = include_str!("../../../../deploy/keeper-proxy/README.md");
+        let routes: std::collections::BTreeSet<String> = ROUTES
+            .iter()
+            .map(|(path, action)| format!("{} {path}", method_of(*action)))
+            .collect();
+        let asked = readme
+            .find("Request to the owner of the login proxy")
+            .unwrap();
+        let checked = readme.find("Live checks after the step").unwrap();
+        for (part, text) in [
+            ("request", &readme[asked..checked]),
+            ("checks", &readme[checked..]),
+        ] {
+            // Every second piece between backquotes is quoted.
+            let named = text.split('`').skip(1).step_by(2);
+            let named: std::collections::BTreeSet<String> = named
+                .filter(|quoted| {
+                    quoted.starts_with("GET /next/api/") || quoted.starts_with("POST /next/api/")
+                })
+                .map(str::to_owned)
+                .collect();
+            assert_eq!(named, routes, "the {part} of deploy/keeper-proxy/README.md");
+        }
     }
 
     #[test]
