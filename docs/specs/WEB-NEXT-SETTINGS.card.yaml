@@ -1,38 +1,80 @@
 {
   "project": "plangraph",
+  "prerequisites": [
+    {
+      "kind": "held_at_dispatch",
+      "value": false
+    }
+  ],
   "cards": {
     "WEB-NEXT-SETTINGS": {
-      "outcome": "A page Settings shows every listed setting with value, source, scope and whether the running service uses it.",
+      "outcome": "A page Settings shows every listed setting with value, source, scope and whether the running service uses it, with no private word in the published file.",
       "read_set": [
+        "deploy/feeder/policy.toml",
         "rust/plangraph-cli/src/feeder/mod.rs",
-        "rust/plangraph-cli/src/feeder/runtime.rs",
         "rust/plangraph-cli/src/ci_watch/logs.rs",
-        "rust/pg-spawnd/src/agent_view_projection.rs",
-        "deploy/feeder/policy.toml"
+        "rust/plangraph-cli/src/site/config.rs",
+        "rust/worker-core/src/redact.rs",
+        "ui/src/data/load.ts"
       ],
       "write_set": [
         "capabilities.d/WEB-NEXT-SETTINGS.toml",
         "changelog.d/WEB-NEXT-SETTINGS.md",
         "configuration/settings-page.toml",
+        "deploy/README.md",
+        "docs-map.d/",
+        "docs/TESTING.md",
+        "docs/host-tools.md",
         "docs/settings-page.md",
+        "rust/Cargo.lock",
+        "rust/pg-spawnd/src/agent_view_projection.rs",
+        "rust/pg-spawnd/src/native_writer_policy.rs",
+        "rust/pg-spawnd/tests/settings_models_cli.rs",
+        "rust/plangraph-cli/Cargo.toml",
+        "rust/plangraph-cli/src/feeder/runtime.rs",
+        "rust/plangraph-cli/src/feeder/shadow.rs",
         "rust/plangraph-cli/src/lib.rs",
-        "rust/plangraph-cli/src/port_commands.rs",
+        "rust/plangraph-cli/src/live_page.rs",
         "rust/plangraph-cli/src/live_page/web.rs",
+        "rust/plangraph-cli/src/live_page/web_data_tests.rs",
+        "rust/plangraph-cli/src/port_commands.rs",
         "rust/plangraph-cli/src/settings_page.rs",
-        "rust/plangraph-cli/src/settings_page/",
+        "rust/plangraph-cli/src/settings_page/command.rs",
+        "rust/plangraph-cli/src/settings_page/compare.rs",
+        "rust/plangraph-cli/src/settings_page/computer.rs",
+        "rust/plangraph-cli/src/settings_page/defaults.rs",
+        "rust/plangraph-cli/src/settings_page/hide.rs",
+        "rust/plangraph-cli/src/settings_page/list.rs",
+        "rust/plangraph-cli/src/settings_page/read.rs",
+        "rust/plangraph-cli/src/settings_page/running.rs",
+        "rust/plangraph-cli/src/settings_page/tests.rs",
+        "rust/plangraph-cli/src/settings_page/tests/coverage.rs",
+        "rust/plangraph-cli/src/settings_page/tests/private.rs",
+        "rust/plangraph-cli/tests/settings_feeder.rs",
+        "rust/plangraph-cli/tests/settings_spec_packet.rs",
+        "rust/worker-core/src/hosts.rs",
+        "rust/worker-core/src/lib.rs",
+        "rust/worker-core/src/private_words.rs",
+        "rust/worker-core/src/writer_publish_environment.rs",
+        "src/plangraph/web/agents_schema.json",
         "ui/src/App.tsx",
-        "ui/src/lib/route.ts",
-        "ui/src/shell/Shell.tsx",
         "ui/src/data/settings.ts",
-        "ui/src/model/settings.ts",
+        "ui/src/lib/route.ts",
         "ui/src/model/settings.test.ts",
+        "ui/src/model/settings.ts",
         "ui/src/pages/SettingsPage.tsx",
+        "ui/src/shell/Shell.tsx",
         "ui/tests/settings.spec.ts"
       ],
       "exports": [],
-      "forbid_paths": ["rust/plangraph-cli/src/owner_web/", "ui/src/pages/NowPage.tsx"],
-      "smoke_checks": ["git diff --check"],
-      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli settings_page && npm --prefix ui run check",
+      "forbid_paths": [
+        "rust/plangraph-cli/src/owner_web/",
+        "ui/src/pages/NowPage.tsx"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- settings live_page && cargo test --manifest-path rust/Cargo.toml -p plangraph-cli --test settings_feeder --test settings_spec_packet && cargo test --manifest-path rust/Cargo.toml -p pg-spawnd --test settings_models_cli && npm --prefix ui run check",
       "window_class": "256k",
       "risk_tags": [],
       "estimate_tokens": 150000
