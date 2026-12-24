@@ -153,11 +153,12 @@ fn a_changed_page_runs_the_python_tests_that_read_it() {
     let by_parts = "tests/test_spawner_docs_contract.py";
     let other = "tests/test_turn_budget_fallback_docs.py";
     for name in [page, by_path, by_parts, other, "docs/turn-budget-hook.md"] {
-        std::fs::copy(root().join(name), dir.path().join(name)).unwrap();
+        let text = std::fs::read_to_string(root().join(name)).unwrap();
+        std::fs::write(dir.path().join(name), text).unwrap();
     }
     let run = |change: &str| {
         git(&["add", "."]);
-        git(&["commit", "-qm", "base"]);
+        git(&["commit", "--allow-empty", "-qm", "base"]);
         let base = git(&["rev-parse", "HEAD"]);
         let file = dir.path().join(change);
         std::fs::write(&file, std::fs::read_to_string(&file).unwrap() + "\n").unwrap();

@@ -174,16 +174,15 @@ jobs:
           retention-days: 1
       - id: spike-runner
         name: Resolve the merge-queue runner jobs
-        # Runs before any step executes a file of the checkout, so only base code holds the token. A merge-group
-        # run selects every suite (--full), so no selection output is needed; a runner placed for a job that then
-        # does not start is only a lost place.
+        # Runs before any step executes a file of the checkout, so only base code holds the token. It therefore
+        # comes before the selection: a runner handed to a job that the run then skips stays unused by this run.
         if: github.event_name == 'merge_group' && steps.docs-only.outputs.head == ''
         env:
           GH_TOKEN: ${{ github.token }}
           CI_SELF_HOSTED: ${{ vars.CI_SELF_HOSTED }}
           CI_QUEUE_LINUX_POOL: ${{ vars.CI_QUEUE_LINUX_POOL }}
-          # A merge-group run selects with --full, so both suites are always selected. A base program that still
-          # reads these admits as one that does not; they can go when no base reads them.
+          # Both suites count as selected, because the selection has not run yet. A base program that still reads
+          # these admits as one that does not; they can go when no base reads them.
           CI_QUEUE_RUST: 'true'
           CI_QUEUE_RUST_SPIKE: 'true'
         run: |

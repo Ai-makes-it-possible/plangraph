@@ -132,14 +132,13 @@ pub fn replay_with(
     )
 }
 
-/// A queue candidate needs every suite and fresh coverage for its own base; the fixture
-/// changes a document, which does not reach the interface.
+/// A full run of the queue or the schedule needs every suite, the interface included, and fresh coverage
+/// for its own base.
 pub fn assert_fresh_full(outputs: &BTreeMap<String, String>) {
     for key in SUITES.into_iter().chain(["full"]) {
-        let expected = if key == "ui" { "false" } else { "true" };
         assert_eq!(
             outputs.get(key).map(String::as_str),
-            Some(expected),
+            Some("true"),
             "{key}: {outputs:?}"
         );
     }

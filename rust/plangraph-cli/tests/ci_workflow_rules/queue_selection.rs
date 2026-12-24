@@ -27,18 +27,13 @@ fn scheduled_full_baseline_has_its_own_concurrency_group() {
             "{job}"
         );
     }
-    let spike_pool = step_named(
-        &jobs["select"],
-        "Resolve the merge-queue Rust replay runner",
-    )
-    .unwrap();
+    let spike_pool = step_named(&jobs["select"], "Resolve the merge-queue runner jobs").unwrap();
     assert_eq!(
         spike_pool["if"],
         "github.event_name == 'merge_group' && steps.docs-only.outputs.head == ''"
     );
-    assert!(jobs["rust-spike"]["runs-on"].as_str().unwrap().starts_with(
-        "${{ github.event_name == 'merge_group' && (needs.select.outputs.queue-linux-runner"
-    ));
+    let spike = super::super::runner_routing::queue_jobs::expected("rust-spike").unwrap();
+    assert_eq!(jobs["rust-spike"]["runs-on"], json!(spike.0));
     for job in ["pytest", "pytest-postgres"] {
         let upload = super::super::steps(&jobs[job])
             .into_iter()
@@ -95,7 +90,11 @@ fn queue_uses_pr_suite_rules_and_policy_changes_still_run_full() {
         let outputs = selector_replay::replay(&selector, cli, event, head_ref);
         assert_eq!(outputs["full"], full, "{event} {head_ref}: {outputs:?}");
     }
-    for path in ["src/plangraph/render.py", "src/tool.py"] {
+    // The queue runs the database suite for every code path; a pull request only for its listed inputs.
+    for (path, pr_postgres) in [
+        ("src/plangraph/render.py", "true"),
+        ("src/tool.py", "false"),
+    ] {
         let queue =
             selector_replay::replay_with(&selector, cli, "merge_group", "queue/fixture", path, &[])
                 .0;
@@ -109,7 +108,12 @@ fn queue_uses_pr_suite_rules_and_policy_changes_still_run_full() {
         )
         .0;
         for suite in SUITES {
-            assert_eq!(queue[suite], pr[suite], "{path} {suite}");
+            if suite == "pytest-postgres" {
+                assert_eq!(queue[suite], "true", "{path} {suite}");
+                assert_eq!(pr[suite], pr_postgres, "{path} {suite}");
+            } else {
+                assert_eq!(queue[suite], pr[suite], "{path} {suite}");
+            }
         }
         assert_eq!(queue["full"], "false", "{path}");
     }

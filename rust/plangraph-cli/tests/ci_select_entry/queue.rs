@@ -80,6 +80,7 @@ fn ci_select_queue_pins_the_range_and_the_required_package_closure() {
         "new-code-lang",
         "changelog-docs",
         "rust-test",
+        "postgres-fixtures",
     ]) {
         needs[job] = json!({"result":"success"});
     }
@@ -126,7 +127,8 @@ fn ci_select_queue_pins_the_range_and_the_required_package_closure() {
 }
 
 /// A code path runs the database suite; a text that Rust tests read runs the whole Rust workspace and
-/// no other suite for itself; a shared input still runs everything.
+/// no other suite for itself; a shared input, or a registered Rust input that is no text, still runs
+/// everything.
 #[test]
 fn ci_select_queue_runs_the_database_suite_for_code_and_the_workspace_for_registered_text() {
     let temp = tempfile::tempdir().unwrap();
@@ -138,9 +140,11 @@ fn ci_select_queue_runs_the_database_suite_for_code_and_the_workspace_for_regist
         "[workspace]\nmembers = ['owner']\n",
     );
     write(root, "rust/owner/Cargo.toml", "[package]\nname = 'owner'\n");
+    // The selector's output file lies in the checkout; committed, it would be an unknown input of each row.
+    write(root, ".git/info/exclude", "selection.txt\n");
     let commit = |paths: &[&str]| {
         for path in paths {
-            write(root, path, paths[0]);
+            write(root, path, &format!("{paths:?}"));
         }
         super::git(root, &["add", "."]);
         super::git(root, &["commit", "-qm", "change"]);
@@ -153,7 +157,7 @@ fn ci_select_queue_runs_the_database_suite_for_code_and_the_workspace_for_regist
     let mut base = commit(&["README.md"]);
     for (paths, postgres, rust, packages, full) in [
         (&["rust/owner/src/lib.rs"][..], true, true, "owner", false),
-        (&["src/plangraph/keeper/store.py"], true, false, "", false),
+        (&["src/tool.py"], true, false, "", false),
         (&["docs/ci-gate.md"], true, true, "", false),
         (&["docs-map.d/one.map"], false, true, "", false),
         (&["capabilities.d/ITEM.toml"], false, true, "", false),
@@ -186,6 +190,7 @@ fn ci_select_queue_runs_the_database_suite_for_code_and_the_workspace_for_regist
             "",
             true,
         ),
+        (&["src/plangraph/keeper/store.py"], true, true, "", true),
     ] {
         let head = commit(paths);
         let outputs = select(

@@ -364,7 +364,9 @@ Report a credential print as `SECRET-PRINTED <file>` using only the file name.
 The changelog job uses the first parent on a main dispatch. A lane dispatch
 fetches `origin/main` and lets the checker resolve the merge base. The Rust fixture exercises a multi-commit lane after
 main advances, with and without a changelog fragment in its first commit.
-The same test target checks the required jobs and the file-size ratchet.
+The same test target checks the required jobs and the file-size ratchet. It pins the `if` of each
+always-on job, which includes that a scheduled run skips the job when
+[main already holds full coverage](ci-gate.md#queue-and-scheduled-coverage).
 Regular pull requests run the [repository guards](ci-gate.md#pr-repository-guards) even on full-result reuse.
 Classified docs-only heads use the native changelog and spec skill-link checks on both workflow events.
 

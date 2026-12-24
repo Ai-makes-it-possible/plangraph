@@ -69,10 +69,13 @@ when a change touches `ui/` or a file of the list `UI_FILES` in
 job runs, and the files the tests of `ui/` read outside it. A test of the
 selector searches `ui/` for paths that lead out and fails when the list lacks
 one; a change of `ui/` alone runs that test first in the merge queue. A pull
-request and a merge group select the job by the same paths, and on the safe side
-a path the selector does not know selects it like every other class, as does
-every full run but a merge group's, so a pull request labelled `ci-full` runs it
-for a change of documents alone. `ci-gate` requires it whenever it is selected.
+request and a merge group with a narrowed selection select the job by the same
+paths. On the safe side a path the selector does not know selects it like every
+other class, and so does every full run, so a pull request labelled `ci-full`
+runs it for a change of documents alone. That includes a merge group whose range
+selects every suite ([queue coverage](#queue-and-scheduled-coverage)); only an
+explicit `--full` on a merge group judges the job by the paths. `ci-gate`
+requires it whenever it is selected.
 
 `plangraph ci ui-check` checks the committed HEAD of a checkout. npm and the code
 of its packages run only in the bubblewrap jail of the live page's build: the
@@ -113,8 +116,9 @@ suite rules. The Rust archive includes the changed workspace packages and
 their local dependents. An empty, unreadable or unclassifiable range selects
 every suite. The [interface checks](#interface-checks) follow the same paths.
 Changes to workflow files, the selector, shared inputs, the Rust toolchain, the
-workspace manifest or lockfile also select every suite. Spec-only changes retain
-their existing fast path.
+workspace manifest or lockfile also select every suite. A registered Rust input
+outside `capabilities.d/` that is no page, such as a Python file that Rust tests
+read, is such a shared input. Spec-only changes retain their existing fast path.
 
 The required `ci-gate` runs the comparison-base policy. That policy recomputes the
 suite flags and package scope before accepting the job results. A base that

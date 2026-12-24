@@ -2,3 +2,4 @@
 - Run affected queue pytest without the local file limit, keep native program consumers in the selected Postgres partition, and skip the changelog range check on scheduled baselines.
 - Exercise the stacked queue range with a preceding crate change and verify that the Rust archive excludes that crate.
 - Register the host-install test as an input to the Rust replay of the queue's Postgres partition.
+- Count the CI publisher identity module as a selector source, so a change to it makes both the base and the pull request program select.
