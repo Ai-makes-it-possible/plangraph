@@ -23,11 +23,11 @@ hosts = "every computer that runs the feeder"
 projects = "all"
 setting = [
   { key = "max_writers.*", subject = "Places and limits", name = "Writers the feeder runs at once on {1}", hosts = "{1}", running = { feeder = "/limits/configured_writer_cap", host = "{1}" } },
-  { key = "live_host", subject = "Places and limits", name = "The one computer that may start writers", running = { feeder = "/live_host" } },
+  { key = "live_host", subject = "Places and limits", name = "The one computer that may start writers", running = { feeder = "/limits/live_host" } },
   { key = "host_aliases.*", subject = "Places and limits", name = "Former name {1} stands for" },
   { key = "batch_max_items", subject = "Places and limits", name = "Items one writer takes at most" },
   { key = "landing_backlog_max", subject = "Places and limits", name = "Waiting landings from which no writer starts", running = { feeder = "/limits/landing_backlog/limit" } },
-  { key = "open_pr_bound", subject = "Places and limits", name = "Open pull requests from which only started items are taken" },
+  { key = "open_pr_bound", subject = "Places and limits", name = "Open pull requests from which only started items are taken", running = { feeder = "/limits/open_pull_requests/bound" } },
   { key = "token_budget_per_hour", subject = "Places and limits", name = "Tokens per hour from which no writer starts", default = "not set", running = { feeder = "/limits/token_budget_per_hour" } },
   { key = "estimate_tokens", subject = "Places and limits", name = "Tokens one writer run is counted with" },
   { key = "quota_floor_percent", subject = "Places and limits", name = "Model quota below which no writer starts, percent", running = { feeder = "/limits/provider_quota_floor_percent" } },

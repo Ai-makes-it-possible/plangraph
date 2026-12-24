@@ -32,7 +32,7 @@ A running value comes only from a report of a running service:
 
 | Report | Settings |
 | --- | --- |
-| the feeder's last tick row with `limits`, no older than `feeder_stale_seconds` | writer limits, start gates, the computer's feeder setting |
+| the feeder's newest tick with `limits`, from its event log or the shadow record of the scheduled dry tick, no older than `feeder_stale_seconds` | writer limits, start gates, the computer's feeder setting |
 | the published agent list | writer places per computer, models writing and reviewing now |
 | `systemctl --user show` | timer spans and service time limits |
 | the publisher's environment | the publication's own settings |

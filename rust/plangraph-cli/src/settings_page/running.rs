@@ -12,6 +12,8 @@ use std::{
 };
 
 const FEEDER_LOG: &str = ".local/state/plangraph/feeder/events.jsonl";
+/// What the scheduled dry tick records; a live tick appends to the log.
+const FEEDER_SHADOW: &str = ".local/state/plangraph/feeder/shadow.json";
 /// The log grows without bound; the last ticks stand at its end.
 const TAIL: u64 = 1 << 18;
 const ANSWER_LIMIT: Duration = Duration::from_secs(5);
@@ -52,8 +54,19 @@ fn text(value: &Value) -> Option<String> {
     }
 }
 
-/// The newest tick row that holds the limits it ran with.
-fn last_tick(home: &Path) -> Option<Value> {
+/// Whether a row holds the limits its tick ran with.
+fn limited(row: &Value) -> bool {
+    row["limits"].as_object().is_some_and(|l| !l.is_empty())
+}
+
+/// The time of a tick row.
+fn ticked(row: &Value) -> Option<DateTime<Utc>> {
+    let at = DateTime::parse_from_rfc3339(row["at"].as_str()?).ok()?;
+    Some(at.to_utc())
+}
+
+/// The newest tick in the log of the live feeder.
+fn logged_tick(home: &Path) -> Option<Value> {
     let mut file = fs::File::open(home.join(FEEDER_LOG)).ok()?;
     let length = file.metadata().ok()?.len();
     file.seek(SeekFrom::Start(length.saturating_sub(TAIL)))
@@ -64,7 +77,24 @@ fn last_tick(home: &Path) -> Option<Value> {
         .lines()
         .rev()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .find(|row| row["limits"].as_object().is_some_and(|l| !l.is_empty()))
+        .find(limited)
+}
+
+/// The newest tick the scheduled shadow feeder recorded, its time written as the log writes it.
+fn shadow_tick(home: &Path) -> Option<Value> {
+    let bytes = fs::read(home.join(FEEDER_SHADOW)).ok()?;
+    let samples: Vec<Value> = serde_json::from_slice(&bytes).ok()?;
+    let mut row = samples.into_iter().rev().find(limited)?;
+    row["at"] = stamp(DateTime::from_timestamp(row["at"].as_i64()?, 0)?).into();
+    Some(row)
+}
+
+/// The newest tick, live or scheduled, that holds its limits.
+fn last_tick(home: &Path) -> Option<Value> {
+    [logged_tick(home), shadow_tick(home)]
+        .into_iter()
+        .flatten()
+        .max_by_key(ticked)
 }
 
 impl<'a> Services<'a> {
