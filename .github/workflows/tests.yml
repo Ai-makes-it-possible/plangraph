@@ -1390,6 +1390,7 @@ jobs:
             rust/target
           key: *cache-key-rust-dev
           prune: ${{ github.workspace }}/rust/target/debug/incremental
+          clean-workspace: ${{ github.workspace }}/rust/Cargo.toml
 
   # fmt and clippy of the Linux workspace: a job of its own, so the test archive does not wait for them.
   rust-lint:

@@ -197,3 +197,28 @@ fn a_saved_build_cache_starts_from_no_older_one() {
         assert!(saving.contains(&id), "{id} saves no build cache");
     }
 }
+
+/// The largest cache keeps dependencies only, and nothing runs after the step that removes the rest.
+#[test]
+fn the_test_cache_is_saved_without_the_workspace_crates() {
+    let workflow = workflow();
+    let steps = super::steps(&workflow["jobs"]["rust"]);
+    let save = steps.last().unwrap();
+    assert_eq!(save["uses"], "./.github/actions/cache-save");
+    assert_eq!(
+        save["with"]["clean-workspace"],
+        "${{ github.workspace }}/rust/Cargo.toml"
+    );
+    let action = super::load(".github/actions/cache-save/action.yml");
+    let steps = super::steps(&action["runs"]);
+    let clean = steps
+        .iter()
+        .position(|step| step["name"] == "Keep only the dependencies")
+        .unwrap();
+    assert_eq!(steps[clean]["if"], "inputs.clean-workspace != ''");
+    assert_eq!(
+        steps[clean]["run"],
+        "cargo clean --workspace --manifest-path \"$MANIFEST\""
+    );
+    assert_eq!(steps[clean + 1]["uses"], "actions/cache/save@v4");
+}
