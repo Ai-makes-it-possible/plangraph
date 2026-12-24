@@ -808,7 +808,7 @@ jobs:
           PYTEST_SHARD_DURATIONS_OUT: ${{ runner.temp }}/pytest-durations.json
           SHARD_DURATIONS_INPUT: ${{ github.workspace }}/deploy/ci-watch/pytest-durations-general.json
           DURATIONS_ARTIFACT: ${{ needs.select.outputs.pytest-durations }}
-          # Every skipped test is named with its reason (D-7598); fE keeps pytest's failure lines.
+          # Skipped tests are listed by location and reason (D-7598); fE keeps pytest's failure lines.
           PYTEST_ADDOPTS: -rfEs
         uses: ./.github/actions/bounded-step
         with:

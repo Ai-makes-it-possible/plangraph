@@ -61,6 +61,16 @@ fn a_reason_to_skip_needs_both_programs() {
         }
         assert_eq!(fields(&union(reason, reason)), fields(reason));
     }
+    // One program read the earlier run as failed: ci-gate sees the failure.
+    let failed = "pytest=false\nduplicate=failure\n";
+    for (one, other) in [
+        (duplicate, failed),
+        (failed, duplicate),
+        (proof, failed),
+        (failed, proof),
+    ] {
+        assert_eq!(fields(&union(one, other)), fields(failed));
+    }
     // Two different reasons: the base program's stands alone.
     assert_eq!(fields(&union(proof, duplicate)), fields(proof));
 }

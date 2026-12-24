@@ -10,11 +10,12 @@ use super::{command, dispatch, merge_only};
 
 /// Path prefixes of what the selector is built from. Cargo.lock and the toolchain pin are matched
 /// by name and never read, so they are not on it.
-const SOURCES: [&str; 9] = [
+const SOURCES: [&str; 10] = [
     "rust/plangraph-cli/src/ci_select/",
     "rust/plangraph-cli/src/deploy_manifest/scan.rs",
     "rust/plangraph-cli/src/fast_check_packages.rs",
     "rust/plangraph-cli/src/live_page.rs",
+    "rust/plangraph-cli/src/main.rs",
     "rust/plangraph-cli/src/writer_gates.rs",
     "rust/worker-core/src/ci_docs_only.rs",
     "rust/worker-core/src/git",
@@ -64,7 +65,8 @@ fn union(base: &str, candidate: &str) -> String {
     if !either.iter().all(|report| report.contains_key("affected")) {
         both.remove("affected");
     }
-    // A reason to skip every suite holds only when both programs have one; then the base's stands.
+    // A reason to skip every suite holds only when both programs have one; then the base's stands,
+    // unless one of them read the earlier run as failed: no suite is selected, so ci-gate has to see that.
     let reasons = ["tested", "evidence", "duplicate"];
     let skips = |report: &BTreeMap<&str, String>| {
         report.contains_key("tested") || report.contains_key("duplicate")
@@ -75,6 +77,12 @@ fn union(base: &str, candidate: &str) -> String {
         if let Some(value) = base.get(key).filter(|_| agreed) {
             both.insert(key, value.clone());
         }
+    }
+    let failed =
+        |report: &&BTreeMap<&str, String>| report.get("duplicate").is_some_and(|v| v == "failure");
+    if agreed && either.into_iter().any(|report| failed(&report)) {
+        both.retain(|key, _| !reasons.contains(key));
+        both.insert("duplicate", "failure".into());
     }
     // No package list means the whole workspace.
     let rust: Vec<_> = either
@@ -133,6 +141,9 @@ pub(super) fn run(root: &Path, argv: &[String]) -> Result<(), String> {
         .position(|words| words == ["--", "ci", "select"])
         .ok_or("expected the candidate's command ending in -- ci select")?;
     let selector = &argv[at + 3..];
+    if selector.iter().any(|word| word == "--json") {
+        return Err("--json prints one program's record; run ci select for it".into());
+    }
     eprintln!("selector sources: {}", SOURCES.join(" "));
     match changed_sources(root, selector) {
         Ok(changed) if changed.is_empty() => {
