@@ -303,7 +303,7 @@ impl Cycle<'_> {
     }
 }
 
-/// A refused policy recurs each cycle, so a busy inbox only delays its finding.
+/// A busy inbox is logged as a wait; the bounded write is not replayed.
 fn inbox_missed(step: &str, error: &str) {
     if step == "configuration" && error.ends_with("contention deadline expired") {
         eprintln!("WAIT host-sync inbox: busy ({error})");

@@ -33,6 +33,14 @@ impl Config {
         self.shared_state.join(self.github_repo.replace('/', "~"))
     }
 
+    /// Refuse a policy that names no canary.
+    fn require_canary(&self) -> Result<(), String> {
+        if self.canary.is_empty() {
+            return Err("host-sync.json has no canary: set \"canary\" to the host id of the one computer that installs a new release first".into());
+        }
+        Ok(())
+    }
+
     /// Require explicit fleet identity, a mounted receipt store, and safe health probes.
     pub(super) fn validate(&self) -> Result<(), String> {
         if !self.repo.is_absolute() || !self.shared_state.is_absolute() {
@@ -45,9 +53,7 @@ impl Config {
         {
             return Err("build_host state_dir and bin_dir must be absolute paths".into());
         }
-        if self.canary.is_empty() {
-            return Err("host-sync.json has no canary: set \"canary\" to the host id of the one computer that installs a new release first".into());
-        }
+        self.require_canary()?;
         let slug_words = self.github_repo.split('/').collect::<Vec<_>>();
         let safe = |word: &str| {
             !word.is_empty()
@@ -100,6 +106,7 @@ pub(crate) fn check_mirrors(
         Err(error) => return Err(error),
     };
     let config: Config = serde_json::from_reader(file)?;
+    config.require_canary().map_err(std::io::Error::other)?;
     if config.checkout_mirrors.is_empty()
         || (config.repo != repo
             && config.repo.canonicalize().ok().as_deref() != Some(&repo.canonicalize()?))
