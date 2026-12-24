@@ -114,6 +114,44 @@ fn feeder_error_requires_the_error_flag_even_for_a_routine_reason() {
     );
 }
 
+/// Registry failure leaves the independent feeder observations available.
+#[test]
+fn malformed_registry_preserves_errors_silence_and_holds() {
+    let config = tempfile::tempdir().unwrap();
+    let registry = config.path().join("plangraph/hosts.json");
+    std::fs::create_dir_all(registry.parent().unwrap()).unwrap();
+    std::fs::write(registry, "{").unwrap();
+    let env = [(
+        "XDG_CONFIG_HOME".into(),
+        config.path().display().to_string(),
+    )]
+    .into();
+    let mut probe = FakeProbe::default();
+    probe.file(
+        EVENTS,
+        7,
+        100,
+        "{\"error\":true,\"reason\":\"registry unreadable\"}\n",
+    );
+    probe.file("/fixture/.local/state/plangraph/quota-pause", 1, 100, "");
+    probe.commands.insert(
+        "systemctl --user is-enabled pg-feeder.timer".into(),
+        (0, "enabled".into()),
+    );
+    let errors = check_with_env("feeder.error", &probe, 100, Value::Null, &env);
+    assert!(errors
+        .signals
+        .iter()
+        .any(|signal| signal.severity == Severity::Warn));
+    assert!(!errors.complete);
+    assert!(errors.blind.is_some());
+    let prior = serde_json::json!({"offset":0,"streak":0,"watching_since":100});
+    let silent = check_with_env("feeder.silent", &probe, 100_000, prior, &env);
+    assert_eq!(silent.signals[0].severity, Severity::Urgent);
+    let held = check_with_env("hold.unowned", &probe, 100, Value::Null, &env);
+    assert_eq!(held.signals[0].subject, "quota-pause");
+}
+
 #[test]
 fn feeder_error_cursor_drains_rotated_file_with_a_torn_row() {
     let mut probe = FakeProbe::default();
@@ -133,14 +171,14 @@ fn feeder_error_cursor_drains_rotated_file_with_a_torn_row() {
 #[test]
 fn a_stored_idle_row_under_a_former_name_is_cleared_under_the_id() {
     let mut probe = FakeProbe::default();
+    let [_, (former, id), ..] = crate::feeder::FORMER_HOST_NAMES;
     let now = 100_000;
     let at = chrono::DateTime::from_timestamp(now, 0)
         .unwrap()
         .to_rfc3339();
-    let event = serde_json::json!({"host":"dell-build","at":at,"decision":"idle",
+    let event = serde_json::json!({"host":id,"at":at,"decision":"idle",
         "capacity":{"new_writers_allowed":0}});
     probe.file(EVENTS, 7, now, format!("{event}\n"));
-    let [_, (former, _), ..] = crate::feeder::FORMER_HOST_NAMES;
     let prior = serde_json::json!({"offset":0,"streak":0,"idle_places":{
         (former):{"at":now - 10,"since":now - 1_000,"ready":true,"free":2,"host":former}}});
     let result = check("feeder.error", &probe, now, prior);
@@ -156,13 +194,13 @@ fn idle_places_of_a_former_host_name_belong_to_the_current_computer() {
             "capacity":{"new_writers_allowed":2}})
     };
     let mut cursor = super::feeder::Cursor::default();
-    let [_, (former, _), ..] = crate::feeder::FORMER_HOST_NAMES;
+    let [_, (former, id), ..] = crate::feeder::FORMER_HOST_NAMES;
     let known = crate::feeder::KnownNames::new();
     let mut observe = |row| super::feeder::observe_idle_places(&mut cursor, &row, &known);
     observe(row(former, "2026-01-01T00:00:00Z"));
-    observe(row("dell-build", "2026-01-01T00:04:00Z"));
+    observe(row(id, "2026-01-01T00:04:00Z"));
     assert_eq!(cursor.idle_places.len(), 1);
-    let span = &cursor.idle_places["dell-build"];
+    let span = &cursor.idle_places[id];
     assert_eq!(
         span["at"].as_i64().unwrap() - span["since"].as_i64().unwrap(),
         240
@@ -173,16 +211,16 @@ fn idle_places_of_a_former_host_name_belong_to_the_current_computer() {
 /// continues that span, however long it has run since.
 #[test]
 fn an_idle_span_continues_across_a_change_of_name() {
-    let [_, (former, _), ..] = crate::feeder::FORMER_HOST_NAMES;
+    let [_, (former, id), ..] = crate::feeder::FORMER_HOST_NAMES;
     let row = |since, at| serde_json::json!({"since":since,"at":at});
     let stored = [
-        ("dell-build".to_owned(), row(10_120, 10_480)),
+        (id.to_owned(), row(10_120, 10_480)),
         (former.to_owned(), row(9_000, 10_000)),
     ];
     let known = crate::feeder::KnownNames::new();
     let rows = super::alpha::current_idle_rows(stored, &known);
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows["dell-build"]["since"], 9_000);
+    assert_eq!(rows[id]["since"], 9_000);
 }
 
 /// A measured shortage of a drive is a routine disk refusal, one streak whatever it measured.

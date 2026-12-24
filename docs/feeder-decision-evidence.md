@@ -28,6 +28,9 @@ The site operator must publish the writer request at
 `placement-shadow/implement.json` under the spawner state directory. This
 repository ships the readers. Each host reading and its readiness check must
 be at most 120 seconds old, and neither timestamp can be in the future.
+When several names identify the same host, fractional seconds determine which
+readiness measurement is newest. Only single-component names are used to open
+readiness and fleet files.
 The feeder and the spawner's route observation prepare the same request using
 the registered writer roster and completed native runs for learned demand.
 The shared chooser ranks and explains every supplied candidate. The record

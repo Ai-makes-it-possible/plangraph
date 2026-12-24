@@ -532,6 +532,9 @@ covers schedules, collection, acknowledgements and the failed-unit baseline.
 On workers, `plangraph oversight run --check feeder.notice` reads persisted feeder
 counters and warns when a current host and notice kind spans 24 hours. See the
 [feeder state and recovery rules](writer-feeder.md#scheduled-shadow-decisions).
+If the host registry is unreadable, `feeder.error` still reports failure events
+and flags incomplete idle-place coverage. `feeder.silent` and `hold.unowned`
+continue to check the local timer and hold state.
 
 `plangraph oversight run --check feeder.shadow` also reads the start record
 `feeder/starts.jsonl`. A live feeder writer whose status file is on no start row
@@ -607,7 +610,8 @@ so `timer.failed` and `timer.late` cover it.
 The legacy `alpha.intake` check reports writer heads that have waited 15 minutes outside alpha,
 merge conflicts immediately, and red joined checks. Malformed rows make the
 observation incomplete while valid rows still produce findings. The feeder check reports writer places
-that have sat idle alongside ready work for 15 minutes.
+that have sat idle alongside ready work for 15 minutes. Idle spans under
+different names for one host are joined through any intervening spans.
 
 Owned fast checks wait up to 900 seconds for a warm slot by default. Set
 `PG_FAST_CHECK_SLOT_WAIT_S` to 0 through 7200 whole seconds. Interactive checks

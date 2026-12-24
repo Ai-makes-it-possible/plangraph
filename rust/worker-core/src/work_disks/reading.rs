@@ -158,8 +158,8 @@ pub fn next_writer_drive(
     };
     let mut seen = seen.into_inner().into_iter();
     let (mount, space) = match selected {
-        Ok(Some((root, _))) => seen
-            .find(|(mount, _)| worktree_root(mount) == root)
+        Ok(Some((root, space))) => seen
+            .find_map(|(mount, _)| (worktree_root(&mount) == root).then_some((mount, space)))
             .ok_or_else(|| io::Error::other("work drive path unavailable"))?,
         Ok(None) => return Ok(None),
         // A mounted drive below what it is asked for still says how full it is.

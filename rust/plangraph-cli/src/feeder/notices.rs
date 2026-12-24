@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
+    cmp::Reverse,
     collections::{BTreeMap, BTreeSet},
     fs, io,
     path::Path,
@@ -48,46 +49,56 @@ impl Notice {
     }
 }
 
-impl Notice {
-    /// Fold the counter the same computer kept under another name into this one. The later
-    /// observation says whether a streak runs, and an earlier streak it continues gives its start.
-    fn join(&mut self, other: Notice) {
-        let mine = std::mem::take(self);
-        let (mut later, earlier) = if mine.last_seen >= other.last_seen {
-            (mine, other)
+/// The start of the latest continuous range, after joining every overlapping or close span.
+pub(crate) fn continuous_start(
+    spans: impl IntoIterator<Item = (i64, i64)>,
+    gap: i64,
+) -> Option<i64> {
+    let mut spans: Vec<_> = spans.into_iter().collect();
+    spans.sort_unstable();
+    let mut spans = spans.into_iter();
+    let (mut start, mut end) = spans.next()?;
+    for (next_start, next_end) in spans {
+        if next_start.saturating_sub(end) <= gap {
+            end = end.max(next_end);
         } else {
-            (other, mine)
-        };
-        if let (Some(since), Some(before)) = (later.since, earlier.since) {
-            if since.saturating_sub(earlier.last_seen) <= MAX_GAP {
-                later.since = Some(since.min(before));
-            }
+            (start, end) = (next_start, next_end);
         }
-        later.count = later.count.saturating_add(earlier.count);
-        *self = later;
     }
+    Some(start)
 }
 
 pub(crate) type History = BTreeMap<String, BTreeMap<String, Notice>>;
 
 /// A stored history under the computers' current names. The streaks one computer kept under
-/// several names are joined oldest first.
+/// several names are joined across any gaps bridged by another observation.
 pub(crate) fn parse(bytes: &[u8], known: &super::KnownNames) -> serde_json::Result<History> {
     let stored: History = serde_json::from_slice(bytes)?;
-    let mut rows: Vec<_> = stored
-        .into_iter()
-        .flat_map(|(host, kinds)| {
-            let host = super::host_id(&host, known);
-            kinds
-                .into_iter()
-                .map(move |(kind, notice)| (host.clone(), kind, notice))
-        })
-        .collect();
-    rows.sort_by_key(|(_, _, notice)| notice.last_seen);
+    let mut grouped = BTreeMap::<_, Vec<Notice>>::new();
+    for (host, kinds) in stored {
+        let host = super::host_id(&host, known);
+        for (kind, notice) in kinds {
+            grouped
+                .entry((host.clone(), kind))
+                .or_default()
+                .push(notice);
+        }
+    }
     let mut current = History::new();
-    for (host, kind, notice) in rows {
-        let kinds = current.entry(host).or_default();
-        kinds.entry(kind).or_default().join(notice);
+    for ((host, kind), mut notices) in grouped {
+        notices.sort_by_key(|notice| Reverse(notice.last_seen));
+        let spans = notices
+            .iter()
+            .map_while(|notice| Some((notice.since?, notice.last_seen)));
+        let notice = Notice {
+            count: notices
+                .iter()
+                .map(|notice| notice.count)
+                .fold(0, u64::saturating_add),
+            since: continuous_start(spans, MAX_GAP),
+            last_seen: notices[0].last_seen,
+        };
+        current.entry(host).or_default().insert(kind, notice);
     }
     Ok(current)
 }
@@ -200,5 +211,23 @@ mod tests {
         assert_eq!(history.len(), 1);
         assert_eq!(history["ws-build"]["quota_stale"].since, Some(0));
         assert_eq!(history["ws-build"]["quota_stale"].count, 3);
+    }
+
+    /// A later span can bridge ranges that looked disjoint in observation order.
+    #[test]
+    fn a_notice_range_bridges_two_previously_disjoint_ranges() {
+        let part = |since: i64, last: i64| json!({"quota_stale":{"since":since * 60,"last_seen":last * 60,"count":1}});
+        let known = super::super::KnownNames::from([
+            ("fixture-a".into(), "fixture".into()),
+            ("fixture-b".into(), "fixture".into()),
+            ("fixture-c".into(), "fixture".into()),
+        ]);
+        let stored = json!({"fixture-a":part(0, 10),"fixture-b":part(50, 60),
+            "fixture-c":part(20, 70)});
+        let history = parse(stored.to_string().as_bytes(), &known).unwrap();
+        let notice = &history["fixture"]["quota_stale"];
+        assert_eq!(notice.since, Some(0));
+        assert_eq!(notice.last_seen, 70 * 60);
+        assert_eq!(notice.count, 3);
     }
 }

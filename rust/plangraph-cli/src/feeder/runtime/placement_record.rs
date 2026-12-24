@@ -60,12 +60,15 @@ pub(super) fn read(
                 // A renamed computer's files may still carry its former name.
                 let mut names = names_of(&id, known);
                 names.push(host.id.clone());
+                names.retain(|name| !name.is_empty() && !name.contains(['/', '\\', ':']));
                 names.sort();
                 names.dedup();
                 let checked = |row: &Value| {
-                    let at = chrono::DateTime::parse_from_rfc3339(row["checked_at"].as_str()?);
-                    let at = at.ok()?.timestamp();
-                    (now.saturating_sub(120)..=now).contains(&at).then_some(at)
+                    let at =
+                        chrono::DateTime::parse_from_rfc3339(row["checked_at"].as_str()?).ok()?;
+                    (now.saturating_sub(120)..=now)
+                        .contains(&at.timestamp())
+                        .then_some(at)
                 };
                 let ready = names
                     .iter()
@@ -308,3 +311,36 @@ pub(super) fn report_command(home: &Path, env: &Env, args: &[String]) -> i32 {
 
 #[cfg(test)]
 mod tests;
+
+/// A subsecond readiness update wins regardless of the two spellings' filename order.
+#[cfg(test)]
+#[test]
+fn placement_selects_the_newest_fractional_readiness_sample() {
+    let (former, id) = crate::feeder::FORMER_HOST_NAMES[1];
+    let home = tempfile::tempdir().unwrap();
+    let config = home.path().join(".config/plangraph");
+    let ready = home.path().join(".local/state/plangraph/host-ready");
+    for path in [&config, &ready] {
+        std::fs::create_dir_all(path).unwrap();
+    }
+    let host = json!({"id":id,"class":"worker","roles":["implement"],"aliases":[],
+        "transport":"local","os":"linux","state_dir":home.path(),
+        "caps":{"max_runs":1,"max_writers":1,"max_seats":0,"max_sessions":1,"mem_floor_mb":1024},
+        "warmup":{"warmup_s":1,"ramp_mb":{}},"session_mb":1,"repos":{}});
+    let registry = json!({"version":1,"self":id,"hosts":[host]});
+    std::fs::write(config.join("hosts.json"), registry.to_string()).unwrap();
+    for [older, newer] in [[former, id], [id, former]] {
+        for (name, nanos, free) in [(older, 100_000_000, 1), (newer, 900_000_000, 10)] {
+            let at = chrono::DateTime::from_timestamp(1_000, nanos)
+                .unwrap()
+                .to_rfc3339();
+            let row = json!({"host":name,"checked_at":at,"mem_available_mb":free,
+                "cargo_build":{"free_bytes":free}});
+            std::fs::write(ready.join(format!("{name}.json")), row.to_string()).unwrap();
+        }
+        let record = read(home.path(), &Env::new(), 1_001, None, &Policy::default());
+        let row = &record["candidates"][id];
+        assert_eq!(row["free_memory_mb"], 10, "{newer}: {record}");
+        assert_eq!(row["build_free_bytes"], 10, "{newer}: {record}");
+    }
+}

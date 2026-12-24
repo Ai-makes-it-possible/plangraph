@@ -346,7 +346,8 @@ names:
 A name the host registry knows, as an id or an alias, in full or by its first DNS
 label, is that registry entry, whatever the table says. Only a name the registry
 does not know is read by the table. A former name, also as the first DNS label of
-a longer one, is then read as its id, so
+a longer one, is read as the table's target. If that target is a registry alias,
+the alias resolves to its registered id, so
 the decision, the placement candidates and the shadow record carry the id when a
 computer still calls itself by the former name. A name in neither list stays
 itself and refuses as `unknown_host:<name>` unless the policy lists it.
@@ -358,10 +359,15 @@ id, then an entry under another of its names; of several of those, the smallest.
 Stored records are mapped to the ids when they are read: the winner and the
 candidates of a journalled placement, the idle places the oversight cursor holds
 and the feeder's notice streaks, so a span or a streak goes on across the change
-of name. The oversight checks `feeder.stuck`, `feeder.shadow` and `feeder.notice`
+of name. The fold joins ranges in start order so that a range can bridge a gap
+between two other aliases before the latest continuous span is chosen. The
+oversight checks `feeder.stuck`, `feeder.shadow` and `feeder.notice`
 read old records the same way. The writer balance first takes the newest
 readiness record of each computer, under whichever name, and then judges whether
 that record is ready.
+
+An unreadable registry leaves idle-place coverage incomplete. Oversight still
+reads feeder failure events, checks timer silence, and looks for unowned holds.
 
 ## Free disk for a new start
 

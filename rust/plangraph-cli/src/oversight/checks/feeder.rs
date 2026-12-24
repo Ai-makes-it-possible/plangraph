@@ -31,20 +31,25 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     } else {
         serde_json::from_value(ctx.prior.clone()).map_err(|_| "invalid feeder cursor")?
     };
-    let known = ctx.known_names()?;
-    let stored = std::mem::take(&mut cursor.idle_places);
-    cursor.idle_places = super::alpha::current_idle_rows(stored, &known);
     let id = ctx.check.id.as_str();
     if id == "hold.unowned" {
-        return result(holds(ctx)?, cursor, true);
+        return result(holds(ctx)?, cursor, true, None);
     }
     if id == "feeder.silent" && !enabled(ctx)? {
-        return result(vec![], Cursor::default(), true);
+        return result(vec![], Cursor::default(), true, None);
     }
     let path = ctx.home.join(".local/state/plangraph/feeder/events.jsonl");
     let rows = read_events(ctx, &path, &mut cursor)?;
     if id == "feeder.silent" {
         return silence(ctx, cursor);
+    }
+    let registry = (id == "feeder.error")
+        .then(|| ctx.known_names())
+        .transpose();
+    let known = registry.as_ref().ok().and_then(Option::as_ref);
+    if let Some(known) = known {
+        let stored = std::mem::take(&mut cursor.idle_places);
+        cursor.idle_places = super::alpha::current_idle_rows(stored, known);
     }
     let mut signals = BTreeMap::new();
     let mut complete = !rows.is_empty();
@@ -68,16 +73,21 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
                 *current = signal;
             }
         }
-        if id == "feeder.error" {
-            observe_idle_places(&mut cursor, row, &known);
+        if let Some(known) = known {
+            observe_idle_places(&mut cursor, row, known);
         }
     }
-    if id == "feeder.error" {
+    if known.is_some() {
         signals.extend(cursor.idle_places.values().filter_map(|row| {
             super::alpha::idle_alarm(row, ctx.now).map(|signal| (signal.subject.clone(), signal))
         }));
     }
-    result(signals.into_values().collect(), cursor, complete)
+    result(
+        signals.into_values().collect(),
+        cursor,
+        complete,
+        registry.err(),
+    )
 }
 
 /// Determine whether the feeder is expected to emit periodic events.
@@ -113,7 +123,7 @@ fn silence(ctx: &Context<'_>, mut cursor: Cursor) -> Result<Observation, String>
         signal.evidence = json!({"last_event": last_event, "observed_seconds": elapsed});
         signal
     });
-    result(signal.into_iter().collect(), cursor, true)
+    result(signal.into_iter().collect(), cursor, true, None)
 }
 
 /// Accumulate consecutive feeder samples with free slots and remaining eligible work.
@@ -154,13 +164,19 @@ pub(super) fn observe_idle_places(cursor: &mut Cursor, row: &Value, known: &Know
     );
 }
 
-fn result(signals: Vec<Signal>, cursor: Cursor, complete: bool) -> Result<Observation, String> {
+/// Publish the observed signals and retain the reason for incomplete coverage.
+fn result(
+    signals: Vec<Signal>,
+    cursor: Cursor,
+    complete: bool,
+    blind: Option<String>,
+) -> Result<Observation, String> {
     let data = serde_json::to_value(cursor).map_err(|e| e.to_string())?;
     Ok(Observation {
         signals,
         data,
-        complete,
-        blind: None,
+        complete: complete && blind.is_none(),
+        blind,
     })
 }
 

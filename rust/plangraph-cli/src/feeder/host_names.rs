@@ -53,8 +53,7 @@ pub fn known_names(path: &Path) -> Result<KnownNames, String> {
 }
 
 /// The one identity behind a name. A name the registry knows, or whose first DNS label it
-/// knows, is the registry's id. Only a name it does not know is read as a former name, and any
-/// other name stays as it is.
+/// knows, is the registry's id. Resolve a former name's target through the same registry.
 pub fn host_id(name: &str, known: &KnownNames) -> String {
     let name = name.trim_end_matches('.').to_ascii_lowercase();
     let label = name.split('.').next().unwrap_or_default();
@@ -74,7 +73,10 @@ pub fn host_id(name: &str, known: &KnownNames) -> String {
     match listed(&name).or_else(|| listed(label)) {
         Some(id) if listed(&id).is_some() => id,
         Some(id) => former(&id),
-        None => former(&name),
+        None => {
+            let target = former(&name);
+            listed(&target).unwrap_or(target)
+        }
     }
 }
 
@@ -128,3 +130,16 @@ pub fn same_host(a: &str, b: &str, p: &Policy) -> bool {
 
 #[cfg(test)]
 mod tests;
+
+/// A former name whose current spelling is a registry alias resolves to the registry ID.
+#[cfg(test)]
+#[test]
+fn former_name_follows_the_registry_alias_of_its_target() {
+    let (former, alias) = FORMER_HOST_NAMES[1];
+    let known = KnownNames::from([
+        (alias.into(), "fixture".into()),
+        ("fixture".into(), "fixture".into()),
+    ]);
+    assert_eq!(host_id(former, &known), "fixture");
+    assert_eq!(host_id(alias, &known), "fixture");
+}

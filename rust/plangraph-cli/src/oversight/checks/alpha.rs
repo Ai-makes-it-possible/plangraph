@@ -158,40 +158,39 @@ fn head_alarm(row: &Value, now: i64) -> Option<Signal> {
     Some(signal)
 }
 
-/// Stored idle rows under the computers' current names, taken oldest sample first. Of the rows of
-/// one computer the newest stays, and keeps the start of an older span that it continues: one
-/// whose last sample is close enough to where the newer span starts.
+/// Keep each computer's newest idle row and the start of the continuous span it reports.
 pub(super) fn current_idle_rows(
     stored: impl IntoIterator<Item = (String, Value)>,
     known: &KnownNames,
 ) -> BTreeMap<String, Value> {
     let at = |row: &Value| row["at"].as_i64().unwrap_or(i64::MIN);
-    let mut oldest_first: Vec<_> = stored.into_iter().collect();
-    oldest_first.sort_by_key(|(_, row)| at(row));
-    let mut rows = BTreeMap::<String, Value>::new();
-    for (name, mut row) in oldest_first {
+    let mut grouped = BTreeMap::<_, Vec<Value>>::new();
+    for (name, row) in stored {
         let host = crate::feeder::host_id(&name, known);
-        if let Some(older) = rows.get(&host) {
-            let fresh = if row["loaded_host"].is_string() {
-                600
-            } else {
-                300
-            };
-            if let (Some(since), Some(before)) = (row["since"].as_i64(), older["since"].as_i64()) {
-                if since.saturating_sub(at(older)) <= fresh {
-                    row["since"] = json!(since.min(before));
-                }
-            }
-        }
-        rows.insert(host, row);
+        grouped.entry(host).or_default().push(row);
     }
-    for (host, row) in &mut rows {
+    let mut rows = BTreeMap::new();
+    for (host, mut group) in grouped {
+        group.sort_by_key(at);
+        let mut row = group.pop().expect("idle group has at least one row");
+        let gap = if row["loaded_host"].is_string() {
+            600
+        } else {
+            300
+        };
+        let spans = std::iter::once(&row)
+            .chain(group.iter().rev())
+            .map_while(|row| Some((row["since"].as_i64()?, at(row))));
+        if let Some(since) = crate::feeder::notices::continuous_start(spans, gap) {
+            row["since"] = json!(since);
+        }
         if row["host"].is_string() {
             row["host"] = json!(host);
         }
         if let Some(loaded) = row["loaded_host"].as_str() {
             row["loaded_host"] = json!(crate::feeder::host_id(loaded, known));
         }
+        rows.insert(host, row);
     }
     rows
 }
@@ -227,3 +226,26 @@ pub(super) fn idle_alarm(row: &Value, now: i64) -> Option<Signal> {
 #[cfg(test)]
 #[path = "alpha_tests.rs"]
 mod tests;
+
+/// An overlapping alias span connects idle samples in time for the alarm.
+#[cfg(test)]
+#[test]
+fn an_idle_range_bridges_two_previously_disjoint_ranges() {
+    let names = ["fixture-a", "fixture-b", "fixture-c"];
+    let known = names
+        .into_iter()
+        .map(|name| (name.into(), "fixture".into()))
+        .collect();
+    let rows = names
+        .into_iter()
+        .zip([(0, 100), (800, 900), (350, 1000)])
+        .map(|(name, (since, at))| {
+            (
+                name.into(),
+                json!({"since":since,"at":at,"ready":true,"free":1,"host":name}),
+            )
+        });
+    let rows = current_idle_rows(rows, &known);
+    assert_eq!(rows["fixture"]["since"], 0);
+    assert!(idle_alarm(&rows["fixture"], 1000).is_some());
+}
