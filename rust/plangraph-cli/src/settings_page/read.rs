@@ -22,10 +22,12 @@ pub fn leaves(source: &Source, text: &str, commented: bool) -> Option<Vec<Leaf>>
     }
 }
 
+/// The line, from 1, of a byte position.
 fn line_at(text: &str, at: usize) -> usize {
     text[..at].matches('\n').count() + 1
 }
 
+/// The keys of a TOML file.
 fn toml_leaves(text: &str) -> Option<Vec<Leaf>> {
     let document = toml_edit::ImDocument::parse(text).ok()?;
     let mut found = Vec::new();
@@ -33,6 +35,7 @@ fn toml_leaves(text: &str) -> Option<Vec<Leaf>> {
     Some(found)
 }
 
+/// The keys below one table.
 fn table(entries: &dyn TableLike, path: &mut Vec<String>, text: &str, found: &mut Vec<Leaf>) {
     for (name, item) in entries.iter() {
         path.push(name.to_owned());
@@ -52,6 +55,7 @@ fn table(entries: &dyn TableLike, path: &mut Vec<String>, text: &str, found: &mu
     }
 }
 
+/// The key or keys of one value.
 fn one(value: &Value, path: &mut Vec<String>, text: &str, found: &mut Vec<Leaf>) {
     let line = value.span().map(|span| line_at(text, span.start));
     let shown = match value {
@@ -84,6 +88,7 @@ fn label(row: &dyn TableLike, index: usize) -> String {
         .map_or_else(|| index.to_string(), str::to_owned)
 }
 
+/// A plain value without its quotes.
 fn plain(value: &Value) -> String {
     match value {
         Value::String(text) => text.value().clone(),
@@ -94,6 +99,7 @@ fn plain(value: &Value) -> String {
     }
 }
 
+/// The keys of a JSON file, or of its one section.
 fn json_leaves(text: &str, section: Option<&str>) -> Option<Vec<Leaf>> {
     let document: serde_json::Value = serde_json::from_str(text).ok()?;
     let (root, start) = match section {
@@ -105,6 +111,7 @@ fn json_leaves(text: &str, section: Option<&str>) -> Option<Vec<Leaf>> {
     Some(found)
 }
 
+/// The keys below one JSON value; `at` is where it starts in the text.
 fn json(
     value: &serde_json::Value,
     path: &mut Vec<String>,
@@ -153,6 +160,7 @@ fn json(
     });
 }
 
+/// The `NAME=value` lines of an environment file.
 fn env_leaves(text: &str, commented: bool) -> Vec<Leaf> {
     let mut found = Vec::new();
     for (index, line) in text.lines().enumerate() {

@@ -30,6 +30,7 @@ export interface SettingsFile {
   unreadable: number
 }
 
+/** One row, or null where it has no id or name. */
 function setting(row: Raw): Setting | null {
   const [id, name] = [str(row.id), str(row.name)]
   if (!id || !name) return null
@@ -51,6 +52,7 @@ function setting(row: Raw): Setting | null {
   }
 }
 
+/** The whole file; one without a list is broken. */
 export function readSettings(value: unknown): SettingsFile {
   const file = need(value, "settings")
   const rows = file.settings as unknown[]

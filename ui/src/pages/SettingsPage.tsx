@@ -18,6 +18,7 @@ function useSettings() {
   return file
 }
 
+/** The page `#/settings`; it changes nothing. */
 export function SettingsPage() {
   const file = useSettings()
   const now = useNow(60_000, file)
@@ -80,6 +81,7 @@ export function SettingsPage() {
   )
 }
 
+/** One setting with its value, state, scope and source. */
 function Row({ setting, now }: { setting: Setting; now: number }) {
   const { name, value, file, line, hosts, projects, inForce } = setting
   return (

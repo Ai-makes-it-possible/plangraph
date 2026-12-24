@@ -18,8 +18,10 @@ function matches(setting: Setting, words: string[]) {
   return words.every((word) => text.includes(word))
 }
 
+/** Where a subject stands in the order of the page. */
 const place = (subject: string) => (ORDER.includes(subject) ? ORDER.indexOf(subject) : ORDER.length)
 
+/** The settings that match, by subject, what differs first. */
 export function groupSettings(settings: Setting[], query: string, onlyDiffers: boolean): SettingGroup[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean)
   const groups = new Map<string, Setting[]>()

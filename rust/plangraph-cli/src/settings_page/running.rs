@@ -31,10 +31,12 @@ pub struct Services<'a> {
     units: RefCell<BTreeMap<String, Unit>>,
 }
 
+/// A time as the page reads it, to the whole second.
 pub fn stamp(time: DateTime<Utc>) -> String {
     time.to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
+/// A report of a service that never answered.
 fn silent(reason: &str) -> Report {
     Err((reason.into(), None))
 }
@@ -65,6 +67,7 @@ fn last_tick(home: &Path) -> Option<Value> {
 }
 
 impl<'a> Services<'a> {
+    /// Read the reports once for one document.
     pub fn new(
         env: &'a BTreeMap<String, String>,
         agents: Option<&[u8]>,
@@ -170,6 +173,7 @@ impl<'a> Services<'a> {
         }
     }
 
+    /// Ask the service manager about one unit.
     fn show(&self, unit: &str) -> Unit {
         let mut command = Command::new("systemctl");
         command.args(["--user", "show", unit]);
@@ -196,6 +200,7 @@ impl<'a> Services<'a> {
         })
     }
 
+    /// The output of a command that succeeded in time.
     fn run(&self, mut command: Command) -> Option<String> {
         command.env_clear().envs(self.env).stdin(Stdio::null());
         let output = pg_worker_core::host_command::capture_task(&mut command, ANSWER_LIMIT).ok()?;

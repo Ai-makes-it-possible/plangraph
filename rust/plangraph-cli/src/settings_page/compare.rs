@@ -32,6 +32,7 @@ fn seconds(text: &str) -> Option<f64> {
     (end > 0 && text[end..].trim().is_empty()).then_some(total)
 }
 
+/// Spans of time are compared by their length, other values as written.
 fn same(file: &str, running: &str) -> bool {
     match (seconds(file), seconds(running)) {
         (Some(file), Some(running)) => (file - running).abs() < 1e-9,

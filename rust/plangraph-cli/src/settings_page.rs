@@ -54,6 +54,7 @@ struct Row {
 }
 
 impl Row {
+    /// Take what the service said.
     fn report(&mut self, report: Report) {
         match report {
             Ok((value, at)) => {

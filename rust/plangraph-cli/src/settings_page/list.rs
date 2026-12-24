@@ -128,6 +128,7 @@ pub struct List {
     pub excluded: Vec<Excluded>,
 }
 
+/// Ten minutes, where the list names no age.
 fn stale_after() -> i64 {
     600
 }

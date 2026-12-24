@@ -4,6 +4,7 @@ use std::{fs, path::Path};
 
 const USAGE: &str = "plangraph settings-export --tree DIR --out FILE [--agents FILE]";
 
+/// Run the command; 2 where nothing was written.
 pub fn run(args: &[String]) -> i32 {
     match export(args) {
         Ok(()) => 0,
@@ -14,6 +15,7 @@ pub fn run(args: &[String]) -> i32 {
     }
 }
 
+/// Parse the arguments and write the document.
 fn export(args: &[String]) -> Result<(), String> {
     let (tree, out, agents) = match args {
         [t, tree, o, out] if t == "--tree" && o == "--out" => (tree, out, None),

@@ -7,6 +7,7 @@ pub(super) fn of(file: &str, key: &[String]) -> Option<String> {
         .flatten()
 }
 
+/// The default of one key of the feeder policy.
 fn feeder(key: &str) -> Option<String> {
     let policy = crate::feeder::Policy::default();
     let number = |value: &dyn std::fmt::Display| value.to_string();
