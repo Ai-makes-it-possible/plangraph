@@ -82,6 +82,7 @@ repository. The hook accepts a 1,000-line source file and refuses a 1,001-line
 source file at that cap, even when the pushing checkout exempts the larger file.
 The pre-push fixtures supply the Cargo-built `pg-policy` binary to the hook
 so its changelog check can run without a nested Cargo build.
+The full pre-push hook tests of `plangraph-cli` name a stand-in for that check, so the hook compiles nothing within its 60 seconds.
 
 The `rust/pg-hook/**` rule maps the hook crate to this doc. The shared workspace
 manifest and lock file remain unmapped under the docs map's shared-file policy.
