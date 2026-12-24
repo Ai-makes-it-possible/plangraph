@@ -116,3 +116,35 @@ fn a_held_tick_is_named_beside_the_live_setting() {
     assert!(running.starts_with("true, dry run, held: "), "{found}");
     assert_eq!(found["in_force"], "no", "{found}");
 }
+
+/// The cap may stand in the policy under a name the computer had before.
+#[test]
+fn a_cap_keyed_by_a_former_computer_name_is_the_one_the_feeder_reports() {
+    let registry = r#"{"version":1,"self":"fixture-writer","hosts":[{"id":"fixture-writer","aliases":["fixture-former"]}]}"#;
+    let by_policy = "[host_aliases]\nfixture-former = \"fixture-writer\"\n";
+    for (hosts, aliases) in [(Some(registry), ""), (None, by_policy)] {
+        let feeder = Feeder::new(HOST);
+        fs::create_dir_all(feeder.at(".config/plangraph")).unwrap();
+        if let Some(hosts) = hosts {
+            feeder.write(".config/plangraph/hosts.json", hosts);
+        }
+        let policy = fs::read_to_string(feeder.at("policy.toml")).unwrap();
+        let former = policy.replace("fixture-writer = 1", "fixture-former = 1");
+        feeder.write("policy.toml", format!("{former}{aliases}"));
+        let tick = feeder
+            .feed_command()
+            .arg("--dry-run")
+            .args(FIXED_FACTS)
+            .arg("--record-shadow")
+            .output()
+            .unwrap();
+        assert!(tick.status.success(), "{tick:?}");
+        let document = export(&feeder);
+        let found = row(
+            &document,
+            "deploy/feeder/policy.toml#max_writers.fixture-former",
+        );
+        assert_eq!(found["running"], "1", "{found}");
+        assert_eq!(found["in_force"], "yes", "{found}");
+    }
+}

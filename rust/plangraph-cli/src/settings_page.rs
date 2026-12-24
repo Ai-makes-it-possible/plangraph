@@ -165,6 +165,9 @@ pub fn document(inputs: &Inputs) -> Option<Value> {
         }
     };
     let computer = Computer::read(inputs.env);
+    let home = inputs.env.get("HOME").map_or("", String::as_str);
+    let policy = inputs.tree.join("deploy/feeder/policy.toml");
+    let names = crate::feeder::names_policy(&policy, Path::new(home));
     let services = Services::new(
         inputs.env,
         computer.shown().to_owned(),
@@ -172,6 +175,7 @@ pub fn document(inputs: &Inputs) -> Option<Value> {
         inputs.now,
         list.feeder_stale_seconds,
         list.agents_stale_seconds,
+        names,
     );
     let previous = previous_rows(inputs.previous);
     let mut rows = Vec::new();

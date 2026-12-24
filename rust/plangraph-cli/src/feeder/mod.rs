@@ -30,6 +30,7 @@ mod scope;
 mod selection;
 pub(crate) mod shadow;
 mod sources;
+pub(crate) use sources::names_policy;
 mod specs;
 mod start_disk;
 mod windows_ram;

@@ -1,4 +1,5 @@
 //! What the running services report. A file's value is never taken for a running one.
+use crate::feeder::{same_host, Policy};
 use chrono::{DateTime, SecondsFormat, Utc};
 use serde_json::Value;
 use std::{
@@ -34,6 +35,8 @@ pub struct Services<'a> {
     agents: Option<Value>,
     agents_stale: i64,
     units: RefCell<BTreeMap<String, Unit>>,
+    /// The former names and aliases under which a computer is the same one.
+    names: Policy,
 }
 
 /// A time as the page reads it, to the whole second.
@@ -108,6 +111,7 @@ impl<'a> Services<'a> {
         now: DateTime<Utc>,
         feeder_stale: i64,
         agents_stale: i64,
+        names: Policy,
     ) -> Self {
         let home = env.get("HOME").filter(|home| !home.is_empty());
         Self {
@@ -119,6 +123,7 @@ impl<'a> Services<'a> {
             agents: agents.and_then(|bytes| serde_json::from_slice(bytes).ok()),
             agents_stale,
             units: RefCell::default(),
+            names,
         }
     }
 
@@ -167,7 +172,7 @@ impl<'a> Services<'a> {
             return silent("the feeder has recorded no tick with its limits");
         };
         let reported = row["host"].as_str().unwrap_or_default();
-        if host.is_some_and(|host| !host.eq_ignore_ascii_case(reported)) {
+        if host.is_some_and(|host| !same_host(host, reported, &self.names)) {
             return silent("the feeder of another computer does not report here");
         }
         let at = row["at"]
@@ -211,7 +216,7 @@ impl<'a> Services<'a> {
         let Some((_, host)) = self
             .computers()
             .into_iter()
-            .find(|(host, _)| host.eq_ignore_ascii_case(name))
+            .find(|(host, _)| same_host(host, name, &self.names))
         else {
             return silent("the spawner's agent list does not name this computer");
         };
