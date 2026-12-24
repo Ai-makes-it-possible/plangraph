@@ -3,7 +3,7 @@ use crate::review_part_scope::ScopePlan;
 use crate::review_split::{seat_verdict, SeatVerdict};
 use pg_worker_core::review_split::ReviewLimits;
 use serde_json::{json, Value};
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 
 /// Reserve configured capacity without waiting. Pinned family slots default to one seat.
 pub(super) fn seat_policy(route: &Value, pinned_families: bool) -> Value {
@@ -74,7 +74,13 @@ pub(super) fn needs_attempt(
     count < limit && active_since.is_none_or(|since| now.saturating_sub(since) >= HEDGE_SECONDS)
 }
 
-/// Move to the next admitted leg when the prior seat yielded no review.
+/// Whether another leg of the route may take a part, and the legs that must not.
+pub(super) struct Fallthrough<'a> {
+    pub(super) allowed: bool,
+    pub(super) refused: &'a BTreeSet<String>,
+}
+
+/// Move to the next admitted leg when the prior seat yielded no review or its leg is refused.
 pub(super) fn next_leg<'a>(
     state: &Path,
     route: &'a Value,
@@ -82,7 +88,7 @@ pub(super) fn next_leg<'a>(
     latest: Option<&Value>,
     scopes: &ScopePlan,
     index: usize,
-    allow_fallthrough: bool,
+    fallthrough: Fallthrough<'_>,
 ) -> Option<&'a Value> {
     let legs = route["legs"].as_array().map_or(&[][..], Vec::as_slice);
     let previous = latest
@@ -97,17 +103,22 @@ pub(super) fn next_leg<'a>(
     let no_review = latest.is_some_and(|record| {
         crate::runs::terminal(record) && seat_verdict(state, record).is_none()
     });
-    if !no_review {
+    let gone = |leg: &Value| {
+        let refused = fallthrough.refused;
+        leg["id"].as_str().is_some_and(|id| refused.contains(id))
+    };
+    if !no_review && !gone(current) {
         return Some(current);
     }
-    if !allow_fallthrough {
+    if !fallthrough.allowed {
         return None;
     }
     let part = &scopes.plan.manifest.parts[index];
     let previous = legs.iter().position(|leg| leg["id"] == current["id"])?;
     pg_worker_core::review_run::fallback_legs(&legs[previous + 1..]).find(|leg| {
         let limits = ReviewLimits::from_policy(&scopes.policy, leg);
-        (scopes.inline || !crate::prompt::is_inline_only(leg))
+        !gone(leg)
+            && (scopes.inline || !crate::prompt::is_inline_only(leg))
             && scopes.plan.patches[index].len() <= limits.max_patch_bytes
             && part.changed_lines <= limits.max_changed_lines
             && part.file_count <= limits.max_files
@@ -162,7 +173,10 @@ mod tests {
                 Some(&latest),
                 &scopes,
                 0,
-                true
+                Fallthrough {
+                    allowed: true,
+                    refused: &Default::default(),
+                },
             ),
             Some(&next)
         );
@@ -173,7 +187,10 @@ mod tests {
             Some(&latest),
             &scopes,
             0,
-            false
+            Fallthrough {
+                allowed: false,
+                refused: &Default::default(),
+            },
         )
         .is_none());
         latest["stdout_tail"] = json!("VERDICT: PASS\n");
@@ -185,7 +202,10 @@ mod tests {
                 Some(&latest),
                 &scopes,
                 0,
-                true
+                Fallthrough {
+                    allowed: true,
+                    refused: &Default::default(),
+                },
             ),
             Some(&first)
         );

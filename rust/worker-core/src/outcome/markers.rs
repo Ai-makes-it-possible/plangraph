@@ -114,6 +114,52 @@ fn structured(line: &str) -> Option<Marker> {
     }
 }
 
+/// A provider answer that no later request of the same run can change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Permanent {
+    /// The provider no longer serves the model: HTTP 410, a deprecation or an unknown model.
+    ModelGone,
+    /// The provider rejects the credential: HTTP 401.
+    Unauthorized,
+}
+
+fn permanent_status(status: Option<i64>, message: &str) -> Option<Permanent> {
+    static GONE: OnceLock<Regex> = OnceLock::new();
+    let gone = GONE.get_or_init(|| {
+        Regex::new(r"(?i)\bmodel\b.*\b(?:deprecated|not found)\b|ModelDeprecated|unknown model")
+            .expect("permanent pattern compiles")
+    });
+    match status {
+        Some(410) => Some(Permanent::ModelGone),
+        Some(401) => Some(Permanent::Unauthorized),
+        _ => gone.is_match(message).then_some(Permanent::ModelGone),
+    }
+}
+
+/// The provider's permanent refusal and its message. Only error frames and error-shaped lines
+/// count, so a reviewed text that quotes such a message is not evidence.
+pub fn permanent(stdout: &str, stderr: &str) -> Option<(Permanent, String)> {
+    stdout.lines().chain(stderr.lines()).find_map(|line| {
+        let line = line.trim();
+        if line.starts_with('{') {
+            let frame: Value = serde_json::from_str(line).ok()?;
+            let error = (frame["type"] == "error").then(|| &frame["error"])?;
+            let message = error["message"].as_str().unwrap_or_default();
+            return permanent_status(error["status"].as_i64(), message)
+                .map(|kind| (kind, message.chars().take(300).collect()));
+        }
+        if !patterns().error.is_match(line) {
+            return None;
+        }
+        let status = ["410", "401"].into_iter().find(|code| {
+            line.to_ascii_uppercase()
+                .starts_with(&format!("HTTP {code}:"))
+        });
+        permanent_status(status.and_then(|code| code.parse().ok()), line)
+            .map(|kind| (kind, line.chars().take(300).collect()))
+    })
+}
+
 fn text_marker(line: &str, stderr: bool) -> Option<Marker> {
     let p = patterns();
     let shaped = p.error.is_match(line);

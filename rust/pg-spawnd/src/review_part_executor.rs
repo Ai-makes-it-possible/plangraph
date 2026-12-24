@@ -4,7 +4,7 @@ use crate::{
     launch::PreparedLaunch,
     placement::{parameter, Args},
     review_part_scope::{PartDispatch, ScopePlan},
-    review_split::{admit_group, aggregate_group_seats, save_seat_group, SeatVerdict},
+    review_split::{admit_group, save_seat_group, SeatVerdict},
     runs::Runs,
     seat_admission::{is_queue_refusal, Fixed, TOKEN_FIELD},
 };
@@ -33,6 +33,10 @@ use state_file::Saved;
 #[path = "review_part_launch.rs"]
 mod launch;
 use launch::start;
+#[path = "review_part_envelope.rs"]
+mod envelope;
+#[path = "review_part_stop.rs"]
+pub(crate) mod stop;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Attempt {
@@ -42,6 +46,12 @@ struct Attempt {
     failure: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     parameter_refused: bool,
+    /// The seat finished and its answer was read.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    settled: bool,
+    /// The leg's model is gone. Such an attempt does not use the part's attempt budget.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    gone: bool,
 }
 
 /// Consecutive launch failures after one more launch: a start resets the count (`None`), a parameter
@@ -119,13 +129,13 @@ pub(crate) fn run<L: Into<PreparedLaunch>>(
                 .is_some_and(|index| !scopes.covered.contains(&index))
         })
         .collect();
-    let reused_at = |index| {
-        reused
-            .iter()
-            .find(|proof| proof["index"] == json!(index + 1usize))
-            .map(|proof| &proof["record"])
-    };
     let mut saved = Saved::load(&path, total)?;
+    let writer = args
+        .get("card")
+        .and_then(|card| card["native_writer_run"].as_str());
+    let mut refused = stop::Refused::load(state, writer.unwrap_or(&group));
+    let mut ended = None;
+    let mut no_leg_left = false;
     let deadline = Instant::now() + crate::runs::wait_duration(args.get("wait_seconds"));
     let policy = attempt::seat_policy(route, args["card"]["review_parts"] == true);
     let mut inherited = args.contains_key(TOKEN_FIELD);
@@ -136,13 +146,25 @@ pub(crate) fn run<L: Into<PreparedLaunch>>(
     let mut unavailable = BTreeSet::new();
     let mut spare_refusals = BTreeMap::new();
     loop {
+        if !dry {
+            if stop::settle(state, &mut saved.attempts, &mut saved.streak, &mut refused) {
+                saved.save(&path)?;
+            }
+            ended = stop::writer_ended(state, writer)
+                .map(str::to_owned)
+                .or_else(|| stop::stopped(&saved.streak).map(stop::Answer::describe));
+            if ended.is_some() {
+                break;
+            }
+        }
         full_legs.clear();
+        no_leg_left = false;
         let mut complete = true;
         for index in 0..total {
             if scopes.covered.contains(&index) {
                 continue;
             }
-            if let Some(record) = reused_at(index) {
+            if let Some(record) = envelope::reused_at(&reused, index) {
                 if dry {
                     records.push(record.clone());
                 }
@@ -172,6 +194,8 @@ pub(crate) fn run<L: Into<PreparedLaunch>>(
                 complete &= active.is_none();
                 continue;
             }
+            let refused_legs = refused.legs();
+            let spent = attempts.iter().filter(|attempt| !attempt.gone).count();
             let next_leg = attempt::next_leg(
                 state,
                 route,
@@ -179,21 +203,24 @@ pub(crate) fn run<L: Into<PreparedLaunch>>(
                 latest.as_ref(),
                 scopes,
                 index,
-                args.get("no_fallthrough") != Some(&json!(true)),
+                attempt::Fallthrough {
+                    allowed: args.get("no_fallthrough") != Some(&json!(true)),
+                    refused: &refused_legs,
+                },
             )
             .filter(|leg| {
                 leg["id"]
                     .as_str()
                     .is_none_or(|id| !unavailable.contains(id))
             });
-            let exhausted =
-                attempts.len() >= scopes.limits.max_attempts_per_part || next_leg.is_none();
+            let exhausted = spent >= scopes.limits.max_attempts_per_part || next_leg.is_none();
             complete &= exhausted && active.is_none();
             let Some(next_leg) = next_leg else {
+                no_leg_left |= !refused_legs.is_empty() && active.is_none();
                 continue;
             };
             if !needs_attempt(
-                attempts.len(),
+                spent,
                 scopes.limits.max_attempts_per_part,
                 active,
                 unix_seconds(),
@@ -246,12 +273,22 @@ pub(crate) fn run<L: Into<PreparedLaunch>>(
                 }
                 Err(error) => return Err(error),
             };
+            // The slot may be free because a seat just ended with an answer that changes this.
+            if !dry && stop::settle(state, &mut saved.attempts, &mut saved.streak, &mut refused) {
+                saved.save(&path)?;
+                if refused.legs().contains(leg_id) || stop::stopped(&saved.streak).is_some() {
+                    complete = false;
+                    continue;
+                }
+            }
             let (id, job) = (new_run_id(), new_job_id());
             saved.attempts[index].push(Attempt {
                 id: id.clone(),
                 dispatched: unix_seconds(),
                 failure: None,
                 parameter_refused: false,
+                settled: false,
+                gone: false,
             });
             if !dry {
                 saved.save(&path)?;
@@ -311,82 +348,22 @@ pub(crate) fn run<L: Into<PreparedLaunch>>(
             break;
         }
     }
-    let mut usable = records.len();
-    let mut started = 0;
-    if !dry {
-        usable = 0;
-        records = saved
-            .attempts
-            .iter()
-            .enumerate()
-            .filter_map(|(index, attempts)| {
-                let targeted = !scopes.covered.contains(&index);
-                if let Some(record) = reused_at(index) {
-                    usable += 1;
-                    started += 1;
-                    return Some(record.clone());
-                }
-                let (verdict, active, latest) = inspect(state, attempts);
-                let record = match verdict {
-                    Some((SeatVerdict::Pass, _)) if active.is_some() => {
-                        latest.filter(|record| !crate::runs::terminal(record))
-                    }
-                    Some((_, record)) => {
-                        usable += usize::from(targeted);
-                        Some(record)
-                    }
-                    None => latest,
-                };
-                started += usize::from(targeted && record.is_some());
-                record
-            })
-            .collect();
+    if !dry && stop::settle(state, &mut saved.attempts, &mut saved.streak, &mut refused) {
+        saved.save(&path)?;
     }
-    let mut envelope = aggregate_group_seats(state, &group, &records, dry);
-    envelope["manifest"] = json!(manifest);
-    envelope["manifest_digest"] = json!(manifest_digest);
-    envelope["part_attempts"] = json!(saved.attempts);
-    if !spare_refusals.is_empty() {
-        envelope["spare_refusals"] = Value::Array(spare_refusals.into_values().collect());
+    let no_answer_left = refused.answers().last().filter(|_| no_leg_left);
+    let envelope = envelope::Group {
+        state,
+        id: &group,
+        scopes,
+        manifest_digest: &manifest_digest,
+        saved: &saved,
+        reused,
+        dry,
+        waiting_for_slots: !full_legs.is_empty(),
+        ended: ended.or_else(|| no_answer_left.map(stop::Answer::describe)),
     }
-    envelope["reused"] = Value::Array(
-        reused
-            .into_iter()
-            .map(|proof| json!({"run_id":proof["run_id"],"index":proof["index"]}))
-            .collect(),
-    );
-    // Only a consumer that joins every independently served family may accept this head.
-    if !dry {
-        envelope["passed"] = json!(false);
-        if usable != target_count || envelope["verdict"] == "PASS" {
-            if envelope["verdict"] != "REQUEST_CHANGES" && envelope["verdict"] != "NOREVIEW" {
-                envelope["verdict"] = json!("FAIL");
-            }
-            if usable != target_count {
-                envelope["incomplete"] = json!(true);
-                envelope["unstarted_groups"] = json!(target_count - started);
-                if started < target_count {
-                    envelope["status"] = json!("failed");
-                }
-            }
-            let reason = saved
-                .attempts
-                .iter()
-                .enumerate()
-                .rev()
-                .filter(|(index, _)| !scopes.covered.contains(index))
-                .filter_map(|(_, attempts)| attempts.last())
-                .find_map(|attempt| attempt.failure.as_deref())
-                .unwrap_or(if !full_legs.is_empty() {
-                    "review_parts_waiting_for_slots"
-                } else if usable == target_count {
-                    "review_parts_need_family_join"
-                } else {
-                    "review_parts_incomplete"
-                });
-            envelope["reason"] = json!(reason);
-        }
-    }
+    .join(records, spare_refusals.into_values().collect(), &refused);
     save_seat_group(state, &envelope)?;
     Ok(envelope)
 }

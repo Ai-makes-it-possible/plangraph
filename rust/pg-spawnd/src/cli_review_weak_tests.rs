@@ -1,4 +1,4 @@
-use super::tests::{completed_agy_fixture, git_ok};
+use super::tests::{completed_agy_fixture, finished_review_fixture, git_ok};
 use super::*;
 use pg_worker_core::run::record::new_run_id;
 
@@ -15,6 +15,27 @@ fn cli_review_ignores_quoted_test_gaming_lines() {
         let (record, _, _) = completed_agy_fixture(dir.path(), &answer);
         assert_eq!(record.get("verdict"), Some(&json!("pass")));
         assert_eq!(record.get("test_gaming"), Some(&json!(gaming)), "{field}");
+    }
+}
+
+/// The native writer's driver runs the checks itself, so its seat's pass counts without a test run.
+#[test]
+fn a_native_writer_seat_without_a_test_run_keeps_its_pass_and_records_the_gap() {
+    let answer =
+        "No findings in src/lib.rs:1.\nTESTS: none: Bash denied\nVERDICT: PASS\nTEST_GAMING: no\n";
+    let leg = json!({"id":"agy-claude-sonnet-5-5-high", "harness":"agy",
+                     "model":"claude-sonnet-5-5-high", "family":"claude"});
+    for (card, verdict) in [
+        (json!({}), "no_verdict"),
+        (json!({"native_writer_run":"run-writer"}), "pass"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (record, _, _) = finished_review_fixture(dir.path(), answer, leg.clone(), &card);
+        let value = record.to_value();
+        assert_eq!(value["verdict"], verdict, "{value}");
+        if verdict == "pass" {
+            assert_eq!(value["test_gap"], "none: Bash denied");
+        }
     }
 }
 

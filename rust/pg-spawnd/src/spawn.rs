@@ -1,3 +1,4 @@
+use crate::review_part_executor::stop;
 use crate::{
     errors::ToolError,
     placement::{self, parameter, Args},
@@ -270,8 +271,10 @@ pub(crate) fn cover_with_fallback(
         total.max(pg_worker_core::review_split::REQUIRED_SEATS),
         paths,
         |open| {
-            serde_json::from_str(&placement::route(state, open)?)
-                .map_err(|_| ToolError::Internal("route adapter returned invalid output".into()))
+            let mut plan = serde_json::from_str(&placement::route(state, open)?)
+                .map_err(|_| ToolError::Internal("route adapter returned invalid output".into()))?;
+            stop::skip_refused(state, open, &mut plan);
+            Ok(plan)
         },
         |seat, plan| runs.spawn(state, seat, host, role.clone(), plan),
     )
@@ -327,7 +330,7 @@ pub(crate) fn spawn(
     admitted.remove(crate::seat_fallback::FLAG);
     admitted.remove(crate::seat_fallback::SELECTED_GROUP);
     let args = &admitted;
-    let plan: Value = serde_json::from_str(&placement::route(state, args)?)
+    let mut plan: Value = serde_json::from_str(&placement::route(state, args)?)
         .map_err(|_| ToolError::Internal("route adapter returned invalid output".into()))?;
     let leg = &plan["first_leg"];
     if !plan["legs"].is_array()
@@ -338,11 +341,22 @@ pub(crate) fn spawn(
     {
         return Err(ToolError::Internal("route adapter returned no leg".into()));
     }
+    // A paired review filters each slot below, where its two required seats are already chosen.
+    if role == "review" && args.get("seats") != Some(&json!(true)) {
+        stop::skip_refused(state, args, &mut plan);
+    }
     if role == "review" && args["card"]["review_parts"] == true {
         return crate::review_part_families::dispatch(state, args, host, runs, &plan);
     }
     if args.get("seats") == Some(&json!(true)) {
-        return crate::seat_fallback::selected_pair(state, host, args, &plan, |seat, plan| {
+        return crate::seat_fallback::selected_pair(state, host, args, &plan, |seat, mut plan| {
+            let routed = plan["first_leg"]["id"].clone();
+            stop::skip_refused(state, seat, &mut plan);
+            if plan["first_leg"]["id"] != routed {
+                let leg = plan["first_leg"].clone();
+                let group = &seat[crate::seat_fallback::SELECTED_GROUP];
+                crate::seat_fallback::bind_coverage(&mut plan, group, &leg)?;
+            }
             if seat.get("dry_run") == Some(&json!(true)) {
                 return runs.spawn(state, seat, host, role.clone(), plan);
             }

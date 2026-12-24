@@ -227,6 +227,17 @@ const AGY_PASS: &str = "No findings in src/lib.rs:1.\nVERDICT: PASS\nTEST_GAMING
 
 /// Finish a bound Agy review with the supplied answer text.
 pub(super) fn completed_agy_fixture(dir: &Path, answer: &str) -> (RunRecord, String, String) {
+    let leg = json!({"id":"agy-gemini-4-hydrogen-high", "harness":"agy", "model":"gemini-4-hydrogen-high", "family":"gemini"});
+    finished_review_fixture(dir, answer, leg, &Value::Null)
+}
+
+/// Finish a bound review on `leg` that was launched with `card`.
+pub(super) fn finished_review_fixture(
+    dir: &Path,
+    answer: &str,
+    leg: Value,
+    card: &Value,
+) -> (RunRecord, String, String) {
     git_ok(dir, &["init", "-q"]);
     git_ok(
         dir,
@@ -243,7 +254,6 @@ pub(super) fn completed_agy_fixture(dir: &Path, answer: &str) -> (RunRecord, Str
     );
     let head = git(dir, &["rev-parse", "HEAD"]).ok().unwrap();
     let id = new_run_id();
-    let leg = json!({"id":"agy-gemini-4-hydrogen-high", "harness":"agy", "model":"gemini-4-hydrogen-high", "family":"gemini"});
     let mut metadata = json!({
         "role":"review", "cwd":dir, "item_key":"demo:A", "exit_code":0,
         "attempts":[{"leg":leg,"status":"running"}]
@@ -261,12 +271,13 @@ pub(super) fn completed_agy_fixture(dir: &Path, answer: &str) -> (RunRecord, Str
         format!(
             "{}\n",
             json!({"event":"result", "result":{"status":"SUCCESS", "response":answer,
-                                               "model":"gemini-4-hydrogen-high"}})
+                                               "model":leg["model"]}})
         ),
     )
     .unwrap();
     record.set("live_log", json!(log));
-    crate::runs::finish(&mut record, Status::Completed, &leg, 1);
+    let none = Default::default();
+    crate::runs::finish_with_allowlist(&mut record, Status::Completed, &leg, 1, &none, card, None);
     (record, head, id)
 }
 

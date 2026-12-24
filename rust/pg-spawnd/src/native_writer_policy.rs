@@ -19,6 +19,17 @@ pub(crate) fn live_writer(row: &Value) -> bool {
         && row["overflow_remote"] != true
 }
 
+/// Whether a record of this computer counts against a caller's writer cap. Every writer counts,
+/// however it was started; a queued start holds no place yet.
+fn counts_against_cap(row: &Value) -> bool {
+    let text = |key: &str| row[key].as_str().unwrap_or_default();
+    pg_worker_core::run::record::holds_writer_place(text("role"), text("status"))
+        && !matches!(text("status"), "queued" | "unknown")
+        && row["writer_place_released"] != true
+        && row["origin_receipt"] != true
+        && row["overflow_remote"] != true
+}
+
 fn project_keys(row: &Value) -> Value {
     let card = &row["card"];
     let repo = card["repo"].as_str().or_else(|| row["repo"].as_str());
@@ -197,13 +208,29 @@ pub(crate) fn decision(request: &Value, action: &str) -> Result<Value, String> {
             let profile = &request["profile"];
             let project = scope(profile, &project_keys(&request["card"]));
             let places = limit(profile, project, &request["places"]);
+            // A cap the spawn request carries bounds this computer's places.
+            let cap = request["card"]["writer_cap"].as_u64();
+            let capped = cap.map_or_else(
+                || places.clone(),
+                |cap| json!(places.as_u64().map_or(cap, |places| places.min(cap))),
+            );
             match action {
-                "limit" => places,
+                "limit" => capped,
                 "record" => json!({"writer_places":places,"writer_capacity_scope":project}),
                 _ => {
-                    let rows = request["state"]
+                    let records = request["state"]
                         .as_str()
-                        .map(|state| occupancy(&json!(crate::records::list_runs(Path::new(state)))))
+                        .map(|state| crate::records::list_runs(Path::new(state)));
+                    // The native admission holds its lock here, so no writer registers between
+                    // this count and the saved record.
+                    if let (Some(cap), Some(records)) = (cap, &records) {
+                        let all = records.iter().filter(|row| counts_against_cap(row)).count();
+                        if all as u64 >= cap {
+                            return Ok(json!([all, capped]));
+                        }
+                    }
+                    let rows = records
+                        .map(|records| occupancy(&json!(records)))
                         .or_else(|| request.get("runs").map(occupancy));
                     let observed = rows.as_ref().unwrap_or(&request["occupancy"]);
                     let count = observed
@@ -335,6 +362,59 @@ mod tests {
                 request[key] = values.clone();
                 assert_eq!(decision(&request, "capacity").unwrap(), expectation);
             }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_hand_writer_registered_after_the_feeders_count_fills_the_cap_at_admission() {
+        let state = tempfile::tempdir().unwrap();
+        let ask = |action: &str, cap: Option<u64>| {
+            let mut card = json!({"repo":"/fixture/ordinary"});
+            if let Some(cap) = cap {
+                card["writer_cap"] = json!(cap);
+            }
+            let request = json!({"profile":{}, "card":card, "places":4, "state":state.path()});
+            decision(&request, action).unwrap()
+        };
+        // The feeder counted no writer and asks for one of one.
+        assert_eq!(ask("capacity", Some(1)), json!([0, 4]));
+        let start = |role: &str| {
+            let record = json!({"run_kind":"external-harness", "role":role, "host":"fixture"});
+            pg_spawnd::external_run::Registered::start(state.path().to_owned(), record).unwrap()
+        };
+        let _review = start("review");
+        let _hand = start("implement");
+
+        // The native admission refuses on `active >= places`.
+        assert_eq!(ask("capacity", Some(1)), json!([1, 1]));
+        // Placement asks this first; the same bound makes it queue the start and not retry it.
+        assert_eq!(ask("limit", Some(1)), json!(1));
+        assert_eq!(ask("capacity", Some(2)), json!([0, 4]));
+        assert_eq!(ask("capacity", None), json!([0, 4]));
+    }
+
+    #[test]
+    fn a_queued_or_parked_start_holds_no_place_under_a_cap() {
+        let row = |fields: Value| {
+            let mut row = json!({"role":"implement", "status":"running"});
+            row.as_object_mut()
+                .unwrap()
+                .extend(fields.as_object().unwrap().clone());
+            counts_against_cap(&row)
+        };
+        assert!(row(json!({})));
+        assert!(row(json!({"role":"orchestrate"})));
+        assert!(row(json!({"status":"waiting"})));
+        for free in [
+            json!({"status":"queued"}),
+            json!({"status":"completed"}),
+            json!({"writer_place_released":true}),
+            json!({"overflow_remote":true}),
+            json!({"origin_receipt":true}),
+            json!({"role":"research"}),
+        ] {
+            assert!(!row(free.clone()), "{free}");
         }
     }
 }

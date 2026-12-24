@@ -3,6 +3,15 @@ pub(crate) fn tests_line(text: &str) -> Option<&str> {
     test_report(text).map(|(_, body)| body)
 }
 
+/// The report that says no test ran, or `None` when the answer reports a test run.
+pub(crate) fn gap(text: &str) -> Option<&str> {
+    reported(text).is_none().then(|| {
+        tests_line(text)
+            .filter(|line| !line.is_empty())
+            .unwrap_or("none: reviewer supplied no test result")
+    })
+}
+
 pub(crate) fn required(leg: &serde_json::Value) -> bool {
     use crate::cli_review::{eligible, SONNET_HIGH_MODEL};
     matches!(

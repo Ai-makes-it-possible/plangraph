@@ -89,6 +89,8 @@ fn save_attempt(state: &Path, record: &Value) -> Attempt {
         dispatched: record["ended"].as_u64().unwrap(),
         failure: None,
         parameter_refused: false,
+        settled: false,
+        gone: false,
     }
 }
 

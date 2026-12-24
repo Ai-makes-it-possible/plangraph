@@ -894,6 +894,9 @@ impl Driver for Host {
         record["cwd"] = json!(self.cwd);
         record["review_dir"] = json!(self.reviews);
         self.bind_writer_artifact_paths(&mut record);
+        if let Some(wait) = self.lease_wait() {
+            record["cargo_lease_wait"] = wait;
+        }
         if let Some(lease) = self.cargo_slot.get() {
             record["cargo_slot"] = json!({"index": lease.slot_index, "target": lease.path});
         }
@@ -946,6 +949,8 @@ mod context;
 #[cfg(test)]
 #[path = "native_writer_drops.rs"]
 mod drops;
+#[path = "native_writer_lease_wait.rs"]
+mod lease_wait;
 #[path = "native_writer_review.rs"]
 mod review;
 #[path = "native_writer_review_group.rs"]

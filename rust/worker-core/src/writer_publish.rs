@@ -165,9 +165,17 @@ pub fn policy_lease(checkout: &Path, command: &mut Command) -> Result<Lease, Str
         command
             .env("CARGO_TARGET_DIR", &build.primary)
             .env("CARGO_BUILD_BUILD_DIR", &build.primary);
-        return cargo_cache::build_writer_lease(&build, &build.primary)
-            .map(|lease| Some(Box::new(lease) as Box<dyn std::any::Any>))
-            .map_err(|error| error.to_string());
+        return crate::cargo_lease_wait::wait_for_lease(
+            &build.primary,
+            crate::cargo_lease_wait::LEASE_WAIT,
+            || cargo_cache::build_writer_lease(&build, &build.primary),
+            |holder| {
+                eprintln!("the gate policy build waits for a Cargo lease: {holder}");
+                Ok(())
+            },
+        )
+        .map(|lease| Some(Box::new(lease) as Box<dyn std::any::Any>))
+        .map_err(|error| error.to_string());
     }
     let _ = (checkout, command);
     Ok(None)

@@ -82,3 +82,66 @@ fn integration_reports_cross_part_and_unchanged_callers_without_an_index() {
         "{evidence}"
     );
 }
+
+/// A group holds files of base..head only, however many untouched files read a changed name.
+#[test]
+fn integration_groups_hold_only_files_of_the_change() {
+    let repo = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let output = crate::git_test_support::command(repo.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "-q"]);
+    let put = |file: &str, text: &str| std::fs::write(repo.path().join(file), text).unwrap();
+    put("api.rs", "pub fn count() -> u8 { 1 }\n");
+    put("caller.rs", "fn caller() { let _ = count(); }\n");
+    for index in 0..INTEGRATION_EDGE_LIMIT + 20 {
+        put(
+            &format!("reader_{index}.rs"),
+            "fn reader() { let _ = count(); }\n",
+        );
+    }
+    git(&["add", "."]);
+    git(&["commit", "-qm", "original readers"]);
+    let base = git(&["rev-parse", "HEAD"]);
+    put("api.rs", "pub fn count() -> u16 { 1 }\n");
+    put("caller.rs", "fn caller() { let value = count(); }\n");
+    git(&["commit", "-qam", "change the signature"]);
+    let head = git(&["rev-parse", "HEAD"]);
+    let files = super::super::measure_review_patches(repo.path(), &base, &head, None).unwrap();
+    let limits = super::super::ReviewLimits {
+        max_changed_lines: 400,
+        max_files: 1,
+        max_patch_bytes: super::super::DEFAULT_DIFF_CAP,
+        max_attempts_per_part: 3,
+    };
+    let mut plan = super::super::plan_review_parts(
+        &base,
+        &head,
+        &files,
+        limits,
+        &Value::Null,
+        "",
+        false,
+        false,
+    )
+    .unwrap();
+    add_integration_parts(&mut plan, repo.path(), &files, "Keep callers", None);
+    let integration = &plan.manifest.parts[2..];
+    assert_eq!(
+        integration.len(),
+        1,
+        "one changed contract file is one group"
+    );
+    assert_eq!(integration[0].paths, ["api.rs", "caller.rs"]);
+    let evidence = std::str::from_utf8(&plan.patches[2]).unwrap();
+    assert!(evidence.contains("reader_0.rs:1"), "{evidence}");
+    assert!(evidence.contains("further references"), "{evidence}");
+    assert!(evidence.matches(" -> ").count() <= INTEGRATION_EDGE_LIMIT);
+    // Attribution still knows every unchanged reader.
+    assert!(plan.integration[&2].len() > INTEGRATION_EDGE_LIMIT);
+}

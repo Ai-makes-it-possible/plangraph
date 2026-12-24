@@ -247,3 +247,34 @@ fn no_status_event_ignores_note_and_reads_daily_limit_messages() {
         }
     }
 }
+
+/// Only a provider error frame or an error line makes a refusal permanent.
+#[test]
+fn permanent_refusals_come_from_provider_errors_not_from_reviewed_text() {
+    let gone = r#"{"type":"error","error":{"message":"Model a-free has been deprecated. Use a instead.","status":410}}"#;
+    assert_eq!(
+        permanent(gone, ""),
+        Some((
+            Permanent::ModelGone,
+            "Model a-free has been deprecated. Use a instead.".into()
+        ))
+    );
+    for (line, kind) in [
+        (
+            r#"{"type":"error","error":{"status":401}}"#,
+            Permanent::Unauthorized,
+        ),
+        ("HTTP 410: gone", Permanent::ModelGone),
+        ("Error: unknown model a", Permanent::ModelGone),
+    ] {
+        assert_eq!(permanent("", line).unwrap().0, kind, "{line}");
+    }
+    for line in [
+        "the patch treats an unknown model as HTTP 410",
+        r#"{"type":"text","part":{"text":"Model a has been deprecated"}}"#,
+        FREE,
+        "Error: the model request timed out",
+    ] {
+        assert_eq!(permanent(line, line), None, "{line}");
+    }
+}

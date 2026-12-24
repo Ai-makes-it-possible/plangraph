@@ -81,7 +81,13 @@ and ledger row record the effort used. The worker leases a private Cargo target
 for the run. Before every writer turn it ensures that directory exists on the
 host, then uses it as both the Cargo target and build directory in the sandbox.
 Owned fast checks reuse the target. Pool cleanup and disk hygiene protect the
-target of an unfinished run even between leases. The worker releases the writer
+target of an unfinished run even between leases. A lease that another
+process holds (a reclaim of the run's target, the shared primary before the gate
+policy build) is waited for, at most 30 minutes, which covers one real build. The
+record shows it as `cargo_lease_wait` with `status` `waiting`, `holder` (`cache
+lease held (holder pid N)`), `since` and later `ended`; a stop request ends the
+wait, and after the bound the refusal `cargo lease unavailable` names the live
+holder. The launch itself takes no lease. The worker releases the writer
 lease before host push preflight and acquires a target lease for the Git push.
 At terminal exit the worker can remove the target under its lease. A live Cargo
 lock defers removal to the idle-target sweep. Removal also requires process evidence that no
@@ -163,7 +169,12 @@ skipped Keeper seat delivery. The last `VERDICT:` line must be
 canonical. ACCEPT requires repository access and evidence in a `FILES READ:`
 line. The review record sets `tested` from the reviewer's standalone `TESTS:`
 report. A successful run exposes `review_test_status` as `reported` or `untested`
-in its terminal record. An absent report or `TESTS: none:` is untested.
+in its terminal record. An absent report or `TESTS: none:` is untested. A seat
+that cannot run commands still votes: the driver runs the affected checks on the
+accepted head before the push, the ACCEPT counts and `review.test_gap` keeps the
+seat's reason. A statement that it had no shell does not discard the verdict; a
+missing changed path on `FILES READ:`, or a statement that it had no repository
+access or tools, still does.
 When the host sandbox starts, the Sonnet seat runs scoped Bash commands in a
 read-only checkout with writable build and test scratch space. If the sandbox
 is unavailable, the seat receives the diff and uses Read, Grep and Glob. The
