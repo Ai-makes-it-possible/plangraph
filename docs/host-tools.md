@@ -841,6 +841,9 @@ The generated environment carries the ordered build and worktree mount lists,
 the drive policies, and the configured writer cap. An eligible build drive
 also supplies the default Cargo target. Host sync preserves other assignments
 and verifies the environment of any active service it restarts.
+An assignment in an environment file that a shipped unit reads, including
+`hand-writer-reaper.env` for `pg-disk-hygiene.service` and
+`pg-spawnd-serve.service`, overrides the profile default.
 
 Worktree drive admission reads `PLANGRAPH_WORKTREE_MOUNTS`,
 `PLANGRAPH_WORKTREE_DRIVE_POLICY`, `PLANGRAPH_WORKTREE_MOUNT_SELECTION` and

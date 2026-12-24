@@ -18,6 +18,9 @@ mod claude_hooks;
 #[path = "host_sync_release/fleet.rs"]
 pub(crate) mod fleet;
 #[cfg(target_os = "linux")]
+#[path = "host_sync_release/live_services.rs"]
+mod live_services;
+#[cfg(target_os = "linux")]
 #[path = "host_sync_release/process_reader.rs"]
 mod process_reader;
 #[path = "host_sync_release/projections.rs"]
