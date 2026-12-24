@@ -3,7 +3,7 @@ use pg_page_check::GRAPH_LIBRARIES;
 use std::{cell::RefCell, os::unix::fs::symlink};
 
 #[path = "../../../test_support/jail.rs"]
-mod host;
+pub(in crate::live_page) mod host;
 #[path = "web_stub_tests.rs"]
 pub(in crate::live_page) mod stubs;
 use host::jail_starts;

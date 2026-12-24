@@ -41,6 +41,8 @@ mod toolchain;
 #[cfg(target_os = "linux")]
 #[path = "ci_workflow_rules/tree_reuse.rs"]
 mod tree_reuse;
+#[path = "ci_workflow_rules/ui_checks.rs"]
+mod ui_checks;
 const SETUP: &str = "./.github/actions/setup-rust";
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")

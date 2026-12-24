@@ -231,10 +231,13 @@ fn left_to_the_queue(wf: &Value, outputs: &BTreeMap<String, String>) -> Vec<Stri
         "rust-worker",
         "rust-spike",
         "browser",
+        "ui",
         "full",
     ];
-    let merge = suites.map(|name| (name.to_owned(), "true".to_owned()));
-    let merge = BTreeMap::from(merge);
+    let mut merge = BTreeMap::from(suites.map(|name| (name.to_owned(), "true".to_owned())));
+    // The interface follows the change itself, in a merge group too.
+    let ui = outputs.get("ui").cloned().unwrap_or_default();
+    merge.insert("ui".to_owned(), ui);
     // GitHub gives a job the results of its own needs only; here each of them succeeded.
     let starts = |job: &Value, condition: &str, outputs: &BTreeMap<String, String>| {
         let one = job["needs"].as_str().into_iter();
@@ -275,10 +278,11 @@ fn a_condition_over_an_existing_job_outside_its_needs_is_refused() {
 #[test]
 fn the_run_summary_names_each_job_left_to_the_merge_queue() {
     let wf = workflow();
-    let changes: [&[&str]; 3] = [
+    let changes: [&[&str]; 4] = [
         &["docs/guide.md"],
         &["src/plangraph/web/page.css"],
         &["rust/worker/src/lib.rs"],
+        &["ui/src/main.tsx"],
     ];
     for changed in changes {
         let selection = pull_request(changed);

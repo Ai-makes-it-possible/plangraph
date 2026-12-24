@@ -26,6 +26,8 @@ mod selection;
 mod input_tests;
 #[cfg(test)]
 mod policy_tests;
+#[cfg(test)]
+mod ui_tests;
 
 pub(super) use pg_worker_core::ci_docs_only::is_full_sha;
 
@@ -42,7 +44,7 @@ pub fn run(args: &[String]) -> i32 {
 /// Evaluate the same suite flags for local fast-check planning.
 pub(crate) fn local_selection(paths: &[String], full: bool, affected: bool) -> String {
     let mut selected = if full {
-        [true; 7]
+        [true; 8]
     } else {
         selection::select(paths)
     };

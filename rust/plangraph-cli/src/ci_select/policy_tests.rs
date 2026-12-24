@@ -117,9 +117,19 @@ fn ci_select_selection_golden() {
             // These paths gained Rust coverage after the Python snapshot.
             expected[2] = true;
         }
+        // The interface's column stands before "full": set for a full row, its workflow and the
+        // files its tests read.
+        let ui = matches!(
+            path.as_str(),
+            ".github/workflows/tests.yml"
+                | "src/plangraph/web/agents_schema.json"
+                | "tools/new_code_allowlist.txt"
+        );
+        let mut row = expected.to_vec();
+        row.insert(6, expected[6] || ui);
         assert_eq!(
-            selection::select(std::slice::from_ref(&path)),
-            expected,
+            selection::select(std::slice::from_ref(&path))[..],
+            row[..],
             "{path}"
         );
     }
@@ -129,53 +139,53 @@ fn ci_select_selection_golden() {
 #[test]
 fn ci_select_mixed_paths() {
     for (files, expected) in [
-        (vec![], [true; 7]),
-        (vec!["docs/change.md"], [false; 7]),
-        (vec!["rust/pg-worker/README.md"], [false; 7]),
+        (vec![], [true; 8]),
+        (vec!["docs/change.md"], [false; 8]),
+        (vec!["rust/pg-worker/README.md"], [false; 8]),
         (
             vec!["skills/fix/SKILL.md"],
-            [true, false, false, false, false, false, false],
+            [true, false, false, false, false, false, false, false],
         ),
         (
             vec!["skills/fix/evals/evals.json", "docs/change.md"],
-            [true, false, false, false, false, false, false],
+            [true, false, false, false, false, false, false, false],
         ),
         (
             vec!["skills/fix/evals/evals.json", "src/module.py"],
-            [true; 7],
+            [true; 8],
         ),
         (
             vec![".github/workflows/tests.yml"],
-            [true, false, true, false, false, false, false],
+            [true, false, true, false, false, false, true, false],
         ),
         (
             vec![".github/workflows/tests.yml", "docs/change.md"],
-            [true; 7],
+            [true; 8],
         ),
         (
             vec!["./docs\\schemas\\config.json"],
-            [false, false, true, false, false, false, false],
+            [false, false, true, false, false, false, false, false],
         ),
         (
             vec!["rust/worker/src/main.rs"],
-            [true, true, false, true, false, false, false],
+            [true, true, false, true, false, false, false, false],
         ),
         (
             vec!["rust/spikes/temporal-spike/src/main.rs"],
-            [true, true, false, false, true, false, false],
+            [true, true, false, false, true, false, false, false],
         ),
         (
             vec!["rust/worker-core/src/lib.rs"],
-            [true, true, true, true, false, false, false],
+            [true, true, true, true, false, false, false, false],
         ),
-        (vec!["unknown", "docs/change.md"], [true; 7]),
+        (vec!["unknown", "docs/change.md"], [true; 8]),
     ] {
         let files = files.into_iter().map(str::to_owned).collect::<Vec<_>>();
         assert_eq!(selection::select(&files), expected, "{files:?}");
     }
     assert_eq!(
-        selection::budget(None, [true; 7]),
-        [true, false, true, false, false, false, false]
+        selection::budget(None, [true; 8]),
+        [true, false, true, false, false, false, false, false]
     );
 }
 

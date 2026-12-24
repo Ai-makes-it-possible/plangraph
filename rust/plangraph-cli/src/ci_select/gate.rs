@@ -10,6 +10,8 @@ use super::{args::Args, guards, selection::SUITES};
 pub(super) use pg_worker_core::ci_docs_only::ALWAYS;
 use pg_worker_core::ci_docs_only::{failure, verdict as docs_only_verdict};
 const FOLLOWERS: [(&str, &str); 1] = [("rust-test", "rust")];
+/// The one suite a full run may leave out: a merge group that does not reach the interface.
+const PATH_BOUND: &str = "ui";
 
 static DISPATCH_EVIDENCE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\A[1-9][0-9]* attempt [1-9][0-9]* workflow [0-9a-f]{40}\z").unwrap()
@@ -69,7 +71,9 @@ pub(super) fn problems(needs: &Value, require_full: bool) -> Vec<String> {
         .chain(SUITES.into_iter().map(|job| {
             (
                 job,
-                local_full || outputs[job] != "false" || (required_guards && job == "pytest"),
+                (local_full && job != PATH_BOUND)
+                    || outputs[job] != "false"
+                    || (required_guards && job == "pytest"),
             )
         }))
         .chain(FOLLOWERS.into_iter().map(|(job, leader)| {

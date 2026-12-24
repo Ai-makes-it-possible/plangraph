@@ -49,7 +49,8 @@ fn offline_gate_uses_live_local_policy_and_stays_pure() {
         assert!(missing.is_none());
         assert_eq!(decide(&facts, missing.as_ref()), pending);
     }
-    let impossible_selection = |_: &[String]| [false, false, false, false, false, false, true];
+    let impossible_selection =
+        |_: &[String]| [false, false, false, false, false, false, false, true];
     let malformed = build(paths, &gate::ALWAYS, impossible_selection, &matcher, DOORS);
     assert!(malformed.is_none());
     assert_eq!(decide(&facts, malformed.as_ref()), pending);
@@ -88,6 +89,7 @@ fn offline_gate_uses_live_local_policy_and_stays_pure() {
     let unnormalizable = Policy::release(&json!(["src/x.rs", "../invalid.rs"])).unwrap();
     assert_eq!(empty.required, unnormalizable.required);
     assert!(empty.required.contains("browser"));
+    assert!(empty.required.contains("ui"));
 
     assert_eq!(
         check_seats(&facts, |_| None, offline_seat::coverage),

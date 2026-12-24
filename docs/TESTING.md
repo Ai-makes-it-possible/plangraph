@@ -40,6 +40,9 @@ The shared-helper test stages `pg-spawnd`, `plangraph`, and `pg-policy` from the
 release target. The exposure test verifies that the Python jobs receive the staged
 `plangraph` and `pg-policy` paths. The B15 priority replay checks stable batch selection
 and compile admission against saved records.
+The job `ui` runs the tests of `ui/` through `plangraph ci ui-check`
+([interface checks](ci-gate.md#interface-checks)). It installs the Python test dependencies as the
+browser job does, for the list of Chromium's system packages.
 
 The gateway transport tests judge Windows launcher names by the CLI lookup's
 default `PATHEXT` suffixes, so they run on every platform.
