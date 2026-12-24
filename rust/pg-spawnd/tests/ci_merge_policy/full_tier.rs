@@ -9,29 +9,27 @@ fn fixround_python_artifact_uploads_can_be_retried() {
     let workflow = include_str!("../../../../.github/workflows/tests.yml");
     let documents = Yaml::load_from_str(workflow).unwrap();
     let jobs = documents[0].as_mapping_get("jobs").unwrap();
-    for (job, artifact) in [("pytest", "pytest-shard-telemetry-${{ matrix.shard }}")] {
-        let steps = jobs
-            .as_mapping_get(job)
-            .unwrap()
-            .as_mapping_get("steps")
-            .unwrap();
-        let conf = steps
-            .as_sequence()
-            .unwrap()
-            .iter()
-            .filter(|step| {
-                step.as_mapping_get("uses").and_then(Yaml::as_str)
-                    == Some("actions/upload-artifact@v4")
-            })
-            .filter_map(|step| step.as_mapping_get("with"))
-            .find(|conf| conf.as_mapping_get("name").and_then(Yaml::as_str) == Some(artifact))
-            .unwrap();
-        assert_eq!(
-            conf.as_mapping_get("overwrite").and_then(Yaml::as_bool),
-            Some(true),
-            "{artifact}"
-        );
-    }
+    let artifact = "pytest-shard-telemetry-${{ matrix.shard }}";
+    let steps = jobs
+        .as_mapping_get("pytest")
+        .unwrap()
+        .as_mapping_get("steps")
+        .unwrap();
+    let conf = steps
+        .as_sequence()
+        .unwrap()
+        .iter()
+        .filter(|step| {
+            step.as_mapping_get("uses").and_then(Yaml::as_str) == Some("actions/upload-artifact@v4")
+        })
+        .filter_map(|step| step.as_mapping_get("with"))
+        .find(|conf| conf.as_mapping_get("name").and_then(Yaml::as_str) == Some(artifact))
+        .unwrap();
+    assert_eq!(
+        conf.as_mapping_get("overwrite").and_then(Yaml::as_bool),
+        Some(true),
+        "{artifact}"
+    );
 }
 
 #[test]

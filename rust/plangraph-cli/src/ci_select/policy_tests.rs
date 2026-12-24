@@ -442,7 +442,9 @@ fn ci_select_temporal_and_browser_paths() {
     }
     assert!(!selection::select(&["src/plangraph/keeper/store.py".into()])[5]);
     let mut needs = needs(json!({"full": "true"}), &selection::SUITES);
-    needs["rust-test"] = json!({"result": "success"});
+    for job in ["rust-test", "postgres-fixtures"] {
+        needs[job] = json!({"result": "success"});
+    }
     needs["browser"]["result"] = json!("failure");
     assert_eq!(gate::problems(&needs, true), ["browser: failure"]);
 }

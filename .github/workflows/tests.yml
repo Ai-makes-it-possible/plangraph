@@ -321,7 +321,7 @@ jobs:
             for suite in general postgres; do
               files=("$source"/pytest-durations-"$suite"-"$attempt"-*-of-*/pytest-durations.json)
               count=${#files[@]}
-              if [ "$count" -lt 3 ] || [ "$count" -gt 4 ]; then continue 2; fi
+              if [ "$count" -lt 3 ] || [ "$count" -gt 6 ]; then continue 2; fi
               for ((shard=0; shard<count; shard++)); do
                 [ -s "$source/pytest-durations-$suite-$attempt-$shard-of-$count/pytest-durations.json" ] || continue 3
               done
