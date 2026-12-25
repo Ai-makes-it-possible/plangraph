@@ -179,6 +179,29 @@ fn review_part_spare_refusal_advances_without_dropping_primary_groups() {
     assert_eq!(joined_verdict(&review), "PASS");
 }
 
+/// A stop of one group ends the whole split review: no spare starts for what it left open.
+#[test]
+fn a_stopped_group_starts_no_spare() {
+    let state = tempfile::tempdir().unwrap();
+    let mut scopes = scopes();
+    let mut groups = vec![
+        json!({"seats":[], "stopped":"unauthorized: m answered: no"}),
+        json!({"seats":[seat(SUBQ, "run-subq", 1, "completed")]}),
+    ];
+    let spares = [json!({"first_leg":leg(DEEPSEEK, "deepseek", "tools")})];
+    fill_uncovered(
+        state.path(),
+        &spares,
+        &mut groups,
+        &mut scopes,
+        &Value::Null,
+        &[],
+        |_, _| panic!("a spare started after the stop"),
+    )
+    .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    assert_eq!(groups.len(), 2);
+}
+
 /// S6. Recovery retains brace-leading negative answers through dispatch and history.
 #[test]
 fn review_part_s6_archived_negative_stops_spares_and_survives_the_receipt() {

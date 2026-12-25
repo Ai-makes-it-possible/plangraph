@@ -347,3 +347,7 @@ mod executor_tests;
 #[cfg(unix)]
 #[path = "review_part_spare_refusal_tests.rs"]
 mod spare_refusal_tests;
+
+#[cfg(unix)]
+#[path = "review_part_stop_tests.rs"]
+mod stop_tests;

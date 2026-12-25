@@ -145,7 +145,16 @@ pub(super) fn tick_with_writer(
         }
         let (items, mut row) = if dry {
             let status = status_path(&batch, 0, reviews);
-            let (card, brief) = launch_text(&batch, repo, reviews, &status, policy, rules, writer);
+            let (card, brief) = launch_text(
+                &batch,
+                repo,
+                reviews,
+                &status,
+                policy,
+                rules,
+                writer,
+                &facts.host,
+            );
             let row = json!({"decision":"would_spawn","host":facts.host,"leg":writer.leg,
                 "reason":"eligible","card":card,"brief":brief});
             (batch, row)
@@ -232,7 +241,16 @@ pub(super) fn tick_with_writer(
                 let reason = with_failures(reason, &failures);
                 break json!({"decision":"refused","item_key":items[0].key,"reason":reason,"refusals":[reason],"error":error});
             }
-            let (card, brief) = launch_text(&items, repo, reviews, &status, policy, rules, writer);
+            let (card, brief) = launch_text(
+                &items,
+                repo,
+                reviews,
+                &status,
+                policy,
+                rules,
+                writer,
+                &facts.host,
+            );
             let answer = launch.start_with_ownership(&card, &brief, &claims);
             let written = answer.as_ref().map_err(|(error, _)| error.as_str());
             let unwritten = launch.record_result(&status, written);

@@ -87,7 +87,7 @@ def test_pg_runtime_cannot_ddl_but_maintenance_creates_partitions(world):
         world.conn.execute("CREATE TABLE fixture_ddl (n integer)")
     # Exercise SQL privileges too, not just the Python guard.
     raw = world.conn._raw
-    raw.execute("DO $$ BEGIN CREATE ROLE keeper_rt; EXCEPTION WHEN duplicate_object THEN NULL; END $$")
+    raw.execute("DO $$ BEGIN CREATE ROLE keeper_rt; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$")
     schema = world.conn.schema
     raw.execute(f'GRANT USAGE ON SCHEMA "{schema}" TO keeper_rt')
     raw.execute(f'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "{schema}" TO keeper_rt')
@@ -108,7 +108,7 @@ def test_pg_runtime_cannot_ddl_but_maintenance_creates_partitions(world):
 def test_pg_partition_function_is_not_executable_by_public(world):
     import psycopg
     raw = world.conn._raw
-    raw.execute("DO $$ BEGIN CREATE ROLE keeper_unrelated; EXCEPTION WHEN duplicate_object THEN NULL; END $$")
+    raw.execute("DO $$ BEGIN CREATE ROLE keeper_unrelated; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$")
     schema = world.conn.schema
     raw.execute(f'GRANT USAGE ON SCHEMA "{schema}" TO keeper_unrelated')
     function = f'"{schema}".host_samples_partitions'
@@ -127,7 +127,7 @@ def test_pg_migration_grants_the_runtime_role_the_partition_function(world, tmp_
     """With ``keeper_rt`` present at upgrade time, migration 14 itself installs its EXECUTE."""
     from keeper_util import World
     world.conn._raw.execute(
-        "DO $$ BEGIN CREATE ROLE keeper_rt; EXCEPTION WHEN duplicate_object THEN NULL; END $$")
+        "DO $$ BEGIN CREATE ROLE keeper_rt; EXCEPTION WHEN duplicate_object OR unique_violation THEN NULL; END $$")
     upgraded = World(tmp_path / "upgraded", backend="postgres", dsn=DSN)
     try:
         raw, schema = upgraded.conn._raw, upgraded.conn.schema

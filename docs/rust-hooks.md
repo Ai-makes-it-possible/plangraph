@@ -83,6 +83,10 @@ source file at that cap, even when the pushing checkout exempts the larger file.
 The pre-push fixtures supply the Cargo-built `pg-policy` binary, the full hook tests a stand-in through
 `PG_CHANGELOG_DOCS_BIN`: the changelog check has 60 seconds, too few for the nested Cargo build it would start.
 
+The `git_install` pre-push fixture holds a managed target's exclusive lease and sets
+`PLANGRAPH_CARGO_LEASE_WAIT_SECS=1`, so the hook's refusal of a held lease is seen after one
+second. A caller can only shorten the hook's 30 minute wait.
+
 The `rust/pg-hook/**` rule maps the hook crate to this doc. The shared workspace
 manifest and lock file remain unmapped under the docs map's shared-file policy.
 The commit hook checks the staged tree with CI's Rust docs-map policy. Its test publishes

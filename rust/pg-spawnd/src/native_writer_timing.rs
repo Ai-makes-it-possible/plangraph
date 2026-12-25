@@ -69,7 +69,9 @@ fn execute_one_turn(
     session: Option<&str>,
     prompt: &str,
 ) -> Result<String, (i32, String)> {
-    driver.prepare_turn(record).map_err(|e| (6, e))?;
+    driver
+        .prepare_turn(record)
+        .map_err(|e| (super::exit_of(6, &e), e))?;
     let values = record.as_object_mut().unwrap();
     let turns = values.entry("writer_turns").or_insert_with(|| json!([]));
     let turns = turns
@@ -120,6 +122,9 @@ fn execute_one_turn(
             2
         } else if e.starts_with(super::quota::PREFIX) {
             super::quota::EXIT
+        } else if e.starts_with("cargo_lease_timeout") {
+            // The writer's own wait; the same words inside a turn's output stay retryable.
+            super::LEASE_SPENT
         } else {
             6
         };

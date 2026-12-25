@@ -362,6 +362,8 @@ back to WSL memory with its usual floor.
 The configured per-host writer cap bounds live RAM and CPU-based slots. The
 capacity line reports the effective limit and the decision's `limits` object
 reports the configured cap, provider quota reading and floor, and landing backlog.
+The spawn card carries the cap as `writer_cap`, and the spawner checks it again
+under its own lock against [every writer of the computer](placement-rules.md#native-writer-places).
 
 The CLI checks native batch scope through `pg-spawnd native-writer-policy
 duplicate-batch` before placement. The read-only check refuses a batch with

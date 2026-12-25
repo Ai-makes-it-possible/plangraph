@@ -3,7 +3,7 @@ use crate::review_part_scope::ScopePlan;
 use crate::review_split::{seat_verdict, SeatVerdict};
 use pg_worker_core::review_split::ReviewLimits;
 use serde_json::{json, Value};
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 
 /// Reserve configured capacity without waiting. Pinned family slots default to one seat.
 pub(super) fn seat_policy(route: &Value, pinned_families: bool) -> Value {
@@ -31,10 +31,20 @@ pub(super) fn seat_policy(route: &Value, pinned_families: bool) -> Value {
 }
 
 /// Read the best verdict, latest attempt and active start from persisted records.
-pub(super) fn inspect(
-    state: &Path,
-    attempts: &[Attempt],
-) -> (Option<(SeatVerdict, Value)>, Option<u64>, Option<Value>) {
+pub(super) fn inspect(state: &Path, attempts: &[Attempt]) -> Inspected {
+    inspect_ended(state, attempts, |_| true)
+}
+
+/// [`inspect`] that counts an attempt as ended only after the stop scan has read it. A seat that
+/// ends between the scan and this look stays active until the next scan, so it is counted once.
+pub(super) fn inspect_read(state: &Path, attempts: &[Attempt]) -> Inspected {
+    inspect_ended(state, attempts, |attempt| attempt.settled)
+}
+
+/// The best verdict, the start of the active attempt and the latest record.
+pub(super) type Inspected = (Option<(SeatVerdict, Value)>, Option<u64>, Option<Value>);
+
+fn inspect_ended(state: &Path, attempts: &[Attempt], read: impl Fn(&Attempt) -> bool) -> Inspected {
     let mut best: Option<(SeatVerdict, Value)> = None;
     let mut active_since = None;
     let mut latest = None;
@@ -45,7 +55,7 @@ pub(super) fn inspect(
         };
         crate::result_owner::hydrate_join(state, &mut record);
         latest = Some(record.clone());
-        if !crate::runs::terminal(&record) {
+        if !crate::runs::terminal(&record) || !read(attempt) {
             active_since = Some(attempt.dispatched);
         } else if let Some(verdict) = seat_verdict(state, &record) {
             if best.as_ref().is_none_or(|(prior_verdict, prior)| {
@@ -74,7 +84,13 @@ pub(super) fn needs_attempt(
     count < limit && active_since.is_none_or(|since| now.saturating_sub(since) >= HEDGE_SECONDS)
 }
 
-/// Move to the next admitted leg when the prior seat yielded no review.
+/// Whether another leg of the route may take a part, and the legs that must not.
+pub(super) struct Fallthrough<'a> {
+    pub(super) allowed: bool,
+    pub(super) refused: &'a BTreeSet<String>,
+}
+
+/// Move to the next admitted leg when the prior seat yielded no review or its leg is refused.
 pub(super) fn next_leg<'a>(
     state: &Path,
     route: &'a Value,
@@ -82,7 +98,7 @@ pub(super) fn next_leg<'a>(
     latest: Option<&Value>,
     scopes: &ScopePlan,
     index: usize,
-    allow_fallthrough: bool,
+    fallthrough: Fallthrough<'_>,
 ) -> Option<&'a Value> {
     let legs = route["legs"].as_array().map_or(&[][..], Vec::as_slice);
     let previous = latest
@@ -97,17 +113,22 @@ pub(super) fn next_leg<'a>(
     let no_review = latest.is_some_and(|record| {
         crate::runs::terminal(record) && seat_verdict(state, record).is_none()
     });
-    if !no_review {
+    let gone = |leg: &Value| {
+        let refused = fallthrough.refused;
+        leg["id"].as_str().is_some_and(|id| refused.contains(id))
+    };
+    if !no_review && !gone(current) {
         return Some(current);
     }
-    if !allow_fallthrough {
+    if !fallthrough.allowed {
         return None;
     }
     let part = &scopes.plan.manifest.parts[index];
     let previous = legs.iter().position(|leg| leg["id"] == current["id"])?;
     pg_worker_core::review_run::fallback_legs(&legs[previous + 1..]).find(|leg| {
         let limits = ReviewLimits::from_policy(&scopes.policy, leg);
-        (scopes.inline || !crate::prompt::is_inline_only(leg))
+        !gone(leg)
+            && (scopes.inline || !crate::prompt::is_inline_only(leg))
             && scopes.plan.patches[index].len() <= limits.max_patch_bytes
             && part.changed_lines <= limits.max_changed_lines
             && part.file_count <= limits.max_files
@@ -162,7 +183,10 @@ mod tests {
                 Some(&latest),
                 &scopes,
                 0,
-                true
+                Fallthrough {
+                    allowed: true,
+                    refused: &Default::default(),
+                },
             ),
             Some(&next)
         );
@@ -173,7 +197,10 @@ mod tests {
             Some(&latest),
             &scopes,
             0,
-            false
+            Fallthrough {
+                allowed: false,
+                refused: &Default::default(),
+            },
         )
         .is_none());
         latest["stdout_tail"] = json!("VERDICT: PASS\n");
@@ -185,7 +212,10 @@ mod tests {
                 Some(&latest),
                 &scopes,
                 0,
-                true
+                Fallthrough {
+                    allowed: true,
+                    refused: &Default::default(),
+                },
             ),
             Some(&first)
         );

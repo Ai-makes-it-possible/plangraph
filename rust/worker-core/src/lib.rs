@@ -213,6 +213,7 @@ mod affected_scratch;
 pub mod cargo_bin;
 pub mod cargo_build_target;
 pub mod cargo_cache;
+pub mod cargo_lease_wait;
 pub mod cargo_pool;
 mod cargo_pool_telemetry;
 mod cargo_pool_trim;
