@@ -172,6 +172,11 @@ fn main() {
             });
         }
     }
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("uv-guard")) {
+        std::process::exit(pg_spawnd::uv_guard::run(
+            std::env::args_os().skip(2).collect(),
+        ));
+    }
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("launch-landing-journal"))
     {
         std::process::exit(landing_journal_cli::run(

@@ -145,6 +145,7 @@ impl Runs {
         crate::run_owner_client::wait(state, &run_id, false, Some(timeout))
     }
 
+    /// Supervise an admitted local launch using the final checkout and resolved environment.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn start_prepared(
         &self,
@@ -395,6 +396,9 @@ impl Runs {
                     finish,
                 );
             }
+            let home = std::env::home_dir().unwrap_or_default();
+            let uv_env = pg_spawnd::uv_guard::project_environment(&launch.cwd, &home)
+                .map_err(crate::placement::parameter)?;
             let spec = RunSpec {
                 run_id: run_id.to_owned(),
                 job_id: job_id.to_owned(),
@@ -405,6 +409,12 @@ impl Runs {
                     .env
                     .into_iter()
                     .map(|(k, v)| (k.into(), v.into()))
+                    .chain(uv_env.map(|path| {
+                        (
+                            pg_spawnd::uv_guard::PROJECT_ENV.into(),
+                            path.into_os_string(),
+                        )
+                    }))
                     .collect(),
                 stdin: launch.stdin.map(String::into_bytes),
                 base: base.as_object().unwrap().clone(),
