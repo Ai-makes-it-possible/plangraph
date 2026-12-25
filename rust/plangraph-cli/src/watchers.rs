@@ -278,6 +278,7 @@ mod tests {
             "IOSchedulingClass=idle",
             "-p",
             "IOSchedulingPriority=7",
+            "--slice=agent-runs.slice",
         ]);
         expected.extend([
             "--unit",

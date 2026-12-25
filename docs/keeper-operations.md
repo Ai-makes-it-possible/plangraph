@@ -170,6 +170,7 @@ its entries in order. With no override, the client uses its local state director
 bound to the run credential.
 
 The `plangraph` verbs that build or test (`fast-checks`, `ci`, `affected-test-run`, `test-vacuity`) lower themselves to [build priority](operations/run-priority.md); keeper verbs keep the caller's.
+On a host whose profile states a [fleet share](operations/fleet-share.md), only those four build verbs also move into a scope under `agent-tests.slice`.
 
 `pg replay` resumes the same queue with the original run credential. The keeper authenticates
 before reading request bodies. A verified revoked run credential only permits exact receipt

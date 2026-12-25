@@ -157,9 +157,10 @@ fn lower_io(class: Class) -> io::Result<()> {
     Ok(())
 }
 
-/// `systemd-run` arguments that give a service `class`, never above the caller's own priority.
+/// `systemd-run` arguments that put a service into the runs' slice in `class`, never above the
+/// caller's own priority.
 #[cfg(target_os = "linux")]
-pub fn unit_properties(class: Class) -> [String; 6] {
+pub fn unit_properties(class: Class) -> [String; 7] {
     // SAFETY: getpriority takes plain integers.
     let nice = unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) }.max(class.nice);
     let io = if class.io_idle || io_idle() {
@@ -174,5 +175,6 @@ pub fn unit_properties(class: Class) -> [String; 6] {
         format!("IOSchedulingClass={io}"),
         "-p".into(),
         format!("IOSchedulingPriority={IO_LEVEL}"),
+        format!("--slice={}", crate::run::group::RUNS_SLICE),
     ]
 }

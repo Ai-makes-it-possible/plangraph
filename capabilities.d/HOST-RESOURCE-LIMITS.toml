@@ -1,0 +1,2 @@
+["plangraph oversight run --check host.fleet_share"]
+documentation = "docs/operations/fleet-share.md#read-back"

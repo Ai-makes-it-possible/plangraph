@@ -47,6 +47,9 @@ pub enum SupervisorError {
     DuplicateRun,
     #[error(transparent)]
     Start(#[from] StartError),
+    /// The host takes no further start; the text is the reason.
+    #[error("{0}")]
+    Refused(String),
 }
 #[derive(Debug, PartialEq, Eq)]
 pub enum CancelOutcome {
@@ -210,6 +213,11 @@ impl Supervisor {
         }
         if queue_full(s.held, s.queue.len(), self.gate.max_runs, self.max_queued) {
             return Err(SupervisorError::QueueFull);
+        }
+        let runtime = &self.runtime;
+        if let Some(reason) = runtime.launcher.refusal(&runtime.cfg.confinement) {
+            self.gate.withdrawn(&id);
+            return Err(SupervisorError::Refused(reason));
         }
         s.queue.push_back(id.clone());
         match supervise::start(&self.runtime, spec) {
