@@ -51,7 +51,12 @@ fn hand_runs_start_at_agent_priority() {
     };
     let io = format!("IOSchedulingClass={io}");
     let nice = format!("Nice={expected}");
-    for property in [nice.as_str(), io.as_str(), "IOSchedulingPriority=7"] {
+    for property in [
+        nice.as_str(),
+        io.as_str(),
+        "IOSchedulingPriority=7",
+        "OOMScoreAdjust=500",
+    ] {
         assert!(unit.windows(2).any(|w| w == ["-p", property]), "{unit:?}");
     }
 }

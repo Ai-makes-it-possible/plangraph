@@ -18,6 +18,9 @@ mod artifact;
 mod compiler_cache;
 #[path = "setup_components.rs"]
 mod components;
+#[cfg(target_os = "linux")]
+#[path = "setup_fleet.rs"]
+mod fleet;
 
 pub const MANIFEST: &str = include_str!("../../../setup/manifest.toml");
 #[derive(Deserialize)]

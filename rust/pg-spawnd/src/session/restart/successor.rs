@@ -2,9 +2,12 @@
 //! handoff and card; this starts the role from them directly, proves the start and
 //! alerts once when it cannot. The watchdog stays the safety net behind it.
 
-use super::lifecycle::{
-    claim_stamp, launch_spec, lock_role, other_live, own_role, read_json, role_stopped, session_id,
-    sha256_of, start_role, stop_verified, Ctx, Host, LockError,
+use super::{
+    lifecycle::{
+        claim_stamp, launch_spec, lock_role, own_role, read_json, role_stopped, session_id,
+        sha256_of, start_role, stop_verified, Ctx, Host, LockError,
+    },
+    newer::blocking,
 };
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -67,8 +70,8 @@ pub fn run(host: &dyn Host, ctx: &Ctx, marker_path: &Path) -> Outcome {
         return Outcome::Skipped(format!("session {sid} is not in the agents roster"));
     };
     let role = own_role(&ctx.state, own);
-    // Another live session of the role (older or newer, interactive or resumed) already owns it.
-    if let Some(other) = other_live(host, &rows, &ctx.state, &role, sid) {
+    // A newer live session of the role (interactive, resumed or renamed) already owns it.
+    if let Some(other) = blocking(host, &rows, &ctx.state, &role, own) {
         return Outcome::Skipped(format!("live session {} of {role}", session_id(other)));
     }
     let handoff = match verified_handoff(&marker) {
@@ -105,7 +108,7 @@ pub fn run(host: &dyn Host, ctx: &Ctx, marker_path: &Path) -> Outcome {
     // Under the lock the roster is read again: a launcher that held it before may have started one.
     match host.roster() {
         Ok(rows) => {
-            if let Some(other) = other_live(host, &rows, &ctx.state, &role, sid) {
+            if let Some(other) = blocking(host, &rows, &ctx.state, &role, own) {
                 return Outcome::Skipped(format!("live session {} of {role}", session_id(other)));
             }
         }

@@ -25,6 +25,8 @@ pub(super) enum Action {
     Nothing,
     Skip,
     Alert,
+    /// Start the successor of a session whose handoff is ready.
+    Recycle,
 }
 
 /// One decision: what to do, the words for people and a code that picks the alert hint.
@@ -71,7 +73,7 @@ fn complete(spec: &Value) -> bool {
 
 /// The role and launch record of a row: by the role of its name, else by the session id a
 /// record names (a session renamed after launch keeps its record).
-fn spec_for(state: &Path, row: &Value) -> (String, Option<Value>) {
+pub(super) fn spec_for(state: &Path, row: &Value) -> (String, Option<Value>) {
     let role = role_of(row["name"].as_str().unwrap_or_default()).to_owned();
     let dir = state.join("launch");
     let spec = policy::load_newest(&dir.join(format!("{role}.json"))).filter(Value::is_object);
@@ -185,9 +187,8 @@ pub(super) fn decide(
         let why = format!("live children {}", children.join(","));
         return Decision::new(Skip, why, "", level);
     }
-    // A session whose handoff is ready is left to the step that recycles it.
     if ready.is_some_and(|doc| doc["handoff"].as_str().is_some_and(|s| !s.is_empty())) {
-        return Decision::new(Nothing, "", "", level);
+        return Decision::new(Action::Recycle, "ready handoff", "", level);
     }
     if router {
         let why = format!("router ctx {k}k, waiting for its handoff");

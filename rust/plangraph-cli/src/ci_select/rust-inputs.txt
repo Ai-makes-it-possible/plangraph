@@ -30,6 +30,7 @@ src/plangraph/routing_errors.py
 .plangraph/work-mode.json
 # plangraph-cli devstack_script runs the dev stack script against fake tools.
 tools/devstack.sh
+deploy/earlyoom/avoid.regex
 deploy/feeder/**
 # The Omnigraph bootstrap fixture embeds both entry points.
 deploy/bootstrap.ps1

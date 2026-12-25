@@ -12,6 +12,7 @@ fn reading(host: &str, free: u64, name: &str) -> Reading {
             name: name.to_owned(),
             rss_mb: 30,
         }],
+        killed: None,
     }
 }
 

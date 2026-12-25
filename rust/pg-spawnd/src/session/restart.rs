@@ -4,7 +4,10 @@ pub mod context_watch;
 pub mod lifecycle;
 #[cfg(test)]
 mod lifecycle_tests;
+mod newer;
 pub mod retire;
+#[cfg(target_os = "linux")]
+mod revive;
 pub mod shutdown;
 mod stalled;
 pub mod successor;

@@ -1,0 +1,118 @@
+//! The recycle step of the pass: a session whose handoff is ready gets its successor from
+//! the step `ready` calls. It is held back only by what could live where nobody can read.
+
+use super::{
+    decide::{name_of, spec_for},
+    notes::Seen,
+    Watch, WatchHost,
+};
+use crate::session::{
+    placement::name_is_local,
+    restart::{
+        lifecycle::{in_role, launch_spec, own_role, read_json, session_id, write_json},
+        newer::older,
+        successor::Outcome,
+    },
+};
+use serde_json::{json, Map, Value};
+use std::io;
+
+/// Tries for one handoff inside `WINDOW_S`; then one alert.
+const TRIES: usize = 3;
+const WINDOW_S: f64 = 3600.0;
+
+/// What the pass knows of the places it cannot judge and of other computers.
+pub(super) struct Around<'a> {
+    /// Computers that gave no session list.
+    pub unknown: Vec<&'a str>,
+    /// Live rows of other computers and records of this one that cannot be judged.
+    pub elsewhere: Vec<&'a Value>,
+}
+
+/// Recycle one ready session, or say why not. A handoff whose successor was started is not
+/// started again; one that keeps failing is tried `TRIES` times an hour and told once.
+pub(super) fn recycle(
+    host: &dyn WatchHost,
+    watch: &Watch,
+    seen: &mut Seen,
+    row: &Value,
+    around: &Around<'_>,
+    apply: bool,
+    lines: &mut Vec<String>,
+) -> io::Result<()> {
+    let (name, sid) = (name_of(row), session_id(row));
+    if let Some(why) = held(watch, row, around) {
+        lines.push(format!("{name}: not recycled ({why})"));
+        return Ok(());
+    }
+    if !apply {
+        lines.push(format!("{name}: RECYCLE (ready handoff) [dry-run]"));
+        return Ok(());
+    }
+    let marker = watch.guard.join(format!("{sid}.ready.json"));
+    let ready = read_json(&marker).unwrap_or_default();
+    let handoff = format!("{}@{}", ready["handoff"], ready["ts"]);
+    let path = watch.state.join("context-watchdog.recycles.json");
+    let mut record: Map<String, Value> = read_json(&path)
+        .and_then(|doc| doc.as_object().cloned())
+        .unwrap_or_default();
+    let prior = record.get(sid).filter(|e| e["handoff"] == handoff.as_str());
+    if prior.is_some_and(|e| e["started"].is_string()) {
+        return Ok(());
+    }
+    let now = host.unix_time();
+    let mut tries: Vec<f64> = prior
+        .and_then(|e| e["tries"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_f64)
+        .filter(|at| now - at < WINDOW_S)
+        .collect();
+    if tries.len() >= TRIES {
+        let line = format!(
+            "{name}: successor not started after {TRIES} tries in an hour -> relaunch by hand"
+        );
+        seen.once(host, &format!("{name}|{sid}#recycle"), &line);
+        return Ok(());
+    }
+    // The try is on disk before the launch: a pass that dies in it has still counted it.
+    let before = tries.clone();
+    tries.push(now);
+    record.insert(sid.into(), json!({"handoff": handoff, "tries": tries}));
+    write_json(&path, &Value::Object(record.clone()))?;
+    match host.recycle(&marker) {
+        Outcome::Started(id) => {
+            lines.push(format!("{name}: recycled, successor {id}"));
+            record[sid]["started"] = json!(id);
+        }
+        Outcome::Skipped(why) => {
+            lines.push(format!("{name}: not recycled ({why})"));
+            record[sid]["tries"] = json!(before);
+        }
+        Outcome::Failed(why) => lines.push(format!("{name}: recycle failed ({why})")),
+    }
+    write_json(&path, &Value::Object(record))
+}
+
+/// Why this role must wait: it is recorded on a computer that cannot be read, or a session of
+/// it that is not older may live elsewhere.
+fn held(watch: &Watch, row: &Value, around: &Around<'_>) -> Option<String> {
+    let (_, spec) = spec_for(&watch.state, row);
+    let place = spec.as_ref().and_then(|s| s["host"].as_str());
+    if let Some(silent) = place.and_then(|p| around.unknown.iter().find(|h| name_is_local(p, h))) {
+        return Some(format!("recorded on {silent}, which is unknown"));
+    }
+    let role = own_role(&watch.state, row);
+    let record =
+        launch_spec(&watch.state, &role).and_then(|s| s["session_id"].as_str().map(str::to_owned));
+    let record = record.as_deref();
+    around
+        .elsewhere
+        .iter()
+        .find(|other| {
+            session_id(other) != session_id(row)
+                && in_role(other, &role, record)
+                && !older(other, row, &role, record)
+        })
+        .map(|other| format!("{} of {role} may be live", name_of(other)))
+}

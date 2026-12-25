@@ -19,7 +19,7 @@ pub mod lifecycle;
 pub mod livelog;
 mod monitor;
 #[cfg(target_os = "linux")]
-mod oom;
+pub(crate) mod oom;
 #[cfg(all(test, unix))]
 mod process_tests;
 pub mod record;

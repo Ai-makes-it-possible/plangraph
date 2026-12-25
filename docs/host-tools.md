@@ -74,7 +74,7 @@ deploy manifest. The host profile projects the selected build drive's
 `plangraph/sccache` directory as `SCCACHE_DIR` into `plangraph.env`. Provision
 that directory and stop the previous unmanaged sccache instance before enabling
 the service. Set `SCCACHE_CACHE_SIZE` in that
-file to override the service's `20G` cap, then restart the service.
+file to override the service's `20G` cap, then restart the service. Its compiles are [killed first under memory pressure](../deploy/oom-policy.md#who-is-killed-first).
 The service uses the pinned static binary and requires unprivileged user
 namespaces for the daemon's executable restriction. Host writers and fast
 checks use the build account that owns the service socket.
@@ -805,7 +805,7 @@ expressed as a fraction. Equal scores are ordered by load, then pressure.
 Linux `pg-spawnd serve` includes `rss` and `rss_over_cap` in `plangraph_agent_health`.
 It writes the sample to `spawnd-rss.json` when the state directory exists. It reads VmRSS
 from the serving process and binds the sample to the boot, PID and process start time. The local
-`host.memory` oversight check reports a cap crossing from a fresh sample of that instance.
+`host.memory` oversight check reports a cap crossing from a fresh sample of that instance. It also [names each process killed for memory](../deploy/oom-policy.md#which-process-was-killed).
 
 Set `PG_SPAWND_RSS_CAP_BYTES` in the service environment to the observed steady-state
 byte count when it exceeds the 1,000,000,000-byte default. Set

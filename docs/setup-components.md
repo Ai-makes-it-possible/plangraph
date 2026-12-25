@@ -22,6 +22,11 @@ The explicit tool and CI installers can still be selected by name.
 | `linux-packages` | Registered Linux hosts, including Linux under WSL | Checks the installed package state and the required executables on `PATH`. Apply requests the missing packages in one bounded, noninteractive apt transaction with the caller's privileges and checks the result. A busy package manager or failed transaction is retryable. |
 | `land-app` | `coding-vm` | Checks for `land_app.issuer` and a nonempty, owner-only regular file selected by `land_app.key_file` or its existing default. Setup inspects the key file's metadata. The operator provides both inputs. |
 | `keeper-dump-folder` | Hosts with the `keeper` deployment role or the `PG_KEEPER_BACKUP_DIR` setting on their registry entry | Checks that the configured folder is an owner-only directory on the intended drive. Apply creates a missing final directory with mode 0700. |
+| `user-scope-oom` | `keeper`, `worker`, `wsl` | The drop-in `scope.d/10-oom-continue.conf` for all user scopes sets `OOMPolicy=continue`, so one process killed for memory does not stop its scope. |
+| `opencode-mcp-off` | `keeper`, `worker`, `wsl` | Every entry under `mcp` in `opencode.json` and `config.json` has `enabled` false. |
+| `opencode-memory` | `keeper`, `worker`, `wsl` | A lasting `MemoryHigh` and `MemoryMax` drop-in on the opencode service, 3584M each, with `OOMScoreAdjust=500`. |
+| `oom-order` | `keeper` | Reads whether earlyoom avoids the Keeper. [The root step](../deploy/oom-policy.md#the-earlyoom-root-step) is an operator input. |
+| `fleet-revive` | `keeper` | Installs `pg-fleet-revive.service` and `.timer`, the [restart pass](SESSION-LIFECYCLE.md#restart-pass-for-required-roles), and switches off the interim units `plangraph-session-revive`. |
 
 The dump path must be absolute and free of symlink traversal, with an existing
 parent on the deepest matching drive in the local `host-profile.toml`. If
@@ -29,6 +34,20 @@ that drive is missing or unmounted, apply refuses folder creation. There is
 no fallback folder on the root filesystem. Unsafe existing entries need
 operator attention. A one-time exception belongs in the Keeper work record.
 There is no local exemption file.
+
+The last four need Linux with a user systemd; apply refuses with `no-user-systemd` otherwise.
+`opencode-mcp-off` changes only the `enabled` values and keeps every other byte. The first
+edit of a file leaves an owner-only copy `<file>.plangraph-before-mcp-off`. A file that cannot
+be parsed, or a link, is refused. `opencode.jsonc` is not edited: a check reports it as
+`not-checked` when it names `mcp`.
+
+The registry entry of the host may set `PG_OPENCODE_UNIT` (default `opencode.service`),
+`PG_OPENCODE_MEMORY_HIGH` and `PG_OPENCODE_MEMORY_MAX`. A limit set with
+`systemctl set-property` takes precedence over the drop-in.
+
+`fleet-revive` switches the interim units off only after the new timer is active and one run
+of its service has succeeded. Install `pg-spawnd` and its ops directory first
+([controller startup](SESSION-LIFECYCLE.md#controller-startup-and-shutdown)).
 
 The deployment manifest declares named components with an explicit platform
 and registry-ID or deployment-role selectors. Each entry has one typed kind.
