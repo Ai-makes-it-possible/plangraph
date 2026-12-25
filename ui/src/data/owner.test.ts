@@ -67,6 +67,8 @@ describe("reading the state", () => {
     expect(way({ seq: 7, state: "saved" })).toEqual({ state: "saved", to: null, at: null })
     // Of another save, in an unknown word, or not said: nothing.
     expect([way({ seq: 6, state: "saved" }), way({ seq: 7, state: "lost" }), way(undefined)]).toEqual([undefined, undefined, undefined])
+    // Delivered to nobody it names.
+    expect(way({ seq: 7, state: "delivered", at: "2030-01-02T10:06:00Z" })).toBeUndefined()
   })
 
   test("what the service cannot read is listed by key, and whether an item changed may be left out", () => {

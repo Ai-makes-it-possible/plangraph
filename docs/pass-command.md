@@ -24,11 +24,13 @@ user only.
 | `ROLE.events` | One line per event, `HH:MM` in UTC first. |
 | `ROLE.seen` | How many of these lines the role has read. |
 | `ROLE.urgent` | Lines that end a wait at once. |
+| `ROLE.urgent.taken` | Urgent lines that a wait is printing. |
 | `ROLE.lock` | Held by the one wait of the role. |
 | `ROLE.NAME.PID.log` | The output of a command that `run` started. |
 
 A line is added in one write under a lock, so two writers never lose a line or join two. A line that a cut-off
-write left open is ended before the next one, and only ended lines are read.
+write left open is ended before the next one, and only ended lines are read. A file of the folder that is a
+link or no regular file is refused.
 
 ## run
 
@@ -42,7 +44,8 @@ One wait per role; a second one is refused. It ends at the next full step of the
 `MINUTES`); a rest shorter than half a step adds one step. With `ROLE.urgent` there it ends within 5 seconds.
 It prints `URGENT: text` for each urgent line and removes the file, then `pass HH:MM UTC, N events` and every
 line since the seen mark, and then stores the new count in `ROLE.seen`. An events file with fewer lines than
-the mark says is read from its beginning.
+the mark says is read from its beginning. What a stopped wait had taken and not printed to the end, the next
+wait prints first, at once; a newer urgent file stays for the one after it.
 
 ## note
 

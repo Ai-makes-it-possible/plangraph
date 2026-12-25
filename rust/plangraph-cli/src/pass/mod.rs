@@ -45,8 +45,12 @@ fn command(home: &Path, env: &BTreeMap<String, String>, args: &[String]) -> Resu
     let usage = || USAGE.to_owned();
     let (verb, mut rest) = args.split_first().ok_or_else(usage)?;
     let mut named = None;
-    if let [flag, dir, after @ ..] = rest {
+    if let [flag, values @ ..] = rest {
         if flag == "--dir" {
+            let (dir, after) = values
+                .split_first()
+                .filter(|(dir, _)| !dir.is_empty())
+                .ok_or_else(usage)?;
             named = Some(PathBuf::from(dir));
             rest = after;
         }

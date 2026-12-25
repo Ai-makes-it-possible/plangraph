@@ -33,20 +33,30 @@ impl Sent {
         format!("pass_dir = \"{}\"\n", self.folder.display())
     }
 
-    /// A delivery as a service that has just started makes it.
-    fn delivery(&self) -> Delivery {
+    /// The settings of a service with these lines added.
+    fn config(&self, settings: &str) -> Result<Config, String> {
         let dir = self.web.dir.path();
         let file = dir.join("delivery.toml");
         let text = config_text(dir, self.web.url(), &dir.join("unused.sock"), "[\"demo\"]");
-        fs::write(&file, self.settings() + &text).unwrap();
-        Delivery::new(&Config::load(&file, dir).unwrap()).unwrap()
+        fs::write(&file, settings.to_owned() + &text).unwrap();
+        Config::load(&file, dir)
+    }
+
+    /// A delivery as a service that has just started makes it.
+    fn delivery(&self, settings: &str) -> Delivery {
+        Delivery::new(&self.config(settings).unwrap()).unwrap()
     }
 
     /// One round, `minutes` after now.
     fn tick(&self, minutes: i64) -> DateTime<Utc> {
         let now = Utc::now() + TimeDelta::minutes(minutes);
-        self.delivery().tick(now);
+        self.delivery(&self.settings()).tick(now);
         now
+    }
+
+    /// The asker of `KEY` waits for this answer.
+    fn block(&self) {
+        self.web.keeper().items.get_mut(KEY).unwrap()["unblocks"] = json!(["demo:NEXT"]);
     }
 
     fn save(&self, id: u64, key: &str, options: &[&str], replaces: i64) -> i64 {
@@ -132,6 +142,66 @@ fn a_restart_delivers_nothing_twice_and_loses_nothing() {
     sent.tick(1);
     sent.tick(9);
     assert_eq!(sent.lines("writer.events"), [line(KEY, seq)]);
+}
+
+#[test]
+fn a_stop_after_the_urgent_file_was_written_does_not_write_it_again() {
+    let sent = Sent::new();
+    sent.block();
+    let record = sent.folder.join("owner-web.sent.json");
+    let before = fs::read(&record).unwrap();
+    let urgent = sent.folder.join("writer.urgent");
+    let seq = sent.save(1, KEY, &["a"], 0);
+    sent.tick(6);
+    assert_eq!(sent.lines("writer.urgent"), [line(KEY, seq)]);
+    // A wait has taken it and not stored its mark; the service stopped before it kept the line.
+    fs::rename(&urgent, sent.folder.join("writer.urgent.taken")).unwrap();
+    fs::write(&record, &before).unwrap();
+    sent.tick(7);
+    assert!(!urgent.exists());
+    // The wait is done with it.
+    let wait = std::process::Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        .args(["pass", "wait", "--dir"])
+        .arg(&sent.folder)
+        .arg("writer")
+        .output()
+        .unwrap();
+    assert!(wait.status.success(), "{wait:?}");
+    fs::write(&record, &before).unwrap();
+    sent.tick(8);
+    assert!(!urgent.exists());
+    assert_eq!(sent.lines("writer.events"), [line(KEY, seq)]);
+}
+
+#[test]
+fn a_seen_mark_past_the_end_is_of_an_older_events_file() {
+    let sent = Sent::new();
+    sent.block();
+    fs::write(sent.folder.join("writer.seen"), "9\n").unwrap();
+    let seq = sent.save(1, KEY, &["a"], 0);
+    sent.tick(6);
+    assert_eq!(sent.lines("writer.urgent"), [line(KEY, seq)]);
+    sent.tick(42);
+    assert_eq!(sent.lines("overseer.events").len(), 1);
+}
+
+#[test]
+fn a_relative_folder_and_an_unsafe_role_are_refused_and_a_named_overseer_is_told() {
+    let sent = Sent::new();
+    for (setting, field) in [
+        ("pass_dir = \"pass\"\n", "pass_dir"),
+        ("overseer_role = \"a/b\"\n", "overseer_role"),
+    ] {
+        let refusal = sent.config(setting).err().unwrap_or_default();
+        assert!(refusal.contains(field), "{setting}: {refusal}");
+    }
+    sent.web.keeper().items.get_mut(KEY).unwrap()["owner"] = json!("elsewhere-2");
+    let seq = sent.save(1, KEY, &["a"], 0);
+    let named = sent.settings() + "overseer_role = \"lead\"\n";
+    sent.delivery(&named)
+        .tick(Utc::now() + TimeDelta::minutes(6));
+    assert_eq!(sent.lines("lead.events").len(), 1, "{seq}");
+    assert!(!sent.folder.join("overseer.events").exists());
 }
 
 #[test]

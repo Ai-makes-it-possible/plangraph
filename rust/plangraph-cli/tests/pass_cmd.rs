@@ -1,6 +1,7 @@
 //! `plangraph pass` on the files it shares with `run.sh` and `wait.sh`.
 #![cfg(unix)]
 
+use plangraph_cli::pass::folder::append_once;
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -170,4 +171,114 @@ fn the_folder_is_below_the_state_folder_unless_one_is_named() {
     let named = dir.path().join("named");
     note(&["note", "--dir", named.to_str().unwrap(), "lead", "named"]);
     assert!(named.join("lead.events").is_file());
+}
+
+#[test]
+fn an_urgent_that_a_stopped_wait_had_taken_ends_the_next_wait_and_a_newer_one_the_one_after() {
+    let dir = tempfile::tempdir().unwrap();
+    let taken = dir.path().join("lead.urgent.taken");
+    fs::write(&taken, "12:00 first\n").unwrap();
+    fs::write(dir.path().join("lead.urgent"), "12:01 second\n").unwrap();
+    let first = done(dir.path(), &["wait", "lead"]);
+    assert!(first.starts_with("URGENT: 12:00 first\npass "), "{first}");
+    assert!(!taken.exists());
+    let second = done(dir.path(), &["wait", "lead"]);
+    assert!(second.starts_with("URGENT: 12:01 second\n"), "{second}");
+
+    fs::write(&taken, "12:02 alone\n").unwrap();
+    let alone = done(dir.path(), &["wait", "lead"]);
+    assert!(alone.starts_with("URGENT: 12:02 alone\n"), "{alone}");
+}
+
+#[test]
+fn a_dir_that_is_empty_or_missing_is_refused_and_nothing_is_written() {
+    let dir = tempfile::tempdir().unwrap();
+    for args in [
+        &["note", "--dir", "", "lead", "x"][..],
+        &["note", "--dir"],
+        &["wait", "--dir"],
+    ] {
+        let out = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+            .arg("pass")
+            .args(args)
+            .env("PLANGRAPH_PASS_DIR", dir.path().join("pass"))
+            .current_dir(dir.path())
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {out:?}");
+    }
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn a_line_with_a_control_character_is_appended_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("lead.events");
+    assert_eq!(append_once(&path, "12:00", "a\tb").unwrap(), 1);
+    assert_eq!(append_once(&path, "12:05", "a\tb").unwrap(), 1);
+    assert_eq!(text(dir.path(), "lead.events"), "12:00 a b\n");
+}
+
+#[test]
+fn a_last_line_of_any_length_is_reported_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = "echo first; printf '%040000d\\n' 7";
+    done(dir.path(), &["run", "lead", "long", "sh", "-c", script]);
+    let started = Instant::now();
+    while !text(dir.path(), "lead.events").ends_with('\n') {
+        assert!(started.elapsed() < Duration::from_secs(20), "no line");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let events = text(dir.path(), "lead.events");
+    let (_, last) = events.trim_end().split_once(" | ").unwrap();
+    assert_eq!(last, format!("{:040000}", 7));
+}
+
+#[test]
+fn a_link_or_a_pipe_where_the_log_would_be_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let kept = dir.path().join("kept");
+    fs::write(&kept, "keep").unwrap();
+    // `exec` keeps the process id, so the log has the name that the shell planted.
+    for plant in ["ln -s \"$1\"", "mkfifo"] {
+        let script = format!(
+            "{plant} \"$2/lead.job.$$.log\" && exec \"$0\" pass report --dir \"$2\" lead job true"
+        );
+        let out = Command::new("sh")
+            .args(["-c", &script, env!("CARGO_BIN_EXE_plangraph")])
+            .args([&kept, &dir.path().to_path_buf()])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2), "{plant}: {out:?}");
+    }
+    assert_eq!(fs::read_to_string(&kept).unwrap(), "keep");
+}
+
+#[test]
+fn the_top_level_usage_names_the_command() {
+    let out = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        .arg("no-such-command")
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("| pass <run|wait|note> |"), "{said}");
+}
+
+#[test]
+fn a_link_or_a_pipe_in_place_of_a_role_file_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("lead.urgent"), "12:00 x\n").unwrap();
+    std::os::unix::fs::symlink(dir.path().join("other"), dir.path().join("lead.lock")).unwrap();
+    let locked = pass(dir.path(), &["wait", "lead"]);
+    assert_eq!(locked.status.code(), Some(2), "{locked:?}");
+    assert!(!dir.path().join("other").exists());
+
+    let made = Command::new("mkfifo")
+        .arg(dir.path().join("desk.events"))
+        .status()
+        .unwrap();
+    assert!(made.success());
+    fs::write(dir.path().join("desk.urgent"), "12:00 x\n").unwrap();
+    let piped = pass(dir.path(), &["wait", "desk"]);
+    assert_eq!(piped.status.code(), Some(2), "{piped:?}");
 }

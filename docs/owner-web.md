@@ -186,7 +186,8 @@ It looks every 30 seconds.
 - **Who is told.** The item's `owner`, the session that asked, without its counter (`writer-3` is `writer`),
   so a successor gets the line.
 - **Urgent.** `ROLE.urgent` gets the line too when the asker is blocked: the item's `choices.blocks` is there
-  and does not begin with `nothing`, or, without that field, its `unblocks` names an item.
+  and does not begin with `nothing`, or, without that field, its `unblocks` names an item. It gets no second
+  one for a line that the role has taken or has read.
 - **Taken.** Once the role's seen mark has passed the line. A line not taken 35 minutes after it was sent goes
   to the overseer's role too, once.
 - **Cannot be reached.** A role has a pass folder here when its `events`, `seen` or `lock` file is in it. For
@@ -202,7 +203,8 @@ tries again. Requests for more information, reminders and the order are not deli
 answers` lists the open requests, and `--take <seq>` takes an answer or a request.
 
 The page says at an answer `Saved`, `Delivered to <role> at <time>`, `Taken at <time>` or `Nobody has taken it
-yet, the overseer was told`. For an answer of which the service says nothing, the page says whether the
+yet, the overseer was told`. A take that the named session has recorded (`--take`) is said instead, until
+the asker has taken the line. For an answer of which the service says nothing, the page says whether the
 receiving principal has acknowledged the message (`Not read by <name> yet`, `Taken by <name>`); of a request it
 says that it waits until a session of the project reads it and that nobody is told by itself.
 

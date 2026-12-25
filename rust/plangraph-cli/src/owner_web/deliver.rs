@@ -170,9 +170,11 @@ impl Delivery {
         };
         let role = to.unwrap_or(&self.overseer);
         let rest = line(key, seq, why.as_deref());
-        let number = self.append(role, "events", &rest, now)?;
+        let number = self.append(role, &rest, now)?;
         if blocked(&item) {
-            self.append(role, "urgent", &rest, now)?;
+            self.folder
+                .urgent_once(role, number, &folder::clock(now), &rest)
+                .map_err(|error| format!("cannot write the urgent file of {role}: {error}"))?;
         }
         Ok(Sent {
             seq,
@@ -189,7 +191,11 @@ impl Delivery {
         let Some(role) = sent.to.as_deref().filter(|_| sent.taken.is_none()) else {
             return Ok(false);
         };
-        if self.folder.seen(role) >= sent.line {
+        let seen = self
+            .folder
+            .has_seen(role, sent.line)
+            .map_err(|error| format!("cannot read the events of {role}: {error}"))?;
+        if seen {
             sent.taken = Some(now);
         } else if !sent.told && now - sent.at >= UNTAKEN {
             let why = format!(
@@ -197,7 +203,7 @@ impl Delivery {
                 UNTAKEN.num_minutes()
             );
             let rest = line(key, sent.seq, Some(&why));
-            self.append(&self.overseer, "events", &rest, now)?;
+            self.append(&self.overseer, &rest, now)?;
             sent.told = true;
         } else {
             return Ok(false);
@@ -205,15 +211,10 @@ impl Delivery {
         Ok(true)
     }
 
-    fn append(
-        &self,
-        role: &str,
-        kind: &str,
-        rest: &str,
-        now: DateTime<Utc>,
-    ) -> Result<usize, String> {
-        folder::append_once(&self.folder.file(role, kind), &folder::clock(now), rest)
-            .map_err(|error| format!("cannot write the {kind} of {role}: {error}"))
+    /// Add the line to the role's events once; its number there.
+    fn append(&self, role: &str, rest: &str, now: DateTime<Utc>) -> Result<usize, String> {
+        folder::append_once(&self.folder.file(role, "events"), &folder::clock(now), rest)
+            .map_err(|error| format!("cannot write the events of {role}: {error}"))
     }
 
     /// Add to the owner's reply how far the answers got.

@@ -136,7 +136,10 @@ export const delivery = (value: unknown): Delivery => (value === "confirmed" ? "
 export function wayOf(value: unknown, seq: number): { way?: Way } {
   const entry = raw(value)
   const state = (["saved", "delivered", "taken", "overseer"] as const).find((name) => name === entry.state)
-  return state && num(entry.seq) === seq ? { way: { state, to: str(entry.to), at: str(entry.at) } } : {}
+  const to = str(entry.to)
+  // A line that was delivered names who got it.
+  const whole = state !== "delivered" || !!to
+  return state && whole && num(entry.seq) === seq ? { way: { state, to, at: str(entry.at) } } : {}
 }
 
 function readProfile(value: unknown): Profile | null {

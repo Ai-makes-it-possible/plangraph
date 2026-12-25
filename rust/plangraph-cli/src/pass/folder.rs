@@ -2,7 +2,7 @@
 
 use crate::atomic;
 use pg_worker_core::run::record_io::ensure_private_dir;
-use std::fs::{self, OpenOptions};
+use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -34,10 +34,32 @@ impl Folder {
 
     /// How many lines of the role's events it has seen.
     pub fn seen(&self, role: &str) -> usize {
-        fs::read_to_string(self.file(role, "seen"))
+        read(&self.file(role, "seen"))
             .ok()
-            .and_then(|text| text.trim().parse().ok())
+            .and_then(|bytes| String::from_utf8_lossy(&bytes).trim().parse().ok())
             .unwrap_or(0)
+    }
+
+    /// Whether the role has seen line `number`; a mark past the end is one of an older file.
+    pub fn has_seen(&self, role: &str, number: usize) -> io::Result<bool> {
+        let seen = self.seen(role);
+        Ok(seen >= number && seen <= lines(&self.file(role, "events"))?.len())
+    }
+
+    /// Append `AT REST` to the urgent file, unless the role has it or has seen events line
+    /// `number`.
+    pub fn urgent_once(&self, role: &str, number: usize, at: &str, rest: &str) -> io::Result<()> {
+        let path = self.file(role, "urgent");
+        let _lock = atomic::lock_for(&path, LOCK_WAIT)?;
+        let rest = one_line(rest);
+        // In this order: a wait stores its mark before it removes what it took.
+        if find(&path, &rest)?.is_some()
+            || find(&self.file(role, "urgent.taken"), &rest)?.is_some()
+            || self.has_seen(role, number)?
+        {
+            return Ok(());
+        }
+        write_line(&path, &format!("{at} {rest}"))
     }
 }
 
@@ -53,9 +75,28 @@ pub fn one_line(text: &str) -> String {
         .collect()
 }
 
+/// Open a file of a pass folder: a regular file only, never through a link, never blocking.
+pub fn open(options: &mut OpenOptions, path: &Path) -> io::Result<File> {
+    let file = options
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("target must be a regular file"));
+    }
+    Ok(file)
+}
+
+/// The bytes of a file of a pass folder.
+pub fn read(path: &Path) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    open(OpenOptions::new().read(true), path)?.read_to_end(&mut bytes)?;
+    Ok(bytes)
+}
+
 /// The whole lines of a file; what a write has not ended is not one yet.
 pub fn lines(path: &Path) -> io::Result<Vec<String>> {
-    let bytes = match fs::read(path) {
+    let bytes = match read(path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(error),
@@ -76,26 +117,26 @@ pub fn append(path: &Path, line: &str) -> io::Result<()> {
 /// Append `AT REST` unless a line says `REST` already; the number of that line, from 1.
 pub fn append_once(path: &Path, at: &str, rest: &str) -> io::Result<usize> {
     let _lock = atomic::lock_for(path, LOCK_WAIT)?;
-    let find = || -> io::Result<Option<usize>> {
-        let said = |line: &String| line.split_once(' ').is_some_and(|(_, said)| said == rest);
-        Ok(lines(path)?.iter().rposition(said).map(|place| place + 1))
-    };
-    if let Some(number) = find()? {
+    let rest = one_line(rest);
+    if let Some(number) = find(path, &rest)? {
         return Ok(number);
     }
     write_line(path, &format!("{at} {rest}"))?;
-    find()?.ok_or_else(|| io::Error::other("the appended line is gone"))
+    find(path, &rest)?.ok_or_else(|| io::Error::other("the appended line is gone"))
+}
+
+/// The number of the last line that says `rest` after its time.
+fn find(path: &Path, rest: &str) -> io::Result<Option<usize>> {
+    let said = |line: &String| line.split_once(' ').is_some_and(|(_, said)| said == rest);
+    Ok(lines(path)?.iter().rposition(said).map(|place| place + 1))
 }
 
 /// One write of one line, under the lock of the file.
 fn write_line(path: &Path, line: &str) -> io::Result<()> {
-    atomic::regular(path)?;
-    let mut file = OpenOptions::new()
-        .read(true)
-        .append(true)
-        .create(true)
-        .mode(0o600)
-        .open(path)?;
+    let mut file = open(
+        OpenOptions::new().read(true).append(true).create(true),
+        path,
+    )?;
     let mut whole = one_line(line);
     if file.seek(SeekFrom::End(0))? > 0 {
         file.seek(SeekFrom::End(-1))?;

@@ -38,3 +38,26 @@ for (const { words, ...state } of STATES) {
     expect(service.wrong).toEqual([])
   })
 }
+
+for (const state of STATES.filter((each) => each.state !== "taken")) {
+  test(`a take by the named session is said over ${state.state} in the list, on the item and in History`, async ({ app, page }) => {
+    const file = items()
+    app.files = { "plan.json": plan(file, extra), "groups.json": { schema: 1, groups: [] } }
+    const service = new Stub()
+    service.items = structuredClone(file)
+    const { seq } = service.answerElsewhere(KEY, ["green"], "", { delivery: "confirmed", taken_at: "2030-01-02T10:09:00Z" })
+    service.sent = { [KEY]: { seq, state: state.state, to: state.to, at: state.at } }
+    await service.attach(page)
+    const words = "Taken by desk, 2030-01-02 10:09 UTC"
+
+    await app.open("#/questions")
+    await expect(page.getByRole("list", { name: "Answered", exact: true })).toContainText("Taken by desk")
+
+    await app.open(`#/questions/${KEY}`)
+    await expect(page.getByTestId("question-view").getByTestId("delivery")).toHaveText(words)
+
+    await app.open("#/questions/history")
+    await expect(page.getByRole("list", { name: "History" }).getByTestId("delivery")).toHaveText(words)
+    expect(service.wrong).toEqual([])
+  })
+}

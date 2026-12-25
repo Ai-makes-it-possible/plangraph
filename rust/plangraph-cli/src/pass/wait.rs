@@ -37,29 +37,31 @@ fn hold(
 pub fn wait(folder: &Folder, role: &str, minutes: u64) -> Result<(), String> {
     let failed = |what: &str, error: std::io::Error| format!("{what}: {error}");
     folder.create().map_err(|e| failed("the pass folder", e))?;
-    let lock = File::options()
-        .create(true)
-        .write(true)
-        .truncate(false)
-        .open(folder.file(role, "lock"))
-        .map_err(|e| failed("the lock of the role", e))?;
+    let lock = folder::open(
+        File::options().create(true).write(true).truncate(false),
+        &folder.file(role, "lock"),
+    )
+    .map_err(|e| failed("the lock of the role", e))?;
     lock.try_lock()
         .map_err(|_| format!("a wait for {role} runs already"))?;
     let now = || Utc::now().timestamp().max(0) as u64;
     let urgent = folder.file(role, "urgent");
+    // What a stopped wait had taken and not yet said to the end.
+    let taken = folder.file(role, "urgent.taken");
     let end = next_end(now(), minutes * 60);
-    hold(end, || urgent.is_file(), now, std::thread::sleep);
+    let due = || urgent.is_file() || taken.is_file();
+    hold(end, due, now, std::thread::sleep);
 
     let mut out = std::io::stdout().lock();
     let said = |error: std::io::Error| failed("cannot print the pass", error);
-    let taken = folder.file(role, "urgent.taken");
-    let renamed = {
+    let held = {
         let _lock = atomic::lock_for(&urgent, Duration::from_secs(10))
             .map_err(|e| failed("the urgent file", e))?;
-        fs::rename(&urgent, &taken).is_ok()
+        // A newer urgent file stays for the next wait.
+        taken.is_file() || fs::rename(&urgent, &taken).is_ok()
     };
-    if renamed {
-        let text = fs::read(&taken).map_err(|e| failed("the urgent file", e))?;
+    if held {
+        let text = folder::read(&taken).map_err(|e| failed("the urgent file", e))?;
         for line in String::from_utf8_lossy(&text).lines() {
             writeln!(out, "URGENT: {line}").map_err(said)?;
         }
@@ -80,7 +82,7 @@ pub fn wait(folder: &Folder, role: &str, minutes: u64) -> Result<(), String> {
         format!("{}\n", events.len()).as_bytes(),
     )
     .map_err(|e| failed("the seen mark", e))?;
-    if renamed {
+    if held {
         let _ = fs::remove_file(taken);
     }
     Ok(())

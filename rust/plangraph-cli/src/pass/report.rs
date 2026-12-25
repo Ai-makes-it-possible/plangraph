@@ -2,15 +2,11 @@
 
 use super::folder::{self, Folder};
 use chrono::Utc;
-use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::fs::{File, OpenOptions};
+use std::io::{BufRead, BufReader, Write};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::Path;
 use std::process::{Command, Stdio};
-
-/// How much of the end of a log is read for its last line.
-const TAIL: u64 = 16 * 1024;
 
 /// Start the hidden `report` in a process group of its own and return at once.
 pub fn start(folder: &Folder, role: &str, name: &str, command: &[String]) -> Result<(), String> {
@@ -36,13 +32,11 @@ pub fn report(folder: &Folder, role: &str, name: &str, command: &[String]) -> Re
     let failed = |error: std::io::Error| format!("cannot report the command: {error}");
     folder.create().map_err(failed)?;
     let log = folder.file(role, &format!("{name}.{}.log", std::process::id()));
-    let mut out: File = OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&log)
-        .map_err(failed)?;
+    let mut out: File = folder::open(
+        OpenOptions::new().write(true).create(true).truncate(true),
+        &log,
+    )
+    .map_err(failed)?;
     let status = Command::new(&command[0])
         .args(&command[1..])
         .stdin(Stdio::null())
@@ -70,12 +64,13 @@ pub fn report(folder: &Folder, role: &str, name: &str, command: &[String]) -> Re
 /// The last line of a log, or nothing when it cannot be read.
 fn last_line(log: &Path) -> String {
     let read = || -> std::io::Result<Vec<u8>> {
-        let mut file = fs::File::open(log)?;
-        let length = file.metadata()?.len();
-        file.seek(SeekFrom::Start(length.saturating_sub(TAIL)))?;
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes)?;
-        Ok(bytes)
+        let mut file = BufReader::new(folder::open(OpenOptions::new().read(true), log)?);
+        let (mut line, mut last) = (Vec::new(), Vec::new());
+        while file.read_until(b'\n', &mut line)? > 0 {
+            std::mem::swap(&mut line, &mut last);
+            line.clear();
+        }
+        Ok(last)
     };
     let bytes = read().unwrap_or_default();
     let text = String::from_utf8_lossy(&bytes);

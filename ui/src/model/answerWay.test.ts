@@ -1,9 +1,10 @@
 import { describe, expect, test } from "vitest"
 import type { Answer, Way } from "@/data/owner"
-import { stamp } from "@/lib/format"
-import { timedWayLine, wayLine } from "./answerWay"
+import { stamp, timedWayLine, wayLine } from "@/lib/format"
 
 const AT = "2026-03-05T09:30:00Z"
+/** When the named session took it, which is not when the line was sent. */
+const TOOK = "2026-03-05T09:45:00Z"
 const answer = (more: Partial<Answer> = {}): Answer => ({
   ...{ options: ["a"], labels: [], text: "", login: "owner", at: AT, seq: 7 },
   ...{ to: "demo-lead", delivery: "unconfirmed", itemChanged: false },
@@ -26,8 +27,8 @@ describe("how far a saved answer got to the session that asked", () => {
   })
 
   test("a take by the named session stays said until the asker has taken the line", () => {
-    const taken = { delivery: "confirmed" as const, takenAt: AT }
-    expect(timedWayLine(answer({ ...taken, way: way("delivered", "writer", AT) }))).toBe(`Taken by demo-lead, ${stamp(AT)}`)
+    const taken = { delivery: "confirmed" as const, takenAt: TOOK }
+    expect(timedWayLine(answer({ ...taken, way: way("delivered", "writer", AT) }))).toBe(`Taken by demo-lead, ${stamp(TOOK)}`)
     expect(timedWayLine(answer({ ...taken, way: way("taken", "writer", AT) }))).toBe(`Taken at ${stamp(AT)}`)
   })
 

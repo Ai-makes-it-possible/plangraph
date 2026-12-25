@@ -1,4 +1,4 @@
-import type { Way } from "@/data/owner"
+import type { Answer, Way } from "@/data/owner"
 
 /** A span of time in the largest sensible unit. */
 export function duration(seconds: number): string {
@@ -63,10 +63,29 @@ export const UNREADABLE = "Your answer to this is saved, but this page cannot re
 export const savedUnder = (login: string, at: string, viewer: string | null) =>
   `Saved under ${viewer === login ? "your" : "the owner's"} login, ${login}, ${day(at) ? `${day(at)} UTC` : at}`
 
+/** A take by the named session says more than a line to the asker that is not taken. */
+const followed = ({ way, delivery }: Answer): Way | null => (way && (way.state === "taken" || delivery !== "confirmed") ? way : null)
+
 /** How far the line about an answer got to the session that asked. */
-export function askerLine({ state, to, at }: Way): string {
+function askerLine({ state, to, at }: Way): string {
   if (state === "saved") return "Saved"
   if (state === "overseer") return "Nobody has taken it yet, the overseer was told"
   const when = at ? stamp(at) : "a time not known"
   return state === "taken" ? `Taken at ${when}` : `Delivered to ${to} at ${when}`
+}
+
+/** One line for a row of the list; null where nothing is said of who reads it. */
+export function wayLine(answer: Answer): string | null {
+  const way = followed(answer)
+  if (way) return askerLine(way)
+  const { to, delivery } = answer
+  if (!to) return null
+  return delivery === "confirmed" ? `Taken by ${to}` : `Not read by ${to} yet`
+}
+
+/** The line of the item's own page and of History, with the time of the take where the service says it. */
+export function timedWayLine(answer: Answer): string | null {
+  const { to, delivery, takenAt } = answer
+  if (followed(answer) || !to || delivery !== "confirmed" || takenAt === undefined) return wayLine(answer)
+  return takenAt ? `Taken by ${to}, ${stamp(takenAt)}` : `Taken by ${to}, time not known`
 }
