@@ -103,3 +103,17 @@ What production showed after the first install, and what holds since:
 - When ssh ends with 255, or does not start, within 3 seconds, the host is asked once more within what is left of its time limit, if that is at least a second. The 3 seconds end when ssh ends, not when the wait for its messages does. A remote shell that itself returns 255 is asked again too: the inventory only reads, and of an environment file the second try repeats what every collection does (a POSIX host's shell sources it again, the step runner of a WSL guest parses it as assignments; without a file there is nothing). A computer that lets the connection time out (`ConnectTimeout=5`) is asked once, as before. The journal gets one line per host: the last failure, or the first one when the second try answered.
 - `agents-view --write` without `--json` prints one line: hosts read, rows and the failed sources by host. Control characters of a name are replaced, so it stays one line. With `--json` it prints the inventory.
 - Tests: `records` unit tests (the count over thousands of ended records, admission during a resume), `agents_view_measure_cli`, the `agent_view_measure` unit tests and `agent_view_places_tests` (cut-off sections, the place limit before the count), `agent_view::tests::repairs` (waiting sessions, start times, one row per session, the one line), `agents_view_resources_cli` (carried reasons), `agents_view_route_cli` (the second try), `ui/src/model/now.test.ts`.
+
+## What the page "Now" added
+
+- A measurement also lists the disks of its computer (`disks`, beside `resources`). The list is carried, kept and dated with the numbers, and a list that is missing is the failed source `disks`. Two sections now use the drive variables, which one measurement asks for once. See `docs/specs/WEB-NOW-EVERY-DISK.md`.
+- Each host also lists agent processes that have no record (`docs/specs/WEB-NOW-EVERY-AGENT-KIND.md`), and each row gives its last sign of life, its parent and its wait (`WEB-NEXT-NOW`, `WEB-NOW-TREE-AND-WAIT-REASON`).
+- A process table that was read makes its host readable also when it holds no agent, so an agent that ended leaves the list. The scan of that table has the time limit of the measurement, so one that hangs costs a remote host only its process rows.
+- An answer that was read or holds numbers but no `disks`, as a collector from before them gives, names the failed source `disks`.
+- The tests of the built command set `PLANGRAPH_AGENTS_PROC` to a folder without processes, so the agents of the machine that runs them are not rows of their made computer.
+
+### Resource history
+
+The existing controller collection adds a history frame before values from unreachable
+computers can be carried forward. The [history contract](WEB-NOW-RESOURCE-HISTORY.md)
+specifies retention and publication.

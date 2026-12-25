@@ -31,6 +31,13 @@ pub(crate) struct Shadow {
     pub leg: Option<String>,
     #[serde(default)]
     pub first_refused: Value,
+    /// The limits and the live setting the tick ran with, which the settings export reads.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub limits: Value,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub live: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dry_run: Option<bool>,
     /// The tick ended in an error instead of a decision.
     #[serde(default)]
     pub error: bool,
@@ -171,6 +178,9 @@ pub(crate) fn record(path: &Path, at: i64, decision: &Value) -> io::Result<()> {
             .unwrap_or_default(),
         leg: decision["leg"].as_str().map(str::to_owned),
         first_refused,
+        limits: decision["limits"].clone(),
+        live: decision["live"].clone(),
+        dry_run: decision["dry_run"].as_bool(),
         error: decision["error"] == true,
     });
     const SAMPLE_CAP: usize = 128;

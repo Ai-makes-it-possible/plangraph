@@ -54,7 +54,8 @@ fn scalars_aliases_age_and_runtime() {
     assert_eq!(row["age_s"], 10.0);
     assert!(row["runtime"].is_null());
     assert!(row["model"].is_null());
-    assert_eq!(row.as_object().unwrap().len(), 10);
+    assert!(row["role"].is_null());
+    assert_eq!(row.as_object().unwrap().len(), 19);
     assert_eq!(row["item"], "PROJECT:ITEM");
     assert_eq!(row["project"], "PROJECT");
     assert!(!row.to_string().contains("excluded"));
