@@ -81,7 +81,7 @@ The archives built by `rust` and `postgres-fixtures-build` run in jobs on other 
 
 - bubblewrap with unprivileged user namespaces (the archive step fails without it; it is not in the default `apt_packages`);
 - the glibc version of `ubuntu-24.04` (2.39), because binaries built on the runner run in hosted jobs;
-- Python 3.12 and 3.14 in the tool cache, because the seeded `Python` folder is read-only. The pool jobs set up 3.12; 3.14 is what the test shards set up, and the canary still asks for it.
+- Python 3.12 in the tool cache, because the seeded `Python` folder is read-only. It is the only version the pool jobs set up; a test fails when a pool job sets up a version the canary does not ask for. The test shards also use 3.14, but in the merge queue they run only at GitHub. A canary that ended green while it still asked for 3.14 stays valid.
 
 ### What a pool run leaves on the computer
 
