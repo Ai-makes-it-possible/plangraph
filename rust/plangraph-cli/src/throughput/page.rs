@@ -334,7 +334,15 @@ pub(crate) fn read(
     let path = database_path(home, env);
     if matches!(path.try_exists(), Ok(false)) {
         let mut charts = Charts::unavailable(COLLECTOR_INACTIVE);
-        charts.name_source("Collector: no source set.");
+        // A database that is named but not there is not an unset one.
+        let named = env
+            .get("PLANGRAPH_LANDING_DB")
+            .is_some_and(|path| !path.is_empty());
+        charts.name_source(if named {
+            "Landing database: unreadable."
+        } else {
+            "Collector: no source set."
+        });
         return charts;
     }
     let result = Db(path)
@@ -342,6 +350,8 @@ pub(crate) fn read(
         .and_then(|connection| {
             connection
                 .busy_timeout(Duration::from_millis(150))
+                // A file that is no database opens; only a read shows it.
+                .and_then(|()| connection.query_row("PRAGMA schema_version", [], |_| Ok(())))
                 .map_err(|error| error.to_string())?;
             Ok(connection)
         });

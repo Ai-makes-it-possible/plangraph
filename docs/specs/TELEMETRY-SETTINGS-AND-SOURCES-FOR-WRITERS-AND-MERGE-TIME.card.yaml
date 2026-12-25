@@ -60,7 +60,8 @@
         "ui/src/pages/TelemetryPage.tsx",
         "ui/tests/telemetry.spec.ts",
         "rust/plangraph-cli/src/live_page/web_telemetry_release_tests.rs",
-        "rust/plangraph-cli/src/live_page/web_data_tests.rs"
+        "rust/plangraph-cli/src/live_page/web_data_tests.rs",
+        "rust/plangraph-cli/tests/keeper_merge_refresh/read_only.rs"
       ],
       "exports": [],
       "forbid_paths": [

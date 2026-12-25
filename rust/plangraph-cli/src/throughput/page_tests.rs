@@ -167,7 +167,7 @@ fn telemetry_time_to_merge_counts_each_pull_request_once() {
     assert_eq!((point.value, point.samples), (500.0, 3));
     assert_eq!(
         page.merge_time.reason.as_deref(),
-        Some("1 landings in this span still wait for their pull request answer.")
+        Some("1 landing in this span still waits for its pull request answer.")
     );
 }
 
@@ -187,10 +187,29 @@ fn telemetry_charts_name_the_missing_source() {
             |_| Dimensions::default(),
         )
     };
+    // A database that is named but not there is not an unset one.
     assert_eq!(
         read(3 * DAY).duration.reason.as_deref(),
+        Some("Landing database: unreadable.")
+    );
+    let unset = super::read(
+        home.path(),
+        &Env::new(),
+        "demo",
+        2 * DAY..=3 * DAY,
+        std::convert::identity,
+        |_| Dimensions::default(),
+    );
+    assert_eq!(
+        unset.duration.reason.as_deref(),
         Some("Collector: no source set.")
     );
+    std::fs::write(&path, "no database").unwrap();
+    assert_eq!(
+        read(3 * DAY).duration.reason.as_deref(),
+        Some("Landing database: unreadable.")
+    );
+    std::fs::remove_file(&path).unwrap();
     let db = Connection::open(path).unwrap();
     db.execute_batch(SCHEMA).unwrap();
     let states = |rows: &[(&str, &str, Option<i64>)]| {
@@ -227,4 +246,111 @@ fn telemetry_charts_name_the_missing_source() {
         read(4 * DAY).merged.reason.as_deref(),
         Some("Collector: last record of 1970-01-04.")
     );
+}
+
+/// An hour collected without the Keeper snapshot shows no item count, not a zero.
+#[test]
+fn telemetry_shows_no_item_count_for_an_hour_without_a_snapshot() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("landing.db");
+    let env = Env::from([("PLANGRAPH_LANDING_DB".into(), path.display().to_string())]);
+    let db = Connection::open(path).unwrap();
+    db.execute_batch(SCHEMA).unwrap();
+    db.execute_batch(
+        "INSERT INTO throughput_hourly VALUES ('demo',86400,90000,2,0), ('demo',172800,176400,2,4);
+         INSERT INTO throughput_items_gap(repo,bucket) VALUES ('demo',86400);",
+    )
+    .unwrap();
+    let items = read(
+        home.path(),
+        &env,
+        "demo",
+        DAY..=3 * DAY,
+        std::convert::identity,
+        |_| Dimensions::default(),
+    )
+    .items;
+    let values = &items.series[0].values;
+    assert_eq!(values.len(), 1);
+    assert_eq!((values[0].at, values[0].value), (2 * DAY, 4.0));
+}
+
+/// A landing outside the span leaves the pull request's value inside it, and 0 is no number of one.
+#[test]
+fn telemetry_time_to_merge_looks_only_at_real_pull_requests_inside_the_span() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch("
+        CREATE TABLE landing(repo TEXT, landed_sha TEXT, parts TEXT, build_started_at TEXT, landed_at TEXT);
+        CREATE TABLE throughput_pr_time(repo TEXT, pr INTEGER, landed_sha TEXT, opened INTEGER, ready INTEGER, merged INTEGER);
+        CREATE TABLE throughput_landing_membership_gap(repo TEXT, landed_sha TEXT, observed_at INTEGER, reason TEXT);
+        INSERT INTO landing VALUES('demo','a','[5]','1970-01-01T22:00:00Z','1970-01-01T23:00:00Z'),
+          ('demo','b','[0]','1970-01-02T00:00:00Z','1970-01-02T00:10:00Z');
+        INSERT INTO throughput_pr_time VALUES
+          ('demo',5,'c',86400,86400,86700), ('demo',0,'d',86400,86400,86900);
+        INSERT INTO throughput_landing_membership_gap VALUES
+          ('demo','e',86900,'queue_association_unavailable'),
+          ('demo','f',86900,'queue_association_unavailable');
+    ").unwrap();
+    let mut page = Charts::default();
+    page.read_merge_time(&db, "demo", DAY, 2 * DAY, &Dimensions::default());
+    let point = &page.merge_time.series[0].values[0];
+    assert_eq!((point.value, point.samples), (300.0, 1));
+    assert_eq!(
+        page.merge_time.reason.as_deref(),
+        Some("2 landings in this span still wait for their pull request answer.")
+    );
+}
+
+/// A failed lookup is named beside the count of landings that wait, which stays.
+#[test]
+fn telemetry_keeps_the_waiting_count_beside_the_failed_lookup() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("landing.db");
+    let env = Env::from([("PLANGRAPH_LANDING_DB".into(), path.display().to_string())]);
+    let db = Connection::open(path).unwrap();
+    db.execute_batch(SCHEMA).unwrap();
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS throughput_landing_membership_gap(
+           repo TEXT, landed_sha TEXT, observed_at INTEGER, reason TEXT);
+         INSERT INTO throughput_landing_membership_gap VALUES
+           ('demo','a',172900,'queue_association_unavailable');",
+    )
+    .unwrap();
+    crate::throughput::sources::tests_table(
+        &db,
+        "demo",
+        3 * DAY,
+        &[("forge_lookup", "unreadable", None)],
+    );
+    let charts = read(
+        home.path(),
+        &env,
+        "demo",
+        2 * DAY..=3 * DAY,
+        std::convert::identity,
+        |_| Dimensions::default(),
+    );
+    assert_eq!(
+        charts.merge_time.reason.as_deref(),
+        Some(
+            "Pull request lookup: unreadable. \
+             1 landing in this span still waits for its pull request answer."
+        )
+    );
+    assert_eq!(
+        charts.merged.reason.as_deref(),
+        Some("Pull request lookup: unreadable.")
+    );
+}
+
+/// The page's and the weekly report's reader do not take a missing run folder for an empty one.
+#[test]
+fn telemetry_run_records_of_a_missing_folder_are_an_error() {
+    let home = tempfile::tempdir().unwrap();
+    let env = Env::from([(
+        "PLANGRAPH_THROUGHPUT_RUNS".into(),
+        home.path().join("moved").display().to_string(),
+    )]);
+    assert!(crate::throughput::runs::Inputs::load(&env).is_err());
+    assert!(crate::throughput::runs::Inputs::for_heads(&env, &Default::default()).is_err());
 }

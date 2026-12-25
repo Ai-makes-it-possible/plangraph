@@ -129,3 +129,87 @@ fn a_tick_whose_lookups_all_fail_names_the_forge() {
         json!({"state":"unreadable"})
     );
 }
+
+#[test]
+fn a_later_snapshot_stores_the_release_of_an_hour_collected_without_one() {
+    let queue = Queue::new();
+    fs::remove_file(queue.path("keeper.json")).unwrap();
+    collect(&queue, WINDOW, &[]);
+    let receipt = json!({"kind":"deploy","verified":true,"epoch":1,"at":"2026-11-21T11:40:00Z",
+        "ref":{"source":"host-sync","landings":[queue.merge],"hosts":{"one":queue.merge}}});
+    queue.snapshot(
+        json!([{"project":"fixture","key":"fixture:MERGE","epoch":1,"state":"done",
+        "done_at":"2026-11-21T11:05:00Z","evidence":[receipt]}]),
+    );
+    collect(
+        &queue,
+        ["2026-11-21T20:00:00Z", "2026-11-21T21:00:00Z"],
+        &[],
+    );
+    assert_eq!(
+        sum(&queue, "SELECT COUNT(*) FROM throughput_live_receipt"),
+        1
+    );
+}
+
+/// The exported quota file's time forms: each one dates the source.
+#[test]
+fn every_quota_time_form_dates_the_quota_source() {
+    let queue = Queue::new();
+    let state = |rows: Value| {
+        fs::write(queue.path("quota.json"), rows.to_string()).unwrap();
+        let env = [("PLANGRAPH_THROUGHPUT_QUOTA", "quota.json")];
+        collect(&queue, WINDOW, &env)["sources"]["quota"].clone()
+    };
+    for time in [
+        json!("2026-11-20T00:00:00Z"),
+        json!("2026-11-20 00:00:00"),
+        json!("1795132800"),
+        json!(1_795_132_800_u64),
+        json!(1_795_132_800_000_u64),
+    ] {
+        assert_eq!(
+            state(json!([{"created_at":time}])),
+            json!({"state":"stale","last":"2026-11-20"}),
+            "{time}"
+        );
+    }
+    // Rows without a readable time are not taken for fresh ones.
+    assert_eq!(
+        state(json!([{"created_at":"soon"}])),
+        json!({"state":"unreadable"})
+    );
+}
+
+#[test]
+fn a_missing_run_folder_and_undated_records_are_unreadable() {
+    let queue = Queue::new();
+    let state = |folder: &str| {
+        let env = [("PLANGRAPH_THROUGHPUT_RUNS", folder)];
+        collect(&queue, WINDOW, &env)["sources"]["writer_records"].clone()
+    };
+    assert_eq!(state("moved"), json!({"state":"unreadable"}));
+    fs::create_dir_all(queue.path("runs/undated")).unwrap();
+    fs::write(
+        queue.path("runs/undated/record.json"),
+        json!({"run_id":"undated","run_kind":"native-codex"}).to_string(),
+    )
+    .unwrap();
+    assert_eq!(state("runs"), json!({"state":"unreadable"}));
+}
+
+#[test]
+fn a_tick_reports_the_age_of_the_weekly_ci_measurement() {
+    let queue = Queue::new();
+    let state = || collect(&queue, WINDOW, &[])["sources"]["weekly_ci"].clone();
+    queue
+        .db()
+        .execute_batch("CREATE TABLE weekly_five_numbers(repo TEXT, week_until TEXT)")
+        .unwrap();
+    assert_eq!(state(), json!({"state":"empty"}));
+    queue
+        .db()
+        .execute_batch("INSERT INTO weekly_five_numbers VALUES('fixture/repo','2026-10-01')")
+        .unwrap();
+    assert_eq!(state(), json!({"state":"stale","last":"2026-10-01"}));
+}

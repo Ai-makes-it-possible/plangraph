@@ -323,7 +323,9 @@ fn collect(
     }
     let (snapshot, items, keeper_source) =
         closed_items::closed_items(db, repo, project, keeper, start..end, &mut hours)?;
-    let live = completions::releases(&snapshot, project, start..end);
+    // Hours that get their item count only now also get the releases observed in them.
+    let from = items.older.keys().next().map_or(start, |hour| *hour);
+    let live = completions::releases(&snapshot, project, from..end);
     let (inputs, records) = runs::Inputs::load_for_tick(env, end);
     let mut sources = Vec::from(records);
     sources.push(keeper_source);

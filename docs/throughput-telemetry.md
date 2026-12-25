@@ -75,6 +75,11 @@ record where there is one. A missing source leaves the other sources running
 and does not fail the tick. A missing main checkout or landing database still
 does.
 
+A run folder that is named and does not exist is `unreadable`, also on a new
+computer until the spawner makes it. So are writer records or quota rows of
+which none has a readable time. The page names a landing database that is set
+but missing, or that is no database, as unreadable.
+
 | Source | Out of date when |
 | --- | --- |
 | `writer_records` | the newest record is older than 24 hours |
@@ -84,7 +89,8 @@ does.
 | `weekly_ci` | the newest week ended more than 14 days ago |
 
 Hours collected without a usable keeper snapshot have no item count. The page
-leaves them out and a later tick with a snapshot fills them. `throughput report`
+leaves them out and a later tick with a snapshot fills them, with the releases
+observed in them. `throughput report`
 counts such an hour as zero items until then. Writer records that are out of date
 still give their rows.
 
@@ -93,8 +99,9 @@ still give their rows.
 The pull request lookup that proves a queue landing also returns when the pull
 request was opened, marked ready for review and merged. A pull request that was
 never a draft is ready when it was opened. Each pull request gives one value,
-ready for review to merged. A pull request that the old landing program already
-measured keeps that value (build start to landing) and counts once. A landing
+ready for review to merged. A pull request that the old landing program
+measured inside the shown span keeps that value (build start to landing) and
+counts once. A landing
 whose lookup failed is a named gap that a later tick asks for again, at most the
 newest 100 per tick.
 

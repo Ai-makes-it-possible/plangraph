@@ -2,7 +2,7 @@
 use super::*;
 use crate::throughput::database::table_exists;
 
-/// The pull request numbers of an old lander row's parts.
+/// The pull request numbers of an old lander row's parts; 0 is none.
 fn old_parts(parts: &str) -> impl Iterator<Item = u64> {
     serde_json::from_str::<Vec<Value>>(parts)
         .unwrap_or_default()
@@ -12,6 +12,7 @@ fn old_parts(parts: &str) -> impl Iterator<Item = u64> {
                 .or_else(|| part["pr"].as_u64())
                 .or_else(|| part.as_str()?.parse().ok())
         })
+        .filter(|pr| *pr > 0)
 }
 
 impl Charts {
@@ -40,11 +41,9 @@ impl Charts {
         let exists = |name| table_exists(db, name).map_err(|error| error.to_string());
         let mut counted = BTreeSet::new();
         let mut add = |at: i64, seconds: i64| {
-            if window.contains(&at) {
-                self.merge_time
-                    .add(scope.clone(), point(at, seconds as f64));
-                note(&mut self.merge_time.through, at);
-            }
+            self.merge_time
+                .add(scope.clone(), point(at, seconds as f64));
+            note(&mut self.merge_time.through, at);
         };
         if exists("landing")? {
             let rows = query(
@@ -58,7 +57,8 @@ impl Charts {
                 else {
                     continue;
                 };
-                if landed < began {
+                // Only a landing inside the span marks its pull requests as measured.
+                if landed < began || !window.contains(&landed) {
                     continue;
                 }
                 for pr in old_parts(row["parts"].as_str().unwrap_or_default()) {
@@ -79,7 +79,11 @@ impl Charts {
                 else {
                     continue;
                 };
-                if merged >= ready && row["pr"].as_u64().is_some_and(|pr| counted.insert(pr)) {
+                let number = row["pr"].as_u64().filter(|pr| *pr > 0);
+                if merged >= ready
+                    && window.contains(&merged)
+                    && number.is_some_and(|pr| counted.insert(pr))
+                {
                     add(merged, merged - ready);
                 }
             }
@@ -96,9 +100,11 @@ impl Charts {
                 repo,
             )?;
             if let Some(n) = waiting[0]["n"].as_u64().filter(|n| *n > 0) {
-                self.merge_time.reason = Some(format!(
-                    "{n} landings in this span still wait for their pull request answer."
-                ));
+                let waiting = match n {
+                    1 => "landing in this span still waits for its",
+                    _ => "landings in this span still wait for their",
+                };
+                self.merge_time.reason = Some(format!("{n} {waiting} pull request answer."));
             }
         }
         Ok(())

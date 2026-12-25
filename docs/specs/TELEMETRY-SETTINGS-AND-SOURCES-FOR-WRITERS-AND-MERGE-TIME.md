@@ -2,8 +2,8 @@
 
 - plan_source. Keeper item `plangraph:TELEMETRY-SETTINGS-AND-SOURCES-FOR-WRITERS-AND-MERGE-TIME`.
 - base commit. 2da532e35260fb232012de86c576f88d86fcc763
-- card SHA-256. be79aac8d74f636caa8ccdc43eec91f8abbb028dd06b85761a38ed119c8fc583
-- tree SHA-256. ff9f40fec59f2ba4d3a20394b7413352969e86aa8b178be61a77e37f8d66dd6d
+- card SHA-256. dc453bada48b4f7a4e47764ea071a174fad356b573fc54ef3d2a0dac8329c03d
+- tree SHA-256. 8e5fa0b543fd9f8799d632de5242ce9bdd57c2b6b66f861d82345eb02ffb0166
 - evidence_after_deploy. On the controller: the run folder line in `throughput.env`, one tick, and page Telemetry.
 
 ## Objective
@@ -46,7 +46,8 @@ samples `agents_stale_seconds`. The collector prints the states and stores them;
 state of the agent samples. A chart whose source is not ok carries the reason ("no source set", "last record
 of DATE") and shows it in place of an empty chart. Unreadable run records, quota or keeper snapshot do not
 fail the tick. Hours collected without the keeper snapshot have no items value (not zero) until a later
-tick with a snapshot fills them.
+tick with a snapshot fills them, with the releases observed in them. A run folder that is named and not there,
+and records or quota rows without a readable time, are unreadable.
 
 ## Reuse
 

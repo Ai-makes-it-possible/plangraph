@@ -23,7 +23,8 @@ impl Charts {
         ]
     }
 
-    /// Put the collector's stored source states beside the charts they feed.
+    /// Put the collector's stored source states beside the charts they feed, before anything a
+    /// chart already says about its rows.
     pub(super) fn read_sources(&mut self, db: &Connection, repo: &str, now: i64) {
         let records = ("writer_records", "Writer records");
         let forge = ("forge_lookup", "Pull request lookup");
@@ -38,7 +39,10 @@ impl Charts {
         ];
         for (chart, (name, label)) in sources {
             if let Some(reason) = sources::reason(db, repo, name, label, now) {
-                chart.reason = Some(reason);
+                chart.reason = Some(match chart.reason.take() {
+                    Some(rows) => format!("{reason} {rows}"),
+                    None => reason,
+                });
             }
         }
     }

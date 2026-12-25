@@ -138,3 +138,35 @@ fn telemetry_reports_an_unreadable_collector_environment() {
         );
     }
 }
+
+/// The published file says why the agent readings lack data, by the tree's own age limit.
+#[test]
+fn telemetry_publishes_old_agent_readings_by_the_configured_age_limit() {
+    let site = Fixture::new();
+    site.write("scrub-words", "");
+    // Readings five minutes old: fresh at the usual quarter hour, old at this tree's one minute.
+    site.write(
+        "live/configuration/settings-page.toml",
+        "schema = 1\nagents_stale_seconds = 60\nsource = []\n",
+    );
+    let inventory = json!({"hosts":[{"host":"fixture-node","last_contact_at":"observed",
+        "resources":{"cores":{"used":2}}} ]});
+    site.write(
+        "home/.local/state/plangraph/agents-view.json",
+        &inventory.to_string(),
+    );
+    let at = chrono::Utc::now().timestamp() - SLOT;
+    let path = site
+        .path("home/.local/state/plangraph")
+        .join(resource_history::FILE);
+    resource_history::record(&path, Frame::capture(at, &inventory)).unwrap();
+    let html = format!(r#"{SNAPSHOT}{{"items":[]}}</script>"#);
+    let mut files = Files::new();
+    data(&site.cfg, &site.web(), &html, &mut files).unwrap();
+    let telemetry: Value = serde_json::from_slice(&files["telemetry.json"]).unwrap();
+    let day = chrono::DateTime::from_timestamp(at, 0).unwrap();
+    let reason = format!("Agent readings: last record of {}.", day.format("%Y-%m-%d"));
+    for chart in &telemetry["charts"].as_array().unwrap()[7..] {
+        assert_eq!(chart["reason"], json!(reason), "{chart}");
+    }
+}

@@ -61,11 +61,13 @@ impl Source {
         }
     }
 
-    /// A readable source is stale when its newest record is older than `limit` at `now`.
+    /// A source with records is stale when its newest one is older than `limit` at `now`, and
+    /// unreadable when none of them has a time that can be read.
     pub fn aged(name: &'static str, last: Option<i64>, now: i64, limit: i64) -> Self {
         let state = match last {
             Some(last) if now.saturating_sub(last) > limit => State::Stale,
-            _ => State::Ok,
+            Some(_) => State::Ok,
+            None => State::Unreadable,
         };
         Self { name, state, last }
     }

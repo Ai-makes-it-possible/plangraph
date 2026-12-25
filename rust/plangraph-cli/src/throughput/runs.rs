@@ -3,6 +3,7 @@ use super::{
     sources::{Source, State},
     timestamp, Arrival, Env, HOUR,
 };
+use crate::feeder::quota::{observed, stamp_ns};
 use serde_json::Value;
 use std::{collections::BTreeMap, fs, path::Path};
 
@@ -165,11 +166,8 @@ impl Inputs {
                 Ok(Value::Array(rows)) => {
                     let newest = rows
                         .iter()
-                        .filter_map(|row| {
-                            ["created_at", "createdAt", "timestamp"]
-                                .iter()
-                                .find_map(|field| seconds(&row[*field]))
-                        })
+                        .filter_map(|row| stamp_ns(observed(row)?))
+                        .filter_map(|ns| i64::try_from(ns.div_euclid(1_000_000_000)).ok())
                         .max();
                     inputs.quota = Some(Value::Array(rows));
                     Source::aged(QUOTA, newest, now, 10_800)
@@ -218,8 +216,6 @@ impl Inputs {
         {
             let entries = match fs::read_dir(path) {
                 Ok(entries) => entries,
-                // No writer has run here yet.
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
                 Err(e) => {
                     failed(format!("cannot read throughput runs: {e}"))?;
                     continue;
