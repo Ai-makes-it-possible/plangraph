@@ -914,3 +914,6 @@ or SIGINT it writes one line to the journal before it shuts down:
 its arguments. Read it with
 `journalctl --user -u plangraph-keeper.service`. `host-sync` waits up to 45 seconds
 for the Keeper to answer before `keeper-whoami` fails a rollout.
+
+While the Keeper cannot be read, `plangraph land-queue tick` queues no pull request and names the
+source `keeper-items` ([land queue](land-queue.md)).

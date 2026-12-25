@@ -1,0 +1,2 @@
+- `plangraph land-queue tick` queues each pull request that has a plan item, a passing vote of another family on its head and green CI. It runs each minute on the keeper host and starts in the shadow, which only logs; `PG_LAND_QUEUE_MODE=act` lets it queue. The oversight check `landing.queue` reports a tick that cannot read or does not run.
+- A review of a head that changes a gate path or loses a Rust test states it in one `NO-CHECK-WEAKENED:` line.

@@ -1,0 +1,1 @@
+- `plangraph decision record` reserves the next free decision id, publishes the row through a pull request in the data repository and waits until it is on `main`. Two calls get two ids, a repeated call gets the same row, and a row another one overtook is inserted again.

@@ -1,0 +1,16 @@
+[Unit]
+Description=Queue the pull requests that pass the landing rule
+
+[Service]
+Type=oneshot
+# PLANGRAPH_REPO and PLANGRAPH_GH_TOKEN_FILE: see deploy/systemd/render.env.example.
+EnvironmentFile=%h/.config/plangraph/render.env
+# The mode, and a token that may queue: see deploy/systemd/land-queue.env.example.
+EnvironmentFile=-%h/.config/plangraph/land-queue.env
+# The checkout holds the stored review approvals.
+WorkingDirectory=-%h/code/plangraph
+ExecStart=%h/.local/bin/plangraph land-queue tick
+TimeoutStartSec=300s
+Nice=10
+NoNewPrivileges=true
+PrivateTmp=true
