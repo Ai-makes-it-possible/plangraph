@@ -1,7 +1,5 @@
 //! Read-only batch proposals from the same ready and live-run inventory as the feeder.
-use super::{
-    adapters::Keeper, deadline::Deadlines, selection, sources, workflow, Env, Policy, Transport,
-};
+use super::{deadline::Deadlines, selection, sources, workflow, Env, Policy, Transport};
 use serde_json::{json, Value};
 use std::{
     path::{Path, PathBuf},
@@ -32,10 +30,22 @@ fn propose(
     policy: &Policy,
 ) -> Result<Value, String> {
     let state = home.join(".local/state/plangraph/feeder");
-    let keeper = Keeper { env };
-    let mut ready = ready(&keeper)?;
-    super::validate_ready(&ready)?;
-    let (runs, snapshot) = sources::runs(env, repo, &ready, &state, home, true)?;
+    let mut names = policy.clone();
+    let local = sources::registry_policy(home, &mut names)?;
+    let computer = sources::host_override(env)
+        .or(local.as_deref())
+        .map(|host| super::canonical_host(host, &names));
+    let here = computer.as_deref().map(|computer| (computer, &names));
+    let sources::Inventory {
+        runs,
+        mut ready,
+        snapshot,
+        writers_unread,
+    } = sources::runs(env, repo, &state, home, true, here)?;
+    // A proposal made beside writers it cannot see would offer their files again.
+    if let Some((reason, _)) = writers_unread {
+        return Err(reason.into());
+    }
     let parked = selection::prepare_prerequisites(&mut ready, &snapshot, "plangraph")?;
     let (mut ready, mut skipped) = super::prepare_ready(&ready)?;
     ready["items"]

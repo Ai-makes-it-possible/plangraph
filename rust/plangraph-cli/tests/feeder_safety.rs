@@ -3,14 +3,24 @@
 #[path = "feeder_safety/deadline.rs"]
 mod deadline;
 mod feeder_safety_support;
+#[path = "feeder_safety/grant.rs"]
+mod grant;
 #[path = "feeder_safety/live.rs"]
 mod live;
+#[path = "feeder_safety/live_findings.rs"]
+mod live_findings;
+#[path = "feeder_safety/live_gate.rs"]
+mod live_gate;
+#[path = "feeder_safety/live_grant.rs"]
+mod live_grant;
 #[path = "feeder_safety/live_guard.rs"]
 mod live_guard;
 #[path = "feeder_safety/live_host.rs"]
 mod live_host;
 #[path = "feeder_safety/placement.rs"]
 mod placement;
+#[path = "../../test_support/python.rs"]
+mod test_python;
 
 use feeder_safety_support::{
     mechanical_args, tick_row, Feeder, CONFIG, FIXED_FACTS, JOURNAL, MARKER, RECEIPT, STATE,

@@ -13,6 +13,8 @@ mod base_policy;
 #[cfg(target_os = "linux")]
 #[path = "ci_workflow_rules/bindings.rs"]
 mod bindings;
+#[path = "ci_workflow_rules/browser_deps.rs"]
+mod browser_deps;
 #[cfg(target_os = "linux")]
 #[path = "ci_workflow_rules/by_base.rs"]
 mod by_base;
@@ -194,7 +196,7 @@ fn ci_gate_needs_every_always_job_and_passes_the_ratchet_bases() {
         assert_eq!(job["needs"], "select");
         assert_eq!(
             job["if"],
-            "${{ !cancelled() && needs.select.outputs.duplicate == '' && needs.select.result != 'skipped' }}"
+            "${{ !cancelled() && needs.select.outputs.schedule-idle != 'true' && needs.select.outputs.duplicate == '' && needs.select.result != 'skipped' }}"
         );
     }
     assert!(gate.iter().any(|id| id == "changelog-docs"));

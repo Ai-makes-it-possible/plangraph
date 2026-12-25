@@ -586,9 +586,11 @@ read a source or does not run, and `ci.waiting` reports a [CI job that no runner
 once two hourly runs see it.
 
 `plangraph oversight run --check feeder.shadow` also reads the start record
-`feeder/starts.jsonl`. A live feeder writer whose status file is on no start row
+`feeder/starts.jsonl` and the status files kept from aged-out rows in
+`feeder/permitted-starts.txt`. A live feeder writer whose status file is in neither
 is an urgent finding. A `pg-feeder.timer` active for ten minutes without a shadow
-record in the last ten is a warning. An unreadable start record or timer state
+record in the last ten is a warning. A shadow history that cannot be read does
+not show that the unit writes none. An unreadable start record or timer state
 makes the pass incomplete.
 
 On the keeper host, `plangraph oversight run --due` evaluates local spawner run
@@ -686,6 +688,10 @@ records after seven days and preserve usable samples alongside unreadable rows.
 The `run.priority` oversight check lists processes of running runs above agent priority
 ([run priority](operations/run-priority.md)).
 
+The `merge.open-overdue` oversight check names every key that is still open,
+claimed or in review 2 hours after its whole `Plan-Item` reached main
+([how the scheduled pass closes](keeper-operations.md#check-the-list-then-lift-the-marker)).
+
 ### Items in review
 
 The `item.review` oversight check reads the items in review every ten minutes on
@@ -708,7 +714,9 @@ router and system) refuses when the item's update time, head or verdicts changed
 since the check read it. Else it writes `Back to open (epoch N): <reason>` into
 the note and releases the claim as an ordinary release does. The check raises one
 urgent finding to the attended implementer, also when the answer to the return was
-lost. One pass returns at most ten items. Questions, operator tasks and goals are
+lost. The verb's one-transaction write is shared with the
+[lift verbs](keeper/lift.md). One pass returns at most ten items.
+Questions, operator tasks and goals are
 left alone. When run records cannot be read, the check starts and returns nothing
 and reports that it is blind.
 

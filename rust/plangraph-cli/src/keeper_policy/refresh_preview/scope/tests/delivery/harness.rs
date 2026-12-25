@@ -3,24 +3,29 @@ use super::{json, Object, Python};
 use serde_json::Value;
 use std::path::Path;
 
-pub(super) struct Harness<'py> {
-    pub(super) py: &'py Python,
-    pub(super) store: Object<'py>,
-    pub(super) server: Object<'py>,
-    pub(super) handler: Object<'py>,
-    pub(super) fresh: Object<'py>,
-    pub(super) closed: Object<'py>,
-    pub(super) none: Object<'py>,
+pub(in crate::keeper_policy::refresh_preview) struct Harness<'py> {
+    pub(in crate::keeper_policy::refresh_preview) py: &'py Python,
+    pub(in crate::keeper_policy::refresh_preview) store: Object<'py>,
+    pub(in crate::keeper_policy::refresh_preview) server: Object<'py>,
+    pub(in crate::keeper_policy::refresh_preview) handler: Object<'py>,
+    pub(in crate::keeper_policy::refresh_preview) fresh: Object<'py>,
+    pub(in crate::keeper_policy::refresh_preview) closed: Object<'py>,
+    pub(in crate::keeper_policy::refresh_preview) none: Object<'py>,
     git: Object<'py>,
     refresh: Object<'py>,
-    principal: Object<'py>,
+    pub(in crate::keeper_policy::refresh_preview) principal: Object<'py>,
     candidates: Object<'py>,
     watched: bool,
 }
 
 impl<'py> Harness<'py> {
     /// Build a daemon-bound Store for `repos`, with every unrelated gate stubbed.
-    pub(super) fn new(py: &'py Python, repo: &Path, repos: &Value, watched: bool) -> Self {
+    pub(in crate::keeper_policy::refresh_preview) fn new(
+        py: &'py Python,
+        repo: &Path,
+        repos: &Value,
+        watched: bool,
+    ) -> Self {
         let paths = repos
             .as_object()
             .unwrap()
@@ -140,13 +145,13 @@ impl<'py> Harness<'py> {
         }
     }
 
-    /// Warm the pinned index for the open rows and run one close pass over them.
-    pub(super) fn pass(&self, items: &[Value], apply: bool) -> Value {
+    /// Pin the index and row lookups for the unfinished rows of `items`.
+    pub(in crate::keeper_policy::refresh_preview) fn warm(&self, items: &[Value]) {
         let py = self.py;
         let project = py.text(items[0]["project"].as_str().unwrap()).unwrap();
         let live = items
             .iter()
-            .filter(|item| item["state"] == "open")
+            .filter(|item| item["state"] != "done")
             .collect::<Vec<_>>();
         self.candidates
             .set("return_value", &py.json(&live).unwrap())
@@ -189,6 +194,16 @@ impl<'py> Harness<'py> {
             &py.dict().unwrap(),
         )
         .unwrap();
+    }
+
+    /// Warm the pinned index for the open rows and run one close pass over them.
+    pub(in crate::keeper_policy::refresh_preview) fn pass(
+        &self,
+        items: &[Value],
+        apply: bool,
+    ) -> Value {
+        let py = self.py;
+        self.warm(items);
         self.refresh
             .set("state", &py.text("ready").unwrap())
             .unwrap();

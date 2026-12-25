@@ -144,7 +144,11 @@ fn bootstrap_reexec_rejects_zero_selected_tests() {
 
 /// Isolate the embedded interpreter from other libtest threads.
 fn test_interpreter(module: &str, name: &str) -> Option<Python> {
-    super::test_support::interpreter_for(module, name)
+    super::test_support::interpreter_with(module, name, |child| {
+        let home = tempfile::tempdir().unwrap();
+        child.env("HOME", home.path());
+        home
+    })
 }
 
 struct Fixture<'py> {

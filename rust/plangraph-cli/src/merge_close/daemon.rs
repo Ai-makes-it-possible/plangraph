@@ -6,7 +6,7 @@ use super::{
 };
 use serde_json::{json, Value};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fmt::Write as _,
     path::Path,
     time::{Duration, Instant},
@@ -48,7 +48,8 @@ pub(super) fn run(env: &Env, args: &[String]) -> i32 {
     };
     let mut request =
         json!({"refresh": {"full": full, "apply": apply, "since": since, "require_seats": seats}});
-    let counter = busy::counter(env);
+    // A dry run writes nothing, so it neither counts a skip nor starts the count over.
+    let counter = busy::counter(env).filter(|_| apply);
     let begun = Instant::now();
     // The timer's apply waits for a refresh a restart started; a full rebuild and a preview do not.
     if apply && !full {
@@ -99,7 +100,18 @@ pub(super) fn run(env: &Env, args: &[String]) -> i32 {
         Ok(report) if report["scan"] == "pending" => skipped(waited, counter.as_deref(), scheduled),
         Ok(report) => {
             busy::ran(counter.as_deref());
+            // A dry run keeps its reasons off the key list.
+            if !apply {
+                eprint!("{}", reasons(&report));
+            }
             print!("{}", render(&report, apply));
+            let partial = report["scan_errors"]
+                .as_object()
+                .is_some_and(|errors| !errors.is_empty());
+            if !apply && partial {
+                eprintln!("merge-close: a repository scan failed, the key list is incomplete");
+                return 1;
+            }
             0
         }
         // A timed-out apply may have committed pages, so only a pass that never started is skipped.
@@ -145,10 +157,17 @@ fn close_limit(full: bool, waited: Duration) -> u32 {
         .clamp(1, 360) as u32
 }
 
-/// Render the completed scan and its close results for the scheduled journal.
+/// Render the completed scan and its close results for the scheduled journal; a dry run renders
+/// the keys an apply would close, one per line.
 fn render(report: &Value, apply: bool) -> String {
     if !apply {
-        return format!("{report}\n");
+        let keys: BTreeSet<&str> = report["would_close"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| row["key"].as_str())
+            .collect();
+        return keys.iter().map(|key| format!("{key}\n")).collect();
     }
     let mut lines = String::new();
     if let Some(elapsed) = report["elapsed_seconds"].as_f64() {
@@ -166,6 +185,18 @@ fn render(report: &Value, apply: bool) -> String {
     {
         let _ = writeln!(lines, "closed\t{key}");
     }
+    lines + &reasons(report)
+}
+
+/// The rows a pass did not close, the duties it met and the count still open.
+fn reasons(report: &Value) -> String {
+    let mut lines = String::new();
+    if report["held"] == true {
+        lines.push_str(
+            "The marker merge-close.off stands: the scheduled apply is stopped and this dry run \
+             closed nothing.\n",
+        );
+    }
     for row in report["parts"].as_array().into_iter().flatten() {
         part_text(&mut lines, row);
     }
@@ -177,11 +208,22 @@ fn render(report: &Value, apply: bool) -> String {
             row["reason"].as_str().unwrap_or("?")
         );
     }
-    if let Some(rows) = report["deployment_pending"].as_array() {
-        for row in rows {
-            deployment_text(&mut lines, row);
+    let mut not_live = BTreeSet::new();
+    for row in report["would_close"].as_array().into_iter().flatten() {
+        let key = row["key"].as_str().unwrap_or("?");
+        for duty in row["deployment"]["duties"].as_array().into_iter().flatten() {
+            let text = |field: &str| duty[field].as_str().unwrap_or("?").to_owned();
+            let _ = writeln!(lines, "duty\t{key}\t{}:{}", text("host"), text("unit"));
+            not_live.insert(key);
         }
-        let _ = writeln!(lines, "merged-not-live\t{}", rows.len());
+    }
+    let pending = report["deployment_pending"].as_array();
+    for row in pending.into_iter().flatten() {
+        deployment_text(&mut lines, row);
+        not_live.insert(row["key"].as_str().unwrap_or("?"));
+    }
+    if pending.is_some() || !not_live.is_empty() {
+        let _ = writeln!(lines, "merged-not-live\t{}", not_live.len());
     }
     for (repo, error) in report["scan_errors"].as_object().into_iter().flatten() {
         let _ = writeln!(
@@ -213,6 +255,29 @@ mod tests {
         assert_eq!(limit(false, 150), 250);
         assert_eq!(limit(false, 900), 1);
         assert_eq!(limit(true, 0), 1800);
+    }
+
+    /// The dry run's output is the list to compare: the keys an apply closes and nothing else.
+    #[test]
+    fn scheduled_dry_run_prints_one_line_per_key_it_would_close() {
+        let report = serde_json::json!({
+            "would_close":[{"key":"demo:B"}, {"key":"demo:A"}],
+            "listed":[{"key":"demo:C","reason":"fixture"}],
+            "parts":[], "merged_not_done":3,
+        });
+        assert_eq!(super::render(&report, false), "demo:A\ndemo:B\n");
+    }
+
+    /// The overseer checks the list while the marker stands; the list itself stays keys only.
+    #[test]
+    fn a_dry_run_says_in_one_line_that_the_marker_stands() {
+        let report = serde_json::json!({
+            "held":true, "would_close":[{"key":"demo:A"}], "merged_not_done":1,
+        });
+        assert_eq!(super::render(&report, false), "demo:A\n");
+        let said = super::reasons(&report);
+        let held = said.lines().filter(|line| line.contains("merge-close.off"));
+        assert_eq!(held.count(), 1, "{said}");
     }
 
     /// The scheduled journal reports the scan budget alongside partial deliveries.

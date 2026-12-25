@@ -1,0 +1,2 @@
+- LIFT-GATE-VERB-CORE: a question can carry a list of items that one of its options frees. The page shows the keys and titles of the list, the stored answer keeps its hash, and `plangraph keeper --as router lift --answer SEQ` takes the owner's mark off exactly those items. The verbs exist only with `lift.owner_login` in the Keeper configuration; update owner programs, service and page before the Keeper.
+- Specification for lifting owner marks by the owner's answer: `docs/specs/LIFT-GATE-VERB-CORE.md`. No deploy needed.

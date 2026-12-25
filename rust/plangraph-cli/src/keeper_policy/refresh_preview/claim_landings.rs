@@ -70,6 +70,11 @@ impl Observation {
         }
     }
 
+    /// The changed paths that are more than records.
+    pub(super) fn work_paths(&self) -> impl Iterator<Item = &String> {
+        self.paths.iter().filter(|path| !is_spec_path(path))
+    }
+
     /// Annotate the displayed candidate with the full immutable path observation.
     fn annotate(&self, commit: &mut Value) {
         if commit["subject"].is_null() {

@@ -1,0 +1,5 @@
+["Merge queue selection by committed range"]
+documentation = "docs/ci-gate.md#queue-and-scheduled-coverage"
+
+["Scheduled full main CI"]
+documentation = "docs/ci-gate.md#queue-and-scheduled-coverage"

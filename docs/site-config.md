@@ -155,6 +155,14 @@ to attach commit evidence. For other kinds, pass the reference as a JSON object
 with `--ref` or use fields such as `--decision` and `--run`. The CLI returns the
 Keeper evidence reply as JSON and refuses other profiles with `router_profile_required`.
 
+### Router lift
+
+`plangraph keeper --as router lift-list QUESTION --option ID KEY...` writes the lift list of a
+question (without `--option` and keys it removes the list), and
+`plangraph keeper --as router lift --answer SEQ [KEY...]` takes the owner's mark off the listed
+items of that answer. Other profiles are refused with `router_profile_required`. Verbs and causes:
+[lift by the owner's answer](keeper/lift.md).
+
 ### Plain merge evidence
 
 Set `"allow_plain_merge_landing": true` in a peer project's `repos` entry in the

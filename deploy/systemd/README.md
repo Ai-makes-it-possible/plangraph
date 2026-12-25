@@ -666,8 +666,8 @@ computer gets its own timer. Which one of them may start a writer is said below.
 The shipped unit is dry: scheduled ticks run
 `plangraph feed --once --dry-run --record-shadow --live-facts`, and such a tick
 starts nothing. Live starts need a separate change of the unit's command, which
-drops `--dry-run`, and `feeder-live.toml` on tower-1; `feeder.off` is stronger
-than both.
+drops `--dry-run`, `feeder-live.toml` on tower-1 and the decision that file
+names; `feeder.off` is stronger than all three.
 
 With that change, only the one computer that `live_host` of
 `deploy/feeder/policy.toml` names may start a writer; every other one stays dry,
@@ -677,11 +677,17 @@ and so does every computer while the value is missing or empty. A tick given
 
 ```toml
 live = true
-decision = "D-<number>"        # the decision row that permits the first real start
+decision = "D-<number>"        # the decision whose row permits live starts here
 starts_per_hour = 2
 writers = 2                    # at the same time, parked writers included
 projects = ["plangraph"]
 ```
+
+The number alone permits nothing. The row of that decision in the log named by
+`PLANGRAPH_BASE_DECISIONS_FILE` (set it in `plangraph.env`) must hold
+`Feeder-Live: <host id> <full commit id>` for this computer, and the installed
+release must be that commit or a later one on main. See
+[live starts](../../docs/writer-feeder.md#live-starts).
 
 All five lines are read on every tick. Without the file, with a file that cannot
 be read or parsed, with `live = false` or without a decision number, the tick runs
