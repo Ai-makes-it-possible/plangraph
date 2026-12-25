@@ -60,6 +60,17 @@ pub fn project_environment(cwd: &Path, home: &Path) -> Result<Option<PathBuf>, &
     Ok(Some(env))
 }
 
+/// Create the project environment of a launch, hand it to the command and return it as a writable root.
+pub fn prepare(command: &mut Command, cwd: &Path) -> Result<Option<PathBuf>, String> {
+    let home = std::env::home_dir().unwrap_or_default();
+    let env = project_environment(cwd, &home)?;
+    if let Some(path) = &env {
+        fs::create_dir_all(path).map_err(|error| format!("uv project environment: {error}"))?;
+        command.env(PROJECT_ENV, path);
+    }
+    Ok(env)
+}
+
 /// Recognize an absolute Windows drive path or UNC path.
 fn windows_home(value: &str) -> bool {
     let bytes = value.as_bytes();

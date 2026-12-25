@@ -206,13 +206,7 @@ impl Host {
         );
         session::language_env(self, &mut command, directory);
         if !self.lab.enabled {
-            let home = std::env::home_dir().unwrap_or_default();
-            if let Some(path) = pg_spawnd::uv_guard::project_environment(&self.cwd, &home)? {
-                fs::create_dir_all(&path)
-                    .map_err(|error| format!("uv project environment: {error}"))?;
-                command.env(pg_spawnd::uv_guard::PROJECT_ENV, &path);
-                roots.push(path);
-            }
+            roots.extend(pg_spawnd::uv_guard::prepare(&mut command, &self.cwd)?);
         }
         if let Some(words) = review::scrub_words() {
             command.env("PLANGRAPH_SCRUB_WORDS", words);
