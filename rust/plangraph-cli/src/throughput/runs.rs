@@ -5,7 +5,11 @@ use super::{
 };
 use crate::feeder::quota::{observed, stamp_ns};
 use serde_json::Value;
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+};
 
 #[derive(Default)]
 pub(super) struct Inputs {
@@ -33,6 +37,14 @@ pub(super) fn seconds(value: &Value) -> Option<i64> {
         .filter(|n| n.is_finite())
         .map(|n| n as i64)
         .or_else(|| value.as_str().and_then(|text| timestamp(text).ok()))
+}
+
+/// The run folders the setting names; an empty value or an empty place in the list names none.
+pub(super) fn roots(env: &Env) -> impl Iterator<Item = PathBuf> + '_ {
+    env.get("PLANGRAPH_THROUGHPUT_RUNS")
+        .into_iter()
+        .flat_map(std::env::split_paths)
+        .filter(|path| !path.as_os_str().is_empty())
 }
 
 /// Read one run folder's record, with its usage ledger when the collector asks for it.
@@ -117,7 +129,10 @@ impl Inputs {
 
     pub fn load(env: &Env) -> Result<Self, String> {
         let mut inputs = Self::load_records(env, |_| true, true, Err)?;
-        if let Some(path) = env.get("PLANGRAPH_THROUGHPUT_QUOTA") {
+        if let Some(path) = env
+            .get("PLANGRAPH_THROUGHPUT_QUOTA")
+            .filter(|p| !p.is_empty())
+        {
             let quota = read_input(Path::new(path))?;
             if !quota.is_array() {
                 return Err("quota snapshot must be an array".into());
@@ -148,7 +163,7 @@ impl Inputs {
             .writers()
             .filter_map(|run| seconds(&run["ended"]).or_else(|| seconds(&run["started"])))
             .max();
-        let mut records = if configured("PLANGRAPH_THROUGHPUT_RUNS").is_none() {
+        let mut records = if roots(env).next().is_none() {
             Source::new(RECORDS, State::NotSet)
         } else if inputs.writers().next().is_none() {
             Source::new(RECORDS, State::Empty)
@@ -183,10 +198,7 @@ impl Inputs {
         env: &Env,
         heads: &std::collections::BTreeSet<&str>,
     ) -> Result<Self, String> {
-        if env
-            .get("PLANGRAPH_THROUGHPUT_RUNS")
-            .is_none_or(String::is_empty)
-        {
+        if roots(env).next().is_none() {
             return Err("Spawner run roots are not configured.".into());
         }
         Self::load_records(
@@ -209,11 +221,7 @@ impl Inputs {
         mut failed: impl FnMut(String) -> Result<(), String>,
     ) -> Result<Self, String> {
         let mut inputs = Self::default();
-        for path in env
-            .get("PLANGRAPH_THROUGHPUT_RUNS")
-            .into_iter()
-            .flat_map(std::env::split_paths)
-        {
+        for path in roots(env) {
             let entries = match fs::read_dir(path) {
                 Ok(entries) => entries,
                 Err(e) => {

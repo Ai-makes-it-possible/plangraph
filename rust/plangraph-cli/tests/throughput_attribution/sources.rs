@@ -213,3 +213,17 @@ fn a_tick_reports_the_age_of_the_weekly_ci_measurement() {
         .unwrap();
     assert_eq!(state(), json!({"state":"stale","last":"2026-10-01"}));
 }
+
+#[test]
+fn an_empty_run_root_setting_is_unset_and_an_empty_place_in_the_list_is_skipped() {
+    let queue = Queue::new();
+    let state = |roots: &str| {
+        let env = [("PLANGRAPH_THROUGHPUT_RUNS", roots)];
+        collect(&queue, WINDOW, &env)["sources"]["writer_records"].clone()
+    };
+    assert_eq!(state(""), json!({"state":"not_set"}));
+    assert_eq!(state(":"), json!({"state":"not_set"}));
+    fs::create_dir(queue.path("runs")).unwrap();
+    assert_eq!(state("runs:"), json!({"state":"empty"}));
+    assert_eq!(state("::runs"), json!({"state":"empty"}));
+}

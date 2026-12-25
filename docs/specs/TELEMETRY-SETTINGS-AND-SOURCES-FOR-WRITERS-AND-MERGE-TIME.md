@@ -2,8 +2,8 @@
 
 - plan_source. Keeper item `plangraph:TELEMETRY-SETTINGS-AND-SOURCES-FOR-WRITERS-AND-MERGE-TIME`.
 - base commit. 2da532e35260fb232012de86c576f88d86fcc763
-- card SHA-256. dc453bada48b4f7a4e47764ea071a174fad356b573fc54ef3d2a0dac8329c03d
-- tree SHA-256. 8e5fa0b543fd9f8799d632de5242ce9bdd57c2b6b66f861d82345eb02ffb0166
+- card SHA-256. fc1fdf999a92c07a0bc34e52006875391fcfbc4a558b79fb65bdcf34a2f343e8
+- tree SHA-256. a99052481e48562807ff54ab08b05449d5cb97d69af30d3ab58b47f50ea75d00
 - evidence_after_deploy. On the controller: the run folder line in `throughput.env`, one tick, and page Telemetry.
 
 ## Objective

@@ -354,3 +354,34 @@ fn telemetry_run_records_of_a_missing_folder_are_an_error() {
     assert!(crate::throughput::runs::Inputs::load(&env).is_err());
     assert!(crate::throughput::runs::Inputs::for_heads(&env, &Default::default()).is_err());
 }
+
+/// An empty setting and an empty place in the list name no folder and no file.
+#[test]
+fn telemetry_empty_run_roots_and_quota_name_nothing() {
+    use crate::throughput::runs::Inputs;
+    let home = tempfile::tempdir().unwrap();
+    let env = |runs: String| {
+        Env::from([
+            ("PLANGRAPH_THROUGHPUT_RUNS".into(), runs),
+            ("PLANGRAPH_THROUGHPUT_QUOTA".into(), String::new()),
+        ])
+    };
+    let runs = home.path().display();
+    for listed in [
+        format!("{runs}:"),
+        format!(":{runs}"),
+        format!("::{runs}::"),
+    ] {
+        let env = env(listed);
+        assert!(Inputs::load(&env).is_ok());
+        assert!(Inputs::for_heads(&env, &Default::default()).is_ok());
+    }
+    for none in ["", ":"] {
+        let env = env(none.into());
+        assert!(Inputs::load(&env).is_ok());
+        assert_eq!(
+            Inputs::for_heads(&env, &Default::default()).err(),
+            Some("Spawner run roots are not configured.".into())
+        );
+    }
+}

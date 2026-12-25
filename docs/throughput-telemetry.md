@@ -77,7 +77,8 @@ does.
 
 A run folder that is named and does not exist is `unreadable`, also on a new
 computer until the spawner makes it. So are writer records or quota rows of
-which none has a readable time. The page names a landing database that is set
+which none has a readable time. An empty value, and an empty place in the path
+list, name no folder. The page names a landing database that is set
 but missing, or that is no database, as unreadable.
 
 | Source | Out of date when |

@@ -55,3 +55,5 @@ ui/src/components/Trend.tsx	read	yes	E3	the chart drawing
 rust/plangraph-cli/src/live_page/web_telemetry_release_tests.rs	write	yes	E2,E3	changed: chart positions
 rust/plangraph-cli/src/live_page/web_data_tests.rs	write	yes	E2,E3	changed: chart count
 rust/plangraph-cli/tests/keeper_merge_refresh/read_only.rs	write	yes	E2	changed: lookup test
+rust/plangraph-cli/src/throughput/weekly.rs	write	yes	E4	changed: run roots
+rust/plangraph-cli/src/throughput/weekly_tests.rs	write	yes	E4	changed: tests
