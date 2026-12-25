@@ -574,6 +574,7 @@ names each undelivered alert with the exit code of
 
 The keeper host runs oversight every minute. The [oversight inbox guide](operations/oversight-inbox.md)
 covers schedules, collection, acknowledgements and the failed-unit baseline.
+For `plangraph-keeper.service`, `timer.noisy` reads the errors from every journal line.
 The same guide describes `units.service-failed` (one line per failed manifest
 unit) and `keeper.waiting`, which replaced the Python oversight-check unit.
 A failed unit of the manifest is named also when its file is gone, and a forced

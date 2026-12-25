@@ -1,0 +1,128 @@
+//! The Keeper writes every line at info priority, so its errors are read from the text: a
+//! Traceback, a logger line or a failure the Keeper names becomes a finding, whatever its count.
+use super::{normalize, Unit};
+use crate::deploy_manifest::Scope;
+use crate::oversight::finding::{Severity, Signal};
+use crate::oversight::probe::Probe;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+
+pub(super) const UNIT: &str = "plangraph-keeper.service";
+
+/// Counted timing and hang-up lines, which report no error.
+const ROUTINE: [&str; 4] = ["lock_wait", "lock_hold", "snapshot_build", "client_hangup"];
+/// Words by which a line of the Keeper's own says that something failed.
+const FAILURE: [&str; 7] = [
+    "error",
+    "failed",
+    "cannot",
+    "could not",
+    "exception",
+    "not usable",
+    "warning",
+];
+
+#[derive(Default)]
+struct Reader {
+    traceback: bool,
+    /// The next Traceback belongs to the one before it.
+    chained: bool,
+    found: BTreeMap<String, i64>,
+}
+
+impl Reader {
+    fn line(&mut self, line: &str) {
+        let indented = line.starts_with(char::is_whitespace) || line.is_empty();
+        if self.traceback {
+            // The first line at the margin after the frames names the exception.
+            if !indented {
+                self.traceback = false;
+                if !std::mem::take(&mut self.chained) {
+                    self.record(&format!("Traceback: {line}"));
+                }
+            }
+        } else if line.starts_with("Traceback (most recent call last)") {
+            self.traceback = true;
+        } else if line.starts_with("During handling of the above exception")
+            || line.starts_with("The above exception was the direct cause")
+        {
+            self.chained = true;
+        } else if !indented && !routine(line) {
+            self.record(line);
+        }
+    }
+
+    fn record(&mut self, text: &str) {
+        let text = normalize(text);
+        if !text.is_empty() {
+            *self.found.entry(text).or_default() += 1;
+        }
+    }
+}
+
+fn routine(line: &str) -> bool {
+    // The dashes and the heading that `socketserver` prints around a Traceback.
+    if line.bytes().all(|byte| byte == b'-')
+        || line.starts_with("Exception occurred during processing of request")
+    {
+        return true;
+    }
+    let own = line.strip_prefix("keeper: ");
+    let word = own.unwrap_or(line).split(' ').next().unwrap_or_default();
+    if word.ends_with("_timing") || ROUTINE.contains(&word) {
+        return true;
+    }
+    own.is_some_and(|rest| {
+        let rest = rest.to_ascii_lowercase();
+        !FAILURE.iter().any(|failure| rest.contains(failure))
+    })
+}
+
+/// One finding for each distinct error of the last hour, with its text and count.
+pub(super) fn signals(probe: &dyn Probe, unit: &Unit) -> Result<Vec<Signal>, String> {
+    let scope = match unit.scope {
+        Scope::User => "--user",
+        Scope::System => "--system",
+    };
+    let mut reader = Reader::default();
+    probe.lines(
+        "journalctl",
+        &[
+            scope,
+            "-u",
+            &unit.name,
+            "--since",
+            "-60min",
+            "--output=json",
+            "--output-fields=MESSAGE,SYSLOG_IDENTIFIER",
+            "--no-pager",
+        ],
+        &mut |row| {
+            let row: Value = serde_json::from_str(row).map_err(std::io::Error::other)?;
+            // The manager's own lines about the unit are other checks' business.
+            if row["SYSLOG_IDENTIFIER"] != "systemd" {
+                if let Some(message) = row["MESSAGE"].as_str() {
+                    reader.line(message);
+                }
+            }
+            Ok(())
+        },
+    )?;
+    Ok(reader
+        .found
+        .into_iter()
+        .map(|(text, count)| {
+            let hash = format!("{:x}", Sha256::digest(text.as_bytes()));
+            let mut signal = Signal::new(
+                &unit.name,
+                Severity::Warn,
+                &format!("{} logged {count} times: {text}", unit.name),
+            );
+            signal.subject = format!("{}:{}", unit.name, &hash[..12]);
+            signal.key = Some(format!("timer.noisy:{}:{}", unit.key(), &hash[..12]));
+            signal.evidence = json!({"unit": unit.name, "count": count, "text": text});
+            signal
+        })
+        .collect())
+}

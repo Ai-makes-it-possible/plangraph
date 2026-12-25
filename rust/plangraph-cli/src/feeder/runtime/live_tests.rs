@@ -326,7 +326,7 @@ mod proc_fixture {
                 r#"for arg do
   case "$arg" in 'http://fixture.invalid/v1/ready?fmt=json&all=1&agent=1&project=plangraph')
     printf started > ready-started; printf '{"items":[]}\n200'; exit 0 ;;
-  'http://fixture.invalid/v1/snapshot?fmt=json')
+  'http://fixture.invalid/v1/snapshot?fmt=json&max_age=60')
     printf '{"items":[]}\n200'; exit 0 ;;
   esac
 done
@@ -470,7 +470,7 @@ esac"
         }
         impl Transport for PacingKeeper {
             fn call(&self, verb: &str, _: Option<Value>) -> Result<Value, String> {
-                if verb == "snapshot?fmt=json" {
+                if verb == "snapshot?fmt=json&max_age=60" {
                     return Err(DEADLINE.into());
                 }
                 if verb == "attempts?fmt=json&since=7d" {
@@ -495,7 +495,7 @@ esac"
                 _: Option<Value>,
                 end: Option<Instant>,
             ) -> Result<Value, String> {
-                assert_eq!(verb, "snapshot?fmt=json");
+                assert_eq!(verb, "snapshot?fmt=json&max_age=60");
                 assert_eq!(end, Some(self.hard));
                 Ok(json!({"items":[{"key":"plangraph:REVIEW","state":"in_review"}]}))
             }

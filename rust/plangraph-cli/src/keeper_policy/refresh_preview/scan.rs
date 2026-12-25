@@ -1,5 +1,5 @@
 //! Schedule bounded repository observations for Keeper's published merge index.
-use super::{observations, Object, Python, Result};
+use super::{observations, python::pr_list, Object, Python, Result};
 use crate::keeper_policy::merge_refresh::{order_projects, FAILED, INDEX_DEADLINE};
 use std::{collections::BTreeMap, path::Path};
 
@@ -150,32 +150,56 @@ fn read_index<'py>(
     }
     with_budget(py, budget, || {
         observations::timed(py, "work_index", true, || {
-            let read = read.call(&[git, name], &[("fresh", yes), ("incremental", yes)]);
-            if observations::timeout(py, 1.)? <= 0. {
-                return Ok(Err(INDEX_DEADLINE.into()));
+            match read_once(py, read, git, name, yes, yes)? {
+                Ok(index) => return Ok(Ok(index)),
+                Err((reason, _)) if reason != pr_list::HEAD_UNAVAILABLE => return Ok(Err(reason)),
+                Err(_) => {}
             }
-            let Ok(index) = read else {
-                return Ok(Err("merge_index_unavailable".into()));
-            };
-            if !index.truth()? {
-                return Ok(Err("merge_index_unavailable".into()));
-            }
-            let stale = index.method("get", &[&py.text("stale")?])?.truth()?;
-            let origin_stale = index.method("get", &[&py.text("origin_stale")?])?.truth()?;
-            if !stale && !origin_stale {
-                return Ok(Ok(index));
-            }
-            let reason: Option<String> =
-                index.method("get", &[&py.text("reason")?])?.decode_json()?;
-            Ok(Err(match reason {
-                Some(reason) if reason.contains("origin fetch failed or timed out") => {
-                    FAILED.into()
+            // A pull ref may lag behind its branch; a full read takes the head from any ref.
+            let no = py.module("builtins")?.attr("False")?;
+            Ok(match read_once(py, read, git, name, yes, &no)? {
+                Ok(index) => Ok(index),
+                Err((reason, Some(index))) if reason == pr_list::HEAD_UNAVAILABLE => {
+                    Err(pr_list::named(py, git, name, &index)?)
                 }
-                Some(reason) => reason,
-                None => "merge_index_unavailable".into(),
-            }))
+                Err((reason, _)) => Err(reason),
+            })
         })
     })
+}
+
+/// One read of the index; a failure gives its reason, and the stale index where there is one.
+fn read_once<'py>(
+    py: &'py Python,
+    read: &Object<'py>,
+    git: &Object<'py>,
+    name: &Object<'py>,
+    yes: &Object<'py>,
+    incremental: &Object<'py>,
+) -> Result<std::result::Result<Object<'py>, (String, Option<Object<'py>>)>> {
+    let read = read.call(
+        &[git, name],
+        &[("fresh", yes), ("incremental", incremental)],
+    );
+    if observations::timeout(py, 1.)? <= 0. {
+        return Ok(Err((INDEX_DEADLINE.into(), None)));
+    }
+    let index = match read {
+        Ok(index) if index.truth()? => index,
+        _ => return Ok(Err(("merge_index_unavailable".into(), None))),
+    };
+    let stale = index.method("get", &[&py.text("stale")?])?.truth()?;
+    let origin_stale = index.method("get", &[&py.text("origin_stale")?])?.truth()?;
+    if !stale && !origin_stale {
+        return Ok(Ok(index));
+    }
+    let reason: Option<String> = index.method("get", &[&py.text("reason")?])?.decode_json()?;
+    let reason = match reason {
+        Some(reason) if reason.contains("origin fetch failed or timed out") => FAILED.into(),
+        Some(reason) => reason,
+        None => "merge_index_unavailable".into(),
+    };
+    Ok(Err((reason, Some(index))))
 }
 
 /// Reserve a share for every remaining peer and give the Keeper repository its full cap first.
