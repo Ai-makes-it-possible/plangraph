@@ -1,5 +1,5 @@
 //! Compare the primary file citations of consecutive reviews.
-use crate::pre_review::finding_head;
+use pg_worker_core::review_text::finding_head;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
