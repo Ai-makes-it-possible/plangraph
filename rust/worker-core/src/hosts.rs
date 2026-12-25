@@ -98,6 +98,41 @@ pub enum HostClass {
     Server,
 }
 
+/// A harness a computer can be meant to serve.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Harness {
+    Claude,
+    Codex,
+    Agy,
+    Opencode,
+}
+
+impl Harness {
+    pub const ALL: [Harness; 4] = [Self::Claude, Self::Codex, Self::Agy, Self::Opencode];
+
+    /// The harness as the registry, a readiness check and `PLANGRAPH_<NAME>_BIN` spell it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Claude => "claude",
+            Self::Codex => "codex",
+            Self::Agy => "agy",
+            Self::Opencode => "opencode",
+        }
+    }
+}
+
+/// The legs a computer is meant to serve. `pg-spawnd ready` holds it to these and lists any
+/// other harness, and an unserved gateway, as `not_used`. It states intent only: a missing
+/// program or credential of a served leg stays a fault.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Serves {
+    pub harnesses: BTreeSet<Harness>,
+    /// Whether it serves legs that go through the gateway.
+    pub gateway: bool,
+}
+
 /// One host in the registry.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -131,6 +166,9 @@ pub struct HostEntry {
     pub session_mb: u64,
     pub roles: Vec<Role>,
     pub repos: BTreeMap<String, RepoEntry>,
+    /// Absent: the host is held to every harness and the gateway.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub serves: Option<Serves>,
 }
 
 /// The whole hosts file.

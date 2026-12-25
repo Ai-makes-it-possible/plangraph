@@ -1,0 +1,1 @@
+- `pg-spawnd ready` holds a computer to what the optional `serves` on its own registry entry names and answers `not_used` for the rest; `plangraph setup` and host sync name an OpenCode outside the daemon's PATH; a silent spawner on a replaced program that is not restarted is reported with the cause and the command.
