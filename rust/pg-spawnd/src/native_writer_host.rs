@@ -898,12 +898,7 @@ impl Driver for Host {
         record["cwd"] = json!(self.cwd);
         record["review_dir"] = json!(self.reviews);
         self.bind_writer_artifact_paths(&mut record);
-        if let Some(wait) = self.lease_wait() {
-            record["cargo_lease_wait"] = wait;
-        }
-        if let Some(lease) = self.cargo_slot.get() {
-            record["cargo_slot"] = json!({"index": lease.slot_index, "target": lease.path});
-        }
+        self.record_leases(&mut record);
         if record["plan"]["effort"].is_object() {
             record["attempt_capture"] = json!(1);
         }
