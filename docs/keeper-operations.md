@@ -592,9 +592,9 @@ directory and counts nothing. A `merge-close --keeper-scope --dry-run` leaves th
 count as it is; against a busy Keeper it exits 1. A first scoped pass without a cursor state file
 bootstraps from Keeper evidence, in a dry run too.
 
-Native Keeper `request_timing` records include signed `rss_delta_kib` when both
-process RSS samples are available. Concurrent requests and background refreshes
-can affect this process-wide number.
+Native Keeper `request_timing` reports signed `rss_delta_kib` when both process RSS
+samples are available. Other daemon work affects this process-wide metric. The
+[scheduled close fixture](evidence/keeper-scheduled-close-memory.md) isolates the pass.
 A first scheduled pass reads verified merge-close evidence from Keeper and
 takes the newest recorded merge on each repository's first-parent history.
 The pass also revisits earlier pending deliveries and initializes repositories
