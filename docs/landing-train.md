@@ -36,6 +36,8 @@ and Rust input registry as inputs of the CLI, worker core, policy binary and sta
 - **No train on a red main**: `build` asks `plangraph main-state` first and refuses with `main_red`, `main_pending`,
   `state_unknown` or `ref_not_forward_only`. A push whose suites its selection skipped, matrix jobs listed under their
   `${{ }}` name template included (`main_skipped.rs`), is green when its `select` and `ci-gate` jobs succeeded.
+  A failed scheduled baseline on the current tip enters the same red-main verdict and CI Watch alarm.
+  A successful idle schedule, in which only `select` and `ci-gate` ran, leaves that tip's verdict unchanged.
 
 - **Resolution by request** (`resolve.rs`, conflict note V12 to V15): the append rules of the keeper's resolve events as
   a state machine. A request (unique per build position, deadline 30 minutes) has at most one open submission; a
@@ -392,7 +394,7 @@ write. The keeper commands come from `--keeper-router` / `--keeper-l1` or `PG_LA
 
 `merge_batch.py push` labels a new train PR into main `ci-full` through the REST labels endpoint
 when it opens it (`gh pr edit --add-label` fails on repositories with classic project cards).
-GitHub's merge queue selects the automatic full run through its `merge_group` event.
+GitHub's `merge_group` event selects suites from the queue candidate's comparison range.
 The batch commands use the installed `plangraph` on PATH for Keeper and rollout commands, with
 `PLANGRAPH_BIN` as a fallback. A push can record the branch and PR when the journal CLI is
 unavailable and prints a warning. Keeper-backed settlement still requires the journal.
@@ -595,7 +597,7 @@ and readback. The test-support retry callback waits for the fixture to
 release its writer before the CLI retries.
 
 The tests workflow reports affected checks on the pull request's `ci-gate`.
-The merge group receives a separate `ci-gate` for the full suite before GitHub
+The merge group receives a separate `ci-gate` for its selected suites before GitHub
 lands it. A manual dispatch can also run the full suite. Native batch
 publication requests `land-part` when opening its draft PR.
 

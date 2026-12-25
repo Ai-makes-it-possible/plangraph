@@ -68,6 +68,8 @@ pub struct Keeper {
     pub acks: Vec<Value>,
     /// The lift lists of `lift_list`; `None` is a keeper that does not know the verb.
     pub lists: Option<Vec<Value>>,
+    /// The lift lists are answered only after this long.
+    pub lists_delay: Option<Duration>,
     /// `messages` ignores the message id it is asked for.
     pub blind: bool,
     /// The parked rows arrive right after the next lookup of a message id.
@@ -340,6 +342,7 @@ pub fn answer_keeper(stream: TcpStream, keeper: &Mutex<Keeper>) {
             "/v1/snapshot" => keeper.snapshot_delay,
             "/v1/show" => keeper.show_delay,
             "/v1/changelog" => keeper.changelog_delay,
+            "/v1/lift_list" => keeper.lists_delay,
             "/v1/messages" if query.get("trace_id").is_some_and(|t| t.starts_with("ack:")) => {
                 keeper.ack_delay
             }

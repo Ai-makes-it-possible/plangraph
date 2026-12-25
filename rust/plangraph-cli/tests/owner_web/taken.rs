@@ -76,3 +76,25 @@ fn a_slow_reading_of_the_order_comes_before_the_look_up_of_a_take() {
         "{state}"
     );
 }
+
+#[test]
+fn a_slow_reading_of_the_lift_lists_comes_before_the_look_up_of_a_take() {
+    let web = Web::new();
+    let seq = saved(&web);
+    confirm(&web, seq);
+    {
+        let mut keeper = web.keeper();
+        keeper.lists = Some(vec![
+            json!({"key": "demo:ASK", "option": "a", "sha256": "0", "items": []}),
+        ]);
+        // The look-up would take all the time there is, and the lists need more than is kept back.
+        keeper.ack_delay = Some(std::time::Duration::from_secs(25));
+        keeper.lists_delay = Some(std::time::Duration::from_secs(2));
+    }
+    let state = web.state();
+    assert_eq!(state["lists"]["demo:ASK"]["option"], "a", "{state}");
+    assert_eq!(
+        state["answers"]["demo:ASK"]["taken_known"], false,
+        "{state}"
+    );
+}

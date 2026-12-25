@@ -507,13 +507,13 @@ impl Session<'_> {
         note_unreadable(&more.unreadable);
         // What the reply cannot do without comes before the look-ups that may use all the time.
         let order = self.current::<OrderBody>("")?;
+        let mut state = json!({"can_write": true, "login": self.login});
+        self.show_lists(&mut state)?;
         let items = if chains.rows.is_empty() && more.rows.is_empty() {
             BTreeMap::new()
         } else {
             self.items(self.deadline)?
         };
-        let mut state = json!({"can_write": true, "login": self.login});
-        self.show_lists(&mut state)?;
         // Before the look-ups of a take, which may use all the time there is.
         let profile = self.read_profile();
         let unreadable: Vec<Value> = chains

@@ -1,6 +1,27 @@
 //! Which jobs of an attempt answer for an expected job, including jobs its selection skipped.
 use super::main_state::{Attempt, Job, Matrix};
 
+/// A green scheduled no-op has a successful select and ci-gate and every other job skipped.
+pub(super) fn scheduled_noop(matrix: &Matrix, attempt: &Attempt) -> bool {
+    let select = |job: &Job| matrix.suite(&attempt.tier, &job.name) == Some("select");
+    let gate = |job: &Job| job.name == "ci-gate";
+    attempt.status == "completed"
+        && attempt.conclusion.as_deref() == Some("success")
+        && attempt
+            .jobs
+            .iter()
+            .any(|job| select(job) && job_ok(job, false))
+        && attempt
+            .jobs
+            .iter()
+            .any(|job| gate(job) && job_ok(job, false))
+        && attempt
+            .jobs
+            .iter()
+            .filter(|job| !select(job) && !gate(job))
+            .all(|job| job.conclusion.as_deref() == Some("skipped"))
+}
+
 /// A job counts as satisfied when it succeeded, or was skipped by the suite selection of a push: the
 /// attempt's select job and its ci-gate job both succeeded (ci-gate validates every selected suite).
 pub(super) fn job_ok(job: &Job, skip_allowed: bool) -> bool {

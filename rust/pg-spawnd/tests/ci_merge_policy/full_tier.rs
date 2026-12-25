@@ -178,6 +178,7 @@ pub(super) fn assert_selector_consumers(workflow: &str) {
         "pytest/steps/Check nonempty selection/with/command",
         "pytest/steps/Fleet projection helper/with/shared",
         "pytest/steps/pytest (affected_tests.py run)/with/command",
+        "pytest/steps/Python tests that read a changed page/if",
         "pytest/steps/Upload general Python per-test durations/if",
         "pytest-postgres/strategy/matrix/include",
         "pytest-postgres/steps/Check nonempty collection/with/command",
