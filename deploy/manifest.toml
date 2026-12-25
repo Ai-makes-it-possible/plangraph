@@ -440,6 +440,12 @@ first_run = "plangraph env check prints the key count"
 
 [[binary]]
 package = "plangraph-cli"
+bin = "fleet-msg"
+hosts = ["all"]
+first_run = "fleet-msg status from any folder starts the checkout's client"
+
+[[binary]]
+package = "plangraph-cli"
 bin = "host-sync"
 hosts = ["all"]
 first_run = "host-sync with no arguments reports OK for each fleet tool"

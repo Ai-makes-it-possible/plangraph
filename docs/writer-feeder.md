@@ -655,6 +655,7 @@ policy cap, which the second count does not apply.
 * The writers of this computer are listed from the spawner's records of this computer and the
   launcher's session records. That list decides their places and their write sets, also where the
   listing of the fleet says otherwise; a writer whose records name no host is one of this computer.
+  [`sessions.waiting`](operations/oversight-inbox.md#sessions-waiting) reads the same local rows.
   A tick that may write lists them under the spawner's `native-writer-admission.lock`; while another
   start holds that lock the feeder does not start (`writer_admission_busy`). A run record without
   its `run_id` or `status`, a writer's session record without its `name`, `session_name` or `host`,

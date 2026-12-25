@@ -680,7 +680,8 @@ timers, and compares the `closed` rows of the first apply with `would-close.txt`
 An item merged between the two runs appears only in the apply.
 
 The oversight check `merge.open-overdue` raises one line per key that is still
-open, claimed or in review 2 hours after its whole `Plan-Item` reached main. A
+open, claimed or in review 2 hours after its whole `Plan-Item` reached main; the
+lines of one run reach a role as [one message](operations/oversight-inbox.md). A
 commit that only adds a spec, a changelog fragment or a map line starts no clock.
 It reads the `watch.json` of `pg-reconcile-merged` and the Keeper snapshot. It
 reports the source as unreadable when the file is missing, more than 3 hours old
