@@ -23,6 +23,9 @@ Records retain `tool_path` and `resolved_tools`. Relative PATH entries are made
 absolute against the caller's directory so they retain their meaning in the
 worktree. The writer, its resumed sessions and final gates all use that recorded
 PATH, including tools launched by gate scripts.
+The native worker snapshots repository Git configuration around each writer
+turn. A change ends the run with `GATEFAIL git config` and records the previous
+and current `core.hooksPath` values before head admission.
 
 ## Host preflight
 
@@ -180,10 +183,11 @@ before the follow-up instructions and review text. Later rounds review
 the delta from the previous head when it is an ancestor. If that delta would
 omit a previously accepted head recorded after final gates, the worker uses the
 full destination-based range unless the destination already contains that head. After a rebase they
-review the full diff and carry forward the previous findings. The HIGH+MED count of each round goes to
-`round_counts`; `native_writer::round_stop` applies the round progress rule of
-`round_progress.rs` to the round just finished and caps the run at that file's
-`MAX_ROUNDS` (exit 3 with `round_stop` `round_cap`, `no_progress` or
+review the full diff and carry forward the previous findings. The HIGH+MED count of each review
+goes to `round_counts`. Identified writers also record failed checks and review changes in
+the shared batch ledger before starting a fix. The progress rule in
+`round_progress.rs` uses that ledger and caps it at
+`MAX_ROUNDS` (exit 3 with `round_stop` `round_cap`, `high_file_churn`, `no_progress` or
 `slow_progress`; `no_session` when Codex
 reported no session ID to resume). ACCEPT starts the affected tests and lints.
 The exact-head receipt at `<git-dir>/fast-checks/<head>` keeps check timings and
@@ -428,6 +432,8 @@ Make the first native-codex run after a move a small canary; check its run recor
 Each terminal native writer attempt writes an immutable row in
 `runs/<run-id>/ledger.jsonl`. The first row describes the initial run.
 Explicit fix rounds append rows tagged with their `resume_number`.
+The batch fix receipt also requires a class-search row per review blocker.
+The format and churn rules are in [Native writer progress admission](native-writer-progress-admission.md).
 Repeated saves of the same row are idempotent; differing rows are refused. Atomic
 private writes and the existing nonblocking lock prevent partial or duplicate rows.
 A failure is printed and retained as `ledger_error` in `record.json`.
