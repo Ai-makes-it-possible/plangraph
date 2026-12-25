@@ -84,11 +84,11 @@ lapsing claims, quota runway, duplicate work, stale waits and changes on the sam
 12. **No project stands still.** This line comes first in every beat, before the landing pace. Measure
     every project with a standstill check, never judge it from state files: ready items (open, no open
     predecessor, not the operator's), running writers, minutes since the last push and the last closed
-    item. A project with ready items and no writer for 60 minutes stands still, also when items close,
-    somebody pushes, or its session writes that it waits. "Waiting with a reason" is no accepted state.
+    item. A project with ready items, no writer for 60 minutes and no pause or hold of the operator stands
+    still, also when items close, somebody pushes, or its session waits: no reason to wait is accepted.
     Remove the cause in the same turn: start the next batch, restart the session, answer the question,
     choose another model that the rules allow, or take work that the obstacle does not touch.
-    Between two beats a watch that ends at the first standstill keeps running, so that it wakes you; start
+    Between two beats a background watch runs. It ends at the first standstill, and its end wakes you; start
     it again after every end. A beat without a running watch, and a source that could not be read, are
     findings. The operator never has to ask whether work goes on. The steps are in section 9 of
     `references/detection.md`.
