@@ -19,6 +19,7 @@ pub(super) mod frozen_apply_tests;
 mod keeper_rules;
 mod lift;
 pub(super) mod merged_open;
+mod moved;
 pub(super) mod named_close;
 mod part_reconcile;
 mod reconcile;

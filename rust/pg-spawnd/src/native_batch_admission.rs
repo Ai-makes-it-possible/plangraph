@@ -30,8 +30,7 @@ pub(crate) fn check_scope(
     };
     for row in crate::records::checked_runs(state).map_err(unreadable)? {
         let id = row["run_id"].as_str().expect("checked run identity");
-        if row["run_kind"] != "native-codex"
-            || !matches!(row["role"].as_str(), None | Some("implement" | "writer" | "fix"))
+        if !crate::native_writer_policy::writer_record(&row)
             // The origin hands off its released queue row before the target registers.
             || (row["status"] == "queued" && row["origin_receipt"] == true && row["overflow_remote"] != true)
             || pg_worker_core::run_finished(&row).map_err(|_| unreadable(id.to_owned()))?
@@ -80,4 +79,29 @@ pub(crate) fn check_card(state: &Path, card: &Value) -> Result<(), ToolError> {
         .map_err(crate::placement::parameter)?;
     let keys = lane_guard::launch_keys("", &extra).map_err(crate::placement::parameter)?;
     check(state, card, &keys)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_running_writer_without_a_role_holds_its_item_and_a_review_does_not() {
+        for (role, held) in [
+            (json!(null), true),
+            (json!("implement"), true),
+            (json!("review"), false),
+        ] {
+            let state = tempfile::tempdir().unwrap();
+            let run = state.path().join("runs/run-a");
+            std::fs::create_dir_all(&run).unwrap();
+            let record = json!({"run_id":"run-a","run_kind":"native-codex","role":role,
+                "status":"running","item_key":"demo:A"});
+            std::fs::write(run.join("record.json"), record.to_string()).unwrap();
+            let answer = check_scope(state.path(), &json!({}), &["demo:A".into()]);
+            let code = answer.err().map(|refusal| refusal.code);
+            assert_eq!(code, held.then_some("duplicate_batch"), "{record}");
+        }
+    }
 }

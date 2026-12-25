@@ -12,6 +12,8 @@ mod card_fixture;
 mod codex_fixture;
 #[path = "native_writer_fixture/slices.rs"]
 mod slices_fixture;
+#[path = "native_writer_fixture/wait.rs"]
+mod wait_fixture;
 #[path = "native_writer_fixture/work_root.rs"]
 mod work_root;
 use std::{fs, path::Path, process::Command};
@@ -454,6 +456,7 @@ printf '{{"index_identity":"fixture-index","index_commit":"%s","index":"fixture-
         .env("GIT_AUTHOR_NAME", "Fixture").env("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
         .env("GIT_COMMITTER_NAME", "Fixture").env("GIT_COMMITTER_EMAIL", "fixture@example.invalid")
         .env("NATIVE_BINARY", spawnd)
+        .env("FIXTURE_WAIT", wait_fixture::command())
         .env("PG_TEST_BUILD_MOUNT", build_mount)
         .env("PLANGRAPH_NATIVE_REVIEW_CLI", serde_json::json!(["python3", review_cli]).to_string())
         .env("FIXTURE_DIR", &dir).env("FIXTURE_BASE", &base).env("PLANGRAPH_HOST_NAME", "fixture")
@@ -773,9 +776,7 @@ async def check():
             updated.write_text(json.dumps(run))
             updated.replace(run_file)
             artifact = pending.with_suffix('.txt')
-            for _ in range(150):
-                if artifact.is_file(): break
-                await asyncio.sleep(.05)
+            await asyncio.to_thread(__import__('subprocess').run, json.loads(os.environ['FIXTURE_WAIT']), env=dict(os.environ, FIXTURE_WAIT_REQUEST=json.dumps(dict(file=str(artifact), record=str(root/'state'/'runs'/final['run_id']/'record.json')))), check=True)
             assert artifact.read_text() == (
                 f'HEAD: {head}\nFILES READ: writer.txt\n'
                 'TESTS: cargo test -p fixture — 1 passed\nVERDICT: ACCEPT\n')
@@ -783,21 +784,14 @@ async def check():
         holding = await admitted_spawn(service, dict(card=card, prompt='brief marker hold marker'))
         holding = service.result(holding['run_id'])
         pidfile = pathlib.Path(holding['cwd'])/'hold.pid'
-        for _ in range(500):
-            if pidfile.exists(): break
-            await asyncio.sleep(.01)
-        assert pidfile.exists(), holding
+        await asyncio.to_thread(__import__('subprocess').run, json.loads(os.environ['FIXTURE_WAIT']), env=dict(os.environ, FIXTURE_WAIT_REQUEST=json.dumps(dict(file=str(pidfile), record=str(root/'state'/'runs'/holding['run_id']/'record.json'), running=True))), check=True)
         assert holding['cwd'] != record['cwd'], holding
         assert subprocess.check_output(['git','-C',card['repo'],'status','--porcelain'], text=True) == ''
         codex_pid, tool_pid = map(int, pidfile.read_text().split())
         try:
             service.tasks[holding['run_id']].cancel()
             await asyncio.gather(service.tasks[holding['run_id']], return_exceptions=True)
-            for _ in range(100):
-                stat = subprocess.run(['ps','-o','stat=','-p',str(tool_pid)], capture_output=True, text=True).stdout.strip()
-                if not stat or stat.startswith('Z'): break
-                await asyncio.sleep(.01)
-            assert not stat or stat.startswith('Z'), 'native cancellation left Codex tools alive'
+            await asyncio.to_thread(__import__('subprocess').run, json.loads(os.environ['FIXTURE_WAIT']), env=dict(os.environ, FIXTURE_WAIT_REQUEST=json.dumps(dict(pid=tool_pid, record=str(root/'state'/'runs'/holding['run_id']/'record.json')))), check=True)
         finally:
             import signal
             try: os.killpg(codex_pid, signal.SIGKILL)

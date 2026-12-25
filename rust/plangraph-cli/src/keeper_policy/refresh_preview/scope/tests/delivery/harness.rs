@@ -15,7 +15,8 @@ pub(in crate::keeper_policy::refresh_preview) struct Harness<'py> {
     refresh: Object<'py>,
     pub(in crate::keeper_policy::refresh_preview) principal: Object<'py>,
     candidates: Object<'py>,
-    watched: bool,
+    /// The pass is the hourly watch report.
+    pub(in crate::keeper_policy::refresh_preview) watched: bool,
 }
 
 impl<'py> Harness<'py> {
@@ -202,8 +203,19 @@ impl<'py> Harness<'py> {
         items: &[Value],
         apply: bool,
     ) -> Value {
+        self.pass_after(items, apply, || ())
+    }
+
+    /// The same pass, with something happening between the warm index and the close.
+    pub(in crate::keeper_policy::refresh_preview) fn pass_after(
+        &self,
+        items: &[Value],
+        apply: bool,
+        between: impl FnOnce(),
+    ) -> Value {
         let py = self.py;
         self.warm(items);
+        between();
         self.refresh
             .set("state", &py.text("ready").unwrap())
             .unwrap();

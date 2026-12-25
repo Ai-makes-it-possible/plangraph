@@ -50,7 +50,10 @@ pub(super) fn batch(report: &Value, count: u64, alert: bool) -> Result<Value, St
               "deployment_pending_count": duties.len(),
               // The oversight alarm on overdue merges reads these two from the state file.
               "merged_open": report["merged_open"],
-              "merged_open_unread": report["merged_open_unread"]}),
+              "merged_open_unread": report["merged_open_unread"],
+              // Named for the reader of the hourly report: what was not read, and what moved on.
+              "unread_projects": report["unread_projects"],
+              "moved_projects": report["moved_projects"]}),
     )
 }
 

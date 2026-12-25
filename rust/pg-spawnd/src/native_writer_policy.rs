@@ -12,13 +12,20 @@ pub(crate) fn may_hold_place(row: &Value) -> bool {
     matches!(row["status"].as_str(), Some("running" | "waiting")) && row["ended"].is_null()
 }
 
+/// Whether a record is a native writer's. Native writer launch required the implement role before
+/// records carried it, so a native-codex record that names no role is one.
+pub(crate) fn writer_record(row: &Value) -> bool {
+    row["run_kind"] == "native-codex"
+        && matches!(
+            row["role"].as_str(),
+            None | Some("implement" | "writer" | "fix")
+        )
+}
+
 /// Select locally owned native runs that currently occupy a writer place.
 pub(crate) fn live_writer(row: &Value) -> bool {
     may_hold_place(row)
-        && row["run_kind"] == "native-codex"
-        // Native writer launch required the implement role before records carried it.
-        && (row["role"].is_null()
-            || matches!(row["role"].as_str(), Some("implement" | "writer" | "fix")))
+        && writer_record(row)
         && row["writer_place_released"] != true
         && row["origin_receipt"] != true
         && row["overflow_remote"] != true
@@ -322,6 +329,20 @@ mod tests {
             host_profile(&registry, None, away, None),
             Ok(Some(json!({})))
         );
+    }
+
+    #[test]
+    fn a_native_record_without_a_role_is_a_writer_and_a_review_record_is_not() {
+        for (mut row, writer) in [
+            (json!({"run_kind":"native-codex"}), true),
+            (json!({"run_kind":"native-codex","role":"fix"}), true),
+            (json!({"run_kind":"native-codex","role":"review"}), false),
+            (json!({"run_kind":"claude"}), false),
+        ] {
+            assert_eq!(writer_record(&row), writer, "{row}");
+            row["status"] = json!("running");
+            assert_eq!(live_writer(&row), writer, "{row}");
+        }
     }
 
     #[test]
