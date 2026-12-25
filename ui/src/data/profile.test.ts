@@ -7,16 +7,15 @@ const profile = { name: "Gee", colours: "dark", order: ["lab", "demo"], seq: 4 }
 
 describe("the profile of who is signed in", () => {
   test("is read with the reader's projects and the sign-out address", () => {
-    const read = state({ profile, reader: { projects: ["demo", "lab"] }, sign_out: "https://auth.example.invalid/logout", test_key: "demo:TRY" })
+    const read = state({ profile, reader: { projects: ["demo", "lab"] }, sign_out: "https://auth.example.invalid/logout" })
     expect(read.profile).toEqual(profile)
     expect(read.reader).toEqual(["demo", "lab"])
     expect(read.signOut).toBe("https://auth.example.invalid/logout")
-    expect(read.testKey).toBe("demo:TRY")
   })
 
   test("is absent where the service names none, and unknown colours follow the system", () => {
     const plain = state()
-    expect([plain.profile, plain.reader, plain.signOut, plain.testKey]).toEqual([undefined, undefined, undefined, undefined])
+    expect([plain.profile, plain.reader, plain.signOut]).toEqual([undefined, undefined, undefined])
     expect(state({ profile: { ...profile, colours: "pink" } }).profile?.colours).toBe("system")
   })
 

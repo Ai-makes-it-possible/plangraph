@@ -94,7 +94,7 @@ test("a reader sees their projects and keeps their order", async ({ app, page })
   await expect(rows.nth(1)).toHaveAttribute("data-project", "harbour")
 })
 
-test("no profile is offered to a login without rights or to the test login", async ({ app, page }) => {
+test("no profile is offered to a login without rights", async ({ app, page }) => {
   service.canWrite = false
   service.login = "nobody"
   service.signOut = undefined
@@ -102,14 +102,6 @@ test("no profile is offered to a login without rights or to the test login", asy
   await user(page, "nobody").click()
   await expect(panel(page)).toContainText("Signed in as nobody")
   await expect(panel(page).getByRole("link")).toHaveCount(0)
-  await expect(panel(page).getByRole("button", { name: "Save profile" })).toHaveCount(0)
-
-  service.canWrite = true
-  service.login = "probe"
-  service.testKey = "harbour:Q-COLOUR"
-  await page.reload()
-  await user(page, "probe").click()
-  await expect(panel(page)).toContainText("saves for harbour:Q-COLOUR only")
   await expect(panel(page).getByRole("button", { name: "Save profile" })).toHaveCount(0)
 })
 
@@ -267,7 +259,7 @@ test("a question learned by one login is not kept for the next, also over a relo
   await expect(page.locator("body")).not.toContainText("Only the owner may see this wording")
 })
 
-for (const login of ["alex", "guest", "probe"]) {
+for (const login of ["alex", "guest"]) {
   test(`the menu of ${login} follows header forwarding without reloading`, async ({ app, page }) => {
     service.forwardLogin = false
     service.login = login
@@ -275,12 +267,11 @@ for (const login of ["alex", "guest", "probe"]) {
       service.canWrite = false
       service.reader = ["harbour"]
     }
-    if (login === "probe") service.testKey = "harbour:Q-COLOUR"
     const first = page.waitForRequest("**/next/api/state")
     await app.open("#/questions/harbour:Q-COLOUR")
     expect(await (await first).headerValue("Plangraph-Login")).not.toBeNull()
     await user(page, login).click()
-    if (login !== "probe") await expect(panel(page)).toContainText("Profile not set up yet")
+    await expect(panel(page)).toContainText("Profile not set up yet")
     if (login !== "alex") await expect(panel(page)).toContainText("Saving is not set up yet")
     await expect(shownName(page)).toHaveCount(0)
     await expect(panel(page).getByRole("button", { name: "Save profile" })).toHaveCount(0)
@@ -290,8 +281,7 @@ for (const login of ["alex", "guest", "probe"]) {
     service.forwardLogin = true
     await focus(page)
     await expect(panel(page)).not.toContainText("not set up yet")
-    if (login !== "probe") await expect(shownName(page)).toBeVisible()
-    if (login === "probe") await expect(answer).toBeVisible()
+    await expect(shownName(page)).toBeVisible()
   })
 }
 

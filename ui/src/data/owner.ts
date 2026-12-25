@@ -81,8 +81,6 @@ export interface OwnerState {
   reader?: string[]
   /** The sign-out address of the login proxy. */
   signOut?: string
-  /** The one item a test login saves for. */
-  testKey?: string
   /** The reminders by item key, and the requests for more information; neither answers anything. */
   later?: Map<string, Reminder>
   asked?: Map<string, Asked>
@@ -167,7 +165,7 @@ export function readState(value: unknown): OwnerState {
     return seq !== null ? [[key, { day: day ?? "", seq }]] : []
   })
   const profile = readProfile(file.profile)
-  const [signOut, testKey] = [str(file.sign_out), str(file.test_key)]
+  const signOut = str(file.sign_out)
   const loginHeader = file.login_header === true
   const unreadable = (Array.isArray(file.unreadable) ? file.unreadable : []).flatMap((entry): [string, number][] => {
     const [key, seq] = [str(raw(entry).key), num(raw(entry).seq)]
@@ -178,7 +176,7 @@ export function readState(value: unknown): OwnerState {
     return read ? [[key, read]] : []
   })
   return {
-    canWrite: file.can_write && (!testKey || loginHeader),
+    canWrite: file.can_write,
     loginHeader,
     login: str(file.login),
     answers: new Map(answers),
@@ -189,7 +187,6 @@ export function readState(value: unknown): OwnerState {
     ...(isRaw(file.reader) && { reader: strings(file.reader.projects) }),
     // A link of the page may lead nowhere but to a web address.
     ...(signOut && /^https?:\/\//.test(signOut) && { signOut }),
-    ...(testKey && { testKey }),
     ...(later.length && { later: new Map(later) }),
     ...(asked.length && { asked: new Map(asked) }),
     ...(lists.length && { lists: new Map(lists) }),

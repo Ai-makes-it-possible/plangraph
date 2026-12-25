@@ -86,12 +86,10 @@ fn items() -> Value {
     let choices = json!({"options": [{"id": "yes", "label": "Yes", "consequence": "It is done."},
         {"id": "no", "label": "No", "consequence": "It stays."}]});
     let mut asked = item("ASK", "question");
-    asked["choices"] = choices.clone();
-    let mut tried = item("TRY", "question");
-    tried["choices"] = choices;
+    asked["choices"] = choices;
     let mut goal = item("GOAL", "goal");
-    goal["depends_on"] = json!(["demo:ASK", "demo:TRY", "demo:LANE"]);
-    json!({"items": [goal, asked, tried, item("LANE", "lane")]})
+    goal["depends_on"] = json!(["demo:ASK", "demo:LANE"]);
+    json!({"items": [goal, asked, item("LANE", "lane")]})
 }
 
 /// The installed command starts on the same settings and closes a peer that is not the proxy.
@@ -147,7 +145,6 @@ fn a_save_is_kept() {
     let text = config_text(&root, &keeper_url, &socket, "[\"demo\"]")
         .replace("https://plan.example.invalid", &origin)
         .replace("demo-lead", "receiver");
-    let text = format!("test_login = \"probe\"\ntest_key = \"demo:TRY\"\n{text}");
     secret(&root.join("token"), keeper.token("owner-web"));
     let config = root.join("service.toml");
     std::fs::write(&config, &text).unwrap();
@@ -157,7 +154,7 @@ fn a_save_is_kept() {
     let login = Arc::new(Mutex::new("owner".to_owned()));
     let mut service = Service::new(config, socket.clone());
     let keeper = Arc::new(Mutex::new(keeper));
-    let (parts, who) = (keeper.clone(), login.clone());
+    let parts = keeper.clone();
     let control = move |order: &str| {
         let mut keeper = parts.lock().unwrap();
         match order {
@@ -169,10 +166,7 @@ fn a_save_is_kept() {
             "keeper-up" => keeper.start(),
             "lose-reply" => lose.next.store(true, Ordering::SeqCst),
             "lost" => return json!({"replies": lose.replies.load(Ordering::SeqCst)}),
-            "as-owner" => *who.lock().unwrap() = "owner".into(),
-            "as-probe" => *who.lock().unwrap() = "probe".into(),
             "answers" => return keeper.owner(&["answers", "--json"]),
-            "tests" => return keeper.owner(&["answers", "--test", "--json"]),
             "rows" => return keeper.call("messages?trace_id=owner-answer", None),
             other => panic!("unknown order {other}"),
         }

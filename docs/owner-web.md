@@ -2,8 +2,7 @@
 
 `plangraph owner serve` lets the owner save answers and the project order from the page (D-7480, D-7481).
 Every successful write is a durable keeper message of the principal `owner-web` under the authenticated
-login. The test login sees only its test answers. Readers and other logins get `can_write: false` and no
-data saved by the owner. Specs: `docs/specs/PG-ANSWER-UI.md`,
+login. Readers and other logins get `can_write: false` and no data saved by the owner. Specs: `docs/specs/PG-ANSWER-UI.md`,
 `docs/specs/WEB-QUESTIONS-MORE-OPTIONS.md`
 and `docs/specs/WEB-QUESTIONS-HISTORY.md`. Code: `rust/plangraph-cli/src/owner_web/`.
 
@@ -22,39 +21,20 @@ Way of a request: browser, login proxy (login and second factor), mutual TLS sid
   `not allowed`.
 - Before the owner enables forwarding in the running sidecar, a missing header still allows the
   owner’s answer, order, undo, reminder and information request writes under the existing checks.
-  Owner and reader profile writes get 403 with `profile not set up yet`. The test login and every
-  other login also have saving disabled.
+  Owner and reader profile writes get 403 with `profile not set up yet`.
 - The page sends the header on each state read, starting before it knows the login. The boolean
   `login_header` reports whether it reached the service, regardless of its value. When it is false,
-  the owner and reader menus show “Profile not set up yet” in place of the form, and the reader and
-  test login see “Saving is not set up yet” with no save buttons. The next state read picks up a
-  forwarding change in the open page.
-
-## The test login
-
-`test_login` and `test_key`, both set or neither (the default), let the way of a save be tried in
-production without the owner's name. That login may `POST answer` for the one item `test_key` and nothing
-else: no other item, order, undo, reminder, request for information or history. It reads its own answer of
-that item only, never the owner's answers, order, names or times, and a test login that is set in place of
-another sees none of its rows. `test_login` may not be the owner's name
-in any case of letters, or the service does not start. Its rows have the trace `owner-test`, go to
-`owner-log` and are printed by `plangraph owner answers --test` only: they are no answers, reach no
-receiver, cannot be taken and close or change no item.
-An answer of the test login for another item is refused with 422, so that the page says why; every other
-write of it with 403.
-
-To prove the way in production: add a second user at the login proxy; define an open question that waits
-for the owner and is only there for this; set both settings and restart `pg-owner-web.service`; sign in as
-that user, answer the question on the page and reload it; `plangraph owner answers --test` prints the row
-and `plangraph owner answers` does not.
+  the owner and reader menus show “Profile not set up yet” in place of the form, and the reader sees
+  “Saving is not set up yet” with no save buttons. The next state read picks up a forwarding change
+  in the open page.
 
 ## The proof that a save is kept
 
 `rust/plangraph-cli/tests/owner_web/kept.rs` puts the real parts together: the built page in a real
 browser, a test proxy that does what the login proxy and `deploy/keeper-proxy/nginx.conf` do, the service
 behind its unix socket, and the keeper daemon on a scratch PostgreSQL. It answers, reloads, restarts
-service and keeper, changes the answer, saves while the keeper is down and after a lost reply, and tries the
-test login. It is run by hand, because it needs what no CI job has in one place: the built page, a Chromium
+service and keeper, changes the answer, saves while the keeper is down and after a lost reply. It is run
+by hand, because it needs what no CI job has in one place: the built page, a Chromium
 (`npm --prefix ui ci`, `UI_BROWSER` or `npx playwright install chromium`), PostgreSQL server tools
 (`PG_BIN`) and psycopg (`PLANGRAPH_TEST_PG_PYTHONPATH`), on one host.
 
@@ -78,8 +58,8 @@ Whoever reads the keeper can read it: the owner and the owner's agents. No web l
 profile takes no other field.
 
 `[readers]` names logins that read, each with its projects: `guest = ["demo"]`. A reader's login has only
-letters, digits and `._@-`, at most 64, does not start with a dot and is not the owner's or the test login's
-name in any case of letters, or the service does not start. A reader may `GET state`, which holds their
+letters, digits and `._@-`, at most 64, does not start with a dot and is not the owner's name
+in any case of letters, or the service does not start. A reader may `GET state`, which holds their
 projects and their profile and nothing the owner saved, and may `POST profile`. Every other login reads nothing
 and writes nothing. The service gives a reader no content of an item; that comes from the published data.
 
@@ -110,16 +90,15 @@ list ends after the default. It is compared after the lookup of `request_id`, `r
 item, and before the options; it is not stored.
 A question may have a lift list: the items that one of its options frees from the owner's mark
 ([lift by the owner's answer](keeper/lift.md)). Only the owner receives lift lists.
-The test login can save its isolated test answer without a lift. The owner's page shows exactly the keys and
-titles of `lists` and keeps no list of its own; a chosen lifting option is dropped when the list
-changes. A save is stored only when `lift_shown` is the `sha256` of the list in effect, or both are
+The owner's page shows exactly the keys and titles of `lists` and keeps no list of its own; a chosen
+lifting option is dropped when the list changes. A save is stored only when `lift_shown` is the `sha256` of the list in effect, or both are
 absent; otherwise it is answered like a changed question, also when the keeper does not know the verb.
 A save with a hash is written by the keeper verb `lift-answer`, which checks the list and appends in one
 step; a keeper that lacks it stores nothing and the save is answered the same way.
 An order without a saved one has `seq` 0, `login` and `at` null and the configured `start_order`.
 
-`GET state` also names, each only where there is one: `sign_out`; `profile: {name, colours, order, seq}` of the
-login; `reader: {projects}`; and `test_key`. A reader's `order` holds their projects, those of the profile's
+`GET state` also names, each only where there is one: `sign_out`, `profile: {name, colours, order, seq}` of the
+login, and `reader: {projects}`. A reader's `order` holds their projects, those of the profile's
 order first, with the profile's `seq` where it orders any.
 
 | Status | Body | Meaning |
@@ -169,10 +148,7 @@ They use the caller's own keeper profile, `PG_URL` and `PG_TOKEN_FILE`.
 plangraph owner answers [--since SEQ] [--key KEY] [--json]
 plangraph owner answers --take SEQ [--json]
 plangraph owner order [--json]
-plangraph owner answers --test [--since SEQ] [--key KEY] [--json]
 ```
-
-`--test` prints the rows of the test login, in no other command.
 
 Each chosen option is printed with its stored words (`chosen <id>: <label>`, in JSON `labels`).
 `--take` prints the answer with `item_changed` and then acknowledges it; the keeper accepts that only from
@@ -226,8 +202,7 @@ order applies, and the Keeper gets the lift verbs last.
 mode 0600; with another owner or mode the service does not start. Unit: `deploy/systemd/pg-owner-web.service`. The proxy
 steps and live checks are in `deploy/keeper-proxy/README.md`.
 
-Optional: `sign_out_url` and `[readers]` (above); `test_login` and `test_key` (above). Without them nothing
-of this is offered.
+Optional: `sign_out_url` and `[readers]` (above).
 
 ## Known limits
 

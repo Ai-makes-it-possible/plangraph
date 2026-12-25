@@ -87,7 +87,6 @@ export class Stub {
   forwardLogin = true
   /** Who is signed in: none of these is named unless a test sets it. */
   signOut?: string
-  testKey?: string
   reader?: string[]
   profile?: { name: string; colours: string; order: string[]; seq: number }
   order: { order: string[]; login: string | null; at: string | null; seq: number } = { order: START_ORDER, login: null, at: null, seq: 0 }
@@ -201,18 +200,12 @@ export class Stub {
 
   /** What the service adds for who is signed in. */
   private signedIn(): Record<string, unknown> {
-    const { signOut, testKey, reader, profile } = this
+    const { signOut, reader, profile } = this
     return {
       ...(signOut && { sign_out: signOut }),
-      ...(testKey && { test_key: testKey }),
       ...(reader && { reader: { projects: reader } }),
       ...(profile && { profile }),
     }
-  }
-
-  /** A test save has its own chain and has no lift list. */
-  private get shownLists(): Stub["lists"] {
-    return this.testKey ? {} : this.lists
   }
 
   /** The signed-in state and whether the probe header reached the service. */
@@ -238,7 +231,7 @@ export class Stub {
       login,
       login_header,
       answers,
-      ...(Object.keys(this.shownLists).length && { lists: this.shownLists }),
+      ...(Object.keys(this.lists).length && { lists: this.lists }),
       ...(unreadable.length && { unreadable }),
       later: this.later,
       asked: this.requests,
@@ -283,8 +276,8 @@ export class Stub {
     const type = headers.find(({ name }) => name.toLowerCase() === "content-type")?.value
     post.login = loginHeader
     if (this.shut !== null) return reply([this.shut, REPLIES.not_allowed!.body])
-    const owner = this.canWrite && !this.testKey
-    const may = owner || (this.testKey ? path === "answer" : !!this.reader && path === "profile")
+    const owner = this.canWrite
+    const may = owner || (!!this.reader && path === "profile")
     if (!may) return reply(say("not_allowed"))
     if (loginHeader !== undefined) {
       if (loginHeaders.length !== 1 || loginHeader !== this.login) return reply(say("not_allowed"))
@@ -299,9 +292,6 @@ export class Stub {
       return reply(say("bad_request"))
     }
     const admitted = this.login
-    if (this.testKey && body.key !== this.testKey) {
-      return reply(say("refused_item", { reason: "this login saves for its test item only" }))
-    }
     await this.gate
     return reply(this.write(path, text, body, admitted))
   }
@@ -367,7 +357,7 @@ export class Stub {
     const current = path === "answer" ? (this.answers[key] ?? { seq: this.unreadable[key] ?? 0 }) : this.order
     if (body.replaces !== current.seq) return this.inEffect(path, key)
     if (path === "answer") {
-      if (digestOf(item!) !== body.shown || body.lift_shown !== this.shownLists[key]?.sha256) {
+      if (digestOf(item!) !== body.shown || body.lift_shown !== this.lists[key]?.sha256) {
         const { title = null, description = null, choices = null } = item!
         return say("changed", { question: { title, description, choices } })
       }

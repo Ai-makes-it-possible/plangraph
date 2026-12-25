@@ -1,15 +1,12 @@
-//! What each login may do, from `owner-web.toml`: the owner writes, the test login saves for
-//! its one item, a reader reads the projects given to them and keeps a profile, every other
-//! login reads nothing and writes nothing.
-use super::store::{check_order, is_item_name};
+//! What each login may do: the owner writes, a reader reads their projects and keeps a profile,
+//! and every other login reads nothing and writes nothing.
+use super::store::check_order;
 use super::Config;
 use std::collections::BTreeMap;
 
 /// Who sends a request, decided once at the door.
 pub(super) enum Who {
     Owner,
-    /// The test login with the one item it saves for.
-    Test(String),
     /// A login with the projects given to it.
     Reader(Vec<String>),
     Other,
@@ -52,12 +49,9 @@ impl Config {
         if login == self.owner_login {
             return Who::Owner;
         }
-        match (&self.test_login, &self.test_key) {
-            (Some(test), Some(key)) if test == login => Who::Test(key.clone()),
-            _ => match self.readers.get(login) {
-                Some(projects) => Who::Reader(projects.clone()),
-                None => Who::Other,
-            },
+        match self.readers.get(login) {
+            Some(projects) => Who::Reader(projects.clone()),
+            None => Who::Other,
         }
     }
 
@@ -69,33 +63,12 @@ impl Config {
         if !self.sign_out_url.as_deref().is_none_or(is_address) {
             return Err("sign_out_url");
         }
-        self.check_test_login()?;
         check_readers(&self.readers)?;
         // Also not in another case, which a login proxy may take for the same person.
-        let taken = |login: &String| {
-            let others = [Some(&self.owner_login), self.test_login.as_ref()];
-            let mut others = others.into_iter().flatten();
-            others.any(|other| other.eq_ignore_ascii_case(login))
-        };
+        let taken = |login: &String| self.owner_login.eq_ignore_ascii_case(login);
         match self.readers.keys().any(taken) {
             true => Err("readers"),
             false => Ok(()),
-        }
-    }
-
-    fn check_test_login(&self) -> Result<(), &'static str> {
-        match (&self.test_login, &self.test_key) {
-            (None, None) => Ok(()),
-            // Also not the owner's name in another case, which a login proxy may take for it.
-            (Some(test), Some(_))
-                if !is_login(test) || test.eq_ignore_ascii_case(&self.owner_login) =>
-            {
-                Err("test_login")
-            }
-            (Some(_), Some(key)) if !is_item_name(key) => Err("test_key"),
-            (Some(_), Some(_)) => Ok(()),
-            (Some(_), None) => Err("test_key"),
-            (None, Some(_)) => Err("test_login"),
         }
     }
 }

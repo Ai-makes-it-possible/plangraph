@@ -24,7 +24,7 @@ rust/plangraph-cli/src/owner_web/store.rs	write	yes	E3	changed: dispatch (6 line
 rust/plangraph-cli/tests/owner_web.rs	write	yes	E2	changed: one module (2 lines)
 rust/plangraph-cli/tests/owner_web/doors.rs	write	yes	E2	changed: the sidecar's headers
 rust/plangraph-cli/tests/owner_web/kept_parts.rs	write	yes	E2	changed: the test proxy passes the login header
-rust/plangraph-cli/tests/owner_web/probe.rs	write	yes	E1	changed: tests of the test login
+rust/plangraph-cli/tests/owner_web/probe.rs	write	yes	E1	changed: refusal tests
 rust/plangraph-cli/tests/owner_web/profiles.rs	write	yes	E2,E3,E4	new (200 lines)
 rust/plangraph-cli/tests/owner_web/stub.rs	write	yes	E3	changed: slow and broken profile reads
 rust/plangraph-cli/tests/owner_web/support.rs	write	yes	E2	changed: a write names its login

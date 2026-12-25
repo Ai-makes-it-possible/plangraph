@@ -50,18 +50,6 @@ test("sends the shown hash with the answer", async ({ app, page }) => {
   expect(service.posts.map((p) => p.body.lift_shown)).toEqual(["one"])
 })
 
-test("the test login can save its answer without seeing or applying the owner's lift list", async ({ app, page }) => {
-  service.login = "probe"
-  service.testKey = COLOUR
-  await app.open(`#/questions/${COLOUR}`)
-  await expect(page.getByRole("button", { name: "Signed in as probe" })).toBeVisible()
-  await expect(page.getByTestId("lift-list")).toHaveCount(0)
-  await radio(page, "Green").click()
-  await save(page).click()
-  await expect(status(page)).toContainText("Saved under your login")
-  expect(service.posts.map((post) => [post.login, post.body.lift_shown])).toEqual([["probe", undefined]])
-})
-
 test("a list changed meanwhile is shown anew and nothing is saved", async ({ app, page }) => {
   await open(app, page)
   await radio(page, "Green").click()

@@ -110,10 +110,7 @@ fn web_reader_settings_publish_only_file_presence() {
     fixture.home(file, contents);
     fixture.home(
         ".config/plangraph/owner-web.toml",
-        &format!(
-            "sign_out_url = \"https://sign-out.example.invalid\"\ntest_login = \"example-probe\"\n\
-             test_key = \"demo:RESTRICTED-ITEM\"\n{contents}"
-        ),
+        &format!("sign_out_url = \"https://sign-out.example.invalid\"\n{contents}"),
     );
     let document = fixture.document();
     assert!(row(&document, id)["value"].is_null());
@@ -131,22 +128,18 @@ fn web_reader_settings_publish_only_file_presence() {
     let document = fixture.document();
     assert_eq!(row(&document, id)["running"], "set");
     assert_eq!(row(&document, id)["in_force"], "yes");
-    for key in ["sign_out_url", "test_login", "test_key"] {
-        let setting = row(
-            &document,
-            &format!("deploy/systemd/owner-web.toml.example#{key}"),
-        );
-        assert_eq!(setting["value"], "hidden");
-        assert_ne!(setting["subject"], "Not in the list");
-    }
+    let setting = row(
+        &document,
+        "deploy/systemd/owner-web.toml.example#sign_out_url",
+    );
+    assert_eq!(setting["value"], "hidden");
+    assert_ne!(setting["subject"], "Not in the list");
     let text = document.to_string();
     for private in [
         file,
         "example-reader",
         "restricted-project",
         "sign-out.example.invalid",
-        "example-probe",
-        "RESTRICTED-ITEM",
     ] {
         assert!(!text.contains(private), "{private} is published");
     }

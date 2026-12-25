@@ -21,9 +21,9 @@ export function UserMenu({ owner, groups }: { owner: Owner; groups: GroupsFile }
     return () => removeEventListener("keydown", onKey)
   }, [open])
   if (!state?.login) return null
-  const { login, loginHeader, profile, reader, testKey, signOut } = state
+  const { login, loginHeader, profile, reader, signOut } = state
   const name = profile?.name || login
-  const keeps = reader !== undefined || (state.canWrite && !testKey)
+  const keeps = reader !== undefined || state.canWrite
   return (
     <div className="relative shrink-0">
       <Button variant="ghost" className="h-10 min-w-10 gap-1.5 px-2" aria-expanded={open} aria-label={`Signed in as ${name}`} onClick={() => setOpen(!open)}>
@@ -38,8 +38,7 @@ export function UserMenu({ owner, groups }: { owner: Owner; groups: GroupsFile }
             Signed in as <strong>{name}</strong>
             {name !== login && ` (${login})`}
           </p>
-          {testKey && loginHeader && <p className="[overflow-wrap:anywhere]">Test login: it saves for {testKey} only, and nothing counts as the owner’s answer.</p>}
-          {!loginHeader && (reader !== undefined || testKey) && <p>Saving is not set up yet</p>}
+          {!loginHeader && reader !== undefined && <p>Saving is not set up yet</p>}
           {reader && <p>You can read: {reader.map((project) => projectName(groups, project)).join(", ")}.</p>}
           {signOut && (
             <a href={signOutAt(signOut, location.href)} className="flex h-10 items-center rounded-lg border px-3 font-medium hover:bg-muted">

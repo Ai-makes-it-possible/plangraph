@@ -11,7 +11,7 @@ const PAUSE_MS = 30_000
 /** What the service holds of the past, read by the page that shows it, and only for the owner. */
 export function useRecorded(owner: Owner, needed = true): PastRead {
   const { service, viewer } = owner
-  const admitted = needed && !!owner.state?.canWrite && !owner.state.testKey
+  const admitted = needed && !!owner.state?.canWrite
   const [past, setPast] = useState(NONE)
   useEffect(() => {
     if (!admitted) return

@@ -257,7 +257,6 @@ fn admit(
     if expected == Method::POST {
         let may = match who {
             Who::Owner => true,
-            Who::Test(_) => action == Action::Answer,
             Who::Reader(_) => action == Action::Profile,
             Who::Other => false,
         };
@@ -274,15 +273,6 @@ fn admit(
             }
         } else if action == Action::Profile {
             return Err((403, PROFILE_NOT_READY));
-        } else if !matches!(
-            (&who, action),
-            (
-                Who::Owner,
-                Action::Answer | Action::Order | Action::Undo | Action::Later | Action::More
-            )
-        ) {
-            // Only the owner's existing write paths are available before the sidecar forwards it.
-            return Err((403, "the write needs a login header"));
         }
         if one(headers, ORIGIN) != Some(config.origin.as_str()) {
             return Err((403, "the origin is not the page's"));

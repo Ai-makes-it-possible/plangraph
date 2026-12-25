@@ -80,8 +80,8 @@ Live checks after the step. The routes are `GET /next/api/state`, `GET /next/api
 `POST /next/api/answer`, `POST /next/api/order`, `POST /next/api/undo`, `POST /next/api/later`,
 `POST /next/api/more` and `POST /next/api/profile`. Each of the writes, the `POST` ones, must be refused:
 1. without a login;
-2. with another login than `owner_login`. A reader can save its own `profile` and the configured test login
-   can `answer` its test item. Each names its login in `Plangraph-Login`;
+2. with another login than `owner_login`. A reader can save its own `profile` by naming its login in
+   `Plangraph-Login`;
 3. with a header `Remote-User` sent by the browser, without a login;
 4. by the keeper's address;
 5. by the clear-text port of the static page;
@@ -92,13 +92,13 @@ Live checks after the step. The routes are `GET /next/api/state`, `GET /next/api
    - Before the running sidecar forwards the header, state says `login_header: false` even when the
      browser sends it. Owner answer, order, undo, later and more requests that pass the existing
      checks save. Owner and reader profile requests get 403 with `profile not set up yet`. Other
-     writes by a reader, the test login or any other login get 403 with `not allowed`. The page hides
-     the profile editor and the reader and test login save buttons.
+     writes by a reader or any other non-owner login get 403 with `not allowed`. The page hides
+     the profile editor and the reader save buttons.
    - After forwarding, state says `login_header: true` with any supplied value. Send a write with
      another login, an empty value, a repeated header or an unreadable value and verify 403 with
      `not allowed` whenever that header reaches the service. Also send a write without the header
      and verify the same missing-header results as before. With one matching header, check the
-     owner’s writes, a reader’s profile and the test login’s answer to its configured item.
+     owner’s writes and a reader’s profile.
      The next state read enables the corresponding controls on the open page.
 
 Evidence that nothing was written is the keeper's raw message list, the same before and after:
@@ -113,9 +113,3 @@ The successful checks show that the routes answer, through the proxy and as the 
 back; each returns 200. Save the profile once on the page (`POST /next/api/profile`); it returns 200, also after
 a change of user, under the other name. Then save one real answer as the owner and have its receiver run `plangraph owner answers --take SEQ`. When
 a request fails and the service's journal says `closed a peer that is not the proxy`, `proxy_uid` is wrong.
-
-To prove later that a save is still kept, without the owner's name, set `test_login` and `test_key` in
-`owner-web.toml` (`docs/owner-web.md`, "The test login"): the login proxy needs a user of that name, who may
-pass to the page like the owner. With it, these writes must be refused too: an answer to any other item, an
-order, an undo, `later`, `more` and `profile`; and its answer to the test item must not appear in
-`GET /v1/messages?trace_id=owner-answer`.

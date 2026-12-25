@@ -165,8 +165,7 @@ fn what_a_profile_may_hold() {
 #[test]
 fn a_reader_writes_only_a_profile_and_others_get_nothing() {
     let web = Web::new();
-    let probe = "test_login = \"probe\"\ntest_key = \"demo:ASK\"\n";
-    let socket = service(&web, "all", probe, "guest = [\"demo\"]\n").unwrap();
+    let socket = service(&web, "all", "", "guest = [\"demo\"]\n").unwrap();
     let post = |path: &str, login: &str, body: Value| {
         Request::post(path, &body).with("Remote-User", login)
     };
@@ -197,9 +196,9 @@ fn a_reader_writes_only_a_profile_and_others_get_nothing() {
             profile(5, "stranger", "S", &[], 0),
         ),
         (
-            "the test login's profile",
+            "an unlisted login's profile",
             403,
-            profile(6, "probe", "P", &[], 0),
+            profile(6, "visitor", "V", &[], 0),
         ),
         ("no login", 401, good.clone().without("Remote-User")),
         (
@@ -240,19 +239,17 @@ fn a_reader_writes_only_a_profile_and_others_get_nothing() {
 #[test]
 fn a_wrong_reader_or_sign_out_address_stops_the_start() {
     let web = Web::new();
-    let probe = "test_login = \"probe\"\ntest_key = \"demo:ASK\"\n";
-    assert!(service(&web, "good", probe, "\"a.b@c-d_e\" = [\"demo\"]\n").is_ok());
+    assert!(service(&web, "good", "", "\"a.b@c-d_e\" = [\"demo\"]\n").is_ok());
     for (case, readers) in [
         ("the owner", "owner = [\"demo\"]\n"),
         ("the owner in capitals", "Owner = [\"demo\"]\n"),
-        ("the test login", "Probe = [\"demo\"]\n"),
         ("a path", "\"../x\" = [\"demo\"]\n"),
         ("a hidden name", "\".x\" = [\"demo\"]\n"),
         ("two names", "\"a b\" = [\"demo\"]\n"),
         ("no project", "guest = []\n"),
         ("no project key", "guest = [\"../x\"]\n"),
     ] {
-        let refused = service(&web, "bad", probe, readers).expect_err(case);
+        let refused = service(&web, "bad", "", readers).expect_err(case);
         assert!(refused.contains("readers"), "{case}: {refused}");
     }
     for address in ["javascript:alert(1)", "https://a b", ""] {

@@ -83,35 +83,23 @@ fn a_list_or_a_keeper_changed_before_the_write_stores_nothing() {
     }
 }
 
-/// Lift lists are owner data. The test login cannot attach a lift to its isolated save.
+/// Lift lists are owner data, and a reader cannot answer with one.
 #[test]
 fn only_the_owner_sees_and_can_answer_with_a_lift_list() {
     let web = Web::new();
-    let socket = service(
-        &web,
-        "lift-rights",
-        "test_login = \"probe\"\ntest_key = \"demo:ASK\"\n",
-        "guest = [\"demo\"]\n",
-    )
-    .unwrap();
+    let socket = service(&web, "lift-rights", "", "guest = [\"demo\"]\n").unwrap();
     let digest = "a".repeat(64);
     web.keeper().lists = Some(vec![json!({
         "key": "demo:ASK", "option": "a", "sha256": digest, "items": []
     })]);
     assert_eq!(state(&socket, OWNER)["lists"]["demo:ASK"]["sha256"], digest);
-    for login in ["guest", "visitor", "probe"] {
+    for login in ["guest", "visitor"] {
         assert!(state(&socket, login).get("lists").is_none(), "{login}");
     }
-    let test = answer(1, "demo:ASK", &["a"], "", 0).with("Remote-User", "probe");
+    let reader = answer(1, "demo:ASK", &["a"], "", 0).with("Remote-User", "guest");
     assert_eq!(
-        call(&socket, &test.clone().field("lift_shown", json!(digest))).0,
-        409
+        call(&socket, &reader.field("lift_shown", json!(digest))).0,
+        403
     );
     assert_eq!(web.keeper().posts, 0);
-    assert_eq!(call(&socket, &test).0, 200);
-    assert_eq!(web.keeper().rows[0]["trace_id"], "owner-test");
-    assert_eq!(
-        call(&socket, &test.field("lift_shown", json!(digest))).0,
-        409
-    );
 }

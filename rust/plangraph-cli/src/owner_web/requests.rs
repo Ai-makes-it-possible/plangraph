@@ -86,16 +86,16 @@ fn shown<B: Body>(row: &Row<B>) -> Value {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct AnswerRequest {
-    pub(super) request_id: String,
-    pub(super) key: String,
-    pub(super) options: Vec<String>,
-    pub(super) text: String,
-    pub(super) replaces: i64,
-    pub(super) shown: String,
+struct AnswerRequest {
+    request_id: String,
+    key: String,
+    options: Vec<String>,
+    text: String,
+    replaces: i64,
+    shown: String,
     /// The hash of the lift list the page showed, if it showed one.
     #[serde(default)]
-    pub(super) lift_shown: Option<String>,
+    lift_shown: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -138,7 +138,7 @@ fn is_day(day: &str) -> bool {
         .is_ok_and(|date| date.format("%Y-%m-%d").to_string() == day)
 }
 
-pub(super) fn check_digest(shown: &str) -> Result<(), Reply> {
+fn check_digest(shown: &str) -> Result<(), Reply> {
     let digest = shown.len() == 64 && shown.bytes().all(|b| b.is_ascii_hexdigit());
     digest
         .then_some(())
@@ -191,7 +191,7 @@ pub(super) struct Session<'a> {
 
 impl Session<'_> {
     /// Whether the item takes this answer and is the question the page showed.
-    pub(super) fn admitted(&self, item: &Value, request: &AnswerRequest) -> Result<(), Reply> {
+    fn admitted(&self, item: &Value, request: &AnswerRequest) -> Result<(), Reply> {
         let refused = |reason| refuse(422, reason);
         check_open(item).map_err(refused)?;
         if request.shown != question_digest(item) {
@@ -218,10 +218,9 @@ impl Session<'_> {
         let filter = B::KEYED.then_some(key);
         let mut chains = in_effect::<B>(self.keeper, filter, Some(self.deadline))?;
         note_unreadable(&chains.unreadable);
-        let chain = B::chain(key, self.login);
         Ok(Head {
-            seq: chains.head(&chain),
-            row: chains.rows.remove(&chain),
+            seq: chains.head(key),
+            row: chains.rows.remove(key),
         })
     }
 
@@ -379,10 +378,7 @@ impl Session<'_> {
     }
 
     /// `epoch` and question digest of every item now.
-    pub(super) fn items(
-        &self,
-        deadline: Instant,
-    ) -> Result<BTreeMap<String, (i64, String)>, Failure> {
+    fn items(&self, deadline: Instant) -> Result<BTreeMap<String, (i64, String)>, Failure> {
         let limit = remaining(Some(deadline))?;
         let snapshot = self.keeper.get("snapshot", &[], limit)?;
         let items = snapshot["items"]
@@ -639,7 +635,7 @@ impl Session<'_> {
     }
 
     /// The item of a name of a request, with its key and epoch.
-    pub(super) fn named(&self, name: &str) -> Result<(Value, String, i64), Reply> {
+    fn named(&self, name: &str) -> Result<(Value, String, i64), Reply> {
         if !is_item_name(name) {
             return Err(refuse(422, "no such item"));
         }

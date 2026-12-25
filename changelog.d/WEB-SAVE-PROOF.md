@@ -1,1 +1,1 @@
-Add an optional test login to the owner's web service, which saves answers for one test item only and never as the owner, and a hand-run test that proves a saved answer is kept over the real page, service, keeper and database.
+Add a hand-run test that proves a saved answer is kept over the real page, service, keeper and database.

@@ -29,7 +29,7 @@ function service(...replies: (Response | "lost")[]) {
 }
 
 describe("reading the state", () => {
-  test("the first read probes the login header and only a test writer needs it to answer", async () => {
+  test("the first read probes the login header and the owner can answer without it", async () => {
     const seen: (string | null)[] = []
     const get = async (_url: string, init?: RequestInit) => {
       seen.push(new Headers(init?.headers).get("Plangraph-Login"))
@@ -38,9 +38,6 @@ describe("reading the state", () => {
     const result = await loadOwnerState(get)
     expect(seen).toEqual(["probe"])
     expect(result).toMatchObject({ ok: true, data: { loginHeader: false, canWrite: true } })
-    const probe = { ...wire, test_key: "alpha:Q-1" }
-    expect(readState({ ...probe, login_header: false }).canWrite).toBe(false)
-    expect(readState({ ...probe, login_header: true }).canWrite).toBe(true)
   })
 
   test("the fields of the spec", async () => {

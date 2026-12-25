@@ -4,7 +4,6 @@ use super::support::{answer, call, uuid, Request, Web, OWNER};
 use serde_json::{json, Value};
 
 const HEADER: &str = "Plangraph-Login";
-const PROBE: &str = "test_login = \"probe\"\ntest_key = \"demo:ASK\"\n";
 const KEY: &str = "demo:ASK";
 
 /// An absent header has different meaning from a present header with an unusable value.
@@ -31,9 +30,9 @@ fn headers(request: &Request, login: &str) -> [(&'static str, Request); 6] {
 #[test]
 fn write_admission_distinguishes_missing_and_bad_login_headers() {
     let web = Web::new();
-    let socket = service(&web, "admission", PROBE, "guest = [\"demo\"]\n").unwrap();
+    let socket = service(&web, "admission", "", "guest = [\"demo\"]\n").unwrap();
     let mut differences = Vec::new();
-    for login in [OWNER, "probe", "guest", "stranger"] {
+    for login in [OWNER, "guest", "stranger"] {
         for path in ["answer", "order", "undo", "later", "more", "profile"] {
             let request =
                 Request::post(&format!("/next/api/{path}"), &json!({})).with("Remote-User", login);
@@ -41,11 +40,7 @@ fn write_admission_distinguishes_missing_and_bad_login_headers() {
             for (form, request) in headers(&request, login) {
                 let allowed = match form {
                     "missing" => login == OWNER && !profile,
-                    "right" => {
-                        login == OWNER
-                            || (login == "guest" && profile)
-                            || (login == "probe" && path == "answer")
-                    }
+                    "right" => login == OWNER || (login == "guest" && profile),
                     _ => false,
                 };
                 let setup = form == "missing" && profile && matches!(login, OWNER | "guest");
@@ -73,8 +68,8 @@ fn write_admission_distinguishes_missing_and_bad_login_headers() {
 #[test]
 fn state_reports_login_header_presence_without_using_its_value() {
     let web = Web::new();
-    let socket = service(&web, "state-header", PROBE, "guest = [\"demo\"]\n").unwrap();
-    for login in [OWNER, "probe", "guest", "stranger"] {
+    let socket = service(&web, "state-header", "", "guest = [\"demo\"]\n").unwrap();
+    for login in [OWNER, "guest", "stranger"] {
         let request = Request::get("/next/api/state").with("Remote-User", login);
         let (status, mut expected) = call(&socket, &request);
         assert_eq!(status, 200);

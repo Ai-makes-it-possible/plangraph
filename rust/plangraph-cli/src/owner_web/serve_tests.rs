@@ -16,8 +16,6 @@ fn missing_login_header_keeps_only_the_main_owner_writes() {
         token_file = "/test.token"
         start_order = ["demo"]
         default_receiver = "desk"
-        test_login = "probe"
-        test_key = "demo:ASK"
         [readers]
         guest = ["demo"]
         "#,
@@ -27,7 +25,7 @@ fn missing_login_header_keeps_only_the_main_owner_writes() {
     headers.insert(HOST, "plan.example.invalid".parse().unwrap());
     headers.insert(ORIGIN, "https://plan.example.invalid".parse().unwrap());
     headers.insert(CONTENT_TYPE, "application/json".parse().unwrap());
-    for login in ["owner", "probe", "guest", "stranger"] {
+    for login in ["owner", "guest", "stranger"] {
         headers.insert("remote-user", login.parse().unwrap());
         for (path, action) in ROUTES {
             if method_of(action) != Method::POST {

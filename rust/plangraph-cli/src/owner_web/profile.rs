@@ -108,7 +108,7 @@ impl Session<'_> {
         let given: &[String] = match who {
             Who::Owner => &[],
             Who::Reader(projects) => projects,
-            Who::Test(_) | Who::Other => return state,
+            Who::Other => return state,
         };
         let mut saved = Vec::new();
         let mut seq = 0;

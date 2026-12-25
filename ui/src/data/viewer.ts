@@ -52,7 +52,7 @@ export class Session {
   /** Takes in a state that was read, ending the viewer when its access changed. */
   read(state: OwnerState) {
     const same = this.state && state.login === this.viewer.login && state.canWrite === this.viewer.canWrite
-      && state.testKey === this.state.testKey && sameProjects(this.state.reader, state.reader)
+      && sameProjects(this.state.reader, state.reader)
     if (!same) this.turn(state.login, state.canWrite)
     this.state = same ? merge(this.state, state) : state
   }

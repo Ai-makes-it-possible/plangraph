@@ -74,8 +74,7 @@ a secret, a path or a host address.
 
 The file for project-limited readers (`PLANGRAPH_WEB_READERS`) shows `set` or `not set` for
 the file setting and for the publisher's environment. The page compares those two states.
-The reader login table in `owner-web.toml` is private. The sign-out address, test login and
-test item have hidden values.
+The reader login table in `owner-web.toml` is private. The sign-out address is hidden.
 
 Telemetry reads its source configuration from the collector's `throughput.env` and
 reports source availability on its charts.

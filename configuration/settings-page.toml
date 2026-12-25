@@ -437,8 +437,6 @@ setting = [
   { key = "keeper_url", subject = "Who may write", name = "Address of the keeper", hidden = true },
   { key = "token_file", subject = "Who may write", name = "Token file of the write service", hidden = true },
   { key = "sign_out_url", subject = "Page", name = "Sign-out address for Change user", hidden = true },
-  { key = "test_login", subject = "Who may write", name = "Login used to test saving an answer", hidden = true },
-  { key = "test_key", subject = "Who may write", name = "Item the test login may save an answer to", hidden = true },
   { key = "readers.**", not_a_setting = "reader logins and their project assignments are private" },
 ]
 

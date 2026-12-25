@@ -23,7 +23,7 @@ test("a saved answer is kept", async ({ page, request }) => {
     return response.json()
   }
   const run = (name: string) => order(request, name)
-  const answers = async (name = "answers"): Promise<Row[]> => (await run(name)).answers
+  const answers = async (): Promise<Row[]> => (await run("answers")).answers
   const rows = async () => (await run("rows")).rows.length as number
   const thrown: string[] = []
   page.on("pageerror", (error) => thrown.push(error.message))
@@ -90,23 +90,5 @@ test("a saved answer is kept", async ({ page, request }) => {
   expect(await rows()).toBe(4)
   expect((await answers()).map((a) => a.options)).toEqual([["no"]])
 
-  // The test login proves the same way and leaves the owner's answers as they are.
-  await run("as-probe")
-  await page.goto(`${base}/#/questions/demo:TRY`)
-  await page.reload()
-  await choose(page, "Yes")
-  await save(page)
-  await expect(status(page)).toHaveText(savedAs("probe"))
-  await page.reload()
-  await expect(mine(page)).toHaveText("Your answer: Yes")
-  expect((await answers("tests")).map((a) => [a.key, a.login])).toEqual([["demo:TRY", "probe"]])
-  expect((await answers()).map((a) => a.key)).toEqual(["demo:ASK"])
-  await page.goto(`${base}/#/questions/demo:ASK`)
-  await expect(page.getByTestId("question-view")).toBeVisible()
-  await expect(mine(page)).toHaveCount(0)
-  await choose(page, "Yes")
-  await save(page)
-  await expect(status(page)).toHaveText("Not saved: this login saves for its test item only")
-  expect(await rows()).toBe(4)
   expect(thrown).toEqual([])
 })

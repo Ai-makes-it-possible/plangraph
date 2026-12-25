@@ -62,16 +62,6 @@ describe("the one viewer", () => {
     expect(made.state).toBe(next)
   })
 
-  test("a new test item ends the old viewer of the same login", () => {
-    const made = new Session()
-    made.read(state({ test_key: "demo:OLD" }))
-    const number = made.viewer.n
-    const service = made.service()
-    made.read(state({ test_key: "demo:NEW" }))
-    expect(made.viewer.n).toBe(number + 1)
-    expect(service.current()).toBe(false)
-  })
-
   test("a viewer is ended once, by a refusal of its own requests only", () => {
     const made = new Session()
     made.read(state())

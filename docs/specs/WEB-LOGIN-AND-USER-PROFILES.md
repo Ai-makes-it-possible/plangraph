@@ -3,7 +3,7 @@
 - plan_source. Keeper item `plangraph:WEB-LOGIN-AND-USER-PROFILES`; batch brief ui-14, part 2.
 - base commit. cfe252b6b449883fa748e2d63a37e3bb1f5846eb
 - card SHA-256. a1c28b002f268b6707fb4a968dfad971ca9277b9a4bd74f62f7300e6016b91de
-- tree SHA-256. 0d78d792d01347ec3e1bcd3db51188172420b40b79c9d4c9db1c3463a1042a57
+- tree SHA-256. 254cc84b424ffba1b5716b8ada8bccaf6ac9d6b8dfd47905a6b28dbf810bd9d5
 - evidence_after_deploy. On the live page: the signed-in name is shown, "Change user" ends at the sign-in
   of the login proxy and comes back to the page; a reader's browser gets only the files of their projects.
 
@@ -21,8 +21,7 @@ reader gets only the projects given to them.
 ## State and ownership
 
 - E2 `owner-web.toml`: `sign_out_url` (optional, the sign-out address of the login proxy) and a table
-  `[readers]`, `login = ["project", …]`. A reader's login differs from the owner's and the test login also
-  in another case, has only letters, digits and `._@-`, at most 64, and does not start with a dot: it names
+  `[readers]`, `login = ["project", …]`. A reader's login differs from the owner's even in another case, has only letters, digits and `._@-`, at most 64, and does not start with a dot: it names
   a folder of the published data. Without the table no login is a reader.
 - E3 A profile is a chain of keeper messages of trace `owner-profile` under the key of the login, to
   `owner-log`, as the project order: `name` (shown name, at most 64 characters, empty for the login),
@@ -52,8 +51,8 @@ reader gets only the projects given to them.
 - E2 The page sends `Plangraph-Login` on every state read, using a probe value before it knows the
   login. The state includes `login_header`, a boolean that reports only whether the header arrived.
   The value of the read header has no effect on admission. When the flag is false, the menu shows
-  “Profile not set up yet” in place of the owner or reader profile form, and the reader and test login
-  see that saving is unavailable. A later state read can enable saving in the open tab.
+  “Profile not set up yet” in place of the owner or reader profile form, and the reader
+  sees that saving is unavailable. A later state read can enable saving in the open tab.
 - E3 The profile is read before the look-ups of a take, and a state whose profile cannot be read is given without
   it. A conflict names no project that is not given any more.
 - E1 A state for a different login or a refusal drops the former viewer's data files, learned questions,
@@ -82,7 +81,7 @@ reader must not be let through to the page. The step, in the login proxy and the
    in the running sidecar as a separate deployment step. The checked-in nginx example already has
    the forwarding line. The login proxy also passes the header on. The owner’s existing saves work
    before that step. Use `login_header` on state to verify the header reaches the service before
-   trying profile or test saves.
+   saving a profile.
 2. The login proxy removes any `Remote-User` of the browser, sets it from the login check and passes it to
    the web container too.
 3. The web container chooses by that name and denies everyone else. What a login may see and the folder of a
