@@ -81,12 +81,19 @@ lapsing claims, quota runway, duplicate work, stale waits and changes on the sam
     stops at the kill switch without the would-be decision, or a disagreement with the real
     placement is a finding.
 
-12. **Nobody waits for you.** Read what every coordinating session of every project last asked, in its
-    state file and in messages, and answer it in the same beat, also when it was asked of your
-    predecessor. Then find the sessions that stand still: no new commit, run or state line for 60
-    minutes, or idle while its project has open work. Name what each one waits for, decide or repair
-    it now, and ask attended-impl to start or restart a session for a project that has open work,
-    no active pause and none running. The steps are in section 9 of `references/detection.md`.
+12. **No project stands still.** This line comes first in every beat, before the landing pace. Measure
+    every project with a standstill check, never judge it from state files: ready items (open, no open
+    predecessor, not the operator's), running writers, minutes since the last push and the last closed
+    item. A project with ready items and no writer for 60 minutes stands still, also when items close,
+    somebody pushes, or its session writes that it waits. "Waiting with a reason" is no accepted state.
+    Remove the cause in the same turn: start the next batch, restart the session, answer the question,
+    choose another model that the rules allow, or take work that the obstacle does not touch.
+    Between two beats a watch that ends at the first standstill keeps running, so that it wakes you; start
+    it again after every end. A beat without a running watch, and a source that could not be read, are
+    findings. The operator never has to ask whether work goes on. The steps are in section 9 of
+    `references/detection.md`.
+    Then answer what every coordinating session last asked, in its state file and in messages, also when
+    it asked your predecessor.
 
 13. **Hand steps become setup steps.** List every command that the operator or a session ran by hand on a host since the last beat.
     Each one is a component of `plangraph setup` (see the host-setup skill) or carries the reason why it is needed only once. One
