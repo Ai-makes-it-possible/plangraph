@@ -12,6 +12,8 @@ use std::{
 
 pub(super) const FAILED: &str = "merged_default_ref_refresh_failed";
 pub(super) const INDEX_DEADLINE: &str = "merge_index_budget_exceeded";
+/// The default branch of a repository moved past the commit that was indexed.
+pub(super) const TIP_CHANGED: &str = "merge_index_tip_changed";
 const MAX_FETCH_BUDGET: Duration = Duration::from_secs(20);
 
 #[derive(Deserialize)]

@@ -5,6 +5,7 @@ pub(crate) mod decision_row;
 pub(crate) mod deployment;
 mod deployment_graph;
 mod installation;
+mod landings;
 mod lanes;
 mod observations;
 mod options;
@@ -24,10 +25,9 @@ use installation::{interpreter, shared_library, validate_prefix};
 use options::{Options, USAGE};
 use python::named_close::NamedPage;
 use python::{Object, Python, Result};
-use report::{IndexedLanding, Proposals, Timing};
+use report::{Proposals, Timing};
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, BTreeSet},
     fs,
     os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
@@ -105,7 +105,7 @@ fn preview(options: &Options, ledger: Option<&Ledger>) -> Result<bool> {
         validate_prefix(&py, &sys, &interpreter)?;
         py.bind_delivery_gate()?;
         let session = Session::new(&py, &options.store, &config)?;
-        let scope = session.refresh(options, ledger, true)?;
+        let mut scope = session.refresh(options, ledger, true)?;
         let counters = py.decode(&capture.method("getvalue", &[])?)?;
         let mut timing = Timing::parse(&counters)?;
         if let Some(scope) = &scope {
@@ -119,14 +119,16 @@ fn preview(options: &Options, ledger: Option<&Ledger>) -> Result<bool> {
             );
             return Ok(false);
         }
-        if let Some(scope) = &scope {
-            scope.verify(&session)?;
+        if let Some(scope) = &mut scope {
+            // A repository whose branch moved is named on stderr and left to the next pass.
+            scope.retain_ready(&session)?;
             scope.print();
         }
         let proposals = session.proposals(&options.project, scope.as_ref())?;
         proposals.print(&session.indexed_landings(&proposals)?);
-        if let (Some(scope), Some(ledger), Some(path)) = (&scope, ledger, &options.cursor_state) {
-            scope.verify(&session)?;
+        if let (Some(scope), Some(ledger), Some(path)) = (&mut scope, ledger, &options.cursor_state)
+        {
+            scope.retain_ready(&session)?;
             scope.settle(ledger, path)?;
         }
         Ok(true)
@@ -353,62 +355,6 @@ impl<'py> Session<'py> {
             };
             after = py.text(next)?;
         }
-    }
-
-    /// Recover candidate PR associations for refusals whose Keeper rows contain only a key.
-    fn indexed_landings(
-        &self,
-        proposals: &Proposals,
-    ) -> Result<BTreeMap<String, BTreeSet<IndexedLanding>>> {
-        let keys = proposals.refusal_keys();
-        let mut landings: BTreeMap<String, BTreeSet<IndexedLanding>> = BTreeMap::new();
-        if keys.is_empty() {
-            return Ok(landings);
-        }
-        let py = self.py;
-        let bundle = self.refresh.attr("_bundle")?;
-        let warmed = bundle.method("get", &[&py.text("_warmed")?])?;
-        let verified = bundle.method("get", &[&py.text("_landings")?])?;
-        let projects = py
-            .module("builtins")?
-            .method("list", &[&warmed.method("keys", &[])?])?;
-        let projects: Vec<String> = projects.decode_json()?;
-        let empty = py.module("builtins")?.method("list", &[])?;
-        for project in projects {
-            let project_name = py.text(&project)?;
-            let index = warmed.method("get", &[&project_name])?;
-            let commits = index.method("get", &[&py.text("commits")?])?;
-            for key in &keys {
-                let bare = key.split_once(':').map_or(*key, |(_, bare)| bare);
-                for name in BTreeSet::from([*key, bare]) {
-                    let records = commits.method("get", &[&py.text(name)?, &empty])?;
-                    let records: Vec<Value> = records.decode_json()?;
-                    for record in records {
-                        if let Some(sha) =
-                            record["merge"]["sha"].as_str().or(record["sha"].as_str())
-                        {
-                            let identity = py.arguments(&[&project_name, &py.text(sha)?])?;
-                            let observation = verified.method("get", &[&identity])?;
-                            let pr = if observation.truth()? {
-                                let observation: Value = observation.tuple_at(0)?.decode_json()?;
-                                observation["pr"].as_u64()
-                            } else {
-                                None
-                            };
-                            landings
-                                .entry((*key).to_owned())
-                                .or_default()
-                                .insert(IndexedLanding {
-                                    project: project.clone(),
-                                    pr: pr.or(record["merge"]["pr"].as_u64()),
-                                    sha: sha.to_owned(),
-                                });
-                        }
-                    }
-                }
-            }
-        }
-        Ok(landings)
     }
 }
 

@@ -750,6 +750,7 @@ reports the configured cap, provider quota reading and floor, and landing backlo
 The CLI checks native batch scope through `pg-spawnd native-writer-policy
 duplicate-batch` before placement. The read-only check refuses a batch with
 an item or push ref already held by a native writer in the configured state.
+A `native-codex` record that names no role counts as a writer's.
 
 Set `landing_backlog_max` to enforce a backlog bound. The feeder uses
 `plangraph land-train waiting --repo PATH --format count` under the tick's discovery

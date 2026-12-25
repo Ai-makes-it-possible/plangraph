@@ -520,6 +520,8 @@ receives the Rust port brief and that repeated refusals end the run after two re
 The lifecycle integration fixture supplies its cards from Rust and gives a reason
 for testing bases on the fixture's pushed and host-local refs. Its sequential writer cases use
 one place from a private host registry, so admission follows the fixture's capacity on smaller CI runners.
+Its waits for a fixture file or process last up to 60 s. A wait also fails at once, with the run record,
+when the run it watches is no longer `running`.
 Batch completion requires a disposition for each admitted item key. Headings in
 item descriptions do not add assignments to an admitted batch. The supervisor
 checks the same status path it publishes in the writer record. When items

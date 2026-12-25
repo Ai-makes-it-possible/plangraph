@@ -575,7 +575,7 @@ credential shapes and the configured private words run together (the ipv6 loopba
 entry point also runs all these rules. Hook, CI and fast checks share
 `scrub_check.scan_content`; committed checks exclude inherited line occurrences.
 The SSH tests' loopback and documentation-range IPv6 values are scoped by file,
-rule, and SHA-256 in `scrub_ci.toml`.
+rule, and SHA-256 in `scrub_ci.toml`. A public allocator setting in a systemd unit and its test is such a value.
 Record the provenance of each value in an overseer-approved exception. For
 a Git commit ID, identify the recorded commit's role in the fixture. For a
 file path, identify the checked-in input the test reads. Retire an exception
