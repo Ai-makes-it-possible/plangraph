@@ -11,10 +11,10 @@ pub(in crate::keeper_policy::refresh_preview) struct Harness<'py> {
     pub(in crate::keeper_policy::refresh_preview) fresh: Object<'py>,
     pub(in crate::keeper_policy::refresh_preview) closed: Object<'py>,
     pub(in crate::keeper_policy::refresh_preview) none: Object<'py>,
-    git: Object<'py>,
-    refresh: Object<'py>,
+    pub(in crate::keeper_policy::refresh_preview) git: Object<'py>,
+    pub(in crate::keeper_policy::refresh_preview) refresh: Object<'py>,
     pub(in crate::keeper_policy::refresh_preview) principal: Object<'py>,
-    candidates: Object<'py>,
+    pub(in crate::keeper_policy::refresh_preview) candidates: Object<'py>,
     watched: bool,
 }
 
@@ -145,10 +145,9 @@ impl<'py> Harness<'py> {
         }
     }
 
-    /// Pin the index and row lookups for the unfinished rows of `items`.
-    pub(in crate::keeper_policy::refresh_preview) fn warm(&self, items: &[Value]) {
+    /// Serve the rows of `items` to the pass and give back the open ones.
+    fn bind_rows<'a>(&self, items: &'a [Value]) -> Vec<&'a Value> {
         let py = self.py;
-        let project = py.text(items[0]["project"].as_str().unwrap()).unwrap();
         let live = items
             .iter()
             .filter(|item| item["state"] != "done")
@@ -169,7 +168,18 @@ impl<'py> Harness<'py> {
         self.store
             .set("_deploy_inputs", &py.json(&rows).unwrap())
             .unwrap();
-        let active = live
+        for field in ["_deploy_warm", "_lanes"] {
+            self.store.set(field, &py.dict().unwrap()).unwrap();
+        }
+        live
+    }
+
+    /// Pin the index and row lookups for the unfinished rows of `items`.
+    pub(in crate::keeper_policy::refresh_preview) fn warm(&self, items: &[Value]) {
+        let py = self.py;
+        let project = py.text(items[0]["project"].as_str().unwrap()).unwrap();
+        let active = self
+            .bind_rows(items)
             .iter()
             .map(|item| [&item["key"], &item["project"]])
             .collect::<Vec<_>>();
@@ -181,9 +191,6 @@ impl<'py> Harness<'py> {
         let warmed = py.dict().unwrap();
         warmed.method("__setitem__", &[&project, &index]).unwrap();
         self.store.set("_warmed", &warmed).unwrap();
-        for field in ["_deploy_warm", "_lanes"] {
-            self.store.set(field, &py.dict().unwrap()).unwrap();
-        }
         super::super::super::super::observations::warm(
             py,
             &self.store,
@@ -202,8 +209,34 @@ impl<'py> Harness<'py> {
         items: &[Value],
         apply: bool,
     ) -> Value {
-        let py = self.py;
         self.warm(items);
+        self.close(apply)
+    }
+
+    /// Let the Keeper's own scan read every repository, then run one close pass.
+    pub(in crate::keeper_policy::refresh_preview) fn pass_scanned(
+        &self,
+        items: &[Value],
+        apply: bool,
+    ) -> Value {
+        let py = self.py;
+        let active = self
+            .bind_rows(items)
+            .iter()
+            .map(|item| [&item["key"], &item["project"]])
+            .collect::<Vec<_>>();
+        crate::keeper_policy::refresh_preview::scan::warm_scan(
+            py,
+            &self.store,
+            &py.json(&active).unwrap(),
+        )
+        .unwrap();
+        self.close(apply)
+    }
+
+    /// Run one close pass over the scan that the store holds.
+    fn close(&self, apply: bool) -> Value {
+        let py = self.py;
         self.refresh
             .set("state", &py.text("ready").unwrap())
             .unwrap();

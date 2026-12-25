@@ -344,6 +344,11 @@ For the controller rollout retain at least 65 minutes and
 and workstation fallbacks. Require all-request p95 below 2,000 ms and no
 snapshot-build lock hold of 10 seconds or longer.
 
+A client that resets or breaks its connection writes one journal line,
+`keeper: client_hangup count=N`, with the count since the Keeper started. The line
+holds no address and no request text. Every other failure of a connection keeps
+its Traceback.
+
 ## Decisions reads of a write request
 
 The native daemon reads the decisions document (`origin/main` of its repository) once per write
@@ -651,6 +656,12 @@ These items stay open, each with its reason:
   counts. A dependant whose key sorts before its dependency closes in the next
   pass.
 - An item whose evidence cannot be read is listed with what was unreadable.
+- A repository whose open pull request list cannot be read (a listed head that no
+  fetched ref holds, a failed head fetch or list) keeps open only the items whose
+  landing or parts it holds. The reason names the pull request, the listed head
+  and the commit of `refs/pull/N/head`. A head that any fetched ref holds counts
+  as read. A repository whose history cannot be read keeps refusing every item
+  that names it.
 - An item that names a `Merge-Repo` revision which is not verified on the
   default branch is listed as `merge_repo_revision_unverified`.
 - A reviewed item without a review of the landed head is listed, unless

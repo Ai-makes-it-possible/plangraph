@@ -196,6 +196,14 @@ repeated) or for `failed systemd unit NAME`, that item
 gets one incident, and one more when a run succeeds and the group ends. The check
 never defines an item. An unreadable record or journal is reported as unreadable.
 
+`timer.noisy` reports a warning that a cleanly exiting service repeats. The Keeper
+writes every line at info priority, so for `plangraph-keeper.service` the check
+reads all lines of the last hour and reports each distinct error, however often, with
+its text and count: a Traceback by its exception line, a logger line, and a line
+of its own that names a failure. Timing, lock, snapshot build, `client_hangup`,
+named close record and release receipt count lines are left out, as are a
+`failed=0` count and a recovered snapshot build.
+
 `disk.refusals` alarms when three or more native writers ended with `disk_low`
 within an hour although a fresh reading of the named filesystem shows more than
 20 GB free.
