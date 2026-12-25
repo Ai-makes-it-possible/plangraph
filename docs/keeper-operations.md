@@ -778,6 +778,15 @@ nothing and an item that is no longer claimed:
 {"op":"release","key":"plangraph:EXAMPLE","stop":"<stop from the read>","reference":"D-1"}
 ```
 
+## Decision row read for feeder live starts
+
+`plangraph feed decision-row D-<number>` prints the decision cell of one row of
+the protected decision log as the Keeper's decision reader sees it on the log's
+origin main, or names why the row decides nothing. The feeder runs it on a writer
+computer before a live tick; see [live starts](writer-feeder.md#live-starts). It
+reads only: it needs no Keeper database and changes nothing but the log
+checkout's `origin/main`.
+
 ## Split-review receipt read-back
 
 The Rust merge-refresh service accepts a `part_review_reconciliation` config
