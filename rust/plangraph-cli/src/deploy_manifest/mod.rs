@@ -27,7 +27,6 @@ pub mod live;
 mod live_tests;
 pub mod report;
 mod retired;
-pub mod roles;
 pub mod scan;
 pub mod setup;
 pub mod stamp;
@@ -37,13 +36,11 @@ pub mod systemd;
 pub(crate) mod unit_activation;
 mod validate;
 
+pub use pg_worker_core::roles::{self, host_roles, this_host_roles, ROLES};
 pub(crate) use retired::{retired_unit, RETIRED_UNIT_FILES};
-pub use roles::{host_roles, this_host_roles};
 
 /// The role that every host has.
 pub const ALL: &str = "all";
-/// The roles a host can hold: the keeper host, a spawn worker host, a WSL worker host.
-pub const ROLES: [&str; 3] = ["keeper", "worker", "wsl"];
 /// Where the manifest lives in the tree.
 pub const MANIFEST_PATH: &str = "deploy/manifest.toml";
 

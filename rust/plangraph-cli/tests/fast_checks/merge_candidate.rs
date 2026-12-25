@@ -172,3 +172,174 @@ esac
         "{refusal:?}"
     );
 }
+
+// The per-part checks of the landing train, run by the fast checks on a writer's head.
+const TARGET: &str = "x86_64-pc-windows-gnu";
+
+/// A checkout with a selector for Rust changes, one workspace crate and passing check stubs.
+fn seeded() -> (Repo, String) {
+    let repo = Repo::new();
+    for dir in ["rust/worker-core/src", "tools/split", "tests", "bin"] {
+        fs::create_dir_all(repo.root.join(dir)).unwrap();
+    }
+    repo.write_selector("print('full=false\\nrust=true\\npytest=false')\n");
+    for stub in [
+        "tools/ci_commit_gate.py",
+        "tools/check_file_size.py",
+        "tools/check_changelog_docs.py",
+        "tools/split/scrub_check.py",
+        "tools/split/build_examples.py",
+    ] {
+        repo.write(stub, "");
+    }
+    repo.write(
+        "tests/test_spawner_import_guard.py",
+        "def test_no_bare_python_subprocesses():\n    pass\n",
+    );
+    repo.write(
+        "rust/Cargo.toml",
+        "[workspace]\nmembers = [\"worker-core\"]\n",
+    );
+    repo.write(
+        "rust/worker-core/Cargo.toml",
+        "[package]\nname = \"pg-worker-core\"\nversion = \"0.0.0\"\n",
+    );
+    repo.write("rust/worker-core/src/lib.rs", "");
+    let base = repo.commit("base");
+    write_executable(
+        repo.root.join("bin/cargo"),
+        r#"#!/bin/sh
+case "$*" in $FAIL_CARGO) exit 1 ;; esac
+case "$1" in
+nextest) echo '{"rust-suites":{}}' ;;
+metadata) echo '{"packages":[]}' ;;
+test) echo 'test result: ok. 1 passed; 0 failed; 0 ignored' ;;
+esac
+"#,
+    );
+    // Stands for an interpreter with pytest, which a test host need not have.
+    write_executable(
+        repo.root.join("bin/guard-python"),
+        "#!/bin/sh\ncase \"$*\" in *--version*) exit 0 ;; esac\n! grep -q 'assert False' tests/test_spawner_import_guard.py\n",
+    );
+    write_executable(
+        repo.root.join("bin/rustup"),
+        "#!/bin/sh\nprintf '%s\\n' $INSTALLED\n",
+    );
+    (repo, base)
+}
+
+fn run(repo: &Repo, args: &[&str], installed: &str, fail_cargo: &str) -> Output {
+    let path = std::env::join_paths(
+        std::iter::once(repo.root.join("bin"))
+            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    repo.command(super::runtime_paths::plangraph_binary())
+        .arg("fast-checks")
+        .args(args)
+        .env("PATH", path)
+        .env("PLANGRAPH_PYTHON", repo.root.join("bin/guard-python"))
+        .env(
+            "PLANGRAPH_CARGO_TARGET_DIR",
+            repo.home.path().join("target"),
+        )
+        .env("PG_FAST_CHECK_SLOT_WAIT_S", "60")
+        .env("INSTALLED", installed)
+        .env("FAIL_CARGO", fail_cargo)
+        .output()
+        .unwrap()
+}
+
+fn plan_lines(repo: &Repo, base: &str, path: &str, installed: &str) -> String {
+    let output = run(
+        repo,
+        &["--plan", "--base", base, "--files", path],
+        installed,
+        "",
+    );
+    assert_exit(&output, 0);
+    String::from_utf8(output.stdout).unwrap()
+}
+
+#[test]
+fn the_plan_lists_the_train_checks_and_names_what_this_host_cannot_run() {
+    let (repo, base) = seeded();
+    let rust = "rust/worker-core/src/lib.rs";
+    let installed = plan_lines(&repo, &base, rust, TARGET);
+    for line in [
+        "windows-cross: cargo check --manifest-path rust/Cargo.toml --target x86_64-pc-windows-gnu --all-targets -p pg-worker-core",
+        "rust/check-without-test-features: cargo check --manifest-path rust/Cargo.toml -p pg-worker-core",
+    ] {
+        assert!(installed.lines().any(|seen| seen == line), "{line}: {installed}");
+    }
+    let lacking = plan_lines(&repo, &base, rust, "x86_64-unknown-linux-gnu");
+    assert!(!lacking.contains("windows-cross:"), "{lacking}");
+    assert!(
+        lacking.contains(&format!(
+            "not run on this host: windows-cross (target {TARGET} is not installed)"
+        )),
+        "{lacking}"
+    );
+    let stale = plan_lines(&repo, &base, "examples/rendered/demo.html", TARGET);
+    assert!(
+        stale.contains("rendered-examples: python3 tools/split/build_examples.py --check"),
+        "{stale}"
+    );
+}
+
+#[test]
+fn candidate_preflight_covers_seeded_per_part_failures() {
+    let faults = [
+        (
+            "rendered-examples",
+            "tools/split/build_examples.py",
+            "raise SystemExit(1)\n",
+            "",
+        ),
+        (
+            "rust-test-env",
+            "tests/test_spawner_import_guard.py",
+            "def test_no_bare_python_subprocesses():\n    assert False\n",
+            "",
+        ),
+        ("windows-cross", "", "", "check*--target*"),
+        (
+            "rust/check-without-test-features",
+            "",
+            "",
+            "check --manifest-path rust/Cargo.toml -p *",
+        ),
+    ];
+    for (label, file, content, fail_cargo) in faults {
+        let (repo, base) = seeded();
+        if !file.is_empty() {
+            repo.write(file, content);
+        }
+        repo.write("rust/worker-core/src/lib.rs", "pub fn seeded() {}\n");
+        fs::create_dir_all(repo.root.join("examples/rendered")).unwrap();
+        repo.write("examples/rendered/demo.html", "<p>stale</p>\n");
+        repo.commit("seeded head");
+        let output = run(
+            &repo,
+            &["--owned-worktree", "--base", &base],
+            TARGET,
+            fail_cargo,
+        );
+        let seen = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_ne!(output.status.code(), Some(0), "{label}: {seen}");
+        assert!(
+            seen.contains(&format!("fast-checks: failed: {label}\n")),
+            "{label}: {seen}"
+        );
+    }
+    let (repo, base) = seeded();
+    repo.write("rust/worker-core/src/lib.rs", "pub fn clean() {}\n");
+    repo.commit("clean head");
+    let clean = run(&repo, &["--owned-worktree", "--base", &base], TARGET, "");
+    assert_exit(&clean, 0);
+}

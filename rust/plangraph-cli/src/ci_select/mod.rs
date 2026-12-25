@@ -23,6 +23,7 @@ mod preflight_session;
 pub(crate) mod repository_guards;
 mod selection;
 mod test_loss;
+pub(crate) use selection::example_input;
 pub(crate) use test_loss::lost as lost_tests;
 
 #[cfg(test)]

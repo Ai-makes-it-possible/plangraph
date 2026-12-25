@@ -134,7 +134,7 @@ after every connected worker refuses. That local fallback is recorded with
 `local_fallback_no_remote; refused: <host>: <reason>; ...` so the decision row
 names every refusal.
 Spawn records carry `placement` with `host`, `reason`, and `free_mb`. Route planning accepts
-a placement snapshot. Other eligible spawns try SSH overflow when local admission refuses.
+a placement snapshot. Other eligible spawns try SSH overflow when local admission refuses. `pg-spawnd serve` starts no run of its own above a keeper’s [load bound](operations/spawner-remote-placement.md#keeper-load-bound).
 Dry runs launch nothing; a workspace review's dry run still records the `placement` host. Private or unknown repositories stay local; a local benchmark database does not keep a spawn local.
 Repository-required reviews that use the existing checkout apply orchestration fallback
 health thresholds. In-worker native reviews with a disposable checkout can run locally

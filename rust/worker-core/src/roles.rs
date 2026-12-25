@@ -1,8 +1,10 @@
 //! The host roles of this machine: where they are read from and how a typo is refused.
-use super::ROLES;
-use pg_worker_core::hosts::{HostEntry, HostRegistry};
+use crate::hosts::{same_name, HostEntry, HostRegistry};
 use std::collections::BTreeSet;
 use std::path::Path;
+
+/// The roles a host can hold: the keeper host, a spawn worker host, a WSL worker host.
+pub const ROLES: [&str; 3] = ["keeper", "worker", "wsl"];
 
 /// The roles of this host: `PG_HOST_ROLES` (comma or space separated), else the words of
 /// `<config>/plangraph/host-roles`. Unknown words are an error, so a typo never silently drops a role.
@@ -38,7 +40,7 @@ pub fn this_host_roles(config_dir: &Path) -> Result<BTreeSet<String>, String> {
 }
 
 /// Resolve roles for callers that already have a command environment.
-pub(crate) fn resolve_host_roles(
+pub fn resolve_host_roles(
     config_dir: &Path,
     configured: Option<&str>,
 ) -> Result<BTreeSet<String>, String> {
@@ -57,7 +59,7 @@ pub(crate) fn resolve_host_roles(
 }
 
 /// Read the environment or the local role file before consulting the registry.
-pub(crate) fn configured_host_roles(
+pub fn configured_host_roles(
     config_dir: &Path,
     configured: Option<&str>,
 ) -> Result<Option<BTreeSet<String>>, String> {
@@ -72,6 +74,44 @@ pub(crate) fn configured_host_roles(
 }
 
 /// Parse deployment roles from one registered host.
-pub(crate) fn registry_host_roles(host: &HostEntry) -> Result<BTreeSet<String>, String> {
+pub fn registry_host_roles(host: &HostEntry) -> Result<BTreeSet<String>, String> {
     host_roles(host.env.get("PG_HOST_ROLES").map(String::as_str), None)
+}
+
+/// The roles in this host's own registry entry, read without validating the other entries. A
+/// missing file names no role; a registry that does not name its own entry is an error.
+pub fn own_entry_roles(path: &Path) -> Result<BTreeSet<String>, String> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeSet::new()),
+        Err(error) => return Err(format!("hosts.json: {error}")),
+    };
+    let registry: serde_json::Value =
+        serde_json::from_str(&text).map_err(|error| format!("hosts.json: {error}"))?;
+    let own = registry["self"]
+        .as_str()
+        .ok_or("hosts.json: no self entry is named")?;
+    let is_own = |name: &serde_json::Value| name.as_str().is_some_and(|name| same_name(name, own));
+    let entry = registry["hosts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|host| {
+            is_own(&host["id"])
+                || host["aliases"]
+                    .as_array()
+                    .is_some_and(|names| names.iter().any(is_own))
+        })
+        .ok_or_else(|| format!("hosts.json: self {own:?} names no host"))?;
+    match &entry["env"]["PG_HOST_ROLES"] {
+        serde_json::Value::Null => Ok(BTreeSet::new()),
+        roles => host_roles(
+            Some(
+                roles
+                    .as_str()
+                    .ok_or("hosts.json: PG_HOST_ROLES is not text")?,
+            ),
+            None,
+        ),
+    }
 }

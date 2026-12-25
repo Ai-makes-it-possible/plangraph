@@ -549,7 +549,6 @@
   "rust/plangraph-cli/src/deploy_manifest/live.rs",
   "rust/plangraph-cli/src/deploy_manifest/live_tests.rs",
   "rust/plangraph-cli/src/deploy_manifest/report.rs",
-  "rust/plangraph-cli/src/deploy_manifest/roles.rs",
   "rust/plangraph-cli/src/deploy_manifest/scan_tests.rs",
   "rust/plangraph-cli/src/deploy_manifest/stamp.rs",
   "rust/plangraph-cli/src/deploy_manifest/stamp_tests.rs",

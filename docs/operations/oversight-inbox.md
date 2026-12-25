@@ -211,6 +211,9 @@ of this host, or the receipt's Rust source differs from the checkout's
 `keeper.health` reads the Keeper each minute and alarms on the second read in a
 row that gets no answer.
 
+`keeper.latency` keeps the request latency p95 of the last hour beside the keeper host's
+load, and alarms when a `claim`, `claim_batch` or `define` took over the client's 15 s.
+
 A runner that no longer starts cannot report itself. `oversight.keeper-runner`
 runs on the worker and WSL hosts, reads the heartbeat of every registry host
 whose `env.PG_HOST_ROLES` names `keeper`, and alarms `attended-impl` and

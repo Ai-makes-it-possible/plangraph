@@ -711,6 +711,21 @@ Python CI selector.
 If main advances, refresh the candidate and lane receipts against the new main SHA so
 the file-size ratchet uses the current baseline.
 
+## Train checks in a writer's fast checks
+
+`rust/plangraph-cli/src/per_part_checks.toml` lists the checks a train runs on each part
+that a writer's fast checks run too. The train's joined check runs those fast checks.
+
+| Step | When |
+|---|---|
+| `rendered-examples` | a path `build_examples.py` reads changed |
+| `rust/check-without-test-features` | a workspace crate changed: `cargo check` without test targets |
+| `windows-cross` | a listed crate or a crate it depends on changed |
+
+Without the Windows target the plan omits `windows-cross` and prints
+`not run on this host: windows-cross (...)`. The fast-check receipt does not record that line.
+The bare-Python guard runs as `rust-test-env` or among the affected tests.
+
 ## Changed-test replay for the legacy Python batch builder
 
 The Windows replay planner invokes `plangraph windows-ci-commands` through the

@@ -5,6 +5,9 @@ use crate::{
 use pg_worker_core::run::record::{new_run_id, RunRecord, Status};
 use serde_json::{json, Value};
 use std::path::Path;
+#[path = "spawn_refusal.rs"]
+mod refusal;
+use refusal::record_validation_error;
 pub(crate) fn save(
     state: &Path,
     host: &str,
@@ -111,36 +114,6 @@ fn truthy(value: &Value) -> bool {
         Value::Array(a) => !a.is_empty(),
         Value::Object(m) => !m.is_empty(),
     }
-}
-fn record_validation_error(
-    state: &Path,
-    host: &str,
-    role: Value,
-    error: &ToolError,
-) -> Result<(), ToolError> {
-    let (name, message, code, status) = match error {
-        ToolError::Key(key) => ("KeyError", format!("'{key}'"), 1, Status::Failed),
-        ToolError::Refused {
-            kind: crate::errors::RefusalKind::Parameter,
-            message,
-            ..
-        } => ("ParameterRefused", message.clone(), 2, Status::Refused),
-        // The one card failure of an empty review diff; other spawn refusals have their own records.
-        ToolError::Refused {
-            kind: crate::errors::RefusalKind::Spawn,
-            message,
-            ..
-        } if message.starts_with("empty_diff:") => {
-            ("SpawnRefused", message.clone(), 2, Status::Refused)
-        }
-        _ => return Ok(()),
-    };
-    let mut record = json!({"role":role,"refusal":name,"error":message,"exit_code":code,"legs":[],"evidence":[]});
-    if name == "SpawnRefused" {
-        record["reason"] = json!("empty_diff");
-    }
-    save(state, host, record, status)?;
-    Ok(())
 }
 /// Queues retain the specialist pair. A refused launch advances the admitted route.
 fn fallback_seats(
@@ -310,6 +283,7 @@ pub(crate) fn spawn(
         return placement::checkout_spawn(state, args);
     }
     let role = args.get("role").cloned().unwrap_or(json!("implement"));
+    refusal::keeper_gate(state, host, &role, args)?;
     let admitted = crate::card_sandbox::check(args)
         .and_then(|()| crate::leg_ref::admit(&crate::leg_ref::AdapterCatalog::new(state), args))
         .and_then(|a| validate(&a).map(|()| a))

@@ -69,7 +69,7 @@ pub(super) fn page_input(path: &str) -> bool {
 }
 
 /// Whether `tools/split/build_examples.py` can read the path while it writes `examples/`.
-pub(super) fn example_input(path: &str) -> bool {
+pub(crate) fn example_input(path: &str) -> bool {
     ["examples/", "src/plangraph/"]
         .iter()
         .any(|prefix| path.starts_with(prefix))

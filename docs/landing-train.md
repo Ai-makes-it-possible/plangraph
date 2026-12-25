@@ -855,7 +855,8 @@ For the retired candidate path, see [accepted-only beta candidates](landing-trai
 Parallel admission applies the same cap to READY stack prefixes. Red recovery parks the exact failing part head with its receipt, named CI failures and original writer run when that owner is known. The driver retires a red train observation after publishing its replacement candidates.
 The build-host check runs recorded failures before the fixed regression inventory and affected checks.
 See [joined preflight](landing-train/CI-TRAIN-REDS-FOUND-BEFORE-CI.md) for replay selection and host requirements.
-The inventory includes the Rust and Temporal setup fixtures and a Windows cross-check.
+The inventory includes the Rust and Temporal setup fixtures and a Windows cross-check, which it reads from the
+[per-part check list](ci-gate.md#train-checks-in-a-writers-fast-checks) that the fast checks use.
 
 `land-train fold-docs` prepares its disposable checkout in the repository's
 managed `trains` directory on hosts with a configured work root.

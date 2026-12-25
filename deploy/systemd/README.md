@@ -25,6 +25,7 @@ so an invalid component refuses the whole manifest. See
 - A binary lists its package, bin, host roles and, in `install_paths`, every path a consumer runs it from, each with
   its roles; no list means only `~/.local/bin/<bin>`, and a binary run from two places lists both.
 - Roles come from `PG_HOST_ROLES`, then `~/.config/plangraph/host-roles`, then the local registry entry's `env.PG_HOST_ROLES`.
+  `pg_worker_core::roles` is the one reader, for this manifest and the keeper load bound.
 - `not_deployed = "<reason>"` is the only way to leave a unit or binary out.
 
 Two commands check it, and both are needed because the first filter matches test names only:

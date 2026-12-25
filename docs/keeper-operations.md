@@ -911,5 +911,10 @@ its arguments. Read it with
 `journalctl --user -u plangraph-keeper.service`. `host-sync` waits up to 45 seconds
 for the Keeper to answer before `keeper-whoami` fails a rollout.
 
+The unit has `CPUWeight=800`, above every run class, so a build on the same host cannot
+starve the Keeper. `pg-spawnd serve` on that host starts no run of its own above its
+[load bound](operations/spawner-remote-placement.md#keeper-load-bound), and
+[`keeper.latency`](operations/oversight-inbox.md) records the request latency beside that load.
+
 While the Keeper cannot be read, `plangraph land-queue tick` queues no pull request and names the
 source `keeper-items` ([land queue](land-queue.md)).

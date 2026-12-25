@@ -4,6 +4,8 @@ After=network-online.target
 
 [Service]
 Type=simple
+# Above every run class weight, so a build on this computer cannot starve the keeper.
+CPUWeight=800
 WorkingDirectory=%h/code/plangraph/.claude/worktrees/proposal
 Environment=PYTHONPATH=%h/code/plangraph/.claude/worktrees/proposal/src
 Environment=PG_LANDING_HOSTS=%h/.config/plangraph/hosts.json

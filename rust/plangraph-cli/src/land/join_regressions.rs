@@ -1,5 +1,6 @@
 //! Read the trusted regression inventory and run it inside a joined candidate tree.
 use crate::ci_watch::train_reds;
+use crate::per_part_checks::{self, CrossCheck};
 use serde::Deserialize;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -12,7 +13,6 @@ const DOWNSTREAM_TESTS: &str = include_str!("join-regressions.toml");
 struct Config {
     tests: BTreeSet<String>,
     rust: Vec<RustTest>,
-    windows: CrossCheck,
 }
 
 #[derive(Deserialize)]
@@ -21,20 +21,11 @@ struct RustTest {
     test: String,
 }
 
-#[derive(Deserialize)]
-struct CrossCheck {
-    target: String,
-    packages: Vec<String>,
-}
-
-impl CrossCheck {
-    /// Build the Windows check for libraries, binaries and test targets.
-    fn command(&self) -> Command {
-        let mut cargo = Command::new("cargo");
-        cargo.args(["check", "--target", &self.target, "--all-targets"]);
-        cargo.args(self.packages.iter().flat_map(|package| ["-p", package]));
-        cargo
-    }
+/// Build the Windows check of the shared per-part list.
+fn windows_command(windows: &CrossCheck) -> Command {
+    let mut cargo = Command::new("cargo");
+    cargo.args(windows.args(windows.packages.iter()));
+    cargo
 }
 
 /// Run the fixed inventory and recurring train failures within the joined check budget.
@@ -66,10 +57,11 @@ pub(super) fn run(
         &config.tests.iter().collect::<Vec<_>>(),
         remaining(),
     )?;
+    let windows = per_part_checks::windows()?;
     run_cargo(
         checkout,
-        config.windows.command(),
-        &format!("Windows cross-check ({})", config.windows.target),
+        windows_command(&windows),
+        &format!("Windows cross-check ({})", windows.target),
         remaining(),
     )?;
     for test in config.rust {
@@ -221,7 +213,7 @@ mod tests {
     #[test]
     fn preflight_inventory_covers_windows_and_ci_setup() {
         let config: Config = toml::from_str(DOWNSTREAM_TESTS).unwrap();
-        let command = config.windows.command();
+        let command = windows_command(&per_part_checks::windows().unwrap());
         assert_eq!(
             command
                 .get_args()

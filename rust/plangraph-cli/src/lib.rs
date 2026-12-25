@@ -51,6 +51,7 @@ pub mod oversight;
 #[cfg(unix)]
 pub mod owner_web;
 pub mod paths;
+mod per_part_checks;
 pub mod plan_order_launch;
 pub mod probe_ledger;
 pub mod pull_requests;

@@ -283,6 +283,9 @@ read repository files resolve their checkout from the runner's
 `CARGO_MANIFEST_DIR`. Plain Cargo test runs can use the paths provided at
 compilation.
 
+`tests/fast_checks/merge_candidate.rs` seeds a head that fails each per-part train check and expects
+the fast checks to refuse it; a fixture interpreter stands for the one with pytest.
+
 The fast-check wrapper prints a line of its own once the check program has started. Only a run with that line
 counts as a check that ran; a refusal before it, such as a held cache lease, leaves the writer unbuilt.
 Fleet fast-check dispatch applies the registry's `env.PATH` to capacity probes

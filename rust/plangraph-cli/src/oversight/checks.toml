@@ -130,6 +130,17 @@ to = ["orchestrator", "overseer"]
 clear_after = 1
 
 [[check]]
+id = "keeper.latency"
+signal = "keeper request latency with host load; claim or define above the client bound"
+algorithm = "threshold"
+period = 300
+hosts = ["keeper"]
+dedup = "keeper.latency:<host>:<subject>"
+to = ["orchestrator", "overseer"]
+clear_after = 1
+limit = 15000
+
+[[check]]
 id = "host.load"
 signal = "task creation rate, CPU by program group and restarting units of every work host"
 algorithm = "threshold"

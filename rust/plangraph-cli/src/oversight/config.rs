@@ -202,6 +202,7 @@ fn regular_oversight_schedule_is_complete() {
         "integration.unproven",
         "quota.runway",
         "keeper.health",
+        "keeper.latency",
         "oversight.blind",
         "oversight.stale",
     ]);

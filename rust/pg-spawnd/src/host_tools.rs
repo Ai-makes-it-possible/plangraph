@@ -13,7 +13,7 @@ use std::{
 };
 
 const WSL_GUARD_USAGE: &str = "Usage: pg-spawnd host wsl-cache-guard [--min-free-mb N]";
-const HOST_USAGE: &str = "Usage: pg-spawnd host <work-disk|build-target|startup-writability|post-run-cargo|cargo-size|wsl-cache-guard|check-spawn-host>";
+const HOST_USAGE: &str = "Usage: pg-spawnd host <work-disk|build-target|startup-writability|post-run-cargo|cargo-size|wsl-cache-guard|check-spawn-host|keeper-load>";
 
 pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String> {
     let args: Vec<_> = args.iter().map(String::as_str).collect();
@@ -25,6 +25,8 @@ pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String
             serde_json::to_string(&pg_spawnd::host_policy::named_spawn_refusal(name))
                 .map_err(|error| error.to_string())?
         }
+        ["keeper-load"] => keeper_load(Path::new("/proc"))?,
+        ["keeper-load", "--proc", root] => keeper_load(Path::new(root))?,
         ["work-disk"] => {
             let (root, _) = pg_worker_core::work_disks::worktree_disk()
                 .map_err(|error| error.to_string())?
@@ -133,6 +135,31 @@ fn probe_directory(target: &Path) -> io::Result<()> {
         io::ErrorKind::NotFound,
         "no existing directory parent",
     ))
+}
+
+/// The keeper host's refusal of a new seat or build, or an empty line.
+pub(crate) fn keeper_load(proc_root: &Path) -> Result<String, String> {
+    use pg_worker_core::{host_projection::config_dir, keeper_load};
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .ok_or("keeper_load_unknown: HOME is not set")?;
+    let home = Path::new(&home);
+    let state = std::env::var_os("PLANGRAPH_SPAWN_STATE").map_or_else(
+        || {
+            std::env::var_os("XDG_STATE_HOME")
+                .map_or_else(|| home.join(".local/state"), Into::into)
+                .join("plangraph")
+        },
+        std::path::PathBuf::from,
+    );
+    let places = keeper_load::Places {
+        config: &config_dir(home),
+        home,
+        state: &state,
+        proc_root,
+    };
+    let configured = std::env::var("PG_HOST_ROLES").ok();
+    Ok(keeper_load::refusal(&places, configured.as_deref()).unwrap_or_default())
 }
 
 fn post_run_cargo() -> io::Result<Report> {

@@ -54,3 +54,15 @@ existing exact base/head bundle path.
 Unreadable receipts or receipts without a nonblank remote run ID produce a
 local tracking ID, `acknowledged_unknown=true` and `status=unknown` on the
 selected host; they are never refused or retried.
+
+## Keeper load bound
+
+On a host with the `keeper` role, `pg-spawnd host keeper-load` answers why the host
+takes no new seat or build. `pg-spawnd serve` then refuses a run it starts itself. The
+Python admission does not ask yet, so a launch it places is not refused. The bound is
+`cpu_load_threshold` of the keeper's host profile, compared with the one-minute load per
+core. The experiment of this bound starts at 1.0, to be set in the keeper host's profile;
+without a setting the default 0.8 applies. The refusal (`keeper_load: ...`, or
+`keeper_load_unknown: ...` when the role or load cannot be read) names the registered
+worker hosts whose readiness sweep of the last ten minutes passed. The keeper unit has
+`CPUWeight=800`, above every run class.

@@ -73,6 +73,10 @@ a `[review-skill]` block. Inline composition drops both and keeps the versioned 
 and item text verbatim. Tools legs keep both blocks once. Closing markers are reserved
 in their respective blocks. Marker text in the brief or in quoted findings stays intact.
 
+`pg-spawnd`'s `review_inline_boundary` test watches the receiving review spawn from inside a
+fixture reviewer process: its working directory is the run's own checkout, HEAD is detached
+at the requested commit, and the checkout has no remote.
+
 ## Shared batch writer input
 
 To render the same batch for the Rust fleet Claude launcher and the native Codex

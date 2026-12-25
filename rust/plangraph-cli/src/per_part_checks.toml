@@ -1,0 +1,9 @@
+# The per-part checks of the landing train. The writers' fast checks plan them, and the train's
+# joined check runs those fast checks, so one list serves both.
+
+[windows]
+target = "x86_64-pc-windows-gnu"
+packages = ["pg-worker-core", "pg-spawnd", "pg-jail"]
+
+[examples]
+script = "tools/split/build_examples.py"

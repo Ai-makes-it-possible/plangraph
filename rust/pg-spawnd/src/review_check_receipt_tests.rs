@@ -397,3 +397,19 @@ fn review_check_receipt_refuses_unisolated_start() {
         .join("record.json")
         .exists());
 }
+
+/// A listing that fails is a build that failed: no test runs and no result is recorded.
+#[test]
+fn compile_failure_is_not_behavioral_red() {
+    let target = tempfile::tempdir().unwrap();
+    let report = target.path().join("nextest/ci/junit.xml");
+    let expected = selection(Some(&expected()), None).unwrap().unwrap();
+    let mut effects = Vec::new();
+    let outcome = observe(&expected, HEAD, &report, |run| {
+        effects.push(run);
+        Err("list_failed")
+    });
+    assert_eq!(outcome, Err("list_failed"));
+    assert_eq!(effects, [false]);
+    assert!(!report.exists());
+}

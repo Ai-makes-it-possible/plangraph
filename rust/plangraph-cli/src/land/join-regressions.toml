@@ -13,7 +13,3 @@ rust = [
     { package = "pg-spawnd", test = "agy_quota" },
     { package = "plangraph-cli", test = "pre_push_open_pr" },
 ]
-
-[windows]
-target = "x86_64-pc-windows-gnu"
-packages = ["pg-worker-core", "pg-spawnd", "pg-jail"]

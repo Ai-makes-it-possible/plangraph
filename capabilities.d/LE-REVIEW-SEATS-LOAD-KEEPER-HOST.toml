@@ -1,0 +1,2 @@
+["pg-spawnd host keeper-load"]
+documentation = "docs/operations/spawner-remote-placement.md#keeper-load-bound"
