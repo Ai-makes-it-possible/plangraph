@@ -1,10 +1,26 @@
 //! `plangraph land-queue tick`: put every open pull request that passes the landing rule
-//! (D-7658) into the GitHub merge queue. It acts only with `PG_LAND_QUEUE_MODE=act`; every
-//! other value, and none, is the shadow. It removes no queue entry and reruns nothing.
+//! (D-7658) into the GitHub merge queue, then stop the test runs nobody needs (D-7745). It acts
+//! only with `PG_LAND_QUEUE_MODE=act`; every other value, and none, is the shadow. It removes no
+//! queue entry and reruns nothing.
+mod checks;
+#[cfg(all(test, unix))]
+mod checks_tests;
 mod collect;
 mod git;
+#[cfg(all(test, unix))]
+mod joined_tests;
 pub(crate) mod judge;
+mod pace;
+#[cfg(all(test, unix))]
+mod pace_tests;
+mod parts;
+#[cfg(all(test, unix))]
+mod planned_tests;
+mod send;
 pub(crate) mod state;
+mod stops;
+#[cfg(all(test, unix))]
+mod stops_tests;
 #[cfg(all(test, unix))]
 mod tests;
 mod votes;
@@ -16,9 +32,8 @@ use crate::{
     pull_requests::{self, public},
 };
 use serde_json::{json, Value};
-use state::{Receipts, Sent};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     io,
     path::Path,
     process::Command,
@@ -29,8 +44,6 @@ const USAGE: &str =
     "usage: plangraph land-queue tick   (PG_LAND_QUEUE_MODE=act queues; else shadow)";
 /// All GitHub reads of one tick share this limit.
 const READ_LIMIT: Duration = Duration::from_secs(120);
-/// How `queue-admit` begins the answer of a deployment guard that refuses.
-const REFUSED: &str = "queue admission refused";
 
 /// Queue admission: its arguments, and the hook it calls right before the mutation.
 pub(crate) type Admit<'a> = dyn FnMut(&[String], &mut dyn FnMut() -> Result<(), String>) -> Result<Vec<String>, String>
@@ -43,17 +56,22 @@ pub(crate) struct Ctx<'a> {
     pub slug: &'a str,
     pub act: bool,
     pub now: i64,
-    pub python: &'a dyn Fn() -> Command,
+    pub python: &'a (dyn Fn() -> Command + Sync),
     /// Sources that failed before the tick could start.
     pub unread: Vec<String>,
 }
+
+/// Every item key the Keeper holds, with when the item was created where the Keeper says so.
+pub(crate) type Items = BTreeMap<String, Option<i64>>;
 
 /// What a tick reads and writes outside the checkout and its own files.
 pub(crate) struct World<'a> {
     pub gh: &'a mut dyn Github,
     pub main: &'a mut dyn FnMut() -> Answer,
-    pub items: &'a mut dyn FnMut() -> Result<BTreeSet<String>, String>,
+    pub items: &'a mut dyn FnMut() -> Result<Items, String>,
     pub admit: &'a mut Admit<'a>,
+    /// Waits between the two readings of the run list.
+    pub wait: &'a dyn Fn(Duration),
 }
 
 /// The outcome of one pull request in the tick's record.
@@ -79,8 +97,19 @@ pub(crate) fn tick(ctx: &Ctx<'_>, world: &mut World<'_>) -> Result<Option<Value>
             Err(failed) => unread = failed,
         }
     }
+    // After the queue is filled: stop the test runs nobody needs.
+    let mut stopped = Vec::new();
+    if ctx.unread.is_empty() {
+        let (rows, read) = stops::step(ctx, world.gh, world.wait);
+        if let Err(error) = read {
+            let error = public(&error, ctx.home);
+            eprintln!("land-queue: unreadable test-runs: {error}");
+            unread.push("test-runs".into());
+        }
+        stopped = rows;
+    }
     let record = json!({"at": ctx.now, "mode": if ctx.act { "act" } else { "shadow" },
-        "unreadable": unread, "pulls": pulls});
+        "unreadable": unread, "pulls": pulls, "stops": stopped});
     state::publish(&dir, &record, !ctx.act)?;
     Ok(Some(record))
 }
@@ -93,7 +122,7 @@ fn judge_all(
     unread: &mut Vec<String>,
     rows: &mut Vec<Value>,
 ) {
-    let candidates = match collect::candidates(ctx, world, &sources) {
+    let candidates = match collect::candidates(ctx, world, &mut sources) {
         Ok(candidates) => candidates,
         Err(error) => {
             eprintln!(
@@ -105,9 +134,9 @@ fn judge_all(
         }
     };
     let mut queued_code = collect::queued_code(&sources.queue, &candidates);
-    let mut stopped = false;
+    let (mut stopped, mut third) = (false, None);
     for candidate in &candidates {
-        let in_queue = sources.queue.contains(&candidate.number);
+        let in_queue = sources.queue.contains_key(&candidate.number);
         let entry = match &candidate.facts {
             Err(cause) => {
                 let mut refusals = judge::listed_refusals(&candidate.listed);
@@ -131,9 +160,24 @@ fn judge_all(
                     queued: false,
                     detail: None,
                 };
+                let behind_two = !in_queue && !facts.spec_only;
+                if entry.refusals.is_empty() && behind_two && place.queued_code == pace::ALWAYS {
+                    let room = *third.get_or_insert_with(|| {
+                        let fits = pace::third_fits(world.gh, &sources.queue, &queued_code);
+                        fits.unwrap_or_else(|error| {
+                            let error = public(&error, ctx.home);
+                            eprintln!("land-queue: unreadable merge-runs: {error}");
+                            unread.push("merge-runs".into());
+                            false
+                        })
+                    });
+                    if !room {
+                        entry.refusals.push("pace");
+                    }
+                }
                 // A queued head needs no send; the shadow still asks about it.
                 if entry.refusals.is_empty() && !(ctx.act && in_queue) && !stopped {
-                    let sent = send(ctx, world, &mut sources, candidate, &mut entry, unread);
+                    let sent = send::send(ctx, world, &mut sources, candidate, &mut entry, unread);
                     stopped = sent.stop;
                     if sent.counts && !facts.spec_only {
                         queued_code.insert(candidate.number);
@@ -149,120 +193,32 @@ fn judge_all(
         }
         rows.push(row);
     }
-}
-
-/// What a send changes for the heads after it.
-struct Outcome {
-    /// The head holds a place of the cap.
-    counts: bool,
-    /// The receipts cannot be written: send nothing further.
-    stop: bool,
-}
-
-/// Pass one fit head to queue admission, with its receipt around the mutation in mode `act`.
-fn send(
-    ctx: &Ctx<'_>,
-    world: &mut World<'_>,
-    sources: &mut collect::Sources,
-    candidate: &collect::Candidate,
-    entry: &mut Entry,
-    unread: &mut Vec<String>,
-) -> Outcome {
-    let (number, head) = (candidate.number, candidate.head.as_str());
-    let receipts: &mut Receipts = &mut sources.receipts;
-    let failed = |unread: &mut Vec<String>, error: String| {
-        eprintln!("land-queue: unreadable queued-json: {error}");
-        unread.push("queued-json".into());
-    };
-    if ctx.act {
-        if let Err(error) = receipts.set(number, head, ctx.now, Sent::Checking) {
-            failed(unread, error);
-            return Outcome {
-                counts: false,
-                stop: true,
-            };
-        }
-    }
-    let mut args: Vec<String> = [
-        "--repo",
-        &ctx.repo.to_string_lossy(),
-        "--pr",
-        &number.to_string(),
-        "--head",
-        head,
-        "--base",
-        &sources.main.tip,
-    ]
-    .map(str::to_owned)
-    .to_vec();
-    args.extend(ctx.act.then(|| "--apply".to_owned()));
-    let (mut sending, mut unwritten) = (false, None);
-    let answer = (world.admit)(&args, &mut || {
-        if let Err(error) = receipts.set(number, head, ctx.now, Sent::Sent) {
-            unwritten = Some(error.clone());
-            return Err(error);
-        }
-        sending = true;
-        Ok(())
-    });
-    let mut stop = false;
-    if let Some(error) = unwritten {
-        // The hook refused: nothing was sent, and no later head can be recorded either.
-        failed(unread, error);
-        return Outcome {
-            counts: false,
-            stop: true,
-        };
-    }
-    match answer {
-        Ok(lines) => {
-            for line in lines {
-                println!("{line}");
-            }
-            entry.queued = true;
-            // Also a head that admission found queued already is one the program tried.
-            if ctx.act {
-                if let Err(error) = receipts.set(number, head, ctx.now, Sent::Sent) {
-                    failed(unread, error);
-                    stop = true;
-                }
-            }
-        }
-        Err(error) if error.starts_with(REFUSED) => {
-            entry.refusals.push("deploy");
-            entry.detail = Some(error);
-        }
-        Err(error) => {
-            eprintln!(
-                "land-queue: enqueue #{number}: {}",
-                public(&error, ctx.home)
-            );
-            unread.push("enqueue".into());
-            entry.detail = Some(error);
-        }
-    }
-    Outcome {
-        counts: entry.queued || sending,
-        stop,
+    if let Err(error) = sources.checks.save() {
+        eprintln!("land-queue: checks.json not written: {error}");
     }
 }
 
-/// The keys of every item the Keeper holds.
-fn keeper_items(env: &BTreeMap<String, String>) -> Result<BTreeSet<String>, String> {
+/// Every item the Keeper holds.
+fn keeper_items(env: &BTreeMap<String, String>) -> Result<Items, String> {
     let snapshot = SlowKeeper {
         env,
         max_time_secs: 20,
     }
-    .call("snapshot?fmt=json&fields=state&blocks=items", None)?;
+    .call(
+        "snapshot?fmt=json&fields=state,created_at&blocks=items",
+        None,
+    )?;
     snapshot["items"]
         .as_array()
         .ok_or("keeper snapshot missing items")?
         .iter()
         .map(|item| {
-            item["key"]
+            let key = item["key"].as_str().ok_or("keeper item without a key")?;
+            let created = item["created_at"]
                 .as_str()
-                .map(str::to_owned)
-                .ok_or_else(|| "keeper item without a key".into())
+                .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+                .map(|at| at.timestamp());
+            Ok((key.to_owned(), created))
         })
         .collect()
 }
@@ -303,6 +259,7 @@ fn execute(home: &Path, env: &BTreeMap<String, String>) -> Result<i32, String> {
             main: &mut || main_gh::answer_for(named.clone(), "main", ledger.clone(), &matrix),
             items: &mut || keeper_items(env),
             admit: &mut |args, hook| queue_admit::run_hooked(home, args, hook),
+            wait: &std::thread::sleep,
         },
     )?;
     let Some(record) = record else {
@@ -317,6 +274,9 @@ fn execute(home: &Path, env: &BTreeMap<String, String>) -> Result<i32, String> {
             (false, _) => "waits",
         };
         println!("#{} {state} {}", row["pr"], row["refusals"]);
+    }
+    for row in record["stops"].as_array().into_iter().flatten() {
+        println!("run {} {} {}", row["run"], row["outcome"], row["reason"]);
     }
     println!("unreadable: {}", record["unreadable"]);
     Ok(0)

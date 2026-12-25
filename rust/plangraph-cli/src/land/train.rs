@@ -231,6 +231,44 @@ pub fn require_open_main(state: &State) -> Result<(), &'static str> {
     state.refusal().map_or(Ok(()), Err)
 }
 
+/// The runs that keep main red, as the end of a refusal; empty for every other state.
+fn blocking_runs(state: &State) -> String {
+    let State::Red { blocking } = state else {
+        return String::new();
+    };
+    let names: Vec<String> = blocking
+        .iter()
+        .map(|b| match b.run {
+            0 => "the missing push run of the tip".to_owned(),
+            run => {
+                let stalled = if b.stalled { ", stalled" } else { "" };
+                format!("run {run} ({}, attempt {}{stalled})", b.event, b.attempt)
+            }
+        })
+        .collect();
+    if names.is_empty() {
+        return String::new();
+    }
+    format!("; blocked by {}", names.join(", "))
+}
+
+/// The train builder's refusal of [`require_open_main`], naming the failed runs.
+pub fn require_main_to_build(state: &State) -> Result<(), String> {
+    require_open_main(state).map_err(|word| {
+        let runs = blocking_runs(state);
+        format!("{word}: no train is built while main is not green{runs}")
+    })
+}
+
+/// What `main-state --admit` writes to stderr when it refuses. Callers read the last line as the
+/// refusal word, so the failed runs stand on a line before it.
+pub fn admit_refusal(state: &State, word: &str) -> String {
+    match blocking_runs(state) {
+        runs if runs.is_empty() => word.to_owned(),
+        runs => format!("main is red{runs}\n{word}"),
+    }
+}
+
 /// Stack order: every part after the part it is stacked on, otherwise the given order. Parts on a parent
 /// cycle are returned last; the closure leaves them out.
 pub fn stack_order(parts: &[PartIn]) -> Vec<PartIn> {

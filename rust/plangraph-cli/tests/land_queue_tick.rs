@@ -41,6 +41,7 @@ case "$*" in
      echo '{"allow_force_pushes":{"enabled":false},"allow_deletions":{"enabled":false}}' ;;
   *git/ref/heads/main*) cat "$forge/ref.json" ;;
   *"status=success"*) echo '{"workflow_runs":[]}' ;;
+  *"actions/runs?event="*) echo '{"workflow_runs":[]}' ;;
   *actions/workflows/tests.yml/runs*) cat "$forge/runs.json" ;;
   *attempts/1/jobs*) cat "$forge/jobs.json" ;;
   *attempts/1*) cat "$forge/attempt.json" ;;

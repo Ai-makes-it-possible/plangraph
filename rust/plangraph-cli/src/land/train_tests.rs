@@ -1,4 +1,4 @@
-use super::main_state::State;
+use super::main_state::{Blocking, State};
 use super::train::*;
 use std::collections::BTreeMap;
 
@@ -162,4 +162,54 @@ fn a_descendant_exclusion_or_a_clean_build_resets_the_streak() {
     assert!(c.record("b3", &[left("h", Reason::Conflict)]).is_empty());
     c.record("b4", &[]);
     assert!(c.record("b5", &[left("h", Reason::Conflict)]).is_empty());
+}
+
+/// Main's state red on the push run `id`; 0 stands for a push run that does not exist.
+fn red(id: u64) -> State {
+    State::Red {
+        blocking: vec![Blocking {
+            run: id,
+            event: "push".into(),
+            attempt: 2,
+            stalled: false,
+            failures: vec![],
+        }],
+    }
+}
+
+/// A red state and the start of the builder's refusal that names its run.
+pub(super) fn named_red() -> (State, &'static str) {
+    let word = "main_red: no train is built while main is not green; blocked by run 77";
+    (red(77), word)
+}
+
+#[test]
+fn a_refusal_on_a_red_main_names_the_runs_and_admit_ends_with_the_bare_word() {
+    assert_eq!(
+        require_main_to_build(&red(77)),
+        Err("main_red: no train is built while main is not green; blocked by run 77 (push, attempt 2)".into())
+    );
+    assert_eq!(
+        admit_refusal(&red(77), "main_red"),
+        "main is red; blocked by run 77 (push, attempt 2)\nmain_red"
+    );
+    assert_eq!(
+        admit_refusal(&red(0), "main_red"),
+        "main is red; blocked by the missing push run of the tip\nmain_red"
+    );
+    let State::Red { mut blocking } = red(77) else {
+        unreachable!()
+    };
+    blocking.extend(blocking.clone());
+    blocking[1].run = 78;
+    blocking[1].stalled = true;
+    assert_eq!(
+        admit_refusal(&State::Red { blocking }, "main_red"),
+        "main is red; blocked by run 77 (push, attempt 2), run 78 (push, attempt 2, stalled)\nmain_red"
+    );
+    assert_eq!(
+        admit_refusal(&State::Pending, "main_pending"),
+        "main_pending"
+    );
+    assert_eq!(require_main_to_build(&State::Green), Ok(()));
 }

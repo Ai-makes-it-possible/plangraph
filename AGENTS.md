@@ -63,7 +63,9 @@ run in parallel and merge automatically when the queue's required checks are gre
   For each guarded path, the review says what is added and confirms that only the planned addition gets through. A check
   that admits anything the item does not name is weaker and stops landing.
   Money, passwords, public access, real personal data and live server changes still go to the owner.
-- Keep at most 3 code pull requests in the merge queue at once (D-7449). Never cancel or partly rerun a merge-group run.
+- Keep at most 3 code pull requests in the merge queue at once (D-7449). Never cancel or partly rerun the run of
+  a merge group that stands in the queue. A test run whose result is thrown away (a group that left the queue, an
+  older head, a closed pull request) may be stopped (D-7745); the land queue tick does it.
 - Re-review only the diff from the last reviewed head to the new head. A stored pass still
   counts for unchanged reviewed blobs. A merge of `main` alone or a `.docs-map` union
   requires no re-review of unchanged code.
