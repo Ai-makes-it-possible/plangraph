@@ -3,6 +3,10 @@
 The keeper stores fleet host telemetry in PostgreSQL. `store_host_samples.py` handles verbs, validation and the host principal.
 `host_samples_rollup.py` handles rollups and retention. Migration 12 installs the schema.
 
+The PostgreSQL privilege tests share the cluster-wide fixture roles `keeper_rt`
+and `keeper_unrelated` across schemas. Role setup accepts either PostgreSQL's
+duplicate-object error or the unique violation from concurrent role creation.
+
 - **Tables:** `host_samples_raw` (range-partitioned by `received_at`, daily partitions, two future days kept ready by
   `host_samples_partitions()`, an owner-installed `SECURITY DEFINER` function, so `keeper_rt` needs no DDL; migration 14 revokes `PUBLIC` execute, so a deployment grants `EXECUTE` on it to `keeper_rt`),
   `host_samples_1m`, `host_samples_1h` (rollups), `host_sample_tokens` (sha256 only).
