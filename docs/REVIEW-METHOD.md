@@ -308,6 +308,9 @@ The gateway endpoint comes from `OMNIROUTE_BASE_URL`,
 HTTP client imports `PLANGRAPH_GATEWAY_LOG_TOKEN` by name or uses the private
 management file. Curl 8.3 or newer supports credential expansion inside the
 HTTP client. [Curl variable documentation](https://curl.se/docs/manpage.html#Variables)
+The [provider health overlay](spawner-reliability.md#rl18a-provider-health-overlay)
+reads the same endpoint and owner-only management file for its `default` gateway; it
+takes no credential from the environment.
 `pg-spawnd ready` checks that the same endpoint is valid and that the client's
 credential function yields a nonblank token; it reports neither.
 

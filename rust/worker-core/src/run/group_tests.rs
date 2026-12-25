@@ -95,6 +95,8 @@ fn command_contract() {
             "--slice=agent-tests.slice",
             "--unit=pg-test",
             "-p",
+            "CPUWeight=100",
+            "-p",
             "MemoryMax=1G",
             "-p",
             "TasksMax=12",

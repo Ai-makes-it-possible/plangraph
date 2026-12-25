@@ -198,15 +198,25 @@ pub(crate) fn route(state: &Path, args: &Args) -> Result<String, ToolError> {
     };
     let text = resolve_work_mode(mode, &text)?;
     let text = crate::seat_admission::stamp_route(text, crate::seat_admission::clock())?;
-    if args.get("role").and_then(Value::as_str) != Some("review") || args.contains_key("leg") {
+    // A named leg is the caller's choice: neither health pass moves it.
+    if args.contains_key("leg") {
         return Ok(text);
     }
-    let mut plan: Value = serde_json::from_str(&text)
-        .map_err(|_| ToolError::Internal("invalid review plan".into()))?;
-    crate::review_health::demote(state, &mut plan, &crate::records::list_runs(state));
-    // The one refusal filter of a route: first admission, queue polls and cover routes.
-    crate::review_part_executor::stop::skip_refused(state, args, &mut plan);
-    Ok(plan.to_string())
+    let role = args
+        .get("role")
+        .and_then(Value::as_str)
+        .unwrap_or("implement");
+    let text = if role == "review" {
+        let mut plan: Value = serde_json::from_str(&text)
+            .map_err(|_| ToolError::Internal("invalid review plan".into()))?;
+        crate::review_health::demote(state, &mut plan, &crate::records::list_runs(state));
+        // The one refusal filter of a route: first admission, queue polls and cover routes.
+        crate::review_part_executor::stop::skip_refused(state, args, &mut plan);
+        plan.to_string()
+    } else {
+        text
+    };
+    crate::overlay::apply(state, role, text)
 }
 
 fn resolve_work_mode(

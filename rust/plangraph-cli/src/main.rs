@@ -41,7 +41,7 @@ fn run() -> i32 {
         Some("affected-test-run" | "ci" | "fast-checks" | "test-vacuity")
     ) && std::env::var_os("RUNNER_ENVIRONMENT").is_none_or(|runner| runner != "github-hosted")
     {
-        pg_worker_core::priority::enter(pg_worker_core::priority::Class::BUILD);
+        pg_worker_core::fleet_slice::enter(pg_worker_core::priority::Class::BUILD);
     }
     if let [keeper, define, compat, flags @ ..] = args.as_slice() {
         if keeper == "keeper" && define == "define" && compat == "--compat-preview" {

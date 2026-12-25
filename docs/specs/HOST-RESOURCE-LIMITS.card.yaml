@@ -1,0 +1,62 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "HOST-RESOURCE-LIMITS": {
+      "outcome": "A host profile states the share of CPU, memory and processes the fleet may take, one systemd slice of the fleet user enforces it, placement refuses beyond it and an oversight check reads it back.",
+      "read_set": [
+        "rust/worker-core/src/host_profile.rs",
+        "rust/worker-core/src/priority.rs",
+        "rust/worker-core/src/run/group_unix.rs",
+        "rust/worker-core/src/package_placement.rs",
+        "rust/plangraph-cli/src/host_sync_profile.rs",
+        "rust/plangraph-cli/src/oversight/checks/run_priority.rs"
+      ],
+      "write_set": [
+        "rust/worker-core/src/fleet_share.rs",
+        "rust/worker-core/src/fleet_slice.rs",
+        "rust/worker-core/src/host_profile.rs",
+        "rust/worker-core/src/lib.rs",
+        "rust/worker-core/src/priority.rs",
+        "rust/worker-core/src/scope.rs",
+        "rust/worker-core/src/run/group.rs",
+        "rust/worker-core/src/run/group_unix.rs",
+        "rust/worker-core/src/run/group_tests.rs",
+        "rust/worker-core/src/run/monitor.rs",
+        "rust/worker-core/src/run/supervisor.rs",
+        "rust/worker-core/src/package_placement.rs",
+        "rust/worker-core/src/bin/pg-package-host.rs",
+        "rust/worker-core/tests/fleet_share.rs",
+        "rust/worker-core/tests/priority.rs",
+        "rust/pg-spawnd/src/adapter_scope.rs",
+        "rust/pg-spawnd/src/runs.rs",
+        "rust/plangraph-cli/src/main.rs",
+        "rust/plangraph-cli/src/host_sync_profile.rs",
+        "rust/plangraph-cli/src/host_sync_profile_share.rs",
+        "rust/plangraph-cli/src/oversight/checks/host_fleet_share.rs",
+        "rust/plangraph-cli/src/oversight/checks/mod.rs",
+        "rust/plangraph-cli/src/oversight/checks.toml",
+        "configuration/hosts/example-host.toml",
+        "docs/operations/fleet-share.md",
+        "rust/worker-core/src/host_profile/drive_policy.rs",
+        "rust/plangraph-cli/src/watchers.rs",
+        "rust/plangraph-cli/tests/watchers.rs",
+        "docs/operations/run-priority.md",
+        "docs/SPAWNER.md",
+        "docs/host-tools.md",
+        "docs/keeper-operations.md",
+        "docs/placement-rules.md",
+        "docs/routing.md",
+        "docs-map.d",
+        "capabilities.d/HOST-RESOURCE-LIMITS.toml",
+        "changelog.d/host-resource-limits-share.md"
+      ],
+      "exports": ["[fleet_share]", "priority_class", "host.fleet_share"],
+      "forbid_paths": ["rust/plangraph-cli/src/ci_select", "rust/worker-core/src/disk_pressure.rs"],
+      "smoke_checks": ["cargo test -p pg-worker-core --test fleet_share"],
+      "check_cmd": "cargo test -p pg-worker-core --test fleet_share --test priority && cargo test -p plangraph-cli --lib fleet_share",
+      "window_class": "large",
+      "risk_tags": ["host-resources", "launch-path"],
+      "estimate_tokens": 180000
+    }
+  }
+}

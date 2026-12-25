@@ -169,6 +169,11 @@ pub(crate) fn project(run: Value) -> Result<Value, String> {
         (Some("refused"), _) => "contract_defect",
         _ => "worker_crash",
     };
+    // A refusal before the start records no start time. The keeper requires one, and a refused
+    // delivery is never sent again: such a run lasted no time.
+    let started = Some(&run["started"])
+        .filter(|at| at.is_number())
+        .unwrap_or(&run["ended"]);
     Ok(json!({
         "attempt_id":run["run_id"], "role":run["role"], "host":run["host"],
         "card_key":run["item_key"].as_str().filter(|key| crate::records::valid_item(key)),
@@ -181,7 +186,7 @@ pub(crate) fn project(run: Value) -> Result<Value, String> {
         "task_class":effort["task_class"].as_str().or_else(|| run["task_class"].as_str()).unwrap_or("adhoc"),
         "risk_band":effort["risk_band"],
         "plan_hash":crate::pyjson::card_hash(plan), "route":route(plan, &leg["id"], native)?,
-        "started":run["started"], "ended":run["ended"], "exit_class":exit_class,
+        "started":started, "ended":run["ended"], "exit_class":exit_class,
         "tokens_in":witness["usage"]["input_tokens"], "tokens_out":witness["usage"]["output_tokens"],
         "cost":witness["usage"]["cost"]
     }))

@@ -1,4 +1,5 @@
 //! Policy for the net source changes in an exact Git range.
+pub mod capability_registry;
 pub mod catalog_limits;
 mod line_policy;
 mod python_ports;

@@ -445,6 +445,11 @@ helper and allocates a fresh PostgreSQL schema for each case. It drops the schem
 after the case finishes. It checks class defaults and host overrides using
 synthetic host IDs. The PostgreSQL CI job supplies the disposable database.
 
+## Fleet share of a host
+
+Package placement reads `[fleet_share]` from each candidate's host profile in the card's checkout and refuses a host whose [share](operations/fleet-share.md) cannot take the reservation; an unreadable or refused profile refuses that host with its reason.
+
+
 ## Writer PostgreSQL test fixture
 
 Package placement reads each assigned member's structured selector from its

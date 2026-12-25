@@ -1,0 +1,1 @@
+- **HOST-RESOURCE-LIMITS (part):** A host profile takes the fleet's share in `[fleet_share]` (processor, cores, memory, processes); host sync renders it into the user's `agent.slice`, runs and builds land in it with the run card's priority class as weight, starts and placement beyond it are refused, and the `host.fleet_share` oversight check reads the slice back (D-7658).

@@ -58,3 +58,11 @@ site-data = "$HOME/code/site-data"
 # Absent keys keep the repository value. host-sync writes them to the host's unit environment.
 [rust_build]
 min_jobs = 2
+
+# The highest share of the host the fleet may take; a missing key is no limit. Host sync renders
+# it into the fleet user's agent.slice. Each site states its own numbers.
+[fleet_share]
+cpu_percent = 75
+memory_high_mb = 48000
+memory_max_mb = 56000
+tasks_max = 4096

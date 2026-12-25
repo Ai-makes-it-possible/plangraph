@@ -29,6 +29,27 @@ fn busy_pool_message_names_each_holder() {
     assert!(error.contains("held by holder-run pid="), "{error}");
 }
 
+/// An outer check that holds its slot exclusively passes it down: the child takes no lock of
+/// its own, so it cannot wait on its parent.
+#[cfg(unix)]
+#[test]
+fn a_child_of_the_slot_holder_borrows_the_slot_without_a_lock_of_its_own() {
+    let tmp = tempfile::tempdir().unwrap();
+    let primary = tmp.path().join("cargo-target");
+    let lease = cargo_pool::acquire_slot(&primary, 1, "holder-run", None).unwrap();
+    let (named, holder) = (lease.path.clone(), std::process::id());
+
+    let borrowed = Held::inherited_from(&primary, &named, holder).unwrap();
+    assert!(borrowed._lease.is_none());
+    assert_eq!(borrowed.run_id, "holder-run");
+
+    let stranger = Held::inherited_from(&primary, &named, holder + 1).unwrap_err();
+    assert!(stranger.contains("not held by the parent"), "{stranger}");
+    drop(lease);
+    let released = Held::inherited_from(&primary, &named, holder).unwrap_err();
+    assert!(released.contains("names no leased slot"), "{released}");
+}
+
 #[test]
 fn slot_wait_for_a_busy_pool_defaults_to_900_seconds() {
     for (value, seconds) in [

@@ -1,0 +1,1 @@
+- `pg-policy --check-changelog-docs` now reads `capabilities.toml` and `capabilities.d/*.toml` as one set and refuses a command declared twice, naming both files.

@@ -1,5 +1,6 @@
 //! `ready`: can the serving daemon launch? The checks run in the daemon's own process
-//! environment, and the reply carries check names and states only, never a path, URL or key.
+//! environment, and the reply carries check names and states only, never a path, URL or key. The
+//! `ready` client adds the process id of the daemon it reached.
 
 use serde_json::{json, Map, Value};
 use std::io::Write;
@@ -195,11 +196,15 @@ fn ask(socket: Option<&str>) -> Result<Value, String> {
 }
 
 #[cfg(unix)]
+/// The readiness reply of the daemon behind `socket`, with the process that serves it.
 async fn exchange(socket: &Path) -> Result<Value, String> {
     use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
     let failed = |error: std::io::Error| error.to_string();
-    let (read, mut write) = crate::transport_unix::connect(socket).await?.into_split();
+    let stream = crate::transport_unix::connect(socket).await?;
+    // The process that serves the socket, as the kernel knows it: no reply can claim another.
+    let serving = stream.peer_cred().map_err(failed)?.pid();
+    let (read, mut write) = stream.into_split();
     let requests = [
         json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
         "protocolVersion":"2025-06-18","capabilities":{},
@@ -230,12 +235,13 @@ async fn exchange(socket: &Path) -> Result<Value, String> {
             }
         }
     }
-    let reply: Value = message["result"]["content"][0]["text"]
+    let mut reply: Value = message["result"]["content"][0]["text"]
         .as_str()
         .and_then(|text| serde_json::from_str(text).ok())
         .ok_or("the daemon sent no readiness reply")?;
     // A daemon from before this check answers with its health line.
     if reply["checks"].is_object() {
+        reply["pid"] = json!(serving);
         Ok(reply)
     } else {
         Err("the serving daemon does not answer readiness".into())

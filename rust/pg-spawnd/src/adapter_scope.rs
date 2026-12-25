@@ -25,7 +25,8 @@ pub(super) fn scope_spawn(
     // A failed scope launch must fail the spawn. Detached sessions alone inherit the service cgroup.
     let mut scoped = make(OsStr::new("systemd-run"));
     scoped
-        .args(["--user", "--scope", "--quiet", "--collect", "--"])
+        .args(["--user", "--scope", "--quiet", "--collect"])
+        .args(["--slice=agent-runs.slice", "--"])
         .arg(program);
     Ok(scoped)
 }
@@ -68,6 +69,7 @@ mod tests {
                 "--scope",
                 "--quiet",
                 "--collect",
+                "--slice=agent-runs.slice",
                 "--",
                 "seat-adapter",
                 "spawn",
