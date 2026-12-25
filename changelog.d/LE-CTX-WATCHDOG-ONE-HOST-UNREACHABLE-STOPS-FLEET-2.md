@@ -1,3 +1,3 @@
-`pg-spawnd session-lifecycle context-watchdog` now gives a session with a ready handoff its successor, counts a missing daemon roster without a running daemon as no background workers, and an older session of a role no longer blocks the successor.
+`pg-spawnd session-lifecycle context-watchdog` now gives a session with a ready handoff its successor and counts a missing daemon roster without a running daemon as no background workers.
 `pg-spawnd session-lifecycle revive` resumes a required role whose session ended, with its own conversation; `plangraph setup` gained the components `user-scope-oom`, `opencode-mcp-off`, `opencode-memory` and `fleet-revive`.
 Under memory pressure writers, reviews and builds are now killed before orchestration sessions and the Keeper; `host.memory` names each killed process class, and `plangraph setup check --component oom-order` reports the earlyoom root step.

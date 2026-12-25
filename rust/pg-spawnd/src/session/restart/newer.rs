@@ -1,9 +1,7 @@
-//! Which session of a role is older. An older one does not hold back the successor that a
-//! ready handoff names, and nothing here stops it.
+//! Which session of a role is older: one on another computer does not make a recycle wait.
 
-use super::lifecycle::{counter_of, in_role, launch_spec, session_id, started_at, Host};
+use super::lifecycle::{counter_of, session_id, started_at};
 use serde_json::Value;
-use std::path::Path;
 
 /// Whether `row` is an older session of `role` than `than`. The session the role's launch
 /// record names is never older. Else the lower `-NNNN` counter is older, and without two
@@ -19,25 +17,6 @@ pub(super) fn older(row: &Value, than: &Value, role: &str, record: Option<&str>)
             one > 0.0 && one < other
         }
     }
-}
-
-/// A live session of the role that owns it in place of a successor of `own`: any live one
-/// that is not `own` and not older.
-pub(super) fn blocking<'a>(
-    host: &dyn Host,
-    rows: &'a [Value],
-    state: &Path,
-    role: &str,
-    own: &Value,
-) -> Option<&'a Value> {
-    let record = launch_spec(state, role).and_then(|s| s["session_id"].as_str().map(str::to_owned));
-    let record = record.as_deref();
-    rows.iter().find(|row| {
-        session_id(row) != session_id(own)
-            && in_role(row, role, record)
-            && !older(row, own, role, record)
-            && host.live(row)
-    })
 }
 
 #[cfg(test)]

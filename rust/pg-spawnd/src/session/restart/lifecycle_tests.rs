@@ -527,7 +527,7 @@ fn terminal_states_of_the_listing_are_not_live() {
 }
 
 #[test]
-fn an_older_live_session_of_the_role_does_not_block_the_successor_and_is_not_stopped() {
+fn an_older_live_session_of_the_role_also_blocks_the_successor() {
     let dir = tempfile::tempdir().unwrap();
     let marker = setup(dir.path());
     let rows = vec![
@@ -536,12 +536,11 @@ fn an_older_live_session_of_the_role_does_not_block_the_successor_and_is_not_sto
     ];
     let host = Fake::new(rows, vec![NEW2], vec![]);
     let out = successor::run(&host, &ctx(dir.path()), &marker);
-    assert_eq!(out, Outcome::Started(NEW2.to_owned()));
-    assert_eq!(host.launches(), 1);
-    // Only the ready session is stopped: the older one is left as it is.
-    let calls = host.calls.borrow();
-    let stops: Vec<&String> = calls.iter().filter(|c| c.contains(" stop ")).collect();
-    assert_eq!(stops, [&format!("claude stop {}", &OLD[..8])]);
+    assert!(
+        matches!(&out, Outcome::Skipped(why) if why.contains(NEW1)),
+        "{out:?}"
+    );
+    assert_eq!(host.launches(), 0);
 }
 
 #[test]

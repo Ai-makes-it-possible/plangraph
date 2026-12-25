@@ -184,9 +184,9 @@ For a session of this computer the pass:
   role was not stopped on purpose, through the successor step that `ready` runs.
 
 A recycle waits when the role is recorded on an unknown computer, or when a session of the role
-that is not older may live elsewhere. A newer session of a role (higher counter, else later
-start, or named by the launch record) blocks a successor; an older one does not and is left
-running. A handoff is tried three times an hour, then one alert asks for a relaunch by hand.
+that is not older (higher counter, else later start, or named by the launch record) may live
+elsewhere. Any other live session of the role on this computer, older or newer, holds the
+successor back. A handoff is tried three times an hour, then one alert asks for a relaunch by hand.
 
 The pass decides only about sessions of this computer, so each computer needs its own pass. It
 does not check stalled flows or writers or forward messages, and `watch-stalled` stays a
