@@ -77,3 +77,64 @@ fn review_silence_accepts_integer_attempts() {
         newest,
     ]));
 }
+
+/// Three silent runs of leg `a`, applied to `plan`.
+fn without_a(mut plan: Value) -> Value {
+    let records: Vec<_> = (1..=3)
+        .map(|n| silent(&format!("run-{n}"), 100.0 * f64::from(n), "a"))
+        .collect();
+    super::suppress_silent(&mut plan, &records, NOW);
+    plan
+}
+
+fn leg(id: &str, family: &str) -> Value {
+    json!({"id":id, "family":family})
+}
+
+/// A suppressed sole seat goes to the next leg together with its coverage.
+#[test]
+fn review_silence_gives_a_sole_seat_to_the_next_leg() {
+    let (a, b, c) = (leg("a", "fa"), leg("b", "claude"), leg("c", "fc"));
+    let plan = without_a(json!({"legs":[a, b, c], "first_leg":a, "review_seats":[a],
+        "seat_coverage":[{"leg":"a","covers":["claude"]}]}));
+    // `b` is of the writer's own family, so `c` takes the seat and leads the retry order.
+    assert_eq!(plan["review_seats"], json!([c]));
+    assert_eq!(
+        plan["seat_coverage"],
+        json!([{"leg":"c","covers":["claude"]}])
+    );
+    assert_eq!(plan["first_leg"], c);
+    assert_eq!(plan["legs"], json!([c, b]));
+}
+
+/// The other seat of a pair stays, and the new one brings a third family.
+#[test]
+fn review_silence_keeps_a_pair_of_two_families() {
+    let (a, b, c, d) = (
+        leg("a", "fa"),
+        leg("b", "fb"),
+        leg("c", "fb"),
+        leg("d", "fd"),
+    );
+    let plan = without_a(
+        json!({"legs":[a, b, c, d], "first_leg":a, "review_seats":[a, b],
+        "seat_coverage":[{"leg":"a","covers":["claude"]},{"leg":"b","covers":["claude"]}]}),
+    );
+    assert_eq!(plan["review_seats"], json!([d, b]));
+    assert_eq!(plan["seat_coverage"][0]["leg"], "d");
+    assert_eq!(plan["seat_coverage"][1]["leg"], "b");
+    // Without a third family the seat is dropped, never filled by the family of the other one.
+    let plan = without_a(json!({"legs":[a, b, c], "first_leg":a, "review_seats":[a, b]}));
+    assert_eq!(plan["review_seats"], json!([b]));
+    assert_eq!(plan["first_leg"], b);
+}
+
+/// Only a smart alternate takes the seat of a plan that names them.
+#[test]
+fn review_silence_takes_a_smart_alternate() {
+    let (a, b, c) = (leg("a", "fa"), leg("b", "fb"), leg("c", "fc"));
+    let plan = without_a(json!({"legs":[a, b, c], "first_leg":a, "review_seats":[a],
+        "smart_review_candidates":["a", "c"]}));
+    assert_eq!(plan["review_seats"], json!([c]));
+    assert_eq!(plan["smart_review_candidates"], json!(["c"]));
+}

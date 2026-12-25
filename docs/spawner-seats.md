@@ -219,3 +219,5 @@ reviews without a verdict. It counts each durable local run ID once and resets t
 review. The three outcomes must occur within 24 hours of one another, and
 suppression lasts 24 hours from the latest silent outcome.
 An omitted leg has a `no_verdict_leg` entry in `skipped`, with its expiry.
+Its seat and coverage go to the next remaining leg of another family than the writers and the other seat, from the
+smart alternates where the plan names them. Without such a leg the review is refused as missing that family.

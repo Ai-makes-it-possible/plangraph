@@ -80,7 +80,55 @@ fn streaks(records: &[Value], now: f64) -> BTreeMap<&str, f64> {
         .collect()
 }
 
-/// Remove suppressed legs and their coverage from an automatic review plan.
+/// Give each suppressed seat, with its coverage, to the first remaining leg that may hold it: no
+/// seat already, of no family that another seat or a covered writer has, and one of the smart
+/// alternates where the plan names them. A seat without such a leg is dropped, so that the
+/// dispatcher reports the missing family.
+fn reseat(plan: &mut Value, suppressed: &BTreeMap<String, f64>) {
+    let out = |id: &Value| id.as_str().is_some_and(|id| suppressed.contains_key(id));
+    let Some(mut seats) = plan["review_seats"].as_array().cloned() else {
+        return;
+    };
+    let mut coverage = plan["seat_coverage"].as_array().cloned();
+    let legs = plan["legs"].as_array().cloned().unwrap_or_default();
+    let smart = crate::seat_fallback::smart_alternates(plan).map(<[Value]>::to_vec);
+    for place in 0..seats.len() {
+        let old = seats[place]["id"].clone();
+        if !out(&old) {
+            continue;
+        }
+        let mut row = coverage.iter_mut().flatten().find(|row| row["leg"] == old);
+        let covers = row.as_ref().map(|row| row["covers"].clone());
+        let next = legs.iter().find(|leg| {
+            smart.as_ref().is_none_or(|ids| ids.contains(&leg["id"]))
+                && seats.iter().enumerate().all(|(other, seat)| {
+                    seat["id"] != leg["id"]
+                        && (other == place
+                            || out(&seat["id"])
+                            || leg["family"].is_null()
+                            || seat["family"] != leg["family"])
+                })
+                && !covers
+                    .as_ref()
+                    .and_then(Value::as_array)
+                    .is_some_and(|families| families.contains(&leg["family"]))
+        });
+        if let Some(leg) = next {
+            if let Some(row) = row.as_mut() {
+                row["leg"] = leg["id"].clone();
+            }
+            seats[place] = leg.clone();
+        }
+    }
+    seats.retain(|seat| !out(&seat["id"]));
+    plan["review_seats"] = json!(seats);
+    if let Some(rows) = coverage.as_mut() {
+        rows.retain(|row| !out(&row["leg"]));
+        plan["seat_coverage"] = json!(rows);
+    }
+}
+
+/// Remove suppressed legs from an automatic review plan and give their seats to healthy ones.
 pub(crate) fn suppress(plan: &mut Value, records: &[Value], now: f64) {
     let suppressed = streaks(records, now);
     if suppressed.is_empty() {
@@ -104,21 +152,20 @@ pub(crate) fn suppress(plan: &mut Value, records: &[Value], now: f64) {
     if skipped.is_empty() {
         return;
     }
-    let first = legs.first().cloned().unwrap_or(Value::Null);
-    plan["first_leg"] = first;
     if !plan["skipped"].is_array() {
         plan["skipped"] = json!([]);
     }
     plan["skipped"].as_array_mut().unwrap().extend(skipped);
-    for (field, key) in [("review_seats", "id"), ("seat_coverage", "leg")] {
-        if let Some(rows) = plan.get_mut(field).and_then(Value::as_array_mut) {
-            rows.retain(|row| {
-                row[key]
-                    .as_str()
-                    .is_none_or(|id| !suppressed.contains_key(id))
-            });
-        }
+    reseat(plan, &suppressed);
+    let first = match plan["review_seats"].get(0) {
+        Some(seat) => seat.clone(),
+        None => plan["legs"].get(0).cloned().unwrap_or(Value::Null),
+    };
+    if let Some(legs) = plan["legs"].as_array_mut() {
+        // The first leg leads the retry order; the sort keeps the order of the others.
+        legs.sort_by_key(|leg| leg["id"] != first["id"]);
     }
+    plan["first_leg"] = first;
     if let Some(candidates) = plan
         .get_mut("smart_review_candidates")
         .and_then(Value::as_array_mut)
