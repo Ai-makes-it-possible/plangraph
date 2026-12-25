@@ -187,7 +187,7 @@ review the full diff and carry forward the previous findings. The HIGH+MED count
 goes to `round_counts`. Identified writers also record failed checks and review changes in
 the shared batch ledger before starting a fix. The progress rule in
 `round_progress.rs` uses that ledger and caps it at
-`MAX_ROUNDS` (exit 3 with `round_stop` `round_cap`, `no_progress` or
+`MAX_ROUNDS` (exit 3 with `round_stop` `round_cap`, `high_file_churn`, `no_progress` or
 `slow_progress`; `no_session` when Codex
 reported no session ID to resume). ACCEPT starts the affected tests and lints.
 The exact-head receipt at `<git-dir>/fast-checks/<head>` keeps check timings and

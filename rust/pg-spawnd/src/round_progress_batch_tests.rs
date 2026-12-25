@@ -163,7 +163,7 @@ fn a_fix_admitted_native_run_is_judged_by_its_saved_turns_once() {
         {"writer_round":2,"round_cause":"review_finding","round_blockers":3,"round_failing_checks":0},
         {"writer_round":3,"round_cause":"review_finding","round_blockers":1,"round_failing_checks":0}
     ]);
-    save_run(state, "run-native-fix", "p:A", &fields, Status::Completed);
+    save_run(state, "run-nativefix", "p:A", &fields, Status::Completed);
     drop(admitted);
     let rounds = round_history(state, "p:BATCH").ok().unwrap();
     assert_eq!(
@@ -187,7 +187,7 @@ fn a_fix_admitted_native_run_without_saved_turns_still_needs_its_verdict() {
     let admitted = admit(state, &args).ok().unwrap();
     let mut fields = admitted.fields.clone();
     fields["run_kind"] = json!("native-codex");
-    save_run(state, "run-native-bare", "p:A", &fields, Status::Completed);
+    save_run(state, "run-nativebare", "p:A", &fields, Status::Completed);
     drop(admitted);
     let refused = admit(state, &card("p:A", json!({}))).err().unwrap();
     assert!(refused

@@ -81,7 +81,8 @@ findings.
 
 Reviews use the primary `file:line` citation of each HIGH finding to detect
 churn. A pair of adjacent reviews churns when they cite a shared file. Two
-consecutive churn pairs stop the lane with `high_file_churn`. Rounds without a review (`fast_check`, `push`) are skipped when pairing reviews. For a published
+consecutive churn pairs stop the lane with `high_file_churn`, which names the stop even when
+`no_progress` also applies. Rounds without a review (`fast_check`, `push`) are skipped when pairing reviews. For a published
 lane the terminal replan receives the three review rounds and defines the
 slices before closing the original PR. An unpublished lane uses the existing
 claim return and reports its findings to routing.
