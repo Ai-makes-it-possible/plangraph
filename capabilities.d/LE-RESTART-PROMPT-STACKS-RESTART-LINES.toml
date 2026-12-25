@@ -1,0 +1,2 @@
+["pg-spawnd session-lifecycle restart-prompt"]
+documentation = "docs/SESSION-LIFECYCLE.md#restart-prompt"

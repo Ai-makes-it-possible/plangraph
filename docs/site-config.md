@@ -215,6 +215,8 @@ or `deploy-not-live unknown` when the fleet's deploy record cannot be read.
 It also shows the messages sent to the predecessor that the successor must see. They are found
 through the fleet launch records (`ROUTING_STATE_DIR`), not through the site configuration
 ([session lifecycle](SESSION-LIFECYCLE.md#messages-the-successor-must-see)).
+[`handoff-check`](fleet-sync.md#handoff-check) reads the card header and the
+session list through the same code, so both name the same predecessor and runs.
 Each Git tree shows the tracked Python line counts for the committed tip and
 the previous UTC day's closing revision when available.
 

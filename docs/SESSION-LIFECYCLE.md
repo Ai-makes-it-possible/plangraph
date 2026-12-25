@@ -202,3 +202,17 @@ up to five. Transcripts are only read. The `enqueue` rows of the transcript are 
 part is limited to 64 KiB, filled from the newest message, and then says how many earlier ones
 there are and in which file. When there is no predecessor, or its transcript is not on this
 computer, a note says so.
+
+## Restart prompt
+
+One renderer (`session/restart/prompt.rs`) composes every recycled prompt: the lifecycle launches,
+the launcher's preamble and this command, which an external watchdog calls instead of composing.
+
+`pg-spawnd session-lifecycle restart-prompt --role ROLE --handoff PATH [--original PATH | --minimal] --output PATH`
+
+The output starts with one `Restart from handoff` line. From the original it drops a BOM, leading
+empty lines, every leading restart line (any hint wording) and the Model, Effort and Caps block a
+launcher wrote directly below one; everything from the first other line on is kept. A named original
+that is missing (`original_missing`) or unreadable (`original_unreadable`) exits 1, `--minimal` with
+`--original` exits 2, and the output then keeps its earlier content. A lifecycle launch whose record
+names such a `prompt_file` fails instead of starting with an empty body.

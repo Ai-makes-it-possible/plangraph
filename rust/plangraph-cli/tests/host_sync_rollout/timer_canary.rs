@@ -208,7 +208,7 @@ first_run = "fixture starts"
     fs::create_dir(fixture.repo.join("rust/plangraph-cli")).unwrap();
     fs::write(
         fixture.repo.join("rust/plangraph-cli/Cargo.toml"),
-        "[package]\nname = \"plangraph-cli\"\n[package.metadata.plangraph]\nhost-binaries = [\"plangraph\"]\n",
+        "[package]\nname = \"plangraph-cli\"\n[package.metadata.plangraph]\nhost-binaries = [\"plangraph\", \"pg-spawnd\"]\n",
     )
     .unwrap();
     Fixture::git_at(&fixture.repo, &["add", "rust", "deploy", ".claude"]);
@@ -241,10 +241,11 @@ first_run = "fixture starts"
         r#"#!/bin/sh
 set -eu
 if [ "$1" = metadata ]; then
-  printf '{"packages":[{"name":"plangraph-cli","metadata":{"plangraph":{"host-binaries":["plangraph"]}},"targets":[{"name":"plangraph","kind":["bin"]}]}]}\n'
+  printf '{"packages":[{"name":"plangraph-cli","metadata":{"plangraph":{"host-binaries":["plangraph","pg-spawnd"]}},"targets":[{"name":"plangraph","kind":["bin"]},{"name":"pg-spawnd","kind":["bin"]}]}]}\n'
 else
   mkdir -p "$CARGO_TARGET_DIR/release"
   /usr/bin/ln -f "$HOME/candidate-cli" "$CARGO_TARGET_DIR/release/plangraph"
+  /usr/bin/cp "$HOME/controller-release/pg-spawnd" "$CARGO_TARGET_DIR/release/pg-spawnd"
   printf 'build\n' >> "$HOME/candidate-builds"
 fi
 "#,

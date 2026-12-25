@@ -83,9 +83,13 @@ impl Effects for Process<'_> {
             .filter(|key| !key.is_empty())
             .map_or(STUCK_ITEM, String::as_str);
         match deliver_incident(self.env, item, message) {
-            Ok(()) => true,
+            Ok(()) => {
+                self.report("keeper-incident", None);
+                true
+            }
             Err(reason) => {
                 eprintln!("live-page: {reason}; {message}");
+                self.report("keeper-incident", Some(message));
                 false
             }
         }
@@ -95,13 +99,31 @@ impl Effects for Process<'_> {
     fn alert(&self, message: &str) -> bool {
         let Some((program, args)) = self.cfg.alert_cmd.split_first() else {
             eprintln!("{message}");
+            self.report("alarm-command", Some(message));
             return true;
         };
         if invoke_alert(program, args, message) {
+            self.report("alarm-command", None);
             true
         } else {
             eprintln!("live-page: alert command failed; {message}");
+            self.report("alarm-command", Some(message));
             false
+        }
+    }
+}
+
+impl Process<'_> {
+    /// Keep an alarm that reached nobody in the attended inbox; a delivered one closes that row.
+    fn report(&self, destination: &str, undelivered: Option<&str>) {
+        let home = ["HOME", "USERPROFILE"]
+            .into_iter()
+            .find_map(|name| self.env.get(name).filter(|home| !home.is_empty()));
+        let written = home.ok_or("HOME is not set".to_owned()).and_then(|home| {
+            crate::oversight::live_page_alarm(home.as_ref(), self.env, destination, undelivered)
+        });
+        if let (Err(error), Some(_)) = (written, undelivered) {
+            eprintln!("live-page: the alarm is not in the oversight inbox either: {error}");
         }
     }
 }
