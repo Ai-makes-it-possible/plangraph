@@ -1244,14 +1244,57 @@ jobs:
           if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
             sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           fi
+      - name: Install bubblewrap for the archive
+        if: needs.postgres-fixtures-build.result == 'success'
+        timeout-minutes: &host-apt-minutes 8
+        env: &archive-apt-target
+          CI_APT_TARGET: archive
+        uses: ./.github/actions/bounded-step
+        with: &host-apt-install
+          seconds: 475
+          command: |
+            case "$CI_APT_TARGET" in
+              protobuf)
+                if command -v protoc >/dev/null && test -f /usr/include/google/protobuf/field_mask.proto; then
+                  exit 0
+                fi
+                packages=(protobuf-compiler libprotobuf-dev)
+                ;;
+              archive|jail)
+                if command -v bwrap >/dev/null || { [ "$CI_APT_TARGET" = archive ] && [ "$CI_SELF_HOSTED_RUN" = 1 ]; }; then
+                  exit 0
+                fi
+                packages=(bubblewrap)
+                ;;
+              *) echo "Unknown apt target: $CI_APT_TARGET" >&2; exit 1 ;;
+            esac
+            sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=-)
+            updated=0
+            # Reuse a successful update. With grace periods and repair, the three-try maximum is 470 seconds.
+            for try in 1 2 3; do
+              if [ "$try" != 1 ]; then
+                if ! sudo env DEBIAN_FRONTEND=noninteractive timeout -k 5s 10 dpkg --configure -a; then
+                  echo "dpkg repair before try $try failed"
+                fi
+              fi
+              if [ "$updated" = 0 ]; then
+                if sudo timeout -k 5s 60 apt-get update "${sources[@]}" -o APT::Get::List-Cleanup=0 -o APT::Update::Error-Mode=any -o DPkg::Lock::Timeout=30 -o Acquire::Retries=3; then
+                  updated=1
+                else
+                  echo "Package index update failed on try $try"
+                  continue
+                fi
+              fi
+              if sudo env DEBIAN_FRONTEND=noninteractive timeout -k 5s 120 apt-get install -y "${sources[@]}" -o DPkg::Lock::Timeout=30 -o Acquire::Retries=3 "${packages[@]}"; then
+                exit 0
+              fi
+              echo "Package install failed on try $try"
+            done
+            exit 1
       - name: Set up Rust archive namespace
         if: needs.postgres-fixtures-build.result == 'success'
         run: &rust-archive-namespace-script |
           set -euo pipefail
-          if ! command -v bwrap >/dev/null && [ "$CI_SELF_HOSTED_RUN" != 1 ]; then
-            sudo apt-get -o DPkg::Lock::Timeout=600 -o Acquire::Retries=3 -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 update
-            sudo apt-get -o DPkg::Lock::Timeout=600 install -y bubblewrap
-          fi
           if ! command -v bwrap >/dev/null || ! bwrap --unshare-user --ro-bind / / -- /usr/bin/true; then
             echo 'Rust archive jobs require bubblewrap with unprivileged user namespaces' >&2
             exit 1
@@ -1373,6 +1416,11 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
       - uses: ./.github/actions/setup-nextest
+      - name: Install bubblewrap for the archive
+        timeout-minutes: *host-apt-minutes
+        env: *archive-apt-target
+        uses: ./.github/actions/bounded-step
+        with: *host-apt-install
       - name: Set up Rust archive namespace
         run: *rust-archive-namespace-script
       - name: Build PostgreSQL fixture test archive
@@ -1628,6 +1676,13 @@ jobs:
         # so the bubblewrap probe below fails with "setting up uid map: Permission denied".
         # Self-hosted runners keep their own policy.
         run: *rust-userns-script
+      - &rust-archive-apt
+        name: Install bubblewrap for the archive
+        if: needs.select.outputs.affected != 'true'
+        timeout-minutes: *host-apt-minutes
+        env: *archive-apt-target
+        uses: ./.github/actions/bounded-step
+        with: *host-apt-install
       - &rust-archive-namespace
         name: Set up Rust archive namespace
         if: needs.select.outputs.affected != 'true'
@@ -1824,6 +1879,7 @@ jobs:
             echo 'NEXTEST_TEST_THREADS=8' >> "$GITHUB_ENV"
           fi
       - *rust-userns-hosted
+      - *rust-archive-apt
       - *rust-archive-namespace
       - uses: actions/download-artifact@v4
         with:
@@ -2028,8 +2084,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: *rust-affected-checkout
-      - name: Install protobuf compiler
-        run: (command -v protoc >/dev/null && test -f /usr/include/google/protobuf/field_mask.proto) || (sudo apt-get -o DPkg::Lock::Timeout=600 -o Acquire::Retries=3 -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 update && sudo apt-get -o DPkg::Lock::Timeout=600 install -y protobuf-compiler libprotobuf-dev)
+      - &install-protobuf
+        name: Install protobuf compiler
+        timeout-minutes: *host-apt-minutes
+        env:
+          CI_APT_TARGET: protobuf
+        uses: ./.github/actions/bounded-step
+        with: *host-apt-install
       - uses: ./.github/actions/setup-rust
         with:
           components: rustfmt, clippy
@@ -2136,8 +2197,7 @@ jobs:
       CARGO_TARGET_DIR: ${{ github.workspace }}/rust/worker/target
     steps:
       - uses: actions/checkout@v4
-      - name: Install protobuf compiler
-        run: (command -v protoc >/dev/null && test -f /usr/include/google/protobuf/field_mask.proto) || (sudo apt-get -o DPkg::Lock::Timeout=600 -o Acquire::Retries=3 -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 update && sudo apt-get -o DPkg::Lock::Timeout=600 install -y protobuf-compiler libprotobuf-dev)
+      - *install-protobuf
       - uses: ./.github/actions/setup-rust
       - uses: actions/cache/restore@v4
         id: rust-cache
@@ -2177,8 +2237,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: *rust-affected-checkout
-      - name: Install protobuf compiler
-        run: (command -v protoc >/dev/null && test -f /usr/include/google/protobuf/field_mask.proto) || (sudo apt-get -o DPkg::Lock::Timeout=600 -o Acquire::Retries=3 -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o APT::Get::List-Cleanup=0 update && sudo apt-get -o DPkg::Lock::Timeout=600 install -y protobuf-compiler libprotobuf-dev)
+      - *install-protobuf
       - uses: ./.github/actions/setup-rust
       - name: Hosted cargo build settings
         if: env.CI_SELF_HOSTED_RUN != '1'
@@ -2276,14 +2335,16 @@ jobs:
         timeout-minutes: 20
         run: cargo build --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph
       - *rust-userns-hosted
+      - name: Install bubblewrap for the jail
+        timeout-minutes: *host-apt-minutes
+        env:
+          CI_APT_TARGET: jail
+        uses: ./.github/actions/bounded-step
+        with: *host-apt-install
       - name: Prepare the jail
         timeout-minutes: 5
         run: |
           set -euo pipefail
-          if ! command -v bwrap >/dev/null; then
-            sudo apt-get -o DPkg::Lock::Timeout=120 -o Acquire::Retries=3 update
-            sudo apt-get -o DPkg::Lock::Timeout=120 -o Acquire::Retries=3 install -y bubblewrap
-          fi
           check=$(realpath "${CARGO_TARGET_DIR:-rust/target}/debug/plangraph")
           {
             echo "PLANGRAPH_UI_CHECK=$check"
