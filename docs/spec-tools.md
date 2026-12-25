@@ -21,7 +21,7 @@ resolution.
 
 The JSON receipt identifies the item, its `design_ref` and its plan source.
 For an open item, pass `--link` to use the configured Keeper batch API to set
-`design_ref` and store the `plan_source` link in the definition note. The update is conditional on the Keeper snapshot sequence. The
+`design_ref` and store the `plan_source` link in the definition note; where that replaces an older link, the edit says `replace_note: true`. The update is conditional on the Keeper snapshot sequence. The
 files remain available if Keeper refuses the edit, so the operator can fix
 the refusal and retry.
 

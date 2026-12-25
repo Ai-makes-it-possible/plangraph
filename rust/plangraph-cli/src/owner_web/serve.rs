@@ -1,5 +1,6 @@
 //! The doors: who reaches the service, and which request may write. Nothing behind them
 //! checks the caller again.
+use super::deliver::{Delivery, TICK};
 use super::history::History;
 use super::requests::Memory;
 use super::rights::Who;
@@ -57,6 +58,7 @@ struct Service {
     /// One write at a time, so a repeat never runs beside the request it repeats.
     writes: Arc<Mutex<()>>,
     memory: Memory,
+    delivery: Option<Arc<Delivery>>,
 }
 
 /// Listen on the configured socket. The peer check, not the file mode, admits the sidecar,
@@ -94,11 +96,20 @@ pub fn serve(
         &config.token,
     )));
     let writes = Arc::default();
+    let delivery = Delivery::new(&config).map(Arc::new);
+    if let Some(delivery) = delivery.clone() {
+        // A thread of its own: a round waits for the Keeper and the files, and no request does.
+        std::thread::spawn(move || loop {
+            delivery.tick(chrono::Utc::now());
+            std::thread::sleep(TICK);
+        });
+    }
     let service = Arc::new(Service {
         config,
         keeper,
         writes,
         memory,
+        delivery,
     });
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -140,7 +151,8 @@ async fn connection(service: Arc<Service>, stream: tokio::net::UnixStream) {
     let _ = tokio::time::timeout(REQUEST_LIMIT, connection).await;
 }
 
-/// Admit the request, run its work and report header presence on successful state reads.
+/// Admit the request and run its work. A successful state read reports header presence; to
+/// the owner it and a saved answer say how far the answer got.
 async fn respond(
     service: Arc<Service>,
     request: Request<Incoming>,
@@ -178,7 +190,7 @@ async fn respond(
     let reads = matches!(action, Action::State | Action::History);
     let writes = (!reads).then(|| service.writes.clone());
     let work = move || {
-        store::handle(
+        let mut reply = store::handle(
             &service.config,
             &service.keeper,
             &service.memory,
@@ -186,7 +198,12 @@ async fn respond(
             (&who, &login),
             action,
             &body,
-        )
+        );
+        let owner = matches!(who, Who::Owner) && reply.0 == 200;
+        if let Some(delivery) = service.delivery.as_ref().filter(|_| owner) {
+            delivery.say(action, &mut reply.1);
+        }
+        reply
     };
     let mut reply = in_turn(writes, limit, work).await;
     if action == Action::State && reply.0 == 200 {

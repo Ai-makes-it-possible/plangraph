@@ -76,9 +76,21 @@ impl Web {
 
     /// Start one more service on the same keeper, as after a restart.
     pub fn instance(&self, name: &str, start_order: &str, allow: fn(u32) -> bool) -> PathBuf {
+        self.instance_with(name, start_order, "", allow)
+    }
+
+    /// `instance` with further settings, which stand before the file's tables.
+    pub fn instance_with(
+        &self,
+        name: &str,
+        start_order: &str,
+        extra: &str,
+        allow: fn(u32) -> bool,
+    ) -> PathBuf {
         let socket = self.dir.path().join(format!("{name}.sock"));
         let file = self.dir.path().join(format!("{name}.toml"));
-        let text = config_text(self.dir.path(), &self.url, &socket, start_order);
+        let text =
+            extra.to_owned() + &config_text(self.dir.path(), &self.url, &socket, start_order);
         std::fs::write(&file, text).unwrap();
         let config = Config::load(&file, self.dir.path()).unwrap();
         let listener = bind(&config).unwrap();

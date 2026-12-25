@@ -57,11 +57,62 @@ fn assignment(key: &str, path: &Path) -> io::Result<String> {
     Ok(format!("{key}=\"{value}\"\n"))
 }
 
-/// Create the environment used by the throughput units and the web publisher.
-fn install_throughput(home: &Path, env_file: &Path) -> io::Result<()> {
-    if exists(env_file)? {
-        println!("SAME {}", env_file.display());
+/// The name of the run folder the collector and the publisher read writer records from.
+const RUNS: &str = "PLANGRAPH_THROUGHPUT_RUNS";
+
+/// The run folder of the spawner that uses this home folder.
+fn run_folder(home: &Path) -> io::Result<String> {
+    let state = pg_worker_core::spawn_state::resolve_state(None, |key| match key {
+        "HOME" | "USERPROFILE" => Some(home.into()),
+        _ => std::env::var_os(key),
+    })
+    .map_err(io::Error::other)?;
+    assignment(RUNS, &state.join("runs"))
+}
+
+/// Append one assignment to an existing file that does not have the name. Every byte already
+/// there stays, the file keeps its mode, and the replacement is atomic.
+fn add_missing(path: &Path, name: &str, line: &str) -> io::Result<()> {
+    let target = fs::canonicalize(path)?;
+    let mut contents = fs::read(&target)?;
+    let text = String::from_utf8_lossy(&contents).into_owned();
+    let named = text.lines().any(|line| {
+        line.split_once('=').is_some_and(|(key, _)| {
+            let key = key.trim();
+            key.strip_prefix("export ").unwrap_or(key).trim() == name
+        })
+    });
+    if named {
+        println!("SAME {}", path.display());
         return Ok(());
+    }
+    if !text.is_empty() && !text.ends_with('\n') {
+        contents.push(b'\n');
+    }
+    // A last line that ends in a backslash would otherwise continue into the new one.
+    let last = text.lines().last().unwrap_or_default();
+    if (last.len() - last.trim_end_matches('\\').len()) % 2 == 1 {
+        contents.push(b'\n');
+    }
+    contents.extend_from_slice(line.as_bytes());
+    let parent = target.parent().expect("unit environment has a parent");
+    let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+    staged.write_all(&contents)?;
+    staged
+        .as_file()
+        .set_permissions(fs::metadata(&target)?.permissions())?;
+    staged.as_file().sync_all()?;
+    staged.persist(&target).map_err(|error| error.error)?;
+    println!("UPDATED {}", path.display());
+    Ok(())
+}
+
+/// Create the environment used by the throughput units and the web publisher, or add the run
+/// folder to one that lacks its name.
+fn install_throughput(home: &Path, env_file: &Path) -> io::Result<()> {
+    let runs = run_folder(home)?;
+    if exists(env_file)? {
+        return add_missing(env_file, RUNS, &runs);
     }
     let repo = home.join("code/plangraph");
     let origin = super::release::git(&repo, &["remote", "get-url", "origin"])
@@ -76,6 +127,7 @@ fn install_throughput(home: &Path, env_file: &Path) -> io::Result<()> {
         "PLANGRAPH_THROUGHPUT_SNAPSHOT",
         &home.join(".local/share/plangraph/plan.snapshot.json"),
     )?);
+    contents.push_str(&runs);
     create(env_file, contents.as_bytes())
 }
 

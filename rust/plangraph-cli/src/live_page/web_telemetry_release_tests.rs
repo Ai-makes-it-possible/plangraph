@@ -29,7 +29,7 @@ fn release_contains_resource_history_from_home_with_the_published_computer_name(
     assert_eq!(history["hosts"][0]["cpu"][index], 2.0);
     let telemetry: Value = serde_json::from_str(&site.served("telemetry.json").unwrap()).unwrap();
     assert_eq!(
-        telemetry["charts"][6]["series"][0]["computer"],
+        telemetry["charts"][7]["series"][0]["computer"],
         "fixture-node"
     );
 }
@@ -79,10 +79,10 @@ fn telemetry_reads_the_database_project_and_runs_from_the_collector_environment(
         .unwrap()
         .is_empty());
     let telemetry: Value = serde_json::from_slice(&files["telemetry.json"]).unwrap();
-    let items = &telemetry["charts"][1]["series"][0];
+    let items = &telemetry["charts"][2]["series"][0];
     assert_eq!(items["project"], "fixture", "{telemetry}");
     assert_eq!(items["values"][0]["value"], 4.0);
-    let rounds = &telemetry["charts"][3]["series"][0];
+    let rounds = &telemetry["charts"][4]["series"][0];
     assert_eq!(rounds["computer"], "fixture-node", "{telemetry}");
     assert_eq!(rounds["values"][0]["value"], 3.0);
 
@@ -102,9 +102,9 @@ fn telemetry_reads_the_database_project_and_runs_from_the_collector_environment(
             .unwrap()
             .is_empty());
         let telemetry: Value = serde_json::from_slice(&files["telemetry.json"]).unwrap();
-        assert_eq!(telemetry["charts"][1]["series"][0]["project"], "plangraph");
+        assert_eq!(telemetry["charts"][2]["series"][0]["project"], "plangraph");
         assert_eq!(
-            telemetry["charts"][1]["series"][0]["values"][0]["value"],
+            telemetry["charts"][2]["series"][0]["values"][0]["value"],
             4.0
         );
     }
@@ -129,12 +129,44 @@ fn telemetry_reports_an_unreadable_collector_environment() {
         .is_empty());
     let telemetry: Value = serde_json::from_slice(&files["telemetry.json"]).unwrap();
     let charts = telemetry["charts"].as_array().unwrap();
-    assert_eq!(charts.len(), 9);
-    for chart in &charts[..6] {
+    assert_eq!(charts.len(), 11);
+    for chart in &charts[..7] {
         assert_eq!(chart["series"], json!([]));
         assert_eq!(
             chart["missing"],
             "The throughput collector environment could not be read."
         );
+    }
+}
+
+/// The published file says why the agent readings lack data, by the tree's own age limit.
+#[test]
+fn telemetry_publishes_old_agent_readings_by_the_configured_age_limit() {
+    let site = Fixture::new();
+    site.write("scrub-words", "");
+    // Readings five minutes old: fresh at the usual quarter hour, old at this tree's one minute.
+    site.write(
+        "live/configuration/settings-page.toml",
+        "schema = 1\nagents_stale_seconds = 60\nsource = []\n",
+    );
+    let inventory = json!({"hosts":[{"host":"fixture-node","last_contact_at":"observed",
+        "resources":{"cores":{"used":2}}} ]});
+    site.write(
+        "home/.local/state/plangraph/agents-view.json",
+        &inventory.to_string(),
+    );
+    let at = chrono::Utc::now().timestamp() - SLOT;
+    let path = site
+        .path("home/.local/state/plangraph")
+        .join(resource_history::FILE);
+    resource_history::record(&path, Frame::capture(at, &inventory)).unwrap();
+    let html = format!(r#"{SNAPSHOT}{{"items":[]}}</script>"#);
+    let mut files = Files::new();
+    data(&site.cfg, &site.web(), &html, &mut files).unwrap();
+    let telemetry: Value = serde_json::from_slice(&files["telemetry.json"]).unwrap();
+    let day = chrono::DateTime::from_timestamp(at, 0).unwrap();
+    let reason = format!("Agent readings: last record of {}.", day.format("%Y-%m-%d"));
+    for chart in &telemetry["charts"].as_array().unwrap()[7..] {
+        assert_eq!(chart["reason"], json!(reason), "{chart}");
     }
 }

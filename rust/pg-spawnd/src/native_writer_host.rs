@@ -174,6 +174,7 @@ impl Host {
     }
     /// The Codex command line and environment of one writer turn: `workspace-write` with network
     /// access and the named writable roots, and only the allowlisted environment.
+    /// Build a confined Codex launch with the current checkout and its writable caches.
     fn writer_command(
         &self,
         codex: impl AsRef<std::ffi::OsStr>,
@@ -188,7 +189,7 @@ impl Host {
         let cargo_target = self.prepare_turn_target(&pin)?;
         let git_dirs = crate::native_writer_sandbox::git_dirs(&self.cwd, Some(&self.tool_path))
             .map_err(|e| e.to_string())?;
-        let roots = crate::native_writer_sandbox::writable_roots(
+        let mut roots = crate::native_writer_sandbox::writable_roots(
             cargo_target,
             &self.reviews,
             directory,
@@ -204,6 +205,9 @@ impl Host {
             serde_json::to_string(&context::item_keys(&self.brief)).map_err(|e| e.to_string())?,
         );
         session::language_env(self, &mut command, directory);
+        if !self.lab.enabled {
+            roots.extend(pg_spawnd::uv_guard::prepare(&mut command, &self.cwd)?);
+        }
         if let Some(words) = review::scrub_words() {
             command.env("PLANGRAPH_SCRUB_WORDS", words);
         }

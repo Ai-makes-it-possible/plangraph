@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { dropStored, readStored, writeStored } from "@/lib/useStored"
 import { num, raw, str } from "./check"
-import { loadOwnerState, type OwnerState, type Unread, type UndoRequest } from "./owner"
+import { loadOwnerState, type OwnerState, type Unread } from "./owner"
+import type { UndoRequest } from "./send"
 import { forgetQuestions, learnedBy } from "./useNewerQuestions"
 import { keptUnder, Session, type Viewer } from "./viewer"
 

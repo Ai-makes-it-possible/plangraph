@@ -3,7 +3,7 @@ use super::*;
 use crate::feeder::{
     backoff,
     deadline::{release_until, Deadlines},
-    live, receipts,
+    launch, live, receipts,
 };
 use std::fs::OpenOptions;
 use std::path::PathBuf;
@@ -320,7 +320,7 @@ impl<T: Transport> Adapters<'_, T> {
             .map_err(|_| io::Error::other("cannot create launch directory"))?;
         let card_path = dir.path().join("card.json");
         let prompt_path = dir.path().join("brief.md");
-        fs::write(&card_path, card.to_string())
+        fs::write(&card_path, launch::launch_card(card, claims).to_string())
             .map_err(|_| io::Error::other("cannot write card"))?;
         fs::write(&prompt_path, brief).map_err(|_| io::Error::other("cannot write brief"))?;
         let mut cmd = python(self.env, &self.repo);

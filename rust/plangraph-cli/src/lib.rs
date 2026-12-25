@@ -19,6 +19,7 @@ mod fast_check_dispatch;
 mod fast_check_packages;
 pub mod fast_checks;
 pub mod feeder;
+pub mod fleet_client;
 pub mod fleet_msg;
 pub mod flow_snapshot;
 pub mod gate_alert;
@@ -50,6 +51,8 @@ pub mod operator_turns;
 pub mod oversight;
 #[cfg(unix)]
 pub mod owner_web;
+#[cfg(unix)]
+pub mod pass;
 pub mod paths;
 pub mod plan_order_launch;
 pub mod probe_ledger;

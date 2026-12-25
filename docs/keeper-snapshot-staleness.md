@@ -52,6 +52,19 @@ a commit derives a fresh view. The signed file is published on the normal
 startup and writer schedule. A repeated file attempt repairs incomplete pairs
 from the prepared artifact.
 
+The cache keeps one generation: the newest successful one by event number, also
+when commits overtook it during its build. A request keeps the first head it saw
+over all its retries and takes any finished generation that reaches it: the same
+whole head, a higher event number, or the same event from a reader that started
+after that first read. The file writer follows the same rule.
+
+`max_age=N` (1 to 600 seconds, otherwise HTTP 400) serves the kept generation at
+once, without a wait or a build, when its reader started at most N seconds ago.
+It is for readers that only choose or count work, since the Keeper refuses a
+stale choice at the claim. The feeder sends `max_age=60` for its ready-review
+count and its inventory read. The inventory read stays strict while a granted
+start has no settled outcome, because its reconcile can release a claim.
+
 After the deployment migration, a changed deployment row also starts a new
 generation at the same head, so the next HTTP request serves it. The signed
 file follows on the next scheduled write.

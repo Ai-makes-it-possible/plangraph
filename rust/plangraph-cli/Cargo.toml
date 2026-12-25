@@ -5,7 +5,7 @@ edition = "2021"
 default-run = "plangraph"
 
 [package.metadata.plangraph]
-host-binaries = ["plangraph"]
+host-binaries = ["plangraph", "fleet-msg"]
 
 [dependencies]
 og-memory = { path = "../og-memory" }
@@ -49,6 +49,10 @@ tokio = { version = "1.53", features = ["rt", "net", "time", "macros", "sync"] }
 [[bin]]
 name = "plangraph"
 path = "src/main.rs"
+
+[[bin]]
+name = "fleet-msg"
+path = "src/bin_fleet_msg.rs"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [

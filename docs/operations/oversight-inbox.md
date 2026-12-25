@@ -40,6 +40,54 @@ Urgent transitions notify the configured recipient roles through
 `fleet-msg`. Delivery failures appear in the runner journal and the
 finding remains readable from the inbox.
 
+## Sessions waiting
+
+`sessions.waiting` runs on the keeper host every ten minutes and reports to the overseer as
+urgent. A project stands still when it has ready items (ready or held in the Keeper) and no
+writer has run for 60 minutes. A closed item, a push, a commit, a Keeper state change or a
+state line such as "waiting for ..." does not excuse it. The newest run, commit or state change
+is named only as the last activity. The clock starts at the first reading without a writer and
+is kept in the check's data, so the report comes 60 to 70 minutes after that reading.
+
+There is one finding per project, with the number of ready items, since when no writer runs and
+the last activity. It is sent again every hour while it lasts and clears when a writer runs, no
+item is ready or the project is paused. A project that has a writer is not judged further.
+Repositories and pauses come from [`[projects.NAME]`](../site-config.md#schema); a project
+with ready items that the table does not name is reported as not configured.
+
+Every computer of the host table answers `plangraph oversight writers` with one JSON line. A
+writer is a running spawner or launcher writer run, or a `claude`, `codex`, `opencode` or `agy`
+program of the same user whose working folder is inside a writer clone; the clone's `origin`
+names its repository. Clones are the folders directly under `PLANGRAPH_HAND_WRITER_ROOTS`, read
+from the environment or `~/.config/plangraph/hand-writer-reaper.env`. A computer without roots
+shows no hand-started writer, and the finding notes it. An attended or coordinating session is
+no writer. Agent programs are read from `/proc`, so the census of a computer that is not Linux
+fails. So does one with a writer run that names no project and whose folder has no readable
+`origin`. The commit times of the clones share eight seconds; the note counts those not read.
+
+The Keeper is read while the computers answer, each of its two reads within ten seconds.
+A computer, a state file, the Keeper or a session list that cannot be read makes the run blind
+and is named. A project is not called idle from missing data, and its clock goes on. A second
+failed reading in a row is a finding of its own, sent hourly, that lists the projects waiting
+for it. A computer whose release has no `writers` verb counts as unreadable.
+
+### Questions for the overseer
+
+The check reads the files named by `sessions_waiting.state_files`. A question is one list line
+under a `For the overseer` heading that ends with `?`, starts with `Q-` or holds `| default `.
+It may start with its time as `YYYY-MM-DDTHH:MMZ`; without one, its age counts from the first
+reading that saw it. It is answered by `ANSWER:` on the line or on an indented line below it:
+
+```markdown
+## For the overseer
+
+- 2026-01-05T09:00Z Q-7 which order for the two releases? | default oldest first
+  ANSWER: oldest first
+```
+
+A question that is unanswered for an hour is reported with its file and line. With no state file
+configured the check stays blind and names that.
+
 ## Why a computer is loaded
 
 The scheduled oversight run reads load counters from every work host of the registry each five
@@ -136,9 +184,13 @@ of the finding's record: a unit that fails again after its finding closed starts
 fresh.
 
 Every urgent line, one-time alerts and reminders alike, counts as sent only once
-`fleet-msg` reports it `sent` with a sequence number. Until then it is due: every
-sending run sends what is due, so a `queued` line or a failed or interrupted run
-sends it again, and a line can arrive more than once. A finding whose line is due
+`fleet-msg` reports it `sent` with a sequence number. A run sends each role at
+most one message. A single line goes as it is; several come with the command that
+lists them and, for each check, its one line or the number of lines with the
+oldest and newest time. A receipt covers every line of the message; without one
+all of them stay due, so a message can arrive more than once. A line whose finding
+is acknowledged or cleared is not sent. A line that has waited more than a day is
+only counted in the message and stays in the inbox. A finding whose line is due
 stays open for up to 24 hours after its condition ended, and its summary then
 starts with `recovered:`. The delivery has a lock of its own: a run that finds it
 taken sends nothing. A receipt that cannot be written is filed as
@@ -146,12 +198,25 @@ taken sends nothing. A receipt that cannot be written is filed as
 ends later than 75 seconds after the run started, inside the unit's 90; each
 recipient gets at most 8 seconds and no more than its share of what is left.
 
-The client writes each line into `oversight/` inside the shared spool, so that
-older queued messages do not delay it; a line that is only queued moves to the
-shared spool, as does what an earlier run left in `oversight/`. After the last
-recipient each queued message is sent again under its own id with the time that
-is left, and removed on its receipt. The backlog check counts both folders. A link in place of `oversight/`
-is not followed: nothing behind it is moved or deleted, and no line is sent.
+The client is the file that `[paths] fleet_msg` of the [site config](../site-config.md)
+names, else `tools/fleet-msg` of the registered plangraph checkout, else of
+`[paths] checkout`. A `host-sync` release installs a `fleet-msg` that runs the
+same file from any folder. A client that is missing or cannot start is one
+finding, `oversight.blind:client`, with the host, the path and the number of
+waiting lines, and one log line in each run; no other send of that run is tried
+and every line stays due. The next run with a working client clears it.
+A site config that cannot be read or parsed may name another client: `fleet-msg` and the
+`host-sync` status name the error instead of a client, and the sender logs it and uses the
+client it would use without the file, so that lines still go out.
+
+The client writes each message into `oversight/` inside the shared spool, so that
+older queued messages do not delay it; one that is only queued moves to the shared
+spool, as does what an earlier run left in `oversight/`. The next run removes the
+copies it queued before it sends their lines anew, so a bus that stays down holds
+one copy for each role. After the last recipient each queued message is sent again
+under its own id with the time that is left, and removed on its receipt. The
+backlog check counts both folders. A link in place of `oversight/` is not
+followed: nothing behind it is moved or deleted, and no line is sent.
 
 On the keeper host `keeper.waiting` reports:
 
@@ -195,6 +260,14 @@ Each group is one finding for `attended-impl`. When an open item declares
 repeated) or for `failed systemd unit NAME`, that item
 gets one incident, and one more when a run succeeds and the group ends. The check
 never defines an item. An unreadable record or journal is reported as unreadable.
+
+`timer.noisy` reports a warning that a cleanly exiting service repeats. The Keeper
+writes every line at info priority, so for `plangraph-keeper.service` the check
+reads all lines of the last hour and reports each distinct error, however often, with
+its text and count: a Traceback by its exception line, a logger line, and a line
+of its own that names a failure. Timing, lock, snapshot build, `client_hangup`,
+named close record and release receipt count lines are left out, as are a
+`failed=0` count and a recovered snapshot build.
 
 `disk.refusals` alarms when three or more native writers ended with `disk_low`
 within an hour although a fresh reading of the named filesystem shows more than

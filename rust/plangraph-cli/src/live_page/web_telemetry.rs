@@ -15,6 +15,10 @@ use std::{
     path::Path,
 };
 
+#[path = "web_telemetry_load.rs"]
+mod samples;
+use samples::{load, samples_reason};
+
 /// Load telemetry once for the release. Every unavailable input becomes chart text.
 pub(super) fn publish(
     cfg: &Config,
@@ -48,7 +52,16 @@ pub(super) fn publish(
         None => Charts::unavailable(page::COLLECTOR_INACTIVE),
     };
     let mut charts = charts.into_list();
-    charts.extend(load(inventory, history, start, now));
+    let limit = crate::settings_page::list::agents_stale_seconds(&cfg.tree);
+    let reason = samples_reason(history, limit, now);
+    if let Some(reason) = &reason {
+        eprintln!("live-page: {reason}");
+    }
+    let mut observed = load(inventory, history, start, now);
+    for chart in &mut observed {
+        chart.reason.clone_from(&reason);
+    }
+    charts.extend(observed);
     encode(today, charts)
 }
 
@@ -209,73 +222,6 @@ impl<'a> Labels<'a> {
     }
 }
 
-/// Roll observed measurements into UTC daily means, retaining sample counts and empty days.
-fn load(
-    inventory: &Value,
-    history: Result<&[Frame], &'static str>,
-    start: i64,
-    now: i64,
-) -> Vec<Chart> {
-    let chart = |id, title, unit| {
-        Chart::new(
-        id, title, unit, "Controller resource history · agents-view", true,
-        "Daily means use observed readings only. Missing contacts leave gaps. Readings older than seven days are thinned hourly.",
-    )
-    };
-    let mut cpu = chart("cpu", "Processor load", "cores");
-    let mut memory = chart("memory", "Memory used", "GiB");
-    let mut disk = chart("disk", "Disk used", "GiB");
-    if let Ok(frames) = history {
-        if frames.is_empty() {
-            cpu.missing = page::COLLECTOR_INACTIVE;
-            memory.missing = page::COLLECTOR_INACTIVE;
-            disk.missing = page::COLLECTOR_INACTIVE;
-        }
-        for (_, name, row) in web_history::hosts(inventory) {
-            let base = Dimensions {
-                computer: Some(name.to_owned()),
-                ..Dimensions::default()
-            };
-            let disks: Vec<_> = web_history::disks(row)
-                .map(|(index, disk)| {
-                    let dimensions = Dimensions {
-                        label: Some(format!("{name} · Disk {}", index + 1)),
-                        ..base.clone()
-                    };
-                    (disk, dimensions)
-                })
-                .collect();
-            for frame in frames
-                .iter()
-                .filter(|frame| (start..=now).contains(&frame.at))
-            {
-                let Some(host) = frame.hosts.get(name) else {
-                    continue;
-                };
-                if let Some(value) = host.cpu {
-                    cpu.add(base.clone(), page::point(frame.at, value));
-                    page::note(&mut cpu.through, frame.at);
-                }
-                if let Some(value) = host.memory {
-                    memory.add(base.clone(), page::point(frame.at, value));
-                    page::note(&mut memory.through, frame.at);
-                }
-                for (name, dimensions) in &disks {
-                    if let Some(value) = host.disks.get(*name) {
-                        disk.add(dimensions.clone(), page::point(frame.at, *value));
-                        page::note(&mut disk.through, frame.at);
-                    }
-                }
-            }
-        }
-    } else if let Err(reason) = history {
-        cpu.missing = reason;
-        memory.missing = reason;
-        disk.missing = reason;
-    }
-    vec![cpu, memory, disk]
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -392,3 +338,7 @@ mod tests {
             .all(|chart| chart["series"] == json!([]) && chart["missing"] == "store unreadable"));
     }
 }
+
+#[cfg(test)]
+#[path = "web_telemetry_writers_tests.rs"]
+mod writers_tests;

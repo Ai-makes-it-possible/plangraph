@@ -97,6 +97,11 @@ A save with a hash is written by the keeper verb `lift-answer`, which checks the
 step; a keeper that lacks it stores nothing and the save is answered the same way.
 An order without a saved one has `seq` 0, `login` and `at` null and the configured `start_order`.
 
+Where the service delivers to sessions ([below](#how-a-session-learns-of-a-row)), the owner's `GET state` also
+holds `sent: {key: {seq, state, to, at}}` for the answer `seq` of a key: `saved` (not yet sent), `delivered` to
+the role `to` at `at`, `taken` at `at`, or `overseer` (nobody has taken it and the overseer was told). A saved
+`POST answer` says `sent: {seq, state: "saved"}`. A reader is told nothing of it.
+
 `GET state` also names, each only where there is one: `sign_out`, `profile: {name, colours, order, seq}` of the
 login, and `reader: {projects}`. A reader's `order` holds their projects, those of the profile's
 order first, with the profile's `seq` where it orders any.
@@ -125,7 +130,8 @@ Rows of the keeper table `messages`, bodies of version 1.
 
 A row is the owner's only when `posted_by` and `from` are both `owner-web`, and it counts only when the body
 has exactly these fields. It takes effect only when `replaces` is the number of the row in effect before it,
-so a late or second write changes nothing. The service keeps no state of its own.
+so a late or second write changes nothing. The service keeps no saved value of its own; of what it sent to
+sessions it keeps a record beside the pass files ([below](#how-a-session-learns-of-a-row)).
 `labels`, the words of the chosen options as the item had them when the answer was saved, is left out when
 nothing is chosen, and when the body would be longer than the keeper takes with them.
 
@@ -167,10 +173,40 @@ narrow them as they narrow answers.
 
 ## How a session learns of a row
 
-Nothing sends a saved row to a session, and the page promises no such thing. A session reads with
-`plangraph owner answers`, which lists the answers and the open requests for information; `--take <seq>` takes
-either. Until the receiver has taken it, the page says `Not read by <role> yet` of an answer, and of a request
-that it waits until a session of the project reads it and that nobody is told by itself.
+The service adds one line to the [pass folder](pass-command.md) of the session that asked, five minutes after
+an answer or a finished task was saved: the owner can change it until then, and only the last state is sent.
+Nothing types into a session, and no words of the answer or of the owner leave the keeper:
+
+```
+14:05 owner answer demo:ASK #812: read it with: plangraph owner answers --key demo:ASK
+```
+
+It looks every 30 seconds.
+
+- **Who is told.** The item's `owner`, the session that asked, without its counter (`writer-3` is `writer`),
+  so a successor gets the line.
+- **Urgent.** `ROLE.urgent` gets the line too when the asker is blocked: the item's `choices.blocks` is there
+  and does not begin with `nothing`, or, without that field, its `unblocks` names an item. It gets no second
+  one for a line that the role has taken or has read.
+- **Taken.** Once the role's seen mark has passed the line. A line not taken 35 minutes after it was sent goes
+  to the overseer's role too, once.
+- **Cannot be reached.** A role has a pass folder here when its `events`, `seen` or `lock` file is in it. For
+  any other role, and for an item that names no asking session (`owner` empty, `owner`, `operator` or no role
+  name), the overseer gets the line at once, with the reason.
+- **Settings.** `pass_dir`, by default `pass` below the state folder of plangraph, and `overseer_role`, by
+  default `overseer`.
+
+What was sent is recorded in `owner-web.sent.json` in the pass folder, so a restart loses nothing and sends
+nothing twice. A line is also not added twice where the record is lost. Answers saved before the service first
+delivered are not sent. A delivery that fails never fails a save: the journal names it once and the service
+tries again. Requests for more information, reminders and the order are not delivered; `plangraph owner
+answers` lists the open requests, and `--take <seq>` takes an answer or a request.
+
+The page says at an answer `Saved`, `Delivered to <role> at <time>`, `Taken at <time>` or `Nobody has taken it
+yet, the overseer was told`. A take that the named session has recorded (`--take`) is said instead, until
+the asker has taken the line. For an answer of which the service says nothing, the page says whether the
+receiving principal has acknowledged the message (`Not read by <name> yet`, `Taken by <name>`); of a request it
+says that it waits until a session of the project reads it and that nobody is told by itself.
 
 ## A row that cannot be read
 
@@ -202,7 +238,8 @@ order applies, and the Keeper gets the lift verbs last.
 mode 0600; with another owner or mode the service does not start. Unit: `deploy/systemd/pg-owner-web.service`. The proxy
 steps and live checks are in `deploy/keeper-proxy/README.md`.
 
-Optional: `sign_out_url` and `[readers]` (above).
+Optional: `sign_out_url` and `[readers]` (above), and `pass_dir` and `overseer_role`
+([delivery](#how-a-session-learns-of-a-row)).
 
 ## Known limits
 

@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest"
-import { chartRows, DAY, readTelemetry, telemetryCsv } from "./telemetry"
+import { chartRows, DAY, HOUR, readTelemetry, telemetryCsv } from "./telemetry"
 
 const today = 30 * DAY
 const all = { project: "", computer: "", model: "" }
 
 describe("telemetry presentation", () => {
-  it.each(["merged", "items", "duration", "rounds", "ci", "tokens", "cpu", "memory", "disk"])(
+  it.each(["merged", "merge_time", "items", "duration", "rounds", "ci", "tokens", "cpu", "memory", "disk", "writers"])(
     "keeps data, gaps and an empty %s chart distinct in the table and CSV",
     (id) => {
       const chart = readTelemetry({ today, charts: [{
@@ -20,6 +20,26 @@ describe("telemetry presentation", () => {
       expect(chartRows({ ...chart, series: [] }, all, today, today)[0]?.value).toBeNull()
     },
   )
+
+  it("gives an hourly chart one row per computer and hour, up to its newest observation", () => {
+    const writers = readTelemetry({ today, charts: [{
+      id: "writers", title: "Writers at work", unit: "writers", source: "fixture", average: true,
+      step: HOUR, through: today + 2 * HOUR + 600, reason: "Agent readings: last record of 1970-01-31.",
+      series: [{ computer: "Fixture node", values: [{ at: today, value: 1.5, samples: 2 }, { at: today + 2 * HOUR, value: 0, samples: 1 }] }],
+    }] }).charts[0]!
+    expect(writers.reason).toBe("Agent readings: last record of 1970-01-31.")
+    const rows = chartRows(writers, all, today, today)
+    expect(rows.map(({ label, value }) => [label, value])).toEqual([["Fixture node", 1.5], ["Fixture node", null], ["Fixture node", 0]])
+    expect(telemetryCsv(rows, writers.step)).toBe(
+      "hour_utc,end_utc_exclusive,series,value,observations\r\n"
+      + '1970-01-31 00:00,,"Fixture node",1.5,2\r\n'
+      + '1970-01-31 01:00,,"Fixture node",,\r\n'
+      + '1970-01-31 02:00,,"Fixture node",0,1\r\n',
+    )
+    // A long span starts no earlier than the week the hourly values cover.
+    expect(chartRows(writers, all, today - 29 * DAY, today)).toHaveLength(7 * 24 + 1)
+    expect(chartRows({ ...writers, through: null, series: [] }, all, today, today)).toEqual([])
+  })
 
   it("preserves the whole CI week when it overlaps a multi-day span", () => {
     const ci = readTelemetry({ today, charts: [{

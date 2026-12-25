@@ -4,6 +4,7 @@ const DAY = 86400
 const today = 1798156800
 const charts = [
   ["merged", "Merged pull requests", 2],
+  ["merge_time", "Time to merge", 720],
   ["items", "Items done", 4],
   ["duration", "Start to merge", 60],
   ["rounds", "Review rounds", 3],
@@ -12,6 +13,7 @@ const charts = [
   ["cpu", "Processor load", 4],
   ["memory", "Memory used", 10],
   ["disk", "Disk used", 70],
+  ["writers", "Writers at work", 3],
 ] as const
 
 test("Telemetry reads on entry and gives data, gaps, missing states and CSV for every chart", async ({ app, page }) => {
@@ -72,4 +74,36 @@ test("Telemetry reads on entry and gives data, gaps, missing states and CSV for 
     await expect(section.getByText(`No data in this span. ${reason}`)).toBeVisible()
     await expect(section.getByRole("img")).toHaveCount(0)
   }
+})
+
+test("Telemetry names the missing source in place of an empty chart and beside old data", async ({ app, page }) => {
+  const chart = { unit: "units", source: "Source fixture", missing: "Fixture coverage has gaps.", series: [] }
+  app.files["telemetry.json"] = {
+    today,
+    charts: [
+      { ...chart, id: "duration", title: "Start to merge", reason: "Writer records: no source set." },
+      {
+        ...chart, id: "tokens", title: "Tokens", through: today, reason: "Writer records: last record of 2026-12-22.",
+        series: [{ values: [{ at: today, value: 80, samples: 1 }] }],
+      },
+      {
+        ...chart, id: "writers", title: "Writers at work", average: true, step: 3600, through: today + 7200,
+        series: [{ computer: "Fixture node", values: [{ at: today, value: 2, samples: 12 }, { at: today + 7200, value: 1, samples: 1 }] }],
+      },
+    ],
+  }
+  await app.open("#/telemetry")
+  const empty = page.getByRole("region", { name: /Start to merge/ })
+  await expect(empty.getByText("Writer records: no source set.")).toBeVisible()
+  await expect(empty.getByRole("img")).toHaveCount(0)
+  await expect(empty.getByText("Data table", { exact: true })).toHaveCount(0)
+  await expect(empty.getByText("No data in this span.")).toHaveCount(0)
+  const old = page.getByRole("region", { name: /Tokens/ })
+  await expect(old.getByText("Writer records: last record of 2026-12-22.")).toBeVisible()
+  await expect(old.getByRole("img")).toHaveCount(1)
+  const hourly = page.getByRole("region", { name: /Writers at work/ })
+  await hourly.getByText("Data table", { exact: true }).click()
+  await expect(hourly.getByRole("columnheader", { name: "UTC hour" })).toBeVisible()
+  await expect(hourly.getByRole("cell", { name: "Missing", exact: true }).first()).toBeVisible()
+  await noSidewaysOverflow(page)
 })

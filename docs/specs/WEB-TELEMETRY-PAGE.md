@@ -21,10 +21,15 @@ Batch ui-16 item B and docs/throughput-telemetry.md. Installed collector schedul
 | CI minutes | weekly_five_numbers, written by throughput/weekly.rs::publish, reads completed GitHub job attempts with weekly_ci::collect | Weekly UTC cohort. No daily CI minute total is persisted. Report the covered intervals without distributing a weekly total across days. |
 | Tokens | Throughput accept parts from run attempt ledgers, using the same accepted part source as Db::report | Hourly cohort, only complete recorded usage. |
 | Computer load | worker-core resource_history from agents-view --write | Five minutes, new history starts on deployment. Seven days of full readings with hourly thinning afterward. |
+| Time to merge | throughput_pr_time from the queue's pull request lookup and the old landing table, throughput/page_merge_time.rs | Hourly collector. One value per pull request. |
+| Writers at work | writer counts in resource_history frames, live_page/web_telemetry_load.rs | Hourly means per computer for the last seven days, from five-minute samples. Only agents with a recorded writer role. Tokens of these sessions are not measured. |
 | Keeper context | pg-telemetry::report_client | Reads current PostgreSQL events, gives event counts and weekly seat evidence, which cannot supply missing per-day PRs, proof of rounds or CI minutes. |
 
 ## State and ownership
 One 300 KB projection uses the existing telemetry stores with fixed metric labels, UTC time data and numeric results. Project labels require current published plan membership and the private-word mask. Model values must match the shipped catalog and pass the current private-word and credential masks before aggregation. Load and writer rows use the computer names in the published agent inventory. Disks use numbered labels within a computer. A missing collector or a collector without observations has its own chart status.
+
+## Missing sources
+Every chart can carry a `reason`: its source is not set, empty, unreadable or older than its limit (`last record of DATE`). The page shows it in place of an empty chart and its table, or beside data that is old. Load and writer charts take it from the agent samples, old after `agents_stale_seconds` of configuration/settings-page.toml. The other charts take it from the states the collector stores (docs/throughput-telemetry.md).
 
 ## Call paths
 live_page/web_telemetry.rs puts telemetry.json beside plan.json. App lazily opens the page at #/telemetry. Each chart carries its own age and coverage, offers a table and downloads the selected data as CSV.

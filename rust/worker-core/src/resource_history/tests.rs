@@ -72,3 +72,33 @@ fn resource_history_byte_cap_keeps_the_most_recent_frame() {
     assert_eq!(frames.len(), 1);
     assert_eq!(frames[0].at, DAY + SLOT);
 }
+
+#[test]
+fn resource_history_counts_writers_only_where_the_agents_were_read() {
+    let agent = |role: &str, state: &str| json!({"role":role,"state":state});
+    let host = |name: &str, readable: bool, failed: Value, agents: Value| {
+        json!({"host":name,"last_contact_at":"seen","readable":readable,
+            "failed_sources":failed,"agents":agents})
+    };
+    let fleet = json!({"hosts":[
+        host("busy", true, json!([{"source":"runs","reason":"invalid"}]), json!([
+            agent("implement", "running"), agent("fix", "waiting"), agent("implement", "blocked"),
+            agent("implement", "queued"), agent("implement", "unknown"),
+            agent("review", "running"), {"state":"running","role":null}
+        ])),
+        host("idle", true, json!([{"source":"processes","reason":"denied"}]), json!([])),
+        host("unread", false, json!([]), json!([])),
+        host("blind", true, json!([{"source":"runs","reason":"denied"}]), json!([])),
+    ]});
+    let frame = Frame::capture(DAY, &fleet);
+    let writers = |name: &str| frame.hosts[name].writers;
+    assert_eq!(writers("busy"), Some(3));
+    assert_eq!(writers("idle"), Some(0));
+    assert_eq!(writers("unread"), None);
+    assert_eq!(writers("blind"), None);
+    // Frames stored before the count existed stay readable, with no count.
+    let old: Frame =
+        serde_json::from_str(r#"{"at":1,"hosts":{"a":{"cpu":null,"memory":null,"disks":{}}}}"#)
+            .unwrap();
+    assert_eq!(old.hosts["a"].writers, None);
+}

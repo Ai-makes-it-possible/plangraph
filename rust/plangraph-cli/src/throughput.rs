@@ -1,7 +1,9 @@
 //! Hourly throughput collection in the landing database, with UTC daily rollups.
 mod ancestry;
+mod closed_items;
 mod completions;
 mod database;
+mod database_hours;
 mod items_landed;
 pub use items_landed::items_landed;
 mod landings;
@@ -10,6 +12,7 @@ pub(crate) mod page;
 mod readiness;
 mod report;
 mod runs;
+mod sources;
 mod subscriptions;
 pub mod weekly;
 
@@ -125,38 +128,50 @@ fn arrivals(reference: &str, project: &str, start: i64, end: i64) -> Result<Vec<
         &format!("--until=@{}", end - 1),
         revision.trim(),
     ])?;
-    lines
+    lines.lines().map(|line| arrival(line, project)).collect()
+}
+
+/// Read one first-parent arrival from its `%H %ct %P` line.
+fn arrival(line: &str, project: &str) -> Result<Arrival, String> {
+    let mut fields = line.split_whitespace();
+    let sha = fields.next().ok_or("landing SHA missing")?;
+    let at = fields
+        .next()
+        .and_then(|value| value.parse::<i64>().ok())
+        .ok_or("invalid Git time")?;
+    let parents: Vec<String> = fields.map(str::to_owned).collect();
+    let range = parents
+        .first()
+        .map_or_else(|| sha.to_owned(), |parent| format!("{parent}..{sha}"));
+    let members: Vec<(String, Vec<String>)> = git(&["rev-list", "--parents", "--reverse", &range])?
         .lines()
         .map(|line| {
-            let mut fields = line.split_whitespace();
-            let sha = fields.next().ok_or("landing SHA missing")?;
-            let at = fields
-                .next()
-                .and_then(|value| value.parse::<i64>().ok())
-                .ok_or("invalid Git time")?;
-            let parents: Vec<String> = fields.map(str::to_owned).collect();
-            let range = parents
-                .first()
-                .map_or_else(|| sha.to_owned(), |parent| format!("{parent}..{sha}"));
-            let members: Vec<(String, Vec<String>)> =
-                git(&["rev-list", "--parents", "--reverse", &range])?
-                    .lines()
-                    .map(|line| {
-                        let mut fields = line.split_whitespace().map(str::to_owned);
-                        (fields.next().unwrap_or_default(), fields.collect())
-                    })
-                    .collect();
-            Ok(Arrival {
-                sha: sha.into(),
-                at,
-                commits: members.len() as u64,
-                members,
-                items: plan_items(&range, project)?,
-                parts: None,
-                part_heads: None,
-            })
+            let mut fields = line.split_whitespace().map(str::to_owned);
+            (fields.next().unwrap_or_default(), fields.collect())
         })
-        .collect()
+        .collect();
+    Ok(Arrival {
+        sha: sha.into(),
+        at,
+        commits: members.len() as u64,
+        members,
+        items: plan_items(&range, project)?,
+        parts: None,
+        part_heads: None,
+    })
+}
+
+/// The landings of earlier ticks whose lookup failed. A commit the checkout no longer holds
+/// stays a gap.
+fn retries(db: &database::Db, repo: &str, project: &str) -> Result<Vec<Arrival>, String> {
+    Ok(db
+        .pending_lookups(repo)?
+        .iter()
+        .filter_map(|sha| {
+            let line = git(&["log", "-1", "--format=%H %ct %P", sha]).ok()?;
+            arrival(line.trim(), project).ok()
+        })
+        .collect())
 }
 
 /// What each landing in the window brought to main, at the landing's own time, and which part heads it held. The
@@ -297,7 +312,8 @@ fn collect(
         end,
     )?;
     let trains = train_arrivals(db, repo, reference, start, end)?;
-    let queue = landings::collect(repo, project, reference, &arrivals);
+    let older = retries(db, repo, project)?;
+    let queue = landings::collect(repo, project, reference, &arrivals, &older);
     arrivals.retain(|arrival| window.contains(&arrival.at));
     for arrival in &arrivals {
         hours
@@ -305,20 +321,29 @@ fn collect(
             .ok_or("landing outside collection window")?
             .commits += arrival.commits;
     }
-    let snapshot = completions::snapshot(keeper, project, start, end, &mut hours)?;
-    let live = completions::releases(&snapshot, project, start..end);
-    let inputs = runs::Inputs::load(env)?;
+    let (snapshot, items, keeper_source) =
+        closed_items::closed_items(db, repo, project, keeper, start..end, &mut hours)?;
+    // Hours that get their item count only now also get the releases observed in them.
+    let from = items.older.keys().next().map_or(start, |hour| *hour);
+    let live = completions::releases(&snapshot, project, from..end);
+    let (inputs, records) = runs::Inputs::load_for_tick(env, end);
+    let mut sources = Vec::from(records);
+    sources.push(keeper_source);
+    sources.push(landings::state(reference, &queue));
     db.store(
         repo,
         end,
         &hours,
         (&arrivals, &trains),
         (&queue, &live),
-        &inputs,
+        (&inputs, &items, &mut sources),
     )?;
     let display =
         |seconds| DateTime::<Utc>::from_timestamp(seconds, 0).map(|time| time.to_rfc3339());
-    Ok(json!({"hours": hours.len(), "from": display(start), "through": display(end)}))
+    Ok(json!({
+        "hours": hours.len(), "from": display(start), "through": display(end),
+        "sources": sources::output(&sources),
+    }))
 }
 
 fn database_path(home: &Path, env: &Env) -> PathBuf {

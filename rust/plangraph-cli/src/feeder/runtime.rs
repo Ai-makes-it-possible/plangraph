@@ -290,14 +290,8 @@ fn decide(
         if o.live && !o.dry && !off {
             let ready = || {
                 let implementations = ready["items"].as_array().map_or(0, Vec::len);
-                let reviews = keeper
-                    .and_then(|keeper| {
-                        keeper
-                            .call_before("snapshot?fmt=json", None, source_deadline())
-                            .ok()
-                    })
-                    .map_or(0, |snapshot| super::pool::ready_reviews(&snapshot, running));
-                implementations + reviews
+                implementations
+                    + backoff::discovery::ready_reviews(keeper, running, source_deadline())
             };
             let started = row["slots"].as_u64().unwrap_or(0);
             match super::pool::record_pace(state, windows, running, ready, started, now) {

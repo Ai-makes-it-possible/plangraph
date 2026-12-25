@@ -52,8 +52,11 @@ run in parallel and merge automatically when the queue's required checks are gre
   shared integration branch. Land the existing work on `alpha` through the D-7266 tranche
   pull requests, using the ledger of keys and paths per tranche. Keep PR #1449 open as
   the reference until the last tranche lands.
-- Start new writers only on GPT 6.2 Sol (`gpt-6.2-sol`), at medium effort for clear work and high for hard work.
-  At the quota ceiling, hold new writer starts. Claude only finishes writer rounds it began.
+- Start new writers on GPT 6.2 Sol (`gpt-6.2-sol`), at medium effort for clear work and high for hard work.
+  While GPT is rate limited, start new writers on Claude Sonnet 5.6 until 45 percent of the Claude week is
+  used. After the GPT reset, start new writers on GPT again (D-7786).
+- Every model may read every repository for reviews and writing unless the owner excludes one (D-7790).
+  Put no secret, credential or real account data in a prompt.
 - Review each pull request, including integration, with a family outside every writer family.
   Muse Ember reviews first, then Gemini when it has quota. Claude Sonnet 5.6 at high effort reviews
   when both are unavailable and serves as the second family where required. GPT casts no review votes.
@@ -63,7 +66,9 @@ run in parallel and merge automatically when the queue's required checks are gre
   For each guarded path, the review says what is added and confirms that only the planned addition gets through. A check
   that admits anything the item does not name is weaker and stops landing.
   Money, passwords, public access, real personal data and live server changes still go to the owner.
-- Keep at most 3 code pull requests in the merge queue at once (D-7449). Never cancel or partly rerun a merge-group run.
+- Keep at most 3 code pull requests in the merge queue at once (D-7449). Never cancel or partly rerun the run of
+  a merge group that stands in the queue. A test run whose result is thrown away (a group that left the queue, an
+  older head, a closed pull request) may be stopped (D-7745); the land queue tick does it.
 - Re-review only the diff from the last reviewed head to the new head. A stored pass still
   counts for unchanged reviewed blobs. A merge of `main` alone or a `.docs-map` union
   requires no re-review of unchanged code.

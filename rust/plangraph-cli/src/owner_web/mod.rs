@@ -1,5 +1,7 @@
 //! The owner's write path of the web interface: the service behind `/next/api/`.
 //! Every write is a keeper message of the principal `owner-web`; reference: `docs/owner-web.md`.
+mod config;
+mod deliver;
 mod history;
 mod lists;
 mod profile;
@@ -9,6 +11,8 @@ mod rights;
 mod serve;
 mod store;
 
+pub use config::Config;
+pub use deliver::Delivery;
 pub(crate) use rights::check_readers;
 pub use serve::{bind, serve};
 pub(crate) use store::{answer_head, stored_digest, ANSWER_TRACE, SENDER};
@@ -16,10 +20,7 @@ pub use store::{body_bytes, question_digest};
 
 use crate::fleet_msg::endpoint::Keeper;
 use crate::fleet_msg::Failure;
-use crate::site::config::expand;
-use serde::Deserialize;
 use std::collections::BTreeMap;
-use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 const USAGE: &str = "usage: plangraph owner serve [--config FILE]
@@ -93,7 +94,10 @@ fn command(home: &Path, env: &BTreeMap<String, String>, args: &[String]) -> Resu
 
 /// The binary admits the proxy's user only, and that may not be its own user.
 fn start(home: &Path, file: &Path) -> Result<(), String> {
-    let config = Config::load(file, home)?;
+    let mut config = Config::load(file, home)?;
+    config
+        .pass_dir
+        .get_or_insert_with(|| crate::pass::default_folder(home));
     // SAFETY: getuid cannot fail and has no preconditions.
     if config.proxy_uid == unsafe { libc::getuid() } {
         return Err("proxy_uid is the user of this service; name the user of the proxy".into());
@@ -367,117 +371,9 @@ fn order_text(order: &serde_json::Value) -> String {
     text
 }
 
-/// `owner-web.toml`. It holds no secret; `token_file` names the principal's token.
-#[derive(Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Config {
-    pub owner_login: String,
-    /// Scheme and host of the page; requests must name exactly this host and origin.
-    pub origin: String,
-    pub socket: PathBuf,
-    /// The user id of the sidecar's worker process, the only peer of the socket.
-    pub proxy_uid: u32,
-    pub keeper_url: String,
-    pub token_file: PathBuf,
-    pub start_order: Vec<String>,
-    /// Keeper principal that receives the answers of a project.
-    #[serde(default)]
-    pub receivers: BTreeMap<String, String>,
-    pub default_receiver: String,
-    /// The sign-out address of the login proxy, for "Change user".
-    pub sign_out_url: Option<String>,
-    /// Logins that read, with the projects given to each.
-    #[serde(default)]
-    pub readers: BTreeMap<String, Vec<String>>,
-    #[serde(skip)]
-    token: String,
-}
-
-impl Config {
-    /// Read and check the file and the token file it names. No refusal shows the token.
-    pub fn load(path: &Path, home: &Path) -> Result<Self, String> {
-        let text = std::fs::read_to_string(path).map_err(|_| "cannot read owner-web.toml")?;
-        let mut config: Self = toml::from_str(&text)
-            .map_err(|error| format!("owner-web.toml: {}", error.message()))?;
-        let invalid = |field: &str| Err(format!("owner-web.toml: {field} is not usable"));
-        if let Err(field) = config.check_rights() {
-            return invalid(field);
-        }
-        let authority = config.authority();
-        if authority.is_empty()
-            || !authority
-                .bytes()
-                .all(|b| b.is_ascii_graphic() && !b"/?#@".contains(&b))
-        {
-            return invalid("origin");
-        }
-        if !config.keeper_url.starts_with("http://") && !config.keeper_url.starts_with("https://") {
-            return invalid("keeper_url");
-        }
-        config.socket = expand(home, &config.socket.to_string_lossy());
-        if !config.socket.is_absolute() {
-            return invalid("socket");
-        }
-        if store::check_order(&config.start_order).is_err() {
-            return invalid("start_order");
-        }
-        let default = std::iter::once(&config.default_receiver);
-        if !(config.receivers.values().chain(default)).all(|name| is_principal(name)) {
-            return invalid("receivers");
-        }
-        config.token_file = expand(home, &config.token_file.to_string_lossy());
-        let unread = "cannot read the token file of owner-web.toml";
-        let file = std::fs::metadata(&config.token_file).map_err(|_| unread)?;
-        // SAFETY: getuid cannot fail and has no preconditions.
-        if !is_private(file.mode(), file.uid(), unsafe { libc::getuid() }) {
-            return Err(format!(
-                "the token file {} must belong to the user of the service, with mode 0600",
-                config.token_file.display()
-            ));
-        }
-        config.token = std::fs::read_to_string(&config.token_file)
-            .map(|token| token.trim().to_owned())
-            .map_err(|_| unread)?;
-        if config.token.is_empty() {
-            return invalid("token_file");
-        }
-        Ok(config)
-    }
-
-    /// The `Host` header of the page: the origin without its scheme.
-    fn authority(&self) -> &str {
-        self.origin
-            .strip_prefix("https://")
-            .or_else(|| self.origin.strip_prefix("http://"))
-            .unwrap_or_default()
-    }
-
-    fn receiver(&self, key: &str) -> &str {
-        key.split_once(':')
-            .and_then(|(project, _)| self.receivers.get(project))
-            .unwrap_or(&self.default_receiver)
-    }
-}
-
-/// A secret file belongs to this user and is closed to all others.
-fn is_private(mode: u32, owner: u32, user: u32) -> bool {
-    owner == user && mode & 0o077 == 0
-}
-
-/// The keeper's form of a message recipient.
-fn is_principal(name: &str) -> bool {
-    (1..=64).contains(&name.len())
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
-        && !name.starts_with(['.', '-'])
-        && !name.ends_with(['.', '-'])
-        && name != "bus-ack"
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{is_private, question_digest};
+    use super::question_digest;
     use serde_json::json;
     use sha2::{Digest, Sha256};
 
@@ -498,14 +394,5 @@ mod tests {
             question_digest(&bare),
             format!("{:x}", Sha256::digest("t\u{1f}\u{1f}"))
         );
-    }
-
-    #[test]
-    fn a_token_file_of_another_user_is_not_private() {
-        assert!(is_private(0o100600, 1000, 1000));
-        assert!(is_private(0o100400, 1000, 1000));
-        assert!(!is_private(0o100600, 0, 1000));
-        assert!(!is_private(0o100640, 1000, 1000));
-        assert!(!is_private(0o100602, 1000, 1000));
     }
 }

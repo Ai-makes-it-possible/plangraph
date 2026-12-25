@@ -121,6 +121,8 @@ export class Stub {
   orderUnreadable = false
   /** The next reads of the state: each is answered once `after` is over, with `status` if it has one. */
   heldReads: { status: number | null; after: Promise<void> }[] = []
+  /** How far the line about each answer got to the asker, by item key; none while unset. */
+  sent?: Record<string, { seq: number; state: string; to?: string; at?: string }>
   /** The items as the keeper holds them now; an answer is checked against them. */
   items: FixtureItem[] = []
   /** The lift lists of the keeper, by question key. */
@@ -233,6 +235,7 @@ export class Stub {
       answers,
       ...(Object.keys(this.lists).length && { lists: this.lists }),
       ...(unreadable.length && { unreadable }),
+      ...(this.sent && { sent: this.sent }),
       later: this.later,
       asked: this.requests,
       order: this.orderUnreadable ? { order: START_ORDER, login: null, at: null, seq: order.seq, unreadable: true } : order,

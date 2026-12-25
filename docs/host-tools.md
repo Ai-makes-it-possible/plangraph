@@ -574,8 +574,10 @@ names each undelivered alert with the exit code of
 
 The keeper host runs oversight every minute. The [oversight inbox guide](operations/oversight-inbox.md)
 covers schedules, collection, acknowledgements and the failed-unit baseline.
+For `plangraph-keeper.service`, `timer.noisy` reads the errors from every journal line.
 The same guide describes `units.service-failed` (one line per failed manifest
 unit) and `keeper.waiting`, which replaced the Python oversight-check unit.
+[`sessions.waiting`](operations/oversight-inbox.md#sessions-waiting) reports a project that stands still.
 A failed unit of the manifest is named also when its file is gone, and a forced
 `oversight run --check host.load` neither files nor clears the overflow finding and takes up no line to send.
 On workers, `plangraph oversight run --check feeder.notice` reads persisted feeder
@@ -938,6 +940,11 @@ folder that is no member is not read. Each registered hook program also carries 
 controller that cannot read a newer candidate's hook settings prints `WARN` and
 leaves that check to the candidate CLI.
 
+One released binary is `fleet-msg`: it runs the fleet bus client that sends
+[urgent lines](operations/oversight-inbox.md), from any folder. A release prints
+the path of a client that is missing. `fleet-msg --version` alone is answered by
+the released program itself, so the health probe needs no checkout.
+
 Each call of the candidate CLI has a time budget: 540 seconds for activation,
 120 seconds for planning, readback and owner lookup. A call that runs out of
 time names the step, the budget and, on Linux, the last child command seen
@@ -982,9 +989,11 @@ must identify a complete PostgreSQL 16 tool directory.
 GitHub tool for it: the site config's `land_app.issuer` and the App's private key file (mode 0600,
 `land_app.key_file`). The dry run needs neither. Setup and refusals: [lane lifetime](lane-lifetime.md#the-land-app-token).
 
-`plangraph settings-export` writes the settings in force; see [the page Settings](settings-page.md).
+## Settings files and pages
 
-## Owner web settings
-
-`plangraph-cli` checks a web address of the [owner web settings](owner-web.md#configuration) with the `url`
-crate, by the rules that a browser applies to it.
+- `plangraph settings-export` writes the settings in force; see [the page Settings](settings-page.md).
+- `host-sync --install-env throughput` writes `~/.config/plangraph/throughput.env`, including the run
+  folder of the spawner's state folder. A file that exists gets only the run folder, and only when the
+  name is missing. See [throughput telemetry](throughput-telemetry.md).
+- `plangraph-cli` checks a web address of the [owner web settings](owner-web.md#configuration) with the
+  `url` crate, by the rules that a browser applies to it.

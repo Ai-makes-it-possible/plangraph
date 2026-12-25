@@ -34,6 +34,12 @@ pub(crate) struct Chart {
     source: &'static str,
     average: bool,
     pub missing: &'static str,
+    /// The source that is missing, unreadable or out of date, shown in place of an empty chart.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Seconds between rows when a chart is not daily.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub step: Option<i64>,
     pub through: Option<i64>,
     pub series: Vec<Series>,
 }
@@ -55,6 +61,8 @@ impl Chart {
             source,
             average,
             missing,
+            reason: None,
+            step: None,
             through: None,
             series: Vec::new(),
         }

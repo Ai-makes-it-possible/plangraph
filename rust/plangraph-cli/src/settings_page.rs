@@ -19,7 +19,7 @@ mod compare;
 mod computer;
 mod defaults;
 mod hide;
-mod list;
+pub(crate) mod list;
 mod read;
 mod running;
 pub use command::run;

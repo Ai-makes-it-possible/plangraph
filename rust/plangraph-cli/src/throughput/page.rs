@@ -17,14 +17,22 @@ use std::{
     time::Duration,
 };
 
+use crate::throughput::database::table_exists;
+
 #[path = "page_chart.rs"]
 mod chart;
+pub(crate) use crate::throughput::sources::{sentence, State};
 pub(crate) use chart::{Chart, Dimensions, Point};
+#[path = "page_merge_time.rs"]
+mod merge_time;
+#[path = "page_sources.rs"]
+mod page_sources;
 
 pub(crate) const COLLECTOR_INACTIVE: &str = "The collector is not running on the controller.";
 
 pub(crate) struct Charts {
     merged: Chart,
+    merge_time: Chart,
     items: Chart,
     duration: Chart,
     rounds: Chart,
@@ -36,12 +44,13 @@ impl Default for Charts {
     /// Give unconfigured, empty and partial stores a truthful chart with explicit coverage.
     fn default() -> Self {
         Self {
+            merge_time: Chart::new("merge_time", "Time to merge", "seconds", "Pull request lookup of queue landings · rows of the old landing program", true, "One value per pull request: ready for review to merged for queue landings, build start to landing for rows of the old landing program."),
             merged: Chart::new("merged", "Merged pull requests", "PRs", "Throughput merge ledger · proved forge associations", false, "Days without a proved merge have no observation. Incomplete memberships can leave additional PRs uncounted."),
             items: Chart::new("items", "Items done", "items", "Throughput hourly · Keeper item closures", false, "Totals cover captured hours only. Uncaptured hours and days are missing."),
             duration: Chart::new("duration", "Start to merge", "seconds", "Throughput merge ledger and spawner native writer records", true, "Mean of matched native writers in the merge cohort. Unmatched or ambiguous writers are missing."),
             rounds: Chart::new("rounds", "Review rounds", "rounds", "Spawner native writer review rounds, with proved merge heads", false, "Totals include recorded rounds for matched writers. Unmatched or ambiguous writers are missing."),
             ci: Chart::new("ci", "CI minutes", "minutes", "Weekly landing metrics · completed tests workflow job attempts", false, "Published UTC weeks are shown as complete intervals, including weeks that overlap the selected span. Daily CI minutes are unavailable."),
-            tokens: Chart::new("tokens", "Tokens", "tokens", "Throughput accepted parts · writer attempt ledgers", false, "Totals include measured tokens on accepted parts. Missing usage and unjoined runs leave coverage gaps."),
+            tokens: Chart::new("tokens", "Tokens", "tokens", "Throughput accepted parts · writer attempt ledgers", false, "Totals include measured tokens on accepted parts. Missing usage and unjoined runs leave coverage gaps. Tokens of lasting sessions without a writer record are not measured."),
         }
     }
 }
@@ -56,14 +65,7 @@ impl Charts {
 
     /// Set the reason on charts without observations, preserving independent measurements.
     fn explain_empty(&mut self, reason: &'static str) {
-        for chart in [
-            &mut self.merged,
-            &mut self.items,
-            &mut self.duration,
-            &mut self.rounds,
-            &mut self.ci,
-            &mut self.tokens,
-        ] {
+        for chart in self.all() {
             if chart.series.is_empty() {
                 chart.missing = reason;
             }
@@ -74,6 +76,7 @@ impl Charts {
     pub(crate) fn into_list(self) -> Vec<Chart> {
         vec![
             self.merged,
+            self.merge_time,
             self.items,
             self.duration,
             self.rounds,
@@ -92,11 +95,19 @@ impl Charts {
         scope: &Dimensions,
         scrub: impl Fn(Dimensions) -> Dimensions,
     ) -> BTreeMap<String, i64> {
+        // An hour collected without the Keeper snapshot has no item count, not zero.
+        let measured = match table_exists(db, "throughput_items_gap") {
+            Ok(true) => {
+                "AND NOT EXISTS(SELECT 1 FROM throughput_items_gap g
+                 WHERE g.repo=h.repo AND g.bucket=h.bucket)"
+            }
+            _ => "",
+        };
         match query(
             db,
             &format!(
-                "SELECT bucket, through, items_closed FROM throughput_hourly
-            WHERE repo=?1 AND bucket>={start} AND through<={until} ORDER BY bucket"
+                "SELECT bucket, through, items_closed FROM throughput_hourly h
+            WHERE repo=?1 AND bucket>={start} AND through<={until} {measured} ORDER BY bucket"
             ),
             repo,
         ) {
@@ -156,6 +167,7 @@ impl Charts {
             }
             Err(_) => self.merged.missing = "The merge membership ledger could not be read.",
         }
+        self.read_merge_time(db, repo, start, until, scope);
         self.read_usage(db, repo, start, until, scrub);
         self.read_ci(db, repo, start, until);
         heads
@@ -321,13 +333,25 @@ pub(crate) fn read(
     let mut charts = Charts::default();
     let path = database_path(home, env);
     if matches!(path.try_exists(), Ok(false)) {
-        return Charts::unavailable(COLLECTOR_INACTIVE);
+        let mut charts = Charts::unavailable(COLLECTOR_INACTIVE);
+        // A database that is named but not there is not an unset one.
+        let named = env
+            .get("PLANGRAPH_LANDING_DB")
+            .is_some_and(|path| !path.is_empty());
+        charts.name_source(if named {
+            "Landing database: unreadable."
+        } else {
+            "Collector: no source set."
+        });
+        return charts;
     }
     let result = Db(path)
         .open(OpenFlags::SQLITE_OPEN_READ_ONLY)
         .and_then(|connection| {
             connection
                 .busy_timeout(Duration::from_millis(150))
+                // A file that is no database opens; only a read shows it.
+                .and_then(|()| connection.query_row("PRAGMA schema_version", [], |_| Ok(())))
                 .map_err(|error| error.to_string())?;
             Ok(connection)
         });
@@ -347,10 +371,15 @@ pub(crate) fn read(
         if matches!(Db::observed_through(&tx, repo), Ok(None)) {
             charts.explain_empty(COLLECTOR_INACTIVE);
         }
+        charts.read_sources(&tx, repo, *window.end());
         Ok(heads)
     }) {
         Ok(heads) => heads,
-        Err(_) => return Charts::unavailable("The landing telemetry database is unavailable."),
+        Err(_) => {
+            let mut charts = Charts::unavailable("The landing telemetry database is unavailable.");
+            charts.name_source("Landing database: unreadable.");
+            return charts;
+        }
     };
     if !heads.is_empty() {
         match Inputs::for_heads(env, &heads.keys().map(String::as_str).collect()) {
