@@ -1,1 +1,1 @@
-- Specify the setup components for Ubuntu packages, land App configuration and Keeper dump directories, the Keeper definition and close checks, and the daily and post-release setup checks.
+- Fleet setup checks Linux packages, land App inputs and Keeper dump folders, and can install missing packages or create a missing dump folder on its configured drive.

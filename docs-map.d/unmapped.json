@@ -680,7 +680,6 @@
   "rust/plangraph-cli/src/runner/plan.rs",
   "rust/plangraph-cli/src/runner/steps.rs",
   "rust/plangraph-cli/src/runner/template.rs",
-  "rust/plangraph-cli/src/setup.rs",
   "rust/plangraph-cli/src/setup_artifact.rs",
   "rust/plangraph-cli/src/slices.rs",
   "rust/plangraph-cli/src/slices_tests.rs",
