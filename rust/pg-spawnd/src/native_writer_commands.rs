@@ -219,10 +219,13 @@ pub(super) fn refuse_start(
         .ancestors()
         .nth(3)
         .ok_or("record_path has no state root")?;
-    record["cwd"] = json!(record_path
-        .parent()
-        .ok_or("record directory missing")?
-        .join("worktree"));
+    // A run that already has a worktree keeps it: a later resume looks for it there.
+    if !record["cwd"].is_string() {
+        record["cwd"] = json!(record_path
+            .parent()
+            .ok_or("record directory missing")?
+            .join("worktree"));
+    }
     record["status"] = json!("refused");
     record["exit_code"] = json!(exit_code);
     record["reason"] = json!(reason);
@@ -338,7 +341,15 @@ fn claim_run(
 ) -> Result<pg_spawnd::lane_claim::Claims, String> {
     let directory = record_path.parent().ok_or("record directory missing")?;
     let login = pg_spawnd::lane_keeper::login();
-    pg_spawnd::lane_claim::for_run(login, directory, card, record)
+    // A scope addition was admitted because the launch parent holds the claim on its key.
+    let parent = record["keeper_parent_principal"].as_str();
+    let parent = parent.map_or_else(Default::default, |parent| {
+        crate::native_writer_scope::admitted_keys(record)
+            .into_iter()
+            .map(|key| (key, parent.to_owned()))
+            .collect()
+    });
+    pg_spawnd::lane_claim::for_run(login, directory, card, record, parent)
 }
 
 #[cfg(test)]

@@ -379,8 +379,8 @@ fn local(
     } else {
         external_run::recheck(Path::new(&args.cwd), &mut admitted)
     };
-    // Every return before the session is known drops the claims, which releases them.
-    let claims = match recheck {
+    // A launch that does not start a writer drops the claims, which releases them.
+    let mut claims = match recheck {
         Ok(claims) => claims,
         Err(error) => {
             log("refused", None);
@@ -427,6 +427,8 @@ fn local(
         lifecycle.finish("failed", code, Some("launch_failed"))?;
         return Ok(code);
     }
+    // From here a writer may be running: only an acknowledged stop releases its claims.
+    claims.started();
     let sid = match identity::session_id(&stdout, &name, launched_ms, &args.cwd, &paths.home)
         .and_then(|id| {
             id.or_else(|| resume.map(|resume| resume.id.clone()))
@@ -445,6 +447,9 @@ fn local(
                     std::time::Duration::from_secs(5),
                 )
                 .is_ok_and(|output| output.status.success());
+                if stopped {
+                    claims.release();
+                }
                 lifecycle.save("background_job_id", json!(job))?;
                 lifecycle.save("background_stop_acknowledged", json!(stopped))?;
             }
@@ -455,7 +460,6 @@ fn local(
             return Ok(2);
         }
     };
-    claims.keep();
     if !log("started", Some(&name))
         && storage::ledger(admission, true, "started", Some(&name)).is_err()
     {

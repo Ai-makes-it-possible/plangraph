@@ -4,8 +4,9 @@ use std::{fs, process::Command};
 
 /// Run the real supervisor on an admitted request against a scripted Keeper, and return the
 /// run record and the requests the Keeper got. The request names no repository, so a run that
-/// gets past its claim fails before any writer turn.
-fn supervise(claim_reply: &str) -> (Value, Vec<String>, bool) {
+/// gets past its claim fails before any writer turn. `stopped_in` resumes a stopped run whose
+/// worktree is that directory, instead of launching one.
+fn supervise(claim_reply: &str, stopped_in: Option<&str>) -> (Value, Vec<String>, bool) {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();
     let run = dir.join("state/runs/run-claimfixture");
@@ -34,11 +35,21 @@ fn supervise(claim_reply: &str) -> (Value, Vec<String>, bool) {
         "record":{"repo":dir, "run_id":"run-claimfixture", "tool_path":"/missing"},
         "card":{"lane_admitted":true, "item_keys":["demo:A"]}});
     fs::write(&request, input.to_string()).unwrap();
+    let (verb, argument) = match stopped_in {
+        None => ("native-writer", request),
+        Some(cwd) => {
+            let stopped = json!({"run_id":"run-claimfixture", "status":"stopped",
+                "session_id":"fixture-session", "repo":dir, "tool_path":"/missing", "cwd":cwd});
+            fs::write(run.join("record.json"), stopped.to_string()).unwrap();
+            fs::write(run.join("landing-stop.json"), stopped.to_string()).unwrap();
+            ("writer-resume", run.join("record.json"))
+        }
+    };
     let inherited = std::env::var_os("PATH").unwrap_or_default();
     let paths = std::iter::once(dir.to_owned()).chain(std::env::split_paths(&inherited));
     let output = Command::new(binary::spawnd())
-        .arg("native-writer")
-        .arg(&request)
+        .arg(verb)
+        .arg(&argument)
         .env("PATH", std::env::join_paths(paths).unwrap())
         .env("HOME", dir)
         .env("XDG_CONFIG_HOME", dir.join("config"))
@@ -61,9 +72,11 @@ fn supervise(claim_reply: &str) -> (Value, Vec<String>, bool) {
     (record, calls.lines().map(str::to_owned).collect(), kept)
 }
 
+const CONFLICT: &str = r#"{"error":"conflict","msg":"demo:A already claimed"}"#;
+
 #[test]
 fn a_supervisor_whose_key_is_claimed_is_refused_before_its_writer_starts() {
-    let (record, calls, kept) = supervise(r#"{"error":"conflict","msg":"demo:A already claimed"}"#);
+    let (record, calls, kept) = supervise(CONFLICT, None);
     assert_eq!(record["status"], "refused", "{record}");
     let reason = record["reason"].as_str().unwrap();
     assert!(
@@ -76,7 +89,7 @@ fn a_supervisor_whose_key_is_claimed_is_refused_before_its_writer_starts() {
 
 #[test]
 fn a_launch_that_fails_after_its_claim_releases_it() {
-    let (record, calls, kept) = supervise(r#"{"key":"demo:A","epoch":4}"#);
+    let (record, calls, kept) = supervise(r#"{"key":"demo:A","epoch":4}"#, None);
     assert_ne!(record["status"], "running", "{record}");
     let claim = calls.iter().position(|call| call.contains("/v1/claim"));
     let release = calls
@@ -84,4 +97,11 @@ fn a_launch_that_fails_after_its_claim_releases_it() {
         .position(|call| call.contains("/v1/release") && call.contains(r#""epoch":4"#));
     assert!(claim.is_some() && claim < release, "{calls:?}");
     assert!(!kept);
+}
+
+#[test]
+fn a_refused_writer_resume_keeps_the_worktree_it_was_admitted_to() {
+    let (record, _, _) = supervise(CONFLICT, Some("/fixture-drive/worktree"));
+    assert_eq!(record["status"], "refused", "{record}");
+    assert_eq!(record["cwd"], "/fixture-drive/worktree", "{record}");
 }

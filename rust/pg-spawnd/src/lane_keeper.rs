@@ -3,7 +3,7 @@
 //! claim that holds it, and the claim requests of `lane_claim`.
 
 use crate::{
-    lane_claim::{holder, Call, Verb},
+    lane_claim::{holder, leased, Call, Verb},
     lane_guard::{refuse_held, Lane, Refusal},
 };
 use serde_json::{json, Value};
@@ -43,10 +43,11 @@ fn lanes_of(key: &str, show: &Value) -> Result<Vec<Lane>, String> {
         .collect()
 }
 
-/// The claim on `show`'s item as a lane, unless the launcher presents that very claim.
+/// The claim on `show`'s item as a lane, unless the launcher presents that very claim and its
+/// lease still runs.
 fn claim_lane(key: &str, show: &Value, presented: &BTreeMap<String, u64>) -> Option<Lane> {
     let epoch = show["epoch"].as_u64();
-    let own = epoch.is_some() && presented.get(key).copied() == epoch;
+    let own = epoch.is_some() && presented.get(key).copied() == epoch && leased(show);
     (show["state"] == "claimed" && !own).then(|| Lane {
         name: holder(show),
         keys: vec![key.to_owned()],

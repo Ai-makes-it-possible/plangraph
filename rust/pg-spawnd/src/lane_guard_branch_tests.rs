@@ -95,6 +95,7 @@ fn the_remote_name_is_not_part_of_a_branch_slug() {
 fn a_branch_holds_a_key_with_a_second_colon_by_all_its_id_tokens() {
     let repo = main_checkout();
     remote_branch(repo.path(), "origin/lane/part-only");
+    remote_branch(repo.path(), "origin/lane/second-only");
     assert_eq!(refusal(repo.path(), "demo:PART:SECOND", None), None);
     remote_branch(repo.path(), "upstream/part.second");
     assert!(refusal(repo.path(), "demo:PART:SECOND", None).is_some());

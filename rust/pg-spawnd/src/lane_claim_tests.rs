@@ -1,16 +1,27 @@
 use super::*;
 use serde_json::json;
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::BTreeSet,
+    sync::{Arc, Mutex},
+};
 
-/// The claim rows of one fixture Keeper, shared by every host that talks to it.
+/// The claim rows of one fixture Keeper, shared by every host that talks to it, and the keys
+/// whose lease has ended without the Keeper having freed them.
 #[derive(Default)]
-struct Rows(BTreeMap<String, (bool, u64, String)>);
+struct Rows(BTreeMap<String, (bool, u64, String)>, BTreeSet<String>);
 
 /// One host's login at the fixture Keeper, with the verbs the guard sends.
 fn host(rows: &Arc<Mutex<Rows>>, login: &str) -> Call {
     let (rows, login) = (rows.clone(), login.to_owned());
     Arc::new(move |verb| {
         let mut rows = rows.lock().unwrap();
+        let lease = |lapsed: bool| {
+            if lapsed {
+                "2020-01-01T00:00:00Z"
+            } else {
+                "2030-01-01T00:00:00Z"
+            }
+        };
         Ok(match verb {
             Verb::Claim(key) => {
                 let row = rows.0.entry(key.to_owned()).or_default();
@@ -18,12 +29,14 @@ fn host(rows: &Arc<Mutex<Rows>>, login: &str) -> Call {
                     json!({"error":"conflict","msg":format!("{key} already claimed")})
                 } else {
                     *row = (true, row.1 + 1, login.clone());
-                    json!({"key":key,"epoch":row.1,"lease_until":"2030-01-01T00:00:00Z"})
+                    let epoch = row.1;
+                    rows.1.remove(key);
+                    json!({"key":key,"epoch":epoch,"lease_until":lease(false)})
                 }
             }
             Verb::Show(key) => match rows.0.get(key) {
                 Some((true, epoch, holder)) => json!({"state":"claimed","epoch":epoch,
-                    "claimed_by":holder,"lease_until":"2030-01-01T00:00:00Z"}),
+                    "claimed_by":holder,"lease_until":lease(rows.1.contains(key))}),
                 _ => json!({"state":"open"}),
             },
             Verb::Release(key, epoch) => {
@@ -133,6 +146,66 @@ fn a_presented_claim_is_adopted_and_stays_with_its_owner() {
 }
 
 #[test]
+fn a_lapsed_claim_is_not_adopted() {
+    let rows: Arc<Mutex<Rows>> = Arc::default();
+    let (owner, _) = fresh(host(&rows, "fixture-a"), &["demo:K"]).unwrap();
+    owner.keep();
+    rows.lock().unwrap().1.insert("demo:K".into());
+    let held = |epochs: BTreeMap<String, u64>, own| Held {
+        presented: if own { BTreeMap::new() } else { epochs.clone() },
+        own: if own { epochs } else { BTreeMap::new() },
+        ..Held::default()
+    };
+    let keys = ["demo:K".to_owned()];
+    // A launcher's lapsed claim is not the guard's to give back.
+    let presented = held(BTreeMap::from([("demo:K".into(), 1)]), false);
+    let error = take(host(&rows, "fixture-a"), &keys, &presented, false).unwrap_err();
+    assert_eq!(error.code, "lane_collision", "{}", error.message);
+    assert!(claimed(&rows, "demo:K"));
+    // This run's own lapsed claim is given back and taken again with a fresh lease.
+    let own = held(BTreeMap::from([("demo:K".into(), 1)]), true);
+    let (claims, _) = take(host(&rows, "fixture-a"), &keys, &own, false).unwrap();
+    assert_eq!(claims.epochs().get("demo:K"), Some(&2));
+}
+
+#[test]
+fn a_parent_claim_admits_only_its_own_key_while_it_is_held_and_leased() {
+    let rows: Arc<Mutex<Rows>> = Arc::default();
+    let (parent, _) = fresh(host(&rows, "fixture-parent"), &["demo:K"]).unwrap();
+    parent.keep();
+    let take_as = |principal: &str| {
+        let held = Held {
+            parent: BTreeMap::from([("demo:K".into(), principal.into())]),
+            ..Held::default()
+        };
+        take(host(&rows, "fixture-a"), &["demo:K".into()], &held, false)
+    };
+    drop(take_as("fixture-parent").unwrap());
+    assert!(claimed(&rows, "demo:K"), "the parent keeps its claim");
+    assert!(take_as("fixture-other").is_err());
+    rows.lock().unwrap().1.insert("demo:K".into());
+    assert!(take_as("fixture-parent").is_err());
+    // A key the parent no longer holds is claimed like any other.
+    rows.lock().unwrap().0.get_mut("demo:K").unwrap().0 = false;
+    let (claims, _) = take_as("fixture-parent").unwrap();
+    assert_eq!(claims.epochs().get("demo:K"), Some(&2));
+}
+
+#[test]
+fn a_started_claim_is_released_only_on_request() {
+    let rows = Arc::default();
+    let start = || {
+        let (mut claims, _) = fresh(host(&rows, "fixture-a"), &["demo:K"]).unwrap();
+        claims.started();
+        claims
+    };
+    start().release();
+    assert!(!claimed(&rows, "demo:K"));
+    drop(start());
+    assert!(claimed(&rows, "demo:K"));
+}
+
+#[test]
 fn a_deliberate_override_starts_beside_the_holder_without_its_claim() {
     let rows = Arc::default();
     let (holder, _) = fresh(host(&rows, "fixture-a"), &["demo:K"]).unwrap();
@@ -180,6 +253,7 @@ fn a_stopped_run_keeps_its_claim_for_its_resume_and_an_ended_one_releases_it() {
             directory.path(),
             &card,
             record,
+            BTreeMap::new(),
         )
         .unwrap()
     };
@@ -194,6 +268,35 @@ fn a_stopped_run_keeps_its_claim_for_its_resume_and_an_ended_one_releases_it() {
 }
 
 #[test]
+fn a_run_uses_its_cards_claims_and_records_an_override_that_was_needed() {
+    let rows = Arc::default();
+    let (holder, _) = fresh(host(&rows, "fixture-a"), &["demo:K"]).unwrap();
+    holder.keep();
+    let directory = tempfile::tempdir().unwrap();
+    let start = |extra: Value| {
+        let mut card = json!({"lane_admitted":true,"item_keys":["demo:K"],
+            "lane_override_reason":"deliberate second lane"});
+        card.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let mut record = json!({});
+        let claims = for_run(
+            Some(host(&rows, "fixture-b")),
+            directory.path(),
+            &card,
+            &mut record,
+            BTreeMap::new(),
+        )
+        .unwrap();
+        assert!(claims.epochs().is_empty());
+        record
+    };
+    let presented = start(json!({"claim_epochs":{"demo:K":1}}));
+    assert!(presented["lane_override"].is_null(), "nothing was lifted");
+    assert_eq!(start(json!({}))["lane_override"], "deliberate second lane");
+}
+
+#[test]
 fn a_run_no_guard_admitted_claims_nothing() {
     let rows = Arc::default();
     let directory = tempfile::tempdir().unwrap();
@@ -203,6 +306,7 @@ fn a_run_no_guard_admitted_claims_nothing() {
         directory.path(),
         &card,
         &mut json!({}),
+        BTreeMap::new(),
     )
     .unwrap();
     assert!(claims.epochs().is_empty() && !claimed(&rows, "demo:K"));

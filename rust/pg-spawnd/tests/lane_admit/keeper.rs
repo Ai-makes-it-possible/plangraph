@@ -69,6 +69,8 @@ fn a_claimed_key_is_refused_naming_its_holder_unless_the_launch_presents_that_cl
             "{error}"
         );
     }
+    let lapsed = answer.replace("2030-01-01", "2020-01-01");
+    keeper_admit(&lapsed, json!({"claim_epochs":{"demo:FREE":3}})).unwrap_err();
     let adopted = keeper_admit(answer, json!({"claim_epochs":{"demo:FREE":3}})).unwrap();
     assert_eq!(adopted["claim_epochs"]["demo:FREE"], 3);
     assert_eq!(adopted["lane_override"], Value::Null);

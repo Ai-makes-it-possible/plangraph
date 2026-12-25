@@ -156,9 +156,15 @@ unclaimed; any other refusal or an unreadable answer refuses, override or not.
 
 - A launcher that claimed an item itself passes `claim_epochs` (key to epoch) on the
   card, or releases the claim first. Its claim is used and never released here.
+- A key added to a run by a scope addition starts on the launch parent's claim while
+  the parent holds it; that claim is never released here.
+- A claim is used again only while its lease runs. A resume gives its own lapsed claim
+  back and claims anew; a lapsed claim of a launcher or parent refuses like any other.
 - A failed launch or a run that ends releases the claims the guard took. A stopped
   native writer keeps them for its resume (`lane-claim.json` beside the run record).
-  A crashed launch, and a fleet writer that started, leave them to the lease.
+  A crashed launch leaves them to the lease, and so does a fleet launch whose command
+  succeeded, unless its background job's stop was acknowledged.
+- A refused `writer-resume` leaves the run's `cwd` as it was.
 - `plangraph claim-heartbeat` renews claims that have a live run
   ([claim heartbeat](keeper-operations.md#claim-heartbeat)).
 - The spawner's Keeper login needs the role that may claim.

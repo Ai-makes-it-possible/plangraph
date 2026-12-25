@@ -4,11 +4,14 @@
 //! on the Keeper, so it also serializes two starts on one host. A start that fails releases
 //! its claims; a crashed one leaves them to their lease. `plangraph claim-heartbeat` renews
 //! the claims that have a live run behind them.
+//!
+//! A claim is used again only while its lease runs: a lapsed one may be freed at any time.
 
 use crate::{
     lane_guard::{canonical_keys, normalize, valid_key, Refusal},
     record_file::read_json,
 };
+use chrono::{DateTime, Utc};
 use pg_worker_core::run::record_io::atomic_write_private;
 use serde_json::{json, Value};
 use std::{
@@ -38,6 +41,18 @@ pub struct Held {
     pub presented: BTreeMap<String, u64>,
     /// Claims an earlier attempt of this run took: used and released at its end.
     pub own: BTreeMap<String, u64>,
+    /// Keys a scope addition admitted on the claim of the launch parent, by that principal:
+    /// used while it holds them, never released here.
+    pub parent: BTreeMap<String, String>,
+}
+
+/// Whether `show` is a claim whose lease still runs. A lease that cannot be read has lapsed.
+pub(crate) fn leased(show: &Value) -> bool {
+    show["state"] == "claimed"
+        && show["lease_until"]
+            .as_str()
+            .and_then(|text| DateTime::parse_from_rfc3339(text).ok())
+            .is_some_and(|until| until > Utc::now())
 }
 
 /// The claims one start releases when it is dropped.
@@ -46,6 +61,8 @@ pub struct Claims {
     call: Option<Call>,
     held: BTreeMap<String, u64>,
     file: Option<PathBuf>,
+    /// A writer may be running: a drop leaves the claims to their lease.
+    started: bool,
 }
 
 impl std::fmt::Debug for Claims {
@@ -64,7 +81,17 @@ impl Claims {
 
     /// The writer keeps running or keeps its keys: leave the claims to their lease.
     pub fn keep(mut self) {
-        self.held.clear();
+        self.started = true;
+    }
+
+    /// From here a writer may be running, so a drop no longer releases.
+    pub fn started(&mut self) {
+        self.started = true;
+    }
+
+    /// The writer is known to have stopped: release the claims.
+    pub fn release(mut self) {
+        self.started = false;
     }
 
     /// End a supervised run: a stopped writer keeps its keys, any other end releases them.
@@ -80,7 +107,7 @@ impl Drop for Claims {
         let Some(call) = self.call.clone() else {
             return;
         };
-        if self.held.is_empty() {
+        if self.started || self.held.is_empty() {
             return;
         }
         self.held.retain(|key, epoch| {
@@ -163,9 +190,22 @@ pub fn take(
         if let Some(epoch) = own.or_else(|| held.presented.get(key)) {
             let show = call(Verb::Show(key)).map_err(unknown)?;
             if show["state"] == "claimed" && show["epoch"].as_u64() == Some(*epoch) {
-                if own.is_some() {
-                    claims.held.insert(key.clone(), *epoch);
+                if leased(&show) {
+                    if own.is_some() {
+                        claims.held.insert(key.clone(), *epoch);
+                    }
+                    continue;
                 }
+                // This run's own lapsed claim is given back, so that the claim below starts a
+                // fresh lease. If that fails, the claim below is refused.
+                if own.is_some() {
+                    let _ = call(Verb::Release(key, *epoch));
+                }
+            }
+        }
+        if let Some(parent) = held.parent.get(key) {
+            let show = call(Verb::Show(key)).map_err(unknown)?;
+            if leased(&show) && show["claimed_by"] == parent.as_str() {
                 continue;
             }
         }
@@ -207,12 +247,13 @@ pub fn take(
 
 /// The claim of one supervised writer run, taken before its writer starts. Only a card the
 /// lane guard admitted claims; without a Keeper login (PG_URL unset) nothing does. An override
-/// that the claim needed is written into the record.
+/// that the claim needed is written into the record. `parent` is `Held::parent`.
 pub fn for_run(
     call: Option<Call>,
     directory: &Path,
     card: &Value,
     record: &mut Value,
+    parent: BTreeMap<String, String>,
 ) -> Result<Claims, String> {
     let Some(call) = call.filter(|_| card["lane_admitted"] == true) else {
         return Ok(Claims::default());
@@ -233,6 +274,7 @@ pub fn for_run(
             .ok()
             .and_then(|value| presented(&value).ok())
             .unwrap_or_default(),
+        parent,
     };
     let reason = card["lane_override_reason"]
         .as_str()

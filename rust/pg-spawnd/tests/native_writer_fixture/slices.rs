@@ -193,22 +193,23 @@ impl KeeperStub {
 
     pub(super) fn verify(mut self) {
         let requests = self.stop().unwrap().unwrap();
-        let (starts, rest) = requests.split_at(5);
         assert_eq!(
-            starts,
+            requests,
             [
                 "lane admission",
                 "claim",
                 "release",
                 "lane admission",
-                "claim"
+                "claim",
+                FIRST,
+                SECOND,
+                "create_items",
+                "release",
+                FIRST,
+                SECOND,
             ],
-            "each writer starts after its claim, and an ended run gives its claim back"
+            "each writer starts after its claim; a run gives its claim back only when it has ended"
         );
-        let (released, handoff): (Vec<&String>, Vec<&String>) =
-            rest.iter().partition(|request| *request == "release");
-        assert_eq!(released.len(), 1, "the second run gives its claim back too");
-        verify_requests(&handoff);
     }
 
     fn stop(&mut self) -> Option<thread::Result<Vec<String>>> {
