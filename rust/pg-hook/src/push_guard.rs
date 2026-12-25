@@ -22,7 +22,8 @@ const LAUNCHERS: &[&str] = &[
     "chrt",
 ];
 
-const REFUSAL: &str = "bash-guard: DENIED (rule 3.55) - this push skips the pre-push hook and may update a land/, batch/, lane/ or train/ branch. Run the push with its hook, or ask routing for a rule 3.55 grant.";
+const REFUSAL: &str = "bash-guard: DENIED (rule 3.55) - this push skips the pre-push hook, or its repository cannot be read, and may update a land/, batch/, lane/, train/ or codex/batch- branch. Run the push with its hook, or ask routing for a rule 3.55 grant.";
+const DRY_RUN: &str = "bash-guard: DENIED (rule 3.55) - dry-run screening: this dry run may name a land/, batch/, lane/, train/ or codex/batch- branch. Ask routing for a rule 3.55 grant.";
 
 /// The refusal for one Bash hook payload, `None` to let it through.
 pub fn refusal(payload: &[u8]) -> Option<String> {
@@ -37,6 +38,8 @@ pub fn refusal(payload: &[u8]) -> Option<String> {
             || lower.contains("hookspath")
             || command.contains("GIT_CONFIG"),
         overridden: false,
+        moved: false,
+        around: Git::default(),
     };
     let cwd = value["cwd"].as_str().map(Path::new);
     scan.script(command, cwd, 0, ShellTiming::Bash)
@@ -48,16 +51,22 @@ struct Scan {
     mentions: bool,
     /// An earlier command changed the hook setting or where Git reads it.
     overridden: bool,
+    /// An earlier command pointed Git at another repository.
+    moved: bool,
+    /// What the command that started the current script established for it.
+    around: Git,
 }
 
 /// How one Git invocation was started.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct Git {
     cwd: Option<PathBuf>,
     /// `-c` settings in order.
     inline: Vec<(String, String)>,
     /// The command line or its environment replaces the hook setting.
     overridden: bool,
+    /// An option or the environment names the repository, so `cwd` does not.
+    moved: bool,
     /// Another program or a substitution supplies operands.
     fed: bool,
 }
@@ -65,6 +74,11 @@ struct Git {
 /// Whether setting this variable changes which configuration Git reads.
 fn replaces_config(name: &str) -> bool {
     name.starts_with("GIT_CONFIG") || matches!(name, "HOME" | "XDG_CONFIG_HOME")
+}
+
+/// Whether setting this variable changes which repository Git works on.
+fn moves_repository(name: &str) -> bool {
+    matches!(name, "GIT_DIR" | "GIT_WORK_TREE" | "GIT_COMMON_DIR")
 }
 
 /// Whether a word is assigned by the shell and therefore unknown here.
@@ -88,35 +102,50 @@ impl Scan {
 
     /// Follow one command to the Git invocation it may make.
     fn command(&mut self, call: &Call<'_>, depth: u8, timing: ShellTiming) -> Option<String> {
-        let assigned = call.prefix.iter().any(|word| {
-            word.split_once('=')
-                .is_some_and(|(name, _)| replaces_config(name))
-        });
+        let prefixed = |test: fn(&str) -> bool| {
+            call.prefix
+                .iter()
+                .any(|word| word.split_once('=').is_some_and(|(name, _)| test(name)))
+        };
+        let (assigned, moved) = (prefixed(replaces_config), prefixed(moves_repository));
         let verb = base(call.verb).trim_end_matches(".exe");
         let git = Git {
             cwd: call.cwd.map(Path::to_owned),
             inline: Vec::new(),
-            overridden: assigned,
-            fed: call.split || call.prefix.iter().any(|word| base(word) == "xargs"),
+            overridden: assigned || self.around.overridden,
+            moved: moved || self.moved || self.around.moved,
+            fed: call.split
+                || self.around.fed
+                || call.prefix.iter().any(|word| base(word) == "xargs"),
         };
         match verb {
-            "" => self.overridden |= assigned,
+            "" => {
+                self.overridden |= assigned;
+                self.moved |= moved;
+            }
             "export" | "declare" | "typeset" | "unset" => {
-                self.overridden |= call
-                    .args
-                    .iter()
-                    .any(|arg| replaces_config(arg.split('=').next().unwrap_or(arg)));
+                let named = |test: fn(&str) -> bool| {
+                    call.args
+                        .iter()
+                        .any(|arg| test(arg.split('=').next().unwrap_or(arg)))
+                };
+                self.overridden |= named(replaces_config);
+                self.moved |= named(moves_repository);
             }
             "git" => return self.git(call.args, git, depth),
-            "eval" => return self.nested(&[&call.args.join(" ")], call.cwd, depth, &[timing]),
+            "eval" => {
+                let words = call.args.strip_prefix(&["--".into()]).unwrap_or(call.args);
+                return self.within(&git, &[words.join(" ")], call.cwd, depth, &[timing]);
+            }
             "bash" | "sh" | "zsh" | "dash" | "ksh" => {
                 let scripts = shell_scripts(call.args);
-                return self.nested(&scripts, call.cwd, depth, shell_time_modes(verb));
+                return self.within(&git, &scripts, call.cwd, depth, shell_time_modes(verb));
             }
             _ if LAUNCHERS.contains(&verb) => {
+                let fed = git.fed || verb == "parallel";
+                let git = Git { fed, ..git };
                 if let Some(at) = call.args.iter().position(|arg| base(arg) == "git") {
-                    let fed = git.fed || verb == "parallel";
-                    return self.git(&call.args[at + 1..], Git { fed, ..git }, depth);
+                    return self.git(&call.args[at + 1..], git, depth);
                 }
                 let scripts: Vec<&str> = call
                     .args
@@ -124,7 +153,7 @@ impl Scan {
                     .filter(|arg| arg.contains(' '))
                     .map(String::as_str)
                     .collect();
-                return self.nested(&scripts, call.cwd, depth, &[timing]);
+                return self.within(&git, &scripts, call.cwd, depth, &[timing]);
             }
             _ if expands(call.verb) && call.args.iter().any(|arg| arg == "push") => {
                 return self.git(call.args, git, depth);
@@ -132,6 +161,21 @@ impl Scan {
             _ => {}
         }
         None
+    }
+
+    /// Inspect scripts that run under what their starting command established.
+    fn within(
+        &mut self,
+        git: &Git,
+        scripts: &[impl AsRef<str>],
+        cwd: Option<&Path>,
+        depth: u8,
+        timings: &[ShellTiming],
+    ) -> Option<String> {
+        let before = std::mem::replace(&mut self.around, git.clone());
+        let found = self.nested(scripts, cwd, depth, timings);
+        self.around = before;
+        found
     }
 
     /// Inspect scripts one level down, refusing an override nested too deep to read.
@@ -171,18 +215,22 @@ impl Scan {
                         .push((key.to_ascii_lowercase(), value.to_owned()));
                 }
                 "--config-env" => git.overridden |= names_hook_setting(next),
-                "--git-dir" | "--work-tree" => git.cwd = None,
+                "--git-dir" | "--work-tree" => git.moved = true,
                 "--namespace" => {}
                 other => {
                     taken = 1;
                     if let Some(value) = other.strip_prefix("--config-env=") {
                         git.overridden |= names_hook_setting(value);
                     } else if other.starts_with("--git-dir=") || other.starts_with("--work-tree=") {
-                        git.cwd = None;
+                        git.moved = true;
                     }
                 }
             }
             at += taken;
+        }
+        if git.moved {
+            git.cwd = None;
+            git.overridden = true;
         }
         let (verb, rest) = args.get(at..)?.split_first()?;
         match verb.as_str() {
@@ -197,16 +245,17 @@ impl Scan {
 
     /// Expand a configured or command-line alias.
     fn alias(&mut self, name: &str, rest: &[String], git: Git, depth: u8) -> Option<String> {
-        let value = target::setting(&git, &format!("alias.{name}"))?;
+        let Some(value) = target::setting(&git, &format!("alias.{name}")) else {
+            // An alias of a repository that cannot be read may be any push.
+            let unread = git.cwd.is_none() && !expands(name) && !target::is_command(name);
+            return unread.then(|| REFUSAL.to_owned());
+        };
         let rest = rest.iter().map(String::as_str);
         if let Some(script) = value.strip_prefix('!') {
             let tail = shlex::try_join(rest).ok()?;
             let script = format!("{script} {tail}");
-            let before = self.overridden;
-            self.overridden |= git.overridden;
-            let found = self.nested(&[script], git.cwd.as_deref(), depth, &[ShellTiming::Bash]);
-            self.overridden = before;
-            return found;
+            let cwd = git.cwd.as_deref();
+            return self.within(&git, &[script], cwd, depth, &[ShellTiming::Bash]);
         }
         if depth >= DEPTH {
             return self.mentions.then(|| REFUSAL.to_owned());
@@ -218,23 +267,20 @@ impl Scan {
         self.git(&words, git, depth + 1)
     }
 
-    /// Refuse a push that skips its hook unless every destination is shown to be unprotected.
+    /// Refuse a push that skips its hook, or a dry run, unless every destination is shown to be
+    /// unprotected.
     fn push(&self, args: &[String], git: &Git) -> Option<String> {
         let push = target::Push::read(args);
         let hidden = self.mentions && args.iter().any(|arg| expands(arg));
         let skipped = push.no_verify
-            || push.dry_short
             || git.overridden
             || self.overridden
             || hidden
             || target::hooks_disabled(git);
-        if !skipped || (!hidden && target::unprotected(&push, git)) {
+        if !(skipped || push.dry_run) || (!hidden && target::unprotected(&push, git)) {
             return None;
         }
-        Some(match push.dry_short {
-            true => format!("{REFUSAL} For a dry run, write --dry-run."),
-            false => REFUSAL.to_owned(),
-        })
+        Some(if skipped { REFUSAL } else { DRY_RUN }.to_owned())
     }
 }
 
@@ -249,12 +295,15 @@ fn names_hook_setting(value: &str) -> bool {
 /// Whether a `git config` call changes or removes the hook setting.
 fn writes_hook_setting(args: &[String]) -> bool {
     let has = |names: &[&str]| args.iter().any(|arg| names.contains(&arg.as_str()));
-    if has(&[
-        "--remove-section",
-        "--rename-section",
-        "remove-section",
-        "rename-section",
-    ]) {
+    // Git takes an unambiguous beginning of a long option.
+    let begins = |full: &str| {
+        args.iter()
+            .any(|arg| arg.len() > 4 && full.starts_with(arg.as_str()))
+    };
+    if has(&["remove-section", "rename-section"])
+        || begins("--remove-section")
+        || begins("--rename-section")
+    {
         return args.iter().any(|arg| arg.eq_ignore_ascii_case("core"));
     }
     let Some(at) = args
@@ -263,6 +312,7 @@ fn writes_hook_setting(args: &[String]) -> bool {
     else {
         return false;
     };
-    has(&["--unset", "--unset-all", "unset"])
+    has(&["unset"])
+        || begins("--unset-all")
         || (at + 1 < args.len() && !has(&["--get", "--get-all", "get"]))
 }

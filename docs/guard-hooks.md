@@ -30,11 +30,22 @@ settings. Verify the effective entries on each deployed host.
 ## Pushes that skip their hook (rule 3.55)
 
 The Bash guard refuses a push that skips the pre-push hook and may update a
-`land/`, `batch/`, `lane/` or `train/` branch: `--no-verify` and its
-abbreviations, `-n` (write `--dry-run` for a dry run), and a `core.hooksPath`
-override by option, environment or an earlier `git config` in the same command.
-A destination that cannot be read from the command is refused too. Pushes with
-their hook and bypasses to other branches pass. There is no accept path for a
-routing grant yet: the grant row grammar is not defined in this repository.
-A `core.hooksPath` changed by an earlier tool call to a folder without a
-`pre-push` hook is not detected.
+`land/`, `batch/`, `lane/`, `train/` or `codex/batch-` branch: `--no-verify` and
+its abbreviations, and a `core.hooksPath` override by option, environment or an
+earlier `git config` in the same command. A dry run (`-n`, `--dry-run`) of those
+branches is refused too, with its own message.
+
+A repository named by `--git-dir`, `--work-tree`, `GIT_DIR`, `GIT_WORK_TREE` or
+`GIT_COMMON_DIR` is not read, so a push there counts as skipping the hook. A
+destination that cannot be read is refused: a mirror remote, a placeholder
+filled by `xargs` or `parallel`, or a Git alias of an unread repository. A
+refspec without a destination is also checked against `remote.<name>.push` and,
+under `push.default=upstream`, the branch's upstream; it is refused when the
+directory cannot be read.
+
+Pushes with their hook and bypasses to other branches pass. There is no accept
+path for a routing grant yet: the grant row grammar is not defined in this
+repository. A `core.hooksPath` changed by an earlier tool call to a folder
+without a `pre-push` hook is not detected. Scripts that a shell reads from
+standard input, `find -exec` and `--config-env` values for push settings are not
+read either.

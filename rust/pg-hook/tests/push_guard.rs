@@ -95,6 +95,16 @@ fn a_bypass_to_a_protected_ref_is_refused() {
         "git yolo origin land/x",
         "git -c alias.p='push --no-verify' p origin batch/x",
         "git -c alias.q='!git push --no-verify origin land/x' q",
+        "git push --no-verify origin codex/batch-x",
+        "git push --dry-run origin land/x",
+        "git push --dr origin batch/x",
+        "eval -- git push --no-verify origin land/x",
+        "GIT_CONFIG_COUNT=1 bash -c 'git push origin land/x'",
+        "env HOME=/tmp eval git push origin land/x",
+        "git --git-dir=/tmp/other push origin land/x",
+        "GIT_DIR=/tmp/other git push origin land/x",
+        "git config --unset-al core.hooksPath; git push origin land/x",
+        "git config --remove-sec core; git push origin land/x",
     ] {
         assert_refused(repo.path(), command);
     }
@@ -112,6 +122,18 @@ fn a_bypass_whose_destination_cannot_be_read_is_refused() {
         "printf land/x | xargs git push --no-verify origin",
         "FLAG=--no-verify; git push $FLAG origin land/x",
         "cd /nonexistent-directory; git push --no-verify",
+        "git push --no-verify --al origin",
+        "git push --no-verify --mir origin",
+        "git push --no-verify --br origin",
+        "GIT_DIR=/tmp/other/.git git push --no-verify",
+        "export GIT_DIR=/tmp/other/.git; git push --no-verify",
+        "GIT_WORK_TREE=/tmp git push --no-verify",
+        "env GIT_COMMON_DIR=/tmp/other git push --no-verify",
+        "GIT_DIR=/tmp/other bash -c 'git push --no-verify'",
+        "parallel 'git push --no-verify origin {}' ::: land/x",
+        "printf land/x | xargs -I{} sh -c 'git push --no-verify origin {}'",
+        "git --git-dir=/tmp/other yolo origin topic",
+        "cd \"$REPO\" && git yolo origin topic",
     ] {
         assert_refused(repo.path(), command);
     }
@@ -125,6 +147,11 @@ fn a_bypass_without_a_refspec_follows_the_current_branch() {
         "git push --no-verify",
         "git push --no-verify origin",
         "git push --no-verify origin HEAD",
+        "git push --no-verify --pus foo origin",
+        "git push --no-verify --rece foo origin",
+        "git push --no-verify --exe foo origin",
+        "git push --no-verify --recu check origin",
+        "git push --no-verify --rep=origin",
     ] {
         assert_refused(protected.path(), command);
         assert_allowed(topic.path(), command);
@@ -149,8 +176,12 @@ fn ordinary_pushes_and_topic_refs_are_unchanged() {
         "git push \"$REMOTE\" lane/x",
         "git push --no-verify origin feature/x",
         "git push --no-verify origin HEAD:topic",
-        "git push --no-verify origin codex/batch-x",
-        "git push --no-verify --tags origin",
+        "git push origin codex/batch-x",
+        "git push --dry-run origin feature/x",
+        "GIT_CONFIG_GLOBAL=/dev/null git push --no-verify origin feature/x",
+        "git --git-dir=/tmp/other log land/x",
+        "git -C \"$REPO\" status",
+        "git push --no-verify --ta origin",
         "git push --no-verify origin tag land/x",
         "git push -o ci.skip origin land/x",
         "echo git push --no-verify origin land/x",
@@ -160,4 +191,37 @@ fn ordinary_pushes_and_topic_refs_are_unchanged() {
     ] {
         assert_allowed(repo.path(), command);
     }
+}
+
+#[test]
+fn a_bypass_follows_the_configured_destinations() {
+    for spelling in ["yes", "on", "1", "True"] {
+        let repo = repository("topic");
+        git(repo.path(), &["config", "remote.origin.mirror", spelling]);
+        assert_refused(repo.path(), "git push --no-verify");
+    }
+    let repo = repository("topic");
+    assert_refused(
+        repo.path(),
+        "git -c remote.origin.mirror=yes push --no-verify",
+    );
+    git(repo.path(), &["config", "push.default", "upstream"]);
+    git(
+        repo.path(),
+        &["config", "branch.topic.merge", "refs/heads/batch/x"],
+    );
+    assert_refused(repo.path(), "git push --no-verify origin topic");
+    assert_refused(repo.path(), "git push --no-verify origin HEAD");
+    assert_allowed(repo.path(), "git push --no-verify origin topic:topic");
+
+    let repo = repository("topic");
+    git(
+        repo.path(),
+        &[
+            "config",
+            "remote.origin.push",
+            "refs/heads/topic:refs/heads/land/x",
+        ],
+    );
+    assert_refused(repo.path(), "git push --no-verify origin topic");
 }
