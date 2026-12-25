@@ -37,10 +37,18 @@ mod tests {
             .trim()
             .parse()
             .unwrap();
-        let live = fs::read_to_string(format!("/proc/{pid}/stat"))
-            .ok()
-            .and_then(|stat| parse_stat(&stat))
-            .is_some_and(|(state, _, _)| !matches!(state, 'X' | 'Z'));
+        let running = || {
+            fs::read_to_string(format!("/proc/{pid}/stat"))
+                .ok()
+                .and_then(|stat| parse_stat(&stat))
+                .is_some_and(|(state, _, _)| !matches!(state, 'X' | 'Z'))
+        };
+        // A dying process leaves the member list of its scope before /proc shows it as a zombie.
+        let gone_by = Instant::now() + Duration::from_secs(2);
+        while running() && Instant::now() < gone_by {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let live = running();
         if live {
             // SAFETY: this PID belongs to the sleep spawned by this fixture.
             unsafe { libc::kill(pid as i32, libc::SIGKILL) };

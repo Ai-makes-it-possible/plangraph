@@ -4,7 +4,7 @@
 
 ## 6. Cross-Family Review Protocol
 
-To prevent self-review bias and single-model blindspots, Plangraph enforces strict cross-family isolation over shared OmniRoute combos:
+Follow [AGENTS.md](../AGENTS.md#branches-and-landing) for current model order. This legacy walkthrough illustrates cross-family isolation over shared OmniRoute combos.
 
 $$\text{writer.family} \neq \text{reviewer}_1\text{.family} \neq \text{reviewer}_2\text{.family}$$
 

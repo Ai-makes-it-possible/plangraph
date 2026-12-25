@@ -1,5 +1,7 @@
 # plangraph: instructions for every agent
 
+The intent is to have a full self-orchestrating system that is fast and efficient and can run on multiple hosts at the same time, doing automated load balancing, spawning, feeding, with an oversight agent and a web page that is the single point of contact with the full system. The main goal is to have one single intense planning session, which then is converted into a plan graph, and the agents then follow this graph, fix issues themselves, and continue until all items are done.
+
 Every agent that works in this repository follows this file (CLAUDE.md imports it).
 Skills live only in this repository, under `skills/`; the AutoOS repository holds none.
 This file is the index of the skills: every skill directory is named here with the moment
@@ -50,17 +52,22 @@ run in parallel and merge automatically when the queue's required checks are gre
   shared integration branch. Land the existing work on `alpha` through the D-7266 tranche
   pull requests, using the ledger of keys and paths per tranche. Keep PR #1449 open as
   the reference until the last tranche lands.
-- Review each pull request, including the integration of its changes. Require one reviewer
-  family outside the writer families (owner, D-7461). Claude Sonnet 5.6 at high effort writes;
-  GPT (gpt-6.2-sol, high) reviews it. A pull request started by a GPT writer keeps that writer
-  to its end and gets a Sonnet 5.6 high seat (owner, D-7465). Require a delta vote for a
-  strict fix tail.
+- Start new writers only on GPT 6.2 Sol (`gpt-6.2-sol`), at medium effort for clear work and high for hard work.
+  At the quota ceiling, hold new writer starts. Claude only finishes writer rounds it began.
+- Review each pull request, including integration, with a family outside every writer family.
+  Muse Ember reviews first, then Gemini when it has quota. Claude Sonnet 5.6 at high effort reviews
+  when both are unavailable and serves as the second family where required. GPT casts no review votes.
+  Require a delta vote for a strict fix tail. D-7758 supersedes D-7461 and D-7465.
+- D-7757 extends D-7658. Land a planned addition to a guarded list without asking the owner when its plan item predates
+  the work, it serves the intent above, CI is green, and an independent other-family review has no HIGH on the exact head.
+  For each guarded path, the review says what is added and confirms that only the planned addition gets through. A check
+  that admits anything the item does not name is weaker and stops landing.
+  Money, passwords, public access, real personal data and live server changes still go to the owner.
 - Keep at most 3 code pull requests in the merge queue at once (D-7449). Never cancel or partly rerun a merge-group run.
 - Re-review only the diff from the last reviewed head to the new head. A stored pass still
   counts for unchanged reviewed blobs. A merge of `main` alone or a `.docs-map` union
   requires no re-review of unchanged code.
-- Drop a red pull request from the queue and fix it on its own branch before requeueing.
-  Keep fixes off shared branches.
+- Drop a red pull request from the queue and fix it on its own branch before requeueing. Keep fixes off shared branches.
 - A change declares a new capability in its own file `capabilities.d/<ITEM>.toml`
   (`capabilities.d/README.md`). Add nothing to `capabilities.toml`: two pull requests
   that both append to it always conflict.
@@ -68,8 +75,7 @@ run in parallel and merge automatically when the queue's required checks are gre
   both sides. Each line is an independent mapping. GitHub's hosted merge ignores the union
   attribute (PR #1456 reported `CONFLICTING` when a local merge was clean). Resolve the
   conflict on the pull request branch until mappings live in per-change fragments.
-- Follow `skills/attended-implementer/references/operating-model.md`, "Integration and landing",
-  for landing authority and procedure.
+- Follow "Integration and landing" in `skills/attended-implementer/references/operating-model.md` for landing procedure.
 
 ## Every role
 

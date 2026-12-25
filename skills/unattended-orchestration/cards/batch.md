@@ -6,8 +6,7 @@ The orchestrator returns each batch head for its own pull request to main.
 
 R-batch-01: Give one strong writer a package of 5 to 20 related cards with disjoint write sets, in one worktree at the fetched origin default head; it owns code, tests, fixes and the PR end to end.
   Never split related ready items across writers, for any agent type; a batch of one is right only when no related item is ready.
-  When one leg is out of quota the batch goes to the next implement leg; single-task (`piecewise`) runs follow the worker card.
-  While Codex is not served, Claude Sonnet or Opus write batches, in Claude Code or through agy; no batch waits for a quota reset (routing DECISIONS 3.58 (2), D-6366).
+  Follow AGENTS.md for writer admission at the quota ceiling. Single-task (`piecewise`) runs follow the worker card.
   Launch with the agent-neutral writer driver (today plan-order `bin/writer.sh NAME WORKTREE BRIEF`; the spawner route picks the leg).
   (why: one context per change set avoids per-card handoffs and cold restarts; source: routing DECISIONS 3.56 (1) D-6357, plangraph:BATCH-PORT-WRITER-DRIVER, LE-BATCH-DRIVER-SINGLE-AGENT)
 R-batch-02: Every brief names the goal, Plan-Item keys, scope files, checks, commit trailers, round cap and status file ending `<NAME> DONE`.
@@ -22,14 +21,12 @@ R-batch-04: Start an other-family review with repository access on the exact hea
   At the cap, close the PR unmerged and have the strongest available planner define slices <=800 changed lines (excluding Cargo.lock and generated files) with all open findings verbatim.
   Exception: one or two confirmed MED findings with clear fixes permit one narrow fix round. A HIGH, three or more MED, or a second miss closes and replans.
   (why: an in-session fix loop avoids relaunch cost; source: routing DECISIONS 3.35, D-5909, D-5927, D-5964)
-R-batch-05: Reviews run first on Muse Ember, then SubQ Savant; OpenCode DeepSeek (deepseek-v4.1-flash) substitutes only when SubQ is capped or times out, without waiting.
-  The reviewer's family always differs from the writer's (a gemini writer skips argon).
-  The reviewer's family differs from every writer family of the diff, so a Claude-written change never gets a Claude seat.
+R-batch-05: Follow AGENTS.md for review order and exclude every writer family of the diff.
   The writer runs them itself with the agent-neutral review command `plangraph review` (plangraph:REVIEW-CMD) as its REVIEW_CMD;
   it spawns role review with every writer family excluded in a no-remote checkout.
-  Credential, auth, access and secrets reviews require witnessed Sonnet high; every seat's family differs from all writers and its verdict names the exact head.
+  Credential, auth, access and secrets reviews require witnessed review. Every verdict names the exact head.
   Scripts and rules name the role, never one agent (review.sh, writer.sh).
-  (why: reviews must progress cheaply on limits the writers do not use; source: routing DECISIONS 3.58 (1) D-6366, 3.56 (4) D-6357)
+  (why: independent review uses separate quota; source: AGENTS.md, Branches and landing)
 R-batch-06: Use `VERDICT: ACCEPT` or `VERDICT: REQUEST_CHANGES` for writer reviews, naming the full head sha in the review.
   Never translate a reviewer's verdict yourself.
   (why: bind review evidence to the head it covers; source: plangraph:BATCH-PORT-WRITER-DRIVER)
@@ -44,7 +41,7 @@ R-batch-09: Hand off each batch for its own PR to main with accepted keeper-boun
   (why: independent pull requests keep moving when a batch fails; source: AGENTS.md, Branches and landing)
 R-batch-10: Bind keeper close evidence to the PR, full head sha, each part's keeper-bound review run and CI result. Keep the rule 3.17 block where a GO row requires it.
   Its exact format is `PLAN <keeper key> conforms=yes|no deviations=<text|none>`; `conforms=no` requires stated deviations.
-  Gate/workflow edits (GATE_PATHS in tools/ci_commit_gate.py) carry D-7658 in the Gate-Edit trailer only when the vote
+  Follow AGENTS.md for planned additions to guarded lists. Gate/workflow edits (GATE_PATHS in tools/ci_commit_gate.py) carry D-7658 in the Gate-Edit trailer only when the vote
   on the exact head lists every edited GATE_PATHS path and every removed test and says "no check became weaker";
   else a second vote of a third family on the same exact head, with the same full list, decides, never a session.
   The owner's decision D-7658 is the grant itself; the vote is its evidence. The same holds for a merge that resolves a conflict in a gate path.

@@ -23,10 +23,8 @@ checkpoint, `plangraph:PHASE-BATCH-SIZE-EXPERIMENT` (ledger and current defaults
   HIGH survives a fix round, the same host or tooling failure twice in a shift,
   a replan, or an operator audit): cuts packages, briefs writers, folds, runs
   CI waits and reviews, sends one GO request, merges with its own keeper token.
-- **Package writer**: the first implement leg the spawner route serves, Claude Sonnet 5.6 at
-  high effort first (D-7465). While it is not served, GPT writes packages; a package never
-  waits for a quota reset.
-- **Reviewer**: every writer starts the review of its own head by another model
+- **Package writer**: use the spawner and follow AGENTS.md for model, effort and quota.
+- **Reviewer**: follow AGENTS.md for model order. Every writer starts review of its own head by another model
   family and fixes the findings in its session (`skills/batch-writer/SKILL.md`,
   `skills/review/SKILL.md`); the orchestrator adds one read of the merge delta at the
   batch head ([batch card](../unattended-orchestration/cards/batch.md)).
@@ -94,12 +92,12 @@ that skill, the skill wins.
   uses disposable Git metadata and does not run the target repository's hooks;
   repository-specific gates still run in the writer session.
 - Start: `herdr workspace create --cwd <worktree> --label <name>`, then
-  `herdr agent start <name> --kind codex --pane <pane> -- -m gpt-6.2-sol -c model_reasoning_effort="medium" -c approval_policy="on-request" --sandbox workspace-write`,
+  `herdr agent start <name> --kind codex --pane <pane> -- -m <writer-model> -c model_reasoning_effort="<effort>" -c approval_policy="on-request" --sandbox workspace-write`,
   then `herdr agent prompt <name> "<read PACKAGE-x.md and carry it out>"`.
   Use `--sandbox danger-full-access -c approval_policy="never"` only after
   explicit operator approval naming the host and task; record the reason and
   approval in the writer brief. A sandbox failure alone does not grant approval.
-- Review: `codex exec ... --json -o <file> - < prompt`, read-only by instruction.
+- Review with `plangraph review` using the order and family exclusions in AGENTS.md.
 - One ledger row per package and per review (tokens, minutes, done, skipped,
   findings). Fleet spawner writers stay paused while the burn limiters are unmerged.
 
