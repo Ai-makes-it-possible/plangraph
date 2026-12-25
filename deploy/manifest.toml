@@ -37,6 +37,14 @@ env_files = ["plangraph.env"]
 first_run = "the timer journals one cargo.cache line and the worker's oversight inbox records cache failures"
 
 [[unit]]
+name = "pg-spawnd-serve"
+files = ["pg-spawnd-serve.service"]
+enable = "pg-spawnd-serve.service"
+hosts = ["all"]
+env_files = ["plangraph.env", "hand-writer-reaper.env"]
+first_run = "`pg-spawnd ready` exits 0 and reports the installed version; host-sync logs `RELEASE UNIT pg-spawnd-serve.service` with it"
+
+[[unit]]
 name = "plangraph-host-sync"
 files = ["plangraph-host-sync.service", "plangraph-host-sync.timer"]
 hosts = ["all"]

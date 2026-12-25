@@ -73,11 +73,12 @@ Request to the owner of the login proxy, for the vhost of the page (`plan.exampl
 Until the login proxy passes `history`, `later`, `more` and `profile`, it answers them 404. The page then says that the
 function is not switched on yet and keeps the text of the reader; answers are saved as before.
 
-Live checks after the step. The writes are `POST /next/api/answer`, `POST /next/api/order`,
-`POST /next/api/undo`, `POST /next/api/later`, `POST /next/api/more` and `POST /next/api/profile`. Each of them must be refused:
+Live checks after the step. The routes are `GET /next/api/state`, `GET /next/api/history`,
+`POST /next/api/answer`, `POST /next/api/order`, `POST /next/api/undo`, `POST /next/api/later`,
+`POST /next/api/more` and `POST /next/api/profile`. Each of the writes, the `POST` ones, must be refused:
 1. without a login;
-2. with another login than `owner_login` (`profile` is also open to a login of `[readers]`, with its own name in
-   the header `Plangraph-Login`);
+2. with another login than `owner_login`. A reader can save its own `profile` and the configured test login
+   can `answer` its test item. Each names its login in `Plangraph-Login`;
 3. with a header `Remote-User` sent by the browser, without a login;
 4. by the keeper's address;
 5. by the clear-text port of the static page;

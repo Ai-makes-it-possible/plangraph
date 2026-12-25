@@ -34,16 +34,21 @@ export function AnswerForm({ question, owner, answers }: { question: Question; o
   const otherwise = question.later || unreadable || answer?.itemChanged === false ? null : unanswered(question, answer ? null : owner.readAt)
   // Only what is asked offers options; words are taken for all that is the owner's.
   const offered = waitsForOwner(item) && hasOptions(item) ? item.choices!.options : []
+  const lift = owner.state?.lists?.get(key)
   const { multiple } = question
   const saved = answer?.itemChanged === false ? answer : EMPTY
-  // A choice counts only while the option reads as it did when it was chosen.
-  const reads = (o: (typeof offered)[number]) => draft?.options.some((d) => d.id === o.id && d.label === o.label && d.consequence === o.consequence)
-  // A saved choice is marked only where the option reads as the words stored with it.
-  const picked = (o: (typeof offered)[number]) => saved.options.includes(o.id) && [o.label, undefined].includes(saved.labels[saved.options.indexOf(o.id)])
+  // A choice counts only while the option reads as it did when it was chosen; the one that lifts,
+  // only over the list it was chosen over.
+  const reads = (o: (typeof offered)[number]) =>
+    (o.id !== lift?.option || draft?.lift === lift.sha256) && draft?.options.some((d) => d.id === o.id && d.label === o.label && d.consequence === o.consequence)
+  // A saved choice is marked only where the option reads as the words stored with it. The one that
+  // lifts is never carried over: it is chosen anew, over the list on the page.
+  const picked = (o: (typeof offered)[number]) =>
+    o.id !== lift?.option && saved.options.includes(o.id) && [o.label, undefined].includes(saved.labels[saved.options.indexOf(o.id)])
   const chosen = offered.filter((o) => (draft ? reads(o) : picked(o)))
   const filled = { options: chosen.map((o) => o.id), text: draft?.text ?? saved.text }
-  const page = { options: filled.options, shown: item.shown, description: item.description }
-  const change = (ids: string[], text: string) => answers.change(key, offered.filter((o) => ids.includes(o.id)), text, item.description)
+  const page = { options: filled.options, shown: item.shown, description: item.description, lift: lift?.sha256 }
+  const change = (ids: string[], text: string) => answers.change(key, offered.filter((o) => ids.includes(o.id)), text, item.description, lift?.sha256)
   const blank = !filled.options.length && !filled.text.trim()
   // Typing needs a viewer who is known and may write.
   const locked = !owner.mayType || busy || !!newer

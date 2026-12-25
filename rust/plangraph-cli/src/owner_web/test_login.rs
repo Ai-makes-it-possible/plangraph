@@ -1,8 +1,6 @@
 //! The test login: it saves answers for one item, to prove the way of a save in production, and
 //! never speaks for the owner. Its rows stand in a channel of their own that no receiver reads.
-use super::requests::{
-    admitted, check_digest, now, parse, shown_to_nobody, AnswerRequest, Session, Write,
-};
+use super::requests::{check_digest, now, parse, shown_to_nobody, AnswerRequest, Session, Write};
 use super::store::{
     body_bytes, follow, in_effect, note_unreadable, refuse, stored_digest, words, Body, Reply, Row,
     BODY_MAX, ORDER_TO,
@@ -105,6 +103,7 @@ impl Session<'_> {
         let same = |row: &Row<TestBody>| {
             Ok(row.key == key
                 && row.body.login == self.login
+                && request.lift_shown.is_none()
                 && row.body.options == request.options
                 && row.body.words == request.text
                 && row.body.replaces == request.replaces)
@@ -116,9 +115,10 @@ impl Session<'_> {
             key,
             to: ORDER_TO,
             replaces: request.replaces,
+            lift: None,
         };
         let saved = self.write(&id, write, same, |_| {
-            admitted(&item, &request)?;
+            self.admitted(&item, &request)?;
             let mut body = TestBody {
                 v: 1,
                 kind: TestBody::KIND.into(),

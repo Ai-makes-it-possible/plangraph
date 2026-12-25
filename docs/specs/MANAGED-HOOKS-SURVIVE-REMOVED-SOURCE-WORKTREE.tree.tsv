@@ -1,0 +1,14 @@
+path	disposition	required	row IDs	label
+rust/pg-hook/src/managed_git_hooks.rs	write	yes	E1	S1: install, managed_pre_commit (changed)
+rust/pg-hook/src/commit_msg.rs	write	yes	E1	S1: install config writes (changed)
+rust/pg-hook/tests/git_install.rs	write	yes	X1 X2 X3	S1: real Git tests (changed)
+rust/worker-core/src/worktree.rs	write	yes	E2	S1: create (changed)
+rust/worker-core/src/writer_hooks_tests.rs	write	yes	X4	S1: creation test (changed)
+rust/pg-spawnd/src/step_runner_shell.rs	write	yes	E2	S1: worktree (changed)
+rust/pg-spawnd/src/step_runner_shell_tests.rs	write	yes	X5	S1: step worktree test (new)
+docs-map.d/b79253d2920514e9d86c03178b20843cb224078f4d90de7b1e4e464c0df69ea7.map	write	yes	X5	docs map of step_runner_shell_tests.rs (new)
+docs/operations/spawner-writer-launch.md	write	yes	E1 E2	S1: hook place (changed)
+docs/rust-hooks.md	write	yes	E1	S1: config writes (changed)
+changelog.d/MANAGED-HOOKS-SURVIVE-REMOVED-SOURCE-WORKTREE.md	write	yes	E1	S1: fragment (new)
+rust/worker-core/src/writer_hooks.rs	read	yes	E2	S1: arm
+rust/worker-core/src/writer_publish.rs	read	yes	E1	S1: verify

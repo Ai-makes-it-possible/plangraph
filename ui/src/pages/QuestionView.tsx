@@ -19,6 +19,7 @@ import { age, Checked, Deadline } from "./questionWords"
 import { PastAnswer } from "./PastAnswer"
 import { References } from "./References"
 import { GuideSummary, GuideText, NO_GUIDE } from "./TaskGuide"
+import { LiftList } from "./LiftList"
 
 const IMPORTANT = 3
 const LINK = "rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
@@ -50,10 +51,11 @@ export function QuestionView({ question, index, plan, groups, owner, answers, no
   const holds = isClosed(item) ? null : item.choices?.blocks
   const text = guide ? <GuideText guide={guide} /> : <Text parts={textParts(parts.body)} />
   const answer = owner.state?.answers.get(item.key)
+  const lift = owner.state?.lists?.get(item.key)
   // It is read before a choice; folded once it needs no answer, and where a change of it is to be shown.
   // What is over is read as it was asked: its text, its options and what was answered.
   const over = isClosed(item)
-  const { items: recorded } = useRecorded(!!owner.state?.canWrite && (over || !item.waitsOnOperator))
+  const { items: recorded } = useRecorded(owner, over || !item.waitsOnOperator)
   const past = over || !item.waitsOnOperator ? historyOf([item], owner.state?.answers, owner.state?.unreadable ?? new Map(), recorded).find((each) => each.key === item.key) : undefined
   const upfront = !!parts.body && (over || waitsForOwner(item)) && answer?.itemChanged !== false && !changed?.differed
   // Nothing is saved against a text that was not open since it changed: until a save, it cannot be folded.
@@ -137,6 +139,8 @@ export function QuestionView({ question, index, plan, groups, owner, answers, no
           )}
         </section>
       )}
+
+      {lift && <LiftList list={lift} options={item.choices?.options ?? []} />}
 
       <AnswerForm question={question} owner={owner} answers={answers} />
 

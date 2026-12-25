@@ -14,6 +14,8 @@ export interface Draft {
   /** The chosen ones as they read when they were chosen. */
   options: Option[]
   text: string
+  /** The hash of the lift list on the page when the options were chosen. */
+  lift?: string
   /** The number of the answer it was made over. */
   base: number
   /** Once "Save" was pressed: the whole request, repeated unchanged until it is confirmed. */
@@ -49,6 +51,8 @@ export interface Sent {
   /** The parts of the question. */
   shown: string[]
   description: string
+  /** The hash of the lift list on the page. */
+  lift?: string
 }
 
 function readDraft(slot: string): Draft | null {
@@ -63,8 +67,11 @@ function readDraft(slot: string): Draft | null {
   if (!isRaw(value)) return null
   const sent = raw(value.request)
   const [id, shown, replaces] = [str(sent.request_id), str(sent.shown), num(sent.replaces)]
+  const lift = str(sent.lift_shown)
   const request =
-    id && shown && replaces !== null ? { request_id: id, key, options: strings(sent.options), text: String(sent.text ?? ""), replaces, shown } : null
+    id && shown && replaces !== null
+      ? { request_id: id, key, options: strings(sent.options), text: String(sent.text ?? ""), replaces, shown, ...(lift && { lift_shown: lift }) }
+      : null
   const options = list(value.options).flatMap((entry): Option[] => {
     const { id, label, consequence } = raw(entry)
     return typeof id === "string" ? [{ id, label: String(label ?? ""), consequence: String(consequence ?? "") }] : []
@@ -72,6 +79,7 @@ function readDraft(slot: string): Draft | null {
   return {
     options,
     text: String(value.text ?? ""),
+    lift: str(value.lift) ?? undefined,
     base: num(value.base) ?? 0,
     request,
     unsure: value.unsure === true,
@@ -160,7 +168,15 @@ export function useAnswers(owner: Owner, learn: (key: string, question: Raw) => 
     mark(now, { kind: "saving" }, true)
     const request =
       draft.request ??
-      { request_id: crypto.randomUUID(), key, options: page!.options, text: draft.text, replaces: draft.base, shown: await digest(page!.shown) }
+      {
+        request_id: crypto.randomUUID(),
+        key,
+        options: page!.options,
+        text: draft.text,
+        replaces: draft.base,
+        shown: await digest(page!.shown),
+        ...(page!.lift && { lift_shown: page!.lift }),
+      }
     if (!service.current()) return mark(now, null)
     const sent: Draft = { ...draft, request, unsure: true, description: draft.request ? draft.description : page!.description }
     put(own, sent)
@@ -192,6 +208,7 @@ export function useAnswers(owner: Owner, learn: (key: string, question: Raw) => 
       put(own, { ...draft, base: held?.seq ?? draft.base, request: null, unsure: false })
       mark(now, { kind: "refused", reason: outcome.reason })
     } else if (outcome.kind === "changed") {
+      if (!service.current()) return mark(now, null)
       learn(key, outcome.question)
       service.note((state) => noteChanged(state, key))
       // The reply shows that this login may write; a read that fails now says nothing against it.
@@ -231,12 +248,12 @@ export function useAnswers(owner: Owner, learn: (key: string, question: Raw) => 
     status: (key: string) => kept.statuses.get(live(key)),
     busy: (key: string) => kept.busy.has(live(key)),
     /** A changed answer is a new request. */
-    change: (key: string, options: Option[], text: string, description: string) => {
+    change: (key: string, options: Option[], text: string, description: string, lift?: string) => {
       const own = slot(key)
       if (own === null) return
       const old = draftOf(key)
       const base = old?.base ?? owner.state?.answers.get(key)?.seq ?? owner.state?.unreadable.get(key) ?? 0
-      put(own, { options, text, base, request: null, unsure: false, description: "", begun: old?.begun ?? description, changed: old?.changed ?? null })
+      put(own, { options, text, lift, base, request: null, unsure: false, description: "", begun: old?.begun ?? description, changed: old?.changed ?? null })
       mark(live(key), null)
     },
     save: send,

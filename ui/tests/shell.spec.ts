@@ -22,6 +22,7 @@ test("UI-FLOW-TESTS: frame with page names, search, path, build stamp and data a
   await page.goBack()
   await expect(page.getByTestId("path")).toHaveText("Projects")
 
+  await expect(page.getByTestId("project-row").first()).toBeVisible()
   await noSidewaysOverflow(page)
   await touchTargets(page)
 })

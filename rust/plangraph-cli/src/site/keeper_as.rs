@@ -10,7 +10,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 mod router_write;
-pub(super) use router_write::evidence;
+pub(super) use router_write::{evidence, lift};
 
 pub const TIMEOUT_EXIT: i32 = 124;
 

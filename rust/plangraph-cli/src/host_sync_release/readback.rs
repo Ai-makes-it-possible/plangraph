@@ -167,6 +167,8 @@ pub(in crate::host_sync) fn check(args: &[OsString]) -> i32 {
         .ok_or_else(|| io::Error::other("HOME and a full checkout commit ID are required"))
         .and_then(|(home, head)| {
             let repo = Path::new(repo);
+            let keeper =
+                super::keeper_backup(&home, keeper.then_some(true)).map_err(io::Error::other)?;
             let receipt = if head == "--current" {
                 current_readback(repo, &home, keeper, scope)
             } else {

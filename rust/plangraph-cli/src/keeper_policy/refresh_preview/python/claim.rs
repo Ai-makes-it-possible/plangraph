@@ -4,7 +4,7 @@ mod direct;
 mod index;
 mod spec_gate;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 use super::{
     batch::{invoke, method},

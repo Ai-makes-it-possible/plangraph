@@ -4,7 +4,7 @@
  * any request: nothing that was held or is under way for it goes on.
  */
 import { list, str } from "./check"
-import { merge, saveAnswer, saveLater, saveMore, saveOrder, saveProfile, undoOrder, type AnswerRequest, type LaterRequest, type MoreRequest, type OrderRequest, type OwnerState, type ProfileRequest, type Sending, type UndoRequest } from "./owner"
+import { loadHistory, merge, saveAnswer, saveLater, saveMore, saveOrder, saveProfile, undoOrder, type AnswerRequest, type LaterRequest, type MoreRequest, type OrderRequest, type OwnerState, type ProfileRequest, type Sending, type UndoRequest } from "./owner"
 
 export interface Viewer {
   /** Rises with each change. */
@@ -57,15 +57,21 @@ export class Session {
   }
 
   /** What the present viewer sends and takes in with; `ended` is told when a reply ends it. */
-  service(ended?: () => void) {
+  service(ended?: (refresh: boolean) => void) {
     const { n, login } = this.viewer
     const { signal } = this.over
-    const onShut = () => {
-      if (this.end(n)) ended?.()
+    const onShut = (refresh = true) => {
+      if (this.end(n)) ended?.(refresh)
     }
     const sending = (given: Sending): Sending => ({ get: this.get, ...given, login, signal, onShut })
     return {
       current: () => n === this.viewer.n,
+      /** Only the viewer that started a refused history read can be ended by it. */
+      history: async () => {
+        const found = await loadHistory(this.get)
+        if (found === "refused") onShut(false)
+        return found
+      },
       answer: (request: AnswerRequest, given: Sending = {}) => saveAnswer(request, sending(given)),
       later: (request: LaterRequest, given: Sending = {}) => saveLater(request, sending(given)),
       more: (request: MoreRequest, given: Sending = {}) => saveMore(request, sending(given)),

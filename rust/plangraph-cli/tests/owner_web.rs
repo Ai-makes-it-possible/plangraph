@@ -15,6 +15,8 @@ mod keeper_postgres;
 mod kept;
 #[path = "owner_web/kept_parts.rs"]
 mod kept_parts;
+#[path = "owner_web/lists.rs"]
+mod lists;
 #[path = "owner_web/notes.rs"]
 mod notes;
 #[path = "owner_web/probe.rs"]

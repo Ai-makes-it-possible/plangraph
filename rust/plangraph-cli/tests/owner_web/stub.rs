@@ -52,6 +52,8 @@ pub struct Keeper {
     pub changelog_held: bool,
     /// `changelog` answers with an error.
     pub changelog_broken: bool,
+    /// `changelog` leaves out its `head_seq`: the reading fails after its last entry.
+    pub changelog_headless: bool,
     /// The `since` of each reading of the change log.
     pub changelog_reads: Vec<i64>,
     pub snapshots: usize,
@@ -64,6 +66,8 @@ pub struct Keeper {
     pub asked: Vec<String>,
     /// The sequence number each acknowledgement named.
     pub acks: Vec<Value>,
+    /// The lift lists of `lift_list`; `None` is a keeper that does not know the verb.
+    pub lists: Option<Vec<Value>>,
     /// `messages` ignores the message id it is asked for.
     pub blind: bool,
     /// The parked rows arrive right after the next lookup of a message id.
@@ -72,6 +76,8 @@ pub struct Keeper {
     pub after_read: Option<fn(&mut Keeper)>,
     /// Runs once, right after the next `messages` was answered.
     pub after_rows: Option<fn(&mut Keeper)>,
+    /// Runs once, right after the next `lift_list` was answered.
+    pub after_lists: Option<fn(&mut Keeper)>,
     hold: bool,
     append_held: bool,
     parked: Vec<Value>,
@@ -235,7 +241,44 @@ impl Keeper {
                 let seq = |entry: &&Value| entry["seq"].as_i64().unwrap();
                 let new: Vec<&Value> = self.changes.iter().filter(|e| seq(e) > since).collect();
                 let head = self.changes.iter().map(|e| seq(&e)).max().unwrap_or(0);
+                let head = (!self.changelog_headless).then_some(head);
                 found(json!({"since": query["since"], "head_seq": head, "entries": new}))
+            }
+            "/v1/lift_list" => {
+                let reply = match &self.lists {
+                    Some(lists) => {
+                        let asked =
+                            |list: &&Value| query.get("key").is_none_or(|key| list["key"] == *key);
+                        let lists: Vec<&Value> = lists.iter().filter(asked).collect();
+                        found(json!({ "lists": lists }))
+                    }
+                    None => Some((
+                        404,
+                        json!({"error": "not_found", "msg": "no route GET /lift_list"}),
+                    )),
+                };
+                if let Some(then) = self.after_lists.take() {
+                    then(self);
+                }
+                reply
+            }
+            "/v1/lift-answer" => {
+                let message = body["message"].clone();
+                let in_effect = |list: &Value| {
+                    list["key"] == message["key"]
+                        && list["sha256"] == message["body"]["lift_sha256"]
+                };
+                match &self.lists {
+                    None => Some((
+                        404,
+                        json!({"error": "not_found", "msg": "no route POST /lift-answer"}),
+                    )),
+                    Some(lists) if !lists.iter().any(in_effect) => Some((
+                        400,
+                        json!({"error": "list_changed", "msg": "not in effect"}),
+                    )),
+                    Some(_) => self.post(message),
+                }
             }
             "/v1/snapshot" => {
                 self.snapshots += 1;

@@ -97,6 +97,16 @@ pub(crate) fn run_command(
     run_command_input(cmd, timeout, None)
 }
 
+/// How readiness asks whether a command would start. A Python module imported for the question
+/// leaves no bytecode in the checkout.
+pub(crate) fn run_probe(
+    mut command: Command,
+    timeout: Duration,
+) -> Result<(i32, Vec<u8>, String), ToolError> {
+    command.env("PYTHONDONTWRITEBYTECODE", "1");
+    run_command(command, timeout)
+}
+
 pub(crate) fn run_command_input(
     mut cmd: Command,
     timeout: Duration,

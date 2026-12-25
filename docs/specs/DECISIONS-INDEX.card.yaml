@@ -1,0 +1,47 @@
+{
+ "project": "plangraph",
+ "prerequisites": [
+  {
+   "kind": "held_at_dispatch",
+   "value": false
+  }
+ ],
+ "cards": {
+  "DECISIONS-INDEX": {
+   "outcome": "A command generates and checks the decisions index of the data repository.",
+   "read_set": [
+    "rust/plangraph-cli/src/operator_turns.rs",
+    "docs/operator-turns-v1.md",
+    "rust/plangraph-cli/src/land/finish_row.rs",
+    "rust/pg-policy/tests/seat_operator_order.rs"
+   ],
+   "write_set": [
+    "rust/plangraph-cli/src/decisions_index.rs",
+    "docs-map.d/82d7792b71468cb7d14c12a31f38fb0de3119ec793f30373cc2f13f94f215ccd.map",
+    "rust/plangraph-cli/src/decisions_index_tests.rs",
+    "docs-map.d/4c3e863fb1d9096a8c1f22748db7ff0833119ad604d4bffb952b569825270e8f.map",
+    "rust/plangraph-cli/src/lib.rs",
+    "rust/plangraph-cli/src/main.rs",
+    "docs/decisions-index.md",
+    "changelog.d/DECISIONS-INDEX.md",
+    "rust/plangraph-cli/src/land/finish_data.rs",
+    "rust/plangraph-cli/src/land/go_publish.rs",
+    "rust/plangraph-cli/src/land/finish_flow_tests.rs"
+   ],
+   "exports": [],
+   "forbid_paths": [
+    "capabilities.toml"
+   ],
+   "smoke_checks": [
+    "git diff --check"
+   ],
+   "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- decisions_index land::",
+   "heldout_check": null,
+   "window_class": "256k",
+   "risk_tags": [
+    "live-step"
+   ],
+   "estimate_tokens": 130000
+  }
+ }
+}

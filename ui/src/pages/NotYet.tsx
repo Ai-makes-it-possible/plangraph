@@ -57,11 +57,13 @@ export function NotYet({ question, owner, learn, closed = false }: { question: Q
     const outcome = kept.kind === "later" ? await service.later(kept.request, sending) : await service.more(kept.request, sending)
     setBusy(false)
     if (outcome.kind === "unknown") return setSaid("Not confirmed yet")
-    dropStored(slot)
+    // The late reply of an earlier send leaves a newer request in its place.
+    if (JSON.parse(readStored(slot) ?? "null")?.request.request_id === kept.request.request_id) dropStored(slot)
     // What was not saved goes back into its field, also into a form that was opened again.
     const words = kept.kind === "later" ? kept.request.day : kept.request.text
     if (words) (kept.kind === "later" ? setDay : setText)(outcome.kind === "saved" ? "" : words)
     if (outcome.kind === "refused") return setSaid(`Not saved: ${outcome.reason}`)
+    if (!service.current()) return
     if (outcome.kind === "changed") learn(key, outcome.question)
     if (outcome.kind === "saved") {
       setSaid("Saved")

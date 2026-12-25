@@ -1,0 +1,47 @@
+path	disposition	required	row IDs	label
+rust/worker-core/src/done_proofs.rs	write	yes	E1 X1 X2 X3 X4	judge, points, check (new, restored)
+docs-map.d/99881b551c9649f470f786105826bee4924746270ef9b2e4e536afb656a28ece.map	write	yes	E1 X1 X2 X3 X4	docs-map entry of worker-core/src/done_proofs.rs (new)
+rust/worker-core/src/lib.rs	write	yes	E1 X1	module line (changed)
+rust/pg-policy/src/done_proofs.rs	write	yes	E1 X1 X4	gate commands (new, restored)
+docs-map.d/2e2833ac0ef4d3dcdb0b1ee4aa511deb3baeb4e3e3682905bc47a0ae7617a11a.map	write	yes	E1 X1 X4	docs-map entry of pg-policy/src/done_proofs.rs (new)
+rust/pg-policy/src/main.rs	write	yes	E1 X1	dispatch (changed)
+rust/pg-policy/tests/done_proofs.rs	write	yes	E1 X1 X2 X3 X4	gate tests (new, restored)
+docs-map.d/15e3a8bcfed1ee3bfe0d158814180ffd6e8562da862e8eb54a4c4829c707720c.map	write	yes	E1 X1 X2 X3 X4	docs-map entry of pg-policy/tests/done_proofs.rs (new)
+rust/plangraph-cli/src/review.rs	write	yes	E2 X5 X6	execute_range (changed)
+rust/plangraph-cli/tests/review_cmd.rs	write	yes	E2 X5	refused range (changed)
+rust/plangraph-cli/tests/review_part.rs	write	yes	E2 X6	proofs in question (changed)
+rust/pg-spawnd/src/native_writer_review.rs	write	yes	E2 X6	review prompt (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	yes	E3 X7	module line (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	yes	E3 X7	install part note (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/part_note.rs	write	yes	E3 X7	note of missing points (new, restored)
+docs-map.d/e7a5052015b4ae5d5acf9c955e46c5a59e080cb68024550bab801c2a9fc754d0.map	write	yes	E3 X7	docs-map entry of plangraph-cli/src/keeper_policy/refresh_preview/python/part_note.rs (new)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/review_return.rs	write	yes	E3 X7	shared store helpers (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs	write	yes	E3 X7 X8 X9	delivery_proofs filter (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/classify.rs	write	yes	E3 X7 X8 X9	judge at warm time (changed)
+rust/plangraph-cli/src/keeper_policy/deploy_snapshot/objects.rs	write	yes	E3 X7	blob read, one trailer_values (changed)
+rust/plangraph-cli/src/keeper_policy/merge_scope.rs	write	yes	E3 X7	trailer_values import (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/claim_landings.rs	write	yes	E3 X7	done.d is paperwork (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/tests.rs	write	yes	E3 X7	part merge exercise (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests.rs	write	yes	E3 X7 X8 X9	three keeper tests (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/delivery.rs	write	yes	E3 X7 X8 X9	landings with proof files (changed)
+done.d/README.md	write	yes	E1 X3	adoption switch and file form (new)
+done.d/plangraph/MERGE-NAMES-THE-PROOF-OF-EVERY-DONE-POINT.toml	write	yes	E1 X1	this item's own proofs (new)
+docs/ci-gate.md	write	yes	E1 X1	rule text (changed)
+docs/keeper-delivery-evidence.md	write	yes	E3 X7	close rule (changed)
+docs/REVIEW-METHOD.md	write	yes	E2 X6	reviewer duty (changed)
+skills/batch-writer/SKILL.md	write	yes	E1 X1	write the proof file (changed)
+skills/implement/SKILL.md	write	yes	E1 X1	write the proof file (changed)
+capabilities.d/MERGE-NAMES-THE-PROOF-OF-EVERY-DONE-POINT.toml	write	yes	E1 X1	capability (new)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/observations.rs	write	yes	E3 X7	facts before the lock (changed)
+changelog.d/MERGE-NAMES-THE-PROOF-OF-EVERY-DONE-POINT.md	write	yes	E1 X1	entry line (new)
+docs/host-tools.md	write	yes	E3 X7	shared store helpers (changed)
+docs/keeper-operations.md	write	yes	E3 X7	trailer reader and blob read (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/review_return.rs	read	yes	E1	read
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs	read	yes	E1	read
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/classify.rs	read	yes	E1	read
+rust/plangraph-cli/src/keeper_policy/deploy_snapshot/objects.rs	read	yes	E1	read
+rust/plangraph-cli/src/keeper_policy/refresh_preview/claim_landings.rs	read	yes	E1	read
+rust/plangraph-cli/src/review.rs	read	yes	E1	read
+tools/ci_commit_gate.py	read	yes	E1	read
+src/plangraph/keeper/store_close.py	read	yes	E1	read
+src/plangraph/keeper/evidence_types.py	read	yes	E1	read

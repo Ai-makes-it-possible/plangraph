@@ -103,6 +103,8 @@ export class Stub {
   historyStale = 0
   /** How often the history was asked for, and when the service says it read what it holds. */
   historyReads = 0
+  /** How long an answer to the history takes once it is counted, in milliseconds. */
+  historySlow = 0
   historyReadAt?: string
   /** When the keeper recorded the end of an item, by key. */
   history: Record<string, { answered?: { at: string; by: string }; cancelled?: { at: string } }> = {}
@@ -120,6 +122,8 @@ export class Stub {
   heldReads: { status: number | null; after: Promise<void> }[] = []
   /** The items as the keeper holds them now; an answer is checked against them. */
   items: FixtureItem[] = []
+  /** The lift lists of the keeper, by question key. */
+  lists: Record<string, { option: string; sha256: string; items: { key: string; title: string }[] }> = {}
   /** Every write as it arrived, with the login it names. */
   posts: { path: string; text: string; body: Record<string, unknown>; login?: string }[] = []
   reads = 0
@@ -204,6 +208,11 @@ export class Stub {
     }
   }
 
+  /** A test save has its own chain and has no lift list. */
+  private get shownLists(): Stub["lists"] {
+    return this.testKey ? {} : this.lists
+  }
+
   private state(): Sent {
     // Another login than the owner's gets the same fields, all empty; a reader also their projects.
     if (!this.canWrite) {
@@ -225,6 +234,7 @@ export class Stub {
     return say("state_saved", {
       login,
       answers,
+      ...(Object.keys(this.shownLists).length && { lists: this.shownLists }),
       ...(unreadable.length && { unreadable }),
       later: this.later,
       asked: this.requests,
@@ -250,6 +260,7 @@ export class Stub {
     }
     if (path === "history" && request.method() === "GET") {
       this.historyReads++
+      if (this.historySlow) await new Promise((done) => setTimeout(done, this.historySlow))
       if (this.historyLoading-- > 0) return reply([200, { items: {}, loading: true }])
       if (this.historyMissing-- > 0) return route.fulfill({ status: 404, body: "" })
       if (this.historyBroken-- > 0) return route.fulfill({ status: 504, body: "" })
@@ -264,14 +275,15 @@ export class Stub {
     const headers = await request.allHeaders()
     const type = headers["content-type"]
     post.login = headers["plangraph-login"]
-    if (type !== "application/json" || String(Object.keys(body).sort()) !== String(FIELDS[path]) || !UUID.test(String(body.request_id))) {
+    if (this.shut !== null) return reply([this.shut, REPLIES.not_allowed!.body])
+    // The proxy login must match the login named by the page on every write.
+    if (post.login !== this.login) return reply(say("not_allowed"))
+    // An answer names the hash of a lift list only when one was on the page.
+    const fields = Object.keys(body).filter((name) => path !== "answer" || name !== "lift_shown")
+    if (type !== "application/json" || String(fields.sort()) !== String(FIELDS[path]) || !UUID.test(String(body.request_id))) {
       this.wrong.push(`${path} ${type} ${text}`)
       return reply(say("bad_request"))
     }
-    if (this.shut !== null) return reply([this.shut, REPLIES.not_allowed!.body])
-    // As the service: a write made for one login is taken for no other. A write that names none passes
-    // here, since a test sends one by hand; `viewer.test.ts` holds that the page names it on each.
-    if (post.login !== undefined && post.login !== this.login) return reply(say("not_allowed"))
     // The service admits a request by the login it arrives with, however long the reply takes.
     const admitted = this.canWrite || (path === "profile" && this.reader) ? this.login : null
     await this.gate
@@ -339,7 +351,7 @@ export class Stub {
     const current = path === "answer" ? (this.answers[key] ?? { seq: this.unreadable[key] ?? 0 }) : this.order
     if (body.replaces !== current.seq) return this.inEffect(path, key)
     if (path === "answer") {
-      if (digestOf(item!) !== body.shown) {
+      if (digestOf(item!) !== body.shown || body.lift_shown !== this.shownLists[key]?.sha256) {
         const { title = null, description = null, choices = null } = item!
         return say("changed", { question: { title, description, choices } })
       }

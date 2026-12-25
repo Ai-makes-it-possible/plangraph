@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 const SIGN_OUT: &str = "https://auth.example.invalid/logout";
 
 /// One more service on the same keeper, with a sign-out address and these readers.
-fn service(web: &Web, name: &str, top: &str, readers: &str) -> Result<PathBuf, String> {
+pub(super) fn service(web: &Web, name: &str, top: &str, readers: &str) -> Result<PathBuf, String> {
     let dir = web.dir.path();
     let socket = dir.join(format!("{name}.sock"));
     let file = dir.join(format!("{name}.toml"));
@@ -29,7 +29,8 @@ fn call(socket: &Path, request: &Request) -> (u16, Value) {
     send(socket, request).expect("the service answered")
 }
 
-fn state(socket: &Path, login: &str) -> Value {
+/// Read the signed-in state from the socket.
+pub(super) fn state(socket: &Path, login: &str) -> Value {
     let request = Request::get("/next/api/state").with("Remote-User", login);
     let (status, state) = call(socket, &request);
     assert_eq!(status, 200, "{state}");

@@ -140,6 +140,24 @@ fn a_first_reading_that_fails_is_no_past_still_loading() {
 }
 
 #[test]
+fn a_first_reading_that_fails_after_an_entry_keeps_it_and_is_not_still_loading() {
+    let web = Web::new();
+    web.keeper().changes = vec![entry(
+        4,
+        "answered",
+        "demo:A",
+        "2030-01-02T00:00:00Z",
+        "desk",
+    )];
+    web.keeper().changelog_headless = true;
+    let read = || web.send(&Request::get("/next/api/history"));
+    let (status, reply) = until(&read, |reply| reply.get("failed").is_some());
+    assert_eq!((status, &reply["failed"]), (200, &json!(true)), "{reply}");
+    assert!(reply.get("loading").is_none(), "{reply}");
+    assert_eq!(reply["items"]["demo:A"]["answered"]["by"], "desk");
+}
+
+#[test]
 fn a_later_reading_that_fails_is_said_with_what_is_still_held() {
     let web = Web::new();
     web.keeper().changes = vec![entry(

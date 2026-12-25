@@ -1,9 +1,9 @@
 use super::clock::FakeClock;
-use super::config::{Config, BUILTIN};
-use super::finding::Severity;
-use super::inbox::Store;
+use super::config::{Config, BUILTIN, RUNNER_PERIOD};
+use super::finding::{Severity, Signal};
+use super::inbox::{Reading, Store};
 use super::probe_fake::FakeProbe;
-use super::runner::{run_checks, runner_line, Runtime};
+use super::runner::{record_unrecorded, run_checks, runner_line, Runtime};
 use std::collections::BTreeSet;
 use std::process::Command;
 use std::sync::Arc;
@@ -323,4 +323,66 @@ fn the_run_record_holds_every_unchecked_name() {
     let record: serde_json::Value = serde_json::from_str(log.trim()).unwrap();
     let lanes = &record["not_checked"]["keeper.waiting"]["lanes"];
     assert_eq!(lanes.as_array().unwrap().len(), 3, "{record}");
+}
+
+/// A forced `host.load` neither updates nor sends what earlier runs left open or unsent.
+#[test]
+fn a_forced_host_load_run_leaves_earlier_lines_and_receipts_alone() {
+    let home = tempfile::tempdir().unwrap();
+    let store = Store::new(&home.path().join(".local/state/plangraph/oversight"));
+    let client = home.path().join(".local/bin");
+    std::fs::create_dir_all(&client).unwrap();
+    let sent = home.path().join("sent");
+    pg_worker_core::executable_test_support::write_private_executable(
+        client.join("fleet-msg"),
+        format!(
+            "#!/bin/sh\n: > '{}'\necho 'sent 1f seq=1'\n",
+            sent.display()
+        ),
+    );
+    let now = chrono::Utc::now().timestamp();
+    let to = ["overseer".to_owned()];
+    let flood = Reading {
+        host: "fixture",
+        check: "oversight.flood",
+        probe: None,
+        dedup: "<check>:<host>",
+        to: &to,
+        now,
+        period: RUNNER_PERIOD,
+        clear_after: 3,
+    };
+    store
+        .edit(|inbox| {
+            let line = Signal::new("", Severity::Urgent, "an earlier line");
+            let change = inbox.observe(&flood, vec![line]);
+            inbox.owe(&change.urgent);
+            Ok(())
+        })
+        .unwrap();
+    let runtime = Runtime {
+        env: Default::default(),
+        home: home.path().into(),
+        host: "fixture".into(),
+        roles: BTreeSet::from(["keeper".into()]),
+        config: Config::parse(BUILTIN).unwrap(),
+        probe: Arc::new(FakeProbe::default()),
+    };
+    record_unrecorded(&store, &runtime, now, &["a lost receipt".into()]).unwrap();
+    let lines = || {
+        let inbox = store.read().unwrap();
+        let rows = inbox.list("overseer", now).into_iter().cloned();
+        rows.collect::<Vec<_>>()
+    };
+    let before = lines();
+    assert_eq!(before.len(), 2);
+    let env = [
+        ("PG_HOST_ROLES", "keeper"),
+        ("PLANGRAPH_HOST_NAME", "fixture"),
+    ];
+    let env = env.map(|(name, value)| (name.to_owned(), value.to_owned()));
+    let args = ["run", "--check", "host.load"].map(str::to_owned);
+    assert_eq!(super::run(home.path(), &env.into(), &args), 0);
+    assert_eq!(lines(), before);
+    assert!(!sent.exists(), "a diagnostic sends nothing");
 }

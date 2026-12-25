@@ -34,9 +34,8 @@ export type Service = ReturnType<Session["service"]> & {
 export interface Owner {
   viewer: Viewer
   /**
-   * Rises when a state names another login than the last one, also after a refusal, or than the one
-   * the stored questions were learned for. What the page read, showed or had open for the former
-   * one is dropped with it.
+   * Rises on refusal, on recovery and when a state names another login. What the page
+   * read, showed or had open for the former viewer is dropped with it.
    */
   person: number
   /** The last state that was read for the viewer; null while none is known. */
@@ -76,6 +75,7 @@ export function useOwner(): Owner {
   const paused = useRef(false)
   const person = useRef(0)
   const named = useRef<string | null>(null)
+  const denied = useRef(false)
   const writable = useRef(false)
   // Kept in the tab, so that an undo without a known outcome is the same one after a reload.
   const [undo, setUndo] = useState(readUndo)
@@ -87,6 +87,14 @@ export function useOwner(): Owner {
       }),
     [session],
   )
+
+  /** Drops the old data once when the proxy refuses the login. */
+  const revoke = useCallback(() => {
+    if (denied.current) return
+    denied.current = true
+    forgetQuestions()
+    person.current++
+  }, [])
 
   const read = useCallback(async (afterReply = false) => {
     const mine = ++started.current
@@ -108,29 +116,35 @@ export function useOwner(): Owner {
     const login = result.ok ? result.data.login : null
     if (login) {
       // The stored questions say for whom they were learned also after a reload.
-      if ([named.current, learnedBy()].some((former) => former !== null && former !== login)) {
+      if (denied.current || [named.current, learnedBy()].some((former) => former !== null && former !== login)) {
         forgetQuestions()
         person.current++
       }
+      denied.current = false
       named.current = login
     }
     if (result.ok) session.read(result.data)
-    else if (refused) session.end(session.viewer.n)
+    else if (refused) {
+      session.end(session.viewer.n)
+      revoke()
+    }
     writable.current = result.ok && result.data.canWrite
     show({ failure: result.ok ? null : result.reason, known: true, ...(result.ok && { readAt: at }) })
     return result.ok ? session.state : null
-  }, [session, show])
+  }, [session, revoke, show])
   const hold = useCallback((on: boolean) => {
     paused.current = on
   }, [])
   const service = useCallback((): Service => {
     const by = keptUnder(session.viewer)
-    const sends = session.service(() => {
+    const sends = session.service((refresh) => {
       // A read under way may still answer for the viewer who just ended.
       applied.current = ++started.current
       writable.current = false
-      show()
-      void read()
+      revoke()
+      show({ failure: "refused", known: true })
+      // A write can be refused for the wrong name. A refused history read waits for the usual refresh.
+      if (refresh) void read()
     })
     return {
       ...sends,
@@ -149,7 +163,7 @@ export function useOwner(): Owner {
         setUndo(null)
       },
     }
-  }, [session, show, read])
+  }, [session, revoke, show, read])
 
   useEffect(() => {
     void read()

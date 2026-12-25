@@ -1,5 +1,5 @@
-import { isRaw, num, raw, str, strings } from "./check"
-import { LIMIT_MS, loadFile } from "./load"
+import { isRaw, list, num, raw, str, strings } from "./check"
+import { LIMIT_MS, loadFile, type Loaded } from "./load"
 import type { Colours } from "@/shell/theme"
 
 /** The paths of the service that saves under the owner's login (docs/specs/PG-ANSWER-UI.md). */
@@ -63,6 +63,14 @@ export interface Profile {
   seq: number
 }
 
+/** The items that one option of a question frees. */
+export interface LiftList {
+  option: string
+  /** Returned with an answer: the service stores it only while this list is in effect. */
+  sha256: string
+  items: { key: string; title: string }[]
+}
+
 export interface OwnerState {
   /** Each is absent where the service names none. */
   profile?: Profile
@@ -83,6 +91,18 @@ export interface OwnerState {
   unreadable: Map<string, number>
   order: Order
   canUndo: boolean
+  /** By question key; absent when the service names no list. */
+  lists?: Map<string, LiftList>
+}
+
+/** A list with an entry that cannot be read is left out whole: it is never shown in part. */
+function readList(value: unknown): LiftList | null {
+  const { option, sha256, items } = raw(value)
+  const read = list(items).flatMap((entry): LiftList["items"] => {
+    const { key, title } = raw(entry)
+    return str(key) ? [{ key: str(key)!, title: str(title) ?? "" }] : []
+  })
+  return str(option) && str(sha256) && read.length && read.length === list(items).length ? { option: str(option)!, sha256: str(sha256)!, items: read } : null
 }
 
 /** The reminders that count, by item key: a later answer ends one, without a second write. */
@@ -149,6 +169,10 @@ export function readState(value: unknown): OwnerState {
     const [key, seq] = [str(raw(entry).key), num(raw(entry).seq)]
     return key && seq !== null ? [[key, seq]] : []
   })
+  const lists = Object.entries(raw(file.lists)).flatMap(([key, entry]): [string, LiftList][] => {
+    const read = readList(entry)
+    return read ? [[key, read]] : []
+  })
   return {
     canWrite: file.can_write,
     login: str(file.login),
@@ -163,18 +187,23 @@ export function readState(value: unknown): OwnerState {
     ...(testKey && { testKey }),
     ...(later.length && { later: new Map(later) }),
     ...(asked.length && { asked: new Map(asked) }),
+    ...(lists.length && { lists: new Map(lists) }),
   }
 }
 
-export async function loadOwnerState(get: Get = fetch): Promise<StateRead> {
+/** Distinguishes a refused login from an unavailable service on either read route. */
+async function loadAdmitted<T>(path: string, read: (value: unknown) => T, get: Get): Promise<Loaded<T> | { ok: false; reason: "refused" }> {
   let refused = false
-  const result = await loadFile(`${API}/state`, readState, async (url, init) => {
+  const result = await loadFile(`${API}/${path}`, read, async (url, init) => {
     const response = await get(url, init)
     refused = response.status === 401 || response.status === 403
     return response
   })
   return !result.ok && refused ? { ok: false, reason: "refused" } : result
 }
+
+/** Read the current viewer's state. */
+export const loadOwnerState = (get: Get = fetch): Promise<StateRead> => loadAdmitted("state", readState, get)
 
 /** When and by whom the Keeper recorded the end of an item; the page's data file holds neither. */
 export interface Recorded {
@@ -205,13 +234,14 @@ export interface PastRead {
 }
 
 /** "unread" where the service cannot say the past now; null where there is no service for it. */
-export async function loadHistory(get: Get = fetch): Promise<PastRead | "unread" | null> {
+export async function loadHistory(get: Get = fetch): Promise<PastRead | "unread" | "refused" | null> {
   const read = (value: unknown): PastRead => {
     const { loading, read_at, failed } = raw(value)
     return { items: readHistory(value), loading: loading === true, readAt: str(read_at), failed: failed === true }
   }
-  const result = await loadFile(`${API}/history`, read, get)
+  const result = await loadAdmitted("history", read, get)
   if (result.ok) return result.data
+  if (result.reason === "refused") return "refused"
   return result.reason === "missing" ? null : "unread"
 }
 
@@ -276,6 +306,8 @@ export interface AnswerRequest {
   replaces: number
   /** The digest of the question that was on the page. */
   shown: string
+  /** The hash of the lift list that was on the page, if one was. */
+  lift_shown?: string
 }
 
 export async function digest(parts: string[]): Promise<string> {
@@ -381,8 +413,9 @@ async function once(path: string, body: string, get: Get, unsure: boolean, { log
     return login && at && seq !== null ? { kind: "saved", login, at, seq, to: str(reply.to), delivery: delivery(reply.delivery), labels } : UNKNOWN
   }
   // After an unknown outcome only the service, which says `saved`, can tell that nothing was saved.
-  // A login that is not admitted any more is told nothing about the earlier attempt.
-  if (reply.unknown === true || (unsure && (reply.saved !== false || shut))) return UNKNOWN
+  // A login that is not admitted any more is told nothing about the earlier attempt, and neither is
+  // a path that is not passed on any more.
+  if (reply.unknown === true || (unsure && (reply.saved !== false || shut || response.status === 404))) return UNKNOWN
   // The login proxy, or a service of before, does not pass this path on.
   if (response.status === 404) return { kind: "refused", reason: "not switched on yet" }
   const reason = str(reply.reason)

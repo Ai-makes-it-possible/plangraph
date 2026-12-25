@@ -168,6 +168,7 @@ impl Session<'_> {
             key: self.login,
             to: ORDER_TO,
             replaces: request.replaces,
+            lift: None,
         };
         let saved = self.write(&id, write, same, |_| {
             Ok(ProfileBody {

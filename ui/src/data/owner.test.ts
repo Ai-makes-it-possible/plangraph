@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
 import { describe, expect, test } from "vitest"
-import { digest, loadOwnerState, merge, noteAnswer, noteOrder, readState, saveAnswer, saveLater, saveMore, saveOrder, undoOrder, type OwnerState } from "./owner"
+import { digest, loadHistory, loadOwnerState, merge, noteAnswer, noteOrder, readState, saveAnswer, saveLater, saveMore, saveOrder, undoOrder, type OwnerState } from "./owner"
 import { shownParts } from "./plan"
 
 const wire = {
@@ -106,6 +106,14 @@ describe("the replies of the service", () => {
   const request = { request_id: "r", order: ["demo"], replaces: 0 }
   const outcome = async (name: string) => saveOrder(request, { get: service(json(table[name]!.body, table[name]!.status)).get, pauseMs: 0 })
 
+  test("history distinguishes a refused login from a temporarily failed or missing route", async () => {
+    const read = (status: number) => loadHistory(service(json({}, status)).get)
+    expect(await read(401)).toBe("refused")
+    expect(await read(403)).toBe("refused")
+    expect(await read(404)).toBeNull()
+    expect(await read(504)).toBe("unread")
+  })
+
   test("each is read as what it says", async () => {
     const states = ["state_empty", "state_guest", "state_saved", "state_unreadable"]
     const kinds: Record<string, string> = {
@@ -187,6 +195,20 @@ describe("a path that is not passed on yet", () => {
       const off = { kind: "refused", reason: "not switched on yet" }
       expect(await saveLater(request, { get: service(reply.clone()).get })).toEqual(off)
       expect(await saveMore({ ...request, text: "Which?", shown: "00" }, { get: service(reply.clone()).get })).toEqual(off)
+    }
+  })
+})
+
+describe("a 404 on a replay", () => {
+  const request = { request_id: "0b9d3c52-1111-4222-8333-944455556666", key: "alpha:Q-1", day: "2030-02-01", replaces: 0 }
+
+  // The first try may have been stored before the service was rolled back.
+  test("says nothing of the first try, whose reply was lost", async () => {
+    for (const reply of [new Response("", { status: 404 }), json({ saved: false, reason: "unknown path" }, 404)]) {
+      const { sent, get } = service("lost", reply)
+      expect(await saveLater(request, { get, pauseMs: 0 })).toEqual({ kind: "unknown" })
+      expect(new Set(sent.map((each) => each.body)).size).toBe(1)
+      expect(await saveLater(request, { get: service(reply.clone()).get, unsure: true, pauseMs: 0 })).toEqual({ kind: "unknown" })
     }
   })
 })

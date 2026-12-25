@@ -325,32 +325,65 @@ mod tests {
         });
     }
 
+    /// The routes that one list of the proxy's README names: what stands between backquotes
+    /// after `from`, which the text has once, and before `to`. `None` when there is no such list,
+    /// or when more than commas and "and" stands between the routes.
+    fn listed(readme: &str, from: &str, to: &str) -> Option<Vec<String>> {
+        let (_, after) = readme.split_once(from)?;
+        if after.contains(from) {
+            return None;
+        }
+        let (list, _) = after.split_once(to)?;
+        let mut routes = Vec::new();
+        for (nth, piece) in list.split('`').enumerate() {
+            if nth % 2 == 1 {
+                routes.push(piece.to_owned());
+            } else if !matches!(piece.trim(), "" | "," | "and") {
+                return None;
+            }
+        }
+        routes.sort();
+        Some(routes)
+    }
+
+    /// Where the list of the request to the proxy's owner starts and ends.
+    const ASKED: (&str, &str) = ("- Send exactly", "to the sidecar");
+    /// The same of the list of the live checks.
+    const CHECKED: (&str, &str) = (
+        "Live checks after the step. The routes are",
+        ". Each of the writes",
+    );
+
     /// The login proxy is not ours to change: its owner is asked for the routes by name, and
-    /// checks them by name, so both parts name every route of the service and no other.
+    /// checks them by name, so each of the two lists names every route of the service and no
+    /// other.
     #[test]
     fn the_login_proxy_is_asked_for_and_checked_on_exactly_the_routes_of_the_service() {
         let readme = include_str!("../../../../deploy/keeper-proxy/README.md");
-        let routes: std::collections::BTreeSet<String> = ROUTES
+        let mut routes: Vec<String> = ROUTES
             .iter()
             .map(|(path, action)| format!("{} {path}", method_of(*action)))
             .collect();
-        let asked = readme
-            .find("Request to the owner of the login proxy")
-            .unwrap();
-        let checked = readme.find("Live checks after the step").unwrap();
-        for (part, text) in [
-            ("request", &readme[asked..checked]),
-            ("checks", &readme[checked..]),
-        ] {
-            // Every second piece between backquotes is quoted.
-            let named = text.split('`').skip(1).step_by(2);
-            let named: std::collections::BTreeSet<String> = named
-                .filter(|quoted| {
-                    quoted.starts_with("GET /next/api/") || quoted.starts_with("POST /next/api/")
-                })
-                .map(str::to_owned)
-                .collect();
-            assert_eq!(named, routes, "the {part} of deploy/keeper-proxy/README.md");
+        routes.sort();
+        for (from, to) in [ASKED, CHECKED] {
+            let read = |text: &str| listed(text, from, to);
+            assert_eq!(read(readme).as_ref(), Some(&routes), "after {from:?}");
+            let start = readme.find(from).unwrap();
+            let (head, list) = readme.split_at(start);
+            let route = "`POST /next/api/more`";
+            // Left out of the list and only mentioned after it, in the same part.
+            let elsewhere = list.replacen(route, "", 1);
+            let elsewhere = elsewhere.replacen(to, &format!("{to}. Also {route}"), 1);
+            let elsewhere = format!("{head}{elsewhere}");
+            // One more method on the list.
+            let extra = list.replacen(route, &format!("{route}, `DELETE /next/api/more`"), 1);
+            let extra = format!("{head}{extra}");
+            let passes = |text: &str| read(text).as_ref() == Some(&routes);
+            assert_eq!(
+                (passes(&elsewhere), passes(&extra)),
+                (false, false),
+                "left out and named elsewhere, one method too many: after {from:?}"
+            );
         }
     }
 

@@ -47,10 +47,10 @@ reader gets only the projects given to them.
   `Remote-User`, the door refuses it. The sidecar and the login proxy pass the header.
 - E3 The profile is read before the look-ups of a take, and a state whose profile cannot be read is given without
   it. A conflict names no project that is not given any more.
-- E1 A state for another login than the last one the tab named, also after a refusal, drops the data files,
-  the learned questions, the pages and the open forms of the former one before anything is shown; learned
-  questions say for whom they were stored, so that a reload drops them too. Drafts stay stored under their own
-  login and are shown to it only.
+- E1 A state for a different login or a refusal drops the former viewer's data files, learned questions,
+  pages and open forms. Recovery fetches the files again under the admitted login. On reload, learned
+  wording is held back until the state names its login. Entries without a login are discarded. Drafts stay
+  stored under their own login and are shown to it only.
 - E1 The state names `sign_out`; the page adds its own address as `rd`, so that the login comes back.
 - E4 The colours of the profile are set on the page by switching its `prefers-color-scheme` rules.
 - E5 The publisher reads `[readers]` of the file that `PLANGRAPH_WEB_READERS` names (the same
