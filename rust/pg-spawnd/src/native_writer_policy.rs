@@ -136,7 +136,7 @@ pub(crate) fn host_profile(
     decision(&json!({"path":path.to_str(),"profile":row}), "profile").map(Some)
 }
 
-/// Evaluate one request against compact readiness evidence or current target records.
+/// Evaluate a placement request or verify the fields to persist on a new native run.
 pub(crate) fn decision(request: &Value, action: &str) -> Result<Value, String> {
     Ok(match action {
         "occupancy" => occupancy(request),
@@ -204,7 +204,17 @@ pub(crate) fn decision(request: &Value, action: &str) -> Result<Value, String> {
             let places = limit(profile, project, &request["places"]);
             match action {
                 "limit" => places,
-                "record" => json!({"writer_places":places,"writer_capacity_scope":project}),
+                "record" => {
+                    let card = &request["card"];
+                    let mut record =
+                        json!({"writer_places":places,"writer_capacity_scope":project});
+                    if card.get("batch_exception").is_some() {
+                        let receipt = crate::native_batch_admission::owner_incident_receipt(card)?;
+                        record["batch_exception"] = receipt["batch_exception"].clone();
+                        record["batch_exception_count"] = receipt["batch_exception_count"].clone();
+                    }
+                    record
+                }
                 _ => {
                     // One rule, two reads. Admission reads each record in full as it judges it,
                     // so it is exact at that moment: a resume publishes `running` without the

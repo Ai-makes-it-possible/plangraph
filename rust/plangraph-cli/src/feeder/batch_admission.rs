@@ -10,11 +10,15 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod owner_incident;
+use owner_incident::OwnerIncident;
+
 pub(super) const MIN_ITEMS: usize = 5;
 pub(super) const MAX_ITEMS: usize = 20;
 /// The repository policy that holds the bound of open pull requests.
 const POLICY: &str = "deploy/feeder/policy.toml";
-const USAGE: &str = "usage: plangraph batch admit [--repo PATH] (spawn card on stdin)";
+const USAGE: &str =
+    "usage: plangraph batch admit [--record-owner-incident] [--repo PATH] (spawn card on stdin)";
 
 /// Use the spawner's run-scope guard at the CLI batch boundary before choosing a worker.
 fn check_native_duplicate(env: &Env, repo: &Path, card: &Value) -> Result<(), String> {
@@ -48,13 +52,16 @@ fn check_native_duplicate(env: &Env, repo: &Path, card: &Value) -> Result<(), St
     Ok(())
 }
 
-/// Validate and count distinct items before consulting Keeper for a short-batch exception.
+/// Check the size and identify any owner exception that needs authoritative verification.
 fn check(
     card: &Value,
     related: impl FnOnce(&BTreeSet<String>) -> Result<bool, String>,
-) -> Result<(), String> {
+) -> Result<Option<OwnerIncident>, String> {
     let keys = roster(card)?;
     let count = keys.len();
+    if let Some(exception) = card.get("batch_exception") {
+        return OwnerIncident::parse(card, count, exception).map(Some);
+    }
     let reason = card["batch_reason"].as_str().unwrap_or_default().trim();
     if (MIN_ITEMS..=MAX_ITEMS).contains(&count)
         || (0 < count
@@ -64,7 +71,7 @@ fn check(
                 .is_some_and(|detail| !detail.trim().is_empty())
                 || (reason == "no-related-ready-item" && !related(&keys)?)))
     {
-        return Ok(());
+        return Ok(None);
     }
     Err(format!(
         "batch_size: {count} items, {MIN_ITEMS} to {MAX_ITEMS} required"
@@ -215,9 +222,13 @@ fn related_ready(
     Ok(false)
 }
 
-/// Validate the spawn card from stdin and return a refusal before placement.
+/// Validate the spawn card before placement, or verify its incident receipt at registration.
 pub fn run(env: &Env, args: &[String]) -> i32 {
-    let result: Result<(), String> = (|| {
+    let (recording, args) = match args {
+        [flag, rest @ ..] if flag == "--record-owner-incident" => (true, rest),
+        _ => (false, args),
+    };
+    let result: Result<Option<Value>, String> = (|| {
         let repo = match args {
             [] => Path::new("."),
             [flag, path] if flag == "--repo" => Path::new(path),
@@ -233,23 +244,33 @@ pub fn run(env: &Env, args: &[String]) -> i32 {
             return Err("batch card exceeds size limit".into());
         }
         let card: Value = serde_json::from_slice(&input).map_err(|_| "invalid batch card JSON")?;
-        check(&card, |keys| {
+        let incident = check(&card, |keys| {
             let keeper = Keeper { env };
             only_started(env, repo, &keeper, keys)
                 .and_then(|only| related_ready(&keeper, repo, keys, only))
                 .map_err(|error| format!("batch_size: cannot verify related ready items: {error}"))
         })?;
-        check_prerequisites(
-            &Keeper { env }.call("snapshot?fmt=json", None)?,
-            &roster(&card)?,
-        )?;
-        if card["run_kind"] == "native-codex" {
+        if recording && incident.is_none() {
+            return Err("batch_size: missing owner_incident exception".into());
+        }
+        let snapshot = Keeper { env }.call("snapshot?fmt=json", None)?;
+        let keys = roster(&card)?;
+        check_prerequisites(&snapshot, &keys)?;
+        let receipt = incident
+            .map(|incident| incident.verify(env, &snapshot, &keys))
+            .transpose()?;
+        // Registration already ran the target's lane guard on the final roster.
+        if !recording && card["run_kind"] == "native-codex" {
             check_native_duplicate(env, repo, &card)?;
         }
-        Ok(())
+        Ok(receipt)
     })();
     match result {
-        Ok(()) => 0,
+        Ok(Some(receipt)) => {
+            println!("{receipt}");
+            0
+        }
+        Ok(None) => 0,
         Err(error) => {
             eprintln!("{error}");
             2
@@ -339,6 +360,12 @@ mod tests {
         ]}));
         let keys = BTreeSet::from(["demo:BATCH-0".to_owned()]);
         assert!(!related_ready(&keeper, repo.path(), &keys, false).unwrap());
+    }
+
+    /// Usage text names the owner-incident recording flag accepted by `run`.
+    #[test]
+    fn usage_names_record_owner_incident_flag() {
+        assert!(USAGE.contains("--record-owner-incident"), "{USAGE}");
     }
 }
 

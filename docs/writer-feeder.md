@@ -509,7 +509,17 @@ The disk alarm at 85 percent used raises its notice and stops no start.
 Implement and native writer cards with an explicit batch roster pass through
 `plangraph batch admit` before placement. The check uses the same key and file scope
 matching as the feeder for the no-related-work exception. The spawner returns the
-admission refusal if it cannot run the CLI or verify that exception. See [writer feeder](writer-feeder.md).
+admission refusal if it cannot run the CLI or verify that exception.
+
+### Owner-named P10 incidents
+
+A native writer card with exactly one distinct `item_keys` entry can request
+`"batch_exception": {"reason":"owner_incident","decision_id":"D-123"}`.
+Keeper must give the item a stored priority of 10. The active row in the
+protected decision log must name the full item key as a separate token, for
+example `demo:INCIDENT` in backticks. The usual prerequisite and lane checks apply.
+The target rechecks the final roster with `plangraph batch admit --record-owner-incident`
+and saves `batch_exception` and `batch_exception_count: 1` on the run record.
 
 ## Writer model and effort
 
