@@ -52,6 +52,28 @@ pub fn parse(bytes: &[u8]) -> Option<Receipt> {
     }
 }
 
+/// The process that served a receipt, as the client that read it from the daemon's socket names it.
+pub fn served_by(bytes: &[u8]) -> Option<u32> {
+    let reply: Value = serde_json::from_slice(bytes).ok()?;
+    reply["pid"]
+        .as_u64()
+        .and_then(|pid| u32::try_from(pid).ok())
+}
+
+/// Only a whole process id names a process.
+#[test]
+fn a_receipt_names_its_serving_process_or_none() {
+    assert_eq!(served_by(br#"{"status":"ready","pid":7}"#), Some(7));
+    for unnamed in [
+        r#"{"status":"ready"}"#,
+        r#"{"pid":null}"#,
+        r#"{"pid":"7"}"#,
+        "",
+    ] {
+        assert_eq!(served_by(unnamed.as_bytes()), None, "{unnamed}");
+    }
+}
+
 #[test]
 fn only_complete_receipts_are_an_answer() {
     let whole = |status: &str, codex: &str| {

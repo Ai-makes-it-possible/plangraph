@@ -10,9 +10,35 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-/// Move an outbox entry into `rejected` under a name that is free there.
-fn set_aside(path: &Path, rejected: &Path) -> io::Result<()> {
-    ensure_private_dir(rejected)?;
+/// Which directory entry a name shows: its type and, where the system names one, its inode.
+type Identity = (fs::FileType, u64, u64);
+
+/// The identity of the entry that `meta`, read without following a link, describes.
+fn identity(meta: &fs::Metadata) -> Identity {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        (meta.file_type(), meta.dev(), meta.ino())
+    }
+    #[cfg(not(unix))]
+    {
+        (meta.file_type(), meta.len(), 0)
+    }
+}
+
+/// Move the entry that was scanned at `path` into `rejected`, under a name that is free there.
+/// No alert is published between the check and the move. Returns false when the name shows
+/// another entry by now, or none; the next tick reads it.
+fn set_aside(state: &Path, path: &Path, scanned: Identity) -> io::Result<bool> {
+    let rejected = state.join("watchdog/rejected");
+    ensure_private_dir(&rejected)?;
+    let _held = host_link::lock_worker_alerts(state)?;
+    match fs::symlink_metadata(path) {
+        Ok(meta) if identity(&meta) == scanned => {}
+        Ok(_) => return Ok(false),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    }
     let name = path.file_name().expect("outbox entry has a name");
     let mut to = rejected.join(name);
     let mut number = 0_u32;
@@ -22,7 +48,7 @@ fn set_aside(path: &Path, rejected: &Path) -> io::Result<()> {
         numbered.push(format!(".{number}"));
         to = rejected.join(numbered);
     }
-    fs::rename(path, to)
+    fs::rename(path, to).map(|()| true)
 }
 
 /// Deliver queued alerts until `until`; the rest stay queued for the next tick.
@@ -33,7 +59,6 @@ pub(super) fn deliver(state: &Path, out: &mut dyn Write, until: Instant) -> Resu
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(format!("worker alert outbox unavailable: {error}")),
     };
-    let rejected = state.join("watchdog/rejected");
     let (mut paths, mut misplaced, mut failed) = (Vec::new(), Vec::new(), Vec::new());
     for entry in entries {
         let entry =
@@ -45,18 +70,24 @@ pub(super) fn deliver(state: &Path, out: &mut dyn Write, until: Instant) -> Resu
         let path = entry.path();
         // The entry itself, not what a link points to.
         match fs::symlink_metadata(&path) {
-            Ok(meta) if meta.is_file() => paths.push((meta.modified().ok(), path)),
-            Ok(_) => misplaced.push(path),
+            Ok(meta) if meta.is_file() => {
+                paths.push((meta.modified().ok(), path, identity(&meta)));
+            }
+            Ok(meta) => misplaced.push((path, identity(&meta))),
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
             Err(error) => failed.push(format!("{}: {error}", name.to_string_lossy())),
         }
     }
     // What is no regular file cannot be an alert. It is moved aside at once, so that one tick
     // reports it and it takes no place in the queue.
-    misplaced.sort();
-    for path in misplaced {
+    misplaced.sort_by(|a, b| a.0.cmp(&b.0));
+    for (path, scanned) in misplaced {
         let why = "is no regular file";
-        let moved = set_aside(&path, &rejected);
+        let moved = set_aside(state, &path, scanned);
+        // Another entry holds the name by now: the next tick reads that one.
+        if matches!(moved, Ok(false)) {
+            continue;
+        }
         let local = moved
             .as_ref()
             .err()
@@ -72,8 +103,8 @@ pub(super) fn deliver(state: &Path, out: &mut dyn Write, until: Instant) -> Resu
         .map_err(|error| error.to_string())?;
     }
     // Oldest first; a failed delivery renews its file, so it cannot hold back the ones behind it.
-    paths.sort();
-    for (_, path) in paths {
+    paths.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+    for (_, path, scanned) in paths {
         let name = path.file_name().expect("outbox entry has a name");
         if Instant::now() >= until {
             break;
@@ -93,23 +124,22 @@ pub(super) fn deliver(state: &Path, out: &mut dyn Write, until: Instant) -> Resu
             Some(0) => (
                 "could not acknowledge delivered worker alert locally",
                 false,
-                Some(fs::remove_file(&path)),
+                Some(fs::remove_file(&path).map(|()| true)),
             ),
             Some(host_link::WORKER_ALERT_REFUSED_EXIT) => (
                 "Keeper refused worker alert",
                 true,
-                Some(
-                    ensure_private_dir(&rejected)
-                        .and_then(|()| fs::rename(&path, rejected.join(name))),
-                ),
+                Some(set_aside(state, &path, scanned)),
             ),
             _ => ("Keeper did not acknowledge worker alert", false, None),
         };
+        // A refused entry that another one has replaced stays for the next tick.
+        let moved = matches!(action, Some(Ok(true)));
         let local = match action {
             Some(Err(error)) if error.kind() == io::ErrorKind::NotFound && !path.exists() => {
                 continue
             }
-            Some(Ok(())) if !permanent => continue,
+            Some(Ok(_)) if !permanent => continue,
             Some(Err(error)) => Some(error),
             _ => None,
         };
@@ -125,7 +155,7 @@ pub(super) fn deliver(state: &Path, out: &mut dyn Write, until: Instant) -> Resu
             .write(true)
             .open(&path)
             .and_then(|file| file.set_modified(SystemTime::now()));
-        let quarantined = permanent && local.is_none();
+        let quarantined = permanent && moved;
         let step = if permanent { "quarantine" } else { "remove" };
         let local = local.map_or_else(String::new, |error| format!("; cannot {step}: {error}"));
         failed.push(format!(
@@ -176,5 +206,61 @@ mod tests {
         fs::write(&queued, "{}").unwrap();
         deliver(state.path(), &mut Vec::new(), Instant::now()).unwrap();
         assert!(queued.exists());
+    }
+
+    /// An outbox under a fresh state folder, and the path of one alert in it.
+    #[cfg(unix)]
+    fn one_place() -> (tempfile::TempDir, std::path::PathBuf) {
+        let state = tempfile::tempdir().unwrap();
+        let outbox = state.path().join("watchdog/outbox");
+        fs::create_dir_all(&outbox).unwrap();
+        let place = outbox.join("00000000000000000001-worker-host-guest-1.json");
+        (state, place)
+    }
+
+    /// What the scan sees at `path`.
+    #[cfg(unix)]
+    fn scan(path: &Path) -> Identity {
+        identity(&fs::symlink_metadata(path).unwrap())
+    }
+
+    /// An alert published in a scanned link's or pipe's place is not moved aside as that entry.
+    #[cfg(unix)]
+    #[test]
+    fn an_alert_in_a_scanned_entrys_place_stays_queued() {
+        for pipe in [false, true] {
+            let (state, place) = one_place();
+            if pipe {
+                let made = Command::new("mkfifo").arg(&place).status().unwrap();
+                assert!(made.success());
+            } else {
+                std::os::unix::fs::symlink("elsewhere", &place).unwrap();
+            }
+            let scanned = scan(&place);
+            // As the producer publishes: a new file renamed over whatever holds the name.
+            pg_worker_core::run::record_io::atomic_write_private(&place, b"{}").unwrap();
+            assert!(!set_aside(state.path(), &place, scanned).unwrap());
+            assert_eq!(fs::read_to_string(&place).unwrap(), "{}");
+            let rejected = state.path().join("watchdog/rejected");
+            assert_eq!(fs::read_dir(rejected).unwrap().count(), 0);
+        }
+    }
+
+    /// The check and the move happen only while nothing can be published.
+    #[cfg(unix)]
+    #[test]
+    fn a_move_waits_until_the_outbox_is_free() {
+        let (state, place) = one_place();
+        std::os::unix::fs::symlink("elsewhere", &place).unwrap();
+        let scanned = scan(&place);
+        let held = host_link::lock_worker_alerts(state.path()).unwrap();
+        std::thread::scope(|scope| {
+            let moved = scope.spawn(|| set_aside(state.path(), &place, scanned));
+            std::thread::sleep(Duration::from_millis(200));
+            assert!(place.is_symlink());
+            drop(held);
+            assert!(moved.join().unwrap().unwrap());
+        });
+        assert!(!place.is_symlink());
     }
 }

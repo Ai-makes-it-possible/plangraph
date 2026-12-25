@@ -96,7 +96,7 @@ impl BuildMount {
         let parent = self.directory(target.parent().unwrap())?;
         self.directory(target)?;
         let anchored = crate::disk_runtime::fd_path(&parent).join(target.file_name().unwrap());
-        try_mounted_lease(&anchored, false)?.ok_or_else(writer_busy)
+        try_mounted_lease(&anchored, false)?.ok_or_else(|| writer_busy(&anchored))
     }
 }
 
@@ -272,14 +272,16 @@ pub fn writer_lease(target: &Path) -> io::Result<CacheLease> {
         .parent()
         .ok_or_else(|| io::Error::other("cache root needs a parent"))?;
     std::fs::create_dir_all(parent)?;
-    try_lease(target, libc::LOCK_SH, false, true)?.ok_or_else(writer_busy)
+    try_lease(target, libc::LOCK_SH, false, true)?.ok_or_else(|| writer_busy(target))
 }
 
+/// The refusal of a native Cargo command: the reclaim is on, and these processes hold the lease.
 #[cfg(target_os = "linux")]
-fn writer_busy() -> io::Error {
+fn writer_busy(target: &Path) -> io::Error {
+    let holders = crate::disk_runtime::cargo_lock_holders::preflight_refusal(target);
     io::Error::new(
         io::ErrorKind::WouldBlock,
-        "CARGO_TARGET_DIR: shared cache is being reclaimed",
+        format!("CARGO_TARGET_DIR: shared cache is being reclaimed: {holders}"),
     )
 }
 

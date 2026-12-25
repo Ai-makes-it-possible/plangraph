@@ -72,19 +72,87 @@ fn a_current_spawner_that_answers_another_version_fails() {
     assert_fails(&host, &receipt("ready", OLD, "ok", "ok"));
 }
 
-/// A release on a host that enabled the unit until reboot switches and keeps that mode.
+/// A restored previous daemon runs from its saved copy beside the newer installed program. Without
+/// the restart setting it is listed and is no finding, and it is held to its own version.
 #[test]
-fn a_release_keeps_a_runtime_enablement() {
-    let host = releasing_host(&[]);
-    let previous = host.pid(SPAWND);
-    let runtime = host.path("runtime");
-    let wants = runtime.join("systemd/user/default.target.wants");
+fn a_restored_previous_spawner_is_held_to_its_own_version() {
+    let host = running_host(&[], &[]);
+    let copy = host.path(".local/state/plangraph/spawnd-previous");
+    fs::create_dir_all(copy.parent().unwrap()).unwrap();
+    let mut older = fs::read(&host.daemon).unwrap();
+    older.extend_from_slice(b"an older version");
+    write_executable(copy.clone(), older);
+    let unit = "[Service]\nExecStart=%h/.local/bin/pg-spawnd serve\n";
+    fs::write(host.unit_file(SPAWND), unit).unwrap();
+    host.manager(&["enable", SPAWND]);
+    let restored = format!("[Service]\nExecStart={} serve\n", copy.display());
+    fs::write(host.transient(SPAWND), restored).unwrap();
+    host.start(SPAWND);
+    assert_listed(&host, &receipt("ready", OLD, "ok", "ok"));
+    assert_fails(&host, &receipt("ready", NEW, "ok", "ok"));
+}
+
+/// A second daemon of the same release that holds the socket does not answer for the unit.
+#[test]
+fn a_ready_answer_of_another_instance_fails() {
+    let host = running_host(&[(SPAWND, "pg-spawnd")], &[]);
+    host.install("pg-spawnd");
+    fs::remove_file(host.path(&format!("up-{SPAWND}"))).unwrap();
+    let mut other = Command::new(host.path(".local/bin/pg-spawnd"))
+        .arg("serve")
+        .env_clear()
+        .env("HOME", &host.fixture.home)
+        .env("UNIT", SPAWND)
+        .spawn()
+        .unwrap();
+    wait_for("the other daemon", || {
+        host.path(&format!("up-{SPAWND}")).exists()
+    });
+    let run = answering(&host, &receipt("ready", NEW, "ok", "ok"));
+    other.kill().unwrap();
+    other.wait().unwrap();
+    assert_eq!(run.status.code(), Some(1), "{run:?}");
+    let said = format!("answered by process {}", other.id());
+    assert!(text(&run.stderr).contains(&said), "{run:?}");
+    assert_eq!(host.findings("open").len(), 1);
+}
+
+/// A main process whose file was moved aside, not deleted, is listed: it does not run the
+/// installed program.
+#[test]
+fn a_spawner_on_a_moved_file_is_listed() {
+    let host = running_host(&[(SPAWND, "pg-spawnd")], &[]);
+    let bin = host.path(".local/bin/pg-spawnd");
+    fs::rename(&bin, bin.with_extension("before")).unwrap();
+    host.install("pg-spawnd");
+    assert_listed(&host, &receipt("ready", NEW, "ok", "ok"));
+}
+
+/// How a user manager is reached: by its runtime folder, or by the bus address alone.
+fn runtime_environment(host: &Host, named: bool) -> (&'static str, String) {
+    match named {
+        true => (
+            "XDG_RUNTIME_DIR",
+            host.path("runtime").display().to_string(),
+        ),
+        false => ("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nowhere".into()),
+    }
+}
+
+/// Enable the installed spawner until reboot, as `enable --runtime` does.
+fn enable_until_reboot(host: &Host) {
+    let wants = host.path("runtime/systemd/user/default.target.wants");
     fs::create_dir_all(&wants).unwrap();
     std::os::unix::fs::symlink(host.unit_file(SPAWND), wants.join(SPAWND)).unwrap();
-    let env = [
-        ("PLANGRAPH_RESTART_STALE_SERVICES", "1"),
-        ("XDG_RUNTIME_DIR", runtime.to_str().unwrap()),
-    ];
+}
+
+/// A release on a host that enabled the unit until reboot switches and keeps that mode.
+fn releases_keeping_a_runtime_enablement(named: bool) {
+    let host = releasing_host(&[]);
+    let previous = host.pid(SPAWND);
+    enable_until_reboot(&host);
+    let (name, value) = runtime_environment(&host, named);
+    let env = [("PLANGRAPH_RESTART_STALE_SERVICES", "1"), (name, &*value)];
     let config = host.fixture.config.to_str().unwrap();
     let output = host
         .fixture
@@ -94,4 +162,41 @@ fn a_release_keeps_a_runtime_enablement() {
     assert_managed(&host);
     assert!(!host.wants(SPAWND).is_symlink());
     assert!(!record(&host).exists());
+}
+
+/// With the runtime folder named by XDG_RUNTIME_DIR.
+#[test]
+fn a_release_keeps_a_runtime_enablement() {
+    releases_keeping_a_runtime_enablement(true);
+}
+
+/// With XDG_RUNTIME_DIR unset, so the user manager names the folder.
+#[test]
+fn a_release_keeps_a_runtime_enablement_without_a_named_runtime_folder() {
+    releases_keeping_a_runtime_enablement(false);
+}
+
+/// Also without a named runtime folder, a unit enabled until reboot beside a transient one is held
+/// to readiness.
+#[test]
+fn a_runtime_enablement_is_found_through_the_user_manager() {
+    let host = running_host(&[], &[]);
+    let unit = "[Service]\nExecStart=%h/.local/bin/pg-spawnd serve\n";
+    fs::write(host.unit_file(SPAWND), unit).unwrap();
+    fs::write(host.transient(SPAWND), unit).unwrap();
+    enable_until_reboot(&host);
+    host.start(SPAWND);
+    fs::write(
+        host.path("ready-reply"),
+        receipt("unready", NEW, "ok", "missing"),
+    )
+    .unwrap();
+    let (name, value) = runtime_environment(&host, false);
+    let config = host.fixture.config.to_str().unwrap();
+    let run = host
+        .fixture
+        .command_with(&[(name, &*value)], &["host-sync", "run", config]);
+    assert_eq!(run.status.code(), Some(1), "{run:?}");
+    assert!(text(&run.stderr).contains("not ready"), "{run:?}");
+    assert_eq!(host.findings("open").len(), 1);
 }

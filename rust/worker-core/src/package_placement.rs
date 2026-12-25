@@ -1,6 +1,8 @@
 //! Shared package/spawner host admission. No model calls or process launching.
 use crate::{
     fleet_series::{self, Sample},
+    fleet_share::Share,
+    host_profile::HostProfile,
     host_readiness::{Record, WRITER_SANDBOX},
     hosts::{HostRegistry, Os, Role},
 };
@@ -40,6 +42,8 @@ pub struct Policy {
     pub require_disk_capacity: bool,
     pub requires_postgres_test_fixture: bool,
     pub worker_host_state: Option<PathBuf>,
+    /// The fleet's share of each host whose profile states one, or why the profile is refused.
+    pub shares: BTreeMap<String, Result<Share, String>>,
 }
 impl Default for Policy {
     fn default() -> Self {
@@ -57,10 +61,31 @@ impl Default for Policy {
             require_disk_capacity: false,
             requires_postgres_test_fixture: false,
             worker_host_state: None,
+            shares: BTreeMap::new(),
         }
     }
 }
 impl Policy {
+    /// Read the shares from the host profiles of a checkout. A host without one has no limit.
+    pub fn apply_shares<'a>(&mut self, checkout: &Path, hosts: impl IntoIterator<Item = &'a str>) {
+        for host in hosts {
+            let path = HostProfile::path_in(checkout, host);
+            if !fleet_series::valid_host(host) || !path.is_file() {
+                continue;
+            }
+            match HostProfile::load(&path) {
+                Ok(profile) => {
+                    if let Some(share) = profile.fleet_share {
+                        self.shares.insert(host.into(), Ok(share));
+                    }
+                }
+                Err(error) => {
+                    self.shares.insert(host.into(), Err(error));
+                }
+            }
+        }
+    }
+
     /// Configure fleet ranking over supplied host facts without probing any host.
     pub fn with_fleet_placement(
         mut self,
@@ -175,6 +200,8 @@ pub fn refusal(candidate: &Candidate, policy: &Policy, now: u64) -> Option<Strin
             "unknown capacity"
         } else if row.cpu_load.unwrap() / row.cores as f64 >= policy.max_load_per_core {
             "load gate"
+        } else if let Some(reason) = share_refusal(policy, row, reservation) {
+            return Some(reason);
         } else {
             return match policy.disk_space.get(&candidate.id) {
                 Some((free, floor)) if free < floor => Some("disk below floor".into()),
@@ -187,6 +214,20 @@ pub fn refusal(candidate: &Candidate, policy: &Policy, now: u64) -> Option<Strin
     };
     Some(reason.into())
 }
+
+/// Why the host's stated share cannot take this start, judged on a sample with known load.
+fn share_refusal(policy: &Policy, row: &Sample, reservation: u64) -> Option<String> {
+    match policy.shares.get(&row.host)? {
+        Ok(share) => share.placement_refusal(
+            reservation,
+            row.cpu_load?,
+            u32::try_from(row.cores).ok()?,
+            policy.max_load_per_core,
+        ),
+        Err(error) => Some(error.clone()),
+    }
+}
+
 /// Rank admitted hosts by the registry floor, placing explicit fallback hosts last.
 pub fn ranked<'a>(
     hosts: &'a [Candidate],

@@ -9,6 +9,8 @@ own file here: `capabilities.d/<ITEM>.toml`, named by its keeper item (several p
 documentation = "docs/example.md#section"
 ```
 
+- `pg-policy --check-changelog-docs` reads `capabilities.toml` and these files as one set
+  ([checks](../docs/ci-gate.md#capability-declarations)).
 - `capabilities.toml` keeps the declarations it has. Correct or remove a row there, add none.
 - Declare a command once. Search first: `git grep -F '["<command>"]' -- capabilities.toml capabilities.d`.
 - When you merge `main` into a branch that appended to `capabilities.toml`, take the file of `main` and move

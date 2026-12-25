@@ -328,6 +328,7 @@ pub(crate) fn admit<P: Ports>(
                 )));
             }
         }
+        crate::overlay_rewrite::require_seat(&plan)?;
         require_current(&plan, &id, ports.now())?;
         let Some(policy) = Policy::from_plan(&plan) else {
             return Ok((plan, None));

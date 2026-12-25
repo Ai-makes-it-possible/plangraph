@@ -2,7 +2,7 @@
 use std::path::Path;
 
 /// Describe observed holders without using the diagnostic to authorize reclamation.
-pub(super) fn preflight_refusal(target: &Path) -> String {
+pub(crate) fn preflight_refusal(target: &Path) -> String {
     #[cfg(target_os = "linux")]
     if let Some(pids) =
         linux::holder_pids(Path::new("/proc"), target).filter(|pids| !pids.is_empty())
