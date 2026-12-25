@@ -71,3 +71,8 @@ then not in force. `in_force` holds for the computer in `seen_on`, which the pag
 names: the one whose tick or place count it is, and for systemd and the publisher's environment the one the
 document is made on. Another computer's timers are not read. A value is `hidden` when the list says so or when it looks like
 a secret, a path or a host address.
+
+The file for project-limited readers (`PLANGRAPH_WEB_READERS`) shows `set` or `not set` for
+the file setting and for the publisher's environment. The page compares those two states.
+The reader login table in `owner-web.toml` is private. The sign-out address, test login and
+test item have hidden values.

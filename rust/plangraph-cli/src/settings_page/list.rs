@@ -46,6 +46,9 @@ pub struct Entry {
     pub not_a_setting: Option<String>,
     #[serde(default)]
     pub hidden: bool,
+    /// Publish only whether a value is set.
+    #[serde(default)]
+    pub presence_only: bool,
     /// What holds where the file does not name the key.
     pub default: Option<String>,
     pub hosts: Option<String>,

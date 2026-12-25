@@ -98,6 +98,81 @@ setting = [
 ]
 "#;
 
+/// Settings publish the state of the readers file and no detail about its readers.
+#[test]
+fn web_reader_settings_publish_only_file_presence() {
+    let mut fixture = Fixture::new(include_str!(
+        "../../../../../configuration/settings-page.toml"
+    ));
+    let id = "deploy/systemd/render.env.example#PLANGRAPH_WEB_READERS";
+    let file = "restricted-list.toml";
+    let contents = "[readers]\nexample-reader = [\"restricted-project\"]\n";
+    fixture.home(file, contents);
+    fixture.home(
+        ".config/plangraph/owner-web.toml",
+        &format!(
+            "sign_out_url = \"https://sign-out.example.invalid\"\ntest_login = \"example-probe\"\n\
+             test_key = \"demo:RESTRICTED-ITEM\"\n{contents}"
+        ),
+    );
+    let document = fixture.document();
+    assert!(row(&document, id)["value"].is_null());
+    assert_eq!(row(&document, id)["running"], "not set");
+
+    fixture.home(
+        ".config/plangraph/render.env",
+        &format!("PLANGRAPH_WEB_READERS={file}\n"),
+    );
+    let document = fixture.document();
+    assert_eq!(row(&document, id)["value"], "set");
+    assert_eq!(row(&document, id)["running"], "not set");
+    assert_eq!(row(&document, id)["in_force"], "no");
+    fixture.set("PLANGRAPH_WEB_READERS", file);
+    let document = fixture.document();
+    assert_eq!(row(&document, id)["running"], "set");
+    assert_eq!(row(&document, id)["in_force"], "yes");
+    for key in ["sign_out_url", "test_login", "test_key"] {
+        let setting = row(
+            &document,
+            &format!("deploy/systemd/owner-web.toml.example#{key}"),
+        );
+        assert_eq!(setting["value"], "hidden");
+        assert_ne!(setting["subject"], "Not in the list");
+    }
+    let text = document.to_string();
+    for private in [
+        file,
+        "example-reader",
+        "restricted-project",
+        "sign-out.example.invalid",
+        "example-probe",
+        "RESTRICTED-ITEM",
+    ] {
+        assert!(!text.contains(private), "{private} is published");
+    }
+    fixture.set("PLANGRAPH_WEB_READERS", "");
+    assert_eq!(row(&fixture.document(), id)["running"], "not set");
+}
+
+/// A broken owner-web file must not bring back login keys published by an older catalogue.
+#[test]
+fn excluded_reader_logins_are_not_kept_from_previous_settings() {
+    let mut fixture = Fixture::new(include_str!(
+        "../../../../../configuration/settings-page.toml"
+    ));
+    fixture.home(".config/plangraph/owner-web.toml", "[readers");
+    fixture.previous = Some(
+        json!({"settings":[
+            {"id":"deploy/systemd/owner-web.toml.example#readers.example-reader",
+             "subject":"Not in the list","name":"Unlisted key readers.example-reader",
+             "hosts":"the publishing computer","projects":"all"}
+        ]})
+        .to_string()
+        .into_bytes(),
+    );
+    assert!(!fixture.document().to_string().contains("example-reader"));
+}
+
 #[test]
 fn a_list_of_objects_is_read_key_by_key() {
     let fixture = Fixture::new(REGISTRY);

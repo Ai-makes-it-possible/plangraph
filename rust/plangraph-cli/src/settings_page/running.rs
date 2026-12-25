@@ -44,6 +44,15 @@ pub fn stamp(time: DateTime<Utc>) -> String {
     time.to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
+/// Whether a setting names a value, using the publisher's empty-variable convention.
+pub(super) fn presence(value: Option<&str>) -> &'static str {
+    if value.is_some_and(|value| !value.is_empty()) {
+        "set"
+    } else {
+        "not set"
+    }
+}
+
 /// A report of a service that never answered.
 fn silent(reason: &str) -> Report {
     Err((reason.into(), None))
@@ -128,11 +137,16 @@ impl<'a> Services<'a> {
     }
 
     /// The publisher is a running service: it reports the environment it runs with.
-    pub fn env(&self, name: &str, default: Option<&str>) -> Report {
+    pub fn env(&self, name: &str, default: Option<&str>, presence_only: bool) -> Report {
         // Set to nothing means unset, as the publisher reads it.
         let value = self.env.get(name).map(String::as_str);
         let value = value.filter(|value| !value.is_empty()).or(default);
-        Ok((value.unwrap_or("not set").into(), stamp(self.now)))
+        let shown = if presence_only {
+            presence(value)
+        } else {
+            value.unwrap_or("not set")
+        };
+        Ok((shown.into(), stamp(self.now)))
     }
 
     /// The computer this document is made on.

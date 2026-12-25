@@ -296,6 +296,7 @@ fn filled(template: &str, captured: &[&str]) -> String {
         })
 }
 
+/// Build a setting row with the file value and any live report the catalogue names.
 fn row(
     source: &Source,
     entry: &Entry,
@@ -315,12 +316,19 @@ fn row(
         .default
         .clone()
         .or_else(|| defaults::of(&source.file, key));
+    let shown_value = |value: &str| {
+        if entry.presence_only {
+            running::presence(Some(value)).into()
+        } else {
+            value.to_owned()
+        }
+    };
     let mut row = Row {
         id: format!("{}#{id}", source.file),
         subject: entry.subject.clone().unwrap_or_default(),
         name: label(entry.name.as_deref().unwrap_or_default()),
-        value: leaf.map(|leaf| leaf.value.clone()),
-        default,
+        value: leaf.map(|leaf| shown_value(&leaf.value)),
+        default: default.as_deref().map(shown_value),
         hidden: false,
         file: source.shown().to_owned(),
         line: leaf.and_then(|leaf| leaf.line),
@@ -343,7 +351,7 @@ fn row(
     } else if let (Some(property), Some(unit)) = (&running.systemd, &running.unit) {
         row.report(services.systemd(unit, property));
     } else if let Some(name) = &running.env {
-        row.report(services.env(name, row.default.as_deref()));
+        row.report(services.env(name, default.as_deref(), entry.presence_only));
     } else if running.places {
         row.report(services.places(host.as_deref().unwrap_or_default()));
     } else {
@@ -501,7 +509,7 @@ fn previous_rows(previous: Option<&[u8]>) -> Vec<Value> {
         .unwrap_or_default()
 }
 
-/// A source that gives nothing now keeps the rows it had, as unknown and without a value.
+/// A silent source keeps earlier rows as unknown and omits keys the catalogue now excludes.
 fn lost(
     previous: &[Value],
     source: &Source,
@@ -512,8 +520,20 @@ fn lost(
     let own = format!("{}#", source.file);
     let kept = previous.iter().filter_map(|row| {
         let text = |name: &str| row[name].as_str().map(str::to_owned);
+        let id = text("id")?;
+        let key: Vec<_> = id
+            .strip_prefix(&own)?
+            .split('.')
+            .map(str::to_owned)
+            .collect();
+        if source
+            .entry(&key)
+            .is_some_and(|entry| entry.not_a_setting.is_some())
+        {
+            return None;
+        }
         Some(Row {
-            id: text("id").filter(|id| id.starts_with(&own))?,
+            id,
             subject: text("subject")?,
             name: text("name")?,
             value: None,
