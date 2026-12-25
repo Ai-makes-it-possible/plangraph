@@ -58,8 +58,8 @@ installed hooks.
 
 The Rust worker fetches the pushed base into a per-run ref, refuses ancestry
 behind fetched origin/main, and creates a detached worktree in the
-run state directory under `runs/<run-id>/worktree`, outside the repository. It runs gpt-6.2-sol at high
-reasoning with the brief on stdin. Before the first turn, and again after a
+run state directory under `runs/<run-id>/worktree`, outside the repository. It runs gpt-6.2-sol
+with the brief on stdin and defaults to high effort. Before the first turn, and again after a
 relaunch onto a refreshed base, it runs `pg-ctx nav-build --commit <base> --default` in the
 worktree so plain `pg-ctx nav <key>` uses that index. It saves `nav_index`
 (`index_identity`, `index_commit`, `index`) in the
@@ -76,8 +76,11 @@ Git's unmerged index. Review requires a committed head containing both source-pi
 
 A card may name `effort` `medium` or `xhigh` only
 together with `effort_decision: "D-<n>"`; any other effort refuses with
-`effort_invalid` or `effort_needs_decision` before Codex starts, and the manifest
-and ledger row record the effort used. The worker leases a private Cargo target
+`effort_invalid` or `effort_needs_decision` before Codex starts. The manifest
+and ledger record the effort used. The feeder supplies the card's effort under
+D-7758. [Feeder model and effort](writer-feeder.md#writer-model-and-effort)
+
+The worker leases a private Cargo target
 for the run. Before every writer turn it ensures that directory exists on the
 host, then uses it as both the Cargo target and build directory in the sandbox.
 Owned fast checks reuse the target. Pool cleanup and disk hygiene protect the

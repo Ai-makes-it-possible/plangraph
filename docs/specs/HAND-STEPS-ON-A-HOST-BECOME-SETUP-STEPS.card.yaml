@@ -1,0 +1,60 @@
+{
+  "project": "plangraph",
+  "prerequisites": [
+    {
+      "kind": "held_at_dispatch",
+      "value": false
+    }
+  ],
+  "cards": {
+    "HAND-STEPS-ON-A-HOST-BECOME-SETUP-STEPS": {
+      "outcome": "Slice A makes fleet setup check and apply use the deployed component declarations for packages, land_app presence and dump folders.",
+      "read_set": [
+        "skills/host-setup/references/windows.md",
+        "skills/host-setup/SKILL.md",
+        "rust/worker-core/src/hosts.rs",
+        "rust/worker-core/src/host_projection.rs",
+        "rust/worker-core/src/host_command.rs",
+        "rust/plangraph-cli/src/site/config.rs",
+        "rust/pg-keeper-backup/src/copy.rs"
+      ],
+      "write_set": [
+        "deploy/manifest.toml",
+        "rust/plangraph-cli/src/deploy_manifest/mod.rs",
+        "rust/plangraph-cli/src/deploy_manifest/validate.rs",
+        "rust/plangraph-cli/src/deploy_manifest/setup.rs",
+        "rust/plangraph-cli/src/setup.rs",
+        "rust/plangraph-cli/src/setup_components.rs",
+        "rust/plangraph-cli/src/land/mod.rs",
+        "rust/plangraph-cli/src/land/app_token.rs",
+        "rust/plangraph-cli/tests/setup_components.rs",
+        "skills/host-setup/references/linux.md",
+        "docs/setup-components.md",
+        "capabilities.d/HAND-STEPS-ON-A-HOST-BECOME-SETUP-STEPS.toml",
+        "changelog.d/HAND-STEPS-ON-A-HOST-BECOME-SETUP-STEPS.md",
+        "docs-map.d/"
+      ],
+      "exports": [
+        "plangraph setup check",
+        "plangraph setup apply",
+        "deploy_manifest::Manifest::setup_component"
+      ],
+      "forbid_paths": [
+        "src/plangraph/",
+        "deploy/bootstrap.sh",
+        "deploy/bootstrap.ps1"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test setup_components",
+      "heldout_check": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test setup_components -- --exact unknown_host_does_not_touch_home",
+      "window_class": "256k",
+      "risk_tags": [
+        "secrets",
+        "live-step"
+      ],
+      "estimate_tokens": 68000
+    }
+  }
+}
