@@ -92,6 +92,11 @@ fn release(home: &Path, repo: &Path) -> Output {
         .env("FIXTURE_CLI", env!("CARGO_BIN_EXE_plangraph"))
         .env("FIXTURE_FLEET_MSG", env!("CARGO_BIN_EXE_fleet-msg"))
         .env("PG_HOST_ROLES", "worker")
+        // A setting of the account that is not Unicode stops nothing.
+        .env(
+            "PG_FIXTURE_BYTES",
+            <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(b"\xff"),
+        )
         .arg("--install-release")
         .arg(repo)
         .output()
@@ -154,4 +159,22 @@ fn a_release_installs_a_fleet_msg_that_starts_from_any_folder() {
     assert!(before == identity(), "a second release changes nothing");
     let status = String::from_utf8_lossy(&second.stdout);
     assert!(!status.contains("fleet-msg client"), "{status}");
+}
+
+/// The rollout's health probe asks every installed program for `--version` with an empty
+/// environment and an empty home, where no checkout holds a client.
+#[test]
+fn the_installed_program_passes_the_health_probe_without_a_checkout() {
+    let home = tempfile::tempdir().unwrap();
+    let probe = Command::new(env!("CARGO_BIN_EXE_fleet-msg"))
+        .arg("--version")
+        .current_dir(home.path())
+        .env_clear()
+        .env("HOME", home.path())
+        .env("USERPROFILE", home.path())
+        .output()
+        .unwrap();
+    assert!(probe.status.success(), "{probe:?}");
+    let version = String::from_utf8_lossy(&probe.stdout);
+    assert!(version.starts_with("fleet-msg "), "{version}");
 }

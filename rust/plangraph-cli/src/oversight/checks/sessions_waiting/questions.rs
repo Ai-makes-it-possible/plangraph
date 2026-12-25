@@ -2,6 +2,7 @@
 use super::Context;
 use crate::site::config::expand;
 use chrono::NaiveDateTime;
+use pg_session_resume::contract::glob_match;
 use std::path::{Component, Path, PathBuf};
 
 /// One question line that has no answer yet.
@@ -78,26 +79,6 @@ pub(super) fn parse(text: &str) -> Vec<Question> {
     questions
 }
 
-/// Whether `name` matches `pattern`, where `*` stands for any run of characters.
-fn matches(pattern: &str, name: &str) -> bool {
-    let mut parts = pattern.split('*');
-    let first = parts.next().unwrap_or_default();
-    let Some(mut rest) = name.strip_prefix(first) else {
-        return false;
-    };
-    let mut parts: Vec<_> = parts.collect();
-    let Some(last) = parts.pop() else {
-        return rest.is_empty();
-    };
-    for part in parts {
-        let Some(found) = rest.find(part) else {
-            return false;
-        };
-        rest = &rest[found + part.len()..];
-    }
-    rest.ends_with(last)
-}
-
 /// The files a configured pattern names; a pattern that names none is an error.
 pub(super) fn expand_pattern(ctx: &Context<'_>, pattern: &str) -> Result<Vec<PathBuf>, String> {
     let path = expand(ctx.home, pattern);
@@ -105,7 +86,8 @@ pub(super) fn expand_pattern(ctx: &Context<'_>, pattern: &str) -> Result<Vec<Pat
         return Ok(vec![path]);
     }
     let mut found = vec![PathBuf::new()];
-    for component in path.components() {
+    let components = path.components().count();
+    for (depth, component) in path.components().enumerate() {
         let name = match component {
             Component::Normal(name) => name.to_string_lossy().into_owned(),
             other => {
@@ -119,14 +101,26 @@ pub(super) fn expand_pattern(ctx: &Context<'_>, pattern: &str) -> Result<Vec<Pat
         }
         let mut next = Vec::new();
         for folder in &found {
-            next.extend(ctx.probe.list_dir(folder)?.into_iter().filter(|entry| {
-                entry
+            // A pattern that begins with a star starts in the working folder.
+            let listed = match folder.as_os_str().is_empty() {
+                true => Path::new("."),
+                false => folder,
+            };
+            for entry in ctx.probe.list_dir(listed)? {
+                let named = entry
                     .file_name()
-                    .is_some_and(|entry| matches(&name, &entry.to_string_lossy()))
-            }));
+                    .is_some_and(|entry| glob_match(&name, &entry.to_string_lossy()));
+                // Below a star that goes on, a file is no folder to look in.
+                let file = || matches!(ctx.probe.stat(&entry), Ok(Some(found)) if found.file);
+                if named && !(depth + 1 < components && file()) {
+                    next.push(entry);
+                }
+            }
         }
         found = next;
     }
+    // Only what is certainly absent is dropped: what cannot be looked at is read and reported.
+    found.retain(|path| !matches!(ctx.probe.stat(path), Ok(None)));
     if found.is_empty() {
         return Err("names no file".into());
     }
@@ -143,14 +137,17 @@ pub(super) fn read(ctx: &Context<'_>, path: &Path) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::oversight::config::{Check, Config, BUILTIN};
+    use crate::oversight::probe::{Probe, SystemProbe};
+    use crate::oversight::probe_fake::FakeProbe;
 
     #[test]
     fn a_pattern_star_matches_any_run_of_characters() {
-        assert!(matches("STATE-*.md", "STATE-a.md"));
-        assert!(matches("*", "anything"));
-        assert!(matches("a*b*c", "axxbyyc"));
-        assert!(!matches("a*b*c", "axxc"));
-        assert!(!matches("STATE.md", "STATE.md.bak"));
+        assert!(glob_match("STATE-*.md", "STATE-a.md"));
+        assert!(glob_match("*", "anything"));
+        assert!(glob_match("a*b*c", "axxbyyc"));
+        assert!(!glob_match("a*b*c", "axxc"));
+        assert!(!glob_match("STATE.md", "STATE.md.bak"));
     }
 
     #[test]
@@ -159,5 +156,51 @@ mod tests {
                     - third?\n\n  ANSWER: yes\n- fourth?\n  detail\n- [x] plain\n";
         let lines: Vec<_> = parse(text).iter().map(|q| q.line).collect();
         assert_eq!(lines, [2, 7]);
+    }
+
+    /// The state files a configured pattern names, read through `probe`.
+    fn expanded(probe: &dyn Probe, home: &Path, pattern: &str) -> Result<Vec<PathBuf>, String> {
+        let ctx = Context {
+            check: &Check::test("sessions.waiting", 600),
+            config: &Config::parse(BUILTIN).unwrap(),
+            probe,
+            env: &Default::default(),
+            home,
+            host: "alpha-box",
+            roles: &Default::default(),
+            prior: Default::default(),
+            now: 0,
+            heartbeat_age: None,
+        };
+        expand_pattern(&ctx, pattern)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_star_names_only_the_files_that_exist() {
+        let home = tempfile::tempdir().unwrap();
+        let work = home.path().join("work");
+        for folder in ["linked", "plain", "without"] {
+            std::fs::create_dir_all(work.join(folder)).unwrap();
+        }
+        std::fs::write(work.join("notes.txt"), "").unwrap();
+        std::fs::write(work.join("plain/STATE.md"), "").unwrap();
+        std::os::unix::fs::symlink("../notes.txt", work.join("linked/STATE.md")).unwrap();
+        let probe = SystemProbe {
+            env: Default::default(),
+        };
+        let named = expanded(&probe, home.path(), "~/work/*/STATE.md");
+        let found = ["linked/STATE.md", "plain/STATE.md"].map(|file| work.join(file));
+        assert_eq!(named, Ok(found.to_vec()));
+        let none = expanded(&probe, home.path(), "~/work/*/OTHER.md");
+        assert_eq!(none, Err("names no file".into()));
+    }
+
+    #[test]
+    fn a_relative_star_scans_the_working_folder() {
+        let mut probe = FakeProbe::default();
+        probe.file("./STATE.md", 1, 0, "");
+        let named = expanded(&probe, Path::new("/nowhere"), "*.md");
+        assert_eq!(named, Ok(vec![PathBuf::from("./STATE.md")]));
     }
 }

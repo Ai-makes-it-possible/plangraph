@@ -1,12 +1,10 @@
 //! `sessions.waiting`: what stands still, what a writer ends and what cannot be read.
 use super::super::clock::FakeClock;
-use super::super::config;
 use super::super::finding::{Finding, Remind, Severity};
-use super::super::inbox::{Reading, Store};
-use super::super::runner::{run_checks, Runtime};
+use super::super::inbox::Store;
+use super::super::runner::run_checks;
 use super::super::send::delivery;
-use super::sessions_waiting::{absences, ID};
-use super::Observation;
+use super::sessions_waiting::ID;
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
 
@@ -136,62 +134,27 @@ fn a_state_line_that_waits_does_not_excuse() {
     assert_eq!(subjects(&fleet.idle_for(61)), ["project:demo"]);
 }
 
-/// File the signals as the runner does and hand over what is due.
-fn deliver(store: &Store, seen: &Observation, at: i64) -> usize {
-    store
-        .edit(|inbox| {
-            let reading = Reading {
-                host: "alpha-box",
-                check: ID,
-                probe: None,
-                dedup: "sessions.waiting:<host>:<subject>",
-                to: &["overseer".into()],
-                now: at,
-                period: 600,
-                clear_after: 1,
-            };
-            let absent: Vec<_> = absences(&seen.data);
-            let change = inbox.observe_with_known_absences(
-                &reading,
-                seen.signals.clone(),
-                seen.complete,
-                &absent,
-            );
-            inbox.owe(&change.urgent);
-            change
-                .urgent
-                .iter()
-                .for_each(|line| inbox.handed_over(line));
-            Ok(change.urgent.len())
-        })
-        .unwrap()
-}
-
 #[test]
 fn a_standing_project_is_sent_again_every_hour_and_cleared_by_a_writer() {
     let mut fleet = Fleet::new();
-    let spool = tempfile::tempdir().unwrap();
-    let store = Store::new(spool.path());
-    let first = fleet.run(ago(61), Value::Null);
-    let seen = fleet.run(NOW, first.data);
-    assert_eq!(deliver(&store, &seen, NOW), 1);
-    let soon = fleet.run(NOW + 600, seen.data);
-    assert_eq!(deliver(&store, &soon, NOW + 600), 0);
-    let later = fleet.run(NOW + 3600, soon.data);
-    assert_eq!(deliver(&store, &later, NOW + 3600), 1);
+    let inbox = tempfile::tempdir().unwrap();
+    let store = Store::new(inbox.path());
+    assert_eq!(fleet.pass(&store, ago(61)), 0);
+    assert_eq!(fleet.pass(&store, NOW), 1);
+    assert_eq!(fleet.pass(&store, NOW + 600), 0);
+    assert_eq!(fleet.pass(&store, NOW + 3600), 1);
     fleet.there(json!([{"repository":"acme/demo"}]), json!([]));
     // Another computer's failure does not keep open what a seen writer ends.
     fleet
         .probe
         .commands
         .insert(fleet.local(), (1, String::new()));
-    let written = fleet.run(NOW + 4200, later.data);
-    assert!(!written.complete);
-    deliver(&store, &written, NOW + 4200);
+    fleet.pass(&store, NOW + 4200);
     let inbox = store.read().unwrap();
     let rows = inbox.list("overseer", NOW + 4200);
-    assert_eq!(rows.len(), 1);
-    assert!(!rows[0].is_open());
+    let waiting: Vec<_> = rows.iter().filter(|row| row.check == ID).collect();
+    assert_eq!(waiting.len(), 1);
+    assert!(!waiting[0].is_open());
 }
 
 #[test]
@@ -238,6 +201,21 @@ fn an_old_unanswered_question_is_reported_with_file_and_line() {
     );
 }
 
+/// The keeper is read beside the computers, so that a slow one of each still ends in findings.
+#[test]
+fn the_keeper_and_the_computers_share_the_time_of_one_pass() {
+    let mut fleet = Fleet::new();
+    fleet.probe.keeper_waits = Some(Duration::from_secs(10));
+    let seen = fleet.run(NOW, Value::Null);
+    assert!(seen.complete, "{:?}", seen.blind);
+    let limits = fleet.probe.limits.lock().unwrap();
+    let reads = limits.iter().filter(|(asked, _)| asked.starts_with("v1/"));
+    let reads: Vec<_> = reads.map(|(_, limit)| *limit).collect();
+    assert_eq!(reads.len(), 2);
+    let keeper: Duration = reads.iter().sum();
+    assert!(keeper < super::super::CHECK_TIMEOUT, "{keeper:?}");
+}
+
 #[test]
 fn an_unreadable_input_is_blind_never_quiet() {
     let mut fleet = Fleet::new();
@@ -275,15 +253,8 @@ fn an_idle_project_reaches_the_overseer_as_one_message() {
     for installed in [true, false] {
         let mut fleet = Fleet::new();
         fleet.keeper();
-        let (home, probe) = (fleet.home.path(), std::mem::take(&mut fleet.probe));
-        let runtime = std::sync::Arc::new(Runtime {
-            config: config::Config::parse(config::BUILTIN).unwrap(),
-            env: Default::default(),
-            home: home.into(),
-            host: "alpha-box".into(),
-            roles: std::collections::BTreeSet::from(["keeper".into()]),
-            probe: std::sync::Arc::new(probe),
-        });
+        let runtime = fleet.runtime();
+        let home = fleet.home.path();
         let inbox = tempfile::tempdir().unwrap();
         let store = Store::new(inbox.path());
         let taken = home.join("taken");

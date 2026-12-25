@@ -313,3 +313,35 @@ fn a_bus_that_stays_down_holds_one_queued_copy_for_each_role() {
     assert_eq!(copies.count(), 2);
     assert_eq!(owed(&store).len(), 100);
 }
+
+/// A config that cannot be read may name another client: the error is said, and the lines still
+/// go out by the default one, or nothing could tell of it.
+#[test]
+fn a_broken_site_config_is_named_and_the_lines_still_go_out() {
+    let (home, inbox) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let store = Store::new(inbox.path());
+    let urgent = hundred(&store);
+    let config = home.path().join(".config/plangraph");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(config.join("site.toml"), "[paths\n").unwrap();
+    client(home.path(), "#!/bin/sh\necho 'sent 1f seq=7'\n");
+    let logs = from_home(&store, home.path(), &urgent, NOW);
+    assert_eq!(logs.len(), 1, "{logs:?}");
+    assert!(logs[0].contains("site config invalid"), "{logs:?}");
+    assert!(owed(&store).is_empty());
+}
+
+#[test]
+fn a_client_gone_after_one_role_counts_only_what_still_waits() {
+    let (home, inbox) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let store = Store::new(inbox.path());
+    let urgent = hundred(&store);
+    client(home.path(), "#!/bin/sh\nrm \"$0\"\necho 'sent 1f seq=7'\n");
+    let logs = from_home(&store, home.path(), &urgent, NOW);
+    let waiting = owed(&store);
+    assert_eq!(waiting.len(), 50);
+    assert_eq!(logs.len(), 1, "{logs:?}");
+    assert!(logs[0].contains("50 lines wait"), "{logs:?}");
+    let named = logs[0].split(' ').nth(1).unwrap();
+    assert!(waiting.iter().any(|line| line.id == named), "{logs:?}");
+}

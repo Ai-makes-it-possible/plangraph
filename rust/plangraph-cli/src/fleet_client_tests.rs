@@ -31,7 +31,7 @@ fn the_client_is_found_in_the_default_checkout() {
     let env = BTreeMap::new();
     let checkout = home.path().join("code/plangraph").join(CLIENT);
     assert_eq!(
-        path(home.path(), &env),
+        path(home.path(), &env).unwrap(),
         checkout,
         "named while it is missing"
     );
@@ -43,7 +43,7 @@ fn the_client_is_found_in_the_default_checkout() {
     assert_eq!(missing(&checkout), None);
     site(home.path(), "[paths]\ncheckout = \"~/elsewhere\"\n");
     let moved = home.path().join("elsewhere").join(CLIENT);
-    assert_eq!(path(home.path(), &env), moved);
+    assert_eq!(path(home.path(), &env).unwrap(), moved);
 }
 
 #[test]
@@ -53,15 +53,30 @@ fn the_registered_checkout_and_then_a_setting_name_the_client() {
     let root = home.path().join("registered");
     registry(home.path(), &root);
     let checkout = home.path().join("code/plangraph").join(CLIENT);
-    assert_eq!(path(home.path(), &env), root.join(CLIENT));
+    assert_eq!(path(home.path(), &env).unwrap(), root.join(CLIENT));
     program(&checkout);
     assert_eq!(
-        path(home.path(), &env),
+        path(home.path(), &env).unwrap(),
         checkout,
         "a registered one that is absent"
     );
     program(&root.join(CLIENT));
-    assert_eq!(path(home.path(), &env), root.join(CLIENT));
+    assert_eq!(path(home.path(), &env).unwrap(), root.join(CLIENT));
     site(home.path(), "[paths]\nfleet_msg = \"~/own/fleet-msg\"\n");
-    assert_eq!(path(home.path(), &env), home.path().join("own/fleet-msg"));
+    assert_eq!(
+        path(home.path(), &env).unwrap(),
+        home.path().join("own/fleet-msg")
+    );
+}
+
+#[test]
+fn a_site_config_that_cannot_be_read_is_an_error_not_the_default_client() {
+    let home = tempfile::tempdir().unwrap();
+    program(&home.path().join("code/plangraph").join(CLIENT));
+    site(home.path(), "[paths\n");
+    let error = path(home.path(), &BTreeMap::new()).unwrap_err();
+    assert!(error.contains("site config invalid"), "{error}");
+    assert!(error.contains("site.toml"), "{error}");
+    let said = status(home.path()).unwrap();
+    assert!(said.contains(&error), "{said}");
 }

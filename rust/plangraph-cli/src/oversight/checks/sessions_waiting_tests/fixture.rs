@@ -1,12 +1,18 @@
 //! A home with two invented computers, a site table and fake Keeper answers.
 use super::super::sessions_waiting::{evaluate, ID};
 use super::super::{Context, Observation};
+use crate::oversight::clock::FakeClock;
 use crate::oversight::config::{self, Check};
+use crate::oversight::inbox::Store;
+use crate::oversight::outbox::deliver;
 use crate::oversight::probe_fake::FakeProbe;
+use crate::oversight::runner::{run_checks, Runtime};
 use chrono::DateTime;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
 
 /// 2027-01-15T08:00:00Z.
 pub(super) const NOW: i64 = 1_800_000_000;
@@ -149,6 +155,34 @@ impl Fleet {
             heartbeat_age: None,
         };
         evaluate(&ctx).unwrap()
+    }
+
+    /// The service's runtime on this computer, with the answers as they are now.
+    pub fn runtime(&self) -> Arc<Runtime> {
+        Arc::new(Runtime {
+            config: config::Config::parse(config::BUILTIN).unwrap(),
+            env: Default::default(),
+            home: self.home.path().into(),
+            host: "alpha-box".into(),
+            roles: std::collections::BTreeSet::from(["keeper".into()]),
+            probe: Arc::new(self.probe.copy()),
+        })
+    }
+
+    /// One run of the check as the service makes it, then its lines to a bus that takes all of
+    /// them: the number of messages.
+    pub fn pass(&mut self, store: &Store, now: i64) -> usize {
+        self.keeper();
+        let (runtime, limit) = (self.runtime(), Duration::from_secs(30));
+        let report = run_checks(&FakeClock(now), runtime, store, Some(ID), limit).unwrap();
+        let mut sent = 0;
+        let take = |_: &str, _: &str| {
+            sent += 1;
+            Ok(())
+        };
+        let unrecorded = deliver(store, &report.urgent, now, take, &mut |_| ());
+        assert!(unrecorded.is_empty(), "{unrecorded:?}");
+        sent
     }
 
     /// Judge `NOW` after a reading `minutes` ago that had the same computers and Keeper.

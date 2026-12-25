@@ -9,13 +9,15 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const ROOTS: &str = "PLANGRAPH_HAND_WRITER_ROOTS";
 /// The env file the writer units load; a command over SSH has to read it itself.
 const ENV_FILE: &str = ".config/plangraph/hand-writer-reaper.env";
 const AGENTS: [&str; 4] = ["claude", "codex", "opencode", "agy"];
 const GIT_LIMIT: Duration = Duration::from_secs(2);
+/// What the commit times of all clones share, so that a census answers in the asking check's time.
+const COMMITS_LIMIT: Duration = Duration::from_secs(8);
 
 /// What one computer says about who writes there.
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -48,18 +50,21 @@ pub(super) fn print(home: &Path, env: &BTreeMap<String, String>) -> Result<(), S
     let repo = expand(home, &site.paths.checkout);
     let rows = local_rows(env, home, &repo, false)?;
     let probe = SystemProbe { env: env.clone() };
-    let census = census(&probe, home, rows, Path::new("/proc"))?;
+    let census = census(&probe, home, rows, Path::new("/proc"), COMMITS_LIMIT)?;
     let line = serde_json::to_string(&census).map_err(|e| e.to_string())?;
     println!("{line}");
     Ok(())
 }
 
 /// Join the run rows of this computer with the agent programs and commits of its writer clones.
+/// The writers are all read or the census fails; commit times only until `commits` is used up,
+/// which the note then says.
 pub(super) fn census(
     probe: &dyn Probe,
     home: &Path,
     rows: Vec<ListedRun>,
     proc_root: &Path,
+    commits: Duration,
 ) -> Result<Census, String> {
     let roots = roots(probe, home)?;
     let mut census = Census {
@@ -76,16 +81,22 @@ pub(super) fn census(
             .find_map(|key| key.split_once(':'))
             .map(|(project, _)| project.to_owned());
         // The folder names the project of a run whose item does not.
-        let repository = run
-            .cwd
-            .as_str()
-            .filter(|_| project.is_none())
-            .and_then(|cwd| origin(Path::new(cwd), &mut origins).ok());
+        let folder = match (&project, run.cwd.as_str()) {
+            (None, Some(cwd)) => origin(Path::new(cwd), &mut origins),
+            _ => Err("it names no folder".into()),
+        };
         let writes = run.writer()
             && run.status == "running"
             && !run.writer_place_released
             && row["stale"] != true;
+        let repository = folder.as_ref().ok().cloned();
         if writes {
+            // A writer that no project can be named for would leave its project looking idle.
+            if let (None, Err(error)) = (&project, &folder) {
+                return Err(format!(
+                    "cannot read the origin of a writer's folder: {error}"
+                ));
+            }
             census.writers.push(Writer {
                 project: project.clone(),
                 repository: repository.clone(),
@@ -107,7 +118,24 @@ pub(super) fn census(
         }
     }
     let clones = clones(probe, &roots)?;
-    for clone in &clones {
+    for folder in agent_folders(proc_root)? {
+        let Some(clone) = clones.iter().find(|clone| folder.starts_with(clone)) else {
+            continue;
+        };
+        let repository = origin(clone, &mut origins)
+            .map_err(|error| format!("cannot read the origin of a writer clone: {error}"))?;
+        census.writers.push(Writer {
+            project: None,
+            repository: Some(repository),
+        });
+    }
+    let end = Instant::now() + commits;
+    for (read, clone) in clones.iter().enumerate() {
+        if Instant::now() >= end {
+            let left = clones.len() - read;
+            census.note = Some(format!("no time for the commits of {left} writer clones"));
+            break;
+        }
         let Ok(repository) = origin(clone, &mut origins) else {
             continue;
         };
@@ -119,17 +147,6 @@ pub(super) fn census(
                 at,
             });
         }
-    }
-    for folder in agent_folders(proc_root)? {
-        let Some(clone) = clones.iter().find(|clone| folder.starts_with(clone)) else {
-            continue;
-        };
-        let repository = origin(clone, &mut origins)
-            .map_err(|error| format!("cannot read the origin of a writer clone: {error}"))?;
-        census.writers.push(Writer {
-            project: None,
-            repository: Some(repository),
-        });
     }
     Ok(census)
 }
@@ -218,7 +235,7 @@ fn is_agent(command: &[u8]) -> bool {
 fn agent_folders(proc_root: &Path) -> Result<Vec<PathBuf>, String> {
     use std::io::ErrorKind::NotFound;
     use std::os::unix::fs::MetadataExt;
-    let own = std::fs::metadata("/proc/self")
+    let own = std::fs::metadata(proc_root.join("self"))
         .map_err(|e| format!("cannot read the own process: {e}"))?
         .uid();
     let unread = |error: std::io::Error| format!("cannot read the process list: {error}");

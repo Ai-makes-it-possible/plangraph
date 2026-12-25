@@ -941,7 +941,8 @@ leaves that check to the candidate CLI.
 
 One released binary is `fleet-msg`: it runs the fleet bus client that sends
 [urgent lines](operations/oversight-inbox.md), from any folder. A release prints
-the path of a client that is missing.
+the path of a client that is missing. `fleet-msg --version` alone is answered by
+the released program itself, so the health probe needs no checkout.
 
 Each call of the candidate CLI has a time budget: 540 seconds for activation,
 120 seconds for planning, readback and owner lookup. A call that runs out of

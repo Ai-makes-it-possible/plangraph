@@ -45,7 +45,8 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     let site = SiteConfig::load(ctx.home)?;
     let prior: Data = serde_json::from_value(ctx.prior.clone()).unwrap_or_default();
     let mut unread = BTreeMap::new();
-    let work = match inputs::keeper(ctx) {
+    let (work, computers) = inputs::read(ctx);
+    let work = match work {
         Ok(work) => Some(work),
         Err(error) => {
             unread.insert("keeper".to_owned(), error);
@@ -54,7 +55,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     };
     let mut complete = true;
     let (mut writers, mut activity, mut notes) = (Vec::new(), Vec::new(), Vec::new());
-    match inputs::computers(ctx) {
+    match computers {
         Ok(computers) => {
             for (name, answer) in computers {
                 match answer {

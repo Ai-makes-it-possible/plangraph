@@ -17,9 +17,24 @@ pub(crate) const CLIENT: &str = if cfg!(windows) {
 
 /// The client that alarms are sent with: the file `[paths] fleet_msg` names, else the one of the
 /// registered plangraph checkout, else of `[paths] checkout`. A registered one that is absent
-/// gives way to a checkout that has it.
-pub(crate) fn path(home: &Path, env: &BTreeMap<String, String>) -> PathBuf {
-    let site = SiteConfig::load(home).unwrap_or_default();
+/// gives way to a checkout that has it. A site config that cannot be read is an error: it may
+/// name another client.
+pub(crate) fn path(home: &Path, env: &BTreeMap<String, String>) -> Result<PathBuf, String> {
+    let site = SiteConfig::load(home).map_err(|error| {
+        let config = crate::site::config::path(home);
+        format!("{error} at {}", config.display())
+    })?;
+    Ok(named_by(home, env, &site))
+}
+
+/// The client as it is named without any setting of the site config: the sender's way to get a
+/// line out although the config is broken.
+pub(crate) fn unset_path(home: &Path, env: &BTreeMap<String, String>) -> PathBuf {
+    named_by(home, env, &SiteConfig::default())
+}
+
+/// The client that `site` and the host registry name.
+fn named_by(home: &Path, env: &BTreeMap<String, String>, site: &SiteConfig) -> PathBuf {
     if let Some(named) = &site.paths.fleet_msg {
         return expand(home, named);
     }
@@ -51,17 +66,41 @@ pub(crate) fn problem(path: &Path) -> Option<String> {
     missing(path).map(|reason| format!("fleet-msg client {reason} at {}", path.display()))
 }
 
+/// This process's environment, without the variables that are not Unicode: none of them is a
+/// setting that is read here.
+fn environment() -> BTreeMap<String, String> {
+    std::env::vars_os()
+        .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
+        .collect()
+}
+
+/// The line `host-sync` prints about a client that cannot be named or used.
+pub(crate) fn status(home: &Path) -> Option<String> {
+    match path(home, &environment()) {
+        Ok(client) => problem(&client),
+        Err(error) => Some(format!("fleet-msg client is unknown: {error}")),
+    }
+}
+
 /// Run the checkout's client with `args` and return its exit status; the installed `fleet-msg`
 /// does this from any folder.
 pub fn run(args: Vec<OsString>) -> i32 {
-    let env = std::env::vars_os()
-        .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
-        .collect();
+    // The rollout asks every installed program this where there is no checkout.
+    if args.len() == 1 && args[0].as_os_str() == "--version" {
+        println!("fleet-msg {}", env!("CARGO_PKG_VERSION"));
+        return 0;
+    }
     let Some(home) = crate::host_sync::Env::from_process().home else {
         eprintln!("fleet-msg: HOME is not set");
         return 1;
     };
-    let client = path(&home, &env);
+    let client = match path(&home, &environment()) {
+        Ok(client) => client,
+        Err(error) => {
+            eprintln!("fleet-msg client is unknown: {error}");
+            return 1;
+        }
+    };
     if let Some(problem) = problem(&client) {
         eprintln!("{problem}");
         return 1;

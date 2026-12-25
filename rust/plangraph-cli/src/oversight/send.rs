@@ -52,7 +52,13 @@ pub(super) fn delivery(
     };
     // What an earlier run left behind, before any client of this one can drain it.
     give_back(&spool.join(STAGING), spool);
-    let program = crate::fleet_client::path(&runtime.home, &runtime.env);
+    let program = crate::fleet_client::path(&runtime.home, &runtime.env).unwrap_or_else(|error| {
+        // A config that cannot be read must not silence the lines that say so.
+        log(&format!(
+            "NOTIFY-CONFIG {error}; the default client is used"
+        ));
+        crate::fleet_client::unset_path(&runtime.home, &runtime.env)
+    });
     let waiting = live(store, urgent)?;
     if let Some(why) = crate::fleet_client::missing(&program) {
         report_client(store, runtime, now, &program, Some(why), &waiting, log)?;
@@ -60,20 +66,28 @@ pub(super) fn delivery(
     }
     // This run sends its lines anew: an older queued copy of them would only repeat them.
     withdraw(spool);
-    let mut stopped = None;
+    let (mut stopped, mut reached) = (None, BTreeSet::new());
     let mut bus = bus(&program, spool, &waiting, end);
     let send = |role: &str, message: &str| {
         let sent = bus(role, message);
-        if let Err(error) = &sent {
-            if error.starts_with(CANNOT_START) {
-                stopped = Some(error.clone());
+        match &sent {
+            Ok(()) => {
+                reached.insert(role.to_owned());
             }
+            Err(error) if error.starts_with(CANNOT_START) => stopped = Some(error.clone()),
+            Err(_) => {}
         }
         sent
     };
     let unrecorded = deliver(store, &waiting, now, send, log);
+    // A client that could not start leaves only the lines of the roles it did not reach.
+    let left: Vec<_> = waiting
+        .iter()
+        .filter(|line| !line.to.iter().all(|role| reached.contains(role)))
+        .cloned()
+        .collect();
     let why = stopped.as_deref();
-    report_client(store, runtime, now, &program, why, &waiting, log)?;
+    report_client(store, runtime, now, &program, why, &left, log)?;
     if why.is_none() {
         drain(&program, spool, end);
     }
@@ -158,7 +172,8 @@ fn note_queued(staging: &Path) {
     if !names.is_empty() {
         let list = staging.join(QUEUED);
         let earlier = std::fs::read_to_string(&list).unwrap_or_default();
-        let _ = std::fs::write(list, earlier + &names);
+        // Whole or not at all: a cut list would forget the names of earlier copies.
+        let _ = atomic::write(&list, (earlier + &names).as_bytes());
     }
 }
 
@@ -170,7 +185,10 @@ fn withdraw(spool: &Path) {
         return;
     }
     let list = staging.join(QUEUED);
-    for name in std::fs::read_to_string(&list).unwrap_or_default().lines() {
+    let Ok(names) = std::fs::read_to_string(&list) else {
+        return;
+    };
+    for name in names.lines() {
         let name = Path::new(name);
         if name.file_name() == Some(name.as_os_str()) && is_message(name) {
             let _ = std::fs::remove_file(spool.join(name));

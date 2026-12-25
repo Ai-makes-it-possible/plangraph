@@ -16,7 +16,7 @@ impl Computer {
         let home = tempfile::tempdir().unwrap();
         let base = home.path().canonicalize().unwrap();
         let (proc_root, root) = (base.join("proc"), base.join("writers"));
-        std::fs::create_dir_all(&proc_root).unwrap();
+        std::fs::create_dir_all(proc_root.join("self")).unwrap();
         let mut probe = FakeProbe::default();
         let line = format!("# roots\n{ROOTS}=\"{}\"\n", root.display());
         probe.file(home.path().join(ENV_FILE), 1, 0, line);
@@ -48,7 +48,12 @@ impl Computer {
     }
 
     fn census(&self, rows: Vec<ListedRun>) -> Result<Census, String> {
-        census(&self.probe, self.home.path(), rows, &self.proc_root)
+        self.census_within(rows, Duration::from_secs(30))
+    }
+
+    fn census_within(&self, rows: Vec<ListedRun>, commits: Duration) -> Result<Census, String> {
+        let (home, proc_root) = (self.home.path(), &self.proc_root);
+        census(&self.probe, home, rows, proc_root, commits)
     }
 }
 
@@ -139,6 +144,12 @@ fn a_commit_in_a_writer_clone_is_activity() {
     assert_eq!(census.activity.len(), 1);
     assert_eq!(census.activity[0].kind, "commit");
     assert_eq!(census.activity[0].repository.as_deref(), Some("acme/demo"));
+    computer.program(17, "claude", &clone);
+    let late = computer.census_within(Vec::new(), Duration::ZERO).unwrap();
+    assert_eq!(late.writers.len(), 1, "a writer is read whatever the time");
+    assert!(late.activity.is_empty());
+    let note = late.note.unwrap();
+    assert!(note.contains("commits of 1 writer clones"), "{note}");
 }
 
 #[test]
@@ -154,4 +165,47 @@ fn what_cannot_be_read_is_an_error_and_no_roots_are_noted() {
     assert!(census.note.unwrap().contains("no writer clone roots"));
     computer.probe.reads_fail = true;
     assert!(computer.census(Vec::new()).is_err());
+}
+
+#[test]
+fn a_writing_run_that_no_project_can_be_named_for_is_an_error() {
+    let computer = Computer::new();
+    let gone = computer.root.join("reaped");
+    for fields in [json!({"cwd":gone}), json!({})] {
+        let error = computer.census(vec![row(fields)]).unwrap_err();
+        assert!(error.contains("origin"), "{error}");
+    }
+    let ended = row(json!({"cwd":gone,"status":"passed","ended":5.0}));
+    assert!(computer.census(vec![ended]).unwrap().writers.is_empty());
+}
+
+#[test]
+fn the_own_user_is_read_from_the_process_list() {
+    let computer = Computer::new();
+    std::fs::remove_dir(computer.proc_root.join("self")).unwrap();
+    let error = computer.census(Vec::new()).unwrap_err();
+    assert!(error.contains("own process"), "{error}");
+}
+
+#[test]
+fn the_setting_names_the_roots_before_the_env_file() {
+    let mut computer = Computer::new();
+    let other = computer.home.path().canonicalize().unwrap().join("other");
+    let clone = other.join("three");
+    std::fs::create_dir_all(&clone).unwrap();
+    git(&clone, &["init", "-q"]).unwrap();
+    let origin = "git@example.invalid:acme/set.git";
+    git(&clone, &["remote", "add", "origin", origin]).unwrap();
+    computer.probe.file(clone.clone(), 4, 0, "");
+    let value = other.display().to_string();
+    computer.probe.settings.insert(ROOTS.into(), value);
+    computer.program(15, "claude", &clone);
+    computer.program(16, "claude", &computer.root.join("one"));
+    let census = computer.census(Vec::new()).unwrap();
+    let found: Vec<_> = census
+        .writers
+        .iter()
+        .map(|writer| writer.repository.as_deref())
+        .collect();
+    assert_eq!(found, [Some("acme/set")]);
 }

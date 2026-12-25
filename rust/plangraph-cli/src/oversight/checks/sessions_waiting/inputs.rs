@@ -12,11 +12,15 @@ pub(super) const READY: &str = "v1/ready?fmt=json&agent=1&all=1";
 pub(super) const ITEMS: &str = "v1/snapshot?fmt=json&fields=project,state,updated_at&blocks=items";
 /// One computer's census has to fit into the check's time.
 const CENSUS_LIMIT: Duration = Duration::from_secs(22);
+/// One of the two keeper reads: both together end before a census has to.
+const READ_LIMIT: Duration = Duration::from_secs(10);
 
 /// The program and arguments that ask one computer, or why it cannot be asked.
 type Ask = Result<(String, Vec<String>), String>;
 /// What one computer answered, or why it cannot be read.
 type Answer = Result<Census, String>;
+/// Every computer of the host table with its answer.
+type Computers = Result<Vec<(String, Answer)>, String>;
 
 /// What the Keeper says about the projects.
 #[derive(Default)]
@@ -28,7 +32,7 @@ pub(super) struct Work {
 }
 
 fn rows(ctx: &Context<'_>, path: &str) -> Result<Vec<Value>, String> {
-    let body = ctx.probe.http_get(path, true)?;
+    let body = ctx.probe.keeper_view(path, READ_LIMIT)?;
     let mut answer: Value =
         serde_json::from_slice(&body).map_err(|_| "keeper answer is not JSON")?;
     match answer["items"].take() {
@@ -44,7 +48,7 @@ fn project(row: &Value) -> Result<&str, String> {
 }
 
 /// Count the ready and the held items of each project and note its latest change.
-pub(super) fn keeper(ctx: &Context<'_>) -> Result<Work, String> {
+fn keeper(ctx: &Context<'_>) -> Result<Work, String> {
     let mut work = Work::default();
     for row in rows(ctx, READY)? {
         *work.ready.entry(project(&row)?.into()).or_default() += 1;
@@ -109,8 +113,20 @@ fn census(ctx: &Context<'_>, program: &str, args: &[String]) -> Answer {
     Ok(census)
 }
 
+/// Read the keeper beside the computers, so that the slower of the two bounds the pass.
+pub(super) fn read(ctx: &Context<'_>) -> (Result<Work, String>, Computers) {
+    std::thread::scope(|scope| {
+        let work = scope.spawn(|| keeper(ctx));
+        let computers = computers(ctx);
+        let work = work
+            .join()
+            .unwrap_or_else(|_| Err("keeper read panicked".into()));
+        (work, computers)
+    })
+}
+
 /// Ask all computers at once; each answers with its census or why it cannot be read.
-pub(super) fn computers(ctx: &Context<'_>) -> Result<Vec<(String, Answer)>, String> {
+fn computers(ctx: &Context<'_>) -> Computers {
     let commands = commands(ctx)?;
     Ok(std::thread::scope(|scope| {
         let asked: Vec<_> = commands

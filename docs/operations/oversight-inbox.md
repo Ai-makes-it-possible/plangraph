@@ -61,8 +61,11 @@ program of the same user whose working folder is inside a writer clone; the clon
 names its repository. Clones are the folders directly under `PLANGRAPH_HAND_WRITER_ROOTS`, read
 from the environment or `~/.config/plangraph/hand-writer-reaper.env`. A computer without roots
 shows no hand-started writer, and the finding notes it. An attended or coordinating session is
-no writer. Agent programs are read on Linux only.
+no writer. Agent programs are read from `/proc`, so the census of a computer that is not Linux
+fails. So does one with a writer run that names no project and whose folder has no readable
+`origin`. The commit times of the clones share eight seconds; the note counts those not read.
 
+The Keeper is read while the computers answer, each of its two reads within ten seconds.
 A computer, a state file, the Keeper or a session list that cannot be read makes the run blind
 and is named. A project is not called idle from missing data, and its clock goes on. A second
 failed reading in a row is a finding of its own, sent hourly, that lists the projects waiting
@@ -202,6 +205,9 @@ same file from any folder. A client that is missing or cannot start is one
 finding, `oversight.blind:client`, with the host, the path and the number of
 waiting lines, and one log line in each run; no other send of that run is tried
 and every line stays due. The next run with a working client clears it.
+A site config that cannot be read or parsed may name another client: `fleet-msg` and the
+`host-sync` status name the error instead of a client, and the sender logs it and uses the
+client it would use without the file, so that lines still go out.
 
 The client writes each message into `oversight/` inside the shared spool, so that
 older queued messages do not delay it; one that is only queued moves to the shared
