@@ -1,6 +1,22 @@
-//! Native blocked reply checks in a disposable Git worktree.
+//! Native writer admission and blocked reply checks.
 use super::{sandbox_tests::fixture_host, *};
 use std::time::Duration;
+
+/// Check that a real feeder card passes native admission and reaches the Codex arguments.
+#[cfg(unix)]
+#[test]
+fn native_writer_reader_accepts_the_feeder_card_effort() {
+    use plangraph_cli::feeder::{card, Policy, Task};
+    for (tier, expected) in [("standard", "medium"), ("high", "high")] {
+        let item: Task =
+            serde_json::from_value(json!({"key":"demo:ROUTE","review_tier":tier})).unwrap();
+        let card = card(&item, ".", "reviews", &Policy::default());
+        check_launch_card(&card).unwrap();
+        let args = model_args(&writer_effort(&card).unwrap());
+        assert_eq!(card["model"], args[1]);
+        assert_eq!(args[3], format!("model_reasoning_effort={expected}"));
+    }
+}
 
 /// The actual Host must verify both types of dirt and reject an unbound status artifact.
 #[test]

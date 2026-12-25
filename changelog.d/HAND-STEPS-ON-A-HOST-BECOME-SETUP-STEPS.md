@@ -1,0 +1,1 @@
+- Specify the setup components for Ubuntu packages, land App configuration and Keeper dump directories, the Keeper definition and close checks, and the daily and post-release setup checks.
