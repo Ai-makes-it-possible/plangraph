@@ -338,6 +338,8 @@ PG_FIXTURE_HOOK="$4" PG_FIXTURE_DELEGATE_TARGET="$PG_FIXTURE_TARGET" PREFLIGHT_P
             )
             .env("CARGO_HOME", &cargo_home)
             .env("XDG_CONFIG_HOME", fixture.path().join("config"))
+            // A held lease is the case below: the hook waits a second for it, not half an hour.
+            .env(pg_worker_core::cargo_lease_wait::BOUND_ENV, "1")
             .env_remove("PLANGRAPH_WRITER_LAUNCH_BASE")
             .env_remove("PLANGRAPH_SCRUB_WORDS")
             .env_remove("PLANGRAPH_SCRUB_RULES")

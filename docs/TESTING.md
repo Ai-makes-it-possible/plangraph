@@ -410,6 +410,9 @@ for injected ports); without it the seat is refused as stale.
 where none does, a test that needs one prints why and ends, and in a job that sets
 `RUST_ARCHIVE_ROOT` it fails instead.
 
+An integration finding about an unchanged reader is scoped by its pinned reader edge, so
+`review_part_credit_attribution_tests` builds integration parts that list only changed files.
+
 ## W22 measured evidence (local sandbox)
 
 The live-page gate, export, alert, and setup fixtures run under `cargo test -p plangraph-cli --lib live_page` and `cargo test -p plangraph-cli --lib setup_render` from `rust/`.

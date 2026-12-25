@@ -1,4 +1,4 @@
-use super::tests::{completed_agy_fixture, git_ok};
+use super::tests::{completed_agy_fixture, finished_review_fixture, finished_review_with, git_ok};
 use super::*;
 use pg_worker_core::run::record::new_run_id;
 
@@ -16,6 +16,68 @@ fn cli_review_ignores_quoted_test_gaming_lines() {
         assert_eq!(record.get("verdict"), Some(&json!("pass")));
         assert_eq!(record.get("test_gaming"), Some(&json!(gaming)), "{field}");
     }
+}
+
+/// The native writer's driver runs the checks itself, so the pass of a seat it started counts
+/// without a test run. The card is caller input: only the driver's ticket in the run folder of a
+/// live native writer waives the report.
+#[test]
+fn only_a_review_the_native_driver_started_passes_without_a_test_run() {
+    let answer =
+        "No findings in src/lib.rs:1.\nTESTS: none: Bash denied\nVERDICT: PASS\nTEST_GAMING: no\n";
+    let leg = json!({"id":"agy-claude-sonnet-5-5-high", "harness":"agy",
+                     "model":"claude-sonnet-5-5-high", "family":"claude"});
+    let live = json!({"run_kind":"native-codex"});
+    for (case, writer, status, ticket_head, verdict) in [
+        ("driver", Some(live.clone()), Status::Running, None, "pass"),
+        ("no run", None, Status::Running, None, "no_verdict"),
+        (
+            "ended",
+            Some(live.clone()),
+            Status::Completed,
+            None,
+            "no_verdict",
+        ),
+        (
+            "other kind",
+            Some(json!({"run_kind":"cli"})),
+            Status::Running,
+            None,
+            "no_verdict",
+        ),
+        (
+            "other head",
+            Some(live),
+            Status::Running,
+            Some("0".repeat(40)),
+            "no_verdict",
+        ),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let run = new_run_id();
+        if let Some(metadata) = writer {
+            crate::runs::create(dir.path(), &run, "fixture", metadata, status)
+                .ok()
+                .unwrap();
+        }
+        let folder = dir.path().join("runs").join(&run);
+        std::fs::create_dir_all(&folder).unwrap();
+        let (record, _, _) = finished_review_with(dir.path(), answer, leg.clone(), |head| {
+            let ticket_head = ticket_head.as_deref().unwrap_or(head);
+            let ticket = crate::review_test_evidence::issue_ticket(&folder, ticket_head).unwrap();
+            json!({"native_writer_run": run, "native_review_ticket": ticket})
+        });
+        let value = record.to_value();
+        assert_eq!(value["verdict"], verdict, "{case}: {value}");
+        if verdict == "pass" {
+            assert_eq!(value["test_gap"], "none: Bash denied");
+        }
+    }
+    // A run id alone, as any caller can type it, waives nothing.
+    let dir = tempfile::tempdir().unwrap();
+    let card = json!({"native_writer_run": new_run_id()});
+    let (record, _, _) = finished_review_fixture(dir.path(), answer, leg, &card);
+    assert_eq!(record.to_value()["reason"], "review_tests_unavailable");
 }
 
 #[test]
