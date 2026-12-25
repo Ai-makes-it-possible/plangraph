@@ -419,6 +419,11 @@ fn local(
     };
     let stdout = normalize(&String::from_utf8_lossy(&output.stdout));
     let stderr = normalize(&String::from_utf8_lossy(&output.stderr));
+    // A writer may be running after a successful launch, even if the output below fails:
+    // only an acknowledged stop releases its claims.
+    if output.status.success() {
+        claims.started();
+    }
     write!(out, "{stdout}")?;
     io::stderr().write_all(stderr.as_bytes())?;
     if !output.status.success() {
@@ -427,8 +432,6 @@ fn local(
         lifecycle.finish("failed", code, Some("launch_failed"))?;
         return Ok(code);
     }
-    // From here a writer may be running: only an acknowledged stop releases its claims.
-    claims.started();
     let sid = match identity::session_id(&stdout, &name, launched_ms, &args.cwd, &paths.home)
         .and_then(|id| {
             id.or_else(|| resume.map(|resume| resume.id.clone()))

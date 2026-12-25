@@ -6,6 +6,7 @@ use serde_json::json;
 use std::{fs, process::Stdio};
 
 const KEEPER: &str = r#"#!/bin/sh
+test -n "$FIXTURE_ROOT" || exit 0
 cat >/dev/null
 for last do :; done
 printf '%s\n' "$last" >> "$FIXTURE_ROOT/calls"
@@ -75,14 +76,24 @@ pub fn check(launcher: &Launcher) {
         fs::write(s.path("agents.json"), "unfinished JSON").unwrap();
     });
     assert_eq!(unnamed, (true, false), "no job was named, so none stopped");
-    // The launcher's own output fails after the session started.
-    let unprinted = launch(launcher, 1, |_, command| {
-        let full = fs::OpenOptions::new()
-            .write(true)
-            .open("/dev/full")
-            .unwrap();
-        command.stdout(Stdio::from(full));
-    });
-    assert_eq!(unprinted, (true, false), "the session is running");
+    // The launcher's own output fails after the session started: at its end when the output
+    // is buffered, at once when it is not.
+    for unbuffered in [false, true] {
+        let unprinted = launch(launcher, 1, |_, command| {
+            let full = fs::OpenOptions::new()
+                .write(true)
+                .open("/dev/full")
+                .unwrap();
+            command.stdout(Stdio::from(full));
+            if unbuffered {
+                command.env("PYTHONUNBUFFERED", "1");
+            }
+        });
+        assert_eq!(
+            unprinted,
+            (true, false),
+            "the session is running, unbuffered: {unbuffered}"
+        );
+    }
     println!("fleet-launch fixture claims::check passed");
 }

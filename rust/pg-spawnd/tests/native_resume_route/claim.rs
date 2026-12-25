@@ -13,8 +13,9 @@ use std::{
 /// A Keeper that refuses every claim of a key in `claimed`, and shows that key as claimed by
 /// `holder`. Every request it gets is one line of `calls`.
 const KEEPER: &str = r#"#!/bin/sh
+test -n "$FIXTURE_CALLS" || exit 0
 cat >/dev/null
-printf '%s\n' "$*" >> "$HOME/calls"
+printf '%s\n' "$*" >> "$FIXTURE_CALLS"
 for last do :; done
 case "$last" in
   */v1/claim*)
@@ -44,6 +45,7 @@ fn resume(fixture: &Fixture, body: &Value, claimed: &str, holder: &str) -> Value
         .env("PG_URL", "http://127.0.0.1")
         .env("PG_TOKEN_FILE", root.join("token"))
         .env("PG_SPAWND_ADAPTER", root.join("bin/scope-adapter"))
+        .env("FIXTURE_CALLS", root.join("calls"))
         .env("FIXTURE_CLAIMED", claimed)
         .env("FIXTURE_HOLDER", holder)
         .stdin(Stdio::piped())
