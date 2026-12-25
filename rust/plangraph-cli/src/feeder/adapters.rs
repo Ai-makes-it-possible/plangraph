@@ -1,7 +1,7 @@
 use super::deadline::{
     deadlines, release_until, request_limit, source_deadline, work_deadline, Deadlines, DEADLINE,
 };
-use super::{backoff, live, receipts, *};
+use super::{backoff, launch, live, receipts, *};
 use pg_worker_core::host_command::capture_until;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Seek, Write};
@@ -690,7 +690,7 @@ impl<T: Transport> Adapters<'_, T> {
             .map_err(|_| io::Error::other("cannot create launch directory"))?;
         let card_path = dir.path().join("card.json");
         let prompt_path = dir.path().join("brief.md");
-        fs::write(&card_path, card.to_string())
+        fs::write(&card_path, launch::launch_card(card, claims).to_string())
             .map_err(|_| io::Error::other("cannot write card"))?;
         fs::write(&prompt_path, brief).map_err(|_| io::Error::other("cannot write brief"))?;
         let mut cmd = python(self.env, &self.repo);
