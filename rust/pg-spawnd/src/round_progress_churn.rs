@@ -31,11 +31,12 @@ pub(crate) fn high_files(text: &str) -> Value {
     })))
 }
 
-/// A churn streak ends after either of the two latest adjacent file sets is disjoint.
+/// A churn streak ends after either of the two latest adjacent review file sets is disjoint.
+/// Rounds without a review (a null entry) are skipped, not read as a break.
 pub(crate) fn high_file_churn(reviews: impl Iterator<Item = Value>) -> bool {
     let mut previous = Value::Null;
     let (mut prior_churn, mut stopped) = (false, false);
-    for files in reviews {
+    for files in reviews.filter(|files| !files.is_null()) {
         let churn = previous
             .as_array()
             .zip(files.as_array())

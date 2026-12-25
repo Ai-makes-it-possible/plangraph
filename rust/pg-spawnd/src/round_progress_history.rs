@@ -3,7 +3,7 @@ use super::{refused, INITIAL};
 use crate::errors::ToolError;
 use pg_spawnd::record_file::{read_json, ReadError};
 use pg_worker_core::run::record::valid_run_id;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::path::Path;
 
 pub(crate) fn ledger_identity(value: &Value) -> Option<&str> {
@@ -56,11 +56,17 @@ pub(crate) fn batch_runs(state: &Path, batch: &str) -> Result<Vec<Value>, ToolEr
 }
 
 /// Read both standalone fixes and fix turns durably owned by a native run.
+///
+/// A native run admitted as fix round N has no standalone verdict file. Its first saved internal
+/// review (turn N+1) is the review of its own work, so that turn is folded into the run's entry
+/// and later turns shift down by one: the run and its turns count once. A run without saved turns
+/// stays a plain entry and is judged by its verdict file.
 pub(super) fn numbered_rounds(
     runs: impl IntoIterator<Item = Value>,
 ) -> Result<Vec<Value>, ToolError> {
     let mut rounds = Vec::new();
-    for run in runs {
+    for mut run in runs {
+        let mut turns = Vec::new();
         if let Some(native) = run.get("native_fix_rounds") {
             let native = native
                 .as_array()
@@ -87,12 +93,34 @@ pub(super) fn numbered_rounds(
                     }
                 }
                 turn["native_round"] = Value::Bool(true);
-                rounds.push(turn);
+                turns.push(turn);
             }
         }
-        if run["writer_round"].is_u64() {
+        if let (Some(number), false) = (run["writer_round"].as_u64(), turns.is_empty()) {
+            turns.sort_by_key(|t| t["writer_round"].as_u64().unwrap());
+            if turns[0]["writer_round"] != number + 1 {
+                return Err(refused("round_history_invalid"));
+            }
+            let first = turns.remove(0);
+            for field in [
+                "round_blockers",
+                "round_failing_checks",
+                "round_high_files",
+                "round_output",
+                "head",
+            ] {
+                run[field] = first[field].clone();
+            }
+            run["native_round"] = Value::Bool(true);
+            for turn in &mut turns {
+                turn["writer_round"] = json!(turn["writer_round"].as_u64().unwrap() - 1);
+            }
+            run.as_object_mut().unwrap().remove("native_fix_rounds");
+            rounds.push(run);
+        } else if run["writer_round"].is_u64() {
             rounds.push(run);
         }
+        rounds.extend(turns);
     }
     rounds.sort_by_key(|r| r["writer_round"].as_u64().unwrap());
     Ok(rounds)

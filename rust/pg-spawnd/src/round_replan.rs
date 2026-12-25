@@ -223,6 +223,7 @@ fn plan_step(job: &mut Value, ports: &dyn Ports) -> Result<(), ToolError> {
             "replan_plan_invalid: slices must cover every counted file once",
         ));
     }
+    let groups = plan::fit_keeper_note(groups, &item)?;
     let lines = |path: &String| {
         files
             .iter()

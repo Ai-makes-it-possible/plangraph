@@ -288,18 +288,23 @@ pub(crate) fn admit(state: &Path, args: &Args) -> Result<Admission, ToolError> {
         .iter()
         .position(|r| level != 0 && r["round_escalation"] == level)
         .unwrap_or(0);
-    let churn = high_file_churn(summaries.iter().skip(since).map(|summary| {
-        if summary["review_high_files"].is_array() {
-            return summary["review_high_files"].clone();
-        }
-        let highs = summary["verdict"]["findings"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|finding| finding["confirmed"] == true && finding["severity"] == "HIGH")
-            .filter_map(|finding| finding["text"].as_str());
-        json!(churn::located_files(highs))
-    }));
+    let churn = high_file_churn(summaries.iter().zip(&history).skip(since).map(
+        |(summary, round)| {
+            if matches!(round["round_cause"].as_str(), Some("fast_check" | "push")) {
+                return Value::Null;
+            }
+            if summary["review_high_files"].is_array() {
+                return summary["review_high_files"].clone();
+            }
+            let highs = summary["verdict"]["findings"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|finding| finding["confirmed"] == true && finding["severity"] == "HIGH")
+                .filter_map(|finding| finding["text"].as_str());
+            json!(churn::located_files(highs))
+        },
+    ));
     if cause == REVIEW && churn {
         return Err(refused(HIGH_FILE_CHURN));
     }

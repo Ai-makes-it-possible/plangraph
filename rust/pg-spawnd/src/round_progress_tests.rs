@@ -2,6 +2,22 @@ use super::*;
 use serde_json::json;
 
 #[test]
+fn rounds_without_a_review_do_not_break_a_churn_streak() {
+    let lib = json!(["src/lib.rs"]);
+    let rounds = vec![
+        lib.clone(),
+        Value::Null,
+        lib.clone(),
+        Value::Null,
+        lib.clone(),
+    ];
+    assert!(high_file_churn(rounds.into_iter()));
+    assert!(!high_file_churn(
+        vec![lib.clone(), json!(["other.rs"]), lib.clone()].into_iter()
+    ));
+}
+
+#[test]
 fn typed_first_dispatch_does_not_number_the_initial_run() {
     let dir = tempfile::tempdir().unwrap();
     let prompt = include_str!("../tests/fixtures/feeder-batch-input.txt");

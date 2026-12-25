@@ -178,7 +178,7 @@ pub(crate) fn begin_fix_round(record: &mut Value, session: &str, reviewed: &str)
 
 /// Describe the same status format in both fix drivers, binding each response to one verdict.
 pub(crate) fn class_instructions(reviewed: &str) -> String {
-    format!("For each HIGH or MED finding in review order, write one line in the writer status file before returning: CLASS {reviewed}/N | class of defect | searched: file and symbol list | none or N more fixed. Number the findings from 1; include class searches for refutations.")
+    format!("For each HIGH or MED finding (a P1 finding counts as HIGH and a P2 finding as MED) in review order, write one line in the writer status file before returning: CLASS {reviewed}/N | class of defect | searched: file and symbol list | none or N more fixed. Number the findings from 1; include class searches for refutations.")
 }
 
 /// Build the native batch-step fix prompt with the same evidence format as the session driver.
@@ -293,6 +293,17 @@ mod tests {
         assert_eq!(
             writer_slice_keys(&record),
             [json!("demo:CREATED"), json!("demo:RECONCILED")]
+        );
+    }
+
+    #[test]
+    fn the_class_prompt_names_every_severity_the_row_count_takes() {
+        let prompt = class_instructions("abc");
+        assert!(prompt.contains("P1 finding counts as HIGH"));
+        assert!(prompt.contains("P2 finding as MED"));
+        assert_eq!(
+            crate::native_writer::high_med("P1 a.rs:1 - x\nP2 b.rs:2 - y\nLOW c.rs:3 - z"),
+            2
         );
     }
 }

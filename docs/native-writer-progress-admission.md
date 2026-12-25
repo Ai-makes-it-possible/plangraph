@@ -47,10 +47,13 @@ well. Each finding needs nonempty text and a boolean `confirmed`. Use
 confirmed blockers and stops further review-driven fixes.
 
 Native batch fixes require one class-search row in the writer status file for
-each HIGH or MED finding. Number the findings in review order, starting at
+each HIGH or MED finding (a P1 finding counts as HIGH and a P2 finding as
+MED). Number the findings in review order, starting at
 one. Use `CLASS HEAD/N | class | searched: files and symbols | none` or replace
 `none` with the number of sibling fixes followed by `more fixed`. The fix
 receipt stays incomplete if any row is missing, duplicate, or malformed.
+
+A native writer admitted as a fix round has no verdict file: its first saved internal review counts as its own verdict and its later turns follow it, each counted once; without saved turns the verdict file is still required. A replan splits any slice whose file list would pass the Keeper's 2000-character note cap into consecutive slices, and refuses the plan with `replan_plan_invalid` when one path alone cannot fit.
 
 Before the next writer starts, admission reads prior verdict files and saves
 immutable `runs/<writer-run-id>/round-verdict.json` snapshots. Missing required
@@ -78,7 +81,7 @@ findings.
 
 Reviews use the primary `file:line` citation of each HIGH finding to detect
 churn. A pair of adjacent reviews churns when they cite a shared file. Two
-consecutive churn pairs stop the lane with `high_file_churn`. For a published
+consecutive churn pairs stop the lane with `high_file_churn`. Rounds without a review (`fast_check`, `push`) are skipped when pairing reviews. For a published
 lane the terminal replan receives the three review rounds and defines the
 slices before closing the original PR. An unpublished lane uses the existing
 claim return and reports its findings to routing.
