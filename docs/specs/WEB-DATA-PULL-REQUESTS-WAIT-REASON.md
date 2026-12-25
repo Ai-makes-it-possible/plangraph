@@ -35,7 +35,7 @@ E1. `rust/plangraph-cli/src/main.rs` verb `pull-requests` into `pull_requests::r
 
 ## Reuse
 
-`rust/plangraph-cli/src/ci_watch/github.rs::Gh`; `oversight/checks/ready.rs` receipts; `review_gate.rs` check; `review_part_report.rs` findings; `wait_ci_rollup.rs` failed conclusions; `rust/worker-core/src/review_text.rs::completed_seat_verdict`; `atomic::stage_replacement`. The queries are in `pull_requests_github.rs`, the stored reviews in `pull_requests_reviews.rs`.
+`rust/plangraph-cli/src/ci_watch/github.rs::Gh`; `oversight/checks/ready.rs` receipts; `review_gate.rs` check; `review_part_report.rs` findings; `wait_ci_rollup.rs` failed conclusions; `rust/worker-core/src/review_text.rs::completed_seat_verdict`; `atomic::stage_replacement`. The queries are in `pull_requests_github.rs`, the stored reviews in `pull_requests_reviews.rs`. The [land-queue tick](../land-queue.md) reads the open pull requests, the merge queue and the plan item lines through the same code.
 
 ## Tests
 

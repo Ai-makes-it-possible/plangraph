@@ -111,6 +111,9 @@ program that has this command, the pull request's program selects alone.
 
 A merge group passes no `--full`: it takes the same route as a pull request, with the queue entry's own
 base and head. A merge group with a changed selector therefore runs every suite either program names.
+When the base program already selects every suite in full, the queue takes that answer and builds
+nothing: the pull request's program could add no suite. It is still built when the pull request's
+workflow reads an output the base program does not know, such as a new suite, and in the pull request's own run.
 
 ## One dependency build in select
 

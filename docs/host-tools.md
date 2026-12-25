@@ -585,6 +585,10 @@ If the host registry is unreadable, `feeder.error` still reports failure events
 and flags incomplete idle-place coverage. `feeder.silent` and `hold.unowned`
 continue to check the local timer and hold state.
 
+On the keeper host `landing.queue` reports a [land-queue tick](land-queue.md) that cannot
+read a source or does not run, and `ci.waiting` reports a [CI job that no runner takes](ci-waiting.md)
+once two hourly runs see it.
+
 `plangraph oversight run --check feeder.shadow` also reads the start record
 `feeder/starts.jsonl` and the status files kept from aged-out rows in
 `feeder/permitted-starts.txt`. A live feeder writer whose status file is in neither

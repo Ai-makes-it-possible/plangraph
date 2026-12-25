@@ -1,0 +1,1 @@
+- `plangraph runner waiting` lists every CI job that no runner takes in the repositories of the owners in the site file (`[ci_waiting] owners`): a job queued for more than 60 minutes, or a workflow asking for a label no online runner carries. The hourly oversight check `ci.waiting` opens a finding for a case that two runs in a row see.

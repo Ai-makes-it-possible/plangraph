@@ -25,7 +25,8 @@ policy, and Class-Search validation for the supplied range.
 The `select` job normally uses `plangraph ci select` to map changed paths to
 `pytest`, `pytest-postgres`, `rust`, `rust-worker`, `rust-spike`, `browser` and `ui`. The base
 commit's program does this without a build; the pull request's program joins when the change
-touches the selector itself (docs/ci-base-policy.md, "Who selects the suites").
+touches the selector itself (docs/ci-base-policy.md, "Who selects the suites"); in the merge queue
+a base answer with every suite in full needs no such build.
 The normal affected tier also runs `scrub`, `file-size`, `new-code-lang` and
 `changelog-docs`. The hosted workflow runs Windows legs only for historical
 bases whose Python gate requires them. Unknown paths and shared CI inputs
@@ -85,11 +86,11 @@ requires it whenever it is selected.
 
 `plangraph ci ui-check` checks the committed HEAD of a checkout. npm and the code
 of its packages run only in the bubblewrap jail of the live page's build: the
-network is there for `npm ci` and the Chromium download alone. A host where no
-jail starts fails the check with the reason. `install`, `browser` and `test` run
-one step each and need `PLANGRAPH_UI_WORK`; `test --shard I/N` runs one slice of
-the browser tests, the first slice also everything before them. The browser lies
-in `PLANGRAPH_UI_BROWSERS`, else `~/.cache/plangraph/ui-browsers`; Playwright
+network is there for `npm ci` and the Chromium download alone. A host where no jail starts fails the check with the reason.
+CI uses one eight-minute apt step for bubblewrap and protobuf, with 60-second updates and 120-second installs against Ubuntu sources.
+The step skips installed prerequisites and gives dpkg a bounded repair before retrying, with three attempts at most. Archive jobs install bubblewrap only on hosted runners.
+`install`, `browser` and `test` run one step each and need `PLANGRAPH_UI_WORK`. `test --shard I/N` runs one slice of the browser tests, with the preceding checks in the first slice.
+The browser lies in `PLANGRAPH_UI_BROWSERS`, else `~/.cache/plangraph/ui-browsers`. Playwright
 removes other builds there, so give it a folder of its own.
 
 The unit and browser test commands each write a report to a new folder. A test
@@ -411,6 +412,8 @@ Use `verify-tree-guard-receipt` to validate the artifact against the checked-out
 trigger the matrix, workflow name, and draft lane checks in PR policy and local fast checks.
 Both routes read `GATE_PATHS` from the checkout's commit gate and use its case-sensitive patterns.
 They enable the early checks if the list is missing or unreadable.
+The [land-queue tick](land-queue.md) reads the same patterns and the test-loss list of `ci-select`
+to tell which pull requests need a review's `NO-CHECK-WEAKENED:` line.
 
 ## Changelog and documentation policy
 
@@ -790,8 +793,8 @@ and the corresponding allowances reduced. The PostgreSQL keeper collection
 hook may name individual tests with reasons. The policy refuses new hooks that
 read test source to decide whether to skip an entire file.
 
-The Rust workflow rules exercise the setup action's pin extraction with
-alternate checkout pins and examine shell commands passed to bounded-step.
+The Rust workflow rules exercise setup pin extraction with alternate checkout pins and examine shell commands passed to bounded-step.
+They also check host apt calls for a deadline and a three-attempt retry loop.
 
 ### Pytest collection policy
 

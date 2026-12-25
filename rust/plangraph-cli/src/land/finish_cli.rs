@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const DEFAULT_BY: &str = "written by plangraph land-train finish";
-const DEFAULT_DATA_WORKFLOW: &str = "router-tests.yml";
+pub(crate) const DEFAULT_DATA_WORKFLOW: &str = "router-tests.yml";
 const DEFAULT_DATA_DEADLINE: Duration = Duration::from_secs(1800);
 
 pub fn run_cli(args: &[String]) -> Result<Vec<String>, String> {
