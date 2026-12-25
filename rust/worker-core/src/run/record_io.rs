@@ -107,6 +107,28 @@ pub(crate) fn synced(path: &Path) -> bool {
     SYNCED.with(|synced| synced.borrow().as_deref() == Some(path))
 }
 
+/// Open an untrusted path without blocking or following a link. Anything but a regular file is
+/// refused with `InvalidInput` (a FIFO would block a plain open); a missing file stays `NotFound`.
+pub fn open_regular(path: &Path) -> io::Result<fs::File> {
+    let refuse = || io::Error::new(io::ErrorKind::InvalidInput, "not a regular file");
+    if !fs::symlink_metadata(path)?.file_type().is_file() {
+        return Err(refuse());
+    }
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    }
+    let file = options.open(path)?;
+    if file.metadata()?.is_file() {
+        Ok(file)
+    } else {
+        Err(refuse())
+    }
+}
+
 /// Write a private record atomically in a directory managed by the caller.
 pub fn atomic_write_private_in_existing_dir(path: &Path, bytes: &[u8]) -> io::Result<()> {
     atomic_write_private_with_parent(path, bytes, false, &|| Ok(()))

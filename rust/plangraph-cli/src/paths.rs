@@ -14,6 +14,7 @@ pub(crate) fn config_from_env(home: &Path, env: &BTreeMap<String, String>) -> Pa
 
 pub fn state(home: &Path) -> PathBuf {
     std::env::var_os("XDG_STATE_HOME")
+        .filter(|value| !value.is_empty())
         .map(PathBuf::from)
         .or_else(|| {
             if cfg!(windows) {

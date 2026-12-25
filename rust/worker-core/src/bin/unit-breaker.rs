@@ -1,17 +1,25 @@
 //! Linux/systemd breaker. Keep the timer enabled so a trip can heal on a later tick.
+#[path = "unit_breaker/child.rs"]
+mod child;
+#[path = "unit_breaker/migrate.rs"]
+mod migrate;
+
 use chrono::{DateTime, Utc};
 use pg_worker_core::run::record_io::atomic_write_private;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
     fs::{self, File, OpenOptions},
-    io::{self, BufRead, Write},
+    io::{self, Write},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    time::Duration,
 };
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const HALF_OPEN_SECONDS: i64 = 15 * 60;
+const DEFAULT_TIMEOUT: u64 = 120;
+const MAX_TIMEOUT: u64 = 3600;
+const USAGE: &str = "usage: unit-breaker --unit NAME [--threshold N] [--timeout-seconds N] -- COMMAND... | status | reset NAME | migrate [--dry-run]";
 
 #[derive(Default, Deserialize, Serialize)]
 #[serde(default)]
@@ -42,14 +50,6 @@ fn unit_name(unit: &str) -> Result<()> {
         return Err("invalid unit name".into());
     }
     Ok(())
-}
-fn directory() -> Result<PathBuf> {
-    let base = match std::env::var_os("XDG_STATE_HOME") {
-        Some(p) if !p.is_empty() => PathBuf::from(p),
-        _ => PathBuf::from(std::env::var_os("HOME").ok_or("HOME is unset")?).join(".local/state"),
-    };
-    // Retain the old location so existing trips and reset commands remain visible.
-    Ok(base.join("autoos/breaker"))
 }
 fn lock(dir: &Path, unit: &str) -> Result<File> {
     fs::create_dir_all(dir)?;
@@ -105,38 +105,6 @@ fn notify(dir: &Path, unit: &str, state: &mut State) -> Result<()> {
     state.alerted = true;
     save(&dir.join(format!("{unit}.json")), state)
 }
-fn child(cmd: &[String]) -> Result<(i32, String)> {
-    let mut child = Command::new(&cmd[0])
-        .args(&cmd[1..])
-        .stderr(Stdio::piped())
-        .spawn()?;
-    let mut last = String::new();
-    let read_result = (|| -> io::Result<()> {
-        let mut reader = io::BufReader::new(child.stderr.take().unwrap());
-        let mut bytes = Vec::new();
-        while reader.read_until(b'\n', &mut bytes)? != 0 {
-            io::stderr().write_all(&bytes)?;
-            let line = String::from_utf8_lossy(&bytes);
-            if !line.trim().is_empty() {
-                last = line.trim().chars().take(200).collect();
-            }
-            bytes.clear();
-        }
-        Ok(())
-    })();
-    let status = child.wait()?;
-    read_result?;
-    #[cfg(unix)]
-    let code = {
-        use std::os::unix::process::ExitStatusExt;
-        status
-            .code()
-            .unwrap_or_else(|| 128 + status.signal().unwrap_or(1))
-    };
-    #[cfg(not(unix))]
-    let code = status.code().unwrap_or(1);
-    Ok((code, last))
-}
 fn failure_class(code: i32, last: &str) -> &'static str {
     if matches!(code, 2 | 3) {
         "startup"
@@ -153,7 +121,53 @@ fn failure_class(code: i32, last: &str) -> &'static str {
         "other"
     }
 }
-fn wrap(dir: &Path, unit: &str, threshold: u64, cmd: &[String]) -> Result<i32> {
+struct Wrapped<'a> {
+    unit: &'a str,
+    threshold: u64,
+    timeout: Duration,
+    cmd: &'a [String],
+}
+fn parse(args: &[String]) -> Result<Wrapped<'_>> {
+    let [flag, unit, rest @ ..] = args else {
+        return Err(USAGE.into());
+    };
+    if flag != "--unit" {
+        return Err(USAGE.into());
+    }
+    unit_name(unit)?;
+    let (mut threshold, mut timeout, mut rest) = (5, DEFAULT_TIMEOUT, rest);
+    loop {
+        match rest {
+            [sep, cmd @ ..] if sep == "--" && !cmd.is_empty() => {
+                if threshold == 0 || !(1..=MAX_TIMEOUT).contains(&timeout) {
+                    return Err(USAGE.into());
+                }
+                return Ok(Wrapped {
+                    unit,
+                    threshold,
+                    timeout: Duration::from_secs(timeout),
+                    cmd,
+                });
+            }
+            [option, value, tail @ ..] if option == "--threshold" => {
+                threshold = value.parse()?;
+                rest = tail;
+            }
+            [option, value, tail @ ..] if option == "--timeout-seconds" => {
+                timeout = value.parse()?;
+                rest = tail;
+            }
+            _ => return Err(USAGE.into()),
+        }
+    }
+}
+fn wrap(dir: &Path, run: &Wrapped<'_>) -> Result<i32> {
+    let Wrapped {
+        unit,
+        threshold,
+        timeout,
+        cmd,
+    } = *run;
     let _lock = lock(dir, unit)?;
     let path = dir.join(format!("{unit}.json"));
     let mut state = read(&path)?;
@@ -165,7 +179,7 @@ fn wrap(dir: &Path, unit: &str, threshold: u64, cmd: &[String]) -> Result<i32> {
             return Ok(1);
         }
     }
-    let (code, last) = match child(cmd) {
+    let (code, last) = match child::run(cmd, timeout) {
         Ok(result) => result,
         Err(e) => {
             eprintln!("unit-breaker: child launch/read failed: {e}");
@@ -211,55 +225,58 @@ fn wrap(dir: &Path, unit: &str, threshold: u64, cmd: &[String]) -> Result<i32> {
 }
 fn main_result() -> Result<i32> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let dir = directory()?;
-    if args == ["status"] {
-        let entries = match fs::read_dir(&dir) {
-            Ok(entries) => entries,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(0),
-            Err(e) => return Err(e.into()),
-        };
-        let mut paths = entries
-            .map(|e| e.map(|e| e.path()))
-            .collect::<io::Result<Vec<_>>>()?;
-        paths.sort();
-        for path in paths
-            .iter()
-            .filter(|p| p.extension().is_some_and(|e| e == "json"))
-        {
-            let state = read(path)?;
-            if state.tripped {
-                println!(
-                    "{} state=tripped count={} sig={}",
-                    path.file_stem().unwrap().to_string_lossy(),
-                    state.count,
-                    state.sig
-                );
-            }
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    match words.as_slice() {
+        ["status"] => status(&migrate::places()?.current()?),
+        ["reset", unit] => reset(unit),
+        ["migrate"] => migrate::run(&migrate::places()?, false).map(|()| 0),
+        ["migrate", "--dry-run"] => migrate::run(&migrate::places()?, true).map(|()| 0),
+        _ => {
+            let run = parse(&args)?;
+            let places = migrate::places()?;
+            let _import = places.shared()?;
+            wrap(&places.current()?, &run)
         }
-        return Ok(0);
     }
-    if args.len() == 2 && args[0] == "reset" {
-        unit_name(&args[1])?;
-        let _lock = lock(&dir, &args[1])?;
-        clear(&dir, &args[1])?;
-        remove(&dir.join(format!("{}.json", args[1])))?;
-        return Ok(0);
-    }
-    let usage =
-        "usage: unit-breaker --unit NAME [--threshold N] -- COMMAND... | status | reset NAME";
-    if args.len() < 4 || args[0] != "--unit" {
-        return Err(usage.into());
-    }
-    unit_name(&args[1])?;
-    let (threshold, sep) = if args[2] == "--threshold" && args.len() >= 6 {
-        (args[3].parse::<u64>()?, 4)
-    } else {
-        (5, 2)
+}
+fn status(dir: &Path) -> Result<i32> {
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => return Err(e.into()),
     };
-    if threshold == 0 || args[sep] != "--" || args.len() <= sep + 1 {
-        return Err(usage.into());
+    let mut paths = entries
+        .map(|e| e.map(|e| e.path()))
+        .collect::<io::Result<Vec<_>>>()?;
+    paths.sort();
+    for path in paths
+        .iter()
+        .filter(|p| p.extension().is_some_and(|e| e == "json"))
+    {
+        let state = read(path)?;
+        if state.tripped {
+            println!(
+                "{} state=tripped count={} sig={}",
+                path.file_stem().unwrap().to_string_lossy(),
+                state.count,
+                state.sig
+            );
+        }
     }
-    wrap(&dir, &args[1], threshold, &args[sep + 1..])
+    Ok(0)
+}
+/// Before the import completes, a copy from a failed attempt must not outlive the reset.
+fn reset(unit: &str) -> Result<i32> {
+    unit_name(unit)?;
+    let places = migrate::places()?;
+    let _import = places.shared()?;
+    let dir = places.current()?;
+    let _lock = lock(&dir, unit)?;
+    for dir in [&dir, &places.new] {
+        clear(dir, unit)?;
+        remove(&dir.join(format!("{unit}.json")))?;
+    }
+    Ok(0)
 }
 fn main() {
     let code = match main_result() {
@@ -270,4 +287,15 @@ fn main() {
         }
     };
     std::process::exit(code);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_wrapped_command_has_two_minutes_unless_told_otherwise() {
+        let args = ["--unit", "w.timer", "--", "true"].map(String::from);
+        assert_eq!(parse(&args).unwrap().timeout, Duration::from_secs(120));
+    }
 }

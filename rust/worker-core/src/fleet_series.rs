@@ -1,4 +1,5 @@
 //! Minute samples. Missing measurements remain null, never invented zeroes.
+use crate::run::record_io::open_regular;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -45,31 +46,18 @@ pub fn valid_host(host: &str) -> bool {
 pub const HISTORY_SAMPLES: usize = 1440;
 pub const HISTORY_BYTES: usize = 4 * 1024 * 1024;
 
-/// Open a history file without blocking: a symlink or any non-regular file (a FIFO would block
-/// a plain open before the byte limit applies) is refused, a missing file stays `NotFound`.
-fn open_regular(path: &Path) -> io::Result<fs::File> {
-    let refuse = || io::Error::new(io::ErrorKind::InvalidInput, "history is not a regular file");
-    if !fs::symlink_metadata(path)?.file_type().is_file() {
-        return Err(refuse());
-    }
-    let mut options = fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
-    }
-    let file = options.open(path)?;
-    if file.metadata()?.is_file() {
-        Ok(file)
-    } else {
-        Err(refuse())
-    }
+fn open_history(path: &Path) -> io::Result<fs::File> {
+    open_regular(path).map_err(|error| match error.kind() {
+        io::ErrorKind::InvalidInput => {
+            io::Error::new(error.kind(), "history is not a regular file")
+        }
+        _ => error,
+    })
 }
 
 /// Read only complete rows in the bounded tail, including legacy oversized files.
 pub fn read(path: &Path) -> io::Result<Vec<Sample>> {
-    let mut file = open_regular(path)?;
+    let mut file = open_history(path)?;
     let offset = file.metadata()?.len().saturating_sub(HISTORY_BYTES as u64);
     // Include the preceding byte to distinguish a boundary from a partial row.
     file.seek(SeekFrom::Start(offset.saturating_sub(1)))?;

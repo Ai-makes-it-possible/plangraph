@@ -45,6 +45,7 @@ pub mod lessons;
 pub mod live_page;
 pub mod merge_close;
 pub mod merge_close_unit;
+pub mod namespace;
 pub mod omniroute_go;
 pub mod operator_turns;
 pub mod oversight;
@@ -69,12 +70,14 @@ pub mod site;
 pub mod slices;
 pub mod spec;
 pub mod state_shadow;
+pub mod taildrop;
 /// The one copy of the shared Python test launcher for this crate's unit tests.
 #[cfg(test)]
 #[path = "../../test_support/python.rs"]
 pub(crate) mod test_python;
 pub mod test_vacuity;
 pub mod throughput;
+pub mod unit_breaker;
 pub mod wait;
 pub mod wait_ci;
 pub mod wait_files;

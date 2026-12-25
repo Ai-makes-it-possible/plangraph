@@ -345,3 +345,30 @@ fn setup_oversight_enables_and_starts_installed_units() {
     assert_eq!(fs::read_to_string(log).unwrap(),
         "--user daemon-reload\n--user enable --now pg-oversight.timer\n--user start pg-oversight.service\n");
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn taildrop_setup_is_idempotent() {
+    let root = tempfile::tempdir().unwrap();
+    let units = root.path().join(".config/systemd/user");
+    let apply = || run(root.path(), setup::MANIFEST, Mode::Apply);
+    assert_eq!(apply().0, 0);
+    let again = apply();
+    assert_eq!(again.0, 0);
+    assert!(
+        again.1.iter().all(|row| row.contains("skipped")),
+        "{:?}",
+        again.1
+    );
+    let service = fs::read_to_string(units.join("taildrop-sort.service")).unwrap();
+    assert!(service.contains("ExecStart=%h/.local/bin/plangraph taildrop-sort\n"));
+    let timer = fs::read_to_string(units.join("taildrop-sort.timer")).unwrap();
+    assert!(timer.contains("OnUnitActiveSec=1min"));
+    let written: Vec<_> = fs::read_dir(&units)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert!(written
+        .iter()
+        .all(|name| name.starts_with("taildrop-sort.")));
+}

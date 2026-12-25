@@ -35,6 +35,13 @@ pub fn git_bytes(dir: &Path, args: &[&str]) -> Result<Vec<u8>, GitError> {
     read_bytes(&mut command(dir), args)
 }
 
+/// [`git_bytes`] with every inherited `GIT_*` variable removed.
+pub fn git_bytes_isolated(dir: &Path, args: &[&str]) -> Result<Vec<u8>, GitError> {
+    let mut cmd = command(dir);
+    crate::host_command::isolate_git(&mut cmd);
+    read_bytes(&mut cmd, args)
+}
+
 /// Prepare Git with the same prompt and fixture settings for every read.
 fn command(dir: &Path) -> Command {
     #[cfg(test)]

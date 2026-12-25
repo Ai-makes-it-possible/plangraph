@@ -10,15 +10,20 @@ A byte-identical fixed prefix lets the prompt cache reuse it across items.
 
 Take the order of the projects from `plangraph owner order`, first is most important.
 
-Spawn by card via plangraph-spawn (`python3 tools/plangraph-spawn.py ... spawn --card ...`), never hand-pick a model.
-Use `python -m plangraph.spawner.cli route --card @card.json --role implement`.
-Then use `spawn --card @card.json --role implement "task prompt"`.
+Runs start with the installed CLI, `plangraph-spawn`, never with an MCP tool. Spawn by card,
+never hand-pick a model:
+`plangraph-spawn route --card @card.json --role implement`, then
+`plangraph-spawn spawn --card @card.json --role implement "task prompt"`.
+Read a run with `plangraph-spawn status RUN_ID` and `plangraph-spawn result RUN_ID`, list runs
+with `plangraph-spawn ps` and stop one with `plangraph-spawn cancel RUN_ID`.
+`spawn`, `route` and `cancel` need the `plangraph` Python package on the path (in a checkout,
+`PYTHONPATH=src`).
 Use the returned `plangraph-spawn wait RUN_ID --timeout SECONDS` to await completion.
 Never use `pgrep -f` wait loops: they can match the waiting process itself.
 For reviews use `--role review --review-of RUN_ID`; the private writer record
 is the source of the family fence. Unknown runs must never run unfenced.
 For a seat set never name legs: `spawn --card @card.json --role review
---writer-family F [--writer-family G] --seats "Review"` (MCP `seats: true`)
+--writer-family F [--writer-family G] --seats "Review"`
 spawns every seat `route` picks, covering each writer part (docs/SPAWNER.md
 "Seats and writers come from route"). Put `diff_ref` {repo, base, head} on the
 card; inline-only legs (luna, mimo-pro) get that diff inlined by the spawner.

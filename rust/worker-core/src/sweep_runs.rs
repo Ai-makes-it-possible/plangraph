@@ -194,8 +194,8 @@ pub(crate) fn paths(row: &Value) -> io::Result<Vec<PathBuf>> {
     }
     Ok(paths)
 }
-/// Whether runs used this checkout and every one of them ended failed or cancelled. An unreadable
-/// record is an error: it could name the checkout.
+/// Whether runs used this checkout and every one of them ended failed, cancelled or with its
+/// processes gone. An unreadable record is an error: it could name the checkout.
 pub(crate) fn gave_up(state: &Path, checkout: &Path) -> io::Result<bool> {
     let records = match fs::read_dir(state.join("runs")) {
         Ok(records) => records,
@@ -217,7 +217,10 @@ pub(crate) fn gave_up(state: &Path, checkout: &Path) -> io::Result<bool> {
         if !used.iter().any(|path| path.starts_with(checkout)) {
             continue;
         }
-        if !finished(&row)? || !matches!(row["status"].as_str(), Some("failed" | "cancelled")) {
+        // A run whose recorded processes are gone ends stalled, and gave its work up too.
+        let dead = row["status"] == "stalled" && row["reason"] == "dead_pid";
+        let failed = matches!(row["status"].as_str(), Some("failed" | "cancelled"));
+        if !finished(&row)? || !(failed || dead) {
             return Ok(false);
         }
         // Only a run of the checkout itself says that its work was given up.
@@ -314,6 +317,20 @@ mod tests {
         fs::write(record_path, record.to_string()).unwrap();
         assert!(check(state.path(), &native).is_err());
         assert!(check(state.path(), &legacy).is_err());
+    }
+
+    #[test]
+    fn a_dead_pid_run_gave_its_work_up_and_another_stall_did_not() {
+        let state = tempfile::tempdir().unwrap();
+        let run = state.path().join("runs/run-fixture");
+        let checkout = state.path().join("worktrees/attempt");
+        fs::create_dir_all(&run).unwrap();
+        for (reason, given_up) in [("dead_pid", true), ("round_cap", false)] {
+            let record = json!({"status":"stalled", "reason":reason, "cwd":checkout});
+            fs::write(run.join("record.json"), record.to_string()).unwrap();
+            let gave = gave_up(state.path(), &checkout).unwrap();
+            assert_eq!(gave, given_up, "{reason}");
+        }
     }
 
     #[test]

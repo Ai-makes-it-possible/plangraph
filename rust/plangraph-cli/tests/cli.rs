@@ -115,14 +115,7 @@ fn version_needs_no_home_and_later_slice_commands_are_not_dispatched() {
         "plangraph 0.1.0\n"
     );
     let root = tempfile::tempdir().unwrap();
-    for command in [
-        "unit-breaker",
-        "taildrop-sort",
-        "cost-gate",
-        "namespace",
-        "install",
-        "migrate-breaker",
-    ] {
+    for command in ["unit-breaker", "cost-gate", "install"] {
         let output = cli(root.path(), &[command]);
         assert_eq!(output.status.code(), Some(2), "{command}");
         assert!(String::from_utf8(output.stderr).unwrap().contains("usage:"));

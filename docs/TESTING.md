@@ -458,6 +458,8 @@ the session guard also removes inherited bindings before collection and fixtures
 Each boundary removes Git-advertised local variables, `GIT_CONFIG*` and
 `GIT_PREFIX`. Environment-discovery errors stop test launches. Regression tests
 use throwaway caller repositories and verify refs, HEAD and config byte for byte.
+A Rust read that must answer for its own directory calls `git::git_bytes_isolated`;
+`rust/worker-core/tests/shared_helpers.rs` checks that inherited `GIT_DIR` does not redirect it.
 
 Rust publish fixtures in `rust/worker-core/src/finalize_publish_tests.rs` create
 commits through the production `finalize_publish::git` helper with

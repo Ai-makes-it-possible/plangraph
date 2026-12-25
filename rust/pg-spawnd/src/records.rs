@@ -13,6 +13,7 @@ pub(crate) use inventory::{
     checked_runs, idle_for_restart, list_runs, read_open_runs, reconcile_supervisors,
     run_record_paths, unbuilt_writers,
 };
+pub(crate) use reap::status_view;
 #[path = "reconcile_supervisors.rs"]
 mod supervisors;
 

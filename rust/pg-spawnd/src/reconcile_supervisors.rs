@@ -40,6 +40,14 @@ pub(super) fn gone(record: &Value) -> Option<u32> {
     {
         return None;
     }
+    // A child whose start time was never saved may be the one still writing the live log.
+    if legacy_sidecar
+        && child_start.is_none()
+        && child.is_some_and(|pid| !pid_gone(pid, None))
+        && super::reap::progressing(record)
+    {
+        return None;
+    }
     let pid = if record["supervisor_pid"].is_null() {
         // Older supervisors wrote the PID beside their stderr log.
         let Some(log) = record["supervisor_stderr_path"].as_str() else {
@@ -116,15 +124,20 @@ pub(super) fn refresh(state: &Path, path: &Path, record: Value) -> Value {
     };
     let mut finished = current.clone();
     finished["ended"] = json!(now().max(current["started"].as_f64().unwrap_or_default()));
-    finished["status"] = json!(if current["exit_code"].as_i64() == Some(0) {
-        "completed"
+    if current["exit_code"].is_null() && super::reap::both_gone(&current) {
+        finished["status"] = json!("stalled");
+        finished["reason"] = json!("dead_pid");
     } else {
-        "failed"
-    });
-    if current["exit_code"].is_null() {
-        finished["exit_code"] = json!(1);
-        finished["reason"] = json!("orphaned");
-        finished["error"] = json!(format!("orphaned: supervisor pid {pid} is gone"));
+        finished["status"] = json!(if current["exit_code"].as_i64() == Some(0) {
+            "completed"
+        } else {
+            "failed"
+        });
+        if current["exit_code"].is_null() {
+            finished["exit_code"] = json!(1);
+            finished["reason"] = json!("orphaned");
+            finished["error"] = json!(format!("orphaned: supervisor pid {pid} is gone"));
+        }
     }
     if let Err(error) = publish_recovered(state, path, &current, &finished) {
         eprintln!("supervisor reconciliation for {id}: {error}");
@@ -238,6 +251,29 @@ mod tests {
             assert_eq!(saved["reason"], "orphaned");
             assert!(saved["ended"].as_f64().unwrap() >= 1.0);
         }
+    }
+
+    /// The MCP status receipt shows a run with a gone process; the record keeps its verdict.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn mcp_status_reads_a_dead_run_as_exited() {
+        let state = tempfile::tempdir().unwrap();
+        let mut gone = std::process::Command::new("true").spawn().unwrap();
+        gone.wait().unwrap();
+        let dir = state.path().join("runs/run-a");
+        std::fs::create_dir_all(&dir).unwrap();
+        let record = json!({"run_id":"run-a", "status":"running", "started":1.0,
+            "supervisor_pid":gone.id()});
+        std::fs::write(dir.join("record.json"), record.to_string()).unwrap();
+        let request = rmcp::model::CallToolRequestParams::new("plangraph_agent_status")
+            .with_arguments(json!({"run_id":"run-a"}).as_object().unwrap().clone());
+        let result = crate::tools::dispatch(&request, state.path(), "fixture", None, None).unwrap();
+        let receipt: Value =
+            serde_json::from_str(&result.content[0].as_text().unwrap().text).unwrap();
+        assert_eq!(receipt["status"], "exited", "{receipt}");
+        assert_eq!(receipt["reason"], "pid_gone", "{receipt}");
+        let saved = pg_spawnd::record_file::read_json(&dir.join("record.json")).unwrap();
+        assert_eq!(saved["reason"], "orphaned");
     }
 
     /// Legacy sidecars supply identity only when the record has no PID of its own.

@@ -2,18 +2,22 @@
 use serde_json::{json, Value};
 use std::{fs, path::Path, process::Command};
 
-fn run(root: &Path, args: &[&str]) -> std::process::Output {
+fn command(root: &Path, args: &[&str]) -> Command {
     // Fail at runtime on main, where Cargo has no executable to expose yet.
     let binary = match option_env!("CARGO_BIN_EXE_unit-breaker") {
         Some(binary) => binary,
         None => panic!("plangraph must ship unit-breaker"),
     };
-    Command::new(binary)
+    let mut command = Command::new(binary);
+    command
         .args(args)
+        .env("HOME", root)
         .env("XDG_STATE_HOME", root)
-        .env("AUTOOS_ALERT_INBOX", root.join("routing-alerts"))
-        .output()
-        .unwrap()
+        .env("AUTOOS_ALERT_INBOX", root.join("routing-alerts"));
+    command
+}
+fn run(root: &Path, args: &[&str]) -> std::process::Output {
+    command(root, args).output().unwrap()
 }
 const EXPIRED_TRIP: &str = "2000-01-01T00:00:00Z";
 
@@ -96,7 +100,7 @@ fn trip_publishes_needs_you_and_routing_alert_without_disabling_timer() {
     assert!(alert.contains("BREAKER ctx-watchdog.timer tripped"));
     let item = d
         .path()
-        .join("autoos/breaker/needs-you/ctx-watchdog.timer.json");
+        .join("plangraph/breaker/needs-you/ctx-watchdog.timer.json");
     let value: Value = serde_json::from_slice(&fs::read(&item).unwrap()).unwrap();
     assert_eq!(value["owner"], "routing");
     assert_eq!(value["kind"], "needs-you");

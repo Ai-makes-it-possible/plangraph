@@ -60,6 +60,9 @@ fn ci_select_selection_golden() {
                 | "AGENTS.md"
                 | "skills/fleet-handoff/SKILL.md"
                 | "skills/batch-writer/references/procedures.md"
+                // pg-policy reads the CLI commands of the two skills that start runs.
+                | "skills/attended-implementer/SKILL.md"
+                | "skills/plangraph-spawn/SKILL.md"
                 | "skills/plangraph-planning/references/task-contract.md"
                 | "src/plangraph/review/writer_brief.md"
                 | "tools/affected_tests.py"

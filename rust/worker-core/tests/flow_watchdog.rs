@@ -230,3 +230,53 @@ fn idle_writers_alert_for_open_work_and_use_the_status_path_at_launch() {
     assert!(run(&snapshot, dir.path()).status.success());
     assert_eq!(fs::read_to_string(queue).unwrap(), original);
 }
+
+#[test]
+fn watchdog_concurrent_publish_keeps_complete_records() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let dir = tempfile::tempdir().unwrap();
+    let outside = dir.path().join("outside");
+    fs::write(&outside, "untouched").unwrap();
+    let snapshot = serde_json::json!({"pace":66.0,"budget":66.0,
+        "ci_failed":5,"ci_total":10,"infra_failed":0,
+        "review_age_hours":24.0,"review_rounds":3,"critical_idle_hours":12.0,
+        "coding_vm_runs":0,"worker_idle":false,"host_drift":false,
+        "closes_recent":4,"closes_previous":4});
+    let input = dir.path().join("snapshot.json");
+    fs::write(&input, snapshot.to_string()).unwrap();
+    let state = dir.path().join("state");
+    fs::create_dir(&state).unwrap();
+    let start = || {
+        Command::new("sh")
+            .args(["-c", "umask 022; exec \"$0\" \"$@\""])
+            .arg(env!("CARGO_BIN_EXE_flow-watchdog"))
+            .args([&input, &state])
+            .env_remove("PLANGRAPH_WATCHDOG_DELIVERY")
+            .env_remove("PLANGRAPH_FLOW_PUSH")
+            .env_remove("PLANGRAPH_WATCHDOG_PROC_ROOT")
+            .spawn()
+            .unwrap()
+    };
+    // A link at an old fixed temporary name must not be written through.
+    for name in ["active.tmp", "queue.tmp"] {
+        symlink(&outside, state.join(name)).unwrap();
+    }
+    let children: Vec<_> = (0..8).map(|_| start()).collect();
+    for mut child in children {
+        assert!(child.wait().unwrap().success());
+    }
+    assert_eq!(fs::read_to_string(&outside).unwrap(), "untouched");
+    for name in ["active", "queue.json"] {
+        let path = state.join(name);
+        let mode = fs::symlink_metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "{name}");
+    }
+    let queue = fs::read_to_string(state.join("queue.json")).unwrap();
+    serde_json::from_str::<Vec<serde_json::Value>>(&queue).unwrap();
+    let left: Vec<_> = fs::read_dir(&state)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .filter(|name| name.to_string_lossy().starts_with('.'))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+}

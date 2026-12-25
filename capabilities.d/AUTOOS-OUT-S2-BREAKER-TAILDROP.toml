@@ -1,0 +1,8 @@
+["plangraph taildrop-sort"]
+documentation = "docs/taildrop.md"
+
+["plangraph unit-breaker"]
+documentation = "docs/unit-breaker.md"
+
+["plangraph migrate-breaker"]
+documentation = "docs/unit-breaker.md#legacy-import"

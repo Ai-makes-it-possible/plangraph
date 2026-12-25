@@ -11,6 +11,13 @@ pub(super) fn dispatch(args: &[String]) -> Option<i32> {
                 root.as_ref(),
             ));
         }
+        ("namespace", _) => return Some(plangraph_cli::namespace::cli(rest)),
+        ("taildrop-sort", _) => return Some(plangraph_cli::taildrop::cli(rest)),
+        ("unit-breaker", [_, ..]) => return Some(plangraph_cli::unit_breaker::delegate(rest)),
+        ("migrate-breaker", _) => {
+            let args = [&["migrate".to_owned()], rest].concat();
+            return Some(plangraph_cli::unit_breaker::delegate(&args));
+        }
         ("overflow-fallback-placement", [head, prefix]) => {
             return Some(overflow_fallback_placement(head, prefix));
         }

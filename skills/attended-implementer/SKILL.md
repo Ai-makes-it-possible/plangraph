@@ -51,6 +51,8 @@ resource-heavy work and at each oversight pass. Read the site settings from
   planning paths. Pin only an authenticated owner choice. Read its quota first and never
   infer quota from an HTTP 200 probe response. Use `--leg LEG --leg-only --override-reason REASON`
   with at least ten audited characters in the reason.
+- Start runs with the installed CLI, never with an MCP tool: `plangraph-spawn spawn`, then
+  `plangraph-spawn status`, `plangraph-spawn result` and `plangraph-spawn wait` for the run.
 - Give each spawned run one bounded wait or the required persistent watcher. Read the wait and watcher
   procedure in `skills/plangraph-spawn/SKILL.md`. Register the persistent watcher when completion
   triggers a named later action. Investigate any wait that returns within one minute before proceeding.

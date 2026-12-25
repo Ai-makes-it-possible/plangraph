@@ -185,8 +185,8 @@ A worktree whose head is not merged into main is eligible only when all of these
 hold, and its row carries the reason `abandoned-clean-older-than-7d`:
 
 - The work was given up: a closed pull request of the branch has exactly this
-  head, or every run record that names the checkout ended `failed` or
-  `cancelled`. Age alone is no proof, and an unreadable record counts as none.
+  head, or every run record that names the checkout ended `failed`, `cancelled`
+  or `stalled`/`dead_pid`. Age alone is no proof, and an unreadable record counts as none.
   A finished pull request from a fork is not this branch's pull request.
 - The commit is on a remote, the checkout is clean including ignored files, and
   it has been idle for more than seven days.

@@ -197,17 +197,12 @@ pub(crate) fn git(repo: &Path, args: &[&str]) -> io::Result<String> {
 }
 
 fn git_bytes(repo: &Path, args: &[&str]) -> io::Result<Vec<u8>> {
-    let mut command = Command::new("git");
-    pg_worker_core::host_command::isolate_git(&mut command);
-    let output = command.current_dir(repo).args(args).output()?;
-    if !output.status.success() {
-        return Err(io::Error::other(format!(
-            "git {}: {}",
-            args.join(" "),
-            String::from_utf8_lossy(&output.stderr).trim()
-        )));
-    }
-    Ok(output.stdout)
+    use pg_worker_core::git::{git_bytes_isolated, GitError};
+    git_bytes_isolated(repo, args).map_err(|error| match error {
+        GitError::Io(error) => error,
+        GitError::Failed { args, stderr, .. } => io::Error::other(format!("git {args}: {stderr}")),
+        other => io::Error::other(other.to_string()),
+    })
 }
 
 fn tree_entry(repo: &Path, head: &str, path: &str) -> io::Result<Option<(String, String, String)>> {

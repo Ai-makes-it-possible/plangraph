@@ -148,7 +148,7 @@ owner switches it on.
 ## Placement
 
 Load balancing is the spawner's job, not a habit: every build, test, writer and review goes through the
-plangraph spawner (MCP tool or its CLI), which places it by free RAM, CPU and disk. Nothing is started by hand
+plangraph spawner CLI (`plangraph-spawn`), which places it by free RAM, CPU and disk. Nothing is started by hand
 on a host because the local checkout or a warm cache is near. When the spawner places work on the controller
 while a connected host has clearly more free capacity, that is a spawner configuration or product defect:
 fix it there (the controller is orchestration-only in the hosts registry; worktrees of a registered public

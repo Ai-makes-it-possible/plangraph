@@ -77,7 +77,8 @@ with admission closed. Any unsettled or unreadable record defers the restart.
 The check reads the saved records without reconciling or rewriting them.
 
 PS and writer admission reconcile the records they list: a run whose supervisor
-has exited is ended on disk. The agent inventory only reads them for its writer
+has exited is ended on disk (`stalled`/`dead_pid` when supervisor and child are both
+proven gone, else `failed`/`orphaned`; see [SPAWNER.md](SPAWNER.md)). The agent inventory only reads them for its writer
 places. It leaves such a run out of the count and its record as it is.
 
 Standalone affected tests and check runs remain visible in PS. They contribute

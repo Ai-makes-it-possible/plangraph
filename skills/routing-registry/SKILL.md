@@ -17,7 +17,7 @@ scripts reference this skill; they do not restate it.
 
 **Picking a model for a run: ask `route`.** Never pick a writer or seat from
 the registry or combos by hand (D-3209).
-Ask the plangraph spawner (MCP `plangraph_agent_route`, or
+Ask the plangraph spawner (`plangraph-spawn route`, or
 `python -m plangraph.spawner.cli route --role <implement|review> --card '<json>'`;
 a review also needs `--writer-family <family>`, else it refuses) and spawn what
 it returns (`spawn --seats` for every review seat). This skill only covers

@@ -3,9 +3,9 @@ use super::{
     config::{Config, Registration},
     queue, require_root,
 };
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{ErrorKind, Read, Seek};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -83,17 +83,9 @@ fn take_token(path: &Path) -> Result<String, String> {
     Ok(value.into())
 }
 
-/// Read an untrusted path only through a regular, non-symlink file descriptor.
 fn open_regular(path: &Path) -> Result<File, String> {
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-        .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
-    if !file.metadata().is_ok_and(|m| m.is_file()) {
-        return Err("expected a regular file".into());
-    }
-    Ok(file)
+    pg_worker_core::run::record_io::open_regular(path)
+        .map_err(|e| format!("cannot open {}: {e}", path.display()))
 }
 
 struct Host<'a> {

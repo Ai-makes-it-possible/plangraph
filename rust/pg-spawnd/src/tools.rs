@@ -201,6 +201,10 @@ pub(crate) fn dispatch(
                         false,
                         crate::run_owner_client::QUERY_BUDGET,
                     )
+                    .map(|row| match name {
+                        "plangraph_agent_status" => crate::records::status_view(row),
+                        _ => row,
+                    })
                 }
                 "plangraph_agent_result" => Err(crate::errors::ToolError::Key("run_id".into())),
                 "plangraph_agent_status" => {

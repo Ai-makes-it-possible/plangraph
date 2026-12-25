@@ -1,7 +1,8 @@
 //! Owner-local, cooperative stop of a native writer at a quiescent boundary.
+use pg_worker_core::git::{git_bytes, GitError};
 use pg_worker_core::{lockfile, run::record_io::atomic_write_private};
 use serde_json::{json, Value};
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::Path};
 
 pub(crate) const STOPPED: &str = "writer stopped after landing";
 
@@ -39,16 +40,11 @@ fn read(path: &Path) -> Result<Value, String> {
 }
 
 fn git(root: &Path, args: &[&str]) -> Result<String, String> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(args)
-        .output()
-        .map_err(|_| "cannot run git for writer comparison")?;
-    if !output.status.success() {
-        return Err(format!("git {} could not prove writer state", args[0]));
-    }
-    String::from_utf8(output.stdout)
+    let stdout = git_bytes(root, args).map_err(|error| match error {
+        GitError::Failed { .. } => format!("git {} could not prove writer state", args[0]),
+        _ => "cannot run git for writer comparison".into(),
+    })?;
+    String::from_utf8(stdout)
         .map(|s| s.trim_end().into())
         .map_err(|_| "invalid writer Git output".into())
 }

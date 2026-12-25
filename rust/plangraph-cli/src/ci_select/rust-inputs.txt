@@ -143,6 +143,9 @@ docs/workspace-resolver.md
 skills/batch-writer/SKILL.md
 # pg-policy verifies the trailer procedure.
 skills/batch-writer/references/procedures.md
+# pg-policy verifies the CLI commands of the skills that start runs.
+skills/attended-implementer/SKILL.md
+skills/plangraph-spawn/SKILL.md
 # Native writer review composition fixture.
 skills/review/SKILL.md
 # og-memory pins the skill text (tests/skill.rs).

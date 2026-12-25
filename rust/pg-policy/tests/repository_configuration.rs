@@ -13,6 +13,62 @@ fn enabled_mcp_servers_have_definitions() {
     }
 }
 
+/// Every file below a directory; an unreadable entry fails the caller.
+fn files(directory: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(directory).unwrap() {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_dir() {
+            found.extend(files(&entry.path()));
+        } else {
+            found.push(entry.path());
+        }
+    }
+    found
+}
+
+/// No skill and no project MCP file sends an agent to an MCP spawner tool.
+#[test]
+fn spawner_cli_only_skills_name_no_mcp_spawner_tool() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let scanned = files(&root.join("skills"));
+    assert!(scanned.len() > 20, "the skill tree was not read");
+    let tools = ["plangraph_agent_", "plangraph_session_"];
+    let servers = ["plangraph-spawner", "spawner MCP"];
+    let mut named = Vec::new();
+    for file in scanned {
+        let bytes = std::fs::read(&file).unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        for name in tools.iter().chain(&servers) {
+            if text.contains(name) {
+                named.push(format!("{}: {name}", file.display()));
+            }
+        }
+    }
+    let config = include_str!("../../../.mcp.json");
+    named.extend(
+        tools
+            .iter()
+            .filter(|name| config.contains(**name))
+            .map(|n| n.to_string()),
+    );
+    assert!(named.is_empty(), "{named:#?}");
+}
+
+/// The two entry skills give the commands that start a run and read it.
+#[test]
+fn spawner_cli_only_skills_name_the_commands() {
+    let spawn = include_str!("../../../skills/plangraph-spawn/SKILL.md");
+    let attended = include_str!("../../../skills/attended-implementer/SKILL.md");
+    for skill in [spawn, attended] {
+        for verb in ["spawn", "status", "result", "wait"] {
+            let command = format!("plangraph-spawn {verb}");
+            assert!(skill.contains(&command), "no `{command}`");
+        }
+    }
+    assert!(spawn.contains("plangraph-spawn route"));
+}
+
 /// Keep the base failure trailer exception in the sole copy of the procedure.
 #[test]
 fn batch_writer_documents_base_failure_trailers_once() {

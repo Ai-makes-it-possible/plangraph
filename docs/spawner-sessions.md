@@ -2,7 +2,8 @@
 
 Five MCP tools drive real Claude Code sessions: `plangraph_session_launch`, `plangraph_session_stop`,
 `plangraph_session_relaunch`, `plangraph_session_mark_ready`, `plangraph_session_list`. Subprocesses
-are argv lists, never shell strings.
+are argv lists, never shell strings. The skills of this repository start runs with `plangraph-spawn`
+and sessions with `pg-spawnd session`, not with MCP tools.
 
 Everything invalid is refused with `ParameterRefused` before anything runs: name outside
 `[A-Za-z0-9][A-Za-z0-9._-]{0,63}` or ending in `.ready`, cwd outside `cwd_roots`, model/effort/permission_mode missing from the

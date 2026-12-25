@@ -37,6 +37,9 @@ credentials and dump paths stay local. Report rows use component IDs, logical
 requirement names and static statuses. A component outside the host's scope
 reports `out-of-scope`.
 
+The same manifest holds the `[[namespace]]` and `[[operator_tasks]]` rows that
+[`plangraph namespace`](namespace-cutover.md) reads; setup installs nothing for them.
+
 Exit code 0 means the selected checks passed or the proposed dry run completed.
 Exit code 1 reports missing requirements, drift or operator inputs that are
 still needed. Exit code 2 reports a refusal or a failed operation to retry.

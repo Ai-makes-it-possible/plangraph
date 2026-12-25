@@ -17,7 +17,8 @@ The `pg-policy` repository configuration tests verify that this procedure
 defines the fails-at-base trailer once and permits Run values to override it.
 The tests also check that Claude's enabled MCP servers have definitions in
 `.mcp.json` and that each Python port inventory row points to an existing Rust
-implementation and Rust test.
+implementation and Rust test. They refuse an MCP spawner tool name in any skill:
+a skill names the `tools/plangraph-spawn` commands.
 
 ## Pull request conflict resolution
 

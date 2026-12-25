@@ -3,6 +3,7 @@
 //! `reconcile` commits such an event's key first; `recovered` and `settle` retire the events of a
 //! crossing the watchdog saw recover, so a later crossing is a new transition with a new id.
 use super::{key::Key, names::Names};
+use pg_worker_core::run::record_io::atomic_write_private_in_existing_dir;
 use serde_json::Value;
 use std::collections::BTreeSet;
 
@@ -117,8 +118,6 @@ pub fn next_transition(state: &std::path::Path, key: &str) -> std::io::Result<St
         .and_then(|text| text.trim().parse().ok())
         .unwrap_or(0);
     let next = last + 1;
-    let tmp = path.with_extension("tmp");
-    std::fs::write(&tmp, next.to_string())?;
-    std::fs::rename(tmp, path)?;
+    atomic_write_private_in_existing_dir(&path, next.to_string().as_bytes())?;
     Ok(format!("{key}#{next}"))
 }

@@ -5,14 +5,20 @@ Build with `cargo build --manifest-path rust/Cargo.toml -p pg-worker-core --bin 
 The executable accepts:
 
 ```
-unit-breaker --unit ctx-watchdog.timer [--threshold 5] -- COMMAND ARG...
+unit-breaker --unit ctx-watchdog.timer [--threshold 5] [--timeout-seconds 120] -- COMMAND ARG...
 unit-breaker status
 unit-breaker reset ctx-watchdog.timer
+unit-breaker migrate [--dry-run]
 ```
 
-It reads the existing `$XDG_STATE_HOME/autoos/breaker/<unit>.json` state
-(default `$HOME/.local/state/autoos/breaker`), including legacy `tripped`,
-`alerted` and RFC3339 `updated` fields. Malformed state fails closed with exit 2.
+`plangraph unit-breaker ...` and `plangraph migrate-breaker [--dry-run]` hand over to the
+`unit-breaker` beside the `plangraph` binary, else the one on PATH.
+
+State is `<unit>.json` under `$XDG_STATE_HOME/plangraph/breaker` (default
+`$HOME/.local/state`), with `tripped`, `alerted` and RFC3339 `updated` fields.
+While a legacy `autoos/breaker` directory exists and has not been imported, that
+directory stays in use, so existing trips and reset commands remain visible.
+Malformed state fails closed with exit 2.
 New failures are grouped by startup, I/O, memory, crash or other class. A class
 change restarts the consecutive count. The command's exit code is returned;
 130 and 143 leave state unchanged. Launch errors count as I/O failures.
@@ -22,8 +28,14 @@ Calls during the next 15 minutes refuse to start the child. The first scheduled
 call after that interval runs one half-open attempt, guarded by a per-unit lock.
 Success clears the trip, counter, legacy marker and active needs-you file.
 Failure renews the 15-minute cooldown regardless of failure class. There is no
-internal retry, sleep, service-manager call or command timeout change.
-Systemd should stop the entire service control group when cancelling a run.
+internal retry or service-manager call.
+
+The command has `--timeout-seconds` (1 to 3600, default 120) and runs in its own
+process group. At the deadline the group is killed, one failure is recorded and
+the exit is 124; the command is also unfinished while a descendant holds its
+stderr open. SIGHUP, SIGINT and SIGTERM sent to the wrapper are passed on to the
+group. A descendant that leaves the group is left to systemd's control group.
+Failures are counted consecutively with no time window: only a success resets them.
 
 A trip writes `needs-you/<unit>.json` alongside breaker state with owner
 `routing`, and appends a `BREAKER <unit> tripped` line to `AUTOOS_ALERT_INBOX`
@@ -34,6 +46,18 @@ This is a durable local needs-you outbox, not a keeper plan item.
 Routing should inspect status every heartbeat and reset a trip immediately if
 it blocks every recycle, rather than waiting for a merge. Reset is local and
 reversible; it does not enable a timer disabled by the old wrapper.
+
+## Legacy import
+
+`migrate` copies records, legacy markers and needs-you items from
+`autoos/breaker` under both `$XDG_STATE_HOME` and `$HOME/.local/state`, keeps the
+source, and writes `plangraph/breaker/.autoos-imported` only when all are
+accounted for. A record already at the destination and at least as new stays.
+An unreadable record, a held unit lock or a legacy directory without any record
+fails with exit 2 and no marker; run it again. `--dry-run` reads the records and
+writes nothing. Wrapped commands and `reset` hold
+`plangraph/namespace-migration.plangraph-lock` shared and the import holds it
+exclusively, so neither runs under the other.
 
 ## Open integration work
 

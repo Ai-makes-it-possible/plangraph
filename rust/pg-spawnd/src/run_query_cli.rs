@@ -144,6 +144,11 @@ pub(crate) fn execute(args: &[OsString], out: &mut dyn Write) -> Result<i32, Str
         eprintln!("run wait timed out: {id}");
         return Ok(1);
     }
+    let row = if verb == "status" {
+        crate::records::status_view(row)
+    } else {
+        row
+    };
     write_json(out, &row)?;
     Ok(if verb == "wait" {
         exit_code(&row)

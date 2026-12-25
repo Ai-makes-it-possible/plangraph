@@ -1,20 +1,17 @@
 use super::sources::{command, level, urgent_message, CAP};
 use super::{Config, Event, Observation, Result};
 use serde_json::{json, Value};
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::process::Command;
 use std::time::Instant;
 
 fn open_regular(path: &Path) -> Result<File> {
-    if !fs::symlink_metadata(path)
-        .map_err(|_| "source file unavailable")?
-        .is_file()
-    {
-        return Err("source is not a regular file".into());
-    }
-    File::open(path).map_err(|_| "source file unavailable".into())
+    pg_worker_core::run::record_io::open_regular(path).map_err(|error| match error.kind() {
+        std::io::ErrorKind::InvalidInput => "source is not a regular file".into(),
+        _ => "source file unavailable".into(),
+    })
 }
 
 pub(super) fn lines(
@@ -191,6 +188,7 @@ pub(super) fn quota(config: &Config, cursor: Value) -> Result<Observation> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     #[test]
     fn a_stale_quota_file_fails_the_source_and_a_fresh_one_reads() {

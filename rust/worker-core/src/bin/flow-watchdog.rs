@@ -82,9 +82,7 @@ impl From<String> for Alert {
     }
 }
 fn atomic(path: &Path, text: &str) -> std::io::Result<()> {
-    let tmp = path.with_extension("tmp");
-    fs::write(&tmp, text)?;
-    fs::rename(tmp, path)
+    pg_worker_core::run::record_io::atomic_write_private_in_existing_dir(path, text.as_bytes())
 }
 fn deliver(variable: &str, event: &str) -> Result<bool, Box<dyn std::error::Error>> {
     let Ok(value) = std::env::var(variable) else {

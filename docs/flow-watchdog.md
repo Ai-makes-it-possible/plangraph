@@ -95,6 +95,8 @@ work mounts and does not end an aggregate. Each queued disk event carries a uniq
 watchdog commits the key of a queued disk event to `active` before it evaluates a snapshot or
 drains the queue, so a crash between the two writes never queues the event twice; an observed
 recovery retires the queued events of that crossing and the next crossing gets a new id.
+Every state file the watchdog writes is published with mode 0600 through its own temporary file
+beside it, so concurrent ticks never leave a partial record.
 `host-code` alerts when the spawner checkout
 is behind origin/main by more than 10 commits **or** 24 hours. The collector must
 provide the ancestry-based behind count and age in hours since the first missing

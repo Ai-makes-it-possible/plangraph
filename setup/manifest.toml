@@ -36,3 +36,109 @@ explicit = true
 platforms = ["linux"]
 target = ".cargo/config.toml"
 format = "sccache-client"
+
+[[files]]
+component = "taildrop-service"
+platforms = ["linux"]
+target = ".config/systemd/user/taildrop-sort.service"
+format = "text"
+content = """
+[Unit]
+Description=Plangraph shared Taildrop fetcher and owner sorter
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/plangraph taildrop-sort
+"""
+
+[[files]]
+component = "taildrop-timer"
+platforms = ["linux"]
+target = ".config/systemd/user/taildrop-sort.timer"
+format = "text"
+content = """
+[Unit]
+Description=Fetch and sort the shared Taildrop inbox once a minute
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=1min
+[Install]
+WantedBy=timers.target
+"""
+
+# Read by `plangraph namespace` only; setup moves nothing.
+[[namespace]]
+name = "breaker-state"
+old = "@STATE@/autoos/breaker"
+new = "@STATE@/plangraph/breaker"
+kind = "state"
+consumers = ["unit-breaker", "routerctl UNIT_BREAKER"]
+import = { command = "unit-breaker migrate", marker = ".autoos-imported" }
+
+[[namespace]]
+name = "fleet-poll-state"
+old = "@STATE@/autoos/fleet-poll"
+new = "@STATE@/plangraph/fleet-poll"
+kind = "state"
+consumers = ["fleet-poll timer and service"]
+
+[[namespace]]
+name = "ctx-watchdog-state"
+old = "@STATE@/autoos/ctx-watchdog"
+new = "@STATE@/plangraph/ctx-watchdog"
+kind = "state"
+consumers = ["ctx-watchdog", "watchdog hooks and user units"]
+
+[[namespace]]
+name = "daily-gate-limits"
+old = ".config/autoos/daily-gate.conf"
+new = ".config/plangraph/daily-gate.toml"
+kind = "operator"
+consumers = ["cost gate: the operator converts the private limits by hand"]
+
+[[namespace]]
+name = "private-config"
+old = ".config/autoos"
+new = ".config/plangraph"
+kind = "secret"
+consumers = ["gateway keys", "fleet-poll", "hooks", "user units: operator-only file inventory"]
+
+[[namespace]]
+name = "omnigraph-environment"
+old = ".autoos-omnigraph.env"
+new = ".config/plangraph/omnigraph.env"
+kind = "secret"
+consumers = ["shell profile: source the new env path", "hooks", "gateway units"]
+
+[[namespace]]
+name = "environment-d-shim"
+old = ".config/environment.d/60-autoos-omnigraph.conf"
+new = ".config/environment.d/60-plangraph-omnigraph.conf"
+kind = "operator"
+consumers = ["environment.d: link to .config/plangraph/omnigraph.env"]
+
+[[namespace]]
+name = "gateway-container-data"
+old = ".local/share/autoos/ai-stack"
+new = ".local/share/plangraph/ai-stack"
+kind = "container"
+consumers = ["omniroute bind mount", "qoder-home bind mount", "opencode-home bind mount: keep the bind path alias"]
+
+[[namespace]]
+name = "remaining-state-inventory"
+old = "@STATE@/autoos"
+new = "@STATE@/plangraph"
+kind = "operator"
+consumers = ["cost gate: daily-gate files, copy-once import", "all other state: the operator classifies each name"]
+import = { command = "cost-gate migrate", marker = ".daily-gate-imported", holds = ["daily-gate.json", "daily-gate.status"] }
+
+[[namespace]]
+name = "remaining-share-inventory"
+old = ".local/share/autoos"
+new = ".local/share/plangraph"
+kind = "operator"
+consumers = ["taildrop installed script: retire after the timer replacement", "other installed files: removal guard"]
+
+[[operator_tasks]]
+task = "plangraph:HOST-NAMESPACE-OPERATOR"
+requires = ["plangraph:AUTOOS-OUT-S5-NAMESPACE"]
+gates = ["autoos:REMOVE-AUTOOS"]

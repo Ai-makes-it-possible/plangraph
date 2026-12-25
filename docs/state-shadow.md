@@ -80,6 +80,7 @@ Claude project path with the host's native path separators.
 Each scan refreshes `quota.json` using the provider snapshots read by
 `plangraph quota`, including AGY and Codex observations when available. Set
 `PLANGRAPH_REPO` when the source repository is outside `~/code/plangraph`.
+A source or quota file is read only when it is a regular file, never through a link or from a pipe.
 An unavailable snapshot leaves the existing file in place. The collector
 reports stale quota as a source failure after ten minutes without a refresh.
 

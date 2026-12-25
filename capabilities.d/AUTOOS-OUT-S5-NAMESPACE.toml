@@ -1,0 +1,8 @@
+["plangraph namespace inventory"]
+documentation = "docs/namespace-cutover.md#commands"
+
+["plangraph namespace check"]
+documentation = "docs/namespace-cutover.md#commands"
+
+["plangraph namespace apply"]
+documentation = "docs/namespace-cutover.md#commands"

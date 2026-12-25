@@ -1,6 +1,7 @@
 //! Local state for host disk alerts: the hygiene watermark file and the watchdog's own record of
 //! when it last saw each filesystem recover.
 use super::key::Key;
+use pg_worker_core::run::record_io::atomic_write_private_in_existing_dir;
 use std::{collections::BTreeMap, fs, io, path::Path};
 
 const RECOVERIES: &str = "disk-recovered.json";
@@ -55,8 +56,5 @@ pub fn record_recoveries(state: &Path, crossings: &[Key], now: u64) -> io::Resul
     for key in crossings {
         all.insert(key.render(), now);
     }
-    let path = state.join(RECOVERIES);
-    let tmp = path.with_extension("tmp");
-    fs::write(&tmp, serde_json::to_vec(&all)?)?;
-    fs::rename(tmp, path)
+    atomic_write_private_in_existing_dir(&state.join(RECOVERIES), &serde_json::to_vec(&all)?)
 }
