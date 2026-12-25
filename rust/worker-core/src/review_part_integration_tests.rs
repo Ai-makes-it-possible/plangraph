@@ -204,3 +204,61 @@ fn a_widely_used_contract_leaves_the_others_their_evidence() {
     assert!(evidence.contains("further references"), "{evidence}");
     assert!(evidence.matches(" -> ").count() <= INTEGRATION_EDGE_LIMIT);
 }
+
+/// A long list of review edges fills one scope of its contract without dropping any reader.
+#[test]
+fn many_readers_of_one_contract_stay_in_the_integration_scopes() {
+    let repo = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let output = crate::git_test_support::command(repo.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    git(&["init", "-q"]);
+    let put = |file, text: &str| std::fs::write(repo.path().join(file), text).unwrap();
+    put("api.rs", "pub fn count() -> u8 { 1 }\n");
+    put("notes.rs", "// before\n");
+    put("readers.rs", &"fn reader() { count(); }\n".repeat(400));
+    git(&["add", "."]);
+    git(&["commit", "-qm", "many readers"]);
+    let base = git(&["rev-parse", "HEAD"]);
+    put("api.rs", "pub fn count() -> u16 { 1 }\n");
+    put("notes.rs", "// after\n");
+    git(&["commit", "-qam", "change the signature"]);
+    let head = git(&["rev-parse", "HEAD"]);
+    let files = super::super::measure_review_patches(repo.path(), &base, &head, None).unwrap();
+    let limits = super::super::ReviewLimits {
+        max_changed_lines: 400,
+        max_files: 1,
+        max_patch_bytes: super::super::DEFAULT_DIFF_CAP,
+        max_attempts_per_part: 3,
+    };
+    let mut plan = super::super::plan_review_parts(
+        &base,
+        &head,
+        &files,
+        limits,
+        &Value::Null,
+        "",
+        false,
+        false,
+    )
+    .unwrap();
+    add_integration_parts(&mut plan, repo.path(), &files, "criteria", None);
+    assert_eq!(plan.manifest.parts.len(), 3);
+    let lines: BTreeSet<_> = plan
+        .integration
+        .values()
+        .flatten()
+        .map(|edge| {
+            assert_eq!(edge.contract, "api.rs");
+            assert_eq!(edge.symbol, "count");
+            assert_eq!(edge.reader.as_deref(), Some("readers.rs"));
+            edge.line.unwrap()
+        })
+        .collect();
+    assert_eq!(lines, (1..=400).collect());
+}

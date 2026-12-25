@@ -47,9 +47,9 @@ impl HostFacts for Facts {
     }
 }
 
-/// Report the hold only after observing a stopped, disabled feeder timer.
+/// `feeder.off` is no hold of the unit: a stopped feeder timer stays unresolved deployment work.
 #[test]
-fn read_live_reports_owner_hold_for_the_feeder() {
+fn read_live_reports_a_stopped_feeder_timer_under_feeder_off() {
     let home = tempfile::tempdir().unwrap();
     let config = home.path().join(".config/plangraph");
     std::fs::create_dir_all(&config).unwrap();
@@ -57,40 +57,27 @@ fn read_live_reports_owner_hold_for_the_feeder() {
     let manifest = Manifest::parse(
         "[[unit]]\nname='pg-feeder'\nfiles=['pg-feeder.timer']\nhosts=['keeper']\nfirst_run='fixture'",
     ).unwrap();
-    let observe = |properties: &str| {
-        read_live(
-            &manifest,
-            &BTreeSet::new(),
-            Path::new("checkout"),
-            &BTreeSet::from(["keeper".into()]),
-            &Manager {
-                user: BTreeMap::from([("pg-feeder.timer".into(), properties.into())]),
-                ..Default::default()
-            },
-            &Facts {
-                home: Some(home.path().into()),
-                ..Default::default()
-            },
-        )
-        .remove(0)
-    };
-    let entries = [observe(
-        "LoadState=loaded\nUnitFileState=disabled\nActiveState=inactive",
-    )];
-    assert_eq!(entries[0].key, "unit:pg-feeder");
-    assert_eq!(entries[0].reason, "owner_hold");
-    for (enablement, activity) in [
-        ("enabled", "inactive"),
-        ("disabled", "active"),
-        ("enabled-runtime", "activating"),
-    ] {
-        let drift = observe(&format!(
-            "LoadState=loaded\nUnitFileState={enablement}\nActiveState={activity}"
-        ));
-        assert!(drift.state.pending(), "{drift:?}");
-        assert!(drift.reason.contains("feeder.off"), "{drift:?}");
-    }
-    assert!(observe("LoadState=loaded").state.pending());
+    let entry = read_live(
+        &manifest,
+        &BTreeSet::new(),
+        Path::new("checkout"),
+        &BTreeSet::from(["keeper".into()]),
+        &Manager {
+            user: BTreeMap::from([(
+                "pg-feeder.timer".into(),
+                "LoadState=loaded\nUnitFileState=disabled\nActiveState=inactive".into(),
+            )]),
+            ..Default::default()
+        },
+        &Facts {
+            home: Some(home.path().into()),
+            ..Default::default()
+        },
+    )
+    .remove(0);
+    assert_eq!(entry.key, "unit:pg-feeder");
+    assert!(entry.state.pending(), "{entry:?}");
+    assert_ne!(entry.state, Live::OwnerHold);
 }
 
 #[derive(Default)]

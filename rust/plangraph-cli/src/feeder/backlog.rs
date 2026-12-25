@@ -67,21 +67,35 @@ pub(super) fn project(limit: usize, count: Result<usize, String>) -> Backlog {
 /// How the tick counts open pull requests; tests inject a count.
 pub(super) type OpenPulls = fn(&Path, &Env) -> Result<usize, String>;
 
-/// The open pull requests of the checkout's repository, read under their own cap.
+/// The open pull requests of the checkout's repository that wait for a reviewer or the queue,
+/// so without drafts and those labelled `parked`; read under their own cap.
 pub(super) fn open_pulls(repo: &Path, env: &Env) -> Result<usize, String> {
     let mut command = Command::new("gh");
     let limit = OPEN_PULLS_LIMIT.to_string();
     command.envs(env).current_dir(repo).args([
-        "pr", "list", "--state", "open", "--limit", &limit, "--json", "number",
+        "pr",
+        "list",
+        "--state",
+        "open",
+        "--limit",
+        &limit,
+        "--json",
+        "number,isDraft,labels",
     ]);
-    let listed = output_within(command, OPEN_PULLS_CAP)?
-        .as_array()
-        .map(Vec::len)
-        .ok_or("invalid open pull request list")?;
-    if listed >= OPEN_PULLS_LIMIT {
+    let listed = output_within(command, OPEN_PULLS_CAP)?;
+    let listed = listed.as_array().ok_or("invalid open pull request list")?;
+    if listed.len() >= OPEN_PULLS_LIMIT {
         return Err(format!("{OPEN_PULLS_LIMIT} or more open pull requests"));
     }
-    Ok(listed)
+    let parked = |pull: &&serde_json::Value| {
+        pull["labels"]
+            .as_array()
+            .is_some_and(|labels| labels.iter().any(|label| label["name"] == "parked"))
+    };
+    let waiting = listed
+        .iter()
+        .filter(|pull| pull["isDraft"] != true && !parked(pull));
+    Ok(waiting.count())
 }
 
 #[cfg(test)]
@@ -119,5 +133,28 @@ mod tests {
             let open = open_pulls(bin.path(), &env);
             assert_eq!(open.is_ok(), counted, "{length}: {open:?}");
         }
+    }
+
+    /// Drafts and parked pull requests wait for nobody, so they fill no place.
+    #[cfg(unix)]
+    #[test]
+    fn drafts_and_parked_pull_requests_are_not_counted() {
+        let bin = tempfile::tempdir().unwrap();
+        let env = Env::from([("PATH".into(), bin.path().display().to_string())]);
+        let row = |draft: bool, label: &str| serde_json::json!({"number":1,"isDraft":draft,"labels":[{"name":label}]});
+        let mut rows = vec![row(false, "parked-later"); 7];
+        rows.extend([
+            row(true, "ready"),
+            row(false, "parked"),
+            row(true, "parked"),
+        ]);
+        let listed = serde_json::Value::Array(rows);
+        pg_worker_core::executable_test_support::write_private_executable(
+            bin.path().join("gh"),
+            format!(
+                "#!/bin/sh\ncase \"$*\" in *number,isDraft,labels*) ;; *) exit 1 ;; esac\nprintf '%s' '{listed}'\n"
+            ),
+        );
+        assert_eq!(open_pulls(bin.path(), &env), Ok(7));
     }
 }

@@ -30,8 +30,7 @@ pub(super) fn hold_marker(
         .map(|name| entry_exists(&home.join(".config/plangraph").join(name)))
         .transpose()?
         .unwrap_or(false);
-    Ok((marker || live::unit_owner_hold(&entry.name, home))
-        .then(|| timer(entry).unwrap_or(unit).to_owned()))
+    Ok(marker.then(|| timer(entry).unwrap_or(unit).to_owned()))
 }
 
 /// Count the marker directory entry even when its link target is absent.
@@ -78,7 +77,7 @@ pub(super) fn timer_state(dir: &Path, sys: &dyn Sys, name: &str) -> io::Result<T
 }
 
 /// Keep the enablement that host sync suspended independently of release rollback.
-pub(super) fn hold_state(home: &Path, name: &str) -> PathBuf {
+pub(crate) fn hold_state(home: &Path, name: &str) -> PathBuf {
     super::state_path(home).join("unit-holds").join(name)
 }
 

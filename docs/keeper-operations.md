@@ -707,16 +707,11 @@ key as ineligible. Named passes leave the scheduler's cursor and watcher state
 alone. Keeper records the request, mode, decision, elapsed time and outcome
 in a `merge_close_named` journal entry.
 
-The deployment scan reports `owner_hold` for missing feeder units that a
-receipt reads as inactive on the local host while `feeder.off` is present. A
-pair without that reading stays deployment pending. The pairs it lists are the ones
-[the deploy gate](keeper-deploy-gate.md) still misses.
-When a row contains additional missing evidence, the row stays deployment
-pending without a row-level reason, and the feeder pairs carry their own hold
-disposition. The listed refusal retains `deploy_pending`.
-The hold explains why the deployment is missing. The scheduled
-pass closes the item anyway and records the duty, and `reconcile-merged` lists the
-row under `deployment_pending`, not among its refusals.
+The deployment scan lists a missing or stopped feeder unit as deployment pending,
+with or without `feeder.off`: the marker stops live starts, not the timer. The
+pairs it lists are the ones [the deploy gate](keeper-deploy-gate.md) still misses.
+The scheduled pass closes the item anyway and records the duty, and `reconcile-merged`
+lists the row under `deployment_pending`, not among its refusals.
 A hold that a decision row records in its
 `Deploy-Hold:` field has [its own form](keeper-deploy-gate.md#decision-holds) and leaves this
 scan unchanged.

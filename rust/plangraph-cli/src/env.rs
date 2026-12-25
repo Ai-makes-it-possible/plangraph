@@ -26,19 +26,22 @@ pub fn parse(text: &str) -> Result<BTreeMap<String, String>, String> {
                 .any(|s| key.contains(s))
                 || key.split('_').any(|part| matches!(part, "KEY" | "PAT")))
         {
-            return Err(format!("inline secret refused on line {}", i + 1));
+            return Err(format!("inline secret refused on line {} ({key})", i + 1));
         }
         let value = value.trim();
         let value = if value.starts_with(['\'', '"']) {
             if value.len() < 2 || value.as_bytes().last() != value.as_bytes().first() {
-                return Err(format!("unclosed quote on line {}", i + 1));
+                return Err(format!("unclosed quote on line {} ({key})", i + 1));
             }
             &value[1..value.len() - 1]
         } else {
             value
         };
-        if value.contains('\0') || values.insert(key.into(), value.into()).is_some() {
-            return Err(format!("invalid or duplicate env line {}", i + 1));
+        if value.contains('\0') {
+            return Err(format!("invalid env value on line {} ({key})", i + 1));
+        }
+        if values.insert(key.into(), value.into()).is_some() {
+            return Err(format!("duplicate env key {key} on line {}", i + 1));
         }
     }
     Ok(values)
@@ -54,6 +57,19 @@ pub fn load(
         ("PG_HEARTBEAT_S".into(), "900".into()),
     ]);
     values.extend(configured(path, process)?);
+    Ok(values)
+}
+
+/// The lines of a refused file that the reader accepts one by one, for oversight, which has to
+/// run to report the refusal.
+pub fn load_accepted_lines(
+    path: &Path,
+    process: impl IntoIterator<Item = (String, String)>,
+) -> Result<BTreeMap<String, String>, String> {
+    let text = std::fs::read_to_string(path).map_err(|_| "env file unreadable")?;
+    let mut values = load(Path::new(""), [])?;
+    values.extend(text.lines().filter_map(|line| parse(line).ok()).flatten());
+    values.extend(process);
     Ok(values)
 }
 

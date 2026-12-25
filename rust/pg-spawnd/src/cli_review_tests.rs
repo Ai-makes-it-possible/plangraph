@@ -579,7 +579,7 @@ assert any(f"TESTS: none: sandbox unavailable on {event['host']}" in arg for arg
 assert not any(e['event'] == 'sandbox_unavailable' for e in spec['events']), spec['events']
 argv = spec['argv']
 assert argv[0] == 'claude', argv
-assert argv[argv.index('--model')+1] == 'claude-sonnet-5-5', argv
+assert argv[argv.index('--model')+1] == 'claude-sonnet-5-6', argv
 assert argv[argv.index('--effort')+1] == 'high', argv
 settings = json.loads(argv[argv.index('--settings')+1])
 allowed = settings['permissions']['allow']

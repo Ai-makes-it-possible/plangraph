@@ -177,11 +177,19 @@ pub(crate) fn report(state: &Path, records: &[Value], since: i64, until: i64) ->
     json!(view)
 }
 
+/// Promote healthy review legs while keeping the selected seat and its coverage in sync.
 pub(crate) fn demote(state: &Path, plan: &mut Value, records: &[Value]) {
     let smart = crate::seat_fallback::smart_alternates(plan).map(|ids| ids.to_vec());
-    let weak_pair = plan["reasons"]
+    let pair = plan["reasons"].as_array().is_some_and(|tags| {
+        tags.iter()
+            .any(|tag| tag == "smart_review_weak_pair" || tag == "required_review_pair")
+    }) || plan["review_seats"]
         .as_array()
-        .is_some_and(|tags| tags.iter().any(|tag| tag == "smart_review_weak_pair"));
+        .is_some_and(|seats| seats.len() > 1);
+    let single_seat = plan["review_seats"]
+        .as_array()
+        .is_some_and(|seats| seats.len() == 1);
+    let seat = plan["first_leg"]["id"].clone();
     let Some(legs) = plan.get_mut("legs").and_then(Value::as_array_mut) else {
         return;
     };
@@ -205,14 +213,17 @@ pub(crate) fn demote(state: &Path, plan: &mut Value, records: &[Value]) {
             );
         }
     }
-    if !alerts.is_empty() && !weak_pair {
+    if !alerts.is_empty() && !pair {
+        // The selected seat need not be a smart alternate (D-7461); it ranks with them.
         legs.sort_by_key(|leg| {
-            let other = smart.as_ref().is_some_and(|ids| !ids.contains(&leg["id"]));
+            let other = smart
+                .as_ref()
+                .is_some_and(|ids| !ids.contains(&leg["id"]) && leg["id"] != seat);
             let unhealthy = leg["id"].as_str().is_some_and(|id| alerts.contains_key(id));
             (other, unhealthy)
         });
         if let Some(first) = legs.first().cloned() {
-            if smart.is_some() {
+            if single_seat {
                 plan["review_seats"] = json!([first.clone()]);
                 if let Some(coverage) = plan["seat_coverage"]
                     .as_array_mut()
@@ -290,6 +301,25 @@ mod tests {
     }
 
     #[test]
+    fn keeps_a_healthy_selected_seat_first_when_another_leg_alerts() {
+        let records: Vec<_> = (0..10)
+            .map(|i| {
+                json!({
+                    "role":"review", "status":"completed", "ended":i + 1,
+                    "run_id":format!("run-{i}"), "chosen_leg":{"id":"a"},
+                    "stdout_tail":if i < 4 { "" } else { "VERDICT: PASS" }
+                })
+            })
+            .collect();
+        let mut plan = json!({
+            "first_leg":{"id":"seat"}, "legs":[{"id":"seat"},{"id":"a"},{"id":"b"}],
+            "smart_review_candidates":["a","b"],
+        });
+        demote(Path::new(""), &mut plan, &records);
+        assert_eq!(plan["first_leg"]["id"], "seat");
+    }
+
+    #[test]
     fn demotes_only_after_four_of_ten_terminal_reviews_without_verdicts() {
         let mut plan = json!({"first_leg":{"id":"a"},"legs":[{"id":"a"},{"id":"b"}]});
         let mut records: Vec<_> = (0..11)
@@ -315,6 +345,30 @@ mod tests {
         assert_eq!(smart["first_leg"]["id"], "b");
         assert_eq!(smart["review_seats"], json!([{"id":"b"}]));
         assert_eq!(smart["seat_coverage"][0]["leg"], "b");
+
+        let mut single = json!({
+            "first_leg": {"id":"a"}, "legs": [{"id":"a"},{"id":"b"}],
+            "review_seats": [{"id":"a"}], "seat_coverage": [{"leg":"a","covers":["claude"]}],
+        });
+        demote(Path::new(""), &mut single, &records);
+        assert_eq!(single["first_leg"]["id"], "b");
+        assert_eq!(single["review_seats"], json!([{"id":"b"}]));
+        assert_eq!(
+            single["seat_coverage"],
+            json!([{"leg":"b","covers":["claude"]}])
+        );
+
+        let mut pair = json!({
+            "first_leg": {"id":"a"}, "legs": [{"id":"a"},{"id":"b"}],
+            "review_seats": [{"id":"a"},{"id":"b"}],
+            "seat_coverage": [{"leg":"a","covers":["claude"]},{"leg":"b","covers":["claude"]}],
+            "reasons": ["required_review_pair"],
+        });
+        let required_seats = pair["review_seats"].clone();
+        let required_coverage = pair["seat_coverage"].clone();
+        demote(Path::new(""), &mut pair, &records);
+        assert_eq!(pair["review_seats"], required_seats);
+        assert_eq!(pair["seat_coverage"], required_coverage);
 
         records[1]["status"] = json!("running");
         records[0]["stdout_tail"] = json!("VERDICT: PASS");

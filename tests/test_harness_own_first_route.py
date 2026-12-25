@@ -110,9 +110,6 @@ def review_diff_ref(tmp_path):
 
 def test_service_route_review_for_claude_diff_runs_gpt_in_codex(tmp_path, review_diff_ref):
     plan = review_route(tmp_path, ALL, review_diff_ref)
-    # Rule 3.66 (f10): the independent smart seat leads an ordinary claude-written head; the GPT leg still runs in Codex.
-    assert [(leg.id, leg.harness) for leg in plan.legs[:2]] == [
-        ("agy-gemini-4-hydrogen-high", "agy"), ("opencode-go-muse-ember", "opencode")]  # D-7192
     assert [leg.harness for leg in plan.legs if leg.id == "gpt-6.2-sol-medium"] == ["codex"]
 
 

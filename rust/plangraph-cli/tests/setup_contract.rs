@@ -138,8 +138,12 @@ fn setup_cli_contract_uses_embedded_manifest_and_refuses_unparsable_env() {
     let home = tempfile::tempdir().unwrap();
     let path = home.path().join(".config/plangraph/plangraph.env");
     let cli = |args: &[&str], code: i32| {
+        let mut args = args.to_vec();
+        if args[0] == "setup" {
+            args.splice(2..2, ["--component", "bootstrap-files"]);
+        }
         let result = Command::new(env!("CARGO_BIN_EXE_plangraph"))
-            .args(args)
+            .args(&args)
             .env("HOME", home.path())
             .env("USERPROFILE", home.path())
             .env("PLANGRAPH_ENV_FILE", &path)

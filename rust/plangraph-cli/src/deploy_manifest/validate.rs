@@ -40,7 +40,9 @@ fn check_disposition(
 }
 
 impl Manifest {
+    /// Validate deployment entries and fleet setup requirements together.
     pub(super) fn validate(&self) -> Result<(), String> {
+        super::setup::validate(&self.setup_component)?;
         let mut names = BTreeSet::new();
         let mut files: BTreeSet<String> = BTreeSet::new();
         for unit in &self.unit {

@@ -277,24 +277,13 @@ fn split_join_accepts_later_chain_families_without_muse() {
             })
             .collect(),
     };
-    let mut seats = Vec::new();
-    for index in 0..manifest.parts.len() {
-        seats.push(witness(&manifest, index, "subq", 2 * index + 1));
-        let mut alternate = witness(&manifest, index, "deepseek", 2 * index + 2);
-        if index == 1 {
-            alternate["chosen_leg"] = serde_json::json!({
-                "id":"claude-sonnet-5-5-high","family":"claude","harness":"claude"
-            });
-            alternate["served_family"] = "anthropic".into();
-            alternate["served_model"] = "claude-sonnet-5-5".into();
-            alternate["witness_kind"] = "cli_reported".into();
-        }
-        seats.push(alternate);
-    }
+    let mut sonnet = witness(&manifest, 1, "anthropic", 4);
+    sonnet["chosen_leg"]["harness"] = "claude".into();
     let mut group = serde_json::json!({
         "manifest": manifest,
         "manifest_digest": manifest.digest(),
-        "seats": seats,
+        "seats": [witness(&manifest, 0, "subq", 1), witness(&manifest, 0, "deepseek", 2),
+                  witness(&manifest, 1, "subq", 3), sonnet],
     });
     assert_eq!(
         validate_review_join(&group, &manifest.head, &[]).unwrap(),
@@ -311,6 +300,17 @@ fn split_join_accepts_later_chain_families_without_muse() {
             validate_review_join(&receipt, &manifest.head, &[]).unwrap(),
             SeatVerdict::Fail
         );
+    }
+    for kind in ["cli_reported", "native_harness"] {
+        for model in [
+            "claude-sonnet-5-5",
+            "claude-sonnet-5-6",
+            "claude-sonnet-5-6-high",
+        ] {
+            group["seats"][3]["witness_kind"] = kind.into();
+            group["seats"][3]["served_model"] = model.into();
+            assert_join(&manifest, &group, SeatVerdict::Pass);
+        }
     }
     assert!(validate_review_join(&group, &manifest.head, &["deepseek".into()]).is_err());
     let state = tempfile::tempdir().unwrap();

@@ -104,6 +104,10 @@ missing. It needs `land_app.issuer` (the App id or client id) and the App's priv
 `land-auth` statuses) and plays no part here. The key file must be a regular file (no symbolic
 link), owned by the user, with no permission for group or others.
 
+`plangraph setup check --component land-app` applies the same check to the key file before
+a landing needs it. It reads the file's metadata, not the key
+([setup components](setup-components.md)).
+
 The token belongs to one repository address. Every fetch and push URL of the remote must be the same
 `https://HOST/OWNER/NAME` URL without credentials. The API is derived from that host
 (`api.github.com` for github.com, `api.HOST` for `*.ghe.com`, else `https://HOST/api/v3`; a loopback

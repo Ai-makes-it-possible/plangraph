@@ -1,0 +1,1 @@
+The feeder timer stays on while `feeder.off` stops live starts, a listed former host name resolves to the present one, drafts and `parked` pull requests no longer count as open, and `timer.late` says why a timer is off.

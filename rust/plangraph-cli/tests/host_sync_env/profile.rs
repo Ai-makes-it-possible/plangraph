@@ -138,3 +138,71 @@ esac
     let restarts = fs::read_to_string(home.join("restart-log")).unwrap();
     assert_eq!(restarts.lines().count(), 2, "{restarts}");
 }
+
+/// A key the operator set keeps the operator's value, and a file the reader refuses stays as it is.
+#[test]
+fn an_installed_profile_leaves_a_file_the_reader_accepts() {
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path();
+    let profile = home.join("profile.toml");
+    fs::write(&profile, "host = \"fixture\"\nwriter_places = 4\n").unwrap();
+    pg_worker_core::executable_test_support::write_private_executable(
+        home.join("systemctl"),
+        "#!/bin/sh\ncase \"$2\" in show) printf 'LoadState=loaded\\nMainPID=0\\n' ;; esac\n",
+    );
+    let config = home.join(".config/plangraph");
+    fs::create_dir_all(&config).unwrap();
+    let env = config.join("plangraph.env");
+    let run = |program: &str, args: &[&str]| {
+        Command::new(program)
+            .env_clear()
+            .env("HOME", home)
+            .env("PATH", home)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let profile = profile.to_str().unwrap();
+    let apply = || {
+        run(
+            env!("CARGO_BIN_EXE_host-sync"),
+            &["--install-host-profile", profile],
+        )
+    };
+
+    fs::write(&env, "PLANGRAPH_WRITER_PLACES=9\n").unwrap();
+    let output = apply();
+    assert!(output.status.success(), "{output:?}");
+    let values = plangraph_cli::env::parse(&fs::read_to_string(&env).unwrap()).unwrap();
+    assert_eq!(values["PLANGRAPH_WRITER_PLACES"], "9");
+
+    for (text, refusal) in [
+        (
+            "UNRELATED=keep\nUNRELATED=private-value\n",
+            "duplicate env key UNRELATED on line 2",
+        ),
+        (
+            "UNRELATED=keep\nAPI_TOKEN=private-value\n",
+            "inline secret refused on line 2 (API_TOKEN)",
+        ),
+        (
+            "UNRELATED=keep\nOTHER=\"private-value\n",
+            "unclosed quote on line 2 (OTHER)",
+        ),
+    ] {
+        fs::write(&env, text).unwrap();
+        let output = apply();
+        assert!(!output.status.success(), "{output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(refusal), "{stderr}");
+        assert_eq!(fs::read_to_string(&env).unwrap(), text);
+        let drift = run(
+            env!("CARGO_BIN_EXE_plangraph"),
+            &["host-profile", "drift", profile],
+        );
+        assert_eq!(drift.status.code(), Some(1), "{drift:?}");
+        let stdout = String::from_utf8_lossy(&drift.stdout);
+        assert!(stdout.contains(refusal), "{stdout}");
+        assert!(!format!("{output:?}{drift:?}").contains("private-value"));
+    }
+}

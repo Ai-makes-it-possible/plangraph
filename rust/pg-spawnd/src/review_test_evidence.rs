@@ -49,11 +49,12 @@ pub(crate) fn gap(text: &str) -> Option<&str> {
 }
 
 pub(crate) fn required(leg: &serde_json::Value) -> bool {
-    use crate::cli_review::{eligible, SONNET_HIGH_MODEL};
+    use crate::cli_review::{eligible, DIRECT_SONNET_MODEL, SONNET_HIGH_MODEL};
     matches!(
         leg["id"].as_str(),
         Some(SONNET_HIGH_MODEL | "agy-claude-sonnet-5-5-high")
-    ) || (leg["model"] == SONNET_HIGH_MODEL && eligible(leg))
+    ) || ((leg["model"] == SONNET_HIGH_MODEL || leg["model"] == DIRECT_SONNET_MODEL)
+        && eligible(leg))
 }
 
 fn test_report(text: &str) -> Option<(std::ops::Range<usize>, &str)> {
@@ -149,6 +150,52 @@ mod tests {
     use super::{reported, required};
     use serde_json::json;
 
+    /// Exercise the verdict poster for stored and current Sonnet model names.
+    #[test]
+    fn the_verdict_poster_requires_tests_for_both_sonnet_versions() {
+        let state = tempfile::tempdir().unwrap();
+        let script =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/seat_verdict.py");
+        for model in ["claude-sonnet-5-5", "claude-sonnet-5-6"] {
+            let evidence = json!({
+                "requested_model":model,"served_model":model,"finish_reason":"stop",
+                "verdict":"pass","test_gaming":"no","correlation_id":"fixture",
+                "prompt_sha256":"ab".repeat(32),"head_sha":"a".repeat(40),"run_id":"run-example"
+            });
+            std::fs::write(state.path().join("evidence.json"), evidence.to_string()).unwrap();
+            std::fs::write(state.path().join("record.json"), "{}").unwrap();
+            for (answer, code) in [
+                ("VERDICT: PASS\n", 4),
+                (
+                    "TESTS: cargo test -p fixture — 1 passed\nVERDICT: PASS\n",
+                    0,
+                ),
+            ] {
+                std::fs::write(state.path().join("review.txt"), answer).unwrap();
+                let output = crate::test_python::command()
+                    .arg(&script)
+                    .args([
+                        "--dry-run",
+                        "--key",
+                        "demo:A",
+                        "--writer-family",
+                        "meta",
+                        "--seat-dir",
+                    ])
+                    .arg(state.path())
+                    .arg("--token-dir")
+                    .arg(state.path())
+                    .output()
+                    .unwrap();
+                assert_eq!(output.status.code(), Some(code), "{model}: {output:?}");
+                if code == 4 {
+                    assert!(String::from_utf8_lossy(&output.stderr)
+                        .contains("Sonnet review tests unavailable"));
+                }
+            }
+        }
+    }
+
     #[test]
     fn both_sonnet_seats_require_test_evidence() {
         for (id, harness) in [
@@ -161,6 +208,9 @@ mod tests {
                 "{harness}"
             );
         }
+        assert!(required(
+            &json!({"harness":"claude","model":"claude-sonnet-5-6"})
+        ));
         assert!(!required(
             &json!({"harness":"agy","model":"gemini-4-hydrogen-high"})
         ));

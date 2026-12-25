@@ -1,5 +1,32 @@
 use super::*;
 
+/// One outside family is enough unless the card asks for a pair (D-7461).
+#[test]
+fn a_review_without_a_pair_card_starts_its_one_seat() {
+    let root = tempfile::tempdir().unwrap();
+    let sonnet = json!({"id":"claude-sonnet-5-5-high","family":"claude"});
+    let route = json!({"legs":[sonnet],"first_leg":sonnet,"review_seats":[sonnet],"reasons":[]});
+    for pair in [false, true] {
+        let args = json!({"role":"review","dry_run":true,"writer_families":["gpt"],
+                          "card":{"risk":"high","required_review_pair":pair}});
+        let outcome = dispatch_using(
+            root.path(),
+            "fixture",
+            args.as_object().unwrap(),
+            &route,
+            crate::test_python::command(),
+            |_, plan| Ok(plan["first_leg"].clone()),
+        )
+        .map(|outcome| outcome["seats"].clone())
+        .map_err(|error| error.into_error_data().message.to_string());
+        if pair {
+            assert!(outcome.unwrap_err().contains("MISSING second family"));
+        } else {
+            assert_eq!(outcome, Ok(json!([sonnet])));
+        }
+    }
+}
+
 /// The allocator's first slot can use an owned spare while its peer keeps its own families.
 #[test]
 fn selected_pair_records_an_exhausted_slot_and_keeps_the_other_seat() {
