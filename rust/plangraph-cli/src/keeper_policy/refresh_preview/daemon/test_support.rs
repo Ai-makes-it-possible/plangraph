@@ -57,3 +57,18 @@ pub(in crate::keeper_policy::refresh_preview) fn interpreter_with<T>(
     drop(sys_path);
     Some(py)
 }
+
+/// Start the daemon through its production entry with `run` replaced, which leaves bound what
+/// must hold before the HTTP thread takes a connection.
+pub(in crate::keeper_policy::refresh_preview) fn start_daemon_without_serving(py: &Python) {
+    let mock = py.module("unittest.mock").unwrap().attr("Mock").unwrap();
+    let served = [("return_value", &py.int(0).unwrap())];
+    let daemon = py.module("plangraph.keeper.daemon").unwrap();
+    daemon
+        .set("run", &mock.call(&[], &served).unwrap())
+        .unwrap();
+    let types = py.module("types").unwrap();
+    let config = types.method("SimpleNamespace", &[]).unwrap();
+    config.set("_data", &py.dict().unwrap()).unwrap();
+    assert_eq!(py.run_daemon(&config, &py.dict().unwrap()), Ok(0));
+}

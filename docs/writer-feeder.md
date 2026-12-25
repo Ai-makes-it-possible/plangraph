@@ -99,7 +99,9 @@ paths conflict across families. Use canonical repo-relative paths with `/`
 separators. Projects with hyphens retain their complete project prefix, and
 repo-relative files in different projects do not conflict. The adapter obtains
 running-writer scope through the live keeper `snapshot` API (which includes full
-notes for claimed items); `show` omits notes. It does not use an on-disk snapshot.
+notes for claimed items). It does not use an on-disk snapshot. The reads that only
+choose or count work take `max_age=60`; the inventory read stays without it while a
+granted start waits for its run record, as a reconcile may then release a claim.
 Errors refuse the tick. When a run lacks `item_key`, the adapter uses its card
 `item_key`, then its feeder receipt if available. A writer still lacking identity
 consumes one slot on its own host and has no inferred item/file overlap; it does

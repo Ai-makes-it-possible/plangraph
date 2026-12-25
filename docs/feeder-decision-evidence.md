@@ -52,6 +52,8 @@ owner, and missing input identifier. A dependency with missing authority
 uses a null owner. The readiness check acquires no claim for these items.
 For owner-data decisions, Keeper must publish the reviewed prerequisite
 contract in ready and snapshot responses at the same item revision.
+The feeder's discovery reads may take a snapshot up to 60 seconds old; claims and
+admission use the newest graph.
 
 A feeder writer with a clean worktree at its admitted base can put one JSON
 object in its bound status file. Use `schema_version: 1`, `result: "BLOCKED"`,
