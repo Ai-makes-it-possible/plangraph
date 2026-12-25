@@ -206,21 +206,6 @@ def test_the_claude_seat_serves_only_when_both_required_seats_and_their_substitu
     assert not any(leg.claude_family for leg in review(writers=("claude",), down=REQUIRED_MODELS).legs)
 
 
-def test_f10_routes_one_independent_smart_seat_joined_by_muse_on_ordinary_heads():
-    for writer, down, expected in (("claude", set(), "agy-gemini-4-hydrogen-high"),
-                                   ("gemini", FIRST_CHOICES_OUT, AGY_SONNET),
-                                   ("deepseek", FIRST_CHOICES_OUT, AGY_SONNET)):
-        plan = review(writers=(writer,), down=down)
-        assert plan.error is None
-        assert plan.seat_coverage[0]["covers"]
-        assert all(leg.family != writer for leg in plan.legs)
-
-
-def test_f10_limited_hydrogen_routes_the_complete_weak_pair():
-    plan = review(writers=("claude",), down={"gemini-4-hydrogen-high"})
-    assert plan.error is None
-
-
 def test_muse_ember_required_seat_and_order():
     by_id = {leg.id: leg for leg in DEFAULT_LEGS}
     assert "opencode-go-muse-ember" in by_id

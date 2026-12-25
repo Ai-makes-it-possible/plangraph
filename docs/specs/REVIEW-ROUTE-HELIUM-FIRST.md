@@ -14,10 +14,11 @@ at high effort. The remaining admitted legs follow their prior relative order,
 with SubQ last on ordinary cards. The large-context SubQ path continues to
 cover requests beyond the ordinary window.
 
-Seat one family outside all writer families. The same rule applies to
-credential parts. A card with `required_review_pair` seats two independent
-families using the required chain. Repository access, serving witnesses,
-quota, request bounds and harness availability still govern admission.
+Seat one family outside all writer families for ordinary and high reviews.
+Credential parts require the base two-family coverage and order, including
+the Claude availability lock. A card with `required_review_pair` seats two
+independent families using the required chain. Repository access, serving
+witnesses, quota, request bounds and harness availability still govern admission.
 
 ## Implementation
 

@@ -32,7 +32,8 @@ print(json.dumps(dict(
     first=None if first is None else dict(id=first.id, model=first.model, effort=first.effort),
     seats=[dict(id=l.id, family=l.family, fit=l.max_request_tokens * USABLE_FRACTION_PCT // 100)
            for l in plan.review_seats],
-    legs=[dict(id=l.id, family=l.family, effort=l.effort, harness=l.harness) for l in plan.legs],
+    legs=[dict(id=l.id, family=l.family, effort=l.effort, harness=l.harness, trains=l.trains_on_data) for l in plan.legs],
+    coverage=plan.seat_coverage,
     registry=REVIEW_ORDER, probe=[l.id for l in routed_review_legs()],
     kimi=[l.id for l in spawnable_legs() if 'review' in l.roles and 'kimi' in l.model],
     skipped={s['leg']: s['reason'] for s in plan.skipped}, error=plan.error)))
@@ -138,9 +139,11 @@ fn admitted_review_prefix_and_writer_fences() {
             .all(|leg| leg["family"] != excluded));
         assert!(plan["error"].is_null(), "{plan}");
     }
-    let pinned = route(
-        "claude",
-        json!({"witness_required":true, "estimate_tokens":20000}),
+    let pinned = python(
+        ROUTE,
+        &json!({"writers":["claude"], "with_diff":true, "down":[],
+            "card":{"witness_required":true, "estimate_tokens":20000}})
+        .to_string(),
     );
     assert!(ids(&pinned["legs"]).starts_with(&[
         MUSE,
@@ -148,9 +151,101 @@ fn admitted_review_prefix_and_writer_fences() {
         HYDROGEN,
         "opencode-go-deepseek-v4-flash"
     ]));
+    assert_eq!(ids(&pinned["seats"]), [MUSE]);
+    assert!(
+        pinned["legs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|leg| leg["id"] == "gpt-6.2-sol-medium" && leg["harness"] == "codex"),
+        "{pinned}"
+    );
+    for writer in ["gpt", "openai"] {
+        let plan = python(
+            ROUTE,
+            &json!({"writers":[writer], "with_diff":true, "down":[],
+                "card":{"witness_required":true}})
+            .to_string(),
+        );
+        assert!(plan["legs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|leg| leg["family"] != "gpt"));
+        assert!(plan["seats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|leg| leg["family"] != "gpt"));
+    }
     let qwen = route_with_limits("qwen", json!({}), &["gpt-6.2-sol-medium", "hydrogen"]);
     assert_eq!(qwen["first"]["id"], MUSE, "{qwen}");
     assert_eq!(ids(&qwen["seats"]), [MUSE], "{qwen}");
+}
+
+/// D-7461 keeps an independent seat for high reviews and for ordinary quota fallbacks.
+#[test]
+fn high_and_quota_limited_reviews_keep_one_independent_seat() {
+    for (writer, family, keeper_family, card, down) in [
+        ("qwen", "qwen", "alibaba", json!({"risk":"high"}), &[][..]),
+        (
+            "claude",
+            "claude",
+            "anthropic",
+            json!({}),
+            &["hydrogen"][..],
+        ),
+        (
+            "gemini",
+            "gemini",
+            "google",
+            json!({}),
+            &["sol-medium", "hydrogen"][..],
+        ),
+        (
+            "deepseek",
+            "deepseek",
+            "deepseek",
+            json!({}),
+            &["sol-medium", "hydrogen"][..],
+        ),
+    ] {
+        let plan = route_with_limits(writer, card, down);
+        assert!(plan["error"].is_null(), "{plan}");
+        assert_eq!(ids(&plan["seats"]), [MUSE], "{plan}");
+        assert_eq!(
+            plan["coverage"],
+            json!([{"leg": MUSE, "covers": [keeper_family]}])
+        );
+        assert!(plan["legs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|leg| leg["family"] != family));
+    }
+}
+
+/// Haiku remains outside the automatic route even when the preferred providers cannot serve.
+#[test]
+fn review_quota_fallback_uses_sonnet_and_not_haiku() {
+    let card = json!({"witness_required":true});
+    let default = route("mimo", card.clone());
+    let fallback = route_with_limits(
+        "mimo",
+        card,
+        &[
+            "muse-ember",
+            "subq-savant",
+            "go/deepseek",
+            "sol-medium",
+            "hydrogen",
+        ],
+    );
+    assert_eq!(ids(&fallback["seats"]), [SONNET], "{fallback}");
+    assert!(fallback["error"].is_null(), "{fallback}");
+    for plan in [default, fallback] {
+        assert!(!ids(&plan["legs"]).contains(&"claude-haiku-5.5"), "{plan}");
+    }
 }
 
 /// Check both diff forms and the shipped policy at request-size boundaries.
@@ -170,23 +265,38 @@ fn admitted_review_seat_fits_the_request_and_covers_the_writer() {
     }
 }
 
-/// Exercise each quota fallback for ordinary and credential cards.
+/// Exercise each quota fallback for ordinary cards.
 #[test]
 fn review_quota_fallback_keeps_muse_meta_gemini_sonnet_order() {
     let down = ["opencode-go/muse", "meta/muse", "hydrogen"];
-    for card in [json!({}), json!({"risk_tags":["secrets"]})] {
-        for (count, id) in [MUSE, META_MUSE, HYDROGEN, SONNET].into_iter().enumerate() {
-            let plan = route_with_limits("gpt", card.clone(), &down[..count]);
-            assert_eq!(plan["first"]["id"], id, "{plan}");
-            assert_eq!(ids(&plan["seats"]), [id], "{plan}");
-            assert!(plan["error"].is_null(), "{plan}");
-            if id == SONNET {
-                assert_eq!(
-                    plan["first"],
-                    json!({"id":SONNET,"model":"claude-sonnet-5-6","effort":"high"})
-                );
-            }
+    for (count, id) in [MUSE, META_MUSE, HYDROGEN, SONNET].into_iter().enumerate() {
+        let plan = route_with_limits("gpt", json!({}), &down[..count]);
+        assert_eq!(plan["first"]["id"], id, "{plan}");
+        assert_eq!(ids(&plan["seats"]), [id], "{plan}");
+        assert!(plan["error"].is_null(), "{plan}");
+        if id == SONNET {
+            assert_eq!(
+                plan["first"],
+                json!({"id":SONNET,"model":"claude-sonnet-5-6","effort":"high"})
+            );
         }
+    }
+}
+
+/// The credential lock applies while either primary pool can still serve.
+#[test]
+fn credential_reviews_keep_the_claude_lock_and_training_fence() {
+    for down in [&[][..], &["sol-medium"][..], &["hydrogen"][..]] {
+        let plan = route_with_limits("gpt", json!({"risk_tags":["secrets"]}), down);
+        assert_eq!(
+            plan["skipped"][SONNET],
+            "claude_requires_gpt_and_hydrogen_limits"
+        );
+        let legs = plan["legs"].as_array().unwrap();
+        assert!(!legs.is_empty());
+        assert!(legs
+            .iter()
+            .all(|leg| leg["trains"] == false && leg["family"] != "gpt"));
     }
 }
 

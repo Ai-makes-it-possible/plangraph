@@ -65,11 +65,6 @@ def test_seats_and_impossible_fence():
     assert {l.id for l in p.legs if l.family == "claude"} == {
         "agy-sonnet-5.5", "agy-claude-opus", "agy-opus-5.5", "agy-opus", "claude-haiku-5.5"}
     assert all(l.claude_family for l in p.legs if l.family == "claude")
-    def limited(model, **_scope):
-        down = {"gpt-6.2-sol-medium", "gemini-4-hydrogen-high"}
-        return {"state": "limited" if model in down else "available", "evidence": None}
-
-    qwen = plan_spawn(CARD, role="review", writer_families=("qwen",), leg_reader=limited)
     # With all other automatic families fenced, only Claude remains.
     p = plan_spawn(CARD, role="review",
                    writer_families=("qwen", "deepseek", "glm", "gpt", "gemini", "mimo", "muse", "subq"),

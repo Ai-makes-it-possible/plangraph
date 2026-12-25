@@ -1,7 +1,6 @@
 """REVIEW-GPT-NATIVE-CODEX-LEG: the review route keeps gpt-6.2-sol-medium in Codex after Hydrogen (D-6550)."""
 from pathlib import Path
 
-from plangraph.planner.legs import HARNESSES, REVIEW_ORDER
 from plangraph.planner.routing import plan_spawn
 
 # pins the D-6652 order; the default is in test_route_order_d6652 test_f10_*.
@@ -12,17 +11,6 @@ UP = lambda model, **kwargs: {"state": "available", "evidence": None}
 def route(*writers):
     return [leg.id for leg in plan_spawn(CARD, role="review", writer_families=writers, leg_reader=UP).legs]
 
-
-
-def test_claude_written_diff_routes_gpt_first_in_codex():
-    plan = plan_spawn(CARD, role="review", writer_families=("claude",), leg_reader=UP)
-    ids = [leg.id for leg in plan.legs]
-    assert "codex" in HARNESSES
-
-
-def test_gpt_written_diff_skips_the_gpt_leg():
-    for writer in ("gpt", "openai"):
-        ids = route(writer)
 
 
 def test_argon_is_the_end_of_the_whole_eligible_route():

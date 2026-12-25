@@ -362,13 +362,13 @@ estimate exceeds the `1m` window class prefer it first while smaller cards do no
 
 ### One review seat by writer family (D-7758)
 
-A review seats one reviewer from a family outside every writer family of the head.
+An ordinary review seats one reviewer from a family outside every writer family of the head.
 Muse Ember on OpenCode Go and its Meta fallback come first, followed by Gemini
 Hydrogen high while it has quota, then direct Claude Sonnet 5.6 at high effort.
-The same order applies to credential parts. The remaining admitted legs follow
-their earlier relative order, with SubQ last on ordinary cards. The direct Sonnet
-leg ID stays `claude-sonnet-5-5-high`. A paused Antigravity harness retains
-the D-7209 provider-availability gate for Claude.
+The remaining admitted legs follow their earlier relative order, with SubQ last
+on ordinary cards. The direct Sonnet leg ID stays `claude-sonnet-5-5-high`.
+Credential parts and a paused Antigravity harness retain the D-7209
+provider-availability gate for Claude.
 
 A card with `required_review_pair` seats two families. `plangraph review --seats` and the
 review of a native writer run set that field. When the seat's admission slots are full,
