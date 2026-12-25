@@ -183,6 +183,12 @@ impl<'a> Inventory<'a> {
         if row["name"].is_null() && matches!(kind, Source::ClaudeJob) {
             row["name"] = json!(job);
         }
+        // The record can explain a wait even when the process's liveness is unknown.
+        row["wait"] = json!(match row["state"].as_str() {
+            _ if record["status"] == "queued" => Some("place"),
+            Some("blocked") if own => Some("owner"),
+            _ => None,
+        });
         row["state"] = json!(match (life, row["state"].as_str()) {
             // Only a Claude job is listed although it says it is over: its session waits.
             (Life::Alive, _) if ended(&record) => "waiting",
@@ -195,22 +201,21 @@ impl<'a> Inventory<'a> {
         row["id"] = json!(id.or(job.filter(|_| own)).map(tag));
         row["sign_s"] = json!(record_age(&record, self.now));
         row["parent"] = json!(record["parent_session"].as_str());
-        row["wait"] = json!(match row["state"].as_str() {
-            _ if record["status"] == "queued" => Some("place"),
-            Some("blocked") if own => Some("owner"),
-            _ => None,
-        });
         let role = record["run_id"].as_str().zip(record["role"].as_str());
         self.roles
             .extend(role.map(|(id, role)| (id.to_owned(), role.to_owned())));
         if let Some(&(first, of_job)) = ids.iter().find_map(|id| self.seen.get(id)) {
             self.claims.push(Claim::of(&record, Some(first)));
             newer(&mut self.agents[first], record_age(&record, self.now));
-            // One session is one row: the job's own state wins over a record's word, unless
-            // the job proves nothing.
-            if own && !of_job && row["state"] != "unknown" {
-                self.agents[first]["state"] = row["state"].take();
-                self.agents[first]["wait"] = row["wait"].take();
+            if own && !of_job {
+                // A verified job takes precedence. An unverified job can explain an empty wait.
+                let known = row["state"] != "unknown";
+                if known {
+                    self.agents[first]["state"] = row["state"].take();
+                }
+                if known || self.agents[first]["wait"].is_null() {
+                    self.agents[first]["wait"] = row["wait"].take();
+                }
             }
             return;
         }

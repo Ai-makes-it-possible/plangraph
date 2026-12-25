@@ -2,8 +2,8 @@
 
 - plan_source. Batch brief ui-15, item WEB-NOW-TREE-AND-WAIT-REASON. SHA-256 of the item key eb343ebeaa852e9e93b0679bcc60800be4530d19eac846d0fe88e48c7c5a9f71
 - base commit. cfe252b6b449883fa748e2d63a37e3bb1f5846eb
-- card SHA-256. dc1ac6c666d6c172815d17e2d8a3604040f2df4c52b8ff92f50fbe1f139e80c4
-- tree SHA-256. 4348254b88223af06d77726e4f744257f20c21fec0db51ba38eeb6dddecf282f
+- card SHA-256. 47cd4debe6c4711fc54b2b14236c2605a2a3d44cedba4ec483df2e45d35d8b88
+- tree SHA-256. 39987b415e552f6b4886b2399dc744c395fc5701bc4d1e8030205b70e6a6bf98
 - evidence_after_deploy. On the live page the running sessions show their writers and seats below them, each waiting one with a reason.
 
 ## Objective
@@ -30,9 +30,13 @@ The session registry of Claude and the job state for a question to the owner; ru
 
 Wait words come from facts only, never from text the agent wrote: owner (the session or job asks, or an attended session is idle with nothing below it), place (queued), review or run (an awaited run), tests, build, ci, merge_queue (a child command), agents (only agents below it run). Where several hold, the first of owner, merge_queue, ci, review or run, tests, build, agents.
 
+A blocked Claude job records an owner wait even if its liveness is unknown. When that job shares a session row, this reason fills an otherwise empty wait.
+
 ## Tests
 
 `ui/src/model/nowTree.test.ts`: a tree over two computers, no parent, an ended parent. `agent_view_waits_tests.rs`: parents and each wait word from a made process tree or record. All fail on the base.
+
+`agents_view_rows_cli.rs` checks owner waits from blocked jobs with absent or invalid rosters, including a job that shares a session row.
 
 ## Non-goals
 

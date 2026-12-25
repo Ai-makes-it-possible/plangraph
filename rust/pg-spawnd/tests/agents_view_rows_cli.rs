@@ -115,6 +115,48 @@ fn a_blocked_job_keeps_why_it_waits_beside_the_run_of_its_session() {
     assert_eq!(rows[0]["wait"], "owner", "{data}");
 }
 
+/// Wait reasons from records survive even when there is no process evidence.
+#[test]
+fn a_blocked_job_keeps_why_it_waits_without_a_readable_roster() {
+    let home = home();
+    let path = home.path();
+    put(
+        path,
+        ".claude/jobs/job-1/state.json",
+        json!({"state":"blocked","name":"asker"}),
+    );
+    put(
+        path,
+        ".claude/jobs/job-2/state.json",
+        json!({"state":"blocked","sessionId":"joined-session","name":"joined-job"}),
+    );
+    put(
+        path,
+        "state/runs/joined/record.json",
+        json!({"status":"running","run_id":"joined","session_id":"joined-session"}),
+    );
+    put(
+        path,
+        "state/runs/queued/record.json",
+        json!({"status":"queued","name":"queued"}),
+    );
+    for invalid in [false, true] {
+        if invalid {
+            put(path, ".claude/daemon/roster.json", "{");
+        }
+        let data = view(path, "/nonexistent", &["--json", "--local"]);
+        let host = &data["hosts"][0];
+        assert_eq!(failed(host, "claude-roster", "invalid"), invalid, "{host}");
+        let rows = host["agents"].as_array().unwrap();
+        assert_eq!(rows.len(), 3, "{host}");
+        assert_eq!(row(rows, "asker")["state"], "unknown", "{host}");
+        assert_eq!(row(rows, "queued")["wait"], "place", "{host}");
+        assert_eq!(row(rows, "asker")["wait"], "owner", "{host}");
+        assert_eq!(row(rows, "joined")["state"], "unknown", "{host}");
+        assert_eq!(row(rows, "joined")["wait"], "owner", "{host}");
+    }
+}
+
 #[test]
 fn a_parent_is_named_by_an_id_and_stays_only_with_that_agent() {
     let home = home();

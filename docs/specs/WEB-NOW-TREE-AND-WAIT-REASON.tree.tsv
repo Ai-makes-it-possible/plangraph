@@ -2,6 +2,8 @@ path	disposition	required	row IDs	label
 rust/pg-spawnd/tests/agents_view_rows_cli.rs	write	yes	E1	new
 capabilities.d/WEB-NOW-TREE-AND-WAIT-REASON.toml	write	yes	E1	new
 changelog.d/WEB-NOW-TREE-AND-WAIT-REASON.md	write	yes	E1	new
+docs-map.d/1dabf509da96b531f2cc5ab78dd242b28f5ac94dbb5a806e7e52d9dd5ad5815d.map	write	yes	E1	new
+docs-map.d/2cf22e146e568e6fdfe6330bce292f63976b3ca3589352f8f04f5aa663b808cc.map	write	yes	E1	new
 rust/pg-spawnd/src/agent_view.rs	write	yes	E1	changed
 rust/pg-spawnd/src/agent_view_inventory.rs	write	yes	E1	changed
 rust/pg-spawnd/src/agent_view_processes.rs	write	yes	E1	changed
