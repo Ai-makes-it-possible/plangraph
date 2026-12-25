@@ -71,3 +71,92 @@ fn lightweight_verdict_checks_the_base_owned_rules() {
         assert!(!run(&head, &needs).status.success(), "{event}: extra suite");
     }
 }
+
+/// The `run` block of the named workflow step, and the step's text above it.
+fn workflow_step(name: &str) -> (&'static str, String) {
+    let workflow = include_str!("../../../.github/workflows/tests.yml");
+    let step = workflow
+        .split_once(&format!("      - name: {name}\n"))
+        .unwrap()
+        .1;
+    let (head, body) = step.split_once("        run: |\n").unwrap();
+    let script = body
+        .lines()
+        .take_while(|line| line.is_empty() || line.starts_with("          "))
+        .map(|line| line.get(10..).unwrap_or_default())
+        .collect::<Vec<_>>()
+        .join("\n");
+    (head, script)
+}
+
+/// The skill-link step reads the changed files itself, whatever the docs-only answer is.
+#[test]
+fn the_skill_link_step_runs_for_every_change_that_can_break_a_link() {
+    let (head, step) = workflow_step("Check spec skill links");
+    assert!(!head.contains("docs-only"), "{head}");
+    let script = format!(
+        "cargo() {{ while [ \"$1\" != -- ]; do shift; done; shift; \"$PG_POLICY\" \"$@\"; }}\n\
+         python3() {{ echo checked; }}\n{step}"
+    );
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    git(root, &["init", "-q"]);
+    git(root, &["commit", "--allow-empty", "-qm", "base"]);
+    let run = |base: &str| {
+        Command::new("bash")
+            .current_dir(root)
+            .args(["-ec", &script])
+            .env("PG_POLICY", env!("CARGO_BIN_EXE_pg-policy"))
+            .env("SPEC_BASE", base)
+            .output()
+            .unwrap()
+    };
+    let fragment = "changelog.d/SEAT-VERDICT-TO-KEEPER-r2.md";
+    let index = "tools/new_code_decisions_index.txt";
+    let rows: [(&[&str], bool); 9] = [
+        // Docs only.
+        (&["docs/specs/example.card.yaml"], true),
+        (&["docs/specs/example.tsv"], true),
+        (&[index], true),
+        // A fragment that a test reads.
+        (&[fragment], true),
+        // Mixed changes.
+        (&[fragment, "src/lib.rs"], true),
+        (&[fragment, index], true),
+        (&["skills/example/SKILL.md", "src/lib.rs"], true),
+        (&["changelog.d/notes.txt", "src/lib.rs"], true),
+        (&["src/lib.rs", "tools/list.txt"], false),
+    ];
+    let commit = |paths: &[&str], content: Option<&str>| {
+        let base = git(root, &["rev-parse", "HEAD"]);
+        for path in paths {
+            let file = root.join(path);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            match content {
+                Some(content) => fs::write(file, content).unwrap(),
+                None => fs::remove_file(file).unwrap(),
+            }
+        }
+        git(root, &["add", "-A"]);
+        git(root, &["commit", "-qm", "change"]);
+        base
+    };
+    let check = |base: &str, expected: bool, label: &str| {
+        let out = run(base);
+        assert!(out.status.success(), "{label}: {out:?}");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(stdout == "checked\n", expected, "{label}: {out:?}");
+    };
+    for (row, (paths, expected)) in rows.iter().enumerate() {
+        let base = commit(paths, Some(&format!("row {row}\n")));
+        check(&base, *expected, &format!("{paths:?}"));
+    }
+    // Removing a page can break a link to it.
+    let base = commit(&["skills/example/SKILL.md"], None);
+    check(&base, true, "deleted page");
+    let unknown = run(&"0".repeat(40));
+    assert!(
+        !unknown.status.success() && unknown.stdout.is_empty(),
+        "an unreadable range must end the step red: {unknown:?}"
+    );
+}

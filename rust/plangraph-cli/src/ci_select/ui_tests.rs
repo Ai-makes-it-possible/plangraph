@@ -207,19 +207,22 @@ fn ci_select_gate_requires_the_ui_job_exactly_when_it_is_selected() {
         for result in [Some("failure"), Some("cancelled"), Some("skipped"), None] {
             let red = format!("ui: {}", result.unwrap_or("missing"));
             assert_eq!(
-                gate::problems(&needs(full, true, result), full),
+                gate::problems(&needs(full, true, result), full, "merge_group"),
                 [red],
                 "{full} {result:?}"
             );
-            // A merge run is full and may still not reach the interface.
+            // A merge group is full and may still not reach the interface.
             assert!(
-                gate::problems(&needs(full, false, result), full).is_empty(),
+                gate::problems(&needs(full, false, result), full, "merge_group").is_empty(),
                 "{full} {result:?}"
             );
         }
         for selected in [false, true] {
             let green = needs(full, selected, Some("success"));
-            assert!(gate::problems(&green, full).is_empty(), "{full} {selected}");
+            assert!(
+                gate::problems(&green, full, "merge_group").is_empty(),
+                "{full} {selected}"
+            );
         }
     }
 }
@@ -231,5 +234,23 @@ fn ci_select_gate_requires_the_ui_job_when_the_selection_says_nothing_of_it() {
         .as_object_mut()
         .unwrap()
         .remove("ui");
-    assert_eq!(gate::problems(&silent, false), ["ui: skipped"]);
+    assert_eq!(
+        gate::problems(&silent, false, "merge_group"),
+        ["ui: skipped"]
+    );
+}
+
+#[test]
+fn ci_select_gate_lets_only_a_full_merge_group_leave_out_the_interface() {
+    let narrowed = needs(true, false, Some("skipped"));
+    assert!(gate::problems(&narrowed, true, "merge_group").is_empty());
+    for event in ["pull_request", "schedule", "workflow_dispatch"] {
+        for require_full in [false, true] {
+            assert_eq!(
+                gate::problems(&narrowed, require_full, event),
+                ["ui: skipped"],
+                "{event} {require_full}"
+            );
+        }
+    }
 }

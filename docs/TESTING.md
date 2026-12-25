@@ -29,12 +29,12 @@ listed by name in `.github/workflows/tests.yml`; `ci_merge_policy` checks that l
 Affected PR CI runs the selector without the local flags. The local selection stops at 39 test files,
 except for a change under `src/plangraph/spawner/`, `planner/` or `routing_support/`, which selects every
 test that reaches it (the pre-push hook keeps the bound with `--keep-local-bound`).
-The Rust workflow test replays both pytest shard commands with a fixture runner to verify
-affected selection and the general and PostgreSQL test partition.
-The workflow tests cover push, merge queue, and manual dispatch triggers. The
-shared replay uses real Git commits to verify fresh full selection for ordinary
-merge groups. The queue gate test rejects affected-only results after the
-comparison-base policy accepts the job rollup. These jobs install the pinned
+The Rust workflow replay checks uncapped queue pytest selection and verifies
+the whole PostgreSQL partition runs when the queue selects that suite.
+The workflow tests cover push, merge queue, schedule and manual dispatch triggers.
+The shared replay uses real Git commits to check queue selection and the full
+fallback. Gate tests reject a narrower suite or package list and cover the
+first landing with a comparison base that still requires full coverage. These jobs install the pinned
 Rust toolchain without loading compiler-cache settings from the PR checkout.
 The shared-helper test stages `pg-spawnd`, `plangraph`, `pg-policy` and `pg-placement-rules` from the
 configured release target. The exposure test verifies that the Python jobs receive the staged
@@ -329,6 +329,8 @@ live keeper listeners; run it three times with xdist after fixture changes.
 The review freshness fixture makes independent commits from a common base and
 sets a local `origin/main` ref to exercise clean and conflicting merges.
 The overflow fixture uses the Cargo-built spawner and fixed worker memory readings.
+
+[Test fixtures](test-fixtures.md) describes the fixtures that keep a run independent of its host.
 
 ## Writing load-independent tests
 

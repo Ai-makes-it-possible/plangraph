@@ -490,3 +490,9 @@ not part of the rule loader. It reads Rust test names for the test inventory and
 ## Fleet bus receipts
 
 The worker library's `bus_receipt` module reads the receipt line of `fleet-msg send` for the round replan and the oversight alarm sender; a queued or unnumbered line is no receipt.
+
+## Nextest archive store
+
+`pg_worker_core::nextest_archive` is exported beside the placement modules but takes no part
+in placement. It builds one test archive per build key; see
+[test fixtures](test-fixtures.md#nextest-archive-store).

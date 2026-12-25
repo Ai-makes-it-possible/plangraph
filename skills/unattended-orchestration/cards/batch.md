@@ -44,7 +44,11 @@ R-batch-09: Hand off each batch for its own PR to main with accepted keeper-boun
   (why: independent pull requests keep moving when a batch fails; source: AGENTS.md, Branches and landing)
 R-batch-10: Bind keeper close evidence to the PR, full head sha, each part's keeper-bound review run and CI result. Keep the rule 3.17 block where a GO row requires it.
   Its exact format is `PLAN <keeper key> conforms=yes|no deviations=<text|none>`; `conforms=no` requires stated deviations.
-  Gate/workflow edits (GATE_PATHS in tools/ci_commit_gate.py) require a router Gate-Edit D-id. (why: routing compares one patch per GO; source: plangraph:BATCH-PORT-GO-REQ, docs/ci-gate.md)
+  Gate/workflow edits (GATE_PATHS in tools/ci_commit_gate.py) carry D-7658 in the Gate-Edit trailer only when the vote
+  on the exact head lists every edited GATE_PATHS path and every removed test and says "no check became weaker";
+  else a second vote of a third family on the same exact head, with the same full list, decides, never a session.
+  The owner's decision D-7658 is the grant itself; the vote is its evidence. The same holds for a merge that resolves a conflict in a gate path.
+  (why: routing compares one patch per GO; source: plangraph:BATCH-PORT-GO-REQ, docs/ci-gate.md)
 R-batch-11: Record every incident or workaround in the same beat: every session, router included, sends plan-order one line `LESSON <what> <evidence>`.
   plan-order attaches it to an existing LE item or defines a new one, names its writer run and starts the fix.
   (why: unrecorded lessons repeat; one converter keeps one item per root cause; source: routing DECISIONS 2.12 D-5852, 3.56 (2) D-6357)
