@@ -632,18 +632,7 @@ pub(in crate::native_writer_host) mod tests {
             .unwrap_or(0)
             + 1;
         fs::write(&counter, turn.to_string()).unwrap();
-        let record =
-            commands::read_record(&dir.parent().unwrap().join("runs/run-fixture/record.json"))
-                .unwrap();
-        if let Some(head) = record["writer_fix_round"]["reviewed_head"].as_str() {
-            let path = record["writer_status_path"].as_str().unwrap();
-            fs::create_dir_all(Path::new(path).parent().unwrap()).unwrap();
-            fs::write(
-                path,
-                format!("CLASS {head}/1 | fixture | searched: fixture.txt::writer | none\n"),
-            )
-            .unwrap();
-        }
+        super::marker_tests::write_fix_status(&dir);
         fs::write(dir.join("fixture.txt"), format!("turn {turn}\n")).unwrap();
         let mut command = pg_worker_core::git_test_support::command(&dir);
         command.args([
