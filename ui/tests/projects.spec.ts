@@ -36,10 +36,16 @@ test("UI-FLOW-MODEL: one row per project with counts over the data", async ({ ap
   }
   await expect(alpha.getByTestId("deployed")).toHaveAttribute("title", "not recorded yet")
   await expect(alpha.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "25")
-  await expect(page.locator('[data-project="field-notes"]').getByTestId("paused")).toHaveText("paused, waits for the owner")
   await expect(page.getByText("stalled")).toHaveCount(0)
   await noSidewaysOverflow(page)
   await touchTargets(page)
+})
+
+test("a paused project visibly shows its reason in the list", async ({ app, page }) => {
+  await app.open()
+  const reason = page.locator('[data-project="field-notes"]').getByTestId("paused")
+  await expect(reason).toHaveText("paused, waits for the owner")
+  await expect(reason).toBeVisible()
 })
 
 test("finished projects stand behind a switch that is closed at first", async ({ app, page }) => {
