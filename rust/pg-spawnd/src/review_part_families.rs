@@ -130,6 +130,8 @@ pub(crate) fn dispatch(
         .filter_map(Value::as_str)
         .map(str::to_owned)
         .collect();
+    let stopped =
+        crate::review_part_executor::stop::Stopped::of(state, args, &scopes.plan.manifest.digest());
     let spare_refusals = if fallback {
         fill_uncovered(
             state,
@@ -199,8 +201,22 @@ pub(crate) fn dispatch(
         result["reason"] = Value::Null;
         return Ok(result);
     };
-    let verdict = joined_verdict(&review);
+    let mut verdict = joined_verdict(&review);
+    // One group's stop ends the whole review: it cannot pass, whatever seats it holds.
+    let ended = stopped.reason().or_else(|| {
+        let groups = result["family_groups"].as_array()?;
+        let found = groups.iter().find_map(|group| group["stopped"].as_str());
+        found.map(str::to_owned)
+    });
+    if let Some(reason) = &ended {
+        if verdict != core::SeatVerdict::RequestChanges.as_str() {
+            verdict = core::SeatVerdict::Fail.as_str();
+        }
+        result["stopped"] = json!(reason);
+        result["reason"] = json!(reason);
+    }
     save_join_history(state, &mut result, &head, verdict)?;
+    let credit = credit.filter(|_| ended.is_none());
     match credit {
         Some(Ok(Some(admission))) => {
             if let Err(error) =
@@ -247,6 +263,9 @@ fn fill_uncovered(
 ) -> Result<Vec<Value>, ToolError> {
     let mut refused = Vec::new();
     for route in spares {
+        if groups.iter().any(|group| group["stopped"].is_string()) {
+            break;
+        }
         refresh_seats(state, groups);
         let review =
             evaluate_groups(&scopes.plan.manifest, groups, prior, writers).map_err(parameter)?;

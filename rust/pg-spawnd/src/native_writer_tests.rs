@@ -779,3 +779,20 @@ fn fix2_native_writer_resumes_same_session_with_a_rust_port_brief() {
         }
     }
 }
+
+/// A spent Cargo lease wait is its own result: no relaunch and no fix turn follows it.
+#[test]
+fn a_spent_cargo_lease_wait_ends_the_writer_and_is_not_retried() {
+    for (step, turns) in [("turn", 0), ("gates", 1)] {
+        let mut driver = Fake {
+            lease_spent_at: step,
+            ..fake()
+        };
+        let record = run(&mut driver, json!({"item_key": "batch-1"}), "brief");
+        assert_eq!(record["exit_code"], 12, "{step}: {record}");
+        assert_eq!(record["result"], "BLOCKED", "{step}: {record}");
+        assert_eq!(record["reason"], SPENT_LEASE, "{step}: {record}");
+        assert_eq!(driver.lease_waits, 1, "{step}: {record}");
+        assert_eq!(driver.calls.len(), turns, "{step}: {record}");
+    }
+}

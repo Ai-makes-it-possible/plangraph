@@ -79,8 +79,13 @@ pub(super) fn batch_card(
     reviews: &str,
     status: &str,
     policy: &Policy,
+    host: &str,
 ) -> Value {
     let mut c = spawn_card(items, repo, reviews, policy);
+    // The spawner checks the cap again under its own lock, against every writer on the computer.
+    if let Some(cap) = super::writer_limit(host, policy) {
+        c["writer_cap"] = json!(cap);
+    }
     c["writer_status_path"] = json!(status);
     // The spawn's batch admission then looks for related work among started items only.
     c["review_dir"] = json!(std::path::Path::new(status).parent());
