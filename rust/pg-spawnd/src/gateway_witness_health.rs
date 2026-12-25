@@ -5,6 +5,7 @@ use super::http;
 use crate::provider_state_config::{self, Gateway};
 use std::{collections::BTreeMap, time::Duration};
 
+#[cfg(unix)]
 const MAX_BODY: u64 = 1 << 20;
 
 pub(crate) const NOT_CONFIGURED: &str = "gateway_not_configured";
@@ -72,6 +73,7 @@ fn key(_: &std::path::Path) -> Option<String> {
 }
 
 /// No proxy, no redirect, a bounded body.
+#[cfg(unix)]
 fn send(address: &str, key: &str, timeout: Duration) -> Option<Answer> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .proxy(None)
@@ -107,6 +109,12 @@ fn send(address: &str, key: &str, timeout: Duration) -> Option<Answer> {
         received,
         body,
     })
+}
+
+/// No key can be read here, so nothing is ever sent.
+#[cfg(not(unix))]
+fn send(_: &str, _: &str, _: Duration) -> Option<Answer> {
+    None
 }
 
 #[cfg(test)]

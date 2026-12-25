@@ -20,7 +20,6 @@ rmcp = { version = "2.2", default-features = false, features = ["server", "trans
 serde_json = { version = "1", features = ["preserve_order", "float_roundtrip"] }
 serde = "1"
 sha2 = "0.10"
-ureq = { version = "3", default-features = false, features = ["rustls"] }
 regex = "1"
 quick-xml = "0.38.4"
 saphyr = "0.3.4"
@@ -32,6 +31,8 @@ syn = { version = "2", features = ["full", "visit"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+# Unix only: its TLS crate needs a C compiler for the target, and only Unix can read a gateway key.
+ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
 pg-worker-core = { path = "../worker-core", features = ["test-support"] }
