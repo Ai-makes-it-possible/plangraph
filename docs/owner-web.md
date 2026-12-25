@@ -1,8 +1,8 @@
 # The owner's write path of the web page
 
 `plangraph owner serve` lets the owner save answers and the project order from the page (D-7480, D-7481).
-Every write is a durable keeper message of the principal `owner-web` under the owner's login name. Another
-login gets the state with `can_write: false` and no answers, order, names or times. Specs: `docs/specs/PG-ANSWER-UI.md`,
+Every successful write is a durable keeper message of the principal `owner-web` under the authenticated
+login. Readers and other logins get `can_write: false` and no data saved by the owner. Specs: `docs/specs/PG-ANSWER-UI.md`,
 `docs/specs/WEB-QUESTIONS-MORE-OPTIONS.md`
 and `docs/specs/WEB-QUESTIONS-HISTORY.md`. Code: `rust/plangraph-cli/src/owner_web/`.
 
@@ -14,20 +14,71 @@ Way of a request: browser, login proxy (login and second factor), mutual TLS sid
 - The socket admits one peer user id, `proxy_uid`; any other process is closed before a byte is read.
 - Every request names the page's `Host` and one `Remote-User`. Header and body are at most 8 KiB each; a
   request is read in 10 seconds and answered in 15.
-- A write is a `POST` of JSON by `owner_login`, with the page's `Origin` and, when sent,
-  `Sec-Fetch-Site: same-origin`. A refusal says `not allowed`; the journal names the failed check.
+- A write is a `POST` of JSON by a login allowed to use the route, with the page's `Origin` and, when sent,
+  `Sec-Fetch-Site: same-origin`. The journal names the failed check when admission is refused.
+- `Remote-User` identifies the caller. On writes, a present `Plangraph-Login` must occur once and
+  contain exactly that login. An empty, repeated, unreadable or different value gets 403 with
+  `not allowed`.
+- Before the owner enables forwarding in the running sidecar, a missing header still allows the
+  owner’s answer, order, undo, reminder and information request writes under the existing checks.
+  Owner and reader profile writes get 403 with `profile not set up yet`.
+- The page sends the header on each state read, starting before it knows the login. The boolean
+  `login_header` reports whether it reached the service, regardless of its value. When it is false,
+  the owner and reader menus show “Profile not set up yet” in place of the form, and the reader sees
+  “Saving is not set up yet” with no save buttons. The next state read picks up a forwarding change
+  in the open page.
+
+## The proof that a save is kept
+
+`rust/plangraph-cli/tests/owner_web/kept.rs` puts the real parts together: the built page in a real
+browser, a test proxy that does what the login proxy and `deploy/keeper-proxy/nginx.conf` do, the service
+behind its unix socket, and the keeper daemon on a scratch PostgreSQL. It answers, reloads, restarts
+service and keeper, changes the answer, saves while the keeper is down and after a lost reply. It is run
+by hand, because it needs what no CI job has in one place: the built page, a Chromium
+(`npm --prefix ui ci`, `UI_BROWSER` or `npx playwright install chromium`), PostgreSQL server tools
+(`PG_BIN`) and psycopg (`PLANGRAPH_TEST_PG_PYTHONPATH`), on one host.
+
+```sh
+cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test owner_web -- --ignored --exact kept::a_save_is_kept --nocapture
+```
+
+The installed `plangraph owner serve` admits only a peer of another user id, which needs root to make. The
+test therefore serves with the same code and admits its own user, and shows beside it that the installed
+command starts on the same settings and closes a peer that is not the proxy.
+
+## Who is signed in, and the profile
+
+The page shows the signed-in login. With `sign_out_url` set, "Change user" leads to the login proxy's
+sign-out address with the page as `rd`, so that the next login comes back to it. The service keeps no password.
+
+A profile per login holds a shown name (at most 64 characters, empty for the login), the colours
+(`system`, `light`, `dark`) and, for a reader, the order of their projects; the owner's order stays the saved
+order. It is a chain of rows of trace `owner-profile` under the login, to `owner-log`, which no receiver reads.
+Whoever reads the keeper can read it: the owner and the owner's agents. No web login reads another's, and a
+profile takes no other field.
+
+`[readers]` names logins that read, each with its projects: `guest = ["demo"]`. A reader's login has only
+letters, digits and `._@-`, at most 64, does not start with a dot and is not the owner's name
+in any case of letters, or the service does not start. A reader may `GET state`, which holds their
+projects and their profile and nothing the owner saved, and may `POST profile`. Every other login reads nothing
+and writes nothing. The service gives a reader no content of an item; that comes from the published data.
+
+The published files are served outside the service. The publisher writes files of each reader
+(`deploy/README.md`), but a web server must choose them by the signed-in name and refuse everything else
+(`docs/specs/WEB-LOGIN-AND-USER-PROFILES.md`, "Hand-over"). Until it does, let no reader through to the page.
 
 ## Paths
 
 | Request below `/next/api/` | Body | Success |
 | --- | --- | --- |
-| `GET state` | | `{can_write, login, answers: {key: {options, labels, text, login, at, seq, to, delivery, item_changed, taken_known, taken_at}}, order: {order, login, at, seq}, can_undo}`, and `unreadable: [{key, seq}]` when there is such an item; `later: {key: {day, at, seq}}` and `asked: {key: {text, login, at, seq, to, delivery, item_changed, taken_known, taken_at}}` when there are any; a request taken back is `{seq, withdrawn: true}` there; `taken_known: false` when the time it was taken could not be asked in time, and `lists: {key: {option, sha256, items: [{key, title}]}}` when a question has a lift list |
+| `GET state` | | `{can_write, login, login_header, answers: {key: {options, labels, text, login, at, seq, to, delivery, item_changed, taken_known, taken_at}}, order: {order, login, at, seq}, can_undo}`, and `unreadable: [{key, seq}]` when there is such an item; `later: {key: {day, at, seq}}` and `asked: {key: {text, login, at, seq, to, delivery, item_changed, taken_known, taken_at}}` when there are any; a request taken back is `{seq, withdrawn: true}` there; `taken_known: false` when the time it was taken could not be asked in time, and `lists: {key: {option, sha256, items: [{key, title}]}}` when a question has a lift list |
 | `POST answer` | `{request_id, key, options, text, replaces, shown}`, and `lift_shown` when the page showed a list | `{saved: true, value: {options, labels, text}, login, at, seq, to, delivery}` |
 | `POST later` | `{request_id, key, day, replaces}`; an empty `day` takes the reminder back | `{saved: true, value: {day}, …}` |
 | `POST more` | `{request_id, key, text, replaces, shown}` | `{saved: true, value: {text}, …}` |
 | `GET history` | | `{items: {key: {answered: {at, by}, cancelled: {at, by}}}}` from the keeper's change log, read at most once in 30 seconds, an answer of the keeper entry by entry up to 64 MiB and then on after the last whole entry, with `read_at`, the time of that reading, `loading: true` until the log was once read to its end and `failed: true` when the last one did not succeed and what it gives is from before; the owner's login only |
 | `POST order` | `{request_id, order, replaces}` | `{saved: true, value: [project], …}` |
 | `POST undo` | `{request_id, replaces}` | as for the order |
+| `POST profile` | `{request_id, name, colours, order, replaces}`; `order` is empty for the owner | `{saved: true, value: {name, colours, order}, …}` |
 
 The service takes one write at a time, so a repeat waits for the request it repeats; run one service per keeper.
 
@@ -38,13 +89,17 @@ option in the item's order its id, label and consequence. A missing value is the
 list ends after the default. It is compared after the lookup of `request_id`, `replaces` and the state of the
 item, and before the options; it is not stored.
 A question may have a lift list: the items that one of its options frees from the owner's mark
-([lift by the owner's answer](keeper/lift.md)). The page shows exactly the keys and
-titles of `lists` and keeps no list of its own; a chosen lifting option is dropped when the list
-changes. A save is stored only when `lift_shown` is the `sha256` of the list in effect, or both are
+([lift by the owner's answer](keeper/lift.md)). Only the owner receives lift lists.
+The owner's page shows exactly the keys and titles of `lists` and keeps no list of its own; a chosen
+lifting option is dropped when the list changes. A save is stored only when `lift_shown` is the `sha256` of the list in effect, or both are
 absent; otherwise it is answered like a changed question, also when the keeper does not know the verb.
 A save with a hash is written by the keeper verb `lift-answer`, which checks the list and appends in one
 step; a keeper that lacks it stores nothing and the save is answered the same way.
 An order without a saved one has `seq` 0, `login` and `at` null and the configured `start_order`.
+
+`GET state` also names, each only where there is one: `sign_out`, `profile: {name, colours, order, seq}` of the
+login, and `reader: {projects}`. A reader's `order` holds their projects, those of the profile's
+order first, with the profile's `seq` where it orders any.
 
 | Status | Body | Meaning |
 | --- | --- | --- |
@@ -66,6 +121,7 @@ Rows of the keeper table `messages`, bodies of version 1.
 | reminder | `owner-later` | item key | `owner-log` | `v, kind, login, at, source, day, replaces` |
 | request for information | `owner-more` | item key | as for an answer | `v, kind, login, at, source, words, replaces, epoch, question_sha256` |
 | order | `owner-order` | empty | `owner-log` | `v, kind, login, at, source, order, replaces, previous`, and `undo_of` for an undo |
+| profile | `owner-profile` | the login | `owner-log` | `v, kind, login, at, source, name, colours, order, replaces` |
 
 A row is the owner's only when `posted_by` and `from` are both `owner-web`, and it counts only when the body
 has exactly these fields. It takes effect only when `replaces` is the number of the row in effect before it,
@@ -145,6 +201,8 @@ order applies, and the Keeper gets the lift verbs last.
 `default_receiver` are names of keeper principals. The token file belongs to the user of the service and has
 mode 0600; with another owner or mode the service does not start. Unit: `deploy/systemd/pg-owner-web.service`. The proxy
 steps and live checks are in `deploy/keeper-proxy/README.md`.
+
+Optional: `sign_out_url` and `[readers]` (above).
 
 ## Known limits
 

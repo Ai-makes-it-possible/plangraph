@@ -265,6 +265,7 @@ fn decide(
         row["notice_kinds"] = json!(notices.keys().collect::<Vec<_>>());
         row["limits"] = json!({
             "configured_writer_cap": configured_cap,
+            "live_host": policy.live_host,
             "provider_quota_remaining_percent": facts.quota_remaining_percent,
             "provider_quota_floor_percent": policy.quota_floor_percent,
             "provider_quota_best_fresh_account_percent": best_fresh,

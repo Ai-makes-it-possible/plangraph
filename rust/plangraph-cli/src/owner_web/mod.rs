@@ -2,11 +2,14 @@
 //! Every write is a keeper message of the principal `owner-web`; reference: `docs/owner-web.md`.
 mod history;
 mod lists;
+mod profile;
 pub(crate) mod progress;
 mod requests;
+mod rights;
 mod serve;
 mod store;
 
+pub(crate) use rights::check_readers;
 pub use serve::{bind, serve};
 pub(crate) use store::{answer_head, stored_digest, ANSWER_TRACE, SENDER};
 pub use store::{body_bytes, question_digest};
@@ -58,7 +61,11 @@ fn command(home: &Path, env: &BTreeMap<String, String>, args: &[String]) -> Resu
             };
             start(home, &file).map_err(Failure::Refused)
         }
-        "answers" => print_answers(&keeper(env)?, &Flags::parse(flags)?),
+        "answers" => {
+            let flags = Flags::parse(flags)?;
+            let keeper = keeper(env)?;
+            print_answers(&keeper, &flags)
+        }
         "order" => {
             let json = match flags {
                 [] => false,
@@ -377,6 +384,11 @@ pub struct Config {
     #[serde(default)]
     pub receivers: BTreeMap<String, String>,
     pub default_receiver: String,
+    /// The sign-out address of the login proxy, for "Change user".
+    pub sign_out_url: Option<String>,
+    /// Logins that read, with the projects given to each.
+    #[serde(default)]
+    pub readers: BTreeMap<String, Vec<String>>,
     #[serde(skip)]
     token: String,
 }
@@ -388,10 +400,8 @@ impl Config {
         let mut config: Self = toml::from_str(&text)
             .map_err(|error| format!("owner-web.toml: {}", error.message()))?;
         let invalid = |field: &str| Err(format!("owner-web.toml: {field} is not usable"));
-        if config.owner_login.is_empty()
-            || !config.owner_login.bytes().all(|b| b.is_ascii_graphic())
-        {
-            return invalid("owner_login");
+        if let Err(field) = config.check_rights() {
+            return invalid(field);
         }
         let authority = config.authority();
         if authority.is_empty()

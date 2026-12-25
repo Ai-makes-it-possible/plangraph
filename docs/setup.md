@@ -7,6 +7,8 @@ Setup performs no live service activation.
 
 `setup apply --dry-run` previews the embedded `setup/manifest.toml`.
 `setup apply` installs missing environment defaults; `setup check` reports drift.
+On a computer that is not in the host registry yet, both need
+`--component bootstrap-files`; see [fleet setup components](setup-components.md).
 Activate a Python virtual environment and run
 `plangraph setup apply --component ci-dependencies` to install the same hashed
 wheel lock that CI uses. `setup check --component ci-dependencies` checks the

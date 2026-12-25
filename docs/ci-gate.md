@@ -246,7 +246,13 @@ registry at the base. The workflow reads the registry the Rust selector embeds. 
 including spec cards and deploy templates read with `include_str!`, must register those inputs. The tests of the plan
 page and its publisher read page files, graph libraries with their licences, the render examples and
 `docs/keeper-operations.md` this way, so a change to one of them selects Rust. The route test of `owner-web` reads
-`deploy/keeper-proxy/README.md` the same way. Entries support literal paths, one `*`,
+`deploy/keeper-proxy/README.md` the same way.
+The settings-page coverage tests load `configuration/settings-page.toml` from the checkout and the host-profile
+test embeds it, so a change to that file selects Rust.
+The `owner-web` profile tests read `capabilities.d/WEB-LOGIN-AND-USER-PROFILES.toml` to check the profile save
+declaration and `docs/specs/WEB-LOGIN-AND-USER-PROFILES.md` to check which files each login can see and how to
+verify a profile save.
+Entries support literal paths, one `*`,
 or a literal prefix ending in `/**`. Entries prefixed with `worker ` or `postgres ` use literal paths.
 
 The verdict uses the base's [prebuilt policy binary](ci-base-policy.md) when one can be trusted; else it builds `pg-policy` from the event base and calls `--docs-only-gate EVENT BASE HEAD NEEDS_JSON`.

@@ -1,0 +1,120 @@
+import { need, num, raw, str, table } from "./check"
+
+export const DAY = 86_400
+
+export type Dimension = "project" | "computer" | "model"
+export type Filters = Record<Dimension, string>
+export const DIMENSIONS: Dimension[] = ["project", "computer", "model"]
+
+interface Point {
+  at: number
+  value: number
+  samples: number
+  until: number | null
+}
+
+interface Series extends Record<Dimension, string | null> {
+  label: string | null
+  values: Point[]
+}
+
+export interface Chart {
+  id: string
+  title: string
+  unit: string
+  source: string
+  through: number | null
+  missing: string
+  average: boolean
+  series: Series[]
+}
+
+/** Read only bounded telemetry points and series dimensions. */
+export function readTelemetry(value: unknown) {
+  const file = need(value, "charts")
+  const today = num(file.today)
+  if (today === null) throw new Error("Telemetry date missing")
+  const charts = table(file.charts).flatMap((value): Chart[] => {
+    const row = raw(value)
+    const id = str(row.id)
+    const title = str(row.title)
+    const unit = str(row.unit)
+    const source = str(row.source)
+    if (!id || !title || !unit || !source) return []
+    const series = table(row.series).map((value): Series => {
+      const entry = raw(value)
+      const values = table(entry.values).flatMap((value): Point[] => {
+        const item = raw(value)
+        const at = num(item.at)
+        const valueNumber = num(item.value)
+        const samples = num(item.samples)
+        return at === null || valueNumber === null || samples === null || samples < 1
+          ? []
+          : [{ at, value: valueNumber, samples, until: num(item.until) }]
+      })
+      return { project: str(entry.project), computer: str(entry.computer), model: str(entry.model), label: str(entry.label), values }
+    })
+    return [{ id, title, unit, source, series, average: row.average === true, through: num(row.through), missing: str(row.missing) ?? "Coverage unknown." }]
+  })
+  return { today, charts }
+}
+
+/** Offer filters only for dimensions supplied by the published data. */
+export function options(charts: Chart[], dimension: Dimension) {
+  return [...new Set(charts.flatMap((chart) => chart.series.flatMap((series) => series[dimension] ?? [])))].sort()
+}
+
+export interface TrendRow {
+  at: number
+  until: number | null
+  value: number | null
+  samples: number
+  label: string
+}
+
+/** Apply dimensions that this chart actually carries, then aggregate or retain its separate load tracks. */
+export function chartRows(chart: Chart, filters: Filters, start: number, today: number): TrendRow[] {
+  const active = DIMENSIONS.filter((key) => filters[key] && chart.series.some((series) => series[key] !== null))
+  const matches = chart.series.filter((series) => active.every((key) => series[key] === filters[key]))
+  const groups = new Map<string, Map<number, TrendRow>>()
+  const load = ["cpu", "memory", "disk"].includes(chart.id)
+  for (const series of matches) {
+    const label = series.label ?? (load ? series.computer ?? "" : "")
+    const days = groups.get(label) ?? new Map<number, TrendRow>()
+    for (const point of series.values) {
+      if (point.at > today || (point.at < start && (start === today || (point.until ?? 0) <= start))) continue
+      const prior = days.get(point.at)
+      const weight = chart.average ? point.samples : 1
+      days.set(point.at, {
+        ...point, label, value: (prior?.value ?? 0) + point.value * weight, samples: (prior?.samples ?? 0) + point.samples,
+      })
+    }
+    groups.set(label, days)
+  }
+  if (groups.size === 0) groups.set("", new Map())
+  return [...groups].flatMap(([label, measured]) => {
+    const days: TrendRow[] = [...measured.values()].filter((entry) => entry.at < start)
+    for (let at = start; at <= today; at += DAY) {
+      const point = measured.get(at)
+      // A stored week covers its full interval, so it is one table row and one chart marker.
+      if (!point && [...measured.values()].some((entry) => entry.until !== null && at > entry.at && at < entry.until)) continue
+      if (!point) days.push({ at, until: null, value: null, samples: 0, label })
+      else days.push({ ...point, value: chart.average && point.value !== null ? point.value / point.samples : point.value })
+    }
+    return days
+  })
+}
+
+/** Format calendar days in UTC, independent of the reader's timezone. */
+export const utcDay = (seconds: number) => new Date(seconds * 1000).toISOString().slice(0, 10)
+
+/** Export the visible table including empty observations and weekly interval ends. */
+export function telemetryCsv(rows: TrendRow[]) {
+  const quote = (s: string) => `"${s.replaceAll('"', '""')}"`
+  return [
+    "day_utc,end_utc_exclusive,series,value,observations",
+    ...rows.map((row) => [
+      utcDay(row.at), row.until === null ? "" : utcDay(row.until), quote(row.label), row.value ?? "", row.samples || "",
+    ].join(",")),
+  ].join("\r\n") + "\r\n"
+}

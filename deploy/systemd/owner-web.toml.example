@@ -9,7 +9,14 @@ keeper_url = "http://127.0.0.1:8787"
 token_file = "~/.config/plangraph/owner-web.token"
 start_order = ["demo", "tools"]
 default_receiver = "router"
+# "Change user" on the page leads here (the sign-out address of the login proxy) and back.
+# sign_out_url = "https://auth.example.invalid/logout"
 
 # Keeper principal that takes the answers of a project.
 [receivers]
 demo = "demo-lead"
+
+# Logins that read only these projects and keep a profile; the publisher makes their data files
+# (PLANGRAPH_WEB_READERS). Read docs/owner-web.md before adding one.
+# [readers]
+# guest = ["demo"]

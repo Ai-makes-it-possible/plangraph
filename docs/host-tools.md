@@ -981,3 +981,10 @@ must identify a complete PostgreSQL 16 tool directory.
 `plangraph lane-cleanup --apply` signs the land App's token itself, so a host needs no separate
 GitHub tool for it: the site config's `land_app.issuer` and the App's private key file (mode 0600,
 `land_app.key_file`). The dry run needs neither. Setup and refusals: [lane lifetime](lane-lifetime.md#the-land-app-token).
+
+`plangraph settings-export` writes the settings in force; see [the page Settings](settings-page.md).
+
+## Owner web settings
+
+`plangraph-cli` checks a web address of the [owner web settings](owner-web.md#configuration) with the `url`
+crate, by the rules that a browser applies to it.

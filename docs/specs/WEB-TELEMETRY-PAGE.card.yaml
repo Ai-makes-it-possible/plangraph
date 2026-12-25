@@ -1,0 +1,58 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "WEB-TELEMETRY-PAGE": {
+      "outcome": "A lazy Telemetry page reads existing stores for seven measurements with UTC today, seven and thirty calendar-day spans.",
+      "read_set": [],
+      "write_set": [
+        "rust/plangraph-cli/src/live_page.rs",
+        "rust/plangraph-cli/src/live_page/web.rs",
+        "rust/plangraph-cli/src/live_page/web_telemetry.rs",
+        "rust/plangraph-cli/src/throughput.rs",
+        "rust/plangraph-cli/src/throughput/page.rs",
+        "rust/plangraph-cli/src/throughput/page_tests.rs",
+        "rust/plangraph-cli/src/throughput/report.rs",
+        "rust/plangraph-cli/src/throughput/landings.rs",
+        "rust/plangraph-cli/src/throughput/runs.rs",
+        "ui/src/App.tsx",
+        "ui/src/lib/route.ts",
+        "ui/src/shell/Shell.tsx",
+        "ui/src/pages/TelemetryPage.tsx",
+        "ui/src/data/telemetry.ts",
+        "ui/tests/telemetry.spec.ts",
+        "ui/tests/graph.spec.ts",
+        "deploy/systemd/render.env.example",
+        "capabilities.d/WEB-TELEMETRY-PAGE.toml",
+        "changelog.d/WEB-TELEMETRY-PAGE.md",
+        "deploy/README.md",
+        "rust/plangraph-cli/src/throughput/page_chart.rs",
+        "ui/src/data/telemetry.test.ts",
+        "docs/specs/WEB-LOGIN-AND-USER-PROFILES.md",
+        "docs/throughput-telemetry.md",
+        "rust/plangraph-cli/src/live_page/web_build_tests.rs",
+        "rust/plangraph-cli/src/live_page/web_tests.rs",
+        "docs-map.d/8acb73b99b71f1921da4c3b99d366861a6d6ead682a8a4c03011d512647cd1d5.map",
+        "docs-map.d/556e887cae531898faa0bbbd3e7ffc49ed5e72fa7d51345987fd8fd010c78710.map",
+        "docs-map.d/320d78ad3362f84e3bd3078fd3c278455cc5f8e9da3bd3b55decf85a200530f2.map",
+        "docs-map.d/a48dc6bc3bcf82edfe26cbe4282e3336e263e537d68740a0133ce1c43c204818.map",
+        "docs-map.d/6461c034e2f6182b6010e46d69292804a61342a510fae3ed98bb621ecc8e69c6.map",
+        "docs-map.d/95c701f8bb0df5e52548e2c6818f5359d50ea46c8d3c18c72e026f944c5ad818.map",
+        "docs-map.d/b93afea487bd046088db0998f53a7f0fc6dac874c77bcd2091a09d8503778380.map",
+        "docs-map.d/39fa3f5d4ac30c9f48bb1ac02972e0d7362903ea2893a54db11377ef046fb6a2.map",
+        "configuration/settings-page.toml",
+        "docs/settings-page.md"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "npm --prefix ui run check",
+      "window_class": "256k",
+      "risk_tags": [],
+      "estimate_tokens": 25000
+    }
+  }
+}

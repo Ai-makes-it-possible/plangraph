@@ -208,6 +208,7 @@ export function useAnswers(owner: Owner, learn: (key: string, question: Raw) => 
       put(own, { ...draft, base: held?.seq ?? draft.base, request: null, unsure: false })
       mark(now, { kind: "refused", reason: outcome.reason })
     } else if (outcome.kind === "changed") {
+      if (!service.current()) return mark(now, null)
       learn(key, outcome.question)
       service.note((state) => noteChanged(state, key))
       // The reply shows that this login may write; a read that fails now says nothing against it.

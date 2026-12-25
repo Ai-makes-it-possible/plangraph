@@ -19,8 +19,14 @@ export WORK_ROOT='<work-root>'            # own filesystem (L4); loop image: /mn
 
 ## L1 packages
 
-Check: `command -v git gh jq rg clang cc bwrap pkg-config unzip curl xz ssh` prints twelve lines and
-`dpkg -s libssl-dev python3-dev python3-venv >/dev/null` exits 0. Then skip.
+On a registered host, run `plangraph setup check --component linux-packages`.
+Run `plangraph setup apply --component linux-packages` with the package
+management privileges of the caller if it reports missing packages.
+The package and executable inventory is in `deploy/manifest.toml`.
+See [fleet setup components](../../../docs/setup-components.md).
+
+Before Plangraph is installed and the host is registered, install the build
+prerequisites and package tools from Ubuntu:
 
 ```bash
 export DEBIAN_FRONTEND=noninteractive
@@ -302,11 +308,13 @@ Files live in `~/.config/plangraph/`. Never print them. List names with `ls`.
 
 ```bash
 install -d -m 0700 "$HOME/.config/plangraph" "$HOME/.local/state/plangraph/shared"
-plangraph setup apply
-plangraph setup check
+plangraph setup apply --component bootstrap-files
+plangraph setup check --component bootstrap-files
 ```
 
-`setup apply` creates `plangraph.env` with a `PG_URL` line: change that line, add no second one.
+The bootstrap component creates `plangraph.env` with a `PG_URL` line. Change
+that line and keep one entry. Once the registry and host profile are in place,
+run `plangraph setup check` for the fleet requirements.
 
 Hand steps, NOT AUTOMATED YET (mode 0600 each; contents: register.md R2 to R4):
 

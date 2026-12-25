@@ -3,8 +3,9 @@
 use super::{
     publish,
     web_build::{self, Npm},
+    web_history, web_readers,
     web_release::{self, Files},
-    web_source, Config,
+    web_source, web_stamp, web_telemetry, Config,
 };
 use serde::{de::IgnoredAny, Deserialize};
 use std::{
@@ -30,6 +31,8 @@ pub(super) struct Web {
     /// Serve the old page instead of the interface.
     old: bool,
     groups: Option<PathBuf>,
+    /// The settings that name the readers, for their data files.
+    readers: Option<PathBuf>,
     /// The service environment, for the publication step of the agent list.
     env: BTreeMap<String, String>,
     npm: Npm,
@@ -51,6 +54,7 @@ impl Web {
         Ok(Self {
             old,
             groups: get("PLANGRAPH_WEB_GROUPS").map(PathBuf::from),
+            readers: get("PLANGRAPH_WEB_READERS").map(PathBuf::from),
             env: env.clone(),
             npm: Npm {
                 path: words("PATH"),
@@ -97,6 +101,15 @@ impl Alerts<'_> {
     }
 }
 
+/// Withdraw what a lost word list leaves behind, before any step that can stop a publication.
+pub(super) fn withdraw(out: &Path, env: &BTreeMap<String, String>) -> io::Result<()> {
+    if crate::settings_page::words(env).is_some() || !out.join("site").exists() {
+        return Ok(());
+    }
+    let _held = crate::atomic::lock_for(&out.join("web-release"), LOCK_WAIT)?;
+    crate::settings_page::withdraw_unmasked(out, env)
+}
+
 /// Publish `site/` beside `plan-cdn.html`. A fault leaves the old release served.
 pub(super) fn publish(cfg: &Config, web: &Web, page: &Path, alert: &dyn Fn(&str) -> bool) -> i32 {
     let path = cfg.state.with_file_name("web-alerts.json");
@@ -124,6 +137,8 @@ pub(super) fn publish(cfg: &Config, web: &Web, page: &Path, alert: &dyn Fn(&str)
 
 /// Compose and switch one release, under the publication lock.
 fn release(cfg: &Config, web: &Web, page: &Path, alerts: &mut Alerts) -> io::Result<i32> {
+    // First: a release that stops below leaves the served one as it is.
+    crate::settings_page::withdraw_unmasked(&cfg.out, &web.env)?;
     let html = fs::read_to_string(page)?;
     let mut files = Files::new();
     if web.old {
@@ -155,7 +170,11 @@ fn release(cfg: &Config, web: &Web, page: &Path, alerts: &mut Alerts) -> io::Res
             ));
         }
     }
-    let faults = data(cfg, web, &html, &mut files)?.join("; ");
+    let mut faults = data(cfg, web, &html, &mut files)?;
+    if let Some(path) = &web.readers {
+        faults.extend(web_readers::add(path, &mut files).map(str::to_owned));
+    }
+    let faults = faults.join("; ");
     if faults.is_empty() {
         alerts.clear("data");
     } else {
@@ -235,7 +254,14 @@ fn data(cfg: &Config, web: &Web, html: &str, files: &mut Files) -> io::Result<Ve
     let mut faults = Vec::new();
     let mut found = vec![(
         "plan.json",
-        snapshot(html).map(|text| text.as_bytes().to_vec()),
+        snapshot(html).map(|text| {
+            web_stamp::plan_bytes(
+                text,
+                &cfg.state.with_file_name("keeper-read.json"),
+                &web.env,
+                |line| eprintln!("{line}"),
+            )
+        }),
     )];
     let agents = web
         .env
@@ -252,6 +278,10 @@ fn data(cfg: &Config, web: &Web, html: &str, files: &mut Files) -> io::Result<Ve
                 ),
             }
         }
+    }
+    match crate::settings_page::published(&cfg.export(), &cfg.out, &web.env, &found) {
+        Ok(settings) => found.push(("settings.json", settings)),
+        Err(reason) => faults.push(format!("settings.json: left out, {reason}")),
     }
     for (name, path) in [
         ("groups.json", web.groups.clone()),
@@ -275,6 +305,37 @@ fn data(cfg: &Config, web: &Web, html: &str, files: &mut Files) -> io::Result<Ve
         } else {
             faults.push(format!("{name}: left out, it is no JSON object"));
         }
+    }
+    if !web.old {
+        let now = chrono::Utc::now().timestamp();
+        let json_file = |name: &str| {
+            files
+                .get(name)
+                .and_then(|bytes| serde_json::from_slice(bytes).ok())
+                .unwrap_or_default()
+        };
+        let inventory = json_file("agents.json");
+        let plan = json_file("plan.json");
+        let groups = json_file("groups.json");
+        let history = web_history::read(web.env.get("HOME").map(String::as_str));
+        if let Ok(frames) = &history {
+            let value = web_history::project(frames, &inventory, now);
+            let bytes = web_history::bounded(
+                &value,
+                || serde_json::json!({"reason":"Resource history exceeds the publication limit."}),
+            );
+            files.insert("resource-history.json".into(), bytes);
+        }
+        let telemetry = web_telemetry::publish(
+            cfg,
+            &web.env,
+            &plan,
+            &groups,
+            &inventory,
+            history.as_deref().map_err(|error| *error),
+            now,
+        );
+        files.insert("telemetry.json".into(), telemetry);
     }
     Ok(faults)
 }

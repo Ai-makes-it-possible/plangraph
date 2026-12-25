@@ -257,8 +257,6 @@ REVIEW_AGY_OPUS = "agy-claude-opus-5-5-high"
 REVIEW_SONNET = "claude-sonnet-5-5-high"
 CLAUDE_FALLBACKS = (REVIEW_AGY_SONNET, REVIEW_AGY_OPUS, REVIEW_SONNET)
 REVIEW_GPT = "gpt-6.2-sol-medium"
-# D-6652 / D-7190 (rule 3.66 (f)): every head needs these two OpenCode seats with file access, each
-# outside every writer family of the diff; both must ACCEPT with FILES READ.  They lead the route.
 REVIEW_SUBQ, REVIEW_DEEPSEEK_GO = "opencode-go-subq-savant", "opencode-go-deepseek-v4-flash"
 #: D-7192: seat 1 is Muse, seat 2 is SubQ (free, owner wants its review data); each slot has substitutes.
 REVIEW_REQUIRED = (REVIEW_MUSE, REVIEW_SUBQ)
@@ -269,6 +267,7 @@ REVIEW_SEAT_LEGS = tuple(dict.fromkeys(
 REVIEW_ORDER = (REVIEW_MUSE, REVIEW_MUSE_META, REVIEW_SUBQ, REVIEW_DEEPSEEK_GO, REVIEW_HYDROGEN, REVIEW_GPT, REVIEW_MIMO_PRO,
                 REVIEW_DEEPSEEK, REVIEW_NEON, *CLAUDE_FALLBACKS, REVIEW_MIMO_FLASH,
                 REVIEW_ARGON_LOW, REVIEW_ARGON)
+CATALOG_REVIEW_ORDER, REVIEW_ORDER = REVIEW_ORDER, tuple(dict.fromkeys((REVIEW_MUSE, REVIEW_MUSE_META, REVIEW_HYDROGEN, REVIEW_SONNET, *(i for i in REVIEW_ORDER if i != REVIEW_SUBQ), REVIEW_SUBQ)))  # D-7758
 LOW_RISK_ONLY_LEGS = frozenset({"opencode-flint-40b-free", "opencode-big-pickle", "opencode-go-beam-free"})
 REVIEW_FALLBACK_LEGS = (
     Leg(REVIEW_GPT, "subscription", "codex", "gpt-6.2-sol-medium", "gpt",
@@ -282,7 +281,7 @@ REVIEW_FALLBACK_LEGS = (
         tool_mode="tools", note="D-6366: same-family fallback after argon-low; retired for implement (D-6310)"),
     Leg("console-deepseek-flash", "free", "opencode", "console-deepseek/deepseek-flash", "deepseek",
         ("128k",), 100000, False, roles=("review",)),
-    Leg(REVIEW_SONNET, "subscription", "claude", "claude-sonnet-5-5-high", "claude",
+    Leg(REVIEW_SONNET, "subscription", "claude", "claude-sonnet-5-6", "claude",
         ("128k", "256k", "1m"), 900000, False, claude_family=True,
         roles=LEG_ROLES, effort="high",
         note="D-7209: direct subscription after Antigravity Claude fallbacks"),

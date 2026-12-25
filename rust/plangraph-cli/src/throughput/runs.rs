@@ -22,7 +22,7 @@ pub(super) struct Accepted<'a> {
     pub tokens: Option<u64>,
 }
 
-fn seconds(value: &Value) -> Option<i64> {
+pub(super) fn seconds(value: &Value) -> Option<i64> {
     value
         .as_f64()
         .filter(|n| n.is_finite())
@@ -69,6 +69,45 @@ impl Inputs {
     }
 
     pub fn load(env: &Env) -> Result<Self, String> {
+        let mut inputs = Self::load_records(env, |_| true, true)?;
+        if let Some(path) = env.get("PLANGRAPH_THROUGHPUT_QUOTA") {
+            let quota = read_input(Path::new(path))?;
+            if !quota.is_array() {
+                return Err("quota snapshot must be an array".into());
+            }
+            inputs.quota = Some(quota);
+        }
+        Ok(inputs)
+    }
+
+    /// Read records for the requested cohort without opening each run's usage ledger.
+    pub(super) fn for_heads(
+        env: &Env,
+        heads: &std::collections::BTreeSet<&str>,
+    ) -> Result<Self, String> {
+        if env
+            .get("PLANGRAPH_THROUGHPUT_RUNS")
+            .is_none_or(String::is_empty)
+        {
+            return Err("Spawner run roots are not configured.".into());
+        }
+        Self::load_records(
+            env,
+            |record| {
+                record["final_head"]
+                    .as_str()
+                    .is_some_and(|head| heads.contains(head))
+            },
+            false,
+        )
+    }
+
+    /// Read and deduplicate run records, with usage details when the throughput collector requests them.
+    fn load_records(
+        env: &Env,
+        include: impl Fn(&Value) -> bool,
+        with_usage: bool,
+    ) -> Result<Self, String> {
         let mut inputs = Self::default();
         for path in env
             .get("PLANGRAPH_THROUGHPUT_RUNS")
@@ -90,37 +129,35 @@ impl Inputs {
                 let Some(id) = record["run_id"].as_str().map(str::to_owned) else {
                     continue;
                 };
+                if !include(&record) {
+                    continue;
+                }
                 if record["run_kind"] == "native-codex" {
                     if record["origin_receipt"] == true || record["overflow_remote"] == true {
                         continue;
                     }
-                    match fs::read_to_string(entry.path().join("ledger.jsonl")) {
-                        Ok(log) => {
-                            let attempts: Vec<Value> = log
-                                .lines()
-                                .map(serde_json::from_str)
-                                .collect::<Result<_, _>>()
-                                .map_err(|e| format!("invalid writer ledger: {e}"))?;
-                            record["throughput_attempts"] = Value::Array(attempts);
+                    if with_usage {
+                        match fs::read_to_string(entry.path().join("ledger.jsonl")) {
+                            Ok(log) => {
+                                let attempts: Vec<Value> = log
+                                    .lines()
+                                    .map(serde_json::from_str)
+                                    .collect::<Result<_, _>>()
+                                    .map_err(|e| format!("invalid writer ledger: {e}"))?;
+                                record["throughput_attempts"] = Value::Array(attempts);
+                            }
+                            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                            Err(e) => return Err(e.to_string()),
                         }
-                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                        Err(e) => return Err(e.to_string()),
                     }
                 }
                 inputs.records.insert(id, record);
             }
         }
-        if let Some(path) = env.get("PLANGRAPH_THROUGHPUT_QUOTA") {
-            let quota = read_input(Path::new(path))?;
-            if !quota.is_array() {
-                return Err("quota snapshot must be an array".into());
-            }
-            inputs.quota = Some(quota);
-        }
         Ok(inputs)
     }
 
-    fn writers(&self) -> impl Iterator<Item = &Value> {
+    pub(super) fn writers(&self) -> impl Iterator<Item = &Value> {
         self.records.values().filter(|r| {
             r["run_kind"] == "native-codex"
                 && r["origin_receipt"] != true

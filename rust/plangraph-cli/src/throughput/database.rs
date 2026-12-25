@@ -130,8 +130,16 @@ impl Db {
         check_landing_schema(&self.open(OpenFlags::SQLITE_OPEN_READ_ONLY)?)
     }
 
+    /// Return the latest collected cutoff, including when the collector has yet to write.
     pub fn through(&self, repo: &str) -> Result<Option<i64>, String> {
-        let connection = self.open(OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        Self::observed_through(&self.open(OpenFlags::SQLITE_OPEN_READ_ONLY)?, repo)
+    }
+
+    /// Read the collector cutoff from an already-open snapshot.
+    pub(super) fn observed_through(
+        connection: &Connection,
+        repo: &str,
+    ) -> Result<Option<i64>, String> {
         let exists = connection.query_row(
             "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='throughput_hourly')",
             [], |row| row.get::<_, bool>(0),

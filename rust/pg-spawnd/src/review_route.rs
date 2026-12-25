@@ -4,6 +4,7 @@ use crate::{
     placement::{parameter, Args},
 };
 use pg_worker_core::review_split::retired_argon_review;
+pub(crate) use pg_worker_core::review_text::DIRECT_SONNET_MODEL;
 use serde_json::{json, Value};
 
 const NEON_MEDIUM: &str = "gemini-4-neon-medium";
@@ -22,6 +23,7 @@ pub(crate) fn eligible(leg: &Value) -> bool {
         (leg["harness"].as_str(), leg["model"].as_str()),
         (Some("agy"), Some("gemini-4-hydrogen-high" | NEON_MEDIUM))
             | (Some("agy" | "claude"), Some(SONNET_HIGH_MODEL))
+            | (Some("claude"), Some(DIRECT_SONNET_MODEL))
     )
 }
 

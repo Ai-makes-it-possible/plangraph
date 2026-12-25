@@ -18,11 +18,23 @@ mod web_build;
 #[path = "live_page/web_check.rs"]
 mod web_check;
 #[cfg(unix)]
+#[path = "live_page/web_history.rs"]
+mod web_history;
+#[cfg(unix)]
+#[path = "live_page/web_readers.rs"]
+mod web_readers;
+#[cfg(unix)]
 #[path = "live_page/web_release.rs"]
 mod web_release;
 #[cfg(unix)]
 #[path = "live_page/web_source.rs"]
 mod web_source;
+#[cfg(unix)]
+#[path = "live_page/web_stamp.rs"]
+mod web_stamp;
+#[cfg(unix)]
+#[path = "live_page/web_telemetry.rs"]
+mod web_telemetry;
 
 pub(crate) use config::require;
 use config::{read_token, Config};
@@ -46,7 +58,7 @@ pub(crate) fn ui_check(_: &[String]) -> i32 {
     1
 }
 
-const STUCK_ITEM: &str = "plangraph:PH-UI-STABLE";
+pub(crate) const STUCK_ITEM: &str = "plangraph:PH-UI-STABLE";
 const BRANCH: &str = "main";
 
 /// External effects for one live-page invocation.
@@ -190,23 +202,42 @@ pub fn run(args: &[String]) -> i32 {
             return 2;
         }
     };
-    let env = std::env::vars_os()
+    let env: BTreeMap<String, String> = std::env::vars_os()
         .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
         .collect();
-    let cfg = match Config::read(&env) {
+    #[cfg(unix)]
+    if command == "publish" {
+        let withdraw = || {
+            if let Some(out) = env.get("PLANGRAPH_OUT").filter(|out| !out.is_empty()) {
+                if let Err(error) = web::withdraw(std::path::Path::new(out), &env) {
+                    eprintln!("live-page: warning: kept settings were not withdrawn: {error}");
+                }
+            }
+        };
+        withdraw();
+        let code = run_command(command, args, &env);
+        if code != 0 {
+            // The word list may have disappeared while the failing step was in progress.
+            withdraw();
+        }
+        return code;
+    }
+    run_command(command, args, &env)
+}
+
+/// Run the selected operation with the service environment captured at entry.
+fn run_command(command: &str, args: &[String], env: &BTreeMap<String, String>) -> i32 {
+    let cfg = match Config::read(env) {
         Ok(cfg) => cfg,
         Err(error) => {
             eprintln!("live-page: {error}");
             return 2;
         }
     };
-    let runner = Process {
-        cfg: &cfg,
-        env: &env,
-    };
+    let runner = Process { cfg: &cfg, env };
     if command == "publish" {
         #[cfg(unix)]
-        let web = match web::Web::read(&env) {
+        let web = match web::Web::read(env) {
             Ok(web) => web,
             Err(error) => {
                 eprintln!("live-page: {error}");

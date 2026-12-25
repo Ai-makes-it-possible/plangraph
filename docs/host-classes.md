@@ -9,6 +9,9 @@ only: every class gets all logical processors, at Windows priority `Idle`.
 On every class a `plangraph.env` line written by hand wins over the host profile
 ([host tools](host-tools.md)), so write by hand only what this computer must set itself.
 
+The class does not select setup work. The [fleet setup components](setup-components.md)
+select hosts by platform, registry id and deployment role.
+
 ## Migration
 
 The version-1 registry remains external: no live hosts.json is committed or
