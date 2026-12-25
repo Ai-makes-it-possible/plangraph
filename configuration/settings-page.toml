@@ -106,6 +106,8 @@ setting = [
   { key = "hosts.*.warmup.warmup_s", subject = "Time spans", name = "Warm-up of a run on {1}, seconds", hosts = "{1}" },
   { key = "hosts.*.warmup.ramp_mb.*", subject = "Places and limits", name = "Memory a starting {2} run takes on {1}, MB", hosts = "{1}" },
   { key = "hosts.*.roles", subject = "Computers", name = "Work {1} takes", hosts = "{1}" },
+  { key = "hosts.*.serves.harnesses", subject = "Computers", name = "Agent programs {1} serves", hosts = "{1}" },
+  { key = "hosts.*.serves.gateway", subject = "Computers", name = "{1} serves runs over the gateway", hosts = "{1}" },
   { key = "hosts.*.class", subject = "Computers", name = "Kind of computer {1} is", hosts = "{1}" },
   { key = "hosts.*.os", subject = "Computers", name = "Operating system of {1}", hosts = "{1}" },
   { key = "hosts.*.transport", subject = "Computers", name = "How {1} is reached", hosts = "{1}" },
