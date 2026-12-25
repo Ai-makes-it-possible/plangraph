@@ -7,6 +7,8 @@ use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+#[path = "ci_workflow_rules/apt_retries.rs"]
+mod apt_retries;
 #[cfg(target_os = "linux")]
 #[path = "ci_workflow_rules/base_policy.rs"]
 mod base_policy;
