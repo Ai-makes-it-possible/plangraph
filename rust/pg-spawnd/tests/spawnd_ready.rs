@@ -8,7 +8,7 @@ mod test_python;
 
 use common::{create_private_dir, wait_connect, ChildGuard, TempDir};
 use pg_worker_core::executable_test_support::{write_executable_with_mode, write_script};
-use pg_worker_core::readiness_receipt::{parse, Receipt};
+use pg_worker_core::readiness_receipt::{parse, served_by, Receipt};
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -122,6 +122,8 @@ fn spawnd_ready_checks_actual_launch_environment() {
     assert_eq!(reply["status"], "ready");
     // The watchdog and host sync read this receipt as complete.
     assert!(matches!(parse(&good.stdout), Some(Receipt::Ready { .. })));
+    // It also names the process that served it, as the kernel knows that process.
+    assert_eq!(served_by(&good.stdout), Some(daemon.child.child.id()));
     assert_eq!(
         reply["version"],
         concat!("pg-spawnd ", env!("CARGO_PKG_VERSION"))

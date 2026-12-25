@@ -73,6 +73,11 @@ fn main() {
                     } else {
                         reply
                     };
+                    // As the real `ready`: the receipt names the process that served it.
+                    let reply = match reply.trim_end().strip_suffix('}') {
+                        Some(open) => format!(r#"{open},"pid":{}}}"#, std::process::id()),
+                        None => reply,
+                    };
                     let _ = client.write_all(reply.as_bytes());
                 }
                 if !up {
@@ -142,6 +147,7 @@ if [ "$verb" = daemon-reload ]; then
   /usr/bin/cp -r "$transient/." "$loaded/transient/"
   exit 0
 fi
+if [ "$verb" = show-environment ]; then echo "XDG_RUNTIME_DIR=$HOME/runtime"; exit 0; fi
 [ -n "$unit" ] || exit 0
 setting() {
   value=
@@ -312,7 +318,7 @@ case "$verb" in
     if [ -f "$transient/$unit" ]; then echo transient; exit 1
     elif [ -e "$units/$unit.runtime" ]; then echo enabled-runtime
     elif [ -L "$link" ]; then echo enabled
-    elif [ -L "${XDG_RUNTIME_DIR:-/nonexistent}/systemd/user/default.target.wants/$unit" ]; then
+    elif [ -L "${XDG_RUNTIME_DIR:-$HOME/runtime}/systemd/user/default.target.wants/$unit" ]; then
       echo enabled-runtime
     else echo disabled; exit 1; fi ;;
   is-active) if alive "$unit"; then echo active; else echo inactive; exit 3; fi ;;
