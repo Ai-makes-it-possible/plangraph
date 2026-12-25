@@ -1,0 +1,41 @@
+{
+ "project": "plangraph",
+ "prerequisites": [
+  {
+   "kind": "held_at_dispatch",
+   "value": true
+  }
+ ],
+ "cards": {
+  "CATEGORY-TELEMETRY": {
+   "outcome": "An oversight check counts ready and merged items per category and reports a starved category once a day.",
+   "read_set": [
+    "rust/plangraph-cli/src/feeder/selection.rs",
+    "rust/plangraph-cli/src/oversight/checks/waiting.rs",
+    "rust/plangraph-cli/src/oversight/checks/units/keeper_runner.rs",
+    "rust/plangraph-cli/src/oversight/probe_fake.rs"
+   ],
+   "write_set": [
+    "rust/plangraph-cli/src/oversight/checks/categories.rs",
+    "docs-map.d/561d4f9b1a1a8b10e8d2ab7141668b6ea2211576d72e4482cc12d24fc2a6474e.map",
+    "rust/plangraph-cli/src/oversight/checks/categories_tests.rs",
+    "docs-map.d/de272490225513bd90ee0ed356a8e2b347a49c80ed0264b2b1ded2b3cc436457.map",
+    "rust/plangraph-cli/src/oversight/checks/mod.rs",
+    "rust/plangraph-cli/src/oversight/checks.toml",
+    "changelog.d/CATEGORY-TELEMETRY.md"
+   ],
+   "exports": [],
+   "forbid_paths": [
+    "capabilities.toml"
+   ],
+   "smoke_checks": [
+    "git diff --check"
+   ],
+   "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- oversight::",
+   "heldout_check": null,
+   "window_class": "256k",
+   "risk_tags": [],
+   "estimate_tokens": 70000
+  }
+ }
+}

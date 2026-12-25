@@ -7,7 +7,7 @@ use serde_json::Value;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
     time::Duration,
 };
 
@@ -18,6 +18,8 @@ use std::{
 };
 
 const MAX_ADAPTER_BYTES: usize = 16 * 1024 * 1024;
+#[path = "launch_command.rs"]
+mod command;
 #[cfg(unix)]
 #[path = "launch_io.rs"]
 mod io;
@@ -245,18 +247,7 @@ impl LaunchAdapter {
                 "launch adapter request exceeds the 16 MiB JSON limit",
             ));
         }
-        let mut cmd = if let Some(program) = &self.program {
-            if !Path::new(program).is_absolute() {
-                return Err(internal("launch adapter could not start"));
-            }
-            Command::new(program)
-        } else {
-            let mut cmd = Command::new(&self.python);
-            cmd.args(["-m", "plangraph.spawner.cli", "--state"])
-                .arg(state)
-                .arg("launch-spec");
-            cmd
-        };
+        let mut cmd = self.command(state)?;
         #[cfg(unix)]
         let review_target = if request["role"] == "review"
             && *self.cargo_mounts.as_ref().map_err(|error| {

@@ -1,20 +1,30 @@
 //! Fleet registry polling and delivery through the coordinator's existing watchdog bridge.
 
+#[path = "worker_readiness.rs"]
+mod daemon;
+#[path = "worker_delivery.rs"]
+mod delivery;
+
+use daemon::readiness;
+use delivery::deliver;
 use pg_worker_core::{
     host_command, host_link,
     hosts::{HostClass, HostEntry, HostRegistry, Transport},
-    run::{record::valid_run_id, record_io::ensure_private_dir},
+    run::record::valid_run_id,
     worker_host::{Observation, Store},
 };
 use serde_json::{json, Value};
 use std::{
     collections::BTreeSet,
-    env, fs, io,
+    env, io,
     io::Write,
     path::{Path, PathBuf},
     process::Command,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+
+/// No delivery starts later than this into a tick, so the last one ends inside the service's 55 s.
+const DELIVERY_WINDOW: Duration = Duration::from_secs(40);
 
 fn now() -> Result<u64, String> {
     SystemTime::now()
@@ -151,15 +161,17 @@ fn check(host: &HostEntry, registry: &HostRegistry, state: &Path) -> Result<Valu
                 .expect("SSH route")
                 .trim_matches(['[', ']'])
         });
-    let (ssh, tailscale) = std::thread::scope(|scope| {
+    // Probes are ordered by their start, not by when they end.
+    let started = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| "system clock predates epoch")?;
+    let (ssh, tailscale, runs, daemon) = std::thread::scope(|scope| {
         let tailscale = scope.spawn(|| host_link::probe_peer(peer));
         let ssh = host_link::probe_ssh(&route);
-        (ssh, tailscale.join().expect("tailscale probe worker"))
-    });
-    let reachable = ssh.map_err(|_| "SSH probe was unavailable")?;
-    // Inventory can take longer than a transport check on a host with many records.
-    let runs = reachable
-        .then(|| {
+        let reachable = matches!(ssh, Ok(true));
+        let daemon = reachable.then(|| scope.spawn(|| readiness(host)));
+        // Inventory can take longer than a transport check on a host with many records.
+        let inventory = || {
             let mut command = remote(host).ok()?;
             let bytes = host_command::output(
                 command.args(["pg-spawnd", "worker-active-runs", &host.id]),
@@ -167,14 +179,23 @@ fn check(host: &HostEntry, registry: &HostRegistry, state: &Path) -> Result<Valu
             )
             .ok()?;
             parse_inventory(&host.id, &bytes)
-        })
-        .flatten();
+        };
+        let runs = reachable.then(inventory).flatten();
+        let daemon = daemon.and_then(|probe| probe.join().expect("readiness probe worker"));
+        (
+            ssh,
+            tailscale.join().expect("tailscale probe worker"),
+            runs,
+            daemon,
+        )
+    });
+    let reachable = ssh.map_err(|_| "SSH probe was unavailable")?;
     let inventory_available = runs.is_some();
     let tailscale = tailscale.ok();
     let phase = Store::new(state, &host.id)
         .and_then(|store| {
-            store.observe_liveness(Observation {
-                now: now().map_err(io::Error::other)?,
+            let observed = Observation {
+                now: started.as_secs(),
                 ssh: reachable,
                 tailscale,
                 remote_runs: runs,
@@ -183,107 +204,13 @@ fn check(host: &HostEntry, registry: &HostRegistry, state: &Path) -> Result<Valu
                 } else {
                     active_run_ids(state, registry, &host.id)
                 },
-            })
+            };
+            let order = u64::try_from(started.as_nanos()).map_err(io::Error::other)?;
+            store.observe_host(observed, order, daemon)
         })
         .map_err(|error| error.to_string())?;
     Ok(json!({"host":host.id,"ssh":reachable,"tailscale":tailscale,
         "inventory_available":inventory_available,"phase":phase}))
-}
-
-fn deliver(state: &Path, out: &mut dyn Write) -> Result<(), String> {
-    let outbox = state.join("watchdog/outbox");
-    let entries = match fs::read_dir(outbox) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(format!("worker alert outbox unavailable: {error}")),
-    };
-    let mut paths: Vec<_> = entries
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|error| format!("could not read worker alert outbox: {error}"))?
-        .into_iter()
-        .filter(|entry| {
-            entry
-                .file_name()
-                .to_str()
-                .is_some_and(host_link::worker_alert_filename)
-        })
-        .map(|entry| entry.path())
-        .collect();
-    paths.sort();
-    let rejected = state.join("watchdog/rejected");
-    let mut failed = Vec::new();
-    for path in paths {
-        let name = path.file_name().expect("outbox entry has a name");
-        if !path.exists() {
-            continue;
-        }
-        let result = host_command::capture(
-            Command::new("plangraph")
-                .arg("host-link-deliver")
-                .arg(&path),
-            Duration::from_secs(12),
-        );
-        let cause = delivery_cause(&result);
-        let (reason, permanent, action) = match result.ok().and_then(|reply| reply.status.code()) {
-            Some(0) => (
-                "could not acknowledge delivered worker alert locally",
-                false,
-                Some(fs::remove_file(&path)),
-            ),
-            Some(host_link::WORKER_ALERT_REFUSED_EXIT) => (
-                "Keeper refused worker alert",
-                true,
-                Some(
-                    ensure_private_dir(&rejected)
-                        .and_then(|()| fs::rename(&path, rejected.join(name))),
-                ),
-            ),
-            _ => ("Keeper did not acknowledge worker alert", false, None),
-        };
-        let local = match action {
-            Some(Err(error)) if error.kind() == io::ErrorKind::NotFound && !path.exists() => {
-                continue
-            }
-            Some(Ok(())) if !permanent => continue,
-            Some(Err(error)) => Some(error),
-            _ => None,
-        };
-        let quarantined = permanent && local.is_none();
-        let step = if permanent { "quarantine" } else { "remove" };
-        let local = local.map_or_else(String::new, |error| format!("; cannot {step}: {error}"));
-        failed.push(format!(
-            "{} {reason} ({cause}){local}",
-            name.to_string_lossy()
-        ));
-        writeln!(
-            out,
-            "{}",
-            json!({"outbox_file":name.to_string_lossy(), "error":reason,
-            "quarantined":quarantined})
-        )
-        .map_err(|error| error.to_string())?;
-    }
-    if failed.is_empty() {
-        Ok(())
-    } else {
-        Err(format!(
-            "one or more worker alerts failed delivery: {}",
-            failed.join("; ")
-        ))
-    }
-}
-
-/// How the delivery command ended: its exit code. Its output is not passed on.
-fn delivery_cause(result: &io::Result<std::process::Output>) -> String {
-    let reply = match result {
-        Ok(reply) => reply,
-        Err(error) => return format!("host-link-deliver did not run: {error}"),
-    };
-    let exit = reply
-        .status
-        .code()
-        .map_or_else(|| "signal".into(), |code| code.to_string());
-    format!("host-link-deliver exit {exit}")
 }
 
 pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String> {
@@ -292,6 +219,7 @@ pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String
         [flag] if flag == "--deliver" => true,
         _ => return Err("usage: pg-spawnd worker-liveness [--deliver]".into()),
     };
+    let until = Instant::now() + DELIVERY_WINDOW;
     let registry = registry()?;
     let state = state()?;
     let mut failed = false;
@@ -316,7 +244,7 @@ pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String
         Ok(())
     })?;
     if deliver_alerts {
-        deliver(&state, out)?;
+        deliver(&state, out, until)?;
     }
     if failed {
         Err("one or more worker liveness checks failed".into())
