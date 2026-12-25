@@ -351,8 +351,8 @@ impl DeadlineKeeper<'_> {
     }
 }
 
-/// The proposal run's Keeper: no request outlives the pass budget, and every error stays what the
-/// Keeper or curl made it, because the skip rule reads it.
+/// The proposal run's Keeper: no request starts or lasts past the pass budget. Every error stays
+/// what the Keeper or curl made it, and a spent budget reads as a timeout: the skip rule reads them.
 struct BudgetKeeper<'a> {
     env: &'a Env,
     max_time_secs: u32,
@@ -360,18 +360,19 @@ struct BudgetKeeper<'a> {
 }
 
 impl BudgetKeeper<'_> {
-    /// Never zero: curl reads that as no limit at all.
-    fn limit(&self, now: Instant) -> u32 {
-        let left = self.deadline.saturating_duration_since(now).as_secs();
-        left.clamp(1, self.max_time_secs.into()) as u32
+    /// `None` once the budget is spent. Never zero: curl reads that as no limit at all.
+    fn limit(&self, now: Instant) -> Option<u32> {
+        let left = self.deadline.saturating_duration_since(now);
+        (!left.is_zero()).then(|| left.as_secs().clamp(1, self.max_time_secs.into()) as u32)
     }
 }
 
 impl Transport for BudgetKeeper<'_> {
     fn call(&self, verb: &str, body: Option<Value>) -> Result<Value, String> {
+        let max_time_secs = self.limit(Instant::now()).ok_or(KEEPER_TIMEOUT)?;
         SlowKeeper {
             env: self.env,
-            max_time_secs: self.limit(Instant::now()),
+            max_time_secs,
         }
         .call(verb, body)
     }
@@ -820,7 +821,21 @@ mod tests {
             }
             .limit(now)
         };
-        assert_eq!([limit(400), limit(70), limit(0)], [MAX_TIME_SECS, 70, 1]);
+        let limits = [limit(400), limit(70), limit(0)];
+        assert_eq!(limits, [Some(MAX_TIME_SECS), Some(70), None]);
+    }
+
+    /// An environment without a Keeper: a request that started would fail in another way.
+    #[test]
+    fn a_proposal_request_does_not_start_once_the_budget_is_spent() {
+        let env = Env::new();
+        let spent = BudgetKeeper {
+            env: &env,
+            max_time_secs: MAX_TIME_SECS,
+            deadline: Instant::now(),
+        };
+        let reply = spent.call("close_merged_auto", None);
+        assert_eq!(reply, Err(KEEPER_TIMEOUT.into()));
     }
 
     #[test]

@@ -232,6 +232,14 @@ pub(crate) fn dispatch(
         return Ok(CallToolResult::success(vec![ContentBlock::text(text)]));
     }
     match name {
+        "plangraph_agent_health"
+            if request.arguments.as_ref().and_then(|a| a.get("readiness"))
+                == Some(&serde_json::Value::Bool(true)) =>
+        {
+            Ok(CallToolResult::success(vec![ContentBlock::text(
+                crate::ready::report(state).to_string(),
+            )]))
+        }
         "plangraph_agent_health" => Ok(crate::serve::rss::health(state, runs, rss)),
         other if tool_names().contains(other) => {
             Ok(CallToolResult::error(vec![ContentBlock::text(format!(

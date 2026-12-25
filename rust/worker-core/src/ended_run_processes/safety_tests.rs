@@ -244,3 +244,14 @@ fn a_process_that_ends_during_the_read_is_left_out() {
     let denied = Err(io::Error::from_raw_os_error(libc::EACCES));
     assert!(processes::decode_stat(denied, 7).is_err());
 }
+
+/// A process that ends between the read of its stat and of its owner is no row, not a veto.
+#[test]
+fn a_process_that_ends_before_its_owner_is_read_is_no_row() {
+    for errno in [libc::ENOENT, libc::ESRCH] {
+        let read = Err(io::Error::from_raw_os_error(errno));
+        assert_eq!(processes::owned_by(read, 7), None, "{errno}");
+    }
+    let denied = Err(io::Error::from_raw_os_error(libc::EACCES));
+    assert_eq!(processes::owned_by(denied, 7), Some(false));
+}

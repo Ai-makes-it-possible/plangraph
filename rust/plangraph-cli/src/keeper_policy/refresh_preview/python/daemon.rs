@@ -158,6 +158,7 @@ unsafe extern "C" fn ready(settings: Raw, args: Raw) -> Raw {
         super::feeder_backoff::install(py)?;
         super::part_reconcile::install(py, &server, &raw)?;
         super::review_return::install(py)?;
+        super::lift::install(py, &raw.decode_json()?)?;
         super::request_rss::install(py)?;
         super::decision_reads::install(py)?;
         let settings: Value = settings.decode_json()?;
