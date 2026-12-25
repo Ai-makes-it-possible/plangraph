@@ -57,7 +57,13 @@ The jobs `pytest` and `pytest-postgres` also wait for the job `helper`. A select
 one runs in a run that is not cancelled when `select` succeeded and the helper
 succeeded or was skipped. The Keeper and Spawner tests of the Rust crates run on
 PostgreSQL in the job `postgres-fixtures` beside the shards, and ci-gate requires
-that job whenever `pytest-postgres` is selected. The `pg-telemetry` parity test
+that job whenever `pytest-postgres` is selected. In a merge run only
+`postgres-fixtures-build`, `helper`, `rust` and `rust-spike` may use the
+[pool](operations/ci-runners.md#which-jobs-use-the-pool). The `rust-test` shards
+may not: their tests read `/proc` of other processes and start user scopes, which
+a pool runner does not allow. `postgres-fixtures` runs the archive of the build
+job, or compiles itself when that job was skipped. A failed build job skips
+`postgres-fixtures` and keeps `ci-gate` red. The `pg-telemetry` parity test
 runs in the first PostgreSQL shard. After a failed helper both are skipped and
 `ci-gate` is red, because a full run needs the helper and every selected suite.
 
@@ -593,7 +599,7 @@ Audit of what a full run executes (no job was merged or re-wired; that needs a r
 | `rust-test` | Rust workspace tests (shard N of 3) | nextest hash partitions for the full workspace, slices for package-scoped runs, and `native_writer` under Python 3.14 on the first leg | Fast-check integration tests use the pinned pytest environment. `pg-spawnd --test native_writer` runs in the workspace test (Python 3.12) and again (Python 3.14). |
 | `rust-windows` | Rust spawner and worker core tests on Windows | `cargo test -p pg-spawnd`, `-p pg-worker-core` | runs crates also tested by `rust`, on Windows: different platform |
 | `rust-worker` | Rust worker crate (two matrix jobs) | partition 1 runs fmt, Clippy and tests. Partition 2 runs tests on full runs. Affected runs replay the selected worker tests in partition 1. | none |
-| `rust-spike` | Rust replay spike tests | `rust/spikes/temporal-spike` replay test. In merge groups this job, `rust` and the `rust-test` shards use the [canary-qualified Linux pool](operations/ci-runners.md#which-jobs-use-the-pool) for as many jobs as it has free runners, and GitHub-hosted Linux otherwise. | none |
+| `rust-spike` | Rust replay spike tests | `rust/spikes/temporal-spike` replay test. In merge groups this job is one of those that use the [canary-qualified Linux pool](operations/ci-runners.md#which-jobs-use-the-pool) while it has a free runner for them, and GitHub-hosted Linux otherwise. | none |
 | `ci-gate` | ci-gate | aggregates the jobs above | none |
 
 
