@@ -1,0 +1,1 @@
+- A merge run behind another queue entry takes that entry's policy program only as the artifact its upload step reported, gives the lookup and download 60 seconds together, and compiles when the entry ahead changes the GitHub adapter of runner placement.

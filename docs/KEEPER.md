@@ -75,7 +75,7 @@ them in Git. Its JSON result records the resolved names and whether the
 ancestor is reachable. The Keeper service also reads the map for a refused `commit+ci` evidence
 row, see [commit ids after a history rewrite](keeper/merged-close.md#commit-ids-after-a-history-rewrite).
 The other readers listed there do not: keep production history intact until you have checked them.
-The CI job `postgres-fixtures` runs the tests of both commands on PostgreSQL.
+The CI job `postgres-fixtures` runs the tests of both commands on PostgreSQL; in a merge run it may take them from the archive of `postgres-fixtures-build`. Both jobs compile the one list `FIXTURE_TARGETS`, which `keeper_commit_map` checks for their two test binaries.
 
 Committed snapshot readers use an independent PostgreSQL read-only transaction
 at repeatable-read isolation. Oversight checks inspect the PostgreSQL catalog for

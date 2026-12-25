@@ -4,7 +4,10 @@ use super::super::bindings::{
 };
 use super::super::{step_named, steps, workflow, Command, Value};
 use super::{bash, member, sha256};
-use pg_worker_core::ci_base_policy::{ARCHIVE, MAIN_ARTIFACT, PUBLISHER, RUN_ARTIFACT};
+use pg_worker_core::ci_base_policy::{
+    ARCHIVE, BUILD_STEP, HANDED_OVER, HAND_OVER_STEP, MAIN_ARTIFACT, PUBLISHER, RUN_ARTIFACT,
+    SELECT_JOB,
+};
 use pg_worker_core::executable_test_support::write_ready_script;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -261,4 +264,51 @@ fn the_workflow_wires_the_publisher_and_the_hand_over() {
     let gate = steps(gate);
     let verdict = gate.iter().position(|step| step["name"] == "Gate").unwrap();
     assert!(gate.iter().position(candidate).unwrap() > verdict);
+}
+
+/// The fetcher names the real job and steps, and nothing of a run starts beside its hand-over.
+#[test]
+fn the_workflow_uploads_the_hand_over_before_any_job_of_the_change_starts() {
+    let workflow = workflow();
+    let jobs = workflow["jobs"].as_object().unwrap();
+    assert_eq!(jobs["select"]["name"], SELECT_JOB);
+    assert!(step_named(&jobs["select"], BUILD_STEP).is_some());
+    let names: Vec<_> = steps(&jobs["select"])
+        .iter()
+        .map(|step| step["name"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    let at = names
+        .iter()
+        .position(|name| name == HAND_OVER_STEP)
+        .unwrap();
+    assert_eq!(names[at - 1], BUILD_STEP);
+    // The next step only reports, in its name, what the upload step itself put out.
+    let select = steps(&jobs["select"]);
+    assert_eq!(select[at]["id"], "hand-over");
+    assert_eq!(
+        select[at + 1]["name"],
+        format!("{HANDED_OVER}${{{{ steps.hand-over.outputs.artifact-id }}}} sha256 ${{{{ steps.hand-over.outputs.artifact-digest }}}}")
+    );
+    assert_eq!(
+        select[at + 1]["if"],
+        "steps.hand-over.outputs.artifact-id != ''"
+    );
+    assert_eq!(select[at + 1]["run"], "true");
+    for (name, job) in jobs {
+        let needs = &job["needs"];
+        let waits = needs == "select"
+            || needs
+                .as_array()
+                .is_some_and(|needs| needs.iter().any(|need| need == "select"));
+        assert!(
+            name == "select" || waits,
+            "{name} may run beside the hand-over"
+        );
+    }
+    assert!(Command::new("unzip")
+        .arg("-v")
+        .output()
+        .unwrap()
+        .status
+        .success());
 }
