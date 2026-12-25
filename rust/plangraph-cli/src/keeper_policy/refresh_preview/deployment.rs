@@ -28,9 +28,15 @@ pub(super) struct Classification {
     pub disposition: &'static str,
     pub duties: BTreeSet<Duty>,
     pub reason: Option<&'static str>,
+    /// What a later pass needs to classify an unresolved duty again.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retry: Option<serde_json::Value>,
 }
 
-#[derive(Deserialize)]
+/// The host and unit of a duty whose scope could not be read.
+const UNRESOLVED: &str = "unresolved";
+
+#[derive(Deserialize, Serialize)]
 pub(super) struct HostScope {
     pub named: Vec<String>,
     pub parts: BTreeMap<String, Vec<String>>,
@@ -68,7 +74,27 @@ impl Classification {
             disposition: "unknown",
             duties: BTreeSet::new(),
             reason: Some(reason),
+            retry: None,
         }
+    }
+
+    /// Scope that could not be read is a duty still owed, never the absence of one.
+    fn unresolved(reason: &'static str) -> Self {
+        let owed = Duty {
+            host: UNRESOLVED.to_owned(),
+            unit: UNRESOLVED.to_owned(),
+        };
+        Self {
+            disposition: "pending",
+            duties: BTreeSet::from([owed]),
+            reason: Some(reason),
+            retry: None,
+        }
+    }
+
+    /// Whether the classification stands for a scope nothing has read yet.
+    pub(super) fn is_unresolved(&self) -> bool {
+        self.duties.iter().any(|duty| duty.host == UNRESOLVED)
     }
 
     /// Classify attributable paths without reading any observed installation state.
@@ -82,23 +108,11 @@ impl Classification {
         scope: &HostScope,
     ) -> Self {
         let Ok(index) = Index::at(pinned.0, pinned.1) else {
-            return Self::unknown("manifest_unavailable");
+            return Self::unresolved("manifest_unavailable");
         };
         if index.manifest.is_none() {
             return Self::unknown("manifest_unavailable");
         }
-        let Some(hosts) = registry.and_then(|path| HostRegistry::load(path).ok()) else {
-            return Self::unknown("registry_unavailable");
-        };
-        let Some(roles) = hosts
-            .hosts
-            .iter()
-            .filter(|host| host.repos.contains_key(project))
-            .map(|host| Some((&host.id, registry_host_roles(host).ok()?)))
-            .collect::<Option<Vec<_>>>()
-        else {
-            return Self::unknown("registry_roles_unavailable");
-        };
         if non_runtime {
             return if live {
                 Self::unknown("live_duty_unresolved")
@@ -107,9 +121,22 @@ impl Classification {
                     disposition: "nothing_to_deploy",
                     duties: BTreeSet::new(),
                     reason: None,
+                    retry: None,
                 }
             };
         }
+        let Some(hosts) = registry.and_then(|path| HostRegistry::load(path).ok()) else {
+            return Self::unresolved("registry_unavailable");
+        };
+        let Some(roles) = hosts
+            .hosts
+            .iter()
+            .filter(|host| host.repos.contains_key(project))
+            .map(|host| Some((&host.id, registry_host_roles(host).ok()?)))
+            .collect::<Option<Vec<_>>>()
+        else {
+            return Self::unresolved("registry_roles_unavailable");
+        };
         let mut duties = BTreeSet::new();
         let mut unresolved = false;
         let mut declared = BTreeSet::new();
@@ -160,6 +187,7 @@ impl Classification {
                     (false, true) => Some("live_evidence_required"),
                     (false, false) => None,
                 },
+                retry: None,
             };
         }
         Self::unknown(match (unresolved, live) {

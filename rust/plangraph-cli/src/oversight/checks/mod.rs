@@ -38,6 +38,9 @@ mod keeper;
 #[cfg(test)]
 mod keeper_tests;
 mod memory;
+mod merged_open;
+#[cfg(test)]
+mod merged_open_tests;
 mod operational;
 mod quota;
 #[cfg(test)]
@@ -110,6 +113,7 @@ pub(super) const CHECK_IDS: &[&str] = &[
     disk_refusals::ID,
     install_current::ID,
     disk_used::ID,
+    merged_open::ID,
 ];
 #[cfg(test)]
 pub(super) const META_IDS: &[&str] = &["oversight.blind"];
@@ -166,6 +170,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         item_review::ID => item_review::evaluate(ctx),
         waiting::ID => waiting::evaluate(ctx),
         always_failing::ID => always_failing::evaluate(ctx),
+        merged_open::ID => merged_open::evaluate(ctx),
         feeder_shadow::ID => feeder_shadow::evaluate(ctx),
         feeder_notice::ID => feeder_notice::evaluate(ctx),
         "feeder.error" | "feeder.refusal" | "feeder.stuck" | "feeder.silent" | "hold.unowned" => {

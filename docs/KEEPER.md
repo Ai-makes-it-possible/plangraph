@@ -405,7 +405,7 @@ For a timer-driven service, report `type: oneshot`, `result: success` and `exec_
 
 A first-parent PR merge into the configured default branch can close open, claimed, and in-review items named by a `Plan-Item` trailer. `close_merged_auto` accepts a system or router principal and records the PR number, PR head, and landing merge SHA as commit evidence. The close clears claim, delegate, and lease and sets the item to done. A `Plan-Item-Part` trailer adds a note with the PR and landing SHA while leaving the item's state unchanged. Auth and secrets cards are listed for routing. An item with an open lane is also listed.
 
-`keeper.json` sets `require_seats` (default off). `PG_MERGE_CLOSE_REQUIRE_SEATS` or the request field `require_seats` overrides it for that call. Tier `none` takes no seats. With the requirement off, missing seat witnesses are stored in the `seats_missing` flag. A cited seat record counts for an item that is its `item_key` or a member of its validated `item_keys` roster (every key valid, at most 50), so one seat of a two-key landed part counts for both keys; the exact completion head and diff binding still apply. The job prints those flags with the closed or would-close row. The `listed` field contains refused keys and reasons, and `plangraph merge-close --count` prints the merged-not-done total from a preview.
+`keeper.json` sets `require_seats` (default off). `PG_MERGE_CLOSE_REQUIRE_SEATS` or the request field `require_seats` overrides it for that call. The `merge-close --keeper-scope` pass requires seats unless the request field is false, whatever `keeper.json` sets. Tier `none` takes no seats. With the requirement off, missing seat witnesses are stored in the `seats_missing` flag. A cited seat record counts for an item that is its `item_key` or a member of its validated `item_keys` roster (every key valid, at most 50), so one seat of a two-key landed part counts for both keys; the exact completion head and diff binding still apply. The job prints those flags with the closed or would-close row. The `listed` field contains refused keys and reasons, and `plangraph merge-close --count` prints the merged-not-done total from a preview.
 
 `plangraph reconcile-merged --dry-run --state PATH` previews merged work once
 per hour through the user timer. The job refreshes the merge index and requires
@@ -414,8 +414,8 @@ replaces the watcher state file. Routing reads one `reconcile-merged` JSON
 batch line per pass from `journalctl --user -u pg-reconcile-merged.service`
 or reads the latest batch from `watch.json` in the unit's state directory.
 Each batch contains the merged-open count, refusal counts, and proposed
-actions. Deployment and seat blockers appear under `deploy_pending` and `seats_missing`.
-The `deployment_pending` array keeps each blocked item's reason, including unavailable host-sync receipts, across passes.
+actions. Seat blockers count under `seats_missing`. A missing deployment is a duty, not a refusal: the `deployment_pending`
+array keeps each reason, unavailable host-sync receipts included, and `deployment_pending_count` counts the items.
 The Keeper raises `merged_open_reconcile` on the second consecutive nonzero
 pass and clears it after a zero pass. Routing applies any proposed action
 under its own GO decision.

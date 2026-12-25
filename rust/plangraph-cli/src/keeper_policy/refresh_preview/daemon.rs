@@ -1,5 +1,6 @@
 //! Run scoped automatic closes inside Keeper's existing authenticated writer.
-use super::{installation, repos, scope, Ledger, Object, Options, Python, Result, Session};
+use super::{installation, python::scheduled_close, repos, scope};
+use super::{Ledger, Object, Options, Python, Result, Session};
 #[path = "daemon_pages.rs"]
 mod daemon_pages;
 use daemon_pages::{publish_snapshot, Pages};
@@ -8,6 +9,8 @@ use admission::{failed, lock_pass, refreshing, Request};
 pub(super) mod named;
 #[cfg(test)]
 mod named_tests;
+#[cfg(test)]
+mod scheduled_tests;
 #[cfg(test)]
 pub(super) mod test_support;
 #[cfg(test)]
@@ -139,6 +142,11 @@ fn run_pass(
     mut request: Request,
     apply_started: &mut bool,
 ) -> Result<Value> {
+    // The owner's marker stops an unnamed apply; a dry run still lists what it would close.
+    let held = scheduled_close::held(py)?;
+    if held && request.apply {
+        return Err(scheduled_close::HELD.into());
+    }
     let mut options = options(settings, request.full);
     let _run = if request.apply {
         Some(lock_pass(&settings.cursor_state)?)
@@ -186,6 +194,12 @@ fn run_pass(
     }
     if let Some(scope) = &mut scope {
         scope.retain_ready(&session)?;
+    }
+    // A failed retry leaves the duty owed and never stops the closes.
+    if request.apply {
+        if let Err(error) = py.retry_unresolved_duties(&session.server) {
+            eprintln!("keeper: deployment duty retry failed: {error}");
+        }
     }
     let report = pages(&session, scope.as_ref(), &request, apply_started);
     // Individual transactions can commit before a later page or cursor settlement fails.
@@ -237,6 +251,7 @@ fn run_pass(
         response["seeded_from"] = json!(seeded_from);
     }
     if !request.apply {
+        response["held"] = json!(held);
         super::report::attach_dispositions(&session, &mut response)?;
     }
     Ok(response)
@@ -251,7 +266,8 @@ fn pages(
 ) -> Result<Pages> {
     let py = session.py;
     let apply = request.apply;
-    let seats = py.json(&request.require_seats)?;
+    // A pass with no operator asks for seats unless the request waives them.
+    let seats = py.json(&request.require_seats.unwrap_or(true))?;
     let yes = py.module("builtins")?.attr("True")?;
     let bundle = session.refresh.attr("_bundle")?;
     let principal = if apply {

@@ -1,5 +1,6 @@
 //! Accumulate the verified dispositions from successive Keeper close pages.
 use super::{scope, Object, Result, Session};
+use crate::keeper_policy::refresh_preview::python::scheduled_close;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -69,6 +70,9 @@ pub(super) fn apply_committed<'py>(
         };
         view.attr("__dict__")?.method("update", &[bundle])?;
         py.merge_reader_hooks(&stack, &session.server, &view, Some(principal))?;
+        if !matches!(scope, Some(scope::Page::Named(_))) {
+            scheduled_close::bind(py, &view, bundle, after)?;
+        }
         if let Some(scope) = scope {
             match scope {
                 scope::Page::Cursor(scope) => {
@@ -149,6 +153,9 @@ impl<'py> Session<'py> {
         let view = manager.method("__enter__", &[])?;
         let result = (|| {
             view.attr("__dict__")?.method("update", &[bundle])?;
+            if !matches!(scope, Some(scope::Page::Named(_))) {
+                scheduled_close::bind(self.py, &view, bundle, after)?;
+            }
             if let Some(scope) = scope {
                 match scope {
                     scope::Page::Cursor(scope) => scope.bind_page(self, &view, project, after)?,
