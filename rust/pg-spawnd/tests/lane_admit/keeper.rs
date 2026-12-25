@@ -59,6 +59,31 @@ fn keeper_collision_requires_a_reason_and_returns_the_applied_override() {
 }
 
 #[test]
+fn a_claimed_key_is_refused_naming_its_holder_unless_the_launch_presents_that_claim() {
+    let answer = r#"{"work_exists":{"lanes":[]},"state":"claimed","epoch":3,
+        "claimed_by":"fixture-other","lease_until":"2030-01-01T00:00:00Z"}"#;
+    for card in [json!({}), json!({"claim_epochs":{"demo:FREE":2}})] {
+        let error = keeper_admit(answer, card).unwrap_err();
+        assert!(
+            error.starts_with("lane_collision: demo:FREE is held by live lane claim of fixture-other (epoch 3, lease until 2030-01-01T00:00:00Z)"),
+            "{error}"
+        );
+    }
+    let adopted = keeper_admit(answer, json!({"claim_epochs":{"demo:FREE":3}})).unwrap();
+    assert_eq!(adopted["claim_epochs"]["demo:FREE"], 3);
+    assert_eq!(adopted["lane_override"], Value::Null);
+    let overridden = keeper_admit(
+        answer,
+        json!({"lane_override_reason":"deliberate second lane"}),
+    )
+    .unwrap();
+    assert_eq!(overridden["lane_override"], "deliberate second lane");
+    assert!(keeper_admit(answer, json!({"claim_epochs":[3]}))
+        .unwrap_err()
+        .contains("claim_epochs must be"));
+}
+
+#[test]
 fn keeper_unknown_answer_refuses_unless_override() {
     for answer in [
         r#"{"work_exists":{"lanes":null}}"#,

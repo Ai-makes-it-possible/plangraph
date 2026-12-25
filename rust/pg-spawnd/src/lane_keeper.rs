@@ -1,13 +1,20 @@
-//! Keeper's open-lane read of an item: the branches the Keeper host sees for a key, which
-//! another host may have pushed before this checkout fetched them.
+//! The Keeper side of the lane guard: the open lanes of an item (the branches the Keeper host
+//! sees for a key, which another host may have pushed before this checkout fetched them), the
+//! claim that holds it, and the claim requests of `lane_claim`.
 
-use crate::lane_guard::{refuse_held, Lane, Refusal};
-use serde_json::Value;
+use crate::{
+    lane_claim::{holder, Call, Verb},
+    lane_guard::{refuse_held, Lane, Refusal},
+};
+use serde_json::{json, Value};
 use std::{
+    collections::BTreeMap,
+    ffi::{OsStr, OsString},
     fs,
     io::Write,
     path::Path,
     process::{Command, Stdio},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -36,11 +43,24 @@ fn lanes_of(key: &str, show: &Value) -> Result<Vec<Lane>, String> {
         .collect()
 }
 
-/// Confirm every key against Keeper and return whether an override was needed.
+/// The claim on `show`'s item as a lane, unless the launcher presents that very claim.
+fn claim_lane(key: &str, show: &Value, presented: &BTreeMap<String, u64>) -> Option<Lane> {
+    let epoch = show["epoch"].as_u64();
+    let own = epoch.is_some() && presented.get(key).copied() == epoch;
+    (show["state"] == "claimed" && !own).then(|| Lane {
+        name: holder(show),
+        keys: vec![key.to_owned()],
+        source: "keeper",
+    })
+}
+
+/// Confirm every key against Keeper and return whether an override was needed. `presented` are
+/// the claim epochs the launcher holds.
 pub fn admit(
     keys: &[String],
     repo: Option<&Path>,
     override_reason: Option<&str>,
+    presented: &BTreeMap<String, u64>,
 ) -> Result<bool, Refusal> {
     if keys.is_empty() {
         return Ok(false);
@@ -51,7 +71,7 @@ pub fn admit(
     };
     let own = repo.and_then(current_branch);
     let override_requested = override_reason.is_some_and(|reason| !reason.trim().is_empty());
-    match lanes(&fetch, keys, own.as_deref(), override_requested) {
+    match lanes(&fetch, keys, own.as_deref(), override_requested, presented) {
         Err(refusal) if override_requested && refusal.code == "lane_collision" => {
             eprintln!("lane guard: overridden {}", refusal.message);
             Ok(true)
@@ -61,7 +81,7 @@ pub fn admit(
 }
 
 /// Only the branch checked out in the launch repository is the writer's own lane.
-fn current_branch(repo: &Path) -> Option<String> {
+pub(crate) fn current_branch(repo: &Path) -> Option<String> {
     let output = Command::new("git")
         .arg("-C")
         .arg(repo)
@@ -74,50 +94,76 @@ fn current_branch(repo: &Path) -> Option<String> {
         .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
-/// Refuse a remotely held key or an unknown Keeper answer before admitting the request.
+/// Refuse every remotely held key in one answer, or an unknown Keeper answer, before admitting
+/// the request. A known collision answers for itself; an override needs every key to answer.
 fn lanes(
     fetch: &Fetch,
     keys: &[String],
     own: Option<&str>,
     verify_all: bool,
+    presented: &BTreeMap<String, u64>,
 ) -> Result<(), Refusal> {
-    let mut collision = None;
+    let mut held = Vec::new();
     for key in keys {
-        let remote = fetch(key)
-            .and_then(|response| lanes_of(key, &response))
-            .map_err(|error| Refusal {
-                code: "keeper_lanes_unknown",
-                message: format!("keeper_lanes_unknown: {key}: {error}"),
-            })?;
-        let other: Vec<_> = remote
-            .into_iter()
-            .filter(|lane| {
-                let name = lane.name.strip_prefix("refs/heads/").unwrap_or(&lane.name);
-                own != Some(name)
-            })
-            .collect();
-        if let Err(refusal) = refuse_held(std::slice::from_ref(key), &other) {
-            if !verify_all || refusal.code != "lane_collision" {
-                return Err(refusal);
+        let answer = fetch(key).and_then(|show| {
+            let claim = claim_lane(key, &show, presented);
+            lanes_of(key, &show).map(|remote| (remote, claim))
+        });
+        let (remote, claim) = match answer {
+            Ok(answer) => answer,
+            Err(error) => {
+                if !verify_all {
+                    refuse_held(keys, &held)?;
+                }
+                return Err(Refusal {
+                    code: "keeper_lanes_unknown",
+                    message: format!("keeper_lanes_unknown: {key}: {error}"),
+                });
             }
-            collision.get_or_insert(refusal);
-        }
+        };
+        held.extend(remote.into_iter().filter(|lane| {
+            let name = lane.name.strip_prefix("refs/heads/").unwrap_or(&lane.name);
+            own != Some(name)
+        }));
+        // The claim comes after the branches: a key is named once, by the first that holds it.
+        held.extend(claim);
     }
-    collision.map_or(Ok(()), Err)
+    refuse_held(keys, &held)
 }
 
-/// An unset PG_URL selects local-only admission. Incomplete configuration is an unknown answer.
+/// The configured Keeper login of this process.
+struct Login {
+    url: OsString,
+    token_file: Option<OsString>,
+}
+
+impl Login {
+    /// An unset PG_URL selects local-only admission.
+    fn from_env() -> Option<Self> {
+        Some(Self {
+            url: std::env::var_os("PG_URL")?,
+            token_file: std::env::var_os("PG_TOKEN_FILE"),
+        })
+    }
+
+    /// The URL and token file; incomplete configuration is an unknown answer.
+    fn parts(&self) -> Result<(&str, &OsStr), String> {
+        let url = self.url.to_str().filter(|url| !url.is_empty());
+        let token_file = self.token_file.as_deref();
+        Ok((
+            url.ok_or("invalid PG_URL")?,
+            token_file.ok_or("PG_TOKEN_FILE is required")?,
+        ))
+    }
+}
+
+/// Reads of `show` within one admission.
 fn from_env() -> Option<Fetch> {
-    let url = std::env::var_os("PG_URL")?;
-    let token_file = std::env::var_os("PG_TOKEN_FILE");
+    let login = Login::from_env()?;
     // Leave time for local admission and process overhead within the caller's 60-second limit.
     let deadline = Instant::now() + Duration::from_secs(45);
     Some(Box::new(move |key| {
-        let url = url
-            .to_str()
-            .filter(|url| !url.is_empty())
-            .ok_or("invalid PG_URL")?;
-        let token_file = token_file.as_deref().ok_or("PG_TOKEN_FILE is required")?;
+        let (url, token_file) = login.parts()?;
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining < Duration::from_millis(1) {
             return Err("keeper lane admission deadline reached".into());
@@ -126,10 +172,70 @@ fn from_env() -> Option<Fetch> {
     }))
 }
 
-/// Read the existing show endpoint with the authorization header carried on stdin.
-fn show(
+/// The claim requests of this process's login; `None` is local-only (PG_URL unset).
+pub fn login() -> Option<Call> {
+    let login = Login::from_env()?;
+    Some(Arc::new(move |verb| {
+        let (url, token_file) = login.parts()?;
+        let timeout = Duration::from_secs(15);
+        match verb {
+            Verb::Show(key) => show(url, token_file, key, timeout),
+            Verb::Claim(key) => post(url, token_file, "claim", &json!({"key":key}), timeout),
+            Verb::Release(key, epoch) => post(
+                url,
+                token_file,
+                "release",
+                &json!({"key":key,"epoch":epoch}),
+                timeout,
+            ),
+        }
+    }))
+}
+
+/// Read the existing show endpoint.
+fn show(url: &str, token_file: &OsStr, key: &str, timeout: Duration) -> Result<Value, String> {
+    let key_field = format!("key={key}");
+    let target = format!("{}/v1/show", url.trim_end_matches('/'));
+    let args = [
+        "--fail",
+        "--get",
+        "--data-urlencode",
+        &key_field,
+        "--data-urlencode",
+        "fmt=json",
+        "--",
+        &target,
+    ];
+    request(token_file, &args, key, timeout)
+}
+
+/// Send one claim write. A refusal is a JSON answer too (`error`, `msg`), so the HTTP status
+/// does not fail the request.
+fn post(
     url: &str,
-    token_file: &std::ffi::OsStr,
+    token_file: &OsStr,
+    verb: &str,
+    body: &Value,
+    timeout: Duration,
+) -> Result<Value, String> {
+    let body_text = body.to_string();
+    let target = format!("{}/v1/{verb}?fmt=json", url.trim_end_matches('/'));
+    let args = [
+        "--header",
+        "Content-Type: application/json",
+        "--data-raw",
+        &body_text,
+        "--",
+        &target,
+    ];
+    let key = body["key"].as_str().unwrap_or_default();
+    request(token_file, &args, key, timeout)
+}
+
+/// Run one curl request with the authorization header carried on stdin.
+fn request(
+    token_file: &OsStr,
+    args: &[&str],
     key: &str,
     timeout: Duration,
 ) -> Result<Value, String> {
@@ -146,7 +252,6 @@ fn show(
         .args([
             "-q",
             "--silent",
-            "--fail",
             "--max-time",
             &format!("{:.3}", timeout.as_secs_f64()),
             "--proto",
@@ -154,13 +259,8 @@ fn show(
             "--globoff",
             "--config",
             "-",
-            "--get",
-            "--data-urlencode",
         ])
-        .arg(format!("key={key}"))
-        .args(["--data-urlencode", "fmt=json"])
-        .arg("--")
-        .arg(format!("{}/v1/show", url.trim_end_matches('/')))
+        .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -196,8 +296,22 @@ mod tests {
             }
         });
         let keys = ["fixture:FIRST".into(), "fixture:SECOND".into()];
-        let error = lanes(&fetch, &keys, None, true).unwrap_err();
+        let error = lanes(&fetch, &keys, None, true, &BTreeMap::new()).unwrap_err();
         assert_eq!(error.code, "keeper_lanes_unknown");
         assert!(error.message.contains("fixture:SECOND"));
+    }
+
+    #[test]
+    fn keeper_collision_names_every_held_key() {
+        let fetch: Fetch =
+            Box::new(|key| Ok(json!({"work_exists":{"lanes":[format!("lane/{key}")]}})));
+        let keys = ["fixture:FIRST".into(), "fixture:SECOND".into()];
+        for verify_all in [false, true] {
+            let error = lanes(&fetch, &keys, None, verify_all, &BTreeMap::new()).unwrap_err();
+            assert_eq!(error.code, "lane_collision");
+            assert_eq!(error.message.matches("lane_collision").count(), 1);
+            assert!(error.message.contains("live lane lane/fixture:FIRST"));
+            assert!(error.message.contains("live lane lane/fixture:SECOND"));
+        }
     }
 }

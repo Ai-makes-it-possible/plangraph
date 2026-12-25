@@ -1,7 +1,10 @@
 //! Fleet session registration and roster evidence for lifecycle recovery.
 
 use super::{arguments::Arguments, policy::Admission, process};
-use crate::external_run::Registered;
+use crate::{
+    external_run::Registered,
+    lane_claim::{Call, Claims, Held},
+};
 use pg_worker_core::turn_budget::safe_name;
 use serde_json::{json, Value};
 use std::{
@@ -28,7 +31,7 @@ pub(super) fn fresh_prompt(prompt: &Path, cwd: &Path) -> io::Result<(String, Val
 pub(super) fn fresh_prompt_with(
     prompt: &Path,
     cwd: &Path,
-    check: impl FnOnce(&Path, &[String], Option<&str>) -> io::Result<()>,
+    check: impl FnOnce(&Path, &[String], Option<&str>) -> io::Result<Option<String>>,
 ) -> io::Result<(String, Value)> {
     let text = super::paths::read_text(prompt)?;
     let cwd = cwd.canonicalize()?;
@@ -39,25 +42,32 @@ pub(super) fn fresh_prompt_with(
     };
     let base = pin_base(&cwd, &batch.base)?;
     let keys = crate::lane_guard::canonical_keys(&batch.item_keys);
-    check(&cwd, &keys, batch.lane_override.as_deref())?;
+    let applied = check(&cwd, &keys, batch.lane_override.as_deref())?;
+    // `lane_override` is the reason a refusal was passed with; the requested one stays beside it
+    // for the recheck and never reaches the run record.
     let admitted = json!({
-        "item_keys":keys, "lane_override":batch.lane_override, "admitted_base":base,
+        "item_keys":keys, "lane_override":applied, "lane_override_reason":batch.lane_override,
+        "admitted_base":base,
         "brief_path":prompt.canonicalize()?, "cwd":cwd,
     });
     Ok((super::compose_batch(&brief), admitted))
 }
 
 /// Use the same host roster and Keeper checks as the native writer adapter.
-fn check_writer_lanes(cwd: &Path, keys: &[String], reason: Option<&str>) -> io::Result<()> {
+fn check_writer_lanes(
+    cwd: &Path,
+    keys: &[String],
+    reason: Option<&str>,
+) -> io::Result<Option<String>> {
     let state = spawner_state()?;
     crate::lane_launch::check_writer_lanes(
         &state,
         Some(cwd),
+        None,
         keys,
         reason,
-        crate::lane_keeper::admit,
+        |keys, repo, reason| crate::lane_keeper::admit(keys, repo, reason, &Default::default()),
     )
-    .map(|_| ())
     .map_err(|error| io::Error::other(error.message))
 }
 
@@ -117,16 +127,40 @@ pub(super) fn restart_admitted(state: &Path, spec: &Value) -> io::Result<Value> 
     Ok(Value::Object(admitted))
 }
 
-/// Recheck the fresh typed claim immediately before launch registration.
-pub(super) fn recheck(cwd: &Path, admitted: &Value) -> io::Result<()> {
-    recheck_with(cwd, admitted, check_writer_lanes)
+/// Claim the keys of the checked launch before it starts; dropping the claims releases them.
+pub(super) fn claim(keeper: Option<Call>, admitted: &mut Value) -> io::Result<Claims> {
+    let Some(keeper) = keeper else {
+        return Ok(Claims::default());
+    };
+    let keys: Vec<_> = admitted["item_keys"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    let reason = admitted["lane_override_reason"].as_str().map(str::to_owned);
+    let (claims, overridden) =
+        crate::lane_claim::take(keeper, &keys, &Held::default(), reason.is_some())
+            .map_err(|refusal| io::Error::other(refusal.message))?;
+    if overridden {
+        admitted["lane_override"] = json!(reason);
+    }
+    Ok(claims)
 }
 
-/// Recheck the keys recorded in the prepared fleet launch with the supplied lane source.
+/// Immediately before launch registration: check the lanes again, then claim.
+pub(super) fn recheck(cwd: &Path, admitted: &mut Value) -> io::Result<Claims> {
+    recheck_with(cwd, admitted, check_writer_lanes)?;
+    claim(crate::lane_keeper::login(), admitted)
+}
+
+/// Recheck the keys recorded in the prepared fleet launch with the supplied lane source. The
+/// answer of this last check is the override the record keeps.
 pub(super) fn recheck_with(
     cwd: &Path,
-    admitted: &Value,
-    check: impl FnOnce(&Path, &[String], Option<&str>) -> io::Result<()>,
+    admitted: &mut Value,
+    check: impl FnOnce(&Path, &[String], Option<&str>) -> io::Result<Option<String>>,
 ) -> io::Result<()> {
     let Some(keys) = admitted["item_keys"].as_array() else {
         return Ok(());
@@ -136,7 +170,9 @@ pub(super) fn recheck_with(
         .filter_map(Value::as_str)
         .map(str::to_owned)
         .collect();
-    check(cwd, &keys, admitted["lane_override"].as_str())
+    let applied = check(cwd, &keys, admitted["lane_override_reason"].as_str())?;
+    admitted["lane_override"] = json!(applied);
+    Ok(())
 }
 
 /// Register the fleet child and retain the verified admission data from its launch.

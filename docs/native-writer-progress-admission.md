@@ -132,9 +132,36 @@ or malformed answer refuses with `keeper_lanes_unknown`. An explicit
 `lane_override_reason` on a native card or `lane_override` on typed fleet input
 can override a reported collision after Keeper has answered for every key. Both
 require a nonblank single-line reason. Native
-admission writes an applied reason to the run record as `lane_override`. Fleet
-admission keeps the supplied reason with the admitted launch metadata.
-With `PG_URL` unset, admission reports local-only mode and checks local run records.
+admission writes an applied reason to the run record as `lane_override`, and so does
+fleet admission; a reason that lifted nothing is not recorded. A claimed item is a
+collision too, named by its claim holder, unless the card presents that epoch in
+`claim_epochs`. With `PG_URL` unset, admission reports local-only mode: it checks
+local run records and remote branches and claims nothing.
+
+An unmerged remote branch also holds a key, with no override: the words of the key's
+id stand in the branch name as one run (split on `/ - _ . :`, case ignored, remote
+name left out). The refs are those of the last fetch, unmerged into `origin/main`.
+The branch checked out in the launch repository and the card's `push_ref` branch are
+the launch's own. Merge or delete the branch to free the key. Refs that cannot be
+listed give no branch lanes.
+
+### Claim before start
+
+The order of a start is: local checks, Keeper claim, start. The native writer
+supervisor (manual resume included) and the fleet launch claim every key; the
+Keeper's compare-and-set lets one of two starts win, on one host or two. The refusal
+names the claiming login, epoch and lease (the Keeper records no lane or host). A key
+the Keeper cannot claim (not open, unfinished dependencies, unknown) starts
+unclaimed; any other refusal or an unreadable answer refuses, override or not.
+
+- A launcher that claimed an item itself passes `claim_epochs` (key to epoch) on the
+  card, or releases the claim first. Its claim is used and never released here.
+- A failed launch or a run that ends releases the claims the guard took. A stopped
+  native writer keeps them for its resume (`lane-claim.json` beside the run record).
+  A crashed launch, and a fleet writer that started, leave them to the lease.
+- `plangraph claim-heartbeat` renews claims that have a live run
+  ([claim heartbeat](keeper-operations.md#claim-heartbeat)).
+- The spawner's Keeper login needs the role that may claim.
 Local admission and round-progress fixtures use an explicit local-only policy.
 The lane-admission CLI and MCP fixtures use isolated checkouts with a pinned
 `origin/main`, as does the return-plan test that checks admission before and

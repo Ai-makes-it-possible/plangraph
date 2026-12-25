@@ -375,15 +375,19 @@ fn local(
     };
     let _lease = cargo_env::lease(pin.as_ref())?;
     let recheck = if args.respawn {
-        Ok(())
+        Ok(Default::default())
     } else {
-        external_run::recheck(Path::new(&args.cwd), &admitted)
+        external_run::recheck(Path::new(&args.cwd), &mut admitted)
     };
-    if let Err(error) = recheck {
-        log("refused", None);
-        eprintln!("fleet-launch: {error}");
-        return Ok(2);
-    }
+    // Every return before the session is known drops the claims, which releases them.
+    let claims = match recheck {
+        Ok(claims) => claims,
+        Err(error) => {
+            log("refused", None);
+            eprintln!("fleet-launch: {error}");
+            return Ok(2);
+        }
+    };
     if storage::ledger(admission, true, "starting", Some(&name)).is_err() {
         eprintln!("fleet-launch: fallback ledger unavailable; not starting");
         return Ok(2);
@@ -451,6 +455,7 @@ fn local(
             return Ok(2);
         }
     };
+    claims.keep();
     if !log("started", Some(&name))
         && storage::ledger(admission, true, "started", Some(&name)).is_err()
     {

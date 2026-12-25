@@ -473,6 +473,13 @@ A hard stop (`hygiene_watchdog` in `pg-worker-core`) ends a hygiene pass that it
 started with deletion enabled and that runs past its time. The stored report then stays that of
 the last complete pass, unless the stop came while this pass was already writing its own.
 
+## Writer lane guard
+
+A writer launch passes, in order: live run records and unmerged remote branches of the
+launch repository (`pg-spawnd lane-admit`), the Keeper's open lanes and claim, then the
+start under the Keeper claim. Rules, overrides and deploy needs:
+[claim before start](native-writer-progress-admission.md#claim-before-start).
+
 ## Home folders
 
 The worker library's `user_database` module reads home folders from the host's user

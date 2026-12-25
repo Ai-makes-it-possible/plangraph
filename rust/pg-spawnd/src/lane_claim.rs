@@ -1,0 +1,256 @@
+//! Claim-then-start: the Keeper's item claim lets one writer start for a key across hosts.
+//!
+//! The order of a start is: local checks, Keeper claim, start. The claim is a compare-and-set
+//! on the Keeper, so it also serializes two starts on one host. A start that fails releases
+//! its claims; a crashed one leaves them to their lease. `plangraph claim-heartbeat` renews
+//! the claims that have a live run behind them.
+
+use crate::{
+    lane_guard::{canonical_keys, normalize, valid_key, Refusal},
+    record_file::read_json,
+};
+use pg_worker_core::run::record_io::atomic_write_private;
+use serde_json::{json, Value};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+/// The claims a run took, beside its record: its resume uses them again.
+const FILE: &str = "lane-claim.json";
+
+/// The Keeper requests of the guard.
+pub enum Verb<'a> {
+    Claim(&'a str),
+    Show(&'a str),
+    Release(&'a str, u64),
+}
+
+/// One login at the Keeper.
+pub type Call = Arc<dyn Fn(Verb<'_>) -> Result<Value, String> + Send + Sync>;
+
+/// Claims a launch already holds, by key.
+#[derive(Default)]
+pub struct Held {
+    /// The launcher's own claims: used, never released here.
+    pub presented: BTreeMap<String, u64>,
+    /// Claims an earlier attempt of this run took: used and released at its end.
+    pub own: BTreeMap<String, u64>,
+}
+
+/// The claims one start releases when it is dropped.
+#[derive(Default)]
+pub struct Claims {
+    call: Option<Call>,
+    held: BTreeMap<String, u64>,
+    file: Option<PathBuf>,
+}
+
+impl std::fmt::Debug for Claims {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.debug_struct("Claims")
+            .field("held", &self.held)
+            .finish()
+    }
+}
+
+impl Claims {
+    /// The epochs of the claims this start releases.
+    pub fn epochs(&self) -> &BTreeMap<String, u64> {
+        &self.held
+    }
+
+    /// The writer keeps running or keeps its keys: leave the claims to their lease.
+    pub fn keep(mut self) {
+        self.held.clear();
+    }
+
+    /// End a supervised run: a stopped writer keeps its keys, any other end releases them.
+    pub fn end(self, record: &Value) {
+        if record["status"] == "stopped" {
+            self.keep();
+        }
+    }
+}
+
+impl Drop for Claims {
+    fn drop(&mut self) {
+        let Some(call) = self.call.clone() else {
+            return;
+        };
+        if self.held.is_empty() {
+            return;
+        }
+        self.held.retain(|key, epoch| {
+            let failure = match call(Verb::Release(key, *epoch)) {
+                Ok(answer) => answer.get("error").map(Value::to_string),
+                Err(error) => Some(error),
+            };
+            if let Some(error) = &failure {
+                eprintln!("lane guard: claim on {key} stays until its lease ends: {error}");
+            }
+            failure.is_some()
+        });
+        if let Some(file) = self.file.as_ref().filter(|_| self.held.is_empty()) {
+            let _ = fs::remove_file(file);
+        }
+    }
+}
+
+/// Read `claim_epochs`: the claims a launcher holds, as positive epochs by item key.
+pub fn presented(value: &Value) -> Result<BTreeMap<String, u64>, Refusal> {
+    let invalid = || Refusal {
+        code: "batch_input",
+        message: "claim_epochs must be positive claim epochs by item key".into(),
+    };
+    if value.is_null() {
+        return Ok(BTreeMap::new());
+    }
+    value
+        .as_object()
+        .ok_or_else(invalid)?
+        .iter()
+        .map(|(key, epoch)| {
+            let epoch = epoch.as_u64().filter(|epoch| *epoch > 0);
+            epoch
+                .filter(|_| valid_key(key))
+                .map(|epoch| (normalize(key), epoch))
+                .ok_or_else(invalid)
+        })
+        .collect()
+}
+
+/// The claim the Keeper shows on an item, as the name of its holder. The Keeper records the
+/// claiming login, the epoch and the lease; it records no lane and no host.
+pub(crate) fn holder(show: &Value) -> String {
+    let text = |field: &str| {
+        show[field]
+            .as_str()
+            .filter(|text| !text.is_empty() && !text.chars().any(char::is_control))
+            .unwrap_or("unknown")
+    };
+    let epoch = show["epoch"]
+        .as_u64()
+        .map_or_else(|| "unknown".into(), |epoch| epoch.to_string());
+    format!(
+        "claim of {} (epoch {epoch}, lease until {})",
+        text("claimed_by"),
+        text("lease_until")
+    )
+}
+
+/// Claim every key, all or none. A key another writer claimed refuses unless an override was
+/// asked for, which then starts beside the holder; the returned bit says it was needed. A key
+/// the Keeper cannot claim (not open, unfinished dependencies, not an item) starts unclaimed.
+/// An answer that cannot be read refuses, override or not.
+pub fn take(
+    call: Call,
+    keys: &[String],
+    held: &Held,
+    override_requested: bool,
+) -> Result<(Claims, bool), Refusal> {
+    let mut claims = Claims::default();
+    claims.call = Some(call.clone());
+    let mut overridden = false;
+    for key in keys {
+        let unknown = |error: String| Refusal {
+            code: "keeper_claim_unknown",
+            message: format!("keeper_claim_unknown: {key}: {error}"),
+        };
+        let own = held.own.get(key);
+        if let Some(epoch) = own.or_else(|| held.presented.get(key)) {
+            let show = call(Verb::Show(key)).map_err(unknown)?;
+            if show["state"] == "claimed" && show["epoch"].as_u64() == Some(*epoch) {
+                if own.is_some() {
+                    claims.held.insert(key.clone(), *epoch);
+                }
+                continue;
+            }
+        }
+        let answer = call(Verb::Claim(key)).map_err(unknown)?;
+        let Some(error) = answer.get("error") else {
+            let epoch = answer["epoch"].as_u64().filter(|epoch| *epoch > 0);
+            let epoch = epoch.ok_or_else(|| unknown("claim answer has no epoch".into()))?;
+            claims.held.insert(key.clone(), epoch);
+            continue;
+        };
+        let message = answer["msg"].as_str().unwrap_or_default();
+        match error.as_str() {
+            Some("conflict") if message.ends_with("already claimed") => {
+                let show = call(Verb::Show(key)).unwrap_or(Value::Null);
+                let refusal = format!("lane_collision: {key} is held by {}", holder(&show));
+                if !override_requested {
+                    return Err(Refusal {
+                        code: "lane_collision",
+                        message: refusal,
+                    });
+                }
+                eprintln!("lane guard: overridden {refusal}");
+                overridden = true;
+            }
+            Some("bad_state" | "not_found") => {
+                eprintln!("lane guard: no claim on {key}: {message}");
+            }
+            Some(error) => {
+                return Err(Refusal {
+                    code: "keeper_claim_refused",
+                    message: format!("keeper_claim_refused: {key}: {error}: {message}"),
+                });
+            }
+            None => return Err(unknown("claim answer is malformed".into())),
+        }
+    }
+    Ok((claims, overridden))
+}
+
+/// The claim of one supervised writer run, taken before its writer starts. Only a card the
+/// lane guard admitted claims; without a Keeper login (PG_URL unset) nothing does. An override
+/// that the claim needed is written into the record.
+pub fn for_run(
+    call: Option<Call>,
+    directory: &Path,
+    card: &Value,
+    record: &mut Value,
+) -> Result<Claims, String> {
+    let Some(call) = call.filter(|_| card["lane_admitted"] == true) else {
+        return Ok(Claims::default());
+    };
+    let named: Vec<String> = [&card["item_keys"], &record["item_keys"]]
+        .into_iter()
+        .filter_map(Value::as_array)
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|key| valid_key(key))
+        .map(str::to_owned)
+        .collect();
+    let file = directory.join(FILE);
+    let held = Held {
+        presented: presented(&card["claim_epochs"]).map_err(|refusal| refusal.message)?,
+        // An unreadable file names no claim: the Keeper then refuses the key as claimed.
+        own: read_json(&file)
+            .ok()
+            .and_then(|value| presented(&value).ok())
+            .unwrap_or_default(),
+    };
+    let reason = card["lane_override_reason"]
+        .as_str()
+        .map(str::trim)
+        .filter(|reason| !reason.is_empty() && !reason.chars().any(char::is_control));
+    let (mut claims, overridden) = take(call, &canonical_keys(&named), &held, reason.is_some())
+        .map_err(|refusal| refusal.message)?;
+    if let Some(reason) = reason.filter(|_| overridden) {
+        record["lane_override"] = json!(reason);
+    }
+    if !claims.held.is_empty() {
+        atomic_write_private(&file, json!(claims.held).to_string().as_bytes())
+            .map_err(|error| format!("lane claim could not be saved: {error}"))?;
+        claims.file = Some(file);
+    }
+    Ok(claims)
+}
+
+#[cfg(test)]
+#[path = "lane_claim_tests.rs"]
+mod tests;

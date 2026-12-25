@@ -193,8 +193,22 @@ impl KeeperStub {
 
     pub(super) fn verify(mut self) {
         let requests = self.stop().unwrap().unwrap();
-        assert_eq!(&requests[..2], ["lane admission", "lane admission"]);
-        verify_requests(&requests[2..]);
+        let (starts, rest) = requests.split_at(5);
+        assert_eq!(
+            starts,
+            [
+                "lane admission",
+                "claim",
+                "release",
+                "lane admission",
+                "claim"
+            ],
+            "each writer starts after its claim, and an ended run gives its claim back"
+        );
+        let (released, handoff): (Vec<&String>, Vec<&String>) =
+            rest.iter().partition(|request| *request == "release");
+        assert_eq!(released.len(), 1, "the second run gives its claim back too");
+        verify_requests(&handoff);
     }
 
     fn stop(&mut self) -> Option<thread::Result<Vec<String>>> {
@@ -269,6 +283,14 @@ fn serve(listener: TcpListener) -> Vec<String> {
                     Some(row) => ("200 OK", row.clone()),
                     None => ("404 Not Found", json!({"error":"not_found"})),
                 }
+            }
+            ["POST", "/v1/claim?fmt=json", _] => {
+                requests.push("claim".to_owned());
+                ("200 OK", json!({"epoch": 1}))
+            }
+            ["POST", "/v1/release?fmt=json", _] => {
+                requests.push("release".to_owned());
+                ("200 OK", json!({}))
             }
             ["POST", "/v1/create_items?fmt=json", _] => {
                 requests.push("create_items".to_owned());

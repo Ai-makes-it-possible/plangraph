@@ -1,0 +1,221 @@
+use super::*;
+use serde_json::json;
+use std::sync::{Arc, Mutex};
+
+/// The claim rows of one fixture Keeper, shared by every host that talks to it.
+#[derive(Default)]
+struct Rows(BTreeMap<String, (bool, u64, String)>);
+
+/// One host's login at the fixture Keeper, with the verbs the guard sends.
+fn host(rows: &Arc<Mutex<Rows>>, login: &str) -> Call {
+    let (rows, login) = (rows.clone(), login.to_owned());
+    Arc::new(move |verb| {
+        let mut rows = rows.lock().unwrap();
+        Ok(match verb {
+            Verb::Claim(key) => {
+                let row = rows.0.entry(key.to_owned()).or_default();
+                if row.0 {
+                    json!({"error":"conflict","msg":format!("{key} already claimed")})
+                } else {
+                    *row = (true, row.1 + 1, login.clone());
+                    json!({"key":key,"epoch":row.1,"lease_until":"2030-01-01T00:00:00Z"})
+                }
+            }
+            Verb::Show(key) => match rows.0.get(key) {
+                Some((true, epoch, holder)) => json!({"state":"claimed","epoch":epoch,
+                    "claimed_by":holder,"lease_until":"2030-01-01T00:00:00Z"}),
+                _ => json!({"state":"open"}),
+            },
+            Verb::Release(key, epoch) => {
+                let row = rows.0.get_mut(key).unwrap();
+                assert_eq!(row.1, epoch, "a release names its own claim");
+                row.0 = false;
+                json!({})
+            }
+        })
+    })
+}
+
+fn claimed(rows: &Arc<Mutex<Rows>>, key: &str) -> bool {
+    rows.lock().unwrap().0.get(key).is_some_and(|row| row.0)
+}
+
+/// Claim for a launch that holds no claim yet and asks for no override.
+fn fresh(call: Call, keys: &[&str]) -> Result<(Claims, bool), Refusal> {
+    let keys: Vec<String> = keys.iter().map(|key| (*key).to_owned()).collect();
+    take(call, &keys, &Held::default(), false)
+}
+
+#[test]
+fn two_hosts_claim_one_key_second_is_refused_naming_the_claim_holder() {
+    let rows = Arc::default();
+    let (first, _) = fresh(host(&rows, "fixture-a"), &["demo:K"]).unwrap();
+    let error = fresh(host(&rows, "fixture-b"), &["demo:K"]).unwrap_err();
+    assert_eq!(error.code, "lane_collision");
+    assert!(
+        error.message.contains("demo:K")
+            && error.message.contains("claim of fixture-a")
+            && error.message.contains("epoch 1")
+            && error.message.contains("2030-01-01T00:00:00Z"),
+        "{}",
+        error.message
+    );
+    drop(first);
+    assert!(fresh(host(&rows, "fixture-b"), &["demo:K"]).is_ok());
+}
+
+#[test]
+fn keeper_unreachable_refuses_without_override() {
+    let down: Call = Arc::new(|_| Err("keeper unreachable".into()));
+    // An unknown answer is never an admission, with or without a reason.
+    for override_requested in [false, true] {
+        let error = take(
+            down.clone(),
+            &["demo:K".into()],
+            &Held::default(),
+            override_requested,
+        )
+        .unwrap_err();
+        assert_eq!(error.code, "keeper_claim_unknown", "{}", error.message);
+    }
+}
+
+#[test]
+fn claim_released_on_failed_launch() {
+    let rows = Arc::default();
+    let (other, _) = fresh(host(&rows, "fixture-b"), &["demo:TAKEN"]).unwrap();
+    // A refusal releases what this launch had already claimed.
+    fresh(host(&rows, "fixture-a"), &["demo:FREE", "demo:TAKEN"]).unwrap_err();
+    assert!(!claimed(&rows, "demo:FREE"));
+    assert!(claimed(&rows, "demo:TAKEN"));
+    // A launch that fails after its claims drops them; one that runs keeps them.
+    drop(fresh(host(&rows, "fixture-a"), &["demo:FREE"]).unwrap());
+    assert!(!claimed(&rows, "demo:FREE"));
+    fresh(host(&rows, "fixture-a"), &["demo:FREE"])
+        .unwrap()
+        .0
+        .keep();
+    assert!(claimed(&rows, "demo:FREE"));
+    drop(other);
+}
+
+#[test]
+fn claim_lease_expires_after_crash() {
+    let rows: Arc<Mutex<Rows>> = Arc::default();
+    let (crashed, _) = fresh(host(&rows, "fixture-a"), &["demo:K"]).unwrap();
+    std::mem::forget(crashed);
+    assert!(fresh(host(&rows, "fixture-b"), &["demo:K"]).is_err());
+    // The Keeper frees an expired lease; this side keeps nothing that could outlast it.
+    rows.lock().unwrap().0.get_mut("demo:K").unwrap().0 = false;
+    assert!(fresh(host(&rows, "fixture-b"), &["demo:K"]).is_ok());
+}
+
+#[test]
+fn a_presented_claim_is_adopted_and_stays_with_its_owner() {
+    let rows = Arc::default();
+    let (owner, _) = fresh(host(&rows, "fixture-feeder"), &["demo:K"]).unwrap();
+    owner.keep();
+    let held = Held {
+        presented: BTreeMap::from([("demo:K".into(), 1)]),
+        ..Held::default()
+    };
+    let (claims, overridden) =
+        take(host(&rows, "fixture-a"), &["demo:K".into()], &held, false).unwrap();
+    assert!(!overridden);
+    drop(claims);
+    assert!(claimed(&rows, "demo:K"));
+    // A claim of an earlier epoch is not the live one.
+    let stale = Held {
+        presented: BTreeMap::from([("demo:K".into(), 7)]),
+        ..Held::default()
+    };
+    assert!(take(host(&rows, "fixture-a"), &["demo:K".into()], &stale, false).is_err());
+}
+
+#[test]
+fn a_deliberate_override_starts_beside_the_holder_without_its_claim() {
+    let rows = Arc::default();
+    let (holder, _) = fresh(host(&rows, "fixture-a"), &["demo:K"]).unwrap();
+    let (claims, overridden) = take(
+        host(&rows, "fixture-b"),
+        &["demo:K".into()],
+        &Held::default(),
+        true,
+    )
+    .unwrap();
+    assert!(overridden);
+    drop(claims);
+    assert!(claimed(&rows, "demo:K"), "the holder keeps its claim");
+    drop(holder);
+}
+
+#[test]
+fn a_key_the_keeper_cannot_claim_starts_unclaimed_and_other_refusals_refuse() {
+    let answer = |error: &'static str| -> Call {
+        Arc::new(move |_| Ok(json!({"error":error,"msg":"fixture"})))
+    };
+    for error in ["bad_state", "not_found"] {
+        let (claims, overridden) = fresh(answer(error), &["demo:K"]).unwrap();
+        assert!(!overridden && claims.epochs().is_empty());
+    }
+    for error in ["forbidden", "locked", "internal"] {
+        let refusal = fresh(answer(error), &["demo:K"]).unwrap_err();
+        assert_eq!(refusal.code, "keeper_claim_refused", "{error}");
+    }
+    let empty: Call = Arc::new(|_| Ok(json!({})));
+    assert_eq!(
+        fresh(empty, &["demo:K"]).unwrap_err().code,
+        "keeper_claim_unknown"
+    );
+}
+
+#[test]
+fn a_stopped_run_keeps_its_claim_for_its_resume_and_an_ended_one_releases_it() {
+    let rows = Arc::default();
+    let directory = tempfile::tempdir().unwrap();
+    let card = json!({"lane_admitted":true,"item_keys":["demo:K"]});
+    let start = |record: &mut Value| {
+        for_run(
+            Some(host(&rows, "fixture-a")),
+            directory.path(),
+            &card,
+            record,
+        )
+        .unwrap()
+    };
+    let mut record = json!({});
+    start(&mut record).end(&json!({"status":"stopped"}));
+    assert!(claimed(&rows, "demo:K"));
+    let claims = start(&mut record);
+    assert_eq!(claims.epochs().get("demo:K"), Some(&1), "the same claim");
+    claims.end(&json!({"status":"completed"}));
+    assert!(!claimed(&rows, "demo:K"));
+    assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn a_run_no_guard_admitted_claims_nothing() {
+    let rows = Arc::default();
+    let directory = tempfile::tempdir().unwrap();
+    let card = json!({"item_keys":["demo:K"]});
+    let claims = for_run(
+        Some(host(&rows, "fixture-a")),
+        directory.path(),
+        &card,
+        &mut json!({}),
+    )
+    .unwrap();
+    assert!(claims.epochs().is_empty() && !claimed(&rows, "demo:K"));
+}
+
+#[test]
+fn claim_epochs_are_positive_integers_by_item_key() {
+    assert!(presented(&Value::Null).unwrap().is_empty());
+    assert_eq!(
+        presented(&json!({"demo:demo:K":3})).unwrap(),
+        BTreeMap::from([("demo:K".into(), 3)])
+    );
+    for invalid in [json!([1]), json!({"demo:K":0}), json!({"demo:K":"3"})] {
+        assert_eq!(presented(&invalid).unwrap_err().code, "batch_input");
+    }
+}
