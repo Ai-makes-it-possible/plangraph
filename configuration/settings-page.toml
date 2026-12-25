@@ -120,8 +120,6 @@ setting = [
   { key = "hosts.*.state_dir", subject = "Computers", name = "State folder on {1}", hosts = "{1}", hidden = true },
   { key = "hosts.*.env.**", subject = "Computers", name = "Environment of runs on {1}", hosts = "{1}", hidden = true },
   { key = "hosts.*.repos.**", subject = "Computers", name = "Checkouts on {1}", hosts = "{1}", hidden = true },
-  { key = "projects.*.repository", subject = "Computers", name = "Repository of project {1}", hidden = true },
-  { key = "sessions_waiting.state_files", subject = "Computers", name = "State files read for projects that stand still", hidden = true },
 ]
 
 [[source]]
@@ -499,6 +497,8 @@ setting = [
   { key = "site_check.**", subject = "Computers", name = "Folders checked for programs from elsewhere", hidden = true },
   { key = "lane_cleanup.protected_branches", subject = "Places and limits", name = "Branches never deleted", hidden = true },
   { key = "lane_cleanup.max_deletes", subject = "Places and limits", name = "Branches one cleanup run may delete" },
+  { key = "projects.*.repository", subject = "Computers", name = "Repository of project {1}", hidden = true },
+  { key = "sessions_waiting.state_files", subject = "Computers", name = "State files read for projects that stand still", hidden = true },
   { key = "land_app.**", subject = "Who may write", name = "The app that signs branch deletes", hidden = true },
   { key = "lab.**", subject = "Computers", name = "Lab settings", hidden = true },
 ]
