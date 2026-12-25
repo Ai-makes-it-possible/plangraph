@@ -69,6 +69,9 @@ fn execute_one_turn(
     session: Option<&str>,
     prompt: &str,
 ) -> Result<String, (i32, String)> {
+    if let Some(failure) = record["gitconfig_gate_failure"].as_str() {
+        return Err((7, failure.into()));
+    }
     driver.prepare_turn(record).map_err(|e| (6, e))?;
     let values = record.as_object_mut().unwrap();
     let turns = values.entry("writer_turns").or_insert_with(|| json!([]));
@@ -80,6 +83,13 @@ fn execute_one_turn(
     driver.save(record).map_err(|e| (6, e))?;
     let started = super::stage::now();
     let result = driver.execute(session, prompt);
+    if let Err(failure) = &result {
+        if failure.starts_with(crate::gitconfig_guard::turn::FAILURE) {
+            record["result"] = json!("GATEFAIL");
+            record["reason"] = json!(failure);
+            record["gitconfig_gate_failure"] = json!(failure);
+        }
+    }
     record["writer_turns"][index]["ended"] = json!(chrono::Utc::now().to_rfc3339());
     if let (None, Ok(session_id)) = (session, &result) {
         record["session_id"] = json!(session_id);
@@ -120,6 +130,8 @@ fn execute_one_turn(
             2
         } else if e.starts_with(super::quota::PREFIX) {
             super::quota::EXIT
+        } else if e.starts_with(crate::gitconfig_guard::turn::FAILURE) {
+            7
         } else {
             6
         };
