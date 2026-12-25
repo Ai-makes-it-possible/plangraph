@@ -1,6 +1,39 @@
 //! A gate path also counts when the vote says it is the planned addition of an item older than
 //! the work.
-use super::tests::fixture::{refusals, Fixture, ITEM};
+use super::{
+    keeper_items,
+    tests::fixture::{refusals, Fixture, ITEM},
+};
+use crate::feeder::Transport;
+use serde_json::{json, Value};
+use std::cell::RefCell;
+
+/// A Keeper that answers one snapshot and keeps what was asked.
+#[derive(Default)]
+struct Snapshot(RefCell<Vec<String>>);
+
+impl Transport for Snapshot {
+    fn call(&self, verb: &str, _: Option<Value>) -> Result<Value, String> {
+        self.0.borrow_mut().push(verb.to_owned());
+        // The Keeper writes a time in whole seconds with `Z`.
+        Ok(json!({"items": [
+            {"key": ITEM, "state": "open", "created_at": "2026-12-25T08:00:00Z"},
+            {"key": "plangraph:UNDATED", "state": "open", "created_at": null},
+        ]}))
+    }
+}
+
+#[test]
+fn the_keeper_snapshot_gives_when_each_item_was_made() {
+    let keeper = Snapshot::default();
+    let items = keeper_items(&keeper).unwrap();
+    assert_eq!(
+        *keeper.0.borrow(),
+        ["snapshot?fmt=json&fields=state,created_at&blocks=items"]
+    );
+    assert_eq!(items[ITEM], Some(1_798_185_600));
+    assert_eq!(items["plangraph:UNDATED"], None);
+}
 
 /// Pull request 1 writes `files`; its one vote carries `lines`.
 fn judged(files: &[(&str, &str)], lines: &str, created: Option<i64>) -> Vec<String> {

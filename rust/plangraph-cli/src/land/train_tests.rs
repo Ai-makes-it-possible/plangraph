@@ -197,6 +197,14 @@ fn a_refusal_on_a_red_main_names_the_runs_and_admit_ends_with_the_bare_word() {
         admit_refusal(&red(0), "main_red"),
         "main is red; blocked by the missing push run of the tip\nmain_red"
     );
+    let State::Red { mut blocking } = red(0) else {
+        unreachable!()
+    };
+    blocking[0].event = "full".into();
+    assert_eq!(
+        admit_refusal(&State::Red { blocking }, "main_red"),
+        "main is red; blocked by the missing full evidence run of the tip\nmain_red"
+    );
     let State::Red { mut blocking } = red(77) else {
         unreachable!()
     };

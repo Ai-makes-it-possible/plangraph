@@ -1,5 +1,5 @@
 //! The local landing checks: at most four side by side, and an answer younger than 30 minutes
-//! for the same head is used again.
+//! for the same head, from the same program and checkout, is used again.
 use super::Ctx;
 use pg_worker_core::writer_families;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -9,6 +9,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     sync::atomic::{AtomicUsize, Ordering},
+    time::UNIX_EPOCH,
 };
 
 const WIDTH: usize = 4;
@@ -50,25 +51,45 @@ pub(super) fn side_by_side<T: Sync, R: Send>(
 #[derive(Serialize, Deserialize)]
 struct Row {
     at: i64,
+    /// The [`program`] that computed it.
+    by: String,
     answer: Value,
+}
+
+/// What computes the answers: this program, and the commit of the checkout whose source holds the
+/// writer family table. `None` when it cannot be read.
+fn program(repo: &Path) -> Option<String> {
+    let built = fs::metadata(std::env::current_exe().ok()?).ok()?;
+    let at = built.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+    let head = super::git::text(repo, &["rev-parse", "HEAD"]).ok()?;
+    Some(format!("{} {} {}", head.trim(), built.len(), at.as_nanos()))
 }
 
 /// The young answers in `checks.json`. A missing or damaged file holds none.
 pub(super) struct Cache {
     path: PathBuf,
     now: i64,
+    by: Option<String>,
     rows: BTreeMap<String, Row>,
 }
 
 impl Cache {
-    pub(super) fn read(dir: &Path, now: i64) -> Self {
+    pub(super) fn read(dir: &Path, now: i64, repo: &Path) -> Self {
         let path = dir.join("checks.json");
         let mut rows: BTreeMap<String, Row> = fs::read(&path)
             .ok()
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
-        rows.retain(|_, row| (0..FRESH_SECS).contains(&now.saturating_sub(row.at)));
-        Self { path, now, rows }
+        let by = program(repo);
+        rows.retain(|_, row| {
+            (0..FRESH_SECS).contains(&now.saturating_sub(row.at)) && by.as_ref() == Some(&row.by)
+        });
+        Self {
+            path,
+            now,
+            by,
+            rows,
+        }
     }
 
     pub(super) fn get(&self, key: &str) -> Option<&Value> {
@@ -78,7 +99,9 @@ impl Cache {
     /// Keep an answer that was just computed.
     pub(super) fn put(&mut self, key: String, answer: Value) {
         let at = self.now;
-        self.rows.insert(key, Row { at, answer });
+        if let Some(by) = self.by.clone() {
+            self.rows.insert(key, Row { at, by, answer });
+        }
     }
 
     pub(super) fn save(&self) -> Result<(), String> {

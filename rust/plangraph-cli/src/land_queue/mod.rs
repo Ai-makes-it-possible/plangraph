@@ -198,13 +198,9 @@ fn judge_all(
     }
 }
 
-/// Every item the Keeper holds.
-fn keeper_items(env: &BTreeMap<String, String>) -> Result<Items, String> {
-    let snapshot = SlowKeeper {
-        env,
-        max_time_secs: 20,
-    }
-    .call(
+/// Every item the Keeper holds, with the time it was made.
+fn keeper_items(keeper: &dyn Transport) -> Result<Items, String> {
+    let snapshot = keeper.call(
         "snapshot?fmt=json&fields=state,created_at&blocks=items",
         None,
     )?;
@@ -257,7 +253,12 @@ fn execute(home: &Path, env: &BTreeMap<String, String>) -> Result<i32, String> {
         &mut World {
             gh: &mut gh,
             main: &mut || main_gh::answer_for(named.clone(), "main", ledger.clone(), &matrix),
-            items: &mut || keeper_items(env),
+            items: &mut || {
+                keeper_items(&SlowKeeper {
+                    env,
+                    max_time_secs: 20,
+                })
+            },
             admit: &mut |args, hook| queue_admit::run_hooked(home, args, hook),
             wait: &std::thread::sleep,
         },

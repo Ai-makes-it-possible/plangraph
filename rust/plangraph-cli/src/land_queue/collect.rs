@@ -123,7 +123,7 @@ pub(super) fn sources(ctx: &Ctx<'_>, world: &mut World<'_>) -> Result<Sources, V
                 receipts,
                 pulls,
                 queue,
-                checks: checks::Cache::read(&super::state::dir(ctx.home), ctx.now),
+                checks: checks::Cache::read(&super::state::dir(ctx.home), ctx.now, ctx.repo),
                 required,
                 known,
                 records,

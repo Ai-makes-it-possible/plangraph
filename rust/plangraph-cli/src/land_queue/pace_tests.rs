@@ -42,8 +42,11 @@ fn third(run: Option<MergeRun>) -> (Vec<u64>, Value) {
 
 #[test]
 fn a_third_waits_until_a_run_has_its_jobs_placed_and_fewer_than_ten_left() {
+    let mut other = MergeRun::placed(0);
+    (other.path, other.status) = (".github/workflows/release.yml", "completed");
     let not_placed = [
-        ("no run", None),
+        ("not built yet", None),
+        ("built, but no test run is listed", Some(other)),
         (
             "a job waits for a runner",
             Some(MergeRun::placed(3).with("late", "queued")),
@@ -63,8 +66,8 @@ fn a_third_waits_until_a_run_has_its_jobs_placed_and_fewer_than_ten_left() {
         (
             "the selection still runs",
             Some(MergeRun {
-                status: "in_progress",
                 jobs: vec![("Select suites for this change".into(), "in_progress")],
+                ..MergeRun::placed(0)
             }),
         ),
     ];

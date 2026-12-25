@@ -239,6 +239,8 @@ fn blocking_runs(state: &State) -> String {
     let names: Vec<String> = blocking
         .iter()
         .map(|b| match b.run {
+            // No run stands behind it: the event says which one is missing.
+            0 if b.event == "full" => "the missing full evidence run of the tip".to_owned(),
             0 => "the missing push run of the tip".to_owned(),
             run => {
                 let stalled = if b.stalled { ", stalled" } else { "" };

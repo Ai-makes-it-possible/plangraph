@@ -16,8 +16,9 @@ struct Forge {
     queued: Vec<&'static str>,
     pulls: Vec<Value>,
     broken: Option<&'static str>,
-    /// A branch that is there again after the queue was read once.
-    returns: Option<(String, &'static str)>,
+    /// A branch that is there again after the queue was read this often.
+    returns: Option<(usize, String, &'static str)>,
+    queue_reads: usize,
     refuses: bool,
     cancelled: Vec<u64>,
 }
@@ -60,7 +61,11 @@ impl Github for Forge {
             .iter()
             .map(|oid| json!({"headCommit": {"oid": oid}}))
             .collect();
-        self.branches.extend(self.returns.take());
+        self.queue_reads += 1;
+        let reads = self.queue_reads;
+        if let Some((_, name, tip)) = self.returns.take_if(|(after, ..)| *after == reads) {
+            self.branches.push((name, tip));
+        }
         Ok(json!({"data": {"repository": {"mergeQueue": {"entries": {
             "pageInfo": {"hasNextPage": false}, "nodes": nodes}}}}}))
     }
@@ -95,7 +100,8 @@ fn merge_run(id: u64, pr: u64, sha: &str) -> Value {
 }
 
 fn pull(number: u64, branch: &str, sha: &str, state: &str) -> Value {
-    json!({"number": number, "state": state,
+    let closed_at = (state == "closed").then_some("2026-12-25T09:00:00Z");
+    json!({"number": number, "state": state, "closed_at": closed_at,
         "head": {"ref": branch, "sha": sha, "repo": {"full_name": SLUG}}})
 }
 
@@ -236,16 +242,65 @@ fn nothing_is_stopped_that_cannot_be_read() {
 }
 
 #[test]
-fn a_group_back_in_the_queue_at_the_second_reading_is_not_stopped() {
-    let home = tempfile::tempdir().unwrap();
-    let mut forge = Forge {
-        runs: vec![merge_run(1, 5, "m1")],
-        returns: Some(("gh-readonly-queue/main/pr-5-base".into(), "m1")),
+fn a_group_back_in_the_queue_is_not_stopped() {
+    // Back before the second reading, and back between it and the read right before the cancel.
+    for after in [1, 2] {
+        let home = tempfile::tempdir().unwrap();
+        let mut forge = Forge {
+            runs: vec![merge_run(1, 5, "m1")],
+            returns: Some((after, "gh-readonly-queue/main/pr-5-base".into(), "m1")),
+            ..Forge::default()
+        };
+        let (rows, read, _) = step(&mut forge, home.path(), true);
+        read.unwrap();
+        assert!(
+            rows.is_empty() && forge.cancelled.is_empty(),
+            "{after}: {rows:?}"
+        );
+    }
+}
+
+/// The branch of closed pull request 7, standing at `tip`, with one run of that commit.
+fn closed_branch(pushed_at: &str, tip: &'static str) -> Forge {
+    let mut again = run(1, "pull_request", "work/seven", tip);
+    again["created_at"] = json!(pushed_at);
+    Forge {
+        runs: vec![again],
+        branches: vec![("work/seven".into(), tip)],
+        pulls: vec![pull(7, "work/seven", "c7", "closed")],
         ..Forge::default()
-    };
+    }
+}
+
+#[test]
+fn a_reused_branch_keeps_the_run_of_a_pull_request_not_listed_yet() {
+    // A newer commit than the closed head, and a run of the closed head's commit made after
+    // the close: either may be that of a new pull request.
+    for (made, tip) in [
+        ("2026-12-25T10:00:00Z", "fresh"),
+        ("2026-12-25T10:00:00Z", "c7"),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let mut forge = closed_branch(made, tip);
+        let (rows, read, _) = step(&mut forge, home.path(), true);
+        read.unwrap();
+        assert!(
+            rows.is_empty() && forge.cancelled.is_empty(),
+            "{tip}: {rows:?}"
+        );
+    }
+    // The run of the closed pull request itself, its branch kept.
+    let home = tempfile::tempdir().unwrap();
+    let mut forge = closed_branch("2026-12-25T08:00:00Z", "c7");
     let (rows, read, _) = step(&mut forge, home.path(), true);
     read.unwrap();
-    assert!(rows.is_empty() && forge.cancelled.is_empty(), "{rows:?}");
+    assert_eq!(said(&rows), [(1, "c7", "stopped", CLOSED)]);
+    // When the close cannot be read, nothing is stopped.
+    let home = tempfile::tempdir().unwrap();
+    let mut forge = closed_branch("2026-12-25T08:00:00Z", "c7");
+    forge.pulls[0]["closed_at"] = Value::Null;
+    let (_, read, _) = step(&mut forge, home.path(), true);
+    assert!(read.is_err() && forge.cancelled.is_empty());
 }
 
 #[test]

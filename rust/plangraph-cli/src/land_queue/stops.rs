@@ -28,21 +28,25 @@ fn encoded(branch: &str) -> String {
         .collect()
 }
 
-/// Why the run of commit `sha` on a branch of this repository is of no use, with its pull
-/// request. `None` for the newest head of an open one and when no pull request is known.
+/// The pull request of a run that is of no use, why, and, when only runs made until a time are
+/// covered, that time.
+type Verdict = (u64, &'static str, Option<i64>);
+
+/// The verdict on the runs of commit `sha` on a branch of this repository. `None` for the newest
+/// head of an open pull request and when no pull request is known.
 fn thrown_away(
     gh: &mut dyn Github,
     slug: &str,
     branch: &str,
     sha: &str,
-) -> Result<Option<(u64, &'static str)>, String> {
+) -> Result<Option<Verdict>, String> {
     let invalid = || "invalid pull request answer".to_owned();
     let owner = slug.split_once('/').ok_or("invalid repository")?.0;
     let endpoint = format!(
         "pulls?head={owner}:{}&state=all&per_page=100",
         encoded(branch)
     );
-    let (mut open, mut closed) = (None, None);
+    let (mut open, mut closed, mut ended) = (None, None, None);
     // GitHub ignores a filter it cannot read, so each row is matched again.
     for pull in gh.pages(&endpoint, None)?.iter().filter(|pull| {
         let repo = pull["head"]["repo"]["full_name"].as_str();
@@ -53,22 +57,37 @@ fn thrown_away(
         match pull["state"].as_str() {
             Some("open") if head == sha => return Ok(None),
             Some("open") => open = Some(number),
-            Some("closed") => closed = closed.max(Some(number)),
+            Some("closed") => {
+                closed = closed.max(Some(number));
+                if head == sha {
+                    let at = pull["closed_at"]
+                        .as_str()
+                        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+                        .ok_or_else(invalid)?;
+                    ended = ended.max(Some((at.timestamp(), number)));
+                }
+            }
             _ => return Err(invalid()),
         }
     }
-    let Some(number) = open else {
-        return Ok(closed.map(|number| (number, CLOSED)));
-    };
+    if open.is_none() && closed.is_none() {
+        return Ok(None);
+    }
     // The pull request listing can lag behind a push; the branch itself does not.
     let endpoint = format!("git/matching-refs/heads/{}", encoded(branch));
     let name = format!("refs/heads/{branch}");
-    let tip = gh
-        .pages(&endpoint, None)?
-        .iter()
-        .find(|row| row["ref"] == name.as_str())
-        .and_then(|row| row["object"]["sha"].as_str().map(str::to_owned));
-    Ok(tip.filter(|tip| tip != sha).map(|_| (number, OLDER)))
+    let rows = gh.pages(&endpoint, None)?;
+    let tip = match rows.iter().find(|row| row["ref"] == name.as_str()) {
+        Some(row) => Some(row["object"]["sha"].as_str().ok_or_else(invalid)?),
+        None => None,
+    };
+    Ok(match open {
+        Some(pr) => tip.filter(|tip| *tip != sha).map(|_| (pr, OLDER, None)),
+        // The branch still ends on this commit: a run made after the close may be that of a new
+        // pull request that is not listed yet.
+        None if tip == Some(sha) => ended.map(|(at, pr)| (pr, CLOSED, Some(at))),
+        None => closed.map(|pr| (pr, CLOSED, None)),
+    })
 }
 
 /// The merge runs of dropped groups and the pull request test runs of replaced or closed heads.
@@ -100,15 +119,20 @@ fn reading(gh: &mut dyn Github, slug: &str) -> Result<Reading, String> {
             if !verdicts.contains_key(&key) {
                 verdicts.insert(key.clone(), thrown_away(gh, slug, branch, sha)?);
             }
-            if let Some((pr, why)) = verdicts[&key] {
-                let orphan = Orphan {
-                    pr,
-                    head: sha.to_owned(),
-                    created: queue_runs::created(&run),
-                    why,
-                };
-                reading.orphans.insert(id, orphan);
+            let Some((pr, why, until)) = verdicts[&key] else {
+                continue;
+            };
+            let created = queue_runs::created(&run);
+            if until.is_some_and(|until| created.is_none_or(|at| at > until)) {
+                continue;
             }
+            let orphan = Orphan {
+                pr,
+                head: sha.to_owned(),
+                created,
+                why,
+            };
+            reading.orphans.insert(id, orphan);
         }
     }
     Ok(reading)

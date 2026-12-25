@@ -3,9 +3,11 @@ use crate::ci_watch::github::Github;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
-/// The test run of one queued pull request's merge group.
+/// The run of one queued pull request's merge group.
 #[derive(Clone)]
 pub(in crate::land_queue) struct MergeRun {
+    /// The workflow it runs.
+    pub path: &'static str,
     pub status: &'static str,
     /// Name and status of every job GitHub lists.
     pub jobs: Vec<(String, &'static str)>,
@@ -17,6 +19,7 @@ impl MergeRun {
         let mut jobs = vec![("Select suites for this change".to_owned(), "completed")];
         jobs.extend((0..left).map(|shard| (format!("shard {shard}"), "in_progress")));
         Self {
+            path: ".github/workflows/tests.yml",
             status: "in_progress",
             jobs,
         }
@@ -63,7 +66,7 @@ impl Forge {
                 .get(&number)
                 .map(|run| {
                     json!({"id": number, "status": run.status, "event": "merge_group",
-                        "path": ".github/workflows/tests.yml"})
+                        "path": run.path})
                 })
                 .into_iter()
                 .collect());

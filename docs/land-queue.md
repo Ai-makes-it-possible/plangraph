@@ -34,7 +34,9 @@ ahead. A head is queued when none of these refusals holds; a pull request lists 
 
 A HIGH counts wherever the answer writes it: the word `HIGH` in any line outside quotes and code
 fences, unless the words around it say there is none (`0 HIGH`, `no HIGH`, `HIGH: none`). A
-`REQUEST_CHANGES` answer that names no finding is no HIGH.
+finding line that says more after that, as in `HIGH: none of the callers checks it`, is a HIGH; a
+line that only says there is none names no finding. A `REQUEST_CHANGES` answer that names no
+finding is no HIGH and no vote.
 
 The gate sentence is one line in the answer of a counting review, naming every changed gate path
 and every lost test (the test name, or `file::name`):
@@ -81,7 +83,8 @@ holds nothing back: a listed pull request that is not fit, or does not exist, is
 ## Local checks
 
 The writer families and the lost tests of the heads are computed side by side, at most 4 at once.
-An answer younger than 30 minutes for the same range of commits is used again (`checks.json`).
+An answer younger than 30 minutes for the same range of commits is used again (`checks.json`),
+unless the program or the commit of its checkout changed since.
 CI, votes, the queue and the deployment guard are read fresh on every tick.
 
 ## Runs nobody needs
@@ -91,7 +94,9 @@ After it filled the queue, the tick stops the test runs whose result is thrown a
 - the merge run of a group that left the queue: its queue branch is gone and no queue entry
   names its commit;
 - a `tests.yml` run of a pull request whose head was replaced by a newer one;
-- a `tests.yml` run of a closed pull request.
+- a `tests.yml` run of a closed pull request. While its branch still ends on the run's commit,
+  only a run of the closed head made no later than the close is stopped: any other may belong to
+  a new pull request that GitHub does not list yet.
 
 Runs on `main`, scheduled runs, other workflows and runs from a fork are never touched. When
 runs, branches, the queue or the pull request cannot be read, nothing is stopped and

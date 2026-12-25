@@ -49,7 +49,10 @@ fn review(record: &Value) -> Option<Review> {
     let family = review_text::stated_identity(&record["served_family"])?;
     let answer = review_text::record_answer(record).unwrap_or_default();
     let verdict = review_text::completed_seat_verdict(record, &answer).map(|d| d.verdict());
-    let findings = crate::review::part_report::findings(record);
+    let findings: Vec<_> = crate::review::part_report::findings(record)
+        .into_iter()
+        .filter(|(_, line)| !NO_FINDING.is_match(line))
+        .collect();
     let passed = verdict == Some(SeatVerdict::Pass);
     Some(Review {
         family: family.to_owned(),
@@ -147,6 +150,18 @@ static NONE_AFTER: LazyLock<Regex> = LazyLock::new(|| {
         r"(?i)^[`*_]*(?:-free\b|(?:[-/][A-Za-z]+)*(?: (?:findings?|severity|issues?|count))*",
         r"[\s:=|*_`]*(?:(?:none|zero|n/a)\b|0(?:[\s,;|)\]*_`]|\.(?:\s|$)|$)",
         r"|no(?: findings?)?\s*(?:[.,;|)]|$)))",
+    ))
+    .unwrap()
+});
+
+/// A finding line that only says there is none: `HIGH: none`, `MED findings: 0`, `HIGH-free`, a
+/// tally. Anything else after the word makes it a finding, as in `HIGH: none of the callers`.
+static NO_FINDING: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?i)^(?:HIGH|MED|LOW)[`*_]*(?:-free\b|(?:[-/][A-Za-z]+)*",
+        r"(?: (?:findings?|severity|issues?|count))*[\s:=|*_`]*",
+        r"(?:none|zero|n/a|0|no(?: (?:findings?|issues?))?)(?: (?:findings?|found))?)",
+        r"[\s`*_)\]]*(?:$|[.;](?:\s|$)|(?:[,|/]\s*)?(?:HIGH|MED|LOW|NIT)s?\b)",
     ))
     .unwrap()
 });
