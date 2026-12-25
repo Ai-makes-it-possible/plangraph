@@ -283,3 +283,18 @@ print(json.dumps(out))
     }
     assert_eq!(got["owned"], json!(["mimo/mimo-v2.6-pro"]));
 }
+
+/// The review legs ask for ids that opencode-go has retired; the shipped file sends the served ones.
+#[test]
+fn review_legs_reach_the_models_opencode_go_serves() {
+    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../configuration/opencode/providers.json");
+    let shipped: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+    let models = &shipped["providers"]["opencode-go"]["models"];
+    for (asked, served) in [
+        ("muse-ember-1.1-free", "muse-ember-1.1"),
+        ("subq-savant-1.4-free", "subq-savant-1.5"),
+    ] {
+        assert_eq!(models[asked]["modelID"], served, "{asked}");
+    }
+}
