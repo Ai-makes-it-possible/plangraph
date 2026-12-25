@@ -152,6 +152,10 @@ setting = [
   { key = "rust_build.incremental", subject = "Builds", name = "Incremental builds on this computer" },
   { key = "rust_build.min_jobs", subject = "Builds", name = "Fewest jobs of a build on this computer" },
   { key = "rust_build.debug_info", subject = "Builds", name = "Debug information on this computer" },
+  { key = "fleet_share.cpu_percent", subject = "Places and limits", name = "Maximum fleet CPU use, percent of all CPU threads", default = "no limit" },
+  { key = "fleet_share.memory_high_mb", subject = "Places and limits", name = "Memory use above which the system slows the fleet, MiB", default = "no limit" },
+  { key = "fleet_share.memory_max_mb", subject = "Places and limits", name = "Maximum memory the fleet may use, MiB", default = "no limit" },
+  { key = "fleet_share.tasks_max", subject = "Places and limits", name = "Maximum number of fleet processes and threads", default = "no limit" },
 ]
 
 [[source]]
