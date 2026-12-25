@@ -6,6 +6,8 @@
 switched off at times, or that its owner also uses, gets `restricted`; a computer that is
 always on and serves only the fleet gets `worker`. Under WSL the class sets the memory limit
 only: every class gets all logical processors, at Windows priority `Idle`.
+On every class a `plangraph.env` line written by hand wins over the host profile
+([host tools](host-tools.md)), so write by hand only what this computer must set itself.
 
 The class does not select setup work. The [fleet setup components](setup-components.md)
 select hosts by platform, registry id and deployment role.

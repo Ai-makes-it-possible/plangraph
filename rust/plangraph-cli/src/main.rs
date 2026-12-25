@@ -307,7 +307,19 @@ fn run() -> i32 {
         Ok(values) => values,
         Err(error) => {
             eprintln!("{error}");
-            return 2;
+            if args.first().is_some_and(|arg| arg == "feed") && args.iter().any(|a| a == "--once") {
+                if let Err(record) = feeder::record_refused_tick(&home, &error) {
+                    eprintln!("cannot record the refused feeder tick: {record}");
+                }
+            }
+            // Oversight still runs: it is what reports a file that stops everything else.
+            let oversight = args
+                .first()
+                .is_some_and(|arg| arg == "oversight" || arg == "oversight-check");
+            match env::load_accepted_lines(&env_path, std::env::vars()) {
+                Ok(values) if oversight => values,
+                _ => return 2,
+            }
         }
     };
     #[cfg(unix)]

@@ -117,7 +117,7 @@ name = "pg-feeder"
 files = ["pg-feeder.service", "pg-feeder.timer"]
 hosts = ["keeper", "worker"]
 env_files = ["plangraph.env"]
-first_run = "journalctl --user -u pg-feeder shows a dry-run shadow pass; feeder.off holds the timer"
+first_run = "journalctl --user -u pg-feeder shows a dry-run shadow pass; feeder.off stops live starts, not the timer"
 
 [[unit]]
 name = "pg-throughput"

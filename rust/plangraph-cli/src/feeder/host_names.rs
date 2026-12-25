@@ -54,6 +54,8 @@ pub fn known_names(path: &Path) -> Result<KnownNames, String> {
 
 /// The one identity behind a name. A name the registry knows, or whose first DNS label it
 /// knows, is the registry's id. Resolve a former name's target through the same registry.
+/// An id that is itself a former name gives the present name, unless the registry names
+/// another computer by the present name.
 pub fn host_id(name: &str, known: &KnownNames) -> String {
     let name = name.trim_end_matches('.').to_ascii_lowercase();
     let label = name.split('.').next().unwrap_or_default();
@@ -70,8 +72,15 @@ pub fn host_id(name: &str, known: &KnownNames) -> String {
             .find(|(former, _)| *former == label)
             .map_or_else(|| name.to_owned(), |(_, id)| (*id).to_owned())
     };
+    let present = |id: String| {
+        let target = former(&id);
+        match listed(&target) {
+            Some(other) if other != id => id,
+            _ => target,
+        }
+    };
     match listed(&name).or_else(|| listed(label)) {
-        Some(id) if listed(&id).is_some() => id,
+        Some(id) if listed(&id).is_some() => present(id),
         Some(id) => former(&id),
         None => {
             let target = former(&name);

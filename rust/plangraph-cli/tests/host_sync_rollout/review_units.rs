@@ -12,7 +12,7 @@ fn held_timer_resumes_after_its_marker_is_removed() {
         } else {
             assert!(fixture.run().status.success());
         }
-        let marker = fixture.home.join(".config/plangraph/feeder.off");
+        let marker = fixture.home.join(".config/plangraph/observer.off");
         fs::write(&marker, "").unwrap();
         let output = fixture.run();
         assert!(output.status.success(), "{output:?}");
@@ -107,7 +107,7 @@ fn hold_created_during_build_prevents_activation() {
         cargo,
         original.replacen(
             "else\n",
-            "else\n  : > \"$HOME/.config/plangraph/feeder.off\"\n",
+            "else\n  : > \"$HOME/.config/plangraph/observer.off\"\n",
             1,
         ),
     );

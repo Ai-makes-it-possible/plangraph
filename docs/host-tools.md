@@ -585,6 +585,12 @@ If the host registry is unreadable, `feeder.error` still reports failure events
 and flags incomplete idle-place coverage. `feeder.silent` and `hold.unowned`
 continue to check the local timer and hold state.
 
+`feeder.error` also reads the recorded ticks in `feeder/shadow.json`, dry ticks
+included. When every recorded tick has ended in an error for 15 minutes it raises
+one urgent finding with the last reason; one tick that decides again clears it.
+A `feed --once` that stops at a refused `plangraph.env` is recorded there too, and
+`oversight` still runs on the lines of that file that the reader accepts.
+
 On the keeper host `landing.queue` reports a [land-queue tick](land-queue.md) that cannot
 read a source or does not run, and `ci.waiting` reports a [CI job that no runner takes](ci-waiting.md)
 once two hourly runs see it.
@@ -869,6 +875,13 @@ and verifies the environment of any active service it restarts.
 An assignment in an environment file that a shipped unit reads, including
 `hand-writer-reaper.env` for `pg-disk-hygiene.service` and
 `pg-spawnd-serve.service`, overrides the profile default.
+
+A line the operator wrote in `plangraph.env` wins over the profile: the generated
+block leaves out its key, so no key stands twice. Before the installer replaces
+the file it reads the new text with the program's own reader. A text the reader
+refuses leaves the old file in place, and the message names the line number and
+the key, never the value. `host-profile drift` reports a `plangraph.env` that the
+reader refuses.
 
 Worktree drive admission reads `PLANGRAPH_WORKTREE_MOUNTS`,
 `PLANGRAPH_WORKTREE_DRIVE_POLICY`, `PLANGRAPH_WORKTREE_MOUNT_SELECTION` and

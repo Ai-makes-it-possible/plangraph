@@ -116,3 +116,45 @@ fn successful_empty_keeper_reply_raises_no_oversight_alarm() {
     let alarms = oversight_inbox(&feeder);
     assert!(alarms.is_empty(), "{alarms:?}");
 }
+
+/// A refused settings file ends every tick before it decides; the alarm must still come.
+#[test]
+fn a_feeder_that_only_fails_for_fifteen_minutes_raises_one_alarm() {
+    let feeder = Feeder::new(HOST);
+    feeder.write("fixture.env", "PG_LEASE_S=1\nPG_LEASE_S=2\n");
+    let tick = || {
+        let args = ["feed", "--once", "--dry-run", "--record-shadow"];
+        let output = feeder.command().args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+    };
+    let shadow = feeder.at(".local/state/plangraph/feeder/shadow.json");
+    tick();
+    let mut rows: Vec<Value> = serde_json::from_slice(&std::fs::read(&shadow).unwrap()).unwrap();
+    assert_eq!(rows[0]["reason"], "duplicate env key PG_LEASE_S on line 2");
+    assert!(oversight_inbox(&feeder).is_empty());
+    rows[0]["at"] = (rows[0]["at"].as_i64().unwrap() - 960).into();
+    std::fs::write(&shadow, serde_json::to_vec(&rows).unwrap()).unwrap();
+    tick();
+    let alarms = oversight_inbox(&feeder);
+    assert_eq!(alarms.len(), 1, "{alarms:?}");
+    assert_eq!(alarms[0]["check"], "feeder.error", "{alarms:?}");
+    let summary = alarms[0]["summary"].as_str().unwrap();
+    assert!(
+        summary.contains("duplicate env key PG_LEASE_S"),
+        "{summary}"
+    );
+    // A bus client that confirms the line: an unconfirmed urgent line stays open until sent.
+    std::fs::create_dir_all(feeder.at(".local/bin")).unwrap();
+    feeder.script("../.local/bin/fleet-msg", "echo 'sent 1f seq=1'");
+    // One tick that decides again clears the alarm, though no live event is ever written.
+    let mut rows: Vec<Value> = serde_json::from_slice(&std::fs::read(&shadow).unwrap()).unwrap();
+    let mut good = rows.last().unwrap().clone();
+    good["error"] = false.into();
+    rows.push(good);
+    std::fs::write(&shadow, serde_json::to_vec(&rows).unwrap()).unwrap();
+    for _ in 0..3 {
+        oversight_inbox(&feeder);
+    }
+    let left = oversight_inbox(&feeder);
+    assert!(left.iter().all(|row| row["state"] == "cleared"), "{left:?}");
+}

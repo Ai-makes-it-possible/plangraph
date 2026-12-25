@@ -174,8 +174,8 @@ write them here by hand, a hand line overrides the profile. `host-roles`: `worke
 `host-sync.json`: see linux.md L7; `whoami` =
 `["plangraph","keeper","--as","host-<id>","whoami"]`, `spawn` =
 `["env","PYTHONPATH=<home>/code/plangraph/src","/usr/bin/python3","-m","plangraph.spawner.cli","spawn","--dry-run"]`.
-Write no `SCCACHE_DIR` by hand: the host profile writes it, and a second line makes
-`plangraph-sccache-check` fail with `invalid or duplicate env line`.
+Write no `SCCACHE_DIR` by hand either: the host profile writes it, and a hand line wins
+over it.
 
 ## R5 readiness probes
 
