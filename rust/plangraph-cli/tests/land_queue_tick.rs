@@ -20,6 +20,15 @@ const MATRIX: &str = include_str!("../../../deploy/ci-watch/matrix.toml");
 
 const GH: &str = r#"#!/bin/sh
 forge="$HOME/forge"
+echo "$*" >> "$forge/calls"
+# The second read of the pull request follows the guard: the receipt then cannot be written.
+case "$*" in *"pullRequest(number"*)
+  echo >> "$forge/reads"
+  if [ -e "$forge/lose-receipts" ] && [ "$(wc -l < "$forge/reads")" -ge 2 ]; then
+    receipts="$HOME/.local/state/plangraph/land-queue/queued.json"
+    rm -f "$receipts"; mkdir "$receipts"
+  fi ;;
+esac
 case "$*" in
   *enqueuePullRequest*) echo "$*" >> "$forge/enqueued"; cat "$forge/entry.json" ;;
   *"mergeQueue("*) cat "$forge/queue.json" ;;
@@ -214,7 +223,8 @@ impl Site {
                 self.records
             ),
             &json!({"role": "review", "status": "completed", "exit_code": 0, "head_sha": head,
-                "chosen_leg": {"family": family}, "stdout_tail": answer})
+                "chosen_leg": {"family": family}, "served_family": family,
+                "stdout_tail": answer})
             .to_string(),
         );
     }
@@ -262,8 +272,15 @@ impl Site {
         self.answer("jobs.json", &json!({"jobs": jobs}));
     }
 
-    /// Run one tick and return its record.
+    /// Run one tick that reads every source and return its record.
     fn tick(&self) -> Value {
+        let record = self.tick_with(&[]);
+        assert_eq!(record["unreadable"], json!([]), "{record}");
+        record
+    }
+
+    /// Run one tick with these variables besides the usual ones.
+    fn tick_with(&self, extra: &[(&str, &str)]) -> Value {
         let home = self.home();
         let python = test_python::command();
         let path = std::env::join_paths(std::iter::once(home.join(".local/bin")).chain(
@@ -288,15 +305,14 @@ impl Site {
             .env("PG_URL", "http://keeper.invalid")
             .env("PG_TOKEN_FILE", home.join("keeper-token"))
             .env("PG_LAND_QUEUE_MODE", "act")
+            .envs(extra.iter().copied())
             .args(["land-queue", "tick"])
             .output()
             .unwrap();
         assert!(output.status.success(), "{output:?}");
         let record = fs::read(home.join(".local/state/plangraph/land-queue/last.json"))
             .unwrap_or_else(|_| panic!("no record: {output:?}"));
-        let record: Value = serde_json::from_slice(&record).unwrap();
-        assert_eq!(record["unreadable"], json!([]), "{output:?}");
-        record
+        serde_json::from_slice(&record).unwrap()
     }
 
     fn enqueued(&self) -> String {
@@ -415,4 +431,27 @@ fn each_refusal_names_its_reason() {
     let record = site.tick();
     assert_eq!(refusals(&record, 11), json!(["queued-before"]), "{record}");
     assert_eq!(site.enqueued(), sent);
+}
+
+/// The production admission records `sent` before its mutation and sends nothing without it.
+#[test]
+fn a_receipt_the_production_admission_cannot_write_enqueues_nothing() {
+    let mut site = Site::new();
+    let head = site.pull(1, &format!("Plan-Item: {ITEM}\nWriter: claude-sonnet-5-6"));
+    site.review(&head, "openai", "VERDICT: PASS\n");
+    site.publish("success", 1);
+    write(site.home(), "forge/lose-receipts", "");
+    let record = site.tick_with(&[]);
+    assert_eq!(record["unreadable"], json!(["queued-json"]), "{record}");
+    assert_eq!(site.enqueued(), "");
+}
+
+#[test]
+fn an_unreadable_token_file_asks_github_nothing() {
+    let site = Site::new();
+    let missing = site.home().join("no-such-file");
+    let record = site.tick_with(&[("PLANGRAPH_GH_TOKEN_FILE", missing.to_str().unwrap())]);
+    assert_eq!(record["unreadable"], json!(["token"]), "{record}");
+    assert_eq!(record["pulls"], json!([]));
+    assert!(!site.home().join("forge/calls").exists(), "gh was asked");
 }

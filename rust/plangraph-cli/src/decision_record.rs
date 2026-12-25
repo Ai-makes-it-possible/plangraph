@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use repo::{first_line, main_log, Repo};
+use repo::{first_line, Repo};
 
 pub const USAGE: &str = "usage: plangraph decision record --project NAME --by NAME --text TEXT [--why TEXT] [--data-repo DIR]";
 /// The environment's data repository, when `--data-repo` is absent.
@@ -41,9 +41,10 @@ impl Request {
         rows::table_row(id, project, &format!("{text} | {by} | {why}"))
     }
 
-    /// The identity of a call: the same four values reuse the same id.
+    /// The identity of a call: the same four values reuse the same id. Space around a value is
+    /// no part of it, as the row does not hold it either.
     fn digest(&self) -> String {
-        let values = [&self.project, &self.by, &self.text, &self.why].map(String::as_str);
+        let values = [&self.project, &self.by, &self.text, &self.why].map(|value| value.trim());
         format!("{:x}", Sha256::digest(values.join("\n")))
     }
 
@@ -180,7 +181,7 @@ fn publish(
     }
     let dir = repo.dir;
     let mut unchanged = |host: &mut dyn Host| {
-        if main_log(host, dir)? == log {
+        if (Repo { dir, host }).main_log()? == log {
             Ok(())
         } else {
             Err("the log on main changed while the checks ran".to_owned())
@@ -233,7 +234,9 @@ pub(crate) fn record(request: &Request, host: &mut dyn Host) -> (i32, String) {
         dir: &request.data_repo,
         project: &request.project,
         workflow: std::env::var(WORKFLOW_ENV)
-            .unwrap_or_else(|_| crate::land::DEFAULT_DATA_WORKFLOW.into()),
+            .ok()
+            .filter(|workflow| !workflow.is_empty())
+            .unwrap_or_else(|| crate::land::DEFAULT_DATA_WORKFLOW.into()),
         until: Instant::now() + DEADLINE,
     };
     let mut repo = Repo {
@@ -292,7 +295,9 @@ fn parse(args: &[String], data_repo: Option<String>) -> Result<Request, String> 
         data_repo: values
             .get("--data-repo")
             .map(|dir| (*dir).to_owned())
-            .or(data_repo.filter(|dir| !dir.is_empty()))
+            .or(data_repo)
+            // Git reads an empty directory as the one it stands in.
+            .filter(|dir| !dir.is_empty())
             .ok_or_else(|| format!("give --data-repo or set {DATA_REPO_ENV}"))?
             .into(),
     })

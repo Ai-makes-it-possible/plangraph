@@ -1,7 +1,7 @@
 //! The tick against stored GitHub answers, a real repository and stored review records.
 mod fixture;
 
-use fixture::{refusals, Admission, Fixture, ITEM};
+use fixture::{refusals, seat, Admission, Fixture, ITEM};
 use serde_json::{json, Value};
 use std::fs;
 
@@ -242,17 +242,143 @@ fn only_a_whole_review_or_its_stored_approval_votes() {
             "review_group": {"head": head, "index": 1}}),
         );
     }
-    let checkout = fixture.checkout();
-    let reviews = checkout.join(".git/reviews");
+    let tip = fixture.tip.clone();
+    crate::review::gate::publish_split(&fixture.checkout(), &tip, &approved);
+    let record = fixture.run(true).unwrap();
+    assert_eq!(refusals(&record, 1), ["no-vote"], "{record}");
+    assert!(refusals(&record, 2).is_empty(), "{record}");
+}
+
+/// The refusals of a green head whose only review record is `seat` changed by `change`.
+fn refused_with(change: impl FnOnce(&mut Value)) -> Vec<String> {
+    let mut fixture = Fixture::new();
+    let head = fixture.pull(1, &[("src/a.txt", "a\n")]);
+    let mut record = seat(&head, "openai", PASS);
+    change(&mut record);
+    fixture.record(record);
+    let record = fixture.run(true).unwrap();
+    refusals(&record, 1)
+}
+
+#[test]
+fn a_shadow_review_is_no_vote() {
+    let found = refused_with(|record| record["review_shadow_for"] = record["head_sha"].clone());
+    assert_eq!(found, ["no-vote"]);
+}
+
+#[test]
+fn an_origin_or_overflow_copy_is_no_vote() {
+    for copy in ["origin_receipt", "overflow_remote"] {
+        let found = refused_with(|record| record[copy] = json!(true));
+        assert_eq!(found, ["no-vote"], "{copy}");
+    }
+}
+
+#[test]
+fn an_unwitnessed_served_family_is_no_vote() {
+    for served in [json!("unwitnessed"), json!("unknown"), json!(null)] {
+        let found = refused_with(|record| record["served_family"] = served.clone());
+        assert_eq!(found, ["no-vote"], "{served}");
+    }
+    let found = refused_with(|record| {
+        record.as_object_mut().unwrap().remove("served_family");
+    });
+    assert_eq!(found, ["no-vote"], "the declared leg stood in");
+}
+
+#[test]
+fn a_served_writer_family_is_no_vote_whatever_the_leg_declares() {
+    let found = refused_with(|record| record["served_family"] = json!("anthropic"));
+    assert_eq!(found, ["no-vote"]);
+}
+
+/// An ordinary approval records the declared leg of each seat, which is no witness.
+#[test]
+fn an_ordinary_approval_does_not_vote_for_the_declared_leg() {
+    let mut fixture = Fixture::new();
+    let head = fixture.pull(1, &[("src/a.txt", "a\n")]);
+    let mut record = seat(&head, "openai", PASS);
+    record["served_family"] = json!("unwitnessed");
+    fixture.record(record);
+    let reviews = fixture.checkout().join(".git/reviews");
     fs::create_dir_all(&reviews).unwrap();
-    // The approval of the whole review of the second head.
     let tip = fixture.tip.clone();
     fs::write(
-        reviews.join(format!("approval-{approved}.txt")),
-        format!("BASE: {tip}\nWRITER_FAMILIES: claude\nSEAT 1/1 run=r family=openai verdict=PASS\nHEAD: {approved}\nVERDICT: PASS\n"),
+        reviews.join(format!("approval-{head}.txt")),
+        format!("BASE: {tip}\nWRITER_FAMILIES: claude\nSEAT 1/1 run=r family=openai verdict=PASS\nHEAD: {head}\nVERDICT: PASS\n"),
     )
     .unwrap();
     let record = fixture.run(true).unwrap();
     assert_eq!(refusals(&record, 1), ["no-vote"], "{record}");
-    assert!(refusals(&record, 2).is_empty(), "{record}");
+}
+
+#[test]
+fn a_sent_receipt_that_cannot_be_written_sends_nothing_and_keeps_no_trace() {
+    let mut fixture = Fixture::new();
+    fit(&mut fixture, 1, "src/a.txt");
+    fit(&mut fixture, 2, "src/b.txt");
+    fixture.admission = Admission::ReceiptFails;
+    let record = fixture.run(true).unwrap();
+    assert_eq!(record["unreadable"], json!(["queued-json"]), "{record}");
+    assert_eq!(record["pulls"][0]["queued"], false, "{record}");
+    assert_eq!(
+        fixture.asked(),
+        [1],
+        "a later head was sent without receipts"
+    );
+    assert_eq!(receipts(&fixture)[0]["state"], "checking");
+    fixture.admission = Admission::Queues;
+    let record = fixture.run(true).unwrap();
+    assert!(refusals(&record, 1).is_empty(), "{record}");
+    assert_eq!(fixture.asked(), [1, 1, 2]);
+}
+
+#[test]
+fn a_receipt_that_was_not_written_is_not_remembered() {
+    let root = tempfile::tempdir().unwrap();
+    let mut held = super::state::Receipts::read(root.path()).unwrap();
+    fs::create_dir(root.path().join("queued.json")).unwrap();
+    assert!(held.set(1, "head", 1, super::state::Sent::Sent).is_err());
+    assert!(!held.sent(1, "head"));
+}
+
+#[test]
+fn the_shadow_log_keeps_to_its_own_file_and_whole_lines() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    let log = dir.join("shadow.jsonl");
+    fs::write(&log, "{\"torn").unwrap();
+    super::state::publish(dir, &json!({"at": 1}), true).unwrap();
+    assert_eq!(fs::read_to_string(&log).unwrap(), "{\"torn\n{\"at\":1}\n");
+
+    fs::remove_file(&log).unwrap();
+    let other = dir.join("other");
+    fs::write(&other, "kept").unwrap();
+    std::os::unix::fs::symlink(&other, &log).unwrap();
+    assert!(super::state::publish(dir, &json!({"at": 2}), true).is_err());
+    assert_eq!(fs::read_to_string(&other).unwrap(), "kept");
+}
+
+#[test]
+fn unreadable_writer_families_queue_nothing() {
+    let mut fixture = Fixture::new();
+    fit(&mut fixture, 1, "src/a.txt");
+    fixture.python_broken = true;
+    let record = fixture.run(true).unwrap();
+    assert_eq!(record["unreadable"], json!(["writer-families"]), "{record}");
+    assert_eq!(record["pulls"], json!([]));
+    assert!(fixture.asked().is_empty());
+}
+
+#[test]
+fn a_range_with_long_messages_is_still_read() {
+    let mut fixture = Fixture::new();
+    let message = format!(
+        "change\n\n{}\n\nPlan-Item: {ITEM}\nWriter: claude-sonnet-5-6\n",
+        "a line of a long report\n".repeat(50_000)
+    );
+    let head = fixture.pull_with(1, &[("src/a.txt", "a\n")], &message);
+    fixture.review(&head, "openai", PASS);
+    let record = fixture.run(true).unwrap();
+    assert!(refusals(&record, 1).is_empty(), "{record}");
 }

@@ -2,6 +2,7 @@
 use super::waiting::{collect, Read, Report};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+use std::sync::Mutex;
 
 /// 2026-01-01T02:00:00Z.
 pub(crate) const NOW: i64 = 1_767_232_800;
@@ -10,6 +11,10 @@ pub(crate) const NOW: i64 = 1_767_232_800;
 pub(crate) struct Stored {
     pub rest: BTreeMap<String, Value>,
     pub files: BTreeMap<String, Vec<(String, String)>>,
+    /// The `object` of the workflow answer, when it is not built from `files`.
+    pub tree: Option<Value>,
+    /// Every listing that was asked for, without its query.
+    pub asked: Mutex<Vec<String>>,
 }
 
 /// A listing answer with its stated size.
@@ -24,6 +29,8 @@ impl Stored {
         let mut stored = Self {
             rest: BTreeMap::new(),
             files: BTreeMap::new(),
+            tree: None,
+            asked: Mutex::default(),
         };
         let repositories: Vec<Value> = names
             .iter()
@@ -110,6 +117,7 @@ impl Read for Stored {
         } else {
             without_page
         };
+        self.asked.lock().unwrap().push(key.to_owned());
         self.rest
             .get(key)
             .map(Value::to_string)
@@ -124,7 +132,9 @@ impl Read for Stored {
             .flatten()
             .map(|(file, text)| json!({"name": file, "object": {"text": text}}))
             .collect();
-        Ok(json!({"data": {"repository": {"object": {"entries": entries}}}}).to_string())
+        let tree = self.tree.clone();
+        let tree = tree.unwrap_or_else(|| json!({"entries": entries}));
+        Ok(json!({"data": {"repository": {"object": tree}}}).to_string())
     }
 }
 
@@ -272,4 +282,192 @@ fn an_idle_workflow_without_a_runner_in_its_group_is_one_line() {
             1
         )
     );
+}
+
+/// One job with this `strategy.matrix` and `runs-on`.
+fn matrix_job(matrix: &str, runs_on: &str) -> String {
+    format!(
+        "on: push\njobs:\n  build:\n    strategy:\n      matrix: {matrix}\n    runs-on: {runs_on}\n    steps: []\n"
+    )
+}
+
+#[test]
+fn a_literal_matrix_names_its_labels_and_an_edited_one_is_unknown() {
+    let mut github = Stored::new(&["site"]);
+    let os = "${{ matrix.os }}";
+    github.workflow(
+        "site",
+        "plain.yml",
+        &matrix_job("{os: [fleet-ci, ubuntu-24.04]}", os),
+    );
+    github.workflow(
+        "site",
+        "added.yml",
+        &matrix_job("{os: [ubuntu-24.04], include: [{os: fleet-ci}]}", os),
+    );
+    github.workflow(
+        "site",
+        "removed.yml",
+        &matrix_job(
+            "{os: [fleet-ci, ubuntu-24.04], exclude: [{os: fleet-ci}]}",
+            os,
+        ),
+    );
+    assert_eq!(
+        github.lines().0,
+        [
+            "example-org/site plain.yml fleet-ci -",
+            "example-org/site added.yml unknown -",
+            "example-org/site removed.yml unknown -",
+            "unknown: 2"
+        ]
+    );
+}
+
+#[test]
+fn a_matrix_too_large_to_run_is_unknown() {
+    let mut github = Stored::new(&["site"]);
+    let values = (0..20).map(|n| format!("l{n}")).collect::<Vec<_>>();
+    let values = values.join(", ");
+    github.workflow(
+        "site",
+        "wide.yml",
+        &matrix_job(
+            &format!("{{a: [{values}], b: [{values}]}}"),
+            "['${{ matrix.a }}', '${{ matrix.b }}']",
+        ),
+    );
+    assert_eq!(
+        github.lines(),
+        (
+            vec![
+                "example-org/site wide.yml unknown -".to_owned(),
+                "unknown: 1".to_owned()
+            ],
+            0
+        )
+    );
+}
+
+#[test]
+fn only_the_github_context_counts_as_true() {
+    let mut github = Stored::new(&["site"]);
+    let when = |condition: &str| {
+        format!("on: push\njobs:\n  build:\n    if: \"{condition}\"\n    runs-on: fleet-ci\n")
+    };
+    github.workflow("site", "inputs.yml", &when("github.event.inputs.go == 'y'"));
+    github.workflow(
+        "site",
+        "upper.yml",
+        &when("github.ref == 'x' || VARS.GO == '1'"),
+    );
+    github.workflow("site", "index.yml", &when("github.ref == vars['GO']"));
+    assert_eq!(
+        github.lines().0,
+        [
+            "example-org/site inputs.yml fleet-ci -",
+            "example-org/site index.yml unknown -",
+            "example-org/site upper.yml unknown -",
+            "unknown: 2"
+        ]
+    );
+}
+
+#[test]
+fn an_empty_string_takes_the_other_side() {
+    let mut github = Stored::new(&["site"]);
+    github.workflow(
+        "site",
+        "literal.yml",
+        &job("${{ github.ref != '' && '' || 'fleet-ci' }}"),
+    );
+    github.workflow(
+        "site",
+        "json.yml",
+        &job("${{ github.ref != '' && fromJSON(vars.EMPTY) || 'fleet-ci' }}"),
+    );
+    github.set(
+        &actions("site", "variables"),
+        "variables",
+        json!([{"name": "EMPTY", "value": "\"\""}]),
+    );
+    assert_eq!(
+        github.lines().0,
+        [
+            "example-org/site json.yml fleet-ci -",
+            "example-org/site literal.yml fleet-ci -"
+        ]
+    );
+}
+
+#[test]
+fn an_active_workflow_the_tree_lacks_is_never_silent() {
+    let mut github = Stored::new(&["site"]);
+    github.workflow("site", "ci.yml", &job("fleet-ci"));
+    for tree in [json!({"entries": []}), json!(null)] {
+        github.tree = Some(tree);
+        assert_eq!(
+            github.lines(),
+            (
+                vec![
+                    "example-org/site ci.yml unknown -".to_owned(),
+                    "unknown: 1".to_owned()
+                ],
+                0
+            )
+        );
+    }
+    for tree in [json!({}), json!({"entries": null})] {
+        github.tree = Some(tree);
+        assert_eq!(github.lines().1, 2);
+    }
+}
+
+#[test]
+fn a_waiting_group_job_is_the_case_of_its_workflow() {
+    let mut github = Stored::new(&["site"]);
+    github.workflow("site", "ci.yml", &job("{group: release}"));
+    github.set(
+        "orgs/example-org/actions/runner-groups",
+        "runner_groups",
+        json!([{"id": 3, "name": "release"}]),
+    );
+    github.set(
+        "orgs/example-org/actions/runner-groups/3/runners",
+        "runners",
+        json!([]),
+    );
+    github.queued("site", "unused", "2026-01-01T00:30:00Z");
+    github.set(
+        &actions("site", "runs/7/jobs"),
+        "jobs",
+        json!([{"id": 9, "status": "queued", "created_at": "2026-01-01T00:30:00Z", "labels": []}]),
+    );
+    assert_eq!(
+        github.lines().0,
+        ["example-org/site ci.yml group:release 90m"]
+    );
+}
+
+#[test]
+fn a_runner_group_is_listed_once() {
+    let mut github = Stored::new(&["site"]);
+    github.workflow(
+        "site",
+        "ci.yml",
+        &matrix_job(
+            "{os: [a, b, c]}",
+            "{group: release, labels: ['${{ matrix.os }}']}",
+        ),
+    );
+    let groups = "orgs/example-org/actions/runner-groups";
+    github.set(
+        groups,
+        "runner_groups",
+        json!([{"id": 3, "name": "release"}]),
+    );
+    github.set(&format!("{groups}/3/runners"), "runners", json!([]));
+    assert_eq!(github.lines().0.len(), 3);
+    let asked = github.asked.lock().unwrap();
+    assert_eq!(asked.iter().filter(|asked| *asked == groups).count(), 1);
 }

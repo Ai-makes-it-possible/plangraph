@@ -107,6 +107,8 @@ pub(super) enum Admission {
     DiesBefore,
     /// The process ends after the mutation may have left.
     DiesAfter,
+    /// The first `sent` receipt cannot be written; later admissions queue.
+    ReceiptFails,
 }
 
 pub(super) struct Fixture {
@@ -116,6 +118,8 @@ pub(super) struct Fixture {
     pub tip: String,
     pub unknown_main: bool,
     pub keeper_away: bool,
+    /// The keeper's family table cannot be asked.
+    pub python_broken: bool,
     pub admission: Admission,
     /// The arguments of every admission call.
     pub calls: Vec<Vec<String>>,
@@ -159,6 +163,7 @@ impl Fixture {
             tip,
             unknown_main: false,
             keeper_away: false,
+            python_broken: false,
             admission: Admission::Queues,
             calls: Vec::new(),
             next_record: 0,
@@ -199,7 +204,9 @@ impl Fixture {
             write(&work, path, text);
         }
         git(&work, &["add", "-A"]);
-        git(&work, &["commit", "-qm", message]);
+        let file = self.root.path().join("message");
+        fs::write(&file, message).unwrap();
+        git(&work, &["commit", "-qF", file.to_str().unwrap()]);
         let head = git(&work, &["rev-parse", "HEAD"]);
         let reference = format!("HEAD:refs/pull/{number}/head");
         git(&work, &["push", "-qf", "origin", &reference]);
@@ -237,10 +244,7 @@ impl Fixture {
 
     /// Store one finished review run of `head`.
     pub(super) fn review(&mut self, head: &str, family: &str, answer: &str) {
-        self.record(
-            json!({"role": "review", "status": "completed", "exit_code": 0,
-            "head_sha": head, "chosen_leg": {"family": family}, "stdout_tail": answer}),
-        );
+        self.record(seat(head, family, answer));
     }
 
     pub(super) fn record(&mut self, record: Value) {
@@ -256,7 +260,12 @@ impl Fixture {
     /// Run one tick; the record is `None` when another tick holds the lock.
     pub(super) fn run(&mut self, act: bool) -> Option<Value> {
         let (home, checkout, tip) = (self.home(), self.checkout(), self.tip.clone());
-        let python = crate::test_python::command;
+        let broken = self.python_broken;
+        let python = move || match broken {
+            true => std::process::Command::new("false"),
+            false => crate::test_python::command(),
+        };
+        let receipts = self.state("queued.json");
         let ctx = Ctx {
             home: &home,
             repo: &checkout,
@@ -267,7 +276,7 @@ impl Fixture {
             unread: Vec::new(),
         };
         let mut forge = self.forge.clone();
-        let (unknown, away, admission) = (self.unknown_main, self.keeper_away, self.admission);
+        let (unknown, away, mut admission) = (self.unknown_main, self.keeper_away, self.admission);
         let calls = RefCell::new(Vec::new());
         let mut main = || Answer {
             tip: if unknown { String::new() } else { tip.clone() },
@@ -303,6 +312,17 @@ impl Fixture {
                     hook()?;
                     Err("gh api graphql: cut off".to_owned())
                 }
+                Admission::ReceiptFails => {
+                    admission = Admission::Queues;
+                    // A directory in its place makes the write fail; the old file returns.
+                    let kept = fs::read(&receipts).unwrap();
+                    fs::remove_file(&receipts).unwrap();
+                    fs::create_dir(&receipts).unwrap();
+                    let answer = hook();
+                    fs::remove_dir(&receipts).unwrap();
+                    fs::write(&receipts, kept).unwrap();
+                    answer.map(|()| vec!["QUEUED".to_owned()])
+                }
                 Admission::Queues => {
                     if args.iter().any(|arg| arg == "--apply") {
                         hook()?;
@@ -332,6 +352,12 @@ impl Fixture {
             .map(|args| value(args, "--pr").parse().unwrap())
             .collect()
     }
+}
+
+/// The record of one finished review seat whose family the gateway witnessed.
+pub(super) fn seat(head: &str, family: &str, answer: &str) -> Value {
+    json!({"role": "review", "status": "completed", "exit_code": 0, "head_sha": head,
+        "chosen_leg": {"family": family}, "served_family": family, "stdout_tail": answer})
 }
 
 fn value<'a>(args: &'a [String], flag: &str) -> &'a str {

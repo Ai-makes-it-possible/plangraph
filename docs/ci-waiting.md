@@ -20,10 +20,13 @@ A case is one repository, workflow file and label set:
 
 A label set of GitHub's runners (`ubuntu-*`, `windows-*`, `macos-*`) is never a case of
 the second kind. `runs-on` is resolved for a literal, a list, `{group, labels}`,
-`vars.X`, `fromJSON(vars.X)`, a literal matrix list and `C && A || 'B'`. A job whose `if`
+`vars.X`, `fromJSON(vars.X)`, a literal matrix list and `C && A || 'B'`. A matrix with
+`include` or `exclude`, or with more than 256 combinations, is not resolved. A job whose `if`
 is false with the current variables is switched off. Every other form is printed as
 `<owner/repository> <workflow file> unknown -` and counted in a last line `unknown: N`;
-it is never treated as good.
+it is never treated as good. So is an active workflow that the default branch does not hold.
+
+A waiting job that asks for a runner group and no label is the case of that group.
 
 Exit 2 when something cannot be read (each is named, and also when the owner list is empty
 or an owner has no repository listed), else 1 when there is a case, else 0.

@@ -159,8 +159,8 @@ fn items(messages: &[String], body: &str) -> Vec<String> {
     keys.into_iter().collect()
 }
 
-/// Text from GitHub without credential shapes or this host's home path.
-fn public(text: &str, home: &Path) -> String {
+/// Text without credential shapes or this host's home path.
+pub(crate) fn public(text: &str, home: &Path) -> String {
     let text = redact(text);
     match home.to_str().filter(|home| home.len() > 1) {
         Some(home) => text.replace(home, "~"),

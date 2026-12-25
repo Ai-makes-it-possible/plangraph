@@ -6,6 +6,8 @@ use std::{
 };
 
 const LIMIT: Duration = Duration::from_secs(60);
+/// The messages of one range can be far longer than the ordinary output of a command.
+const STDOUT_LIMIT: usize = 16 << 20;
 
 /// Run Git with the service's own environment, which holds the credentials of a fetch.
 fn run(repo: &Path, args: &[&str]) -> Result<Output, String> {
@@ -16,7 +18,7 @@ fn run(repo: &Path, args: &[&str]) -> Result<Output, String> {
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_NO_REPLACE_OBJECTS", "1")
         .args(args);
-    pg_worker_core::host_command::capture(&mut command, LIMIT)
+    pg_worker_core::host_command::capture_with_stdout_limit(&mut command, LIMIT, STDOUT_LIMIT)
         .map_err(|error| format!("git {}: {error}", args[0]))
 }
 

@@ -1,6 +1,6 @@
 //! The review records of this computer and what they say about one head.
 use super::judge::{sentence_names, Votes};
-use pg_worker_core::{review_split::SeatVerdict, review_text};
+use pg_worker_core::{review_split::SeatVerdict, review_text, run::review_signal};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -27,15 +27,17 @@ pub(crate) struct Records {
     pub damaged: BTreeSet<String>,
 }
 
-/// The seat of a record; `None` for another role, an unfinished run or an unrecorded family.
+/// The seat of a record. `None` for another role, an unfinished run, a shadow review, a copy of
+/// another host's run and a run without a witnessed family: the declared leg never stands in.
 fn review(record: &Value) -> Option<Review> {
-    if record["role"] != "review" || !review_text::completed_seat(record) {
+    if record["role"] != "review"
+        || !review_text::completed_seat(record)
+        || record["review_shadow_for"].is_string()
+        || review_signal::is_origin_copy(record)
+    {
         return None;
     }
-    let family = record["chosen_leg"]["family"]
-        .as_str()
-        .or_else(|| record["served_family"].as_str())
-        .filter(|family| !family.is_empty() && *family != "unknown")?;
+    let family = review_text::stated_identity(&record["served_family"])?;
     let answer = review_text::record_answer(record).unwrap_or_default();
     let verdict = review_text::completed_seat_verdict(record, &answer).map(|d| d.verdict());
     Some(Review {

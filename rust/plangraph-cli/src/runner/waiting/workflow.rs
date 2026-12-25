@@ -21,13 +21,20 @@ fn text(node: &Yaml<'_>) -> Option<String> {
         .or_else(|| node.as_bool().map(|b| b.to_string()))
 }
 
-/// The literal lists of `strategy.matrix`; a computed one has no entry.
+/// GitHub runs at most this many jobs of one matrix.
+const JOBS: usize = 256;
+
+/// The literal lists of `strategy.matrix`; a computed one has no entry. `include` and `exclude`
+/// change which values run, so a matrix with either has no entry at all.
 fn matrix(job: &Yaml<'_>) -> Matrix {
     let mut matrix = Matrix::new();
-    let table = job
+    let node = job
         .as_mapping_get("strategy")
-        .and_then(|strategy| strategy.as_mapping_get("matrix"))
-        .and_then(Yaml::as_mapping);
+        .and_then(|strategy| strategy.as_mapping_get("matrix"));
+    let edited = ["include", "exclude"]
+        .iter()
+        .any(|key| node.is_some_and(|node| node.as_mapping_get(key).is_some()));
+    let table = node.filter(|_| !edited).and_then(Yaml::as_mapping);
     for (name, values) in table.into_iter().flatten() {
         let sets = values.as_sequence().and_then(|values| {
             values
@@ -55,15 +62,16 @@ fn combined(node: &Yaml<'_>, vars: &Vars, matrix: &Matrix) -> Option<Sets> {
         .into_iter()
         .try_fold(vec![Vec::new()], |sets: Sets, entry| {
             let choices = expression::labels(&text(entry)?, vars, matrix)?;
-            Some(
+            // More combinations than GitHub runs cannot be told.
+            (sets.len().saturating_mul(choices.len()) <= JOBS).then(|| {
                 sets.iter()
                     .flat_map(|set| {
                         choices
                             .iter()
                             .map(|choice| set.iter().chain(choice).cloned().collect())
                     })
-                    .collect(),
-            )
+                    .collect()
+            })
         })
 }
 

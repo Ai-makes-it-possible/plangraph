@@ -38,9 +38,12 @@ and every lost test (the test name, or `file::name`):
 NO-CHECK-WEAKENED: deploy/manifest.toml tests::refuses_an_empty_head
 ```
 
-Votes are read on the computer that runs the tick: run records and stored approvals. A record of
-one part of a split review does not count; the stored approval of the whole review does. A family
-that is not recorded is no vote.
+Votes are read on the computer that runs the tick: run records and stored approvals. A run record
+votes with the family witnessed for its run (`served_family`): without a known one it is no vote,
+and the family of the declared leg never stands in. A shadow review and a copy of another
+computer's run are no vote. A record of one part of a split review does not count; the stored
+joined approval of the whole review does. An ordinary approval records only the declared legs and
+does not vote by itself.
 
 ## State
 

@@ -87,6 +87,7 @@ impl Fixture {
             pulls: Arc::default(),
             while_waiting: None,
             die_after: None,
+            merged_during_fetch: false,
         }
     }
 
@@ -144,6 +145,8 @@ struct Forge {
     pulls: Arc<Mutex<Pulls>>,
     while_waiting: Option<Meanwhile>,
     die_after: Option<Step>,
+    /// Whether somebody held the fetch lock of the data clone at a merge.
+    merged_during_fetch: bool,
 }
 
 impl Forge {
@@ -172,6 +175,9 @@ impl Forge {
         }
         git(&self.merger, &["push", "-q", "origin", "HEAD:main"]);
         self.pulls.lock().unwrap().all[number - 1].1 = false;
+        let lock = self.origin.parent().unwrap().parent().unwrap();
+        let lock = lock.join("data/.git/decision-fetch");
+        self.merged_during_fetch |= !crate::atomic::lock_available(&lock).unwrap();
         self.die(Step::Merge);
         Ok(r#"{"merged":true}"#.into())
     }
@@ -356,4 +362,122 @@ fn two_identical_calls_at_once_end_with_one_row() {
         "refs/decision-ids/D-7171"
     );
     assert_eq!(first.pulls.lock().unwrap().all.len(), 1);
+}
+
+#[test]
+fn space_around_a_value_is_the_same_call() {
+    let fixture = Fixture::new(LOG);
+    let mut host = fixture.host();
+    let one = record(&fixture.request("first"), &mut host);
+    let mut padded = fixture.request("  first ");
+    padded.by = " routing-1 ".into();
+    padded.why = "  because ".into();
+    let two = record(&padded, &mut host);
+    assert_eq!(one, two);
+    assert_eq!(
+        fixture.refs("refs/decision-ids"),
+        "refs/decision-ids/D-7171"
+    );
+}
+
+/// The check before the merge reads main under the same lock as every other read of it.
+#[test]
+fn the_merge_waits_for_another_fetch_of_the_clone() {
+    let fixture = Fixture::new(LOG);
+    let mut host = fixture.host();
+    let lock = fixture.data().join(".git/decision-fetch");
+    let other = Arc::new(Mutex::new(None));
+    let kept = other.clone();
+    host.while_waiting = Some(Box::new(move || {
+        let held = crate::atomic::lock(&lock).unwrap();
+        *kept.lock().unwrap() = Some(std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(1));
+            drop(held);
+        }));
+    }));
+    let (code, line) = record(&fixture.request("first"), &mut host);
+    other.lock().unwrap().take().unwrap().join().unwrap();
+    assert_eq!(code, 0, "{line}");
+    assert!(!host.merged_during_fetch);
+}
+
+#[test]
+fn an_empty_data_repository_is_no_directory() {
+    let flags = [
+        "--project",
+        "p",
+        "--by",
+        "b",
+        "--text",
+        "t",
+        "--data-repo",
+        "",
+    ]
+    .map(str::to_owned);
+    // Never `run`: Git reads an empty directory as the one it stands in.
+    assert!(parse(&flags, None).is_err());
+    assert!(parse(&flags, Some("data".into())).is_err());
+}
+
+#[test]
+fn a_second_clone_reads_the_reservations_it_does_not_have() {
+    let fixture = Fixture::new(LOG);
+    let second = fixture.root.path().join("data2");
+    git(
+        fixture.root.path(),
+        &[
+            "clone",
+            "-q",
+            fixture.origin().to_str().unwrap(),
+            second.to_str().unwrap(),
+        ],
+    );
+    identity(&second);
+    let mut host = fixture.host();
+    host.die_after = Some(Step::Reservation);
+    let request = fixture.request("first");
+    let ended =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| record(&request, &mut host)));
+    assert!(ended.is_err());
+    host.die_after = None;
+    let mut other = fixture.request("other");
+    other.data_repo = second.clone();
+    let (code, line) = record(&other, &mut host);
+    assert_eq!(code, 0, "{line}");
+    assert!(line.starts_with("D-7172 on main "), "{line}");
+    let mut again = request.clone();
+    again.data_repo = second;
+    let (code, line) = record(&again, &mut host);
+    assert_eq!(code, 0, "{line}");
+    assert!(line.starts_with("D-7171 on main "), "{line}");
+}
+
+#[test]
+fn a_later_call_names_the_commit_that_landed_the_row() {
+    let fixture = Fixture::new(LOG);
+    let mut host = fixture.host();
+    let request = fixture.request("first");
+    let one = record(&request, &mut host);
+    let merger = fixture.root.path().join("merger");
+    git(&merger, &["pull", "-q", "origin", "main"]);
+    std::fs::write(merger.join("later.txt"), "later\n").unwrap();
+    git(&merger, &["add", "-A"]);
+    git(&merger, &["commit", "-qm", "later"]);
+    git(&merger, &["push", "-q", "origin", "HEAD:main"]);
+    assert_eq!(record(&request, &mut host), one);
+}
+
+#[test]
+fn a_reserved_id_without_a_successor_is_an_error() {
+    let fixture = Fixture::new(LOG);
+    git(
+        &fixture.origin(),
+        &[
+            "update-ref",
+            &format!("refs/decision-ids/D-{}", u64::MAX),
+            "main",
+        ],
+    );
+    let (code, line) = record(&fixture.request("first"), &mut fixture.host());
+    assert_eq!(code, 1, "{line}");
 }

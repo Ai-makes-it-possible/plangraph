@@ -174,14 +174,18 @@ fn approval_base(text: &str) -> &str {
         .unwrap_or_default()
 }
 
-/// The reviewer families outside its writers of the stored approval of exactly `head`, when that
-/// approval covers the whole range against `base`.
+/// The reviewer families outside its writers of the joined split approval of exactly `head`, when
+/// that approval covers the whole range against `base`. An ordinary approval records only the
+/// declared leg of each seat, so it yields none: the run records of its seats vote.
 pub(crate) fn exact_families(repo: &Path, head: &str, base: &str) -> Option<BTreeSet<String>> {
     let base = resolve_commit(repo, base).ok()?;
     let path = approvals_dir(repo)
         .ok()?
         .join(format!("approval-{head}.txt"));
     let text = fs::read_to_string(&path).ok()?;
+    if text.lines().any(|line| line.starts_with("SEAT ")) {
+        return None;
+    }
     let reviewed_base = approval_base(&text);
     (resolve_commit(repo, reviewed_base).ok()? == reviewed_base
         && covers_current_range(repo, reviewed_base, head, &base).ok()?)
@@ -395,3 +399,5 @@ pub(super) fn run(args: &[String]) -> i32 {
 #[cfg(test)]
 #[path = "review_gate_tests.rs"]
 mod tests;
+#[cfg(all(test, unix))]
+pub(crate) use tests::publish_split;

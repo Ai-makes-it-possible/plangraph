@@ -13,7 +13,7 @@ use crate::{
     ci_watch::github::{self, Gh, Github},
     feeder::{SlowKeeper, Transport},
     land::{main_gh, main_state::Answer, queue_admit},
-    pull_requests,
+    pull_requests::{self, public},
 };
 use serde_json::{json, Value};
 use state::{Receipts, Sent};
@@ -96,7 +96,10 @@ fn judge_all(
     let candidates = match collect::candidates(ctx, world, &sources) {
         Ok(candidates) => candidates,
         Err(error) => {
-            eprintln!("land-queue: unreadable writer-families: {error}");
+            eprintln!(
+                "land-queue: unreadable writer-families: {}",
+                public(&error, ctx.home)
+            );
             unread.push("writer-families".into());
             return;
         }
@@ -148,15 +151,6 @@ fn judge_all(
     }
 }
 
-/// Text without credential shapes or this host's home path.
-fn public(text: &str, home: &Path) -> String {
-    let text = pg_worker_core::redact::redact(text);
-    match home.to_str().filter(|home| home.len() > 1) {
-        Some(home) => text.replace(home, "~"),
-        None => text,
-    }
-}
-
 /// What a send changes for the heads after it.
 struct Outcome {
     /// The head holds a place of the cap.
@@ -202,13 +196,24 @@ fn send(
     .map(str::to_owned)
     .to_vec();
     args.extend(ctx.act.then(|| "--apply".to_owned()));
-    let mut sending = false;
+    let (mut sending, mut unwritten) = (false, None);
     let answer = (world.admit)(&args, &mut || {
-        receipts.set(number, head, ctx.now, Sent::Sent)?;
+        if let Err(error) = receipts.set(number, head, ctx.now, Sent::Sent) {
+            unwritten = Some(error.clone());
+            return Err(error);
+        }
         sending = true;
         Ok(())
     });
     let mut stop = false;
+    if let Some(error) = unwritten {
+        // The hook refused: nothing was sent, and no later head can be recorded either.
+        failed(unread, error);
+        return Outcome {
+            counts: false,
+            stop: true,
+        };
+    }
     match answer {
         Ok(lines) => {
             for line in lines {
@@ -271,7 +276,7 @@ fn execute(home: &Path, env: &BTreeMap<String, String>) -> Result<i32, String> {
         Ok(Some(token)) => pull_requests::use_only(&token),
         Ok(None) => {}
         Err(error) => {
-            eprintln!("land-queue: unreadable token: {error}");
+            eprintln!("land-queue: unreadable token: {}", public(&error, home));
             unread.push("token".to_owned());
         }
     }
@@ -305,16 +310,13 @@ fn execute(home: &Path, env: &BTreeMap<String, String>) -> Result<i32, String> {
         return Ok(0);
     };
     for row in record["pulls"].as_array().into_iter().flatten() {
-        println!(
-            "#{} {} {}",
-            row["pr"],
-            match (row["queued"] == true, ctx.act) {
-                (true, true) => "queued",
-                (true, false) => "would queue",
-                (false, _) => "waits",
-            },
-            row["refusals"]
-        );
+        let state = match (row["queued"] == true, ctx.act) {
+            _ if row["in_queue"] == true => "in queue",
+            (true, true) => "queued",
+            (true, false) => "would queue",
+            (false, _) => "waits",
+        };
+        println!("#{} {state} {}", row["pr"], row["refusals"]);
     }
     println!("unreadable: {}", record["unreadable"]);
     Ok(0)
@@ -328,7 +330,7 @@ pub fn run(home: &Path, env: &BTreeMap<String, String>, args: &[String]) -> i32 
         return 2;
     }
     execute(home, env).unwrap_or_else(|error| {
-        eprintln!("land-queue: {error}");
+        eprintln!("land-queue: {}", public(&error, home));
         2
     })
 }

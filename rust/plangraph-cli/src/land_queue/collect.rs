@@ -12,7 +12,10 @@ use crate::{
     pull_requests::{self, listing},
 };
 use pg_worker_core::{ci_docs_only, gate_path_tables, writer_families};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    path::Path,
+};
 
 /// The sources the whole tick needs. When one cannot be read, nothing is queued or judged.
 pub(super) struct Sources {
@@ -27,9 +30,14 @@ pub(super) struct Sources {
 }
 
 /// Keep the value of a readable source and name an unreadable one.
-fn source<T>(unread: &mut Vec<String>, name: &str, read: Result<T, String>) -> Option<T> {
+fn source<T>(
+    unread: &mut Vec<String>,
+    home: &Path,
+    name: &str,
+    read: Result<T, String>,
+) -> Option<T> {
     read.map_err(|error| {
-        let error = pg_worker_core::redact::redact(&error);
+        let error = pull_requests::public(&error, home);
         eprintln!("land-queue: unreadable {name}: {error}");
         unread.push(name.to_owned());
     })
@@ -41,35 +49,40 @@ pub(super) fn sources(ctx: &Ctx<'_>, world: &mut World<'_>) -> Result<Sources, V
     let mut unread = Vec::new();
     let receipts = source(
         &mut unread,
+        ctx.home,
         "queued-json",
         Receipts::read(&super::state::dir(ctx.home)),
     );
     let pulls = source(
         &mut unread,
+        ctx.home,
         "pull-requests",
         listing::open_pulls(world.gh, ctx.slug),
     );
     let queue = source(
         &mut unread,
+        ctx.home,
         "merge-queue",
         listing::merge_queue(world.gh, ctx.slug),
     );
     let required = source(
         &mut unread,
+        ctx.home,
         "required-checks",
         ready::required_checks(world.gh),
     );
-    let known = source(&mut unread, "keeper-items", (world.items)());
-    let records = source(&mut unread, "run-records", votes::read(ctx.home));
+    let known = source(&mut unread, ctx.home, "keeper-items", (world.items)());
+    let records = source(&mut unread, ctx.home, "run-records", votes::read(ctx.home));
     let answer = (world.main)();
     let state = match &answer.state {
         State::StateUnknown { failing_read } => Err(failing_read.clone()),
         _ => Ok(()),
     };
-    let tip = source(&mut unread, "main-state", state)
+    let tip = source(&mut unread, ctx.home, "main-state", state)
         .and_then(|()| {
             source(
                 &mut unread,
+                ctx.home,
                 "main-not-fetched",
                 git::fetch_main(ctx.repo, &answer.tip),
             )
@@ -78,7 +91,7 @@ pub(super) fn sources(ctx: &Ctx<'_>, world: &mut World<'_>) -> Result<Sources, V
     let gate_paths = tip.and_then(|tip| {
         let table = git::blob(ctx.repo, &tip, "tools/ci_commit_gate.py")
             .and_then(|text| gate_path_tables::gate_paths(&text));
-        source(&mut unread, "gate-paths", table)
+        source(&mut unread, ctx.home, "gate-paths", table)
     });
     match (
         receipts, pulls, queue, required, known, records, gate_paths, unread,

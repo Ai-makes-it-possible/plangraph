@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     fs,
-    io::{self, Write},
+    io::{self, Read, Seek, Write},
     path::{Path, PathBuf},
 };
 
@@ -58,16 +58,19 @@ impl Receipts {
 
     /// Record a head's state and publish the file before the caller goes on.
     pub(crate) fn set(&mut self, pr: u64, head: &str, at: i64, state: Sent) -> Result<(), String> {
-        self.rows.retain(|row| row.pr != pr || row.head != head);
-        self.rows.push(Receipt {
+        let mut rows = self.rows.clone();
+        rows.retain(|row| row.pr != pr || row.head != head);
+        rows.push(Receipt {
             pr,
             head: head.to_owned(),
             at,
             state,
         });
-        let bytes = serde_json::to_vec(&self.rows).map_err(|error| error.to_string())?;
+        let bytes = serde_json::to_vec(&rows).map_err(|error| error.to_string())?;
         crate::atomic::write(&self.path, &bytes)
-            .map_err(|error| format!("queued.json: {}", error.kind()))
+            .map_err(|error| format!("queued.json: {}", error.kind()))?;
+        self.rows = rows;
+        Ok(())
     }
 }
 
@@ -77,12 +80,28 @@ pub(crate) fn publish(dir: &Path, tick: &Value, shadow: bool) -> Result<(), Stri
     crate::atomic::write(&dir.join("last.json"), line.as_bytes())
         .map_err(|error| format!("last.json: {}", error.kind()))?;
     if shadow {
-        fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(dir.join("shadow.jsonl"))
-            .and_then(|mut file| file.write_all(line.as_bytes()))
+        append(&dir.join("shadow.jsonl"), &line)
             .map_err(|error| format!("shadow.jsonl: {}", error.kind()))?;
     }
     Ok(())
+}
+
+/// Append one whole line to a regular file, after closing a line that an earlier tick left torn.
+fn append(path: &Path, line: &str) -> io::Result<()> {
+    crate::atomic::regular(path)?;
+    let mut file = fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .append(true)
+        .open(path)?;
+    if file.seek(io::SeekFrom::End(0))? > 0 {
+        file.seek(io::SeekFrom::End(-1))?;
+        let mut last = [0];
+        file.read_exact(&mut last)?;
+        if last != *b"\n" {
+            file.write_all(b"\n")?;
+        }
+    }
+    file.write_all(line.as_bytes())?;
+    file.sync_all()
 }

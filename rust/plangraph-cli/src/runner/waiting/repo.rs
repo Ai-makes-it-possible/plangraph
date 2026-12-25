@@ -58,6 +58,16 @@ pub(super) struct Repo<'a> {
     organisation: bool,
     own: Option<Vec<BTreeSet<String>>>,
     shared: Option<Vec<BTreeSet<String>>>,
+    /// The online runners of each runner group asked for so far.
+    groups: BTreeMap<String, Vec<BTreeSet<String>>>,
+}
+
+/// The active workflow files of a repository.
+struct Sources {
+    /// File name and text of those on the default branch.
+    held: Vec<(String, String)>,
+    /// The file names the default branch does not hold.
+    absent: BTreeSet<String>,
 }
 
 impl Repo<'_> {
@@ -75,15 +85,19 @@ impl Repo<'_> {
             if !self.organisation {
                 return Err(format!("runner group {group}"));
             }
+            if let Some(runners) = self.groups.get(group) {
+                return Ok(fits(runners));
+            }
             let endpoint = format!("{org}/runner-groups?per_page=100");
             let id = listing(self.read, &endpoint, "runner_groups")?
                 .iter()
                 .find(|row| row["name"].as_str().is_some_and(|name| name == group))
                 .and_then(|row| row["id"].as_u64())
                 .ok_or_else(|| format!("runner group {group}"))?;
-            return Ok(fits(
-                &self.runners(&format!("{org}/runner-groups/{id}/runners"))?,
-            ));
+            let runners = self.runners(&format!("{org}/runner-groups/{id}/runners"))?;
+            let found = fits(&runners);
+            self.groups.insert(group.to_owned(), runners);
+            return Ok(found);
         }
         if self.own.is_none() {
             self.own = Some(self.runners(&format!("repos/{}/actions/runners", self.full))?);
@@ -118,18 +132,22 @@ impl Repo<'_> {
         Ok(vars)
     }
 
-    /// The workflow files that are active, by file name.
-    fn sources(&self) -> Result<Vec<(String, String)>, String> {
+    /// The workflow files that are active.
+    fn sources(&self) -> Result<Sources, String> {
         let endpoint = format!("repos/{}/actions/workflows?per_page=100", self.full);
-        let active: BTreeSet<String> = listing(self.read, &endpoint, "workflows")?
+        let mut active: BTreeSet<String> = listing(self.read, &endpoint, "workflows")?
             .iter()
             .filter(|row| row["state"] == "active")
             .filter_map(|row| row["path"].as_str())
             .filter_map(|path| path.strip_prefix(".github/workflows/"))
             .map(str::to_owned)
             .collect();
+        let mut held = Vec::new();
         if active.is_empty() {
-            return Ok(Vec::new());
+            return Ok(Sources {
+                held,
+                absent: active,
+            });
         }
         let name = self.full.split_once('/').map_or("", |(_, name)| name);
         let reply: Value = serde_json::from_str(&self.read.workflows(&self.owner, name)?)
@@ -137,20 +155,29 @@ impl Repo<'_> {
         if !reply["errors"].is_null() || !reply["data"]["repository"].is_object() {
             return Err("workflow files".into());
         }
-        let entries = &reply["data"]["repository"]["object"]["entries"];
-        entries
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|entry| Some((entry["name"].as_str()?, entry)))
-            .filter(|(name, _)| active.contains(*name))
-            .map(|(name, entry)| {
-                let text = entry["object"]["text"]
-                    .as_str()
-                    .ok_or_else(|| format!("workflow file {name}"))?;
-                Ok((name.to_owned(), text.to_owned()))
-            })
-            .collect()
+        // No object: the default branch has no workflow folder.
+        let tree = &reply["data"]["repository"]["object"];
+        let entries = match tree["entries"].as_array() {
+            Some(entries) => entries.as_slice(),
+            None if tree.is_null() => &[],
+            None => return Err("workflow files".into()),
+        };
+        for entry in entries {
+            let Some(name) = entry["name"].as_str() else {
+                continue;
+            };
+            if !active.remove(name) {
+                continue;
+            }
+            let text = entry["object"]["text"]
+                .as_str()
+                .ok_or_else(|| format!("workflow file {name}"))?;
+            held.push((name.to_owned(), text.to_owned()));
+        }
+        Ok(Sources {
+            held,
+            absent: active,
+        })
     }
 
     /// The cases of jobs whose label set no online runner carries.
@@ -159,16 +186,14 @@ impl Repo<'_> {
         cases: &mut BTreeMap<String, Case>,
         unknown: &mut BTreeSet<(String, String)>,
     ) -> Result<(), String> {
-        let sources = self.sources()?;
-        let vars = if sources
-            .iter()
-            .any(|(_, text)| workflow::reads_variables(text))
-        {
+        let Sources { held, absent } = self.sources()?;
+        unknown.extend(absent.into_iter().map(|file| (self.full.clone(), file)));
+        let vars = if held.iter().any(|(_, text)| workflow::reads_variables(text)) {
             self.variables()?
         } else {
             Vars::new()
         };
-        for (file, source) in sources {
+        for (file, source) in held {
             let needs =
                 workflow::needs(&source, &vars).map_err(|error| format!("{file}: {error}"))?;
             for need in needs {
@@ -249,7 +274,16 @@ impl Repo<'_> {
                     labels,
                     age: None,
                 };
-                let case = cases.entry(case.id()).or_insert(case);
+                // GitHub states no label for a job that asks for a runner group only: it is
+                // the case of that group when its workflow has one.
+                let group = cases.values().find(|known| {
+                    case.labels.is_empty()
+                        && known.repo == case.repo
+                        && known.workflow == case.workflow
+                        && matches!(&known.labels[..], [label] if label.starts_with("group:"))
+                });
+                let id = group.map_or_else(|| case.id(), Case::id);
+                let case = cases.entry(id).or_insert(case);
                 case.age = case.age.max(Some(age));
             }
         }
@@ -295,6 +329,7 @@ pub(super) fn repositories<'a>(
                     organisation: row["owner"]["type"] == "Organization",
                     own: None,
                     shared: None,
+                    groups: BTreeMap::new(),
                 });
             }
         }

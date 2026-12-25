@@ -77,22 +77,30 @@ fn bare(mut text: &str) -> &str {
 }
 
 /// Whether the text reads the `github` context and no other one; such a conjunct counts as true.
+/// A context is a name outside quotes that is no property, function or constant.
 fn only_github(text: &str) -> bool {
-    text.contains("github.")
-        && [
-            "vars.",
-            "needs.",
-            "matrix.",
-            "env.",
-            "inputs.",
-            "secrets.",
-            "runner.",
-            "steps.",
-            "job.",
-            "strategy.",
-        ]
-        .iter()
-        .all(|context| !text.contains(context))
+    let word = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+    let mut reads = false;
+    // Every other piece between quotes is outside a string literal.
+    for mut code in text.split('\'').step_by(2) {
+        while let Some(at) = code.find(word) {
+            let (before, rest) = code.split_at(at);
+            let (name, after) = rest.split_at(rest.find(|c| !word(c)).unwrap_or(rest.len()));
+            code = after;
+            if before.trim_end().ends_with('.')
+                || after.trim_start().starts_with('(')
+                || !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                || ["true", "false", "null"].contains(&name)
+            {
+                continue;
+            }
+            if !name.eq_ignore_ascii_case("github") {
+                return false;
+            }
+            reads = true;
+        }
+    }
+    reads
 }
 
 /// One conjunct; `None` when it cannot be told.
@@ -176,18 +184,25 @@ pub(super) fn labels(text: &str, vars: &Vars, matrix: &Matrix) -> Option<Sets> {
     let sets = match split(expression, "||")[..] {
         [one] => value(one, vars, matrix)?,
         [left, otherwise] => {
-            let otherwise = vec![vec![literal(otherwise)?.to_owned()]];
+            let otherwise = vec![literal(otherwise)?.to_owned()];
             let mut parts = split(left, "&&");
             let chosen = parts.pop()?;
             if parts.is_empty() {
                 return None;
             }
             match condition(&parts.join(" && "), vars) {
-                Some(false) => otherwise,
-                // An empty value is falsy, so GitHub takes the other side.
-                Some(true) => Some(value(chosen, vars, matrix)?)
-                    .filter(|sets| !sets.is_empty())
-                    .unwrap_or(otherwise),
+                Some(false) => vec![otherwise],
+                // An unset or empty value is falsy, so GitHub takes the other side.
+                Some(true) => {
+                    let mut sets = value(chosen, vars, matrix)?;
+                    for set in sets.iter_mut().filter(|set| **set == [""]) {
+                        set.clone_from(&otherwise);
+                    }
+                    if sets.is_empty() {
+                        sets.push(otherwise);
+                    }
+                    sets
+                }
                 None => return None,
             }
         }

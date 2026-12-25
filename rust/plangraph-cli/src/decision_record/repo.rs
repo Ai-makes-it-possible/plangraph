@@ -32,7 +32,8 @@ impl Repo<'_> {
     pub(super) fn main_log(&mut self) -> Result<String, String> {
         // Two calls of one clone must not move the tracking ref at once.
         let _lock = self.lock("decision-fetch", Duration::from_secs(300))?;
-        main_log(self.host, self.dir)
+        self.git(&["fetch", "-q", "origin", "main"])?;
+        self.git(&["show", &format!("refs/remotes/origin/main:{DECISIONS_LOG}")])
     }
 
     /// Every reserved id with the digest of the call that holds it.
@@ -78,7 +79,10 @@ impl Repo<'_> {
             if let Some(id) = kept {
                 return Ok(id);
             }
-            let highest = reserved.keys().next_back().map_or(0, |id| id + 1);
+            let highest = match reserved.keys().next_back() {
+                Some(id) => id.checked_add(1).ok_or("the reserved ids are exhausted")?,
+                None => 0,
+            };
             let id = rows::next_decision(&[&log]).max(highest);
             with_row(&log, id, request)?;
             let tree = self.git(&["hash-object", "-w", "-t", "tree", "/dev/null"])?;
@@ -143,13 +147,6 @@ fn run_git(host: &mut dyn Host, dir: &Path, args: &[&str]) -> Result<String, Str
     let mut command = Command::new("git");
     command.arg("-C").arg(dir).args(args);
     host.run(command)
-}
-
-/// Fetch `main` and read its log.
-pub(super) fn main_log(host: &mut dyn Host, dir: &Path) -> Result<String, String> {
-    run_git(host, dir, &["fetch", "-q", "origin", "main"])?;
-    let file = format!("refs/remotes/origin/main:{DECISIONS_LOG}");
-    run_git(host, dir, &["show", &file])
 }
 
 /// The first line of an error that says something.
