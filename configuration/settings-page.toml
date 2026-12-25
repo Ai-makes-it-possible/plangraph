@@ -120,6 +120,8 @@ setting = [
   { key = "hosts.*.state_dir", subject = "Computers", name = "State folder on {1}", hosts = "{1}", hidden = true },
   { key = "hosts.*.env.**", subject = "Computers", name = "Environment of runs on {1}", hosts = "{1}", hidden = true },
   { key = "hosts.*.repos.**", subject = "Computers", name = "Checkouts on {1}", hosts = "{1}", hidden = true },
+  { key = "projects.*.repository", subject = "Computers", name = "Repository of project {1}", hidden = true },
+  { key = "sessions_waiting.state_files", subject = "Computers", name = "State files read for projects that stand still", hidden = true },
 ]
 
 [[source]]
