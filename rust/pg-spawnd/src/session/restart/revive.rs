@@ -15,7 +15,9 @@ mod tests;
 use super::lifecycle::{lock_role, role_stopped, spec_host_is_local, Host};
 use chrono::DateTime;
 use live::{Live, Session};
-use memory::{conversation, counter, of_role, record, save, Memory, Role};
+use memory::{
+    conversation, counter, early_in_the_hour, of_role, record, save, tell_once, Memory, Role,
+};
 use serde_json::Value;
 use start::{prompt, Shell, Start};
 use std::{
@@ -103,6 +105,21 @@ impl Revive<'_> {
         self.say(report, apply, line);
     }
 
+    /// Raise an alert that is told once. The memory that notes it is written first; where it
+    /// cannot be, the alert is pushed only early in an hour, not at every pass.
+    fn alert_noted(&self, report: &mut Report, apply: bool, memory: &Memory, line: String) {
+        if !apply || save(&self.memory, memory).is_ok() || early_in_the_hour(self.host.now()) {
+            self.alert(report, apply, line);
+        } else {
+            self.say(report, apply, line);
+        }
+    }
+
+    /// The `off` file or a stop of the role: nothing of it is started.
+    fn switched_off(&self, role: &str) -> bool {
+        self.memory.join("off").exists() || role_stopped(&self.state, role)
+    }
+
     /// The running sessions, without the names the `ignore` file lists.
     fn running(&self) -> io::Result<Live> {
         let ignored = match fs::read_to_string(self.memory.join("ignore")) {
@@ -174,11 +191,10 @@ fn run(revive: &Revive<'_>, apply: bool, report: &mut Report) -> Result<(), Stri
         Ok(read) => read,
         Err(fault) => {
             // Told once: the pass runs every minute.
-            if apply && !told.exists() {
+            if apply && tell_once(&told, revive.host.now()) {
                 revive
                     .host
                     .alert(&format!("revive: {fault}; nothing is started"));
-                let _ = fs::create_dir_all(&revive.memory).and_then(|()| fs::write(&told, ""));
             }
             return Err(fault);
         }
@@ -264,7 +280,8 @@ fn one(
                 format!("ENDED {role} {}", known.name).trim().into(),
             );
         }
-        if known.missed >= LOOKS && !revive.memory.join("off").exists() {
+        // A dry run shows the start an ended role gets, without waiting for the looks.
+        if (known.missed >= LOOKS || !apply) && !revive.memory.join("off").exists() {
             due(revive, role, &record, &mut known, memory, apply, report)?;
         }
     }
@@ -294,8 +311,9 @@ fn due(
                 "{role}: no session is live and no conversation with its directory is on disk; \
                  start it by hand"
             );
-            revive.alert(report, apply, line);
             known.told = true;
+            memory.insert(role.to_owned(), known.clone());
+            revive.alert_noted(report, apply, memory, line);
         }
         return Ok(());
     };
@@ -305,8 +323,9 @@ fn due(
                 "ALARM {role}: {TRIES_PER_HOUR} starts in an hour and no session stays live; \
                  start it by hand"
             );
-            revive.alert(report, apply, line);
             known.alarm = Value::Bool(true);
+            memory.insert(role.to_owned(), known.clone());
+            revive.alert_noted(report, apply, memory, line);
         }
         return Ok(());
     }
@@ -322,9 +341,14 @@ fn due(
         return Ok(());
     }
     if !apply {
+        let looks = if known.missed < LOOKS {
+            ", after another look"
+        } else {
+            ""
+        };
         report
             .lines
-            .push(format!("START {role} {} [dry-run]", found.name));
+            .push(format!("START {role} {} [dry-run{looks}]", found.name));
         return Ok(());
     }
     // The lock of every launcher of a role; under it the processes are read again.
@@ -336,6 +360,10 @@ fn due(
         );
         return Ok(());
     };
+    // A stop or the switch may have been made since this pass looked.
+    if revive.switched_off(role) {
+        return Ok(());
+    }
     let again = revive
         .running()
         .map_err(|e| format!("running sessions unreadable: {e}"))?;

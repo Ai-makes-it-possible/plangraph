@@ -22,6 +22,7 @@ pub(super) struct Fleet {
     pub clock: f64,
     pub background: Background,
     pub recycle_fails: bool,
+    pub recycle_skips: bool,
     pub recycled: RefCell<Vec<PathBuf>>,
 }
 
@@ -40,6 +41,9 @@ impl WatchHost for Fleet {
     /// Keep the marker and answer as scripted.
     fn recycle(&self, marker: &std::path::Path) -> Outcome {
         self.recycled.borrow_mut().push(marker.to_owned());
+        if self.recycle_skips {
+            return Outcome::Skipped("another launcher holds the role lock".into());
+        }
         if self.recycle_fails {
             return Outcome::Failed("launcher exit 2".into());
         }

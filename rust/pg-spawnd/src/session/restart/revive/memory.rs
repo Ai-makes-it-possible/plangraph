@@ -7,6 +7,7 @@ use crate::session::{
     restart::lifecycle::{counter_of, Host},
     role_of,
 };
+use pg_worker_core::run::record_io::atomic_write_private_in_existing_dir;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{collections::BTreeMap, fs, io, path::Path};
@@ -57,6 +58,26 @@ pub(super) fn counter(name: &str, role: &str) -> u64 {
     counter_of(&serde_json::json!({"name": name}), role).unwrap_or(0)
 }
 
+/// `base` with each flag of `over`, given as flag and value pairs, set to that value.
+fn overlaid(base: &[String], over: &[String]) -> Vec<String> {
+    let named = |arg: &str| {
+        let flag = arg.split_once('=').map_or(arg, |(flag, _)| flag);
+        over.chunks(2).any(|pair| pair[0] == flag)
+    };
+    let mut kept = Vec::new();
+    let mut dropping = false;
+    for arg in base {
+        if arg.starts_with('-') {
+            dropping = named(arg);
+        }
+        if !dropping {
+            kept.push(arg.clone());
+        }
+    }
+    kept.extend_from_slice(over);
+    kept
+}
+
 /// The conversation to resume: the newest of the role that has an assistant turn. A launch
 /// record with a higher counter is newer than what was last seen live.
 pub(super) fn conversation(
@@ -77,18 +98,22 @@ pub(super) fn conversation(
         }
     }
     let named = Some(text("session_name")).filter(|n| !n.is_empty());
+    let name = named.unwrap_or_else(|| role.to_owned());
+    let newer = counter(&name, role) > counter(&known.name, role);
     let launched = Role {
-        name: named.unwrap_or_else(|| role.to_owned()),
+        name,
         sid: text("session_id"),
         cwd: text("cwd"),
-        args: if known.args.is_empty() {
+        // A newer launch keeps what its record names; the rest it shares with the last seen.
+        args: if newer {
+            overlaid(&known.args, &args)
+        } else if known.args.is_empty() {
             args
         } else {
             known.args.clone()
         },
         ..Role::default()
     };
-    let newer = counter(&launched.name, role) > counter(&known.name, role);
     let order = if newer {
         [launched, known.clone()]
     } else {
@@ -102,8 +127,26 @@ pub(super) fn conversation(
 /// Write the memory whole or not at all.
 pub(super) fn save(dir: &Path, memory: &Memory) -> io::Result<()> {
     fs::create_dir_all(dir)?;
-    let mut file = tempfile::NamedTempFile::new_in(dir)?;
-    serde_json::to_writer(&mut file, memory)?;
-    file.persist(dir.join("sessions.json"))?;
-    Ok(())
+    let bytes = serde_json::to_vec(memory)?;
+    atomic_write_private_in_existing_dir(&dir.join("sessions.json"), &bytes)?;
+    // The new name is on disk too.
+    fs::File::open(dir)?.sync_all()
+}
+
+/// The first minute and a half of an hour: a pass runs once a minute, so one or two do.
+pub(super) fn early_in_the_hour(now: f64) -> bool {
+    now.rem_euclid(3600.0) < 90.0
+}
+
+/// Whether to push an alert that `marker` notes as told. It is true when the marker was just
+/// written, and early in an hour where it cannot be written.
+pub(super) fn tell_once(marker: &Path, now: f64) -> bool {
+    if marker.exists() {
+        return false;
+    }
+    let noted = marker
+        .parent()
+        .map_or(Ok(()), fs::create_dir_all)
+        .and_then(|()| fs::write(marker, ""));
+    noted.is_ok() || early_in_the_hour(now)
 }

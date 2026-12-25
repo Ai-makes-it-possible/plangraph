@@ -51,11 +51,21 @@ fn hand_runs_start_at_agent_priority() {
     };
     let io = format!("IOSchedulingClass={io}");
     let nice = format!("Nice={expected}");
+    // A run keeps a score of its own that is already higher than the work score.
+    let score: i32 = fs::read_to_string("/proc/self/oom_score_adj")
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let score = format!(
+        "OOMScoreAdjust={}",
+        score.max(pg_worker_core::priority::WORK_OOM_SCORE)
+    );
     for property in [
         nice.as_str(),
         io.as_str(),
         "IOSchedulingPriority=7",
-        "OOMScoreAdjust=500",
+        score.as_str(),
     ] {
         assert!(unit.windows(2).any(|w| w == ["-p", property]), "{unit:?}");
     }

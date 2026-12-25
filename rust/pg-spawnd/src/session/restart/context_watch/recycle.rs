@@ -9,13 +9,14 @@ use super::{
 use crate::session::{
     placement::name_is_local,
     restart::{
-        lifecycle::{in_role, launch_spec, own_role, read_json, session_id, write_json},
+        lifecycle::{in_role, launch_spec, own_role, read_json, session_id},
         newer::older,
         successor::Outcome,
     },
 };
+use pg_worker_core::run::record_io::atomic_write_private_in_existing_dir;
 use serde_json::{json, Map, Value};
-use std::io;
+use std::{fs, io, path::Path};
 
 /// Tries for one handoff inside `WINDOW_S`; then one alert.
 const TRIES: usize = 3;
@@ -79,7 +80,7 @@ pub(super) fn recycle(
     let before = tries.clone();
     tries.push(now);
     record.insert(sid.into(), json!({"handoff": handoff, "tries": tries}));
-    write_json(&path, &Value::Object(record.clone()))?;
+    keep(&path, &record)?;
     match host.recycle(&marker) {
         Outcome::Started(id) => {
             lines.push(format!("{name}: recycled, successor {id}"));
@@ -91,7 +92,15 @@ pub(super) fn recycle(
         }
         Outcome::Failed(why) => lines.push(format!("{name}: recycle failed ({why})")),
     }
-    write_json(&path, &Value::Object(record))
+    keep(&path, &record)
+}
+
+/// Write the record of tries whole, and on disk before it counts.
+fn keep(path: &Path, record: &Map<String, Value>) -> io::Result<()> {
+    if let Some(folder) = path.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    atomic_write_private_in_existing_dir(path, &serde_json::to_vec(record)?)
 }
 
 /// Why this role must wait: it is recorded on a computer that cannot be read, or a session of

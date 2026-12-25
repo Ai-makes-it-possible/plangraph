@@ -40,9 +40,11 @@ no fallback folder on the root filesystem. Unsafe existing entries need
 operator attention. A one-time exception belongs in the Keeper work record.
 There is no local exemption file.
 
-The last four need Linux with a user systemd; apply refuses with `no-user-systemd` otherwise.
+`user-scope-oom`, `opencode-mcp-off`, `opencode-memory` and `fleet-revive` need Linux with a user
+systemd; apply refuses with `no-user-systemd` otherwise. `oom-order` only reads a file.
 `opencode-mcp-off` changes only the `enabled` values and keeps every other byte. The first
-edit of a file leaves an owner-only copy `<file>.plangraph-before-mcp-off`. A file that cannot
+edit of a file leaves an owner-only copy `<file>.plangraph-before-mcp-off`; a copy that is not
+whole stops the edit with `backup-failed`. A file that cannot
 be parsed, or a link, is refused. `opencode.jsonc` is not edited: a check reports it as
 `not-checked` when it names `mcp`.
 

@@ -1,6 +1,7 @@
 //! The Claude sessions that run now, read from the running processes: each session's own
 //! record beside its process, and the command lines of Claude processes that have none yet.
 
+use pg_worker_core::session_live::{exited_stat, start_time_of};
 use serde_json::Value;
 use std::{fs, io, os::unix::fs::MetadataExt, path::Path};
 
@@ -69,13 +70,11 @@ fn value(args: &[String], flags: &[&str]) -> Option<String> {
     })
 }
 
-/// Field 22 of `<root>/<pid>/stat`. None: there is no such process.
+/// The start time in `<root>/<pid>/stat`. None: there is no such process, or it has exited
+/// and only waits to be reaped.
 fn start_of(root: &Path, pid: i64) -> io::Result<Option<String>> {
     match fs::read_to_string(root.join(pid.to_string()).join("stat")) {
-        Ok(stat) => Ok(stat
-            .rsplit_once(')')
-            .and_then(|(_, rest)| rest.split_whitespace().nth(19))
-            .map(str::to_owned)),
+        Ok(stat) => Ok(start_time_of(&stat).filter(|_| !exited_stat(&stat))),
         Err(error) if gone(&error) => Ok(None),
         Err(error) => Err(error),
     }

@@ -2,6 +2,7 @@
 //! host memory row. A journal that cannot be read is unknown, never a journal without kills.
 
 use crate::oversight::{
+    checks::units::journal_runs::SYSTEM_ACCESS,
     finding::{Severity, Signal},
     probe::Probe,
 };
@@ -107,13 +108,9 @@ fn journal(probe: &dyn Probe, route: &[String], args: &[&str]) -> Result<String,
     Ok(output.stdout)
 }
 
-/// The kills of one host. Without access to the system journal `journalctl` answers with
-/// nothing, so the entry of the first process is asked for before an empty answer counts.
+/// The kills of one host. An empty answer counts only where the system journal is readable.
 pub(super) fn read(probe: &dyn Probe, route: &[String]) -> Result<Vec<Kill>, String> {
-    if journal(probe, route, &["--system", "-q", "-n", "1", "_PID=1"])?
-        .trim()
-        .is_empty()
-    {
+    if journal(probe, route, &SYSTEM_ACCESS)?.trim().is_empty() {
         return Err("the system journal is not readable".into());
     }
     let lines = journal(

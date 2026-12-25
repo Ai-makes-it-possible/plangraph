@@ -1,6 +1,6 @@
 //! The restart pass on a real computer.
 
-use super::{pass, start::Shell, Revive, BOOT_QUIET_S};
+use super::{memory::tell_once, pass, start::Shell, Revive, BOOT_QUIET_S};
 use crate::session::{
     paths::var,
     process,
@@ -36,6 +36,17 @@ impl Shell for System {
     }
 }
 
+/// The boot quiet in seconds: the default, or the setting when it is a finite number that is
+/// not negative.
+fn boot_quiet(setting: Option<&str>) -> Option<f64> {
+    setting.map_or(Some(BOOT_QUIET_S), |text| {
+        text.trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|seconds| seconds.is_finite() && *seconds >= 0.0)
+    })
+}
+
 /// Run one pass on this computer and print its decisions.
 pub(in crate::session::restart) fn main(
     machine: &Machine,
@@ -59,9 +70,8 @@ pub(in crate::session::restart) fn main(
         Ok(roles) => roles,
         Err(error) => {
             // Told once: the pass runs every minute.
-            if apply && !told.exists() {
+            if apply && tell_once(&told, machine.now()) {
                 machine.alert(&format!("revive: {error}"));
-                let _ = fs::create_dir_all(&memory).and_then(|()| fs::write(&told, ""));
             } else {
                 eprintln!("revive: {error}");
             }
@@ -71,8 +81,7 @@ pub(in crate::session::restart) fn main(
     if apply {
         let _ = fs::remove_file(&told);
     }
-    let quiet = var("PG_REVIVE_BOOT_QUIET_S").map(|s| s.parse::<f64>());
-    let Ok(boot_quiet_s) = quiet.transpose() else {
+    let Some(boot_quiet_s) = boot_quiet(var("PG_REVIVE_BOOT_QUIET_S").as_deref()) else {
         eprintln!("revive: PG_REVIVE_BOOT_QUIET_S is no number of seconds");
         return 2;
     };
@@ -86,11 +95,26 @@ pub(in crate::session::restart) fn main(
         program: home.join(".local/bin/claude"),
         local: ctx.host.clone(),
         roles,
-        boot_quiet_s: boot_quiet_s.unwrap_or(BOOT_QUIET_S),
+        boot_quiet_s,
     };
     let report = pass(&revive, apply);
     for line in &report.lines {
         println!("{line}");
     }
     report.code
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{boot_quiet, BOOT_QUIET_S};
+
+    #[test]
+    fn the_boot_quiet_is_a_finite_number_of_seconds_that_is_not_negative() {
+        assert_eq!(boot_quiet(None), Some(BOOT_QUIET_S));
+        assert_eq!(boot_quiet(Some("0")), Some(0.0));
+        assert_eq!(boot_quiet(Some("120.5")), Some(120.5));
+        for bad in ["-1", "inf", "NaN", "900s", ""] {
+            assert_eq!(boot_quiet(Some(bad)), None, "{bad}");
+        }
+    }
 }

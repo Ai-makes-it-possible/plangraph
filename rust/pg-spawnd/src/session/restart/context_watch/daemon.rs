@@ -3,7 +3,7 @@
 //! no workers. Everything else that is not a readable roster stays unknown.
 
 use super::{
-    machine::{check_daemon_roster, session_rows},
+    machine::{check_daemon_roster, names_processes, session_rows},
     HostView,
 };
 use serde_json::Value;
@@ -14,7 +14,7 @@ use std::{fs, io, os::unix::fs::MetadataExt, path::Path};
 pub(super) const LIST_COMMAND: &str = r#"claude agents --json --all || exit
 f=${CLAUDE_DAEMON_ROSTER:-${CLAUDE_CONFIG_DIR:-$HOME/.claude}/daemon/roster.json}
 printf '\n@@plangraph-daemon\n'
-pgrep -u "$(id -u)" -f '[c]laude[^ ]* daemon run( |$)' >/dev/null 2>&1; printf '%s\n' "$?"
+pgrep -u "$(id -u)" -f '^(([^ ]*/)?node )?[^ ]*claude[^ ]* daemon run( |$)' >/dev/null 2>&1; printf '%s\n' "$?"
 if c=$(LC_ALL=C cat -- "$f" 2>&1); then printf 'file\n%s\n' "$c"; else case $c in *'No such file or directory') printf 'none\n';; *) printf 'error\n';; esac; fi"#;
 /// The line between the session rows and the daemon probe.
 const PROBE_MARK: &str = "\n@@plangraph-daemon\n";
@@ -120,7 +120,7 @@ pub(super) fn answer(stdout: &[u8]) -> HostView {
     let why = match (daemon, kind) {
         (_, Some("file")) => {
             let workers = content.and_then(|c| serde_json::from_str::<Value>(c).ok());
-            if workers.is_some_and(|doc| doc["workers"].is_object()) {
+            if workers.is_some_and(|doc| names_processes(&doc["workers"])) {
                 return HostView::Rows(rows);
             }
             "daemon roster malformed"

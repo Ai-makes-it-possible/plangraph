@@ -51,16 +51,19 @@ pub(super) fn check_daemon_roster(path: &Path) -> io::Result<Value> {
             )))
         }
     };
-    let named = |worker: &Value| worker["pid"].as_i64().is_some_and(|pid| pid > 0);
     serde_json::from_slice::<Value>(&bytes)
         .ok()
         .map(|mut doc| doc["workers"].take())
-        .filter(|workers| {
-            workers
-                .as_object()
-                .is_some_and(|all| all.values().all(named))
-        })
+        .filter(names_processes)
         .ok_or_else(|| io::Error::other("daemon roster malformed"))
+}
+
+/// Whether a roster's `workers` is a table in which every worker names its process.
+pub(super) fn names_processes(workers: &Value) -> bool {
+    let named = |worker: &Value| worker["pid"].as_i64().is_some_and(|pid| pid > 0);
+    workers
+        .as_object()
+        .is_some_and(|all| all.values().all(named))
 }
 
 /// Ask one computer for its sessions. SSH's own failure and silence are "unreachable";

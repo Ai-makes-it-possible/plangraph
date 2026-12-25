@@ -197,11 +197,7 @@ fn records<'a>(
     };
     let unread: Vec<&Value> = rows
         .iter()
-        .filter(|row| {
-            row["status"].as_str().is_none_or(str::is_empty)
-                && matches!(row["state"].as_str(), Some("working" | "blocked"))
-                && !host.is_running(row)
-        })
+        .filter(|row| daemon::background(row) && !host.is_running(row))
         .collect();
     lines.extend(unread.iter().map(|row| record_line("", row, &why)));
     if matches!(background, Background::Silent(_)) {

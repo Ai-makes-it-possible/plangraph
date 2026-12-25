@@ -205,7 +205,8 @@ skipped.
 Sessions are read from the running processes: Claude's `sessions/*.json` checked against each
 process start time, the job records, and `claude` processes that name a session. A role with a
 live session is left alone, however it was started, and its newest conversation is remembered.
-A role counts as ended after two looks without a session. It is then resumed with its own
+A role counts as ended after two looks without a session; a dry run, which saves nothing, shows
+the start at once. An ended role is resumed with its own
 newest conversation: the remembered one, or that of a launch record with a higher counter, and
 only one with at least one answer on disk. The new session gets the launch flags of the old one
 and runs in a tmux session and a systemd scope of its own, outside the daemon's.
@@ -216,7 +217,8 @@ after a boot (the terminal restore goes first; set `PG_REVIVE_BOOT_QUIET_S` in
 launcher holds the role, or while a session record cannot be judged. So after a reboot a role
 returns after about 16 minutes. A role gets at most three starts an hour, 180 s apart, then one
 alert. A role without a conversation on disk gets one alert and no start. A failed start alerts
-with the launcher's error output. An unreadable role list or memory is alerted once.
+with the launcher's error output. An unreadable role list or memory is alerted once. An alert
+that cannot be noted in the memory is pushed at most once an hour.
 
 The state directory is `~/.local/state/plangraph-revive` (`REVIVE_STATE`): `off`, `ignore`
 (session names not counted), `sessions.json` and `revive.log`.

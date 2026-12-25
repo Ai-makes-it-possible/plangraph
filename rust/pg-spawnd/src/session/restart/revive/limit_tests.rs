@@ -2,6 +2,7 @@
 //! and what cannot be read.
 
 use super::tests::{Site, SID};
+use crate::session::restart::lifecycle::Host;
 use serde_json::json;
 use std::fs;
 
@@ -121,12 +122,110 @@ fn a_job_session_takes_its_arguments_from_the_job_state() {
     );
 }
 
-/// Without apply nothing is written and nothing started.
+/// Without apply nothing is written and nothing started; the start it would get is printed.
 #[test]
 fn a_dry_run_writes_and_starts_nothing() {
     let this = Site::ended();
-    let before = fs::read(this.path("revive/sessions.json")).unwrap();
-    this.run_pass(false);
-    assert_eq!(fs::read(this.path("revive/sessions.json")).unwrap(), before);
-    assert!(this.commands.borrow().is_empty());
+    let looks = |expected: &str| {
+        let before = fs::read(this.path("revive/sessions.json")).unwrap();
+        let commands = this.commands.borrow().len();
+        let lines = this.run_pass(false).lines;
+        assert!(lines.iter().any(|l| l == expected), "{expected}: {lines:?}");
+        assert_eq!(fs::read(this.path("revive/sessions.json")).unwrap(), before);
+        assert_eq!(this.commands.borrow().len(), commands);
+    };
+    looks("START build build-0001 [dry-run, after another look]");
+    this.pass();
+    this.wait(60.0);
+    looks("START build build-0001 [dry-run]");
+    assert!(this.starts().is_empty());
+}
+
+/// A stop or the off switch made while a pass looks up the conversation is still honoured.
+#[test]
+fn a_stop_made_during_the_pass_starts_nothing() {
+    for file in ["revive/off", "routing/stopped-roles/build.json"] {
+        let this = Site::ended();
+        this.passes(1, 60.0);
+        this.on_turn.set(Some(file));
+        this.pass();
+        assert!(this.path(file).exists(), "{file} was made during the pass");
+        assert!(this.starts().is_empty(), "{file}");
+    }
+}
+
+/// A process that has exited and waits to be reaped is no session and blocks nothing.
+#[test]
+fn an_exited_process_that_waits_to_be_reaped_is_no_session() {
+    let this = Site::new();
+    this.session(10, "build-0001", SID);
+    this.pass();
+    let zombie = |pid: u32| {
+        let fields = vec!["0"; 18].join(" ");
+        this.write(
+            &format!("proc/{pid}/stat"),
+            &format!("{pid} (claude) Z {fields} 777 0\n"),
+        );
+    };
+    zombie(10);
+    this.process(20, &["claude"]);
+    this.write("claude/sessions/20.json", "{torn");
+    zombie(20);
+    this.passes(3, 60.0);
+    assert_eq!(this.starts().len(), 1);
+}
+
+/// An alert that is told once is not pushed every pass when the memory cannot note it.
+#[test]
+fn an_alert_that_cannot_be_noted_is_not_pushed_every_pass() {
+    // SAFETY: geteuid has no arguments. Root may write whatever the mode says.
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    let this = Site::new();
+    // The first look is noted; after that the memory takes no more writes.
+    this.pass();
+    let memory = this.path("revive");
+    let writable = fs::metadata(&memory).unwrap().permissions();
+    let mut sealed = writable.clone();
+    sealed.set_readonly(true);
+    fs::set_permissions(&memory, sealed).unwrap();
+    // The made-up clock starts on a full hour.
+    this.wait(600.0);
+    this.passes(5, 60.0);
+    assert!(
+        this.alerts.borrow().is_empty(),
+        "{:?}",
+        this.alerts.borrow()
+    );
+    this.wait(3600.0 - 900.0);
+    this.pass();
+    assert_eq!(this.alerts.borrow().len(), 1, "once an hour it is told");
+    fs::set_permissions(&memory, writable).unwrap();
+}
+
+/// What tmux cannot do after a start is told, and a dead session is still removed.
+#[test]
+fn a_tmux_command_that_fails_after_the_start_is_told() {
+    for (verb, dies, told) in [
+        ("capture-pane", true, "its output is unreadable"),
+        (
+            "kill-session",
+            true,
+            "the dead tmux session =build-0001: is left",
+        ),
+        ("set-option", false, "keeps remain-on-exit"),
+    ] {
+        let this = Site::ended();
+        this.dies.set(dies);
+        this.fails.set(Some(verb));
+        this.passes(2, 60.0);
+        let alerts = this.alerts.borrow();
+        assert!(alerts[0].contains(told), "{verb}: {alerts:?}");
+        let commands = this.commands.borrow();
+        let killed = commands
+            .iter()
+            .any(|c| c.iter().any(|a| a == "kill-session"));
+        assert_eq!(killed, dies, "{verb}: {commands:?}");
+    }
 }

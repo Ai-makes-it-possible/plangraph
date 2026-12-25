@@ -3,7 +3,7 @@
 use super::{Mode, Row};
 use crate::atomic;
 use serde_json::Value;
-use std::{fs, io, io::Write, ops::Range, os::unix::fs::OpenOptionsExt, path::Path};
+use std::{fs, io, io::Write, ops::Range, path::Path};
 
 /// The configuration files opencode reads as plain JSON.
 pub(super) const FILES: [&str; 2] = ["opencode.json", "config.json"];
@@ -67,22 +67,29 @@ fn file(path: &Path, mode: Mode) -> (&'static str, i32) {
     }
 }
 
-/// The file as it was before the first edit, readable by its owner only. Written once.
+/// The file as it was before the first edit, readable by its owner only. Published whole and
+/// once; a copy that is already there counts only when it is a whole document in its own file.
 fn keep_original(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut name = path.file_name().unwrap_or_default().to_owned();
     name.push(BACKUP);
-    let created = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path.with_file_name(name));
-    match created {
-        Ok(mut file) => {
-            file.write_all(bytes)?;
-            file.sync_all()
+    let backup = path.with_file_name(name);
+    let directory = path.parent().ok_or_else(|| io::Error::other("no parent"))?;
+    // A temporary file is private to its owner.
+    let mut staged = tempfile::NamedTempFile::new_in(directory)?;
+    staged.write_all(bytes)?;
+    staged.as_file().sync_all()?;
+    match staged.persist_noclobber(&backup) {
+        Ok(_) => fs::File::open(directory)?.sync_all(),
+        Err(refused) if refused.error.kind() == io::ErrorKind::AlreadyExists => {
+            if backup.symlink_metadata()?.is_file()
+                && serde_json::from_slice::<Value>(&fs::read(&backup)?).is_ok()
+            {
+                Ok(())
+            } else {
+                Err(io::Error::other("the first copy is not whole"))
+            }
         }
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
-        Err(error) => Err(error),
+        Err(refused) => Err(refused.error),
     }
 }
 

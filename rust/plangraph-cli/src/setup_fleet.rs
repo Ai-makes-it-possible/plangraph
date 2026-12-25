@@ -124,14 +124,12 @@ fn avoids_keeper(file: &Path) -> bool {
     let Ok(text) = std::fs::read_to_string(file) else {
         return false;
     };
-    let args = text
-        .lines()
-        .rev()
-        .find_map(|line| line.trim().strip_prefix("EARLYOOM_ARGS="));
-    let mut words = args
-        .unwrap_or_default()
-        .trim_matches('"')
-        .split_whitespace();
+    let args = assigned(&text, "EARLYOOM_ARGS");
+    // systemd splits the value into words and takes their quotes off.
+    let Some(words) = args.as_deref().and_then(shlex::split) else {
+        return false;
+    };
+    let mut words = words.iter().map(String::as_str);
     let mut avoid = None;
     while let Some(word) = words.next() {
         let value = match word.strip_prefix("--avoid") {
@@ -142,19 +140,87 @@ fn avoids_keeper(file: &Path) -> bool {
         avoid = value.or(avoid);
     }
     avoid.is_some_and(|value| {
-        regex::Regex::new(value.trim_matches(['\'', '"']))
-            .is_ok_and(|regex| regex.is_match("plangraph-keepe"))
+        posix(value)
+            && regex::Regex::new(value).is_ok_and(|regex| regex.is_match("plangraph-keepe"))
     })
 }
 
-/// Compare or write one file under the user unit directory, and have systemd read it.
+/// The last value a systemd environment file gives `key`: comment lines are left out, a
+/// quoted value may run over lines and a backslash at a line end continues it. None when
+/// nothing sets it or a quote stays open.
+fn assigned(text: &str, key: &str) -> Option<String> {
+    let mut found = None;
+    let mut chars = text.chars().peekable();
+    while chars.peek().is_some() {
+        let mut name = String::new();
+        let mut equals = false;
+        for c in chars.by_ref() {
+            match c {
+                '\n' => break,
+                '=' if !name.trim_start().starts_with(['#', ';']) => {
+                    equals = true;
+                    break;
+                }
+                c => name.push(c),
+            }
+        }
+        if !equals {
+            continue;
+        }
+        let mut value = String::new();
+        let mut quote = None;
+        while let Some(c) = chars.next() {
+            match (quote, c) {
+                (None, '\n') => break,
+                (None, '"' | '\'') => quote = Some(c),
+                (Some(open), c) if c == open => quote = None,
+                (None | Some('"'), '\\') => match chars.next() {
+                    Some('\n') | None => {}
+                    Some(next) => {
+                        if quote.is_some() && !"\"\\`$".contains(next) {
+                            value.push('\\');
+                        }
+                        value.push(next);
+                    }
+                },
+                (_, c) => value.push(c),
+            }
+        }
+        if name.trim() == key {
+            found = quote.is_none().then_some(value);
+        }
+    }
+    found
+}
+
+/// Whether earlyoom, which compiles a POSIX extended expression, reads `regex` as this
+/// program does: no `(?` group and no escape of a letter or digit that only one of them knows.
+fn posix(regex: &str) -> bool {
+    let mut chars = regex.chars();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            let escaped = chars.next();
+            if escaped.is_some_and(|c| c.is_alphanumeric() && !"wWsSbB".contains(c)) {
+                return false;
+            }
+        }
+    }
+    !regex.contains("(?")
+}
+
+/// Compare or write one file under the user unit directory, and have systemd read it. Every
+/// apply reloads: a file that is already right may be one an earlier reload never reached.
 fn drop_in(home: &Path, mode: Mode, file: &str, content: &str) -> (&'static str, i32) {
     let (status, code) = unit_file(home, mode, file, content);
-    let changed = matches!(status, "installed" | "updated");
-    if changed && !matches!(systemctl(&["daemon-reload"]), Ok(true)) {
+    if mode == Mode::Apply && code == 0 && !reloaded() {
         return ("reload-failed", 2);
     }
     (status, code)
+}
+
+/// Have the user systemd read its unit files again.
+fn reloaded() -> bool {
+    matches!(systemctl(&["daemon-reload"]), Ok(true))
 }
 
 /// Compare or write one file under the user unit directory with the file installer.
@@ -259,6 +325,9 @@ fn user_units(home: &Path, mode: Mode, family: &str, replaces: &[String]) -> Vec
                 status => (status, 0),
             };
         }
+    } else if !reloaded() {
+        // Units that look current may be ones an earlier reload never reached.
+        return failed("reload-failed");
     }
     if !matches!(systemctl(&["is-active", "--quiet", &timer]), Ok(true)) {
         return failed("not-active");

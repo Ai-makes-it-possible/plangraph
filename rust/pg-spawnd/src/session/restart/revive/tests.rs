@@ -23,6 +23,10 @@ pub(super) struct Site {
     pub(super) start: RefCell<(i32, String)>,
     /// Whether the started program has ended by the time it is looked at.
     pub(super) dies: Cell<bool>,
+    /// A file that appears while the pass looks up the conversation.
+    pub(super) on_turn: Cell<Option<&'static str>>,
+    /// The tmux verb that fails.
+    pub(super) fails: Cell<Option<&'static str>>,
 }
 
 impl Host for Site {
@@ -40,6 +44,9 @@ impl Host for Site {
     }
     /// A transcript with an assistant line.
     fn assistant_turn(&self, sid: &str) -> bool {
+        if let Some(file) = self.on_turn.get() {
+            self.write(file, "{}");
+        }
         fs::read_to_string(self.path(&format!("claude/projects/p/{sid}.jsonl")))
             .is_ok_and(|text| text.contains("assistant"))
     }
@@ -69,6 +76,12 @@ impl Shell for Site {
             let (code, err) = self.start.borrow().clone();
             return Ok((code, String::new(), err));
         }
+        if let Some(verb) = self.fails.get().filter(|v| argv.iter().any(|a| a == v)) {
+            if verb == "capture-pane" {
+                return Err(io::Error::other("tmux gone"));
+            }
+            return Ok((1, String::new(), format!("{verb} refused")));
+        }
         if argv.iter().any(|a| a == "display-message") {
             let dead = if self.dies.get() { "1\n" } else { "0\n" };
             return Ok((0, dead.into(), String::new()));
@@ -90,6 +103,8 @@ impl Site {
             commands: RefCell::default(),
             start: RefCell::new((0, String::new())),
             dies: Cell::new(false),
+            on_turn: Cell::new(None),
+            fails: Cell::new(None),
         };
         for dir in [
             "claude/sessions",
@@ -329,4 +344,39 @@ fn a_newer_launch_record_beats_the_remembered_session() {
     assert!(this.starts()[0]
         .join(" ")
         .contains(&format!("--resume {OTHER}")));
+}
+
+/// The newer conversation keeps the model and effort it was launched with.
+#[test]
+fn a_newer_launch_record_keeps_its_own_model_and_effort() {
+    let this = Site::ended();
+    this.transcript(OTHER);
+    let record = json!({"session_id": OTHER, "session_name": "build-0002", "cwd": "/",
+        "model": "opus", "effort": "high"});
+    this.write("routing/launch/build.json", &record.to_string());
+    this.passes(3, 60.0);
+    let command = this.starts()[0].join(" ");
+    for part in [
+        &format!("--resume {OTHER}"),
+        "--model opus",
+        "--effort high",
+        "--mcp-config /m.json --strict-mcp-config",
+    ] {
+        assert!(command.contains(part), "{part}\n{command}");
+    }
+    assert!(!command.contains("sonnet"), "{command}");
+}
+
+/// Claude run by node, or with its title rewritten into one argument, is still a session.
+#[test]
+fn a_script_or_a_rewritten_title_is_read_as_claude() {
+    for argv in [
+        &["node", "/opt/claude/cli.js", "-n", "build-0003"][..],
+        &["claude -n build-0003"][..],
+    ] {
+        let this = Site::ended();
+        this.process(12, argv);
+        this.passes(4, 60.0);
+        assert!(this.starts().is_empty(), "{argv:?}");
+    }
 }

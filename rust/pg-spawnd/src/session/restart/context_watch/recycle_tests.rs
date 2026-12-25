@@ -190,3 +190,31 @@ fn a_dry_run_recycles_nothing() {
     );
     assert!(fleet.recycled.borrow().is_empty());
 }
+
+/// The ready session may stay listed for a while after its successor started.
+#[test]
+fn a_handoff_whose_successor_started_is_not_started_again() {
+    let site = Site::new();
+    site.spec("build", json!({}));
+    let fleet = ready_fleet(&site, Vec::new());
+    pass(&fleet, &site.watch(), true);
+    pass(&fleet, &site.watch(), true);
+    assert_eq!(fleet.recycled.borrow().len(), 1);
+}
+
+/// A skip launched nothing, so it uses up no try and raises no alert.
+#[test]
+fn a_skipped_recycle_does_not_use_up_a_try() {
+    let site = Site::new();
+    site.spec("build", json!({}));
+    let fleet = Fleet {
+        recycle_skips: true,
+        ..ready_fleet(&site, Vec::new())
+    };
+    for _ in 0..5 {
+        pass(&fleet, &site.watch(), true);
+    }
+    assert_eq!(fleet.recycled.borrow().len(), 5);
+    let alerts = fleet.alerts.borrow();
+    assert!(alerts.is_empty(), "{alerts:?}");
+}

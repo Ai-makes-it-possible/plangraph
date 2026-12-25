@@ -1,7 +1,7 @@
 //! Every case of "which background workers run": roster absent, broken, present, daemon or not.
 
 use super::{
-    daemon::{answer, judge, Daemon},
+    daemon::{answer, judge, Daemon, LIST_COMMAND},
     HostView,
 };
 use serde_json::{json, Value};
@@ -114,4 +114,42 @@ fn a_remote_answer_with_a_roster_or_without_a_probe_keeps_its_rows() {
         assert_eq!(found[0]["ended_record"], Value::Null);
     }
     assert!(matches!(answer(b"[null]"), HostView::Unverifiable(_)));
+}
+
+/// The probe of another computer finds the same daemons as the local reading does.
+#[test]
+fn the_remote_daemon_pattern_finds_what_the_local_reading_finds() {
+    let pattern = LIST_COMMAND
+        .split_once("pgrep -u \"$(id -u)\" -f '")
+        .and_then(|(_, rest)| rest.split_once('\''))
+        .map(|(pattern, _)| regex::Regex::new(pattern).unwrap())
+        .expect("the probe names its pattern");
+    for (line, daemon) in [
+        ("claude daemon run", true),
+        ("/usr/local/bin/claude daemon run --x", true),
+        ("/opt/claude/versions/2.1.0 daemon run", true),
+        ("node /lib/claude-code/cli.js daemon run", true),
+        ("/usr/bin/node /lib/claude-code/cli.js daemon run", true),
+        ("bash -c claude daemon run", false),
+        ("sh -c x; claude daemon run", false),
+        ("claude daemon runner", false),
+        ("claude --resume x", false),
+    ] {
+        assert_eq!(pattern.is_match(line), daemon, "{line}");
+        let dir = tempfile::tempdir().unwrap();
+        process(dir.path(), 10, &line.split(' ').collect::<Vec<_>>());
+        let local = judge(&dir.path().join("roster.json"), dir.path());
+        assert_eq!(matches!(local, Daemon::Silent(_)), daemon, "local {line}");
+    }
+}
+
+/// A worker that names no process is malformed there as it is here.
+#[test]
+fn a_remote_roster_with_a_worker_without_a_process_is_malformed() {
+    for roster in [r#"{"workers":{"w":{}}}"#, r#"{"workers":{"w":{"pid":0}}}"#] {
+        let found = view(rows(), &format!("0\nfile\n{roster}\n"));
+        assert!(matches!(found, HostView::Unverifiable(_)), "{roster}");
+    }
+    let found = view(rows(), "0\nfile\n{\"workers\":{\"w\":{\"pid\":7}}}\n");
+    assert!(matches!(found, HostView::Rows(_)));
 }

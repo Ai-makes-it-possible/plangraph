@@ -127,13 +127,28 @@ pub(super) fn start(shell: &dyn Shell, wait: &dyn Fn(), start: &Start<'_>) -> Re
             stderr.trim()
         ));
     }
+    // A tmux command that was run and refused is a fault like one that was not run.
+    let done = |args: &[&str]| match tmux(args)? {
+        (0, out, _) => Ok(out),
+        (code, _, stderr) => Err(format!("exit {code}: {}", stderr.trim())),
+    };
     if dead.trim() == "0" {
-        tmux(&["set-option", "-w", "-t", &target, "remain-on-exit", "off"])?;
-        return Ok(());
+        return done(&["set-option", "-w", "-t", &target, "remain-on-exit", "off"])
+            .map(drop)
+            .map_err(|why| format!("it runs, but its tmux session keeps remain-on-exit: {why}"));
     }
-    let (_, pane, _) = tmux(&["capture-pane", "-p", "-t", &target, "-S", "-50"])?;
-    tmux(&["kill-session", "-t", &target])?;
-    let lines: Vec<&str> = pane.lines().filter(|l| !l.trim().is_empty()).collect();
-    let tail = lines[lines.len().saturating_sub(TAIL_LINES)..].join(" | ");
-    Err(format!("ended at once: {tail}"))
+    let tail = match done(&["capture-pane", "-p", "-t", &target, "-S", "-50"]) {
+        Ok(pane) => {
+            let lines: Vec<&str> = pane.lines().filter(|l| !l.trim().is_empty()).collect();
+            lines[lines.len().saturating_sub(TAIL_LINES)..].join(" | ")
+        }
+        Err(why) => format!("its output is unreadable: {why}"),
+    };
+    // The dead session goes in every case: its name would refuse the next start.
+    match done(&["kill-session", "-t", &target]) {
+        Ok(_) => Err(format!("ended at once: {tail}")),
+        Err(why) => Err(format!(
+            "ended at once: {tail}; the dead tmux session {target} is left: {why}"
+        )),
+    }
 }

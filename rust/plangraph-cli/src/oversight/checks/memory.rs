@@ -147,7 +147,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
 
 /// How to reach a registry host: directly for this computer, else by the registry's route.
 fn route(registry: &HostRegistry, host: &str) -> Result<Vec<String>, String> {
-    if host == registry.self_host {
+    if host == registry.self_host().id {
         return Ok(Vec::new());
     }
     let entry = registry.hosts.iter().find(|entry| entry.id == host);

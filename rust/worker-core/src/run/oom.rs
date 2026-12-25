@@ -24,6 +24,18 @@ pub(crate) fn adjust(path: &CStr) -> io::Result<()> {
     })
 }
 
+/// The work score as the kernel reads it, built at compile time: a child between fork and
+/// exec may not allocate.
+const SCORE: [u8; 3] = {
+    let score = crate::priority::WORK_OOM_SCORE;
+    assert!(score >= 100 && score <= 999);
+    [
+        b'0' + (score / 100) as u8,
+        b'0' + (score / 10 % 10) as u8,
+        b'0' + (score % 10) as u8,
+    ]
+};
+
 /// Raise the score, never lower it. It is opened for writing only when it has to change.
 fn raise(path: &CStr) -> io::Result<()> {
     let open = |flags| {
@@ -54,8 +66,8 @@ fn raise(path: &CStr) -> io::Result<()> {
         return Ok(());
     }
     let fd = open(libc::O_WRONLY)?;
-    // SAFETY: fd is open and the three bytes are static.
-    let written = match unsafe { libc::write(fd, b"500".as_ptr().cast(), 3) } {
+    // SAFETY: fd is open and the buffer has the length that is passed.
+    let written = match unsafe { libc::write(fd, SCORE.as_ptr().cast(), SCORE.len()) } {
         3 => Ok(()),
         -1 => Err(io::Error::last_os_error()),
         _ => Err(io::Error::from_raw_os_error(libc::EIO)),

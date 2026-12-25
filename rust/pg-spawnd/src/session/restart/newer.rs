@@ -39,3 +39,46 @@ pub(super) fn blocking<'a>(
             && host.live(row)
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::older;
+    use serde_json::{json, Value};
+
+    /// A roster row with this id, name and start time.
+    fn row(id: &str, name: &str, started: f64) -> Value {
+        json!({"sessionId": id, "name": name, "startedAt": started})
+    }
+
+    #[test]
+    fn the_session_of_the_launch_record_is_never_older() {
+        let (one, than) = (row("a", "build-0001", 1.0), row("b", "build-0002", 2.0));
+        assert!(older(&one, &than, "build", None));
+        assert!(older(&one, &than, "build", Some("b")));
+        assert!(!older(&one, &than, "build", Some("a")));
+    }
+
+    #[test]
+    fn the_counter_decides_before_the_start() {
+        let low_but_later = row("a", "build-0001", 9.0);
+        let high_but_earlier = row("b", "build-0002", 2.0);
+        assert!(older(&low_but_later, &high_but_earlier, "build", None));
+        assert!(!older(&high_but_earlier, &low_but_later, "build", None));
+    }
+
+    #[test]
+    fn without_two_different_counters_the_earlier_start_is_older() {
+        for (one, other) in [
+            ("build", "build"),
+            ("build-0001", "build-0001"),
+            ("build", "build-0002"),
+            ("build-0002", "build"),
+        ] {
+            let (early, late) = (row("a", one, 1.0), row("b", other, 2.0));
+            assert!(older(&early, &late, "build", None), "{one} {other}");
+            assert!(!older(&late, &early, "build", None), "{one} {other}");
+            // A start that is not known cannot be compared.
+            assert!(!older(&row("a", one, 0.0), &late, "build", None));
+        }
+    }
+}
