@@ -22,6 +22,57 @@ fn missing_launch_program_writes_no_record() {
     assert!(!runs.exists() || std::fs::read_dir(runs).unwrap().next().is_none());
 }
 
+/// A named host that only the surrounding installation would admit is refused before launch:
+/// the fixture daemon reads its own inventory and none of the caller's policy overrides.
+#[test]
+fn fixture_unknown_host_is_refused() {
+    const AMBIENT: &str = "PG_FIXTURE_AMBIENT_HOST";
+    if std::env::var_os(AMBIENT).is_none() {
+        // Run this test again inside an installation that admits the host.
+        let ambient = common::TempDir::new();
+        let policy = ambient.path().join("policy.json");
+        let admits = json!({"hosts":[{"name":"ambient-host"}],"host_exceptions":[
+            {"host":"ambient-host","decision":"D-1","until":"9999-12-31"}]});
+        std::fs::write(&policy, admits.to_string()).unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "fixture_unknown_host_is_refused", "--nocapture"])
+            .env(AMBIENT, "1")
+            .env("FLEET_HOST_POLICY", &policy)
+            .env("PLANGRAPH_FLEET_OPS", ambient.path())
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{stdout}{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    let mut f = Fixture::with_host_policy(&json!({"hosts":[{"name":"fixture-host"}]}));
+    let reply = f.call(
+        "spawn",
+        json!({"prompt":"p","card":{"x":1},"host":"ambient-host"}),
+    );
+    let message = reply["error"]["message"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{reply}"));
+    assert!(
+        message.contains("placement is on") && message.contains("ambient-host"),
+        "{message}"
+    );
+    // No launch was attempted, and the only trace is the recorded refusal.
+    assert!(!f.state.path().join("request").exists(), "launch attempted");
+    for run in std::fs::read_dir(f.state.path().join("runs"))
+        .into_iter()
+        .flatten()
+    {
+        let bytes = std::fs::read(run.unwrap().path().join("record.json")).unwrap();
+        let record: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(record["status"], "refused", "{record}");
+    }
+}
+
 #[test]
 fn real_run_and_failure() {
     for (command, status) in [("echo hi; echo err >&2", "completed"), ("exit 7", "failed")] {
@@ -376,6 +427,7 @@ fn registered_mimo_diff(routed: u64, prepared: Option<u64>, fits: bool) {
     }
     let socket2 = f.state.path().join("socket-xdg");
     let mut cmd = std::process::Command::new(binary::spawnd());
+    placement::isolate(&mut cmd, f.state.path());
     cmd.args(["serve", "--no-scope", "--socket"])
         .arg(&socket2)
         .arg("--state")

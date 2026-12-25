@@ -93,6 +93,37 @@ Work that exists is merged or fixed, not redone.
 A run, unit, pull request, merge queue entry or GO request with no state change for two beats is a
 finding. Find what it waits on and unblock it or report who must.
 
+Sessions wait more quietly than runs do. In every beat:
+
+1. List the projects with open items in the Keeper and the session that coordinates each one. Check
+   every active pause, hold and saving order first: a session it stopped stays stopped until it ends.
+   The hold check applies to every start, wake and restart, also a recovery from the handoff.
+   A project with open work, no active hold and no running session, or with one idle since a hold that is
+   over, is a finding: send attended-impl (not yourself) the request to start, restart or wake it in
+   this beat. The end of a saving order or of a pause wakes every session it stopped, not only those of
+   the largest project.
+2. Read the unresolved questions of every session across all its state updates, its section for the
+   overseer, its inbox messages and its predecessors' files; keep every unresolved question across
+   handoffs, whatever its time, and use the last acknowledged point only to find new entries; the
+   latest update alone can hide an earlier open question. Every line that asks, blocks or names a
+   default "after your answer" gets its answer now. A line older than one beat was missed, so say so in
+   the checkpoint and answer it first. Record the new acknowledged point.
+3. Read the open questions and tasks of the operator in the Keeper. An answer that was given in a chat
+   goes to attended-feed first; once it has written the decision row and its id, write it there with that id. A question
+   whose reason is gone is closed.
+4. For a session without a new commit, run or state line for 60 minutes, read the end of its transcript.
+   Waiting for a run that has ended, for a dead session or for an approval is repaired by you or, for a
+   start or restart, by attended-impl on your request; a hung session is stopped and started again
+   from its handoff by attended-impl, after the hold check of step 1.
+
+Write the count into the checkpoint line: sessions running, sessions waiting, lines answered.
+
+## 9a. Hand steps and hosts
+
+Evidence: operator tasks closed since the last beat, shell commands in the operator's messages and in session handoffs or command records, `plangraph setup check` and every explicit component check per host.
+Finding: a host step, also on its first run, with neither a setup component nor a recorded one-time reason, a check that reads fewer components than the host-setup guide names, a program that
+the guide requires and a running host lacks. Action: item, and the step joins the installer; the hand script is deleted after it.
+
 ## 10. Changes on the same path
 
 When two or more changes to one path (build, leases, disk hygiene, host moves, routes) went
