@@ -5,6 +5,79 @@ mod test_python;
 
 use serde_json::Value;
 
+/// The two primary quota pools still gate Claude fallbacks outside the direct review seat.
+#[test]
+fn claude_admission_across_roles_and_primary_quota_states() {
+    let policy = test_python::cargo_binary("plangraph").expect("build the routing policy CLI");
+    let output = test_python::command()
+        .env("PLANGRAPH_BIN", policy)
+        .env_remove("PLANGRAPH_ROUTE_POLICY")
+        .args(["-c", r#"
+import json
+from plangraph.planner.routing import plan_spawn
+
+codex = {'cx-gpt-6.2-sol-medium', 'omniroute/cx-gpt-6.2-sol-medium'}
+gemini = {'gemini-4-hydrogen-high', 'gemini-4-hydrogen-medium'}
+
+def plan(role, down, card=None, writer='gpt'):
+    return plan_spawn(dict(estimate_tokens=1000, **(card or {})), role=role, writer_families=(writer,),
+                      leg_reader=lambda model, **_: dict(state='limited' if model in down else 'available', evidence=None),
+                      catalog_rows=(), installed=lambda _: True)
+
+def claude_legs(role, down):
+    return [leg.id for leg in plan(role, down).legs if leg.claude_family]
+
+admission = {role: [claude_legs(role, down) for down in (set(), codex, gemini, codex | gemini)]
+             for role in ('implement', 'research', 'review', 'orchestrate')}
+secret = {'risk_tags': ['secrets']}
+cards = [(secret, 'gpt'), ({'paths': ['src/auth/session.rs']}, 'gpt'),
+         (secret, 'deepseek'), (secret, 'muse'), (dict(secret, required_review_pair=True), 'gpt')]
+admission['credential'] = [
+    dict(seats=[leg.id for leg in route.review_seats], families=sorted({leg.family for leg in route.legs}),
+         error=route.error)
+    for card, writer in cards
+    for route in [plan('review', codex | gemini, card, writer)]
+]
+print(json.dumps(admission))
+"#])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let admission: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let sonnet = "claude-sonnet-5-5-high";
+    let agy = ["agy-claude-sonnet-5-5-high", "agy-claude-opus-5-5-high"];
+    for role in ["implement", "research", "orchestrate"] {
+        assert_eq!(
+            admission[role],
+            serde_json::json!([[], [], [], [agy[0], agy[1], sonnet]]),
+            "{role}"
+        );
+    }
+    assert_eq!(
+        admission["review"],
+        serde_json::json!([[sonnet], [sonnet], [sonnet], [sonnet, agy[0], agy[1]]])
+    );
+    let muse = "opencode-go-muse-ember";
+    let credential = admission["credential"].as_array().unwrap();
+    let deepseek = "opencode-go-deepseek-v4-flash";
+    for (case, seats) in credential.iter().zip([
+        [muse, deepseek],
+        [muse, "opencode-go-subq-savant"],
+        [muse, sonnet],
+        [deepseek, sonnet],
+        [muse, deepseek],
+    ]) {
+        assert_eq!(case["seats"], serde_json::json!(seats));
+        assert!(case["error"].is_null(), "{case}");
+    }
+    for (case, family) in [(0, "subq"), (2, "subq"), (2, "deepseek"), (3, "muse")] {
+        assert!(!credential[case]["families"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!(family)));
+    }
+}
+
 #[test]
 fn hydrogen_and_argon_share_one_exposed_limit() {
     let state = tempfile::tempdir().unwrap();
@@ -34,7 +107,7 @@ store.record_harness_limit('agy/gemini-4-argon-medium',
 argon = route()
 store.record_harness_limit('agy/gemini-4-hydrogen-medium',
     'RESOURCE_EXHAUSTED (code 429): Per-model quota reached. Resets in 10h40m26s.', 'fixture')
-store.record_harness_limit('claude-sonnet-5-5-high',
+store.record_harness_limit('claude-sonnet-5-6',
     'Individual quota reached. Resets in 1h.', 'fixture')
 store.record_harness_limit('agy/claude-sonnet-5-5-high',
     'Per-model quota reached. Resets in 1h.', 'fixture')
@@ -66,7 +139,7 @@ print(json.dumps(dict(snapshot=snapshot, legacy=legacy_state, gemini_only=gemini
             .map(|leg| leg["model"].as_str().unwrap())
             .collect()
     };
-    // D-6652 / D-7190 / D-7192: the two required OpenCode seats (Muse, SubQ) lead, so a Hydrogen or Argon limit never changes the first leg.
+    // D-7758: a Gemini quota limit leaves the available Muse seat first.
     for stage in ["initial", "hydrogen", "argon"] {
         assert_eq!(
             result[stage]["first_leg"]["model"],
@@ -78,11 +151,12 @@ print(json.dumps(dict(snapshot=snapshot, legacy=legacy_state, gemini_only=gemini
         initial,
         [
             "opencode-go/muse-ember-1.1-free",
-            "opencode-go/subq-savant-1.4-free",
-            "opencode-go/deepseek-v4.1-flash",
             "gemini-4-hydrogen-high",
+            "claude-sonnet-5-6",
+            "opencode-go/deepseek-v4.1-flash",
             "mimo/mimo-v2.6-pro", // the MiMo Pro review leg with read-only tools
             "opencode/deepseek-v4.1-flash-free",
+            "opencode-go/subq-savant-1.4-free",
             "gemini-4-argon-low",
             "gemini-4-argon-medium"
         ]
@@ -119,17 +193,14 @@ print(json.dumps(dict(snapshot=snapshot, legacy=legacy_state, gemini_only=gemini
         .as_array()
         .unwrap()
         .iter()
-        .any(|l| l["model"] == "claude-sonnet-5-5-high"));
+        .any(|l| l["model"] == "claude-sonnet-5-6" || l["model"] == "claude-sonnet-5-5-high"));
     assert_eq!(result["legacy"]["state"], "limited");
     assert_eq!(
         result["gemini_only"]["first_leg"]["model"],
         "gemini-4-hydrogen-high"
     );
-    // D-6652: every head needs two seats from distinct families.
-    assert_eq!(
-        result["gemini_only"]["error"],
-        "two distinct review families unavailable"
-    );
+    // D-7758: one family outside the writer families is enough.
+    assert!(result["gemini_only"]["error"].is_null());
     let gemini_keys = ["agy:gemini-4-argon", "agy:gemini-4-hydrogen"];
     for (stage, sonnet_state) in [("hydrogen", "ok"), ("argon", "ok"), ("final", "limited")] {
         let states = result[stage]["agy_quota_states"].as_object().unwrap();
@@ -207,7 +278,7 @@ plan = plan_spawn(dict(estimate_tokens=1000), role='review', writer_families=['o
 assert plan.to_dict()['agy_quota_states']['agy:claude-sonnet-5-5']['state'] == 'ok'
 assert not plan.legs
 assert any(row['leg'] == native.id and row['reason'] == 'limited' for row in plan.skipped)
-agy_leg = replace(native, id='agy-sonnet-fixture', harness='agy')
+agy_leg = replace(native, id='agy-sonnet-fixture', harness='agy', model='claude-sonnet-5-5-high')
 plan = plan_spawn(dict(estimate_tokens=1000), role='review', writer_families=['openai'],
                   legs=(native, agy_leg), leg_reader=DispatchReader(store, None), catalog_rows=[])
 assert plan.legs == (agy_leg,), plan.to_dict()

@@ -9,7 +9,7 @@ from typing import Any
 # SEED_MODELS moved to plangraph.catalog_data (neutral module); re-exported
 # here so spawner importers keep working unchanged.
 from plangraph.catalog_data import SEED_MODELS
-from plangraph.planner.legs import REVIEW_ORDER, WRITER_ORDER
+from plangraph.planner.legs import CATALOG_REVIEW_ORDER as REVIEW_ORDER, WRITER_ORDER
 
 # 5-rung tier ladder ordering contract:
 # trial (0) < free (1) < credit (2) < subscription (3) < paid (4)

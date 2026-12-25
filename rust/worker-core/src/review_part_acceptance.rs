@@ -275,9 +275,9 @@ pub fn evaluate_review_join<'a>(
                     record["witness_kind"].as_str(),
                     Some("cli_reported" | "native_harness")
                 )
-                && record["served_model"].as_str().is_some_and(|model| {
-                    model == "claude-sonnet-5-5" || model.starts_with("claude-sonnet-5-5-")
-                }));
+                && record["served_model"]
+                    .as_str()
+                    .is_some_and(crate::review_text::sonnet_review_model));
         if writers.iter().any(|writer| leg.matches_family(writer))
             || !leg.matches_family(family)
             || !record["chosen_leg"]["family"]

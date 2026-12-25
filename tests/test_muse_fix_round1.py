@@ -3,32 +3,14 @@ import pytest
 
 from plangraph.planner.legs import REVIEW_MUSE, REVIEW_MUSE_META
 from plangraph.planner.routing import plan_spawn
-from plangraph.planner.seats import smart_review_legs
 from plangraph.spawner.run_watchdog_limits import thresholds
 from plangraph.spawner.stall_probe import probe_run
 
 SUBQ = "opencode-go-subq-savant"
-MUSE_GO_MODEL = "opencode-go/muse-ember-1.1-free"
 
 
 def _reader(down=()):
     return lambda model, **_scope: {"state": "limited" if model in down else "available", "evidence": None}
-
-
-@pytest.mark.usefixtures("fixed_catalog_rows")
-@pytest.mark.parametrize("writers", [("claude",), ("gemini",)])
-@pytest.mark.parametrize("down,muse", [((), REVIEW_MUSE), ((MUSE_GO_MODEL,), REVIEW_MUSE_META)])
-def test_a_smart_review_is_joined_by_the_muse_seat_never_replaced(writers, down, muse, monkeypatch):
-    """D-7192: the smart seat stays and the Muse seat (go leg, Meta leg as fallback) joins it."""
-    monkeypatch.setenv("META_API_KEY", "test-key-not-real")
-    if writers == ("gemini",):
-        down = (*down, "gpt-6.2-sol-medium", "gemini-4-hydrogen-high")
-    plan = plan_spawn({"estimate_tokens": 1000}, role="review", writer_families=writers,
-                      leg_reader=_reader(down), catalog_rows=())
-    ids = [leg.id for leg in plan.review_seats]
-    assert len(ids) == 2 and ids[1] == muse and ids[0] in {leg.id for leg in plan.legs}, plan.reasons
-    assert ids[0] in set(smart_review_legs()) and plan.error is None
-    assert "smart_review_muse_seat" in plan.reasons and "smart_review_seat" not in plan.reasons
 
 
 @pytest.mark.usefixtures("fixed_catalog_rows")
@@ -65,26 +47,6 @@ def test_the_stall_probe_applies_the_subq_bound_while_the_run_is_alive(tmp_path)
     record["plan"] = dict(legs=[dict(id="opencode-go-deepseek-v4-flash")])
     event = probe_run(tmp_path, record, 1000 + 30 * 60, dry_run=True)
     assert event and event["rule"] == "run-silent"
-
-
-SUBQ_MODEL = "opencode-go/subq-savant-1.4-free"
-DEEPSEEK_GO = "opencode-go-deepseek-v4-flash"
-
-
-@pytest.mark.usefixtures("fixed_catalog_rows")
-@pytest.mark.parametrize("down,second", [((), SUBQ), ((SUBQ_MODEL,), DEEPSEEK_GO)])
-def test_d7192_second_seat_is_subq_then_deepseek(down, second):
-    """A gemini-written head (witness required, so no smart seat) plans Muse + SubQ; SubQ limited -> deepseek."""
-    plan = plan_spawn({"estimate_tokens": 1000, "witness_required": True}, role="review",
-                      writer_families=("gemini",), leg_reader=_reader(down), catalog_rows=())
-    assert [leg.id for leg in plan.review_seats] == [REVIEW_MUSE, second], plan.reasons
-
-
-@pytest.mark.usefixtures("fixed_catalog_rows")
-def test_d7192_a_subq_writer_gets_deepseek_as_second_seat():
-    plan = plan_spawn({"estimate_tokens": 1000, "witness_required": True}, role="review",
-                      writer_families=("subq",), leg_reader=_reader(), catalog_rows=())
-    assert [leg.id for leg in plan.review_seats] == [REVIEW_MUSE, DEEPSEEK_GO]
 
 
 def test_d7192_subq_is_refused_for_implement():

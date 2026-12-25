@@ -286,8 +286,8 @@ The shipped provider config and the pending benchmark inventory use the same `om
 
 The earlier review order (rule 3.50, D-6028) started on mimo-v2.6-pro, then mimo-v2.6-flash (both inline-only, so
 the card needs a diff_ref), then the D-5966 order: agy Hydrogen high, agy Argon medium, DeepSeek
-flash and Beam free legs, then native Claude Sonnet high. See the D-6652 review order
-and D-6952 quota rules below for legacy route output. Use AGENTS.md for current order.
+flash and Beam free legs, then native Claude Sonnet high. See the D-7758 review order
+and D-6952 quota rules below for the current route.
 
 D-6054: the OmniRoute Muse leg uses `omniroute/spark-1.3-contributor`, declared in the
 shipped provider config. The Rust `opencode_catalog` integration tests check enabled
@@ -343,15 +343,33 @@ D-7209 added Claude fallbacks. A booked Codex quota can appear as `codex_limited
 Follow AGENTS.md for writer starts and reviewer eligibility. `opencode-go-subq-savant`
 (`opencode-go/subq-savant-1.4-free`, family `subq`, 4,194,304-token window, `benchmark_optional=True`)
 routes `research` and `review` only (never `implement` or `REVIEW_REQUIRED`); cards whose
-estimate exceeds the `1m` window class prefer it first while smaller cards do not. Rule 3.66(f10), D-6738 and D-6787,
-previously routed ordinary Claude heads to Hydrogen-high and used eligible smart legs for other heads.
-When the preferred smart seat is limited or its native admission slots are full, the
-two weak seats launch as a group. A smart run with no verdict tries eligible smart
-alternates first. The protected credential, train, and separate GPT-head policies keep their own routes.
-Use AGENTS.md for eligible reviews of an exact head.
+estimate exceeds the `1m` window class prefer it first while smaller cards do not.
+
+### One review seat by writer family (D-7758)
+
+The initial seating rule calls for one reviewer outside every writer family
+on cards without a credential part, including high and witness-required reviews
+(D-7461, D-7758, D-7765).
+Muse Ember on OpenCode Go and its Meta fallback come first, followed by Gemini
+Hydrogen high while it has quota, then direct Claude Sonnet 5.6 at high effort.
+The remaining admitted legs follow their earlier relative order. On ordinary
+cards SubQ follows them; only the Argon legs and the legs outside the review
+order come after it. The direct Sonnet leg ID stays `claude-sonnet-5-5-high`.
+Credential parts and a paused Antigravity harness retain the D-7209
+provider-availability gate for Claude.
+
+A card with a credential part (`auth` or `secrets`) and a card with
+`required_review_pair` get two families from the required chain (D-7461,
+D-7758, D-7765); with fewer than two admitted families the plan is refused.
+`plangraph review --seats` and the
+review of a native writer run set that field. When the seat's admission slots are full,
+the two weak seats launch as a group. A run with no verdict tries the smart alternates
+first. A leg with health alerts moves behind the healthy seat and smart legs.
+
 A review route that cannot seat its families refuses before any run is queued, base admission or context pack, with `two distinct review families unavailable: seated <families>; missing <family> (<leg>: <skip reason>), ...` (`planner.seats.plan_refusal_reason`).
-An ordinary required review pair takes the first two distinct canonical families
-from the admitted route, outside the writer and caller exclusions. A shortage
+For a required pair, the planner takes admitted legs from the D-7340 chain in
+chain order, then fills any missing seat from the review order. It uses distinct
+families outside the writer and caller exclusions. A shortage
 returns zero selected seats and zero coverage. The other admitted legs stay in
 route order for seat allocation.
 Bare Antigravity quota models and their effort variants use the stored native quota
@@ -359,12 +377,13 @@ state. Gateway discovery applies to gateway model identifiers.
 The standalone Antigravity argument policy preserves the requested model and
 uses stream JSON on stdin and stdout for sandboxed implementation runs.
 Both Sonnet seats bind their review to the checked head and require test evidence
-for a passing verdict. Antigravity Sonnet runs in plan mode in a disposable
+for a passing verdict. Stored 5.5 votes and new 5.6 votes use the same evidence rules.
+Antigravity Sonnet runs in plan mode in a disposable
 checkout and records the served model as Anthropic.
 `plangraph router go-row` accepts a part only with two seats that each ACCEPT its head with a
 `FILES READ` line naming files, and the keeper reads a required-seat record without
 `FILES READ` as no seat.
-Use the writer effort in AGENTS.md. On gateway legs, elevated
+Use the writer effort in AGENTS.md. The native GPT review seat uses medium effort. On gateway legs, elevated
 effort requires matching `card.effort` and an operator `card.effort_decision`
 of the form `D-<number>`. Native Codex writer sessions pass
 `model_reasoning_effort=high` by default in the legacy D-7223 path.
@@ -453,6 +472,8 @@ Use AGENTS.md for review order and family eligibility. Split review fills each u
 including integration, with two distinct eligible families. Candidate admission enforces writer-family
 and host fences. `rust/worker-core/src/review_part_acceptance.rs::REQUIRED_LEGS` explains the legacy
 D-7340 dispatch order in existing receipts.
+An integration plan also assigns groups of changed contracts to seats when a contract
+has so many readers that edge scopes would outnumber those groups.
 Selected and fallback review dispatch share the same host and queue refusal
 checks when advancing to another leg.
 
