@@ -143,6 +143,9 @@ fn a_feeder_that_only_fails_for_fifteen_minutes_raises_one_alarm() {
         summary.contains("duplicate env key PG_LEASE_S"),
         "{summary}"
     );
+    // A bus client that confirms the line: an unconfirmed urgent line stays open until sent.
+    std::fs::create_dir_all(feeder.at(".local/bin")).unwrap();
+    feeder.script("../.local/bin/fleet-msg", "echo 'sent 1f seq=1'");
     // One tick that decides again clears the alarm, though no live event is ever written.
     let mut rows: Vec<Value> = serde_json::from_slice(&std::fs::read(&shadow).unwrap()).unwrap();
     let mut good = rows.last().unwrap().clone();
