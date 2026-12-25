@@ -34,6 +34,7 @@ pub(crate) fn counted(files: &[FileChange]) -> Vec<FileChange> {
 
 /// Greedy grouping by path order: a group closes before it would pass `target` lines; a file
 /// above the target stands alone.
+#[cfg(test)]
 pub(crate) fn group_files(files: &[FileChange], target: u64) -> Vec<Vec<String>> {
     let (mut groups, mut current, mut lines) = (vec![], vec![], 0u64);
     for file in files {
@@ -48,4 +49,18 @@ pub(crate) fn group_files(files: &[FileChange], target: u64) -> Vec<Vec<String>>
         groups.push(current);
     }
     groups
+}
+
+/// Identify shared test entry points whose changes must land in their own slices.
+pub(crate) fn shared_test_runner(path: &str) -> bool {
+    matches!(
+        path,
+        ".github/workflows/tests.yml"
+            | "pyproject.toml"
+            | "rust/.config/nextest.toml"
+            | "tests/conftest.py"
+            | "tools/affected_tests.py"
+            | "tools/ci_select.py"
+            | "tools/preflight.py"
+    )
 }
