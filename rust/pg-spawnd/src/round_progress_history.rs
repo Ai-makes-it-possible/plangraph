@@ -55,18 +55,52 @@ pub(crate) fn batch_runs(state: &Path, batch: &str) -> Result<Vec<Value>, ToolEr
     Ok(runs)
 }
 
-pub(super) fn numbered_rounds(runs: impl IntoIterator<Item = Value>) -> Vec<Value> {
-    let mut rounds: Vec<_> = runs
-        .into_iter()
-        .filter(|r| r["writer_round"].is_u64())
-        .collect();
+/// Read both standalone fixes and fix turns durably owned by a native run.
+pub(super) fn numbered_rounds(
+    runs: impl IntoIterator<Item = Value>,
+) -> Result<Vec<Value>, ToolError> {
+    let mut rounds = Vec::new();
+    for run in runs {
+        if let Some(native) = run.get("native_fix_rounds") {
+            let native = native
+                .as_array()
+                .filter(|_| run["run_kind"] == "native-codex")
+                .ok_or_else(|| refused("round_history_invalid"))?;
+            for mut turn in native.iter().cloned() {
+                if turn["writer_round"]
+                    .as_u64()
+                    .is_none_or(|number| number == 0)
+                {
+                    return Err(refused("round_history_invalid"));
+                }
+                for field in [
+                    "run_id",
+                    "round_item_key",
+                    "round_pr",
+                    "round_escalation",
+                    "status",
+                    "ended",
+                    "survivors",
+                ] {
+                    if let Some(value) = run.get(field) {
+                        turn[field] = value.clone();
+                    }
+                }
+                turn["native_round"] = Value::Bool(true);
+                rounds.push(turn);
+            }
+        }
+        if run["writer_round"].is_u64() {
+            rounds.push(run);
+        }
+    }
     rounds.sort_by_key(|r| r["writer_round"].as_u64().unwrap());
-    rounds
+    Ok(rounds)
 }
 
 /// Counted fix rounds of a ledger, ordered by round.
 pub(crate) fn round_history(state: &Path, batch: &str) -> Result<Vec<Value>, ToolError> {
-    Ok(numbered_rounds(batch_runs(state, batch)?))
+    numbered_rounds(batch_runs(state, batch)?)
 }
 
 pub(crate) fn recorded_item(record: &Value) -> Option<&str> {

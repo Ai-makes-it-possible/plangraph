@@ -26,7 +26,7 @@ fn check_failures(ports: &CommandPorts<'_>, input: &PlanInput) -> Result<Vec<Val
         .map(|round| {
             json!({
                 "round": round["writer_round"], "cause": round["round_cause"],
-                "failing_checks": round["round_failing_checks"],
+                "failing_checks": round["round_failing_checks"], "output": round["round_output"],
             })
         })
         .collect())
