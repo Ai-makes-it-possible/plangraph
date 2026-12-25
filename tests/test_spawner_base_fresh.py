@@ -918,7 +918,6 @@ def test_no_sub_five_second_wall_clock_assertions():
     # Each entry is a known flake risk to convert to a deterministic assertion.
     allowed = set('''\
 tests/hooks/test_redact_common.py::test_scans_stay_linear_on_hostile_lines
-tests/test_devstack_sh.py::test_dying_start_dev_child_fails_fast
 tests/test_e2e_teardown_reap.py::test_term_ignorer
 tests/test_fleet_msg.py::test_prober_answers_unreachable_peers_within_budget
 tests/test_jev_attempt_thread.py::test_hanging_jev_does_not_delay_production_decisions
