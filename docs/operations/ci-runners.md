@@ -57,6 +57,52 @@ gh api --method POST "repos/$REPO/actions/runners/remove-token" --jq .token > "$
 sudo plangraph runner unregister --token-file "$runner_token" --config ci-runners.toml
 ```
 
+## Disposable container runner
+
+Run `plangraph runner container serve --config FILE` on Linux as the account with
+Docker access and an authenticated `gh` login with repository administration write
+access. Use one service instance for the repository and keep it private and
+closed to forks while the service runs. The
+[example config](container-runner.example.toml) lists every required key. Set a
+dedicated workflow label, distinct local image tags, a positive Docker memory limit,
+a process limit, CPU quota and the DNS names the jobs need. A leading dot allows
+the named domain and its subdomains. Prefer individual names, including those for
+artifact storage, and use suffixes only where the names vary.
+
+- Before each registration, GitHub must report private visibility, disabled
+  forking and zero existing forks. A missing, unreadable or ineligible answer
+  exits nonzero. The GitHub JIT endpoint creates one registration with the one
+  configured label.
+- The service builds both digest-pinned images from the Dockerfiles in `setup/`.
+  The runner joins an internal IPv4 bridge in isolated gateway mode. Squid
+  alone also joins an outer bridge. It accepts only CONNECT to port 443 for
+  the configured names and checks their resolved addresses for private,
+  loopback, link-local and carrier-grade NAT ranges.
+- Docker runs each job as the unprivileged `runner` user with all capabilities
+  dropped, no privilege escalation, memory and swap capped together, a
+  process limit, a CPU quota and low CPU shares. The job has a fresh filesystem
+  with no host directory, volume or Docker socket attached. Docker injects
+  the proxy address and the JIT value. The Docker client receives the JIT value
+  through its environment and its arguments contain only the variable name.
+  Service and Docker logs omit the value.
+- When the container exits, Docker removes it. The service reconciles the JIT
+  registration before requesting the next one. Failures back off from one
+  second to one minute. SIGTERM stops and removes the container, deletes its
+  registration if it still exists, and removes the proxy and both bridges.
+  Cleanup failures are reported with the runner identifier.
+
+A job step can read its GitHub job token and the one-job registration material
+inside its own container. The registration cannot receive a second job.
+The proxy controls destinations. Data the job sends to an allowed endpoint can
+leave the container.
+
+The account needs a Docker Engine that supports isolated bridge gateway mode and
+enforces the requested cgroup limits. The service requires no sudo or host firewall
+step. The optional user unit template
+`deploy/systemd/plangraph-container-runner@.service` adds low CPU scheduling
+priority and reads `~/.config/plangraph/container-runner-INSTANCE.toml`. Existing
+profiles leave the template uninstalled.
+
 ## Merge-queue canary and pool
 
 On protected `main`, dispatch `ci-queue-support.yml` with `operation=canary` and one slot from the JSON object in `CI_QUEUE_CANARY_LABELS`. The hosted resolver runs `plangraph runner canary-label SLOT` and supplies one scalar label to a job that checks the Linux listener, its user ID and what the Rust archive needs (see below); a runner that lacks any of it fails the canary and gets no pool label. The canary job's name states the version of its checks, and the refresh accepts only the present one: a run ID recorded under an older version fails the refresh, so dispatch a new canary for each slot and replace every ID. Record its green workflow run ID in the JSON array `CI_QUEUE_CANARY_RUNS`. Begin with one enrollment and add the second only after a green merge-group run whose `postgres-fixtures-build` job ran on the first. The pool record states the version of the canary checks its runners have passed. A record without that version, or with another one, places no job: after the checks change, merge runs stay on GitHub's runners until a runner has passed the new canary, its run ID is recorded and the pool is refreshed. Slots without a new canary stay out of the pool.
