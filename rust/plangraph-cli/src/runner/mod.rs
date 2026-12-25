@@ -61,7 +61,7 @@ pub fn redact_url(url: &str) -> String {
     format!("{host}/{path}")
 }
 
-/// Dispatch host setup, enrollment and hosted CI placement through the runner CLI.
+/// Dispatch host setup, enrollment and CI placement through the runner CLI.
 fn run_inner(home: &Path, args: &[String]) -> Result<i32, String> {
     let (verb, rest) = args.split_first().ok_or(USAGE)?;
     match (verb.as_str(), rest) {
@@ -69,7 +69,7 @@ fn run_inner(home: &Path, args: &[String]) -> Result<i32, String> {
         ("register" | "unregister", _) => return repository::run(home, verb == "unregister", rest),
         ("canary-label", [slot]) => return queue::canary(slot),
         ("waiting", []) => return waiting::command(home),
-        ("refresh-pool", []) => return queue::publish(),
+        ("refresh-pool", []) => return queue::publish(home),
         ("select-pool", [event]) => return queue::select(Path::new(event)),
         ("select-jobs", [event]) => return queue::select_jobs(Path::new(event)),
         _ => {}

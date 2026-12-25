@@ -1,5 +1,6 @@
 //! The short-lived merge-queue placement record and the protected CLI entry points.
 mod hand_out;
+mod load;
 mod origin;
 mod refresh;
 #[cfg(test)]
@@ -173,28 +174,39 @@ pub(super) fn canary(slot: &str) -> Result<i32, String> {
     Ok(0)
 }
 
-/// Publish a fresh authenticated pool view. A failed proof or offline enrollment is visible in Actions.
-pub(super) fn publish() -> Result<i32, String> {
+/// Publish a fresh authenticated pool view from the landing host.
+pub(super) fn publish(home: &Path) -> Result<i32, String> {
     let (mut api, repo_id) = github()?;
     let label = var("CI_QUEUE_POOL_LABEL");
     let labels = canary_labels(&var("CI_QUEUE_CANARY_LABELS"))?;
     let run_ids = var("CI_QUEUE_CANARY_RUNS");
     let runs: Vec<u64> = serde_json::from_str(if run_ids.is_empty() { "[]" } else { &run_ids })
         .map_err(|_| "CI_QUEUE_CANARY_RUNS must contain an array of successful canary run IDs")?;
-    let outcome = refresh(&mut api, repo_id, &label, &labels, &runs, || {
-        chrono::Utc::now().timestamp()
-    })?;
+    let state = crate::paths::state(home);
+    std::fs::create_dir_all(&state).map_err(|_| "cannot create queue pool refresh state")?;
+    let _lock = pg_worker_core::lockfile::try_lock(&state.join("queue-pool-refresh.lock"))
+        .map_err(|_| "cannot lock queue pool refresh")?
+        .ok_or("queue pool refresh already running")?;
+    let outcome =
+        crate::ci_watch::github::bounded(std::time::Duration::from_secs(TTL as u64), || {
+            refresh(&mut api, repo_id, &label, &labels, &runs, || {
+                chrono::Utc::now().timestamp()
+            })
+        })?;
     println!(
         "{}",
         serde_json::json!({
             "item": ITEM, "run_id": var("GITHUB_RUN_ID"), "repository_id": repo_id,
             "state": outcome.pool, "unavailable_runner_ids": outcome.unavailable,
+            "load_exclusions": outcome.excluded,
         })
     );
     if !outcome.unavailable.is_empty()
-        || (var("CI_SELF_HOSTED") == "1" && !outcome.pool.runners.iter().any(|r| r.online))
+        || (var("CI_SELF_HOSTED") == "1"
+            && outcome.pool.runners.is_empty()
+            && outcome.excluded.is_empty())
     {
-        eprintln!("::error title=Queue runner offline::A pinned canary runner is offline or missing, or the enabled pool has no online enrollment");
+        eprintln!("queue pool refresh: a pinned canary runner is offline or missing, or the enabled pool has no enrollment");
         return Ok(1);
     }
     Ok(0)
