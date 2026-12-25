@@ -57,6 +57,9 @@ select, every suite runs and the mode is the pull request program's. The list of
 toolchain pin are not on it: the selector matches their names and never reads them. Without a base
 program that has this command, the pull request's program selects alone.
 
+A merge group passes no `--full`: it takes the same route as a pull request, with the queue entry's own
+base and head. A merge group with a changed selector therefore runs every suite either program names.
+
 ## One dependency build in select
 
 When `select` compiles the base, it builds into `ci-shared-target` in the runner's temporary folder,

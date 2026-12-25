@@ -62,7 +62,7 @@ fn pull_request(changed: &[&str]) -> Selection {
             .unwrap()
             .lines()
             .map(|line| {
-                line.strip_prefix("- runs only in the merge queue: ")
+                line.strip_prefix("- outside this PR selection: ")
                     .unwrap_or_else(|| panic!("{line}"))
                     .to_owned()
             })

@@ -49,6 +49,15 @@ fn ci_select_ui_follows_the_change_of_a_pull_request_and_of_a_merge_group() {
         assert_eq!(queued["full"], "true", "{path}");
         assert_eq!(queued["rust"], "true", "{path}");
         assert_eq!(select(&root, &full)["ui"], "true", "{path}");
+        let range = ["--event", "merge_group", "--base", &base, "--head", &head];
+        let narrowed = select(&root, &range);
+        if path.starts_with("ui/") || path.starts_with("docs/") {
+            assert_eq!(narrowed["full"], "false", "{path}");
+            assert_eq!(narrowed["ui"], ui, "{path}");
+        } else {
+            assert_eq!(narrowed["full"], "true", "{path}");
+            assert_eq!(narrowed["ui"], "true", "{path}");
+        }
         base = head;
     }
     let unread = "0".repeat(40);
