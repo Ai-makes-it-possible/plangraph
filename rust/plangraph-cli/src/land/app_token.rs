@@ -47,10 +47,9 @@ fn now() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-/// Read the key only from a regular file of this user that nobody else can open.
+/// Open a regular key file belonging to this user with owner-only access.
 #[cfg(unix)]
-fn read_key(path: &Path) -> Result<Vec<u8>, &'static str> {
-    use std::io::Read;
+pub(crate) fn open_key(path: &Path) -> Result<(std::fs::File, std::fs::Metadata), &'static str> {
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
     let file = std::fs::OpenOptions::new()
         .read(true)
@@ -72,6 +71,14 @@ fn read_key(path: &Path) -> Result<Vec<u8>, &'static str> {
     if meta.mode() & 0o077 != 0 {
         return Err("is readable by group or others (use mode 0600)");
     }
+    Ok((file, meta))
+}
+
+/// Read the contents of the checked descriptor for the token signer.
+#[cfg(unix)]
+fn read_key(path: &Path) -> Result<Vec<u8>, &'static str> {
+    use std::io::Read;
+    let (file, _) = open_key(path)?;
     let mut bytes = Vec::new();
     file.take(KEY_LIMIT)
         .read_to_end(&mut bytes)

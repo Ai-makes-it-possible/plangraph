@@ -7,6 +7,9 @@ switched off at times, or that its owner also uses, gets `restricted`; a compute
 always on and serves only the fleet gets `worker`. Under WSL the class sets the memory limit
 only: every class gets all logical processors, at Windows priority `Idle`.
 
+The class does not select setup work. The [fleet setup components](setup-components.md)
+select hosts by platform, registry id and deployment role.
+
 ## Migration
 
 The version-1 registry remains external: no live hosts.json is committed or

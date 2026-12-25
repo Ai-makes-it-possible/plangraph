@@ -13,17 +13,21 @@ fn cli(home: &std::path::Path, args: &[&str]) -> Output {
 #[test]
 fn setup_cli_uses_only_the_selected_temporary_home() {
     let root = tempfile::tempdir().unwrap();
+    let files = |args: &[&str]| {
+        let selector = ["--component", "bootstrap-files"];
+        cli(root.path(), &[&args[..2], &selector, &args[2..]].concat())
+    };
     for args in [vec!["setup", "apply", "--dry-run"], vec!["setup", "check"]] {
-        let output = cli(root.path(), &args);
+        let output = files(&args);
         assert_eq!(
             output.status.code(),
             Some(if args[1] == "check" { 1 } else { 0 })
         );
         assert_eq!(fs::read_dir(root.path()).unwrap().count(), 0);
     }
-    assert!(cli(root.path(), &["setup", "apply"]).status.success());
-    assert!(cli(root.path(), &["setup", "check"]).status.success());
-    let output = cli(root.path(), &["setup", "apply"]);
+    assert!(files(&["setup", "apply"]).status.success());
+    assert!(files(&["setup", "check"]).status.success());
+    let output = files(&["setup", "apply"]);
     assert!(output.status.success());
     assert!(String::from_utf8(output.stdout)
         .unwrap()

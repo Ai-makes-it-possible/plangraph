@@ -4,8 +4,8 @@
 //! `deploy/manifest.toml` is read by the CI coverage test (a unit file or binary target the manifest
 //! does not name fails the build). The live reader uses the same inventory to inspect host evidence.
 //! An entry is either deployed (roles + first-run check) or `not_deployed = "<reason>"`; that is the
-//! only way to leave a unit or binary out. The file names roles, never host names, and only env file
-//! names, never values. A host reads roles from `PG_HOST_ROLES`, then the `host-roles` config file,
+//! only way to leave a unit or binary out. Setup components name registry IDs or roles and logical
+//! requirements. A host reads roles from `PG_HOST_ROLES`, then the `host-roles` config file,
 //! then its registry entry's `env.PG_HOST_ROLES`.
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -29,6 +29,7 @@ pub mod report;
 mod retired;
 pub mod roles;
 pub mod scan;
+pub mod setup;
 pub mod stamp;
 #[cfg(test)]
 mod stamp_tests;
@@ -185,6 +186,8 @@ pub struct Manifest {
     pub unit: Vec<UnitEntry>,
     #[serde(default)]
     pub binary: Vec<BinaryEntry>,
+    #[serde(default)]
+    pub setup_component: Vec<setup::SetupComponent>,
 }
 
 pub fn is_template(file: &str) -> bool {
@@ -298,6 +301,7 @@ pub fn on_roles(hosts: &[String], roles: &BTreeSet<String>) -> bool {
 }
 
 impl Manifest {
+    /// Decode and validate the release inventory before exposing any entry.
     pub fn parse(text: &str) -> Result<Manifest, String> {
         let manifest: Manifest = toml::from_str(text).map_err(|e| format!("manifest: {e}"))?;
         manifest.validate()?;
