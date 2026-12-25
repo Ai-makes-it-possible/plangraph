@@ -22,6 +22,9 @@ pub struct Host {
     pub cpu: Option<f64>,
     pub memory: Option<f64>,
     pub disks: BTreeMap<String, f64>,
+    /// Listed agents at work with a recorded writer role; nothing where they were not all read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub writers: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -54,12 +57,36 @@ impl Frame {
                         cpu: number(&row["resources"]["cores"]["used"]),
                         memory: number(&row["resources"]["memory_gb"]["used"]),
                         disks,
+                        writers: writers(row),
                     },
                 ))
             })
             .collect();
         Self { at, hosts }
     }
+}
+
+/// Count writers at work on one computer. An unreadable computer or run list gives no count;
+/// a run list with single invalid records was read.
+fn writers(row: &Value) -> Option<u32> {
+    let unread = row["readable"] != true
+        || row["failed_sources"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|failed| failed["source"] == "runs" && failed["reason"] != "invalid");
+    let at_work = row["agents"]
+        .as_array()
+        .filter(|_| !unread)?
+        .iter()
+        .filter(|agent| {
+            matches!(agent["role"].as_str(), Some("implement" | "fix"))
+                && matches!(
+                    agent["state"].as_str(),
+                    Some("running" | "waiting" | "blocked")
+                )
+        });
+    u32::try_from(at_work.count()).ok()
 }
 
 /// Keep finite nonnegative measurements, including a real zero.

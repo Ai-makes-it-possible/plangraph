@@ -77,6 +77,7 @@ fn telemetry_day_has_hand_counted_observations_and_an_empty_day_stays_absent() {
     page.writers(&landings, records.iter(), |_| Dimensions::default());
     let Charts {
         merged,
+        merge_time,
         items,
         duration,
         rounds,
@@ -100,6 +101,7 @@ fn telemetry_day_has_hand_counted_observations_and_an_empty_day_stays_absent() {
     assert_eq!(value(&tokens, DAY), Some(80.0)); // 30 plus 50 known tokens, one missing head.
     assert_eq!(value(&ci, 0), Some(19.0)); // The actual stored weekly total.
     assert_eq!(ci.series[0].values[0].until, Some(7 * DAY));
+    assert!(merge_time.series.is_empty()); // No old row and no review times stored.
     for chart in [merged, items, duration, rounds, ci, tokens] {
         assert_eq!(value(&chart, 4 * DAY), None);
     }
@@ -141,4 +143,88 @@ fn hidden_usage_models_are_combined_before_chart_serialization() {
         Some("anthropic/claude-sonnet-5")
     );
     assert_eq!(series[1].values[0].value, 20.0);
+}
+
+/// An old lander row and a queue lookup of one pull request give one value.
+#[test]
+fn telemetry_time_to_merge_counts_each_pull_request_once() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch("
+        CREATE TABLE landing(repo TEXT, landed_sha TEXT, parts TEXT, build_started_at TEXT, landed_at TEXT);
+        CREATE TABLE throughput_pr_time(repo TEXT, pr INTEGER, landed_sha TEXT, opened INTEGER, ready INTEGER, merged INTEGER);
+        CREATE TABLE throughput_landing_membership_gap(repo TEXT, landed_sha TEXT, observed_at INTEGER, reason TEXT);
+        INSERT INTO landing VALUES('demo','a','[7,8]','1970-01-02T00:00:00Z','1970-01-02T00:10:00Z');
+        INSERT INTO throughput_pr_time VALUES
+          ('demo',7,'a',86400,86400,86460), ('demo',9,'b',86400,86500,86800),
+          ('other',11,'c',86400,86400,86401);
+        INSERT INTO throughput_landing_membership_gap VALUES
+          ('demo','d',86900,'queue_association_unavailable'), ('demo','e',86900,'no_merged_pr');
+    ").unwrap();
+    let mut page = Charts::default();
+    page.read_merge_time(&db, "demo", DAY, 2 * DAY, &Dimensions::default());
+    let point = &page.merge_time.series[0].values[0];
+    // Pull requests 7 and 8 from the old row, 600 seconds each, and 9 from ready to merged.
+    assert_eq!((point.value, point.samples), (500.0, 3));
+    assert_eq!(
+        page.merge_time.reason.as_deref(),
+        Some("1 landings in this span still wait for their pull request answer.")
+    );
+}
+
+/// The collector's stored states reach the charts they feed, and only those.
+#[test]
+fn telemetry_charts_name_the_missing_source() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("landing.db");
+    let env = Env::from([("PLANGRAPH_LANDING_DB".into(), path.display().to_string())]);
+    let read = |now| {
+        read(
+            home.path(),
+            &env,
+            "demo",
+            2 * DAY..=now,
+            std::convert::identity,
+            |_| Dimensions::default(),
+        )
+    };
+    assert_eq!(
+        read(3 * DAY).duration.reason.as_deref(),
+        Some("Collector: no source set.")
+    );
+    let db = Connection::open(path).unwrap();
+    db.execute_batch(SCHEMA).unwrap();
+    let states = |rows: &[(&str, &str, Option<i64>)]| {
+        crate::throughput::sources::tests_table(&db, "demo", 3 * DAY, rows);
+    };
+    states(&[
+        ("writer_records", "stale", Some(DAY)),
+        ("keeper_snapshot", "not_set", None),
+        ("forge_lookup", "ok", None),
+        ("weekly_ci", "empty", None),
+    ]);
+    let charts = read(3 * DAY);
+    for chart in [&charts.duration, &charts.rounds, &charts.tokens] {
+        assert_eq!(
+            chart.reason.as_deref(),
+            Some("Writer records: last record of 1970-01-02.")
+        );
+    }
+    assert_eq!(
+        charts.items.reason.as_deref(),
+        Some("Keeper snapshot: no source set.")
+    );
+    assert_eq!(
+        charts.ci.reason.as_deref(),
+        Some("Weekly CI measurement: empty, nothing recorded yet.")
+    );
+    assert_eq!(charts.merged.reason, None);
+    states(&[("writer_records", "unreadable", None)]);
+    assert_eq!(
+        read(3 * DAY).duration.reason.as_deref(),
+        Some("Writer records: unreadable.")
+    );
+    assert_eq!(
+        read(4 * DAY).merged.reason.as_deref(),
+        Some("Collector: last record of 1970-01-04.")
+    );
 }

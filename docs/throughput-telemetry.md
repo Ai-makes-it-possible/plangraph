@@ -38,7 +38,7 @@ replace a later observation of the same bucket. The weekly comparison returns
 both seven-day windows with observed seconds and commits per observed day.
 
 Train counts, part counts and elapsed build-to-land time come from the
-existing landing table. Set `PLANGRAPH_THROUGHPUT_RUNS` to a path list of runs directories
+existing landing table. `PLANGRAPH_THROUGHPUT_RUNS` is a path list of runs directories
 containing native writer and associated reviewer records. The collector uses
 the review timestamp or the reviewer end record and pairs attributable commits
 with recorded writer tokens. Writer active share divides time in Codex
@@ -58,6 +58,45 @@ forge repository, keeper project and keeper snapshot in
 values from `PLANGRAPH_THROUGHPUT_REPO`, `PLANGRAPH_THROUGHPUT_PROJECT` and
 `PLANGRAPH_THROUGHPUT_SNAPSHOT`. The main ref and published keeper snapshot
 need to be refreshed by their owners.
+
+`plangraph host-sync --install-env throughput` writes these settings, and
+`PLANGRAPH_THROUGHPUT_RUNS` as the run folder of the state folder the spawner
+uses (`~/.local/state/plangraph/runs` by default). In a file that exists it
+adds the run folder only when the name is missing. Every other byte and the
+file mode stay, and a name with an empty value stays empty.
+`PLANGRAPH_THROUGHPUT_QUOTA` has no producer in the setup: no unit runs
+`throughput export-quota`, so setup leaves the name out.
+
+## Sources and their states
+
+Each tick names every source under `sources` in its output, with the state
+`ok`, `not_set`, `empty`, `unreadable` or `stale` and the UTC date of the newest
+record where there is one. A missing source leaves the other sources running
+and does not fail the tick. A missing main checkout or landing database still
+does.
+
+| Source | Out of date when |
+| --- | --- |
+| `writer_records` | the newest record is older than 24 hours |
+| `quota` | the newest observation is older than 3 hours |
+| `keeper_snapshot` | it was generated before the tick's cutoff |
+| `forge_lookup` | a landing still waits for its pull request answer |
+| `weekly_ci` | the newest week ended more than 14 days ago |
+
+Hours collected without a usable keeper snapshot have no item count. The page
+leaves them out and a later tick with a snapshot fills them. `throughput report`
+counts such an hour as zero items until then. Writer records that are out of date
+still give their rows.
+
+## Time to merge
+
+The pull request lookup that proves a queue landing also returns when the pull
+request was opened, marked ready for review and merged. A pull request that was
+never a draft is ready when it was opened. Each pull request gives one value,
+ready for review to merged. A pull request that the old landing program already
+measured keeps that value (build start to landing) and counts once. A landing
+whose lookup failed is a named gap that a later tick asks for again, at most the
+newest 100 per tick.
 
 ## Publish quota history
 
@@ -166,3 +205,5 @@ receipt, including items already closed.
 The [Telemetry page](specs/WEB-TELEMETRY-PAGE.md) reads the existing landing database and optional native spawner records. The publisher takes `PLANGRAPH_LANDING_DB`, `PLANGRAPH_THROUGHPUT_PROJECT` and optional `PLANGRAPH_THROUGHPUT_RUNS` from the collector account's `~/.config/plangraph/throughput.env`. The project defaults to `plangraph` and the database uses the same XDG data path as the collector unless overridden. Job minutes cover the full intervals recorded by the weekly collector. Charts distinguish a collector with no recorded hours from an empty selected span.
 
 If any of those three variables still appears in the render environment, the publisher logs one line per variable with its name and the collector environment file where it belongs.
+
+Each chart names a source that is not set, empty, unreadable or out of date. When the collector itself has stored no state for 3 hours, the chart names the collector's last record.

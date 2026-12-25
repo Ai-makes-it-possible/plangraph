@@ -330,10 +330,10 @@ pub(super) fn snapshot(
         if (start..end).contains(&at) {
             let key = item["key"].as_str().ok_or("keeper item has no key")?;
             if seen.insert(key) {
-                hours
-                    .get_mut(&(at.div_euclid(HOUR) * HOUR))
-                    .unwrap()
-                    .items_closed += 1;
+                // Between an earlier unfilled hour and this window nothing is asked for.
+                if let Some(hour) = hours.get_mut(&(at.div_euclid(HOUR) * HOUR)) {
+                    hour.items_closed += 1;
+                }
             }
         }
     }

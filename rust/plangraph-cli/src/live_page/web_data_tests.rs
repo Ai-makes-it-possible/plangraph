@@ -478,7 +478,7 @@ fn side_data_keeps_the_stamp_after_keeper_becomes_unreadable_and_publishes_missi
     assert_eq!(plan["generated"], "2026-12-25T04:42:11Z");
     let telemetry: serde_json::Value = serde_json::from_slice(&files["telemetry.json"]).unwrap();
     let charts = telemetry["charts"].as_array().unwrap();
-    assert_eq!(charts.len(), 9);
+    assert_eq!(charts.len(), 11);
     assert!(charts
         .iter()
         .all(|chart| chart["series"] == serde_json::json!([])));

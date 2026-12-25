@@ -1,6 +1,7 @@
 import { need, num, raw, str, table } from "./check"
 
 export const DAY = 86_400
+export const HOUR = 3600
 
 export type Dimension = "project" | "computer" | "model"
 export type Filters = Record<Dimension, string>
@@ -25,6 +26,10 @@ export interface Chart {
   source: string
   through: number | null
   missing: string
+  /** The source that is missing, unreadable or out of date. */
+  reason: string | null
+  /** Seconds between rows: a day, or an hour. */
+  step: number
   average: boolean
   series: Series[]
 }
@@ -54,7 +59,8 @@ export function readTelemetry(value: unknown) {
       })
       return { project: str(entry.project), computer: str(entry.computer), model: str(entry.model), label: str(entry.label), values }
     })
-    return [{ id, title, unit, source, series, average: row.average === true, through: num(row.through), missing: str(row.missing) ?? "Coverage unknown." }]
+    const step = num(row.step) === HOUR ? HOUR : DAY
+    return [{ id, title, unit, source, series, step, reason: str(row.reason), average: row.average === true, through: num(row.through), missing: str(row.missing) ?? "Coverage unknown." }]
   })
   return { today, charts }
 }
@@ -77,12 +83,17 @@ export function chartRows(chart: Chart, filters: Filters, start: number, today: 
   const active = DIMENSIONS.filter((key) => filters[key] && chart.series.some((series) => series[key] !== null))
   const matches = chart.series.filter((series) => active.every((key) => series[key] === filters[key]))
   const groups = new Map<string, Map<number, TrendRow>>()
-  const load = ["cpu", "memory", "disk"].includes(chart.id)
+  const load = ["cpu", "memory", "disk", "writers"].includes(chart.id)
+  // Hourly values are published for one week, so their rows end with the newest observation.
+  const { step } = chart
+  const through = chart.through === null ? start - step : Math.floor(chart.through / step) * step
+  const end = step === DAY ? today : Math.min(today + DAY - step, through)
+  const begin = step === DAY ? start : Math.max(start, end - 7 * DAY)
   for (const series of matches) {
     const label = series.label ?? (load ? series.computer ?? "" : "")
     const days = groups.get(label) ?? new Map<number, TrendRow>()
     for (const point of series.values) {
-      if (point.at > today || (point.at < start && (start === today || (point.until ?? 0) <= start))) continue
+      if (point.at >= today + DAY || (point.at < start && (start === today || (point.until ?? 0) <= start))) continue
       const prior = days.get(point.at)
       const weight = chart.average ? point.samples : 1
       days.set(point.at, {
@@ -94,7 +105,7 @@ export function chartRows(chart: Chart, filters: Filters, start: number, today: 
   if (groups.size === 0) groups.set("", new Map())
   return [...groups].flatMap(([label, measured]) => {
     const days: TrendRow[] = [...measured.values()].filter((entry) => entry.at < start)
-    for (let at = start; at <= today; at += DAY) {
+    for (let at = begin; at <= end; at += step) {
       const point = measured.get(at)
       // A stored week covers its full interval, so it is one table row and one chart marker.
       if (!point && [...measured.values()].some((entry) => entry.until !== null && at > entry.at && at < entry.until)) continue
@@ -108,13 +119,17 @@ export function chartRows(chart: Chart, filters: Filters, start: number, today: 
 /** Format calendar days in UTC, independent of the reader's timezone. */
 export const utcDay = (seconds: number) => new Date(seconds * 1000).toISOString().slice(0, 10)
 
+/** Name the start of a row: its day, and its hour in an hourly chart. */
+export const utcRow = (seconds: number, step: number) =>
+  step === HOUR ? `${utcDay(seconds)} ${new Date(seconds * 1000).toISOString().slice(11, 16)}` : utcDay(seconds)
+
 /** Export the visible table including empty observations and weekly interval ends. */
-export function telemetryCsv(rows: TrendRow[]) {
+export function telemetryCsv(rows: TrendRow[], step = DAY) {
   const quote = (s: string) => `"${s.replaceAll('"', '""')}"`
   return [
-    "day_utc,end_utc_exclusive,series,value,observations",
+    `${step === HOUR ? "hour" : "day"}_utc,end_utc_exclusive,series,value,observations`,
     ...rows.map((row) => [
-      utcDay(row.at), row.until === null ? "" : utcDay(row.until), quote(row.label), row.value ?? "", row.samples || "",
+      utcRow(row.at, step), row.until === null ? "" : utcDay(row.until), quote(row.label), row.value ?? "", row.samples || "",
     ].join(",")),
   ].join("\r\n") + "\r\n"
 }

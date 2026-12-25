@@ -15,6 +15,9 @@ Batch ui-16 item A. The current projection is described in WEB-NEXT-NOW.
 ## State and ownership
 The controller's agents-view --write owns one private resource-history.json beside agents-view.json. Keep every reading from seven days, then the latest frame per UTC hour through day 30. Retain explicit empty frames. A four MiB hard cap drops oldest frames first. A private lock serializes writers and atomic replacement leaves the previous store readable if interrupted.
 
+## Writer counts
+Each frame also holds, per computer, the listed agents with the role `implement` or `fix` in the state `running`, `waiting` or `blocked`. A computer that is not readable, has no agent list or could not read its run records gets no count, which is a gap and not a zero. Telemetry shows the hourly means; `resource-history.json` as published does not change.
+
 ## Call paths
 The existing five-minute read in deploy/systemd/plangraph-agents-view.service records the numbers before agent carry-forward. Once per release live_page/web_history.rs projects them into resource-history.json, which Now opens on its own route. The projection uses computer names from the same published agents.json and disk indices within those computers. Now accepts the host index from older releases of the file.
 
