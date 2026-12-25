@@ -3,7 +3,7 @@ use std::path::Path;
 
 use regex::Regex;
 
-use super::{union, SOURCES};
+use super::{complete, union, KEYS, NOTES, SOURCES};
 
 fn fields(report: &str) -> BTreeMap<&str, &str> {
     report
@@ -93,6 +93,42 @@ fn the_tree_guard_mode_is_the_one_the_base_gate_computes() {
         );
         assert_eq!(fields(&both)["tree-guard-mode"], expected);
     }
+}
+
+/// The base's answer stands alone only when nothing can be added to it.
+#[test]
+fn only_a_full_answer_of_known_suites_is_complete() {
+    let full: String = KEYS.iter().map(|key| format!("{key}=true\n")).collect();
+    let full = format!("{full}tree-guard-mode=required\nbase=abc\n");
+    let workflow: String = KEYS
+        .iter()
+        .chain(&NOTES)
+        .map(|name| format!("{name}: ${{{{ steps.sel.outputs.{name} }}}}\n"))
+        .collect();
+    assert!(complete(&full, &workflow));
+    assert!(complete(&format!("{full}rust-packages= \n"), &workflow));
+    for key in KEYS {
+        for other in [format!("{key}=false\n"), String::new()] {
+            let less = full.replace(&format!("{key}=true\n"), &other);
+            assert!(!complete(&less, &workflow), "{key} {other:?}");
+        }
+    }
+    for narrow in [
+        "affected=true",
+        "tested=true",
+        "evidence=run 4",
+        "duplicate=success",
+        "rust-packages=owner",
+    ] {
+        assert!(
+            !complete(&format!("{full}{narrow}\n"), &workflow),
+            "{narrow}"
+        );
+    }
+    // A suite only the pull request's workflow knows, or a workflow that cannot be read.
+    let newer = format!("{workflow}new: ${{{{ steps.sel.outputs.new-suite }}}}\n");
+    assert!(!complete(&full, &newer));
+    assert!(!complete(&full, ""));
 }
 
 fn listed(path: &str) -> bool {
