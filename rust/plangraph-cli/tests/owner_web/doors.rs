@@ -162,7 +162,7 @@ fn writes_need_the_owner_through_the_proxy() {
     assert_eq!(mine["answers"]["demo:ASK"]["login"], "owner", "{mine}");
     assert_eq!(mine["order"]["order"], order["order"], "{mine}");
     let guest = web.send(&Request::get("/next/api/state").with("Remote-User", "guest"));
-    let nothing = json!({"can_write": false, "login": "guest", "answers": {},
+    let nothing = json!({"can_write": false, "login_header": false, "login": "guest", "answers": {},
         "order": {"order": [], "login": null, "at": null, "seq": 0}, "can_undo": false});
     assert_eq!(guest, (200, nothing));
 }

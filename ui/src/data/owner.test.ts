@@ -29,6 +29,20 @@ function service(...replies: (Response | "lost")[]) {
 }
 
 describe("reading the state", () => {
+  test("the first read probes the login header and only a test writer needs it to answer", async () => {
+    const seen: (string | null)[] = []
+    const get = async (_url: string, init?: RequestInit) => {
+      seen.push(new Headers(init?.headers).get("Plangraph-Login"))
+      return json({ ...wire, login_header: false })
+    }
+    const result = await loadOwnerState(get)
+    expect(seen).toEqual(["probe"])
+    expect(result).toMatchObject({ ok: true, data: { loginHeader: false, canWrite: true } })
+    const probe = { ...wire, test_key: "alpha:Q-1" }
+    expect(readState({ ...probe, login_header: false }).canWrite).toBe(false)
+    expect(readState({ ...probe, login_header: true }).canWrite).toBe(true)
+  })
+
   test("the fields of the spec", async () => {
     const { sent, get } = service(json(wire))
     const result = await loadOwnerState(get)
@@ -37,6 +51,7 @@ describe("reading the state", () => {
       ok: true,
       data: {
         canWrite: true,
+        loginHeader: false,
         login: "alex",
         canUndo: true,
         order: { order: ["beta", "alpha"], login: "alex", at: "2030-01-02T09:00:00Z", seq: 5 },
@@ -128,6 +143,7 @@ describe("the replies of the service", () => {
       changed: "changed",
       bad_request: "refused",
       not_allowed: "refused",
+      profile_not_ready: "refused",
       refused_item: "refused",
       nothing_to_undo: "refused",
       keeper_refused: "refused",

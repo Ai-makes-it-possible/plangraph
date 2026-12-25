@@ -90,18 +90,20 @@ test("a waiting question of a hidden project has its row and counts in the menu"
   await expect(count(page)).toHaveText("3")
 })
 
-test("the stub refuses a write that names no login", async ({ app, page }) => {
+test("the stub distinguishes a missing login header from an empty one", async ({ app, page }) => {
   await app.open("#/questions")
   const key = "harbour:Q-COLOUR"
   const body = { request_id: crypto.randomUUID(), key, options: ["blue"], text: "", replaces: 0, shown: digestOf(file.find((i) => i.key === key)!) }
-  const status = await page.evaluate(async (body) => {
-    const response = await fetch("/next/api/answer", {
+  const send = (login?: string) => page.evaluate(async ({ body, login }) => {
+    const reply = await fetch("/next/api/answer", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...(login !== undefined && { "Plangraph-Login": login }) },
       body: JSON.stringify(body),
     })
-    return response.status
-  }, body)
-  expect(status).toBe(403)
+    return reply.status
+  }, { body, login })
+  expect(await send("")).toBe(403)
   expect(service.answers).toEqual({})
+  expect(await send()).toBe(200)
+  expect(service.answers[key]?.login).toBe(service.login)
 })

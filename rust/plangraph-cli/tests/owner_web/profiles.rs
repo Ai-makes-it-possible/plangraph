@@ -41,7 +41,7 @@ fn profile(id: u64, login: &str, name: &str, order: &[&str], replaces: i64) -> R
 }
 
 fn nothing(login: &str) -> Value {
-    json!({"can_write": false, "login": login, "answers": {},
+    json!({"can_write": false, "login_header": false, "login": login, "answers": {},
         "order": {"order": [], "login": null, "at": null, "seq": 0}, "can_undo": false,
         "sign_out": SIGN_OUT})
 }
@@ -293,7 +293,6 @@ fn a_write_names_the_login_it_was_made_for() {
             "another case",
             good.clone().with("Plangraph-Login", "Guest"),
         ),
-        ("an order without a name", order.without("Plangraph-Login")),
     ] {
         let (status, body) = call(&socket, &request);
         assert_eq!(status, 403, "{case}: {body}");

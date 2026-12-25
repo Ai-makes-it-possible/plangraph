@@ -26,6 +26,8 @@ const HEADER_MAX: usize = 8 * 1024;
 const BODY_MAX: usize = 8 * 1024;
 const READ_LIMIT: Duration = Duration::from_secs(10);
 const REQUEST_LIMIT: Duration = Duration::from_secs(15);
+const LOGIN_HEADER: &str = "plangraph-login";
+const PROFILE_NOT_READY: &str = "profile not set up yet";
 /// The part of the request limit kept back to send the answer after the last keeper call.
 const SEND_TIME: Duration = Duration::from_secs(1);
 /// Every path that is answered, and what it asks for. The login proxy has to pass exactly
@@ -138,6 +140,7 @@ async fn connection(service: Arc<Service>, stream: tokio::net::UnixStream) {
     let _ = tokio::time::timeout(REQUEST_LIMIT, connection).await;
 }
 
+/// Admit the request, run its work and report header presence on successful state reads.
 async fn respond(
     service: Arc<Service>,
     request: Request<Incoming>,
@@ -160,9 +163,10 @@ async fn respond(
         Err((status, cause)) => {
             // The caller learns less than the journal; neither sees a header value.
             eprintln!("owner-web: refused: {cause}");
-            let reason = match status {
-                404 => "unknown path",
-                405 => "method not allowed",
+            let reason = match (status, cause) {
+                (403, PROFILE_NOT_READY) => PROFILE_NOT_READY,
+                (404, _) => "unknown path",
+                (405, _) => "method not allowed",
                 _ => "not allowed",
             };
             return send(store::refuse(status, reason));
@@ -184,7 +188,11 @@ async fn respond(
             &body,
         )
     };
-    send(in_turn(writes, limit, work).await)
+    let mut reply = in_turn(writes, limit, work).await;
+    if action == Action::State && reply.0 == 200 {
+        reply.1["login_header"] = head.headers.contains_key(LOGIN_HEADER).into();
+    }
+    send(reply)
 }
 
 /// Run `work` on a worker, a write after the writes before it. The turn is the worker's
@@ -256,9 +264,25 @@ fn admit(
         if !may {
             return Err((403, "the login may not write this"));
         }
-        // The page names the login it made the write for; the proxy's session may be another one by now.
-        if one(headers, "plangraph-login") != Some(login) {
-            return Err((403, "the write was made for another login"));
+        // A present header binds the write to the login the page made it for.
+        if headers.contains_key(LOGIN_HEADER) {
+            if one(headers, LOGIN_HEADER) != Some(login) {
+                return Err((
+                    403,
+                    "the write's login header is invalid or names another login",
+                ));
+            }
+        } else if action == Action::Profile {
+            return Err((403, PROFILE_NOT_READY));
+        } else if !matches!(
+            (&who, action),
+            (
+                Who::Owner,
+                Action::Answer | Action::Order | Action::Undo | Action::Later | Action::More
+            )
+        ) {
+            // Only the owner's existing write paths are available before the sidecar forwards it.
+            return Err((403, "the write needs a login header"));
         }
         if one(headers, ORIGIN) != Some(config.origin.as_str()) {
             return Err((403, "the origin is not the page's"));
@@ -288,123 +312,5 @@ fn send(Reply(status, body): Reply) -> Response<Full<Bytes>> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-    use std::sync::atomic::{AtomicBool, Ordering};
-
-    #[test]
-    fn a_write_waits_for_the_worker_before_it_and_a_panic_frees_the_turn() {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        runtime.block_on(async {
-            let writes = Arc::new(Mutex::new(()));
-            let soon = || Instant::now() + Duration::from_millis(100);
-            let later = || Instant::now() + Duration::from_secs(5);
-            let (release, blocked) = std::sync::mpsc::channel::<()>();
-            let first = in_turn(Some(writes.clone()), soon(), move || {
-                let _ = blocked.recv_timeout(Duration::from_secs(5));
-                store::refuse(200, "first")
-            });
-            assert_eq!(first.await.0, 504);
-            // Its caller has the answer; the worker still has the turn.
-            let ran = Arc::new(AtomicBool::new(false));
-            let seen = ran.clone();
-            let second = in_turn(Some(writes.clone()), soon(), move || {
-                seen.store(true, Ordering::SeqCst);
-                store::refuse(200, "second")
-            });
-            assert_eq!((second.await.0, ran.load(Ordering::SeqCst)), (504, false));
-            release.send(()).unwrap();
-            let dies = in_turn(Some(writes.clone()), later(), || panic!("a worker dies"));
-            assert_eq!(dies.await.0, 504);
-            let next = in_turn(Some(writes), later(), || store::refuse(200, "next"));
-            assert_eq!(next.await.0, 200);
-        });
-    }
-
-    /// The routes that one list of the proxy's README names: what stands between backquotes
-    /// after `from`, which the text has once, and before `to`. `None` when there is no such list,
-    /// or when more than commas and "and" stands between the routes.
-    fn listed(readme: &str, from: &str, to: &str) -> Option<Vec<String>> {
-        let (_, after) = readme.split_once(from)?;
-        if after.contains(from) {
-            return None;
-        }
-        let (list, _) = after.split_once(to)?;
-        let mut routes = Vec::new();
-        for (nth, piece) in list.split('`').enumerate() {
-            if nth % 2 == 1 {
-                routes.push(piece.to_owned());
-            } else if !matches!(piece.trim(), "" | "," | "and") {
-                return None;
-            }
-        }
-        routes.sort();
-        Some(routes)
-    }
-
-    /// Where the list of the request to the proxy's owner starts and ends.
-    const ASKED: (&str, &str) = ("- Send exactly", "to the sidecar");
-    /// The same of the list of the live checks.
-    const CHECKED: (&str, &str) = (
-        "Live checks after the step. The routes are",
-        ". Each of the writes",
-    );
-
-    /// The login proxy is not ours to change: its owner is asked for the routes by name, and
-    /// checks them by name, so each of the two lists names every route of the service and no
-    /// other.
-    #[test]
-    fn the_login_proxy_is_asked_for_and_checked_on_exactly_the_routes_of_the_service() {
-        let readme = include_str!("../../../../deploy/keeper-proxy/README.md");
-        let mut routes: Vec<String> = ROUTES
-            .iter()
-            .map(|(path, action)| format!("{} {path}", method_of(*action)))
-            .collect();
-        routes.sort();
-        for (from, to) in [ASKED, CHECKED] {
-            let read = |text: &str| listed(text, from, to);
-            assert_eq!(read(readme).as_ref(), Some(&routes), "after {from:?}");
-            let start = readme.find(from).unwrap();
-            let (head, list) = readme.split_at(start);
-            let route = "`POST /next/api/more`";
-            // Left out of the list and only mentioned after it, in the same part.
-            let elsewhere = list.replacen(route, "", 1);
-            let elsewhere = elsewhere.replacen(to, &format!("{to}. Also {route}"), 1);
-            let elsewhere = format!("{head}{elsewhere}");
-            // One more method on the list.
-            let extra = list.replacen(route, &format!("{route}, `DELETE /next/api/more`"), 1);
-            let extra = format!("{head}{extra}");
-            let passes = |text: &str| read(text).as_ref() == Some(&routes);
-            assert_eq!(
-                (passes(&elsewhere), passes(&extra)),
-                (false, false),
-                "left out and named elsewhere, one method too many: after {from:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_blocked_worker_ends_in_unknown() {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        let (release, blocked) = std::sync::mpsc::channel::<()>();
-        let reply = runtime.block_on(async {
-            let work = tokio::task::spawn_blocking(move || {
-                let _ = blocked.recv_timeout(Duration::from_secs(5));
-                store::refuse(200, "late")
-            });
-            answer_by(Instant::now() + Duration::from_millis(50), work).await
-        });
-        drop(release);
-        assert_eq!(
-            (reply.0, reply.1),
-            (504, json!({"saved": false, "unknown": true}))
-        );
-    }
-}
+#[path = "serve_tests.rs"]
+mod tests;

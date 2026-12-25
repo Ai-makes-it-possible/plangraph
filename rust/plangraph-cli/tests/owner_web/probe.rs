@@ -68,7 +68,7 @@ fn without_the_two_settings_the_login_is_any_other() {
     let (_, state) = web.send(&as_probe(Request::get("/next/api/state")));
     assert_eq!(
         state,
-        json!({"can_write": false, "login": PROBE, "answers": {},
+        json!({"can_write": false, "login_header": false, "login": PROBE, "answers": {},
             "order": {"order": [], "login": null, "at": null, "seq": 0}, "can_undo": false})
     );
     assert_eq!(web.keeper().posts, 0);
@@ -225,7 +225,7 @@ fn it_sees_nothing_of_the_owner() {
     assert_eq!(status, 200, "{state}");
     assert_eq!(
         state,
-        json!({"can_write": true, "login": PROBE, "answers": {}, "test_key": "demo:TRY",
+        json!({"can_write": true, "login_header": false, "login": PROBE, "answers": {}, "test_key": "demo:TRY",
             "order": {"order": [], "login": null, "at": null, "seq": 0}, "can_undo": false})
     );
     // Its first answer replaces nothing of the owner's.

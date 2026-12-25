@@ -1,8 +1,9 @@
 # The owner's write path of the web page
 
 `plangraph owner serve` lets the owner save answers and the project order from the page (D-7480, D-7481).
-Every write is a durable keeper message of the principal `owner-web` under the owner's login name. Another
-login gets the state with `can_write: false` and no answers, order, names or times. Specs: `docs/specs/PG-ANSWER-UI.md`,
+Every successful write is a durable keeper message of the principal `owner-web` under the authenticated
+login. The test login sees only its test answers. Readers and other logins get `can_write: false` and no
+data saved by the owner. Specs: `docs/specs/PG-ANSWER-UI.md`,
 `docs/specs/WEB-QUESTIONS-MORE-OPTIONS.md`
 and `docs/specs/WEB-QUESTIONS-HISTORY.md`. Code: `rust/plangraph-cli/src/owner_web/`.
 
@@ -14,11 +15,20 @@ Way of a request: browser, login proxy (login and second factor), mutual TLS sid
 - The socket admits one peer user id, `proxy_uid`; any other process is closed before a byte is read.
 - Every request names the page's `Host` and one `Remote-User`. Header and body are at most 8 KiB each; a
   request is read in 10 seconds and answered in 15.
-- A write is a `POST` of JSON by `owner_login`, with the page's `Origin` and, when sent,
-  `Sec-Fetch-Site: same-origin`. A refusal says `not allowed`; the journal names the failed check.
-- Every write, also of the test login and of a reader, names in `Plangraph-Login` the login the page made it
-  for. Without that header, or with another login than `Remote-User`, nothing is written: the session of the
-  login proxy may have changed since the edit. The sidecar and the login proxy have to pass the header.
+- A write is a `POST` of JSON by a login allowed to use the route, with the page's `Origin` and, when sent,
+  `Sec-Fetch-Site: same-origin`. The journal names the failed check when admission is refused.
+- `Remote-User` identifies the caller. On writes, a present `Plangraph-Login` must occur once and
+  contain exactly that login. An empty, repeated, unreadable or different value gets 403 with
+  `not allowed`.
+- Before the owner enables forwarding in the running sidecar, a missing header still allows the
+  owner’s answer, order, undo, reminder and information request writes under the existing checks.
+  Owner and reader profile writes get 403 with `profile not set up yet`. The test login and every
+  other login also have saving disabled.
+- The page sends the header on each state read, starting before it knows the login. The boolean
+  `login_header` reports whether it reached the service, regardless of its value. When it is false,
+  the owner and reader menus show “Profile not set up yet” in place of the form, and the reader and
+  test login see “Saving is not set up yet” with no save buttons. The next state read picks up a
+  forwarding change in the open page.
 
 ## The test login
 
@@ -81,7 +91,7 @@ The published files are served outside the service. The publisher writes files o
 
 | Request below `/next/api/` | Body | Success |
 | --- | --- | --- |
-| `GET state` | | `{can_write, login, answers: {key: {options, labels, text, login, at, seq, to, delivery, item_changed, taken_known, taken_at}}, order: {order, login, at, seq}, can_undo}`, and `unreadable: [{key, seq}]` when there is such an item; `later: {key: {day, at, seq}}` and `asked: {key: {text, login, at, seq, to, delivery, item_changed, taken_known, taken_at}}` when there are any; a request taken back is `{seq, withdrawn: true}` there; `taken_known: false` when the time it was taken could not be asked in time, and `lists: {key: {option, sha256, items: [{key, title}]}}` when a question has a lift list |
+| `GET state` | | `{can_write, login, login_header, answers: {key: {options, labels, text, login, at, seq, to, delivery, item_changed, taken_known, taken_at}}, order: {order, login, at, seq}, can_undo}`, and `unreadable: [{key, seq}]` when there is such an item; `later: {key: {day, at, seq}}` and `asked: {key: {text, login, at, seq, to, delivery, item_changed, taken_known, taken_at}}` when there are any; a request taken back is `{seq, withdrawn: true}` there; `taken_known: false` when the time it was taken could not be asked in time, and `lists: {key: {option, sha256, items: [{key, title}]}}` when a question has a lift list |
 | `POST answer` | `{request_id, key, options, text, replaces, shown}`, and `lift_shown` when the page showed a list | `{saved: true, value: {options, labels, text}, login, at, seq, to, delivery}` |
 | `POST later` | `{request_id, key, day, replaces}`; an empty `day` takes the reminder back | `{saved: true, value: {day}, …}` |
 | `POST more` | `{request_id, key, text, replaces, shown}` | `{saved: true, value: {text}, …}` |

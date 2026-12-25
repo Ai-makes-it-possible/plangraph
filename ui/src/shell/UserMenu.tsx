@@ -21,7 +21,7 @@ export function UserMenu({ owner, groups }: { owner: Owner; groups: GroupsFile }
     return () => removeEventListener("keydown", onKey)
   }, [open])
   if (!state?.login) return null
-  const { login, profile, reader, testKey, signOut } = state
+  const { login, loginHeader, profile, reader, testKey, signOut } = state
   const name = profile?.name || login
   const keeps = reader !== undefined || (state.canWrite && !testKey)
   return (
@@ -38,14 +38,15 @@ export function UserMenu({ owner, groups }: { owner: Owner; groups: GroupsFile }
             Signed in as <strong>{name}</strong>
             {name !== login && ` (${login})`}
           </p>
-          {testKey && <p className="[overflow-wrap:anywhere]">Test login: it saves for {testKey} only, and nothing counts as the owner’s answer.</p>}
+          {testKey && loginHeader && <p className="[overflow-wrap:anywhere]">Test login: it saves for {testKey} only, and nothing counts as the owner’s answer.</p>}
+          {!loginHeader && (reader !== undefined || testKey) && <p>Saving is not set up yet</p>}
           {reader && <p>You can read: {reader.map((project) => projectName(groups, project)).join(", ")}.</p>}
           {signOut && (
             <a href={signOutAt(signOut, location.href)} className="flex h-10 items-center rounded-lg border px-3 font-medium hover:bg-muted">
               Change user
             </a>
           )}
-          {keeps && <ProfileForm owner={owner} groups={groups} />}
+          {keeps && (loginHeader ? <ProfileForm owner={owner} groups={groups} /> : <p>Profile not set up yet</p>)}
         </div>
       )}
     </div>

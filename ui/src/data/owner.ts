@@ -4,6 +4,7 @@ import type { Colours } from "@/shell/theme"
 
 /** The paths of the service that saves under the owner's login (docs/specs/PG-ANSWER-UI.md). */
 const API = "/next/api"
+const LOGIN_HEADER = "Plangraph-Login"
 
 export type Delivery = "confirmed" | "unconfirmed"
 
@@ -72,6 +73,8 @@ export interface LiftList {
 }
 
 export interface OwnerState {
+  /** Whether the service received the login header on the state read. */
+  loginHeader: boolean
   /** Each is absent where the service names none. */
   profile?: Profile
   /** The projects given to a login that reads them and writes nothing but its profile. */
@@ -165,6 +168,7 @@ export function readState(value: unknown): OwnerState {
   })
   const profile = readProfile(file.profile)
   const [signOut, testKey] = [str(file.sign_out), str(file.test_key)]
+  const loginHeader = file.login_header === true
   const unreadable = (Array.isArray(file.unreadable) ? file.unreadable : []).flatMap((entry): [string, number][] => {
     const [key, seq] = [str(raw(entry).key), num(raw(entry).seq)]
     return key && seq !== null ? [[key, seq]] : []
@@ -174,7 +178,8 @@ export function readState(value: unknown): OwnerState {
     return read ? [[key, read]] : []
   })
   return {
-    canWrite: file.can_write,
+    canWrite: file.can_write && (!testKey || loginHeader),
+    loginHeader,
     login: str(file.login),
     answers: new Map(answers),
     unreadable: new Map(unreadable),
@@ -202,8 +207,9 @@ async function loadAdmitted<T>(path: string, read: (value: unknown) => T, get: G
   return !result.ok && refused ? { ok: false, reason: "refused" } : result
 }
 
-/** Read the current viewer's state. */
-export const loadOwnerState = (get: Get = fetch): Promise<StateRead> => loadAdmitted("state", readState, get)
+/** Read the current viewer's state and test whether the proxy forwards the login header. */
+export const loadOwnerState = (get: Get = fetch): Promise<StateRead> =>
+  loadAdmitted("state", readState, (url, init) => get(url, { ...init, headers: { [LOGIN_HEADER]: "probe" } }))
 
 /** When and by whom the Keeper recorded the end of an item; the page's data file holds neither. */
 export interface Recorded {
@@ -372,7 +378,7 @@ export type Outcome =
 
 export interface Sending {
   get?: Get
-  /** The login the write is made for; the service takes it from no other. */
+  /** The login the write is made for; the service authenticates the caller separately. */
   login?: string | null
   /** Called after every attempt whose outcome is not known. */
   onUnknown?: () => void
@@ -398,7 +404,7 @@ function inEffect(reply: Record<string, unknown>): InEffect | undefined {
 async function once(path: string, body: string, get: Get, unsure: boolean, { login, onShut }: Sending): Promise<Outcome> {
   let response: Response
   try {
-    const headers = { "Content-Type": "application/json", ...(login ? { "Plangraph-Login": login } : {}) }
+    const headers = { "Content-Type": "application/json", ...(login ? { [LOGIN_HEADER]: login } : {}) }
     // A redirect could lead to another server, so none is followed.
     response = await get(`${API}/${path}`, { method: "POST", headers, body, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(LIMIT_MS) })
   } catch {

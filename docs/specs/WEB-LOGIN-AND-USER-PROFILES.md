@@ -43,8 +43,17 @@ reader gets only the projects given to them.
   takes no order), and their own profile. A profile that names a
   project not given is refused, and a project taken back leaves the order. The service gives a reader no
   content of an item: the owner's answers are not given, and the page words them as "Your answer".
-- E2 A write names in `Plangraph-Login` the login the page made it for; without it, or for another login than
-  `Remote-User`, the door refuses it. The sidecar and the login proxy pass the header.
+- E2 `Remote-User` alone identifies the caller and determines their rights. A write with
+  `Plangraph-Login` must supply one readable, nonempty value that exactly matches `Remote-User`. A
+  present header that fails this check gets 403. With the header entirely absent, the owner may still
+  save answers, order, undo, reminders and requests for information with the same checks as on main.
+  Owner and reader profile writes get 403 with `profile not set up yet` when the header is absent. All
+  other writes without the header get 403.
+- E2 The page sends `Plangraph-Login` on every state read, using a probe value before it knows the
+  login. The state includes `login_header`, a boolean that reports only whether the header arrived.
+  The value of the read header has no effect on admission. When the flag is false, the menu shows
+  “Profile not set up yet” in place of the owner or reader profile form, and the reader and test login
+  see that saving is unavailable. A later state read can enable saving in the open tab.
 - E3 The profile is read before the look-ups of a take, and a state whose profile cannot be read is given without
   it. A conflict names no project that is not given any more.
 - E1 A state for a different login or a refusal drops the former viewer's data files, learned questions,
@@ -68,9 +77,12 @@ reader must not be let through to the page. The step, in the login proxy and the
 
 1. The login proxy passes the profile route,
    `POST /next/api/profile`,
-   to the sidecar after its check, with the other routes of `deploy/keeper-proxy/README.md`, and passes the
-   header `Plangraph-Login` on. It answers every route that it does not list with 404, and "Save profile" then
-   says that it is not switched on, to the owner and to readers.
+   to the sidecar after its check, with the other routes of `deploy/keeper-proxy/README.md`. It answers
+   every unlisted route with 404. The owner enables forwarding of `Plangraph-Login` on reads and writes
+   in the running sidecar as a separate deployment step. The checked-in nginx example already has
+   the forwarding line. The login proxy also passes the header on. The owner’s existing saves work
+   before that step. Use `login_header` on state to verify the header reaches the service before
+   trying profile or test saves.
 2. The login proxy removes any `Remote-User` of the browser, sets it from the login check and passes it to
    the web container too.
 3. The web container chooses by that name and denies everyone else. What a login may see and the folder of a
@@ -113,9 +125,14 @@ and repeat rules of `ui/src/data/owner.ts`.
 
 - E2, E3 `rust/plangraph-cli/tests/owner_web/profiles.rs` against the stub keeper: a reader, a login without
   rights, forged, doubled and joined `Remote-User`, what each gets and may write, the settings refused.
+- E2 `rust/plangraph-cli/tests/owner_web/login_header.rs` sends each write and state read through the
+  real socket for each login role and header form. It also saves all five existing owner writes
+  without the header.
 - E5 tests in `live_page/web_readers.rs`: two projects, one reader; nothing of the other project in any file.
 - E1, E3, E4 `ui/tests/profile.spec.ts` and unit tests: name shown, sign-out link with the way back,
   profile saved, colours applied, a reader's order, and a tab that another login takes over.
+- E2 `ui/tests/profile.spec.ts` checks that the menu and save buttons follow header forwarding
+  without a reload and that an owner answer saves through the sidecar that drops the header.
 - E2 `profiles.rs` also evaluates the nginx example of the hand-over for each kind of login; `doors.rs` holds the
   headers of the sidecar.
 

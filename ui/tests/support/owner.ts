@@ -83,6 +83,8 @@ export interface StoredAnswer {
 export class Stub {
   canWrite = true
   login = LOGIN
+  /** Whether the running sidecar forwards the page's login header. */
+  forwardLogin = true
   /** Who is signed in: none of these is named unless a test sets it. */
   signOut?: string
   testKey?: string
@@ -213,7 +215,8 @@ export class Stub {
     return this.testKey ? {} : this.lists
   }
 
-  private state(): Sent {
+  /** The signed-in state and whether the probe header reached the service. */
+  private state(login_header: boolean): Sent {
     // Another login than the owner's gets the same fields, all empty; a reader also their projects.
     if (!this.canWrite) {
       // Of the saved order only what is still given counts, and only that gives the order its number.
@@ -221,7 +224,7 @@ export class Stub {
       const kept = (this.profile?.order ?? []).filter((project) => given.includes(project))
       const all = [...kept, ...given.filter((project) => !kept.includes(project))]
       const order = this.reader && { order: { order: all, login: null, at: null, seq: kept.length ? this.profile!.seq : 0 } }
-      return say("state_guest", { login: this.login, ...order, ...this.signedIn() })
+      return say("state_guest", { login: this.login, login_header, ...order, ...this.signedIn() })
     }
     const { login, order } = this
     const answers = Object.fromEntries(
@@ -233,6 +236,7 @@ export class Stub {
     const unreadable = Object.entries(this.unreadable).map(([key, seq]) => ({ key, seq }))
     return say("state_saved", {
       login,
+      login_header,
       answers,
       ...(Object.keys(this.shownLists).length && { lists: this.shownLists }),
       ...(unreadable.length && { unreadable }),
@@ -244,19 +248,23 @@ export class Stub {
     })
   }
 
+  /** Simulate the proxy forwarding the login header and apply the service's write admission. */
   private async handle(route: Route) {
     const request = route.request()
     const path = new URL(request.url()).pathname.replace("/next/api/", "")
     const reply = ([status, body]: Sent) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) })
     if (this.down !== null) return route.fulfill({ status: this.down, body: "" })
     if (this.unpassed.includes(path)) return route.fulfill({ status: 404, body: "" })
+    const headers = await request.headersArray()
+    const loginHeaders = this.forwardLogin ? headers.filter(({ name }) => name.toLowerCase() === "plangraph-login") : []
+    const loginHeader = loginHeaders[0]?.value
     if (path === "state" && request.method() === "GET") {
       this.reads++
       const held = this.heldReads.shift()
       await held?.after
       const status = held ? held.status : this.unread
       if (status !== null) return route.fulfill({ status, body: "" })
-      return reply(this.state())
+      return reply(this.state(loginHeader !== undefined))
     }
     if (path === "history" && request.method() === "GET") {
       this.historyReads++
@@ -272,22 +280,30 @@ export class Stub {
     const body = JSON.parse(text) as Record<string, unknown>
     const post: Stub["posts"][number] = { path, text, body }
     this.posts.push(post)
-    const headers = await request.allHeaders()
-    const type = headers["content-type"]
-    post.login = headers["plangraph-login"]
+    const type = headers.find(({ name }) => name.toLowerCase() === "content-type")?.value
+    post.login = loginHeader
     if (this.shut !== null) return reply([this.shut, REPLIES.not_allowed!.body])
-    // The proxy login must match the login named by the page on every write.
-    if (post.login !== this.login) return reply(say("not_allowed"))
+    const owner = this.canWrite && !this.testKey
+    const may = owner || (this.testKey ? path === "answer" : !!this.reader && path === "profile")
+    if (!may) return reply(say("not_allowed"))
+    if (loginHeader !== undefined) {
+      if (loginHeaders.length !== 1 || loginHeader !== this.login) return reply(say("not_allowed"))
+    } else {
+      if (path === "profile") return reply(say("profile_not_ready"))
+      if (!owner) return reply(say("not_allowed"))
+    }
     // An answer names the hash of a lift list only when one was on the page.
     const fields = Object.keys(body).filter((name) => path !== "answer" || name !== "lift_shown")
     if (type !== "application/json" || String(fields.sort()) !== String(FIELDS[path]) || !UUID.test(String(body.request_id))) {
       this.wrong.push(`${path} ${type} ${text}`)
       return reply(say("bad_request"))
     }
-    // The service admits a request by the login it arrives with, however long the reply takes.
-    const admitted = this.canWrite || (path === "profile" && this.reader) ? this.login : null
+    const admitted = this.login
+    if (this.testKey && body.key !== this.testKey) {
+      return reply(say("refused_item", { reason: "this login saves for its test item only" }))
+    }
     await this.gate
-    return reply(admitted === null ? say("not_allowed") : this.write(path, text, body, admitted))
+    return reply(this.write(path, text, body, admitted))
   }
 
   /** The value in effect, as a 409 names it. */

@@ -266,3 +266,41 @@ test("a question learned by one login is not kept for the next, also over a relo
   await expect.poll(learned).toEqual([])
   await expect(page.locator("body")).not.toContainText("Only the owner may see this wording")
 })
+
+for (const login of ["alex", "guest", "probe"]) {
+  test(`the menu of ${login} follows header forwarding without reloading`, async ({ app, page }) => {
+    service.forwardLogin = false
+    service.login = login
+    if (login === "guest") {
+      service.canWrite = false
+      service.reader = ["harbour"]
+    }
+    if (login === "probe") service.testKey = "harbour:Q-COLOUR"
+    const first = page.waitForRequest("**/next/api/state")
+    await app.open("#/questions/harbour:Q-COLOUR")
+    expect(await (await first).headerValue("Plangraph-Login")).not.toBeNull()
+    await user(page, login).click()
+    if (login !== "probe") await expect(panel(page)).toContainText("Profile not set up yet")
+    if (login !== "alex") await expect(panel(page)).toContainText("Saving is not set up yet")
+    await expect(shownName(page)).toHaveCount(0)
+    await expect(panel(page).getByRole("button", { name: "Save profile" })).toHaveCount(0)
+    const answer = page.getByRole("button", { name: "Save answer", exact: true })
+    if (login !== "alex") await expect(answer).toHaveCount(0)
+
+    service.forwardLogin = true
+    await focus(page)
+    await expect(panel(page)).not.toContainText("not set up yet")
+    if (login !== "probe") await expect(shownName(page)).toBeVisible()
+    if (login === "probe") await expect(answer).toBeVisible()
+  })
+}
+
+test("the owner's answer saves through a sidecar that drops the login header", async ({ app, page }) => {
+  service.forwardLogin = false
+  await app.open("#/questions/harbour:Q-COLOUR")
+  await page.getByLabel("In your own words").fill("Keep the answer")
+  await page.getByRole("button", { name: "Save answer", exact: true }).click()
+  await expect(page.getByTestId("answer-status")).toContainText("Saved under your login, alex")
+  expect(service.posts[0]?.login).toBeUndefined()
+  expect(service.answers["harbour:Q-COLOUR"]?.text).toBe("Keep the answer")
+})

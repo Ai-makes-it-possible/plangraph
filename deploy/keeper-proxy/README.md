@@ -56,8 +56,9 @@ On this host, in this order:
    `OWNER_WEB_SOCKET_DIR` set when `socket` is not in the default folder; then
    `docker exec plangraph-keeper-proxy ls -l /run/owner-web` shows the socket. `nginx.conf` is mounted as a single
    file, so a sidecar that already runs takes a changed one only when it is created again; do the same after every
-   later change of the file. The sidecar passes the `Plangraph-Login` header that the service asks of every
-   write: bring the two up together, since a new service behind a sidecar of before refuses every write.
+   later change of the file. The example keeps the forwarding line for `Plangraph-Login`. The owner
+   applies that change to the running sidecar in a separate step. The owner’s existing writes can
+   save before that step.
 
 Request to the owner of the login proxy, for the vhost of the page (`plan.example.invalid` here):
 - Send exactly `GET /next/api/state`, `GET /next/api/history`, `POST /next/api/answer`, `POST /next/api/order`,
@@ -66,7 +67,9 @@ Request to the owner of the login proxy, for the vhost of the page (`plan.exampl
   with second factor. Keep the request's `Host`.
 - Remove any `Remote-User` the browser sends before the login check; set it only from the login check.
 - Pass the request's `Plangraph-Login` header on unchanged. The page names there the login it made a write
-  for, and the service refuses a write that names another login than `Remote-User`, or none.
+  for, and also sends it on state reads before it knows the login. The state flag `login_header`
+  reports whether it arrived. A present write header must name exactly the authenticated
+  `Remote-User`.
 - Answer 404 for every other path below `/next/api/`.
 - On the vhost of the keeper's address, answer 404 for every path below `/next/api/`.
 
@@ -85,16 +88,27 @@ Live checks after the step. The routes are `GET /next/api/state`, `GET /next/api
 6. with a foreign `Origin`;
 7. by a signed-in guest who sends a `Remote-User` header with the owner's name themselves. The guest is answered
    as the guest: `GET /next/api/state` names the guest with `can_write: false`, and the write gets 403;
-8. as the owner, with another name than the owner's in the header `Plangraph-Login`, and without that header.
+8. check both stages of header forwarding:
+   - Before the running sidecar forwards the header, state says `login_header: false` even when the
+     browser sends it. Owner answer, order, undo, later and more requests that pass the existing
+     checks save. Owner and reader profile requests get 403 with `profile not set up yet`. Other
+     writes by a reader, the test login or any other login get 403 with `not allowed`. The page hides
+     the profile editor and the reader and test login save buttons.
+   - After forwarding, state says `login_header: true` with any supplied value. Send a write with
+     another login, an empty value, a repeated header or an unreadable value and verify 403 with
+     `not allowed` whenever that header reaches the service. Also send a write without the header
+     and verify the same missing-header results as before. With one matching header, check the
+     owner’s writes, a reader’s profile and the test login’s answer to its configured item.
+     The next state read enables the corresponding controls on the open page.
 
 Evidence that nothing was written is the keeper's raw message list, the same before and after:
 `GET /v1/messages?trace_id=owner-answer` and the same with `owner-order`, `owner-later`, `owner-more` and
 `owner-profile` (past
 1000 rows go on with `since=`). `plangraph owner answers` shows only the answers in effect and is no such evidence.
 
-The last check shows that the routes answer, through the proxy and as the owner: `GET /next/api/state` returns
+The successful checks show that the routes answer, through the proxy and as the owner: `GET /next/api/state` returns
 200 with `can_write: true`, and `GET /next/api/history` returns 200. A sidecar with the old `nginx.conf` answers
-404 there, and it refuses the writes above just the same. On one real question as the owner, send a reminder
+404 on routes it does not pass. On one real question as the owner, send a reminder
 (`POST /next/api/later`) and take it back, and ask for more information (`POST /next/api/more`) and take that
 back; each returns 200. Save the profile once on the page (`POST /next/api/profile`); it returns 200, also after
 a change of user, under the other name. Then save one real answer as the owner and have its receiver run `plangraph owner answers --take SEQ`. When
