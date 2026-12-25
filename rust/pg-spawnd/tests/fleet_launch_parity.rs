@@ -9,6 +9,7 @@ mod spawnd_env;
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
+#[cfg(target_os = "linux")]
 #[path = "fleet_launch/claims.rs"]
 mod claims;
 #[cfg(target_os = "linux")]
