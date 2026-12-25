@@ -211,3 +211,11 @@ A guard-rejected pass records FAIL without contributing a family vote. A seat
 that could not read the diff or run tools leaves its scope eligible for a spare.
 An outstanding seat defers joined approval. The manifest and reviewed head
 stay bound to every attempt.
+
+## Consecutive silent reviews
+
+Automatic Rust review routing omits a leg after three consecutive terminal
+reviews without a verdict. It counts each durable local run ID once and resets the streak on a completed
+review. The three outcomes must occur within 24 hours of one another, and
+suppression lasts 24 hours from the latest silent outcome.
+An omitted leg has a `no_verdict_leg` entry in `skipped`, with its expiry.
