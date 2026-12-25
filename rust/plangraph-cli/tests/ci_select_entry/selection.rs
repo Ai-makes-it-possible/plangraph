@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
-const SUITES: [&str; 7] = [
+pub(super) const SUITES: [&str; 7] = [
     "pytest",
     "pytest-postgres",
     "rust",

@@ -1,0 +1,10 @@
+- Select merge queue suites from their pinned range, require a comparison base for queue verdicts, and run full CI every six hours when main's current commit lacks a green full run.
+- Run affected queue pytest without the local file limit, keep native program consumers in the selected Postgres partition, and skip the changelog range check on scheduled baselines.
+- Exercise the stacked queue range with a preceding crate change and verify that the Rust archive excludes that crate.
+- Register the host-install test as an input to the Rust replay of the queue's Postgres partition.
+- Count the CI publisher identity module as a selector source, so a change to it makes both the base and the pull request program select.
+- Require every suite in a full run; only a full merge group may leave out the interface checks.
+- Accept a queue selection that holds more than the comparison base demands, and keep `--full` for bases without range selection.
+- Select the suites that read a changed page or contract file, nested Python test folders included, and report an idle scheduled run in `ci-gate`.
+- Keep a page that any registered test reads off the docs-only route, refuse `full=true` with a partial package list, and end the changed-page step red on a failed test listing or on an empty collection that the tree guards do not explain.
+- Run the skill-link check for every change that can leave a link dead, in CI and in local fast checks, end every step that lists Python test files red when a listing command fails, and read a blank package list as empty.
