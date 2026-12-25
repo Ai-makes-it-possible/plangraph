@@ -11,7 +11,8 @@ use pg_worker_core::{
     package_placement::{refusal, Candidate, Policy},
     run::{
         group::{Confinement, Grouped, LaunchError, LaunchSpec, Launcher, RunLimits},
-        group_unix::cgroup_path,
+        group_unix::{cgroup_path, scope_command},
+        record::{RunRecord, Status},
         supervise::{Config, RunSpec},
         supervisor::{Supervisor, SupervisorCfg},
     },
@@ -21,6 +22,7 @@ use std::{path::Path, sync::Arc};
 
 const FULL: &str = "cpu_percent = 75\nallowed_cpus = [0, 1, 2, 3]\nmemory_high_mb = 3000\n\
                     memory_max_mb = 4096\ntasks_max = 512\n";
+const MB: u64 = 1024 * 1024;
 
 /// Parse a profile holding only the given `[fleet_share]` lines.
 fn profile(lines: &str) -> Result<HostProfile, String> {
@@ -95,11 +97,16 @@ fn a_card_class_chooses_the_weight_and_none_is_the_lowest() {
         memory_max: Some("1G".into()),
         ..Default::default()
     };
-    let chosen = fleet_slice::limits_for(&limits, base.as_object().unwrap());
+    let state = tempfile::tempdir().unwrap();
+    let written = |run_id, base: &serde_json::Value| {
+        let base = base.as_object().unwrap().clone();
+        RunRecord::create(state.path(), run_id, "a-host", base, Status::Queued, 1.0).unwrap()
+    };
+    let chosen = fleet_slice::limits_for(&limits, &written("run-1", &base));
     assert_eq!(chosen.priority_class.as_deref(), Some("high"));
     assert_eq!(chosen.memory_max.as_deref(), Some("1G"));
     assert_eq!(
-        fleet_slice::limits_for(&limits, &Map::new()).priority_class,
+        fleet_slice::limits_for(&limits, &written("run-2", &json!({}))).priority_class,
         None
     );
 }
@@ -112,8 +119,6 @@ fn slice(files: &[(&str, &str)]) -> tempfile::TempDir {
     }
     dir
 }
-
-const MB: u64 = 1024 * 1024;
 
 #[test]
 fn a_start_on_a_full_slice_names_the_limit() {
@@ -137,6 +142,23 @@ fn a_start_on_a_full_slice_names_the_limit() {
     assert!(reason.contains("512 processes"), "{reason}");
     let empty = slice(&[]);
     assert_eq!(fleet_slice::start_refusal(empty.path(), 2048), None);
+}
+
+/// The one run of these tests: `true` in `dir`, with `base` as its record's start.
+fn run_spec(dir: &Path, base: Map<String, serde_json::Value>) -> RunSpec {
+    RunSpec {
+        run_id: "run-1".into(),
+        job_id: "job-1".into(),
+        program: "true".into(),
+        args: vec![],
+        cwd: dir.into(),
+        env: vec![],
+        stdin: None,
+        base,
+        events: Default::default(),
+        finish: Default::default(),
+        allow_shas: Default::default(),
+    }
 }
 
 /// A launcher on a full share: it must never be asked to launch.
@@ -168,22 +190,56 @@ fn the_supervisor_refuses_a_start_beyond_the_share_and_writes_nothing() {
     )
     .unwrap();
     let error = supervisor
-        .start(RunSpec {
-            run_id: "run-1".into(),
-            job_id: "job-1".into(),
-            program: "true".into(),
-            args: vec![],
-            cwd: dir.path().into(),
-            env: vec![],
-            stdin: None,
-            base: Map::new(),
-            events: Default::default(),
-            finish: Default::default(),
-            allow_shas: Default::default(),
-        })
+        .start(run_spec(dir.path(), Map::new()))
         .unwrap_err();
     assert_eq!(error.to_string(), "fleet share: full");
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+/// A launcher that keeps the scope command of the limits it is handed and launches nothing.
+struct Captured(std::sync::Mutex<std::sync::mpsc::Sender<Vec<String>>>);
+impl Launcher for Captured {
+    fn launch(
+        &self,
+        unit: &str,
+        spec: &LaunchSpec<'_>,
+        _: &Confinement,
+        limits: &RunLimits,
+    ) -> Result<Grouped, LaunchError> {
+        let command = scope_command(unit, "agent-runs.slice", limits, spec, &[]);
+        let args = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        self.0.lock().unwrap().send(args).unwrap();
+        Err(LaunchError::ScopeNotEntered)
+    }
+}
+
+#[test]
+fn a_started_run_takes_the_weight_of_the_class_on_its_card() {
+    for (class, weight) in [(Some("high"), "CPUWeight=400"), (None, "CPUWeight=100")] {
+        let dir = tempfile::tempdir().unwrap();
+        let (sender, commands) = std::sync::mpsc::channel();
+        let supervisor = Supervisor::with_launcher(
+            SupervisorCfg::new(Config {
+                state_dir: dir.path().into(),
+                ..Default::default()
+            }),
+            Arc::new(Captured(sender.into())),
+        )
+        .unwrap();
+        let mut record = json!({});
+        fleet_slice::record_class(&json!({"priority_class": class}), &mut record);
+        supervisor
+            .start(run_spec(dir.path(), record.as_object().unwrap().clone()))
+            .unwrap();
+        let args = commands
+            .recv_timeout(std::time::Duration::from_secs(30))
+            .unwrap();
+        assert!(args.iter().any(|arg| arg == weight), "{class:?}: {args:?}");
+        assert!(supervisor.wait_finished("run-1", std::time::Duration::from_secs(30)));
+    }
 }
 
 #[test]
@@ -279,6 +335,9 @@ fn the_read_back_names_a_property_that_differs() {
     assert_eq!(found.len(), 2, "{found:?}");
     assert!(found[0].contains("MemoryMax"), "{found:?}");
     assert!(found[1].contains("AllowedCPUs"), "{found:?}");
+    let absent = share(FULL).read_back(&dir.path().join("agent.slice"), all, 8);
+    assert_eq!(absent.len(), 1, "{absent:?}");
+    assert!(absent[0].starts_with("agent.slice "), "{absent:?}");
 }
 
 #[test]
@@ -300,7 +359,9 @@ fn a_missing_permission_is_named_with_the_root_step() {
 #[test]
 fn a_build_from_a_shell_joins_the_tests_slice_only_on_a_host_with_a_share() {
     let home = tempfile::tempdir().unwrap();
+    std::env::set_var("XDG_CONFIG_HOME", home.path().join(".config"));
     let drop_in = fleet_slice::drop_in(home.path());
+    assert!(drop_in.starts_with(home.path()), "{drop_in:?}");
     let shell = Path::new("/user.slice/session-1.scope");
     let mut calls = Vec::new();
     let mut join = |cgroup: &Path, drop_in: &Path| {

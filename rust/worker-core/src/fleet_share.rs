@@ -2,6 +2,7 @@
 //! numbers. The slice drop-in is rendered from it and the read-back compares the live cgroup with
 //! it. A missing value is no limit.
 
+use crate::fleet_slice::SLICE;
 use serde::Deserialize;
 use std::{collections::BTreeSet, path::Path};
 
@@ -228,11 +229,17 @@ impl Share {
     }
 
     /// Where the slice's cgroup differs from the share. `controllers` is what the user manager
-    /// was delegated. An absent slice directory holds no process and has nothing to read.
+    /// was delegated. A slice with no cgroup is named: nothing runs under the share there.
     pub fn read_back(&self, slice: &Path, controllers: &str, threads: u32) -> Vec<String> {
         let delegated: BTreeSet<_> = controllers.split_whitespace().collect();
         let mut findings = Vec::new();
-        for property in self.properties(threads) {
+        let properties = self.properties(threads);
+        if !slice.is_dir() && properties.iter().any(|p| delegated.contains(p.controller)) {
+            findings.push(format!(
+                "{SLICE} has no cgroup, so no value of the share can be read back"
+            ));
+        }
+        for property in properties {
             let (name, setting) = (property.name, &property.setting);
             if !delegated.contains(property.controller) {
                 findings.push(format!(

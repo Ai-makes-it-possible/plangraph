@@ -70,6 +70,17 @@ mod tests {
     }
 
     #[test]
+    fn the_services_get_their_slice_in_the_service_section() {
+        let values = std::collections::BTreeMap::from([("A".to_owned(), "1".to_owned())]);
+        let text = in_slice(
+            super::super::drop_in_contents(&values),
+            &profile("[fleet_share]\ntasks_max = 1\n"),
+        );
+        // systemd reads Slice= in [Service] and ignores it in [Unit].
+        assert_eq!(text, "[Service]\nEnvironment=\"A=1\"\nSlice=agent.slice\n");
+    }
+
+    #[test]
     fn only_a_profile_with_a_share_moves_the_services() {
         let service = "[Service]\n".to_owned();
         assert_eq!(in_slice(service.clone(), &profile("")), service);

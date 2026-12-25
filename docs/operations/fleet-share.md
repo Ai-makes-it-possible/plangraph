@@ -9,7 +9,7 @@ The host profile (`configuration/hosts/<host>.toml` in the site's checkout) take
 | Key | Meaning | Slice property |
 |---|---|---|
 | `cpu_percent` | percent of all threads of the host, 1 to 100 | `CPUQuota` |
-| `allowed_cpus` | cores as systemd writes them, such as `0-11,14`; each below the profile's thread count | `AllowedCPUs` |
+| `allowed_cpus` | an array of integers, the core numbers, such as `[0, 1, 2, 3]`; each below the profile's thread count | `AllowedCPUs` |
 | `memory_high_mb` | memory above which the kernel slows and reclaims | `MemoryHigh` |
 | `memory_max_mb` | memory above which the kernel kills | `MemoryMax` |
 | `tasks_max` | processes and threads | `TasksMax` |
@@ -28,12 +28,12 @@ The run card field `priority_class` chooses the weight of the run's scope inside
 
 ## Refusals
 
-- A run start is refused while the slice has as many processes as `tasks_max`, or while its used memory without reclaimable file cache plus the run's reservation exceeds `memory_high_mb` (else `memory_max_mb`). Nothing is recorded for a refused run.
+- A run start is refused while the slice has as many processes as `tasks_max`, or while its used memory without reclaimable file cache plus the run's reservation exceeds `memory_high_mb` (else `memory_max_mb`). The spawner keeps a refused run record with the reason.
 - Package placement does not choose a host whose share cannot take the reservation: the reservation exceeds its memory limit, or its load already fills the cores of `cpu_percent` and `allowed_cpus`. The reason names the fleet share.
 
 ## Read-back
 
-`plangraph oversight run --check host.fleet_share` compares the drop-in and the live cgroup files of the slice with the profile of this computer. It runs hourly and names each property that differs. A slice that is not running has no live values to compare.
+`plangraph oversight run --check host.fleet_share` compares the drop-in and the live cgroup files of the slice with the profile of this computer. It runs hourly and names each property that differs. A slice that has no cgroup although its controllers are delegated is a finding too.
 
 ## A controller that is not delegated
 

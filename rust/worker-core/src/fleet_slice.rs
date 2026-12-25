@@ -1,8 +1,11 @@
 //! The fleet's systemd user slice: what lands in it, at which weight, and whether it is full.
 //! `agent.slice` holds `agent-runs.slice` and `agent-tests.slice`, so its limits cover both.
 
-use crate::{priority, run::group::RunLimits};
-use serde_json::{Map, Value};
+use crate::{
+    priority,
+    run::{group::RunLimits, record::RunRecord},
+};
+use serde_json::Value;
 use std::{
     io,
     path::{Path, PathBuf},
@@ -33,7 +36,7 @@ pub fn record_class(card: &Value, record: &mut Value) {
 }
 
 /// The supervisor's limits with the class this run's record names.
-pub fn limits_for(limits: &RunLimits, record: &Map<String, Value>) -> RunLimits {
+pub fn limits_for(limits: &RunLimits, record: &RunRecord) -> RunLimits {
     let mut limits = limits.clone();
     limits.priority_class = record
         .get(CLASS_FIELD)

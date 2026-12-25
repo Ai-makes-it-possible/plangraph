@@ -100,10 +100,10 @@ fn run() -> io::Result<u8> {
         Some(request) => request_repo(&request["card"]).map_err(io::Error::other)?,
         None => None,
     };
-    policy.apply_shares(
-        checkout.unwrap_or(Path::new(".")),
-        hosts.iter().map(|h| h.id.as_str()),
-    );
+    let checkout = checkout.unwrap_or(Path::new("."));
+    // The profiles lie at the checkout's root; outside Git the given folder is that root.
+    let root = Requirements::checkout_root(checkout).unwrap_or_else(|_| checkout.to_path_buf());
+    policy.apply_shares(&root, hosts.iter().map(|h| h.id.as_str()));
     if let Some(order) = order {
         let ids: Vec<_> = order.split(',').collect();
         let unique: std::collections::BTreeSet<_> = ids.iter().copied().collect();
