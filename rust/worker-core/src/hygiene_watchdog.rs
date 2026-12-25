@@ -1,7 +1,7 @@
 //! The one hard stop of a scheduled disk hygiene pass: what no call limit ends, this ends.
 use crate::{disk_hygiene::HygieneReport, disk_runtime};
 use std::{
-    io,
+    io::{self, Write},
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering::SeqCst},
@@ -73,8 +73,10 @@ pub fn watch(state: PathBuf, started: Duration, end: Instant, grace: Duration) {
             // The journal and stdout only: the report file keeps the last complete pass.
             let row = stop_row(started).map(|row| row.to_string());
             let written = row.and_then(|row| {
-                println!("{row}");
-                disk_runtime::append_journal(&state, format!("{row}\n").as_bytes())
+                let journal = disk_runtime::append_journal(&state, format!("{row}\n").as_bytes());
+                // Nobody may read stdout any more; `println!` would end this thread there.
+                let _ = writeln!(io::stdout(), "{row}");
+                journal
             });
             if let Err(error) = written {
                 eprintln!("ALERT disk hygiene hard stop: {error}");
@@ -135,5 +137,41 @@ mod tests {
             "{told}"
         );
         assert!(!state.path().join("disk-hygiene.ndjson").exists());
+    }
+
+    /// Nobody reads stdout any more: the hard-stop row still reaches the journal.
+    #[cfg(unix)]
+    #[test]
+    fn a_hard_stop_with_a_closed_stdout_reaches_the_journal() {
+        const CHILD: &str = "PG_HYGIENE_CLOSED_STDOUT_CHILD";
+        let name = std::thread::current().name().unwrap().to_owned();
+        if let Some(state) = std::env::var_os(CHILD).map(PathBuf::from) {
+            let mut ends = [0; 2];
+            // SAFETY: `ends` holds the two descriptors pipe writes, and fd 1 stays open.
+            unsafe {
+                assert_eq!(libc::pipe(ends.as_mut_ptr()), 0);
+                libc::close(ends[0]);
+                assert_eq!(libc::dup2(ends[1], 1), 1);
+            }
+            watch(
+                state,
+                Duration::ZERO,
+                Instant::now(),
+                Duration::from_secs(1),
+            );
+            loop {
+                std::thread::park();
+            }
+        }
+        let state = tempfile::tempdir().unwrap();
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child
+            .args(["--exact", &name, "--nocapture"])
+            .env(CHILD, state.path());
+        let output = crate::host_command::capture(&mut child, Duration::from_secs(40)).unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let journal = std::fs::read_to_string(state.path().join("disk-hygiene.ndjson"))
+            .unwrap_or_else(|error| panic!("{error}: {output:?}"));
+        assert!(journal.contains("\"hard_stop\":true"), "{journal}");
     }
 }

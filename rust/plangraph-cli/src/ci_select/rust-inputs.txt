@@ -28,6 +28,8 @@ src/plangraph/routing_errors.py
 .mcp.json
 # pg-spawnd placement_tools reads the work-mode setting.
 .plangraph/work-mode.json
+# plangraph-cli devstack_script runs the dev stack script against fake tools.
+tools/devstack.sh
 deploy/feeder/**
 # The Omnigraph bootstrap fixture embeds both entry points.
 deploy/bootstrap.ps1

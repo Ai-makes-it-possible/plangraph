@@ -58,7 +58,8 @@ A running value comes only from a report of a running service:
 Place counts are dated by the computer's last answer (`last_contact_at`) and hold for
 `agents_stale_seconds`, whatever the age of its agent rows. A model row names beside its models what the
 list cannot tell of them: agents without a role or a model, and a source that could not be read. It says
-`none at work` only without such a gap; an agent not known to be running is a gap too. A source that gives nothing now (no published agent list, a file
+`none at work` only without such a gap. An agent not known to be running or a failed process
+scan is a gap. Disk measurements are separate. A source that gives nothing now (no published agent list, a file
 that cannot be read) keeps its earlier rows as `unknown`. The installed host registry lists the
 public repositories eligible for placement.
 

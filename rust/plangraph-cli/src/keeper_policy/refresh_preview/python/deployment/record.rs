@@ -89,5 +89,16 @@ fn record<'py>(
             &key,
         ],
     )?;
+    if let Some(inputs) = class.get("retry") {
+        query(
+            py,
+            store,
+            r#"
+                INSERT INTO keeper_deployment_audit (key, event_seq, kind, detail)
+                SELECT key, close_seq, 'unresolved', ?::jsonb FROM keeper_deployment
+                WHERE key=? ORDER BY close_seq DESC LIMIT 1"#,
+            &[&py.text(&inputs.to_string())?, &key],
+        )?;
+    }
     Ok(())
 }

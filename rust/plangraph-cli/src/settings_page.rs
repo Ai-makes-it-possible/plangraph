@@ -421,8 +421,8 @@ fn computers(source: &Source, services: &Services, words: &PrivateWords, rows: &
     }
 }
 
-/// The sources of the agent list that name agents.
-const AGENT_SOURCES: [&str; 5] = [
+/// The sources of the agent list that read records.
+const RECORD_SOURCES: [&str; 5] = [
     "runs",
     "sessions",
     "claude-jobs",
@@ -472,9 +472,11 @@ fn models(host: &Value, reviewing: bool) -> Report {
         })
         .collect();
     let mut failed = host["failed_sources"].as_array().into_iter().flatten();
-    // A folder that is not there holds no agents.
+    // Missing record folders can be empty by design. A missing process table leaves a gap.
     let unread = |row: &Value| {
-        row["reason"] != "missing" && AGENT_SOURCES.iter().any(|source| row["source"] == *source)
+        row["source"] == "processes"
+            || (row["reason"] != "missing"
+                && RECORD_SOURCES.iter().any(|source| row["source"] == *source))
     };
     if failed.any(unread) {
         gaps.push("a part of the agent list could not be read".into());

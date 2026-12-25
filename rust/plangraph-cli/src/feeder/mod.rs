@@ -13,6 +13,7 @@ mod claim_heartbeat;
 mod deadline;
 mod dry_decision;
 mod form;
+mod grant;
 mod host_names;
 mod kill_switch;
 mod lanes;
@@ -20,9 +21,11 @@ mod launch;
 mod launch_text;
 pub(crate) mod live;
 pub(crate) mod notices;
+mod places;
 pub(crate) mod pool;
 pub(crate) mod quota;
 mod quota_publish;
+mod read_only_ssh;
 mod receipts;
 mod run;
 mod runtime;
@@ -33,6 +36,7 @@ mod sources;
 pub(crate) use sources::names_policy;
 mod specs;
 mod start_disk;
+pub(crate) mod start_record;
 mod windows_ram;
 mod workflow;
 pub(crate) use adapters::{
@@ -48,6 +52,8 @@ pub use host_names::{
 pub use launch::Launch;
 use pg_worker_core::usage_evidence;
 pub use quota::run_status as quota_status;
+#[cfg(unix)]
+pub use read_only_ssh::run_as_ssh;
 pub use run::Run;
 pub use runtime::{run, run_mechanical_tick};
 pub use selection::{decode_task, pick, pick_batch, prepare_ready, validate_ready};
@@ -116,6 +122,9 @@ pub struct Policy {
     /// Set by a dry tick of a computer that may start: starts of the last hour and their limit.
     #[serde(skip)]
     pub dry_starts: Option<(usize, usize)>,
+    /// Set by a tick of a computer that may start: it starts one batch and no more.
+    #[serde(skip)]
+    pub one_start: bool,
 }
 impl Default for Policy {
     fn default() -> Self {
@@ -147,6 +156,7 @@ impl Default for Policy {
             token_budget_per_hour: None,
             live_host: None,
             dry_starts: None,
+            one_start: false,
         }
     }
 }
@@ -257,7 +267,9 @@ pub fn refusals(f: &HostFacts, p: &Policy, quota_stale: Option<&str>) -> Vec<Str
     }
     if let Some(budget) = p.token_budget_per_hour {
         let used = f.fleet.tokens_last_hour;
-        if used >= budget {
+        if let Some(why) = &f.fleet.total_unknown {
+            reasons.push(format!("token_total_unknown: {why}"));
+        } else if used >= budget {
             reasons.push(format!("token_budget:{used}/{budget}"));
         }
     }
@@ -388,7 +400,7 @@ pub(crate) fn settle_unstarted(
     if killed {
         backoff::dispatch(&keeper, state, claims, "status", None, &mut false).unwrap_err();
         before_settling();
-        backoff::reconcile(&keeper, state, &[], None);
+        backoff::reconcile(&keeper, state, &[], None, None);
     } else {
         let launch = std::time::Instant::now() + std::time::Duration::from_secs(2);
         let hard = launch + std::time::Duration::from_secs(60);

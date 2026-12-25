@@ -1,5 +1,5 @@
 //! Shared admission policy for explicit writer batch rosters.
-use super::{adapters::Keeper, selection, specs, Env, Task, Transport};
+use super::{adapters::Keeper, backlog, runtime, selection, specs, Env, Task, Transport};
 use pg_worker_core::run::record::{normalize_item_key, valid_item_key};
 use serde_json::Value;
 use std::{
@@ -12,6 +12,8 @@ use std::{
 
 pub(super) const MIN_ITEMS: usize = 5;
 pub(super) const MAX_ITEMS: usize = 20;
+/// The repository policy that holds the bound of open pull requests.
+const POLICY: &str = "deploy/feeder/policy.toml";
 const USAGE: &str = "usage: plangraph batch admit [--repo PATH] (spawn card on stdin)";
 
 /// Use the spawner's run-scope guard at the CLI batch boundary before choosing a worker.
@@ -103,11 +105,68 @@ fn check_prerequisites(snapshot: &Value, keys: &BTreeSet<String>) -> Result<(), 
     Ok(())
 }
 
+/// Whether a short batch is compared with started items only, as a feeder tick above the bound
+/// compares it. The card has no say: the repository's bound of open pull requests must be passed
+/// or unknown now, and the Keeper must show work on every member of the roster.
+fn only_started(
+    env: &Env,
+    repo: &Path,
+    keeper: &impl Transport,
+    keys: &BTreeSet<String>,
+) -> Result<bool, String> {
+    let policy = runtime::load_policy(&repo.join(POLICY)).ok();
+    let Some(bound) = policy.and_then(|policy| policy.open_pr_bound) else {
+        return Ok(false);
+    };
+    if backlog::open_pulls(repo, env).is_ok_and(|open| open <= bound) {
+        return Ok(false);
+    }
+    // Only the snapshot says which claim each evidence row belongs to.
+    let snapshot = keeper.call("snapshot?fmt=json", None)?;
+    let rows = snapshot["items"]
+        .as_array()
+        .ok_or("Keeper snapshot missing items")?;
+    for key in keys {
+        let row = rows
+            .iter()
+            .find(|row| row["key"].as_str() == Some(key.as_str()))
+            .ok_or_else(|| format!("Keeper snapshot missing {key}"))?;
+        if !selection::started(&selection::decode_task(&item_facts(keeper, key, row)?)?) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// The facts of one item: its row of the snapshot, which holds the state, the claim epoch and the
+/// evidence of one instant, with the work on record that only `show` says. `show` gives no epoch
+/// per evidence row, so it is taken only while it names the state and epoch of the row.
+fn item_facts(keeper: &impl Transport, key: &str, row: &Value) -> Result<Value, String> {
+    let shown = keeper.call(&format!("show?fmt=json&key={key}"), None)?;
+    if shown["state"] != row["state"] || shown["epoch"] != row["epoch"] {
+        return Err(format!("{key} changed while it was read"));
+    }
+    let mut item = row.clone();
+    item["context"] = [
+        "work_exists",
+        "newer_decisions",
+        "superseded_premises",
+        "superseded_contract",
+    ]
+    .iter()
+    .map(|name| ((*name).to_owned(), shown[*name].clone()))
+    .collect::<serde_json::Map<_, _>>()
+    .into();
+    Ok(item)
+}
+
 /// Read authoritative roster members, then use feeder scope matching on eligible Keeper rows.
+/// With `only_started`, an item without work on record is not one the batch left out.
 fn related_ready(
     keeper: &impl Transport,
     repo: &Path,
     keys: &BTreeSet<String>,
+    only_started: bool,
 ) -> Result<bool, String> {
     let project = keys
         .first()
@@ -146,7 +205,10 @@ fn related_ready(
         selection::decode_task(row)?;
     }
     for item in selection::eligible(&ready, &[]).expect("validated ready response") {
-        if !keys.contains(item.key.as_str()) && selection::related(&scope(item)?, &batch) {
+        if !keys.contains(item.key.as_str())
+            && (!only_started || selection::started(&item))
+            && selection::related(&scope(item)?, &batch)
+        {
             return Ok(true);
         }
     }
@@ -172,7 +234,9 @@ pub fn run(env: &Env, args: &[String]) -> i32 {
         }
         let card: Value = serde_json::from_slice(&input).map_err(|_| "invalid batch card JSON")?;
         check(&card, |keys| {
-            related_ready(&Keeper { env }, repo, keys)
+            let keeper = Keeper { env };
+            only_started(env, repo, &keeper, keys)
+                .and_then(|only| related_ready(&keeper, repo, keys, only))
                 .map_err(|error| format!("batch_size: cannot verify related ready items: {error}"))
         })?;
         check_prerequisites(
@@ -248,12 +312,23 @@ mod tests {
         ] {
             let keeper = KeeperFixture(json!({"items":[row]}));
             assert_eq!(
-                check(&card, |keys| related_ready(&keeper, repo.path(), keys)),
+                check(&card, |keys| related_ready(
+                    &keeper,
+                    repo.path(),
+                    keys,
+                    false
+                )),
                 Err("batch_size: 1 items, 5 to 20 required".into())
             );
         }
         let keeper = KeeperFixture(json!({"items":[]}));
-        assert!(check(&card, |keys| related_ready(&keeper, repo.path(), keys)).is_ok());
+        assert!(check(&card, |keys| related_ready(
+            &keeper,
+            repo.path(),
+            keys,
+            false
+        ))
+        .is_ok());
     }
 
     #[test]
@@ -263,7 +338,7 @@ mod tests {
             {"key":"demo:BATCH-1","merged_on_default":true}
         ]}));
         let keys = BTreeSet::from(["demo:BATCH-0".to_owned()]);
-        assert!(!related_ready(&keeper, repo.path(), &keys).unwrap());
+        assert!(!related_ready(&keeper, repo.path(), &keys, false).unwrap());
     }
 }
 

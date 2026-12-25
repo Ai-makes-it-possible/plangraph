@@ -38,6 +38,10 @@ A blocked Claude job records an owner wait even if its liveness is unknown. When
 
 `agents_view_rows_cli.rs` checks owner waits from blocked jobs with absent or invalid rosters, including a job that shares a session row.
 
+`settings_models_cli.rs` checks that an empty process scan can make a computer readable
+even with a broken run source. Its writer places still use the time of the computer's
+answer, and its models are unknown.
+
 ## Non-goals
 
 Waits that no process or record shows; history of the tree.

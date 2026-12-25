@@ -111,9 +111,11 @@ fn a_process_without_any_sign_is_not_marked() {
     assert_eq!(rows[0]["host"], HERE);
 }
 
+/// A real supervised writer with no output is timed from its launch.
 #[test]
 fn a_writer_that_never_printed_is_silent_since_its_launch() {
-    use pg_worker_core::run::record::{new_job_id, new_run_id};
+    use pg_worker_core::run::group::Confinement;
+    use pg_worker_core::run::record::{new_job_id, new_run_id, RunRecord};
     use pg_worker_core::run::supervise::{start, Config, RunSpec, Runtime};
     let computer = Computer::new();
     let state = computer.path("state");
@@ -121,6 +123,8 @@ fn a_writer_that_never_printed_is_silent_since_its_launch() {
     let handle = start(
         &Runtime::new(Config {
             state_dir: state.clone(),
+            // CI runs the test binary without a systemd user manager.
+            confinement: Confinement::Plain,
             ..Config::default()
         }),
         RunSpec {
@@ -138,11 +142,21 @@ fn a_writer_that_never_printed_is_silent_since_its_launch() {
         },
     )
     .unwrap();
-    // The record as the supervisor writes it once the writer is launched.
-    let record = state.join("runs").join(&id).join("record.json");
     let until = Instant::now() + Duration::from_secs(20);
-    while !fs::read_to_string(&record).is_ok_and(|text| text.contains("\"running\"")) {
-        assert!(Instant::now() < until, "the writer did not start");
+    loop {
+        let record = RunRecord::read(&state, &id).map(|record| record.to_value());
+        if record
+            .as_ref()
+            .is_ok_and(|record| record["status"] == "running")
+        {
+            break;
+        }
+        if handle.is_finished() || Instant::now() >= until {
+            handle.cancel();
+            handle.join().unwrap();
+            let record = RunRecord::read(&state, &id).map(|record| record.to_value());
+            panic!("the writer did not start: {record:?}");
+        }
         std::thread::sleep(Duration::from_millis(20));
     }
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
@@ -160,6 +174,7 @@ fn a_writer_that_never_printed_is_silent_since_its_launch() {
     let (early, late) = (later(10.0), later(26.0));
     handle.cancel();
     handle.join().unwrap();
+    assert_eq!(early["state"], "running", "{early}");
     assert_eq!(early["quiet"], false, "{early}");
     assert_eq!(late["quiet"], true, "{late}");
     assert!(late["sign_s"].as_f64().unwrap() >= 25.0 * 60.0, "{late}");

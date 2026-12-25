@@ -172,20 +172,41 @@ fn a_computer_that_answers_without_agent_rows_still_reports_its_places() {
     let (near, far) = (near.path(), far.path());
     computer(near, "here", "");
     computer(far, "far", "writer_places = 3\n");
-    // Nothing lists an agent there.
+    // Only the empty process table can be read. The run source is unreadable.
     fs::remove_dir_all(far.join("state")).unwrap();
+    put(far, "state/runs", "");
     let list = published(near, &ssh_to(near, far, ""));
-    let listed: Value = serde_json::from_str(&list).unwrap();
-    let host = &listed["hosts"][1];
+    let mut listed: Value = serde_json::from_str(&list).unwrap();
+    let host = &mut listed["hosts"][1];
     assert_eq!(
         (&host["host"], &host["readable"]),
-        (&json!("far"), &json!(false))
+        (&json!("far"), &json!(true))
+    );
+    assert_eq!(host["agents"], json!([]), "{host}");
+    assert!(
+        host["failed_sources"]
+            .as_array()
+            .unwrap()
+            .contains(&json!({"source":"runs","reason":"unreadable"})),
+        "{host}"
     );
     assert_eq!(host["resources"]["places"]["allowed"], 3, "{host}");
-    let document = made(near, Some(&list), None);
+    let answered = host["last_contact_at"].clone();
+    let older = chrono::DateTime::parse_from_rfc3339(answered.as_str().unwrap()).unwrap()
+        - chrono::Duration::minutes(1);
+    host["collected_at"] = json!(older.to_rfc3339());
+    let document = made(near, Some(&listed.to_string()), None);
     let places = found(&document, "agents.json#far.places");
     assert_eq!(places["running"], "3", "{places}");
-    assert_eq!(places["answered_at"], host["last_contact_at"], "{places}");
+    assert_eq!(places["answered_at"], answered, "{places}");
+    for kind in ["writer_model", "reviewer_model"] {
+        let model = found(&document, &format!("agents.json#far.{kind}"));
+        assert_eq!(model["in_force"], "unknown", "{model}");
+        assert_eq!(
+            model["reason"],
+            "a part of the agent list could not be read"
+        );
+    }
 }
 
 /// A record that says "running" without the identity of its process proves no life.

@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const SPEC_ONLY_LANDING: &str = "spec_only_landing";
+pub(super) const NET_DIFF_WITHOUT_ITEM: &str = "landing_net_diff_without_item_change";
 
 /// Attach the same PR and refusal rows to the daemon's read-only response.
 pub(super) fn attach_dispositions(session: &super::Session<'_>, report: &mut Value) -> Result<()> {
@@ -285,10 +286,14 @@ fn refusal_gate(reason: &str) -> &'static str {
             "proof_missing"
         }
         (_, SPEC_ONLY_LANDING) => SPEC_ONLY_LANDING,
+        (_, NET_DIFF_WITHOUT_ITEM) => NET_DIFF_WITHOUT_ITEM,
         (_, "deploy_pending") => "deployment_pending",
         (_, "owner_hold") => "owner_hold",
         (_, "live_evidence_missing" | "no_deploy_reason_empty") => "live_evidence",
-        (_, "deploy_scan_not_warm" | "deploy_scan_unreadable") => "deploy_snapshot",
+        (
+            _,
+            "deploy_scan_not_warm" | "deploy_scan_unreadable" | "merge_repo_revision_unverified",
+        ) => "deploy_snapshot",
         _ => "listed",
     }
 }

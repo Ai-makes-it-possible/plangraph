@@ -33,34 +33,72 @@ fn admission(repo: &Path, item: &Value) -> Result<Vec<String>, String> {
     let bare = bare.split_once(':').map_or("", |(_, bare)| bare);
     let text = std::fs::read_to_string(repo.join("docs/specs").join(format!("{bare}.md")))
         .map_err(|_| "no_spec: specification missing or unreadable")?;
-    if item["review_tier"] == "high" && has_open_question(&text) {
+    if item["review_tier"] == "high" && (has_open_question(&text) || has_open_approval(repo, bare))
+    {
         return Err("tier_high_open_question".into());
     }
     Ok(files)
 }
 
-/// Whether an `Open questions`, `Open points` or `Questions` section says anything but none.
+/// Whether a whole answer is `none`, with at most list marks, emphasis and a final period.
+fn says_none(answer: &str) -> bool {
+    let answer = answer.trim_matches(|c: char| c.is_whitespace() || "-*_.".contains(c));
+    answer.eq_ignore_ascii_case("none")
+}
+
+/// Whether an `Open questions`, `Open points` or `Questions` section holds anything but `none`,
+/// under its own heading or under one of its subsections.
 fn has_open_question(spec: &str) -> bool {
-    let mut first_line_due = false;
-    spec.lines().any(|line| {
-        if line.starts_with('#') {
-            let title = line
-                .trim_start_matches('#')
-                .trim_start()
-                .to_ascii_lowercase();
-            first_line_due = ["open question", "open point", "question"]
+    // The heading depth of the open section being read.
+    let mut section = None;
+    // The text under the last heading of that section.
+    let mut answer = Vec::new();
+    // The added heading closes the last answer.
+    for line in spec.lines().chain(["#"]) {
+        let title = line.trim_start_matches('#');
+        let depth = line.len() - title.len();
+        if depth == 0 || !(title.is_empty() || title.starts_with(char::is_whitespace)) {
+            let text = line.trim_start_matches(['-', '*', ' ']).trim();
+            if section.is_some() && !text.is_empty() {
+                answer.push(text);
+            }
+            continue;
+        }
+        if !answer.is_empty() && !says_none(&answer.join(" ")) {
+            return true;
+        }
+        answer.clear();
+        // A deeper heading belongs to the open section, whatever its title says.
+        if section.is_none_or(|open| depth <= open) {
+            let title = title.trim_start().to_ascii_lowercase();
+            section = ["open question", "open point", "question"]
                 .iter()
-                .any(|heading| title.starts_with(heading));
-            return false;
+                .any(|heading| title.starts_with(heading))
+                .then_some(depth);
         }
-        let text = line
-            .trim_start_matches(['-', '*', ' '])
-            .to_ascii_lowercase();
-        if !first_line_due || text.trim().is_empty() {
-            return false;
-        }
-        first_line_due = false;
-        !text.starts_with("none")
+    }
+    false
+}
+
+/// Whether the typed spec card still lists an approval: `spec_facts.open_approvals` renders as
+/// the design's open points. A card that cannot be read again, or another shape, counts.
+fn has_open_approval(repo: &Path, bare: &str) -> bool {
+    let path = repo.join("docs/specs").join(format!("{bare}.card.yaml"));
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return true;
+    };
+    let Ok(card) = pg_worker_core::test_postgres::parse_card(&text) else {
+        return true;
+    };
+    let approvals = card
+        .as_mapping_get("spec_facts")
+        .and_then(|facts| facts.as_mapping_get("open_approvals"));
+    approvals.is_some_and(|approvals| {
+        !approvals.is_null()
+            && approvals.as_sequence().is_none_or(|rows| {
+                rows.iter()
+                    .any(|row| row.as_str().is_none_or(|row| !says_none(row)))
+            })
     })
 }
 
@@ -166,9 +204,69 @@ fn a_missing_text_and_an_open_tier_high_question_hold_an_item() {
             true,
         ),
         ("## Questions\n\nNone.\n", false),
+        (
+            "## Open questions\n\n### Retry policy\n\nShould it retry?\n",
+            true,
+        ),
+        ("## Open questions\n\n### Retry policy\n\nNone.\n", false),
+        (
+            "## Open questions\n\n### A\n\nNone.\n\n### B\n\nWhich one?\n",
+            true,
+        ),
+        (
+            "## Open questions\n\nNone.\n## Scope\n### Parts\nTwo files.\n",
+            false,
+        ),
+        ("## Open questions\n\n- **None.**\n\n---\n## Next\n", false),
+        // `none` counts only as the whole answer.
+        (
+            "## Open questions\n\nNone of the options is approved. Which one?\n",
+            true,
+        ),
+        ("## Open questions\n\nNone.\nWhich order?\n", true),
+        (
+            "## Open points for design approval\n\nThe imported design recorded none. A new boundary is added.\n",
+            true,
+        ),
+        ("## Open questions\n\n#12 is not settled.\n", true),
+        // A nested heading leaves the outer section open until one of its own level.
+        (
+            "## Open questions\n\n### Questions about retries\n\nNone.\n\n### Rollout\n\nWhich host first?\n",
+            true,
+        ),
     ] {
         std::fs::write(specs.join("A.md"), text).unwrap();
         assert!(admit("standard").is_ok(), "{text}");
         assert_eq!(admit("high").is_err(), open, "{text}");
+    }
+}
+
+/// Open approvals of a typed specification card are open points, whatever its text says.
+#[cfg(test)]
+#[test]
+fn an_open_approval_in_the_card_holds_a_tier_high_item() {
+    let repo = tempfile::tempdir().unwrap();
+    let specs = repo.path().join("docs/specs");
+    std::fs::create_dir_all(&specs).unwrap();
+    std::fs::write(specs.join("A.md"), "# A\n\n- spec format. typed-facts\n").unwrap();
+    for (approvals, open) in [
+        (
+            json!(["Confirm the replacement check.", "Confirm the report."]),
+            true,
+        ),
+        (json!([]), false),
+        (json!(["None."]), false),
+        (
+            json!(["None of the rollout options is approved. Which one?"]),
+            true,
+        ),
+        (json!("Confirm the replacement check."), true),
+    ] {
+        let card = json!({"cards":{"A":{"write_set":["src/a.rs"]}},
+            "spec_facts":{"open_approvals":approvals}});
+        std::fs::write(specs.join("A.card.yaml"), card.to_string()).unwrap();
+        let admit = |tier: &str| admission(repo.path(), &json!({"key":"one:A","review_tier":tier}));
+        assert!(admit("standard").is_ok(), "{card}");
+        assert_eq!(admit("high").is_err(), open, "{card}");
     }
 }

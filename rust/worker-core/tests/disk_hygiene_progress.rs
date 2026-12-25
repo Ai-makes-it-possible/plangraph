@@ -6,7 +6,7 @@ mod support;
 use pg_worker_core::{
     cargo_cache::try_exclusive_lease,
     disk_hygiene::{
-        reclaim_with_final_protection, Budget, Candidate, Device, HygieneInventory, HygieneReport,
+        reclaim_in_order, Budget, Candidate, Device, HygieneInventory, HygieneReport,
         ReclaimChecks, StatedThresholds, Thresholds,
     },
     disk_runtime::write_hygiene_report,
@@ -41,6 +41,15 @@ type Check<'a> = dyn Fn(At, &str, Instant, &Cell<Instant>) -> io::Result<Option<
 
 /// Run one pass over idle directories, offered in this order, on a device below its floor.
 fn pass(dirs: &[(&str, usize)], check: &Check<'_>) -> Pass {
+    pass_with(dirs, check, &mut |_| ())
+}
+
+/// [`pass`] with the stage that runs between the build targets and the other candidates.
+fn pass_with(
+    dirs: &[(&str, usize)],
+    check: &Check<'_>,
+    stage: &mut dyn FnMut(&mut HygieneReport),
+) -> Pass {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().canonicalize().unwrap();
     let cutoff = SystemTime::now();
@@ -76,7 +85,7 @@ fn pass(dirs: &[(&str, usize)], check: &Check<'_>) -> Pass {
         }
         check(at, name, end, &time)
     };
-    let usable = reclaim_with_final_protection(
+    let usable = reclaim_in_order(
         &mut report,
         candidates,
         &budget,
@@ -87,6 +96,7 @@ fn pass(dirs: &[(&str, usize)], check: &Check<'_>) -> Pass {
         },
         &|item, end| run(At::Removal, item, end),
         Some(&root),
+        stage,
     );
     Pass {
         usable,
@@ -316,4 +326,26 @@ fn a_small_mount_caps_the_built_in_floors_at_a_tenth_of_its_size() {
     let kept = StatedThresholds::from(stated).for_filesystem(total);
     assert_eq!(kept.alarm_free_bytes, stated.alarm_free_bytes);
     assert_eq!(kept.cleanup_free_bytes, total / 2);
+}
+
+#[test]
+fn the_stage_between_runs_before_other_candidates_when_every_target_is_skipped() {
+    // How many of the two directories stand when the stage runs.
+    let checked = std::cell::RefCell::new(vec![]);
+    let standing = std::cell::RefCell::new(vec![]);
+    let done = pass_with(
+        &[("target", 4096), ("other", 4096)],
+        &|_, name, _, _| {
+            checked.borrow_mut().push(name.to_owned());
+            Ok((name == "target").then_some("busy"))
+        },
+        &mut |_| standing.borrow_mut().push(checked.borrow().clone()),
+    );
+    let [target, other] = [&done.paths[0], &done.paths[1]];
+    assert!(target.exists() && !other.exists(), "{:?}", done.report);
+    let [before] = &standing.borrow()[..] else {
+        panic!("the stage runs once: {standing:?}");
+    };
+    // Only the first check of each ran: no removal of "other" was begun.
+    assert_eq!(before.len(), 2, "{before:?}");
 }

@@ -1,0 +1,113 @@
+//! The first protection round of a pass, and what the removal rounds share.
+use super::*;
+
+/// Whether a read ended because its time was over.
+pub(super) fn timed_out(error: &io::Error) -> bool {
+    error.kind() == io::ErrorKind::TimedOut
+}
+
+/// Order the candidates and ask each for its protection, measuring the targets first.
+/// Returns the rows and whether every protection read could be used.
+pub(super) fn protected_rows(
+    report: &mut HygieneReport,
+    mut candidates: Vec<Candidate>,
+    initial: &io::Result<crate::disk_hygiene::HygieneInventory>,
+    scan: &Scan,
+    budget: &Budget<'_>,
+    checks: &ReclaimChecks<'_>,
+) -> (Vec<(Candidate, Ranked)>, bool) {
+    // SAFETY: geteuid takes no arguments.
+    let uid = unsafe { libc::geteuid() };
+    let now = budget.clock;
+    let ranking_end = budget.start + budget.rank_for;
+    let mut usable = true;
+    let mut seen = BTreeSet::new();
+    candidates.retain(|item| seen.insert(item.path.clone()));
+    scan.order(&mut candidates);
+    let targets = candidates.iter().take_while(|item| is_target(item)).count();
+    let mut rows: Vec<(Candidate, Ranked)> = Vec::with_capacity(candidates.len());
+    for (index, item) in candidates.into_iter().enumerate() {
+        // Targets are measured before the other candidates are asked for protection.
+        if index == targets {
+            rank_slices(&mut rows, budget, ranking_end, false, None);
+        }
+        let mut late = false;
+        let reason = match &initial {
+            Ok(inv) => item.safe(uid).err().or_else(|| {
+                let blocked = || inv.blocking_reason(&item.scope, Path::new(""), &item.nested);
+                late = now() >= ranking_end;
+                if late {
+                    return blocked();
+                }
+                match (checks.protection)(&item, ranking_end) {
+                    Ok(reason) => reason.or_else(blocked),
+                    Err(error) if timed_out(&error) => Some("run_budget"),
+                    Err(error) => {
+                        report
+                            .summary
+                            .error
+                            .get_or_insert_with(|| error.to_string());
+                        usable = false;
+                        Some("probe_unavailable")
+                    }
+                }
+            }),
+            Err(error) if timed_out(error) => Some("run_budget"),
+            Err(_) => Some("probe_unavailable"),
+        };
+        let row = Ranked {
+            late,
+            reason,
+            target: index < targets,
+            cached: scan.unchanged(&item.path),
+            wrapped: index >= targets && scan.passed(&item.path),
+            ..Ranked::default()
+        };
+        rows.push((item, row));
+    }
+    (rows, usable)
+}
+
+/// Close the measurement streams below `scope`, or all of them.
+pub(super) fn close_streams(rows: &mut [(Candidate, Ranked)], scope: Option<&Path>) {
+    for (item, row) in rows {
+        if scope.is_none_or(|scope| item.path.starts_with(scope)) {
+            row.walk.close_streams();
+        }
+    }
+}
+
+/// Run the stage between the targets and the rest; sample again if it freed anything.
+pub(super) fn run_between(
+    report: &mut HygieneReport,
+    free: &mut BTreeMap<u64, Option<u64>>,
+    checks: &ReclaimChecks<'_>,
+    stage: &mut dyn FnMut(&mut HygieneReport),
+) {
+    let before = freed(report);
+    stage(report);
+    if report.summary.dry_run || freed(report) == before {
+        return;
+    }
+    for (device, row) in &report.devices {
+        free.insert(*device, (checks.space)(&row.root).ok());
+    }
+}
+
+/// Every byte the pass has freed so far.
+fn freed(report: &HygieneReport) -> u64 {
+    let devices = report.devices.values().map(|row| row.freed_bytes);
+    devices.fold(report.summary.freed_bytes, u64::saturating_add)
+}
+
+/// Keep this pass's measurements for the next one.
+pub(super) fn keep(scan: &mut Scan, rows: &[(Candidate, Ranked)], report: &mut HygieneReport) {
+    if report.summary.dry_run {
+        return;
+    }
+    scan.record(rows);
+    if let Err(error) = scan.save() {
+        let row = format!("scan state not saved: {error}");
+        report.summary.skipped.push(row);
+    }
+}

@@ -1,7 +1,8 @@
-//! One read of the Keeper's ended attempts for feeder admission.
+//! The Keeper's ended attempts for feeder admission, and whether this login sees all of them.
 use super::{deadline::DEADLINE, same_host, selection::family, Policy, Transport};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Instant;
 
 #[derive(Clone, Debug, Default)]
 pub struct Fleet {
@@ -12,6 +13,10 @@ pub struct Fleet {
     pub barren_families: BTreeMap<String, usize>,
     /// Tokens of the attempts that ended within the last hour.
     pub tokens_last_hour: u64,
+    /// Why that sum is not the total; only a token budget asks.
+    pub total_unknown: Option<String>,
+    /// Why the rows may not be the whole history, so no count of failures holds either.
+    pub history_unknown: Option<String>,
     /// Run ids of ended attempts that report their tokens; their start estimate no longer counts.
     pub reported_runs: BTreeSet<String>,
 }
@@ -24,19 +29,63 @@ fn unavailable(error: String) -> Fleet {
     }
 }
 
-/// Let the tick report its deadline while retaining other failures as unavailable history.
-pub(super) fn read(
-    keeper: &dyn Transport,
-    host: &str,
-    policy: &Policy,
-    now: i64,
-) -> Result<Fleet, String> {
-    // The Keeper selects by start time, so the window reaches past the longest running attempt.
-    match keeper.call("attempts?fmt=json&since=7d", None) {
-        Ok(rows) => Ok(reduce(&rows, host, policy, now)),
-        Err(error) if error == DEADLINE => Err(error),
-        Err(error) => Ok(unavailable(error)),
+/// One Keeper read under `end`, or else under the tick's own cutoff.
+fn ask(keeper: &dyn Transport, verb: &str, end: Option<Instant>) -> Result<Value, String> {
+    match end {
+        Some(end) => keeper.call_before(verb, None, Some(end)),
+        None => keeper.call(verb, None),
     }
+}
+
+/// The Keeper answers a login that is held to some projects with their attempts only; only a
+/// login without such a list sees what every project used.
+fn history_unknown(keeper: &dyn Transport, end: Option<Instant>) -> Result<Option<String>, String> {
+    match ask(keeper, "whoami?fmt=json", end) {
+        Ok(principal) => Ok(
+            (!principal["projects"].as_array().is_some_and(Vec::is_empty))
+                .then(|| "this login does not see the attempts of all projects".into()),
+        ),
+        Err(error) if error == DEADLINE => Err(error),
+        Err(error) => Ok(Some(error)),
+    }
+}
+
+/// What the Keeper answered about ended attempts, not yet judged under a policy.
+pub(super) struct Answer {
+    rows: Result<Value, String>,
+    unknown: Option<String>,
+}
+
+impl Answer {
+    /// The history of `host` as `policy` counts it at `now`.
+    pub(super) fn judged(&self, host: &str, policy: &Policy, now: i64) -> Fleet {
+        let mut fleet = match &self.rows {
+            Ok(rows) => reduce(rows, host, policy, now),
+            Err(error) => unavailable(error.clone()),
+        };
+        fleet.history_unknown = self.unknown.clone();
+        fleet.total_unknown = self.unknown.clone().or(fleet.total_unknown);
+        fleet
+    }
+}
+
+/// Let the tick report its deadline while retaining other failures as unavailable history.
+/// `complete` asks also whether the rows are the whole history.
+pub(super) fn fetch(
+    keeper: &dyn Transport,
+    end: Option<Instant>,
+    complete: bool,
+) -> Result<Answer, String> {
+    let unknown = match complete {
+        true => history_unknown(keeper, end)?,
+        false => None,
+    };
+    // The Keeper selects by start time, so the window reaches past the longest running attempt.
+    let rows = match ask(keeper, "attempts?fmt=json&since=7d", end) {
+        Err(error) if error == DEADLINE => return Err(error),
+        rows => rows,
+    };
+    Ok(Answer { rows, unknown })
 }
 
 /// Keep local health history and per-family failure counts across writer hosts.
@@ -84,6 +133,11 @@ fn reduce(rows: &Value, host: &str, policy: &Policy, now: i64) -> Fleet {
             stamp(&row["ended_at"]).is_some_and(|at| at.timestamp() >= now.saturating_sub(3599))
         })
     };
+    // An ended attempt without both counters used an unknown number of tokens.
+    let unreported = |row: &&Value| !row["tokens_in"].is_u64() || !row["tokens_out"].is_u64();
+    let total_unknown = counted()
+        .any(|row| unreported(&row))
+        .then(|| "an ended attempt reports no token count".into());
     let tokens_last_hour = counted()
         .map(|row| {
             let count = |name: &str| row[name].as_u64().unwrap_or(0);
@@ -92,13 +146,15 @@ fn reduce(rows: &Value, host: &str, policy: &Policy, now: i64) -> Fleet {
         .fold(0, u64::saturating_add);
     // Only an attempt whose own usage is counted here replaces the estimate of its start.
     let reported_runs = counted()
-        .filter(|row| row["tokens_in"].is_u64() || row["tokens_out"].is_u64())
+        .filter(|row| !unreported(row))
         .filter_map(|row| row["attempt_id"].as_str().map(str::to_owned))
         .collect();
     Fleet {
         known: true,
         error: None,
         tokens_last_hour,
+        total_unknown,
+        history_unknown: None,
         reported_runs,
         host_ok_24h: local.clone().filter(|row| row.2 == "ok").count(),
         host_recent: local
@@ -254,7 +310,8 @@ mod tests {
             }
         }
         let p = policy();
-        let fleet = read(&Offline, HOST, &p, 1000).unwrap();
+        let history = fetch(&Offline, None, false).unwrap();
+        let fleet = history.judged(HOST, &p, 1000);
         assert_eq!(refusals(&facts(fleet), &p, None), ["attempts_unavailable"]);
     }
     /// A host with no recent success waits for its first writer before admitting another.
@@ -285,7 +342,7 @@ fn the_tokens_of_the_last_hour_are_summed_and_refused_at_the_budget() {
     };
     let rows = json!([
         {"role":"implement","ended_at":ended(10),"tokens_in":600,"tokens_out":100},
-        {"role":"review","ended_at":ended(3599),"tokens_in":300,"tokens_out":null},
+        {"role":"review","ended_at":ended(3599),"tokens_in":300,"tokens_out":0},
         {"role":"implement","ended_at":ended(3600),"tokens_in":5000,"tokens_out":5000},
         {"role":"implement","ended_at":null,"tokens_in":5000,"tokens_out":5000},
     ]);
@@ -309,4 +366,21 @@ fn the_tokens_of_the_last_hour_are_summed_and_refused_at_the_budget() {
     let fleet = reduce(&rows, "fixture", &policy, now);
     assert_eq!(fleet.tokens_last_hour, 700);
     assert_eq!(fleet.reported_runs, ["late".to_owned()].into());
+    assert_eq!(fleet.total_unknown, None);
+    // An attempt that ended without both counters leaves the total unknown and its estimate booked.
+    for usage in [json!({"tokens_in":5}), json!({"tokens_out":5}), json!({})] {
+        let mut row = json!({"attempt_id":"part","ended_at":ended(10)});
+        row.as_object_mut()
+            .unwrap()
+            .extend(usage.as_object().unwrap().clone());
+        facts.fleet = reduce(&json!([row]), "fixture", &policy, now);
+        assert!(facts.fleet.reported_runs.is_empty(), "{usage}");
+        let refusals = super::refusals(&facts, &policy, None);
+        assert!(
+            refusals
+                .iter()
+                .any(|r| r.starts_with("token_total_unknown")),
+            "{usage}: {refusals:?}"
+        );
+    }
 }
