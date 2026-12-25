@@ -1,5 +1,6 @@
 use super::*;
-use std::fs;
+use pg_worker_core::writer_families::{keeper_families, python_command};
+use std::{collections::HashMap, fs, path::Path};
 
 const NOW: f64 = 100_000.0;
 
@@ -9,10 +10,16 @@ fn silent(id: &str, ago: f64, leg: &str) -> Value {
         "ended":NOW-ago, "reason":"no_verdict", "chosen_leg":{"id":leg}})
 }
 
+/// The keeper family table of this checkout, read as automatic routing reads it.
+fn table(names: &[String]) -> Result<HashMap<String, String>, String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    keeper_families(names, &|| python_command(Some(&root)))
+}
+
 /// Exercise the same filter used by automatic review routing.
 fn blocked(records: &[Value]) -> bool {
     let mut plan = json!({"legs":[{"id":"a"},{"id":"b"}],"first_leg":{"id":"a"}});
-    super::suppress_silent(&mut plan, records, NOW);
+    super::suppress_silent(&mut plan, records, NOW, table);
     plan["first_leg"]["id"] == "b"
 }
 
@@ -59,10 +66,10 @@ fn review_silence_counts_a_record_23_hours_old() {
     let outside = silent("run-one", 24.0 * 3600.0 + 5.0, "a");
     assert!(!blocked(&[outside, records[1].clone(), records[2].clone()]));
     let mut plan = json!({"legs":[{"id":"a"},{"id":"b"}],"first_leg":{"id":"a"}});
-    super::suppress_silent(&mut plan, &records, NOW + 24.0 * 3600.0 - 6.0);
+    super::suppress_silent(&mut plan, &records, NOW + 24.0 * 3600.0 - 6.0, table);
     assert_eq!(plan["first_leg"]["id"], "b");
     plan = json!({"legs":[{"id":"a"},{"id":"b"}],"first_leg":{"id":"a"}});
-    super::suppress_silent(&mut plan, &records, NOW + 24.0 * 3600.0 - 5.0);
+    super::suppress_silent(&mut plan, &records, NOW + 24.0 * 3600.0 - 5.0, table);
     assert_eq!(plan["first_leg"]["id"], "a");
 }
 
@@ -83,7 +90,7 @@ fn without_a(mut plan: Value) -> Value {
     let records: Vec<_> = (1..=3)
         .map(|n| silent(&format!("run-{n}"), 100.0 * f64::from(n), "a"))
         .collect();
-    super::suppress_silent(&mut plan, &records, NOW);
+    super::suppress_silent(&mut plan, &records, NOW, table);
     plan
 }
 
@@ -96,12 +103,12 @@ fn leg(id: &str, family: &str) -> Value {
 fn review_silence_gives_a_sole_seat_to_the_next_leg() {
     let (a, b, c) = (leg("a", "fa"), leg("b", "claude"), leg("c", "fc"));
     let plan = without_a(json!({"legs":[a, b, c], "first_leg":a, "review_seats":[a],
-        "seat_coverage":[{"leg":"a","covers":["claude"]}]}));
+        "seat_coverage":[{"leg":"a","covers":["anthropic"]}]}));
     // `b` is of the writer's own family, so `c` takes the seat and leads the retry order.
     assert_eq!(plan["review_seats"], json!([c]));
     assert_eq!(
         plan["seat_coverage"],
-        json!([{"leg":"c","covers":["claude"]}])
+        json!([{"leg":"c","covers":["anthropic"]}])
     );
     assert_eq!(plan["first_leg"], c);
     assert_eq!(plan["legs"], json!([c, b]));
@@ -118,7 +125,7 @@ fn review_silence_keeps_a_pair_of_two_families() {
     );
     let plan = without_a(
         json!({"legs":[a, b, c, d], "first_leg":a, "review_seats":[a, b],
-        "seat_coverage":[{"leg":"a","covers":["claude"]},{"leg":"b","covers":["claude"]}]}),
+        "seat_coverage":[{"leg":"a","covers":["anthropic"]},{"leg":"b","covers":["anthropic"]}]}),
     );
     assert_eq!(plan["review_seats"], json!([d, b]));
     assert_eq!(plan["seat_coverage"][0]["leg"], "d");
@@ -127,6 +134,45 @@ fn review_silence_keeps_a_pair_of_two_families() {
     let plan = without_a(json!({"legs":[a, b, c], "first_leg":a, "review_seats":[a, b]}));
     assert_eq!(plan["review_seats"], json!([b]));
     assert_eq!(plan["first_leg"], b);
+}
+
+/// Legs carry raw family names; `gpt` and `openai` are one keeper family.
+#[test]
+fn review_silence_never_seats_one_keeper_family_twice() {
+    let (a, b, c, d) = (
+        leg("a", "fa"),
+        leg("b", "openai"),
+        leg("c", "gpt"),
+        leg("d", "fd"),
+    );
+    let plan = without_a(json!({"legs":[a, b, c, d], "first_leg":a, "review_seats":[a, b]}));
+    assert_eq!(plan["review_seats"], json!([d, b]));
+}
+
+/// Without the family table no leg can be shown to be of another family.
+#[test]
+fn review_silence_drops_the_seat_when_the_family_table_is_unreadable() {
+    let (a, b, c) = (leg("a", "fa"), leg("b", "fb"), leg("c", "fc"));
+    let mut plan = json!({"legs":[a, b, c], "first_leg":a, "review_seats":[a, b],
+        "seat_coverage":[{"leg":"a","covers":["anthropic"]},{"leg":"b","covers":["anthropic"]}]});
+    let records: Vec<_> = (1..=3)
+        .map(|n| silent(&format!("run-{n}"), 100.0 * f64::from(n), "a"))
+        .collect();
+    let mut reads = 0;
+    super::suppress_silent(&mut plan, &records, NOW, |_| {
+        reads += 1;
+        Err("unreadable".into())
+    });
+    assert_eq!(reads, 1);
+    assert_eq!(plan["review_seats"], json!([b]));
+    assert_eq!(
+        plan["seat_coverage"],
+        json!([{"leg":"b","covers":["anthropic"]}])
+    );
+    // A plan that omits no leg never reads the table.
+    let mut healthy = json!({"legs":[b, c], "first_leg":b, "review_seats":[b]});
+    super::suppress_silent(&mut healthy, &records, NOW, |_| panic!("read without need"));
+    assert_eq!(healthy["review_seats"], json!([b]));
 }
 
 /// Only a smart alternate takes the seat of a plan that names them.

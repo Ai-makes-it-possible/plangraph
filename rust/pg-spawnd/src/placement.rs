@@ -214,6 +214,10 @@ pub(crate) fn route(state: &Path, args: &Args) -> Result<String, ToolError> {
             &mut plan,
             &records,
             pg_worker_core::run::finalize::now(),
+            |names| {
+                use pg_worker_core::writer_families::{keeper_families, python_command};
+                keeper_families(names, &|| python_command(None))
+            },
         );
         crate::review_health::demote(state, &mut plan, &records);
         plan.to_string()

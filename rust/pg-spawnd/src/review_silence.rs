@@ -1,5 +1,5 @@
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 const WINDOW: f64 = 24.0 * 3600.0;
 const LIMIT: usize = 3;
@@ -80,11 +80,28 @@ fn streaks(records: &[Value], now: f64) -> BTreeMap<&str, f64> {
         .collect()
 }
 
+/// The keeper family of every leg, seat and covered writer name of `plan`, read in one call.
+fn keeper_names(
+    plan: &Value,
+    families: impl FnOnce(&[String]) -> Result<HashMap<String, String>, String>,
+) -> Result<HashMap<String, String>, String> {
+    let rows = |key: &str| plan[key].as_array().into_iter().flatten();
+    let names: BTreeSet<_> = rows("legs")
+        .chain(rows("review_seats"))
+        .map(|leg| &leg["family"])
+        .chain(rows("seat_coverage").flat_map(|row| row["covers"].as_array().into_iter().flatten()))
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    families(&names.into_iter().collect::<Vec<_>>())
+}
+
 /// Give each suppressed seat, with its coverage, to the first remaining leg that may hold it: no
-/// seat already, of no family that another seat or a covered writer has, and one of the smart
-/// alternates where the plan names them. A seat without such a leg is dropped, so that the
-/// dispatcher reports the missing family.
-fn reseat(plan: &mut Value, suppressed: &BTreeMap<&str, f64>) {
+/// seat already, of no keeper family that another seat or a covered writer has, and one of the
+/// smart alternates where the plan names them. A seat without such a leg is dropped, so that the
+/// dispatcher reports the missing family. A leg whose keeper family is unknown takes no seat.
+fn reseat(plan: &mut Value, suppressed: &BTreeMap<&str, f64>, keeper: &HashMap<String, String>) {
+    let family = |name: &Value| name.as_str().and_then(|name| keeper.get(name));
     let out = |id: &Value| id.as_str().is_some_and(|id| suppressed.contains_key(id));
     let Some(mut seats) = plan["review_seats"].as_array().cloned() else {
         return;
@@ -100,18 +117,20 @@ fn reseat(plan: &mut Value, suppressed: &BTreeMap<&str, f64>) {
         let mut row = coverage.iter_mut().flatten().find(|row| row["leg"] == old);
         let covers = row.as_ref().map(|row| row["covers"].clone());
         let next = legs.iter().find(|leg| {
+            let Some(own) = family(&leg["family"]) else {
+                return false;
+            };
             smart.as_ref().is_none_or(|ids| ids.contains(&leg["id"]))
                 && seats.iter().enumerate().all(|(other, seat)| {
                     seat["id"] != leg["id"]
                         && (other == place
                             || out(&seat["id"])
-                            || leg["family"].is_null()
-                            || seat["family"] != leg["family"])
+                            || family(&seat["family"]).is_some_and(|taken| taken != own))
                 })
                 && !covers
                     .as_ref()
                     .and_then(Value::as_array)
-                    .is_some_and(|families| families.contains(&leg["family"]))
+                    .is_some_and(|covered| covered.iter().any(|name| family(name) == Some(own)))
         });
         if let Some(leg) = next {
             if let Some(row) = row.as_mut() {
@@ -129,11 +148,33 @@ fn reseat(plan: &mut Value, suppressed: &BTreeMap<&str, f64>) {
 }
 
 /// Remove suppressed legs from an automatic review plan and give their seats to healthy ones.
-pub(crate) fn suppress(plan: &mut Value, records: &[Value], now: f64) {
+/// `families` reads the keeper family table; it is called once, and only when a leg is omitted.
+/// When it fails no seat is refilled.
+pub(crate) fn suppress(
+    plan: &mut Value,
+    records: &[Value],
+    now: f64,
+    families: impl FnOnce(&[String]) -> Result<HashMap<String, String>, String>,
+) {
     let suppressed = streaks(records, now);
     if suppressed.is_empty() {
         return;
     }
+    // Read before the legs are removed, so the suppressed seats' families are included.
+    let omits = plan["legs"].as_array().is_some_and(|legs| {
+        legs.iter().any(|leg| {
+            leg["id"]
+                .as_str()
+                .is_some_and(|id| suppressed.contains_key(id))
+        })
+    });
+    if !omits {
+        return;
+    }
+    let keeper = keeper_names(plan, families).unwrap_or_else(|error| {
+        eprintln!("review silence: {error}");
+        HashMap::new()
+    });
     let Some(legs) = plan.get_mut("legs").and_then(Value::as_array_mut) else {
         return;
     };
@@ -149,14 +190,11 @@ pub(crate) fn suppress(plan: &mut Value, records: &[Value], now: f64) {
             "evidence":{"kind":"no_verdict_leg","runs":LIMIT,"until":until}}));
         false
     });
-    if skipped.is_empty() {
-        return;
-    }
     if !plan["skipped"].is_array() {
         plan["skipped"] = json!([]);
     }
     plan["skipped"].as_array_mut().unwrap().extend(skipped);
-    reseat(plan, &suppressed);
+    reseat(plan, &suppressed, &keeper);
     let first = match plan["review_seats"].get(0) {
         Some(seat) => seat.clone(),
         None => plan["legs"].get(0).cloned().unwrap_or(Value::Null),
