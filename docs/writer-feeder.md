@@ -618,13 +618,19 @@ one.
 From the first reading to the start of the spawner at most 60 seconds pass, on a clock that only
 moves forward. Older readings start nothing (`facts_too_old`): the claims and the reserved start go
 back, and neither the hour nor the token budget counts the start (a `withdrawn` row in the start
-record). If that row cannot be written, the start stays counted and the tick is an error. Right
-before the spawner process the tick also reads the stop switches once more: the kill switch,
-`live_host` and the setting file.
+record). If that row cannot be written, the start stays counted and the tick is an error.
 
-Nothing else is read again. A change in the world within these 60 seconds, for example a grant
-withdrawn, a writer started by hand or an item changed, is accepted: the Keeper reservation, the
-cap of one start per tick and the next tick bound it. This is a decision, not an open point.
+Right before the spawner process the tick reads two things once more. First it lists the writers of
+this computer again, with the same strict reader as before: when they reach the setting's
+`writers`, parked ones included, nothing starts (`max_writers`), and a listing that cannot be read
+stops the start as a fault (`writers_unreadable`, or `writer_admission_busy`, which is no fault,
+while another start holds the lock). Then it reads the stop switches: the kill switch, `live_host`
+and the setting file. The claims and the reserved start go back as above.
+
+Nothing else is read again. Any other change in the world within these 60 seconds, for example a
+grant withdrawn or an item changed, is accepted: the Keeper reservation, the cap of one start per
+tick and the next tick bound it. This is a decision, not an open point. The same holds for the
+policy cap, which the second count does not apply.
 
 * Writer places. The limit is the smallest of `writers`, the policy cap of this computer
   (`[max_writers]`), the ceiling of its host profile and what free memory allows. `writers` counts

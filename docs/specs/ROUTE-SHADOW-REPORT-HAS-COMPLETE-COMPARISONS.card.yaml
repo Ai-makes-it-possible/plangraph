@@ -1,0 +1,62 @@
+{
+ "project": "plangraph",
+ "prerequisites": [
+  {
+   "kind": "held_at_dispatch",
+   "value": false
+  }
+ ],
+ "cards": {
+  "ROUTE-SHADOW-REPORT-HAS-COMPLETE-COMPARISONS": {
+   "outcome": "The route shadow report compares the models in use from true run records.",
+   "read_set": [
+    "rust/pg-spawnd/src/attempt_coverage.rs",
+    "rust/pg-spawnd/src/native_writer.rs",
+    "rust/pg-spawnd/src/native_writer_flow.rs",
+    "rust/pg-spawnd/src/hand_run.rs",
+    "rust/pg-spawnd/src/session/external_run.rs",
+    "src/plangraph/spawner/service.py",
+    "src/plangraph/spawner/notify.py",
+    "src/plangraph/routing_support/catalog_schema.sql",
+    "skills/routing-registry/SKILL.md"
+   ],
+   "write_set": [
+    "rust/pg-spawnd/src/attempt_outcome.rs",
+    "rust/pg-spawnd/src/attempt_outcome_tests.rs",
+    "docs-map.d/619e3640471dea8294c5a9451e8c197b1e7b0d6ec9cf54ec3eaf0cdfdda06731.map",
+    "rust/plangraph-cli/src/route_shadow/input.rs",
+    "rust/plangraph-cli/src/route_shadow/mod.rs",
+    "rust/plangraph-cli/src/route_shadow/groups.rs",
+    "rust/plangraph-cli/src/route_shadow/text.rs",
+    "rust/plangraph-cli/tests/route_shadow.rs",
+    "rust/plangraph-cli/src/bench_fetch.rs",
+    "rust/plangraph-cli/src/bench_fetch/catalog.rs",
+    "rust/plangraph-cli/tests/bench_fetch.rs",
+    "rust/plangraph-cli/benchmark_legs.toml",
+    "catalog/ai-registry.json",
+    "rust/plangraph-cli/src/oversight/checks/route_benchmarks.rs",
+    "docs-map.d/44428779c8a7cc004efbc3670ba8b0b16748f5a877cae4894ddc3098f14a8e41.map",
+    "rust/plangraph-cli/src/oversight/checks/route_benchmarks_tests.rs",
+    "docs-map.d/545c9a61f156282bca0fff8a9c852d23b26e10bfa8cef653ed580d31b65809d5.map",
+    "rust/plangraph-cli/src/oversight/checks/mod.rs",
+    "rust/plangraph-cli/src/oversight/checks.toml",
+    "docs/routing.md",
+    "changelog.d/ROUTE-SHADOW-REPORT-HAS-COMPLETE-COMPARISONS.md"
+   ],
+   "exports": [],
+   "forbid_paths": [
+    "capabilities.toml"
+   ],
+   "smoke_checks": [
+    "git diff --check"
+   ],
+   "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd -- attempt_outcome && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli -- route_shadow bench_fetch route_benchmarks every_model a_cell a_comparison runs_without oversight::",
+   "heldout_check": null,
+   "window_class": "256k",
+   "risk_tags": [
+    "live-step"
+   ],
+   "estimate_tokens": 150000
+  }
+ }
+}

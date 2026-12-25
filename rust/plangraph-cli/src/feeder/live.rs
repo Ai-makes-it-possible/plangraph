@@ -4,8 +4,10 @@
 //! The kill switch `feeder.off` is read before both and wins over them.
 //!
 //! A tick decides once, on one set of readings, and starts what it decided. The spawner starts at
-//! most [`AGE_LIMIT`] after the first of those readings. A change in the world within that time is
-//! accepted: the Keeper reservation, the cap of one start per tick and the next tick bound it.
+//! most [`AGE_LIMIT`] after the first of those readings. Right before the spawner process, this
+//! computer's writers are counted once more against the setting, and then the stop switches are
+//! read. Any other change in the world within that time is accepted: the Keeper reservation, the
+//! cap of one start per tick and the next tick bound it.
 
 use super::capacity::Cpu;
 use super::runtime::Options;
@@ -178,6 +180,8 @@ pub(super) struct Gate {
     pub(super) options: Options,
     pub(super) setting: Setting,
     pub(super) computer: String,
+    /// The host names of the tick's policy.
+    pub(super) names: Policy,
     pub(super) estimate_tokens: u64,
     /// The free CPU, memory and disk read for this tick.
     pub(super) resources: Value,
@@ -216,13 +220,25 @@ impl Gate {
         }
     }
 
+    /// Why this computer's writers, listed again as the tick listed them, leave no place under
+    /// the setting. A parked writer keeps its place in this count.
+    fn places_taken(&self) -> Option<(String, bool)> {
+        let (repo, here) = (&self.options.repo, (self.computer.as_str(), &self.names));
+        match sources::strict_writers(&self.env, &self.home, repo, here, false) {
+            Ok(writers) => (writers.len() >= self.setting.writers).then(|| held("max_writers")),
+            Err((reason, fault)) => Some((reason.into(), fault)),
+        }
+    }
+
     /// Why a claimed start may no longer happen, read right before the spawner process runs: a
-    /// stop switch set meanwhile, or readings older than [`AGE_LIMIT`]. The cause stays in
-    /// `stopped`.
+    /// stop switch set meanwhile, a writer place taken meanwhile, or readings older than
+    /// [`AGE_LIMIT`]. The cause stays in `stopped`.
     pub(super) fn stop_before_spawn(&self) -> Option<String> {
+        let places = self.places_taken();
+        // The switches are read last: the listing above can take seconds.
         let too_old =
             || (self.options.read_at.elapsed() >= AGE_LIMIT).then(|| held("facts_too_old"));
-        let cause = self.switched_off().or_else(too_old);
+        let cause = self.switched_off().or(places).or_else(too_old);
         let reason = cause.as_ref().map(|(reason, _)| reason.clone());
         self.stopped.replace(cause);
         reason

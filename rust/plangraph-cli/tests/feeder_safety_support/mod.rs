@@ -84,14 +84,12 @@ if [ "$status" = 204 ]; then
     printf '\n204\n\n0'
     exit 0
 fi
+reject() { printf '%s: %s %s\n' "$1" "$verb" "$data" >> "$HOME/unexpected"; exit 1; }
 body=$(
 case "$login:$verb" in
     read:claim\?* | read:release\?* | read:feeder_backoff\?*)
-        printf 'the Keeper refuses a login without the project: %s\n' "$verb" >> "$HOME/unexpected"
-        exit 1 ;;
-    claim:attempts\?*)
-        printf 'the history of one project only: %s\n' "$verb" >> "$HOME/unexpected"
-        exit 1 ;;
+        reject 'the Keeper refuses a login without the project' ;;
+    claim:attempts\?*) reject 'the history of one project only' ;;
 esac
 case "$verb" in
     ready\?*) /bin/cat "$HOME/ready.json" ;;
@@ -158,7 +156,6 @@ case "$verb" in
             else printf '{"limits":{},"items":{}}'; fi
         else
             printf '%s\n' "$data" >> "$HOME/backoff-writes"
-            reject() { printf '%s: %s\n' "$1" "$data" >> "$HOME/unexpected"; exit 1; }
             attempt=${data#*'"attempt":"'}
             [ "$attempt" != "$data" ] || reject 'no attempt'
             attempt=${attempt%%'"'*}
