@@ -190,7 +190,7 @@ fn drive_with_verifier(
     mut pace: Option<(&Path, &mut Pace)>,
     verify_full: impl Fn(&Path, &str, i64) -> Result<(), String>,
 ) -> Result<Value, String> {
-    super::train::require_open_main(&main.state).map_err(str::to_owned)?;
+    super::train::require_main_to_build(&main.state)?;
     let fetched = git::out(repo, &["rev-parse", "--verify", super::chain::MAIN_REF])?;
     cli::require_base_is_tip(&main.tip, &fetched)?;
     let mut ready = BTreeMap::new();
