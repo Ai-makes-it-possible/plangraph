@@ -48,7 +48,8 @@
           "type": "object",
           "propertyNames": { "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$" },
           "additionalProperties": { "$ref": "#/$defs/repoEntry" }
-        }
+        },
+        "serves": { "$ref": "#/$defs/serves" }
       },
       "if": {
         "required": ["class"],
@@ -68,6 +69,16 @@
       } }
     },
     "role": { "enum": ["implement", "review", "research", "orchestrate", "session"] },
+    "serves": {
+      "type": "object",
+      "description": "The legs the host is meant to serve. pg-spawnd ready lists any other harness, and an unserved gateway, as not_used. Absent: every harness and the gateway are required.",
+      "additionalProperties": false,
+      "required": ["harnesses", "gateway"],
+      "properties": {
+        "harnesses": { "type": "array", "items": { "enum": ["claude", "codex", "agy", "opencode"] } },
+        "gateway": { "type": "boolean", "description": "The host serves legs that go through the gateway." }
+      }
+    },
     "caps": {
       "type": "object",
       "additionalProperties": false,

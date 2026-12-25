@@ -493,7 +493,6 @@
   "rust/pg-telemetry/src/main.rs",
   "rust/pg-telemetry/src/tests.rs",
   "rust/pg-telemetry/tests/cli.rs",
-  "rust/pg-telemetry/tests/postgres.rs",
   "rust/pg-train-model/tests/dynamics_support/mod.rs",
   "rust/pg-train-model/tests/model.rs",
   "rust/pg-train-model/tests/support/protected_go.rs",

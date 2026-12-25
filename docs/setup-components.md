@@ -17,6 +17,11 @@ Before registering the host, use `plangraph setup apply --component bootstrap-fi
 to install the default files. The same selector works with `setup check`.
 The explicit tool and CI installers can still be selected by name.
 
+`opencode-path` needs no registry. On Linux it names `~/.opencode/bin/opencode`
+to the spawner in `plangraph.env` where the daemon's PATH holds no `opencode`
+([readiness](../deploy/systemd/README.md)). `setup check`, `setup apply` and host
+sync include it; it prints no row where there is nothing to name.
+
 | Component | Applies to | Check and apply |
 | --- | --- | --- |
 | `linux-packages` | Registered Linux hosts, including Linux under WSL | Checks the installed package state and the required executables on `PATH`. Apply requests the missing packages in one bounded, noninteractive apt transaction with the caller's privileges and checks the result. A busy package manager or failed transaction is retryable. |
