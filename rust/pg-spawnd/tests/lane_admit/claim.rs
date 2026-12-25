@@ -21,6 +21,7 @@ fn supervise(claim_reply: &str, stopped_in: Option<&str>) -> (Value, Vec<String>
         "curl",
         r#"#!/bin/sh
         test -n "$FIXTURE_CALLS" || exit 0
+        cat >/dev/null
         printf '%s\n' "$*" >> "$FIXTURE_CALLS"
         for last do :; done
         case "$last" in
