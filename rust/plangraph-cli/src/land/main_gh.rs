@@ -387,7 +387,7 @@ pub fn run(home: &Path, args: &[String]) -> i32 {
     println!("{}", serde_json::to_string(&answer).unwrap_or_default());
     if admit_flag {
         if let Err(word) = admit(&answer.state, exception.as_deref()) {
-            eprintln!("{word}");
+            eprintln!("{}", super::train::admit_refusal(&answer.state, word));
             return 3;
         }
         return 0;
