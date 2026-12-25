@@ -86,11 +86,11 @@ requires it whenever it is selected.
 
 `plangraph ci ui-check` checks the committed HEAD of a checkout. npm and the code
 of its packages run only in the bubblewrap jail of the live page's build: the
-network is there for `npm ci` and the Chromium download alone. A host where no
-jail starts fails the check with the reason. `install`, `browser` and `test` run
-one step each and need `PLANGRAPH_UI_WORK`; `test --shard I/N` runs one slice of
-the browser tests, the first slice also everything before them. The browser lies
-in `PLANGRAPH_UI_BROWSERS`, else `~/.cache/plangraph/ui-browsers`; Playwright
+network is there for `npm ci` and the Chromium download alone. A host where no jail starts fails the check with the reason.
+CI uses one eight-minute apt step for bubblewrap and protobuf, with 60-second updates and 120-second installs against Ubuntu sources.
+The step skips installed prerequisites and gives dpkg a bounded repair before retrying, with three attempts at most. Archive jobs install bubblewrap only on hosted runners.
+`install`, `browser` and `test` run one step each and need `PLANGRAPH_UI_WORK`. `test --shard I/N` runs one slice of the browser tests, with the preceding checks in the first slice.
+The browser lies in `PLANGRAPH_UI_BROWSERS`, else `~/.cache/plangraph/ui-browsers`. Playwright
 removes other builds there, so give it a folder of its own.
 
 The unit and browser test commands each write a report to a new folder. A test
@@ -784,8 +784,8 @@ and the corresponding allowances reduced. The PostgreSQL keeper collection
 hook may name individual tests with reasons. The policy refuses new hooks that
 read test source to decide whether to skip an entire file.
 
-The Rust workflow rules exercise the setup action's pin extraction with
-alternate checkout pins and examine shell commands passed to bounded-step.
+The Rust workflow rules exercise setup pin extraction with alternate checkout pins and examine shell commands passed to bounded-step.
+They also check host apt calls for a deadline and a three-attempt retry loop.
 
 ### Pytest collection policy
 
