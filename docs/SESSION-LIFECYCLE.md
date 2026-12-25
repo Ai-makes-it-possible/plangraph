@@ -180,6 +180,9 @@ The pass does not recycle or respawn sessions, check stalled flows or writers or
 messages. The scheduled unit in `deploy/ctx-watchdog` still calls the earlier script, which
 does these; its owner decides when to switch it.
 
+The pass finds the transcript of a session with `context_usage::newest_transcript`
+(`docs/rust-hooks.md`), which the agent inventory uses for its sign of life too.
+
 ## Messages the successor must see
 
 `plangraph resume-digest --role <role>` ends with `== Carried messages`: what other sessions sent to

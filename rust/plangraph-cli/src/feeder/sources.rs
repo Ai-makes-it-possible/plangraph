@@ -31,6 +31,14 @@ pub(super) fn registry_policy(home: &Path, p: &mut Policy) -> Result<Option<Stri
         .map(str::to_owned))
 }
 
+/// The computer names the feeder takes for one: those of the policy and of the registry. A
+/// file that cannot be read adds none.
+pub(crate) fn names_policy(policy: &Path, home: &Path) -> Policy {
+    let mut names = super::runtime::load_policy(policy).unwrap_or_default();
+    let _ = registry_policy(home, &mut names);
+    names
+}
+
 /// Explicit registry roles exclude a host before any Keeper or capacity reads.
 pub(super) fn non_writer_host(home: &Path, name: &str, policy: &Policy) -> Result<bool, String> {
     let path = home.join(".config/plangraph/hosts.json");

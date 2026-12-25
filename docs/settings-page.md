@@ -1,0 +1,81 @@
+# The page Settings
+
+The page `#/settings` shows which settings are in force. Its heading is available while
+the data loads or when `settings.json` is unavailable. The page changes nothing.
+
+## settings.json
+
+Each publication writes `settings.json` beside the page. By hand:
+
+```
+plangraph settings-export --tree DIR --out FILE [--agents FILE]
+```
+
+`DIR` is a checkout, `FILE` the document; `--agents` takes the output of `pg-spawnd agents-view --publish`.
+
+## Private words
+
+Every text of the document passes the mask of `agents.json`: the computer's private word list
+(`PLANGRAPH_SCRUB_WORDS`, else `scrub-words.txt` in the plangraph configuration folder) and the secret
+redactor. When the list is unreadable, the publisher removes `settings.json` from every release
+that still holds one. The data collection step also reports why it left the file out. The publisher checks before
+publication and again if it fails, so a word list lost during a failed render also triggers
+withdrawal. The removal touches only real release folders and follows no link. An empty list is a list.
+
+A project or computer name is masked before it is put into a name or an id, so an anchored word finds it, and
+each name of a list is masked by itself. A computer name that is a host address is shown as `hidden`.
+
+## The list
+
+`configuration/settings-page.toml` names each source file and each key once: the words, the subject and,
+where a running service reports the value, where to read it. A tree without the list publishes no settings.
+A key that the list does not name is shown as hidden. Tests check the keys of listed repository
+files, the host registry and work-mode examples, and a specimen serialized from the feeder's live
+setting type. The typed specimen must name every field, so adding one requires updating that specimen
+and checking its entry in the list. Keys that occur only in an installed file enter this check when
+an example or specimen includes them. The agent list is covered by its publication tests, which
+exercise the rows derived from it. A file is always read whole, and a part the page leaves out is a
+`not_a_setting` entry with its reason. Tests also require a source or an exclusion with a reason for every file under
+`configuration/`, `deploy/` and `catalog/` that is not code, a document or a unit, and the site file's example.
+
+A computer's own file is read where its service reads it: below `XDG_CONFIG_HOME` for a source with
+`xdg = true`, from the variable of `named_by` where that is set, else from the home.
+
+The host profile is read as admission reads it: `configuration/hosts/<this computer>.toml` in the checkout
+that the registry's `self` names, else in the published tree.
+
+## In force
+
+A running value comes only from a report of a running service:
+
+| Report | Settings |
+| --- | --- |
+| the feeder's newest tick with `limits`, from its event log or the shadow record of the scheduled dry tick, no older than `feeder_stale_seconds` | writer limits, start gates, the computer's feeder setting |
+| the published agent list | writer places per computer, models writing and reviewing now |
+| `systemctl --user show` | timer spans and service time limits |
+| the publisher's environment | the publication's own settings |
+
+Place counts are dated by the computer's last answer (`last_contact_at`) and hold for
+`agents_stale_seconds`, whatever the age of its agent rows. The page Telemetry takes its agent samples
+as out of date after the same age. A model row names beside its models what the
+list cannot tell of them: agents without a role or a model, and a source that could not be read. It says
+`none at work` only without such a gap. An agent not known to be running or a failed process
+scan is a gap. Disk measurements are separate. A source that gives nothing now (no published agent list, a file
+that cannot be read) keeps its earlier rows as `unknown`. The installed host registry lists the
+public repositories eligible for placement.
+
+Without a reported value the row says `unknown` with the reason and the time of the service's last answer.
+An explicit null in a feeder report means `not set`, for example when the token budget is unset. The feeder of
+one computer reports only on that computer. Computer names are compared as the feeder compares them, former names
+and aliases included. A live setting reads `true, dry run` when the tick ran dry, with what held it, and is
+then not in force. `in_force` holds for the computer in `seen_on`, which the page
+names: the one whose tick or place count it is, and for systemd and the publisher's environment the one the
+document is made on. Another computer's timers are not read. A value is `hidden` when the list says so or when it looks like
+a secret, a path or a host address.
+
+The file for project-limited readers (`PLANGRAPH_WEB_READERS`) shows `set` or `not set` for
+the file setting and for the publisher's environment. The page compares those two states.
+The reader login table in `owner-web.toml` is private. The sign-out address is hidden.
+
+Telemetry reads its source configuration from the collector's `throughput.env` and
+reports source availability on its charts.

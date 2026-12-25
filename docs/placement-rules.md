@@ -48,6 +48,7 @@ launch transports ([candidate projection](routing.md#rust-candidate-projection))
 
 The host's `writer_places` value in `configuration/hosts/<host>.toml` overrides
 the hardware default. Set it to zero to disable native writer admission.
+[Settings](settings-page.md) reads the profile through the same `worker-core::hosts::trusted_checkout`.
 Existing profiles can spell it `max_writers`. When both keys are present,
 `writer_places` takes precedence. A registry entry can set `writer_places` where the profile leaves the limit
 unset. Admission applies this rule in `overflow.py`; `agents-view` applies its Rust twin (`native-writer-policy places`).

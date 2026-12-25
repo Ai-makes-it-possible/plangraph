@@ -301,7 +301,9 @@ Assistant records marked `isSidechain: true` are skipped. Install the matching
 `pg-spawnd` build with the updated hook. A missing reader, timeout or malformed
 reply leaves usage unknown. Strict hook mode still applies to the other checks.
 The [context watchdog pass](SESSION-LIFECYCLE.md#context-watchdog-pass) takes the same
-reading with the same code, inside `pg-spawnd`.
+reading with the same code, inside `pg-spawnd`. The same module finds the transcript of a
+session (`newest_transcript`): the newest file named after the session in any project folder, since
+a worktree switch moves it. The watchdog pass and the agent inventory both use it.
 The context-guard fixtures use nextest's runtime daemon path when run from an archive.
 
 The hook test suite publishes fake executables, the fixture `commit-msg` binary

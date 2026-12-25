@@ -87,6 +87,7 @@ export interface HostSample {
 
 export interface PlanFile {
   generated: string | null
+  keeperReadAt: string | null
   headSeq: number | null
   items: Item[]
   /** Entries of `items` that could not be read. */
@@ -246,6 +247,7 @@ export function readPlan(value: unknown): PlanFile {
   return {
     fleetUnread: hosts !== undefined && !Array.isArray(hosts),
     generated: str(file.generated),
+    keeperReadAt: str(file.keeper_read_at),
     headSeq: num(file.head_seq),
     items,
     unreadable: entries.length - read.length,

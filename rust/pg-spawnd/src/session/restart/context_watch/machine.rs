@@ -98,22 +98,7 @@ struct Observed<'a> {
 impl Observed<'_> {
     /// The newest transcript of a session: a worktree switch moves it between project folders.
     fn transcript(&self, session_id: &str) -> Option<(SystemTime, PathBuf)> {
-        if session_id.is_empty()
-            || !session_id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-        {
-            return None;
-        }
-        fs::read_dir(self.machine.config.join("projects"))
-            .ok()?
-            .flatten()
-            .filter_map(|project| {
-                let path = project.path().join(format!("{session_id}.jsonl"));
-                let info = fs::symlink_metadata(&path).ok().filter(|m| m.is_file())?;
-                Some((info.modified().ok()?, path))
-            })
-            .max()
+        crate::context_usage::newest_transcript(&self.machine.config, session_id)
     }
 }
 

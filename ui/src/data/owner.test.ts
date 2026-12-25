@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
 import { describe, expect, test } from "vitest"
-import { digest, loadOwnerState, merge, noteAnswer, noteOrder, readState, saveAnswer, saveLater, saveMore, saveOrder, undoOrder, type OwnerState } from "./owner"
+import { digest, loadHistory, loadOwnerState, merge, noteAnswer, noteOrder, readState, saveAnswer, saveLater, saveMore, saveOrder, undoOrder, type OwnerState } from "./owner"
 import { shownParts } from "./plan"
 
 const wire = {
@@ -29,6 +29,17 @@ function service(...replies: (Response | "lost")[]) {
 }
 
 describe("reading the state", () => {
+  test("the first read probes the login header and the owner can answer without it", async () => {
+    const seen: (string | null)[] = []
+    const get = async (_url: string, init?: RequestInit) => {
+      seen.push(new Headers(init?.headers).get("Plangraph-Login"))
+      return json({ ...wire, login_header: false })
+    }
+    const result = await loadOwnerState(get)
+    expect(seen).toEqual(["probe"])
+    expect(result).toMatchObject({ ok: true, data: { loginHeader: false, canWrite: true } })
+  })
+
   test("the fields of the spec", async () => {
     const { sent, get } = service(json(wire))
     const result = await loadOwnerState(get)
@@ -37,6 +48,7 @@ describe("reading the state", () => {
       ok: true,
       data: {
         canWrite: true,
+        loginHeader: false,
         login: "alex",
         canUndo: true,
         order: { order: ["beta", "alpha"], login: "alex", at: "2030-01-02T09:00:00Z", seq: 5 },
@@ -106,6 +118,14 @@ describe("the replies of the service", () => {
   const request = { request_id: "r", order: ["demo"], replaces: 0 }
   const outcome = async (name: string) => saveOrder(request, { get: service(json(table[name]!.body, table[name]!.status)).get, pauseMs: 0 })
 
+  test("history distinguishes a refused login from a temporarily failed or missing route", async () => {
+    const read = (status: number) => loadHistory(service(json({}, status)).get)
+    expect(await read(401)).toBe("refused")
+    expect(await read(403)).toBe("refused")
+    expect(await read(404)).toBeNull()
+    expect(await read(504)).toBe("unread")
+  })
+
   test("each is read as what it says", async () => {
     const states = ["state_empty", "state_guest", "state_saved", "state_unreadable"]
     const kinds: Record<string, string> = {
@@ -120,6 +140,7 @@ describe("the replies of the service", () => {
       changed: "changed",
       bad_request: "refused",
       not_allowed: "refused",
+      profile_not_ready: "refused",
       refused_item: "refused",
       nothing_to_undo: "refused",
       keeper_refused: "refused",
