@@ -21,18 +21,18 @@ pub(crate) fn publish(state: &Path, env: &Env, files: &mut BTreeMap<String, Vec<
     let agents = decode("agents.json");
     let sources::Projects {
         readings,
-        visible,
+        inventory_readable,
         mut unread,
     } = sources::read(env, plan.as_ref(), groups.as_ref(), agents.as_ref(), now);
-    let mut alarms = match record(state, now, &readings) {
-        Ok(alarms) => alarms,
-        Err(_) => {
+    // Only a readable plan and group list can show that a project has left the page.
+    let alarms = if inventory_readable {
+        record(state, now, &readings).unwrap_or_else(|_| {
             unread.insert("project standstill record".into());
             Vec::new()
-        }
+        })
+    } else {
+        Vec::new()
     };
-    // Only projects already exposed by this release can appear on its page.
-    alarms.retain(|alarm| visible.contains(&alarm.project));
     if let Some(index) = files.get_mut("index.html") {
         if let Some(revised) = embed(index, &alarms, unread.iter().map(String::as_str)) {
             *index = revised;

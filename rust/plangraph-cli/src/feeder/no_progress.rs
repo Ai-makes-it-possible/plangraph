@@ -1,7 +1,7 @@
 //! No-progress findings for failed ticks and sustained project standstills.
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::{fs, io, path::Path};
 
 const STANDSTILL_SECONDS: i64 = 3600;
@@ -66,8 +66,14 @@ struct Watch {
 pub(crate) struct State(BTreeMap<String, Watch>);
 
 impl State {
-    /// Advance only projects read on this pass. A source gap cannot mint a finding.
+    /// Discard absent projects and advance watches in a complete project inventory.
     pub(crate) fn observe(&mut self, now: i64, readings: &[Reading]) -> Vec<Alarm> {
+        let projects: BTreeSet<_> = readings
+            .iter()
+            .map(|reading| reading.project.as_str())
+            .collect();
+        self.0
+            .retain(|project, _| projects.contains(project.as_str()));
         for reading in readings {
             if reading.paused || reading.ready == Some(false) || reading.writer {
                 self.0.remove(&reading.project);
@@ -114,7 +120,7 @@ impl State {
     }
 }
 
-/// Atomically update the finding history on the same publication host.
+/// Atomically update the finding history from a readable project inventory.
 pub(crate) fn record(path: &Path, now: i64, readings: &[Reading]) -> io::Result<Vec<Alarm>> {
     let _lock = crate::atomic::try_lock(path)?;
     crate::atomic::regular(path)?;

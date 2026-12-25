@@ -85,4 +85,8 @@ fn shipped_model_does_not_start_at_the_ceiling() {
         })
     );
     assert!(row["would_start"].is_null(), "{row}");
+    assert_eq!(
+        recorded(&live, &row).writer_selection,
+        row["writer_selection"]
+    );
 }

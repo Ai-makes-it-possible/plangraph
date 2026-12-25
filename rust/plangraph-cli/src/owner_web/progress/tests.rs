@@ -33,3 +33,35 @@ fn now_shows_one_project_alarm_until_progress() {
     let alarms = record(&path, 3701, &[sample]).unwrap();
     assert!(embed(shell, &alarms, std::iter::empty()).is_none());
 }
+
+/// An unread inventory preserves watch history. An explicitly hidden project ends its watch.
+#[test]
+fn now_distinguishes_hidden_projects_from_an_unread_inventory() {
+    use serde_json::json;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("findings.json");
+    let now = chrono::Utc::now();
+    let sample = Reading {
+        project: "sample-project".into(),
+        paused: false,
+        ready: Some(true),
+        writer: false,
+        last_commit: None,
+        last_close: None,
+        cause: Cause::NoSession,
+    };
+    record(&path, now.timestamp() - 3600, &[sample]).unwrap();
+    let saved = std::fs::read(&path).unwrap();
+    let plan = json!({"generated":now.to_rfc3339(),"items":[{"project":"sample-project"}]});
+    let mut files = BTreeMap::from([("plan.json".into(), serde_json::to_vec(&plan).unwrap())]);
+    let env = Env::new();
+    publish(&path, &env, &mut files);
+    assert_eq!(std::fs::read(&path).unwrap(), saved);
+
+    let groups = json!({"schema":1,"projects":[{"project":"sample-project","hidden":true}]});
+    files.insert("groups.json".into(), serde_json::to_vec(&groups).unwrap());
+    publish(&path, &env, &mut files);
+    let state: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(state, json!({}));
+}

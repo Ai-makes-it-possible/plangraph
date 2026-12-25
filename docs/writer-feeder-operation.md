@@ -12,14 +12,13 @@ names:
 | `dell` | `dell-build` |
 | `workstation`, `ws` | `ws-build` |
 
-A name the host registry knows, as an id or an alias, in full or by its first DNS
-label, is that registry entry, whatever the table says. Only a name the registry
-does not know is read by the table. A former name, also as the first DNS label of
-a longer one, is read as the table's target. If that target is a registry alias,
-the alias resolves to its registered id, so
-the decision, the placement candidates and the shadow record carry the id when a
-computer still calls itself by the former name. A name in neither list stays
-itself and refuses as `unknown_host:<name>` unless the policy lists it.
+The host registry resolves full names and first DNS labels to their registered ids.
+An id that is itself a former name maps to the present name unless the registry
+assigns that present name to another computer. A name the registry does not
+recognize is looked up in the table by its first DNS label. If the table's target
+is a registry alias, it resolves to the registered id. Decisions, placement
+candidates and shadow records use the resolved id. An unrecognized name with
+no table entry refuses as `unknown_host:<name>` unless the policy lists it.
 
 A policy file may still key `[max_writers]` by former or long names. The entry
 under exactly the name the computer came in with counts, then the entry under its
@@ -32,8 +31,9 @@ candidates of a journalled placement, the idle places the oversight cursor holds
 and the feeder's notice streaks, so a span or a streak goes on across the change
 of name. The fold joins ranges in start order so that a range can bridge a gap
 between two other aliases before the latest continuous span is chosen. The
-oversight checks `feeder.stuck`, `feeder.shadow` and `feeder.notice`
-read old records the same way. The writer balance first takes the newest
+oversight checks use the mapped ids for idle places in `feeder.error`,
+shadow comparisons in `feeder.shadow` and notice streaks in `feeder.notice`.
+The writer balance first takes the newest
 readiness record of each computer, under whichever name, and then judges whether
 that record is ready.
 
@@ -124,7 +124,7 @@ admission refusal if it cannot run the CLI or verify that exception. See [writer
 
 ## Writer model and effort
 
-The feeder uses the `native-codex` leg and takes its model from the current
+The feeder's native writer uses the `native-codex` leg and takes its model from the current
 Codex subscription entry in `catalog/ai-registry.json`. Cards carry `model` and
 `effort` with `effort_decision` set to D-7758. Clear work requests medium effort.
 A high review tier, open specification points or open card approvals requests
@@ -132,16 +132,16 @@ high effort. A batch uses high effort if any member does. The existing hold for
 high-tier specifications with unresolved points still applies.
 
 Use `{{writer_trailer}}` in custom feeder house rules for the Writer trailer
-matching the card: the native card's exact model and effort, or the routed leg's
-own trailer. A routed writer's card names the routed model and carries no native
-model, effort or trailer. Dry plans and live launches share the same card builder.
-At or below the configured remaining-quota floor the decision names
-`provider_quota` and no writer starts.
+matching the card. Native briefs use the card's model and effort. Routed briefs
+use the selected leg's trailer, and routed cards carry its model and any effort
+specified by the leg. Dry plans and live launches share the same card builder.
+The feeder skips a model at or below its remaining-quota floor and checks the
+next one in policy order. If no model qualifies, the decision reports `provider_quota`.
 
 ## Batch brief rendering
 
 Versioned batch briefs render the item specs before the Run values block. The
-block has a 150-word limit, including the trailers and gate paths. Admission
+block has a 150-word limit that excludes `Plan-Item` trailers and `GATE_PATHS`. Admission
 identifies the item key when its text contains a Keeper truncation marker or a
 Markdown heading without content. Code examples can quote the marker and heading
 syntax.

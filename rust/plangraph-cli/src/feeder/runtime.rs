@@ -186,7 +186,7 @@ fn decide(
                     writer_order::headroom(accounts.values())
                 }
             },
-            |family| (o.writer_route)(env, &o.repo, &candidate, family),
+            |family| (o.writer_route)(env, &o.repo, &candidate, policy.estimate_tokens, family),
         );
         if selected.writer.is_some() {
             reasons.retain(|reason| reason != "provider_quota");

@@ -163,11 +163,12 @@ steps and live checks are in `deploy/keeper-proxy/README.md`.
 Now shows one no-progress finding per project after 60 minutes with ready
 work and no writer session, commit or closed item. Further observations update
 the same finding. A commit, a writer or a closed item ends it. A project
-paused in `groups.json` has no finding and accrues no idle time while paused.
+paused in `groups.json`, hidden, or removed from the plan starts a new idle
+period when it returns with ready work.
 
 The Rust publisher checks Keeper ready items and closure times against
-`plan.json`, the published writer inventory in `agents.json`, and the
-local Git refs of the project's checkout in the host registry. It uses the
+`plan.json`, the projected writer flag in `agents.json`, and the local Git
+refs of the project's checkout in the host registry. It uses the
 existing `PG_TOKEN_FILE` read login and `PLANGRAPH_WEB_GROUPS` setting.
 The Git read does not fetch. Projects whose checkout is unavailable are marked
 unread. Source names appear directly on Now when their data cannot be read.

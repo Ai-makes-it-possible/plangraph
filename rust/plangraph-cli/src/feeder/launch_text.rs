@@ -172,7 +172,7 @@ fn batch_brief(items: &[Task], rules: &str, status: &str, trailer: &str, family:
     if items.len() == 1 {
         return format!(
             "{}\nLane branch: lane/{} - the native worker pushes your accepted head there; commit on the run worktree's detached HEAD and push nothing yourself.\n",
-            brief(&items[0], &rules).trim_end(),
+            brief(&items[0], rules).trim_end(),
             run_name(&items[0].key)
         );
     }
@@ -181,7 +181,7 @@ fn batch_brief(items: &[Task], rules: &str, status: &str, trailer: &str, family:
         .map(|t| {
             let title = t.title.lines().next().unwrap_or("").trim();
             json!({"key":t.key, "title":if title.is_empty() { &t.key } else { title },
-                "brief":brief(t, &rules)})
+                "brief":brief(t, rules)})
         })
         .collect();
     let mut trailers: Vec<String> = items

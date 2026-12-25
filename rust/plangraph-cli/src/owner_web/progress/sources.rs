@@ -19,7 +19,7 @@ const MAX_AGE: i64 = 600;
 #[derive(Default)]
 pub(super) struct Projects {
     pub readings: Vec<Reading>,
-    pub visible: BTreeSet<String>,
+    pub inventory_readable: bool,
     pub unread: BTreeSet<String>,
 }
 
@@ -53,6 +53,9 @@ pub(super) fn read(
                 .max_by_key(|row| row.at)
         });
     let quota = shadow.as_ref().and_then(|row| {
+        if row.writer_selection["chosen_model"].is_string() {
+            return Some(false);
+        }
         let skips = row.writer_selection["skipped"].as_array()?;
         if skips
             .iter()
@@ -60,11 +63,7 @@ pub(super) fn read(
         {
             return None;
         }
-        Some(
-            !skips.is_empty()
-                && row.writer_selection["chosen_model"].is_null()
-                && skips.iter().all(|entry| entry["reason"] == "ceiling"),
-        )
+        Some(!skips.is_empty() && skips.iter().all(|entry| entry["reason"] == "ceiling"))
     });
     let end = Instant::now() + Duration::from_secs(6);
     sample(
@@ -124,9 +123,7 @@ fn sample(
             .insert("Owner project pauses (groups.json)".into());
         return result;
     };
-    result
-        .visible
-        .extend(projects.keys().map(|name| (*name).to_owned()));
+    result.inventory_readable = true;
     let ready_items = ready
         .and_then(|ready| ready["items"].as_array())
         .filter(|items| items.iter().all(|row| row["project"].is_string()));
@@ -137,10 +134,10 @@ fn sample(
         .filter(|agents| fresh(&agents["generated_at"], now))
         .and_then(|agents| agents["hosts"].as_array())
         .filter(|hosts| !hosts.is_empty());
+    let host_fresh = |host: &Value| host["readable"] == true && fresh(&host["collected_at"], now);
     let runs_readable = fleet.is_some_and(|hosts| {
         hosts.iter().all(|host| {
-            host["readable"] == true
-                && fresh(&host["collected_at"], now)
+            host_fresh(host)
                 && host["agents"].is_array()
                 && host["failed_sources"].as_array().is_none_or(Vec::is_empty)
         })
@@ -170,21 +167,15 @@ fn sample(
     let writers = fleet
         .into_iter()
         .flatten()
+        .filter(|host| host_fresh(host))
         .flat_map(|host| host["agents"].as_array().into_iter().flatten())
         .filter(|run| {
-            matches!(run["role"].as_str(), Some("implement" | "writer"))
+            run["writer"] == true
                 && !run["state"]
                     .as_str()
                     .is_some_and(pg_worker_core::run::record::releases_ownership)
         })
-        .map(|run| {
-            run["project"].as_str().or_else(|| {
-                run["item"]
-                    .as_str()?
-                    .split_once(':')
-                    .map(|(project, _)| project)
-            })
-        })
+        .map(writer_project)
         .collect::<BTreeSet<_>>();
     if writers.contains(&None) {
         result.unread.insert("Project of an active writer".into());
@@ -283,6 +274,21 @@ fn sample(
         result.readings.push(row);
     }
     result
+}
+
+/// A missing or scrubbed project leaves the active writer's scope unknown.
+fn writer_project(run: &Value) -> Option<&str> {
+    run["project"]
+        .as_str()
+        .or_else(|| {
+            run["item"]
+                .as_str()?
+                .split_once(':')
+                .map(|(project, _)| project)
+        })
+        .filter(|project| {
+            !project.is_empty() && !project.to_ascii_lowercase().contains("[redacted]")
+        })
 }
 
 /// Parse a source's UTC observation time.

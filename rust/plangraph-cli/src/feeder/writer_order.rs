@@ -17,7 +17,7 @@ pub struct WriterBudget {
 pub(super) fn native_model() -> &'static str {
     super::launch_text::writer_model()
 }
-pub(super) type Route = fn(&Env, &Path, &[Task], Option<&str>) -> Option<Value>;
+pub(super) type Route = fn(&Env, &Path, &[Task], u64, Option<&str>) -> Option<Value>;
 
 /// The identity used by the card, the brief and the event of one decision.
 #[derive(Debug)]
@@ -169,12 +169,19 @@ pub(super) fn select(
     selection
 }
 
-/// Preview the same local route the spawner uses, including its live family fence.
-pub(super) fn route(env: &Env, repo: &Path, batch: &[Task], family: Option<&str>) -> Option<Value> {
+/// Preview the local spawner route using the launch's policy estimate and family fence.
+pub(super) fn route(
+    env: &Env,
+    repo: &Path,
+    batch: &[Task],
+    estimate_tokens: u64,
+    family: Option<&str>,
+) -> Option<Value> {
     let mut command = adapters::python(env, repo);
     let card = json!({
         "repo":repo,
         "item_key": batch[0].key,
+        "estimate_tokens":estimate_tokens,
         "files": batch.iter().flat_map(|item| &item.files).collect::<Vec<_>>(),
         "repository_review_required":true,
     });

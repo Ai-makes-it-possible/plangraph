@@ -164,7 +164,7 @@ fn epoch(stamp: &Value) -> Option<f64> {
         })
     })
 }
-/// `now` marks a source record, whose aliases are resolved; `None` re-projects a row.
+/// Resolve aliases and writer identity for a source record. A re-projection keeps the flag.
 pub(super) fn project(
     source: &Value,
     host: &str,
@@ -189,6 +189,13 @@ pub(super) fn project(
     row["runtime"] = json!(runtime.or_else(|| source["runtime"]
         .as_str()
         .filter(|s| listed(&schema, "runtimes", s))));
+    row["writer"] = json!(if now.is_some() {
+        source["role"]
+            .as_str()
+            .map(|role| matches!(role, "implement" | "writer" | "fix"))
+    } else {
+        source["writer"].as_bool()
+    });
     if let Some(now) = now {
         let first = |keys: &[&str]| {
             keys.iter()

@@ -40,6 +40,26 @@ fn project_standstill_never_alarms_for_paused_projects() {
     assert!(state.observe(3800, &[sample]).is_empty());
 }
 
+/// A project absent from an authoritative inventory starts a new idle span on return.
+#[test]
+fn project_standstill_restarts_when_a_project_returns() {
+    let mut state = State::default();
+    let sample = ready("sample-project");
+    let other = ready("other-project");
+    let both = [sample, other.clone()];
+    assert!(state.observe(100, &both).is_empty());
+    assert_eq!(state.observe(3700, &both).len(), 2);
+    let remaining = state.observe(3800, &[other]);
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].project, "other-project");
+    assert_eq!(state.observe(3900, &both), remaining);
+    assert_eq!(state.observe(7499, &both), remaining);
+    let alarms = state.observe(7500, &both);
+    assert_eq!(alarms.len(), 2);
+    assert_eq!(alarms[1].project, "sample-project");
+    assert_eq!(alarms[1].since, 3900);
+}
+
 /// Any one of the three progress signals closes the alarm on the very next read.
 #[test]
 fn project_standstill_ends_on_commit_writer_or_closed_item() {

@@ -25,7 +25,7 @@ remaining_floor_percent = 5.0
 /// Install independent writer and review routes for three fixture models.
 fn fleet(policy: &str) -> Live {
     let mut live = Live::new("fixture-worker", policy);
-    live.options.writer_route = |env, _, _, excluded| {
+    live.options.writer_route = |env, _, _, _, excluded| {
         let legs = match excluded {
             None => json!([
                 {"model":"fixture-third","id":"third-leg","family":"third-family","harness":"fixture"},
@@ -39,6 +39,155 @@ fn fleet(policy: &str) -> Live {
         Some(json!({"legs":legs}))
     };
     live
+}
+
+/// Exercise both route previews through the checkout's spawner with a policy-sized card.
+#[test]
+fn writer_order_routes_policy_estimate_through_the_spawner() {
+    use pg_worker_core::executable_test_support::write_script;
+
+    let policy = format!("estimate_tokens = 123457\n{POLICY}")
+        .replace("fixture-second", "opencode-go/deepseek-v4.1-flash");
+    let mut live = Live::new("fixture-worker", &policy);
+    let root = live.dir.path();
+    let bin = root.join("bin");
+    for harness in ["codex", "opencode"] {
+        write_script(&bin, harness, "#!/bin/sh\nexit 0\n");
+    }
+    let cards = root.join("route-cards.jsonl");
+    let errors = root.join("route-errors");
+    let capture = write_script(
+        &bin,
+        "capture-route",
+        r#"#!/bin/sh
+[ "$1:$2:$3:$4" = "-m:plangraph.spawner.cli:route:--card" ] || exit 1
+printf '%s\n' "$5" >> "$FIXTURE_ROUTE_CARDS"
+exec "$FIXTURE_PYTHON" "$@" 2> "$FIXTURE_ROUTE_ERRORS"
+"#,
+    );
+    let python = crate::test_python::command();
+    live.env.extend([
+        ("HOME".into(), root.display().to_string()),
+        (
+            "PLANGRAPH_SPAWN_STATE".into(),
+            root.join("spawn").display().to_string(),
+        ),
+        ("PLANGRAPH_OMNIROUTE_LEG_STATE".into(), "0".into()),
+        ("QUOTA_SNAPSHOT_DB".into(), String::new()),
+        (
+            "PYTHONPATH".into(),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../../src").into(),
+        ),
+        ("PLANGRAPH_PYTHON".into(), capture.display().to_string()),
+        (
+            "FIXTURE_PYTHON".into(),
+            python.get_program().to_str().unwrap().into(),
+        ),
+        ("FIXTURE_ROUTE_CARDS".into(), cards.display().to_string()),
+        ("FIXTURE_ROUTE_ERRORS".into(), errors.display().to_string()),
+    ]);
+    live.options.local_quota = |_, _| {
+        Ok(json!([
+            {"provider":"codex","window_key":"weekly","remaining_percentage":10,"created_at":TICK},
+            {"provider":"second-pool","window_key":"weekly","remaining_percentage":90,"created_at":TICK}
+        ]))
+    };
+    let row = live.decide();
+    assert_eq!(
+        row["decision"],
+        "would_spawn",
+        "{row}\n{}",
+        fs::read_to_string(errors).unwrap()
+    );
+    assert_eq!(
+        row["writer_selection"]["chosen_model"],
+        "opencode-go/deepseek-v4.1-flash"
+    );
+    let received: Vec<Value> = fs::read_to_string(cards)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(received.len(), 2);
+    let policy = runtime::load_policy(&live.options.policy).unwrap();
+    for card in received {
+        assert_eq!(card["estimate_tokens"], policy.estimate_tokens);
+    }
+}
+
+/// A launch submits the exact selected leg, disables fallthrough and asks for an isolated tree.
+#[test]
+fn writer_order_pins_the_leg_in_the_spawner_argv() {
+    struct Grant;
+
+    impl Transport for Grant {
+        /// Allow the fixture's reservation and subsequent dispatch.
+        fn call(&self, verb: &str, body: Option<Value>) -> Result<Value, String> {
+            assert_eq!(verb, "feeder_backoff?fmt=json");
+            match body.as_ref().and_then(|request| request["op"].as_str()) {
+                Some("reserve") => Ok(json!({"granted":true})),
+                Some("dispatch") => Ok(json!({"dispatch":true})),
+                other => panic!("unexpected Keeper operation {other:?}"),
+            }
+        }
+    }
+
+    let mut live = fleet(POLICY);
+    live.options.local_quota = |_, _| {
+        Ok(json!([
+            {"provider":"codex","window_key":"weekly","remaining_percentage":10,"created_at":TICK},
+            {"provider":"second-pool","window_key":"weekly","remaining_percentage":90,"created_at":TICK}
+        ]))
+    };
+    let row = live.decide();
+    let start = &row["would_start"][0];
+    let card = &start["card"];
+    let brief = start["brief"].as_str().unwrap();
+    let root = live.dir.path();
+    let argv = root.join("spawn-argv");
+    let spawner = pg_worker_core::executable_test_support::write_script(
+        &root.join("bin"),
+        "capture-spawn",
+        r#"#!/bin/sh
+[ "$1:$2:$3" = "-m:plangraph.spawner.cli:spawn" ] || exit 1
+printf '%s\n' "$@" > "$FIXTURE_SPAWN_ARGV"
+printf '{"status":"running","run_id":"fixture-routed"}'
+"#,
+    );
+    let mut env = live.env;
+    env.extend([
+        ("PLANGRAPH_PYTHON".into(), spawner.display().to_string()),
+        ("FIXTURE_SPAWN_ARGV".into(), argv.display().to_string()),
+    ]);
+    let mut adapter = Adapters {
+        keeper: Grant,
+        env: &env,
+        repo: root.into(),
+        state: root.into(),
+        host: "fixture-worker".into(),
+        gate: None,
+    };
+    let claims = BTreeMap::from([(card["item_key"].as_str().unwrap().into(), 7)]);
+    assert!(adapter.reserve(&claims).unwrap().is_empty());
+    let run = adapter.start(card, brief, &claims).unwrap();
+    assert_eq!(run["run_id"], "fixture-routed");
+    let argv = fs::read_to_string(argv).unwrap();
+    let args: Vec<_> = argv.lines().collect();
+    assert!(
+        args.windows(2).any(|args| args == ["--leg", "second-leg"]),
+        "{args:?}"
+    );
+    assert!(args.contains(&"--leg-only"), "{args:?}");
+    assert!(args.contains(&"--run-worktree"), "{args:?}");
+    assert!(
+        args.windows(2).any(|args| {
+            args == [
+                "--override-reason",
+                "feeder writer order selected this admitted leg",
+            ]
+        }),
+        "{args:?}"
+    );
 }
 
 /// The second writer takes over at equality and the first regains priority on a fresh reset.
@@ -193,7 +342,15 @@ fn writer_order_starts_the_selected_leg() {
                 writer_order::Quota::Fresh(90.0)
             }
         },
-        |family| (live.options.writer_route)(&live.env, &live.options.repo, &batch, family),
+        |family| {
+            (live.options.writer_route)(
+                &live.env,
+                &live.options.repo,
+                &batch,
+                policy.estimate_tokens,
+                family,
+            )
+        },
     );
     let facts = HostFacts {
         quota_remaining_percent: None,
