@@ -84,7 +84,7 @@ fn streaks(records: &[Value], now: f64) -> BTreeMap<&str, f64> {
 /// seat already, of no family that another seat or a covered writer has, and one of the smart
 /// alternates where the plan names them. A seat without such a leg is dropped, so that the
 /// dispatcher reports the missing family.
-fn reseat(plan: &mut Value, suppressed: &BTreeMap<String, f64>) {
+fn reseat(plan: &mut Value, suppressed: &BTreeMap<&str, f64>) {
     let out = |id: &Value| id.as_str().is_some_and(|id| suppressed.contains_key(id));
     let Some(mut seats) = plan["review_seats"].as_array().cloned() else {
         return;
