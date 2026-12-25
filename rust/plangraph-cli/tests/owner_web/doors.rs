@@ -179,9 +179,23 @@ fn service(dir: &std::path::Path, proxy_uid: u32) -> Child {
         .arg(&file)
         .env("HOME", dir)
         .env_remove("PLANGRAPH_ENV_FILE")
+        .env_remove("XDG_STATE_HOME")
         .stderr(Stdio::piped())
         .spawn()
         .unwrap()
+}
+
+#[test]
+fn a_service_with_no_pass_folder_named_delivers_from_the_one_below_its_state_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut child = service(dir.path(), 4_000_000);
+    let record = dir
+        .path()
+        .join(".local/state/plangraph/pass/owner-web.sent.json");
+    let made = wait_for(|| record.is_file());
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(made, "no delivery without pass_dir");
 }
 
 /// Wait until `done` holds, for at most half a minute.

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest"
-import { merge, readState, saveProfile, signOutAt } from "./owner"
+import { merge, readState, signOutAt } from "./owner"
+import { saveProfile } from "./send"
 
 const order = { order: ["demo"], login: null, at: null, seq: 0 }
 const state = (over: Record<string, unknown> = {}) => readState({ can_write: false, login: "guest", answers: {}, order, can_undo: false, ...over })

@@ -158,6 +158,7 @@ setting = [
   { key = "fleet_share.memory_high_mb", subject = "Places and limits", name = "Memory use above which the system slows the fleet, MiB", default = "no limit" },
   { key = "fleet_share.memory_max_mb", subject = "Places and limits", name = "Maximum memory the fleet may use, MiB", default = "no limit" },
   { key = "fleet_share.tasks_max", subject = "Places and limits", name = "Maximum number of fleet processes and threads", default = "no limit" },
+  { key = "fleet_share.allowed_cpus", subject = "Places and limits", name = "Processor cores the fleet may use", default = "no limit" },
 ]
 
 [[source]]
@@ -443,6 +444,8 @@ setting = [
   { key = "keeper_url", subject = "Who may write", name = "Address of the keeper", hidden = true },
   { key = "token_file", subject = "Who may write", name = "Token file of the write service", hidden = true },
   { key = "sign_out_url", subject = "Page", name = "Sign-out address for Change user", hidden = true },
+  { key = "pass_dir", subject = "Who may write", name = "Folder that tells sessions of a saved answer", hidden = true },
+  { key = "overseer_role", subject = "Who may write", name = "Role told of an answer no session takes", default = "overseer" },
   { key = "readers.**", not_a_setting = "reader logins and their project assignments are private" },
 ]
 

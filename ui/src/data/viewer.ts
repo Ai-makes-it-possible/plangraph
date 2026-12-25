@@ -4,7 +4,8 @@
  * any request: nothing that was held or is under way for it goes on.
  */
 import { list, str } from "./check"
-import { loadHistory, merge, saveAnswer, saveLater, saveMore, saveOrder, saveProfile, undoOrder, type AnswerRequest, type LaterRequest, type MoreRequest, type OrderRequest, type OwnerState, type ProfileRequest, type Sending, type UndoRequest } from "./owner"
+import { loadHistory, merge, type OwnerState } from "./owner"
+import { saveAnswer, saveLater, saveMore, saveOrder, saveProfile, undoOrder, type AnswerRequest, type LaterRequest, type MoreRequest, type OrderRequest, type ProfileRequest, type Sending, type UndoRequest } from "./send"
 
 export interface Viewer {
   /** Rises with each change. */

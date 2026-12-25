@@ -1,7 +1,8 @@
 /** The two ways out of a question that are no answer: later, or tell me more. Of a closed one only what is pending can be taken back. */
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
-import { digest, reminding, type LaterRequest, type MoreRequest } from "@/data/owner"
+import { reminding } from "@/data/owner"
+import { digest, type LaterRequest, type MoreRequest } from "@/data/send"
 import type { Answers } from "@/data/useAnswers"
 import type { Owner } from "@/data/useOwner"
 import { slotOf } from "@/data/viewer"
