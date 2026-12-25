@@ -30,7 +30,7 @@ const BETWEEN = /(\n\s*\n|(?<=[.!?])\s+(?=["'(]?[A-Z0-9]))/
 const SENTENCE = /^["'(]?[A-Z].*[.!?]["')]?$/
 
 /** A program with something after it, a PowerShell verb, or a word with an option. */
-export function isCommand(span: string) {
+function isCommand(span: string) {
   const [first = "", ...rest] = span.trim().split(/\s+/)
   if (!rest.length) return false
   return PROGRAMS.has(first) || /^[A-Z][a-z]+-[A-Z]\w+$/.test(first) || first.startsWith("./") || (/^[a-z][\w.-]*$/.test(first) && rest.some((word) => /^--?[a-z]/.test(word)))

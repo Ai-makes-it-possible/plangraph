@@ -157,8 +157,16 @@ pub(super) fn run(keeper: &SlowKeeper<'_>, args: &[String]) -> Result<Value, Str
             });
             let mut report = json!({"day": date, "slowest": slow, "summary": summary});
             if crate::deploy_manifest::report::is_deploy_repo(&args[0]) {
-                report["deploy_not_live"] =
-                    json!(crate::deploy_manifest::report::fleet_count(Some(&args[0])));
+                use crate::deploy_manifest::report::{fleet_debt, total};
+                let debt = fleet_debt(Some(&args[0]));
+                report["deploy_not_live"] = json!(debt.as_ref().and_then(total));
+                report["deploy_not_live_hosts"] = json!(debt.map(|hosts| hosts
+                    .into_iter()
+                    .map(|(host, seen)| (
+                        host,
+                        seen.map_or_else(|cause| json!(cause), |n| json!(n))
+                    ))
+                    .collect::<serde_json::Map<_, _>>()));
             }
             Ok(report)
         }

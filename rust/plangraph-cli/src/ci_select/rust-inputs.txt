@@ -1,4 +1,6 @@
-# One path or path glob per line. A worker prefix also selects the standalone worker job.
+# One path or path glob per line. A worker prefix also selects the standalone worker job. A postgres
+# prefix names one page that only Python database tests read: a queue run selects their suite for it,
+# and the page is no Rust input. Under any tag, a change of a listed path is never docs only.
 worker src/plangraph/config/secret_paths.json
 worker tools/probe_admission_policy_guard.py
 worker rust/test_support/python.rs
@@ -26,6 +28,8 @@ src/plangraph/routing_errors.py
 .mcp.json
 # pg-spawnd placement_tools reads the work-mode setting.
 .plangraph/work-mode.json
+# plangraph-cli devstack_script runs the dev stack script against fake tools.
+tools/devstack.sh
 deploy/feeder/**
 # The Omnigraph bootstrap fixture embeds both entry points.
 deploy/bootstrap.ps1
@@ -212,6 +216,8 @@ tests/merge_batch_env.py
 tests/test_spawner_overflow.py
 # Fast-checks fixtures use this path to select the spawner prebuild.
 tests/test_fleet_snapshot.py
+# The merge-group workflow replay checks this worktree-sweep consumer in the Postgres partition.
+tests/test_host_online_install.py
 tests/merge_batch_gh_stub.py
 tests/fixtures/redact_parity.json
 tests/fixtures/replan_slice_definition.json
@@ -249,6 +255,7 @@ deploy/omniroute/clients/*.jsonc
 deploy/omniroute/clients/models.md
 # plangraph-cli owner_web tests read the proxy files and the example configuration.
 deploy/keeper-proxy/docker-compose.yml
+deploy/keeper-proxy/README.md
 deploy/keeper-proxy/nginx.conf
 deploy/systemd/owner-web.toml.example
 deploy/nginx/plan-page.conf.example
@@ -266,3 +273,21 @@ vendor/LICENSE.cytoscape
 # live_page tests read the plan page nginx example, the render unit examples and the deploy guide.
 deploy/README.md
 deploy/systemd/plangraph-render.service.d/kg.conf.example
+# The contract schema: a keeper refresh test and the Python contract tests read it.
+docs/contract/keeper-contract-v1.json
+# Pages that Python database tests read.
+postgres CHANGELOG.md
+postgres CONTRIBUTING.md
+postgres changelog.d/KEEPER-MERGED-OPEN-RECONCILE-1.md
+postgres changelog.d/SEAT-VERDICT-TO-KEEPER-r2.md
+postgres deploy/keeper-proxy/README.md
+postgres docs/BATCH.md
+postgres docs/KEEPER.md
+postgres docs/REVIEW-METHOD.md
+postgres docs/adr-exec-ownership.md
+postgres docs/contract/keeper-contract-v1.md
+postgres docs/decisions/0001-jev-qc-scope.md
+postgres docs/keeper/keeper-decision-close.md
+postgres tests/fixtures/md_sync/decisions-log.md
+postgres tests/fixtures/md_sync/sample_answers.md
+postgres tests/fixtures/md_sync/sample_questions.md

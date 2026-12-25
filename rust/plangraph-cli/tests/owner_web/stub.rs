@@ -36,6 +36,8 @@ pub enum Fault {
 #[derive(Default)]
 pub struct Keeper {
     pub rows: Vec<Value>,
+    /// The entries of the change log, oldest first.
+    pub changes: Vec<Value>,
     pub items: BTreeMap<String, Value>,
     pub aliases: BTreeMap<String, String>,
     pub posts: usize,
@@ -43,7 +45,28 @@ pub struct Keeper {
     /// `snapshot` and `show` are answered only after this long.
     pub snapshot_delay: Option<Duration>,
     pub show_delay: Option<Duration>,
+    /// `changelog`, and the lookup of an acknowledgement, are answered only after this long.
+    pub changelog_delay: Option<Duration>,
+    pub ack_delay: Option<Duration>,
+    /// `changelog` is answered only once this is false again.
+    pub changelog_held: bool,
+    /// `changelog` answers with an error.
+    pub changelog_broken: bool,
+    /// `changelog` leaves out its `head_seq`: the reading fails after its last entry.
+    pub changelog_headless: bool,
+    /// The `since` of each reading of the change log.
+    pub changelog_reads: Vec<i64>,
     pub snapshots: usize,
+    /// The reading of the saved order is answered only after this long.
+    pub order_delay: Option<Duration>,
+    /// The paths asked for, in order.
+    pub asked: Vec<String>,
+    /// The sequence number each acknowledgement named.
+    pub acks: Vec<Value>,
+    /// The lift lists of `lift_list`; `None` is a keeper that does not know the verb.
+    pub lists: Option<Vec<Value>>,
+    /// The lift lists are answered only after this long.
+    pub lists_delay: Option<Duration>,
     /// `messages` ignores the message id it is asked for.
     pub blind: bool,
     /// The parked rows arrive right after the next lookup of a message id.
@@ -52,6 +75,8 @@ pub struct Keeper {
     pub after_read: Option<fn(&mut Keeper)>,
     /// Runs once, right after the next `messages` was answered.
     pub after_rows: Option<fn(&mut Keeper)>,
+    /// Runs once, right after the next `lift_list` was answered.
+    pub after_lists: Option<fn(&mut Keeper)>,
     hold: bool,
     append_held: bool,
     parked: Vec<Value>,
@@ -153,6 +178,7 @@ impl Keeper {
         body: Value,
     ) -> Option<(u16, Value)> {
         let found = |value: Value| Some((200, value));
+        self.asked.push(path.to_owned());
         match path {
             "/v1/post_message" => self.post(body),
             "/v1/messages" => {
@@ -195,7 +221,58 @@ impl Keeper {
                 self.read_done();
                 reply
             }
-            "/v1/ack_message" => found(json!({})),
+            "/v1/ack_message" => {
+                self.acks.push(body["seq"].clone());
+                found(json!({}))
+            }
+            "/v1/changelog" if self.changelog_broken => {
+                Some((500, json!({"error": "internal", "msg": "broken"})))
+            }
+            "/v1/changelog" => {
+                let since: i64 = query["since"].parse().unwrap();
+                self.changelog_reads.push(since);
+                let seq = |entry: &&Value| entry["seq"].as_i64().unwrap();
+                let new: Vec<&Value> = self.changes.iter().filter(|e| seq(e) > since).collect();
+                let head = self.changes.iter().map(|e| seq(&e)).max().unwrap_or(0);
+                let head = (!self.changelog_headless).then_some(head);
+                found(json!({"since": query["since"], "head_seq": head, "entries": new}))
+            }
+            "/v1/lift_list" => {
+                let reply = match &self.lists {
+                    Some(lists) => {
+                        let asked =
+                            |list: &&Value| query.get("key").is_none_or(|key| list["key"] == *key);
+                        let lists: Vec<&Value> = lists.iter().filter(asked).collect();
+                        found(json!({ "lists": lists }))
+                    }
+                    None => Some((
+                        404,
+                        json!({"error": "not_found", "msg": "no route GET /lift_list"}),
+                    )),
+                };
+                if let Some(then) = self.after_lists.take() {
+                    then(self);
+                }
+                reply
+            }
+            "/v1/lift-answer" => {
+                let message = body["message"].clone();
+                let in_effect = |list: &Value| {
+                    list["key"] == message["key"]
+                        && list["sha256"] == message["body"]["lift_sha256"]
+                };
+                match &self.lists {
+                    None => Some((
+                        404,
+                        json!({"error": "not_found", "msg": "no route POST /lift-answer"}),
+                    )),
+                    Some(lists) if !lists.iter().any(in_effect) => Some((
+                        400,
+                        json!({"error": "list_changed", "msg": "not in effect"}),
+                    )),
+                    Some(_) => self.post(message),
+                }
+            }
             "/v1/snapshot" => {
                 self.snapshots += 1;
                 found(json!({"items": self.items.values().collect::<Vec<_>>(), "aliases": {}}))
@@ -255,12 +332,23 @@ pub fn answer_keeper(stream: TcpStream, keeper: &Mutex<Keeper>) {
         let delay = match path {
             "/v1/snapshot" => keeper.snapshot_delay,
             "/v1/show" => keeper.show_delay,
+            "/v1/changelog" => keeper.changelog_delay,
+            "/v1/lift_list" => keeper.lists_delay,
+            "/v1/messages" if query.get("trace_id").is_some_and(|t| t.starts_with("ack:")) => {
+                keeper.ack_delay
+            }
+            "/v1/messages" if query.get("trace_id").is_some_and(|t| t == "owner-order") => {
+                keeper.order_delay
+            }
             _ => None,
         };
         (reply, std::mem::take(&mut keeper.hold), held, delay)
     };
     if let Some(delay) = delay {
         std::thread::sleep(delay);
+    }
+    while path == "/v1/changelog" && keeper.lock().unwrap().changelog_held {
+        std::thread::sleep(Duration::from_millis(10));
     }
     while held && !keeper.lock().unwrap().parked.is_empty() {
         std::thread::sleep(Duration::from_millis(10));

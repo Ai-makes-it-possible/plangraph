@@ -3,7 +3,7 @@ import { describe, expect, test } from "vitest"
 import { readAgents } from "@/data/agents"
 import { readPlan } from "@/data/plan"
 import { indexItems } from "./details"
-import { hostCards, reasonWords, stateWords } from "./now"
+import { hostCards, meters, reasonWords, stateWords } from "./now"
 
 const index = indexItems(readPlan({ items: [{ project: "alpha", id: "A", key: "alpha:A", title: "First", state: "open" }] }).items)
 
@@ -33,6 +33,12 @@ describe("host cards", () => {
 
   test("only the hosts that the agent file names, read hosts first", () => {
     expect(cards.map((c) => [c.host, c.readable])).toEqual([["amber", true], ["zed", false]])
+  })
+
+  test("a computer whose disk another drive limits says which, by the field of the file alone", () => {
+    const read = (limited_by_drive: unknown) => hostCards(readAgents({ hosts: [{ host: "amber", readable: true, agents: [], limited_by_drive }] }), [], index)[0]!.limit
+    expect(read("D:")).toBe("Limited by drive D:")
+    for (const other of [undefined, null, "", "d:", "D", "DD:", "D:\\data", 4]) expect(read(other)).toBeNull()
   })
 
   test("the fleet part gives the load of a named host by its id, whatever it is called", () => {
@@ -67,7 +73,7 @@ describe("host cards", () => {
   test("every reason that pg-spawnd may publish for a computer or a source is a sentence", () => {
     // The publisher keeps only the reasons of this schema and writes "unreadable" for any other of a host.
     const schema = JSON.parse(readFileSync(new URL("../../../src/plangraph/web/agents_schema.json", import.meta.url), "utf8"))
-    const written: string[] = [...schema.reasons, ...schema.source_reasons, "unreadable"]
+    const written: string[] = [...schema.reasons, ...Object.values(schema.failed_sources).flat() as string[], "unreadable"]
     // Each says only what holds at every place that writes the word.
     const sentences = {
       not_collected: "Its agents have not been collected.",
@@ -76,7 +82,7 @@ describe("host cards", () => {
       invalid_response: "No usable answer from this computer was read.",
       no_route: "No way to reach this computer is set up.",
       ssh_failed: "Asking this computer for its agents failed.",
-      timeout: "Asking this computer for its agents gave no result in time.",
+      timeout: "No result came in time.",
       config_unreadable: "The configuration holds no usable list of computers.",
       scrub_words_unavailable: "The list of words to hold back could not be used, so nothing of it is published.",
       missing: "A file or folder of it was not found.",
@@ -85,6 +91,44 @@ describe("host cards", () => {
     }
     expect(Object.keys(sentences).sort()).toEqual([...new Set(written)].sort())
     for (const [code, sentence] of Object.entries(sentences)) expect(reasonWords(code), code).toBe(sentence)
+  })
+
+  test("a number whose measurement was cut off is not read, not unmeasured, and the runs stay complete", () => {
+    const nothing = { used: null, allowed: null, total: null }
+    const late = (...sources: string[]) => sources.map((source) => ({ source, reason: "timeout" }))
+    const host = (failed_sources: unknown[]) =>
+      hostCards(
+        readAgents({ hosts: [{ host: "amber", readable: true, agents: [], failed_sources, resources: { cores: nothing, memory_gb: nothing, disk_gb: nothing, places: nothing } }] }),
+        [],
+        index,
+      )[0]!
+    const cut = host(late("memory", "places"))
+    expect(meters(cut.resources!, cut.load, cut.failed).map((m) => m.text)).toEqual(["not measured", "not read", "not measured", "not read"])
+    expect(cut.failed).toEqual([
+      { source: "memory", reason: "No result came in time." },
+      { source: "places", reason: "No result came in time." },
+    ])
+    // What was read in time stays; only the missing part is not read.
+    const some = host(late("cores", "places"))
+    const read = { ...some.resources!, cores: { used: 2, allowed: null, total: 8 }, places: { used: null, allowed: 5, total: null } }
+    expect(meters(read, some.load, some.failed).map((m) => m.text).filter((_, i) => i === 0 || i === 3)).toEqual([
+      "2 cores used, allowance not read, machine has 8",
+      "use not read, 5 places allowed",
+    ])
+    expect(cut.partial).toBe(false)
+    expect(host([...late("disk"), { source: "sessions", reason: "denied" }]).partial).toBe(true)
+  })
+
+  test("a number of the fleet sample is named as older, and a timeout stays said beside it", () => {
+    const nothing = { used: null, allowed: null, total: null }
+    const resources = { cores: nothing, memoryGb: { ...nothing, allowed: 25 }, diskGb: nothing, places: nothing }
+    const load = { cpu: "12 %", ram: "8.0 GB", disk: "200.0 GB" }
+    const texts = meters(resources, load, [{ source: "disk", reason: "" }]).map((m) => m.text)
+    expect(texts.slice(0, 3)).toEqual([
+      "older sample: 12 % of CPU in use, machine size not measured",
+      "older sample: 8.0 GB free, 25 GB memory allowed, machine size not measured",
+      "not read, older sample: 200.0 GB free, machine size not read",
+    ])
   })
 
   test("reasons and states are words, unknown ones stay readable", () => {

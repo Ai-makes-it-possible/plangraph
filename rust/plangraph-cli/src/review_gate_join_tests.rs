@@ -1,7 +1,7 @@
 use super::*;
 
 /// Publish the same compact receipt and text footer as a passing split review.
-fn publish_split(repo: &Path, base: &str, head: &str) -> PathBuf {
+pub(crate) fn publish_split(repo: &Path, base: &str, head: &str) -> PathBuf {
     publish_split_parts(repo, base, head, 1)
 }
 

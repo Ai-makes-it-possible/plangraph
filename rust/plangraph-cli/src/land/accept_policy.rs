@@ -208,8 +208,7 @@ fn reviewer_family(record: &Value) -> Option<&str> {
     let witness = record
         .get("served_family")
         .unwrap_or(&record["chosen_leg"]["family"]);
-    let family = witness.as_str()?.trim();
-    pg_worker_core::review_text::known_identity(family).then_some(family)
+    pg_worker_core::review_text::stated_identity(witness)
 }
 
 #[cfg(test)]

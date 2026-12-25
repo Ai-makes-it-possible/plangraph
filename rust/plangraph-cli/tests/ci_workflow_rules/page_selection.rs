@@ -62,7 +62,7 @@ fn pull_request(changed: &[&str]) -> Selection {
             .unwrap()
             .lines()
             .map(|line| {
-                line.strip_prefix("- runs only in the merge queue: ")
+                line.strip_prefix("- outside this PR selection: ")
                     .unwrap_or_else(|| panic!("{line}"))
                     .to_owned()
             })
@@ -249,7 +249,10 @@ fn left_to_the_queue(wf: &Value, outputs: &BTreeMap<String, String>) -> Vec<Stri
     };
     let suite = Regex::new(&format!(r"needs\.select\.outputs\.({}) ", suites.join("|"))).unwrap();
     jobs(wf)
-        .values()
+        .iter()
+        // The pool build is a part of the job `postgres-fixtures`, which is named for both.
+        .filter(|(id, _)| *id != "postgres-fixtures-build")
+        .map(|(_, job)| job)
         .filter_map(|job| {
             let condition = job["if"].as_str()?;
             // The queue starts the Windows jobs only for historical bases.

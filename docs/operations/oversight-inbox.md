@@ -91,15 +91,17 @@ permitted start.
 The all-host view reads latest comparison evidence for local and remote
 scheduled hosts even when the inbox has no findings. Missing or stale
 comparisons are shown for each scheduled host. A live feeder-origin writer whose
-status file is not on a start row of `feeder/starts.jsonl` raises an urgent
+status file is neither on a start row of `feeder/starts.jsonl` nor kept in
+`feeder/permitted-starts.txt` raises an urgent
 finding even if it started before the comparison window. A
 `pg-feeder.timer` that has been active for ten minutes without a shadow record in
 the last ten is its own finding, for example after a local override drops
 `--record-shadow`. While the timer's state cannot be read, or it has only just
-started, that finding neither opens nor clears. A start record that cannot be
+started, that finding neither opens nor clears; the same holds while the shadow
+history cannot be read. A start record that cannot be
 read is a coverage gap: it raises no live feeder alarm and lists no live feeder
 run, and placements are still compared. A launch that the spawner still holds in
-its queue is not compared.
+its queue (`queued`, `queue_claimed` or `planned`) is not compared.
 The coverage gap, placement disagreement, live feeder alarm and missing record
 have independent keys so each can clear on its own evidence. A healthy comparison
 does not open a finding. For machine collection on one host, use
@@ -134,9 +136,11 @@ of the finding's record: a unit that fails again after its finding closed starts
 fresh.
 
 Every urgent line, one-time alerts and reminders alike, counts as sent only once
-`fleet-msg` reports it `sent` with a sequence number, so a `queued` line or a
-failed or interrupted run sends it again at a later observation, and a line can
-arrive more than once. The delivery has a lock of its own: a run that finds it
+`fleet-msg` reports it `sent` with a sequence number. Until then it is due: every
+sending run sends what is due, so a `queued` line or a failed or interrupted run
+sends it again, and a line can arrive more than once. A finding whose line is due
+stays open for up to 24 hours after its condition ended, and its summary then
+starts with `recovered:`. The delivery has a lock of its own: a run that finds it
 taken sends nothing. A receipt that cannot be written is filed as
 `oversight.blind:delivery` and the other recipients are still served. No command
 ends later than 75 seconds after the run started, inside the unit's 90; each
@@ -146,7 +150,8 @@ The client writes each line into `oversight/` inside the shared spool, so that
 older queued messages do not delay it; a line that is only queued moves to the
 shared spool, as does what an earlier run left in `oversight/`. After the last
 recipient each queued message is sent again under its own id with the time that
-is left, and removed on its receipt. The backlog check counts both folders.
+is left, and removed on its receipt. The backlog check counts both folders. A link in place of `oversight/`
+is not followed: nothing behind it is moved or deleted, and no line is sent.
 
 On the keeper host `keeper.waiting` reports:
 

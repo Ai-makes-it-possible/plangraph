@@ -5,16 +5,17 @@ use std::{env, path::Path};
 use regex::Regex;
 use serde_json::Value;
 
-use super::{args::Args, guards, selection::SUITES};
+use super::{args::Args, guards, selection};
 
 pub(super) use pg_worker_core::ci_docs_only::ALWAYS;
 use pg_worker_core::ci_docs_only::{failure, verdict as docs_only_verdict};
+use selection::SUITES;
 /// Jobs that run beside a selected suite: the job, its suite, and whether an affected run starts it too.
 const FOLLOWERS: [(&str, &str, bool); 2] = [
     ("rust-test", "rust", false),
     ("postgres-fixtures", "pytest-postgres", true),
 ];
-/// The one suite a full run may leave out: a merge group that does not reach the interface.
+/// The one suite a full merge group may leave out, when it does not reach the interface.
 const PATH_BOUND: &str = "ui";
 
 static DISPATCH_EVIDENCE: LazyLock<Regex> = LazyLock::new(|| {
@@ -27,6 +28,9 @@ pub(super) fn full_required(event: &str, base: &str, head: &str, labels: &[Value
     let has_label = |name| labels.iter().any(|value| value == name);
     if event == "workflow_dispatch" {
         return train || head.starts_with("batch/") || head.starts_with("train/");
+    }
+    if event == "schedule" {
+        return true;
     }
     event == "pull_request"
         && base == "main"
@@ -45,7 +49,7 @@ pub(super) fn reused(outputs: &Value) -> bool {
 }
 
 /// Return every required job whose result fails to establish coverage.
-pub(super) fn problems(needs: &Value, require_full: bool) -> Vec<String> {
+pub(super) fn problems(needs: &Value, require_full: bool, event: &str) -> Vec<String> {
     let select = &needs["select"];
     if select["result"] != "success" {
         return vec![failure("select", select)];
@@ -75,7 +79,7 @@ pub(super) fn problems(needs: &Value, require_full: bool) -> Vec<String> {
         .chain(SUITES.into_iter().map(|job| {
             (
                 job,
-                (local_full && job != PATH_BOUND)
+                (local_full && !(job == PATH_BOUND && event == "merge_group"))
                     || outputs[job] != "false"
                     || (required_guards && job == "pytest"),
             )
@@ -120,9 +124,35 @@ pub(super) fn run(root: &Path, argv: &[String]) -> Result<(), String> {
         println!("ci-gate: docs-only checks passed for {}", args.get("head"));
         return Ok(());
     }
+    let event = args.get("event");
+    if event == "schedule" && needs["select"]["outputs"]["schedule-idle"] == "true" {
+        idle_schedule(&needs)?;
+        println!("ci-gate: main already has full coverage of this commit");
+        return Ok(());
+    }
     let candidate = args.candidate()?;
-    check_guard_mode(root, &args, &needs, candidate)?;
-    let problems = problems(&needs, candidate);
+    let workflow_base = env::var("CI_TREE_GUARD_BASE").unwrap_or_default();
+    let workflow_head = env::var("CI_TREE_GUARD_HEAD").unwrap_or_default();
+    let base = args.optional("base").unwrap_or(&workflow_base);
+    let head = args.optional("head").unwrap_or(&workflow_head);
+    if needs["select"]["result"] == "success" {
+        let outputs = &needs["select"]["outputs"];
+        check_guard_mode(root, event, base, head, outputs, candidate)?;
+        if event == "merge_group" {
+            check_queue_selection(root, base, head, outputs)?;
+        }
+        if event == "schedule"
+            && (outputs["full"] != "true"
+                || outputs["affected"] == "true"
+                || outputs["rust-packages"]
+                    .as_str()
+                    .is_some_and(|value| !value.trim().is_empty())
+                || claims_reuse(outputs))
+        {
+            return Err("select: a scheduled baseline requires fresh full coverage".into());
+        }
+    }
+    let problems = problems(&needs, candidate, event);
     if !problems.is_empty() {
         return Err(problems.join("\n"));
     }
@@ -136,49 +166,112 @@ pub(super) fn run(root: &Path, argv: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// A scheduled run that selected nothing: the select job proved the coverage, and no job ran and failed.
+fn idle_schedule(needs: &Value) -> Result<(), String> {
+    let outputs = &needs["select"]["outputs"];
+    if SUITES
+        .into_iter()
+        .chain(["full"])
+        .any(|key| outputs[key] == "true")
+    {
+        return Err("select: an idle scheduled run cannot select a suite".into());
+    }
+    let problems = needs
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(job, state)| {
+            state["result"] != "success" && (*job == "select" || state["result"] != "skipped")
+        })
+        .map(|(job, state)| failure(job, state))
+        .collect::<Vec<_>>();
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems.join("\n"))
+    }
+}
+
+/// Full or selected merge runs must establish coverage in the current attempt.
+fn claims_reuse(outputs: &Value) -> bool {
+    outputs["tested"] == "true"
+        || outputs["duplicate"]
+            .as_str()
+            .is_some_and(|value| !value.is_empty())
+}
+
+/// Require every job flag and package that the comparison-base program selects for the range. The
+/// workflow may select more: its selection is the union of the base program's and the candidate's.
+fn check_queue_selection(
+    root: &Path,
+    base: &str,
+    head: &str,
+    outputs: &Value,
+) -> Result<(), String> {
+    let (selected, packages) = selection::queue(root, base, head);
+    for (key, demanded) in selection::KEYS.into_iter().zip(selected) {
+        match outputs[key].as_str() {
+            Some("true") => {}
+            Some("false") if !demanded => {}
+            _ => {
+                return Err(format!(
+                    "select: {key} must be {demanded} for the merge-group range"
+                ))
+            }
+        }
+    }
+    if outputs["affected"]
+        .as_str()
+        .is_some_and(|value| !value.is_empty())
+    {
+        return Err("select: affected must be empty for the merge-group archive".into());
+    }
+    // No package list means the whole workspace.
+    let offered = outputs["rust-packages"]
+        .as_str()
+        .unwrap_or_default()
+        .split_whitespace()
+        .collect::<Vec<_>>();
+    // A full run's receipt lets the scheduled baseline skip every suite.
+    if outputs["full"] == "true" && !offered.is_empty() {
+        return Err("select: a full selection cannot narrow rust-packages".into());
+    }
+    let covered = offered.is_empty()
+        || (!packages.is_empty()
+            && packages
+                .iter()
+                .all(|package| offered.contains(&package.as_str())));
+    if selected[2] && !covered {
+        return Err(
+            "select: rust-packages lacks part of the merge-group dependency closure".into(),
+        );
+    }
+    Ok(())
+}
+
 /// Verify live selection against the same pinned range, retaining legacy callers without coordinates.
 fn check_guard_mode(
     root: &Path,
-    args: &Args<'_>,
-    needs: &Value,
+    event: &str,
+    base: &str,
+    head: &str,
+    outputs: &Value,
     candidate: bool,
 ) -> Result<(), String> {
-    if needs["select"]["result"] != "success" {
-        return Ok(());
-    }
-    let outputs = &needs["select"]["outputs"];
     let mode = outputs["tree-guard-mode"]
         .as_str()
         .filter(|mode| !mode.is_empty());
-    let guarded_event = matches!(args.get("event"), "pull_request" | "merge_group");
-    if args.get("event") == "merge_group"
-        && (reused(outputs)
-            || outputs["tested"] == "true"
-            || outputs["duplicate"]
-                .as_str()
-                .is_some_and(|value| !value.is_empty()))
-    {
+    let guarded_event = matches!(event, "pull_request" | "merge_group");
+    if event == "merge_group" && claims_reuse(outputs) {
         return Err("select: a merge group cannot reuse previous test coverage".into());
     }
-    let workflow_base = env::var("CI_TREE_GUARD_BASE").unwrap_or_default();
-    let workflow_head = env::var("CI_TREE_GUARD_HEAD").unwrap_or_default();
-    let base = if args.has("base") {
-        args.get("base")
-    } else {
-        &workflow_base
-    };
-    let head = if args.has("head") {
-        args.get("head")
-    } else {
-        &workflow_head
-    };
     if mode.is_none() && (!guarded_event || base.is_empty() || head.is_empty()) {
         return Ok(());
     }
     let expected = if reused(outputs) {
         "reused"
     } else {
-        guards::mode(root, args.get("event"), base, head, !candidate)
+        guards::mode(root, event, base, head, !candidate)
     };
     if mode != Some(expected) || (expected == "required" && outputs["pytest"] != "true") {
         return Err(format!(

@@ -85,6 +85,8 @@ fn ci_select_selection_golden() {
                 | "tests/_split_ci_environment.py"
                 | "tests/merge_batch_env.py"
                 | "tests/test_spawner_overflow.py"
+                // The replay of the queue's database partition names this file.
+                | "tests/test_host_online_install.py"
                 | "tests/test_fleet_snapshot.py"
                 | "tests/fixtures/go_row_prefixes.json"
                 | "tools/sync-openhands-profiles.py"
@@ -107,6 +109,8 @@ fn ci_select_selection_golden() {
                 | "tools/apply_batch_transport.py"
                 // Tests of the page and its publisher read these files.
                 | "docs/keeper-operations.md"
+                | "deploy/keeper-proxy/README.md"
+                | "docs/contract/keeper-contract-v1.json"
                 | "src/plangraph/web/page_boot.js"
                 | "src/plangraph/web/page_graph_ext.js"
                 | "src/plangraph/web/page_store.js"
@@ -116,6 +120,8 @@ fn ci_select_selection_golden() {
                 | "tests/browser/assets/elk.bundled.js"
                 | "vendor/LICENSE.cytoscape"
                 | "vendor/cytoscape.min.js"
+                // plangraph-cli devstack_script runs the dev stack script.
+                | "tools/devstack.sh"
         ) {
             // These paths gained Rust coverage after the Python snapshot.
             expected[2] = true;
@@ -197,9 +203,12 @@ fn ci_select_mixed_paths() {
 fn ci_select_gate_requires_linux_archive_for_full_rust() {
     let mut needs = needs(json!({"full": "true"}), &selection::SUITES);
     needs["postgres-fixtures"] = json!({"result": "success"});
-    assert_eq!(gate::problems(&needs, true), ["rust-test: missing"]);
+    assert_eq!(
+        gate::problems(&needs, true, "pull_request"),
+        ["rust-test: missing"]
+    );
     needs["rust-test"] = json!({"result": "success"});
-    assert!(gate::problems(&needs, true).is_empty());
+    assert!(gate::problems(&needs, true, "pull_request").is_empty());
     for (job, result) in [
         ("scrub", "skipped"),
         ("pytest", "failure"),
@@ -207,11 +216,14 @@ fn ci_select_gate_requires_linux_archive_for_full_rust() {
     ] {
         let mut failed = needs.clone();
         failed[job]["result"] = json!(result);
-        assert_eq!(gate::problems(&failed, true), [format!("{job}: {result}")]);
+        assert_eq!(
+            gate::problems(&failed, true, "pull_request"),
+            [format!("{job}: {result}")]
+        );
     }
     needs["select"]["outputs"]["affected"] = json!("true");
     needs.as_object_mut().unwrap().remove("rust-test");
-    assert!(gate::problems(&needs, false).is_empty());
+    assert!(gate::problems(&needs, false, "pull_request").is_empty());
 }
 
 /// The gate for the PostgreSQL fixture job of a run whose shards are green: `full`, `affected`, whether
@@ -235,7 +247,7 @@ fn postgres_fixture_problems(
     if let Some(result) = result {
         needs["postgres-fixtures"] = json!({"result": result});
     }
-    gate::problems(&needs, full)
+    gate::problems(&needs, full, "pull_request")
 }
 
 /// Every form of a run that selects PostgreSQL: full, pull request, and affected.
@@ -291,19 +303,29 @@ fn ci_select_gate_reuse_and_duplicates() {
         outputs[job] = json!("false");
     }
     let mut needs = needs(outputs, &[]);
-    assert!(gate::problems(&needs, true).is_empty());
+    assert!(gate::problems(&needs, true, "pull_request").is_empty());
     needs["file-size"]["result"] = json!("failure");
-    assert_eq!(gate::problems(&needs, true), ["file-size: failure"]);
+    assert_eq!(
+        gate::problems(&needs, true, "pull_request"),
+        ["file-size: failure"]
+    );
     needs["select"]["outputs"]["duplicate"] = json!("success");
-    assert!(gate::problems(&needs, true).is_empty());
+    assert!(gate::problems(&needs, true, "pull_request").is_empty());
     needs["select"]["outputs"]["duplicate"] = json!("failure");
     assert_eq!(
-        gate::problems(&needs, true),
+        gate::problems(&needs, true, "pull_request"),
         ["ci-gate: the completed full run of this pull request and head failed"]
     );
-    assert_eq!(gate::problems(&json!({}), true), ["select: missing"]);
     assert_eq!(
-        gate::problems(&json!({"select": {"result": "skipped"}}), false),
+        gate::problems(&json!({}), true, "pull_request"),
+        ["select: missing"]
+    );
+    assert_eq!(
+        gate::problems(
+            &json!({"select": {"result": "skipped"}}),
+            false,
+            "pull_request"
+        ),
         ["select: skipped"]
     );
 }
@@ -323,7 +345,7 @@ fn ci_select_full_candidate() {
         ("pull_request", "alpha", "batch/a", &full, false),
         ("push", "main", "land/train-a", &full, false),
         ("merge_group", "main", "land/train-a", &full, false),
-        ("schedule", "main", "land/train-a", &full, false),
+        ("schedule", "main", "main", &[], true),
         ("workflow_dispatch", "", "train/a", &[][..], true),
         ("workflow_dispatch", "", "batch/a", &[][..], true),
         ("workflow_dispatch", "", "land/train-a", &[][..], true),
@@ -340,7 +362,7 @@ fn ci_select_full_candidate() {
         needs[job] = json!({"result": "success"});
     }
     assert_eq!(
-        gate::problems(&needs, true),
+        gate::problems(&needs, true, "pull_request"),
         ["select: merge candidate ran the affected selection, not the full suite"]
     );
 }
@@ -417,7 +439,11 @@ fn ci_select_gate_golden() {
         serde_json::from_str(include_str!("gate-golden.json")).unwrap();
     assert!(cases.len() > 15);
     for (needs, full, problems) in cases {
-        assert_eq!(gate::problems(&needs, full), problems, "{needs}");
+        assert_eq!(
+            gate::problems(&needs, full, "pull_request"),
+            problems,
+            "{needs}"
+        );
     }
 }
 
@@ -449,5 +475,8 @@ fn ci_select_temporal_and_browser_paths() {
         needs[job] = json!({"result": "success"});
     }
     needs["browser"]["result"] = json!("failure");
-    assert_eq!(gate::problems(&needs, true), ["browser: failure"]);
+    assert_eq!(
+        gate::problems(&needs, true, "pull_request"),
+        ["browser: failure"]
+    );
 }

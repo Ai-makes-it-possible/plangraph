@@ -4,7 +4,7 @@ use std::io::Write;
 use std::path::Path;
 use std::{env, fs};
 
-use pg_worker_core::git::{git, git_bytes};
+use pg_worker_core::git::git_bytes;
 use serde_json::Value;
 
 use super::{
@@ -23,44 +23,6 @@ pub(super) fn append(variable: &str, data: &str) -> Result<(), String> {
         .open(path)
         .and_then(|mut out| out.write_all(data.as_bytes()))
         .map_err(|error| format!("{variable}: {error}"))
-}
-
-/// Normalize a NUL-separated Git path listing.
-pub(super) fn paths(bytes: &[u8]) -> Vec<String> {
-    String::from_utf8_lossy(bytes)
-        .split_terminator('\0')
-        .map(str::to_owned)
-        .collect()
-}
-
-/// Determine whether all first-parent changes in a pushed merge are text.
-fn text_merge(root: &Path, head: &str) -> bool {
-    if head.is_empty() {
-        return false;
-    }
-    let Ok(parents) = git(root, &["rev-list", "--parents", "-n1", head]) else {
-        return false;
-    };
-    if parents.split_whitespace().count() < 3 {
-        return false;
-    }
-    let Ok(diff) = git_bytes(
-        root,
-        &[
-            "diff",
-            "--no-renames",
-            "--name-only",
-            "-z",
-            &format!("{head}^1"),
-            head,
-        ],
-    ) else {
-        return false;
-    };
-    !diff.is_empty()
-        && paths(&diff)
-            .iter()
-            .all(|p| !p.contains('\u{fffd}') && selection::is_text(p))
 }
 
 /// Record workflow selection in the same order as the job outputs.
@@ -156,7 +118,7 @@ fn range_paths(root: &Path, base: &str, head: &str) -> Option<Vec<String>> {
     let range = format!("{base}...{head}");
     git_bytes(root, &["diff", "--no-renames", "--name-only", "-z", &range])
         .ok()
-        .map(|diff| paths(&diff))
+        .map(|diff| selection::paths(&diff))
 }
 
 /// Compute selection without changing stdout or the workflow output file.
@@ -164,7 +126,8 @@ fn selection_report(root: &Path, args: &Args<'_>, base: &str) -> Result<String, 
     let candidate = args.candidate()?;
     let (full, affected) = selection_mode(args, candidate);
     let head = args.get("head");
-    let changed = if full {
+    let event = args.get("event");
+    let changed = if full || event == "merge_group" {
         None
     } else if !base.is_empty() && !head.is_empty() {
         range_paths(root, base, head)
@@ -174,21 +137,23 @@ fn selection_report(root: &Path, args: &Args<'_>, base: &str) -> Result<String, 
         None
     };
     let mut selected = changed.as_deref().map_or([true; 8], selection::select);
-    if affected {
+    if affected && event == "pull_request" {
+        selected = selection::pr_suites(changed.as_deref(), selected);
+    } else if affected {
         selected = selection::budget(changed.as_deref(), selected);
-        if args.get("event") == "pull_request" {
-            let changed = changed.as_deref().unwrap_or_default();
-            selected[1] = changed.iter().any(|path| selection::example_input(path));
-            selected[5] = changed.iter().any(|path| selection::page_input(path));
-        }
     }
-    // The interface follows the change itself, on a pull request and in a merge group, which
-    // otherwise tests everything.
-    let reaches = |paths: Option<&[String]>| paths.is_none_or(|paths| selection::select(paths)[6]);
-    if full && args.get("event") == "merge_group" {
-        selected[6] = reaches(range_paths(root, base, head).as_deref());
-    } else if affected && args.get("event") == "pull_request" {
-        selected[6] = reaches(changed.as_deref());
+    let queue_packages = if event == "merge_group" && !full {
+        let queue = selection::queue(root, base, head);
+        selected = queue.0;
+        Some(queue.1)
+    } else {
+        None
+    };
+    // The interface follows the change itself also in a merge group that tests everything else.
+    if full && event == "merge_group" {
+        selected[6] = range_paths(root, base, head)
+            .as_deref()
+            .is_none_or(|paths| selection::select(paths)[6]);
     }
     let statuses: Vec<Value> = fs::read(args.get("statuses"))
         .ok()
@@ -200,6 +165,9 @@ fn selection_report(root: &Path, args: &Args<'_>, base: &str) -> Result<String, 
             .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or(Value::Null)
     };
+    let schedule_idle = event == "schedule"
+        && args.get("head-ref") == "main"
+        && evidence::main_has_full(&statuses, &recorded_runs(), head, args.id("repo-id")?);
     let mut proof = None;
     if args.get("event") == "push" {
         let queued = (args.get("head-ref") == "main")
@@ -212,7 +180,7 @@ fn selection_report(root: &Path, args: &Args<'_>, base: &str) -> Result<String, 
             .filter(|_| main_is_cached(args))
             .or_else(|| {
                 (!args.map.contains_key("full")
-                    && env::var("GITHUB_SHA").is_ok_and(|sha| text_merge(root, &sha)))
+                    && env::var("GITHUB_SHA").is_ok_and(|sha| selection::text_merge(root, &sha)))
                 .then(|| "text-only merge".into())
             });
     }
@@ -228,7 +196,7 @@ fn selection_report(root: &Path, args: &Args<'_>, base: &str) -> Result<String, 
     } else {
         None
     };
-    if proof.is_some() || duplicate.is_some() {
+    if proof.is_some() || duplicate.is_some() || schedule_idle {
         selected = [false; 8];
     }
     let guard_mode = guards::mode(root, args.get("event"), base, head, affected);
@@ -242,12 +210,18 @@ fn selection_report(root: &Path, args: &Args<'_>, base: &str) -> Result<String, 
             .collect::<BTreeMap<_, _>>();
         return Ok(format!("{}\n", serde_json::json!(record)));
     }
-    let packages = if base.is_empty() {
+    let packages = if let Some(packages) = queue_packages {
+        packages
+    } else if base.is_empty() {
         Vec::new()
     } else {
         selection::packages(root, changed.as_deref().unwrap_or_default(), &selected)
     };
     let mut report = write_selection(selected, affected, &packages, proof.as_deref(), duplicate);
+    if schedule_idle {
+        eprintln!("Scheduled full suite skipped: main is unchanged since its last green full run ({head})");
+        report.push_str("schedule-idle=true\n");
+    }
     if args.has("event") {
         report.push_str(&format!("tree-guard-mode={guard_mode}\n"));
     }
@@ -269,7 +243,10 @@ fn main_is_cached(args: &Args<'_>) -> bool {
 /// Derive the coverage mode from the event and the caller's options.
 pub(super) fn selection_mode(args: &Args<'_>, candidate: bool) -> (bool, bool) {
     let force_full = args.has("full");
-    let affected = !force_full && (args.has("affected") || (args.has("event") && !candidate));
+    // Queue Rust tests use the archive for the changed packages and their dependents.
+    let affected = args.get("event") != "merge_group"
+        && !force_full
+        && (args.has("affected") || (args.has("event") && !candidate));
     (candidate || force_full, affected)
 }
 

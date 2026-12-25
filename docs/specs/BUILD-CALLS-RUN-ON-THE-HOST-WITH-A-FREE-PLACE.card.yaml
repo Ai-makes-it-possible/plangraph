@@ -1,0 +1,59 @@
+{
+ "project": "plangraph",
+ "prerequisites": [
+  {
+   "kind": "held_at_dispatch",
+   "value": false
+  }
+ ],
+ "cards": {
+  "BUILD-CALLS-RUN-ON-THE-HOST-WITH-A-FREE-PLACE": {
+   "outcome": "Check, clippy and test of a writer clone run sandboxed on a build host with a free place.",
+   "read_set": [
+    "rust/worker-core/src/hosts.rs",
+    "rust/worker-core/src/host_profile.rs",
+    "deploy/systemd/plangraph-pull-requests.service"
+   ],
+   "write_set": [
+    "rust/plangraph-cli/src/build_call.rs",
+    "docs-map.d/6cf53dfe992b08c842bc4c76904a2974e78fa95113aea4876e6a53d5feef3488.map",
+    "rust/plangraph-cli/src/build_call/frame.rs",
+    "docs-map.d/1451541aa30846e35e19e0ebf50eb18866f83bc58f048c56cee1ed44edb7d3ec.map",
+    "rust/plangraph-cli/src/build_call/client.rs",
+    "docs-map.d/4b8d247444898167651291c9c55f174032138d0e76c25b29d5fdbbaa0e348f25.map",
+    "rust/plangraph-cli/src/build_call/agent.rs",
+    "docs-map.d/8845501d35b22781dafd1a251649323519ed10fea9e4e3e57422f91d797473e7.map",
+    "rust/plangraph-cli/src/build_call/relay.rs",
+    "docs-map.d/170b537756bf5bf20db8136291e25bbaa5df39765cc90f16fb33ef38907e9b52.map",
+    "rust/plangraph-cli/src/build_call/exec.rs",
+    "docs-map.d/6da61b4ad3c43bb5e87e528cffcdfd3303cb3f167b590f8d00d47cab733dbf46.map",
+    "rust/plangraph-cli/src/build_call/tests.rs",
+    "docs-map.d/f8eda25ab47fc6855c52390eb2c1db47f7b5e179dff84cfc303ffff7ab44fd94.map",
+    "rust/plangraph-cli/src/lib.rs",
+    "rust/plangraph-cli/src/main.rs",
+    "rust/plangraph-cli/src/site/config.rs",
+    "rust/plangraph-cli/src/site/host_run.rs",
+    "deploy/systemd/plangraph-build-relay.service",
+    "deploy/manifest.toml",
+    "docs/build-calls.md",
+    "docs/site-config.md",
+    "examples/site.toml.example",
+    "changelog.d/BUILD-CALLS-RUN-ON-THE-HOST-WITH-A-FREE-PLACE.md"
+   ],
+   "exports": [],
+   "forbid_paths": [
+    "capabilities.toml"
+   ],
+   "smoke_checks": [
+    "git diff --check"
+   ],
+   "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- build_call",
+   "heldout_check": null,
+   "window_class": "256k",
+   "risk_tags": [
+    "live-step"
+   ],
+   "estimate_tokens": 450000
+  }
+ }
+}

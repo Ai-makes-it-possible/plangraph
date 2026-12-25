@@ -154,6 +154,31 @@ export function redirect(route: Route) {
   dispatchEvent(new HashChangeEvent("hashchange"))
 }
 
+const STEP = "plangraph:step"
+
+/**
+ * Tells a step to a new history entry from Back and Forward, by a mark on every entry seen.
+ * `popstate` comes in every browser, and for a step before the code that made it goes on.
+ */
+function markSteps() {
+  const mark = () => history.replaceState({ seen: true }, "")
+  const arrived = () => {
+    const back = history.state?.seen === true
+    if (!back) mark()
+    dispatchEvent(new CustomEvent(STEP, { detail: back }))
+  }
+  mark()
+  addEventListener("popstate", arrived)
+  return () => removeEventListener("popstate", arrived)
+}
+
+/** Calls `step` when the address moves in the history: with true for Back and Forward. */
+export function onStep(step: (back: boolean) => void) {
+  const heard = (event: Event) => step((event as CustomEvent<boolean>).detail)
+  addEventListener(STEP, heard)
+  return () => removeEventListener(STEP, heard)
+}
+
 function subscribe(changed: () => void) {
   addEventListener("hashchange", changed)
   return () => removeEventListener("hashchange", changed)
@@ -183,6 +208,7 @@ export function moveOldQuery() {
 
 export function useHash(): string {
   const hash = useSyncExternalStore(subscribe, () => location.hash)
+  useEffect(markSteps, [])
   useEffect(moveOldQuery, [])
   // Read anew: the step above may have changed the address since `hash` was read.
   useEffect(() => replaceOld(location.hash), [hash])

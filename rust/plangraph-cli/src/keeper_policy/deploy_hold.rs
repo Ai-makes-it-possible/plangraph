@@ -1,0 +1,251 @@
+//! Read deployment holds from one pinned snapshot of the operator's decisions.
+//!
+//! A hold is a named field in the decision cell of an active decision row, ended by `;` or by the
+//! end of the cell: `Deploy-Hold: host=<id or alias> unit=<unit file> [until=YYYY-MM-DD]`.
+//! Prose gives no hold, and a hold is not a deployment proof. The caller supplies the snapshot;
+//! this reader fetches and writes nothing and has no effect on merge-to-done.
+use crate::deploy_manifest::retired_unit;
+use chrono::NaiveDate;
+use pg_worker_core::hosts::HostRegistry;
+use regex::Regex;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::Range,
+    sync::OnceLock,
+};
+
+/// The decisions document at one revision of its origin's main branch.
+pub struct Snapshot {
+    pub revision: String,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerifiedHold {
+    pub host: String,
+    pub unit: String,
+    pub decision: String,
+    pub revision: String,
+    /// The last day, in UTC, the hold applies.
+    pub until: Option<NaiveDate>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Disposition {
+    Held(VerifiedHold),
+    /// The snapshot is complete and holds nothing for this pair today.
+    NotHeld,
+    /// No decision snapshot could be read, so nothing is known.
+    Unavailable,
+}
+
+struct Field {
+    host: String,
+    unit: String,
+    until: Option<NaiveDate>,
+}
+
+fn regex(cell: &'static OnceLock<Regex>, form: &str) -> &'static Regex {
+    cell.get_or_init(|| Regex::new(form).expect("a fixed expression"))
+}
+
+struct Row<'a> {
+    id: u64,
+    cell: &'a str,
+    /// Whether the row's own table has a decision header with this many columns.
+    tabled: bool,
+}
+
+/// Decision rows outside fenced and indented code. A table ends at the first line that is not a
+/// row of it, and its header ends with it.
+fn rows(text: &str) -> Vec<Row<'_>> {
+    let mut fenced = false;
+    let mut columns = None;
+    let mut rows = Vec::new();
+    for line in text.lines() {
+        let body = line.trim_start_matches(' ');
+        let indent = line.len() - body.len();
+        if indent <= 3 && (body.starts_with("```") || body.starts_with("~~~")) {
+            fenced = !fenced;
+            columns = None;
+            continue;
+        }
+        if fenced || indent >= 4 || line.starts_with('\t') || !body.starts_with('|') {
+            columns = None;
+            continue;
+        }
+        let cells: Vec<_> = line.trim().trim_matches('|').split('|').collect();
+        let names: Vec<_> = cells.iter().map(|c| c.trim().to_lowercase()).collect();
+        if names.len() >= 3 && names[2] == "decision" {
+            let unique = names.iter().collect::<BTreeSet<_>>().len() == names.len();
+            columns = unique.then_some(names.len());
+        }
+        let number = line
+            .strip_prefix("| D-")
+            .and_then(|rest| rest.split_once(" |"))
+            .and_then(|(id, _)| id.parse().ok());
+        if let Some(id) = number {
+            rows.push(Row {
+                id,
+                cell: line.split('|').nth(3).map_or("", str::trim),
+                tabled: columns == Some(cells.len()),
+            });
+        }
+    }
+    rows
+}
+
+/// The decisions a later row supersedes, corrects, withdraws or replaces.
+fn retired(rows: &[Row<'_>]) -> BTreeSet<u64> {
+    static OWN: OnceLock<Regex> = OnceLock::new();
+    static LATER: OnceLock<Regex> = OnceLock::new();
+    static ID: OnceLock<Regex> = OnceLock::new();
+    let own = regex(
+        &OWN,
+        r"(?i)^\W{0,3}(?:superseded|withdrawn|replaced|corrected)\s+by\s+D-([0-9]+)\b",
+    );
+    let later = regex(
+        &LATER,
+        r"(?i)\b(?:supersedes|corrects|withdraws|replaces)\s+(D-[0-9]+\b(?:(?:\s*(?:,\s*and|,|and|&|/|\+))\s*D-[0-9]+\b)*)",
+    );
+    let number = regex(&ID, r"[0-9]+");
+    let mut retired = BTreeSet::new();
+    for &Row { id, cell, .. } in rows {
+        if let Some(found) = own.captures(cell) {
+            if found[1].parse().is_ok_and(|newer: u64| newer > id) {
+                retired.insert(id);
+            }
+        }
+        for found in later.captures_iter(cell) {
+            retired.extend(
+                number
+                    .find_iter(&found[1])
+                    .filter_map(|older| older.as_str().parse::<u64>().ok())
+                    .filter(|older| *older < id),
+            );
+        }
+    }
+    retired
+}
+
+/// Code spans of one cell: a run of backticks ends at the next run of the same length, and a
+/// run without a partner quotes the rest of the cell. Outside a span a backslash makes the
+/// backtick after it plain text; inside a span it does not.
+fn code_spans(cell: &str) -> Vec<Range<usize>> {
+    static RUN: OnceLock<Regex> = OnceLock::new();
+    let runs: Vec<_> = regex(&RUN, "`+").find_iter(cell).collect();
+    let mut spans = Vec::new();
+    let mut at = 0;
+    while let Some(open) = runs.get(at) {
+        let before = &cell[..open.start()];
+        let start = open.start() + (before.len() - before.trim_end_matches('\\').len()) % 2;
+        let length = open.end() - start;
+        if length == 0 {
+            at += 1;
+            continue;
+        }
+        let Some(skip) = runs[at + 1..].iter().position(|run| run.len() == length) else {
+            spans.push(start..cell.len());
+            break;
+        };
+        spans.push(start..runs[at + 1 + skip].end());
+        at += skip + 2;
+    }
+    spans
+}
+
+/// The readable `Deploy-Hold:` fields of one cell; a quoted or malformed one holds nothing.
+fn fields(cell: &str) -> Vec<Field> {
+    static QUOTED: OnceLock<Regex> = OnceLock::new();
+    static NAME: OnceLock<Regex> = OnceLock::new();
+    static END: OnceLock<Regex> = OnceLock::new();
+    let mut quoted = code_spans(cell);
+    // A quote mark inside a code span is code: it opens and closes nothing outside.
+    let mut prose = cell.to_owned();
+    for span in &quoted {
+        prose.replace_range(span.clone(), &" ".repeat(span.len()));
+    }
+    quoted.extend(
+        regex(&QUOTED, r#""[^"]*"|(?:\A|\W)('[^']*')"#)
+            .captures_iter(&prose)
+            .filter_map(|found| found.get(1).or_else(|| found.get(0)))
+            .map(|found| found.range()),
+    );
+    let end = regex(&END, r";|·|(?:\A|[\s(])[A-Za-z-]+:(?:\s|\z)");
+    regex(&NAME, r"(?i)(?:\A|[^\w-])(deploy-hold\s*:)")
+        .captures_iter(cell)
+        .filter_map(|found| found.get(1))
+        .filter(|name| !quoted.iter().any(|span| span.contains(&name.start())))
+        .filter_map(|name| {
+            let rest = &cell[name.end()..];
+            field(rest[..end.find(rest).map_or(rest.len(), |next| next.start())].trim())
+        })
+        .collect()
+}
+
+/// Exactly one `host=` and `unit=`, at most one `until=`, and nothing else.
+fn field(value: &str) -> Option<Field> {
+    let mut named = BTreeMap::new();
+    for token in value.strip_suffix('.').unwrap_or(value).split_whitespace() {
+        let (key, text) = token.split_once('=')?;
+        if !matches!(key, "host" | "unit" | "until") || named.insert(key, text).is_some() {
+            return None;
+        }
+    }
+    let until = match named.get("until") {
+        Some(day) => Some(NaiveDate::parse_from_str(day, "%Y-%m-%d").ok()?),
+        None => None,
+    };
+    Some(Field {
+        host: (*named.get("host")?).to_owned(),
+        unit: (*named.get("unit")?).to_owned(),
+        until,
+    })
+}
+
+/// What the snapshot says about holding `unit` off on `host` on the day `today`.
+pub fn lookup(
+    snapshot: Option<&Snapshot>,
+    registry: &HostRegistry,
+    host: &str,
+    unit: &str,
+    today: NaiveDate,
+) -> Disposition {
+    let Some(snapshot) = snapshot else {
+        return Disposition::Unavailable;
+    };
+    let Some(host) = registry.resolve(host).filter(|_| !retired_unit(unit)) else {
+        return Disposition::NotHeld;
+    };
+    let rows = rows(&snapshot.text);
+    let retired = retired(&rows);
+    let mut count = BTreeMap::<u64, usize>::new();
+    for row in &rows {
+        *count.entry(row.id).or_default() += 1;
+    }
+    rows.iter()
+        // A number that two rows carry is not one decision.
+        .filter(|row| row.tabled && !retired.contains(&row.id) && count[&row.id] == 1)
+        .flat_map(|row| {
+            fields(row.cell)
+                .into_iter()
+                .map(move |field| (row.id, field))
+        })
+        .filter(|(_, field)| {
+            field.unit == unit
+                && field.until.is_none_or(|last| today <= last)
+                && registry
+                    .resolve(&field.host)
+                    .is_some_and(|named| named.id == host.id)
+        })
+        .max_by_key(|(id, _)| *id)
+        .map_or(Disposition::NotHeld, |(id, field)| {
+            Disposition::Held(VerifiedHold {
+                host: host.id.clone(),
+                unit: field.unit,
+                decision: format!("D-{id}"),
+                revision: snapshot.revision.clone(),
+                until: field.until,
+            })
+        })
+}

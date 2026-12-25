@@ -1,0 +1,13 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/lane_guard.rs	write	yes	E1	scan of oversized records (changed)
+rust/pg-spawnd/src/lane_guard_tests.rs	write	yes	X1 X2 X3	tests (changed)
+rust/pg-spawnd/src/record_file.rs	write	yes	E2	read_projection (changed)
+rust/pg-spawnd/src/record_projection.rs	write	yes	E2	ownership projection (new)
+rust/pg-spawnd/src/lane_oversize_alert.rs	write	yes	E1	one alert per record (new)
+docs-map.d/63b5a23dc6b0355c6b630e1e0acf715c462f2a3d0cb1d67da3fffff5b359d288.map	write	yes	E2	map line (new)
+docs-map.d/6c44da7e677a83573dfbe10738de9d6dbc10777fab9fb012028a3c201cea9fb4.map	write	yes	E1	map line (new)
+docs/native-writer-progress-admission.md	write	yes	E1	admission rule (changed)
+docs/placement-rules.md	write	yes	E1	mapped document of the lane guard (changed)
+changelog.d/LE-SPAWND-ONE-OVERSIZE-RUN-RECORD-BLOCKS-THE-LANE.md	write	yes	E1	entry line (new)
+rust/worker-core/src/sweep_runs.rs	read	yes	E2	release rule
+rust/worker-core/src/run/record_file.rs	read	yes	E2	limit and safe open

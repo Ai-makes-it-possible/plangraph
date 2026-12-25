@@ -416,6 +416,10 @@ The persisted lifecycle state remains `done`. An explicit deployed dependency
 names a key in the final ordinary dependency list and requires that key's
 effective state to be `deployed`.
 
+A close whose deployment scope cannot be read keeps the duty as `unresolved` with
+the inputs of its classification. A later scheduled close pass classifies it again
+and replaces the row once the scope reads; until then the duty stays owed.
+
 The native daemon implements `GET /v1/undeployed`. The contract lists it
 in `native_routes`, and the Rust contract suite checks its authentication,
 method and result. It accepts optional `project`, `host` and `unit` filters.

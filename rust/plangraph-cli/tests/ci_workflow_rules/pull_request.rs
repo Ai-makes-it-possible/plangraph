@@ -10,7 +10,7 @@ fn repository_guards_gate_pull_requests_without_affected_rust() {
         .any(|id| id == "changelog-docs"));
     let guard = &jobs["changelog-docs"];
     assert_eq!(guard["needs"], "select");
-    assert_eq!(guard["if"], "${{ !cancelled() && needs.select.result != 'skipped' && (github.event_name == 'pull_request' || needs.select.outputs.duplicate == '') }}");
+    assert_eq!(guard["if"], "${{ !cancelled() && needs.select.outputs.schedule-idle != 'true' && needs.select.result != 'skipped' && (github.event_name == 'pull_request' || needs.select.outputs.duplicate == '') }}");
     let invocation = steps(guard)
         .into_iter()
         .find(|step| {
@@ -19,7 +19,7 @@ fn repository_guards_gate_pull_requests_without_affected_rust() {
                 .is_some_and(|run| run.contains("ci repository-guards"))
         })
         .expect("PR guard job invokes the Rust guard set");
-    assert!(invocation["if"].is_null());
+    assert_eq!(invocation["if"], "github.event_name != 'schedule'");
     assert!(invocation["run"]
         .as_str()
         .unwrap()

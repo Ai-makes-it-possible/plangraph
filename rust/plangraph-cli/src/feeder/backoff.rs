@@ -434,11 +434,34 @@ fn settle(
     }
 }
 
-/// Settle outstanding attempts from the spawner's inventory. Uncertain ones stay reserved.
+/// Whether the Keeper holds none of these claims any longer: each item is claimed at another
+/// epoch or not at all, or its lease is over.
+fn lapsed(members: &BTreeMap<String, u64>, snapshot: &Value) -> bool {
+    let now = chrono::Utc::now();
+    let over = |row: &Value| {
+        row["lease_until"]
+            .as_str()
+            .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+            .is_some_and(|at| at < now)
+    };
+    members.iter().all(|(key, epoch)| {
+        snapshot["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|row| row["key"].as_str() == Some(key))
+            .is_some_and(|row| row["state"] != "claimed" || row["epoch"] != *epoch || over(row))
+    })
+}
+
+/// Settle outstanding attempts from the spawner's inventory. Uncertain ones stay reserved while
+/// their claim holds. `snapshot` is given when every record of this computer was read: then a
+/// dispatched start without any run record is given back once its claims have lapsed.
 pub(super) fn reconcile(
     keeper: &dyn Transport,
     state: &Path,
     runs: &[Value],
+    snapshot: Option<&Value>,
     end: Option<Instant>,
 ) {
     for mut record in saved(state) {
@@ -465,6 +488,17 @@ pub(super) fn reconcile(
                     record.reason = "reservation abandoned before dispatch".into();
                 }
                 settle(keeper, state, &record, true, end);
+            }
+            None if snapshot.is_some_and(|snapshot| lapsed(&record.members, snapshot)) => {
+                for (key, epoch) in &record.members {
+                    let body = json!({"key":key,"epoch":epoch});
+                    // The claim may be gone already; the Keeper then refuses, which is as good.
+                    if let Err(error) = keeper.call_before("release?fmt=json", Some(body), end) {
+                        eprintln!("feeder claim of a start without a run: {key}: {error}");
+                    }
+                }
+                let reason = "no run record before the claim lease ended";
+                finish(keeper, state, record, "capacity", reason, end);
             }
             None => (),
         }

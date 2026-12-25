@@ -114,7 +114,7 @@ fn wrap(py: &Python, name: &str, callback: &'static MethodDef) -> Result<()> {
 }
 
 /// Run `work` in one Store write transaction; `None` leaves a Python refusal set.
-fn transaction<'py>(
+pub(super) fn transaction<'py>(
     py: &'py Python,
     store: &Object<'py>,
     work: impl FnOnce() -> Result<Option<()>>,

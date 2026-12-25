@@ -41,7 +41,7 @@ role card.
 | R-orch-04 | card | role card: orchestrator | isolated workers get inline or absolute paths |
 | R-orch-06 | card | role card: orchestrator | relaunch, never resume a no-change child |
 | R-orch-08 | code | none (gap) | record classifier refusals verbatim |
-| R-orch-10 | card | role card: orchestrator | privileged changes get Sonnet final |
+| R-orch-10 | card | role card: orchestrator | privileged changes get a second-family final review under AGENTS.md |
 | R-orch-11 | code | none (gap) | grep every route-id consumer |
 | R-orch-12 | code | none (gap) | trust_worktree before first session |
 | R-orch-13 | card | role card: planner | cross-family review for big diffs |
@@ -73,7 +73,7 @@ role card.
 | R-batch-02 | card | role card: batch | D-5952 fixed brief fields and status line |
 | R-batch-03 | card | role card: batch | The card requires the exact-head fast-checks stamp before review. The attended operating model preserves that order for scripted review and specifies lightweight gates before native review, with affected checks and stamp validation before push. |
 | R-batch-04 | card | role card: batch | The native driver evaluates confirmed HIGH+MED counts in rust/pg-spawnd/src/round_progress.rs (tests in round_progress_tests.rs). Stop on no or slow progress or a ceiling of at most eight rounds. Only the driver grants one eligible narrow fix. Replan at the stop. |
-| R-batch-05 | card | role card: batch | The card names Muse Ember, then SubQ Savant, with DeepSeek flash as the SubQ substitute. It excludes writer families and requires witnessed privileged review. For attended routing, follow the attended operating model, including its private-code checks and the G2a condition for routing required pairs without named slots. |
+| R-batch-05 | card | role card: batch | AGENTS.md sets review order. The card excludes writer families and requires witnessed privileged review. For attended routing, follow the attended operating model, including its private-code checks and the G2a condition for routing required pairs without named slots. |
 | R-batch-06 | card | role card: batch | Bind writer ACCEPT or REQUEST_CHANGES to the full head SHA. The review skill holds the current seat formats and the G3 switch to one Rust grammar. |
 | R-batch-07 | card | role card: batch | D-5946 disk floor 5 GB, stop 2 GB |
 | R-batch-08 | card | role card: batch | D-5952 spawner host placement, no local launcher |

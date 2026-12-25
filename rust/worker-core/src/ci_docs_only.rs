@@ -4,7 +4,7 @@ use std::{path::Path, sync::LazyLock};
 use regex::Regex;
 use serde_json::Value;
 
-use crate::git::git_bytes;
+use crate::git::{git, git_bytes};
 
 /// Verify the selector's coordinates and require the always-on policy checks on the docs-only path.
 pub fn verdict(
@@ -116,7 +116,19 @@ pub fn spec_only_paths(paths: &[String]) -> bool {
         })
 }
 
-/// Decode the exact committed diff and include both names of every rename.
+/// Whether a change can leave a skill link dead: any Markdown page, every file of the spec and
+/// changelog folders and the decision index. CI and writer fast checks share it, and it does not
+/// depend on whether the change is docs only.
+pub fn skill_links_can_break(paths: &[String]) -> bool {
+    paths.iter().any(|path| {
+        path.ends_with(".md")
+            || path.starts_with("docs/specs/")
+            || path.starts_with("changelog.d/")
+            || path == "tools/new_code_decisions_index.txt"
+    })
+}
+
+/// Decode the exact committed diff, including both names of renames and requiring an ancestral queue base.
 pub fn committed_paths(
     root: &Path,
     event: &str,
@@ -128,7 +140,20 @@ pub fn committed_paths(
     }
     let range = match event {
         "pull_request" => format!("{base}...{head}"),
-        "merge_group" => format!("{base}..{head}"),
+        "merge_group" => {
+            git(
+                root,
+                &[
+                    "--no-replace-objects",
+                    "merge-base",
+                    "--is-ancestor",
+                    base,
+                    head,
+                ],
+            )
+            .map_err(|_| format!("CI comparison base {base} is unreachable from {head}"))?;
+            format!("{base}..{head}")
+        }
         _ => return Err(format!("unsupported CI comparison event {event}")),
     };
     let diff = [
@@ -176,11 +201,18 @@ pub fn registered() -> impl Iterator<Item = &'static str> {
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
 }
 
-/// Match the workflow registry globs against a repository path.
+/// Whether a build or test reads the path, under any tag. Such a change is never docs only.
 pub fn registered_input(path: &str) -> bool {
+    registered_for(path, |_| true)
+}
+
+/// Match the registry globs of the accepted tags; a line without a tag has the empty one.
+pub fn registered_for(path: &str, accepts: impl Fn(&str) -> bool) -> bool {
     registered().any(|line| {
-        let pattern = line.strip_prefix("worker ").unwrap_or(line);
-        if let Some(prefix) = pattern.strip_suffix("/**") {
+        let (tag, pattern) = line.split_once(' ').unwrap_or(("", line));
+        if !accepts(tag) {
+            false
+        } else if let Some(prefix) = pattern.strip_suffix("/**") {
             path.strip_prefix(prefix)
                 .is_some_and(|tail| tail.starts_with('/'))
         } else if let Some((prefix, suffix)) = pattern.split_once('*') {

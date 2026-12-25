@@ -6,14 +6,19 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Whether a record can still hold a writer place: it is running or waiting and has not ended.
+/// The inventory parses only such records in full (`records::read_open_runs`).
+pub(crate) fn may_hold_place(row: &Value) -> bool {
+    matches!(row["status"].as_str(), Some("running" | "waiting")) && row["ended"].is_null()
+}
+
 /// Select locally owned native runs that currently occupy a writer place.
 pub(crate) fn live_writer(row: &Value) -> bool {
-    row["run_kind"] == "native-codex"
+    may_hold_place(row)
+        && row["run_kind"] == "native-codex"
         // Native writer launch required the implement role before records carried it.
         && (row["role"].is_null()
             || matches!(row["role"].as_str(), Some("implement" | "writer" | "fix")))
-        && matches!(row["status"].as_str(), Some("running" | "waiting"))
-        && row["ended"].is_null()
         && row["writer_place_released"] != true
         && row["origin_receipt"] != true
         && row["overflow_remote"] != true
@@ -201,6 +206,10 @@ pub(crate) fn decision(request: &Value, action: &str) -> Result<Value, String> {
                 "limit" => places,
                 "record" => json!({"writer_places":places,"writer_capacity_scope":project}),
                 _ => {
+                    // One rule, two reads. Admission reads each record in full as it judges it,
+                    // so it is exact at that moment: a resume publishes `running` without the
+                    // admission lock. The inventory's `read_open_runs` sorts the records out
+                    // first, which is fast enough for a display and may miss such a run.
                     let rows = request["state"]
                         .as_str()
                         .map(|state| occupancy(&json!(crate::records::list_runs(Path::new(state)))))

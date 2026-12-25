@@ -17,6 +17,9 @@ mod cargo_queue;
 #[cfg(test)]
 mod cargo_queue_tests;
 mod ci_variables;
+mod ci_waiting;
+#[cfg(test)]
+mod ci_waiting_tests;
 mod disk;
 mod disk_refusals;
 #[cfg(test)]
@@ -36,7 +39,13 @@ mod item_review;
 mod keeper;
 #[cfg(test)]
 mod keeper_tests;
+mod land_queue;
+#[cfg(test)]
+mod land_queue_tests;
 mod memory;
+mod merged_open;
+#[cfg(test)]
+mod merged_open_tests;
 mod operational;
 mod quota;
 #[cfg(test)]
@@ -109,6 +118,9 @@ pub(super) const CHECK_IDS: &[&str] = &[
     disk_refusals::ID,
     install_current::ID,
     disk_used::ID,
+    land_queue::ID,
+    ci_waiting::ID,
+    merged_open::ID,
 ];
 #[cfg(test)]
 pub(super) const META_IDS: &[&str] = &["oversight.blind"];
@@ -165,6 +177,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         item_review::ID => item_review::evaluate(ctx),
         waiting::ID => waiting::evaluate(ctx),
         always_failing::ID => always_failing::evaluate(ctx),
+        merged_open::ID => merged_open::evaluate(ctx),
         feeder_shadow::ID => feeder_shadow::evaluate(ctx),
         feeder_notice::ID => feeder_notice::evaluate(ctx),
         "feeder.error" | "feeder.refusal" | "feeder.stuck" | "feeder.silent" | "hold.unowned" => {
@@ -175,6 +188,8 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         disk_refusals::ID => disk_refusals::evaluate(ctx),
         install_current::ID => install_current::evaluate(ctx),
         disk_used::ID => disk_used::evaluate(ctx),
+        land_queue::ID => land_queue::evaluate(ctx),
+        ci_waiting::ID => ci_waiting::evaluate(ctx),
         "keeper.health" => keeper::evaluate(ctx),
         "quota.runway" => quota::evaluate(ctx),
         "session.silent" | "session.expected" | "session.ctx" => sessions::evaluate(ctx),

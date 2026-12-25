@@ -1,0 +1,31 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/attempt_outcome.rs	write	yes	E1	S1: project, route, exit class (changed)
+rust/pg-spawnd/src/attempt_outcome_tests.rs	write	yes	X1 X2 X3	S1: tests (new)
+docs-map.d/619e3640471dea8294c5a9451e8c197b1e7b0d6ec9cf54ec3eaf0cdfdda06731.map	write	yes	X1 X2 X3	docs map of attempt_outcome_tests.rs (new)
+rust/plangraph-cli/src/route_shadow/input.rs	write	yes	E2	S1: Candidate, utility (changed)
+rust/plangraph-cli/src/route_shadow/mod.rs	write	yes	E2	S1: compare (changed)
+rust/plangraph-cli/src/route_shadow/groups.rs	write	yes	E2	S1: groups (changed)
+rust/plangraph-cli/src/route_shadow/text.rs	write	yes	E2	S1: report text (changed)
+rust/plangraph-cli/tests/route_shadow.rs	write	yes	X4 X5	S1: report tests (changed)
+rust/plangraph-cli/src/bench_fetch.rs	write	yes	E3	S1: run (changed)
+rust/plangraph-cli/src/bench_fetch/catalog.rs	write	yes	E3	S1: cell record (changed)
+rust/plangraph-cli/tests/bench_fetch.rs	write	yes	X6 X8	S1: tests (changed)
+rust/plangraph-cli/benchmark_legs.toml	write	yes	E3 X8	S1: 5.6 cells (changed)
+catalog/ai-registry.json	write	yes	E3	S1: author-only entries, O1 (changed)
+rust/plangraph-cli/src/oversight/checks/route_benchmarks.rs	write	yes	E4	S1: evaluate (new)
+docs-map.d/44428779c8a7cc004efbc3670ba8b0b16748f5a877cae4894ddc3098f14a8e41.map	write	yes	E4	docs map of route_benchmarks.rs (new)
+rust/plangraph-cli/src/oversight/checks/route_benchmarks_tests.rs	write	yes	X7	S1: tests (new)
+docs-map.d/545c9a61f156282bca0fff8a9c852d23b26e10bfa8cef653ed580d31b65809d5.map	write	yes	X7	docs map of route_benchmarks_tests.rs (new)
+rust/plangraph-cli/src/oversight/checks/mod.rs	write	yes	E4	S1: registration (changed)
+rust/plangraph-cli/src/oversight/checks.toml	write	yes	E4	S1: check row (changed)
+docs/routing.md	write	yes	E2 E3 E4	S1: report, cells, check (changed)
+changelog.d/ROUTE-SHADOW-REPORT-HAS-COMPLETE-COMPARISONS.md	write	yes	E1	S1: fragment (new)
+rust/pg-spawnd/src/attempt_coverage.rs	read	yes	E1	rows that must stay
+rust/pg-spawnd/src/native_writer.rs	read	yes	E1	native exit codes
+rust/pg-spawnd/src/native_writer_flow.rs	read	yes	E1	native exit codes
+rust/pg-spawnd/src/hand_run.rs	read	yes	E1	hand run record
+rust/pg-spawnd/src/session/external_run.rs	read	yes	E1	session record
+src/plangraph/spawner/service.py	read	yes	E1	launching_leg, attempts
+src/plangraph/spawner/notify.py	read	yes	E1	delivery
+src/plangraph/routing_support/catalog_schema.sql	read	yes	E3	catalog tables
+skills/routing-registry/SKILL.md	read	yes	E3	registry edit path

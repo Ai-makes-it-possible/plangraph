@@ -51,7 +51,7 @@ never asked. First stand those with a deadline that is not over, the earliest fi
 the order of the projects, as the page Projects shows it, and inside a project the one that blocks the
 most; `#/questions/<key>` shows one. Once the saved answers have been read, the menu counts those
 without an answer. The owner's other items are folded as "Yours later", each with "Waits for …" or
-"Not asked yet", and carry no red mark; their page offers no option, only the field for the owner's own words.
+"Not asked yet", and carry no red mark; their page offers no option, only the field for the owner's own words, with "later" and "tell me more" below it.
 A rule (kind `decision`, id `RULE-…`) is in force: it is listed nowhere and nothing waits for it.
 
 A question that lacks a reference, a line `Live:`, `choices.blocks`, a consequence or a recommendation

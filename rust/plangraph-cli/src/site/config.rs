@@ -20,7 +20,15 @@ pub struct SiteConfig {
     pub site_check: SiteCheck,
     pub lane_cleanup: LaneCleanup,
     pub land_app: LandApp,
+    pub ci_waiting: CiWaiting,
     pub lab: pg_worker_core::lab_profile::Lab,
+}
+
+/// `plangraph runner waiting`: whose repositories are read for CI jobs no runner takes.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct CiWaiting {
+    pub owners: Vec<String>,
 }
 
 /// Local paths; `~/` expands to the home directory.

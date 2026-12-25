@@ -386,7 +386,7 @@ pub fn finish(f: &Finish, host: &mut dyn Host) -> Result<Vec<String>, String> {
 #[path = "finish_close.rs"]
 mod close;
 #[path = "finish_data.rs"]
-pub(super) mod data;
+pub(crate) mod data;
 #[path = "finish_resume.rs"]
 mod resume;
 use resume::Stage;

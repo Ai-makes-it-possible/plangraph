@@ -1,6 +1,7 @@
-//! What the collector's journal says about a host that gave no answer. Nothing here reaches
-//! the inventory file or the page.
+//! The lines of the collector's journal: about a host that gave no answer, and about an
+//! inventory that was written. Nothing here reaches the inventory file or the page.
 use pg_worker_core::redact::redact;
+use serde_json::Value;
 use std::{
     io::Read,
     sync::{mpsc, Arc, Mutex, PoisonError},
@@ -65,4 +66,35 @@ pub(super) fn report(host: &str, event: &str, text: &str) {
         }
         None => eprintln!("agents-view: {host}: {event}"),
     }
+}
+
+/// One line about an inventory: the hosts read, the rows and the failed sources by host.
+pub(super) fn summary(data: &Value) -> String {
+    let hosts: Vec<_> = data["hosts"].as_array().into_iter().flatten().collect();
+    let read = hosts.iter().filter(|host| host["readable"] == true).count();
+    let rows: usize = hosts
+        .iter()
+        .filter_map(|host| host["agents"].as_array().map(Vec::len))
+        .sum();
+    let mut failed = Vec::new();
+    for host in &hosts {
+        let name = host["host"].as_str().unwrap_or("unknown");
+        for source in host["failed_sources"].as_array().into_iter().flatten() {
+            let source = source["source"].as_str().unwrap_or("unknown");
+            failed.push(format!("{name} {source}"));
+        }
+    }
+    let failed = match failed.is_empty() {
+        true => "none".to_owned(),
+        false => failed.join(", "),
+    };
+    let line = format!(
+        "agents-view: hosts read {read} of {}, rows {rows}, failed sources: {failed}",
+        hosts.len()
+    );
+    // A name from a configuration may hold anything; the journal gets one line.
+    line.replace(
+        |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'),
+        "?",
+    )
 }

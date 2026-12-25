@@ -372,7 +372,7 @@ mod gate;
 use gate::pull_status;
 #[path = "ready_projection.rs"]
 mod projection;
-pub(crate) use gate::release_gate;
+pub(crate) use gate::{gates, release_gate, required_checks, Gate, Required};
 use projection::{project, Projection};
 
 #[cfg(test)]

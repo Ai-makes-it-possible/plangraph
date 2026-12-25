@@ -1,9 +1,10 @@
 //! Feeder command lifecycle and tick publication.
+use super::super::adapters::CLAIM_TOKEN;
 use super::*;
 use state::{append_event, exit_code, lock, raise_no_progress};
 
 /// Parse the feeder's command line over its production defaults.
-pub(super) fn options(home: &Path, args: &[String]) -> Result<Options, String> {
+pub(in crate::feeder) fn options(home: &Path, args: &[String]) -> Result<Options, String> {
     let mut o = Options {
         dry: false,
         readback: false,
@@ -23,6 +24,7 @@ pub(super) fn options(home: &Path, args: &[String]) -> Result<Options, String> {
         open_pulls: backlog::open_pulls,
         setting: None,
         policy_by_hand: false,
+        read_at: Instant::now(),
     };
     let mut once = false;
     let mut explicit_facts = false;
@@ -69,9 +71,10 @@ pub fn run_mechanical_tick(home: &Path, env: &Env, args: &[String]) -> i32 {
     command(home, env, args, false)
 }
 
-/// Read what permits this computer to start: the repository policy names it as the live host and
-/// its own setting allows it. A real tick without both runs dry and is recorded; the kill switch
-/// is stronger than both. Returns why the tick was held.
+/// Read what permits this computer to start: the repository policy names it as the live host, its
+/// own setting allows it and the decision that setting names grants it. A real tick without all
+/// three runs dry and is recorded; the kill switch is stronger than all of them. Returns why the
+/// tick was held.
 fn hold_unpermitted(home: &Path, env: &Env, o: &mut Options) -> Option<String> {
     let setting = live::Setting::read(home);
     let held_by = if o.dry {
@@ -80,11 +83,17 @@ fn hold_unpermitted(home: &Path, env: &Env, o: &mut Options) -> Option<String> {
         Some("kill_switch".into())
     } else if !o.live {
         Some("live_facts_required".into())
+    } else if env.get(CLAIM_TOKEN).is_none_or(|path| path.is_empty()) {
+        Some("live_login_missing".into())
     } else if o.policy_by_hand {
         Some("policy_given_by_hand".into())
     } else {
-        live::host_hold(&o.policy, home, sources::host_override(env))
-            .or_else(|| setting.as_ref().err().map(|reason| (*reason).into()))
+        live::this_computer(&o.policy, home, sources::host_override(env))
+            .and_then(|(computer, names)| {
+                let setting = setting.as_ref().map_err(|reason| (*reason).to_string())?;
+                grant::check(env, home, &o.repo, setting.decision(), &computer, &names)
+            })
+            .err()
     };
     if held_by.is_some() {
         o.dry = true;
@@ -110,6 +119,11 @@ fn command(home: &Path, env: &Env, args: &[String], public: bool) -> i32 {
             };
         }
     }
+    if let [verb, id] = args {
+        if verb == grant::VERB {
+            return grant::print_row(env, id);
+        }
+    }
     let start = Instant::now();
     let mut o = match options(home, args) {
         Ok(o) => o,
@@ -118,17 +132,21 @@ fn command(home: &Path, env: &Env, args: &[String], public: bool) -> i32 {
             return 2;
         }
     };
+    let state = home.join(".local/state/plangraph/feeder");
+    // The tick's lock comes first, so that every reading of the tick is taken under it.
+    let held_lock = (!o.dry).then(|| {
+        fs::create_dir_all(&state)
+            .map_err(|_| "cannot create feeder state".to_owned())
+            .and_then(|()| lock(&state))
+    });
+    o.read_at = Instant::now();
     let held_by = public.then(|| hold_unpermitted(home, env, &mut o));
     o.started = Some(start);
-    let state = home.join(".local/state/plangraph/feeder");
-    let mut held_lock = None;
-    let result = (|| {
-        if !o.dry {
-            fs::create_dir_all(&state).map_err(|_| "cannot create feeder state")?;
-            held_lock = Some(lock(&state)?);
-        }
-        decision(home, env, &o, &state)
-    })();
+    let result = match &held_lock {
+        // A held tick only lists, so another tick's lock does not stop it.
+        Some(Err(error)) if !o.dry => Err(error.clone()),
+        _ => decision(home, env, &o, &state),
+    };
     let held_on_error = result.is_err() && feeder_off(home);
     let (mut row, code) = match result {
         Ok(row) => {

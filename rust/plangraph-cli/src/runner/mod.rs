@@ -9,10 +9,13 @@ mod queue;
 mod repository;
 mod steps;
 mod template;
+pub(crate) mod waiting;
+#[cfg(test)]
+pub(crate) mod waiting_tests;
 
 use std::path::{Path, PathBuf};
 
-const USAGE: &str = "usage: plangraph runner plan|install --os linux --count N [--config FILE] | runner check [--count N] [--config FILE] | runner register|unregister --token-file FILE [--config FILE] | runner canary-label SLOT | runner refresh-pool | runner select-pool|select-jobs EVENT_FILE";
+const USAGE: &str = "usage: plangraph runner plan|install --os linux --count N [--config FILE] | runner check [--count N] [--config FILE] | runner register|unregister --token-file FILE [--config FILE] | runner canary-label SLOT | runner refresh-pool | runner select-pool|select-jobs EVENT_FILE | runner waiting";
 
 struct Args {
     os: Option<String>,
@@ -65,6 +68,7 @@ fn run_inner(home: &Path, args: &[String]) -> Result<i32, String> {
         #[cfg(target_os = "linux")]
         ("register" | "unregister", _) => return repository::run(home, verb == "unregister", rest),
         ("canary-label", [slot]) => return queue::canary(slot),
+        ("waiting", []) => return waiting::command(home),
         ("refresh-pool", []) => return queue::publish(),
         ("select-pool", [event]) => return queue::select(Path::new(event)),
         ("select-jobs", [event]) => return queue::select_jobs(Path::new(event)),

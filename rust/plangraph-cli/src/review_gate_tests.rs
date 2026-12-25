@@ -87,6 +87,8 @@ fn approval_families_count_passing_non_writer_families_of_that_head() {
 
 #[path = "review_gate_join_tests.rs"]
 mod joined;
+#[cfg(all(test, unix))]
+pub(crate) use joined::publish_split;
 
 #[test]
 fn reviewed_head_with_two_families_and_a_small_fix_tail_passes() {

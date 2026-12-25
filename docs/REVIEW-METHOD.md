@@ -234,6 +234,10 @@ only the diff from the last reviewed head to the new head. A stored pass counts 
 unchanged reviewed blobs, including after a main-only merge or a `.docs-map` union.
 Follow the [landing rules](../AGENTS.md#branches-and-landing) for review coverage.
 
+A head that changes a gate path or loses a Rust test is queued by the
+[land-queue tick](land-queue.md) only when a counting review states it in one line,
+`NO-CHECK-WEAKENED: <the gate paths and lost test names>`.
+
 `plangraph pull-requests` reads the same stored records to tell whether a pull request waits for a review or for an
 open finding; its [spec](specs/WEB-DATA-PULL-REQUESTS-WAIT-REASON.md) holds the rules of both.
 
@@ -290,6 +294,8 @@ The gateway endpoint comes from `OMNIROUTE_BASE_URL`,
 HTTP client imports `PLANGRAPH_GATEWAY_LOG_TOKEN` by name or uses the private
 management file. Curl 8.3 or newer supports credential expansion inside the
 HTTP client. [Curl variable documentation](https://curl.se/docs/manpage.html#Variables)
+`pg-spawnd ready` checks that the same endpoint is valid and that the client's
+credential function yields a nonblank token; it reports neither.
 
 ## Review a connected component
 

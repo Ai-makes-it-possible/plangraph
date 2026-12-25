@@ -35,18 +35,15 @@ candidate order, holds and expiry. No route or launch calls the projector yet.
 
 ## Writer and review ordering
 
+Follow [AGENTS.md](../AGENTS.md#branches-and-landing) for current writer and reviewer order.
+The route tables and prior decisions below explain existing route output and receipts.
 The review route policy also carries the [train single-seat rules](spawner-reliability.md#train-part-single-seat-rules).
 The landing backlog check and its queued recheck use these rules when judging
 an existing acceptance receipt.
 
-`planner.legs.WRITER_ORDER` starts with `cx-gpt-6.2-sol-medium`, `cx-gpt-6.2-astra`,
-then `agy-gemini-4-hydrogen-high` (agy harness, D-5903). Hydrogen is enabled,
-with an unwitnessed seat because AGY emits no served-model telemetry. Quota, cooldown, or a
-confirmed availability refusal advances without an override; safety refusals,
-cancellation, and guards still stop dispatch. Eligibility and harness policy apply first.
-These three writers precede all other cost tiers even when catalog tiers
-change. Other eligible legs retain cost-tier order, with subscriptions before
-pay-as-you-go.
+The legacy `planner.legs.WRITER_ORDER` explains the writer prefix in existing route output.
+Eligibility and harness policy apply before cost tiers. Safety refusals, cancellation and guards
+stop dispatch. Hydrogen in agy is unwitnessed because AGY emits no served-model telemetry.
 Writer and review payment ordering uses one classification function for the
 payment class of raw and catalog-projected legs, treating muse-amber as paid:
 after the implement writer prefix, no pay-as-you-go leg
@@ -259,7 +256,7 @@ on whole-suite runs; no test was skipped or weakened to hide those failures.
 Every Gemini Flash version is retired. Requests and stored target overrides fail
 with `gemini_flash_retired: model retired by operator order 2026-11-14; use
 agy-gemini-4-hydrogen (medium: agy-gemini-4-hydrogen-medium)`.
-D-5903 enables `agy-gemini-4-hydrogen-high` for implement after Sol and
+D-5903 enabled `agy-gemini-4-hydrogen-high` for implementation and
 `agy-gemini-4-hydrogen-medium` for read-only tools review (agy plan mode) in the retired Flash slot.
 Both use subscription tier, no training on data, windows 128k/256k/1m and
 max_request_tokens 900000 from the existing agy Claude 5.5 legs (same Antigravity
@@ -303,11 +300,8 @@ oldest active uncapped provider reset in `leg_state`, so legs with multi-day
 provider resets remain suppressed past 24 hours until their `reset_at` elapses.
 
 Review writer aliases (`codex`, `cx-gpt-6.2-sol`, `gpt`) share the registered
-writer-family resolver used by spawn admission and review seats. The preferred
-Gemini/free review prefix remains first; eligible OpenAI legs outside that order
-stay in the fallback list. Other legs outside the operator order
-stay excluded. Claude writers may use the
-`cx-gpt-6-luna` Codex seat. Unknown names fail with accepted family names
+writer-family resolver used by spawn admission and review seats. Use AGENTS.md
+for review eligibility. Unknown names fail with accepted family names
 and aliases within native refusal limits; registered leg/model ids remain accepted.
 Verdict delivery uses the same resolver to forward canonical writer families.
 
@@ -324,14 +318,11 @@ The catalog observation carries its own `imputed` field and provenance.
 Python `plan_spawn` includes `catalog_seed_sha` in route JSON when it gets rows
 from the default catalog and that catalog has a loaded seed digest.
 
-D-6310 retires `gpt-6.1-sol` (and `gemini-4-argon` for implement; D-6366 serves it as the first review leg), lists `opencode` as a provider,
+D-6310 retires `gpt-6.1-sol` and retires `gemini-4-argon` from implementation, lists `opencode` as a provider,
 removes the `deepseek` and `glm` family bans, and leaves no `opencode-go` leg disabled.
 The Codex newest-only policy names `gpt-6.2-sol`, the Sol leg declared in the shipped OpenCode provider.
-Implementation routes prioritize `cx-gpt-6.2-sol-medium` (with `cx-gpt-6.2-sol-{low,medium,high,xhigh,max}`
-explicit variants), `cx-gpt-6.2-astra`, and `agy-gemini-4-hydrogen-high`, with
-`opencode/deepseek-v4.1-flash-free` (200k) > `opencode-go/deepseek-v4.1-flash` (1M) >
-`opencode-go/muse-ember-1.1-free` (1M) on `opencode` as implementation fallback (`opencode-go-glm-5.3-flash`
-is disabled under D-7190 / D-3828 and retired from all routes and catalog rows).
+Follow AGENTS.md for current implementation order. The catalog's explicit Sol effort variants
+remain registered. D-7190 / D-3828 retired `opencode-go-glm-5.3-flash` from all routes and catalog rows.
 OmniRoute's `class-256k` and `class-1m` use OpenCode Go Muse Ember and keep their strict context
 floors. The retired GLM combo is listed as omitted so the OmniRoute apply step prunes it.
 The legacy OpenCode gateway alias remains in the shipped provider contract. It refers to the omitted
@@ -339,8 +330,7 @@ combo and can still appear in that client's model list.
 D-6550 (rule 3.66) uses native Codex for GPT legs. GPT falls back to the OpenCode
 gateway model when the Codex client is missing on the selected host.
 D-6667 retires the GPT-6.1 family from leg selection and explicit model launches.
-Use `gpt-6.2-sol` for direct Codex launches. The default writer in `WRITER_ORDER`
-is `cx-gpt-6.2-sol-medium`.
+Use the writer model and effort in AGENTS.md for direct launches.
 For native Codex, routing and launch admission check quota and availability independently
 of the OpenCode model listing.
 A Codex writer leg can set `minimum_client_version` as a `major.minor.patch`
@@ -349,13 +339,8 @@ Missing models and inactive or unreachable providers keep their own skip reasons
 and cannot satisfy the quota fallback.
 D-6952 pools the Antigravity Argon and Hydrogen quota across effort variants.
 Neon, Antigravity Sonnet, and Antigravity Opus each have a separate quota pool.
-D-7209 makes Claude a fallback for implementation, research and orchestration.
-While GPT Sol or Gemini Hydrogen is available, those routes skip Claude.
-When both are unavailable, Antigravity Sonnet and Opus precede the direct Claude
-subscription. For hard implementation cards, the direct subscription tries
-Sonnet xhigh before Sonnet high. A booked Codex quota remains visible as
-`codex_limited` when a Claude writer enters the plan. Reviews exclude every
-writer family regardless of the serving subscription. `opencode-go-subq-savant`
+D-7209 added Claude fallbacks. A booked Codex quota can appear as `codex_limited` in legacy plans.
+Follow AGENTS.md for writer starts and reviewer eligibility. `opencode-go-subq-savant`
 (`opencode-go/subq-savant-1.4-free`, family `subq`, 4,194,304-token window, `benchmark_optional=True`)
 routes `research` and `review` only (never `implement` or `REVIEW_REQUIRED`); cards whose
 estimate exceeds the `1m` window class prefer it first while smaller cards do not.
@@ -398,14 +383,11 @@ checkout and records the served model as Anthropic.
 `plangraph router go-row` accepts a part only with two seats that each ACCEPT its head with a
 `FILES READ` line naming files, and the keeper reads a required-seat record without
 `FILES READ` as no seat.
-GPT implement routes default to medium effort (D-6397). The native GPT review seat also uses medium effort. On gateway legs, elevated
+Use the writer effort in AGENTS.md. The native GPT review seat uses medium effort. On gateway legs, elevated
 effort requires matching `card.effort` and an operator `card.effort_decision`
 of the form `D-<number>`. Native Codex writer sessions pass
-`model_reasoning_effort=high` by default (D-7223).
-For an audited repository review, pin the explicit native Codex leg with
-`spawn --role review --leg gpt-6.2-astra-high --no-fallthrough --override-reason <reason>`.
-It launches `gpt-6.2-astra` with `model_reasoning_effort=high` and requires native Codex.
-Astra and Sol belong to the same OpenAI family. Normal writer-family and witness gates apply.
+`model_reasoning_effort=high` by default in the legacy D-7223 path.
+Astra and Sol belong to the same OpenAI family.
 A 1M spawn route uses the effective request bound of a leg that supports that class.
 For OpenCode, the active provider file supplies the selected model's context and output
 reserve, including any inherited effort variant and mandatory MiMo output cap. Declared
@@ -414,8 +396,8 @@ invalid limit refuses that leg. Launch preparation checks the provider file agai
 passes the bound to the daemon for diff assembly and final prompt admission.
 Sol and Astra declare 1,000,000 tokens, including effort variants and native sessions.
 Smaller spawn routes use 55% of declared leg context. Legs without a bound and keeper budgets use the 55% class share.
-Neon medium is on operator cost hold (D-6957). Repository-required reviews admit OpenCode Go DeepSeek and GLM tools legs, which get checkout reads and scoped test commands.
-A missing verdict or a diff-only acceptance cannot complete a repository review. The reviewer's family differs from the writer's (a gpt writer skips the gpt leg, a gemini writer skips argon).
+Use AGENTS.md for standard review order. Repository tools seats receive checkout reads and scoped test commands.
+A missing verdict or a diff-only acceptance cannot complete a repository review.
 `opencode-flint-40b-free`, `opencode-big-pickle`, and `opencode-go-beam-free` are restricted
 to low-risk job routes (`low_risk_only` otherwise, never HIGH reviews). `opencode/glm-5.3-flash-free`
 stays disabled because it is not served by `opencode models`.
@@ -442,7 +424,7 @@ directory and glob write scopes against the repository (`readiness.scope_files`)
 
 ## Codex usage limit
 
-A Codex "usage limit ... try again at <date>" reply from a run, probe or review is booked on every Codex leg with its reset time; the route lists them as `limited_until <reset>` and admits the Claude writers until then.
+A Codex "usage limit ... try again at <date>" reply from a run, probe or review is booked on every Codex leg with its reset time. The route lists them as `limited_until <reset>`. Follow AGENTS.md for writer starts at the quota ceiling.
 
 ## Research routing
 
@@ -486,14 +468,10 @@ the leg cap.
 
 ### Required review seat chain
 
-The Rust split-review and fallback dispatchers select the first two admitted
-families in D-7340 order. OpenCode Go Muse Ember 1.1 and SubQ Savant use max
-effort, followed by OpenCode Go DeepSeek V4.1 Flash and Claude Sonnet 5.5 at high
-effort. When an earlier family is unavailable, dispatch considers the remaining
-families in order. Split review fills each uncovered scope, including integration,
-with two distinct eligible families. Candidate admission still supplies the
-available legs and enforces the writer-family and host fences. The order lives in
-`rust/worker-core/src/review_part_acceptance.rs::REQUIRED_LEGS`.
+Use AGENTS.md for review order and family eligibility. Split review fills each uncovered scope,
+including integration, with two distinct eligible families. Candidate admission enforces writer-family
+and host fences. `rust/worker-core/src/review_part_acceptance.rs::REQUIRED_LEGS` explains the legacy
+D-7340 dispatch order in existing receipts.
 An integration plan also assigns groups of changed contracts to seats when a contract
 has so many readers that edge scopes would outnumber those groups.
 Selected and fallback review dispatch share the same host and queue refusal

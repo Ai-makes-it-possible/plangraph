@@ -12,7 +12,8 @@ on stdin. The Python CLI retains its checkout-local execution path. On Linux
 the native runner owns its process scope and records its PID and start tick.
 `PG_AFFECTED_TIMEOUT_SECONDS` overrides the default budget (540 seconds for local
 plans, 1,500 otherwise). The runner kills the process group, waits for its live
-members to exit, then reaps the leader and records the result. Reconciliation
+members to exit, then reaps the leader and records the result. For a moment `/proc` can
+still show a member as running that is already dying and has left the scope. Reconciliation
 verifies a killed runner's original PID is gone before releasing protection for its run directory.
 When the selected tests require a fleet helper build, the runner keeps the
 caller's Cargo wrapper ahead of a rustup bin directory already on PATH.
@@ -29,12 +30,12 @@ listed by name in `.github/workflows/tests.yml`; `ci_merge_policy` checks that l
 Affected PR CI runs the selector without the local flags. The local selection stops at 39 test files,
 except for a change under `src/plangraph/spawner/`, `planner/` or `routing_support/`, which selects every
 test that reaches it (the pre-push hook keeps the bound with `--keep-local-bound`).
-The Rust workflow test replays both pytest shard commands with a fixture runner to verify
-affected selection and the general and PostgreSQL test partition.
-The workflow tests cover push, merge queue, and manual dispatch triggers. The
-shared replay uses real Git commits to verify fresh full selection for ordinary
-merge groups. The queue gate test rejects affected-only results after the
-comparison-base policy accepts the job rollup. These jobs install the pinned
+The Rust workflow replay checks uncapped queue pytest selection and verifies
+the whole PostgreSQL partition runs when the queue selects that suite.
+The workflow tests cover push, merge queue, schedule and manual dispatch triggers.
+The shared replay uses real Git commits to check queue selection and the full
+fallback. Gate tests reject a narrower suite or package list and cover the
+first landing with a comparison base that still requires full coverage. These jobs install the pinned
 Rust toolchain without loading compiler-cache settings from the PR checkout.
 The shared-helper test stages `pg-spawnd`, `plangraph`, `pg-policy` and `pg-placement-rules` from the
 configured release target. The exposure test verifies that the Python jobs receive the staged
@@ -74,6 +75,8 @@ checkout's `rust-toolchain.toml` pin and `stable`. A broken stable Cargo
 component appears in its errors with the rustup repair commands. Fast-check
 pytest subprocesses inherit the checkout pin when they invoke Cargo from
 temporary fixture repositories.
+
+`plangraph env check` counts a program only when the current user may start it, not when any execute bit is set.
 
 The selector's optional PostgreSQL pass needs both the server binaries and
 `psycopg` in the test interpreter to start a throwaway cluster. It reports a
@@ -132,7 +135,9 @@ Pytest CI environment (read by `tests/conftest.py`, implemented in `tests/_split
   where the hosted or Postgres job already uses three shards.
   The Python shards start after the job that builds the shared release helper,
   so a waiting shard holds no runner. Affected runs skip that job and run their
-  shards. After a failed helper the shards are skipped and ci-gate is red.
+  shards. After a failed helper the shards are skipped and ci-gate is red. A
+  failed `postgres-fixtures-build` (merge runs only) skips `postgres-fixtures`
+  and keeps ci-gate red too; the shared-helper rules replay both verdicts.
   The shared release helper stages its binary from the runner's Cargo target,
   using `rust/target` when the runner does not specify a target directory. The
   fleet helper exposes that checkout's CLI to the ready and train fixtures
@@ -327,6 +332,8 @@ live keeper listeners; run it three times with xdist after fixture changes.
 The review freshness fixture makes independent commits from a common base and
 sets a local `origin/main` ref to exercise clean and conflicting merges.
 The overflow fixture uses the Cargo-built spawner and fixed worker memory readings.
+
+[Test fixtures](test-fixtures.md) describes the fixtures that keep a run independent of its host.
 
 ## Writing load-independent tests
 
@@ -534,7 +541,10 @@ checkout-built train CLI to both the test harness and that check.
 The two test steps of the CI job `postgres-fixtures` exercise
 cache integrity, anchoring, CLI administration, and the other migrated keeper
 contracts against disposable schemas. The keeper placement fixture runs in the
-keeper step. The outbox tests run on PostgreSQL.
+keeper step. The outbox tests run on PostgreSQL. Both steps run the programs of
+the `postgres-fixtures-build` archive, or `FIXTURE_TARGETS` compiled in the job;
+`ci_merge_policy` pins those commands and that the job starts when the PostgreSQL
+shards do, with that build in place of the helper.
 
 Rust integration tests hold the disposable cluster open until the fixture
 command exits. When `PLANGRAPH_TEST_PG_DSN` names an authorized database,

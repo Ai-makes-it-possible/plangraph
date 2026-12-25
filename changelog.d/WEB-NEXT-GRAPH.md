@@ -14,3 +14,4 @@
 - **WEB-NEXT-GRAPH:** A picture that arrives late no longer moves the view after the reader has moved it or gone Back, also for an opened group or a chosen item; the path line links no group without phases in the project.
 - **WEB-NEXT-GRAPH:** A new picture never leaves an empty canvas, and an item chosen after opening another group stays in view.
 - **WEB-NEXT-GRAPH:** A picture that is laid out late shows what was asked for last, also a group opened after a search or another item of the chosen phase.
+- **WEB-NEXT-GRAPH:** Choosing the same search result again brings its phase back into view; a drag made before a new address is read, and an address that only reorders the open groups, keep the view; a chosen card comes into view and Back leaves the view alone also in a browser without the Navigation API.

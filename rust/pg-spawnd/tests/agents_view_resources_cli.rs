@@ -153,7 +153,9 @@ fn a_silent_host_keeps_its_last_numbers_and_their_time() {
         ".local/state/plangraph/agents-view.json",
         json!({"hosts":[
             {"host":"far","readable":true,"collected_at":OLD,"last_contact_at":OLD,
-                "agents":[],"resources":resources},
+                "agents":[],"resources":resources,"failed_sources":[
+                    {"source":"places","reason":"timeout"},
+                    {"source":"runs","reason":"denied"}]},
             // Written before the file carried resources.
             {"host":"older","readable":true,"collected_at":OLD,
                 "agents":[{"name":"remote-worker","state":"running"}]}]}),
@@ -168,6 +170,9 @@ fn a_silent_host_keeps_its_last_numbers_and_their_time() {
         assert_eq!(far["stale"], true, "{far}");
         assert_eq!(far["last_contact_at"], OLD, "{far}");
         assert_eq!(far["resources"], resources, "{far}");
+        // The reason of a number goes with the number, the reason of the rows does not.
+        let cut = json!([{"source":"places","reason":"timeout"}]);
+        assert_eq!(far["failed_sources"], cut, "{far}");
         let older = &hosts[2];
         assert_eq!(older["last_contact_at"], OLD, "{older}");
         assert_eq!(older["agents"][0]["name"], "remote-worker", "{older}");

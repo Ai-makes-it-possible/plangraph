@@ -1,0 +1,11 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/ci_select/selection.rs	write	yes	E1	S1: environment_lock (changed)
+rust/plangraph-cli/src/ci_select/command.rs	write	yes	E1	S1: selection_report, write_selection (changed)
+.github/workflows/tests.yml	write	yes	E2	S1: select outputs, pytest, pytest-postgres (changed)
+rust/plangraph-cli/tests/ci_select_entry.rs	write	yes	X1 X2 X3	S1: tests (changed)
+rust/plangraph-cli/tests/ci_workflow_rules/pytest_selection.rs	write	yes	X4	S1: test (changed)
+docs/operations/ci-selection.md	write	yes	E1	S1: lock files (new)
+changelog.d/CI-LOCK-FILE-RUNS-THE-WHOLE-PYTHON-SUITE.md	write	yes	E1	S1: fragment (new)
+rust/worker-core/src/ci_docs_only.rs	read	yes	E1	KEYS order
+requirements-ci.txt	read	yes	E1	pinned lines
+rust/plangraph-cli/src/ci_select/gate.rs	read	yes	E2	gate reads the outputs

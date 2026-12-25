@@ -89,3 +89,27 @@ Health is reported also when Keeper cannot compare the receipt's revision with
 its copy of the repository; such a receipt proves no landing. Templates and
 units rendered by their own installer report no health. A host whose installed
 binary reports no health proves binaries only. Both cases need a `deploy` row.
+
+
+## Decision holds
+
+A unit that the operator keeps off can be recorded as held by a named field in the
+decision cell of a decision row:
+
+```text
+Deploy-Hold: host=<host id or alias> unit=<unit file> until=<YYYY-MM-DD>;
+```
+
+A hold has no effect on merge-to-done: `deploy-pending` still lists a held pair, and
+nothing reads the field yet. The reader (`keeper_policy/deploy_hold.rs`) is for the
+settlement of deployments after the merge. It takes a copy of the decisions file that
+the caller has pinned to one revision, and it fetches and writes nothing.
+
+`until` is optional and is the last day, in UTC, the hold applies. The field ends at `;`,
+at `·`, at the next named field (such as `Waives:`) or at the end of the cell, and holds
+nothing else. Write one field per `host` and `unit` pair. The row counts only when the
+header of its own table has `decision` as its third column and as many columns as the row;
+the table ends at the first line that does not start with `|`. Prose, a quoted field, a
+field with any other word and a row inside a code block give no hold. A hold ends when its day passes or when a later row
+supersedes, corrects, withdraws or replaces its decision, written with the number directly
+after the verb (`Supersedes D-12`). Other wording, such as "lifts the hold", ends nothing.

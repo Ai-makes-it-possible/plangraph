@@ -115,6 +115,44 @@ esac
     assert_eq!(receipt["is_active"], "installed");
 }
 
+/// A concurrent fork can keep the program busy after the fixture released its own writer.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_second_writer_past_the_first_release_passes() {
+    use pg_worker_core::executable_test_support::busy::{run_with_writer_then, Writer};
+
+    let (repo, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (repo, home) = (repo.path(), home.path());
+    manifest(
+        repo,
+        &BINARY.replace("bin = \"fixture\"", "bin = \"pg-process-cwds\""),
+    );
+    fs::create_dir(home.join("tools")).unwrap();
+    write_executable(
+        home.join("tools/git"),
+        "#!/bin/sh\nif [ \"$3\" = rev-parse ]; then echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; fi\n",
+    );
+    let host_sync = home.join("tools/host-sync");
+    pg_worker_core::executable_test_support::write_ready_executable(
+        &host_sync,
+        "#!/bin/sh\nexit 0\n",
+    );
+    let second = Writer::hold(&host_sync);
+    let mut holder = None;
+    let output = run_with_writer_then(
+        deploy_host_command(repo, home, "install", "bin:pg-process-cwds"),
+        &host_sync,
+        || {
+            holder = Some(std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(30));
+                second.release();
+            }));
+        },
+    );
+    holder.unwrap().join().unwrap();
+    assert!(output.status.success(), "{output:?}");
+}
+
 #[test]
 fn the_host_install_dry_run_checks_environment_keys_and_paths() {
     let (repo, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());

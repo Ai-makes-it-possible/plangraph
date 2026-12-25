@@ -33,6 +33,7 @@ impl Feeder {
             fs::create_dir_all(f.at(dir)).unwrap();
         }
         f.write("token", "fixture-token");
+        f.write("claim-token", "fixture-claim-token");
         f.write("fixture.env", "");
         f.write("rules.md", "fixture rules");
         f.write(
@@ -64,6 +65,12 @@ for arg do
     case "$arg" in http://fixture.invalid/v1/*) verb=${arg##*/} ;; esac
     previous=$arg
 done
+# Two logins, as the Keeper sees them: the reading one sees every project and writes nothing,
+# the claiming one is limited to its project.
+auth=
+IFS= read -r auth
+case "$auth" in *fixture-claim-token*) login=claim ;; *) login=read ;; esac
+if [ -f "$HOME/delay-${verb%%\?*}" ]; then /bin/sleep "$(/bin/cat "$HOME/delay-${verb%%\?*}")"; fi
 [ "$write_out" = "$(printf '\n%%{http_code}\n%%{content_type}\n%%{size_download}')" ] || exit 1
 if [ "$verb" = "$FIXTURE_SLOW_KEEPER_VERB" ] && [ -n "$verb" ]; then
     printf '%s\n' "$verb" > "$HOME/slow-keeper-started"
@@ -77,7 +84,13 @@ if [ "$status" = 204 ]; then
     printf '\n204\n\n0'
     exit 0
 fi
+reject() { printf '%s: %s %s\n' "$1" "$verb" "$data" >> "$HOME/unexpected"; exit 1; }
 body=$(
+case "$login:$verb" in
+    read:claim\?* | read:release\?* | read:feeder_backoff\?*)
+        reject 'the Keeper refuses a login without the project' ;;
+    claim:attempts\?*) reject 'the history of one project only' ;;
+esac
 case "$verb" in
     ready\?*) /bin/cat "$HOME/ready.json" ;;
     attempts\?*) if [ -f "$HOME/attempts.json" ]; then /bin/cat "$HOME/attempts.json"; else printf '[]'; fi ;;
@@ -90,12 +103,24 @@ case "$verb" in
             for epoch in 11 22; do
                 if [ -f "$HOME/held-$epoch" ]; then state=claimed; else state=open; fi
                 key=${epoch%?}
-                printf '%s{"key":"plangraph:AAA-%s","state":"%s","epoch":%s}' "$comma" "$key" "$state" "$epoch"
+                # The priorities of the fixture's ready list.
+                if [ "$epoch" = 11 ]; then priority=20; else priority=10; fi
+                printf '%s{"key":"plangraph:AAA-%s","state":"%s","epoch":%s,"priority":%s}' "$comma" "$key" "$state" "$epoch" "$priority"
                 comma=,
             done
             printf ']}'
         fi ;;
-    whoami\?*) if [ -f "$HOME/whoami.json" ]; then /bin/cat "$HOME/whoami.json"; else printf '{"name":"fixture","role":"worker"}'; fi ;;
+    show\?*) if [ -f "$HOME/show-${verb##*key=}" ]; then /bin/cat "$HOME/show-${verb##*key=}"
+        else
+            case "${verb##*key=}" in *BBB-1) epoch=33 ;; *AAA-2) epoch=22 ;; *) epoch=11 ;; esac
+            if [ -f "$HOME/held-$epoch" ]; then state=claimed; else state=open; fi
+            printf '{"state":"%s","epoch":%s,"evidence":[],"work_exists":{"commits":[],"lanes":[]}}' "$state" "$epoch"
+        fi ;;
+    whoami\?*)
+        if [ "$login" = claim ]; then
+            if [ -f "$HOME/whoami-claim.json" ]; then /bin/cat "$HOME/whoami-claim.json"; else printf '{"name":"fixture","role":"worker","projects":["plangraph"]}'; fi
+        elif [ -f "$HOME/whoami.json" ]; then /bin/cat "$HOME/whoami.json"
+        else printf '{"name":"fixture","role":"worker","projects":[]}'; fi ;;
     claim\?*)
         printf '%s\n' "$data" >> "$HOME/claims"
         if [ -f "$HOME/off-on-claim" ]; then : > "$HOME/.config/plangraph/feeder.off"; fi
@@ -103,9 +128,12 @@ case "$verb" in
         case "$data" in
             '{"key":"plangraph:AAA-1"}') epoch=11 ;;
             '{"key":"plangraph:AAA-2"}') epoch=22 ;;
+            '{"key":"plangraph:BBB-1"}') [ -f "$HOME/claim-bbb" ] || exit 1; epoch=33 ;;
             *) exit 1 ;;
         esac
         printf '%s\n' "$epoch" > "$HOME/held-$epoch"
+        # The Keeper lists a claimed item as ready no longer.
+        if [ -f "$HOME/ready-after-claim-$epoch" ]; then /bin/cp "$HOME/ready-after-claim-$epoch" "$HOME/ready.json"; fi
         printf '{"epoch":%s}' "$epoch" ;;
     release\?*)
         printf '%s\n' "$data" >> "$HOME/releases"
@@ -113,6 +141,7 @@ case "$verb" in
         case "$data" in
             '{"epoch":11,"key":"plangraph:AAA-1"}'|'{"key":"plangraph:AAA-1","epoch":11}') epoch=11 ;;
             '{"epoch":22,"key":"plangraph:AAA-2"}'|'{"key":"plangraph:AAA-2","epoch":22}') epoch=22 ;;
+            '{"epoch":33,"key":"plangraph:BBB-1"}'|'{"key":"plangraph:BBB-1","epoch":33}') epoch=33 ;;
             '{"epoch":41,"key":"plangraph:OLD-1"}'|'{"key":"plangraph:OLD-1","epoch":41}') epoch=41 ;;
             *) exit 1 ;;
         esac
@@ -127,7 +156,6 @@ case "$verb" in
             else printf '{"limits":{},"items":{}}'; fi
         else
             printf '%s\n' "$data" >> "$HOME/backoff-writes"
-            reject() { printf '%s: %s\n' "$1" "$data" >> "$HOME/unexpected"; exit 1; }
             attempt=${data#*'"attempt":"'}
             [ "$attempt" != "$data" ] || reject 'no attempt'
             attempt=${attempt%%'"'*}
@@ -144,6 +172,7 @@ case "$verb" in
                     case "$key" in
                         plangraph:AAA-1) member=1 ;;
                         plangraph:AAA-2) member=2 ;;
+                        plangraph:BBB-1) member=3 ;;
                         *) reject 'unknown member' ;;
                     esac
                     case "$reserved" in
@@ -157,17 +186,19 @@ case "$verb" in
                     uno='{"key":"plangraph:AAA-1","epoch":11}' dos='{"key":"plangraph:AAA-2","epoch":22}'
                     # The Keeper reads a map, so member and field order do not matter.
                     rest=$members roster=
-                    for pair in "$one" "$uno" "$two" "$dos"; do
+                    three='{"epoch":33,"key":"plangraph:BBB-1"}' tres='{"key":"plangraph:BBB-1","epoch":33}'
+                    for pair in "$one" "$uno" "$two" "$dos" "$three" "$tres"; do
                         case "$rest" in *"$pair"*) ;; *) continue ;; esac
-                        case "$pair" in *AAA-1*) roster=1$roster ;; *) roster=${roster}2 ;; esac
+                        case "$pair" in *AAA-1*) roster=1$roster ;; *BBB-1*) roster=${roster}3 ;; *) roster=${roster}2 ;; esac
                         rest=${rest%%"$pair"*}${rest#*"$pair"}
                     done
                     case "$rest:$roster" in
-                        :1|:2|,:12) ;;
+                        :1|:2|:3|,:12) ;;
                         *) reject 'unknown member or epoch' ;;
                     esac
                     case "$roster" in *1*) [ -f "$HOME/held-11" ] || exit 1 ;; esac
                     case "$roster" in *2*) [ -f "$HOME/held-22" ] || exit 1 ;; esac
+                    case "$roster" in *3*) [ -f "$HOME/held-33" ] || exit 1 ;; esac
                     case "$data" in
                         *'"op":"dispatch"'*)
                             [ "$reserved" = "$roster" ] || reject 'not the reservation'
@@ -198,6 +229,12 @@ printf '%s\n%s\n%s\n%s' "$body" "$status" "$content_type" "${#body}"
             r#"
 case "$*" in
     *'cli ps'*)
+        # What a test changes while the writers of this computer are listed.
+        if [ "$4" = --local ] && [ -f "$HOME/on-inventory" ]; then . "$HOME/on-inventory"; /bin/rm "$HOME/on-inventory"; fi
+        # The real listing asks other computers over SSH.
+        if [ -f "$HOME/remote-query" ]; then ssh -o BatchMode=yes -o ConnectTimeout=2 -- fixture "$(/bin/cat "$HOME/remote-query")" >/dev/null; fi
+        # The real listing finishes abandoned runs through this program, when it can run it.
+        if [ -n "$PLANGRAPH_LIFECYCLE_PUBLISHER" ]; then "$PLANGRAPH_LIFECYCLE_PUBLISHER" reconcile-supervisors 2>/dev/null; fi
         if [ -f "$HOME/spawns" ] && [ -f "$HOME/list-after-spawn" ]; then
             [ "$4" = --local ] || exit 1
             set -- "$HOME"/.local/share/plangraph/handoffs/plan-order/reviews/status-*/status.txt
@@ -215,7 +252,9 @@ case "$*" in
         printf '%s\n' "$FIXTURE_RECEIPT"
         exit 2 ;;
     *fetch_snapshot_rows*)
-        printf '[{"provider":"codex","window_key":"w","remaining_percentage":80,"created_at":%s}]' "$FIXTURE_TIME" ;;
+        left=80
+        if [ -f "$HOME/quota-left" ]; then left=$(/bin/cat "$HOME/quota-left"); fi
+        printf '[{"provider":"codex","window_key":"w","remaining_percentage":%s,"created_at":%s}]' "$left" "$FIXTURE_TIME" ;;
     *) printf '%s\n' "$*" >> "$HOME/unexpected"; exit 1 ;;
 esac
 "#,
@@ -270,6 +309,7 @@ esac
             .env("PLANGRAPH_ENV_FILE", self.at("fixture.env"))
             .env("PG_URL", "http://fixture.invalid")
             .env("PG_TOKEN_FILE", self.at("token"))
+            .env("PG_FEEDER_TOKEN_FILE", self.at("claim-token"))
             .env("FIXTURE_TIME", self.now.to_string());
         command
     }

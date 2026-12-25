@@ -88,6 +88,8 @@ export interface CanvasProps {
   onArrows?: (some: boolean) => void
   /** Box to move the keyboard focus to once it is on screen; a new object asks anew. */
   wanted?: { box: string } | null
+  /** The card of the search result chosen last; a new object asks the view for it anew. */
+  picked?: { box: string } | null
   /** Filled with the function that shows the whole picture, for a `FitButton`. */
   fitRef?: Ref<() => void>
 }

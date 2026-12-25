@@ -10,6 +10,7 @@ pub(super) struct Config {
     pub(super) shared_state: PathBuf,
     pub(super) github_repo: String,
     pub(super) host: String,
+    #[serde(default)]
     pub(super) canary: String,
     pub(super) whoami: Vec<String>,
     pub(super) spawn: Vec<String>,
@@ -17,7 +18,11 @@ pub(super) struct Config {
     pub(super) units: Vec<String>,
     #[serde(default = "super::default_non_release_health_units")]
     pub(super) non_release_health_units: Vec<String>,
-    #[serde(default)]
+    /// `with_keeper_backup` as the policy states it; without it the host role decides.
+    #[serde(default, rename = "with_keeper_backup")]
+    pub(super) keeper_backup_policy: Option<bool>,
+    /// Whether this cycle's release holds `pg-keeper-backup`; settled from the policy and the role.
+    #[serde(skip)]
     pub(super) with_keeper_backup: bool,
     pub(super) build_host: Option<super::super::rollout_artifacts::BuildHost>,
     #[serde(default)]
@@ -32,6 +37,14 @@ impl Config {
         self.shared_state.join(self.github_repo.replace('/', "~"))
     }
 
+    /// Refuse a policy that names no canary.
+    fn require_canary(&self) -> Result<(), String> {
+        if self.canary.is_empty() {
+            return Err("host-sync.json has no canary: set \"canary\" to the host id of the one computer that installs a new release first".into());
+        }
+        Ok(())
+    }
+
     /// Require explicit fleet identity, a mounted receipt store, and safe health probes.
     pub(super) fn validate(&self) -> Result<(), String> {
         if !self.repo.is_absolute() || !self.shared_state.is_absolute() {
@@ -44,6 +57,7 @@ impl Config {
         {
             return Err("build_host state_dir and bin_dir must be absolute paths".into());
         }
+        self.require_canary()?;
         let slug_words = self.github_repo.split('/').collect::<Vec<_>>();
         let safe = |word: &str| {
             !word.is_empty()
@@ -96,6 +110,7 @@ pub(crate) fn check_mirrors(
         Err(error) => return Err(error),
     };
     let config: Config = serde_json::from_reader(file)?;
+    config.require_canary().map_err(std::io::Error::other)?;
     if config.checkout_mirrors.is_empty()
         || (config.repo != repo
             && config.repo.canonicalize().ok().as_deref() != Some(&repo.canonicalize()?))

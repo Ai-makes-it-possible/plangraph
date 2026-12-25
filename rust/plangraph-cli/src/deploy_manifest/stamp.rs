@@ -15,6 +15,8 @@ pub struct ReleaseStamp {
     pub head: String,
     pub rust_tree: String,
     pub manifest_sha256: String,
+    /// The `deploy/` tree, which holds every unit source.
+    pub deploy_tree: String,
     pub digest: String,
 }
 
@@ -154,6 +156,9 @@ impl ReleaseStamp {
         let (_, _, rust_tree) = tree_entry(repo, &head, "rust")?
             .filter(|(mode, kind, _)| mode == "040000" && kind == "tree")
             .ok_or_else(|| io::Error::other("checkout has no Rust tree"))?;
+        let (_, _, deploy_tree) = tree_entry(repo, &head, "deploy")?
+            .filter(|(mode, kind, _)| mode == "040000" && kind == "tree")
+            .ok_or_else(|| io::Error::other("checkout has no deploy tree"))?;
         let manifest_sha256 = blob_hash(repo, &head, MANIFEST_PATH)?
             .ok_or_else(|| io::Error::other(format!("checkout is missing {MANIFEST_PATH}")))?;
         let exceptions = blob_hash(repo, &head, EXCEPTIONS_PATH)?;
@@ -168,6 +173,7 @@ impl ReleaseStamp {
             head,
             rust_tree,
             manifest_sha256,
+            deploy_tree,
             digest,
         })
     }

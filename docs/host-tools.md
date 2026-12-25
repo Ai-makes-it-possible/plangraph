@@ -8,6 +8,8 @@ reader, and bounded subprocesses. The Cargo fixture signals readiness after
 naming its process leader and opening its build output. The fixture reader uses
 observations from that child. Each CLI fixture supplies its own configuration,
 state and user bus settings.
+A fixture that needs a cleanup below the floor holds its device in the pressure
+ledger, because `--cleanup-free-bytes` counts up to half of the filesystem only.
 
 `host-sync --check-protoc` compiles a probe that imports
 `google/protobuf/field_mask.proto` and prints its include status. It uses
@@ -200,12 +202,15 @@ last and checked at removal. Each repository identity read has the 30 s Git
 limit of the cleaner and ends by the deadline of its stage, 180 s, 240 s or
 900 s. Every probe before a removal ends by that deadline too. The last step
 asks it again, notes the first removal and removes. A read that runs out of time
-is `run_budget` in every stage, maintenance included.
+is `run_budget` in every stage, maintenance included. The order of a pass, its
+partial result and the scan it keeps are in
+[disk hygiene under its time limit](disk-hygiene-scan.md).
 
 What no limit of a call ends, one hard stop ends. The run that the unit manager
 starts itself (`SYSTEMD_EXEC_PID`) and that applies removals starts a watchdog
 with its pass deadline; a preview or a run by hand does not. 30 s after the
-deadline it writes one row to the journal and stdout, with
+deadline it writes one row to the journal and then to stdout, also when stdout is
+closed, with
 `budget_exhausted: true`, `hard_stop: true`, the `stage` it stopped in and the
 freed bytes counted so far, a lower bound. `disk-hygiene.json` keeps the last
 complete report. Only one of the pass and the stop writes a row; a row that
@@ -268,7 +273,8 @@ interrupted or unconfirmed removal. A removal also first drops the stored
 every directory holding the path.
 
 The disk hygiene timer checks terminal native worktrees in run state and on
-configured worktree mounts. A clean checkout registered to its recorded
+configured worktree mounts. A clean checkout (ignored files inside `__pycache__/`
+and `.pytest_cache/` aside) registered to its recorded
 repository can be removed after three idle days if its HEAD is reachable
 from a local origin tracking branch, including a pushed lane. A recorded
 ended or merged work copy can skip the idle window. So can an ended native
@@ -570,6 +576,8 @@ The keeper host runs oversight every minute. The [oversight inbox guide](operati
 covers schedules, collection, acknowledgements and the failed-unit baseline.
 The same guide describes `units.service-failed` (one line per failed manifest
 unit) and `keeper.waiting`, which replaced the Python oversight-check unit.
+A failed unit of the manifest is named also when its file is gone, and a forced
+`oversight run --check host.load` neither files nor clears the overflow finding and takes up no line to send.
 On workers, `plangraph oversight run --check feeder.notice` reads persisted feeder
 counters and warns when a current host and notice kind spans 24 hours. See the
 [feeder state and recovery rules](writer-feeder.md#scheduled-shadow-decisions).
@@ -577,10 +585,16 @@ If the host registry is unreadable, `feeder.error` still reports failure events
 and flags incomplete idle-place coverage. `feeder.silent` and `hold.unowned`
 continue to check the local timer and hold state.
 
+On the keeper host `landing.queue` reports a [land-queue tick](land-queue.md) that cannot
+read a source or does not run, and `ci.waiting` reports a [CI job that no runner takes](ci-waiting.md)
+once two hourly runs see it.
+
 `plangraph oversight run --check feeder.shadow` also reads the start record
-`feeder/starts.jsonl`. A live feeder writer whose status file is on no start row
+`feeder/starts.jsonl` and the status files kept from aged-out rows in
+`feeder/permitted-starts.txt`. A live feeder writer whose status file is in neither
 is an urgent finding. A `pg-feeder.timer` active for ten minutes without a shadow
-record in the last ten is a warning. An unreadable start record or timer state
+record in the last ten is a warning. A shadow history that cannot be read does
+not show that the unit writes none. An unreadable start record or timer state
 makes the pass incomplete.
 
 On the keeper host, `plangraph oversight run --due` evaluates local spawner run
@@ -678,6 +692,10 @@ records after seven days and preserve usable samples alongside unreadable rows.
 The `run.priority` oversight check lists processes of running runs above agent priority
 ([run priority](operations/run-priority.md)).
 
+The `merge.open-overdue` oversight check names every key that is still open,
+claimed or in review 2 hours after its whole `Plan-Item` reached main
+([how the scheduled pass closes](keeper-operations.md#check-the-list-then-lift-the-marker)).
+
 ### Items in review
 
 The `item.review` oversight check reads the items in review every ten minutes on
@@ -700,7 +718,9 @@ router and system) refuses when the item's update time, head or verdicts changed
 since the check read it. Else it writes `Back to open (epoch N): <reason>` into
 the note and releases the claim as an ordinary release does. The check raises one
 urgent finding to the attended implementer, also when the answer to the return was
-lost. One pass returns at most ten items. Questions, operator tasks and goals are
+lost. The verb's one-transaction write is shared with the
+[lift verbs](keeper/lift.md). One pass returns at most ten items.
+Questions, operator tasks and goals are
 left alone. When run records cannot be read, the check starts and returns nothing
 and reports that it is blind.
 
@@ -754,6 +774,10 @@ Hygiene checks both flat native run paths and project-specific run paths. A
 terminal run with a stale live registry row still needs the normal idle,
 ownership, publication and process checks. A clone with incomplete process
 evidence stays in place.
+
+The publication check of a clone runs Git without the caller's `GIT_*`
+variables, so it reads the clone and its registered source and no other
+repository.
 
 Disposable reaper dry runs and removals both require current checkout pins,
 run ownership and process inventory. If inventory exhausts the cleanup budget,
@@ -837,6 +861,9 @@ The generated environment carries the ordered build and worktree mount lists,
 the drive policies, and the configured writer cap. An eligible build drive
 also supplies the default Cargo target. Host sync preserves other assignments
 and verifies the environment of any active service it restarts.
+An assignment in an environment file that a shipped unit reads, including
+`hand-writer-reaper.env` for `pg-disk-hygiene.service` and
+`pg-spawnd-serve.service`, overrides the profile default.
 
 Worktree drive admission reads `PLANGRAPH_WORKTREE_MOUNTS`,
 `PLANGRAPH_WORKTREE_DRIVE_POLICY`, `PLANGRAPH_WORKTREE_MOUNT_SELECTION` and

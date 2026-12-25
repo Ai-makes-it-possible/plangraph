@@ -18,6 +18,7 @@ mod daemon;
 pub(crate) mod deploy_scan;
 pub(crate) mod named;
 mod preflight;
+mod proposals;
 mod refresh;
 pub mod undeployed;
 
@@ -96,8 +97,8 @@ pub enum Pass {
 }
 
 /// The `require_seats` switch: unset leaves the keeper's own `require_seats` setting in force
-/// (the request omits the field); `1`, `true` or `on` demands seats, `0`, `false` or `off` flags a
-/// missing seat instead.
+/// (the request omits the field, and the keeper-scope pass then demands seats); `1`, `true` or `on`
+/// demands seats, `0`, `false` or `off` flags a missing seat instead.
 pub fn require_seats(env: &Env) -> Result<Option<bool>, String> {
     match env
         .get(SWITCH)
@@ -360,8 +361,8 @@ impl DeadlineKeeper<'_> {
     }
 }
 
-/// The proposal run's Keeper: no request outlives the pass budget, and every error stays what the
-/// Keeper or curl made it, because the skip rule reads it.
+/// The proposal run's Keeper: no request starts or lasts past the pass budget. Every error stays
+/// what the Keeper or curl made it, and a spent budget reads as a timeout: the skip rule reads them.
 struct BudgetKeeper<'a> {
     env: &'a Env,
     max_time_secs: u32,
@@ -369,18 +370,19 @@ struct BudgetKeeper<'a> {
 }
 
 impl BudgetKeeper<'_> {
-    /// Never zero: curl reads that as no limit at all.
-    fn limit(&self, now: Instant) -> u32 {
-        let left = self.deadline.saturating_duration_since(now).as_secs();
-        left.clamp(1, self.max_time_secs.into()) as u32
+    /// `None` once the budget is spent. Never zero: curl reads that as no limit at all.
+    fn limit(&self, now: Instant) -> Option<u32> {
+        let left = self.deadline.saturating_duration_since(now);
+        (!left.is_zero()).then(|| left.as_secs().clamp(1, self.max_time_secs.into()) as u32)
     }
 }
 
 impl Transport for BudgetKeeper<'_> {
     fn call(&self, verb: &str, body: Option<Value>) -> Result<Value, String> {
+        let max_time_secs = self.limit(Instant::now()).ok_or(KEEPER_TIMEOUT)?;
         SlowKeeper {
             env: self.env,
-            max_time_secs: self.limit(Instant::now()),
+            max_time_secs,
         }
         .call(verb, body)
     }
@@ -693,46 +695,7 @@ pub fn reconcile_with(
     let alert = report["alert"]
         .as_bool()
         .ok_or("missing watcher alert state")?;
-    let close = report["would_close"]
-        .as_array()
-        .ok_or("missing close proposals")?;
-    let listed = report["listed"]
-        .as_array()
-        .ok_or("missing refused proposals")?;
-    if count != (close.len() + listed.len()) as u64 {
-        return Err("merged count does not match the proposal rows".into());
-    }
-    let mut proposals = Vec::new();
-    let mut refusals = std::collections::BTreeMap::new();
-    let mut deployment_pending = Vec::new();
-    for row in close {
-        proposals.push(json!({"action": "CLOSE", "item": row}));
-    }
-    for row in listed {
-        let reason = row["reason"].as_str().ok_or("missing refusal reason")?;
-        let (code, detail) = reason.split_once(": ").unwrap_or((reason, ""));
-        let tag = detail.split(':').next().unwrap_or_default();
-        let tag = match code {
-            "coverage" | "same_family" | "family_unknown" => "seats_missing",
-            "evidence_unverified" if detail.starts_with("NO-WITNESS ") => "seats_missing",
-            _ if !tag.is_empty() && tag.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') => tag,
-            _ => code,
-        };
-        *refusals.entry(tag).or_insert(0usize) += 1;
-        let action = match tag {
-            "decision_merge_only" => "CLOSE",
-            "unmerged_work_or_lanes_unknown" => "SLICE-OPEN",
-            "deploy_pending" => {
-                deployment_pending.push(row);
-                continue;
-            }
-            "seats_missing" | "owner_hold" => continue,
-            _ => "RESCOPE",
-        };
-        proposals.push(json!({"action": action, "item": row}));
-    }
-    let batch = json!({"merged_not_done": count, "alert": alert, "refusals": refusals,
-                       "proposals": proposals, "deployment_pending": deployment_pending});
+    let batch = proposals::batch(&report, count, alert)?;
     let text = batch.to_string();
     pg_worker_core::run::record_io::atomic_write_private(state, text.as_bytes())
         .map_err(|err| format!("write watcher state {}: {err}", state.display()))?;
@@ -830,7 +793,21 @@ mod tests {
             }
             .limit(now)
         };
-        assert_eq!([limit(400), limit(70), limit(0)], [MAX_TIME_SECS, 70, 1]);
+        let limits = [limit(400), limit(70), limit(0)];
+        assert_eq!(limits, [Some(MAX_TIME_SECS), Some(70), None]);
+    }
+
+    /// An environment without a Keeper: a request that started would fail in another way.
+    #[test]
+    fn a_proposal_request_does_not_start_once_the_budget_is_spent() {
+        let env = Env::new();
+        let spent = BudgetKeeper {
+            env: &env,
+            max_time_secs: MAX_TIME_SECS,
+            deadline: Instant::now(),
+        };
+        let reply = spent.call("close_merged_auto", None);
+        assert_eq!(reply, Err(KEEPER_TIMEOUT.into()));
     }
 
     #[test]

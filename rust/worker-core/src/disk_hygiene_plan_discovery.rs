@@ -6,6 +6,7 @@ use crate::{
     cargo_pool_trim::{remove_guarded_until, stamp},
     disk_hygiene::Device,
     idle_targets,
+    sweep_runs::RunIndex,
 };
 use std::{os::unix::fs::MetadataExt, time::SystemTime};
 #[path = "disk_hygiene_devices.rs"]
@@ -16,56 +17,6 @@ mod shm;
 #[path = "disk_hygiene_plan_site_roots.rs"]
 mod site_roots;
 use shm::pytest_run;
-pub(super) fn rank_candidate(
-    row: &mut Ranked,
-    item: &Candidate,
-    budget: &Budget<'_>,
-    uid: u32,
-    deadline: Instant,
-    left: &mut usize,
-    resuming: bool,
-) {
-    let tick = (budget.clock)();
-    let end = deadline.min(tick + budget.candidate_for.saturating_sub(row.spent));
-    let result = (|| {
-        item.safe(uid)?;
-        let _lease = item.lease()?;
-        if let Some(observed) = row.walk.root_stamp() {
-            let current = fs::symlink_metadata(&item.path).map_err(|_| "probe_unavailable")?;
-            if stamp(&current) != observed {
-                row.walk = ArtifactWalk::default();
-            }
-        }
-        if resuming {
-            match row.walk.unchanged(|| (budget.clock)() < end) {
-                Some(false) => row.walk = ArtifactWalk::default(),
-                Some(true) if row.walk.root_stamp().is_none() => row.walk = ArtifactWalk::default(),
-                Some(true) => (),
-                None => {
-                    row.spent = budget.candidate_for;
-                    return Ok(());
-                }
-            }
-        }
-        let count = budget
-            .slice_entries
-            .min(budget.candidate_entries - row.work)
-            .min(*left);
-        for _ in 0..count {
-            if row.walk.complete || (budget.clock)() >= end {
-                break;
-            }
-            row.measured = true;
-            row.work += 1;
-            *left -= 1;
-            row.walk
-                .step(&item.path, item.cutoff, item.identity.0, uid, item.fixtures)?;
-        }
-        Ok(())
-    })();
-    row.reason = result.err();
-    row.spent += (budget.clock)().saturating_duration_since(tick);
-}
 pub struct Layout<'a> {
     pub repo: &'a Path,
     pub roots: &'a [PathBuf],
@@ -469,6 +420,17 @@ impl Layout<'_> {
         state: &Path,
         end: Instant,
     ) -> io::Result<Option<&'static str>> {
+        self.protection_indexed(item, state, end, &RunIndex::default())
+    }
+
+    /// [`Layout::protection`] with the run listing that one pass shares while it ranks.
+    pub fn protection_indexed(
+        &self,
+        item: &Candidate,
+        state: &Path,
+        end: Instant,
+        runs: &RunIndex,
+    ) -> io::Result<Option<&'static str>> {
         let policy = crate::cleanup_policy::Policy::load()?;
         if policy.protects_path(&item.path) {
             return Ok(Some("protected_project"));
@@ -479,7 +441,8 @@ impl Layout<'_> {
                 .file_name()
                 .and_then(|name| name.to_str())
                 .ok_or_else(|| io::Error::other("invalid run target name"))?;
-            let owner = crate::sweep_runs::target_run_ownership(state, id, Some(end), &policy)?;
+            let owner =
+                crate::sweep_runs::target_run_ownership_in(runs, state, id, Some(end), &policy)?;
             if owner.protected {
                 return Ok(Some("protected_project"));
             }
@@ -749,51 +712,6 @@ fn sweep_idle(
             item.maintenance = false;
         }
     }
-}
-
-pub(super) fn rank_slices(
-    rows: &mut [(Candidate, Ranked)],
-    budget: &Budget<'_>,
-    end: Instant,
-    refresh: bool,
-    held: Option<&Path>,
-) {
-    // SAFETY: geteuid has no preconditions.
-    let uid = unsafe { libc::geteuid() };
-    let mut left = budget.rank_entries;
-    loop {
-        let before = left;
-        for (item, row) in &mut *rows {
-            if left == 0 || (budget.clock)() >= end {
-                break;
-            }
-            if row.reason.is_none()
-                && !row.walk.complete
-                && held != Some(&item.lease_root)
-                && row.work < budget.candidate_entries
-                && row.spent < budget.candidate_for
-            {
-                rank_candidate(
-                    row,
-                    item,
-                    budget,
-                    uid,
-                    end,
-                    &mut left,
-                    refresh && row.work == 0,
-                );
-            }
-        }
-        if left == before {
-            break;
-        }
-    }
-    rows.sort_by(|(a, ra), (b, rb)| {
-        ra.late
-            .cmp(&rb.late)
-            .then_with(|| rb.walk.bytes.cmp(&ra.walk.bytes))
-            .then_with(|| a.path.cmp(&b.path))
-    });
 }
 
 /// A candidate's freshness and ownership walk, held under its removal lease.

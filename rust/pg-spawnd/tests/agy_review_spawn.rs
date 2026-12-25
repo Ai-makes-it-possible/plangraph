@@ -6,6 +6,9 @@ mod test_python;
 #[path = "common/binary.rs"]
 mod binary;
 mod common;
+#[allow(dead_code)]
+#[path = "common/placement.rs"]
+mod placement;
 #[path = "../../test_support/review_registry.rs"]
 mod review_registry;
 use common::{ChildGuard, McpClient, TempDir};
@@ -160,12 +163,13 @@ fn run_review(retry: bool, sonnet_harness: Option<&str>, mode: &str) {
     let config = state.path().join("config");
     review_registry::write(&config, "local", state.path(), &repo);
     let socket = state.path().join("socket");
-    let child = Command::new(binary::spawnd())
+    let mut daemon = Command::new(binary::spawnd());
+    placement::isolate(&mut daemon, state.path());
+    let child = daemon
         .args(["serve", "--no-scope", "--host-id", "local", "--socket"])
         .arg(&socket)
         .arg("--state")
         .arg(state.path())
-        .env("XDG_CONFIG_HOME", config)
         .env("PG_SPAWND_ADAPTER", &route)
         .env("PG_SPAWND_LAUNCH_CMD", &launch)
         .env("PLANGRAPH_RELIABILITY_LEG_REF", "on")

@@ -1,19 +1,22 @@
 //! What each request of the page does: what it asks to write, whether that may be written and
 //! what the reply says. `store` holds the saved rows and the rules of an item.
+use super::history::History;
 use super::store::{
     body_bytes, check_choice, check_length, check_open, check_order, counting, in_effect,
     is_item_name, note_unreadable, question_digest, refuse, remaining, stored_digest, unknown,
-    words, AnswerBody, Body, OrderBody, Reply, Row, BODY_MAX, ORDER_TO, SENDER,
+    words, AnswerBody, Body, LaterBody, MoreBody, OrderBody, Reply, Row, BODY_MAX, ORDER_TO,
+    SENDER,
 };
-use super::Config;
+use super::{lists, Config};
 use crate::fleet_msg::endpoint::Keeper;
 use crate::fleet_msg::{rows, Failure};
-use chrono::{SecondsFormat, Utc};
+use chrono::{NaiveDate, SecondsFormat, Utc};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// The time a 409 spends at most on asking whether the item changed.
@@ -21,8 +24,27 @@ const ASK_CHANGE: Duration = Duration::from_secs(1);
 /// Of the time for the work, what the last look-up of a request and its reply keep for themselves.
 const REPLY_RESERVE: Duration = Duration::from_secs(1);
 
+/// What the service keeps between requests.
+pub(super) struct Memory {
+    /// When each taken message was taken; this never changes, so it is asked for once.
+    taken: Mutex<BTreeMap<i64, String>>,
+    history: History,
+}
+
+impl Memory {
+    pub fn new(history: History) -> Self {
+        Self {
+            taken: Mutex::default(),
+            history,
+        }
+    }
+}
+
+/// The longest a request for the history waits for what is new.
+const HISTORY_WAIT: Duration = Duration::from_secs(1);
+
 /// 409 with the question as it is now, for the page to show in place of its own.
-fn changed(item: &Value) -> Reply {
+pub(super) fn changed(item: &Value) -> Reply {
     let question = json!({"title": item["title"], "description": item["description"],
         "choices": item["choices"]});
     Reply(
@@ -70,6 +92,28 @@ struct AnswerRequest {
     text: String,
     replaces: i64,
     shown: String,
+    /// The hash of the lift list the page showed, if it showed one.
+    #[serde(default)]
+    lift_shown: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LaterRequest {
+    request_id: String,
+    key: String,
+    day: String,
+    replaces: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MoreRequest {
+    request_id: String,
+    key: String,
+    text: String,
+    replaces: i64,
+    shown: String,
 }
 
 #[derive(Deserialize)]
@@ -87,6 +131,28 @@ struct UndoRequest {
     replaces: i64,
 }
 
+/// A day written `YYYY-MM-DD`.
+fn is_day(day: &str) -> bool {
+    NaiveDate::parse_from_str(day, "%Y-%m-%d")
+        .is_ok_and(|date| date.format("%Y-%m-%d").to_string() == day)
+}
+
+fn check_digest(shown: &str) -> Result<(), Reply> {
+    let digest = shown.len() == 64 && shown.bytes().all(|b| b.is_ascii_hexdigit());
+    digest
+        .then_some(())
+        .ok_or_else(|| refuse(400, "shown is not a SHA-256 digest"))
+}
+
+/// The name in effect of an item that may have moved more than once.
+fn now_named(moved: &BTreeMap<String, String>, name: &str) -> String {
+    let mut name = name;
+    for _ in 0..moved.len() {
+        name = moved.get(name).map_or(name, String::as_str);
+    }
+    name.into()
+}
+
 fn used() -> Reply {
     refuse(409, "request_id was used for something else")
 }
@@ -96,6 +162,8 @@ struct Write<'a> {
     key: &'a str,
     to: &'a str,
     replaces: i64,
+    /// The question of an answer that carries the hash of its lift list.
+    lift: Option<&'a Value>,
 }
 
 /// What is in effect for one key: `seq` 0 for nothing, no `row` for one that cannot be read.
@@ -107,12 +175,13 @@ struct Head<B> {
 pub(super) struct Session<'a> {
     pub(super) config: &'a Config,
     pub(super) keeper: &'a Keeper,
+    pub(super) memory: &'a Memory,
     pub(super) deadline: Instant,
     pub(super) login: &'a str,
 }
 
 impl Session<'_> {
-    fn get(&self, verb: &str, query: &[(&str, &str)]) -> Result<Value, Failure> {
+    pub(super) fn get(&self, verb: &str, query: &[(&str, &str)]) -> Result<Value, Failure> {
         let query: Vec<_> = query
             .iter()
             .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
@@ -150,20 +219,22 @@ impl Session<'_> {
         if named == stored {
             return Ok(true);
         }
+        let moved = self.moved()?;
+        Ok(now_named(&moved, named) == now_named(&moved, stored))
+    }
+
+    /// The old names of items, each with its new one.
+    fn moved(&self) -> Result<BTreeMap<String, String>, Failure> {
         let list = self.get("aliases", &[("fmt", "json")])?;
-        let moved: BTreeMap<&str, &str> = list
+        let none = || Failure::Transport("the keeper returned no old names".into());
+        Ok(list
             .as_array()
-            .ok_or_else(|| Failure::Transport("the keeper returned no old names".into()))?
+            .ok_or_else(none)?
             .iter()
-            .filter_map(|alias| Some((alias["old"].as_str()?, alias["new"].as_str()?)))
-            .collect();
-        let now = |mut name| {
-            for _ in 0..moved.len() {
-                name = moved.get(name).copied().unwrap_or(name);
-            }
-            name
-        };
-        Ok(now(named) == now(stored))
+            .filter_map(|alias| {
+                Some((alias["old"].as_str()?.into(), alias["new"].as_str()?.into()))
+            })
+            .collect())
     }
 
     /// 409 with the value in effect, for an answer also whether its item changed since.
@@ -262,7 +333,7 @@ impl Session<'_> {
         let message = json!({"from": SENDER, "to": write.to, "trace_id": B::TRACE,
             "key": write.key, "body": sent, "msg_id": id});
         let limit = remaining(Some(self.deadline))?;
-        let refused = match self.keeper.post("post_message", &message, limit) {
+        let refused = match lists::post(self.keeper, write.lift, &message, limit) {
             Ok(_) => None,
             Err(Failure::Refused(reason)) => Some(reason),
             Err(lost) => return Err(lost.into()),
@@ -271,7 +342,7 @@ impl Session<'_> {
             // Two requests with one id can race; the keeper refuses the second writer.
             (Some(Some(row)), Some(_)) if same(&row)? => self.judge(row),
             (Some(_), Some(_)) => Err(used()),
-            (None, Some(reason)) => Err(Failure::Refused(reason).into()),
+            (None, Some(reason)) => Err(lists::refusal(write.lift, reason)),
             (Some(Some(row)), None)
                 if row.to == write.to && row.key == write.key && row.body == body =>
             {
@@ -298,6 +369,98 @@ impl Session<'_> {
             .collect())
     }
 
+    /// Add to a row of the state when its receiver took it.
+    fn say_taken<B: Body>(&self, answer: &mut Value, row: &Row<B>) {
+        let at = if row.delivery == "confirmed" {
+            self.taken_at(row.seq)
+        } else {
+            Ok(None)
+        };
+        answer["taken_known"] = json!(at.is_ok());
+        answer["taken_at"] = json!(at.ok().flatten());
+    }
+
+    /// The time of the keeper's acknowledgement of a message; `Ok(None)` when it holds none,
+    /// `Err` when it cannot be asked in the time left.
+    fn taken_at(&self, seq: i64) -> Result<Option<String>, ()> {
+        let kept =
+            |times: std::sync::MutexGuard<'_, BTreeMap<i64, String>>| times.get(&seq).cloned();
+        if let Some(at) = self.memory.taken.lock().ok().and_then(kept) {
+            return Ok(Some(at));
+        }
+        // The state is worth more than this one time, so the lookup ends before its reserve.
+        let spare = self
+            .deadline
+            .checked_duration_since(Instant::now() + REPLY_RESERVE)
+            .filter(|spare| !spare.is_zero())
+            .ok_or(())?;
+        let query = [("trace_id".to_owned(), format!("ack:{seq}"))];
+        let response = self
+            .keeper
+            .get("messages", &query, Some(spare))
+            .map_err(drop)?;
+        let ms = rows(&response)
+            .map_err(drop)?
+            .iter()
+            .find(|row| row["to"] == "bus-ack" && row["body"]["ack"] == seq)
+            .and_then(|row| row["ts"].as_i64());
+        let Some(at) = ms.and_then(chrono::DateTime::from_timestamp_millis) else {
+            return Ok(None);
+        };
+        let at = at.to_rfc3339_opts(SecondsFormat::Secs, true);
+        if let Ok(mut times) = self.memory.taken.lock() {
+            times.insert(seq, at.clone());
+        }
+        Ok(Some(at))
+    }
+
+    /// When the Keeper recorded the latest answer and cancellation of each item, and who did,
+    /// under the keys in effect; `loading` while the first reading of its log runs.
+    pub(super) fn history(&self) -> Result<Reply, Reply> {
+        if self.login != self.config.owner_login {
+            return Err(refuse(403, "the login is not the owner's"));
+        }
+        // Before the change log is asked for, so that its reading holds up no look-up.
+        let moved = self.moved()?;
+        let spare = self
+            .deadline
+            .saturating_duration_since(Instant::now() + REPLY_RESERVE);
+        let held = self
+            .memory
+            .history
+            .ends(HISTORY_WAIT.min(spare))
+            .ok_or_else(|| Failure::Transport("cannot read the change log".into()))?;
+        let mut latest: BTreeMap<String, BTreeMap<&str, (i64, Value)>> = BTreeMap::new();
+        for (key, kinds) in held.ends {
+            let item = latest.entry(now_named(&moved, &key)).or_default();
+            for (kind, end) in kinds {
+                if item.get(kind).is_none_or(|held| held.0 < end.0) {
+                    item.insert(kind, end);
+                }
+            }
+        }
+        let items: Map<String, Value> = latest
+            .into_iter()
+            .map(|(key, kinds)| {
+                let kinds = kinds
+                    .into_iter()
+                    .map(|(kind, end)| (kind.to_owned(), end.1));
+                (key, Value::Object(kinds.collect()))
+            })
+            .collect();
+        let mut reply = json!({"items": items});
+        if let Some(at) = held.read_at {
+            reply["read_at"] = json!(at);
+        }
+        if held.loading {
+            reply["loading"] = json!(true);
+        }
+        if held.failed {
+            reply["failed"] = json!(true);
+        }
+        Ok(Reply(200, reply))
+    }
+
     /// Another login than the owner's gets the same fields, all empty.
     pub(super) fn state(&self) -> Result<Reply, Reply> {
         if self.login != self.config.owner_login {
@@ -310,7 +473,15 @@ impl Session<'_> {
         }
         let chains = in_effect::<AnswerBody>(self.keeper, None, Some(self.deadline))?;
         note_unreadable(&chains.unreadable);
-        let items = if chains.rows.is_empty() {
+        let later = in_effect::<LaterBody>(self.keeper, None, Some(self.deadline))?;
+        note_unreadable(&later.unreadable);
+        let more = in_effect::<MoreBody>(self.keeper, None, Some(self.deadline))?;
+        note_unreadable(&more.unreadable);
+        // What the reply cannot do without comes before the look-ups that may use all the time.
+        let order = self.current::<OrderBody>("")?;
+        let mut state = json!({"can_write": true, "login": self.login});
+        self.show_lists(&mut state)?;
+        let items = if chains.rows.is_empty() && more.rows.is_empty() {
             BTreeMap::new()
         } else {
             self.items(self.deadline)?
@@ -325,14 +496,43 @@ impl Session<'_> {
             .into_iter()
             .map(|(key, row)| {
                 let changed = items.get(&key) != row.body.asked().as_ref();
-                let answer = json!({"options": row.body.options, "labels": row.body.labels,
+                let mut answer = json!({"options": row.body.options, "labels": row.body.labels,
                     "text": row.body.text, "login": row.body.login, "at": row.body.at,
                     "seq": row.seq, "to": row.to, "delivery": row.delivery,
                     "item_changed": changed});
+                self.say_taken(&mut answer, &row);
                 (key, answer)
             })
             .collect();
-        let order = self.current::<OrderBody>("")?;
+        // Neither is an answer. A row that cannot be read still says which number to replace.
+        let hidden = |seq: i64| json!({"seq": seq, "unreadable": true});
+        let mut reminders: Map<String, Value> = later
+            .hidden
+            .into_iter()
+            .map(|(key, seq)| (key, hidden(seq)))
+            .collect();
+        reminders.extend(later.rows.into_iter().map(|(key, row)| {
+            let reminder = json!({"day": row.body.day, "at": row.body.at, "seq": row.seq});
+            (key, reminder)
+        }));
+        let mut asked: Map<String, Value> = more
+            .hidden
+            .into_iter()
+            .map(|(key, seq)| (key, hidden(seq)))
+            .collect();
+        for (key, row) in more.rows {
+            if row.body.words.is_empty() {
+                asked.insert(key, json!({"seq": row.seq, "withdrawn": true}));
+                continue;
+            }
+            let changed =
+                items.get(&key).map(|(_, digest)| digest) != Some(&row.body.question_sha256);
+            let mut request = json!({"text": row.body.words, "login": row.body.login,
+                "at": row.body.at, "seq": row.seq, "to": row.to, "delivery": row.delivery,
+                "item_changed": changed});
+            self.say_taken(&mut request, &row);
+            asked.insert(key, request);
+        }
         let can_undo = order.row.is_some();
         let order = match order.row {
             Some(row) => json!({"order": row.body.order, "login": row.body.login,
@@ -346,10 +546,16 @@ impl Session<'_> {
                 start
             }
         };
-        let mut state = json!({"can_write": true, "login": self.login,
-            "answers": answers, "order": order, "can_undo": can_undo});
+        state["answers"] = Value::Object(answers);
+        state["order"] = order;
+        state["can_undo"] = json!(can_undo);
         if !unreadable.is_empty() {
             state["unreadable"] = json!(unreadable);
+        }
+        for (name, rows) in [("later", reminders), ("asked", asked)] {
+            if !rows.is_empty() {
+                state[name] = Value::Object(rows);
+            }
         }
         Ok(Reply(200, state))
     }
@@ -358,29 +564,24 @@ impl Session<'_> {
     pub(super) fn answer(&self, body: &[u8]) -> Result<Reply, Reply> {
         let request: AnswerRequest = parse(body)?;
         let id = self.id("/next/api/answer", &request.request_id)?;
-        if request.shown.len() != 64 || !request.shown.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return Err(refuse(400, "shown is not a SHA-256 digest"));
-        }
+        check_digest(&request.shown)?;
         let same = |row: &Row<AnswerBody>| {
             Ok(row.body.options == request.options
                 && row.body.text == request.text
                 && row.body.replaces == request.replaces
+                && row.body.lift_sha256 == request.lift_shown
                 && self.one_item(&request.key, &row.key)?)
         };
         if let Some(reply) = self.repeat(&id, &same)? {
             return Ok(reply);
         }
-        if !is_item_name(&request.key) {
-            return Err(refuse(422, "no such item"));
-        }
-        let item = self.item(&request.key)?;
-        let (Some(key), Some(epoch)) = (item["key"].as_str(), item["epoch"].as_i64()) else {
-            return Err(Failure::Transport("the keeper returned no item".into()).into());
-        };
+        let (item, key, epoch) = self.named(&request.key)?;
+        let key = key.as_str();
         let write = Write {
             key,
             to: self.config.receiver(key),
             replaces: request.replaces,
+            lift: request.lift_shown.is_some().then_some(&item),
         };
         self.write(&id, write, same, |_| {
             let refused = |reason| refuse(422, reason);
@@ -388,6 +589,7 @@ impl Session<'_> {
             if request.shown != question_digest(&item) {
                 return Err(changed(&item));
             }
+            self.check_list(&item, request.lift_shown.as_deref())?;
             check_choice(&item, &request.options, &request.text).map_err(refused)?;
             let mut body = AnswerBody {
                 v: 1,
@@ -401,6 +603,7 @@ impl Session<'_> {
                 replaces: request.replaces,
                 epoch,
                 question_sha256: stored_digest(&item),
+                lift_sha256: request.lift_shown.clone(),
             };
             // The words may not cost an answer that the keeper takes without them.
             let whole = serde_json::to_value(&body).expect("a message body is JSON");
@@ -408,6 +611,108 @@ impl Session<'_> {
                 body.labels.clear();
             }
             Ok(body)
+        })
+    }
+
+    /// The item of a name of a request, with its key and epoch.
+    fn named(&self, name: &str) -> Result<(Value, String, i64), Reply> {
+        if !is_item_name(name) {
+            return Err(refuse(422, "no such item"));
+        }
+        let item = self.item(name)?;
+        let (Some(key), Some(epoch)) = (item["key"].as_str(), item["epoch"].as_i64()) else {
+            return Err(Failure::Transport("the keeper returned no item".into()).into());
+        };
+        let key = key.to_owned();
+        Ok((item, key, epoch))
+    }
+
+    /// Set or take back a reminder; the item stays as it is.
+    pub(super) fn later(&self, body: &[u8]) -> Result<Reply, Reply> {
+        let request: LaterRequest = parse(body)?;
+        let id = self.id("/next/api/later", &request.request_id)?;
+        let same = |row: &Row<LaterBody>| {
+            Ok(row.body.day == request.day
+                && row.body.replaces == request.replaces
+                && self.one_item(&request.key, &row.key)?)
+        };
+        if let Some(reply) = self.repeat(&id, &same)? {
+            return Ok(reply);
+        }
+        let (item, key, _) = self.named(&request.key)?;
+        let write = Write {
+            key: &key,
+            to: ORDER_TO,
+            replaces: request.replaces,
+            lift: None,
+        };
+        self.write(&id, write, same, |_| {
+            // Taking back is open to any item, also one that was closed meanwhile.
+            if !request.day.is_empty() {
+                if !is_day(&request.day) {
+                    return Err(refuse(422, "the day is not a day"));
+                }
+                check_open(&item).map_err(|reason| refuse(422, reason))?;
+            }
+            Ok(LaterBody {
+                v: 1,
+                kind: LaterBody::KIND.into(),
+                login: self.login.into(),
+                at: now(),
+                source: "web".into(),
+                day: request.day.clone(),
+                replaces: request.replaces,
+            })
+        })
+    }
+
+    /// Ask for more information; the item stays as it is.
+    pub(super) fn more(&self, body: &[u8]) -> Result<Reply, Reply> {
+        let request: MoreRequest = parse(body)?;
+        let id = self.id("/next/api/more", &request.request_id)?;
+        check_digest(&request.shown)?;
+        let same = |row: &Row<MoreBody>| {
+            Ok(row.body.words == request.text
+                && row.body.replaces == request.replaces
+                && self.one_item(&request.key, &row.key)?)
+        };
+        if let Some(reply) = self.repeat(&id, &same)? {
+            return Ok(reply);
+        }
+        let (item, key, epoch) = self.named(&request.key)?;
+        let write = Write {
+            key: &key,
+            to: self.config.receiver(&key),
+            replaces: request.replaces,
+            lift: None,
+        };
+        self.write(&id, write, same, |current: Option<Row<MoreBody>>| {
+            let refused = |reason| refuse(422, reason);
+            // An empty text takes the request back, also of an item closed meanwhile.
+            if request.text.is_empty() {
+                if current.is_none_or(|row| row.body.words.is_empty()) {
+                    return Err(refused("there is no request to take back"));
+                }
+            } else {
+                if request.text.trim().is_empty() {
+                    return Err(refused("write what you need to know"));
+                }
+                check_open(&item).map_err(refused)?;
+                if request.shown != question_digest(&item) {
+                    return Err(changed(&item));
+                }
+            }
+            Ok(MoreBody {
+                v: 1,
+                kind: MoreBody::KIND.into(),
+                login: self.login.into(),
+                at: now(),
+                source: "web".into(),
+                words: request.text.clone(),
+                replaces: request.replaces,
+                epoch,
+                question_sha256: stored_digest(&item),
+            })
         })
     }
 
@@ -439,6 +744,7 @@ impl Session<'_> {
             key: "",
             to: ORDER_TO,
             replaces: request.replaces,
+            lift: None,
         };
         let same = |row: &Row<OrderBody>| {
             Ok(row.body.undo_of.is_none()
@@ -463,6 +769,7 @@ impl Session<'_> {
             key: "",
             to: ORDER_TO,
             replaces: request.replaces,
+            lift: None,
         };
         let same = |row: &Row<OrderBody>| {
             Ok(row.body.undo_of.is_some() && row.body.replaces == request.replaces)

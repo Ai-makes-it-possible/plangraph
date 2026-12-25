@@ -1,0 +1,125 @@
+//! The review records of this computer and what they say about one head.
+use super::judge::{sentence_names, Votes};
+use pg_worker_core::{review_split::SeatVerdict, review_text, run::review_signal};
+use serde_json::Value;
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    fs, io,
+    path::Path,
+};
+
+/// One completed review seat.
+#[derive(Clone, Debug)]
+pub(crate) struct Review {
+    pub family: String,
+    /// One part of a split review: it can refuse, but only the stored approval of the whole counts.
+    part: bool,
+    /// The answer is a PASS verdict.
+    passed: bool,
+    /// The answer is a PASS verdict, or a REQUEST_CHANGES verdict that names its findings: one
+    /// without a readable finding may hold a HIGH nobody sees.
+    decided: bool,
+    high: bool,
+    answer: String,
+}
+
+/// Every review seat per head, and the heads a damaged record names.
+#[derive(Default)]
+pub(crate) struct Records {
+    pub reviews: BTreeMap<String, Vec<Review>>,
+    pub damaged: BTreeSet<String>,
+}
+
+/// The seat of a record. `None` for another role, an unfinished run, a shadow review, a copy of
+/// another host's run and a run without a witnessed family: the declared leg never stands in.
+fn review(record: &Value) -> Option<Review> {
+    if record["role"] != "review"
+        || !review_text::completed_seat(record)
+        || record["review_shadow_for"].is_string()
+        || review_signal::is_origin_copy(record)
+    {
+        return None;
+    }
+    let family = review_text::stated_identity(&record["served_family"])?;
+    let answer = review_text::record_answer(record).unwrap_or_default();
+    let verdict = review_text::completed_seat_verdict(record, &answer).map(|d| d.verdict());
+    let findings = crate::review::part_report::findings(record);
+    let passed = verdict == Some(SeatVerdict::Pass);
+    Some(Review {
+        family: family.to_owned(),
+        part: record["review_group"].is_object(),
+        passed,
+        decided: passed || verdict == Some(SeatVerdict::RequestChanges) && !findings.is_empty(),
+        high: findings.iter().any(|(level, _)| level == "HIGH"),
+        answer,
+    })
+}
+
+/// Read every run record once. A missing or unlistable run folder is an unreadable source.
+pub(crate) fn read(home: &Path) -> Result<Records, String> {
+    let root = home.join(".local/state/plangraph/runs");
+    let runs = fs::read_dir(root).map_err(|error| format!("run records: {}", error.kind()))?;
+    let mut records = Records::default();
+    for run in runs {
+        let run = run.map_err(|error| format!("run records: {}", error.kind()))?;
+        let path = run.path().join("record.json");
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                continue
+            }
+            Err(error) => return Err(format!("run records: {}", error.kind())),
+        };
+        match serde_json::from_slice::<Value>(&bytes) {
+            Ok(record) if record.is_object() => {
+                let head = record["head_sha"].as_str().unwrap_or_default();
+                if let Some(seat) = review(&record) {
+                    records
+                        .reviews
+                        .entry(head.to_owned())
+                        .or_default()
+                        .push(seat);
+                }
+            }
+            _ => records
+                .damaged
+                .extend(crate::pull_requests::record_head(&bytes)),
+        }
+    }
+    Ok(records)
+}
+
+/// The votes of the families outside `writers`. `approval` holds the families of the stored
+/// approval of the whole head; `canonical` maps a family name to the keeper's name of it.
+pub(crate) fn count(
+    reviews: &[Review],
+    approval: &BTreeSet<String>,
+    writers: &BTreeSet<String>,
+    canonical: &HashMap<String, String>,
+) -> Votes {
+    let outside = |family: &str| {
+        let family = canonical.get(family).map_or(family, String::as_str);
+        !writers.contains(family)
+    };
+    let approved = approval.iter().any(|family| outside(family));
+    let clean = || {
+        reviews
+            .iter()
+            .filter(|seat| outside(&seat.family) && !seat.high && seat.decided)
+    };
+    Votes {
+        counting: approved || clean().any(|seat| !seat.part),
+        high: reviews
+            .iter()
+            .any(|seat| outside(&seat.family) && seat.high),
+        sentences: clean()
+            .filter(|seat| !seat.part || approved && seat.passed)
+            .flat_map(|seat| sentence_names(&seat.answer))
+            .collect(),
+    }
+}

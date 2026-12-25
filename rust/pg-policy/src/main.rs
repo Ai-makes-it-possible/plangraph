@@ -193,6 +193,9 @@ fn main() {
     match args.first().map(String::as_str) {
         Some("--check-changelog-docs") => std::process::exit(changelog_docs::run(&args[1..])),
         Some("--docs-only-gate") => std::process::exit(ci_docs_only::run(&args[1..])),
+        Some("--skill-links-can-break") => {
+            std::process::exit(ci_docs_only::skill_links(&args[1..]))
+        }
         Some("--render-docs-map") => std::process::exit(changelog_docs::render(&args[1..], false)),
         Some("--render-docs-map-unmapped") => {
             std::process::exit(changelog_docs::render(&args[1..], true))

@@ -95,6 +95,7 @@ pub(super) fn hand_writer_protection(item: &Candidate, end: Instant) -> Option<&
     match eligible {
         Ok(true) => None,
         Ok(false) => Some("unsafe"),
+        Err(error) if error.kind() == io::ErrorKind::TimedOut => Some("run_budget"),
         Err(_) => Some("probe_unavailable"),
     }
 }
@@ -215,4 +216,21 @@ fn test_scratch_layout(path: &Path) -> bool {
                     && owned_marker(&entry.path())
             })
         })
+}
+
+/// A clone whose Git reads ran out of time waits for the next pass; it is not a broken probe.
+#[test]
+fn a_hand_writer_clone_out_of_time_is_kept_for_the_next_pass() {
+    let tmp = tempfile::tempdir().unwrap();
+    let clone = tmp.path().canonicalize().unwrap().join("writer");
+    let target = clone.join("rust/target");
+    fs::create_dir_all(clone.join(".git")).unwrap();
+    fs::create_dir_all(&target).unwrap();
+    let tag = "Signature: 8a477f597d28d172789f06886806bc55\n";
+    fs::write(target.join("CACHEDIR.TAG"), tag).unwrap();
+    let cutoff = std::time::SystemTime::now();
+    let mut item = Candidate::new(target, clone.clone(), cutoff).unwrap();
+    item.scope = clone;
+    let reason = hand_writer_protection(&item, Instant::now());
+    assert_eq!(reason, Some("run_budget"));
 }

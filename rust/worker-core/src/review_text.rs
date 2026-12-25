@@ -368,6 +368,14 @@ pub fn sonnet_review_model(model: &str) -> bool {
         })
 }
 
+/// The identity a field states, trimmed; `None` when it is absent or a placeholder.
+pub fn stated_identity(value: &Value) -> Option<&str> {
+    value
+        .as_str()
+        .map(str::trim)
+        .filter(|value| known_identity(value))
+}
+
 /// Extract the answer from a successful Claude result frame with a string payload.
 pub fn successful_claude_result(frame: &Value) -> Option<&str> {
     (frame["type"] == "result"

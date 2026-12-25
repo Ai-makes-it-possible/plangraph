@@ -204,7 +204,9 @@ fn keeper_cli(home: &Path, cfg: &SiteConfig, args: &[String]) -> Result<i32, Str
         .split_first()
         .ok_or("usage: plangraph keeper --as ROLE ARGS...")?;
     let started = std::time::Instant::now();
-    let exit = match keeper_as::evidence(home, cfg, role, rest) {
+    let native = keeper_as::evidence(home, cfg, role, rest)
+        .or_else(|| keeper_as::lift(home, cfg, role, rest));
+    let exit = match native {
         Some(result) => result?,
         None => {
             let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
@@ -333,6 +335,8 @@ fn resume_cli(home: &Path, cfg: &SiteConfig, args: &[String]) -> Result<i32, Str
         lines.push("== Waits".into());
         lines.extend(crate::watchers::digest(job).map_err(|e| e.to_string())?);
     }
+    lines.push("== Deployment".into());
+    lines.push(crate::deploy_manifest::report::digest_line());
     lines.push("== Oversight".into());
     match crate::oversight::open_inbox(home, now.timestamp()) {
         Ok(findings) => lines.extend(findings),
