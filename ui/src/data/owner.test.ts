@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs"
 import { describe, expect, test } from "vitest"
-import { digest, loadHistory, loadOwnerState, merge, noteAnswer, noteOrder, readState, saveAnswer, saveLater, saveMore, saveOrder, undoOrder, type OwnerState } from "./owner"
+import { loadHistory, loadOwnerState, merge, noteAnswer, noteOrder, readState, type OwnerState } from "./owner"
+import { digest, saveAnswer, saveLater, saveMore, saveOrder, undoOrder } from "./send"
 import { shownParts } from "./plan"
 
 const wire = {
@@ -58,6 +59,14 @@ describe("reading the state", () => {
         ]),
       },
     })
+  })
+
+  test("how far an answer got to the asker is read for the answer it names", () => {
+    const way = (sent: unknown) => readState({ ...wire, ...(sent !== undefined && { sent: { "alpha:Q-1": sent } }) }).answers.get("alpha:Q-1")!.way
+    expect(way({ seq: 7, state: "delivered", to: "writer", at: "2030-01-02T10:06:00Z" })).toEqual({ state: "delivered", to: "writer", at: "2030-01-02T10:06:00Z" })
+    expect(way({ seq: 7, state: "saved" })).toEqual({ state: "saved", to: null, at: null })
+    // Of another save, in an unknown word, or not said: nothing.
+    expect([way({ seq: 6, state: "saved" }), way({ seq: 7, state: "lost" }), way(undefined)]).toEqual([undefined, undefined, undefined])
   })
 
   test("what the service cannot read is listed by key, and whether an item changed may be left out", () => {
@@ -182,6 +191,11 @@ describe("writing", () => {
     expect(await saveAnswer(request, { get: service(json({ saved: false, reason: "request_id was used for something else" }, 409)).get })).toEqual({
       kind: "conflict", reason: "request_id was used for something else",
     })
+  })
+
+  test("a saved reply says how far the answer got where the service says it", async () => {
+    const reply = { ...saved, sent: { seq: 9, state: "saved" } }
+    expect(await saveAnswer(request, { get: service(json(reply)).get })).toMatchObject({ way: { state: "saved", to: null, at: null } })
   })
 
   test("an unknown outcome repeats the identical request up to 3 times", async () => {

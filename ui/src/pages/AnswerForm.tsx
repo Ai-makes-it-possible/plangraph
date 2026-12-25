@@ -106,7 +106,7 @@ export function AnswerForm({ question, owner, answers }: { question: Question; o
             <p data-testid="your-answer" className="text-sm [overflow-wrap:anywhere]">
               Your answer: {chosenWords(answer)}
             </p>
-            {answer.to && (
+            {timedWayLine(answer) && (
               <p data-testid="delivery" className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
                 {timedWayLine(answer)}
               </p>

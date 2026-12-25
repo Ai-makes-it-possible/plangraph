@@ -354,6 +354,10 @@ fn run() -> i32 {
     if args.first().is_some_and(|arg| arg == "owner") {
         return plangraph_cli::owner_web::run(&home, &effective, &args[1..]);
     }
+    #[cfg(unix)]
+    if args.first().is_some_and(|arg| arg == "pass") {
+        return plangraph_cli::pass::run(&home, &effective, &args[1..]);
+    }
     if args.first().is_some_and(|arg| arg == "spec") {
         return plangraph_cli::spec::run(&effective, &args[1..]);
     }

@@ -15,7 +15,9 @@ emits one `request_timing` record with `verb=messages` and the authenticated pri
 ## Owner answers and project order
 
 The owner's saves from the web page are keeper messages of the principal `owner-web`. Read them with
-`plangraph owner answers` and `plangraph owner order`; see [owner web](owner-web.md).
+`plangraph owner answers` and `plangraph owner order`; see [owner web](owner-web.md). A session that waits
+with `plangraph pass wait` is told of a saved answer by one line that names the command to read it with
+([pass command](pass-command.md)).
 
 To free items by one answer of the owner, write the list of the question, wait for the owner to
 choose its option on the page, then lift with the number of that answer:

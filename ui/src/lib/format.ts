@@ -1,3 +1,5 @@
+import type { Way } from "@/data/owner"
+
 /** A span of time in the largest sensible unit. */
 export function duration(seconds: number): string {
   const s = Math.max(0, Math.floor(seconds))
@@ -60,3 +62,11 @@ export const UNREADABLE = "Your answer to this is saved, but this page cannot re
 
 export const savedUnder = (login: string, at: string, viewer: string | null) =>
   `Saved under ${viewer === login ? "your" : "the owner's"} login, ${login}, ${day(at) ? `${day(at)} UTC` : at}`
+
+/** How far the line about an answer got to the session that asked. */
+export function askerLine({ state, to, at }: Way): string {
+  if (state === "saved") return "Saved"
+  if (state === "overseer") return "Nobody has taken it yet, the overseer was told"
+  const when = at ? stamp(at) : "a time not known"
+  return state === "taken" ? `Taken at ${when}` : `Delivered to ${to} at ${when}`
+}

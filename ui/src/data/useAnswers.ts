@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react"
 import { dropStored, readStored, storedKeys, writeStored } from "@/lib/useStored"
 import { decisionParts } from "@/model/decisionParts"
 import { isRaw, list, num, raw, str, strings, type Raw } from "./check"
-import { digest, noteAnswer, noteChanged, noteUnreadable, type Answer, type AnswerRequest } from "./owner"
+import { noteAnswer, noteChanged, noteUnreadable, type Answer } from "./owner"
+import { digest, type AnswerRequest } from "./send"
 import type { Option } from "./plan"
 import type { Owner } from "./useOwner"
 import { keptUnder, partsOf, slotOf } from "./viewer"
@@ -184,8 +185,8 @@ export function useAnswers(owner: Owner, learn: (key: string, question: Raw) => 
     // The draft may have changed, when its viewer left and came back meanwhile.
     if (held.current.drafts.get(own)?.request?.request_id !== request.request_id) return mark(now, null)
     if (outcome.kind === "saved") {
-      const { login, at, seq, to, delivery, labels } = outcome
-      const answer = { options: request.options, labels, text: request.text, login, at, seq, to, delivery, itemChanged: false }
+      const { login, at, seq, to, delivery, labels, way } = outcome
+      const answer = { options: request.options, labels, text: request.text, login, at, seq, to, delivery, itemChanged: false, ...(way && { way }) }
       service.note((state) => noteAnswer(state, key, answer))
       put(own, null)
       mark(now, null)

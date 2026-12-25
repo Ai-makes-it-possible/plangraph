@@ -50,6 +50,8 @@ pub mod operator_turns;
 pub mod oversight;
 #[cfg(unix)]
 pub mod owner_web;
+#[cfg(unix)]
+pub mod pass;
 pub mod paths;
 pub mod plan_order_launch;
 pub mod probe_ledger;

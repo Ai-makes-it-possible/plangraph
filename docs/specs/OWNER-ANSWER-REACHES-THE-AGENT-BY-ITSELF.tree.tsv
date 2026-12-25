@@ -1,0 +1,46 @@
+path	disposition	required	row IDs	label
+capabilities.d/OWNER-ANSWER-REACHES-THE-AGENT-BY-ITSELF.toml	write	yes	E1	new: the three commands (8 lines)
+changelog.d/OWNER-ANSWER-REACHES-THE-AGENT-BY-ITSELF.md	write	yes	E1,E2,E4	new (1 line)
+docs-map.d/0ea205dc1fe8fd5cfaf940a6adab66300152457ec1e66a5fdbedbae222ef6beb.map	write	yes	E1	new: maps the pass module (1 line)
+docs-map.d/36542b280e8c0d6c7a24d6b9b86f44e98c5c0c1ce03645394d2ab7a83193d124.map	write	yes	E4	new: maps the browser test (1 line)
+docs-map.d/37a15d784e2b9357672e326e85464417abefd1bced58aeadb859d451e183bd11.map	write	yes	E1	new: maps the command test (1 line)
+docs-map.d/dd241b8455c5422fe2a0b9b69618792d382158ea0fa3c7510cca2483eb1a43ee.map	write	yes	E4	new: maps the unit test (1 line)
+docs-map.d/ea914f3211393978411e951ce51be3da1aa6ef6d3e4bdd7e8a759daf2e8bb8af.map	write	yes	E4	new: maps send.ts (1 line)
+configuration/settings-page.toml	write	yes	E2	changed: pass_dir, overseer_role, fleet_share.allowed_cpus
+deploy/systemd/owner-web.toml.example	write	yes	E2	changed: the two settings
+docs/keeper-operations.md	write	yes	E1	changed: one sentence on pass wait
+docs/owner-web.md	write	yes	E2,E3,E4	changed: delivery, record and states
+docs/pass-command.md	write	yes	E1	new: the command (55 lines)
+docs/settings-page.md	write	yes	E2	changed: the new settings
+rust/plangraph-cli/src/lib.rs	write	yes	E1	changed: the module
+rust/plangraph-cli/src/main.rs	write	yes	E1	changed: the dispatch
+rust/plangraph-cli/src/pass/mod.rs	write	yes	E1	new: arguments (115 lines)
+rust/plangraph-cli/src/pass/folder.rs	write	yes	E1,E2	new: whole lines in the files (110 lines)
+rust/plangraph-cli/src/pass/report.rs	write	yes	E1	new: run (83 lines)
+rust/plangraph-cli/src/pass/wait.rs	write	yes	E1	new: wait (117 lines)
+rust/plangraph-cli/src/owner_web/config.rs	write	yes	E2	new: the settings, moved from mod.rs (149 lines)
+rust/plangraph-cli/src/owner_web/deliver.rs	write	yes	E2,E3	new: delivery and states (305 lines)
+rust/plangraph-cli/src/owner_web/mod.rs	write	yes	E2	changed: settings moved out, default pass folder
+rust/plangraph-cli/src/owner_web/serve.rs	write	yes	E2,E3	changed: the thread and the reply
+rust/plangraph-cli/tests/owner_web.rs	write	yes	E2	changed: the test module
+rust/plangraph-cli/tests/owner_web/deliver.rs	write	yes	E2,E3	new: delivery tests (277 lines)
+rust/plangraph-cli/tests/owner_web/support.rs	write	yes	E2	changed: a service with settings
+rust/plangraph-cli/tests/pass_cmd.rs	write	yes	E1	new: command tests (173 lines)
+ui/src/data/send.ts	write	yes	E4	new: the write requests, moved from owner.ts (167 lines)
+ui/src/data/owner.ts	write	yes	E3,E4	changed: reads the states
+ui/src/data/owner.test.ts	write	yes	E4	changed: two tests
+ui/src/data/profile.test.ts	write	yes	E4	changed: import
+ui/src/data/useAnswers.ts	write	yes	E4	changed: keeps the state of a save
+ui/src/data/useOwner.ts	write	yes	E4	changed: import
+ui/src/data/viewer.ts	write	yes	E4	changed: import
+ui/src/lib/format.ts	write	yes	E4	changed: the words of a state
+ui/src/model/answerWay.ts	write	yes	E4	changed: which line is said
+ui/src/model/answerWay.test.ts	write	yes	E4	new: the words (38 lines)
+ui/src/pages/AnswerForm.tsx	write	yes	E4	changed: the line of the item
+ui/src/pages/NotYet.tsx	write	yes	E4	changed: import
+ui/src/pages/PastAnswer.tsx	write	yes	E4	changed: the line in History
+ui/src/pages/useOrderEdit.ts	write	yes	E4	changed: import
+ui/tests/delivery.spec.ts	write	yes	E4	new: four states in the browser (40 lines)
+ui/tests/support/owner.ts	write	yes	E4	changed: the stub state
+rust/plangraph-cli/src/owner_web/store.rs	read	yes	E2	the answer in effect
+rust/plangraph-cli/src/owner_web/rights.rs	read	yes	E3	who is the owner

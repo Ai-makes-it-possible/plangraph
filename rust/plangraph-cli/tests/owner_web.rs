@@ -3,6 +3,8 @@
 
 #[path = "owner_web/commands.rs"]
 mod commands;
+#[path = "owner_web/deliver.rs"]
+mod deliver;
 #[path = "owner_web/doors.rs"]
 mod doors;
 #[path = "owner_web/history.rs"]
