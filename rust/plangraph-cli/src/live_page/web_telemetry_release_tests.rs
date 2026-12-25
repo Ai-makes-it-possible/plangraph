@@ -89,7 +89,7 @@ fn telemetry_reads_the_database_project_and_runs_from_the_collector_environment(
     // Both an absent and an empty collector file leave the database and project at their defaults.
     let default_db = site.path("home/.local/share/plangraph/landing-telemetry.sqlite3");
     fs::create_dir_all(default_db.parent().unwrap()).unwrap();
-    fs::copy(site.path("collector db"), &default_db).unwrap();
+    fs::write(&default_db, fs::read(site.path("collector db")).unwrap()).unwrap();
     let html = format!(r#"{SNAPSHOT}{{"items":[{{"project":"plangraph"}}]}}</script>"#);
     let env_file = "home/.config/plangraph/throughput.env";
     fs::remove_file(site.path(env_file)).unwrap();
