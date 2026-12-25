@@ -24,7 +24,8 @@ const HELD: [&str; 4] = [
 ];
 
 impl Python {
-    /// Wrap the close pass, the close of one item and the steps of the watched report once.
+    /// Wrap the close pass, the close of one item and the steps of the watched report once,
+    /// around whatever other gate already wraps them.
     pub(super) fn bind_moved_gates(&self) -> Result<()> {
         let descriptor = self.module("functools")?.attr("partialmethod")?;
         for (module, class, name, callback) in [
@@ -47,16 +48,16 @@ impl Python {
             let class = self
                 .module(&format!("plangraph.keeper.{module}"))?
                 .attr(class)?;
-            let original = class
+            // Its own mark, not the shape of the method: the deployment gate wraps one too.
+            let mark = format!("_native_moved{name}");
+            if !class
                 .attr("__dict__")?
-                .method("__getitem__", &[&self.text(name)?])?;
-            if !self
-                .module("builtins")?
-                .method("isinstance", &[&original, &descriptor])?
+                .method("__contains__", &[&self.text(&mark)?])?
                 .truth()?
             {
-                let gate = self.scoped_callable(callback, &original)?;
+                let gate = self.scoped_callable(callback, &class.attr(name)?)?;
                 class.set(name, &descriptor.call(&[&gate], &[])?)?;
+                class.set(&mark, &self.module("builtins")?.attr("True")?)?;
             }
         }
         Ok(())

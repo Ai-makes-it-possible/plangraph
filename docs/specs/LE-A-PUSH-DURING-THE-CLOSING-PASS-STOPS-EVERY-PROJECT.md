@@ -50,6 +50,7 @@ A project that was never indexed stays unread: its items are not counted and it 
 | a delivery pushed after the index does not close | `a_delivery_pushed_after_the_index_waits_for_the_next_pass` |
 | the report counts and names moved projects | `the_watch_report_counts_a_moved_project_at_its_indexed_commit` |
 | the report names an unread project | `the_watch_report_names_the_project_it_could_not_read` |
+| a report that read no project stays refused | `a_run_that_read_no_repository_is_still_refused` |
 | the branch moves during the pages, before the check, or during a full rebuild | `a_branch_that_moves_during_the_pages_fails_no_pass`, `a_branch_that_moved_before_the_check_is_named`, `a_full_rebuild_skips_the_branch_that_moved` |
 
 ## Non-goals
