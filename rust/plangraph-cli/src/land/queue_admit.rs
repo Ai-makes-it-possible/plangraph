@@ -155,6 +155,16 @@ fn parse(args: &[String]) -> Result<(BTreeMap<String, String>, bool), String> {
 }
 
 pub(super) fn run_cli(home: &Path, args: &[String]) -> Result<Vec<String>, String> {
+    run_hooked(home, args, &mut || Ok(()))
+}
+
+/// The same admission for a caller that records the send: `before_enqueue` runs right before the
+/// mutation, and when it fails nothing is sent.
+pub(crate) fn run_hooked(
+    home: &Path,
+    args: &[String],
+    before_enqueue: &mut dyn FnMut() -> Result<(), String>,
+) -> Result<Vec<String>, String> {
     let (flags, apply) = parse(args)?;
     let need = |name: &str| {
         flags
@@ -198,7 +208,10 @@ pub(super) fn run_cli(home: &Path, args: &[String]) -> Result<Vec<String>, Strin
     // Asking the hosts takes time: the pull request and main are read again before the write.
     match candidate.read()? {
         Pull::Queued(position) => lines.push(candidate.queued(position)),
-        Pull::Ready(node) => lines.push(candidate.enqueue(&node)?),
+        Pull::Ready(node) => {
+            before_enqueue()?;
+            lines.push(candidate.enqueue(&node)?);
+        }
     }
     Ok(lines)
 }

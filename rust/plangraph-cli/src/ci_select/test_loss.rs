@@ -210,6 +210,23 @@ impl Repository<'_> {
 
 /// The tests the head lost against the merge base, each with the commit that removed it.
 fn losses(root: &Path, base: &str, head: &str) -> Result<Vec<String>, String> {
+    Ok(lost(root, base, head)?
+        .into_iter()
+        .map(|(path, name, commit)| {
+            format!(
+                "TEST-DROP {}::{name} dropped by {commit}",
+                path.escape_debug().to_string().replace(':', "\\:")
+            )
+        })
+        .collect())
+}
+
+/// Each lost test as its file at the merge base, its name and the commit that removed it.
+pub(crate) fn lost(
+    root: &Path,
+    base: &str,
+    head: &str,
+) -> Result<Vec<(String, String, String)>, String> {
     let mut repo = Repository {
         root,
         merge_base: String::new(),
@@ -286,11 +303,7 @@ fn losses(root: &Path, base: &str, head: &str) -> Result<Vec<String>, String> {
         let commit = repo
             .dropped_by(&head, &test, &mut BTreeSet::new())?
             .ok_or("the history does not show which commit removed a test")?;
-        lines.push(format!(
-            "TEST-DROP {}::{} dropped by {commit}",
-            test.0.escape_debug().to_string().replace(':', "\\:"),
-            test.1
-        ));
+        lines.push((test.0, test.1, commit));
     }
     Ok(lines)
 }

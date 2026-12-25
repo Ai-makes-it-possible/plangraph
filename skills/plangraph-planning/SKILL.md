@@ -217,7 +217,7 @@ ops:
 3. Merge into one plan with phases, tasks, edges and risks.
    Briefs say why the work exists, what it unblocks and what the last attempt did.
    State retries as facts only; use the Wording guide in `references/task-contract.md`.
-4. Include one review seat of a non-Claude family different from the writer; routing stays with the keeper.
+4. Include one review seat under AGENTS.md. A round begun by a Claude writer needs one review seat of a non-Claude family different from the writer. Routing stays with the keeper.
 5. Refine; record what was accepted and rejected. Output: an approved plan in the plan graph,
    delivered ONLY as a plan-graph batch (`data/updates/<date>-<name>.yaml`, create/edit/priority
    ops, applied by the plangraph L1 after a router OK) carrying **tasks + cards** — every task
@@ -235,7 +235,7 @@ ops:
    serves, the launch waits and the orchestrator reports it; no other role or family stands in.
 4. Spawn implementers by card via plangraph-spawn (`python3 tools/plangraph-spawn.py spawn --card @card.json --role implement ...`): independent tasks in parallel, dependent ones in order.
 5. Spawn reviewers per task or batch by card via plangraph-spawn (`--role review --review-of RUN_ID`),
-   using the route table; include a non-Claude family different from the writer.
+   using the route table and the model order and family exclusions in AGENTS.md.
 6. Any failure creates a fix-task (section 8). The phase ends when every task is done and
    reviewed; the phase agent sends a digest upward (section 9).
 
@@ -387,7 +387,7 @@ Each layer reads only the artifacts from the layer directly below it.
 
 Native Claude Code subagents are all Claude, so they give lens and tier diversity but not family
 diversity. Use the [plangraph spawner](../plangraph-spawn/SKILL.md) for cross-family
-research and review. If only Claude is available, record that coverage in the review.
+research and review. Follow AGENTS.md for eligible reviewers and record any coverage shortfall.
 
 ## 11. Checklist
 

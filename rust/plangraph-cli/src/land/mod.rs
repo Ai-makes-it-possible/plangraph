@@ -69,6 +69,7 @@ mod driver;
 mod failure_attribution;
 pub mod finish;
 mod finish_cli;
+pub(crate) use finish_cli::DEFAULT_DATA_WORKFLOW;
 pub mod finish_row;
 mod full_stamp;
 pub mod git;
@@ -120,7 +121,7 @@ mod merge_body;
 mod own_replay;
 mod parallel;
 mod push;
-mod queue_admit;
+pub(crate) mod queue_admit;
 pub mod registrar;
 #[cfg(test)]
 mod registrar_tests;

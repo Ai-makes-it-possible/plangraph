@@ -10,7 +10,7 @@ environment when set, or resolves the installed wrappers on PATH.
 # Accept a seat record
 
 ## 0. Phase-batch review (OPERATOR D-2534, DECISIONS 3.0)
-Phase work arrives as ONE GO-REQ per phase branch (phase/<key> vs main), not per task. Check the seat count against the phase tier (highest item tier; HIGH = 2 distinct non-Claude families vs the union of writer families), the CI on the phase head, and that the fix loop sent all findings in one brief. Never ask for per-task seats on phase work. Round 1 = 2 distinct families always (D-2540); after the fix, 1 seat on the delta suffices.
+Phase work arrives as ONE GO-REQ per phase branch (phase/<key> vs main), not per task. Check the seat count against the phase tier (highest item tier; HIGH = 2 distinct families under AGENTS.md), the CI on the phase head, and that the fix loop sent all findings in one brief. Never ask for per-task seats on phase work. Round 1 = 2 distinct families always (D-2540); after the fix, 1 seat on the delta suffices.
 
 ## 1. Tier to seats needed (DECISIONS 3.1)
 - normal / test-only / docs: 1 seat.
@@ -22,7 +22,7 @@ Phase work arrives as ONE GO-REQ per phase branch (phase/<key> vs main), not per
 3. Model is resolved or pinned in the record. "assumed-default" alone does not count (D-206).
 4. Evidence exists (D-261, D-266, D-270): request-side = record model == CLI model == every DB turn; response-side = gateway call log, sessionTag-attributed, every status-200 row on the pinned served model.
 5. Verdict is valid grammar: `pass` or `fail-with-findings`. A PASS line with a BLOCKER inside is invalid and does not count (D-269).
-6. Sonnet counts only over a non-anthropic writer (D-239).
+6. Check reviewer eligibility against AGENTS.md and the union of writer families.
 
 ## 3. Sample (at least 1 in 3 records; always for HIGH)
 ```
@@ -37,7 +37,7 @@ For an untrusted writer: the added lines must have no URLs or network calls (`gi
 ## 4. Decide
 - All good: "ACCEPTED (D-NNN), review evidence accepted for this head".
 - Seat invalid: name the rule, say which seat to rerun on which family.
-- Second family unavailable over 1 h: waiver per D-217: 1 resolved seat + 1 Sonnet, own D-id with `Waives: <key>`, plus an extra empirical condition (for example a canary run) for deploy tier (D-299).
+- Second family unavailable over 1 h: check the fallback in AGENTS.md. A waiver under D-217 requires two seats (one resolved seat and the fallback), its own D-id with `Waives: <key>`, and an extra empirical condition for deploy tier (D-299).
 - A writer that continued after a tool or hook denial: discard that run (D-271).
 - Rework cycles over 2: the L1 must replan, not retry.
 - Findings the L1 calls "not real": verify 1 or 2 of them in code yourself; refuted = the seat counts (D-302). Never let the L1 re-run a seat with its rulings in the prompt.

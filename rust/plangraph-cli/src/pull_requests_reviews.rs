@@ -42,7 +42,7 @@ impl Reviews {
 }
 
 /// The top-level `head_sha` of a record, also of one that is damaged after it.
-fn head_sha(bytes: &[u8]) -> Option<String> {
+pub(crate) fn head_sha(bytes: &[u8]) -> Option<String> {
     struct Record<'a>(&'a mut Option<String>);
     impl<'de> Visitor<'de> for Record<'_> {
         type Value = ();

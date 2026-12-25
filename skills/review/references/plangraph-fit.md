@@ -12,3 +12,6 @@
   delta when the prompt asks for it, and `VERDICT: REQUEST_CHANGES` when blocked.
 - The driver sends missing evidence to the writer, who reports a BLOCKED line when
   the orchestrator owns the evidence.
+- When the head changes a gate path (`GATE_PATHS` of `tools/ci_commit_gate.py`) or loses or
+  renames a Rust test, and you found that no check became weaker, give one line
+  `NO-CHECK-WEAKENED: <every such path and test name, space separated>`. The land queue needs it.

@@ -54,9 +54,9 @@ Binding on every level. Each line names its source; read the source, never a cop
 10. A harness or classifier refusal is never worked around or relayed to another agent: stop and send the router the verbatim refusal, which the router turns into an OS-NN line the operator types in that session [routing DECISIONS 2.7].
 11. A named model runs only over its own path, never a substitute model or route [D-1504].
     qwen3.8-flash = qodercli ACP only; all Gemini Flash versions are retired by operator order 2026-11-14: never spawn them.
-    D-5903 enables agy-gemini-4-hydrogen-high for implementation, unwitnessed.
+    Follow AGENTS.md for implementation and review admission. An unwitnessed review earns no vote.
     D-5924 supersedes D-5903's medium, inline-only review: Hydrogen reviews use agy CLI at high effort with read-only worktree access.
-    Authorized quota fallbacks follow D-5952 and the Work modes section below; muse-spark-1.3 = opencode ACP.
+    Follow AGENTS.md at the quota ceiling. The muse-spark-1.3 transport is OpenCode ACP.
 12. Nothing lands while `plangraph main-state` is not green, and no environment trial runs on main: runner variables (`CI_SELF_HOSTED*`, `*_RUNNER_LABELS`) change only after a green `workflow_dispatch` full run on a non-main branch, recorded in the D-row [D-6514; docs/ci-parallel.md "Red main and runner switches"].
 
 ## Work modes
@@ -81,10 +81,10 @@ In batch mode a card with no related ready card goes out as a batch of one, with
 writer review loop. A manual `piecewise` setting, or `auto` with no strong writer leg,
 sends single tasks to workers and keeps the reviews with the orchestrator.
 
-Review policy: seat order and substitutes as R-batch-05 of `cards/batch.md` states them,
-each seat of another family than every writer of the diff. Credential, auth, access and secrets lanes keep the
-witnessed Sonnet-high seat. Writers: Claude Sonnet 5.6 at high effort first (D-7465);
-while it is not served, GPT writes batches, and no batch waits for a quota reset. This policy overrides the historical per-card review counts.
+Follow AGENTS.md for the writer and reviewer order, effort, quota and reviewer independence
+in both modes. Use R-batch-05 of `cards/batch.md` for the review command and exact-head evidence.
+Retain required witnessed review for credential, auth, access and secrets lanes.
+This policy overrides the historical per-card review counts.
 
 In every mode:
 

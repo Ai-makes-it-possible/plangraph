@@ -69,7 +69,7 @@ impl Report {
 pub(super) type Reports = BTreeMap<String, Report>;
 
 /// One open pull request as GitHub reported it in one answer.
-pub(super) struct Pull {
+pub(crate) struct Pull {
     /// The fields the stored review rules read, in the shape of the REST pull request list.
     pub rest: Value,
     /// `None` while GitHub has not computed it.
@@ -80,7 +80,7 @@ pub(super) struct Pull {
     /// The head has more commits than those whose messages were read.
     pub older_commits: bool,
     /// The reports of exactly this head; `None` when they cannot be read.
-    pub checks: Option<Reports>,
+    pub(super) checks: Option<Reports>,
     /// The cursor of the checks still to read.
     more: Option<String>,
 }
@@ -322,7 +322,7 @@ fn further_checks(gh: &mut dyn Github, slug: &str, pulls: &mut [Pull]) {
 }
 
 /// All open pull requests with their heads' checks, or why the list cannot be read.
-pub(super) fn open_pulls(gh: &mut dyn Github, slug: &str) -> Result<Vec<Pull>, String> {
+pub(crate) fn open_pulls(gh: &mut dyn Github, slug: &str) -> Result<Vec<Pull>, String> {
     let unavailable = || "pull request list unavailable".to_owned();
     let nodes = connection(gh, LIST, slug, &["pullRequests"]).map_err(|_| unavailable())?;
     let mut pulls = nodes
@@ -335,7 +335,7 @@ pub(super) fn open_pulls(gh: &mut dyn Github, slug: &str) -> Result<Vec<Pull>, S
 }
 
 /// The merge queue of main: pull request number to its place.
-pub(super) fn merge_queue(gh: &mut dyn Github, slug: &str) -> Result<BTreeMap<u64, u64>, String> {
+pub(crate) fn merge_queue(gh: &mut dyn Github, slug: &str) -> Result<BTreeMap<u64, u64>, String> {
     connection(gh, QUEUE, slug, &["mergeQueue", "entries"])?
         .iter()
         .map(|node| {

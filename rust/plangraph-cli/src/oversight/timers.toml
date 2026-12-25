@@ -139,6 +139,11 @@ period = 300
 checks = ["timer.failed", "timer.late"]
 
 [[timer]]
+unit = "plangraph-land-queue.timer"
+period = 60
+checks = ["timer.failed", "timer.late"]
+
+[[timer]]
 unit = "plangraph-pull-requests.timer"
 period = 120
 checks = ["timer.failed", "timer.late"]

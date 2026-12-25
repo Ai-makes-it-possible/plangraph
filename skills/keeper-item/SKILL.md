@@ -15,6 +15,8 @@ Follow the item standard when the evidence changes the scope or acceptance crite
 For a new cause, judge the work's complexity as the item author and record it in the item's
 `Size:` field alongside the estimate and risk tags. Draft the appropriate spec before defining
 the item. Verify each existing file and entry point as `path::Symbol` with `pg-ctx nav`.
+Mark hard work with `review_tier: high` for high writer effort. Treat everything else as clear
+work for medium writer effort.
 
 - Small. When the cause and fix are clear and one writer can act directly, put a compact spec in
   the item. Use a few lines for the cause and evidence in `Why:`, the fix and file references in

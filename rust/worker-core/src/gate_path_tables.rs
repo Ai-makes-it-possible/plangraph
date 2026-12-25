@@ -78,7 +78,12 @@ impl DoorPaths {
 pub fn read_gate_paths(root: &Path) -> Result<RegexSet, String> {
     let source = fs::read_to_string(root.join("tools/ci_commit_gate.py"))
         .map_err(|error| error.to_string())?;
-    let paths = literal_table(&source, "GATE_PATHS")?;
+    gate_paths(&source)
+}
+
+/// The `GATE_PATHS` patterns of one revision of the commit gate's source.
+pub fn gate_paths(source: &str) -> Result<RegexSet, String> {
+    let paths = literal_table(source, "GATE_PATHS")?;
     RegexSet::new(paths.iter().map(|path| glob(path))).map_err(|error| error.to_string())
 }
 
