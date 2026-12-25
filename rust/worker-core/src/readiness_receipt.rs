@@ -1,10 +1,18 @@
 //! The one reading of a `pg-spawnd ready` receipt, for the watchdog and host sync.
+use crate::hosts::Harness;
 use serde_json::Value;
 
 /// The checks a daemon that answered reports.
 const CHECKS: [&str; 8] = [
     "binary", "state", "adapter", "claude", "codex", "agy", "opencode", "gateway",
 ];
+
+/// Whether a check leaves the daemon ready: `ok`, or `not_used` for a harness or the gateway
+/// that the computer does not serve.
+pub fn passes(name: &str, state: &str) -> bool {
+    let unserved = || name == "gateway" || Harness::ALL.iter().any(|one| one.name() == name);
+    state == "ok" || (state == "not_used" && unserved())
+}
 
 #[derive(Debug, PartialEq)]
 pub enum Receipt {
@@ -36,7 +44,7 @@ pub fn parse(bytes: &[u8]) -> Option<Receipt> {
     let version = reply["version"].as_str().filter(|v| !v.is_empty())?;
     let failed: Vec<_> = checks
         .iter()
-        .filter(|(_, status)| *status != "ok")
+        .filter(|(name, state)| !state.as_str().is_some_and(|state| passes(name, state)))
         .map(|(name, _)| name.clone())
         .collect();
     match (status, failed.is_empty()) {
@@ -58,6 +66,29 @@ pub fn served_by(bytes: &[u8]) -> Option<u32> {
     reply["pid"]
         .as_u64()
         .and_then(|pid| u32::try_from(pid).ok())
+}
+
+/// A check the computer does not serve is no failure; only a harness and the gateway can be one.
+#[test]
+fn not_used_passes_for_harnesses_and_the_gateway_only() {
+    let read = |name: &str| {
+        let mut checks: serde_json::Map<_, _> = CHECKS
+            .iter()
+            .map(|check| ((*check).to_owned(), "ok".into()))
+            .collect();
+        checks.insert(name.into(), "not_used".into());
+        let reply = serde_json::json!({"status": "ready", "version": "v", "checks": checks});
+        parse(reply.to_string().as_bytes())
+    };
+    let ready = Some(Receipt::Ready {
+        version: "v".into(),
+    });
+    for name in ["claude", "codex", "agy", "opencode", "gateway"] {
+        assert_eq!(read(name), ready, "{name}");
+    }
+    for name in ["binary", "state", "adapter"] {
+        assert_eq!(read(name), None, "{name}");
+    }
 }
 
 /// Only a whole process id names a process.
