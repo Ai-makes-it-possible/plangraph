@@ -145,7 +145,8 @@ pub(crate) fn check_card(text: &str) -> (Vec<String>, Option<Card>) {
                 match parsed {
                     Some(line) => done.push(line),
                     None if DONE.is_match(row) && header.is_some() => reasons.push(format!(
-                        "{at}: the stamp is no date within {DONE_WINDOW_DAYS} days before the card"
+                        "{at}: the stamp is no date within {DONE_WINDOW_DAYS} days before the card or \
+                         {DONE_AHEAD_HOURS} hour after it"
                     )),
                     None if DONE.is_match(row) => {}
                     None => reasons.push(format!(

@@ -75,7 +75,10 @@ fn uses_installed_native_checker() {
         .args(["handoff-form", "template"])
         .output()
         .unwrap();
-    fs::write(&handoff, template.stdout).unwrap();
+    assert!(template.status.success(), "{template:?}");
+    let template = String::from_utf8(template.stdout).unwrap();
+    assert!(plangraph_cli::handoff_form::check_text(&template).is_empty());
+    fs::write(&handoff, template).unwrap();
     let marker = dir.join("state/autoos/ctx-guard/fixture.ready.json");
     let ready = || {
         test_python::command()

@@ -25,6 +25,11 @@ fn first_checker(env: &Env) -> Option<PathBuf> {
         .find(|candidate| is_executable(candidate))
 }
 
+/// Whether both paths resolve, to one file.
+fn same_file(one: &Path, other: &Path) -> bool {
+    matches!((fs::canonicalize(one), fs::canonicalize(other)), (Ok(a), Ok(b)) if a == b)
+}
+
 /// Whether `path` links to the checker a data checkout carried.
 fn is_legacy_link(path: &Path) -> bool {
     fs::read_link(path).is_ok_and(|to| to.ends_with(Path::new("router/bin").join(CHECKER)))
@@ -33,7 +38,7 @@ fn is_legacy_link(path: &Path) -> bool {
 /// Make the name on PATH run `native`: keep it, replace a legacy link, or report what hides it.
 pub(super) fn sync_native(native: &Path, options: &Options, env: &Env) -> Result<String, String> {
     let link = match first_checker(env) {
-        Some(found) if fs::canonicalize(&found).ok() == fs::canonicalize(native).ok() => {
+        Some(found) if same_file(&found, native) => {
             return Ok(format!("OK {CHECKER}: {}", found.display()));
         }
         Some(found) if is_legacy_link(&found) => found,

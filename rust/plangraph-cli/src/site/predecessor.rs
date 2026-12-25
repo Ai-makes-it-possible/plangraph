@@ -26,7 +26,7 @@ static HEADER: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// Where the fleet state of this computer is, and which session asks.
-pub(super) struct Places {
+pub(crate) struct Places {
     pub home: PathBuf,
     pub routing: PathBuf,
     pub claude: PathBuf,
@@ -34,7 +34,7 @@ pub(super) struct Places {
 }
 
 impl Places {
-    pub fn from_env(home: &Path) -> Self {
+    pub(crate) fn from_env(home: &Path) -> Self {
         let var = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
         let dir = |name: &str, fallback: PathBuf| var(name).map_or(fallback, PathBuf::from);
         Self {

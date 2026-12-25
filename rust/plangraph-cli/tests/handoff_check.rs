@@ -120,6 +120,41 @@ fn published_binary_matches_card_and_worklog_contract() {
 }
 
 #[test]
+fn a_card_whose_file_name_is_not_utf_8_is_logged() {
+    use std::os::unix::ffi::OsStrExt;
+    let f = Fixture::new();
+    let name = std::ffi::OsStr::from_bytes(b"\xff.card.md");
+    fs::write(f.0.path().join(name), card(DONE, "- none")).unwrap();
+    let out = f.command(&[]).arg(name).arg("--log").output().unwrap();
+    let (code, out, err) = text(&out);
+    assert_eq!(code, 0, "{out}{err}");
+    assert_eq!(f.worklog()[0]["src"], "\u{fffd}.card.md");
+}
+
+#[test]
+fn without_a_home_directory_the_fleet_records_are_not_taken_as_empty() {
+    let f = Fixture::new();
+    f.card("a.card.md", DONE, "- none");
+    let out = f
+        .command(&["a.card.md"])
+        .env_remove("HOME")
+        .output()
+        .unwrap();
+    let (code, out, _) = text(&out);
+    assert_eq!(code, 1);
+    assert_eq!(out, "cannot read the fleet records: no home directory\n");
+}
+
+#[test]
+fn a_done_stamp_may_lie_one_hour_after_the_card() {
+    let f = Fixture::new();
+    for (stamp, code) in [("12-20T11:00Z", 0), ("12-20T11:01Z", 1)] {
+        f.card("a.card.md", &format!("- {stamp} DEMO-X - done"), "- none");
+        assert_eq!(f.run(&["a.card.md"]).0, code, "{stamp}");
+    }
+}
+
+#[test]
 fn a_stored_donor_row_is_not_logged_again_and_an_unreadable_log_refuses() {
     let f = Fixture::new();
     let log = f.path("shared.jsonl");

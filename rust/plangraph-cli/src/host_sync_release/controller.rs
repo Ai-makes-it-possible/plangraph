@@ -19,7 +19,10 @@ pub(super) fn evidence(bin: &Path, receipt: &ReleaseReceipt) -> io::Result<serde
         })?;
         found.insert(
             program.into(),
-            serde_json::json!({"path": bin.join(&name), "sha256": artifact.sha256}),
+            serde_json::json!({
+                "path": bin.join(&name).to_string_lossy(),
+                "sha256": artifact.sha256,
+            }),
         );
     }
     Ok(found.into())

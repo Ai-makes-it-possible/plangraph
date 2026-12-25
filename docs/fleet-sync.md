@@ -245,13 +245,15 @@ checkout's copy as above. The context guard's `ready` step runs it by name.
 
 - Form: at most 40 lines, the header line, the 8 headings in order, and the
   shape of each Done and In flight line. A Done stamp lies within 180 days
-  before the card.
+  before the card, or at most 1 hour after it.
 - In flight: every live direct child run or session of the card's session is
   listed, and no listed one has ended. Runs come from the spawner's run records,
   sessions from the launch records and `claude agents --json` with the daemon
   roster. A child on another registered host is asked over SSH
-  (`pg-spawnd agents-view --json --local`); a host that cannot be asked is
-  printed as `coverage unknown:` and does not refuse the card.
+  (`pg-spawnd agents-view --json --local`); a host that cannot be asked, a row
+  without a known state, and an absent child while a source of rows failed there
+  are printed as `coverage unknown:` and do not refuse the card. A `pid:` entry
+  is checked on Linux only and is unknown elsewhere.
 - `--log` appends each new Done line once to `FLEET_WORKLOG`, else
   `$XDG_STATE_HOME/fleet/worklog.jsonl`; an unreadable line refuses the write.
 - `--check-card-json` prints the form reasons as a JSON array for a watchdog

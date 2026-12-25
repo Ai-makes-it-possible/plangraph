@@ -30,6 +30,9 @@ pub(super) struct State {
     pub stuck_command: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub repository_renamed: Option<Renamed>,
+    /// This follow got an answer under the configured repository name.
+    #[serde(skip)]
+    own_name_seen: bool,
 }
 
 impl State {
@@ -54,6 +57,7 @@ impl State {
             stuck_incident: field("stuck_incident"),
             stuck_command: field("stuck_command"),
             repository_renamed: Renamed::deserialize(&value["repository_renamed"]).ok(),
+            own_name_seen: false,
         }
     }
 
@@ -144,7 +148,7 @@ fn attested(
         if name != cfg.repo {
             return Err(name.to_owned());
         }
-        state.repository_renamed = None;
+        state.own_name_seen = true;
     }
     Ok(green(cfg, commit, &data))
 }
@@ -208,6 +212,10 @@ pub(super) fn follow(cfg: &Config, runner: &impl Effects, now: f64) -> io::Resul
         }
         _ => outcome("kept", "git_failed", None),
     };
+    // One answer under another name outweighs every answer under the configured one.
+    if state.own_name_seen && result["reason"] != "repository_renamed" {
+        state.repository_renamed = None;
+    }
     if result["action"] == "moved" {
         let head = result["sha"]
             .as_str()

@@ -106,7 +106,8 @@ pub(super) fn append(card: &Card, source: &Path) -> Result<usize, String> {
         let row = json!({
             "ts": done.time.format("%Y-%m-%dT%H:%MZ").to_string(),
             "role": card.role, "session": card.session, "item": done.item,
-            "ref": done.reference, "evidence": done.evidence, "src": source,
+            "ref": done.reference, "evidence": done.evidence,
+            "src": source.to_string_lossy(),
         });
         rows.push_str(&format!("{row}\n"));
         added += 1;

@@ -122,8 +122,13 @@ impl Process<'_> {
         let written = home.ok_or("HOME is not set".to_owned()).and_then(|home| {
             crate::oversight::live_page_alarm(home.as_ref(), self.env, destination, undelivered)
         });
-        if let (Err(error), Some(_)) = (written, undelivered) {
-            eprintln!("live-page: the alarm is not in the oversight inbox either: {error}");
+        if let Err(error) = written {
+            let lost = if undelivered.is_some() {
+                "the alarm is not in the oversight inbox either"
+            } else {
+                "the oversight inbox may still show this alarm as undelivered"
+            };
+            eprintln!("live-page: {lost}: {error}");
         }
     }
 }

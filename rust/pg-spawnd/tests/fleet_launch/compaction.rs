@@ -11,7 +11,7 @@ const KEYS: [&str; 4] = [
 ];
 
 /// Every test of this module, under the name the harness lists and runs it by.
-pub(super) const TESTS: [(&str, fn()); 6] = [
+pub(super) const TESTS: [(&str, fn()); 7] = [
     (
         "compaction::a_worker_role_compacts_at_its_handoff_cap",
         a_worker_role_compacts_at_its_handoff_cap,
@@ -35,6 +35,10 @@ pub(super) const TESTS: [(&str, fn()); 6] = [
     (
         "compaction::a_failed_override_write_only_warns",
         a_failed_override_write_only_warns,
+    ),
+    (
+        "compaction::a_worker_restart_prompt_is_checked_against_the_worker_window",
+        a_worker_restart_prompt_is_checked_against_the_worker_window,
     ),
 ];
 
@@ -183,4 +187,43 @@ fn a_failed_override_write_only_warns() {
         "{stderr}"
     );
     assert!(s.normalize(&out.stdout).contains("fleet-launch: started "));
+}
+
+fn a_worker_restart_prompt_is_checked_against_the_worker_window() {
+    let s = sandbox("writer", 250_000, 300_000);
+    fs::write(s.path("work/handoff.md"), "# Fixture handoff\n").unwrap();
+    fs::write(
+        s.path("work/handoff.card.md"),
+        "# writer card · writer-0001 · 2026-11-22T05:00Z\n",
+    )
+    .unwrap();
+    s.write_json(
+        "state/launch/writer.json",
+        json!({"name":"writer", "cwd":s.path("work"), "card":"handoff.card.md",
+            "handoff":"handoff.md"}),
+    );
+    for (window, warns) in [("250000", false), ("350000", true)] {
+        fs::write(
+            s.path("prompt"),
+            format!("Keep the compact window at {window}.\n"),
+        )
+        .unwrap();
+        let out = s
+            .launch("writer")
+            .args(["--respawn", "--dry-run"])
+            .output()
+            .unwrap();
+        let stderr = s.normalize(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "{stderr}");
+        assert_eq!(
+            stderr.contains("compact window 350000; expected 250000"),
+            warns,
+            "{window}: {stderr}"
+        );
+        assert_eq!(
+            stderr.contains("prompt text is outdated"),
+            warns,
+            "{window}: {stderr}"
+        );
+    }
 }

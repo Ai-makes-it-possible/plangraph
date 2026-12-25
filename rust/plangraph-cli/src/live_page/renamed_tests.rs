@@ -72,3 +72,37 @@ fn a_rename_seen_at_the_followed_head_is_not_called_not_green() {
         "repository_renamed"
     );
 }
+
+#[test]
+fn an_answer_under_both_names_does_not_repeat_the_alarm() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = prepared(dir.path());
+    let row = |sha: &str, repository: &str, status: &str| {
+        let mut row = run_row(sha, "push", "main", status, json!("success"));
+        row["repository"] = json!({"full_name": repository});
+        row
+    };
+    // Both names in one answer, then the names split over two commits of one scan.
+    let mixed = Fake::new(BTreeMap::from([(
+        TIP.into(),
+        json!({"workflow_runs":[
+            row(TIP, "owner/repo", "completed"), row(TIP, "owner/renamed", "completed")]}),
+    )]));
+    let split = Fake::new(BTreeMap::from([
+        (
+            TIP.into(),
+            json!({"workflow_runs":[row(TIP, "owner/repo", "in_progress")]}),
+        ),
+        (
+            PARENT.into(),
+            json!({"workflow_runs":[row(PARENT, "owner/renamed", "completed")]}),
+        ),
+    ]));
+    for (fake, alarms) in [(&mixed, 1), (&split, 0)] {
+        for now in [10., 310.] {
+            let result = follow(&cfg, fake, now).unwrap();
+            assert_eq!(result["reason"], "repository_renamed", "{result}");
+        }
+        assert_eq!(*fake.alert_tries.borrow(), alarms);
+    }
+}

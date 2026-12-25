@@ -2,8 +2,10 @@
 //! listed has ended. What cannot be observed on another host is reported as unknown.
 
 use super::Card;
-use crate::site::predecessor::Listing;
-use pg_worker_core::{host_command, hosts::HostRegistry, session_live};
+use crate::site::predecessor::{self, Listing};
+use pg_worker_core::{
+    cleanup_policy, host_command, host_projection, hosts::HostRegistry, session_live,
+};
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
@@ -47,25 +49,17 @@ struct Places {
 }
 
 impl Places {
-    fn from_env() -> Self {
+    /// None without a home directory or a spawner state: relative paths would read nothing.
+    fn from_env() -> Option<Self> {
         let set = |key: &str| std::env::var_os(key).filter(|value| !value.is_empty());
-        let home = set("HOME")
-            .or_else(|| set("USERPROFILE"))
-            .map(PathBuf::from)
-            .unwrap_or_default();
-        let dir = |key: &str, other: PathBuf| set(key).map_or(other, PathBuf::from);
-        let state = set("XDG_STATE_HOME").map(PathBuf::from);
-        Self {
-            routing: dir("ROUTING_STATE_DIR", home.join(".local/state/routing")),
-            spawn: dir(
-                "PLANGRAPH_SPAWN_STATE",
-                state
-                    .unwrap_or_else(|| home.join(".local/state"))
-                    .join("plangraph"),
-            ),
-            claude: dir("CLAUDE_CONFIG_DIR", home.join(".claude")),
-            config: dir("XDG_CONFIG_HOME", home.join(".config")),
-        }
+        let home = PathBuf::from(set("HOME").or_else(|| set("USERPROFILE"))?);
+        let fleet = predecessor::Places::from_env(&home);
+        Some(Self {
+            routing: fleet.routing,
+            spawn: cleanup_policy::site_state().ok()?,
+            claude: fleet.claude,
+            config: host_projection::config_dir(&home),
+        })
     }
 }
 
@@ -146,15 +140,27 @@ fn index(places: &Places, out: &mut Coverage) -> Vec<Entry> {
         let status = text(&record, "status");
         let session = text(&record, "fleet_session_name");
         let parents = vec![text(&record, "parent_session")];
-        if let Some(entry) = sessions.get_mut(&session) {
-            entry.run = text(&record, "run_id");
+        let run = text(&record, "run_id");
+        // A run record that names no session still belongs to the session launched as that run.
+        let known = if sessions.contains_key(&session) {
+            Some(session.clone())
+        } else {
+            sessions
+                .values()
+                .find(|entry| session.is_empty() && !run.is_empty() && entry.run == run)
+                .map(|entry| entry.session.clone())
+        };
+        if let Some(entry) = known.and_then(|name| sessions.get_mut(&name)) {
+            entry.run = run;
             entry.parents.extend(parents);
-            // The session list says whether a fleet session still runs.
-            entry.ended = !matches!(status.as_str(), "queued" | "running");
+            // A record that names the session can end it; otherwise the session list decides.
+            if !session.is_empty() {
+                entry.ended = !matches!(status.as_str(), "queued" | "running");
+            }
             continue;
         }
         entries.push(Entry {
-            run: text(&record, "run_id"),
+            run,
             session,
             session_id: text(&record, "session_id"),
             host: text(&record, "host"),
@@ -206,17 +212,20 @@ fn remote_rows(
         .as_array()
         .filter(|_| inventory["readable"] == true)
         .ok_or("its inventory is unreadable")?;
-    let complete = !inventory["failed_sources"]
+    let failed = inventory["failed_sources"]
         .as_array()
-        .into_iter()
-        .flatten()
-        .any(|failed| {
-            matches!(
-                failed["source"].as_str(),
-                Some("claude-jobs" | "claude-roster")
-            )
-        });
-    Ok((rows.clone(), complete))
+        .ok_or("its inventory is unreadable")?;
+    Ok((rows.clone(), !failed.iter().any(hides_rows)))
+}
+
+/// Whether this failed source of `pg-spawnd agents-view` may hold rows that are not listed.
+fn hides_rows(failed: &Value) -> bool {
+    match failed["source"].as_str() {
+        Some("claude-jobs" | "claude-roster" | "opencode-lanes") => true,
+        // A record directory that was never made holds nothing.
+        Some("runs" | "sessions") => failed["reason"] != "missing",
+        _ => false,
+    }
 }
 
 /// Reads each source of life at most once.
@@ -298,17 +307,24 @@ fn named<'a>(entries: &'a [Entry], id: &str) -> Option<&'a Entry> {
     })
 }
 
-fn pid_runs(pid: &str) -> bool {
-    fs::read_to_string(format!("/proc/{pid}/stat"))
-        .is_ok_and(|stat| !session_live::exited_stat(&stat))
+/// None where this system cannot be asked whether a process id runs.
+fn pid_runs(pid: u32) -> Option<bool> {
+    cfg!(target_os = "linux").then(|| {
+        fs::read_to_string(format!("/proc/{pid}/stat"))
+            .is_ok_and(|stat| !session_live::exited_stat(&stat))
+    })
 }
 
 /// Compare the card's In flight ids with the runs and sessions of this fleet.
 pub(super) fn check(card: &Card) -> Coverage {
-    let places = Places::from_env();
     let mut out = Coverage::default();
+    let Some(places) = Places::from_env() else {
+        out.refusals
+            .push("cannot read the fleet records: no home directory".into());
+        return out;
+    };
     let entries = index(&places, &mut out);
-    let registry = HostRegistry::load(&places.config.join("plangraph/hosts.json")).ok();
+    let registry = HostRegistry::load(&places.config.join("hosts.json")).ok();
     let mut observer = Observer {
         places: &places,
         registry,
@@ -318,9 +334,14 @@ pub(super) fn check(card: &Card) -> Coverage {
     let mut listed = Vec::new();
     for id in &card.in_flight {
         if let Some(pid) = id.strip_prefix("pid:") {
-            if pid.parse::<u32>().is_err() || !pid_runs(pid) {
-                out.refusals
-                    .push(format!("In flight lists {id}, which is not running"));
+            match pid.parse().ok().map(pid_runs) {
+                Some(Some(true)) => {}
+                Some(None) => out
+                    .unknown
+                    .push(format!("{id}: this system cannot be asked")),
+                None | Some(Some(false)) => out
+                    .refusals
+                    .push(format!("In flight lists {id}, which is not running")),
             }
         } else if let Some(entry) = named(&entries, id) {
             listed.push((&entry.run, &entry.session));
