@@ -404,6 +404,8 @@ Use `verify-tree-guard-receipt` to validate the artifact against the checked-out
 trigger the matrix, workflow name, and draft lane checks in PR policy and local fast checks.
 Both routes read `GATE_PATHS` from the checkout's commit gate and use its case-sensitive patterns.
 They enable the early checks if the list is missing or unreadable.
+The [land-queue tick](land-queue.md) reads the same patterns and the test-loss list of `ci-select`
+to tell which pull requests need a review's `NO-CHECK-WEAKENED:` line.
 
 ## Changelog and documentation policy
 
