@@ -9,6 +9,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+pub(super) mod discovery;
+
 const PREFIX: &str = "attempt-";
 const VERB: &str = "feeder_backoff?fmt=json";
 /// Reasons the spawner gives when the host or provider has no room for a start.

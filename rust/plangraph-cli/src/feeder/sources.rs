@@ -279,8 +279,9 @@ pub(super) fn runs(
     let ready = super::form::ready(&keeper)?;
     super::validate_ready(&ready)?;
     // Snapshot is the existing API with full persisted notes, including claimed
-    // items. Show omits note; brief only includes its final line and truncates it.
-    let snapshot = keeper.call("snapshot?fmt=json", None)?;
+    // items. Show carries one item's note; brief only includes its final line and truncates it.
+    let query = super::backoff::discovery::inventory_query(state, read_only);
+    let snapshot = keeper.call(query, None)?;
     if !read_only {
         let rows = data["runs"].as_array().expect("decoded runs");
         // A missing record proves nothing while a record of this computer cannot be read.

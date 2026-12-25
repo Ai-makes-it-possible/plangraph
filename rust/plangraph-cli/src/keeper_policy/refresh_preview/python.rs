@@ -16,11 +16,13 @@ pub(super) mod feeder_backoff;
 mod frozen_apply;
 #[cfg(test)]
 pub(super) mod frozen_apply_tests;
+mod http_errors;
 mod keeper_rules;
 mod lift;
 pub(super) mod merged_open;
 pub(super) mod named_close;
 mod part_reconcile;
+pub(super) mod pr_list;
 mod reconcile;
 #[cfg(test)]
 pub(super) mod reconcile_tests;
