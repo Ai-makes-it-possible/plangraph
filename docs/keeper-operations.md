@@ -593,6 +593,8 @@ directory and counts nothing. A `merge-close --keeper-scope --dry-run` leaves th
 count as it is; against a busy Keeper it exits 1. A first scoped pass without a cursor state file
 bootstraps from Keeper evidence, in a dry run too.
 
+The shipped Keeper service sets `MALLOC_ARENA_MAX=2` to limit memory growth from
+allocator fragmentation across its threads.
 Native Keeper `request_timing` reports signed `rss_delta_kib` when both process RSS
 samples are available. Other daemon work affects this process-wide metric. The
 [scheduled close fixture](evidence/keeper-scheduled-close-memory.md) isolates the pass.

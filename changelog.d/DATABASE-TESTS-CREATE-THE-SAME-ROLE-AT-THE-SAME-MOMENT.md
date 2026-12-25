@@ -1,0 +1,1 @@
+- Fix PostgreSQL role collisions in parallel tests and limit the Keeper service to two allocator arenas to reduce fragmentation.
