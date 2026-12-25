@@ -1,6 +1,8 @@
 //! Shared fixtures of the disk-hygiene CLI tests: a repository with linked worktrees to sweep.
 use pg_worker_core::host_command;
 use std::{fs, path::Path, process::Command, time::Duration};
+#[path = "disk_hygiene_floor.rs"]
+pub mod floor;
 
 /// Run the hygiene CLI without inheriting configured roots, cache paths or pressure limits.
 #[allow(dead_code)] // The in-process binary tests use only the repository fixture below.

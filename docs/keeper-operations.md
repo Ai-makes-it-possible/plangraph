@@ -17,6 +17,18 @@ emits one `request_timing` record with `verb=messages` and the authenticated pri
 The owner's saves from the web page are keeper messages of the principal `owner-web`. Read them with
 `plangraph owner answers` and `plangraph owner order`; see [owner web](owner-web.md).
 
+To free items by one answer of the owner, write the list of the question, wait for the owner to
+choose its option on the page, then lift with the number of that answer:
+
+```
+plangraph keeper --as router lift-list QUESTION --option ID KEY...
+plangraph owner answers --key QUESTION
+plangraph keeper --as router lift --answer SEQ
+```
+
+The Keeper configuration needs `lift.owner_login`; causes of a refusal and the release order are in
+the [lift reference](keeper/lift.md).
+
 ## Keeper rules in Rust
 
 `plangraph keeper-policy serve-merge-refresh` installs these rules on the Keeper it starts:
@@ -570,10 +582,12 @@ takes the lock briefly to record the alert observation.
 `pg-merge-close` and `pg-reconcile-merged` skip a scheduled pass when the Keeper
 says that a refresh or another close pass is running: `scan: "running"`, the
 scoped reason `merge close pass already running` or HTTP 409
-`merge_index_running`. The pass is retried once after 30 seconds
-(`PG_MERGE_CLOSE_BUSY_WAIT_SECS`) if its 400 s budget has room, then exits 0 with a `skip:` line and counts in
+`merge_index_running`. A refresh still running at the end of the preflight wait is counted at once.
+A refused request is retried once after 30 seconds (`PG_MERGE_CLOSE_BUSY_WAIT_SECS`) if the 400 s
+budget has room. A skipped pass exits 0 with a `skip:` line and counts in
 `skipped-passes` in the unit's state directory. The third skip in a row exits 1;
-a completed pass starts the count over. A timed-out proposal request of
+a completed pass starts the count over. Both commands measure that room from the
+start of their own pass. A timed-out proposal request of
 `reconcile-merged` is skipped the same way, because it applies nothing. A timed-out scoped close
 fails at once: its apply may have committed, and the next tick reconciles from
 the durable cursors. Every other error fails at once. A hand run has no state
@@ -641,7 +655,9 @@ When a row contains additional missing evidence, the row stays deployment
 pending without a row-level reason, and the feeder pairs carry their own hold
 disposition. The listed refusal retains `deploy_pending`.
 The hold explains the refusal in the report. Closing an
-item still requires Keeper's deployment evidence.
+item still requires Keeper's deployment evidence. A hold that a decision row records in its
+`Deploy-Hold:` field has [its own form](keeper-deploy-gate.md#decision-holds) and leaves this
+scan unchanged.
 
 Run `plangraph merge-close --keeper-scope --full` to rebuild the historical
 index, apply eligible items, and repair rewritten cursors. The full

@@ -36,6 +36,8 @@ and Rust input registry as inputs of the CLI, worker core, policy binary and sta
 - **No train on a red main**: `build` asks `plangraph main-state` first and refuses with `main_red`, `main_pending`,
   `state_unknown` or `ref_not_forward_only`. A push whose suites its selection skipped, matrix jobs listed under their
   `${{ }}` name template included (`main_skipped.rs`), is green when its `select` and `ci-gate` jobs succeeded.
+  A failed scheduled baseline on the current tip enters the same red-main verdict and CI Watch alarm.
+  A successful idle schedule, in which only `select` and `ci-gate` ran, leaves that tip's verdict unchanged.
 
 - **Resolution by request** (`resolve.rs`, conflict note V12 to V15): the append rules of the keeper's resolve events as
   a state machine. A request (unique per build position, deadline 30 minutes) has at most one open submission; a
@@ -392,7 +394,7 @@ write. The keeper commands come from `--keeper-router` / `--keeper-l1` or `PG_LA
 
 `merge_batch.py push` labels a new train PR into main `ci-full` through the REST labels endpoint
 when it opens it (`gh pr edit --add-label` fails on repositories with classic project cards).
-GitHub's merge queue selects the automatic full run through its `merge_group` event.
+GitHub's `merge_group` event selects suites from the queue candidate's comparison range.
 The batch commands use the installed `plangraph` on PATH for Keeper and rollout commands, with
 `PLANGRAPH_BIN` as a fallback. A push can record the branch and PR when the journal CLI is
 unavailable and prints a warning. Keeper-backed settlement still requires the journal.
@@ -595,7 +597,7 @@ and readback. The test-support retry callback waits for the fixture to
 release its writer before the CLI retries.
 
 The tests workflow reports affected checks on the pull request's `ci-gate`.
-The merge group receives a separate `ci-gate` for the full suite before GitHub
+The merge group receives a separate `ci-gate` for its selected suites before GitHub
 lands it. A manual dispatch can also run the full suite. Native batch
 publication requests `land-part` when opening its draft PR.
 
@@ -773,6 +775,43 @@ ledger responses. The command updates the fleet cache after judging them.
 For an inspection of the existing cache, omit `--refresh` or pass
 `--refresh no`. Supply `--hosts FILE` and `--deploy-ledgers DIR` to read a
 specific registry and ledger directory.
+
+## Queue a reviewed pull request
+
+`plangraph land-train queue-admit --repo DIR --pr N --head SHA --base SHA`
+previews whether a reviewed pull request may enter the merge queue. `--head` is
+the reviewed head and `--base` the tip of `main`; both are full commit ids, and
+`DIR` must hold the base commit. The command refuses a pull request that is not
+open and ready, is at another head, or does not target `main` at that tip. It
+then asks every expected host and runs the same deployment guard for the base.
+A host that does not answer, or reports another release, is named with its
+cause. It needs the GitHub CLI `gh` with access to the repository.
+
+Without `--apply` it changes nothing on GitHub and writes nothing on any host: each
+host is asked with `plangraph deploy-status --json --no-record`, so a host whose release
+does not know that option is refused. With `--apply` it reads the pull request again after
+the hosts have answered, queues exactly that head and reports the queue position. GitHub
+binds the request to the head only: the base is checked again just before it, and the queue
+then builds on whatever `main` holds. A pull request that is already queued at that head is
+reported as such. If the enqueue request fails, run the command again to read what GitHub
+holds.
+
+This command is the attended session's only way into the queue, and nothing calls it by
+itself. `--hosts` and `--deploy-ledgers` select another registry and ledger cache.
+
+An entry that is overdue for a known reason needs a dated exception in
+`deploy/exceptions.toml` of the base commit, for one entry on one host:
+
+```toml
+[[exception]]
+host = "<host id>"
+entry = "unit:<name>"   # or "binary:<package>/<bin>"
+until = "YYYY-MM-DD"
+decision = "D-<number>"
+reason = "why it may wait"
+```
+
+It applies through the end (UTC) of the `until` day.
 
 For the retired intake path, see [alpha intake](landing-train/ALPHA-GATHERS-EVERY-WRITER-HEAD-BY-CODE.md) for automatic writer integration.
 For the retired candidate path, see [accepted-only beta candidates](landing-train/TRAIN-LEAVES-A-STUCK-BATCH-BEHIND.md) for writer range replay and the adaptive cap.

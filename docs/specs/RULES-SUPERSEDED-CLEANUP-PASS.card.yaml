@@ -1,0 +1,71 @@
+{
+  "project": "plangraph",
+  "prerequisites": [
+    {
+      "kind": "held_at_dispatch",
+      "value": false
+    }
+  ],
+  "cards": {
+    "RULES-SUPERSEDED-CLEANUP-PASS": {
+      "outcome": "Superseded rule text moves to history, every rule and decision has a status and successor, and code projects both into the memory graph.",
+      "read_set": [
+        "tools/decisions_import.py",
+        "rust/og-memory/src/approved_schema.rs",
+        "rust/og-memory/src/main.rs",
+        "docs/og-memory-contract.md"
+      ],
+      "write_set": [
+        "rust/worker-core/src/rules_book.rs",
+        "docs-map.d/c24de9f55a0ea06745f7ff3e0efb6b76e410c01f84a71cf9500a3a9979e8c77b.map",
+        "rust/worker-core/src/lib.rs",
+        "rust/plangraph-cli/src/rules_cmd.rs",
+        "docs-map.d/b5dee238c24f25cff9ccf86ec6b5fae50bc3cb030269109276bc91cbbc57a4a3.map",
+        "rust/plangraph-cli/src/lib.rs",
+        "rust/plangraph-cli/src/main.rs",
+        "rust/og-memory/src/project_rules.rs",
+        "docs-map.d/076890768fdad453b86f64a04ecb1dcbb91b2ecc5a2cad00860a0334f3eb7522.map",
+        "rust/og-memory/src/project_rules_tests.rs",
+        "docs-map.d/3295b00b4f30d44a56eeada6e975bd9a990d20c42c36414c7e3f04c5fe3b581d.map",
+        "rust/og-memory/src/lib.rs",
+        "rust/og-memory/src/commands.rs",
+        "rust/og-memory/src/http.rs",
+        "rust/og-memory/src/mock_transport.rs",
+        "deploy/systemd/og-memory-project.service",
+        "docs-map.d/df743b82d52c4364ba970aaab4dd65ed2bc93ef5ac50a3cd53a2b719e74fae6e.map",
+        "deploy/systemd/og-memory-project.timer",
+        "docs-map.d/a0f5f55352e6e256fbb8477693eca340932b1b4833a858bbf6ce04e8d1c39bb5.map",
+        "docs/rules-cleanup.md",
+        "deploy/manifest.toml",
+        "capabilities.d/RULES-SUPERSEDED-CLEANUP-PASS.toml",
+        "changelog.d/RULES-SUPERSEDED-CLEANUP-PASS.md",
+        "docs/keeper-operations.md",
+        "docs/og-memory-contract.md",
+        "deploy/systemd/README.md"
+      ],
+      "exports": [
+        "plangraph rules tidy",
+        "plangraph rules status",
+        "plangraph rules check",
+        "og-memory project-rules",
+        "og-memory-project.timer"
+      ],
+      "forbid_paths": [
+        "src/",
+        "tools/",
+        ".github/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib -- rules_book && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib -- rules_cmd && cargo test --locked --manifest-path rust/Cargo.toml -p og-memory -- project_rules",
+      "heldout_check": null,
+      "window_class": "256k",
+      "risk_tags": [
+        "public-contract",
+        "live-step"
+      ],
+      "estimate_tokens": 120000
+    }
+  }
+}

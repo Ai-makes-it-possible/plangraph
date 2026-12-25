@@ -29,7 +29,7 @@ pub(crate) fn manifests(root: &Path, owners: &mut Vec<PathBuf>) {
 }
 
 /// Inputs every crate compiles or lints with: a change tests and lints the whole workspace.
-fn workspace_wide(path: &str) -> bool {
+pub(super) fn workspace_wide(path: &str) -> bool {
     matches!(
         path,
         "rust/Cargo.toml" | "rust/Cargo.lock" | "rust-toolchain.toml"

@@ -373,9 +373,12 @@ Report a credential print as `SECRET-PRINTED <file>` using only the file name.
 The changelog job uses the first parent on a main dispatch. A lane dispatch
 fetches `origin/main` and lets the checker resolve the merge base. The Rust fixture exercises a multi-commit lane after
 main advances, with and without a changelog fragment in its first commit.
-The same test target checks the required jobs and the file-size ratchet.
+The same test target checks the required jobs and the file-size ratchet. It pins the `if` of each
+always-on job, which includes that a scheduled run skips the job when
+[main already holds full coverage](ci-gate.md#queue-and-scheduled-coverage).
 Regular pull requests run the [repository guards](ci-gate.md#pr-repository-guards) even on full-result reuse.
-Classified docs-only heads use the native changelog and spec skill-link checks on both workflow events.
+Classified docs-only heads use the native changelog check on both workflow events. The
+[spec skill-link check](ci-gate.md#pr-repository-guards) follows the changed files instead.
 
 The ready test fixtures generate their handoff with the checkout-built Rust CLI.
 The Rust integration test runs the hook directly with an isolated tool path.
@@ -421,8 +424,9 @@ The checker accepts `--snapshot BASE HEAD OPEN_HEADS FOLDED_HEADS CWD` to
 evaluate the same ancestry policy with files. An empty folded-heads or
 working-directory argument uses no folded parts or the current directory.
 The commit gate reports snapshot refusals alongside trailer violations.
-Local spec-only changes run the changelog and spec skill-link checks used by
-the spec-only CI path.
+Local spec-only changes run the changelog check used by the spec-only CI path.
+Every local change that can leave a skill link dead also runs the
+[skill-link check](ci-gate.md#pr-repository-guards), under the rule CI applies.
 Workflow and gate edits add the bounded CI inventory and draft lane regressions
 to the local plan as well as the pull request checks. The plan reads the checkout's
 `GATE_PATHS` table and enables the early checks when the table cannot be read.

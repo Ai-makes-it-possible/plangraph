@@ -287,7 +287,8 @@ pub(super) fn data(args: &[String]) -> Result<(), String> {
         }
         "gate" => json!(gate::problems(
             &input["needs"],
-            input["require_full"] == true
+            input["require_full"] == true,
+            input["event"].as_str().unwrap_or_default()
         )),
         "unlisted-rust-inputs" => json!(list(&input)
             .iter()

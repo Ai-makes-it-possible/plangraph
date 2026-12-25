@@ -57,6 +57,9 @@ select, every suite runs and the mode is the pull request program's. The list of
 toolchain pin are not on it: the selector matches their names and never reads them. Without a base
 program that has this command, the pull request's program selects alone.
 
+A merge group passes no `--full`: it takes the same route as a pull request, with the queue entry's own
+base and head. A merge group with a changed selector therefore runs every suite either program names.
+
 ## One dependency build in select
 
 When `select` compiles the base, it builds into `ci-shared-target` in the runner's temporary folder,
@@ -82,6 +85,11 @@ other caches out of the repository's 10 GB.
 The job `rust` removes the build products of the workspace's own crates before it saves `rust-deps`
 (input `clean-workspace` of `cache-save`). A new checkout gives every source file a new time, so Cargo
 rebuilds these crates in any case, and unpacking them cost each job minutes.
+
+Every job that restores `rust-deps` sets `CARGO_PROFILE_DEV_DEBUG=0` and
+`CARGO_PROFILE_DEV_STRIP=debuginfo`. The stripped test binaries make the nextest archive smaller for
+the jobs that download it; a backtrace in CI names functions but no source lines. A job without both
+settings would compile every cached dependency again, so a change of them needs a new cache key.
 
 ## Limits
 

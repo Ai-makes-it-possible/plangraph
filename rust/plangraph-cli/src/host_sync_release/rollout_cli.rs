@@ -105,11 +105,16 @@ fn run_cycle(args: &[OsString]) -> i32 {
     if dry_run {
         println!("DRY-RUN configuration {}", path.display());
     }
-    let config = read_config(&path);
+    let config = read_config(&path)
+        .map_err(|error| error.to_string())
+        .and_then(|mut config| {
+            config.with_keeper_backup =
+                super::super::keeper_backup(home, config.keeper_backup_policy)?;
+            Ok(config)
+        });
     let config = match config {
         Ok(config) => config,
         Err(error) => {
-            let error = error.to_string();
             eprintln!("FAIL host-sync configuration: {error}");
             if !dry_run {
                 if let Err(error) = oversight::release_failure(
@@ -119,7 +124,7 @@ fn run_cycle(args: &[OsString]) -> i32 {
                     "configuration",
                     &error,
                 ) {
-                    eprintln!("FAIL host-sync inbox: {error}");
+                    super::inbox_missed("configuration", &error);
                 }
             }
             return 1;
@@ -133,7 +138,7 @@ fn run_cycle(args: &[OsString]) -> i32 {
         step: "configuration",
         dry_run,
     };
-    match cycle.run() {
+    let code = match cycle.run() {
         Ok(Some(release)) => {
             println!("at {} installed {release}", cycle.sha);
             0
@@ -150,6 +155,74 @@ fn run_cycle(args: &[OsString]) -> i32 {
                 cycle.finding(cycle.step, &error);
             }
             1
+        }
+    };
+    code.max(cycle.sweep_services())
+}
+
+impl Cycle<'_> {
+    /// Check what runs, also after a run that installed nothing. Every host lists replaced files,
+    /// finishes an interrupted spawner switch and checks the spawner; only one that opts in restarts
+    /// what runs a replaced file.
+    fn sweep_services(&mut self) -> i32 {
+        #[cfg(target_os = "linux")]
+        let opted_in = std::env::var("PLANGRAPH_RESTART_STALE_SERVICES").is_ok_and(|v| v == "1");
+        #[cfg(target_os = "linux")]
+        if self.config.validate().is_ok() {
+            let sweep = |dry_run| {
+                let (repo, host) = (&self.config.repo, &self.config.host);
+                super::super::live_services::sweep(repo, self.home, host, dry_run, opted_in)
+            };
+            // A dry run only reads, so it takes no lock.
+            let mut _held = None;
+            let swept = if self.dry_run {
+                sweep(true)
+            } else {
+                let state = super::super::state_path(self.home);
+                match self.lock(&state, "host-rollout") {
+                    // Another rollout on this host sweeps when it ends.
+                    Ok((false, _)) => Ok(false),
+                    Ok((true, lock)) => {
+                        // Held until the result is written, so an older one cannot follow it.
+                        _held = lock;
+                        sweep(false)
+                    }
+                    Err(error) => Err(error),
+                }
+            };
+            match swept {
+                Ok(checked) => {
+                    if checked && !self.dry_run {
+                        self.installed_live(None);
+                    }
+                }
+                Err(error) => {
+                    if self.dry_run {
+                        eprintln!("FAIL dry-run installed-not-live: {error}");
+                    } else {
+                        self.installed_live(Some(&error));
+                    }
+                    return 1;
+                }
+            }
+        }
+        0
+    }
+
+    /// Open one finding while what is installed is not what runs; a passing run closes it.
+    #[cfg(target_os = "linux")]
+    fn installed_live(&self, error: Option<&str>) {
+        let error = error.map(super::redact::redact);
+        let host = &self.config.host;
+        if let Some(error) = &error {
+            eprintln!(
+                "FAIL host-sync {host} {} installed-not-live: {error}",
+                self.sha
+            );
+        }
+        if let Err(error) = oversight::installed_live(self.home, host, &self.sha, error.as_deref())
+        {
+            eprintln!("FAIL host-sync inbox: {error}");
         }
     }
 }

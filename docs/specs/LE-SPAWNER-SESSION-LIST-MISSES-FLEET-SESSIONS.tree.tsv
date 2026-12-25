@@ -1,0 +1,16 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/fleet_sessions.rs	write	yes	E1 E2 X1 X2	list and refusal with tests (new)
+rust/pg-spawnd/src/main.rs	write	yes	E1 E2	module line (changed)
+rust/pg-spawnd/src/tools.rs	write	yes	E1 E2 X3	two arms and the example tool of the old test (changed)
+rust/pg-spawnd/src/session/mod.rs	write	yes	E1 E2	export for the launch state and roster reader, respawn_command (changed)
+rust/pg-spawnd/src/session/tests.rs	write	yes	E2 X4	command selection test (changed)
+rust/pg-spawnd/src/session/restart.rs	write	yes	E1	export (changed)
+rust/pg-spawnd/src/session/restart/context_watch.rs	write	yes	E1	export (changed)
+rust/pg-spawnd/src/session/restart/context_watch/machine.rs	write	yes	E1	roster and context tokens usable by the list (changed)
+docs-map.d/a0627d4bb98e3c31a98be1a324eab34503a1e98a17d082aa4930a5ee99142302.map	write	yes	E1	map line (new)
+docs/spawner-sessions.md	write	yes	E1 E2	fleet rows and the refusal (changed)
+docs/SESSION-LIFECYCLE.md	write	yes	E1	mapped doc of the context watch (changed)
+changelog.d/LE-SPAWNER-SESSION-LIST-MISSES-FLEET-SESSIONS.md	write	yes	E1 E2	entry line (new)
+rust/pg-spawnd/src/session/paths.rs	read	yes	E1	where the snapshots live
+rust/pg-spawnd/src/session/arguments.rs	read	yes	E2	fleet-launch argument order
+src/plangraph/spawner/sessions.py	read	yes	E1	row shape and record files of the spawner table
