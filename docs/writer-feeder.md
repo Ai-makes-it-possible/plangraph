@@ -293,7 +293,8 @@ files and notes/PR/CI metadata, rendering string done criteria as plain text and
 `run_kind` to `native-codex` and `base_ref` to `refs/heads/main`; it also includes
 repo, item key, review directory, files and the policy token estimate. Successful prompts
 and cards remain in private `launch-*` directories beside the event log for the
-asynchronous spawner. If the launcher never starts, or returns a definitive
+asynchronous spawner. The card names the epochs the feeder holds in `claim_epochs`, so the
+[lane guard](native-writer-progress-admission.md#claim-before-start) starts under them. If the launcher never starts, or returns a definitive
 refusal or final failure, the feeder releases only the epochs this attempt
 claimed. Failed compensation is recorded in the event.
 Receipts are parsed before exit codes. Valid queued (exit 5) and unknown (exit 1)
