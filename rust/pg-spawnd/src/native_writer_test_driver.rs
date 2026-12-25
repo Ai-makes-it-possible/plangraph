@@ -2,6 +2,7 @@
 
 #[derive(Default)]
 struct Fake {
+    round_state: Option<std::path::PathBuf>,
     calls: Vec<Option<String>>,
     heads: usize,
     stale: bool,
@@ -17,6 +18,7 @@ struct Fake {
     skill: Option<String>,
     /// Verdict and HIGH count of each review run, in order; then ACCEPT.
     verdicts: Vec<(&'static str, usize)>,
+    distinct_review_paths: bool,
     /// Head a review run reports instead of the requested one.
     review_head: Option<&'static str>,
     head_after_review: Option<&'static str>,
@@ -60,6 +62,9 @@ struct Fake {
     slice_refusal: Option<&'static str>,
 }
 impl Driver for Fake {
+    fn round_state(&self) -> Option<&std::path::Path> {
+        self.round_state.as_deref()
+    }
     fn prepare(&mut self) -> Result<String, String> {
         if self.stale {
             Err("stale base".into())
@@ -208,10 +213,12 @@ impl Driver for Fake {
         } else {
             self.verdicts.remove(0)
         };
-        let text = format!(
-            "{}VERDICT: {verdict}\n",
-            "HIGH a.rs:1 - finding\n".repeat(high)
-        );
+        let finding = if self.distinct_review_paths {
+            format!("HIGH fixture{}.rs:1 - finding\n", self.reviews.len())
+        } else {
+            "HIGH a.rs:1 - finding\n".to_owned()
+        };
+        let text = format!("{}VERDICT: {verdict}\n", finding.repeat(high));
         Ok(
             json!({"verdict":verdict, "head":self.review_head.unwrap_or(head),
             "run_id":format!("run-review{}", self.reviews.len()), "text":text}),
