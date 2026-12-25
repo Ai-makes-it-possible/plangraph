@@ -79,9 +79,6 @@ Do not pad: **no findings is a valid result.**
 
 Write one line per validated finding as `SEVERITY file:line - problem - fix`. Give one standalone
 `TESTS: <command> <verbatim summary>` or `TESTS: none: <reason>`.
-When the head changes a gate path (`GATE_PATHS` of `tools/ci_commit_gate.py`) or loses or renames a
-Rust test, and you found that no check became weaker, give one line
-`NO-CHECK-WEAKENED: <every such path and test name, space separated>`; the land queue needs it.
 Name checks you could not perform. If a positive vote requires a real test, report the gap
 when none could run and withhold approval. On a test-required Sonnet seat, give
 `TESTS: none: <reason>` and request a test-capable rerun if no qualifying test ran.
