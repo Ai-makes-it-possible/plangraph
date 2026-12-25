@@ -31,7 +31,12 @@ pub(crate) mod tests;
 /// Rule 3.35: the target size of one slice in changed lines; a target, not a gate.
 pub(crate) const SLICE_TARGET_LINES: u64 = 1500;
 /// Refusal reasons of the admission that start a replan.
-pub(crate) const TRIGGERS: [&str; 3] = ["no_progress", "slow_progress", "round_cap"];
+pub(crate) const TRIGGERS: [&str; 4] = [
+    "no_progress",
+    "slow_progress",
+    "round_cap",
+    crate::round_progress::HIGH_FILE_CHURN,
+];
 
 /// One leg of the spawner route as the job sees it.
 #[derive(Clone, Debug, PartialEq)]

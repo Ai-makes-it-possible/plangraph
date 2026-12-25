@@ -38,10 +38,15 @@ pub(super) fn run(
     leg: &Leg,
     input: &PlanInput<'_>,
 ) -> Result<Vec<Vec<String>>, ToolError> {
+    let recent_reviews = if input.reason == crate::round_progress::HIGH_FILE_CHURN {
+        super::findings::recent_review_findings(ports.state, input.ledger, Some(input.pr), 3)?
+    } else {
+        Vec::new()
+    };
     let evidence = json!({
         "item": input.item, "description": input.item_text, "pr": input.pr,
         "stop_reason": input.reason, "confirmed_findings": input.findings,
-        "check_failures": check_failures(ports, input)?,
+        "check_failures": check_failures(ports, input)?, "recent_reviews": recent_reviews,
         "changed_files": input.files.iter().map(|file| json!({
             "path": file.path, "changed_lines": file.lines,
         })).collect::<Vec<_>>(),
