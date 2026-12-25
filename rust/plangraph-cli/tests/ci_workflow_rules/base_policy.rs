@@ -97,9 +97,9 @@ fn names(binary: &[u8], source: &str) -> bool {
 /// Run a script with only the toolchain's variables and the fixture's commands.
 fn bash(cwd: &Path, bin: &Path, script: &str, env: &[(&str, &str)]) -> std::process::Output {
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
-    let mut command = Command::new("bash");
+    let mut command = Command::new("/bin/bash");
     command
-        .args(["-ec", script])
+        .args(["--noprofile", "--norc", "-ec", script])
         .current_dir(cwd)
         .env_clear()
         .env("PATH", path);

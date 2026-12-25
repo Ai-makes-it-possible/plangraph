@@ -14,55 +14,62 @@ there is none they can trust (D-7478).
    `plangraph.tar.sha256` as `ci-policy-main`
    (kept 14 days). A run qualifies only when its repository and head repository are this one, its
    workflow path is `.github/workflows/tests.yml`, its event is `push`, its branch is `main`, its
-   head is the base SHA and the publisher job succeeded. The rest of the run may still be going.
+   head is the commit being checked and the publisher job succeeded. The rest of the run may still be going.
    The publisher is scheduled only for a push to `main`, never for a pull request or a merge group.
-   `ci-gate` does not depend on it. When it fails it prints a notice, the run stays green and later
-   runs on that commit compile. It starts after `select`.
-3. **The entry ahead in the merge queue** (merge runs only, when no push has published). See
+   `ci-gate` does not depend on it. When it fails it prints a notice and the run stays green.
+   It starts after `select`.
+3. **A merge queue hand-over** (merge runs only, when no push has published for that commit). See
    [the program of the entry ahead](#the-program-of-the-entry-ahead).
-4. **Build.** Any refusal, a missing artifact or a wrong or missing digest prints a warning and
-   compiles the base as before. The policy is never skipped.
+4. **An unchanged first-parent ancestor.** Starting at the base, the fetcher walks up to ten
+   first-parent steps. It checks every step for build input changes using the same path rules as
+   for queue hand-overs and stops at the first such change. At each eligible commit, it looks for
+   a publication first, then a hand-over if this is a merge run. An unfinished publisher or
+   unreadable hand-over report leaves the search free to look farther back.
+5. **Build.** If the search finds no usable program, reaches its deadline, or cannot validate a
+   selected artifact, it prints a warning and compiles the base.
 
 Artifacts are used, not the Actions cache: a pull request can write a cache entry under any key.
 
 ## The program of the entry ahead
 
-A pull request behind another one in the merge queue has that entry's merge commit as its base. No
-push has published a program for it. The run takes the program that the entry ahead handed to its
-own `ci-gate` (`ci-policy-run`). The entry ahead built that program for its own base, or took it in
-this same way from the entry before it. A program from the head of a pull request never selects for
-that pull request: it was built for the base of an entry ahead.
+A stacked merge run can use a program that an earlier merge run handed to its own `ci-gate`
+(`ci-policy-run`). That run fetched or compiled the program for its own base. The search visits
+commits nearest first and uses the same checks for an ancestor as for the current base.
 
 The fetcher takes it only when all of this holds:
 
-- The base of this run is a merge commit. Its first parent is the base of the entry ahead.
+- The commit being checked has two parents. Its first parent is the base of the producing merge run.
 - The entry ahead changed no path the program is built from. That is `SOURCES` in the fetcher (the
   selector, the runner placement with its GitHub adapter, the fetcher and the `tests` workflow) and, by
   file name, any `Cargo.toml`, `Cargo.lock` or toolchain pin and anything under `.cargo`.
-- The run is a `merge_group` run of the `tests` workflow of this repository. Its head commit is the
-  base of this run, and its queue ref names the base of the entry ahead.
+- The run is a `merge_group` run of the `tests` workflow of this repository. Its head is the commit
+  being checked, and its queue ref names that commit's first parent. The fetcher checks this extra
+  edge for a hand-over at the tenth ancestor because the artifact was built for that parent.
 - In that run the select job finished its build step, its hand-over step and the step after it with
-  success. That last step carries in its name the artifact id and the SHA-256 that the upload step
+  success. The select job is still running or has succeeded. The last step carries in its name the artifact id and the SHA-256 that the upload step
   itself put out: `Handed over artifact <id> sha256 <digest>`.
 - The reported artifact is a `ci-policy-run` of that run, repository and commit and has not expired.
   Only that artifact is taken. A later upload under the same name has another id and is never asked
   for.
 - The SHA-256 of the downloaded zip is the reported one.
 
-The fetcher asks once. It does not wait or retry: when the entry ahead has not handed over yet, the
-base is compiled. The git reads, the lookup and the download share one limit of 60 seconds. Each git
-read and GitHub call gets what the earlier ones left, and is killed with its children when that runs
-out. Nothing starts after it.
+The fetcher queries runs for the exact base. For ancestors it shares one recent page of up to 100
+main push runs and, when eligible, one page of up to 100 merge runs. It matches each run to an exact
+commit SHA before looking up jobs or artifacts. A pull request checks only push publications at
+the base and its ancestors. The entire fetch shares 60 seconds, including Git reads, run and job
+lookups, download, digest verification, and extraction. Each command gets the remaining time and
+is killed with its children when that time runs out.
 
 The hand-over step of the entry ahead is best effort: it has one minute, and its failure does not fail
 the select job. It only reports what the upload step put out, so every check above still applies. When
-it leaves no readable report, the entry behind compiles the base.
+it leaves no readable report, the entry behind can use an older eligible program.
 
 The log of the step "Build the base CI policy" shows which way a run went:
 
 ```
-Base CI policy binary: handed on by the queue entry ahead, run <run>, for its base <commit>
-::warning title=Base CI policy binary::<reason>; the queue entry ahead: <reason>; compiling the base policy
+Base CI policy binary: published by push run <run> at commit <commit>, <steps> steps back
+Base CI policy binary: handed on by merge run <run> at commit <commit>, <steps> steps back
+::warning title=Base CI policy binary::<reason>; compiling the base policy
 ```
 
 The run that takes a program hands it to its own `ci-gate` and to the entry behind it, as if it had
@@ -139,8 +146,8 @@ settings would compile every cached dependency again, so a change of them needs 
 ## Limits
 
 Push runs on `main` share one concurrency group: a push run waits for the previous one, and a
-waiting run is replaced by a newer push. A base without a finished publisher job is a miss and is
-compiled. The publisher is an optional job of the red-main matrix.
+waiting run is replaced by a newer push. An unchanged ancestor can supply the program while the
+base publisher waits for a runner. The publisher is an optional job of the red-main matrix.
 
 Only push runs on `main` save the build caches that other runs can read; a merge group's caches are
 visible to no other ref. A passed push therefore skips only when `main` lists a cache under each

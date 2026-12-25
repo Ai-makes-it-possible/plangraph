@@ -9,6 +9,8 @@ use pg_worker_core::executable_test_support::write_ready_script;
 use std::fs;
 use std::io::Write as _;
 
+#[path = "base_policy_history.rs"]
+mod history;
 #[path = "base_policy_report.rs"]
 mod report;
 use report::reported;
@@ -17,11 +19,18 @@ use report::reported;
 const GH: &str = r#"#!/bin/sh
 [ -n "${FIXTURE:-}" ] || exit 0
 echo "$*" >> "$FIXTURE/calls"
-[ "$1" = api ] || exit 1
 [ ! -f "$FIXTURE/delay" ] || sleep "$(cat "$FIXTURE/delay")"
+if [ "$1 $2" = "run download" ]; then
+  [ "$# $4 $5 $6 $8" = "9 --repo owner/name --name --dir" ] && [ -d "$FIXTURE/artifacts/$3/$7" ] || exit 1
+  mkdir -p "$9"; exec cp "$FIXTURE/artifacts/$3/$7"/* "$9"/
+fi
+[ "$1" = api ] || exit 1
 case "$2" in
-  "repos/owner/name/actions/workflows/tests.yml/runs?event=push&branch=main&head_sha=$BASE_SHA&per_page=20") file=runs ;;
+  "repos/owner/name/actions/workflows/tests.yml/runs?event=push&branch=main&head_sha=$BASE_SHA&per_page=20"|\
+  "repos/owner/name/actions/workflows/tests.yml/runs?event=push&branch=main&per_page=100") file=runs ;;
   "repos/owner/name/actions/workflows/tests.yml/runs?event=merge_group&head_sha=$BASE_SHA&per_page=20") file=queue_runs ;;
+  "repos/owner/name/actions/workflows/tests.yml/runs?event=merge_group&per_page=100") file=queue_runs ;;
+  "repos/owner/name/actions/runs/5/jobs?filter=latest&per_page=100") file=jobs ;;
   "repos/owner/name/actions/runs/7/jobs?filter=latest&per_page=100") file=queue_jobs ;;
   "repos/owner/name/actions/artifacts/31") [ -f "$FIXTURE/queue_artifact.json" ] || exit 1; file=queue_artifact ;;
   "repos/owner/name/actions/artifacts/31/zip") exec cat "$FIXTURE/artifacts/31.zip" ;;
@@ -31,12 +40,6 @@ case "$2" in
   *) exit 1 ;;
 esac
 exec jq -r "$4" "$FIXTURE/$file.json"
-"#;
-/// Records the limit each call is given and applies it with the system's `timeout`.
-const TIMEOUT: &str = r#"#!/bin/sh
-[ -n "${FIXTURE:-}" ] || exit 0
-echo "$*" >> "$FIXTURE/limits"
-exec /usr/bin/timeout "$@"
 "#;
 const PROGRAM: &str = "#!/bin/sh\n: program of the entry ahead\n";
 /// A change of the entry ahead that no listed path covers.
@@ -172,8 +175,8 @@ fn a_stacked_merge_run_takes_the_program_of_the_entry_ahead() {
         let outcome = stack.step(job);
         outcome.assert_fetched(PROGRAM.as_bytes());
         let line = format!(
-            "Base CI policy binary: handed on by the queue entry ahead, run 7, for its base {}",
-            stack.entry_base
+            "Base CI policy binary: handed on by merge run 7 at commit {}, 0 steps back",
+            stack.queue_base
         );
         assert!(outcome.log.contains(&line), "{job}: {}", outcome.log);
         if job == "select" {
@@ -204,7 +207,7 @@ fn an_entry_ahead_that_changes_the_program_is_compiled_over() {
         stack.serve(&stack.records());
         let outcome = stack.step("select");
         outcome.assert_compiled(path);
-        let reason = format!("the entry ahead changes {path}, which the program is built from");
+        let reason = format!("changes {path}, which the program is built from");
         assert!(outcome.log.contains(&reason), "{path}: {}", outcome.log);
         assert_eq!(queue_queries(&outcome), 0, "{path}: {}", outcome.calls);
     }
@@ -322,15 +325,18 @@ fn every_missing_or_wrong_artifact_is_compiled_over_after_one_attempt() {
         let outcome = stack.step("select");
         outcome.assert_compiled(case);
         let log = &outcome.log;
-        assert!(log.contains("the queue entry ahead: "), "{case}: {log}");
         assert_eq!(queue_queries(&outcome), 1, "{case}: {}", outcome.calls);
         let downloads = outcome.calls.matches("/zip").count();
         assert!(downloads <= 1, "{case}: {}", outcome.calls);
         let reason = match case {
+            "another artifact reported" | "missing artifact" => "gh failed",
+            "another id" | "another name" | "expired" | "another run" | "other repository"
+            | "a fork" | "other commit" => "is expired or not the hand-over of run 7",
             "download fails" => "artifact 31 is unavailable",
             "altered bytes" | "wrong digest" => "differs from the expected one",
+            "no digest" => "the expected SHA-256 is missing or malformed",
             "no program in the artifact" | "not a zip" => "unzip failed",
-            _ => "",
+            _ => "which the program is built from",
         };
         assert!(log.contains(reason), "{case}: {log}");
     }
@@ -341,36 +347,21 @@ fn every_missing_or_wrong_artifact_is_compiled_over_after_one_attempt() {
 fn the_lookup_and_the_download_share_one_deadline() {
     let stack = Stack::new(&[UNLISTED]);
     stack.serve(&stack.records());
-    write_ready_script(&stack.fixture.path("bin"), "timeout", TIMEOUT);
-    write(&stack.fixture.path("delay"), "0.3");
+    history::record_deadline(&stack);
     let outcome = stack.step("select");
     outcome.assert_fetched(PROGRAM.as_bytes());
-    let calls = fs::read_to_string(stack.fixture.path("limits")).unwrap();
-    let timed = [
-        "rev-list",
-        " diff ",
-        "event=merge_group",
-        "runs/7/jobs",
-        "artifacts/31",
-    ];
-    let limits: Vec<f64> = calls
-        .lines()
-        .filter(|call| timed.iter().any(|query| call.contains(query)))
-        .map(|call| {
-            let limit = call.strip_prefix("-s KILL ").expect(call);
-            limit.split(' ').next().unwrap().parse().unwrap()
-        })
-        .collect();
-    assert_eq!(limits.len(), 6, "{calls}");
-    assert!(limits[0] <= 60.0, "{limits:?}");
-    // The two git reads come first; each delayed request then takes its time from the next call.
-    assert!(
-        limits.windows(2).all(|pair| pair[1] <= pair[0]),
-        "{limits:?}"
-    );
-    assert!(
-        limits[2..].windows(2).all(|pair| pair[1] <= pair[0] - 0.3),
-        "{limits:?}"
+    history::assert_shared_deadline(
+        &stack,
+        &[
+            "rev-list",
+            " diff ",
+            "event=merge_group",
+            "runs/7/jobs",
+            "artifacts/31/zip",
+            "sha256sum",
+            "unzip",
+            "tar",
+        ],
     );
 }
 
@@ -388,7 +379,7 @@ fn only_a_merge_run_on_a_queue_commit_asks_for_the_entry_ahead() {
     let plain = stack.entry_base.clone();
     let outcome = stack.fixture.step("select", &plain, "");
     assert!(
-        outcome.log.contains("is no merge commit of the queue"),
+        outcome.log.contains("which the program is built from"),
         "{}",
         outcome.log
     );
