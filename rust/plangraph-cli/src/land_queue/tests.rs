@@ -261,6 +261,21 @@ fn refused_with(change: impl FnOnce(&mut Value)) -> Vec<String> {
 }
 
 #[test]
+fn a_request_for_changes_votes_only_with_named_findings_and_no_high() {
+    for (answer, expected) in [
+        ("VERDICT: REQUEST_CHANGES\n", vec!["no-vote"]),
+        ("MED src/a.txt:1 - slow\nVERDICT: REQUEST_CHANGES\n", vec![]),
+        (
+            "HIGH src/a.txt:1 - broken\nVERDICT: REQUEST_CHANGES\n",
+            vec!["no-vote", "high"],
+        ),
+    ] {
+        let found = refused_with(|record| record["stdout_tail"] = json!(answer));
+        assert_eq!(found, expected, "{answer}");
+    }
+}
+
+#[test]
 fn a_shadow_review_is_no_vote() {
     let found = refused_with(|record| record["review_shadow_for"] = record["head_sha"].clone());
     assert_eq!(found, ["no-vote"]);

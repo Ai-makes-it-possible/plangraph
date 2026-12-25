@@ -21,7 +21,7 @@ a pull request lists all that hold.
 | `parked` | It has the label `parked`. |
 | `base` | Its base branch is not `main`. |
 | `no-item` | It names no plan item, or a named key is not in the Keeper. Keys come from the commit trailers `Plan-Item:` and `Plan-Item-Part:`, else from those lines in the body. |
-| `no-vote` | No review of a family outside the writer families on exactly this head has 0 HIGH findings. |
+| `no-vote` | No review of a family outside the writer families on exactly this head has 0 HIGH findings. A `REQUEST_CHANGES` answer counts only when it names its findings and none is HIGH. |
 | `high` | A review of an outside family on exactly this head, or of one part of it, has a HIGH finding. |
 | `ci` | A required check of `main` is red, pending or absent on this head. |
 | `gate-sentence` | It changes a gate path, or loses or renames a Rust test, and no counting review says so. |
@@ -42,7 +42,8 @@ Votes are read on the computer that runs the tick: run records and stored approv
 votes with the family witnessed for its run (`served_family`): without a known one it is no vote,
 and the family of the declared leg never stands in. A shadow review and a copy of another
 computer's run are no vote. A record of one part of a split review does not count; the stored
-joined approval of the whole review does. An ordinary approval records only the declared legs and
+joined approval of the whole review does. The gate sentence of a part counts only with that
+approval and a `PASS` of the part. An ordinary approval records only the declared legs and
 does not vote by itself.
 
 ## State

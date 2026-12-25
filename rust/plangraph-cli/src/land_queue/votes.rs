@@ -14,7 +14,10 @@ pub(crate) struct Review {
     pub family: String,
     /// One part of a split review: it can refuse, but only the stored approval of the whole counts.
     part: bool,
-    /// The answer is a PASS or REQUEST_CHANGES verdict.
+    /// The answer is a PASS verdict.
+    passed: bool,
+    /// The answer is a PASS verdict, or a REQUEST_CHANGES verdict that names its findings: one
+    /// without a readable finding may hold a HIGH nobody sees.
     decided: bool,
     high: bool,
     answer: String,
@@ -40,16 +43,14 @@ fn review(record: &Value) -> Option<Review> {
     let family = review_text::stated_identity(&record["served_family"])?;
     let answer = review_text::record_answer(record).unwrap_or_default();
     let verdict = review_text::completed_seat_verdict(record, &answer).map(|d| d.verdict());
+    let findings = crate::review::part_report::findings(record);
+    let passed = verdict == Some(SeatVerdict::Pass);
     Some(Review {
         family: family.to_owned(),
         part: record["review_group"].is_object(),
-        decided: matches!(
-            verdict,
-            Some(SeatVerdict::Pass | SeatVerdict::RequestChanges)
-        ),
-        high: crate::review::part_report::findings(record)
-            .iter()
-            .any(|(level, _)| level == "HIGH"),
+        passed,
+        decided: passed || verdict == Some(SeatVerdict::RequestChanges) && !findings.is_empty(),
+        high: findings.iter().any(|(level, _)| level == "HIGH"),
         answer,
     })
 }
@@ -117,7 +118,7 @@ pub(crate) fn count(
             .iter()
             .any(|seat| outside(&seat.family) && seat.high),
         sentences: clean()
-            .filter(|seat| approved || !seat.part)
+            .filter(|seat| !seat.part || approved && seat.passed)
             .flat_map(|seat| sentence_names(&seat.answer))
             .collect(),
     }
