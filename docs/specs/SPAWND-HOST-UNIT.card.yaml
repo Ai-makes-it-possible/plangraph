@@ -10,7 +10,6 @@
         "rust/pg-spawnd/src/adapter_scope.rs",
         "rust/pg-spawnd/src/serve_rss.rs",
         "rust/plangraph-cli/tests/host_sync_env/profile.rs",
-        "rust/worker-core/src/host_link.rs",
         "rust/pg-spawnd/src/tools_list.json",
         "tests/test_spawnd_tools_fixture.py",
         "rust/pg-spawnd/tests/common/installed_mcp.rs"
@@ -89,7 +88,11 @@
         "rust/plangraph-cli/src/host_sync_release/live_verdict.rs",
         "docs-map.d/8b57b571e6ab8646db858c4093025c170d5ecf90af90bc1cd0c06862d60b4673.map",
         "rust/plangraph-cli/tests/host_sync_rollout/serve_table.rs",
-        "docs-map.d/51e769edb32294709a37d28feb20dc594f19d10eee6df347602efb7a3d6ff860.map"
+        "docs-map.d/51e769edb32294709a37d28feb20dc594f19d10eee6df347602efb7a3d6ff860.map",
+        "rust/worker-core/src/host_link.rs",
+        "rust/worker-core/src/host_link/worker_alerts.rs",
+        "docs-map.d/8a1093c9ab7c2ab12de91909b65dfa024e918e0b07e3273dd30b95e0732667e8.map",
+        "docs-map.d/c3a859e49fd052f9c9546bc7873b4b83ef31ea5ec436e3b5756a21f5f0b7c06b.map"
       ],
       "exports": [
         "pg-spawnd-serve.service",

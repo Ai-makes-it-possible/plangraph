@@ -8,6 +8,100 @@ use std::{
     process::Command,
     time::{SystemTime, UNIX_EPOCH},
 };
+/// The local host is excluded and the other has no SSH route, so nothing can be launched.
+#[test]
+fn a_repo_in_a_subfolder_gives_placement_the_shares_of_its_checkout() {
+    let tmp = tempfile::tempdir().unwrap();
+    let checkout = pg_worker_core::git_test_support::main_checkout();
+    let hosts = checkout.path().join("configuration/hosts");
+    let below = checkout.path().join("rust/below");
+    fs::create_dir_all(&hosts).unwrap();
+    fs::create_dir_all(&below).unwrap();
+    fs::write(
+        hosts.join("station.toml"),
+        "host = \"station\"\n[fleet_share]\ntasks_max = 0\n",
+    )
+    .unwrap();
+    let mut registry: Value = serde_json::from_str(include_str!(
+        "../../../docs/schemas/examples/hosts.example.json"
+    ))
+    .unwrap();
+    let base = registry["hosts"][0].clone();
+    registry["self"] = "worker".into();
+    registry["hosts"] = ["worker", "station"]
+        .iter()
+        .map(|id| {
+            let mut row = base.clone();
+            row["id"] = (*id).into();
+            row["aliases"] = json!([]);
+            row["transport"] = "local".into();
+            let fields = row.as_object_mut().unwrap();
+            fields.remove("ssh_target");
+            fields.remove("wsl_distro");
+            row
+        })
+        .collect();
+    let registry_path = tmp.path().join("hosts.json");
+    fs::write(&registry_path, registry.to_string()).unwrap();
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    Record {
+        host: "station".into(),
+        sandbox: WRITER_SANDBOX.into(),
+        checked_at: now,
+        errors: vec![],
+        profile_drift: vec![],
+        sandbox_status: pg_worker_core::host_readiness::SandboxStatus::from_probe(Ok(())),
+        postgres_test_fixture: None,
+    }
+    .save(tmp.path())
+    .unwrap();
+    fleet_series::append(
+        &tmp.path().join("fleet"),
+        &mut Sample {
+            host: "station".into(),
+            ts: now,
+            mem_avail_mb: Some(16000),
+            cpu_load: Some(1.0),
+            cores: 12,
+            reachable: true,
+            ..Sample::default()
+        },
+    )
+    .unwrap();
+    let request = tmp.path().join("request.json");
+    fs::write(
+        &request,
+        json!({"card":{"repo":below},"prompt":"fixture","role":"implement"}).to_string(),
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pg-package-host"))
+        .current_dir(tmp.path())
+        .env("HOME", tmp.path())
+        .env_remove("PLANGRAPH_SPAWN_ITEM")
+        .arg("--registry")
+        .arg(&registry_path)
+        .arg("--state")
+        .arg(tmp.path())
+        .args(["--exclude-host", "worker"])
+        .arg("--spawn")
+        .arg(&request)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let value: Value = serde_json::from_slice(&out.stdout).expect(&stderr);
+    let refusals = value["refusals"].as_array().unwrap();
+    let reason = refusals
+        .iter()
+        .find(|refusal| refusal["host"] == "station")
+        .unwrap()["reason"]
+        .as_str()
+        .unwrap();
+    assert!(reason.contains("fleet_share.tasks_max"), "{reason}");
+}
+
 #[test]
 fn busy_fleet_queues_with_persisted_refusals_without_any_launch() {
     let tmp = tempfile::tempdir().unwrap();

@@ -205,6 +205,7 @@ impl Runs {
         }) {
             base["effort_decision"] = json!(decision);
         }
+        pg_worker_core::fleet_slice::record_class(&args["card"], &mut base);
         if role == "review" {
             base["given_writer_families"] =
                 args.get("writer_families").cloned().unwrap_or(json!([]));
@@ -411,19 +412,24 @@ impl Runs {
                 finish: Some(finish),
                 allow_shas,
             };
-            match self.supervisor.start(spec) {
-                Ok(()) => {}
-                Err(SupervisorError::QueueFull) => {
-                    base["events"] = json!(events);
-                    base["refusal"] = json!("QueueFull");
-                    base["error"] = json!("run queue full");
-                    base["exit_code"] = json!(2);
-                    return Ok(create(state, run_id, host, base, Status::Refused)?.to_value());
+            let refused = match self.supervisor.start(spec) {
+                Ok(()) => None,
+                Err(SupervisorError::QueueFull) => Some(("QueueFull", "run queue full".into())),
+                Err(SupervisorError::Refused(reason)) => {
+                    base["reason"] = json!(reason);
+                    Some(("HostRefused", reason))
                 }
                 Err(SupervisorError::DuplicateRun) => {
                     return Err(internal("run id already started by this supervisor"));
                 }
                 Err(_) => return Err(internal("could not start run")),
+            };
+            if let Some((refusal, error)) = refused {
+                base["events"] = json!(events);
+                base["refusal"] = json!(refusal);
+                base["error"] = json!(error);
+                base["exit_code"] = json!(2);
+                return Ok(create(state, run_id, host, base, Status::Refused)?.to_value());
             }
         }
         self.jobs

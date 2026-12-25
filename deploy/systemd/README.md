@@ -327,8 +327,8 @@ hand-started spawner unit. Every other host lists such a service without failing
 for it or recording it; `host-sync run --dry-run` there still shows what the
 setting would restart. On every host the spawner is checked for readiness and an
 interrupted replacement of its unit is finished. Without the setting, one spawner
-fault is listed and is no failure: a daemon whose only fault is its replaced
-executable and whose version is the one that was running before. A spawner whose
+fault is listed and is no failure: a daemon whose only fault is that it runs a
+replaced program, under that program's own version. A spawner whose
 installed unit is not enabled is asked for readiness only while it runs on a host
 with the setting; a hand-started transient unit of that name is no enablement.
 The host profile still restarts services whose environment changed.
@@ -368,7 +368,10 @@ runs.
 `pg-spawnd-serve.service` is also checked for readiness on every run, also while
 its restart waits for the daemon to be idle. A spawner enabled with or without
 `--runtime` that is not running fails the run. Beside a hand-started transient
-unit, either enablement link of the installed unit counts.
+unit, either enablement link of the installed unit counts. The runtime link is
+looked for under `XDG_RUNTIME_DIR`; a run that reaches the manager by its bus
+address alone has none, so it asks the manager for that folder
+(`systemctl --user show-environment`), else uses `/run/user/<uid>`.
 `pg-spawnd ready [--socket PATH] [--receipt]` asks the serving daemon whether it
 would start a launch: its executable, its state directory, the route adapter
 (`PG_SPAWND_ADAPTER`, asked for its help), the launch adapter (the default one
@@ -379,17 +382,29 @@ executable by the daemon's user) and the gateway URL and a nonblank management
 credential. It reaches only a socket in a private folder served by the same
 user, and one 10 s deadline covers the exchange. The adapter questions leave no
 bytecode in the checkout. The receipt on stdout holds a
-status, check names, states and the running version. It exits 0 when `ready`, 1
+status, check names, states and the running version, to which the client adds
+the serving process id (`pid`). It exits 0 when `ready`, 1
 when `unready` and 2 when no daemon answers (`absent`); `--receipt` exits 0 for
 every printed receipt.
 
+Host sync holds the answer against the main process of the unit. The `ready`
+client adds the process id of the daemon it reached, as the kernel names the
+peer of the socket, so a receipt from another process than `MainPID` is no
+answer of the unit, also when that other daemon is current. The receipt has to
+report the version that the main process's own file says
+(`/proc/<MainPID>/exe --version`).
+
 Host sync fails the run on an unready daemon and on another version than the
 installed one. The one exemption is for a host without the setting whose daemon
-still runs a replaced program: `binary` is its only failed check, or none where
-the replaced file still exists, and it answers the version that this program
-itself reports (`/proc/<MainPID>/exe --version`). Such a daemon is listed, also
-after a release that changes the version. A program that cannot be asked for its
-version gets no exemption. A ready daemon of the installed program is logged as
+runs a replaced program, that is, its main process does not execute the installed
+file: a deleted or moved one, or the restored `spawnd-previous`. Such a daemon
+passes when the receipt comes from its main process, reports the version of that
+process's own file, and names no failed check (the replaced file still exists)
+or `binary` `stale` as the only one. It is listed, also after a release that
+changes the version. A program that cannot be asked for its version gets no
+exemption. With the setting there is no exemption. A passing daemon of a
+replaced program is listed and releases nothing; a ready daemon of the installed
+program is logged as
 `RELEASE UNIT pg-spawnd-serve.service host=<id> version=<version>`.
 
 The unit reads `plangraph.env` and `hand-writer-reaper.env`. It stops with
@@ -429,7 +444,10 @@ the only failed check. A tick starts no alert delivery after 40 s, so it ends
 inside the service's 55 s; the rest stays queued, and a failed delivery goes
 behind those not tried since. An outbox entry with an alert name that is no
 regular file is moved to `watchdog/rejected` before the deliveries and reported
-once. The host that runs the timer is covered by its own host-sync run.
+once. Every move into `watchdog/rejected`, also of an alert that Keeper refuses,
+takes a name that is free there. It moves only the entry the tick scanned,
+checked again under `watchdog/outbox.lock`, which publishing an alert holds too.
+The host that runs the timer is covered by its own host-sync run.
 
 #### Clearing a rollout marker
 

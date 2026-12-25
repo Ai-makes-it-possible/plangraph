@@ -1,6 +1,7 @@
 //! Drive selection shared by profile environment generation and live admission.
-use super::{home_form, Drive, Selection};
+use super::{home_form, Drive};
 use crate::work_disks::FreeShare;
+use serde::Deserialize;
 use std::{
     ffi::OsStr,
     fs, io,
@@ -10,6 +11,33 @@ use std::{
 
 pub const BUILD_POLICY: &str = "PLANGRAPH_BUILD_DRIVE_POLICY";
 pub const WORKTREE_POLICY: &str = "PLANGRAPH_WORKTREE_DRIVE_POLICY";
+
+/// How one role picks among its drives.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Selection {
+    /// The eligible drive with the most free space.
+    #[default]
+    MostFree,
+    /// The eligible drives in turn, one per pick.
+    RoundRobin,
+    /// The first eligible drive in `order`.
+    Ordered,
+    /// Always the first drive in `order`; it is refused rather than replaced when it lacks room.
+    Pinned,
+}
+
+impl Selection {
+    /// The spelling the profile and the unit environment use.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::MostFree => "most-free",
+            Self::RoundRobin => "round-robin",
+            Self::Ordered => "ordered",
+            Self::Pinned => "pinned",
+        }
+    }
+}
 
 impl Drive {
     /// Read free GiB from the local path after verifying that configured mounts are present.

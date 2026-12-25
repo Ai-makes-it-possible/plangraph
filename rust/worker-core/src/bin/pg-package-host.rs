@@ -96,6 +96,14 @@ fn run() -> io::Result<u8> {
     policy.apply_registry(&registry, role);
     policy.worker_host_state = Some(state.clone());
     let mut hosts = package_placement::load_for_role(&registry, &state, now, role);
+    let checkout = match &spawn_request {
+        Some(request) => request_repo(&request["card"]).map_err(io::Error::other)?,
+        None => None,
+    };
+    let checkout = checkout.unwrap_or(Path::new("."));
+    // The profiles lie at the checkout's root; outside Git the given folder is that root.
+    let root = Requirements::checkout_root(checkout).unwrap_or_else(|_| checkout.to_path_buf());
+    policy.apply_shares(&root, hosts.iter().map(|h| h.id.as_str()));
     if let Some(order) = order {
         let ids: Vec<_> = order.split(',').collect();
         let unique: std::collections::BTreeSet<_> = ids.iter().copied().collect();

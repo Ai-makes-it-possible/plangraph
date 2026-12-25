@@ -44,6 +44,8 @@ pub fn scope_command(
     c.args(["--user", "--scope", "--quiet", "--collect"])
         .arg(format!("--slice={slice}"))
         .arg(format!("--unit={unit}"));
+    let weight = crate::fleet_slice::class_weight(limits.priority_class.as_deref());
+    c.args(["-p", &format!("CPUWeight={weight}")]);
     if let Some(v) = &limits.memory_max {
         c.args(["-p", &format!("MemoryMax={v}")]);
     }
@@ -126,11 +128,18 @@ pub(super) fn probe_command(command: &mut Command, timeout: Duration) -> Result<
 /// address.
 pub const CGROUP_V2_PREFIX: &str = concat!("0:", ":");
 
-pub fn parse_cgroup_path(text: &str, unit: &str) -> Option<PathBuf> {
+/// The cgroup path in the text of /proc/<pid>/cgroup; `None` without a cgroup v2 line.
+pub fn cgroup_path(text: &str) -> Option<&Path> {
     text.lines()
-        .filter_map(|l| l.strip_prefix(CGROUP_V2_PREFIX))
-        .find(|p| p.starts_with('/') && p.ends_with(&format!("/{unit}.scope")))
-        .map(PathBuf::from)
+        .find_map(|line| line.strip_prefix(CGROUP_V2_PREFIX))
+        .map(Path::new)
+}
+
+pub fn parse_cgroup_path(text: &str, unit: &str) -> Option<PathBuf> {
+    let suffix = format!("/{unit}.scope");
+    cgroup_path(text)
+        .filter(|path| path.is_absolute() && path.to_string_lossy().ends_with(&suffix))
+        .map(Path::to_path_buf)
 }
 /// Process identity and relationships read atomically from one Linux stat row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

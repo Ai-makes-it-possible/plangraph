@@ -236,7 +236,7 @@ fn disposition(sys: &dyn Sys, unit: &str) -> io::Result<Option<UnitRecord>> {
     let state = state.trim();
     #[cfg(target_os = "linux")]
     let state = if state == "transient"
-        && super::live_services::spawnd::enabled_beside_transient(&sys.home(), unit)
+        && super::live_services::spawnd::enabled_beside_transient(sys, &sys.home(), unit)
     {
         "enabled"
     } else {

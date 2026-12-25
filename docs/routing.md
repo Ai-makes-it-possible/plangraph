@@ -526,6 +526,9 @@ fell through to a different leg. Missing benchmark evidence stays null.
 
 A card whose `sandbox` is not absent, `null` or `workspace-write` is refused with `sandbox_refused:` before routing, placement or forwarding; `danger-full-access` is never granted. See [card sandbox admission](spawner/PR8-CARD-SANDBOX.md).
 
+The card field `priority_class` (`low`, `normal`, `high`) does not change routing; it sets the weight of the run's scope inside the [fleet's slice](operations/fleet-share.md#priority-class).
+
+
 ## Worker claim bases
 
 A worker card claimed against an accepted landing-train part receives the train head in `base_sha`. A retry of the same live lease uses the pinned SHA. Ordinary claims use the phase branch tip when one is available, otherwise the configured base branch tip.

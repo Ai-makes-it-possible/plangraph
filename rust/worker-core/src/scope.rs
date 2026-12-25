@@ -118,6 +118,7 @@ pub fn wrap(cmd: Command, limits: &ScopeLimits, jail: &Jail) -> Command {
         .arg("--scope")
         .arg("--quiet")
         .arg("--collect")
+        .arg(format!("--slice={}", crate::run::group::RUNS_SLICE))
         .arg("-p")
         .arg(format!("MemoryMax={}", limits.memory_max))
         .arg("-p")
@@ -190,6 +191,7 @@ mod tests {
             "--scope",
             "--quiet",
             "--collect",
+            "--slice=agent-runs.slice",
             "-p",
             "MemoryMax=2G",
             "-p",

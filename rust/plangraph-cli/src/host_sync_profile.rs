@@ -18,6 +18,8 @@ const ENV_FILE: &str = ".config/plangraph/host-profile.env";
 
 #[path = "host_sync_profile/env_file.rs"]
 mod env_file;
+#[path = "host_sync_profile_share.rs"]
+mod share;
 use env_file::{assigned_keys, projected_env, readable};
 
 /// Store the drop-in in the same user unit directory as the release installer.
@@ -58,6 +60,7 @@ pub(crate) fn projection_paths(home: &Path) -> Vec<PathBuf> {
     ]
     .into_iter()
     .chain(UNITS.map(|unit| drop_in(home, unit)))
+    .chain([pg_worker_core::fleet_slice::drop_in(home)])
     .collect()
 }
 
@@ -182,7 +185,7 @@ fn apply(
     let present = read_optional(&base)?;
     let projected = projected_env(&present, &generated)?;
     readable(&present, &projected)?;
-    let drop_in_text = drop_in_contents(&expected);
+    let drop_in_text = share::in_slice(drop_in_contents(&expected), profile);
     let checks: Vec<_> = UNITS
         .into_iter()
         .map(|unit| {
@@ -196,6 +199,7 @@ fn apply(
     write_changed(&pending, "profile rollout pending\n")?;
     let mut updated = write_changed(&base, &projected)?;
     updated |= write_changed(&env_path, &generated)?;
+    updated |= share::apply(home, profile)?;
     for unit in UNITS {
         updated |= write_changed(&drop_in(home, unit), &drop_in_text)?;
     }
@@ -312,7 +316,7 @@ pub(crate) fn drift(home: &Path, profile: &HostProfile) -> io::Result<Vec<String
     if projected_env(&base, &generated)? != base {
         findings.push("generated block in plangraph.env differs from the profile".into());
     }
-    let drop_in_text = drop_in_contents(&expected);
+    let drop_in_text = share::in_slice(drop_in_contents(&expected), profile);
     for unit in UNITS {
         if read_optional(&drop_in(home, unit))? != drop_in_text {
             findings.push(format!("{unit}: profile drop-in missing or changed"));
@@ -324,6 +328,7 @@ pub(crate) fn drift(home: &Path, profile: &HostProfile) -> io::Result<Vec<String
             Err(error) => findings.push(format!("{unit}: environment readback failed ({error})")),
         }
     }
+    findings.extend(share::drift(home, profile)?);
     Ok(findings)
 }
 

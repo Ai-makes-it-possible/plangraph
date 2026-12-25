@@ -8,6 +8,8 @@ use std::{
 
 #[path = "../../test_support/keeper_postgres.rs"]
 mod keeper_postgres;
+#[path = "attempt_outcome/refused.rs"]
+mod refused;
 pub mod spawn_attempt_delivery;
 #[path = "../../test_support/python.rs"]
 mod test_python;

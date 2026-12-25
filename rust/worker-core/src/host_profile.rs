@@ -4,7 +4,7 @@
 use serde::Deserialize;
 pub(crate) mod drive_policy;
 mod environment;
-pub use drive_policy::{reserve_drive_cursor, BUILD_POLICY, WORKTREE_POLICY};
+pub use drive_policy::{reserve_drive_cursor, Selection, BUILD_POLICY, WORKTREE_POLICY};
 pub(crate) use environment::expand_home;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -31,32 +31,6 @@ impl DriveRole {
             Self::Worktree => "worktree",
             Self::Tmp => "tmp",
             Self::Cache => "cache",
-        }
-    }
-}
-
-/// How one role picks among its drives.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Selection {
-    /// The eligible drive with the most free space.
-    #[default]
-    MostFree,
-    /// The eligible drives in turn, one per pick.
-    RoundRobin,
-    /// The first eligible drive in `order`.
-    Ordered,
-    /// Always the first drive in `order`; it is refused rather than replaced when it lacks room.
-    Pinned,
-}
-
-impl Selection {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::MostFree => "most-free",
-            Self::RoundRobin => "round-robin",
-            Self::Ordered => "ordered",
-            Self::Pinned => "pinned",
         }
     }
 }
@@ -127,6 +101,8 @@ pub struct HostProfile {
     /// Keys of the repository's `[rust_build]` this host sets differently.
     #[serde(default)]
     pub rust_build: RustBuildOverride,
+    /// The highest share of the host the fleet may take.
+    pub fleet_share: Option<crate::fleet_share::Share>,
 }
 
 /// A host's own values of the repository's `[rust_build]`; absent keys keep the default.
@@ -212,6 +188,9 @@ impl HostProfile {
                 "host profile: host id {:?} is not a registry id",
                 self.host
             ));
+        }
+        if let Some(share) = &self.fleet_share {
+            share.check_cores(self.traits.cpus)?;
         }
         if self.rust_build.min_jobs == Some(0) {
             return Err("host profile: rust_build.min_jobs must be at least 1".into());

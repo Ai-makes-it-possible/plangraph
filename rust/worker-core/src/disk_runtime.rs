@@ -8,7 +8,7 @@ use std::{
 };
 
 #[path = "cargo_lock_holders.rs"]
-mod cargo_lock_holders;
+pub(crate) mod cargo_lock_holders;
 
 /// Atomically persist `disk-hygiene.json` and append a row to `disk-hygiene.ndjson`.
 pub fn write_hygiene_report(state: &Path, report: &serde_json::Value) -> io::Result<Vec<u8>> {
@@ -520,6 +520,9 @@ fn remove_cache_entry(
 #[cfg(all(test, target_os = "linux"))]
 #[path = "disk_runtime_fallback_tests.rs"]
 mod fallback_tests;
+#[cfg(all(test, target_os = "linux"))]
+#[path = "cargo_lease_child_tests.rs"]
+mod lease_child_tests;
 #[cfg(test)]
 #[path = "disk_runtime_tests.rs"]
 mod tests;
