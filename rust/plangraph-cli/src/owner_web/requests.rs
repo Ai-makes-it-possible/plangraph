@@ -479,6 +479,8 @@ impl Session<'_> {
         note_unreadable(&more.unreadable);
         // What the reply cannot do without comes before the look-ups that may use all the time.
         let order = self.current::<OrderBody>("")?;
+        let mut state = json!({"can_write": true, "login": self.login});
+        self.show_lists(&mut state)?;
         let items = if chains.rows.is_empty() && more.rows.is_empty() {
             BTreeMap::new()
         } else {
@@ -544,8 +546,9 @@ impl Session<'_> {
                 start
             }
         };
-        let mut state = json!({"can_write": true, "login": self.login,
-            "answers": answers, "order": order, "can_undo": can_undo});
+        state["answers"] = Value::Object(answers);
+        state["order"] = order;
+        state["can_undo"] = json!(can_undo);
         if !unreadable.is_empty() {
             state["unreadable"] = json!(unreadable);
         }
@@ -554,7 +557,6 @@ impl Session<'_> {
                 state[name] = Value::Object(rows);
             }
         }
-        self.show_lists(&mut state)?;
         Ok(Reply(200, state))
     }
 
