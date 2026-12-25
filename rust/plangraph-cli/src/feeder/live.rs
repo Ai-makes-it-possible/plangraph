@@ -34,6 +34,19 @@ pub(super) struct Setting {
     projects: Vec<String>,
 }
 
+/// An all-fields specimen for checking the published settings catalogue against the reader.
+#[cfg(test)]
+pub(crate) fn complete_live_setting() -> String {
+    toml::to_string(&Setting {
+        live: true,
+        decision: Some("D-1".into()),
+        starts_per_hour: 4,
+        writers: 2,
+        projects: vec!["plangraph".into()],
+    })
+    .unwrap()
+}
+
 impl Setting {
     /// The setting that permits real starts, or why this computer is off.
     pub(super) fn read(home: &Path) -> Result<Self, &'static str> {

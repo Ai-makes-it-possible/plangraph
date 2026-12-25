@@ -1,4 +1,4 @@
-import { Activity, CircleHelp, FolderKanban, GitPullRequest } from "lucide-react"
+import { Activity, CircleHelp, FolderKanban, GitPullRequest, Settings } from "lucide-react"
 import { Fragment, type ReactNode } from "react"
 import { hrefOf, type Route } from "@/lib/route"
 import { ProjectMark } from "@/pages/ProjectMark"
@@ -20,6 +20,7 @@ const PAGES = [
   { label: "Questions", route: { page: "questions", key: null }, icon: CircleHelp },
   { label: "Now", route: { page: "now" }, icon: Activity },
   { label: "Pull requests", route: { page: "pulls" }, icon: GitPullRequest },
+  { label: "Settings", route: { page: "settings" }, icon: Settings },
 ] as const
 
 interface LinksProps {
@@ -119,7 +120,7 @@ export function Shell({
       <PageLinks
         current={route.page}
         waiting={waiting}
-        className="grid grid-cols-4 gap-1 border-t bg-card px-2 py-1 sm:hidden"
+        className="grid grid-cols-5 gap-1 border-t bg-card px-2 py-1 sm:hidden"
         link="relative flex h-12 flex-col items-center justify-center gap-0.5 text-xs"
       />
     </div>

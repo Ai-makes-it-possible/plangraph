@@ -97,6 +97,15 @@ impl Alerts<'_> {
     }
 }
 
+/// Withdraw what a lost word list leaves behind, before any step that can stop a publication.
+pub(super) fn withdraw(out: &Path, env: &BTreeMap<String, String>) -> io::Result<()> {
+    if crate::settings_page::words(env).is_some() || !out.join("site").exists() {
+        return Ok(());
+    }
+    let _held = crate::atomic::lock_for(&out.join("web-release"), LOCK_WAIT)?;
+    crate::settings_page::withdraw_unmasked(out, env)
+}
+
 /// Publish `site/` beside `plan-cdn.html`. A fault leaves the old release served.
 pub(super) fn publish(cfg: &Config, web: &Web, page: &Path, alert: &dyn Fn(&str) -> bool) -> i32 {
     let path = cfg.state.with_file_name("web-alerts.json");
@@ -124,6 +133,8 @@ pub(super) fn publish(cfg: &Config, web: &Web, page: &Path, alert: &dyn Fn(&str)
 
 /// Compose and switch one release, under the publication lock.
 fn release(cfg: &Config, web: &Web, page: &Path, alerts: &mut Alerts) -> io::Result<i32> {
+    // First: a release that stops below leaves the served one as it is.
+    crate::settings_page::withdraw_unmasked(&cfg.out, &web.env)?;
     let html = fs::read_to_string(page)?;
     let mut files = Files::new();
     if web.old {
@@ -248,6 +259,10 @@ fn data(cfg: &Config, web: &Web, html: &str, files: &mut Files) -> io::Result<Ve
                 ),
             }
         }
+    }
+    match crate::settings_page::published(&cfg.export(), &cfg.out, &web.env, &found) {
+        Ok(settings) => found.push(("settings.json", settings)),
+        Err(reason) => faults.push(format!("settings.json: left out, {reason}")),
     }
     for (name, path) in [
         ("groups.json", web.groups.clone()),

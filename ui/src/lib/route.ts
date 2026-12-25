@@ -18,6 +18,7 @@ export type Route =
   | { page: "projects" }
   | { page: "now" }
   | { page: "pulls" }
+  | { page: "settings" }
   /** The list of what waits for the owner or of the past, or one of them by its key. */
   | { page: "questions"; key: string | null; history?: boolean }
   /** The old page's `#sel=<key>` address. */
@@ -85,6 +86,7 @@ export function parseHash(hash: string): Route {
   const [head, ...rest] = path.split("/")
   if (head === "now") return { page: "now" }
   if (head === "pulls") return { page: "pulls" }
+  if (head === "settings") return { page: "settings" }
   const project = rest.join("/")
   // A key holds a colon, so no key reads "history".
   if (head === "questions") return project === "history" ? { page: "questions", key: null, history: true } : { page: "questions", key: project ? decode(project) : null }
@@ -121,6 +123,7 @@ export function hrefOf(route: Route): string {
   if (route.page === "projects") return "#/"
   if (route.page === "now") return "#/now"
   if (route.page === "pulls") return "#/pulls"
+  if (route.page === "settings") return "#/settings"
   if (route.page === "item") return `#sel=${encodeURIComponent(route.key)}`
   const e = encodeURIComponent
   // A colon is part of every key and needs no escape here.

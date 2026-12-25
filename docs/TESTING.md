@@ -591,6 +591,12 @@ connections.
 The writer fixture regressions cover both bootstrap and service launch arguments,
 the private socket query, and readiness outcomes from the preflight command.
 
+## The list of settings
+
+`cargo test -p plangraph-cli --lib settings_page` holds `configuration/settings-page.toml` against the
+repository: it fails when a key of a listed file is missing from the list, and when a configuration,
+policy or limits file is neither listed nor excluded. See [the page Settings](settings-page.md).
+
 ## The detached HEAD audit tests
 
 `cargo test -p pg-hook --test prod_audit_detached` covers the detached audit that the Git hooks

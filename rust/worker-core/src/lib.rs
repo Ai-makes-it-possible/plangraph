@@ -99,6 +99,7 @@ pub mod placement_rule_store;
 pub mod placement_rules;
 pub mod priority;
 pub mod private_targets;
+pub mod private_words;
 pub mod probe;
 #[cfg(unix)]
 mod proc_mounts;
