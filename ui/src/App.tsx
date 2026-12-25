@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, ty
 import { noGroups, phaseKey, projectName, resolvePhase, type GroupsFile } from "@/data/groups"
 import type { Failure, Loaded } from "@/data/load"
 import type { Item, PlanFile } from "@/data/plan"
-import { chosenWords, savedKeys } from "@/data/owner"
+import { chosenWords, reminding, savedKeys } from "@/data/owner"
 import { UNREADABLE } from "@/lib/format"
 import { useData, type Data } from "@/data/useData"
 import { useNewerQuestions } from "@/data/useNewerQuestions"
@@ -13,8 +13,9 @@ import { useNow } from "@/lib/useNow"
 import { projectColours } from "@/model/colours"
 import { indexItems } from "@/model/details"
 import { jumpTo } from "@/model/jump"
+import { phaseBox } from "@/model/scene"
 import { projectOrder } from "@/model/order"
-import { describeQuestion, questionsOf, sections, type Question } from "@/model/questions"
+import { describeQuestion, questionsOf, reminders, sections, type Question } from "@/model/questions"
 import { ofProject, OTHER, OTHER_NAME, phaseLabel, phaseTitle, placeOf, plainTitle } from "@/model/tree"
 import { NowPage } from "@/pages/NowPage"
 import { ALL_PAST, HistoryPage, type PastView } from "@/pages/HistoryPage"
@@ -106,6 +107,8 @@ export function App() {
   const searched = useMemo(() => plan?.items.filter((i) => !groups.projects.get(i.project)?.hidden) ?? NO_ITEMS, [plan, groups])
   const now = useNow(60_000, plan)
   const colours = useMemo(() => projectColours(plan?.items ?? NO_ITEMS), [plan])
+  // Also where the address stays, a chosen search result asks the graph for its card.
+  const [picked, setPicked] = useState<{ box: string } | null>(null)
   const view = useState<QuestionsView>({ project: null, show: "all" })
   const pastView = useState<PastView>(ALL_PAST)
   const order = owner.state?.order ?? null
@@ -116,7 +119,7 @@ export function App() {
   )
   const answers = useAnswers(owner, learn)
   // Until the saved answers have been read once, the number would count answered questions too.
-  const waiting = questions && owner.state?.canWrite ? sections(questions, saved).waiting.length : null
+  const waiting = questions && owner.state?.canWrite ? sections(questions, saved, reminders(reminding(owner.state), now)).waiting.length : null
   /** The question that was open last, while the pages of the questions are. */
   const cameFrom = useRef<string | null>(null)
   useEffect(() => {
@@ -144,12 +147,16 @@ export function App() {
           nameOf={(project) => projectName(groups, project)}
           plainOf={(item) => plainTitle(groups, item)}
           project={route.page === "project" ? route.project : null}
-          pick={(item) => navigate(jumpTo(item, groups, route))}
+          pick={(item) => {
+            const to = jumpTo(item, groups, route)
+            if (to.phase !== null) setPicked({ box: phaseBox(to.phase) })
+            navigate(to)
+          }}
         />
       }
     >
       <div className="flex h-full flex-col">
-        <Page {...{ route, address: hash, data, plan, groups, owner, answers, questions, now, cameFrom, view, pastView }} />
+        <Page {...{ route, address: hash, picked, data, plan, groups, owner, answers, questions, now, cameFrom, view, pastView }} />
       </div>
     </Shell>
     </Colours>
@@ -161,6 +168,8 @@ interface PageProps {
   route: Route
   /** The address `route` was read from. */
   address: string
+  /** The card of the search result chosen last. */
+  picked: { box: string } | null
   data: Data
   plan: PlanFile | null
   groups: GroupsFile
@@ -174,7 +183,7 @@ interface PageProps {
   pastView: [PastView, Dispatch<SetStateAction<PastView>>]
 }
 
-function Page({ route, address, data, plan, groups, owner, answers, questions, now, cameFrom, view, pastView }: PageProps) {
+function Page({ route, address, picked, data, plan, groups, owner, answers, questions, now, cameFrom, view, pastView }: PageProps) {
   const planNote = !data.plan ? "Loading the plan…" : data.plan.ok ? null : unavailable(data.plan, "the plan", "plan.json")
   const unread = plan && plan.unreadable > 0 && <Note>{plan.unreadable} entries of plan.json could not be read and are not shown.</Note>
   // The pages of agents and pull requests stand without the plan; only the links to items need it.
@@ -202,7 +211,7 @@ function Page({ route, address, data, plan, groups, owner, answers, questions, n
       {unread}
       <div className="min-h-0 flex-1 overflow-auto">
         {route.page === "project" ? (
-          <ProjectPage key={route.project} address={address} items={plan.items} groups={groups} route={route} answers={owner.state ? savedKeys(owner.state) : undefined} />
+          <ProjectPage key={route.project} address={address} picked={picked} items={plan.items} groups={groups} route={route} answers={owner.state ? savedKeys(owner.state) : undefined} />
         ) : route.page === "questions" ? (
           route.key === null && route.history ? (
             <HistoryPage items={plan.items} groups={groups} owner={owner} now={now} view={pastView} cameFrom={cameFrom} />

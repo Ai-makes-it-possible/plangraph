@@ -319,7 +319,6 @@ fn postgres_fixtures_run_only_integration_and_lifecycle_tests() {
         fields.insert(path.to_owned(), text.to_owned());
     });
     let command = &fields["postgres-fixtures/steps/Build PostgreSQL fixtures/with/command"];
-    // The build and both test steps name the same targets, so a test step finds everything built.
     let run = "cargo nextest run --locked \"${targets[@]}\"";
     let read = "read -ra targets <<< \"$FIXTURE_TARGETS\"";
     assert_eq!(command.matches("cargo nextest").count(), 1, "{command}");
@@ -340,7 +339,8 @@ fn postgres_fixtures_run_only_integration_and_lifecycle_tests() {
     ] {
         assert!(targets.contains(argument), "{argument}: {targets}");
     }
-    assert!(fields["pytest-postgres/if"].contains(&fields["postgres-fixtures/if"]));
+    let shards = fields["pytest-postgres/if"].replace(".helper.", ".postgres-fixtures-build.");
+    assert_eq!(shards, fields["postgres-fixtures/if"]);
     for (step, seconds, package) in [
         ("Keeper", "705", "plangraph-cli"),
         ("Spawner", "585", "pg-spawnd"),
@@ -356,8 +356,8 @@ fn postgres_fixtures_run_only_integration_and_lifecycle_tests() {
             "${PG_DSN:?PostgreSQL fixture DSN is required}",
             "export PLANGRAPH_TEST_PG_DSN=",
             "export PATH=\"$PWD/target/debug:$PATH\"",
-            read,
-            &format!("{run} --no-tests=fail"),
+            "read -ra source <<< \"$FIXTURE_SOURCE\"",
+            "cargo nextest run \"${source[@]}\" --no-tests=fail",
             &format!("package({package})"),
             "kind(test)",
         ] {

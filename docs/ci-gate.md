@@ -25,7 +25,8 @@ policy, and Class-Search validation for the supplied range.
 The `select` job normally uses `plangraph ci select` to map changed paths to
 `pytest`, `pytest-postgres`, `rust`, `rust-worker`, `rust-spike`, `browser` and `ui`. The base
 commit's program does this without a build; the pull request's program joins when the change
-touches the selector itself (docs/ci-base-policy.md, "Who selects the suites").
+touches the selector itself (docs/ci-base-policy.md, "Who selects the suites"); in the merge queue
+a base answer with every suite in full needs no such build.
 The normal affected tier also runs `scrub`, `file-size`, `new-code-lang` and
 `changelog-docs`. The hosted workflow runs Windows legs only for historical
 bases whose Python gate requires them. Unknown paths and shared CI inputs
@@ -57,7 +58,13 @@ The jobs `pytest` and `pytest-postgres` also wait for the job `helper`. A select
 one runs in a run that is not cancelled when `select` succeeded and the helper
 succeeded or was skipped. The Keeper and Spawner tests of the Rust crates run on
 PostgreSQL in the job `postgres-fixtures` beside the shards, and ci-gate requires
-that job whenever `pytest-postgres` is selected. The `pg-telemetry` parity test
+that job whenever `pytest-postgres` is selected. In a merge run only
+`postgres-fixtures-build`, `helper`, `rust` and `rust-spike` may use the
+[pool](operations/ci-runners.md#which-jobs-use-the-pool). The `rust-test` shards
+may not: their tests read `/proc` of other processes and start user scopes, which
+a pool runner does not allow. `postgres-fixtures` runs the archive of the build
+job, or compiles itself when that job was skipped. A failed build job skips
+`postgres-fixtures` and keeps `ci-gate` red. The `pg-telemetry` parity test
 runs in the first PostgreSQL shard. After a failed helper both are skipped and
 `ci-gate` is red, because a full run needs the helper and every selected suite.
 
@@ -79,11 +86,11 @@ requires it whenever it is selected.
 
 `plangraph ci ui-check` checks the committed HEAD of a checkout. npm and the code
 of its packages run only in the bubblewrap jail of the live page's build: the
-network is there for `npm ci` and the Chromium download alone. A host where no
-jail starts fails the check with the reason. `install`, `browser` and `test` run
-one step each and need `PLANGRAPH_UI_WORK`; `test --shard I/N` runs one slice of
-the browser tests, the first slice also everything before them. The browser lies
-in `PLANGRAPH_UI_BROWSERS`, else `~/.cache/plangraph/ui-browsers`; Playwright
+network is there for `npm ci` and the Chromium download alone. A host where no jail starts fails the check with the reason.
+CI uses one eight-minute apt step for bubblewrap and protobuf, with 60-second updates and 120-second installs against Ubuntu sources.
+The step skips installed prerequisites and gives dpkg a bounded repair before retrying, with three attempts at most. Archive jobs install bubblewrap only on hosted runners.
+`install`, `browser` and `test` run one step each and need `PLANGRAPH_UI_WORK`. `test --shard I/N` runs one slice of the browser tests, with the preceding checks in the first slice.
+The browser lies in `PLANGRAPH_UI_BROWSERS`, else `~/.cache/plangraph/ui-browsers`. Playwright
 removes other builds there, so give it a folder of its own.
 
 The unit and browser test commands each write a report to a new folder. A test
@@ -238,7 +245,8 @@ Rename detection is disabled so both names count. The shortcut requires shared f
 registry at the base. The workflow reads the registry the Rust selector embeds. Rust tests that embed files,
 including spec cards and deploy templates read with `include_str!`, must register those inputs. The tests of the plan
 page and its publisher read page files, graph libraries with their licences, the render examples and
-`docs/keeper-operations.md` this way, so a change to one of them selects Rust. Entries support literal paths, one `*`,
+`docs/keeper-operations.md` this way, so a change to one of them selects Rust. The route test of `owner-web` reads
+`deploy/keeper-proxy/README.md` the same way. Entries support literal paths, one `*`,
 or a literal prefix ending in `/**`. Entries prefixed with `worker ` or `postgres ` use literal paths.
 
 The verdict uses the base's [prebuilt policy binary](ci-base-policy.md) when one can be trusted; else it builds `pg-policy` from the event base and calls `--docs-only-gate EVENT BASE HEAD NEEDS_JSON`.
@@ -604,7 +612,7 @@ Audit of what a full run executes (no job was merged or re-wired; that needs a r
 | `rust-test` | Rust workspace tests (shard N of 3) | nextest hash partitions for the full workspace, slices for package-scoped runs, and `native_writer` under Python 3.14 on the first leg | Fast-check integration tests use the pinned pytest environment. `pg-spawnd --test native_writer` runs in the workspace test (Python 3.12) and again (Python 3.14). |
 | `rust-windows` | Rust spawner and worker core tests on Windows | `cargo test -p pg-spawnd`, `-p pg-worker-core` | runs crates also tested by `rust`, on Windows: different platform |
 | `rust-worker` | Rust worker crate (two matrix jobs) | partition 1 runs fmt, Clippy and tests. Partition 2 runs tests on full runs. Affected runs replay the selected worker tests in partition 1. | none |
-| `rust-spike` | Rust replay spike tests | `rust/spikes/temporal-spike` replay test. In merge groups this job, `rust` and the `rust-test` shards use the [canary-qualified Linux pool](operations/ci-runners.md#which-jobs-use-the-pool) for as many jobs as it has free runners, and GitHub-hosted Linux otherwise. | none |
+| `rust-spike` | Rust replay spike tests | `rust/spikes/temporal-spike` replay test. In merge groups this job is one of those that use the [canary-qualified Linux pool](operations/ci-runners.md#which-jobs-use-the-pool) while it has a free runner for them, and GitHub-hosted Linux otherwise. | none |
 | `ci-gate` | ci-gate | aggregates the jobs above | none |
 
 
@@ -785,8 +793,8 @@ and the corresponding allowances reduced. The PostgreSQL keeper collection
 hook may name individual tests with reasons. The policy refuses new hooks that
 read test source to decide whether to skip an entire file.
 
-The Rust workflow rules exercise the setup action's pin extraction with
-alternate checkout pins and examine shell commands passed to bounded-step.
+The Rust workflow rules exercise setup pin extraction with alternate checkout pins and examine shell commands passed to bounded-step.
+They also check host apt calls for a deadline and a three-attempt retry loop.
 
 ### Pytest collection policy
 

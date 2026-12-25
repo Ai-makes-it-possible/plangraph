@@ -16,7 +16,7 @@ use std::{
     env,
     ffi::{OsStr, OsString},
     io,
-    path::Path,
+    path::{Path, PathBuf},
     process::Command,
     time::{Duration, Instant},
 };
@@ -91,8 +91,10 @@ pub(super) fn drive_rules(
 }
 
 /// One work drive and the free bytes that admission keeps back on it.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct DriveReading {
+    /// The mount of the drive, as the drive list names it.
+    pub mount: PathBuf,
     pub space: DiskSpace,
     pub required_free: u64,
 }
@@ -167,8 +169,10 @@ pub fn next_writer_drive(
             .find(|(mount, space)| space.total > 0 && space.free < required(mount, *space))
             .ok_or(refusal)?,
     };
+    let required_free = required(&mount, space);
     Ok(Some(DriveReading {
+        mount,
         space,
-        required_free: required(&mount, space),
+        required_free,
     }))
 }

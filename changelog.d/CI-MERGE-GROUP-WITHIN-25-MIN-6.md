@@ -1,0 +1,1 @@
+- In merge runs the shared helper build and the compile half of the PostgreSQL fixtures may run on the merge-queue pool. Free runners go to `postgres-fixtures-build`, `helper`, `rust` and `rust-spike`, one job each. The Rust test shards always run on GitHub: their tests need `/proc` of other processes and a user systemd bus, which a pool runner does not give them.

@@ -22,6 +22,16 @@ struct Ran {
 
 /// Run the workflow's own step on a pull request with `change` on a base that can or cannot route.
 fn select(base_routes: bool, base_program: bool, change: &[(&str, &str)], report: &str) -> Ran {
+    select_on("pull_request", base_routes, base_program, change, report)
+}
+
+fn select_on(
+    event: &str,
+    base_routes: bool,
+    base_program: bool,
+    change: &[(&str, &str)],
+    report: &str,
+) -> Ran {
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path().join("repo");
     fs::create_dir(&repo).unwrap();
@@ -52,7 +62,7 @@ fn select(base_routes: bool, base_program: bool, change: &[(&str, &str)], report
     let script = step_named(&workflow()["jobs"]["select"], SELECT).unwrap()["run"]
         .as_str()
         .unwrap()
-        .replace("${{ github.event_name }}", "pull_request");
+        .replace("${{ github.event_name }}", event);
     let mut command = Command::new("bash");
     command
         .args(["-e", "-o", "pipefail", "-c", &script])
@@ -80,8 +90,14 @@ fn select(base_routes: bool, base_program: bool, change: &[(&str, &str)], report
     assert!(out.status.success(), "{out:?}");
     let calls = fs::read_to_string(file("calls")).unwrap_or_default();
     if !calls.is_empty() {
+        // The fixture's base predates range selection, so its queue selection is always full.
+        let full = if event == "merge_group" {
+            "--full "
+        } else {
+            ""
+        };
         assert!(
-            calls.starts_with("run --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- ci select --event pull_request "),
+            calls.starts_with(&format!("run --quiet --locked --manifest-path rust/Cargo.toml -p plangraph-cli --bin plangraph -- ci select {full}--event {event} ")),
             "{calls}"
         );
         assert_eq!(calls.lines().count(), 1, "{calls}");
@@ -165,6 +181,43 @@ fn a_changed_selector_that_selects_less_does_not_select_less() {
     assert!(!ran.summary.contains("Rust lint"), "{}", ran.summary);
     assert_eq!(ran.summary.matches("Rust replay spike tests").count(), 1);
     assert_timed(&ran);
+}
+
+/// In the merge queue a full answer of the base program is final; only a suite it does not know
+/// brings the pull request's program back. The pull request's own run always has both.
+#[test]
+fn a_full_answer_of_the_base_program_ends_the_queue_selection() {
+    const WORKFLOW: &str = ".github/workflows/tests.yml";
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let current = fs::read_to_string(root.join(WORKFLOW)).unwrap();
+    let newer = format!("{current}# ${{{{ steps.sel.outputs.new-suite }}}}\n");
+    let report = format!("{NOTHING}new-suite=true\n");
+    for (event, workflow, candidate) in [
+        ("merge_group", &current, false),
+        ("merge_group", &newer, true),
+        ("pull_request", &current, true),
+    ] {
+        let change = [(WORKFLOW, workflow.as_str()), SELECTOR_CHANGE];
+        let ran = select_on(event, true, true, &change, &report);
+        assert_eq!(ran.candidate_ran, candidate, "{event}: {}", ran.log);
+        assert_eq!(
+            ran.outputs.contains_key("new-suite"),
+            candidate,
+            "{event}: {}",
+            ran.log
+        );
+        if event == "merge_group" {
+            for suite in SUITES {
+                assert_eq!(ran.outputs[suite], "true", "{suite}: {}", ran.log);
+            }
+            assert_eq!(ran.outputs["full"], "true");
+            assert_eq!(
+                ran.log.contains("the pull request's program is not built"),
+                !candidate
+            );
+        }
+        assert_timed(&ran);
+    }
 }
 
 #[test]

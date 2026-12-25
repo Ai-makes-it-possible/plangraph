@@ -246,3 +246,46 @@ fn the_drive_variables_of_the_spawner_come_from_the_user_manager() {
     let kept = asked(space, 1).max(90 << 30);
     assert_eq!(disk["allowed"], allowed(space, kept));
 }
+
+/// A host profile with one work drive; `vhdx` names the Windows file behind a WSL disk.
+fn drive_profile(drive: &Path, vhdx: Option<&str>) -> String {
+    let mut profile = format!(
+        "[[drives]]\npath = '{}'\nroles = ['worktree']\norder = 1\nmin_free_gb = 1\n",
+        drive.display()
+    );
+    if let Some(vhdx) = vhdx {
+        profile.push_str(&format!("[drives.wsl]\nvhdx = '{vhdx}'\ntask = 'disk'\n"));
+    }
+    profile
+}
+
+/// The drive is measured, not stored: a Linux inside Windows names the Windows drive behind the
+/// work drive that the measurement chose, here and over ssh, and no other computer names one.
+#[test]
+fn the_windows_drive_behind_the_chosen_work_drive_is_published() {
+    let near = tempfile::tempdir().unwrap();
+    let far = tempfile::tempdir().unwrap();
+    let (drive, search) = with_drive(near.path());
+    let limited = |search: &str, args: &[&str]| {
+        let data = view(near.path(), search, args);
+        data["hosts"].as_array().unwrap().clone()
+    };
+    let local = ["--json", "--local"];
+    for (vhdx, letter) in [(Some(r"q:\wsl\work.vhdx"), Some("Q:")), (None, None)] {
+        computer(near.path(), "box-a", &drive_profile(&drive, vhdx));
+        let host = limited(&search, &local)[0].clone();
+        assert_eq!(host["limited_by_drive"].as_str(), letter, "{host}");
+        assert_eq!(host.get("limited_by_drive").is_some(), letter.is_some());
+    }
+    // The other computer measures its own drive, and its answer carries it.
+    let far_drive = agents_view_support::drive(far.path(), "far-drive");
+    let profile = drive_profile(&far_drive, Some(r"E:\wsl\far.vhdx"));
+    computer(far.path(), "far", &profile);
+    mounted(near.path(), &[&drive, &far_drive]);
+    let search = ssh_to(near.path(), far.path(), "");
+    let written = limited(&search, &["--json", "--write"]);
+    assert_eq!(written[1]["limited_by_drive"], "E:", "{written:?}");
+    assert!(written[0].get("limited_by_drive").is_none());
+    let published = limited(&search, &["--publish"]);
+    assert_eq!(published[1]["limited_by_drive"], "E:", "{published:?}");
+}

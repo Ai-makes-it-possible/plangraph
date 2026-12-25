@@ -1,8 +1,11 @@
 //! Run ownership and terminal status authority for native and legacy worktrees.
 use serde_json::Value;
 use std::{
+    cell::OnceCell,
+    ffi::OsString,
     fs, io,
     path::{Path, PathBuf},
+    time::Instant,
 };
 
 pub use crate::run::record::releases_ownership as terminal;
@@ -68,30 +71,65 @@ pub(crate) struct TargetRunOwnership {
     pub(crate) repo: Option<PathBuf>,
 }
 
+/// The names below one state directory's `runs`, listed once for the lookups of a pass.
+#[derive(Default)]
+pub struct RunIndex(OnceCell<Vec<OsString>>);
+
+impl RunIndex {
+    /// The listing; one that ran out of time or failed is not kept.
+    fn names(&self, state: &Path, deadline: Option<Instant>) -> io::Result<&[OsString]> {
+        if let Some(names) = self.0.get() {
+            return Ok(names);
+        }
+        let mut names = Vec::new();
+        match fs::read_dir(state.join("runs")) {
+            Ok(records) => {
+                for entry in records {
+                    within(deadline)?;
+                    names.push(entry?.file_name());
+                }
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+            Err(error) => return Err(error),
+        }
+        Ok(self.0.get_or_init(|| names))
+    }
+}
+
+/// `TimedOut` once the deadline has passed.
+fn within(deadline: Option<Instant>) -> io::Result<()> {
+    if deadline.is_some_and(|end| Instant::now() >= end) {
+        return Err(io::ErrorKind::TimedOut.into());
+    }
+    Ok(())
+}
+
 /// Resolve a per-run target, including the launcher's eight-hex-digit short run name.
 /// Every matching record can veto removal when short names collide.
 pub(crate) fn target_run_ownership(
     state: &Path,
     id: &str,
-    deadline: Option<std::time::Instant>,
+    deadline: Option<Instant>,
+    policy: &crate::cleanup_policy::Policy,
+) -> io::Result<TargetRunOwnership> {
+    target_run_ownership_in(&RunIndex::default(), state, id, deadline, policy)
+}
+
+/// [`target_run_ownership`] over a listing that the caller's other lookups share.
+pub(crate) fn target_run_ownership_in(
+    index: &RunIndex,
+    state: &Path,
+    id: &str,
+    deadline: Option<Instant>,
     policy: &crate::cleanup_policy::Policy,
 ) -> io::Result<TargetRunOwnership> {
     let short = id.strip_prefix("run-").is_some_and(|suffix| {
         suffix.len() == 8 && suffix.bytes().all(|byte| byte.is_ascii_hexdigit())
     });
     let mut ownership = TargetRunOwnership::default();
-    let records = match fs::read_dir(state.join("runs")) {
-        Ok(records) => records,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(ownership),
-        Err(error) => return Err(error),
-    };
     let mut repos = std::collections::BTreeSet::new();
-    for entry in records {
-        if deadline.is_some_and(|end| std::time::Instant::now() >= end) {
-            return Err(io::ErrorKind::TimedOut.into());
-        }
-        let entry = entry?;
-        let name = entry.file_name();
+    for name in index.names(state, deadline)? {
+        within(deadline)?;
         if !name.to_str().is_some_and(|name| {
             name == id
                 || id.strip_prefix("run-") == Some(name)
@@ -102,7 +140,7 @@ pub(crate) fn target_run_ownership(
         }) {
             continue;
         }
-        let row = read(&entry.path().join("record.json"))?;
+        let row = read(&state.join("runs").join(name).join("record.json"))?;
         ownership.active |= !finished(&row)?;
         ownership.known = true;
         if let Some(repo) = row.get("repo").filter(|repo| !repo.is_null()) {
@@ -276,5 +314,21 @@ mod tests {
         fs::write(record_path, record.to_string()).unwrap();
         assert!(check(state.path(), &native).is_err());
         assert!(check(state.path(), &legacy).is_err());
+    }
+
+    #[test]
+    fn one_index_lists_the_runs_once_and_a_late_listing_is_not_kept() {
+        let state = tempfile::tempdir().unwrap();
+        fs::create_dir_all(state.path().join("runs/first")).unwrap();
+        let index = RunIndex::default();
+        let past = Some(Instant::now());
+        let late = index.names(state.path(), past).unwrap_err();
+        assert_eq!(late.kind(), io::ErrorKind::TimedOut);
+        assert_eq!(index.names(state.path(), None).unwrap().len(), 1);
+
+        fs::create_dir(state.path().join("runs/second")).unwrap();
+        assert_eq!(index.names(state.path(), None).unwrap().len(), 1);
+        let fresh = RunIndex::default();
+        assert_eq!(fresh.names(state.path(), None).unwrap().len(), 2);
     }
 }

@@ -165,7 +165,18 @@ fn atomic_write_private_with_parent(
 pub fn append_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut file = open_append(path, false)?;
     file.write_all(bytes)?;
+    #[cfg(test)]
+    std::thread::sleep(SLOW.take());
     file.sync_all()
+}
+
+#[cfg(test)]
+thread_local!(static SLOW: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) });
+
+/// Make this thread's next [`append_private`] sync take `delay` longer, as a busy disk does.
+#[cfg(test)]
+pub(crate) fn delay_next_sync(delay: Duration) {
+    SLOW.set(delay);
 }
 
 /// Append `row` in one write that starts on a line of its own. A write that ends short is an

@@ -10,8 +10,8 @@ mod inventory;
 #[path = "records_reap.rs"]
 mod reap;
 pub(crate) use inventory::{
-    checked_runs, idle_for_restart, list_runs, read_runs, reconcile_supervisors, run_record_paths,
-    unbuilt_writers,
+    checked_runs, idle_for_restart, list_runs, read_open_runs, reconcile_supervisors,
+    run_record_paths, unbuilt_writers,
 };
 #[path = "reconcile_supervisors.rs"]
 mod supervisors;

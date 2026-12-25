@@ -6,8 +6,10 @@ import { changeOf, type Answers, type AnswerStatus } from "@/data/useAnswers"
 import type { Owner } from "@/data/useOwner"
 import { changeNote, savedUnder, UNREADABLE } from "@/lib/format"
 import { copyText } from "@/lib/clipboard"
+import { timedWayLine } from "@/model/answerWay"
 import { hasOptions, isClosed, waitsForOwner } from "@/model/counts"
 import { answerable, marks, unanswered, type Question } from "@/model/questions"
+import { NotYet } from "./NotYet"
 
 /** The most that the service takes. */
 const TEXT_MAX = 2000
@@ -105,8 +107,8 @@ export function AnswerForm({ question, owner, answers }: { question: Question; o
               Your answer: {chosenWords(answer)}
             </p>
             {answer.to && (
-              <p data-testid="delivery" className="text-xs text-muted-foreground">
-                {answer.delivery === "confirmed" ? `Taken by ${answer.to}` : `Not read by ${answer.to} yet`}
+              <p data-testid="delivery" className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                {timedWayLine(answer)}
               </p>
             )}
             {answer.itemChanged !== false && (
@@ -121,15 +123,18 @@ export function AnswerForm({ question, owner, answers }: { question: Question; o
       </div>
 
       {!open ? (
-        <p className="text-sm text-muted-foreground">
-          {isClosed(item)
-            ? "This question is closed."
-            : waitsForOwner(item)
-              ? "This cannot be answered now."
-              : question.later
-                ? `${question.later}.`
-                : "This item does not wait for you."}
-        </p>
+        <>
+          <p className="text-sm text-muted-foreground">
+            {isClosed(item)
+              ? "This question is closed."
+              : waitsForOwner(item)
+                ? "This cannot be answered now."
+                : question.later
+                  ? `${question.later}.`
+                  : "This item does not wait for you."}
+          </p>
+          {owner.canWrite && <NotYet question={question} owner={owner} learn={answers.learn} closed />}
+        </>
       ) : (
         <>
           {reason && (
@@ -216,6 +221,7 @@ export function AnswerForm({ question, owner, answers }: { question: Question; o
           ) : (
             <CopyAnswer blank={blank} text={`${key}\nOptions: ${filled.options.join(", ") || "none"}\n${filled.text}`} />
           )}
+          {owner.canWrite && <NotYet question={question} owner={owner} learn={answers.learn} />}
         </>
       )}
     </section>

@@ -30,6 +30,9 @@ export function day(stamp: string | null): string | null {
   return /^\d{4}-\d\d-\d\d$/.test(stamp!) ? stamp : new Date(at).toISOString().slice(0, 16).replace("T", " ")
 }
 
+/** `day`, named as UTC; a stamp that cannot be read stays as it is. */
+export const stamp = (at: string) => (day(at) ? `${day(at)} UTC` : at)
+
 export function bytes(value: number): string {
   if (value >= 1e12) return `${(value / 1e12).toFixed(1)} TB`
   if (value >= 1e9) return `${(value / 1e9).toFixed(1)} GB`

@@ -4,27 +4,14 @@ use std::path::Path;
 use std::process::Command;
 use std::{env, fs, io};
 
-use pg_worker_core::{ci_docs_only::KEYS, git::git_bytes};
+use pg_worker_core::{
+    ci_base_policy::{SOURCES, WORKFLOW},
+    ci_docs_only::KEYS,
+    git::git_bytes,
+};
+use regex::Regex;
 
 use super::{command, dispatch, merge_only, selection};
-
-/// Path prefixes of what the selector is built from. Cargo.lock and the toolchain pin are matched
-/// by name and never read, so they are not on it.
-const SOURCES: [&str; 13] = [
-    "rust/plangraph-cli/Cargo.toml",
-    "rust/plangraph-cli/src/ci_select/",
-    "rust/plangraph-cli/src/deploy_manifest/scan.rs",
-    "rust/plangraph-cli/src/fast_check_packages.rs",
-    "rust/plangraph-cli/src/land/main_gh.rs",
-    "rust/plangraph-cli/src/lib.rs",
-    "rust/plangraph-cli/src/live_page.rs",
-    "rust/plangraph-cli/src/main.rs",
-    "rust/plangraph-cli/src/writer_gates.rs",
-    "rust/worker-core/src/ci_docs_only.rs",
-    "rust/worker-core/src/git",
-    "rust/worker-core/src/host_command",
-    "rust/worker-core/src/writer_docs_map",
-];
 
 /// The changed selector sources; an error means the change cannot be read.
 fn changed_sources(root: &Path, selector: &[String]) -> Result<Vec<String>, String> {
@@ -121,6 +108,43 @@ fn union(base: &str, candidate: &str) -> String {
         .collect()
 }
 
+/// Outputs of a selection that name no suite.
+const NOTES: [&str; 9] = [
+    "affected",
+    "base",
+    "duplicate",
+    "evidence",
+    "rust-packages",
+    "schedule-idle",
+    "tested",
+    "tree-guard-mode",
+    "windows-required",
+];
+
+/// Whether the pull request's program can add nothing to the base program's `report`: every suite
+/// runs in full, and `workflow`, the pull request's own, reads no output this program does not know.
+fn complete(report: &str, workflow: &str) -> bool {
+    let report = fields(report);
+    let narrowed = ["affected", "tested", "evidence", "duplicate"]
+        .iter()
+        .any(|key| report.contains_key(key))
+        || report
+            .get("rust-packages")
+            .is_some_and(|names| !names.trim().is_empty());
+    let read = Regex::new(r"steps\.sel\.outputs\.([\w-]+)").expect("output pattern");
+    let read: BTreeSet<_> = read
+        .captures_iter(workflow)
+        .filter_map(|found| found.get(1).map(|name| name.as_str()))
+        .collect();
+    !narrowed
+        && KEYS
+            .iter()
+            .all(|key| read.contains(key) && report.get(key).is_some_and(|value| value == "true"))
+        && read
+            .iter()
+            .all(|name| KEYS.contains(name) || NOTES.contains(name))
+}
+
 /// Run a selection with its outputs in `output` and its printing on the log.
 fn report(mut program: Command, output: &Path) -> Result<String, String> {
     let status = program
@@ -162,7 +186,18 @@ pub(super) fn run(root: &Path, argv: &[String]) -> Result<(), String> {
     let dir = tempfile::tempdir().map_err(|error| error.to_string())?;
     let mut base = Command::new(env::current_exe().map_err(|error| error.to_string())?);
     base.args(["ci", "select"]).args(selector);
-    let base = report(base, &dir.path().join("base")).unwrap_or_else(|error| {
+    let base = report(base, &dir.path().join("base"));
+    let queued = selector
+        .windows(2)
+        .any(|words| words == ["--event", "merge_group"]);
+    if let (true, Ok(all)) = (queued, &base) {
+        let workflow = fs::read_to_string(root.join(WORKFLOW)).unwrap_or_default();
+        if complete(all, &workflow) {
+            eprintln!("suite selection: the base program selected every suite in full; the pull request's program is not built");
+            return publish(all);
+        }
+    }
+    let base = base.unwrap_or_else(|error| {
         eprintln!("::warning::The base program could not select, so every suite runs: {error}");
         KEYS.iter().map(|key| format!("{key}=true\n")).collect()
     });
@@ -177,10 +212,14 @@ pub(super) fn run(root: &Path, argv: &[String]) -> Result<(), String> {
     {
         merge_only::summarize(&union)?;
     }
+    publish(&union)
+}
+
+fn publish(report: &str) -> Result<(), String> {
     if env::var_os("GITHUB_OUTPUT").is_some_and(|path| !path.is_empty()) {
-        command::append("GITHUB_OUTPUT", &union)?;
+        command::append("GITHUB_OUTPUT", report)?;
     }
-    print!("{union}");
+    print!("{report}");
     Ok(())
 }
 

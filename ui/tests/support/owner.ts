@@ -21,6 +21,8 @@ export const AT = "2030-01-02T10:00:00Z"
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const FIELDS: Record<string, string[]> = {
   answer: ["key", "options", "replaces", "request_id", "shown", "text"],
+  later: ["day", "key", "replaces", "request_id"],
+  more: ["key", "replaces", "request_id", "shown", "text"],
   order: ["order", "replaces", "request_id"],
   undo: ["replaces", "request_id"],
 }
@@ -73,6 +75,8 @@ export interface StoredAnswer {
   to: string
   delivery: "confirmed" | "unconfirmed"
   item_changed: boolean
+  /** A service of before says none. */
+  taken_at?: string | null
 }
 
 export class Stub {
@@ -80,6 +84,22 @@ export class Stub {
   login = LOGIN
   order: { order: string[]; login: string | null; at: string | null; seq: number } = { order: START_ORDER, login: null, at: null, seq: 0 }
   answers: Record<string, StoredAnswer> = {}
+  /** Reminders and requests for information by item key; neither is an answer. */
+  later: Record<string, { day: string; seq: number }> = {}
+  requests: Record<string, Partial<StoredAnswer> & { seq: number; unreadable?: boolean; withdrawn?: boolean }> = {}
+  /** The next reads of the history say that older entries are still loading, and hold none. */
+  historyLoading = 0
+  /** As many reads of the history after those fail, as when the service cannot read the change log. */
+  historyBroken = 0
+  /** As many reads after those are answered as by a page without the service. */
+  historyMissing = 0
+  /** As many reads after those give what is held and say that the last reading failed. */
+  historyStale = 0
+  /** How often the history was asked for, and when the service says it read what it holds. */
+  historyReads = 0
+  historyReadAt?: string
+  /** When the keeper recorded the end of an item, by key. */
+  history: Record<string, { answered?: { at: string; by: string }; cancelled?: { at: string } }> = {}
   /** What each answer was given to, by its number. */
   private asked = new Map<number, string>()
   /** A service of before the words: it names no labels, and no `item_changed` on a 409. */
@@ -103,6 +123,10 @@ export class Stub {
   wrong: string[] = []
   /** The next writes: refused by the keeper, stored with the reply lost, nothing stored and the reply lost, or answered by something else than the service. */
   fail: ("refuse" | "lost" | "unsent" | "gone")[] = []
+  /** Paths that the login proxy does not pass on: it answers them 404 itself. */
+  unpassed: string[] = []
+  /** Reminders and requests are stored, and their replies are lost. */
+  silent = false
   /** Replies to writes wait for this. */
   gate: Promise<void> | null = null
   /** A status that every request gets instead. */
@@ -181,6 +205,8 @@ export class Stub {
       answers,
       ...(Object.keys(this.lists).length && { lists: this.lists }),
       ...(unreadable.length && { unreadable }),
+      later: this.later,
+      asked: this.requests,
       order: this.orderUnreadable ? { order: START_ORDER, login: null, at: null, seq: order.seq, unreadable: true } : order,
       can_undo: !this.orderUnreadable && this.previous !== null,
     })
@@ -191,6 +217,7 @@ export class Stub {
     const path = new URL(request.url()).pathname.replace("/next/api/", "")
     const reply = ([status, body]: Sent) => route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) })
     if (this.down !== null) return route.fulfill({ status: this.down, body: "" })
+    if (this.unpassed.includes(path)) return route.fulfill({ status: 404, body: "" })
     if (path === "state" && request.method() === "GET") {
       this.reads++
       const held = this.heldReads.shift()
@@ -198,6 +225,14 @@ export class Stub {
       const status = held ? held.status : this.unread
       if (status !== null) return route.fulfill({ status, body: "" })
       return reply(this.state())
+    }
+    if (path === "history" && request.method() === "GET") {
+      this.historyReads++
+      if (this.historyLoading-- > 0) return reply([200, { items: {}, loading: true }])
+      if (this.historyMissing-- > 0) return route.fulfill({ status: 404, body: "" })
+      if (this.historyBroken-- > 0) return route.fulfill({ status: 504, body: "" })
+      const stale = this.historyStale-- > 0
+      return reply([200, { items: this.history, ...(this.historyReadAt && { read_at: this.historyReadAt }), ...(stale && { failed: true }) }])
     }
     if (request.method() !== "POST" || !FIELDS[path]) return reply([404, { saved: false, reason: "unknown path" }])
     const text = request.postData() ?? ""
@@ -233,10 +268,37 @@ export class Stub {
     return seq ? say("conflict_order", { value: order, login, at, seq }) : say("conflict_none")
   }
 
+  /** A reminder or a request for information, in a chain of its own. */
+  private aside(path: string, body: Record<string, unknown>, login: string): Sent {
+    const key = String(body.key)
+    const held = path === "later" ? this.later[key] : this.requests[key]
+    if (body.replaces !== (held?.seq ?? 0)) return [409, { saved: false, reason: "another value is in effect", value: null, seq: held?.seq ?? 0 }]
+    const item = this.items.find((i) => i.key === key)!
+    const seq = ++this.seq
+    const value = path === "later" ? { day: String(body.day) } : { text: String(body.text) }
+    if (path === "later") this.later[key] = { day: String(body.day), seq }
+    else {
+      if (digestOf(item) !== body.shown) {
+        const { title = null, description = null, choices = null } = item
+        return say("changed", { question: { title, description, choices } })
+      }
+      this.requests[key] = body.text
+        ? { options: [], labels: [], text: String(body.text), login, at: AT, seq, to: "desk", delivery: "unconfirmed", item_changed: false }
+        : { seq, withdrawn: true }
+    }
+    return [200, { saved: true, value, login, at: AT, seq, to: "desk", delivery: "unconfirmed" }]
+  }
+
   private write(path: string, text: string, body: Record<string, unknown>, login: string): Sent {
     const id = `${path} ${body.request_id}`
     const stored = this.rows.get(id)
+    if (stored && this.silent) return say("unknown")
     if (stored) return stored.text === text ? stored.reply : say("used")
+    if (path === "later" || path === "more") {
+      const reply = this.aside(path, body, login)
+      if (reply[0] === 200) this.rows.set(id, { text, reply })
+      return this.silent ? say("unknown") : reply
+    }
     const key = String(body.key)
     const item = this.items.find((i) => i.key === key)
     if (path === "answer" && !item) return say("refused_item", { reason: "no such item" })

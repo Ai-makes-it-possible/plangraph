@@ -49,6 +49,7 @@ pub use host_names::{
     FORMER_HOST_NAMES,
 };
 pub use launch::Launch;
+pub use launch_text::card;
 use pg_worker_core::usage_evidence;
 pub use quota::run_status as quota_status;
 #[cfg(unix)]
@@ -335,12 +336,6 @@ pub fn brief(item: &Task, house_rules: &str) -> String {
 }
 
 const WRITER_LEG: &str = "native-codex";
-
-/// Create the base card for the feeder's native writer leg.
-pub fn card(item: &Task, repo: &str, review_dir: &str, policy: &Policy) -> Value {
-    json!({"run_kind":WRITER_LEG, "repo":repo,
-        "item_key":item.key, "review_dir":review_dir, "estimate_tokens":policy.estimate_tokens, "files":item.files})
-}
 
 pub fn spawn(card: &Value, brief: &str, claim: &mut impl Launch) -> Result<Value, SpawnError> {
     let key = card["item_key"]

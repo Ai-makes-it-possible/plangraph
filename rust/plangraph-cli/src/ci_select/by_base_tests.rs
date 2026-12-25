@@ -3,7 +3,7 @@ use std::path::Path;
 
 use regex::Regex;
 
-use super::{union, SOURCES};
+use super::{complete, union, KEYS, NOTES, SOURCES};
 
 fn fields(report: &str) -> BTreeMap<&str, &str> {
     report
@@ -95,11 +95,47 @@ fn the_tree_guard_mode_is_the_one_the_base_gate_computes() {
     }
 }
 
+/// The base's answer stands alone only when nothing can be added to it.
+#[test]
+fn only_a_full_answer_of_known_suites_is_complete() {
+    let full: String = KEYS.iter().map(|key| format!("{key}=true\n")).collect();
+    let full = format!("{full}tree-guard-mode=required\nbase=abc\n");
+    let workflow: String = KEYS
+        .iter()
+        .chain(&NOTES)
+        .map(|name| format!("{name}: ${{{{ steps.sel.outputs.{name} }}}}\n"))
+        .collect();
+    assert!(complete(&full, &workflow));
+    assert!(complete(&format!("{full}rust-packages= \n"), &workflow));
+    for key in KEYS {
+        for other in [format!("{key}=false\n"), String::new()] {
+            let less = full.replace(&format!("{key}=true\n"), &other);
+            assert!(!complete(&less, &workflow), "{key} {other:?}");
+        }
+    }
+    for narrow in [
+        "affected=true",
+        "tested=true",
+        "evidence=run 4",
+        "duplicate=success",
+        "rust-packages=owner",
+    ] {
+        assert!(
+            !complete(&format!("{full}{narrow}\n"), &workflow),
+            "{narrow}"
+        );
+    }
+    // A suite only the pull request's workflow knows, or a workflow that cannot be read.
+    let newer = format!("{workflow}new: ${{{{ steps.sel.outputs.new-suite }}}}\n");
+    assert!(!complete(&full, &newer));
+    assert!(!complete(&full, ""));
+}
+
 fn listed(path: &str) -> bool {
     SOURCES.iter().any(|prefix| path.starts_with(prefix))
 }
 
-/// Every module the selector's own files name is on the list, so no second place can change it.
+/// Every module the selector's and the runner placement's files name is on the list.
 #[test]
 fn the_source_list_covers_what_the_selector_is_built_from() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -118,18 +154,21 @@ fn the_source_list_covers_what_the_selector_is_built_from() {
         );
     }
     let used = Regex::new(r"\b(crate|pg_worker_core)::(\{[^}]*\}|\w+(?:::\w+)?)").unwrap();
-    let selector = "rust/plangraph-cli/src/ci_select";
     for file in [
-        "args",
-        "command",
-        "dispatch",
-        "evidence",
-        "guards",
-        "inputs",
-        "merge_only",
-        "selection",
+        "ci_select/args",
+        "ci_select/command",
+        "ci_select/dispatch",
+        "ci_select/evidence",
+        "ci_select/guards",
+        "ci_select/inputs",
+        "ci_select/merge_only",
+        "ci_select/selection",
+        "runner/queue",
+        "runner/queue/hand_out",
+        "runner/queue/origin",
+        "runner/queue/refresh",
     ] {
-        let file = format!("{selector}/{file}.rs");
+        let file = format!("rust/plangraph-cli/src/{file}.rs");
         assert!(listed(&file), "{file}");
         let text = std::fs::read_to_string(root.join(&file)).unwrap();
         for found in used.captures_iter(&text) {

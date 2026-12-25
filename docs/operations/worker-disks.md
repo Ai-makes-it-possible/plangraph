@@ -84,12 +84,13 @@ a pressure reading. The first Linux invocation writes the deletion preview even
 when the service requests apply. Deletion also requires the per-host setting
 `PG_DISK_HYGIENE_DELETE=1`. The `kept` rows give the paths and reasons for retained caches.
 Zero bytes reclaimed below a device's cleanup floor queues a Keeper routing
-alert in both preview and apply. Pressure alone makes apply fail and lets a
+alert in both preview and apply. Pressure alone makes a complete apply pass fail and lets a
 preview succeed. Positive reclamation that leaves a device below its alarm
 floor queues an alert and allows the run to succeed if no other failure occurred.
 Each alert names the affected mount and lists up to five kept paths with their
 reasons. The stall watchdog retries delivery from the private outbox until
-Keeper acknowledges the event ID.
+Keeper acknowledges the event ID. A pass that ran out of time is partial, not
+failed (see [disk hygiene under its time limit](../disk-hygiene-scan.md)).
 
 The timer records `started_at`, `time_to_first_removal`, and
 `first_removal_deadline_missed` alongside the device report. The first-removal

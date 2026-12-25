@@ -510,6 +510,20 @@ Implement and native writer cards with an explicit batch roster pass through
 matching as the feeder for the no-related-work exception. The spawner returns the
 admission refusal if it cannot run the CLI or verify that exception. See [writer feeder](writer-feeder.md).
 
+## Writer model and effort
+
+The feeder uses the `native-codex` leg and takes its model from the current
+Codex subscription entry in `catalog/ai-registry.json`. Cards carry `model` and
+`effort` with `effort_decision` set to D-7758. Clear work requests medium effort.
+A high review tier, open specification points or open card approvals requests
+high effort. A batch uses high effort if any member does. The existing hold for
+high-tier specifications with unresolved points still applies.
+
+Use `{{writer_trailer}}` in custom feeder house rules for the Writer trailer
+matching the card. Dry plans and live launches share the same card builder.
+At or below the configured remaining-quota floor the decision names
+`provider_quota` and no writer starts.
+
 ## Batch brief rendering
 
 Versioned batch briefs render the item specs before the Run values block. The

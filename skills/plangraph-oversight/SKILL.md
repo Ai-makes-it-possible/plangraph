@@ -5,10 +5,10 @@ description: Use in the attended planning session once a plan or a change of dir
 
 # plangraph-oversight
 
-A planning session that changed direction stays on as the overseer. Its job is to make the
-change real fast: nothing counts until it runs in production and the agents follow it.
-Merged is not done. Defined is not done. A rule that only a session applies by hand is not
-enforced.
+The intent is to have a full self-orchestrating system that is fast and efficient and can run on multiple hosts at the same time, doing automated load balancing, spawning, feeding, with an oversight agent and a web page that is the single point of contact with the full system. The main goal is to have one single intense planning session, which then is converted into a plan graph, and the agents then follow this graph, fix issues themselves, and continue until all items are done.
+
+The planning session stays on as overseer until the change runs in production and agents follow it.
+Merged is not done. Defined is not done. A rule applied only by hand is not enforced.
 
 ## Roles
 
@@ -166,8 +166,8 @@ Act without being asked; the operator expects the overseer to see a bottleneck f
 - An approval by a session is a wait that the plan already answered. D-7658: the plan item is the
   approval. A head lands by itself when it names a plan item that existed before the work, a review
   of another model family on exactly this head has no HIGH finding and no unresolved blocking verdict,
-  and CI is green. That includes guarded paths (.github, deploy, door files, allowlists) and renamed or
-  replaced tests: the review names every such path and every removed test and says "no check became
+  and CI is green. Follow AGENTS.md for planned additions to guarded lists. For guarded paths (.github,
+  deploy, door files, allowlists) and renamed or replaced tests, the review names every such path and every removed test and says "no check became
   weaker"; when it cannot, a third family decides, not a session. D-7658 stands in every Gate-Edit and
   Test-Removal trailer of such a head. A MED is repaired, refuted with evidence, or accepted under D-7733
   before the head enters the queue: at most one MED, only after the last repair round, HIGH is 0, the fault

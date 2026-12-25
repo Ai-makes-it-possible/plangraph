@@ -239,8 +239,9 @@ const CHOICES: [string, (page: Page) => Promise<unknown>][] = [
   ["an address", (page) => page.evaluate(() => void (location.hash = "#/project/harbour?open=g&phase=F9&item=F9-1"))],
 ]
 
-for (const [way, choose] of CHOICES) {
-  test(`G4: an item of a finished phase chosen by ${way} comes into view once its card is laid out`, async ({ app, page }) => {
+const comesIntoView =
+  (choose: (page: Page) => Promise<unknown>) =>
+  async ({ app, page }: { app: App; page: Page }) => {
     await held(app, page)
     await choose(page)
     await pending(page)
@@ -248,7 +249,10 @@ for (const [way, choose] of CHOICES) {
     await release(page)
     await still(page, () => painted(page))
     expect(await inView(card(page, "F9"))).toBe(true)
-  })
+  }
+
+for (const [way, choose] of CHOICES) {
+  test(`G4: an item of a finished phase chosen by ${way} comes into view once its card is laid out`, comesIntoView(choose))
 
   test(`G4: a drag while the card chosen by ${way} is laid out keeps the view`, async ({ app, page }) => {
     await held(app, page)
@@ -278,7 +282,7 @@ test("G4: a drag while a closed group is laid out for a chosen item keeps the vi
   expect(await place(page, () => painted(page), group)).toEqual(left)
 })
 
-test("G4: Back while a chosen card is laid out leaves the view to the reader", async ({ app, page }) => {
+async function backLeavesTheView({ app, page }: { app: App; page: Page }) {
   await held(app, page)
   await fold(page).click()
   await pending(page)
@@ -290,6 +294,14 @@ test("G4: Back while a chosen card is laid out leaves the view to the reader", a
   await release(page)
   await expect(fold(page)).toHaveAttribute("aria-expanded", "true")
   expect(await place(page)).toEqual(left)
+}
+
+test("G4: Back while a chosen card is laid out leaves the view to the reader", backLeavesTheView)
+
+test.describe("without the Navigation API", () => {
+  test.beforeEach(({ page }) => page.addInitScript(() => void Object.defineProperty(window, "navigation", { value: undefined })))
+  for (const [way, choose] of CHOICES) test(`G4: an item chosen by ${way} comes into view`, comesIntoView(choose))
+  test("G4: Back leaves the view to the reader", backLeavesTheView)
 })
 
 test("G4: an address and Back open the finished phases without moving the view", async ({ app, page }) => {
@@ -363,7 +375,7 @@ const opens = (group: string) => async (page: Page) => {
 const chooses = (words: string, id: string) => async (page: Page) => {
   await page.getByRole("combobox").fill(words)
   await page.getByRole("option").first().click()
-  await expect(page.getByTestId("panel")).toContainText(id)
+  await expect(page.getByTestId("details")).toHaveAttribute("data-key", `harbour:${id}`)
 }
 /** Drags the chosen card out of the graph to the right. */
 const pansAway = (phase: string) => async (page: Page) => {
@@ -407,7 +419,7 @@ const LATEST: {
   },
   {
     wish: "another item of the chosen phase, whose card was panned away, chosen after a group is opened",
-    hash: "?open=h&phase=NEXT",
+    hash: "?open=h&phase=NEXT&item=NEXT-1",
     files: tallAbove,
     steps: [pansAway("NEXT"), opens("g"), chooses("next 2 task", "NEXT-2")],
     shown: (page) => card(page, "NEXT"),
@@ -430,3 +442,49 @@ for (const { wish, hash, files, before, steps, shown } of LATEST) {
     expect(await inView(shown(page))).toBe(true)
   })
 }
+
+test("G4: the same search result chosen again brings its card back into view", async ({ app, page }) => {
+  await load(app, page, "#/project/harbour?open=h&phase=NEXT&item=NEXT-1", tallAbove())
+  await still(page, () => painted(page))
+  await pansAway("NEXT")(page)
+  const address = page.url()
+  await chooses("next 1 task", "NEXT-1")(page)
+  await expect.poll(() => inView(card(page, "NEXT"))).toBe(true)
+  expect(page.url()).toBe(address)
+})
+
+test("G4: a drag before the page has read a new address keeps the view", async ({ app, page }) => {
+  // The page hears nothing of its address while `deaf` is set.
+  await page.addInitScript(() => {
+    let deaf = false
+    addEventListener("hashchange", (event) => void (deaf && event.stopImmediatePropagation()), true)
+    Object.assign(window, {
+      deafen: () => void (deaf = true),
+      tell: () => {
+        deaf = false
+        dispatchEvent(new HashChangeEvent("hashchange"))
+      },
+    })
+  })
+  await load(app, page, "#/project/harbour", tallAbove())
+  const group = box(page, "g:g")
+  await place(page, () => painted(page), group)
+  await page.evaluate(() => (window as unknown as { deafen(): void }).deafen())
+  await box(page, "g:h").locator("[aria-expanded]").first().click()
+  await nudge(page)
+  const left = await place(page, async () => {}, group)
+  await page.evaluate(() => (window as unknown as { tell(): void }).tell())
+  await expect(card(page, "NEXT")).toHaveCount(1)
+  expect(await place(page, () => painted(page), group)).toEqual(left)
+})
+
+test("G4: an address that only reorders the open groups keeps the view", async ({ app, page }) => {
+  await load(app, page, "#/project/harbour?open=h,g", tallAbove())
+  const group = box(page, "g:h")
+  await place(page, () => painted(page), group)
+  await nudge(page)
+  const left = await place(page, () => painted(page), group)
+  await page.evaluate(() => void (location.hash = "#/project/harbour?open=g,h"))
+  await expect(page.getByTestId("graph")).toHaveAttribute("data-address", /open=g,h/)
+  expect(await place(page, () => painted(page), group)).toEqual(left)
+})

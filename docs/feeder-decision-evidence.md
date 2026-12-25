@@ -28,7 +28,8 @@ candidates recorded under a former computer name share the count and placement h
 
 The site operator must publish the writer request at
 `placement-shadow/implement.json` under the spawner state directory. This
-repository ships the readers. Each host reading and its readiness check must
+repository ships the readers. They read the file with `run::record_file` (a regular
+file of at most 8 MiB, no link followed). Each host reading and its readiness check must
 be at most 120 seconds old, and neither timestamp can be in the future.
 When several names identify the same host, fractional seconds determine which
 readiness measurement is newest. Only single-component names are used to open
