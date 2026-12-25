@@ -79,11 +79,9 @@ Do not pad: **no findings is a valid result.**
 
 Write one line per validated finding as `SEVERITY file:line - problem - fix`. Give one standalone
 `TESTS: <command> <verbatim summary>` or `TESTS: none: <reason>`.
-Name checks you could not perform. In a native writer review the driver runs the affected
-checks on the head itself: a seat that cannot run commands gives `TESTS: none: <reason>`, votes
-on the files it read, and the run records the gap. Elsewhere, if a positive vote requires a real
-test, report the gap when none could run and withhold approval; a test-required Sonnet seat then
-requests a test-capable rerun.
+Name checks you could not perform. In a native writer review the driver runs the affected checks on
+the head: a seat that cannot run commands gives `TESTS: none: <reason>` and votes on the files it
+read. Elsewhere, when a required real test could not run, report the gap and withhold approval.
 If a criterion cannot be judged, use the missing-evidence MED and the seat's negative verdict.
 Use `FILES READ: <paths you opened>` for actual repository reads, including when you have
 no findings. With repository access, cite at least one changed path you reviewed.
