@@ -113,6 +113,14 @@ unsafe extern "C" fn report(data: Raw, args: Raw) -> Raw {
 }
 
 impl Python {
+    /// Release the authentication-only closure that captures the private Store.
+    pub(super) fn discard_reader_auth_audit(&self, view: &Object<'_>) -> Result<()> {
+        let fields = view.attr("__dict__")?;
+        let none = self.module("builtins")?.attr("None")?;
+        fields.method("pop", &[&self.text("audit_auth_failure")?, &none])?;
+        Ok(())
+    }
+
     /// Enter the committed reader without printing expected connection errors.
     pub(in super::super) fn open_merge_reader<'py>(
         &'py self,
@@ -134,12 +142,13 @@ impl Python {
                 .call_preserving_error(&[&reader], || Ok(()))?,
             None => None,
         };
-        if view.is_none()
-            && unsafe {
-                (self.0.error_matches)(runtime.value) != 0
-                    || (self.0.error_matches)(operational.value) != 0
-            }
-        {
+        if let Some(view) = &view {
+            // These views open after authentication. Store operation audits still use _audit.
+            self.discard_reader_auth_audit(view)?;
+        } else if unsafe {
+            (self.0.error_matches)(runtime.value) != 0
+                || (self.0.error_matches)(operational.value) != 0
+        } {
             self.clear_exception();
             return super::delivery::refused(
                 self,

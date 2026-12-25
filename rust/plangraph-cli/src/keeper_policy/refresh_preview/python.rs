@@ -4,6 +4,8 @@ mod batch;
 #[cfg(test)]
 pub(super) mod budget_test;
 pub(super) mod claim;
+#[cfg(all(test, target_os = "linux", target_env = "gnu"))]
+mod close_memory_test;
 mod commit_alias;
 mod daemon;
 mod decision_reads;
