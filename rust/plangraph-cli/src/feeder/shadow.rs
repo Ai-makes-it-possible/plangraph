@@ -38,6 +38,9 @@ pub(crate) struct Shadow {
     pub live: Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dry_run: Option<bool>,
+    /// The tick ended in an error instead of a decision.
+    #[serde(default)]
+    pub error: bool,
 }
 
 /// Old samples can be displayed but cannot attest to successful evaluation.
@@ -112,6 +115,15 @@ pub(crate) fn item_keys(row: &Value) -> Vec<String> {
     keys
 }
 
+/// Record a tick that ended before it could read its settings, so oversight sees it.
+pub fn record_refused_tick(home: &Path, reason: &str) -> io::Result<()> {
+    let state = home.join(".local/state/plangraph/feeder");
+    fs::create_dir_all(&state)?;
+    let row = serde_json::json!({"decision":"refused", "reason":reason, "error":true});
+    let at = chrono::Utc::now().timestamp();
+    record(&state.join("shadow.json"), at, &row)
+}
+
 /// Retain a bounded window of decisions without copying prompts or cards to oversight.
 pub(crate) fn record(path: &Path, at: i64, decision: &Value) -> io::Result<()> {
     let _lock = crate::atomic::try_lock(path)?;
@@ -169,6 +181,7 @@ pub(crate) fn record(path: &Path, at: i64, decision: &Value) -> io::Result<()> {
         limits: decision["limits"].clone(),
         live: decision["live"].clone(),
         dry_run: decision["dry_run"].as_bool(),
+        error: decision["error"] == true,
     });
     const SAMPLE_CAP: usize = 128;
     samples.drain(..samples.len().saturating_sub(SAMPLE_CAP));

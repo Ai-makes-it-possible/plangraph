@@ -3,7 +3,7 @@
 pub(crate) mod benchmark;
 mod keeper;
 
-use pg_worker_core::review_split::retired_argon_review;
+use pg_worker_core::review_split::{retired_argon_review, REQUIRED_LEGS, REQUIRED_SEATS};
 use pg_worker_core::routing_policy::review::{
     uncovered, weak_pair, CoverageRequest, ReviewRequest, WeakPair,
 };
@@ -93,6 +93,7 @@ impl Agy {
 struct RequiredSeats {
     families: Vec<String>,
     writers: Vec<String>,
+    ids: Option<Vec<String>>,
 }
 
 /// Select two distinct canonical families from the admitted list, or return no seats.
@@ -101,7 +102,23 @@ pub(crate) fn selected_seats(
     excluded: &[String],
     python: &dyn Fn() -> Command,
 ) -> Result<Vec<usize>, String> {
-    let names = [families, excluded].concat();
+    select_seats(families, excluded, None, python)
+}
+
+/// Fill the pair from the admitted chain in order, then from the admitted review order.
+fn select_seats(
+    families: &[String],
+    excluded: &[String],
+    ids: Option<&[String]>,
+    python: &dyn Fn() -> Command,
+) -> Result<Vec<usize>, String> {
+    if ids.is_some_and(|ids| ids.len() != families.len()) {
+        return Err("refused: review leg ids and families differ in length".into());
+    }
+    let mut names = [families, excluded].concat();
+    if ids.is_some() {
+        names.extend(REQUIRED_LEGS.iter().map(|leg| leg.family.to_owned()));
+    }
     let canonical = keeper_families(&names, python)?;
     if names.iter().any(|name| !canonical.contains_key(name)) {
         return Err("refused: incomplete keeper family table".into());
@@ -110,12 +127,17 @@ pub(crate) fn selected_seats(
         .iter()
         .map(|name| canonical[name].as_str())
         .collect();
+    let chain = REQUIRED_LEGS.iter().filter_map(|leg| {
+        ids?.iter()
+            .zip(families)
+            .position(|(id, family)| id == leg.id && canonical[family] == canonical[leg.family])
+    });
     let mut selected = Vec::new();
-    for (index, name) in families.iter().enumerate() {
-        let family = canonical[name].as_str();
+    for index in chain.chain(0..families.len()) {
+        let family = canonical[&families[index]].as_str();
         if !matches!(family, "" | "unknown") && seen.insert(family) {
             selected.push(index);
-            if selected.len() == 2 {
+            if selected.len() == REQUIRED_SEATS {
                 return Ok(selected);
             }
         }
@@ -151,9 +173,12 @@ pub fn run(args: &[String]) -> i32 {
         Some("required-seats") => serde_json::from_reader::<_, RequiredSeats>(input)
             .map_err(|error| error.to_string())
             .and_then(|request| {
-                selected_seats(&request.families, &request.writers, &|| {
-                    python_command(None)
-                })
+                select_seats(
+                    &request.families,
+                    &request.writers,
+                    request.ids.as_deref(),
+                    &|| python_command(None),
+                )
             })
             .map(|indices| json!(indices)),
         Some("agy-quota-leg") => serde_json::from_reader::<_, QuotaLeg>(input)

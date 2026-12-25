@@ -2,6 +2,8 @@ use super::{Context, Observation};
 
 #[path = "feeder_holds.rs"]
 mod feeder_holds;
+#[path = "feeder_ticks.rs"]
+mod feeder_ticks;
 use crate::feeder::KnownNames;
 use crate::oversight::finding::{one_line, Severity, Signal};
 use crate::oversight::probe::FileRead;
@@ -22,6 +24,16 @@ pub(super) struct Cursor {
     watching_since: Option<i64>,
     #[serde(default)]
     pub(super) idle_places: BTreeMap<String, Value>,
+    #[serde(default)]
+    ticks_recovered: bool,
+}
+
+/// The finding a pass saw absent although it read no new event: a dry feeder writes none.
+pub(in crate::oversight) fn known_absences(data: &Value) -> Vec<&'static str> {
+    (data["ticks_recovered"] == true)
+        .then_some(feeder_ticks::SUBJECT)
+        .into_iter()
+        .collect()
 }
 
 /// Observe the selected feeder check from the stored event cursor.
@@ -83,6 +95,18 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         signals.extend(cursor.idle_places.values().filter_map(|row| {
             super::alpha::idle_alarm(row, ctx.now).map(|signal| (signal.subject.clone(), signal))
         }));
+    }
+    if id == "feeder.error" {
+        // An unreadable history is what `feeder.shadow` reports.
+        let history = super::feeder_shadow::read(ctx.probe, ctx.home);
+        let samples = history.ok().flatten().unwrap_or_default();
+        cursor.ticks_recovered = feeder_ticks::recovered(&samples);
+        // Failing live ticks are already reported under their own reason.
+        if cursor.streak == 0 {
+            if let Some(signal) = feeder_ticks::every_tick_failed(&samples, ctx.now) {
+                signals.insert(signal.subject.clone(), signal);
+            }
+        }
     }
     result(
         signals.into_values().collect(),

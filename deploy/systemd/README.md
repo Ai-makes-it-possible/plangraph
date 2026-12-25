@@ -12,6 +12,11 @@ binary target Cargo lists for the `rust/` workspace is named there. Coverage nam
 file name in two directories needs two entries (`dir = "<subdir>"` outside `deploy/systemd`, `dir = "."` for
 `deploy/` itself).
 
+The same file lists the fleet setup components (`[[setup_component]]`): packages, site
+inputs and folders that a host needs. The loader validates them together with the units,
+so an invalid component refuses the whole manifest. See
+[fleet setup components](../../docs/setup-components.md).
+
 - A unit family lists its files, scope, host roles (`keeper`, `worker`, `wsl`, `all`), the env file names it reads
   (never values; `%i` for the instance of a template; a file outside the config directories as its absolute or `%h` path, spaces allowed: systemd reads the rest of the line as the path and does not unquote it) and its first-run check. A family whose files are templates
   (`*.in`, or `@ROOT@` placeholders) names its `[unit.installer]`: the tracked script (`via`), the command it runs (`step`), the unit names it writes
@@ -720,10 +725,11 @@ Check the effective `ExecStart` with `systemctl --user cat pg-feeder.service`. A
 local override that drops `--record-shadow` leaves the oversight without a shadow
 record, and the `feeder.shadow` check reports it.
 
-While `feeder.off` is present, host sync installs the feeder files and keeps the
-timer stopped and disabled. The release receipt and deployment scan report
-`owner_hold` after the timer is inactive and disabled. When the owner lifts the
-switch, host sync can enable scheduled observations.
+`feeder.off` stops live starts only. Host sync enables the feeder timer whether
+or not the marker is there, so the dry decisions go on; the program reads the
+marker before each live start. A hold that an earlier release left for this
+timer is lifted by the next release. To stop the timer itself, disable or mask
+it: host sync leaves both as they are.
 
 Keep both merge-close timers inactive and the merge-close marker present while
 rehearsing or installing the additive Keeper deployment schema. See the

@@ -172,6 +172,29 @@ pub use part_acceptance::{
     REQUIRED_PART_FAMILIES, REQUIRED_SEATS,
 };
 
+/// The legs of a route that the required review chain seats, in chain order.
+pub fn chain_seat_legs(route: &Value) -> Vec<Value> {
+    let legs = route["legs"].as_array().map_or(&[][..], Vec::as_slice);
+    REQUIRED_LEGS
+        .iter()
+        .filter_map(|seat| {
+            let mut leg = legs
+                .iter()
+                .find(|leg| {
+                    leg["id"] == seat.id
+                        && leg["family"]
+                            .as_str()
+                            .is_some_and(|family| seat.matches_family(family))
+                })?
+                .clone();
+            if let Some(effort) = seat.effort {
+                leg["effort"] = effort.into();
+            }
+            Some(leg)
+        })
+        .collect()
+}
+
 #[path = "review_part_client.rs"]
 mod part_client;
 pub use part_client::{

@@ -60,6 +60,7 @@ pub use runtime::{run, run_mechanical_tick};
 pub use selection::{decode_task, pick, pick_batch, prepare_ready, validate_ready};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+pub use shadow::record_refused_tick;
 pub use specs::with_spec_write_sets;
 pub use start_disk::{builds_to_come, may_start, next_drives, NoStart};
 use std::collections::BTreeMap;

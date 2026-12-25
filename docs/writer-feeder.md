@@ -711,8 +711,8 @@ has landed commits or an open pull request, or has a branch named for exactly th
 locally or on `origin`). A claim alone is no work, and neither is the text of a note. Then pull
 request work, CI fixes and other work follow, by priority; among equal priorities
 `category: speed` goes first. The pull request labels of a note still move an item forward in that
-order. With `open_pr_bound` set, more open pull requests than the bound, or a count that cannot be
-read, leave only started items; a list of 1000 or more is no count. The count has ten seconds, so
+order. With `open_pr_bound` set, more open pull requests than the bound (drafts and
+those labelled `parked` do not count), or a count that cannot be read, leave only started items; a list of 1000 or more is no count. The count has ten seconds, so
 a stalled `gh` leaves the tick the time to take them.
 
 The batch admission of a spawn does not believe the card about this. For a short batch it counts

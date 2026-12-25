@@ -109,3 +109,19 @@ fn a_shared_dns_label_does_not_admit_an_unlisted_domain() {
     assert_eq!(writer_limit("box.a.example", &policy), Some(4));
     assert_eq!(writer_limit("box.b.example", &policy), None);
 }
+
+/// A registry that still lists a former name as the id names the computer by its present name.
+#[test]
+fn a_listed_id_that_is_a_former_name_resolves_to_the_present_name() {
+    for aliases in [vec!["box"], vec!["box", "dell-build"]] {
+        for mut policy in policies() {
+            let registry = serde_json::json!({"hosts":[{"id":"dell","aliases":aliases}]});
+            add_names(&registry, &mut policy.host_aliases).unwrap();
+            for name in ["dell", "box", "dell-build"] {
+                assert_eq!(canonical_host(name, &policy), "dell-build", "{name}");
+                assert_eq!(writer_limit(name, &policy), Some(5), "{name}");
+            }
+            assert!(names_of("dell-build", &policy.host_aliases).contains(&"dell".to_owned()));
+        }
+    }
+}

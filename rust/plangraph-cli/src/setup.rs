@@ -16,6 +16,8 @@ mod artifact;
 #[cfg(target_os = "linux")]
 #[path = "setup_compiler_cache.rs"]
 mod compiler_cache;
+#[path = "setup_components.rs"]
+mod components;
 
 pub const MANIFEST: &str = include_str!("../../../setup/manifest.toml");
 #[derive(Deserialize)]
@@ -46,10 +48,12 @@ pub enum Mode {
     DryRun,
 }
 
+/// Install or inspect a supplied file manifest during bootstrap.
 pub fn run(home: &Path, manifest: &str, mode: Mode) -> (i32, Vec<String>) {
-    run_selected(home, manifest, mode, None)
+    run_files(home, manifest, mode, None)
 }
 
+/// Dispatch fleet setup after validating identity, or run an explicit bootstrap or tool installer.
 pub fn run_selected(
     home: &Path,
     manifest: &str,
@@ -65,6 +69,32 @@ pub fn run_selected(
     if component == Some("ci-dependencies") {
         return ci_dependencies(mode);
     }
+    if component == Some("bootstrap-files") {
+        return run(home, manifest, mode);
+    }
+    if matches!(component, Some("rust-build" | "sccache" | "sccache-client")) {
+        return run_files(home, manifest, mode, component);
+    }
+    let fleet = match components::run(home, mode, component) {
+        Ok(report) => report,
+        Err(reason) => return (2, vec![reason.into()]),
+    };
+    if component.is_some() {
+        return fleet.unwrap_or_else(|| run_files(home, manifest, mode, component));
+    }
+    let (fleet_code, mut rows) = fleet.unwrap_or_default();
+    let (file_code, file_rows) = run_files(home, manifest, mode, component);
+    rows.extend(file_rows);
+    (fleet_code.max(file_code), rows)
+}
+
+/// Apply the file-component manifest without depending on a fleet registry.
+fn run_files(
+    home: &Path,
+    manifest: &str,
+    mode: Mode,
+    component: Option<&str>,
+) -> (i32, Vec<String>) {
     let manifest: Manifest = match toml::from_str(manifest) {
         Ok(m) => m,
         Err(_) => return (2, vec!["setup manifest refused invalid manifest".into()]),
@@ -100,7 +130,15 @@ pub fn run_selected(
             continue;
         }
         let path = home.join(target);
-        let result = apply(home, &path, &entry, mode);
+        // A satisfied file needs no lock acquisition, which would update the lock's metadata.
+        let result = if mode == Mode::Apply
+            && !entry.explicit
+            && apply(home, &path, &entry, Mode::Check).is_ok_and(|status| status == "skipped")
+        {
+            Ok("skipped")
+        } else {
+            apply(home, &path, &entry, mode)
+        };
         match result {
             Ok(status) => {
                 if status != "skipped" {
@@ -125,12 +163,10 @@ pub fn run_selected(
             }
         }
     }
-    if let Some(name) = component.filter(|_| rows.is_empty()) {
+    if component.is_some() && rows.is_empty() {
         return (
             2,
-            vec![format!(
-                "setup component {name} unavailable on this platform"
-            )],
+            vec!["setup component unavailable on this platform".into()],
         );
     }
     let code = if failed > 0 {
