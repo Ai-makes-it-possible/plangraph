@@ -5,6 +5,7 @@ use crate::step_runner::StepActions;
 use pg_worker_core::batch_steps::{
     CiClass, Claim, FastChecks, Fix, Push, Review, TrainJoin, Worktree, Write,
 };
+use pg_worker_core::writer_hooks;
 use std::path::{Path, PathBuf};
 
 /// Runs one command in a directory; `Ok` is its stdout, `Err` its failure text.
@@ -69,18 +70,33 @@ impl<R: CommandRunner> ShellSteps<R> {
             .map_err(|err| err.to_string())
     }
 
-    /// Create the worktree on a new lane branch at `base`. A failed add can leave a registered
-    /// worktree (a failing post-checkout hook does), so it is removed and the branch is dropped
-    /// when it still sits at `base`; the retry then starts clean.
+    /// Create the worktree on a new lane branch at `base` and arm it with the managed hooks. A
+    /// failed add can leave a registered worktree (a failing post-checkout hook does), so it is
+    /// removed and the branch is dropped when it still sits at `base`; the retry then starts clean.
     pub fn worktree(&mut self, base: &str) -> Result<Worktree, String> {
+        let registry = writer_hooks::host_registry();
+        self.armed_worktree(base, &registry, std::process::Command::new("cargo"))
+    }
+
+    /// [`Self::worktree`] with the host registry and the Cargo that builds the hook installer.
+    fn armed_worktree(
+        &mut self,
+        base: &str,
+        registry: &Path,
+        cargo: std::process::Command,
+    ) -> Result<Worktree, String> {
         let dir = self.config.worktree_dir.to_string_lossy().into_owned();
         let repo = self.config.repo_dir.clone();
         let branch = self.config.branch.clone();
         let prune = argv(&["git", "worktree", "prune"]);
         self.runner.run(&repo, &prune)?;
         let add = argv(&["git", "worktree", "add", "-b", &branch, &dir, base]);
-        if let Err(err) = self.runner.run(&repo, &add) {
-            // Cleanup is best effort; the add error is the one to report.
+        let armed = self
+            .runner
+            .run(&repo, &add)
+            .and_then(|_| writer_hooks::arm(&repo.join(&dir), registry, cargo));
+        if let Err(err) = armed {
+            // Cleanup is best effort; the first error is the one to report.
             let _ = self.runner.run(
                 &repo,
                 &argv(&["git", "worktree", "remove", "--force", &dir]),
@@ -250,3 +266,7 @@ impl<R: CommandRunner, A: StepActions> StepActions for Composite<R, A> {
         self.rest.train_join(head, pr, run, attempt)
     }
 }
+
+#[cfg(all(test, unix))]
+#[path = "step_runner_shell_tests.rs"]
+mod tests;

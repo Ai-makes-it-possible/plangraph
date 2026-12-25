@@ -90,8 +90,8 @@ Read before a landing, a close, or a keeper verb.
 
 ## Commits and gates
 
-- Trailer `Writer: <served model> <session id> (<note>)` using the writer admitted under AGENTS.md. `Hand-Edit: <reason>` only for at most
-  50 changed lines; `Gate-Edit:` and `Test-Removal:` need a D-id (D-7658 when the vote names each path or test and says "no check became weaker"). One `changelog.d/` fragment per
+- Trailer `Writer: <served model> <session id> (<note>)` using the writer admitted under AGENTS.md. `Hand-Edit: <reason>` only for a hand edit
+  outside the auth/door surface; `Gate-Edit:` and `Test-Removal:` need a D-id (D-7658 when the vote names each path or test and says "no check became weaker"). One `changelog.d/` fragment per
   change.
 - Before a push: `tools/ci_commit_gate.py check --base origin/main --head HEAD`,
   `tools/check_file_size.py` (its line cap: pay added lines by removing lines),

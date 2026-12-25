@@ -15,6 +15,7 @@ const BLOCKED: &[&str] = &[
 /// Stable diagnostic used to identify a Python freeze refusal in writer runs.
 pub const PYTHON_FREEZE: &str = line_policy::PYTHON_FREEZE;
 pub use python_ports::report as report_python_ports;
+pub use python_ports::test_removal_check as check_test_parity;
 
 /// Anchor Git path queries at the repository root.
 pub fn enter_repository_root() -> Result<(), String> {

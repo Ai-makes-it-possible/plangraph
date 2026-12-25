@@ -1,11 +1,10 @@
 //! Route whole-suite Bash test commands away from a configured controller.
+#[cfg(test)]
+use crate::{shell_argv::DirectoryBuiltin, shell_walk::ShellDirectory};
 use crate::{
-    shell_argv::{
-        directory_builtin, scoped_invocation, shell_scripts, shell_time_modes, DirectoryBuiltin,
-        ShellTiming, RESERVED,
-    },
-    shell_directory::ShellDirectories,
-    shell_words::{base, command_steps, CommandStep},
+    shell_argv::{shell_scripts, shell_time_modes, ShellTiming},
+    shell_walk::{self, relative_directory},
+    shell_words::base,
 };
 use std::path::{Path, PathBuf};
 
@@ -63,153 +62,9 @@ fn inspect_shell(
     depth: u8,
     shell_time: ShellTiming,
 ) -> Option<&'static str> {
-    let steps = command_steps(command, shell_time);
-    let branches = steps.iter().any(|step| match step {
-        CommandStep::Branch => true,
-        CommandStep::Words(words) => words.first().is_some_and(|word| {
-            RESERVED.contains(&word.as_str()) || matches!(word.as_str(), "case" | "for" | "select")
-        }),
-        _ => false,
-    });
-    let mut directory = ShellDirectory::new(cwd.map(Path::to_owned));
-    let mut scopes = Vec::new();
-    let mut steps = steps.into_iter().peekable();
-    let (mut piped, mut continuation, mut timed) = (false, false, 0);
-    while let Some(step) = steps.next() {
-        let words = match step {
-            CommandStep::Words(words) => words,
-            CommandStep::ShellTime(end) => {
-                timed = end;
-                continue;
-            }
-            CommandStep::OnSuccess => {
-                continuation = true;
-                continue;
-            }
-            CommandStep::Pipeline => {
-                piped = true;
-                continuation = true;
-                continue;
-            }
-            CommandStep::Sequence => {
-                if !continuation {
-                    directory.end_list();
-                }
-                continue;
-            }
-            _ => continue,
-        };
-        continuation = false;
-        let timed = std::mem::take(&mut timed);
-        let in_pipeline =
-            std::mem::take(&mut piped) || matches!(steps.peek(), Some(CommandStep::Pipeline));
-        match words.as_slice() {
-            [marker] if marker == "(" => {
-                scopes.push(directory.clone());
-                directory.may_skip = false;
-                directory.conditional = false;
-                continue;
-            }
-            [marker] if marker == ")" => {
-                if let Some(outer) = scopes.pop() {
-                    directory = outer;
-                }
-                directory.may_skip = true;
-                continue;
-            }
-            _ => {}
-        }
-        let (at, local, overrides) = scoped_invocation(&words, timed);
-        let Some(verb) = words.get(at) else {
-            continue;
-        };
-        let args = command_operands(&words[at + 1..]);
-        if local {
-            if let Some(action) = directory_builtin(verb, &args) {
-                if in_pipeline {
-                    directory.may_skip = true;
-                    continue;
-                }
-                directory.conditional |= directory.may_skip;
-                let expanded =
-                    matches!(steps.peek(), Some(CommandStep::Words(words)) if words == &["("]);
-                if branches || expanded {
-                    directory.invalidate();
-                } else {
-                    directory.apply(action);
-                }
-                directory.may_skip |= directory.paths.cwd().is_none();
-                continue;
-            }
-        }
-        directory.may_skip = true;
-        let command_cwd = overrides
-            .into_iter()
-            .fold(directory.paths.cwd().map(Path::to_owned), |cwd, path| {
-                relative_directory(cwd.as_deref(), path)
-            });
-        if let Some(remote) =
-            inspect_command(verb, &args, command_cwd.as_deref(), depth, shell_time)
-        {
-            return Some(remote);
-        }
-        if local && !in_pipeline && matches!(verb.as_str(), "eval" | "source" | ".") {
-            directory.invalidate();
-        }
-    }
-    None
-}
-
-/// Keep the directory on the successful path of an `&&` list.
-#[derive(Clone)]
-struct ShellDirectory {
-    paths: ShellDirectories,
-    may_skip: bool,
-    conditional: bool,
-}
-
-impl ShellDirectory {
-    /// Begin tracking the successful path of the shell with the caller's working directory.
-    fn new(cwd: Option<PathBuf>) -> Self {
-        Self {
-            paths: ShellDirectories::new(cwd),
-            may_skip: false,
-            conditional: false,
-        }
-    }
-
-    /// The next list can run even if an earlier command prevented a directory change.
-    fn end_list(&mut self) {
-        if self.conditional {
-            self.invalidate();
-        }
-        self.may_skip = false;
-        self.conditional = false;
-    }
-
-    /// Unsupported state-changing commands leave subsequent relative locations uncertain.
-    fn invalidate(&mut self) {
-        self.paths.invalidate();
-    }
-
-    /// Track literal stack operations while the shell directory remains known.
-    fn apply(&mut self, action: DirectoryBuiltin<'_>) {
-        if !self.paths.apply(action, |word| {
-            (!word.contains(['~', '$', '*', '?', '[', '{'])).then(|| PathBuf::from(word))
-        }) {
-            self.invalidate();
-        }
-    }
-}
-
-/// A command-local directory override can also establish an absolute directory.
-fn relative_directory(cwd: Option<&Path>, word: &str) -> Option<PathBuf> {
-    let path = Path::new(word);
-    if path.is_absolute() {
-        Some(path.to_owned())
-    } else {
-        Some(cwd?.join(path))
-    }
+    shell_walk::find(command, cwd, shell_time, &mut |call| {
+        inspect_command(call.verb, call.args, call.cwd, depth, shell_time)
+    })
 }
 
 /// Identify Cargo, Python and pytest before looking through nested command wrappers.
@@ -339,20 +194,6 @@ fn uv_value(flag: &str) -> bool {
             | "--project"
             | "--config-file"
     )
-}
-
-/// Ignore redirection targets when identifying test selectors.
-fn command_operands(words: &[String]) -> Vec<String> {
-    let mut words = words.iter();
-    let mut operands = Vec::new();
-    while let Some(word) = words.next() {
-        if matches!(word.as_str(), "<" | ">") {
-            words.next();
-        } else {
-            operands.push(word.clone());
-        }
-    }
-    operands
 }
 
 #[cfg(test)]

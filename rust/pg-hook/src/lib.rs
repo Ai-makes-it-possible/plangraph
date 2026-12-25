@@ -1,8 +1,10 @@
 mod bash_input;
 pub mod controller;
 pub mod pre_push;
+pub mod push_guard;
 pub mod shell_argv;
 pub mod shell_directory;
+mod shell_walk;
 #[path = "secret_read_words.rs"]
 pub mod shell_words;
 

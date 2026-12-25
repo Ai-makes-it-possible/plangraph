@@ -213,8 +213,9 @@ or using Git's explicit `--no-verify` override. Inferring an amendment from
 HEAD or matching messages would also exempt new non-merge commits after a merge;
 the hook keeps those guarded. CI still exempts all actual merge objects.
 
-The installer enables `extensions.worktreeConfig` and writes only the current
-worktree's hook path. Removing that worktree leaves other worktrees' hooks intact.
+The installer enables `extensions.worktreeConfig` when it is not true yet, waits up
+to 10 seconds for a held config lock, and writes only the current worktree's hook
+path. Removing that worktree leaves other worktrees' hooks intact.
 The existing `check_push_gate.py --install` accepts the equivalent absolute path
 and also preserves worktree scope. Scissors detection supports Git's automatic
 comment-character selection.
@@ -227,7 +228,9 @@ comment lines under Git's default cleanup; editor `auto` prefixes are inferred
 from Git's generated comment block when no scissors line exists.
 
 Managed worktrees use `commit-msg --install-managed CHECKOUT`; every
-[writer launch](operations/spawner-writer-launch.md#writer-clone-hooks) runs it. Reinstall repairs
+[writer launch](operations/spawner-writer-launch.md#writer-clone-hooks) runs it. Its hook
+folders live in `pg-managed-hooks/` of the common Git directory, named by their content and
+never replaced or deleted, so a copied setting survives the worktree it came from. Reinstall repairs
 dangling links to a managed generation's executable and preserves missing custom
 pre-commit targets so they can be restored. The Rust pre-push shim looks in the
 Cargo bin directory first and prepares protected policy before delegating to the

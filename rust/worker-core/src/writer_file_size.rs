@@ -1,11 +1,25 @@
 //! Rule source: tools/check_file_size.py (measure, count_lines, read_allow,
-//! parse_baseline, limit_violations, ratchet_violations). Only run-changed tracked
-//! files are measured here; CI intentionally still measures the entire checkout.
+//! parse_baseline, limit_violations, ratchet_violations). The product check measures the
+//! run-changed tracked files; the data check measures every committed blob under `router/`.
 use crate::workspace_resolver::git_command;
 use std::{collections::BTreeMap, path::Path};
 
 pub(super) const DEFAULT_LIMIT: i64 = 1000;
 pub(super) const SPAWNER_DOC_CAP: i64 = 728;
+/// The cap of a data repository (D-6507).
+const DATA_LIMIT: i64 = 800;
+const DATA_SCOPE: &str = "router/";
+
+/// Lines of a text file, `None` for a binary one.
+fn count(bytes: &[u8]) -> Option<i64> {
+    let binary = bytes.iter().take(8192).any(|b| *b == 0);
+    (!binary).then(|| lines(&String::from_utf8_lossy(bytes)).len() as i64)
+}
+
+/// Whether a baseline entry is new or higher than the one it must not exceed.
+fn raised(previous: &BTreeMap<String, i64>, path: &str, count: i64) -> bool {
+    previous.get(path).is_none_or(|old| count > *old)
+}
 
 fn git(root: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let out = git_command(root)
@@ -113,7 +127,7 @@ pub(super) fn check(root: &Path, base: &str, head: &str) -> Result<(), String> {
         Ok(bytes) => {
             let previous = baseline(&String::from_utf8_lossy(&bytes))?;
             for (path, count) in &counts {
-                if previous.get(path).is_none_or(|old| count > old) {
+                if raised(&previous, path, *count) {
                     return Err(format!(".filesize-baseline: {path} added or raised"));
                 }
             }
@@ -170,18 +184,108 @@ pub(super) fn check(root: &Path, base: &str, head: &str) -> Result<(), String> {
             continue;
         }
         let bytes = std::fs::read(full).map_err(|e| format!("{path}: {e}"))?;
-        if bytes.iter().take(8192).any(|b| *b == 0) {
+        let Some(count) = count(&bytes) else {
             continue;
-        }
-        let count = lines(&String::from_utf8_lossy(&bytes)).len();
+        };
         let cap = if path == "docs/SPAWNER.md" {
             SPAWNER_DOC_CAP
         } else {
             DEFAULT_LIMIT.max(*counts.get(path.as_ref()).unwrap_or(&0))
         };
-        if count as i64 > cap {
+        if count > cap {
             return Err(format!("{path} {count} lines > {cap}"));
         }
     }
     Ok(())
+}
+
+/// Line counts of the committed text files under `router/`.
+fn measure(repo: &Path, rev: &str) -> Result<BTreeMap<String, i64>, String> {
+    let listing = git(
+        repo,
+        &["ls-tree", "-r", "-z", "--full-tree", rev, "--", DATA_SCOPE],
+    )?;
+    let mut counts = BTreeMap::new();
+    for entry in listing.split(|b| *b == 0).filter(|entry| !entry.is_empty()) {
+        let entry = std::str::from_utf8(entry).map_err(|_| "a tracked path is not UTF-8")?;
+        let (meta, path) = entry.split_once('\t').ok_or("unreadable tree entry")?;
+        let [_, "blob", object] = meta.split(' ').collect::<Vec<_>>()[..] else {
+            return Err(format!("{path}: not a file that can be measured"));
+        };
+        if let Some(lines) = count(&git(repo, &["cat-file", "blob", object])?) {
+            counts.insert(path.to_owned(), lines);
+        }
+    }
+    Ok(counts)
+}
+
+/// The baseline committed at `rev`, `None` when there is no such file.
+fn committed_baseline(repo: &Path, rev: &str) -> Result<Option<BTreeMap<String, i64>>, String> {
+    let at = format!(".filesize-baseline at {rev}");
+    let entry = git(
+        repo,
+        &["ls-tree", "--full-tree", rev, "--", ".filesize-baseline"],
+    )?;
+    if entry.is_empty() {
+        return Ok(None);
+    }
+    if !entry.starts_with(b"100") {
+        return Err(format!("{at} is not a regular file"));
+    }
+    let bytes = git(
+        repo,
+        &["cat-file", "blob", &format!("{rev}:.filesize-baseline")],
+    )?;
+    let text = String::from_utf8(bytes).map_err(|_| format!("{at} is not UTF-8"))?;
+    let entries = baseline(&text).map_err(|error| format!("{at}: {error}: malformed line"))?;
+    if let Some(path) = entries.keys().find(|path| !path.starts_with(DATA_SCOPE)) {
+        return Err(format!("{at}: {path} is not a file under {DATA_SCOPE}"));
+    }
+    Ok(Some(entries))
+}
+
+/// Return every size refusal for `head` of a data repository, judged against `base`.
+pub fn check_data(repo: &Path, base: &str, head: &str) -> Result<Vec<String>, String> {
+    let commit = |rev: &str| {
+        let spec = format!("{rev}^{{commit}}");
+        let found = git(repo, &["rev-parse", "--verify", "--end-of-options", &spec])?;
+        String::from_utf8(found)
+            .map(|sha| sha.trim().to_owned())
+            .map_err(|_| format!("{rev}: not a commit name"))
+    };
+    let (base, head) = (commit(base)?, commit(head)?);
+    let after = measure(repo, &head)?;
+    let recorded = committed_baseline(repo, &head)?.unwrap_or_default();
+    // Before a baseline exists, the over-cap files of the base are what it may record.
+    let budget = match committed_baseline(repo, &base)? {
+        Some(entries) => entries,
+        None => measure(repo, &base)?
+            .into_iter()
+            .filter(|(_, lines)| *lines > DATA_LIMIT)
+            .collect(),
+    };
+    let mut refusals = std::collections::BTreeSet::new();
+    for (path, &lines) in after.iter().filter(|(_, lines)| **lines > DATA_LIMIT) {
+        refusals.extend(match budget.get(path) {
+            None => Some(format!(
+                "{path}: {lines} lines is above the cap of {DATA_LIMIT}"
+            )),
+            Some(&allowed) if lines > allowed => Some(format!(
+                "{path}: {lines} lines grew past its baseline {allowed}"
+            )),
+            Some(_) if recorded.get(path) == Some(&lines) => None,
+            Some(_) => Some(format!(
+                "{path}: record its {lines} lines in .filesize-baseline"
+            )),
+        });
+    }
+    for path in recorded.keys() {
+        if !budget.contains_key(path) {
+            refusals.insert(format!("{path}: .filesize-baseline may not gain an entry"));
+        }
+        if after.get(path).is_none_or(|&lines| lines <= DATA_LIMIT) {
+            refusals.insert(format!("{path}: remove its entry from .filesize-baseline"));
+        }
+    }
+    Ok(refusals.into_iter().collect())
 }

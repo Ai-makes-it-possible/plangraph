@@ -4,7 +4,9 @@ use super::{blob, blocked_language, enter_repository_root, git, BlockedLanguage}
 use std::collections::BTreeSet;
 
 mod references;
+mod test_removal;
 use references::references;
+pub use test_removal::check as test_removal_check;
 
 const MARKER: &str = "rust/pg-policy/src/python_ports.rs";
 const INVENTORY: &str = "rust/pg-policy/python-port-inventory.tsv";
@@ -269,6 +271,7 @@ pub(super) fn check(base: &str, head: &str) -> Result<Vec<String>, String> {
             ));
         }
     }
+    diagnostics.extend(test_removal::check(std::path::Path::new("."), base, head)?);
     Ok(diagnostics)
 }
 

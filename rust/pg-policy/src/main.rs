@@ -169,6 +169,17 @@ fn later_class_search(
     Ok(matches.trim() == sha)
 }
 
+/// Judge the committed files of a data repository against its line cap.
+fn data_file_size(args: &[String]) -> Result<Vec<String>, String> {
+    let [repo_flag, repo, base_flag, base, head_flag, head] = args else {
+        return Err("--check-data-file-size needs --repo DIR --base REV --head REV".into());
+    };
+    if [repo_flag, base_flag, head_flag] != ["--repo", "--base", "--head"] {
+        return Err("--check-data-file-size needs --repo DIR --base REV --head REV".into());
+    }
+    pg_worker_core::writer_result::check_data_file_size(Path::new(repo), base, head)
+}
+
 /// Run the native fast-check policy sequence using one Cargo-built executable.
 fn fast_check(args: &[String]) -> Result<Vec<String>, String> {
     let [flag, base] = args else {
@@ -223,6 +234,11 @@ fn main() {
         part_entry::run(&args[1..]).map_err(|e| format!("part-entry: {e}"))
     } else if args.first().is_some_and(|arg| arg == "--class-search") {
         class_search(&args[1..])
+    } else if args
+        .first()
+        .is_some_and(|arg| arg == "--check-data-file-size")
+    {
+        data_file_size(&args[1..])
     } else if args.first().is_some_and(|arg| arg == "--fast-check") {
         fast_check(&args[1..])
     } else {

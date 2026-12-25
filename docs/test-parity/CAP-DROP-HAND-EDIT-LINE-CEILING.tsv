@@ -1,0 +1,7 @@
+python_path	python_test	python_case	rust_path	rust_test	rust_case	decision	reason
+tests/test_ci_commit_gate.py	test_changed_lines_exempts_only_rust_lockfile	0	UNREACHABLE	-	-	refused	D-6114 removed the line counter this lockfile exemption served
+tests/test_ci_commit_gate.py	test_changed_lines_exempts_only_rust_lockfile	1	UNREACHABLE	-	-	refused	D-6114 removed the line counter this lockfile exemption served
+tests/test_ci_commit_gate.py	test_changed_lines_exempts_only_rust_lockfile	2	UNREACHABLE	-	-	refused	D-6114 removed the line counter this lockfile exemption served
+tests/test_ci_commit_gate.py	test_hand_edit_changed_lines_limit	0	rust/pg-policy/tests/hand_edit_line_ceiling.rs	plain_hand_edit_has_no_diff_ceiling	fifty	kept	50 added lines still pass
+tests/test_ci_commit_gate.py	test_hand_edit_changed_lines_limit	1	rust/pg-policy/tests/hand_edit_line_ceiling.rs	plain_hand_edit_has_no_diff_ceiling	fifty-one	accepted	D-6114 removed the ceiling, so 51 added lines now pass
+tests/test_ci_commit_gate.py	test_hand_edit_deleted_lines_count	-	rust/pg-policy/tests/hand_edit_line_ceiling.rs	plain_hand_edit_has_no_diff_ceiling	rewrite	accepted	D-6114 removed the ceiling, so a 60 line rewrite now passes

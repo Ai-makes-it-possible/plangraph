@@ -36,8 +36,9 @@ can supply `--state DIR` and `--parent-session NAME`.
 ## Writer clone hooks
 
 Every writer launch installs the [managed Git hooks](#managed-git-hooks) for the
-worktree it starts in. Git copies that setting into worktrees added from it
-later; worktrees that exist already keep their own. `plangraph spawn-writer`, which also serves an attended writer in a
+worktree it starts in, and the spawner arms each attempt and step worktree it creates;
+a worktree that cannot be armed is removed again. Git copies the setting into worktrees
+added from an armed one by other means; worktrees that exist already keep their own. `plangraph spawn-writer`, which also serves an attended writer in a
 clone that exists, builds `commit-msg` from the host's pinned main checkout
 (`hosts.json`, `repos.plangraph.root`) and installs them into the worktree it is
 launched from. The native writer installs them into its worktree with the same
@@ -48,8 +49,8 @@ installs them. A launch or push from a directory where Git fails is refused.
 
 ## Managed Git hooks
 
-The native launcher installs managed hooks into the writer worktree's Git
-directory. A hand writer or driver uses `commit-msg --install-managed CHECKOUT`
+The native launcher installs managed hooks into the common Git directory and
+points the writer worktree at them. A hand writer or driver uses `commit-msg --install-managed CHECKOUT`
 from the Rust hook build. Launch a hand writer with
 `pg-spawnd hand-run --writer-model MODEL -- PROGRAM [ARGS ...]`. A detached hand
 writer passes the same declaration before `--unit`. The launcher binds its

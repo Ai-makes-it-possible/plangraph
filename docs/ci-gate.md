@@ -567,7 +567,7 @@ its path to exercise the spawner prebuild selection.
 - Copies of gate files under other names are not path-matched (only suffix variants such as .bak are).
 - Test removal is detected by name in files whose path looks like a test (tests/ directories, test_* files, *_test.* and *.test.*/*.spec.* files), unconventional locations and deleted conftest.py fixtures are not detected.
 - The ci-gate step wiring is checked by tools/gate_wiring_check.py, which the merger runs before merging (it compares the ci-gate job and triggers with the base and demands a Gate-Edit trailer, in the trailer block, on every commit that touches the workflow file; it cannot verify the id).
-- Hand-Edit commits are capped at 50 changed lines (interim ceiling, operator 2026-10-25), may not touch the auth/door surface and are listed in the gate log.
+- Hand-Edit commits have no changed-line cap (D-6114), may not touch the auth/door surface and are listed in the gate log.
 - For a Writer-trailer commit the gate checks the trailer text, not that a writer really ran.
 
 `ci_commit_gate.py check --base BASE --head HEAD --item-text PART.txt` warns
@@ -688,6 +688,11 @@ the tracked Rust counterparts declared in `rust/pg-policy/python-port-inventory.
 and the corresponding Python files still present at HEAD. Where the overlap covers one
 capability in a larger module or test file, finish migrating its other callers
 before deletion.
+
+### Parity tables for deleted Python tests
+
+A deleted Python test case needs a row naming its Rust successor:
+[parity tables](test-parity/README.md).
 
 ## Merge candidate checks before queueing
 

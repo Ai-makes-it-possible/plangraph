@@ -218,3 +218,4 @@ mod tests;
 
 #[path = "writer_file_size.rs"]
 mod file_size;
+pub use file_size::check_data as check_data_file_size;

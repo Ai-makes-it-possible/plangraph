@@ -1,4 +1,4 @@
-//! Install hooks in the worktree Git directory and replay Git's exact pre-push input.
+//! Install hooks in the common Git directory and replay Git's exact pre-push input.
 use pg_hook::pre_push::{self, MANAGED_POLICY, MANAGED_REMOTE};
 use pg_worker_core::writer_publish;
 use std::{
@@ -7,13 +7,18 @@ use std::{
     io::{Read, Seek, Write},
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const CUSTOM_COMMIT: &str = "custom-commit-msg";
 const CUSTOM_PUSH: &str = "custom-pre-push";
 const INPUT_LIMIT: u64 = 1024 * 1024;
+/// Hook folders under the common Git directory, which outlive every worktree.
+const HOOK_ROOT: &str = "pg-managed-hooks";
+/// Folder name prefix of installs made inside one worktree's Git directory.
+const OLD_PREFIX: &str = "pg-managed-hooks-";
+const LOCK_WAIT: Duration = Duration::from_secs(10);
 
 /// Check the installed hook name without resolving the executable link.
 pub(super) fn invoked_as(name: &str) -> bool {
@@ -27,7 +32,7 @@ pub(super) fn invoked_as(name: &str) -> bool {
 /// Publish a complete managed worktree hook directory before setting its config.
 pub(super) fn install(root: &Path) -> Result<i32> {
     let root = root.canonicalize()?;
-    let git_dir = rev_path(&root, "--git-dir")?;
+    let hook_root = rev_path(&root, "--git-common-dir")?.join(HOOK_ROOT);
     let effective = rev_path(&root, "hooks")?;
     let old_managed = effective.join(".managed-version").is_file();
     let stock = root.join("tools/hooks");
@@ -36,18 +41,19 @@ pub(super) fn install(root: &Path) -> Result<i32> {
     let binary = fs::read(&executable)?;
     let gate = fs::read(root.join("tools/ci_commit_gate.py"))?;
     if old_managed
-        && effective.parent() == Some(git_dir.as_path())
+        && effective.parent() == Some(hook_root.as_path())
         && writer_publish::verify_managed_hooks(&root).is_ok()
         && same_file(&effective.join("commit-msg"), &binary)
         && same_file(&effective.join(super::GATE_SNAPSHOT), &gate)
-        && reusable_pre_commit(&effective.join("pre-commit"), &git_dir, &binary)?
+        && reusable_pre_commit(&effective.join("pre-commit"), &hook_root, &binary)?
     {
         println!("Git managed hooks installed: {}", effective.display());
         return Ok(0);
     }
+    fs::create_dir_all(&hook_root)?;
     let temp = tempfile::Builder::new()
-        .prefix("pg-managed-hooks-")
-        .tempdir_in(&git_dir)?;
+        .prefix("new-")
+        .tempdir_in(&hook_root)?;
     let hooks = temp.path();
     let existing = match fs::read_dir(&effective) {
         Ok(entries) => Some(entries),
@@ -72,7 +78,7 @@ pub(super) fn install(root: &Path) -> Result<i32> {
             "pre-push" if old_managed || path.canonicalize().ok().as_ref() == Some(&legacy) => {
                 continue
             }
-            "pre-commit" if managed_pre_commit(&path, &git_dir)? => continue,
+            "pre-commit" if managed_pre_commit(&path, &hook_root)? => continue,
             "commit-msg" => CUSTOM_COMMIT,
             "pre-push" => CUSTOM_PUSH,
             _ => name,
@@ -95,29 +101,101 @@ pub(super) fn install(root: &Path) -> Result<i32> {
         &hooks.join(".managed-version"),
         writer_publish::MANAGED_HOOK_VERSION.as_bytes(),
     )?;
-    for args in [
-        vec![
-            OsStr::new("config"),
-            OsStr::new("extensions.worktreeConfig"),
-            OsStr::new("true"),
-        ],
-        vec![
-            OsStr::new("config"),
-            OsStr::new("--worktree"),
-            OsStr::new("core.hooksPath"),
-            hooks.as_os_str(),
-        ],
-    ] {
-        if !writer_publish::publication_git(&root)
+    let installed = publish(temp, &hook_root)?;
+    set_worktree_hooks(&root, installed.as_os_str())?;
+    println!("Git managed hooks installed: {}", installed.display());
+    Ok(0)
+}
+
+/// Enable per-worktree settings when needed and point this worktree at `hooks`.
+pub(super) fn set_worktree_hooks(root: &Path, hooks: &OsStr) -> Result<()> {
+    let shared = writer_publish::publication_git(root)
+        .args([
+            "config",
+            "--local",
+            "--bool",
+            "--get",
+            "extensions.worktreeConfig",
+        ])
+        .output()?;
+    if !(shared.status.success() && shared.stdout.starts_with(b"true")) {
+        config_write(
+            root,
+            &["extensions.worktreeConfig".as_ref(), "true".as_ref()],
+        )?;
+    }
+    config_write(
+        root,
+        &["--worktree".as_ref(), "core.hooksPath".as_ref(), hooks],
+    )
+}
+
+/// Run one Git config write, waiting while another process holds the lock.
+fn config_write(root: &Path, args: &[&OsStr]) -> Result<()> {
+    let deadline = Instant::now() + LOCK_WAIT;
+    loop {
+        let output = writer_publish::publication_git(root)
+            .env("LC_ALL", "C")
+            .arg("config")
             .args(args)
-            .status()?
-            .success()
-        {
+            .output()?;
+        if output.status.success() {
+            return Ok(());
+        }
+        let locked = String::from_utf8_lossy(&output.stderr).contains("could not lock config file");
+        if !locked || Instant::now() >= deadline {
             return Err(super::WORKTREE_CONFIG_ERROR.into());
         }
+        std::thread::sleep(Duration::from_millis(50));
     }
-    println!("Git managed hooks installed: {}", temp.keep().display());
-    Ok(0)
+}
+
+/// Describe a hook folder by its entries: a link by its target, a file by its content.
+fn manifest(folder: &Path) -> std::io::Result<String> {
+    let mut entries = Vec::new();
+    for entry in fs::read_dir(folder)? {
+        let path = entry?.path();
+        let content = if path.is_symlink() {
+            format!("link {:?}", fs::read_link(&path)?)
+        } else {
+            format!(
+                "file {}",
+                pg_worker_core::hash::hash_bytes(&fs::read(&path)?)
+            )
+        };
+        entries.push(format!("{:?} {content}", path.file_name()));
+    }
+    entries.sort();
+    Ok(entries.join("\n"))
+}
+
+/// Give a complete folder the name of its content, or use the folder already holding it.
+/// No folder is replaced or deleted, because a worktree may point at it.
+fn publish(temp: tempfile::TempDir, root: &Path) -> Result<PathBuf> {
+    let wanted = manifest(temp.path())?;
+    let digest = pg_worker_core::hash::hash_bytes(wanted.as_bytes());
+    let digest = digest.get(..16).ok_or("short hook digest")?;
+    for attempt in 0..64 {
+        let folder = match attempt {
+            0 => root.join(digest),
+            _ => root.join(format!("{digest}-{attempt}")),
+        };
+        if fs::symlink_metadata(&folder).is_err() {
+            match fs::rename(temp.path(), &folder) {
+                Ok(()) => {
+                    let _moved = temp.keep();
+                    return Ok(folder);
+                }
+                Err(error) if !folder.is_dir() => return Err(error.into()),
+                // Another install took the name first; compare its content below.
+                Err(_) => {}
+            }
+        }
+        if folder.is_dir() && manifest(&folder)? == wanted {
+            return Ok(folder);
+        }
+    }
+    Err("no free managed hook folder name".into())
 }
 
 /// Compare an installed file without changing it.
@@ -126,7 +204,7 @@ fn same_file(path: &Path, expected: &[u8]) -> bool {
 }
 
 /// Recognize managed copies and older symlinks that point to a managed copy.
-fn managed_pre_commit(path: &Path, git_dir: &Path) -> std::io::Result<bool> {
+fn managed_pre_commit(path: &Path, hook_root: &Path) -> std::io::Result<bool> {
     if path.is_symlink() {
         return match path.canonicalize() {
             Ok(target) => super::should_install_pre_commit(&target),
@@ -137,7 +215,10 @@ fn managed_pre_commit(path: &Path, git_dir: &Path) -> std::io::Result<bool> {
                 Ok(target.file_name() == Some(OsStr::new("commit-msg"))
                     && target.parent().is_some_and(|parent| {
                         parent.canonicalize().is_ok_and(|parent| {
-                            parent.parent() == Some(git_dir)
+                            let old = parent
+                                .file_name()
+                                .is_some_and(|name| name.to_string_lossy().starts_with(OLD_PREFIX));
+                            (old || parent.parent() == Some(hook_root))
                                 && parent.join(".managed-version").is_file()
                         })
                     }))
@@ -149,8 +230,8 @@ fn managed_pre_commit(path: &Path, git_dir: &Path) -> std::io::Result<bool> {
 }
 
 /// Reuse a generation if its pre-commit hook is current or owned by the user.
-fn reusable_pre_commit(path: &Path, git_dir: &Path, binary: &[u8]) -> std::io::Result<bool> {
-    Ok(if managed_pre_commit(path, git_dir)? {
+fn reusable_pre_commit(path: &Path, hook_root: &Path, binary: &[u8]) -> std::io::Result<bool> {
+    Ok(if managed_pre_commit(path, hook_root)? {
         !path.is_symlink() && same_file(path, binary)
     } else {
         path.is_file() || path.is_symlink()

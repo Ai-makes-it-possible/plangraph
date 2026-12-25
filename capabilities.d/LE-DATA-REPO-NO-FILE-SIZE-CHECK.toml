@@ -1,0 +1,2 @@
+["pg-policy --check-data-file-size"]
+documentation = "docs/data-file-size.md#file-size-cap-of-a-data-repository"

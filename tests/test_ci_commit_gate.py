@@ -92,12 +92,6 @@ def repo(tmp_path: Path) -> Path:
     return path
 
 
-@pytest.mark.parametrize("path,expected", [("rust/Cargo.lock", 0), ("Cargo.lock", 2), ("other/Cargo.lock", 2)])
-def test_changed_lines_exempts_only_rust_lockfile(repo: Path, path: str, expected: int):
-    sha = _commit(repo, OK_MSG, files={path: "# generated lockfile\nversion = 4\n"})
-    assert ci_commit_gate._changed_lines(sha, cwd=repo) == expected
-
-
 def test_missing_writer_trailer_fails(repo: Path):
     base = _head(repo)
     sha = _commit(repo, "feat: no trailer at all")
@@ -1022,19 +1016,6 @@ def test_hand_edit_auth_path_rename_refused(repo):
     sha = _commit(repo, 'fix: move\n\nHand-Edit: move\n')
     violations = check(base, sha, cwd=repo)
     assert f'{sha}: hand-edit touches auth/door surface: src/plangraph/keeper/mcp.py' in violations
-
-
-@pytest.mark.parametrize("lines", [50, 51])
-def test_hand_edit_changed_lines_limit(repo, lines):
-    base = _commit(repo, 'base\n\nWriter: mimo-v2.6-flash run-1\n', {'README.md': 'base\n'})
-    sha = _commit(repo, 'docs: add\n\nHand-Edit: add\n', {'docs/x.md': 'l\n' * lines})
-    assert check(base, sha, cwd=repo) == ([] if lines == 50 else [f'{sha}: hand-edit exceeds 50 changed lines'])
-
-
-def test_hand_edit_deleted_lines_count(repo):
-    base = _commit(repo, 'base\n\nWriter: mimo-v2.6-flash run-1\n', {'docs/y.md': 'l\n' * 60})
-    sha = _commit(repo, 'docs: rewrite\n\nHand-Edit: rewrite\n', {'docs/y.md': 'new\n'})
-    assert check(base, sha, cwd=repo) == [f'{sha}: hand-edit exceeds 50 changed lines']
 
 
 def test_root_level_roles_file_hand_edit_refused(repo):

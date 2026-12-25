@@ -86,3 +86,33 @@ fn a_host_without_a_pinned_checkout_refuses_the_clone() {
     let refusal = arm(&fixture.clone, &absent, cargo(&fixture)).unwrap_err();
     assert!(refusal.contains("host registry"), "{refusal}");
 }
+
+#[test]
+fn a_created_attempt_worktree_runs_the_managed_hooks() {
+    let (directory, fixture) = fixture();
+    let base = output(&fixture.clone, &["rev-parse", "HEAD"]);
+    let create = |name: &str, number: u32, registry: &Path| {
+        let id = crate::worktree::AttemptId::new("card", number);
+        let dest = directory.path().join(name);
+        let made = crate::worktree::create_armed(
+            &fixture.clone,
+            &base,
+            &dest,
+            &id,
+            (registry, cargo(&fixture)),
+        );
+        (id, dest, made)
+    };
+    let (_, armed, made) = create("armed", 1, &fixture.registry);
+    made.unwrap();
+    crate::writer_publish::verify_managed_hooks(&armed).unwrap();
+
+    let (id, refused, made) = create("refused", 2, &directory.path().join("no-hosts.json"));
+    let error = made.unwrap_err().to_string();
+    assert!(error.contains("host registry"), "{error}");
+    assert!(!refused.exists());
+    assert_eq!(
+        output(&fixture.clone, &["branch", "--list", &id.branch()]),
+        ""
+    );
+}

@@ -41,9 +41,9 @@ resource-heavy work and at each oversight pass. Read the site settings from
 ## Orchestrate
 
 - Make only a small unblocking pull request branch edit yourself, in a separate
-  `Hand-Edit: <reason>` commit, at most 50 changed lines. Read
+  `Hand-Edit: <reason>` commit. Read
   `references/small-edits.md` when selecting its tests. Delegate any multi-file task
-  or edit over 50 changed lines to an executor with a brief.
+  or larger edit to an executor with a brief.
 - In batch mode apply `skills/unattended-orchestration/cards/batch.md` only where consistent
   with the attended operating model. The operating model governs driver timing, routing,
   authority and merge queue policy. Route code jobs through the

@@ -52,6 +52,42 @@ pub fn arm(checkout: &Path, registry: &Path, mut cargo: Command) -> Result<(), S
     install(&source, &root, cargo, |installer| Command::new(installer))
 }
 
+/// Arm a worktree that was just added on the new `branch` at `base`. When that fails, remove the
+/// worktree and the branch it still holds at `base`, so a retry starts clean.
+pub(crate) fn arm_added(
+    repo: &Path,
+    worktree: &Path,
+    (branch, base): (&str, &str),
+    registry: &Path,
+    cargo: Command,
+) -> Result<(), String> {
+    arm(worktree, registry, cargo).inspect_err(|_| {
+        // Cleanup is best effort, also without the lock; the arm error is the one to report.
+        let _removal = crate::worktree::mutation_lock(repo);
+        let removed = crate::work_copies::remove(worktree, || {
+            let path = crate::workspace_launch::git_worktree_path(worktree);
+            git(
+                repo,
+                &[
+                    "worktree",
+                    "remove",
+                    "--force",
+                    "--",
+                    &path.to_string_lossy(),
+                ],
+            )
+            .map(drop)
+            .map_err(std::io::Error::other)
+        });
+        if removed.is_ok() {
+            let _ = git(
+                repo,
+                &["update-ref", "-d", &format!("refs/heads/{branch}"), base],
+            );
+        }
+    })
+}
+
 /// Build `commit-msg` from the checkout `source` and let it install the managed hooks of
 /// `checkout`: the one installer behind every writer launch.
 pub fn install(

@@ -240,7 +240,7 @@ key, including subitems of a larger item. `ci_commit_gate.py check --base BASE
 --head HEAD --item-text PART.txt` warns for uncovered keys; GitHub CI reads the
 matching PR event automatically. See [the commit gate](docs/ci-gate.md).
 A merge resolution that removes a test needs its own `Test-Removal: D-<id>`
-trailer, including when a later commit restores the test.
+trailer, including when a later commit restores the test. A deleted Python test case also needs a [parity row](docs/test-parity/README.md).
 
 CI job ids stay fixed; each job's display name and the per-job audit are in [the CI gate page](docs/ci-gate.md).
 
@@ -745,7 +745,7 @@ Affected tests for worker packages also use `ci-temporal` when Cargo addresses t
 
 Install Git message validation with `tools/hooks/install_hooks.sh --git`
 (using the shared host `CARGO_TARGET_DIR` and [compiler cache](docs/host-tools.md)). Non-merge commits require a strict
-`Writer:` or `Hand-Edit:` trailer. See `docs/rust-hooks.md`.
+`Writer:` or `Hand-Edit:` trailer (no line cap on a hand edit). See `docs/rust-hooks.md`.
 
 Writer handoffs named `STATUS-*.txt` are ignored at every depth. Keep them
 outside the checkout; the changelog/docs PR gate also rejects added status

@@ -57,7 +57,7 @@ See [MiMo seats](operations/spawner-mimo-seats.md) for seat timeout retries and 
 A review card with an empty diff fails once with `empty_diff` before any leg.
 
 ### Writer result finalization
-Managed Git attribution and publication are described in the [writer launch guide](operations/spawner-writer-launch.md#managed-git-hooks). Every writer clone also needs its [clone hooks](operations/spawner-writer-launch.md#writer-clone-hooks). The publication policy build uses the native writer's build-drive floor, including the default cap on an unprofiled mount.
+Managed Git attribution and publication are described in the [writer launch guide](operations/spawner-writer-launch.md#managed-git-hooks). Every writer clone also needs its [clone hooks](operations/spawner-writer-launch.md#writer-clone-hooks); attempt and step worktrees are armed at creation. The publication policy build uses the native writer's build-drive floor, including the default cap on an unprofiled mount.
 Terminal saves dispatch review verdicts to the keeper:
 - `verdict.json` audits outcomes; `verdict.delivered` stops replay.
 - Invalid evidence, missing keys, unwitnessed families and unparseable verdicts skip.
@@ -84,7 +84,7 @@ gate before returning a checked result; export rechecks it before content gates,
 bundle sealing or publication. A refusal returns `HOLD gate file-size: <detail>`
 and no publish/push is attempted. Changed tracked files use the Python CI gate's
 1,000-line rule (D-5840), the tighter 728-line `docs/SPAWNER.md` cap, exemptions, binary
-detection, splitlines counting and baseline ratchet. CI still runs unchanged `tools/check_file_size.py` over all tracked files.
+detection, splitlines counting and baseline ratchet. CI still runs unchanged `tools/check_file_size.py` over all tracked files. A data repository's [800-line check](data-file-size.md) shares the line count and baseline reader.
 The adjacent Rust changelog gate in slice S1b uses the run-base merge-base and the CI fragment/skip-trailer rule. It rejects each non-release `CHANGELOG.md` edit, including merge resolutions that lose inherited additions or invent lines (ordinary merges preserving parent edits pass); only a nonempty `Release:` final-paragraph trailer permits that commit to edit the ledger. Failures return `HOLD gate changelog: <detail>` before export or publish/push when an entry is required. Doc-only and empty commits do not require fragments or skip reasons, but the release restriction still applies.
 The S1c Rust docs-map gate reads committed `docs-map.d/` fragments, with a legacy `.docs-map` reader for older heads. Each matching head rule requires an update to one of its listed docs in `merge-base(base, head)..head`. Missing updates and invalid policy return `HOLD gate docs-map:` before export or publication. CI uses the same reader and checks both committed rule sets at the earlier enforcement date. A base that has moved past the branch point is compared with its merge with the head, as in the merge queue. Docs coverage and map validation run against the committed tree.
 
