@@ -1,4 +1,4 @@
-import { isRaw, num, raw, str, strings } from "./check"
+import { isRaw, list, num, raw, str, strings } from "./check"
 import { LIMIT_MS, loadFile } from "./load"
 
 /** The paths of the service that saves under the owner's login (docs/specs/PG-ANSWER-UI.md). */
@@ -36,6 +36,14 @@ export interface Order {
   unreadable?: boolean
 }
 
+/** The items that one option of a question frees. */
+export interface LiftList {
+  option: string
+  /** Returned with an answer: the service stores it only while this list is in effect. */
+  sha256: string
+  items: { key: string; title: string }[]
+}
+
 export interface OwnerState {
   canWrite: boolean
   login: string | null
@@ -45,6 +53,18 @@ export interface OwnerState {
   unreadable: Map<string, number>
   order: Order
   canUndo: boolean
+  /** By question key; absent when the service names no list. */
+  lists?: Map<string, LiftList>
+}
+
+/** A list with an entry that cannot be read is left out whole: it is never shown in part. */
+function readList(value: unknown): LiftList | null {
+  const { option, sha256, items } = raw(value)
+  const read = list(items).flatMap((entry): LiftList["items"] => {
+    const { key, title } = raw(entry)
+    return str(key) ? [{ key: str(key)!, title: str(title) ?? "" }] : []
+  })
+  return str(option) && str(sha256) && read.length && read.length === list(items).length ? { option: str(option)!, sha256: str(sha256)!, items: read } : null
 }
 
 /** The keys an answer is saved for, read or not. */
@@ -76,6 +96,10 @@ export function readState(value: unknown): OwnerState {
     const [key, seq] = [str(raw(entry).key), num(raw(entry).seq)]
     return key && seq !== null ? [[key, seq]] : []
   })
+  const lists = Object.entries(raw(file.lists)).flatMap(([key, entry]): [string, LiftList][] => {
+    const read = readList(entry)
+    return read ? [[key, read]] : []
+  })
   return {
     canWrite: file.can_write,
     login: str(file.login),
@@ -83,6 +107,7 @@ export function readState(value: unknown): OwnerState {
     unreadable: new Map(unreadable),
     order: { order: strings(order.order), login: str(order.login), at: str(order.at), seq, ...(order.unreadable === true && { unreadable: true }) },
     canUndo: file.can_undo === true,
+    ...(lists.length && { lists: new Map(lists) }),
   }
 }
 
@@ -139,6 +164,8 @@ export interface AnswerRequest {
   replaces: number
   /** The digest of the question that was on the page. */
   shown: string
+  /** The hash of the lift list that was on the page, if one was. */
+  lift_shown?: string
 }
 
 export async function digest(parts: string[]): Promise<string> {

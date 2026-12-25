@@ -13,7 +13,7 @@ use std::{
 
 #[path = "worker_host_liveness.rs"]
 mod liveness;
-pub use liveness::Observation;
+pub use liveness::{Observation, Readiness};
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]

@@ -75,6 +75,7 @@ mod prompt;
 mod prompt_git;
 mod prompt_prefix;
 use pg_spawnd::{pyjson, role_header};
+mod ready;
 mod reconcile;
 #[allow(dead_code)]
 mod reconcile_attach;

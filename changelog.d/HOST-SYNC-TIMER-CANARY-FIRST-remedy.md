@@ -1,0 +1,1 @@
+- A `host-sync.json` without `canary` is refused with a message that names the setting to add, instead of a parser error.
