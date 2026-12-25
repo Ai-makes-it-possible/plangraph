@@ -1,5 +1,9 @@
 //! Read queue runner load through the existing fleet capacity probe.
-use pg_worker_core::{host_probe::CpuHeadroom, host_profile::HostProfile, hosts::HostRegistry};
+use pg_worker_core::{
+    host_probe::{CpuHeadroom, HostProbe},
+    host_profile::HostProfile,
+    hosts::HostRegistry,
+};
 use serde::Serialize;
 use std::{collections::BTreeMap, env, path::PathBuf};
 
@@ -39,17 +43,37 @@ pub(super) fn rejection(reading: Option<&LoadReading>) -> Option<LoadRejection> 
     })
 }
 
-/// Resolve each enrollment label as a host registry alias and sample each computer once.
-pub(super) fn read(labels: &[&str]) -> BTreeMap<String, LoadReading> {
-    let Some(mut registry) = crate::site::config::resolve_hosts_path(&|name| env::var(name).ok())
-        .and_then(|path| HostRegistry::load(&path).ok())
-    else {
-        return BTreeMap::new();
-    };
-    let hosts: BTreeMap<_, _> = labels
-        .iter()
-        .filter_map(|&label| Some((label, registry.resolve(label)?.id.clone())))
-        .collect();
+/// Sample the computers behind `labels` through the site host list. `None` means that this
+/// computer has no host list at all, so its refresh cannot judge load and must not act on it.
+pub(super) fn read(labels: &[&str]) -> Option<BTreeMap<String, LoadReading>> {
+    let path = crate::site::config::resolve_hosts_path(&|name| env::var(name).ok())?;
+    if !path.try_exists().unwrap_or(true) {
+        return None;
+    }
+    Some(match HostRegistry::load(&path) {
+        Ok(registry) => readings(registry, labels, |registry| {
+            crate::fast_checks::fleet::registry_capacity(registry)
+        }),
+        Err(_) => {
+            eprintln!("queue pool refresh: the host list cannot be read");
+            BTreeMap::new()
+        }
+    })
+}
+
+/// Resolve each enrollment label as a host list alias and sample each computer once.
+pub(super) fn readings(
+    mut registry: HostRegistry,
+    labels: &[&str],
+    probe: impl FnOnce(&HostRegistry) -> Result<Vec<(String, Option<HostProbe>)>, String>,
+) -> BTreeMap<String, LoadReading> {
+    let mut hosts = BTreeMap::new();
+    for &label in labels {
+        match registry.resolve(label) {
+            Some(host) => drop(hosts.insert(label, host.id.clone())),
+            None => eprintln!("queue pool refresh: no host list entry has the alias {label}"),
+        }
+    }
     if hosts.is_empty() {
         return BTreeMap::new();
     }
@@ -61,14 +85,17 @@ pub(super) fn read(labels: &[&str]) -> BTreeMap<String, LoadReading> {
     registry
         .hosts
         .retain(|host| host.id == local_id || hosts.values().any(|id| *id == host.id));
-    let readings: BTreeMap<_, _> = crate::fast_checks::fleet::registry_capacity(&registry)
-        .unwrap_or_default()
+    let sampled: BTreeMap<_, _> = probe(&registry)
+        .unwrap_or_else(|reason| {
+            eprintln!("queue pool refresh: {reason}");
+            Vec::new()
+        })
         .into_iter()
         .collect();
     hosts
         .into_iter()
         .filter_map(|(label, id)| {
-            let probe = readings.get(&id)?.as_ref()?;
+            let probe = sampled.get(&id)?.as_ref()?;
             let limit = HostProfile::placement_cpu_threshold(&checkout, &id, None);
             Some((
                 label.to_owned(),

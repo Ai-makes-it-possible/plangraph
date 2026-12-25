@@ -121,6 +121,7 @@ struct Fake {
     jobs: Vec<Value>,
     lists: HashMap<(String, String), Vec<Value>>,
     load1: Option<f64>,
+    no_host_list: bool,
 }
 
 impl Fake {

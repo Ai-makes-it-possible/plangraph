@@ -198,15 +198,11 @@ pub(super) fn publish(home: &Path) -> Result<i32, String> {
         serde_json::json!({
             "item": ITEM, "run_id": var("GITHUB_RUN_ID"), "repository_id": repo_id,
             "state": outcome.pool, "unavailable_runner_ids": outcome.unavailable,
-            "load_exclusions": outcome.excluded,
+            "load_exclusions": outcome.excluded, "load_judged": outcome.load_judged,
         })
     );
-    if !outcome.unavailable.is_empty()
-        || (var("CI_SELF_HOSTED") == "1"
-            && outcome.pool.runners.is_empty()
-            && outcome.excluded.is_empty())
-    {
-        eprintln!("queue pool refresh: a pinned canary runner is offline or missing, or the enabled pool has no enrollment");
+    if outcome.failed(var("CI_SELF_HOSTED") == "1") {
+        eprintln!("queue pool refresh: a pinned canary runner is offline or missing, a load reading is missing, or the enabled pool has no enrollment");
         return Ok(1);
     }
     Ok(0)

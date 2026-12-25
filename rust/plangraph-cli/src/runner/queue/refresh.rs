@@ -14,15 +14,15 @@ pub(super) const CANARY_JOB: &str = "Queue Linux runner canary (prerequisites 2)
 const INVENTORY: &str = "actions/runners?per_page=100";
 
 pub(super) trait PoolWriter: Github {
-    /// Read the current load of the computers backing these authenticated labels.
-    fn load_readings(&mut self, labels: &[&str]) -> BTreeMap<String, LoadReading>;
+    /// Read the current load of the computers backing these authenticated labels; `None` without a host list.
+    fn load_readings(&mut self, labels: &[&str]) -> Option<BTreeMap<String, LoadReading>>;
     fn label(&mut self, id: u64, label: &str, add: bool) -> Result<(), String>;
     fn publish(&mut self, pool: &Pool) -> Result<(), String>;
 }
 
 impl PoolWriter for Gh {
     /// Sample the runner computers through the landing host's fleet registry.
-    fn load_readings(&mut self, labels: &[&str]) -> BTreeMap<String, LoadReading> {
+    fn load_readings(&mut self, labels: &[&str]) -> Option<BTreeMap<String, LoadReading>> {
         load::read(labels)
     }
 
@@ -79,6 +79,21 @@ pub(super) struct Observation {
     pub pool: Pool,
     pub unavailable: Vec<u64>,
     pub excluded: Vec<Excluded>,
+    /// False where the publisher has no host list and admits by canary alone.
+    pub load_judged: bool,
+}
+
+impl Observation {
+    /// A refresh fails when a pinned runner is missing, a load reading is, or an enabled pool has
+    /// no enrollment. Load alone empties the pool without a failure.
+    pub(super) fn failed(&self, enabled: bool) -> bool {
+        !self.unavailable.is_empty()
+            || self
+                .excluded
+                .iter()
+                .any(|row| matches!(row.reason, LoadRejection::LoadUnavailable))
+            || (enabled && self.pool.runners.is_empty() && self.excluded.is_empty())
+    }
 }
 
 #[derive(Serialize)]
@@ -135,7 +150,10 @@ pub(super) fn refresh(
     let mut eligible = Vec::new();
     let mut excluded = Vec::new();
     for proof in qualified {
-        if let Some(reason) = load::rejection(load.get(&proof.label)) {
+        let rejection = load
+            .as_ref()
+            .and_then(|load| load::rejection(load.get(&proof.label)));
+        if let Some(reason) = rejection {
             excluded.push(Excluded {
                 runner_id: proof.runner,
                 label: proof.label.clone(),
@@ -145,8 +163,14 @@ pub(super) fn refresh(
             eligible.push(proof);
         }
     }
+    // Jobs of an earlier hand-out may still wait for the label. When load leaves no other runner,
+    // the qualified runners keep it for those jobs; the empty record gives them no new ones.
+    let keeps = |id: u64| {
+        eligible.iter().any(|p| p.runner == id)
+            || (eligible.is_empty() && excluded.iter().any(|row| row.runner_id == id))
+    };
     for (id, runner) in &before {
-        if has_label(runner, shared) && !eligible.iter().any(|p| p.runner == *id) {
+        if has_label(runner, shared) && !keeps(*id) {
             api.label(*id, shared, false)?;
         }
     }
@@ -158,9 +182,7 @@ pub(super) fn refresh(
     let after = inventory(api)?;
     if after.iter().any(|(id, runner)| {
         has_label(runner, shared)
-            && !eligible
-                .iter()
-                .any(|p| p.runner == *id && matches(p, &after))
+            && !(keeps(*id) && proofs.iter().any(|p| p.runner == *id && matches(p, &after)))
     }) {
         return Err("queue pool label still appears on an unqualified registration".into());
     }
@@ -168,7 +190,8 @@ pub(super) fn refresh(
     let mut unavailable = Vec::new();
     for proof in &proofs {
         let current = after.get(&proof.runner).filter(|_| matches(proof, &after));
-        let admitted = current.is_some_and(|runner| has_label(runner, shared));
+        let admitted = current.is_some_and(|runner| has_label(runner, shared))
+            && eligible.iter().any(|p| p.runner == proof.runner);
         let online = current.is_some_and(|runner| runner["status"] == "online");
         if admitted {
             runners.push(Admitted {
@@ -194,6 +217,7 @@ pub(super) fn refresh(
         pool,
         unavailable,
         excluded,
+        load_judged: load.is_some(),
     })
 }
 
