@@ -5,7 +5,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::main_skipped::{answering, job_ok, skip_allowed};
+use super::main_skipped::{answering, job_ok, scheduled_noop, skip_allowed};
 
 /// A run with no attempt counts as pending for this long after the tip was first seen (seconds).
 pub const NO_PUSH_RUN_SECS: i64 = 15 * 60;
@@ -351,7 +351,10 @@ fn generation(matrix: &Matrix, runs: &[&Run], now: i64, t: i64) -> Generation {
 /// ref) together with the latest fast run. Green when both are green, red when either is red, pending
 /// while the latest started attempt of either is not concluded; red, green, red, green reads green again.
 fn evaluate_fast(matrix: &Matrix, runs: &[Run], first_seen: i64, now: i64, t: i64) -> State {
-    let full: Vec<&Run> = runs.iter().filter(|r| !r.fast).collect();
+    let full: Vec<&Run> = runs
+        .iter()
+        .filter(|r| !r.fast && r.event != "schedule")
+        .collect();
     let fast: Vec<&Run> = runs.iter().filter(|r| r.fast).collect();
     let (f, q) = (
         generation(matrix, &full, now, t),
@@ -400,6 +403,10 @@ pub fn evaluate_for(
     t: i64,
 ) -> State {
     if runs.iter().any(|r| r.event == "push" && r.fast) {
+        let blocking = scheduled_failures(branch, matrix, runs, now, t);
+        if !blocking.is_empty() {
+            return State::Red { blocking };
+        }
         return evaluate_fast(matrix, runs, first_seen, now, t);
     }
     // A full tip: the runs of main itself count; a run of another ref on the same commit does not.
@@ -407,7 +414,7 @@ pub fn evaluate_for(
     let runs = &own[..];
     let mut blocking: Vec<Blocking> = runs
         .iter()
-        .filter_map(|r| blocking_of(matrix, r, now, t))
+        .filter_map(|r| main_blocking(matrix, r, now, t))
         .collect();
     let push = runs.iter().find(|r| r.event == "push");
     if push.is_none() && now - first_seen >= NO_PUSH_RUN_SECS {
@@ -428,6 +435,33 @@ pub fn evaluate_for(
     } else {
         State::Pending
     }
+}
+
+/// Keep idle schedules, which ran only select and ci-gate, out of the main verdict.
+fn main_blocking(matrix: &Matrix, run: &Run, now: i64, t: i64) -> Option<Blocking> {
+    if run.event == "schedule"
+        && run
+            .attempts
+            .last()
+            .is_some_and(|a| scheduled_noop(matrix, a))
+    {
+        return None;
+    }
+    blocking_of(matrix, run, now, t)
+}
+
+/// A red scheduled baseline also blocks tips admitted through a tested fast-forward.
+fn scheduled_failures(
+    branch: &str,
+    matrix: &Matrix,
+    runs: &[Run],
+    now: i64,
+    t: i64,
+) -> Vec<Blocking> {
+    runs.iter()
+        .filter(|run| run.event == "schedule" && run.on_ref(branch))
+        .filter_map(|run| main_blocking(matrix, run, now, t))
+        .collect()
 }
 
 /// Every read of one observation pass. Errors are partial reads; the pass starts over.

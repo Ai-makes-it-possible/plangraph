@@ -1,6 +1,24 @@
 #![cfg(unix)]
 
 use super::{json, root, steps, workflow, Command, Value};
+#[path = "changed_page.rs"]
+mod changed_page;
+
+/// The scheduled changelog job succeeds without comparing a commit to itself.
+#[test]
+fn scheduled_changelog_skips_the_range_check() {
+    let wf = workflow();
+    let job = &wf["jobs"]["changelog-docs"];
+    let check = steps(job)
+        .into_iter()
+        .find(|step| !step["env"]["CHANGELOG_BASE"].is_null())
+        .unwrap();
+    assert_eq!(check["if"], "github.event_name != 'schedule'");
+    assert!(!check["env"]["CHANGELOG_BASE"]
+        .as_str()
+        .unwrap()
+        .contains("schedule"));
+}
 
 /// Run the actual workflow command with pytest replaced by an argv capture.
 fn invocation(job: &Value, full: bool) -> (String, Vec<String>) {
@@ -9,6 +27,11 @@ fn invocation(job: &Value, full: bool) -> (String, Vec<String>) {
 
 /// Capture the options from the workflow after its tree-guard node list is read.
 fn invocation_with_ids(job: &Value, full: bool, ids: &str) -> (String, Vec<String>) {
+    invocation_for(job, full, ids, "pull_request")
+}
+
+/// Capture the options for a particular event without executing pytest.
+fn invocation_for(job: &Value, full: bool, ids: &str, event: &str) -> (String, Vec<String>) {
     let steps = steps(job);
     let checkout = steps
         .iter()
@@ -36,6 +59,7 @@ fn invocation_with_ids(job: &Value, full: bool, ids: &str) -> (String, Vec<Strin
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("BASE_SHA", "fixture-base")
+        .env("GITHUB_EVENT_NAME", event)
         .env("TREE_GUARD_MODE", if ids.is_empty() { "" } else { "required" })
         .env("GUARD_OPTIONS", ids)
         .env("PLANGRAPH_CI_BIN", "guard_ids")
@@ -51,6 +75,48 @@ fn invocation_with_ids(job: &Value, full: bool, ids: &str) -> (String, Vec<Strin
     let mut lines = stdout.lines();
     let options = lines.next().expect("pytest options").to_owned();
     (options, lines.map(str::to_owned).collect())
+}
+
+/// Queue selection leaves the test files unbounded and exercises the full Postgres suite when selected.
+#[test]
+fn merge_group_pytest_has_no_local_file_cap() {
+    let wf = workflow();
+    let general = &wf["jobs"]["pytest"];
+    for full in [false, true] {
+        let (_, args) = invocation_for(general, full, "", "merge_group");
+        assert_eq!(args.iter().any(|arg| arg == "--full"), full);
+        for cap in ["--local", "--files-only", "--keep-local-bound"] {
+            assert!(!args.iter().any(|arg| arg == cap), "{args:?}");
+        }
+    }
+    let (_, args) = invocation_for(&wf["jobs"]["pytest-postgres"], false, "", "merge_group");
+    assert!(args.iter().any(|arg| arg == "--full"), "{args:?}");
+    assert!(
+        args.iter()
+            .any(|arg| arg == "tests/test_host_online_install.py"),
+        "{args:?}"
+    );
+
+    let check = super::step_named(general, "Check nonempty selection").unwrap();
+    let command = check["with"]["command"]
+        .as_str()
+        .unwrap()
+        .replace("${{ github.event_name }}", "merge_group")
+        .replace("${{ needs.select.outputs.full }}", "false");
+    let dir = tempfile::tempdir().unwrap();
+    let output = Command::new("bash")
+        .args(["-ec", &format!("python() {{ if [[ $1 == -c ]]; then cat \"$RUNNER_TEMP/plan.json\"; else printf '%s\\n' \"$@\"; fi; }}\n{command}")])
+        .env("BASE_SHA", "fixture-base")
+        .env("RUNNER_TEMP", dir.path())
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let args = String::from_utf8(output.stdout).unwrap();
+    assert!(args.contains("tools/affected_tests.py"), "{args}");
+    assert!(
+        !args.contains("--local") && !args.contains("--files-only"),
+        "{args}"
+    );
 }
 
 /// Pytest splits PYTEST_ADDOPTS with shell quoting on both workflow routes.
@@ -73,13 +139,12 @@ fn tree_guard_deselect_keeps_spaces_and_brackets_in_one_option() {
     }
 }
 
-/// Every CI event uses affected selection unless the selector explicitly requests a full run.
+/// Both pytest jobs use the suite tier from select, including the scheduled baseline.
 #[test]
-fn test_ci_uses_affected_on_every_non_full_event_and_has_no_nightly_full_run() {
+fn test_ci_uses_affected_on_every_non_full_event_and_runs_scheduled_baselines() {
     let wf = workflow();
     assert!(wf["on"].is_object());
-    assert!(wf["on"].get("schedule").is_none());
-    for event in ["push", "merge_group", "workflow_dispatch"] {
+    for event in ["push", "merge_group", "schedule", "workflow_dispatch"] {
         assert!(wf["on"].get(event).is_some(), "missing {event} trigger");
     }
     let general = &wf["jobs"]["pytest"];

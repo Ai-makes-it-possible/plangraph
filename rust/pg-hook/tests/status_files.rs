@@ -164,12 +164,14 @@ fn test_workflow_gate_needs_every_always_job() {
         );
         let expected = if name == "changelog-docs" {
             concat!(
-                "    if: ${{ !cancelled() && needs.select.result != 'skipped' && ",
+                "    if: ${{ !cancelled() && needs.select.outputs.schedule-idle != 'true' && ",
+                "needs.select.result != 'skipped' && ",
                 "(github.event_name == 'pull_request' || needs.select.outputs.duplicate == '') }}"
             )
         } else {
             concat!(
-                "    if: ${{ !cancelled() && needs.select.outputs.duplicate == '' ",
+                "    if: ${{ !cancelled() && needs.select.outputs.schedule-idle != 'true' ",
+                "&& needs.select.outputs.duplicate == '' ",
                 "&& needs.select.result != 'skipped' }}"
             )
         };

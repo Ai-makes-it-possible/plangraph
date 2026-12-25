@@ -1,0 +1,40 @@
+{
+ "project": "plangraph",
+ "prerequisites": [
+  {
+   "kind": "held_at_dispatch",
+   "value": false
+  }
+ ],
+ "cards": {
+  "CI-LOCK-FILE-RUNS-THE-WHOLE-PYTHON-SUITE": {
+   "outcome": "A lock file change runs the whole Python suite on its pull request.",
+   "read_set": [
+    "rust/worker-core/src/ci_docs_only.rs",
+    "requirements-ci.txt",
+    "rust/plangraph-cli/src/ci_select/gate.rs"
+   ],
+   "write_set": [
+    "rust/plangraph-cli/src/ci_select/selection.rs",
+    "rust/plangraph-cli/src/ci_select/command.rs",
+    ".github/workflows/tests.yml",
+    "rust/plangraph-cli/tests/ci_select_entry.rs",
+    "rust/plangraph-cli/tests/ci_workflow_rules/pytest_selection.rs",
+    "docs/operations/ci-selection.md",
+    "changelog.d/CI-LOCK-FILE-RUNS-THE-WHOLE-PYTHON-SUITE.md"
+   ],
+   "exports": [],
+   "forbid_paths": [
+    "capabilities.toml"
+   ],
+   "smoke_checks": [
+    "git diff --check"
+   ],
+   "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test ci_select_entry --test ci_workflow_rules",
+   "heldout_check": null,
+   "window_class": "256k",
+   "risk_tags": [],
+   "estimate_tokens": 100000
+  }
+ }
+}

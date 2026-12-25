@@ -1,0 +1,28 @@
+{
+  "project": "plangraph",
+  "prerequisites": [{"kind": "held_at_dispatch", "value": false}],
+  "cards": {
+    "LE-PACKAGE-CLAIM-FIRST": {
+      "outcome": "A refused batch claim names every refused key with the keeper's reason.",
+      "read_set": [
+        "rust/pg-spawnd/src/native_batch_services.rs",
+        "rust/pg-spawnd/src/native_batch_services_tests.rs",
+        "rust/pg-spawnd/src/step_runner.rs",
+        "rust/plangraph-cli/src/feeder/workflow.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/native_batch_services.rs",
+        "rust/pg-spawnd/src/native_batch_services_tests.rs",
+        "changelog.d/LE-PACKAGE-CLAIM-FIRST.md"
+      ],
+      "exports": [],
+      "forbid_paths": ["src/", "tests/"],
+      "smoke_checks": ["git diff --check"],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd native_batch",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [],
+      "estimate_tokens": 20000
+    }
+  }
+}

@@ -305,3 +305,68 @@ fn timer_waits_for_exact_canary_receipt_on_each_follower() {
         assert!(fleet.join(format!("{}.{host}.good", fixture.tip)).is_file());
     }
 }
+
+/// Remove the canary setting from the fixture's policy.
+fn drop_canary(fixture: &Fixture) {
+    let mut policy: Value = serde_json::from_slice(&fs::read(&fixture.config).unwrap()).unwrap();
+    policy.as_object_mut().unwrap().remove("canary");
+    fs::write(&fixture.config, policy.to_string()).unwrap();
+}
+
+/// A held inbox lock is a wait: the refusal keeps its error and status.
+#[test]
+fn a_busy_inbox_during_the_canary_refusal_reports_a_wait() {
+    let fixture = Fixture::new();
+    fixture.checks(Some("success"));
+    drop_canary(&fixture);
+    // The first refusal creates the inbox whose lock the second one meets.
+    assert_eq!(fixture.run().status.code(), Some(1));
+    let lock = fs::OpenOptions::new()
+        .write(true)
+        .open(
+            fixture
+                .home
+                .join(".local/state/plangraph/oversight/inbox.plangraph-lock"),
+        )
+        .unwrap();
+    lock.lock().unwrap();
+    let before = super::review::open_findings(&fixture);
+
+    let output = fixture.run();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("host-sync.json has no canary"), "{stderr}");
+    assert!(stderr.contains("WAIT host-sync inbox: busy"), "{stderr}");
+    assert!(!stderr.contains("FAIL host-sync inbox"), "{stderr}");
+    assert_eq!(super::review::open_findings(&fixture), before);
+    assert!(!fixture.shared.join("example~fixture").exists());
+
+    // A policy that cannot be read is refused on its own path, with the same wait.
+    fs::write(&fixture.config, "{").unwrap();
+    let unread = fixture.run();
+    assert_eq!(unread.status.code(), Some(1), "{unread:?}");
+    let stderr = String::from_utf8_lossy(&unread.stderr);
+    assert!(stderr.contains("FAIL host-sync configuration"), "{stderr}");
+    assert!(stderr.contains("WAIT host-sync inbox: busy"), "{stderr}");
+    assert!(!stderr.contains("FAIL host-sync inbox"), "{stderr}");
+}
+
+/// A policy without a canary is refused with the setting to add, before anything changes.
+#[test]
+fn a_missing_canary_setting_is_refused_with_its_remedy() {
+    let fixture = Fixture::new();
+    fixture.checks(Some("success"));
+    drop_canary(&fixture);
+
+    let output = fixture.run();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("host-sync.json has no canary"), "{stderr}");
+    assert!(stderr.contains("set \"canary\""), "{stderr}");
+    assert_eq!(
+        Fixture::git_at(&fixture.repo, &["rev-parse", "HEAD"]),
+        fixture.base
+    );
+    assert!(!fixture.home.join(".local/bin/fixture-bin").exists());
+    assert!(!fixture.shared.join("example~fixture").exists());
+}

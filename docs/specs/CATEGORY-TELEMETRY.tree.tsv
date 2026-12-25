@@ -1,0 +1,12 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/oversight/checks/categories.rs	write	yes	E1 X1 X2 X3 X4	S1: counts, daily entries, findings (new)
+docs-map.d/561d4f9b1a1a8b10e8d2ab7141668b6ea2211576d72e4482cc12d24fc2a6474e.map	write	yes	E1 X1 X2 X3 X4	docs map of categories.rs (new)
+rust/plangraph-cli/src/oversight/checks/categories_tests.rs	write	yes	X1 X2 X3 X4	S1: tests (new)
+docs-map.d/de272490225513bd90ee0ed356a8e2b347a49c80ed0264b2b1ded2b3cc436457.map	write	yes	X1 X2 X3 X4	docs map of categories_tests.rs (new)
+rust/plangraph-cli/src/oversight/checks/mod.rs	write	yes	E1	S2: declare and dispatch (changed)
+rust/plangraph-cli/src/oversight/checks.toml	write	yes	E1	S2: check row (changed)
+changelog.d/CATEGORY-TELEMETRY.md	write	yes	E1	S3: changelog fragment with deploy step (new)
+rust/plangraph-cli/src/feeder/selection.rs	read	yes	E1	ready decoding
+rust/plangraph-cli/src/oversight/checks/waiting.rs	read	yes	E1	view reader
+rust/plangraph-cli/src/oversight/checks/units/keeper_runner.rs	read	yes	E1	daily reminder
+rust/plangraph-cli/src/oversight/probe_fake.rs	read	yes	X1 X2 X3 X4	fake probe

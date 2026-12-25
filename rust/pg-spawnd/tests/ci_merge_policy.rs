@@ -136,6 +136,15 @@ fn full_tier_needs_every_workflow_job() {
             .expect("the workspace fixture build must include plangraph");
         let selector = selector_replay::selector(&workflow);
         let outputs = selector_replay::replay(&selector, &cli, "merge_group", "queue/fixture");
+        assert_eq!(outputs["full"], "false");
+        let (outputs, _) = selector_replay::replay_with(
+            &selector,
+            &cli,
+            "merge_group",
+            "queue/fixture",
+            "rust/Cargo.lock",
+            &[],
+        );
         selector_replay::assert_fresh_full(&outputs);
     }
     for input in ["--event", "--base-ref", "--head-ref", "--labels"] {

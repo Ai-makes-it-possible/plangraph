@@ -7,7 +7,7 @@ use super::store::{
     words, AnswerBody, Body, LaterBody, MoreBody, OrderBody, Reply, Row, BODY_MAX, ORDER_TO,
     SENDER,
 };
-use super::Config;
+use super::{lists, Config};
 use crate::fleet_msg::endpoint::Keeper;
 use crate::fleet_msg::{rows, Failure};
 use chrono::{NaiveDate, SecondsFormat, Utc};
@@ -44,7 +44,7 @@ impl Memory {
 const HISTORY_WAIT: Duration = Duration::from_secs(1);
 
 /// 409 with the question as it is now, for the page to show in place of its own.
-fn changed(item: &Value) -> Reply {
+pub(super) fn changed(item: &Value) -> Reply {
     let question = json!({"title": item["title"], "description": item["description"],
         "choices": item["choices"]});
     Reply(
@@ -92,6 +92,9 @@ struct AnswerRequest {
     text: String,
     replaces: i64,
     shown: String,
+    /// The hash of the lift list the page showed, if it showed one.
+    #[serde(default)]
+    lift_shown: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -159,6 +162,8 @@ struct Write<'a> {
     key: &'a str,
     to: &'a str,
     replaces: i64,
+    /// The question of an answer that carries the hash of its lift list.
+    lift: Option<&'a Value>,
 }
 
 /// What is in effect for one key: `seq` 0 for nothing, no `row` for one that cannot be read.
@@ -176,7 +181,7 @@ pub(super) struct Session<'a> {
 }
 
 impl Session<'_> {
-    fn get(&self, verb: &str, query: &[(&str, &str)]) -> Result<Value, Failure> {
+    pub(super) fn get(&self, verb: &str, query: &[(&str, &str)]) -> Result<Value, Failure> {
         let query: Vec<_> = query
             .iter()
             .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
@@ -328,7 +333,7 @@ impl Session<'_> {
         let message = json!({"from": SENDER, "to": write.to, "trace_id": B::TRACE,
             "key": write.key, "body": sent, "msg_id": id});
         let limit = remaining(Some(self.deadline))?;
-        let refused = match self.keeper.post("post_message", &message, limit) {
+        let refused = match lists::post(self.keeper, write.lift, &message, limit) {
             Ok(_) => None,
             Err(Failure::Refused(reason)) => Some(reason),
             Err(lost) => return Err(lost.into()),
@@ -337,7 +342,7 @@ impl Session<'_> {
             // Two requests with one id can race; the keeper refuses the second writer.
             (Some(Some(row)), Some(_)) if same(&row)? => self.judge(row),
             (Some(_), Some(_)) => Err(used()),
-            (None, Some(reason)) => Err(Failure::Refused(reason).into()),
+            (None, Some(reason)) => Err(lists::refusal(write.lift, reason)),
             (Some(Some(row)), None)
                 if row.to == write.to && row.key == write.key && row.body == body =>
             {
@@ -474,6 +479,8 @@ impl Session<'_> {
         note_unreadable(&more.unreadable);
         // What the reply cannot do without comes before the look-ups that may use all the time.
         let order = self.current::<OrderBody>("")?;
+        let mut state = json!({"can_write": true, "login": self.login});
+        self.show_lists(&mut state)?;
         let items = if chains.rows.is_empty() && more.rows.is_empty() {
             BTreeMap::new()
         } else {
@@ -539,8 +546,9 @@ impl Session<'_> {
                 start
             }
         };
-        let mut state = json!({"can_write": true, "login": self.login,
-            "answers": answers, "order": order, "can_undo": can_undo});
+        state["answers"] = Value::Object(answers);
+        state["order"] = order;
+        state["can_undo"] = json!(can_undo);
         if !unreadable.is_empty() {
             state["unreadable"] = json!(unreadable);
         }
@@ -561,6 +569,7 @@ impl Session<'_> {
             Ok(row.body.options == request.options
                 && row.body.text == request.text
                 && row.body.replaces == request.replaces
+                && row.body.lift_sha256 == request.lift_shown
                 && self.one_item(&request.key, &row.key)?)
         };
         if let Some(reply) = self.repeat(&id, &same)? {
@@ -572,6 +581,7 @@ impl Session<'_> {
             key,
             to: self.config.receiver(key),
             replaces: request.replaces,
+            lift: request.lift_shown.is_some().then_some(&item),
         };
         self.write(&id, write, same, |_| {
             let refused = |reason| refuse(422, reason);
@@ -579,6 +589,7 @@ impl Session<'_> {
             if request.shown != question_digest(&item) {
                 return Err(changed(&item));
             }
+            self.check_list(&item, request.lift_shown.as_deref())?;
             check_choice(&item, &request.options, &request.text).map_err(refused)?;
             let mut body = AnswerBody {
                 v: 1,
@@ -592,6 +603,7 @@ impl Session<'_> {
                 replaces: request.replaces,
                 epoch,
                 question_sha256: stored_digest(&item),
+                lift_sha256: request.lift_shown.clone(),
             };
             // The words may not cost an answer that the keeper takes without them.
             let whole = serde_json::to_value(&body).expect("a message body is JSON");
@@ -632,6 +644,7 @@ impl Session<'_> {
             key: &key,
             to: ORDER_TO,
             replaces: request.replaces,
+            lift: None,
         };
         self.write(&id, write, same, |_| {
             // Taking back is open to any item, also one that was closed meanwhile.
@@ -671,6 +684,7 @@ impl Session<'_> {
             key: &key,
             to: self.config.receiver(&key),
             replaces: request.replaces,
+            lift: None,
         };
         self.write(&id, write, same, |current: Option<Row<MoreBody>>| {
             let refused = |reason| refuse(422, reason);
@@ -730,6 +744,7 @@ impl Session<'_> {
             key: "",
             to: ORDER_TO,
             replaces: request.replaces,
+            lift: None,
         };
         let same = |row: &Row<OrderBody>| {
             Ok(row.body.undo_of.is_none()
@@ -754,6 +769,7 @@ impl Session<'_> {
             key: "",
             to: ORDER_TO,
             replaces: request.replaces,
+            lift: None,
         };
         let same = |row: &Row<OrderBody>| {
             Ok(row.body.undo_of.is_some() && row.body.replaces == request.replaces)
