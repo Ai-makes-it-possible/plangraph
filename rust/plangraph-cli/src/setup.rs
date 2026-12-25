@@ -21,6 +21,8 @@ mod components;
 #[cfg(target_os = "linux")]
 #[path = "setup_fleet.rs"]
 mod fleet;
+#[path = "setup_opencode.rs"]
+mod opencode;
 
 pub const MANIFEST: &str = include_str!("../../../setup/manifest.toml");
 #[derive(Deserialize)]
@@ -69,6 +71,9 @@ pub fn run_selected(
     if component == Some(render::COMPONENT) && cfg!(target_os = "linux") {
         return render::run(home, mode);
     }
+    if component == Some(opencode::COMPONENT) {
+        return opencode::run(home, mode);
+    }
     if component == Some("ci-dependencies") {
         return ci_dependencies(mode);
     }
@@ -88,7 +93,10 @@ pub fn run_selected(
     let (fleet_code, mut rows) = fleet.unwrap_or_default();
     let (file_code, file_rows) = run_files(home, manifest, mode, component);
     rows.extend(file_rows);
-    (fleet_code.max(file_code), rows)
+    // After the files: the environment file it adds to is one of them.
+    let (path_code, path_rows) = opencode::run(home, mode);
+    rows.extend(path_rows);
+    (fleet_code.max(file_code).max(path_code), rows)
 }
 
 /// Apply the file-component manifest without depending on a fleet registry.

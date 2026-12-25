@@ -311,19 +311,22 @@ pub(super) fn run(args: &[OsString]) -> i32 {
                     "{}",
                     super::muse_check(env::var_os("PATH").as_deref(), Some(&home))
                 );
-                // The host's Rust build settings come with every release: a fresh host has them
-                // after its first sync, an existing host keeps the keys it set itself.
-                let (code, rows) = crate::setup::run_selected(
-                    &home,
-                    crate::setup::MANIFEST,
-                    crate::setup::Mode::Apply,
-                    Some("rust-build"),
-                );
-                for row in rows {
-                    println!("rust-build setup: {row}");
-                }
-                if code != 0 {
-                    eprintln!("WARN rust-build setup failed (exit {code})");
+                // The host's Rust build settings, and the name of an OpenCode the spawner cannot
+                // find, come with every release: a fresh host has them after its first sync, an
+                // existing host keeps the keys it set itself.
+                for component in ["rust-build", "opencode-path"] {
+                    let (code, rows) = crate::setup::run_selected(
+                        &home,
+                        crate::setup::MANIFEST,
+                        crate::setup::Mode::Apply,
+                        Some(component),
+                    );
+                    for row in rows {
+                        println!("{component} setup: {row}");
+                    }
+                    if code != 0 {
+                        eprintln!("WARN {component} setup failed (exit {code})");
+                    }
                 }
                 println!("{}", crate::site::check::host_sync_line(&home));
             }
