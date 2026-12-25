@@ -72,6 +72,8 @@ fn lane_admit_with(
     }
 }
 
+#[path = "lane_admit/claim.rs"]
+mod claim;
 #[path = "lane_admit/keeper.rs"]
 mod keeper;
 

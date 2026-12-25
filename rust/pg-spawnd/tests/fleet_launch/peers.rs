@@ -45,6 +45,9 @@ pub fn invoke(name: &str, args: Vec<String>) -> bool {
             );
         }
         "claude" if args.first().is_some_and(|arg| arg == "stop") => {
+            if root.join("stop.rc").exists() {
+                process::exit(1);
+            }
             let handle = &args[1];
             fs::write(root.join("stopped"), handle).unwrap();
             let mut rows: Vec<Value> = serde_json::from_str(&read("agents.json")).unwrap();
