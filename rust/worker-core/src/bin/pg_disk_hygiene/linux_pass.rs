@@ -3,12 +3,15 @@ pub(super) use super::release::ReleasePolicy;
 use super::*;
 #[path = "options.rs"]
 mod options;
+#[path = "stages.rs"]
+mod stages;
 use options::Options;
 use pg_worker_core::{
     cargo_build_target::{BuildRoot, Sample},
     disk_hygiene::{self, Candidate, Guards, HygieneInventory, ReclaimChecks},
     hygiene_watchdog as watchdog,
 };
+use std::cell::{Cell, RefCell};
 
 #[allow(clippy::too_many_arguments)]
 /// Execute a cleanup pass and record process inventory faults and advisories.
@@ -106,8 +109,8 @@ pub(super) fn execute_with(
         cap,
     };
     // Report incomplete process evidence once per run.
-    let reader_fault = std::cell::RefCell::new(None);
-    let unreadable = std::cell::RefCell::new(std::collections::BTreeMap::new());
+    let reader_fault = RefCell::new(None);
+    let unreadable = RefCell::new(std::collections::BTreeMap::new());
     let inventory = |end| {
         inventory(end)
             .inspect(|rows| {
@@ -116,7 +119,10 @@ pub(super) fn execute_with(
                     .extend(rows.unreadable_processes.clone());
             })
             .inspect_err(|error| {
-                *reader_fault.borrow_mut() = Some(error.to_string());
+                // A read that ran out of time says nothing about the reader.
+                if error.kind() != io::ErrorKind::TimedOut {
+                    *reader_fault.borrow_mut() = Some(error.to_string());
+                }
             })
     };
     let tick = (budget.clock)();
@@ -138,8 +144,22 @@ pub(super) fn execute_with(
     for candidate in &mut candidates {
         candidate.enforce_age_floor(cutoff);
     }
-    let initial = std::cell::RefCell::new(Some(initial));
-    let inventory = |end| {
+    let stage = stages::Stage {
+        budget,
+        state,
+        pins: &pins,
+        cutoff,
+        apply,
+        run_folders: stages::run_folders(state),
+    };
+    candidates.retain(|item| !stage.goes_with_run(&item.path));
+    let free = |path: &Path| sample(path).map(|space| space.free);
+    let readable = initial.as_ref().err();
+    if readable.is_none_or(|error| error.kind() == io::ErrorKind::TimedOut) {
+        stage.work_copies(&mut report, inventory, free);
+    }
+    let initial = RefCell::new(Some(initial));
+    let first_then_fresh = |end| {
         initial
             .borrow_mut()
             .take()
@@ -171,7 +191,8 @@ pub(super) fn execute_with(
     };
     // Ranking can share a snapshot. Publishers can change any of these files within the interval,
     // including replacing an existing record, so the final guard reloads their contents.
-    let loaded = std::cell::RefCell::new(None);
+    let loaded = RefCell::new(None);
+    let runs = disk_hygiene::RunIndex::default();
     let protection = |item: &Candidate, end| {
         let mut loaded = loaded.borrow_mut();
         let now = (budget.clock)();
@@ -183,7 +204,7 @@ pub(super) fn execute_with(
         }
         match is_protected(item, &loaded.as_ref().unwrap().1) {
             Some(reason) => Ok(Some(reason)),
-            None => layout.protection(item, state, end),
+            None => layout.protection_indexed(item, state, end, &runs),
         }
     };
     let final_protection = |item: &Candidate, end| {
@@ -192,149 +213,53 @@ pub(super) fn execute_with(
         }
         Ok(is_protected(item, &load()?))
     };
-    let free = |path: &Path| sample(path).map(|space| space.free);
     let checks = ReclaimChecks {
         protection: &protection,
-        inventory: &inventory,
+        inventory: &first_then_fresh,
         space: &free,
     };
     watchdog::stage("reclaim");
-    let usable = disk_hygiene::reclaim_with_final_protection(
+    let mut finished = Ok(());
+    let usable = disk_hygiene::reclaim_in_order(
         &mut report,
         candidates,
         budget,
         &checks,
         &final_protection,
         Some(state),
-    );
-    let usable = std::cell::Cell::new(usable);
-    report
-        .stage_durations
-        .insert("inventory", inventory_seconds);
-    report.sample_devices(free);
-    let end = budget.start + budget.pass_for;
-    if usable.get() {
-        watchdog::stage("maintenance");
-        for root in &roots {
-            use std::os::unix::fs::MetadataExt;
-            let id = root.metadata()?.dev();
-            let Some(device) = report.devices.get_mut(&id) else {
-                continue;
-            };
-            let floor = Some(device.cleanup_floor_bytes);
-            let at_floor = device.start_free_bytes < floor && device.end_free_bytes >= floor;
-            if at_floor || device.end_free_bytes.is_none() || (budget.clock)() >= end {
-                continue;
-            }
-            let maintenance = disk_hygiene::sweep_checked_in(
-                &repo,
-                root,
-                &Guards::default(),
-                SystemTime::now(),
-                u64::MAX,
-                thresholds.or(Default::default()),
-                apply,
-                Some(state),
-                Some(end),
-                &|| budget.before_unlink(end),
-                |tree| {
-                    let item = Candidate::new(tree.to_path_buf(), root.clone(), SystemTime::now())?;
-                    if !usable.get() || (budget.clock)() >= end {
-                        return Ok(false);
-                    }
-                    let facts = inventory(end).inspect_err(|_| usable.set(false))?;
-                    Ok(disk_hygiene::idle_tree(tree, cutoff, end)?
-                        && !facts.blocks(tree)
-                        && final_protection(&item, end)?.is_none()
-                        && (!apply || tree.to_str().is_some()))
-                },
-            )?;
-            device.freed_bytes = device.freed_bytes.saturating_add(maintenance.freed_bytes);
-            report.summary.projected.extend(maintenance.projected);
-            report.summary.actions.extend(maintenance.actions);
-            report.summary.skipped.extend(maintenance.skipped);
-            report.budget_exhausted |= maintenance.budget_exhausted;
-            watchdog::freed(maintenance.freed_bytes);
-            if maintenance.freed_bytes > 0 {
-                report.sample_devices(free);
-            }
-        }
-    }
-    if usable.get() && (budget.clock)() < end {
-        watchdog::stage("finished_runs");
-        let (maintenance, freed) = disk_hygiene::sweep_finished_runs_with_units(
-            state,
-            &pins,
-            SystemTime::now(),
-            end,
-            apply,
-            inventory,
-            &managed,
-            |tree| {
+        &mut |report| {
+            let in_unit = |tree: &Path| {
                 let (_, units) = load()?;
                 Ok(Guards {
                     pinned: units,
                     live: vec![],
                 }
                 .pin_protects(tree))
-            },
-            &|| budget.before_unlink(end),
+            };
+            finished = stage.finished_runs(report, inventory, &managed, in_unit, free);
+            watchdog::stage("reclaim");
+        },
+    );
+    finished?;
+    let usable = Cell::new(usable);
+    report
+        .stage_durations
+        .insert("inventory", inventory_seconds);
+    report.sample_devices(free);
+    let end = budget.start + budget.pass_for;
+    if usable.get() {
+        stage.maintenance(
+            &mut report,
+            &repo,
+            &roots,
+            thresholds,
+            &usable,
+            first_then_fresh,
+            final_protection,
+            free,
         )?;
-        if maintenance.freed_bytes != 0 {
-            for (id, bytes) in freed {
-                if let Some(device) = report.devices.get_mut(&id) {
-                    device.freed_bytes = device.freed_bytes.saturating_add(bytes);
-                } else {
-                    report.summary.freed_bytes = report.summary.freed_bytes.saturating_add(bytes);
-                }
-            }
-            report.sample_devices(free);
-        }
-        report.summary.projected.extend(maintenance.projected);
-        report.summary.actions.extend(maintenance.actions);
-        report.summary.skipped.extend(maintenance.skipped);
-        report.budget_exhausted |= maintenance.budget_exhausted;
     }
-    if usable.get() && (budget.clock)() < end {
-        use std::os::unix::fs::MetadataExt as _;
-        watchdog::stage("work_copies");
-        let mut removed = false;
-        let copies = pg_worker_core::work_copies::reap_disposable(
-            Some(state),
-            end,
-            apply,
-            |tree| {
-                Ok(disk_hygiene::idle_tree(tree, cutoff, end)?
-                    && copies::guard(end, budget.clock, &pins, state, inventory)(tree)?)
-            },
-            &|| budget.before_unlink(end),
-            |path, bytes| {
-                removed = true;
-                watchdog::freed(bytes);
-                let device = path.parent().and_then(|parent| parent.metadata().ok());
-                if let Some(row) = device.and_then(|meta| report.devices.get_mut(&meta.dev())) {
-                    row.freed_bytes = row.freed_bytes.saturating_add(bytes);
-                } else {
-                    report.summary.freed_bytes = report.summary.freed_bytes.saturating_add(bytes);
-                }
-            },
-        );
-        if removed {
-            report.sample_devices(free);
-        }
-        match copies {
-            Ok(copies) => {
-                report.summary.projected.extend(copies.projected);
-                report.summary.actions.extend(copies.actions);
-                report.summary.skipped.extend(copies.skipped);
-                report.budget_exhausted |= copies.budget_exhausted;
-            }
-            Err(error) => report
-                .summary
-                .skipped
-                .push(format!("disposable work-copy cleanup unavailable: {error}")),
-        }
-    }
+    report.keep_timed_out();
     report.sync_timing(budget);
     report.unreadable_processes = unreadable.into_inner();
     if let Some(fault) = reader_fault.take() {
