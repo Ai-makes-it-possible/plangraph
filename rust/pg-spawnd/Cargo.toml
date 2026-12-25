@@ -31,6 +31,8 @@ syn = { version = "2", features = ["full", "visit"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+# Unix only: its TLS crate needs a C compiler for the target, and only Unix can read a gateway key.
+ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 [dev-dependencies]
 pg-worker-core = { path = "../worker-core", features = ["test-support"] }

@@ -434,6 +434,15 @@ dedup = "run.priority:<host>:<subject>"
 to = ["overseer"]
 
 [[check]]
+id = "host.fleet_share"
+signal = "the fleet's user slice does not enforce the share of the host profile"
+algorithm = "threshold"
+period = 3600
+hosts = ["all"]
+dedup = "host.fleet_share:<host>:<subject>"
+to = ["overseer"]
+
+[[check]]
 id = "item.review"
 signal = "an item in review for 30 minutes without a review run for its head; it starts one review per head and returns the item to open"
 algorithm = "threshold"

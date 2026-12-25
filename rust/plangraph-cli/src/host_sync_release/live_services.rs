@@ -2,6 +2,7 @@
 //! still execute a replaced file, and report the others until they no longer do.
 use super::{binary_dir, restart_plan, rollout::restore::unit_dir};
 use crate::deploy_manifest::{systemd::enabled, Manifest, Scope};
+use crate::land::deploy_host::RealSys;
 use crate::wait_pid::is_pid_alive;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -131,11 +132,6 @@ impl Sweep<'_> {
             return Ok(());
         }
         self.not_live.insert(unit.into(), why);
-        // Asked of the running program, before a restart can end it.
-        let previous = name.as_deref().filter(|_| asked).and_then(|name| {
-            let end = Limit::new().end();
-            verdict::previous(pid, name, end)
-        });
         if self.restart(unit, transient)? {
             println!("RESTARTED {unit}");
             self.not_live.remove(unit);
@@ -148,7 +144,7 @@ impl Sweep<'_> {
         // Only the restart waits: an unready spawner fails this run.
         if asked {
             let end = Limit::new().end();
-            verdict::ready(self.home, end, self.restarts, previous.as_deref())
+            verdict::ready(self.home, main_pid(unit)?, end, self.restarts)
                 .map_err(|unready| unready.why)?;
         }
         Ok(())
@@ -156,8 +152,23 @@ impl Sweep<'_> {
 
     /// Record a service that is not serving from the installed file.
     fn settle(&mut self, unit: &str, binary: Option<&str>, when: &str) -> Result<(), String> {
-        match settle(unit, binary, self.home, &self.manifest, &mut Limit::new()) {
-            Settled::Live(version) => self.spawner = version.or(self.spawner.take()),
+        let (home, manifest) = (self.home, &self.manifest);
+        match settle(
+            unit,
+            binary,
+            home,
+            manifest,
+            self.restarts,
+            &mut Limit::new(),
+        ) {
+            // A passing daemon of a replaced program releases nothing.
+            Settled::Live(Some(answer)) if !answer.current => {
+                let why = "runs another program than the installed pg-spawnd";
+                self.not_live.insert(unit.into(), why.into());
+            }
+            Settled::Live(answer) => {
+                self.spawner = answer.map(|answer| answer.version).or(self.spawner.take());
+            }
             Settled::Unready(why) | Settled::Absent(why) => {
                 self.errors.push(format!("{unit}{when}: {why}"));
                 self.not_live.insert(unit.into(), why);
@@ -285,7 +296,8 @@ fn spawner_enabled(home: &Path) -> Result<bool, String> {
     }
     // "transient" speaks of a hand-started unit of the same name, not of the installed one:
     // there only the installed unit's enablement link counts.
-    let beside = || state == "transient" && spawnd::enabled_beside_transient(home, SPAWND);
+    let beside =
+        || state == "transient" && spawnd::enabled_beside_transient(&RealSys, home, SPAWND);
     Ok(enabled(state) || beside())
 }
 
@@ -304,7 +316,7 @@ fn main_pid_within(unit: &str, limit: Duration) -> Result<u32, String> {
 }
 
 enum Settled {
-    Live(Option<String>),
+    Live(Option<verdict::Answer>),
     /// A main process is there, but it is not current or not ready.
     Unready(String),
     /// No main process of the installed program, no daemon that answers, or an unknown state.
@@ -319,6 +331,7 @@ fn settle(
     binary: Option<&str>,
     home: &Path,
     manifest: &Manifest,
+    restarts: bool,
     limit: &mut Limit,
 ) -> Settled {
     // A failed query leaves the state unknown: it is asked again while the limit lasts.
@@ -338,9 +351,8 @@ fn settle(
             Err(why) | Ok(Some((_, why))) => ControlFlow::Continue(Settled::Unready(why)),
             Ok(None) if launching => absent("has not started the installed program".to_owned()),
             Ok(None) if unit != SPAWND => ControlFlow::Break(Settled::Live(None)),
-            // A current program has no previous version to be held to.
-            Ok(None) => match verdict::ready(home, end, true, None) {
-                Ok(version) => ControlFlow::Break(Settled::Live(Some(version))),
+            Ok(None) => match verdict::ready(home, pid, end, restarts) {
+                Ok(answer) => ControlFlow::Break(Settled::Live(Some(answer))),
                 Err(unready) if unready.absent => absent(unready.why),
                 Err(unready) => ControlFlow::Break(Settled::Unready(unready.why)),
             },

@@ -86,7 +86,7 @@ fn watcher_launch_asks_for_nice_10_and_best_effort_7() {
         assert!(status.success());
         let arguments = std::fs::read_to_string(arguments).unwrap();
         assert_eq!(
-            arguments.lines().take(11).collect::<Vec<_>>(),
+            arguments.lines().take(12).collect::<Vec<_>>(),
             [
                 "--user",
                 "--quiet",
@@ -98,6 +98,7 @@ fn watcher_launch_asks_for_nice_10_and_best_effort_7() {
                 "IOSchedulingClass=best-effort",
                 "-p",
                 "IOSchedulingPriority=7",
+                "--slice=agent-runs.slice",
                 "--unit",
             ]
         );

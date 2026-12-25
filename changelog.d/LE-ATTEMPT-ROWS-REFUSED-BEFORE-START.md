@@ -1,0 +1,1 @@
+- Keep the attempt row of a run refused before its start: it starts and ends at the refusal time instead of being rejected by the Keeper.

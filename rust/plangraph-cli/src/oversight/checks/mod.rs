@@ -33,6 +33,7 @@ pub(super) mod feeder_shadow;
 #[cfg(test)]
 mod feeder_tests;
 pub(super) mod friction;
+mod host_fleet_share;
 mod host_load;
 mod install_current;
 mod item_review;
@@ -107,6 +108,7 @@ pub(super) const CHECK_IDS: &[&str] = &[
     cargo_cache::ID,
     memory::ID,
     host_load::ID,
+    host_fleet_share::ID,
     ci_variables::ID,
     alpha::ID,
     retirement::ID,
@@ -169,6 +171,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         cargo_cache::ID => cargo_cache::evaluate(ctx),
         memory::ID => memory::evaluate(ctx),
         host_load::ID => host_load::evaluate(ctx),
+        host_fleet_share::ID => host_fleet_share::evaluate(ctx),
         ci_variables::ID => ci_variables::evaluate(ctx),
         alpha::ID => alpha::evaluate(ctx),
         retirement::ID => retirement::evaluate(ctx),
