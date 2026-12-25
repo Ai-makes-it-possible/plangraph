@@ -8,7 +8,7 @@ mod feeder_shadow_gaps;
 mod fixture;
 #[path = "oversight/roles.rs"]
 mod roles;
-use fixture::{oversight, oversight_command};
+use fixture::{bus_client, oversight, oversight_command};
 
 /// Exercise repository resolution, the GitHub request, and distinct inbox findings.
 #[cfg(unix)]
@@ -88,6 +88,8 @@ fn feeder_alarm_is_deduplicated_and_acknowledged() {
     fs::create_dir_all(&feeder).unwrap();
     let event = include_str!("fixtures/oversight/feeder-error.jsonl");
     fs::write(feeder.join("events.jsonl"), event).unwrap();
+    // A bus that takes no line: the alarm stays the only finding and its line stays due.
+    bus_client(home.path(), "#!/bin/sh\nexit 1\n");
     oversight(home.path(), &["run", "--check", "feeder.error"]);
     fs::write(feeder.join("events.jsonl"), event.repeat(2)).unwrap();
     oversight(home.path(), &["run", "--check", "feeder.error"]);

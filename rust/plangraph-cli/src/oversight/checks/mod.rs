@@ -26,7 +26,7 @@ mod disk_refusals;
 mod disk_tests;
 mod disk_used;
 mod feeder;
-pub(super) use feeder::known_absences as feeder_error_absences;
+use feeder::known_absences as feeder_error_absences;
 mod feeder_notice;
 #[cfg(test)]
 mod feeder_schedule_tests;
@@ -62,6 +62,9 @@ mod run_priority;
 mod sessions;
 #[cfg(test)]
 mod sessions_tests;
+pub(super) mod sessions_waiting;
+#[cfg(test)]
+mod sessions_waiting_tests;
 pub(super) mod units;
 #[cfg(test)]
 mod units_tests;
@@ -124,6 +127,7 @@ pub(super) const CHECK_IDS: &[&str] = &[
     land_queue::ID,
     ci_waiting::ID,
     merged_open::ID,
+    sessions_waiting::ID,
 ];
 #[cfg(test)]
 pub(super) const META_IDS: &[&str] = &["oversight.blind"];
@@ -182,6 +186,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         waiting::ID => waiting::evaluate(ctx),
         always_failing::ID => always_failing::evaluate(ctx),
         merged_open::ID => merged_open::evaluate(ctx),
+        sessions_waiting::ID => sessions_waiting::evaluate(ctx),
         feeder_shadow::ID => feeder_shadow::evaluate(ctx),
         feeder_notice::ID => feeder_notice::evaluate(ctx),
         "feeder.error" | "feeder.refusal" | "feeder.stuck" | "feeder.silent" | "hold.unowned" => {
@@ -210,6 +215,16 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         units::service_failed::ID => units::service_failed::evaluate(ctx),
         "oversight.stale" => Ok(stale(ctx.heartbeat_age)),
         id => Err(format!("{id} has no evaluator")),
+    }
+}
+
+/// The subjects a reading saw to be over, which end also while something else is unreadable.
+pub(super) fn known_absences<'a>(id: &str, data: &'a Value) -> Vec<&'a str> {
+    match id {
+        feeder_shadow::ID => feeder_shadow::known_absences(data),
+        "feeder.error" => feeder_error_absences(data),
+        sessions_waiting::ID => sessions_waiting::absences(data),
+        _ => Vec::new(),
     }
 }
 
