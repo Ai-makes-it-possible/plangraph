@@ -39,7 +39,13 @@ fn queue_pool_runs_keep_cargo_and_python_state_to_the_run() {
     let wf = workflow();
     let mut scripts = vec![];
     let mut caches_of_jobs = 0;
-    for id in ["rust", "rust-test", "rust-spike"] {
+    for id in [
+        "helper",
+        "postgres-fixtures-build",
+        "rust",
+        "rust-test",
+        "rust-spike",
+    ] {
         let job = &wf["jobs"][id];
         let step = step_named(job, ISOLATION).unwrap_or_else(|| panic!("{id}"));
         assert_eq!(
@@ -70,7 +76,7 @@ fn queue_pool_runs_keep_cargo_and_python_state_to_the_run() {
             }
         }
     }
-    assert_eq!(caches_of_jobs, 3);
+    assert_eq!(caches_of_jobs, 4);
     assert!(scripts.windows(2).all(|pair| pair[0] == pair[1]));
 
     let temp = tempfile::tempdir().unwrap();
@@ -112,12 +118,20 @@ fn queue_pool_runs_keep_cargo_and_python_state_to_the_run() {
     );
 }
 
-/// The archive is built in `rust` and run by shards that may be on another computer: `env!("CARGO")` must
-/// name the same file in both.
+/// The archive is built in `rust` or `postgres-fixtures-build` and run by jobs that may be on another
+/// computer: `env!("CARGO")` must name the same file in both.
 #[test]
 fn queue_archive_namespace_gives_the_toolchain_one_path() {
     for (job, users) in [
         ("rust", &["cargo nextest archive"][..]),
+        (
+            "postgres-fixtures-build",
+            &["Build PostgreSQL fixture test archive"][..],
+        ),
+        (
+            "postgres-fixtures",
+            &["Select the fixture test programs"][..],
+        ),
         (
             "rust-test",
             &[
@@ -147,6 +161,8 @@ fn queue_archive_namespace_gives_the_toolchain_one_path() {
             ("RUST_PACKAGES", ""),
             ("GITHUB_ENV", env_file.to_str().unwrap()),
             ("GITHUB_WORKSPACE", dir.to_str().unwrap()),
+            ("PREBUILT", "1"),
+            ("FIXTURE_TARGETS", "-p pg-spawnd --lib"),
         ];
         replay(&script(job, NAMESPACE), dir, &base);
         let exported = assignments(&env_file);

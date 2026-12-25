@@ -4,7 +4,7 @@ use serde_json::{json, Map, Value};
 
 const TABLE: &str = include_str!("replies.json");
 
-/// The time of a save is the only part of these replies that differs between runs.
+/// The time of a save is all that differs between runs.
 fn timeless(value: &mut Value) {
     if let Value::Object(fields) = value {
         for (name, field) in fields {

@@ -1,7 +1,7 @@
 {
   "state_empty": {"status": 200, "body": {"can_write": true, "login": "owner", "answers": {}, "order": {"order": ["demo", "tools"], "login": null, "at": null, "seq": 0}, "can_undo": false}},
   "state_guest": {"status": 200, "body": {"can_write": false, "login": "visitor", "answers": {}, "order": {"order": [], "login": null, "at": null, "seq": 0}, "can_undo": false}},
-  "state_saved": {"status": 200, "body": {"can_write": true, "login": "owner", "answers": {"demo:ASK": {"options": ["a"], "labels": ["A"], "text": "", "login": "owner", "at": "<at>", "seq": 1, "to": "demo-lead", "delivery": "unconfirmed", "item_changed": false}}, "order": {"order": ["tools", "demo"], "login": "owner", "at": "<at>", "seq": 2}, "can_undo": true}},
+  "state_saved": {"status": 200, "body": {"can_write": true, "login": "owner", "answers": {"demo:ASK": {"options": ["a"], "labels": ["A"], "text": "", "login": "owner", "at": "<at>", "seq": 1, "to": "demo-lead", "delivery": "unconfirmed", "item_changed": false, "taken_known": true, "taken_at": null}}, "order": {"order": ["tools", "demo"], "login": "owner", "at": "<at>", "seq": 2}, "can_undo": true}},
   "saved_answer": {"status": 200, "body": {"saved": true, "value": {"options": ["a"], "labels": ["A"], "text": ""}, "login": "owner", "at": "<at>", "seq": 1, "to": "demo-lead", "delivery": "unconfirmed"}},
   "saved_order": {"status": 200, "body": {"saved": true, "value": ["tools", "demo"], "login": "owner", "at": "<at>", "seq": 2, "to": "owner-log", "delivery": "unconfirmed"}},
   "undone": {"status": 200, "body": {"saved": true, "value": ["demo", "tools"], "login": "owner", "at": "<at>", "seq": 3, "to": "owner-log", "delivery": "unconfirmed"}},

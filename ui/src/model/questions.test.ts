@@ -46,6 +46,23 @@ describe("T1: the questions", () => {
     expect(found.later.map((q) => q.item.id).sort()).toEqual(["BARE", "RECORD"])
   })
 
+  test("a reminder puts any open item off until its day, whichever part it stands in", () => {
+    const all = list([
+      item("Q", "open", ready),
+      item("BARE", "open", { waits_on_operator: true }),
+      item("TASK", "open", { waits_on_operator: true, kind: "operator_task" }),
+      item("STAYS", "open", { waits_on_operator: true }),
+    ])
+    const days = new Map([["alpha:Q", "2030-02-03"], ["alpha:BARE", "2030-02-01"], ["alpha:TASK", "2030-02-02"]])
+    const found = sections(all, undefined, days)
+    const ids = (questions: ReturnType<typeof list>) => questions.map((q) => q.item.id)
+    expect(ids(found.reminded)).toEqual(["BARE", "TASK", "Q"])
+    expect([ids(found.waiting), ids(found.unguided), ids(found.later)]).toEqual([[], [], ["STAYS"]])
+    // On its day each is back where it stood.
+    const back = sections(all, undefined, new Map())
+    expect([ids(back.waiting), ids(back.unguided), ids(back.later).sort()]).toEqual([["Q"], ["TASK"], ["BARE", "STAYS"]])
+  })
+
   test("a task without steps that waits for nothing stands apart from what waits", () => {
     const task = { waits_on_operator: true, kind: "operator_task" }
     const found = sections(list([

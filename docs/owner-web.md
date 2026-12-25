@@ -2,7 +2,9 @@
 
 `plangraph owner serve` lets the owner save answers and the project order from the page (D-7480, D-7481).
 Every write is a durable keeper message of the principal `owner-web` under the owner's login name. Another
-login gets the state with `can_write: false` and no answers, order, names or times. Spec: `docs/specs/PG-ANSWER-UI.md`. Code: `rust/plangraph-cli/src/owner_web/`.
+login gets the state with `can_write: false` and no answers, order, names or times. Specs: `docs/specs/PG-ANSWER-UI.md`,
+`docs/specs/WEB-QUESTIONS-MORE-OPTIONS.md`
+and `docs/specs/WEB-QUESTIONS-HISTORY.md`. Code: `rust/plangraph-cli/src/owner_web/`.
 
 Way of a request: browser, login proxy (login and second factor), mutual TLS sidecar
 (`deploy/keeper-proxy/`), unix socket, `plangraph owner serve`, keeper HTTP API.
@@ -19,8 +21,11 @@ Way of a request: browser, login proxy (login and second factor), mutual TLS sid
 
 | Request below `/next/api/` | Body | Success |
 | --- | --- | --- |
-| `GET state` | | `{can_write, login, answers: {key: {options, labels, text, login, at, seq, to, delivery, item_changed}}, order: {order, login, at, seq}, can_undo}`, and `unreadable: [{key, seq}]` when there is such an item, and `lists: {key: {option, sha256, items: [{key, title}]}}` when a question has a lift list |
+| `GET state` | | `{can_write, login, answers: {key: {options, labels, text, login, at, seq, to, delivery, item_changed, taken_known, taken_at}}, order: {order, login, at, seq}, can_undo}`, and `unreadable: [{key, seq}]` when there is such an item; `later: {key: {day, at, seq}}` and `asked: {key: {text, login, at, seq, to, delivery, item_changed, taken_known, taken_at}}` when there are any; a request taken back is `{seq, withdrawn: true}` there; `taken_known: false` when the time it was taken could not be asked in time, and `lists: {key: {option, sha256, items: [{key, title}]}}` when a question has a lift list |
 | `POST answer` | `{request_id, key, options, text, replaces, shown}`, and `lift_shown` when the page showed a list | `{saved: true, value: {options, labels, text}, login, at, seq, to, delivery}` |
+| `POST later` | `{request_id, key, day, replaces}`; an empty `day` takes the reminder back | `{saved: true, value: {day}, …}` |
+| `POST more` | `{request_id, key, text, replaces, shown}` | `{saved: true, value: {text}, …}` |
+| `GET history` | | `{items: {key: {answered: {at, by}, cancelled: {at, by}}}}` from the keeper's change log, read at most once in 30 seconds, an answer of the keeper entry by entry up to 64 MiB and then on after the last whole entry, with `read_at`, the time of that reading, `loading: true` until the log was once read to its end and `failed: true` when the last one did not succeed and what it gives is from before; the owner's login only |
 | `POST order` | `{request_id, order, replaces}` | `{saved: true, value: [project], …}` |
 | `POST undo` | `{request_id, replaces}` | as for the order |
 
@@ -57,7 +62,9 @@ Rows of the keeper table `messages`, bodies of version 1.
 
 | Kind | `trace_id` | `key` | `to` | Body |
 | --- | --- | --- | --- | --- |
-| answer | `owner-answer` | item key | receiver of the project | `v, kind, login, at, source, options, labels, text, replaces, epoch, question_sha256`, and `lift_sha256` when a list was shown |
+| answer | `owner-answer` | item key | the receiver of the project | `v, kind, login, at, source, options, labels, text, replaces, epoch, question_sha256`, and `lift_sha256` when a list was shown |
+| reminder | `owner-later` | item key | `owner-log` | `v, kind, login, at, source, day, replaces` |
+| request for information | `owner-more` | item key | as for an answer | `v, kind, login, at, source, words, replaces, epoch, question_sha256` |
 | order | `owner-order` | empty | `owner-log` | `v, kind, login, at, source, order, replaces, previous`, and `undo_of` for an undo |
 
 A row is the owner's only when `posted_by` and `from` are both `owner-web`, and it counts only when the body
@@ -65,6 +72,11 @@ has exactly these fields. It takes effect only when `replaces` is the number of 
 so a late or second write changes nothing. The service keeps no state of its own.
 `labels`, the words of the chosen options as the item had them when the answer was saved, is left out when
 nothing is chosen, and when the body would be longer than the keeper takes with them.
+
+A reminder and a request for information are not answers: the item stays open and nothing counts as answered.
+Their `trace_id`s are their own, so a program that does not know them does not read them. A request holds its
+words in `words`, not `text`, and empty `words` take it back. An answer saved after a reminder ends it: the page
+no longer counts that reminder, and nothing more is written.
 
 A text holds at most 2000 characters and the whole body at most 4096 bytes as the keeper counts them (a
 letter outside ASCII takes 6 or 12). A longer text is refused with the number of characters too many.
@@ -88,16 +100,28 @@ the addressee. `delivery` is `confirmed` once the addressee has acknowledged the
 `fleet-msg ack`; it means nothing else. When `item_changed` is true,
 read the item again before acting. `--take` reads the channel once and takes the answer, the rows it cannot
 read and the number of a newer answer from that one reading. `--take` of an answer that a newer one replaced is
-refused and names the answer to take, or names the newer row as one that cannot be read. A SEQ whose own row
-cannot be read is refused with that row's `written by a newer program` line, and any other SEQ that is not in
-effect with `message SEQ is not an answer in effect`. The decision row and the close of the item stay a step of
-the receiver (D-1013).
+refused, names the answer to take and shows the row in force, or names the newer row as one that cannot be read;
+of a row taken already it says so, shows it and acknowledges nothing. A SEQ whose own row cannot be read is
+refused with that row's `written by a newer program` line, and any other SEQ that is not in effect with
+`message SEQ is not an answer in effect`. The decision row and the close of the item stay a step of the receiver
+(D-1013). `--take` of a request for information prints its text, says that the owner asks for more information
+and acknowledges it (JSON: under `requests`). `owner answers` lists the open ones, those neither taken nor taken
+back, after the answers, and in JSON in that list of their own, never among `answers`; `--since` and `--key`
+narrow them as they narrow answers.
+
+## How a session learns of a row
+
+Nothing sends a saved row to a session, and the page promises no such thing. A session reads with
+`plangraph owner answers`, which lists the answers and the open requests for information; `--take <seq>` takes
+either. Until the receiver has taken it, the page says `Not read by <role> yet` of an answer, and of a request
+that it waits until a session of the project reads it and that nobody is told by itself.
 
 ## A row that cannot be read
 
 A row of `owner-web` with a field this program does not know, of another version or of another form is never
 skipped silently. Both read commands name it on stderr, `#123 KEY: written by a newer program, update this one`,
-list it in `--json` as `"unreadable"` and end with an exit code that is not 0. The older answer or order it may
+list it in `--json` as `"unreadable"` (there a request for more information also carries `"request": true`) and
+end with an exit code that is not 0. The older answer or order it may
 replace is not shown as the one in effect. The page says "Your answer to this is saved, but this page cannot
 read it yet."
 

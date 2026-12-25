@@ -293,7 +293,8 @@ target unmeasured on stderr, and the disk floor alone decides the start.
 
 Only the disk hygiene pass stores a size, every 30 minutes, for every shared
 cache the configuration names and its pool slots. A removal drops the stored size
-before it deletes, so the target counts as unmeasured until the next pass. A
+directly before the deletion runs (one that runs out of time first, its journal
+sync included, keeps both the folder and the size), so the target counts as unmeasured until the next pass. A
 removal whose reset cannot be recorded (record lock not free, disk full) is
 refused and the target stays; an admission that needed it refuses with
 `disk_low:`. Nothing is published after the deadline of a pass: a size,

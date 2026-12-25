@@ -291,6 +291,36 @@ impl Keeper {
         query: &[(String, String)],
         limit: Option<Duration>,
     ) -> Result<Value, Failure> {
+        self.response(self.reading(verb, query, limit).call())
+    }
+
+    /// The body of a read verb as it arrives, for an answer that is not held whole; the caller
+    /// bounds how much of it is read.
+    pub(crate) fn stream(
+        &self,
+        verb: &str,
+        query: &[(String, String)],
+        limit: Option<Duration>,
+    ) -> Result<Box<dyn std::io::Read>, Failure> {
+        match self.reading(verb, query, limit).call() {
+            Ok(response) if response.status().is_success() => {
+                Ok(Box::new(response.into_body().into_reader()))
+            }
+            // A refusal or a failure is short, and read as of every other verb.
+            sent => Err(self
+                .response(sent)
+                .err()
+                .unwrap_or_else(|| Failure::Transport("malformed keeper response".into()))),
+        }
+    }
+
+    /// The request of a read verb.
+    fn reading(
+        &self,
+        verb: &str,
+        query: &[(String, String)],
+        limit: Option<Duration>,
+    ) -> ureq::RequestBuilder<ureq::typestate::WithoutBody> {
         let mut request = self
             .agent
             .get(format!("{}/v1/{verb}", self.url))
@@ -304,7 +334,7 @@ impl Keeper {
         if let Some(limit) = limit {
             request = request.config().timeout_global(Some(limit)).build();
         }
-        self.response(request.call())
+        request
     }
 
     /// A write verb; `limit` replaces the client's time limit for this call.

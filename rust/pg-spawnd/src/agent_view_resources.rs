@@ -46,9 +46,13 @@ impl Configured {
     /// Read the registry that admission reads; a missing or broken one configures nothing.
     pub(super) fn read(home: &Path) -> Self {
         let config = set("XDG_CONFIG_HOME").map_or_else(|| home.join(".config"), PathBuf::from);
+        Self::read_from(home, &config, set("PLANGRAPH_HOST_NAME"))
+    }
+
+    /// `read` with the configuration folder and the host name that the variables would give.
+    pub(super) fn read_from(home: &Path, config: &Path, name: Option<String>) -> Self {
         let registry = read(&config.join("plangraph/hosts.json")).unwrap_or_default();
-        let name =
-            set("PLANGRAPH_HOST_NAME").or_else(|| registry["self"].as_str().map(str::to_owned));
+        let name = name.or_else(|| registry["self"].as_str().map(str::to_owned));
         let row = name
             .as_deref()
             .and_then(|name| policy::host_row(&registry, name))
@@ -67,16 +71,30 @@ impl Configured {
         self.row.as_ref()?["id"].as_str()
     }
 
+    /// This computer's host profile in the trusted checkout.
+    fn profile(&self) -> Option<HostProfile> {
+        let (at, id) = self.checkout.as_deref().zip(self.id())?;
+        let profile = HostProfile::load(&HostProfile::path_in(at, id)).ok()?;
+        (profile.host == id).then_some(profile)
+    }
+
     /// The drive variables that this computer's host profile generates for its units.
     fn profiled_drives(&self, home: &Path) -> BTreeMap<String, String> {
-        self.checkout
-            .as_deref()
-            .zip(self.id())
-            .and_then(|(at, id)| {
-                let profile = HostProfile::load(&HostProfile::path_in(at, id)).ok()?;
-                (profile.host == id).then(|| profile.env(&home.to_string_lossy(), 0, &|_| None))
-            })
+        self.profile()
+            .map(|profile| profile.env(&home.to_string_lossy(), 0, &|_| None))
             .unwrap_or_default()
+    }
+
+    /// The Windows drive, as `D:`, that holds the disk mounted at `mount`: the profile names
+    /// the file behind a disk of a Linux inside Windows, and of no other disk.
+    fn windows_drive(&self, mount: &Path) -> Option<String> {
+        let drives = self.profile()?.drives;
+        let disk = drives
+            .into_iter()
+            .find(|d| Path::new(&d.path) == mount)?
+            .wsl?;
+        let letter = disk.vhdx.chars().next()?.to_ascii_uppercase();
+        Some(format!("{letter}:"))
     }
 }
 
@@ -90,19 +108,25 @@ pub(super) struct Sources {
     pub(super) until: Instant,
 }
 
+/// Takes what a section has read before a step that may hang.
+pub(super) type Early<'a> = dyn Fn(Value) + 'a;
+
 /// The load at which the check dispatcher stops placing builds here, as a number of cores.
-fn cores(from: &Sources) -> Value {
+fn cores(from: &Sources, early: &Early) -> Value {
     let checkout = from.host.checkout.as_deref().unwrap_or(Path::new("."));
     let probe = from.probe.as_ref();
+    let used = probe.and_then(|probe| probe.load1).map(tenth);
+    let total = probe.map(|probe| probe.cpus);
+    early(json!({"used":used,"allowed":null,"total":total}));
+    // The threshold comes from a profile file of the checkout.
     let allowed = from.host.id().zip(probe).map(|(id, probe)| {
         tenth(probe.cpus as f64 * HostProfile::placement_cpu_threshold(checkout, id, None))
     });
-    json!({"used":probe.and_then(|probe| probe.load1).map(tenth),"allowed":allowed,
-        "total":probe.map(|probe| probe.cpus)})
+    json!({"used":used,"allowed":allowed,"total":total})
 }
 
 /// The dispatcher and the spawner keep `mem_floor_mb` of the memory free.
-fn memory(from: &Sources) -> Value {
+fn memory(from: &Sources, _: &Early) -> Value {
     let floor = from
         .host
         .row
@@ -118,10 +142,10 @@ fn memory(from: &Sources) -> Value {
     })
 }
 
-/// The work drive of the next writer and what admission keeps free on it, as admission reads
+/// The work drive of the next writer, what admission keeps free on it and its mount, as admission reads
 /// both; without a drive list the worktrees stay on the filesystem of the state directory. A
 /// process without drive variables takes those of the user manager, else of the host profile.
-fn work_drive(from: &Sources) -> io::Result<(DiskSpace, u64)> {
+fn work_drive(from: &Sources) -> io::Result<(DiskSpace, u64, Option<PathBuf>)> {
     let writers = crate::records::unbuilt_writers(&from.state, None).map_err(io::Error::other)?;
     let drive = work_disks::next_writer_drive(
         || {
@@ -136,23 +160,31 @@ fn work_drive(from: &Sources) -> io::Result<(DiskSpace, u64)> {
         |mount| work_disks::mounted_space_before(mount, Some(from.until), None),
     )?;
     if let Some(drive) = drive {
-        return Ok((drive.space, drive.required_free));
+        return Ok((drive.space, drive.required_free, Some(drive.mount)));
     }
     // A state directory that no run has created yet lies on the filesystem of its parent.
     let root = from.state.ancestors().find(|path| path.exists());
-    Ok((disk_space(root.unwrap_or(&from.state))?, 0))
+    Ok((disk_space(root.unwrap_or(&from.state))?, 0, None))
 }
 
-/// The work drive; a writer also needs its start floor free there.
-fn disk(from: &Sources) -> Value {
-    let drive = work_drive(from).ok();
-    let used = drive.map(|(space, _)| gib(space.total.saturating_sub(space.free)));
-    let allowed = drive.map(|(space, required)| {
-        gib(space
-            .total
-            .saturating_sub(required.max(DISK_FLOOR_GB << 30)))
-    });
-    json!({"used":used,"allowed":allowed,"total":drive.map(|(space, _)| gib(space.total))})
+/// The work drive; a writer also needs its start floor free there. A Linux inside Windows
+/// also names the Windows drive that limits it.
+fn disk(from: &Sources, early: &Early) -> Value {
+    let Ok((space, required, mount)) = work_drive(from) else {
+        return json!({"used":null,"allowed":null,"total":null});
+    };
+    let kept = required.max(DISK_FLOOR_GB << 30);
+    let mut found = json!({"used":gib(space.total.saturating_sub(space.free)),
+        "allowed":gib(space.total.saturating_sub(kept)),"total":gib(space.total)});
+    let profiled = from.host.id().is_some() && from.host.checkout.is_some();
+    if let Some(mount) = mount.filter(|_| profiled) {
+        // The drive comes from a profile file of the checkout.
+        early(found.clone());
+        if let Some(drive) = from.host.windows_drive(&mount) {
+            found["limited_by_drive"] = drive.into();
+        }
+    }
+    found
 }
 
 /// The CPUs this process may run on, as writer admission counts them: a CPU quota does not
@@ -178,7 +210,7 @@ fn affinity() -> Option<u64> {
 }
 
 /// The fleet writer places: the limit and the count that native writer admission compares.
-fn places(from: &Sources) -> Value {
+fn places(from: &Sources, early: &Early) -> Value {
     let host = &from.host;
     // Without this computer's row and a trusted checkout the limiting profile is unknown.
     let profile = host
@@ -197,6 +229,8 @@ fn places(from: &Sources) -> Value {
     let allowed = profile
         .as_ref()
         .and_then(|profile| policy::writer_places(profile, &cpus, &total_mb));
+    // The count reads every run record, so the limit goes ahead of it.
+    early(json!({"used":null,"allowed":allowed}));
     // Admission counts no writer where the state folder has no runs folder, and so does this.
     // Without the state folder, or with runs that cannot be listed, the count is unknown.
     let listed = match fs::read_dir(from.state.join("runs")) {
@@ -206,7 +240,7 @@ fn places(from: &Sources) -> Value {
     let used = listed
         .then(|| {
             let request = json!({"profile":profile.unwrap_or_else(|| json!({})),"card":{},
-                "places":allowed,"runs":crate::records::read_runs(&from.state)});
+                "places":allowed,"runs":crate::records::read_open_runs(&from.state)});
             policy::decision(&request, "capacity").ok()
         })
         .flatten()
@@ -214,7 +248,7 @@ fn places(from: &Sources) -> Value {
     json!({"used":used,"allowed":allowed})
 }
 
-type Section = (&'static str, fn(&Sources) -> Value);
+pub(super) type Section = (&'static str, fn(&Sources, &Early) -> Value);
 /// The numbers of one computer, each under its name in the inventory.
 pub(super) const SECTIONS: [Section; 4] = [
     ("cores", cores),

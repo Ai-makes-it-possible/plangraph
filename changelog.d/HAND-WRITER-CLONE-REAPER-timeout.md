@@ -1,0 +1,1 @@
+- **HAND-WRITER-CLONE-REAPER:** A hand-writer clone whose Git reads run out of time is kept as `run_budget` for the next pass, not as `probe_unavailable`.

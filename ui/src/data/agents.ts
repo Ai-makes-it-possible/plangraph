@@ -34,6 +34,8 @@ export interface AgentHost {
   collectedAt: string | null
   lastContactAt: string | null
   resources: Resources | null
+  /** The drive, as `D:`, that limits the disk of a computer whose Linux runs inside Windows. */
+  limitedByDrive: string | null
   failedSources: { source: string; reason: string | null }[]
   /** Null where the file says that they are not known. */
   agents: Agent[] | null
@@ -81,6 +83,7 @@ export function readAgents(value: unknown): AgentsFile {
       collectedAt: str(h.collected_at),
       lastContactAt: str(h.last_contact_at),
       resources: resources(h.resources),
+      limitedByDrive: /^[A-Z]:$/.test(str(h.limited_by_drive) ?? "") ? str(h.limited_by_drive) : null,
       failedSources: entries(h.failed_sources, (f) => {
         const source = str(f.source)
         return source ? { source, reason: str(f.reason) } : null

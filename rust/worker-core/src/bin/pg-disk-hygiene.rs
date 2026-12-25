@@ -186,3 +186,11 @@ mod tests;
 #[cfg(all(test, target_os = "linux"))]
 #[path = "pg_disk_hygiene/release_tests.rs"]
 mod release_tests;
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "pg_disk_hygiene/scan_budget_tests.rs"]
+mod scan_budget_tests;
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "pg_disk_hygiene/run_folder_tests.rs"]
+mod run_folder_tests;

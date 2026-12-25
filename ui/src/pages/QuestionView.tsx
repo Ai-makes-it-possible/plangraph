@@ -4,7 +4,8 @@ import type { GroupsFile } from "@/data/groups"
 import type { PlanFile } from "@/data/plan"
 import { changeOf, type Answers } from "@/data/useAnswers"
 import type { Owner } from "@/data/useOwner"
-import { plural } from "@/lib/format"
+import { useRecorded } from "@/data/useRecorded"
+import { day, plural } from "@/lib/format"
 import { hrefOf } from "@/lib/route"
 import type { ItemIndex } from "@/model/details"
 import { isClosed, waitsForOwner } from "@/model/counts"
@@ -54,7 +55,8 @@ export function QuestionView({ question, index, plan, groups, owner, answers, no
   // It is read before a choice; folded once it needs no answer, and where a change of it is to be shown.
   // What is over is read as it was asked: its text, its options and what was answered.
   const over = isClosed(item)
-  const past = over || !item.waitsOnOperator ? historyOf([item], owner.state?.answers, owner.state?.unreadable ?? new Map()).find((each) => each.key === item.key) : undefined
+  const { items: recorded } = useRecorded(!!owner.state?.canWrite && (over || !item.waitsOnOperator))
+  const past = over || !item.waitsOnOperator ? historyOf([item], owner.state?.answers, owner.state?.unreadable ?? new Map(), recorded).find((each) => each.key === item.key) : undefined
   const upfront = !!parts.body && (over || waitsForOwner(item)) && answer?.itemChanged !== false && !changed?.differed
   // Nothing is saved against a text that was not open since it changed: until a save, it cannot be folded.
   const unread = !!changed?.differed || (answerable(item) && !!answer && answer.itemChanged !== false)
@@ -130,6 +132,11 @@ export function QuestionView({ question, index, plan, groups, owner, answers, no
             </ul>
           )}
           <PastAnswer past={past} planOnly />
+          {past.when && (
+            <p data-testid="past-when" className="text-xs text-muted-foreground">
+              {past.when.label} {day(past.when.at) ?? past.when.at}
+            </p>
+          )}
         </section>
       )}
 

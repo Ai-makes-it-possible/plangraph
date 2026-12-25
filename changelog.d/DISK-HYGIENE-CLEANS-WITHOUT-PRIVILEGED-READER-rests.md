@@ -1,0 +1,1 @@
+- **DISK-HYGIENE-CLEANS-WITHOUT-PRIVILEGED-READER:** A stored size is cleared only directly before its deletion runs, and the hard-stop row reaches the journal when stdout is closed.

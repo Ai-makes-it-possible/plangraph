@@ -44,6 +44,11 @@ pub fn open_record(path: &Path) -> std::io::Result<std::fs::File> {
 
 /// The JSON value of a record file, read within `MAX_RECORD_BYTES`.
 pub fn read_json(path: &Path) -> Result<Value, ReadError> {
+    serde_json::from_slice(&read_bytes(path)?).map_err(|_| ReadError::Invalid)
+}
+
+/// The bytes of a record file, for a caller that reads only part of them.
+pub fn read_bytes(path: &Path) -> Result<Vec<u8>, ReadError> {
     let read = || -> std::io::Result<Vec<u8>> {
         let metadata = std::fs::symlink_metadata(path)?;
         if !metadata.is_file() || metadata.len() > MAX_RECORD_BYTES {
@@ -65,5 +70,5 @@ pub fn read_json(path: &Path) -> Result<Value, ReadError> {
     if bytes.len() as u64 > MAX_RECORD_BYTES {
         return Err(ReadError::Invalid);
     }
-    serde_json::from_slice(&bytes).map_err(|_| ReadError::Invalid)
+    Ok(bytes)
 }

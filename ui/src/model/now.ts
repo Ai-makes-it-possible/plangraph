@@ -22,10 +22,14 @@ export interface HostCard {
   collectedAt: string | null
   lastContactAt: string | null
   failed: { source: string; reason: string }[]
+  /** A source of the runs was not read, so they may not be all of them. */
+  partial: boolean
   /** The fleet sample of the plan. */
   load: { cpu: string | null; ram: string | null; disk: string | null }
   /** What the agent file says about use and allowance. */
   resources: Resources | null
+  /** What limits its disk, in words. */
+  limit: string | null
   runs: Run[]
 }
 
@@ -38,28 +42,35 @@ export interface Meter {
 
 const figure = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1))
 
-/** `sample` is what the fleet sample says of this number; it stands in where the use is not measured. */
-function meter(label: string, unit: string, { used, allowed, total }: Amount, machine: boolean, sample: string | null = null): Meter {
+/** A source named after a number stands for its measurement, not for runs. */
+const NUMBERS = ["cores", "memory", "disk", "places"]
+
+/** `sample` is what the fleet sample says of this number; it stands in where the use is not measured. `cut` says that the measurement did not end: what is missing then was not read. */
+function meter(label: string, unit: string, { used, allowed, total }: Amount, machine: boolean, sample: string | null = null, cut = false): Meter {
+  const missing = cut ? "not read" : "not measured"
   const main =
     used !== null && allowed !== null
       ? `${figure(used)} of ${figure(allowed)} ${unit}`
       : used !== null
-        ? `${figure(used)} ${unit} used, allowance not measured`
+        ? `${figure(used)} ${unit} used, allowance ${missing}`
         : sample !== null
-          ? sample + (allowed === null ? "" : `, ${figure(allowed)} ${unit} allowed`)
+          ? `${cut ? "not read, " : ""}older sample: ${sample}` + (allowed === null ? "" : `, ${figure(allowed)} ${unit} allowed`)
           : allowed !== null
-            ? `use not measured, ${figure(allowed)} ${unit} allowed`
-            : "not measured"
-  const size = !machine ? "" : total !== null ? `, machine has ${figure(total)}` : main === "not measured" ? "" : ", machine size not measured"
+            ? `use ${missing}, ${figure(allowed)} ${unit} allowed`
+            : missing
+  const size = !machine ? "" : total !== null ? `, machine has ${figure(total)}` : main === missing ? "" : `, machine size ${missing}`
   return { label, text: main + size, share: used !== null && allowed !== null && allowed > 0 ? Math.min(used / allowed, 1) : null }
 }
 
-export const meters = (r: Resources, load: HostCard["load"] = { cpu: null, ram: null, disk: null }): Meter[] => [
-  meter("Cores", "cores", r.cores, true, load.cpu && `${load.cpu} of CPU in use`),
-  meter("Memory", "GB memory", r.memoryGb, true, load.ram && `${load.ram} free`),
-  meter("Disk", "GB disk", r.diskGb, true, load.disk && `${load.disk} free`),
-  meter("Places", "places", r.places, false),
-]
+export function meters(r: Resources, load: HostCard["load"] = { cpu: null, ram: null, disk: null }, failed: HostCard["failed"] = []): Meter[] {
+  const cut = (number: string) => failed.some((f) => f.source === number)
+  return [
+    meter("Cores", "cores", r.cores, true, load.cpu && `${load.cpu} of CPU in use`, cut("cores")),
+    meter("Memory", "GB memory", r.memoryGb, true, load.ram && `${load.ram} free`, cut("memory")),
+    meter("Disk", "GB disk", r.diskGb, true, load.disk && `${load.disk} free`, cut("disk")),
+    meter("Places", "places", r.places, false, null, cut("places")),
+  ]
+}
 
 /** Every reason `pg-spawnd agents-view` writes; each sentence says only what holds wherever its word is written. */
 const REASONS: Record<string, string> = {
@@ -69,7 +80,7 @@ const REASONS: Record<string, string> = {
   invalid_response: "No usable answer from this computer was read.",
   no_route: "No way to reach this computer is set up.",
   ssh_failed: "Asking this computer for its agents failed.",
-  timeout: "Asking this computer for its agents gave no result in time.",
+  timeout: "No result came in time.",
   config_unreadable: "The configuration holds no usable list of computers.",
   missing: "A file or folder of it was not found.",
   denied: "Reading a file or folder of it is not allowed.",
@@ -124,15 +135,17 @@ export function hostCards(file: AgentsFile | null, fleet: HostSample[], index: I
       collectedAt: h.collectedAt,
       lastContactAt: h.lastContactAt,
       failed: h.failedSources.map((f) => ({ source: f.source, reason: reasonWords(f.reason) })),
+      partial: h.failedSources.some((f) => !NUMBERS.includes(f.source)),
       load: load(id),
       resources: h.resources,
+      limit: h.limitedByDrive && `Limited by drive ${h.limitedByDrive}`,
       runs: (h.agents ?? []).map((a) => run(a, index)).sort((a, b) => (a.ageS ?? Infinity) - (b.ageS ?? Infinity)),
     }
   })
   // The fleet part may still use older names, which would show one computer twice.
   for (const { host } of cards.length ? [] : fleet) {
     const reason = file ? "No data about its agents." : "No list of agents."
-    cards.push({ host, readable: false, reason, collectedAt: null, lastContactAt: null, failed: [], load: load(host), resources: null, runs: [] })
+    cards.push({ host, readable: false, reason, collectedAt: null, lastContactAt: null, failed: [], partial: false, load: load(host), resources: null, limit: null, runs: [] })
   }
   return cards.sort((a, b) => Number(b.readable) - Number(a.readable) || a.host.localeCompare(b.host))
 }

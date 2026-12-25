@@ -1,7 +1,7 @@
 //! The store is the keeper table `messages`. Here: what a saved row is, which row is in
 //! effect, what an item takes and what the commands read. `handle` runs one admitted request
 //! of the page, whose work is in `requests`. The doors in `serve` come first.
-use super::requests::Session;
+use super::requests::{Memory, Session};
 use super::Config;
 use crate::fleet_msg::endpoint::Keeper;
 use crate::fleet_msg::{rows, Failure};
@@ -24,11 +24,15 @@ pub(super) const BODY_MAX: usize = 4096;
 /// Rows of one `messages` response of the keeper.
 const PAGE: usize = 1000;
 
+#[derive(Clone, Copy)]
 pub(super) enum Action {
     State,
     Answer,
     Order,
     Undo,
+    Later,
+    More,
+    History,
 }
 
 /// An HTTP status and its JSON body.
@@ -158,6 +162,75 @@ impl Body for OrderBody {
     }
 }
 
+/// "Remind me on <day>"; no answer. An empty day takes the reminder back.
+#[derive(Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct LaterBody {
+    pub(super) v: u8,
+    pub(super) kind: String,
+    pub(super) login: String,
+    pub(super) at: String,
+    pub(super) source: String,
+    pub(super) day: String,
+    pub(super) replaces: i64,
+}
+
+impl Body for LaterBody {
+    const TRACE: &'static str = "owner-later";
+    const KIND: &'static str = "later";
+    const KEYED: bool = true;
+    fn header(&self) -> (u8, &str, &str) {
+        (self.v, &self.kind, &self.source)
+    }
+    fn replaces(&self) -> i64 {
+        self.replaces
+    }
+    fn value(&self) -> Value {
+        json!({"day": self.day})
+    }
+    fn saved_by(&self) -> (&str, &str) {
+        (&self.login, &self.at)
+    }
+}
+
+/// "I need more information"; no answer.
+#[derive(Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MoreBody {
+    pub(super) v: u8,
+    pub(super) kind: String,
+    pub(super) login: String,
+    pub(super) at: String,
+    pub(super) source: String,
+    /// Not `text`: what types the `text` of any row into a session leaves these alone. Empty
+    /// takes the request back.
+    pub(super) words: String,
+    pub(super) replaces: i64,
+    pub(super) epoch: i64,
+    pub(super) question_sha256: String,
+}
+
+impl Body for MoreBody {
+    const TRACE: &'static str = "owner-more";
+    const KIND: &'static str = "more";
+    const KEYED: bool = true;
+    fn header(&self) -> (u8, &str, &str) {
+        (self.v, &self.kind, &self.source)
+    }
+    fn replaces(&self) -> i64 {
+        self.replaces
+    }
+    fn value(&self) -> Value {
+        json!({"text": self.words})
+    }
+    fn saved_by(&self) -> (&str, &str) {
+        (&self.login, &self.at)
+    }
+    fn text(&self) -> &str {
+        &self.words
+    }
+}
+
 pub(super) struct Row<B> {
     pub seq: i64,
     pub key: String,
@@ -270,7 +343,7 @@ pub(super) fn in_effect<B: Body>(
 }
 
 /// `in_effect`, telling `took` each row that takes effect, oldest first.
-fn follow<B: Body>(
+pub(super) fn follow<B: Body>(
     keeper: &Keeper,
     key: Option<&str>,
     deadline: Option<Instant>,
@@ -380,8 +453,7 @@ pub(super) fn check_length<B: Body>(body: &B, sent: &Value) -> Result<(), Reply>
 }
 
 /// E5: whether an item allows several answers. The field wins when it exists; the keeper
-/// stores none, so one line of the block `Decision parts:` of the description says it. The
-/// block ends at the first blank line; a second heading leaves the setting missing.
+/// stores none, so a line of the block `Decision parts:` says it.
 fn several_answers(item: &Value) -> bool {
     let field = &item["choices"]["multiple"];
     if !field.is_null() {
@@ -500,20 +572,21 @@ pub fn question_digest(item: &Value) -> String {
     format!("{:x}", Sha256::digest(parts.join("\u{1f}")))
 }
 
-/// The answers in effect as the commands print them, oldest first, and the rows of the channel
-/// that this program cannot read.
-/// The answers in effect, the rows that cannot be read and, when a newer answer replaced the one asked
-/// for, the number in effect instead of it.
+/// The rows in effect of one kind as the commands print them, oldest first, the rows of the
+/// channel that this program cannot read and, when a newer row replaced the one asked for, the
+/// number in effect instead of it.
 type Read = (Vec<Value>, Vec<Value>, Option<i64>);
 
 /// All three from one reading of the rows.
-pub(super) fn answers(
+fn listed<B: Body>(
     keeper: &Keeper,
     key: Option<&str>,
     take: Option<i64>,
+    deadline: Option<Instant>,
+    entry: impl Fn(Row<B>) -> Value,
 ) -> Result<Read, Failure> {
     let mut taken = None;
-    let chains = follow::<AnswerBody>(keeper, key, None, |row| {
+    let chains = follow::<B>(keeper, key, deadline, |row| {
         if Some(row.seq) == take {
             taken = Some(row.key.clone());
         }
@@ -521,29 +594,61 @@ pub(super) fn answers(
     let newer = taken
         .map(|key| chains.head(&key))
         .filter(|now| Some(*now) != take);
-    let mut rows: Vec<Row<AnswerBody>> = chains.rows.into_values().collect();
+    let mut rows: Vec<Row<B>> = chains.rows.into_values().collect();
     rows.sort_by_key(|row| row.seq);
-    let answers = rows
-        .into_iter()
-        .map(|row| {
-            let body = row.body;
-            json!({"seq": row.seq, "key": row.key, "options": body.options,
-                "labels": body.labels, "text": body.text, "login": body.login, "at": body.at,
-                "to": row.to, "delivery": row.delivery, "epoch": body.epoch,
-                "question_sha256": body.question_sha256})
-        })
-        .collect();
-    Ok((answers, chains.unreadable, newer))
+    let entries = rows.into_iter().map(entry).collect();
+    Ok((entries, chains.unreadable, newer))
 }
 
-/// Whether the item differs from the one an answer of `answers` was given for.
-pub(super) fn item_changed(keeper: &Keeper, answer: &Value) -> Result<bool, Failure> {
-    let key = answer["key"].as_str().unwrap_or_default().to_owned();
+pub(super) fn answers(
+    keeper: &Keeper,
+    key: Option<&str>,
+    take: Option<i64>,
+    deadline: Option<Instant>,
+) -> Result<Read, Failure> {
+    listed::<AnswerBody>(keeper, key, take, deadline, |row| {
+        let body = row.body;
+        json!({"seq": row.seq, "key": row.key, "options": body.options,
+            "labels": body.labels, "text": body.text, "login": body.login, "at": body.at,
+            "to": row.to, "delivery": row.delivery, "epoch": body.epoch,
+            "question_sha256": body.question_sha256})
+    })
+}
+
+/// The requests for more information in effect.
+pub(super) fn requests(
+    keeper: &Keeper,
+    key: Option<&str>,
+    take: Option<i64>,
+    deadline: Option<Instant>,
+) -> Result<Read, Failure> {
+    listed::<MoreBody>(keeper, key, take, deadline, |row| {
+        let body = row.body;
+        json!({"seq": row.seq, "key": row.key, "text": body.words, "login": body.login,
+            "at": body.at, "to": row.to, "delivery": row.delivery,
+            "question_sha256": body.question_sha256, "withdrawn": body.words.is_empty()})
+    })
+}
+
+/// Whether the text of the item differs from the one a request was made about.
+pub(super) fn text_changed(keeper: &Keeper, request: &Value) -> Result<bool, Failure> {
+    let item = shown_item(keeper, request)?;
+    Ok(request["question_sha256"] != stored_digest(&item).as_str())
+}
+
+/// The item of a printed row.
+fn shown_item(keeper: &Keeper, row: &Value) -> Result<Value, Failure> {
+    let key = row["key"].as_str().unwrap_or_default().to_owned();
     let query = [
         ("key".to_owned(), key),
         ("fmt".to_owned(), "json".to_owned()),
     ];
-    let item = keeper.get("show", &query, None)?;
+    keeper.get("show", &query, None)
+}
+
+/// Whether the item differs from the one an answer of `answers` was given for.
+pub(super) fn item_changed(keeper: &Keeper, answer: &Value) -> Result<bool, Failure> {
+    let item = shown_item(keeper, answer)?;
     Ok(item["epoch"] != answer["epoch"]
         || answer["question_sha256"] != stored_digest(&item).as_str())
 }
@@ -571,6 +676,7 @@ pub(super) fn saved_order(keeper: &Keeper) -> Result<Value, Failure> {
 pub(super) fn handle(
     config: &Config,
     keeper: &Keeper,
+    memory: &Memory,
     deadline: Instant,
     login: &str,
     action: Action,
@@ -579,6 +685,7 @@ pub(super) fn handle(
     let session = Session {
         config,
         keeper,
+        memory,
         deadline,
         login,
     };
@@ -587,6 +694,9 @@ pub(super) fn handle(
         Action::Answer => session.answer(body),
         Action::Order => session.order(body),
         Action::Undo => session.undo(body),
+        Action::Later => session.later(body),
+        Action::More => session.more(body),
+        Action::History => session.history(),
     }
     .unwrap_or_else(|refusal| refusal)
 }

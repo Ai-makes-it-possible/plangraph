@@ -12,6 +12,8 @@ pub use crate::disk_finished_runs::{
     sweep_finished_runs, sweep_finished_runs_in, sweep_finished_runs_with_units,
 };
 #[cfg(target_os = "linux")]
+pub use crate::sweep_runs::RunIndex;
+#[cfg(target_os = "linux")]
 pub use finished_targets::reap_finished_targets;
 #[cfg(target_os = "linux")]
 pub(crate) use hygiene_report::display_path;
@@ -19,9 +21,12 @@ pub(crate) use hygiene_report::display_path;
 pub use hygiene_report::{Device, HygieneReport, KeptPath};
 #[cfg(target_os = "linux")]
 pub use plan::{
-    rank_candidates, reclaim, reclaim_with_final_protection, refresh_ranking, Budget, Candidate,
-    FinalProof, Layout, Ranked, ReclaimChecks, StatedThresholds,
+    rank_candidates, reclaim, reclaim_in_order, reclaim_with_final_protection, refresh_ranking,
+    Budget, Candidate, FinalProof, Layout, Ranked, ReclaimChecks, StatedThresholds,
 };
+#[cfg(any(target_os = "linux", windows))]
+#[path = "disk_hygiene_outcome.rs"]
+mod outcome;
 
 use crate::host_command;
 use serde::Serialize;
@@ -70,6 +75,9 @@ pub struct Report {
     /// Some operation ran out of its stage's time.
     #[serde(skip)]
     pub budget_exhausted: bool,
+    /// Paths a stage did not reach in its time, with their size where one is known.
+    #[serde(skip)]
+    pub timed_out: Vec<(PathBuf, Option<u64>)>,
 }
 
 impl Report {
@@ -77,6 +85,9 @@ impl Report {
     pub(crate) fn skip_failed(&mut self, path: &Path, context: &str, error: &io::Error) {
         let late = error.kind() == io::ErrorKind::TimedOut;
         self.budget_exhausted |= late;
+        if late {
+            self.timed_out.push((path.to_path_buf(), None));
+        }
         let path = path.display();
         self.skipped.push(match late {
             true => format!("{path}: run_budget"),
@@ -219,6 +230,7 @@ mod hygiene_report {
                 .as_object_mut()
                 .unwrap()
                 .append(extra.as_object_mut().unwrap());
+            self.add_partial(&mut report);
             Ok(report)
         }
 

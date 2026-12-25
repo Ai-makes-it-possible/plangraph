@@ -364,7 +364,9 @@ fn only_the_expected_jobs_may_run_on_a_workstation_runner() {
     let win = format!(
         "vars.CI_SELF_HOSTED_WIN == '1' && vars.CI_WIN_RUNNER_LABELS != '' && {FORK_GUARD}"
     );
-    let expected = [
+    let mut expected = [
+        "helper",
+        "postgres-fixtures-build",
         "pytest",
         "rust",
         "rust-lint",
@@ -385,8 +387,7 @@ fn only_the_expected_jobs_may_run_on_a_workstation_runner() {
                 assert_eq!(runner, want, "{id}");
                 continue;
             }
-            let windows = id.starts_with("rust-windows");
-            let (cond, labels, fallback) = if windows {
+            let (cond, labels, fallback) = if id.starts_with("rust-windows") {
                 (&win, "CI_WIN_RUNNER_LABELS", "windows-latest")
             } else {
                 (&linux, "CI_LINUX_RUNNER_LABELS", "ubuntu-24.04")
@@ -401,7 +402,6 @@ fn only_the_expected_jobs_may_run_on_a_workstation_runner() {
         }
     }
     seen.sort();
-    let mut want = expected.to_vec();
-    want.sort();
-    assert_eq!(seen, want);
+    expected.sort();
+    assert_eq!(seen, expected);
 }
