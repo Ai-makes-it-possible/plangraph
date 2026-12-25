@@ -575,7 +575,7 @@ names each undelivered alert with the exit code of
 The keeper host runs oversight every minute. The [oversight inbox guide](operations/oversight-inbox.md)
 covers schedules, collection, acknowledgements and the failed-unit baseline.
 The same guide describes `units.service-failed` (one line per failed manifest
-unit) and `keeper.waiting`, which replaced the Python oversight-check unit.
+unit), `keeper.waiting` (replaced the Python oversight check) and `keeper.routes` (a route of main is not served).
 A failed unit of the manifest is named also when its file is gone, and a forced
 `oversight run --check host.load` neither files nor clears the overflow finding and takes up no line to send.
 On workers, `plangraph oversight run --check feeder.notice` reads persisted feeder

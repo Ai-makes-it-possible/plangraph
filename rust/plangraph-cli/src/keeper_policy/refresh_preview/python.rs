@@ -8,7 +8,9 @@ pub(super) mod claim;
 mod close_memory_test;
 mod commit_alias;
 mod daemon;
+pub(super) mod decision_close;
 mod decision_reads;
+mod decision_sync;
 mod delivery;
 pub(super) mod deployment;
 mod deployment_graph;
@@ -17,6 +19,7 @@ mod frozen_apply;
 #[cfg(test)]
 pub(super) mod frozen_apply_tests;
 mod keeper_rules;
+pub(super) mod lane_close;
 mod lift;
 pub(super) mod merged_open;
 pub(super) mod named_close;
@@ -27,6 +30,8 @@ pub(super) mod reconcile_tests;
 mod release;
 pub(super) mod request_rss;
 pub(super) mod review_return;
+#[cfg(test)]
+mod route_manifest_tests;
 pub(super) mod scheduled_close;
 pub(super) mod snapshot_cache;
 mod spec_prerequisites;

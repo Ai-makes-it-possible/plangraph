@@ -334,6 +334,16 @@ to = ["overseer"]
 limit = 2
 
 [[check]]
+id = "keeper.routes"
+signal = "routes of the running keeper against the route tables of origin main"
+algorithm = "threshold"
+period = 3600
+hosts = ["keeper"]
+dedup = "keeper.routes:<host>:<subject>"
+to = ["overseer"]
+limit = 1
+
+[[check]]
 id = "oversight.unit"
 signal = "keeper oversight timer disabled or late, or its service failed"
 algorithm = "threshold"

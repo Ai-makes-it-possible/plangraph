@@ -11,6 +11,7 @@ use std::{
 };
 
 mod registry;
+pub(crate) mod route_parity;
 mod startup;
 
 pub(crate) const KEEPER: &str = "plangraph-keeper.service";

@@ -37,3 +37,8 @@ A missing record fails with `keeper_native_refresh_missing`.
 A failed step restores the previous drop-in and restarts the previous
 checkout even when the candidate is unavailable or the probe still holds its lease.
 A schema change requires the protected migration command.
+
+The `keeper.routes` oversight check runs hourly on the keeper host. It reads the route tables at the head of
+`main` on the checkout's `origin`, with `rust/plangraph-cli/src/keeper_deploy/native_routes.txt` for
+the routes that Rust adds, and asks the running Keeper about each one without a token. It names
+every route that is not served; an answer that settles nothing is an error, never a pass.

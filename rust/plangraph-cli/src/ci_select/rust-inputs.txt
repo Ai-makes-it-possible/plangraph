@@ -177,7 +177,9 @@ src/plangraph/config/prompt_transport_v1.json
 docs/operations/ci-runners.example.toml
 src/plangraph/spawner/**
 src/plangraph/keeper/__init__.py
+src/plangraph/inbox/routes.py
 src/plangraph/keeper/api.py
+src/plangraph/keeper/api_routes.py
 src/plangraph/keeper/auth.py
 src/plangraph/keeper/context_sources.py
 src/plangraph/keeper/db.py

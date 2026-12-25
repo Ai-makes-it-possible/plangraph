@@ -168,6 +168,7 @@ checks or the standalone worker use also runs that suite. A test refuses a page 
 database test names and the registry does not list. The Rust
 workflow replay checks that the host-install test stays in this partition,
 so the host-install test is registered as a Rust input.
+The Keeper route tests read `keeper/api_routes.py` and `inbox/routes.py`, so both are too.
 
 Every six hours the schedule runs every suite on the default branch. If a
 successful attempt already recorded full coverage of that exact main commit,

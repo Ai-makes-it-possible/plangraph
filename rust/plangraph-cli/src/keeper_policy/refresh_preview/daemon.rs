@@ -254,6 +254,7 @@ fn run_pass(
         response["held"] = json!(held);
         super::report::attach_dispositions(&session, &mut response)?;
     }
+    super::python::lane_close::annotate(&mut response);
     Ok(response)
 }
 
