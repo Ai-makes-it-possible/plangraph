@@ -2,7 +2,7 @@
 //! a worktree step needs before `writer-control.lock`, so `writer-stop` is never refused while a
 //! lease wait runs.
 use super::Host;
-use pg_worker_core::{cargo_cache, cargo_lease_wait, lockfile::LockGuard, run::lifecycle};
+use pg_worker_core::{cargo_lease_wait, lockfile::LockGuard, run::lifecycle};
 use serde_json::{json, Value};
 use std::{any::Any, io, path::Path, process::Command, time::Duration};
 
@@ -42,20 +42,32 @@ impl Host {
         if needs.target {
             self.cargo_slot(&self.cargo_build()?)?;
         }
-        let mut policy: Option<Box<dyn Any>> = None;
-        if needs.policy {
-            let pin = self.cargo_build()?;
-            let lease = self
-                .wait_for_cargo_lease(&pin.primary, || {
-                    cargo_cache::build_writer_lease(&pin, &pin.primary)
-                })
-                .map_err(|error| error.to_string())?;
-            policy = Some(Box::new(lease));
-        }
+        let policy = if needs.policy {
+            self.wait_for_policy_lease()?
+        } else {
+            None
+        };
         Ok(Locked {
             _control: crate::writer_control::mutation_guard(&self.record_path)?,
             _policy: policy,
         })
+    }
+
+    /// The shared lease of the gate policy build, waited for. Only Linux has a build lease.
+    #[cfg(target_os = "linux")]
+    fn wait_for_policy_lease(&self) -> Result<Option<Box<dyn Any>>, String> {
+        let pin = self.cargo_build()?;
+        let lease = self
+            .wait_for_cargo_lease(&pin.primary, || {
+                pg_worker_core::cargo_cache::build_writer_lease(&pin, &pin.primary)
+            })
+            .map_err(|error| error.to_string())?;
+        Ok(Some(Box::new(lease)))
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn wait_for_policy_lease(&self) -> Result<Option<Box<dyn Any>>, String> {
+        Ok(None)
     }
 
     /// The lock of a fast-check run: a local one builds in the run's target, a remote one only
@@ -81,16 +93,20 @@ impl Host {
         root: &Path,
         cargo: &mut Command,
     ) -> Result<pg_worker_core::writer_publish::Lease, String> {
-        if !root.join("rust/pg-policy/Cargo.toml").is_file() {
-            return Ok(None);
+        #[cfg(target_os = "linux")]
+        if root.join("rust/pg-policy/Cargo.toml").is_file() {
+            let pin = self.cargo_build()?;
+            cargo
+                .env("CARGO_TARGET_DIR", &pin.primary)
+                .env("CARGO_BUILD_BUILD_DIR", &pin.primary);
+            let lease = pg_worker_core::cargo_cache::build_writer_lease(&pin, &pin.primary)
+                .map_err(|error| error.to_string())?;
+            return Ok(Some(Box::new(lease)));
         }
-        let pin = self.cargo_build()?;
-        cargo
-            .env("CARGO_TARGET_DIR", &pin.primary)
-            .env("CARGO_BUILD_BUILD_DIR", &pin.primary);
-        let lease = cargo_cache::build_writer_lease(&pin, &pin.primary)
-            .map_err(|error| error.to_string())?;
-        Ok(Some(Box::new(lease)))
+        // As `writer_publish::policy_lease`: without a build lease there is nothing to take.
+        #[cfg(not(target_os = "linux"))]
+        let _ = (root, cargo);
+        Ok(None)
     }
 
     /// Acquire a lease, waiting while another process holds it. A stop request ends the wait.
