@@ -385,6 +385,10 @@ unit, either enablement link of the installed unit counts. The runtime link is
 looked for under `XDG_RUNTIME_DIR`; a run that reaches the manager by its bus
 address alone has none, so it asks the manager for that folder
 (`systemctl --user show-environment`), else uses `/run/user/<uid>`.
+A spawner that runs a replaced program and gives no answer is restarted first
+and asked afterwards, on a host with the setting and no open run. Without the
+setting, or with an open run, it is not restarted, and the finding names this
+cause and `systemctl --user restart pg-spawnd-serve.service`.
 `pg-spawnd ready [--socket PATH] [--receipt]` asks the serving daemon whether it
 would start a launch: its executable, its state directory, the route adapter
 (`PG_SPAWND_ADAPTER`, asked for its help), the launch adapter (the default one
@@ -399,6 +403,24 @@ status, check names, states and the running version, to which the client adds
 the serving process id (`pid`). It exits 0 when `ready`, 1
 when `unready` and 2 when no daemon answers (`absent`); `--receipt` exits 0 for
 every printed receipt.
+
+A computer is held to what its own registry entry serves. `serves` on that entry
+of `~/.config/plangraph/hosts.json` names the harnesses (`harnesses`) and says
+whether it serves gateway legs (`gateway`). An unlisted harness, and the gateway
+where `gateway` is false, answer `not_used`, which does not make the answer
+unready. Without the field, or with a registry that cannot be read, all four
+harnesses and the gateway are required. The daemon reads the registry at every
+question. List a harness the computer is meant to run even while its program is
+missing: the answer then names it. Placement does not read `serves`: a computer
+refuses a leg whose program is missing or whose probe failed. Install this
+release on every computer that reads a registry before any registry gets
+`serves`, because an older program refuses the whole registry.
+
+`plangraph setup apply --component opencode-path` writes
+`PLANGRAPH_OPENCODE_BIN` to `~/.config/plangraph/plangraph.env` where
+`~/.opencode/bin/opencode` exists and the daemon's PATH holds no `opencode`. A
+line already there stays. Host sync applies it after installing a release; the
+daemon reads it at its next start.
 
 Host sync holds the answer against the main process of the unit. The `ready`
 client adds the process id of the daemon it reached, as the kernel names the

@@ -209,7 +209,17 @@ pub(crate) fn route(state: &Path, args: &Args) -> Result<String, ToolError> {
     let text = if role == "review" {
         let mut plan: Value = serde_json::from_str(&text)
             .map_err(|_| ToolError::Internal("invalid review plan".into()))?;
-        crate::review_health::demote(state, &mut plan, &crate::records::list_runs(state));
+        let records = crate::records::list_runs(state);
+        crate::review_health::suppress_silent(
+            &mut plan,
+            &records,
+            pg_worker_core::run::finalize::now(),
+            |names| {
+                use pg_worker_core::writer_families::{keeper_families, python_command};
+                keeper_families(names, &|| python_command(None))
+            },
+        );
+        crate::review_health::demote(state, &mut plan, &records);
         plan.to_string()
     } else {
         text

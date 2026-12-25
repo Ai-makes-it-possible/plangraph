@@ -282,6 +282,9 @@ the commit hook, and `PG_WRITER_LANGUAGE_REFUSAL`, the path to
 jail's writable scratch directory so the hook can report a Python freeze
 refusal to the supervisor.
 
+For WSL Windows checkouts, a lab writer's uv project environment is inside its
+confined Linux home.
+
 When the destination host profile has worktree drives, `host-run` uses
 `plangraph work-root` to select the project's `runs` directory. It uses the
 shared linked checkout lifecycle, reports cleanup failures with the command
