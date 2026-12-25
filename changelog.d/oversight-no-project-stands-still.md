@@ -1,0 +1,1 @@
+The oversight skill puts standstills first: a project with ready items and no writer for 60 minutes is a finding that is removed in the same turn, and a running watch wakes the overseer between beats.
