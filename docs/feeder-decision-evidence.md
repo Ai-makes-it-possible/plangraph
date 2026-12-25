@@ -123,3 +123,7 @@ outcome cannot be proven stays reserved until a router release.
 
 The flow snapshot counts waiting reviews from the spawner listing through the feeder adapters. The
 rules for stale runs and unlisted hosts are in [flow watchdog](flow-watchdog.md), "Pool use".
+
+Ordered writer decisions include `writer_selection` on the tick, its starts
+and the recorded shadow. See the [model order](writer-feeder.md#writer-model-order)
+for the fields and skip reasons.

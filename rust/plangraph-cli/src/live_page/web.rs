@@ -162,6 +162,10 @@ fn release(cfg: &Config, web: &Web, page: &Path, alerts: &mut Alerts) -> io::Res
         let message = format!("plangraph web release: {faults}");
         alerts.raise("data", &faults, &message);
     }
+    if !web.old && web.env.contains_key("PG_TOKEN_FILE") {
+        let progress = cfg.state.with_file_name("project-no-progress.json");
+        crate::owner_web::progress::publish(&progress, &web.env, &mut files);
+    }
     let site = cfg.out.join("site");
     if let Some(warning) = web_release::publish(&site, &web.npm.sha, &files, &|_| Ok(()))? {
         eprintln!("live-page: warning: {warning}");

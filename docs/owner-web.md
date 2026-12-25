@@ -157,3 +157,25 @@ steps and live checks are in `deploy/keeper-proxy/README.md`.
 - The keeper stores no `choices.multiple`. A question takes several options when its description has the line
   `Decision parts:` and below it, on a line of its own and before the first blank line,
   `Several answers: yes`. With a second `Decision parts:` line the setting counts as missing. The Keeper [question rule](keeper/question-parts.md) reads the same block.
+
+## Project standstills on Now
+
+Now shows one no-progress finding per project after 60 minutes with ready
+work and no writer session, commit or closed item. Further observations update
+the same finding. A commit, a writer or a closed item ends it. A project
+paused in `groups.json` has no finding and accrues no idle time while paused.
+
+The Rust publisher checks Keeper ready items and closure times against
+`plan.json`, the published writer inventory in `agents.json`, and the
+local Git refs of the project's checkout in the host registry. It uses the
+existing `PG_TOKEN_FILE` read login and `PLANGRAPH_WEB_GROUPS` setting.
+The Git read does not fetch. Projects whose checkout is unavailable are marked
+unread. Source names appear directly on Now when their data cannot be read.
+
+A finding can name exhausted writer model budgets, no writer session,
+no free computer, or that all ready items wait for the owner. The publisher
+reads the feeder's newest shadow decision from its local state by default.
+Set `PLANGRAPH_FEEDER_SHADOW` to a fresh copy from the feeder host when the
+publisher runs elsewhere. A missing or stale shadow decision is shown as
+unread. The publisher keeps its project history in `project-no-progress.json`
+beside `PLANGRAPH_STATE` and renders its findings into the current release.

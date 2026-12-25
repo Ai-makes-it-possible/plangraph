@@ -42,6 +42,7 @@ pub(super) struct Options {
     pub(super) clock: fn() -> i64,
     pub(super) disk_usage: fn(&Path) -> std::io::Result<u64>,
     local_quota: sources::LocalQuota,
+    writer_route: writer_order::Route,
     pub(super) landing_backlog: fn(&Path, &Env, Option<usize>) -> backlog::Backlog,
     pub(super) open_pulls: backlog::OpenPulls,
     /// This computer's setting when it permits real starts; its limits bind every tick.
@@ -51,8 +52,19 @@ pub(super) struct Options {
 }
 /// Load the configured feeder policy for both launches and manual proposals.
 pub(super) fn load_policy(path: &Path) -> Result<Policy, String> {
-    toml::from_str(&fs::read_to_string(path).map_err(|_| "policy unreadable")?)
-        .map_err(|_| "invalid policy".into())
+    let policy: Policy =
+        toml::from_str(&fs::read_to_string(path).map_err(|_| "policy unreadable")?)
+            .map_err(|_| "invalid policy")?;
+    let mut models = std::collections::BTreeSet::new();
+    if !policy.writer_models.iter().all(|entry| {
+        !entry.model.trim().is_empty()
+            && !entry.quota_provider.trim().is_empty()
+            && (0.0..100.0).contains(&entry.remaining_floor_percent)
+            && models.insert(&entry.model)
+    }) {
+        return Err("invalid writer model order".into());
+    }
+    Ok(policy)
 }
 
 /// Everything after the keeper and run reads. `--live-facts` derives the writer limit from the
@@ -132,25 +144,59 @@ fn decide(
     )?;
     let judge::Judged {
         facts,
-        reasons,
+        mut reasons,
         lost,
         withheld,
         family_skips,
         budget_skips,
         configured_cap,
-        resources,
+        mut resources,
         measurement,
         open_pulls,
         backlog,
         best_fresh,
         booked_until,
         booking_error,
+        native_quota,
         all_fresh_booked,
         placement,
     } = judged;
     let ready = &filtered;
     let candidate = pick_batch(ready, running, &policy);
     let eligible = !candidate.is_empty();
+    let selection = (!policy.writer_models.is_empty() && eligible).then(|| {
+        let selected = writer_order::select(
+            &policy.writer_models,
+            |budget| {
+                if budget.model == writer_order::native_model() {
+                    native_quota
+                } else {
+                    let accounts =
+                        observed
+                            .writer_quota_rows
+                            .as_ref()
+                            .map_or_else(BTreeMap::new, |rows| {
+                                quota::account_quota(
+                                    rows,
+                                    &budget.quota_provider,
+                                    now,
+                                    policy.quota_max_age_seconds,
+                                )
+                            });
+                    writer_order::headroom(accounts.values())
+                }
+            },
+            |family| (o.writer_route)(env, &o.repo, &candidate, family),
+        );
+        if selected.writer.is_some() {
+            reasons.retain(|reason| reason != "provider_quota");
+        } else if !reasons.iter().any(|reason| reason == "provider_quota") {
+            reasons.push("provider_quota".into());
+        }
+        resources["writer_selection"] = selected.report();
+        selected
+    });
+    let writer_report = selection.as_ref().map(writer_order::Selection::report);
     // A tick decides once, so it starts one batch; a dry one proposes what a real one starts.
     policy.one_start = o.setting.is_some();
     // A dry decision proposes no more than a real one may still start this hour.
@@ -193,6 +239,19 @@ fn decide(
     }
     let windows = &observed.windows;
     let decorate = |mut row: Value| {
+        if let Some(report) = &writer_report {
+            row["writer_selection"] = report.clone();
+            if row["first_refused"].is_object() {
+                row["first_refused"]["leg"] = report["leg"].clone();
+            }
+            for field in ["started", "would_start"] {
+                if let Some(starts) = row[field].as_array_mut() {
+                    for start in starts {
+                        start["writer_selection"] = report.clone();
+                    }
+                }
+            }
+        }
         placement_record::attach(&mut row, &placement);
         if kill_switch_ignored {
             row["kill_switch_ignored"] = json!(true);
@@ -279,10 +338,17 @@ fn decide(
             env: env.clone(),
             stopped: Default::default(),
         });
-    let row = tick(
+    let writer = selection
+        .as_ref()
+        .and_then(|selection| selection.writer.as_ref());
+    let mut launch_facts = facts.clone();
+    if writer.is_some() {
+        launch_facts.quota_remaining_percent = None;
+    }
+    let row = workflow::tick_with_writer(
         ready,
         running,
-        &facts,
+        &launch_facts,
         &policy,
         &rules,
         &o.repo.to_string_lossy(),
@@ -296,6 +362,7 @@ fn decide(
             host: facts.host.clone(),
             gate,
         },
+        writer,
     );
     Ok(decorate(row))
 }

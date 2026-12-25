@@ -2,6 +2,7 @@
 //! Every write is a keeper message of the principal `owner-web`; reference: `docs/owner-web.md`.
 mod history;
 mod lists;
+pub(crate) mod progress;
 mod requests;
 mod serve;
 mod store;

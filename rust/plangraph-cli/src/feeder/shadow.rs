@@ -31,6 +31,8 @@ pub(crate) struct Shadow {
     pub leg: Option<String>,
     #[serde(default)]
     pub first_refused: Value,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub writer_selection: Value,
     /// The tick ended in an error instead of a decision.
     #[serde(default)]
     pub error: bool,
@@ -171,6 +173,7 @@ pub(crate) fn record(path: &Path, at: i64, decision: &Value) -> io::Result<()> {
             .unwrap_or_default(),
         leg: decision["leg"].as_str().map(str::to_owned),
         first_refused,
+        writer_selection: decision["writer_selection"].clone(),
         error: decision["error"] == true,
     });
     const SAMPLE_CAP: usize = 128;
