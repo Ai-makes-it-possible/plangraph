@@ -215,6 +215,50 @@ version and oracle parity, green CI/ACCEPT outside writer families, two HIGH
 non-writer families plus judge, and GO per SHA are required before any live
 step. This module enables no live step.
 
+## RL18a: provider health overlay
+
+`reliability.json` `health` (a string or a role map) is off, shadow or on;
+`PLANGRAPH_RELIABILITY_HEALTH` overrides it and an unknown value is off. On needs
+`route_gate` on (`PLANGRAPH_RELIABILITY_ROUTE_GATE` likewise), otherwise the
+evaluation is recorded as `activation_refused`. It ships off; roll back with off.
+Off answers with the adapter's plan and reads no gateway. Shadow reads and records,
+and answers with the adapter's plan. A named `leg` is never evaluated.
+
+The host-local binding says which gateway answers for which admitted leg:
+
+```json
+{"health_provider": {"version": 1,
+  "gateways": {"default": {"base_url": "https://gateway.invalid/v1",
+                           "credential_file": "~/gateway.key"}},
+  "legs": {"example-leg": {"model": "vendor/model", "harness": "opencode",
+    "gateway": "default", "breaker": null, "window_model": "vendor/model"}}}}
+```
+
+A leg is bound only while the plan's `model` and `harness` equal the row's. The
+`default` gateway may omit both fields and then uses the usual endpoint and
+management key file. The key file must be owner-only. The daemon reads
+`/api/monitoring/health` (HTTPS, or HTTP on loopback; no proxy, no redirect) once a
+minute per gateway. Its `gateway_witness` module reads the key file and sends the
+request, only to the health address of a configured gateway; the key stays in that
+module. A failed, malformed or older read says nothing. An absolute
+reset time is taken literally against the response `Date`; a window whose time is
+malformed, or absolute without a usable `Date`, closes nothing. An open breaker
+without a time stays closed to us for 24 hours from its first sight.
+
+The legs keep the adapter's tiers. Within one tier they are ordered by health, and
+OPEN legs are dropped from `legs`, `first_leg`, the review seats and candidates, and
+listed in `skipped` as `health_open`. When the drop takes the selected seat of a
+smart review, or the last selected seat, no other leg takes its slot: admission
+starts the fallback pair, or refuses `seat_leg_limited` under `no_fallthrough`.
+The last legs are never dropped: with every leg
+OPEN the adapter's plan stands and the journal says `unavailable`. Recorded outcomes
+count only when they name their leg, route and role.
+
+Each shadow or on evaluation appends one row to
+`<state>/health-overlay/decisions-YYYYMMDD.jsonl`; a failed write is one line on the
+daemon's error output and changes no plan. Activation needs RL21 and a reviewed day
+of shadow rows.
+
 ## RL26: exact references and live role admission
 RL26 exact references accept registered ids or unique exact role-eligible models.
 Ambiguous and fuzzy matches refuse, with deterministic bounded suggestions.
