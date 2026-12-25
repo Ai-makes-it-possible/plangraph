@@ -159,6 +159,11 @@ fn main() {
     if native_args.next().as_deref() == Some(std::ffi::OsStr::new("genconfig")) {
         std::process::exit(pg_worker_core::host_projection_cli::run(native_args));
     }
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("uv-guard")) {
+        std::process::exit(pg_spawnd::uv_guard::run(
+            std::env::args_os().skip(2).collect(),
+        ));
+    }
     if std::env::var_os("PG_SPAWND_INSTALLED_LAUNCHER").is_some() {
         // The launcher selects compatibility routing once. Its Python adapter invokes
         // pg-spawnd in daemon mode for owner journals and record publication.

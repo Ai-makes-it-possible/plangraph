@@ -93,6 +93,16 @@ Work that exists is merged or fixed, not redone.
 A run, unit, pull request, merge queue entry or GO request with no state change for two beats is a
 finding. Find what it waits on and unblock it or report who must.
 
+A question to the operator never stops a project. Put it with a default, go on with the default
+where it can be undone, and otherwise with the ready items the question does not touch. When a missing
+answer or a used-up model would leave a project without a writer, that is a standstill: say so to the
+operator at once, with the one question that ends it, and prepare the next batches meanwhile.
+
+An order to start work is no proof that it started. Look for the writer and its first commit or file
+change within 30 minutes; without one, find the cause.
+
+A repair that would have found a standstill by itself goes before all other new work.
+
 Sessions wait more quietly than runs do. In every beat:
 
 1. List the projects with open items in the Keeper and the session that coordinates each one. Check

@@ -144,6 +144,7 @@ pub fn run(args: Vec<String>, ops: &Path) -> i32 {
     }
 }
 
+/// Launch the harness with the host-side cache environment for its checkout.
 fn local(
     request: &Request,
     paths: &Paths,
@@ -365,7 +366,8 @@ fn local(
         return Ok(0);
     }
     // Resolved before the durable "starting" row and the registration: a bad setting must fail the launch cleanly.
-    let (target_env, pin) = match cargo_env::launch_env(&paths.home, &std::env::current_dir()?) {
+    let (mut target_env, pin) = match cargo_env::launch_env(&paths.home, &std::env::current_dir()?)
+    {
         Ok(env) => env,
         Err(error) => {
             log("refused", None);
@@ -373,17 +375,30 @@ fn local(
             return Ok(2);
         }
     };
+    match crate::uv_guard::project_environment(Path::new(&args.cwd), &paths.home) {
+        Ok(Some(env)) => target_env.push((crate::uv_guard::PROJECT_ENV, env.into_os_string())),
+        Ok(None) => {}
+        Err(error) => {
+            log("refused", None);
+            eprintln!("fleet-launch: {error}");
+            return Ok(2);
+        }
+    }
     let _lease = cargo_env::lease(pin.as_ref())?;
     let recheck = if args.respawn {
-        Ok(())
+        Ok(Default::default())
     } else {
-        external_run::recheck(Path::new(&args.cwd), &admitted)
+        external_run::recheck(Path::new(&args.cwd), &mut admitted)
     };
-    if let Err(error) = recheck {
-        log("refused", None);
-        eprintln!("fleet-launch: {error}");
-        return Ok(2);
-    }
+    // A launch that does not start a writer drops the claims, which releases them.
+    let mut claims = match recheck {
+        Ok(claims) => claims,
+        Err(error) => {
+            log("refused", None);
+            eprintln!("fleet-launch: {error}");
+            return Ok(2);
+        }
+    };
     if storage::ledger(admission, true, "starting", Some(&name)).is_err() {
         eprintln!("fleet-launch: fallback ledger unavailable; not starting");
         return Ok(2);
@@ -415,6 +430,11 @@ fn local(
     };
     let stdout = normalize(&String::from_utf8_lossy(&output.stdout));
     let stderr = normalize(&String::from_utf8_lossy(&output.stderr));
+    // A writer may be running after a successful launch, even if the output below fails:
+    // only an acknowledged stop releases its claims.
+    if output.status.success() {
+        claims.started();
+    }
     write!(out, "{stdout}")?;
     io::stderr().write_all(stderr.as_bytes())?;
     if !output.status.success() {
@@ -441,6 +461,9 @@ fn local(
                     std::time::Duration::from_secs(5),
                 )
                 .is_ok_and(|output| output.status.success());
+                if stopped {
+                    claims.release();
+                }
                 lifecycle.save("background_job_id", json!(job))?;
                 lifecycle.save("background_stop_acknowledged", json!(stopped))?;
             }

@@ -1,0 +1,56 @@
+use super::*;
+use std::fs;
+
+/// A mounted Windows checkout gets a Linux cache path.
+#[test]
+fn uv_wsl_launcher_isolates_the_project_environment() {
+    let cache = tempfile::tempdir().unwrap();
+    let expected = cache.path().join(".cache/uv-envs/example");
+    assert_eq!(
+        project_environment(Path::new("/mnt/d/example"), cache.path()).unwrap(),
+        Some(expected)
+    );
+}
+
+/// A Windows venv must identify the Windows interpreter that created it.
+#[test]
+fn uv_wsl_guard_refuses_a_non_windows_home() {
+    let checkout = tempfile::tempdir().unwrap();
+    let venv = checkout.path().join(".venv");
+    fs::create_dir(&venv).unwrap();
+    let config = venv.join("pyvenv.cfg");
+    fs::write(&config, "home = /usr/bin\r\n").unwrap();
+    assert_eq!(
+        check_windows_checkout(checkout.path(), Some(Path::new("/var/cache/uv-env"))),
+        Err("uv_windows_venv_home")
+    );
+    fs::write(config, "home = C:\\Python\r\n").unwrap();
+    assert!(check_windows_checkout(checkout.path(), Some(Path::new("/var/cache/uv-env"))).is_ok());
+}
+
+/// An absent override or one directed to a Windows mount could create a Windows venv.
+#[test]
+fn uv_wsl_guard_refuses_a_checkout_local_environment() {
+    let checkout = tempfile::tempdir().unwrap();
+    for target in [
+        None,
+        Some(Path::new(".venv")),
+        Some(Path::new("/mnt/d/project/.venv")),
+    ] {
+        assert_eq!(
+            check_windows_checkout(checkout.path(), target),
+            Err("uv_windows_project_environment")
+        );
+    }
+}
+
+/// Linux checkouts keep their existing uv settings.
+#[test]
+fn uv_wsl_does_not_change_linux_checkout_behavior() {
+    let checkout = tempfile::tempdir().unwrap();
+    assert_eq!(
+        project_environment(checkout.path(), checkout.path()).unwrap(),
+        None
+    );
+    assert!(guard(checkout.path(), None).is_ok());
+}
