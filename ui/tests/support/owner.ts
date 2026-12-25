@@ -25,6 +25,7 @@ const FIELDS: Record<string, string[]> = {
   more: ["key", "replaces", "request_id", "shown", "text"],
   order: ["order", "replaces", "request_id"],
   undo: ["replaces", "request_id"],
+  profile: ["colours", "name", "order", "replaces", "request_id"],
 }
 
 /** The digest of what an item asks, as the service computes it from its raw values. */
@@ -82,6 +83,11 @@ export interface StoredAnswer {
 export class Stub {
   canWrite = true
   login = LOGIN
+  /** Who is signed in: none of these is named unless a test sets it. */
+  signOut?: string
+  testKey?: string
+  reader?: string[]
+  profile?: { name: string; colours: string; order: string[]; seq: number }
   order: { order: string[]; login: string | null; at: string | null; seq: number } = { order: START_ORDER, login: null, at: null, seq: 0 }
   answers: Record<string, StoredAnswer> = {}
   /** Reminders and requests for information by item key; neither is an answer. */
@@ -118,8 +124,8 @@ export class Stub {
   items: FixtureItem[] = []
   /** The lift lists of the keeper, by question key. */
   lists: Record<string, { option: string; sha256: string; items: { key: string; title: string }[] }> = {}
-  /** Every write as it arrived. */
-  posts: { path: string; text: string; body: Record<string, unknown> }[] = []
+  /** Every write as it arrived, with the login it names. */
+  posts: { path: string; text: string; body: Record<string, unknown>; login?: string }[] = []
   reads = 0
   /** Writes that did not have the form of the spec; a test expects none. */
   wrong: string[] = []
@@ -191,9 +197,32 @@ export class Stub {
     return this.older ? { options, text } : { options, labels, text }
   }
 
+  /** What the service adds for who is signed in. */
+  private signedIn(): Record<string, unknown> {
+    const { signOut, testKey, reader, profile } = this
+    return {
+      ...(signOut && { sign_out: signOut }),
+      ...(testKey && { test_key: testKey }),
+      ...(reader && { reader: { projects: reader } }),
+      ...(profile && { profile }),
+    }
+  }
+
+  /** A test save has its own chain and has no lift list. */
+  private get shownLists(): Stub["lists"] {
+    return this.testKey ? {} : this.lists
+  }
+
   private state(): Sent {
-    // Another login than the owner's gets the same fields, all empty.
-    if (!this.canWrite) return say("state_guest", { login: this.login })
+    // Another login than the owner's gets the same fields, all empty; a reader also their projects.
+    if (!this.canWrite) {
+      // Of the saved order only what is still given counts, and only that gives the order its number.
+      const given = this.reader ?? []
+      const kept = (this.profile?.order ?? []).filter((project) => given.includes(project))
+      const all = [...kept, ...given.filter((project) => !kept.includes(project))]
+      const order = this.reader && { order: { order: all, login: null, at: null, seq: kept.length ? this.profile!.seq : 0 } }
+      return say("state_guest", { login: this.login, ...order, ...this.signedIn() })
+    }
     const { login, order } = this
     const answers = Object.fromEntries(
       Object.entries(this.answers).map(([key, answer]) => {
@@ -205,12 +234,13 @@ export class Stub {
     return say("state_saved", {
       login,
       answers,
-      ...(Object.keys(this.lists).length && { lists: this.lists }),
+      ...(Object.keys(this.shownLists).length && { lists: this.shownLists }),
       ...(unreadable.length && { unreadable }),
       later: this.later,
       asked: this.requests,
       order: this.orderUnreadable ? { order: START_ORDER, login: null, at: null, seq: order.seq, unreadable: true } : order,
       can_undo: !this.orderUnreadable && this.previous !== null,
+      ...this.signedIn(),
     })
   }
 
@@ -240,17 +270,22 @@ export class Stub {
     if (request.method() !== "POST" || !FIELDS[path]) return reply([404, { saved: false, reason: "unknown path" }])
     const text = request.postData() ?? ""
     const body = JSON.parse(text) as Record<string, unknown>
-    this.posts.push({ path, text, body })
-    const type = (await request.allHeaders())["content-type"]
+    const post: Stub["posts"][number] = { path, text, body }
+    this.posts.push(post)
+    const headers = await request.allHeaders()
+    const type = headers["content-type"]
+    post.login = headers["plangraph-login"]
+    if (this.shut !== null) return reply([this.shut, REPLIES.not_allowed!.body])
+    // The proxy login must match the login named by the page on every write.
+    if (post.login !== this.login) return reply(say("not_allowed"))
     // An answer names the hash of a lift list only when one was on the page.
     const fields = Object.keys(body).filter((name) => path !== "answer" || name !== "lift_shown")
     if (type !== "application/json" || String(fields.sort()) !== String(FIELDS[path]) || !UUID.test(String(body.request_id))) {
       this.wrong.push(`${path} ${type} ${text}`)
       return reply(say("bad_request"))
     }
-    if (this.shut !== null) return reply([this.shut, REPLIES.not_allowed!.body])
     // The service admits a request by the login it arrives with, however long the reply takes.
-    const admitted = this.canWrite ? this.login : null
+    const admitted = this.canWrite || (path === "profile" && this.reader) ? this.login : null
     await this.gate
     return reply(admitted === null ? say("not_allowed") : this.write(path, text, body, admitted))
   }
@@ -297,6 +332,14 @@ export class Stub {
     const stored = this.rows.get(id)
     if (stored && this.silent) return say("unknown")
     if (stored) return stored.text === text ? stored.reply : say("used")
+    if (path === "profile") {
+      const held = this.profile?.seq ?? 0
+      if (body.replaces !== held) return [409, { saved: false, reason: "another value is in effect", value: this.profile ?? null, seq: held }]
+      const seq = ++this.seq
+      const value = { name: String(body.name), colours: String(body.colours), order: body.order as string[] }
+      this.profile = { ...value, seq }
+      return [200, { saved: true, value, login, at: AT, seq, to: null, delivery: "unconfirmed" }]
+    }
     if (path === "later" || path === "more") {
       const reply = this.aside(path, body, login)
       if (reply[0] === 200) this.rows.set(id, { text, reply })
@@ -308,7 +351,7 @@ export class Stub {
     const current = path === "answer" ? (this.answers[key] ?? { seq: this.unreadable[key] ?? 0 }) : this.order
     if (body.replaces !== current.seq) return this.inEffect(path, key)
     if (path === "answer") {
-      if (digestOf(item!) !== body.shown || body.lift_shown !== this.lists[key]?.sha256) {
+      if (digestOf(item!) !== body.shown || body.lift_shown !== this.shownLists[key]?.sha256) {
         const { title = null, description = null, choices = null } = item!
         return say("changed", { question: { title, description, choices } })
       }

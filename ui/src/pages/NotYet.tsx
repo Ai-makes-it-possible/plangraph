@@ -63,6 +63,7 @@ export function NotYet({ question, owner, learn, closed = false }: { question: Q
     const words = kept.kind === "later" ? kept.request.day : kept.request.text
     if (words) (kept.kind === "later" ? setDay : setText)(outcome.kind === "saved" ? "" : words)
     if (outcome.kind === "refused") return setSaid(`Not saved: ${outcome.reason}`)
+    if (!service.current()) return
     if (outcome.kind === "changed") learn(key, outcome.question)
     if (outcome.kind === "saved") {
       setSaid("Saved")

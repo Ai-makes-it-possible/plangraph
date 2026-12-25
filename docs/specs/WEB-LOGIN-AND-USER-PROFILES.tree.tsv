@@ -1,0 +1,46 @@
+path	disposition	required	row IDs	label
+capabilities.d/WEB-LOGIN-AND-USER-PROFILES.toml	write	yes	E3	new: the profile route (2 lines)
+changelog.d/WEB-LOGIN-AND-USER-PROFILES.md	write	yes	E1	new (1 lines)
+deploy/README.md	write	yes	E5	changed: files of readers
+deploy/keeper-proxy/README.md	write	yes	E3	changed: profile route and login header
+deploy/keeper-proxy/nginx.conf	write	yes	E2	changed: passes the login header
+deploy/systemd/owner-web.toml.example	write	yes	E2	changed (5 lines)
+deploy/systemd/render.env.example	write	yes	E5	changed: the readers file
+docs/host-tools.md	write	yes	E2	changed: the added crate
+docs/owner-web.md	write	yes	E1,E2,E3,E5	changed (60 lines)
+rust/Cargo.lock	write	yes	E2	changed: one dependency
+rust/plangraph-cli/Cargo.toml	write	yes	E2	changed: url
+rust/plangraph-cli/src/live_page.rs	write	yes	E5	changed: module wiring
+rust/plangraph-cli/src/live_page/web.rs	write	yes	E5	changed: one call (3 lines)
+rust/plangraph-cli/src/live_page/web_data_tests.rs	write	yes	E5	changed: publisher tests
+rust/plangraph-cli/src/live_page/web_readers.rs	write	yes	E5	new: files per reader and their tests (220 lines)
+rust/plangraph-cli/src/live_page/web_readers_tests.rs	write	yes	E5	new: publisher tests of readers
+rust/plangraph-cli/src/owner_web/mod.rs	write	yes	E2	changed: two settings (15 lines)
+rust/plangraph-cli/src/owner_web/profile.rs	write	yes	E3,E4	new: profile body, save and state of a reader (160 lines)
+rust/plangraph-cli/src/owner_web/requests.rs	write	yes	E3	changed: the state names sign-out and profile (15 lines)
+rust/plangraph-cli/src/owner_web/rights.rs	write	yes	E2	changed: readers (60 lines)
+rust/plangraph-cli/src/owner_web/serve.rs	write	yes	E3	changed: the profile path (10 lines)
+rust/plangraph-cli/src/owner_web/store.rs	write	yes	E3	changed: dispatch (6 lines)
+rust/plangraph-cli/tests/owner_web.rs	write	yes	E2	changed: one module (2 lines)
+rust/plangraph-cli/tests/owner_web/doors.rs	write	yes	E2	changed: the sidecar's headers
+rust/plangraph-cli/tests/owner_web/kept_parts.rs	write	yes	E2	changed: the test proxy passes the login header
+rust/plangraph-cli/tests/owner_web/probe.rs	write	yes	E1	changed: tests of the test login
+rust/plangraph-cli/tests/owner_web/profiles.rs	write	yes	E2,E3,E4	new (200 lines)
+rust/plangraph-cli/tests/owner_web/stub.rs	write	yes	E3	changed: slow and broken profile reads
+rust/plangraph-cli/tests/owner_web/support.rs	write	yes	E2	changed: a write names its login
+ui/src/App.tsx	write	yes	E1	changed: the user menu in the shell (3 lines)
+ui/src/data/owner.ts	write	yes	E1,E3	changed: profile, readers, sign-out (50 lines)
+ui/src/data/profile.test.ts	write	yes	E3	new (60 lines)
+ui/src/data/useData.ts	write	yes	E1	changed: files per login
+ui/src/data/useNewerQuestions.ts	write	yes	E1	changed: learned questions per login
+ui/src/data/useOwner.ts	write	yes	E1	changed: notices another login
+ui/src/data/viewer.test.ts	write	yes	E3	changed: every write names its login
+ui/src/data/viewer.ts	write	yes	E3	changed: sends the profile (2 lines)
+ui/src/shell/Shell.tsx	write	yes	E1	changed: a place for the user menu (4 lines)
+ui/src/shell/UserMenu.tsx	write	yes	E1,E3	new (170 lines)
+ui/src/shell/theme.test.ts	write	yes	E4	new (40 lines)
+ui/src/shell/theme.ts	write	yes	E4	new (40 lines)
+ui/tests/profile.spec.ts	write	yes	E1,E3,E4	new (100 lines)
+ui/tests/support/owner.ts	write	yes	E1,E3	changed: stub of the login, profile and reader
+ui/src/data/groups.ts	read	yes	E5	the form the reader's groups.json keeps
+ui/src/data/plan.ts	read	yes	E5	the fields the reader's plan.json keeps

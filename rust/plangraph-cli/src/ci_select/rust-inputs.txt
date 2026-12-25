@@ -252,7 +252,9 @@ tools/preflight_private_scrub.py
 deploy/omniroute/lib/invoke-go-gate.ps1
 deploy/omniroute/clients/*.jsonc
 deploy/omniroute/clients/models.md
-# plangraph-cli owner_web tests read the proxy files and the example configuration.
+# plangraph-cli owner_web tests read the proxy files, example configuration and profile contract.
+capabilities.d/WEB-LOGIN-AND-USER-PROFILES.toml
+docs/specs/WEB-LOGIN-AND-USER-PROFILES.md
 deploy/keeper-proxy/docker-compose.yml
 deploy/keeper-proxy/README.md
 deploy/keeper-proxy/nginx.conf

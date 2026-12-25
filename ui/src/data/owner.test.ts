@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs"
 import { describe, expect, test } from "vitest"
-import { digest, loadOwnerState, merge, noteAnswer, noteOrder, readState, saveAnswer, saveLater, saveMore, saveOrder, undoOrder, type OwnerState } from "./owner"
+import { digest, loadHistory, loadOwnerState, merge, noteAnswer, noteOrder, readState, saveAnswer, saveLater, saveMore, saveOrder, undoOrder, type OwnerState } from "./owner"
 import { shownParts } from "./plan"
 
 const wire = {
@@ -105,6 +105,14 @@ describe("the replies of the service", () => {
   ) as Record<string, { status: number; body: Record<string, unknown> }>
   const request = { request_id: "r", order: ["demo"], replaces: 0 }
   const outcome = async (name: string) => saveOrder(request, { get: service(json(table[name]!.body, table[name]!.status)).get, pauseMs: 0 })
+
+  test("history distinguishes a refused login from a temporarily failed or missing route", async () => {
+    const read = (status: number) => loadHistory(service(json({}, status)).get)
+    expect(await read(401)).toBe("refused")
+    expect(await read(403)).toBe("refused")
+    expect(await read(404)).toBeNull()
+    expect(await read(504)).toBe("unread")
+  })
 
   test("each is read as what it says", async () => {
     const states = ["state_empty", "state_guest", "state_saved", "state_unreadable"]

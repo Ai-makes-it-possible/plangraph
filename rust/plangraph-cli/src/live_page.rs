@@ -18,6 +18,9 @@ mod web_build;
 #[path = "live_page/web_check.rs"]
 mod web_check;
 #[cfg(unix)]
+#[path = "live_page/web_readers.rs"]
+mod web_readers;
+#[cfg(unix)]
 #[path = "live_page/web_release.rs"]
 mod web_release;
 #[cfg(unix)]

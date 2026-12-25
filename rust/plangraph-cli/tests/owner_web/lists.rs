@@ -1,7 +1,8 @@
 //! LIFT-GATE-VERB-CORE: the lift list of a question as the page gets it, and the hash that an
 //! answer keeps of the list that was shown.
+use super::profiles::{service, state};
 use super::stub::Keeper;
-use super::support::{answer, Web};
+use super::support::{answer, call, Web, OWNER};
 use serde_json::{json, Value};
 
 const SHOWN: &str = "5f0c1b7e9a3d4c2b8e6f1a0d9c8b7a6f5e4d3c2b1a0f9e8d7c6b5a4f3e2d1c0b";
@@ -80,4 +81,37 @@ fn a_list_or_a_keeper_changed_before_the_write_stores_nothing() {
         assert_eq!((status, &reply["changed"]), (409, &json!(true)), "{reply}");
         assert!(web.keeper().rows.is_empty());
     }
+}
+
+/// Lift lists are owner data. The test login cannot attach a lift to its isolated save.
+#[test]
+fn only_the_owner_sees_and_can_answer_with_a_lift_list() {
+    let web = Web::new();
+    let socket = service(
+        &web,
+        "lift-rights",
+        "test_login = \"probe\"\ntest_key = \"demo:ASK\"\n",
+        "guest = [\"demo\"]\n",
+    )
+    .unwrap();
+    let digest = "a".repeat(64);
+    web.keeper().lists = Some(vec![json!({
+        "key": "demo:ASK", "option": "a", "sha256": digest, "items": []
+    })]);
+    assert_eq!(state(&socket, OWNER)["lists"]["demo:ASK"]["sha256"], digest);
+    for login in ["guest", "visitor", "probe"] {
+        assert!(state(&socket, login).get("lists").is_none(), "{login}");
+    }
+    let test = answer(1, "demo:ASK", &["a"], "", 0).with("Remote-User", "probe");
+    assert_eq!(
+        call(&socket, &test.clone().field("lift_shown", json!(digest))).0,
+        409
+    );
+    assert_eq!(web.keeper().posts, 0);
+    assert_eq!(call(&socket, &test).0, 200);
+    assert_eq!(web.keeper().rows[0]["trace_id"], "owner-test");
+    assert_eq!(
+        call(&socket, &test.field("lift_shown", json!(digest))).0,
+        409
+    );
 }

@@ -279,6 +279,7 @@ fn proxy_location_passes_only_what_the_service_checks() {
             "Sec-Fetch-Site $http_sec_fetch_site;",
             "Content-Type $content_type;",
             "Remote-User $http_remote_user;",
+            "Plangraph-Login $http_plangraph_login;",
         ]
     );
     assert!(!location.contains("proxy_pass_header") && !location.contains("include "));

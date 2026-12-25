@@ -43,6 +43,9 @@ A release is written into a temporary folder below `releases/`, checked, synced,
 | `pull-requests.json` | `$PLANGRAPH_OUT/pull-requests.json`, written by its own timer |
 | `kg-export.json` | `$PLANGRAPH_OUT/kg-export.json`, beside `plan-cdn.html` |
 | `settings.json` | the settings in force, from `configuration/settings-page.toml` and the running services ([settings page](../docs/settings-page.md)) |
+| `readers/<login>/plan.json`, `groups.json` | for each login of `[readers]` in the file that `PLANGRAPH_WEB_READERS` names (`owner-web.toml`, or a file with only that table): the fields the page reads, of that login's projects only |
+
+The reader files are of no use until the web server picks them by the signed-in name and refuses a reader every other file: without that step each login still gets the whole plan. The step is in `docs/specs/WEB-LOGIN-AND-USER-PROFILES.md`, "Hand-over". A file of readers that cannot be used gives no reader files and one alert.
 
 A missing file is left out. A file that is no JSON object is left out and alerted, as is `agents.json` when that publication step fails. Without a readable `plan.json` with its items the interface is not switched. A source that is a link or no regular file refuses the release. Nothing else from `$PLANGRAPH_OUT` or from the build reaches a release.
 

@@ -1,6 +1,7 @@
 //! What each request of the page does: what it asks to write, whether that may be written and
 //! what the reply says. `store` holds the saved rows and the rules of an item.
 use super::history::History;
+use super::rights::Who;
 use super::store::{
     body_bytes, check_choice, check_length, check_open, check_order, counting, in_effect,
     is_item_name, note_unreadable, question_digest, refuse, remaining, stored_digest, unknown,
@@ -22,7 +23,7 @@ use std::time::{Duration, Instant};
 /// The time a 409 spends at most on asking whether the item changed.
 const ASK_CHANGE: Duration = Duration::from_secs(1);
 /// Of the time for the work, what the last look-up of a request and its reply keep for themselves.
-const REPLY_RESERVE: Duration = Duration::from_secs(1);
+pub(super) const REPLY_RESERVE: Duration = Duration::from_secs(1);
 
 /// What the service keeps between requests.
 pub(super) struct Memory {
@@ -62,7 +63,7 @@ fn message_id(token: &str, path: &str, request_id: &str) -> String {
     )
 }
 
-fn parse<T: DeserializeOwned>(body: &[u8]) -> Result<T, Reply> {
+pub(super) fn parse<T: DeserializeOwned>(body: &[u8]) -> Result<T, Reply> {
     serde_json::from_slice(body).map_err(|_| refuse(400, "the request is not in the expected form"))
 }
 
@@ -85,16 +86,16 @@ fn shown<B: Body>(row: &Row<B>) -> Value {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct AnswerRequest {
-    request_id: String,
-    key: String,
-    options: Vec<String>,
-    text: String,
-    replaces: i64,
-    shown: String,
+pub(super) struct AnswerRequest {
+    pub(super) request_id: String,
+    pub(super) key: String,
+    pub(super) options: Vec<String>,
+    pub(super) text: String,
+    pub(super) replaces: i64,
+    pub(super) shown: String,
     /// The hash of the lift list the page showed, if it showed one.
     #[serde(default)]
-    lift_shown: Option<String>,
+    pub(super) lift_shown: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -137,11 +138,19 @@ fn is_day(day: &str) -> bool {
         .is_ok_and(|date| date.format("%Y-%m-%d").to_string() == day)
 }
 
-fn check_digest(shown: &str) -> Result<(), Reply> {
+pub(super) fn check_digest(shown: &str) -> Result<(), Reply> {
     let digest = shown.len() == 64 && shown.bytes().all(|b| b.is_ascii_hexdigit());
     digest
         .then_some(())
         .ok_or_else(|| refuse(400, "shown is not a SHA-256 digest"))
+}
+
+/// The same reply without its addressee, for a row that nobody reads.
+pub(super) fn shown_to_nobody(mut reply: Reply) -> Reply {
+    if let Some(to) = reply.1.get_mut("to") {
+        *to = Value::Null;
+    }
+    reply
 }
 
 /// The name in effect of an item that may have moved more than once.
@@ -158,12 +167,12 @@ fn used() -> Reply {
 }
 
 /// What one request asks to write, apart from its body.
-struct Write<'a> {
-    key: &'a str,
-    to: &'a str,
-    replaces: i64,
+pub(super) struct Write<'a> {
+    pub(super) key: &'a str,
+    pub(super) to: &'a str,
+    pub(super) replaces: i64,
     /// The question of an answer that carries the hash of its lift list.
-    lift: Option<&'a Value>,
+    pub(super) lift: Option<&'a Value>,
 }
 
 /// What is in effect for one key: `seq` 0 for nothing, no `row` for one that cannot be read.
@@ -181,6 +190,21 @@ pub(super) struct Session<'a> {
 }
 
 impl Session<'_> {
+    /// Whether the item takes this answer and is the question the page showed.
+    pub(super) fn admitted(&self, item: &Value, request: &AnswerRequest) -> Result<(), Reply> {
+        let refused = |reason| refuse(422, reason);
+        check_open(item).map_err(refused)?;
+        if request.shown != question_digest(item) {
+            return Err(changed(item));
+        }
+        if self.login == self.config.owner_login {
+            self.check_list(item, request.lift_shown.as_deref())?;
+        } else if request.lift_shown.is_some() {
+            return Err(changed(item));
+        }
+        check_choice(item, &request.options, &request.text).map_err(refused)
+    }
+
     pub(super) fn get(&self, verb: &str, query: &[(&str, &str)]) -> Result<Value, Failure> {
         let query: Vec<_> = query
             .iter()
@@ -194,9 +218,10 @@ impl Session<'_> {
         let filter = B::KEYED.then_some(key);
         let mut chains = in_effect::<B>(self.keeper, filter, Some(self.deadline))?;
         note_unreadable(&chains.unreadable);
+        let chain = B::chain(key, self.login);
         Ok(Head {
-            seq: chains.head(key),
-            row: chains.rows.remove(key),
+            seq: chains.head(&chain),
+            row: chains.rows.remove(&chain),
         })
     }
 
@@ -278,14 +303,14 @@ impl Session<'_> {
     }
 
     /// E7: the message id of a request.
-    fn id(&self, path: &str, request_id: &str) -> Result<String, Reply> {
+    pub(super) fn id(&self, path: &str, request_id: &str) -> Result<String, Reply> {
         check_request_id(request_id)?;
         Ok(message_id(&self.config.token, path, request_id))
     }
 
     /// E7: the reply to a request whose id has a row already; `None` when it has none.
     /// `same` tells whether a stored row holds what was submitted.
-    fn repeat<B: Body>(
+    pub(super) fn repeat<B: Body>(
         &self,
         id: &str,
         same: &impl Fn(&Row<B>) -> Result<bool, Failure>,
@@ -314,7 +339,7 @@ impl Session<'_> {
     }
 
     /// E7 and E8 for a request without a row: write once and read back.
-    fn write<B: Body>(
+    pub(super) fn write<B: Body>(
         &self,
         id: &str,
         write: Write,
@@ -354,7 +379,10 @@ impl Session<'_> {
     }
 
     /// `epoch` and question digest of every item now.
-    fn items(&self, deadline: Instant) -> Result<BTreeMap<String, (i64, String)>, Failure> {
+    pub(super) fn items(
+        &self,
+        deadline: Instant,
+    ) -> Result<BTreeMap<String, (i64, String)>, Failure> {
         let limit = remaining(Some(deadline))?;
         let snapshot = self.keeper.get("snapshot", &[], limit)?;
         let items = snapshot["items"]
@@ -462,14 +490,14 @@ impl Session<'_> {
     }
 
     /// Another login than the owner's gets the same fields, all empty.
-    pub(super) fn state(&self) -> Result<Reply, Reply> {
+    pub(super) fn state(&self, who: &Who) -> Result<Reply, Reply> {
         if self.login != self.config.owner_login {
             let order = json!({"order": [], "login": null, "at": null, "seq": 0});
-            return Ok(Reply(
-                200,
-                json!({"can_write": false, "login": self.login, "answers": {}, "order": order,
-                    "can_undo": false}),
-            ));
+            let state = json!({"can_write": false, "login": self.login, "answers": {},
+                "order": order, "can_undo": false});
+            let reader = matches!(who, Who::Reader(_));
+            let profile = reader.then(|| self.read_profile()).flatten();
+            return Ok(self.signed_in(who, Reply(200, state), profile));
         }
         let chains = in_effect::<AnswerBody>(self.keeper, None, Some(self.deadline))?;
         note_unreadable(&chains.unreadable);
@@ -486,6 +514,8 @@ impl Session<'_> {
         } else {
             self.items(self.deadline)?
         };
+        // Before the look-ups of a take, which may use all the time there is.
+        let profile = self.read_profile();
         let unreadable: Vec<Value> = chains
             .hidden
             .iter()
@@ -546,7 +576,7 @@ impl Session<'_> {
                 start
             }
         };
-        state["answers"] = Value::Object(answers);
+        state["answers"] = json!(answers);
         state["order"] = order;
         state["can_undo"] = json!(can_undo);
         if !unreadable.is_empty() {
@@ -557,7 +587,7 @@ impl Session<'_> {
                 state[name] = Value::Object(rows);
             }
         }
-        Ok(Reply(200, state))
+        Ok(self.signed_in(who, Reply(200, state), profile))
     }
 
     /// E5: after E7, read the item, which resolves an old name, and save under its key.
@@ -584,13 +614,7 @@ impl Session<'_> {
             lift: request.lift_shown.is_some().then_some(&item),
         };
         self.write(&id, write, same, |_| {
-            let refused = |reason| refuse(422, reason);
-            check_open(&item).map_err(refused)?;
-            if request.shown != question_digest(&item) {
-                return Err(changed(&item));
-            }
-            self.check_list(&item, request.lift_shown.as_deref())?;
-            check_choice(&item, &request.options, &request.text).map_err(refused)?;
+            self.admitted(&item, &request)?;
             let mut body = AnswerBody {
                 v: 1,
                 kind: AnswerBody::KIND.into(),
@@ -615,7 +639,7 @@ impl Session<'_> {
     }
 
     /// The item of a name of a request, with its key and epoch.
-    fn named(&self, name: &str) -> Result<(Value, String, i64), Reply> {
+    pub(super) fn named(&self, name: &str) -> Result<(Value, String, i64), Reply> {
         if !is_item_name(name) {
             return Err(refuse(422, "no such item"));
         }
@@ -785,6 +809,6 @@ impl Session<'_> {
     }
 }
 
-fn now() -> String {
+pub(super) fn now() -> String {
     Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
 }

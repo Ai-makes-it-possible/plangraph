@@ -1,10 +1,10 @@
 /**
  * Who is logged in, in one place. What is read, typed, sent or retried belongs to the number of one
- * viewer. A state for another login or another right to write ends it, and so does a 401 or 403 of
+ * viewer. A state for another login or access scope ends it, and so does a 401 or 403 of
  * any request: nothing that was held or is under way for it goes on.
  */
 import { list, str } from "./check"
-import { merge, saveAnswer, saveLater, saveMore, saveOrder, undoOrder, type AnswerRequest, type LaterRequest, type MoreRequest, type OrderRequest, type OwnerState, type Sending, type UndoRequest } from "./owner"
+import { loadHistory, merge, saveAnswer, saveLater, saveMore, saveOrder, saveProfile, undoOrder, type AnswerRequest, type LaterRequest, type MoreRequest, type OrderRequest, type OwnerState, type ProfileRequest, type Sending, type UndoRequest } from "./owner"
 
 export interface Viewer {
   /** Rises with each change. */
@@ -30,6 +30,14 @@ export function partsOf(slot: string): [login: string, key: string] | null {
   }
 }
 
+/** A reader's grant is a set, and an empty grant still admits the reader profile. */
+function sameProjects(held: string[] | undefined, read: string[] | undefined): boolean {
+  if (!held || !read) return held === read
+  const before = new Set(held)
+  const after = new Set(read)
+  return before.size === after.size && read.every((project) => before.has(project))
+}
+
 export class Session {
   viewer: Viewer = { n: 0, login: null, canWrite: false }
   /** What was read for the present viewer. */
@@ -41,9 +49,10 @@ export class Session {
     this.get = get
   }
 
-  /** Takes in a state that was read. */
+  /** Takes in a state that was read, ending the viewer when its access changed. */
   read(state: OwnerState) {
     const same = this.state && state.login === this.viewer.login && state.canWrite === this.viewer.canWrite
+      && state.testKey === this.state.testKey && sameProjects(this.state.reader, state.reader)
     if (!same) this.turn(state.login, state.canWrite)
     this.state = same ? merge(this.state, state) : state
   }
@@ -57,20 +66,27 @@ export class Session {
   }
 
   /** What the present viewer sends and takes in with; `ended` is told when a reply ends it. */
-  service(ended?: () => void) {
-    const { n } = this.viewer
+  service(ended?: (refresh: boolean) => void) {
+    const { n, login } = this.viewer
     const { signal } = this.over
-    const onShut = () => {
-      if (this.end(n)) ended?.()
+    const onShut = (refresh = true) => {
+      if (this.end(n)) ended?.(refresh)
     }
-    const sending = (given: Sending): Sending => ({ get: this.get, ...given, signal, onShut })
+    const sending = (given: Sending): Sending => ({ get: this.get, ...given, login, signal, onShut })
     return {
       current: () => n === this.viewer.n,
+      /** Only the viewer that started a refused history read can be ended by it. */
+      history: async () => {
+        const found = await loadHistory(this.get)
+        if (found === "refused") onShut(false)
+        return found
+      },
       answer: (request: AnswerRequest, given: Sending = {}) => saveAnswer(request, sending(given)),
       later: (request: LaterRequest, given: Sending = {}) => saveLater(request, sending(given)),
       more: (request: MoreRequest, given: Sending = {}) => saveMore(request, sending(given)),
       order: (request: OrderRequest, given: Sending = {}) => saveOrder(request, sending(given)),
       undo: (request: UndoRequest, given: Sending = {}) => undoOrder(request, sending(given)),
+      profile: (request: ProfileRequest, given: Sending = {}) => saveProfile(request, sending(given)),
       /** Takes in what the service has confirmed, ahead of the next read. */
       note: (change: (state: OwnerState) => OwnerState) => {
         if (n === this.viewer.n && this.state) this.state = change(this.state)

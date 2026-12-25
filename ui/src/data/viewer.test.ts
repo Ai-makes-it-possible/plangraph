@@ -41,6 +41,37 @@ describe("the one viewer", () => {
     }
   })
 
+  test.each([
+    { reader: { projects: ["demo"] } },
+    { reader: undefined },
+    { reader: { projects: [] } },
+    { reader: { projects: ["demo", "lab", "tools"] } },
+  ])("a reader's changed grants end the old viewer ($reader)", (change) => {
+    const reader = (projects: string[]) => ({ can_write: false, login: "guest", reader: { projects } })
+    const made = new Session()
+    made.read(state(reader(["demo", "lab"])))
+    const number = made.viewer.n
+    const service = made.service()
+    made.read(state(reader(["lab", "demo"])))
+    expect(made.viewer.n).toBe(number)
+
+    const next = state({ ...reader(["demo", "lab"]), ...change })
+    made.read(next)
+    expect(made.viewer).toEqual({ n: number + 1, login: "guest", canWrite: false })
+    expect(service.current()).toBe(false)
+    expect(made.state).toBe(next)
+  })
+
+  test("a new test item ends the old viewer of the same login", () => {
+    const made = new Session()
+    made.read(state({ test_key: "demo:OLD" }))
+    const number = made.viewer.n
+    const service = made.service()
+    made.read(state({ test_key: "demo:NEW" }))
+    expect(made.viewer.n).toBe(number + 1)
+    expect(service.current()).toBe(false)
+  })
+
   test("a viewer is ended once, by a refusal of its own requests only", () => {
     const made = new Session()
     made.read(state())
@@ -99,6 +130,24 @@ describe("what a request of a viewer does", () => {
       await vi.advanceTimersByTimeAsync(10_000)
       expect(sent()).toBe(1)
     }
+  })
+
+  test("every write names the login it was made for", async () => {
+    const named: [string, string | undefined][] = []
+    const made = new Session(async (url, init) => {
+      named.push([url.slice(url.lastIndexOf("/") + 1), (init?.headers as Record<string, string>)["Plangraph-Login"]])
+      return reply({ saved: false, reason: "no" }, 422)
+    })
+    made.read(state())
+    const { answer, later, more, order, undo, profile } = made.service()
+    const { request_id } = request
+    await answer({ request_id, key: "a:b", options: [], text: "x", replaces: 0, shown: "" })
+    await later({ request_id, key: "a:b", day: "", replaces: 0 })
+    await more({ request_id, key: "a:b", text: "x", replaces: 0, shown: "" })
+    await order(request)
+    await undo({ request_id, replaces: 5 })
+    await profile({ request_id, name: "", colours: "system", order: [], replaces: 0 })
+    expect(named).toEqual(["answer", "later", "more", "order", "undo", "profile"].map((path) => [path, "alex"]))
   })
 
   test("nothing is sent for a viewer who is gone already", async () => {

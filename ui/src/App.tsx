@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { noGroups, phaseKey, projectName, resolvePhase, type GroupsFile } from "@/data/groups"
 import type { Failure, Loaded } from "@/data/load"
 import type { Item, PlanFile } from "@/data/plan"
@@ -24,6 +24,7 @@ import { lazyPage } from "@/shell/lazyPage"
 import { Note } from "@/shell/Note"
 import { Search } from "@/shell/Search"
 import { Shell, type Crumb } from "@/shell/Shell"
+import { UserMenu } from "@/shell/UserMenu"
 
 // Each page loads its own script, so that the browser loads only what the opened page needs.
 const HistoryPage = lazyPage(() => import("@/pages/HistoryPage").then((m) => m.HistoryPage))
@@ -89,10 +90,10 @@ export const unavailable = (file: Loaded<unknown> & { ok: false }, what: string,
 
 export function App() {
   const hash = useHash()
-  const data = useData()
   const owner = useOwner()
+  const data = useData(owner.person)
   const published = data.plan?.ok ? data.plan.data : null
-  const { items, learn } = useNewerQuestions(published?.items ?? NO_ITEMS)
+  const { items, learn } = useNewerQuestions(published?.items ?? NO_ITEMS, owner.person, owner.viewer.login)
   // A question that the service has shown to be newer replaces its item here, before anything reads it.
   const plan = useMemo(() => published && { ...published, items }, [published, items])
   const groups = useMemo(() => (data.groups?.ok ? data.groups.data : noGroups()), [data.groups])
@@ -116,8 +117,6 @@ export function App() {
   const colours = useMemo(() => projectColours(plan?.items ?? NO_ITEMS), [plan])
   // Also where the address stays, a chosen search result asks the graph for its card.
   const [picked, setPicked] = useState<{ box: string } | null>(null)
-  const view = useState<QuestionsView>({ project: null, show: "all" })
-  const pastView = useState<PastView>(ALL_PAST)
   const order = owner.state?.order ?? null
   const saved = useMemo(() => (owner.state ? savedKeys(owner.state) : undefined), [owner.state])
   const questions = useMemo(
@@ -127,12 +126,6 @@ export function App() {
   const answers = useAnswers(owner, learn)
   // Until the saved answers have been read once, the number would count answered questions too.
   const waiting = questions && owner.state?.canWrite ? sections(questions, saved, reminders(reminding(owner.state), now)).waiting.length : null
-  /** The question that was open last, while the pages of the questions are. */
-  const cameFrom = useRef<string | null>(null)
-  useEffect(() => {
-    if (route.page !== "questions") cameFrom.current = null
-    else if (route.key !== null) cameFrom.current = route.key
-  }, [route])
   // The old page's address becomes the address of the item in its project.
   const oldKey = route.page === "item" ? route.key : null
   useEffect(() => {
@@ -148,8 +141,10 @@ export function App() {
       path={pathOf(route, groups, plan?.items ?? NO_ITEMS)}
       generated={plan?.generated ?? null}
       headSeq={plan?.headSeq ?? null}
+      user={<UserMenu key={owner.viewer.login ?? ""} owner={owner} groups={groups} />}
       search={
         <Search
+          key={owner.person}
           items={searched}
           nameOf={(project) => projectName(groups, project)}
           plainOf={(item) => plainTitle(groups, item)}
@@ -162,8 +157,8 @@ export function App() {
         />
       }
     >
-      <div className="flex h-full flex-col">
-        <Page {...{ route, address: hash, picked, data, plan, groups, owner, answers, questions, now, cameFrom, view, pastView }} />
+      <div key={owner.person} className="flex h-full flex-col">
+        <Page {...{ route, address: hash, picked, data, plan, groups, owner, answers, questions, now }} />
       </div>
     </Shell>
     </Colours>
@@ -184,13 +179,18 @@ interface PageProps {
   answers: Answers
   questions: Question[] | null
   now: number
-  cameFrom: RefObject<string | null>
-  /** What the list of questions is narrowed to; it lasts while one of them is open. */
-  view: [QuestionsView, Dispatch<SetStateAction<QuestionsView>>]
-  pastView: [PastView, Dispatch<SetStateAction<PastView>>]
 }
 
-function Page({ route, address, picked, data, plan, groups, owner, answers, questions, now, cameFrom, view, pastView }: PageProps) {
+function Page({ route, address, picked, data, plan, groups, owner, answers, questions, now }: PageProps) {
+  /** What the list of questions is narrowed to; it lasts while one of them is open. */
+  const view = useState<QuestionsView>({ project: null, show: "all" })
+  const pastView = useState<PastView>(ALL_PAST)
+  /** The question that was open last, while the pages of the questions are. */
+  const cameFrom = useRef<string | null>(null)
+  useEffect(() => {
+    if (route.page !== "questions") cameFrom.current = null
+    else if (route.key !== null) cameFrom.current = route.key
+  }, [route])
   const planNote = !data.plan ? "Loading the plan…" : data.plan.ok ? null : unavailable(data.plan, "the plan", "plan.json")
   const unread = plan && plan.unreadable > 0 && <Note>{plan.unreadable} entries of plan.json could not be read and are not shown.</Note>
   // The settings come from their own file.

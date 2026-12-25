@@ -79,6 +79,7 @@ export function Shell({
   generated,
   headSeq,
   search,
+  user,
   children,
 }: {
   route: Route
@@ -87,6 +88,7 @@ export function Shell({
   generated: string | null
   headSeq: number | null
   search: ReactNode
+  user?: ReactNode
   children: ReactNode
 }) {
   return (
@@ -95,6 +97,7 @@ export function Shell({
         <PageLinks current={route.page} waiting={waiting} className="flex gap-1 max-sm:hidden" link="flex h-10 items-center gap-1.5 px-3 text-sm max-lg:px-2" />
         {search}
         <Stamp generated={generated} headSeq={headSeq} />
+        {user}
       </header>
       <nav aria-label="Path" data-testid="path" className="flex min-w-0 items-center gap-1 overflow-x-auto border-b px-3 text-sm sm:px-4">
         {path.map((crumb, i) => (

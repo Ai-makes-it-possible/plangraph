@@ -73,10 +73,10 @@ test("the stub refuses two options where only one can be chosen", async ({ app, 
   await app.open("#/questions")
   const send = (key: string, options: string[]) => {
     const body = { request_id: crypto.randomUUID(), key, options, text: "", replaces: 0, shown: digestOf(file.find((i) => i.key === key)!) }
-    return page.evaluate(async (text) => {
-      const response = await fetch("/next/api/answer", { method: "POST", headers: { "Content-Type": "application/json" }, body: text })
+    return page.evaluate(async ({ text, login }) => {
+      const response = await fetch("/next/api/answer", { method: "POST", headers: { "Content-Type": "application/json", "Plangraph-Login": login }, body: text })
       return [response.status, ((await response.json()) as { saved: boolean }).saved]
-    }, JSON.stringify(body))
+    }, { text: JSON.stringify(body), login: service.login })
   }
   expect(await send("harbour:Q-COLOUR", ["blue", "green"])).toEqual([422, false])
   expect(await send("harbour:Q-DAYS", ["mon", "fri"])).toEqual([200, true])
@@ -88,4 +88,20 @@ test("a waiting question of a hidden project has its row and counts in the menu"
   await expect(row(page, "harbour:Q-COLOUR")).toBeVisible()
   await expect(row(page, "harbour:Q-DAYS")).toBeVisible()
   await expect(count(page)).toHaveText("3")
+})
+
+test("the stub refuses a write that names no login", async ({ app, page }) => {
+  await app.open("#/questions")
+  const key = "harbour:Q-COLOUR"
+  const body = { request_id: crypto.randomUUID(), key, options: ["blue"], text: "", replaces: 0, shown: digestOf(file.find((i) => i.key === key)!) }
+  const status = await page.evaluate(async (body) => {
+    const response = await fetch("/next/api/answer", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    })
+    return response.status
+  }, body)
+  expect(status).toBe(403)
+  expect(service.answers).toEqual({})
 })

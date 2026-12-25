@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test"
 import { harbourGroups, harbourItems, item, plan } from "./support/fixtures.ts"
+import { Stub } from "./support/owner.ts"
 import { moving, painted, still } from "./support/painted.ts"
 import { expect, noSidewaysOverflow, test, touchTargets, type App } from "./support/test.ts"
 
@@ -266,6 +267,16 @@ const GRAPH = `${PAGE} GroupCanvas Canvas engine elk-worker.min`
 /** Every page by an address of its own, what shows that it stands, the scripts it may ask for, and whether a graph is asked for. */
 const PAGES: { name: string; hash: string; stands: (page: Page) => Promise<unknown>; scripts: string; draws?: true; onPhone?: true }[] = [
   { name: "projects", hash: "#/", stands: (page) => expect(page.getByTestId("project-row").first()).toBeVisible(), scripts: LIST },
+  {
+    name: "profile menu",
+    hash: "#/projects",
+    stands: async (page) => {
+      await page.getByRole("button", { name: "Signed in as Alex" }).click()
+      await expect(page.getByTestId("user-panel")).toBeVisible()
+      await expect(page.getByTestId("project-row").first()).toBeVisible()
+    },
+    scripts: LIST,
+  },
   { name: "a project", hash: PROJECT, stands: painted, draws: true, scripts: GRAPH },
   { name: "a project without groups", hash: "#/project/field-notes", stands: (page) => expect(page.getByText("No item of this project is in a group.")).toBeVisible(), scripts: PAGE },
   { name: "a project on a phone, as its list", hash: PROJECT, stands: (page) => expect(page.getByTestId("group-list")).toBeVisible(), onPhone: true, scripts: PAGE },
@@ -293,6 +304,9 @@ const PAGES: { name: string; hash: string; stands: (page: Page) => Promise<unkno
 // The sum of all files may reach 1 MB; what a reader's browser loads for one page may not pass 700 kB.
 test("UI-FLOW-SCALE: the scripts stay within 700 kB compressed", async ({ app, page }, info) => {
   test.skip(info.project.name !== "desktop", "one check is enough")
+  const service = new Stub()
+  service.profile = { name: "Alex", colours: "system", order: [], seq: 1 }
+  await service.attach(page)
   const { readdir, readFile } = await import("node:fs/promises")
   const { gzipSync } = await import("node:zlib")
   const folder = new URL("../dist/assets/", import.meta.url)

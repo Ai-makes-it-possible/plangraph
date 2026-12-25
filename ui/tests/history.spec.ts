@@ -29,6 +29,17 @@ const rows = (page: Page) => page.getByRole("list", { name: "History" }).getByTe
 const rowOf = (page: Page, key: string) => page.locator(`[data-testid="past"][data-key="${key}"]`)
 const keys = (page: Page) => rows(page).evaluateAll((all) => all.map((row) => row.getAttribute("data-key")))
 
+test("a refused history read ends the viewer and drops its data", async ({ app, page }) => {
+  await page.route("**/next/api/history", async (route) => {
+    await page.route("**/plan.json", (file) => file.fulfill({ status: 403 }))
+    await route.fulfill({ status: 403 })
+  })
+  await app.open("#/questions/history")
+  await expect(page.getByText("plan.json could not be read.")).toBeVisible()
+  await expect(page.getByRole("button", { name: "Signed in as alex" })).toHaveCount(0)
+  await expect(rows(page)).toHaveCount(0)
+})
+
 test("the history lists what was answered, done or cancelled, newest first, in portions", async ({ app, page }) => {
   await app.open("#/questions")
   await page.getByRole("navigation", { name: "Parts" }).getByRole("link", { name: "History" }).click()

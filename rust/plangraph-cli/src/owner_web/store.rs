@@ -2,6 +2,7 @@
 //! effect, what an item takes and what the commands read. `handle` runs one admitted request
 //! of the page, whose work is in `requests`. The doors in `serve` come first.
 use super::requests::{Memory, Session};
+use super::rights::Who;
 use super::Config;
 use crate::fleet_msg::endpoint::Keeper;
 use crate::fleet_msg::{rows, Failure};
@@ -24,7 +25,7 @@ pub(super) const BODY_MAX: usize = 4096;
 /// Rows of one `messages` response of the keeper.
 const PAGE: usize = 1000;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) enum Action {
     State,
     Answer,
@@ -32,6 +33,7 @@ pub(super) enum Action {
     Undo,
     Later,
     More,
+    Profile,
     History,
 }
 
@@ -68,6 +70,10 @@ pub(super) trait Body: Serialize + DeserializeOwned + PartialEq {
     const KIND: &'static str;
     /// Answers chain per item key; the order has one chain under the empty key.
     const KEYED: bool;
+    /// What tells one chain of rows from another: the key, for a test row also who wrote it.
+    fn chain(key: &str, _login: &str) -> String {
+        key.into()
+    }
     /// `v`, `kind` and `source`.
     fn header(&self) -> (u8, &str, &str);
     fn replaces(&self) -> i64;
@@ -304,10 +310,11 @@ impl<B: Body> Chains<B> {
     /// A row takes effect only when it replaces the row in effect before it, so a late or
     /// second write changes nothing.
     fn take(&mut self, row: Row<B>, took: &mut impl FnMut(&Row<B>)) {
-        if row.body.replaces() == self.head(&row.key) {
+        let chain = B::chain(&row.key, row.body.saved_by().0);
+        if row.body.replaces() == self.head(&chain) {
             took(&row);
-            self.hidden.remove(&row.key);
-            self.rows.insert(row.key.clone(), row);
+            self.hidden.remove(&chain);
+            self.rows.insert(chain, row);
         }
     }
 
@@ -324,13 +331,14 @@ impl<B: Body> Chains<B> {
     fn cannot_read(&mut self, row: &Value, seq: i64) {
         let key = row["key"].as_str().unwrap_or_default();
         self.unreadable.push(json!({"seq": seq, "key": key}));
-        let chain = if B::KEYED { key } else { "" };
+        let login = row["body"]["login"].as_str().unwrap_or_default();
+        let chain = B::chain(if B::KEYED { key } else { "" }, login);
         let replaced = row["body"]["replaces"].as_i64();
-        if (B::KEYED && chain.is_empty()) || replaced.is_some_and(|old| old != self.head(chain)) {
+        if (B::KEYED && key.is_empty()) || replaced.is_some_and(|old| old != self.head(&chain)) {
             return;
         }
-        self.rows.remove(chain);
-        self.hidden.insert(chain.into(), seq);
+        self.rows.remove(&chain);
+        self.hidden.insert(chain, seq);
     }
 }
 
@@ -678,7 +686,7 @@ pub(super) fn handle(
     keeper: &Keeper,
     memory: &Memory,
     deadline: Instant,
-    login: &str,
+    (who, login): (&Who, &str),
     action: Action,
     body: &[u8],
 ) -> Reply {
@@ -689,14 +697,23 @@ pub(super) fn handle(
         deadline,
         login,
     };
-    match action {
-        Action::State => session.state(),
-        Action::Answer => session.answer(body),
-        Action::Order => session.order(body),
-        Action::Undo => session.undo(body),
-        Action::Later => session.later(body),
-        Action::More => session.more(body),
-        Action::History => session.history(),
+    match (who, action) {
+        // The test login reaches none of the owner's functions.
+        (Who::Test(key), Action::State) => session
+            .test_state(key)
+            .map(|state| session.signed_in(who, state, None)),
+        (Who::Test(key), Action::Answer) => session.test_answer(key, body),
+        (Who::Owner, Action::Answer) => session.answer(body),
+        (Who::Owner, Action::Order) => session.order(body),
+        (Who::Owner, Action::Undo) => session.undo(body),
+        (Who::Owner, Action::Later) => session.later(body),
+        (Who::Owner, Action::More) => session.more(body),
+        // It refuses another login itself.
+        (Who::Owner | Who::Reader(_) | Who::Other, Action::History) => session.history(),
+        (Who::Owner, Action::Profile) => session.save_profile(&[], body),
+        (Who::Reader(projects), Action::Profile) => session.save_profile(projects, body),
+        (Who::Owner | Who::Reader(_) | Who::Other, Action::State) => session.state(who),
+        _ => Err(refuse(403, "the login may not do this")),
     }
     .unwrap_or_else(|refusal| refusal)
 }
