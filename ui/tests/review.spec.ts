@@ -1,6 +1,7 @@
 // Browser tests of the review findings; the number or letter in a title is the finding's.
 import type { Page } from "@playwright/test"
 import { harbourGroups, harbourItems, item, plan, pullRow, pullsFile, stamp } from "./support/fixtures.ts"
+import { endGraphDrag } from "./support/graph-drag.ts"
 import { moving, painted, still } from "./support/painted.ts"
 import { expect, noSidewaysOverflow, test, type App } from "./support/test.ts"
 
@@ -55,7 +56,7 @@ async function pan(page: Page, dx: number, dy: number) {
   await page.mouse.move(view.x + 6, view.y + view.height - 6)
   await page.mouse.down()
   await page.mouse.move(view.x + 6 + dx, view.y + view.height - 6 + dy, { steps: 5 })
-  await page.mouse.up()
+  await endGraphDrag(page)
 }
 
 test("1: a panel that opens or closes and a window that changes keep centre and zoom", async ({ app, page }) => {
