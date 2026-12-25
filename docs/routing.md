@@ -367,13 +367,15 @@ on cards without a credential part, including high and witness-required reviews
 (D-7461, D-7758, D-7765).
 Muse Ember on OpenCode Go and its Meta fallback come first, followed by Gemini
 Hydrogen high while it has quota, then direct Claude Sonnet 5.6 at high effort.
-The remaining admitted legs follow their earlier relative order, with SubQ last
-on ordinary cards. The direct Sonnet leg ID stays `claude-sonnet-5-5-high`.
+The remaining admitted legs follow their earlier relative order. On ordinary
+cards SubQ follows them; only the Argon legs and the legs outside the review
+order come after it. The direct Sonnet leg ID stays `claude-sonnet-5-5-high`.
 Credential parts and a paused Antigravity harness retain the D-7209
 provider-availability gate for Claude.
 
-Credential cards require two-family coverage in the base review order. A card with
-`required_review_pair` requires two families using the required chain.
+A card with a credential part (`auth` or `secrets`) and a card with
+`required_review_pair` get two families from the required chain (D-7461,
+D-7758, D-7765); with fewer than two admitted families the plan is refused.
 `plangraph review --seats` and the
 review of a native writer run set that field. When the seat's admission slots are full,
 the two weak seats launch as a group. A run with no verdict tries the smart alternates

@@ -756,7 +756,7 @@ def plan_spawn(card, *, role, writer_families=(), exclude_families=(), leg_reade
         ))
     if native_review:
         ordered.sort(key=lambda leg: (
-            (0 if large_context else 2) if leg.family == "subq" else 1,
+            0 if (large_context and leg.family == "subq") else 1,
             len(REVIEW_ORDER) + 2 + REVIEW_ORDER.index(leg.id) if leg.id in (REVIEW_ARGON_LOW, REVIEW_ARGON)
             else REVIEW_ORDER.index(leg.id) if leg.id in REVIEW_ORDER
             else len(REVIEW_ORDER) + (leg.id in LOW_RISK_ONLY_LEGS),
@@ -777,7 +777,7 @@ def plan_spawn(card, *, role, writer_families=(), exclude_families=(), leg_reade
         seats, coverage, open_parts = pick_seats(
             sorted(ordered, key=lambda leg: seat_order.get(leg.id, len(seat_order))), writer_set, high=high)
     seat_policy = None
-    requires_pair = role == "review" and card.get("required_review_pair") is True
+    requires_pair = role == "review" and (card.get("required_review_pair") is True or sensitive_review)
     if requires_pair:
         ordered, seats, coverage = required_review_pair(ordered, skipped, writer_set)
         open_parts = []

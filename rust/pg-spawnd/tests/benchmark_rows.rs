@@ -125,10 +125,10 @@ print(json.dumps({'seeded': seeded, 'rows': list(rows), 'measured': measured, 'b
             "gpt-6.2-sol-medium",
             "mimo-v2.6-pro",
             "opencode-deepseek-v4.1-flash-free",
+            "opencode-go-subq-savant",
             "agy-gpt-oss-120b",
             "agy-gemini-4-argon-low",
             "agy-gemini-4-argon-medium",
-            "opencode-go-subq-savant",
         ]
     );
     let ambient = &result["ambient"]["plan"];

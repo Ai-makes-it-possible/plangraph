@@ -59,12 +59,13 @@ print(json.dumps(admission))
     );
     let muse = "opencode-go-muse-ember";
     let credential = admission["credential"].as_array().unwrap();
+    let deepseek = "opencode-go-deepseek-v4-flash";
     for (case, seats) in credential.iter().zip([
-        vec![muse],
-        vec![muse],
-        vec![muse],
-        vec![sonnet],
-        vec![muse, "opencode-go-deepseek-v4-flash"],
+        [muse, deepseek],
+        [muse, "opencode-go-subq-savant"],
+        [muse, sonnet],
+        [deepseek, sonnet],
+        [muse, deepseek],
     ]) {
         assert_eq!(case["seats"], serde_json::json!(seats));
         assert!(case["error"].is_null(), "{case}");
@@ -155,9 +156,9 @@ print(json.dumps(dict(snapshot=snapshot, legacy=legacy_state, gemini_only=gemini
             "opencode-go/deepseek-v4.1-flash",
             "mimo/mimo-v2.6-pro", // the MiMo Pro review leg with read-only tools
             "opencode/deepseek-v4.1-flash-free",
+            "opencode-go/subq-savant-1.4-free",
             "gemini-4-argon-low",
-            "gemini-4-argon-medium",
-            "opencode-go/subq-savant-1.4-free"
+            "gemini-4-argon-medium"
         ]
     );
     let without_pool: Vec<&str> = initial

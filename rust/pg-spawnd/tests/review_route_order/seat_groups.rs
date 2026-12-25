@@ -79,7 +79,9 @@ fn spawn_group(writers: &[&str], card: Value, dry_run: bool, mut case: Value) ->
     case["writers"] = json!(writers);
     case["card"] = card;
     case["dry_run"] = json!(dry_run);
+    let policy = test_python::cargo_binary("plangraph").expect("build the routing policy CLI");
     let output = test_python::command()
+        .env("PLANGRAPH_BIN", policy)
         .current_dir(state.path())
         .env("HOME", state.path())
         .env("XDG_CONFIG_HOME", state.path())
@@ -134,19 +136,32 @@ fn a_witness_required_review_refuses_unwitnessed_launches() {
     assert_eq!(result["calls"], json!([]));
 }
 
-/// An explicit secrets tag uses the first admitted non-GPT seat and its default effort.
+/// Verify the dry run assigns exactly the expected pair, each seat covering the writers.
+fn assert_dry_pair(group: &Value, expected: [(&str, &str); 2]) {
+    let seats = group["seats"].as_array().unwrap();
+    assert_eq!(seats.len(), 2, "{group}");
+    for (index, (seat, (id, family))) in seats.iter().zip(expected).enumerate() {
+        assert_eq!(seat["status"], "dry_run", "{seat}");
+        assert_eq!(seat["chosen_leg"]["id"], id, "{seat}");
+        assert_eq!(seat["chosen_leg"]["family"], family, "{seat}");
+        assert_eq!(group["seat_coverage"][index]["leg"], id, "{group}");
+    }
+}
+
+/// An explicit secrets tag dispatches the two admitted families that do not train.
 #[test]
 fn a_credential_tag_routes_an_independent_dry_run_seat() {
     let group = spawn_group(&["gpt"], json!({"risk_tags":["secrets"]}), true, json!({}));
-    assert_dry_seat(
+    assert_dry_pair(
         &group["group"],
-        "opencode-go-muse-ember",
-        "muse",
-        Value::Null,
+        [
+            (MUSE, "muse"),
+            ("opencode-go-deepseek-v4-flash", "deepseek"),
+        ],
     );
 }
 
-/// An authentication path uses the first admitted independent seat.
+/// An authentication path dispatches the first admitted independent pair.
 #[test]
 fn an_authentication_path_routes_an_independent_dry_run_seat() {
     let group = spawn_group(
@@ -155,7 +170,10 @@ fn an_authentication_path_routes_an_independent_dry_run_seat() {
         true,
         json!({}),
     );
-    assert_dry_seat(&group["group"], MUSE, "muse", Value::Null);
+    assert_dry_pair(
+        &group["group"],
+        [(MUSE, "muse"), ("opencode-go-subq-savant", "subq")],
+    );
     assert_eq!(
         group["group"]["seats"][0]["plan"]["effort"]["risk_band"],
         "critical"
@@ -197,12 +215,16 @@ fn a_credential_diff_ref_is_read_during_spawn_dry_run() {
             true,
             json!({}),
         );
-        assert_dry_seat(&group["group"], MUSE, "muse", Value::Null);
         let seat = &group["group"]["seats"][0];
         assert_eq!(seat["given_writer_families"], inferred, "{seat}");
         if head == "HEAD" {
+            assert_dry_pair(
+                &group["group"],
+                [(MUSE, "muse"), ("opencode-go-subq-savant", "subq")],
+            );
             assert_eq!(seat["plan"]["effort"]["risk_band"], "high");
         } else {
+            assert_dry_seat(&group["group"], MUSE, "muse", Value::Null);
             assert_ne!(seat["plan"]["effort"]["risk_band"], "high");
         }
     }

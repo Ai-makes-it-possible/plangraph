@@ -75,10 +75,10 @@ fn ids(rows: &Value) -> Vec<&str> {
 #[test]
 fn full_review_routes_keep_their_admission_boundaries() {
     let cases = [
-        ("openai", &[][..], "opencode-go-muse-ember agy-gemini-4-hydrogen-high claude-sonnet-5-5-high opencode-go-deepseek-v4-flash mimo-v2.6-pro opencode-deepseek-v4.1-flash-free mimo-v2.6-flash agy-gemini-4-argon-low agy-gemini-4-argon-medium opencode-go-subq-savant"),
-        ("gemini", &[][..], "opencode-go-muse-ember claude-sonnet-5-5-high opencode-go-deepseek-v4-flash gpt-6.2-sol-medium mimo-v2.6-pro opencode-deepseek-v4.1-flash-free mimo-v2.6-flash cx-gpt-6-luna agy-gpt-oss-120b opencode-go-subq-savant"),
-        ("claude", &[][..], "opencode-go-muse-ember agy-gemini-4-hydrogen-high opencode-go-deepseek-v4-flash gpt-6.2-sol-medium mimo-v2.6-pro opencode-deepseek-v4.1-flash-free mimo-v2.6-flash cx-gpt-6-luna agy-gpt-oss-120b agy-gemini-4-argon-low agy-gemini-4-argon-medium opencode-go-subq-savant"),
-        ("claude", &["deepseek"][..], "opencode-go-muse-ember agy-gemini-4-hydrogen-high gpt-6.2-sol-medium mimo-v2.6-pro mimo-v2.6-flash cx-gpt-6-luna agy-gpt-oss-120b agy-gemini-4-argon-low agy-gemini-4-argon-medium opencode-go-subq-savant"),
+        ("openai", &[][..], "opencode-go-muse-ember agy-gemini-4-hydrogen-high claude-sonnet-5-5-high opencode-go-deepseek-v4-flash mimo-v2.6-pro opencode-deepseek-v4.1-flash-free mimo-v2.6-flash opencode-go-subq-savant agy-gemini-4-argon-low agy-gemini-4-argon-medium"),
+        ("gemini", &[][..], "opencode-go-muse-ember claude-sonnet-5-5-high opencode-go-deepseek-v4-flash gpt-6.2-sol-medium mimo-v2.6-pro opencode-deepseek-v4.1-flash-free mimo-v2.6-flash opencode-go-subq-savant cx-gpt-6-luna agy-gpt-oss-120b"),
+        ("claude", &[][..], "opencode-go-muse-ember agy-gemini-4-hydrogen-high opencode-go-deepseek-v4-flash gpt-6.2-sol-medium mimo-v2.6-pro opencode-deepseek-v4.1-flash-free mimo-v2.6-flash opencode-go-subq-savant cx-gpt-6-luna agy-gpt-oss-120b agy-gemini-4-argon-low agy-gemini-4-argon-medium"),
+        ("claude", &["deepseek"][..], "opencode-go-muse-ember agy-gemini-4-hydrogen-high gpt-6.2-sol-medium mimo-v2.6-pro mimo-v2.6-flash opencode-go-subq-savant cx-gpt-6-luna agy-gpt-oss-120b agy-gemini-4-argon-low agy-gemini-4-argon-medium"),
     ];
     let registry = "opencode-go-muse-ember opencode-meta-muse-ember agy-gemini-4-hydrogen-high \
                     claude-sonnet-5-5-high opencode-go-deepseek-v4-flash gpt-6.2-sol-medium mimo-v2.6-pro \
@@ -284,6 +284,69 @@ fn review_quota_fallback_keeps_muse_meta_gemini_sonnet_order() {
     }
 }
 
+const DEEPSEEK: &str = "opencode-go-deepseek-v4-flash";
+const SUBQ: &str = "opencode-go-subq-savant";
+const CREDENTIAL_CASES: [(&str, &str, &str); 4] = [
+    ("gpt", "openai", "secrets"),
+    ("gpt", "openai", "auth"),
+    ("claude", "anthropic", "secrets"),
+    ("claude", "anthropic", "auth"),
+];
+
+/// A credential part asks for two independent families that both cover the writer.
+#[test]
+fn a_credential_card_gets_an_independent_pair() {
+    for (writer, keeper_family, tag) in CREDENTIAL_CASES {
+        let plan = route(writer, json!({"risk_tags":[tag]}));
+        assert!(plan["error"].is_null(), "{plan}");
+        assert_eq!(ids(&plan["seats"]), [MUSE, DEEPSEEK], "{plan}");
+        assert_ne!(plan["seats"][0]["family"], plan["seats"][1]["family"]);
+        assert_eq!(
+            plan["coverage"],
+            json!([{"leg": MUSE, "covers": [keeper_family]},
+                   {"leg": DEEPSEEK, "covers": [keeper_family]}])
+        );
+        let legs = plan["legs"].as_array().unwrap();
+        assert!(legs.iter().all(|leg| leg["family"] != writer), "{plan}");
+        assert!(legs.iter().all(|leg| leg["trains"] == false), "{plan}");
+    }
+}
+
+/// With one family left, a credential card is refused and never seats that family alone.
+#[test]
+fn a_credential_card_with_one_family_left_is_refused() {
+    for (writer, _, tag) in CREDENTIAL_CASES {
+        let card = json!({"risk_tags":[tag]});
+        let mut banned: Vec<String> = route(writer, card.clone())["legs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|leg| leg["family"].as_str().unwrap().to_owned())
+            .filter(|family| family != "muse")
+            .collect();
+        banned.extend(["claude", "gemini", "subq"].map(str::to_owned));
+        let case = json!({"writers":[writer], "card":card, "down":[], "banned":banned});
+        let plan = python(ROUTE, &case.to_string());
+        let legs = plan["legs"].as_array().unwrap();
+        assert!(!legs.is_empty(), "{plan}");
+        assert!(legs.iter().all(|leg| leg["family"] == "muse"), "{plan}");
+        assert_eq!(plan["error"], "two distinct review families unavailable");
+        assert_eq!(plan["seats"], json!([]), "{plan}");
+    }
+}
+
+/// High risk and a required witness alone still ask for one seat.
+#[test]
+fn high_and_witness_cards_without_a_credential_part_get_one_seat() {
+    for writer in ["gpt", "claude"] {
+        for card in [json!({"risk":"high"}), json!({"witness_required":true})] {
+            let plan = route(writer, card);
+            assert!(plan["error"].is_null(), "{plan}");
+            assert_eq!(ids(&plan["seats"]), [MUSE], "{plan}");
+        }
+    }
+}
+
 /// The credential lock applies while either primary pool can still serve.
 #[test]
 fn credential_reviews_keep_the_claude_lock_and_training_fence() {
@@ -310,8 +373,6 @@ fn credential_reviews_keep_the_claude_lock_and_training_fence() {
 /// Preserve the second chain seat and the DeepSeek substitute when SubQ cannot serve.
 #[test]
 fn a_required_pair_card_gets_two_families() {
-    const SUBQ: &str = "opencode-go-subq-savant";
-    const DEEPSEEK: &str = "opencode-go-deepseek-v4-flash";
     for (writer, down, second) in [
         ("gpt-6.2-sol", &[][..], SUBQ),
         ("claude-sonnet-5-6", &[][..], SUBQ),
