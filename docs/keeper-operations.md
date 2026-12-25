@@ -88,6 +88,11 @@ ISO datetime (entries at or after it, UTC). The text is a pure function of the e
 
 The installed `plangraph live-page follow` command records an incident on `plangraph:PH-UI-STABLE` when the render head stays behind main or a fetch or Git failure prevents a fresh comparison for more than 24 hours. `PLANGRAPH_ALARM_ITEM` can override the incident item. See the [live-page deployment](../deploy/README.md#live-page).
 
+The [Settings page](settings-page.md) lists Keeper-related settings and shows which are in force
+where a running value is available. The publisher reads the repository and local configuration
+files named in `configuration/settings-page.toml` and uses reports from running services, hiding
+secret values before publication.
+
 ## Plan metadata audit (PG-AUDIT-META, D-1012/D-1013)
 
 `audit_meta(principal, project=None, stale_days=3)` (`store_audit_meta.py`; the pure logic, the text render and the
