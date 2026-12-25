@@ -332,6 +332,35 @@ fn the_agent_list_gives_places_and_models_per_computer() {
     assert_eq!(silent["answered_at"], "2030-01-01T08:00:00Z");
 }
 
+/// A missing process table leaves a model gap, while unavailable disk numbers do not.
+#[test]
+fn model_coverage_depends_on_the_process_table_and_not_the_disks() {
+    let mut fixture = standard();
+    let disk = json!({"source":"disks","reason":"unreadable"});
+    let process = json!({"source":"processes","reason":"missing"});
+    for (failed, in_force) in [(json!([disk]), "yes"), (json!([disk, process]), "unknown")] {
+        fixture.agents = Some(
+            json!({"hosts":[{"host":"alpha","readable":true,"collected_at":"2030-01-02T11:59:00Z",
+                "failed_sources":failed,"agents":[]}]})
+            .to_string()
+            .into_bytes(),
+        );
+        let document = fixture.document();
+        for kind in ["writer_model", "reviewer_model"] {
+            let model = row(&document, &format!("agents.json#alpha.{kind}"));
+            assert_eq!(model["in_force"], in_force, "{model}");
+            if in_force == "unknown" {
+                assert_eq!(
+                    model["reason"],
+                    "a part of the agent list could not be read"
+                );
+            } else {
+                assert_eq!(model["running"], "none at work");
+            }
+        }
+    }
+}
+
 #[test]
 fn a_tree_without_the_list_publishes_no_settings() {
     let empty = tempfile::tempdir().unwrap();

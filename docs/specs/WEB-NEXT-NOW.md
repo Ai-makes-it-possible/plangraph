@@ -33,6 +33,7 @@ Added in batch ui-15: the collector publishes the role, the age of the last sign
 ## Tests
 
 `ui/tests/now.spec.ts` (Playwright, three sizes); `agent_view_signs_tests.rs` for the sign of life and the limits, which it holds to the watchdog's line.
+The silent-writer test launches a real supervised process with plain confinement so it also runs without a systemd user manager.
 
 ## Non-goals
 
