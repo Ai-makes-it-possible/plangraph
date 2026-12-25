@@ -1,0 +1,5 @@
+["plangraph oversight run --check sessions.waiting"]
+documentation = "docs/operations/oversight-inbox.md#sessions-waiting"
+
+["plangraph oversight writers"]
+documentation = "docs/operations/oversight-inbox.md#sessions-waiting"

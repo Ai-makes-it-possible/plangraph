@@ -576,6 +576,7 @@ The keeper host runs oversight every minute. The [oversight inbox guide](operati
 covers schedules, collection, acknowledgements and the failed-unit baseline.
 The same guide describes `units.service-failed` (one line per failed manifest
 unit) and `keeper.waiting`, which replaced the Python oversight-check unit.
+[`sessions.waiting`](operations/oversight-inbox.md#sessions-waiting) reports a project that stands still.
 A failed unit of the manifest is named also when its file is gone, and a forced
 `oversight run --check host.load` neither files nor clears the overflow finding and takes up no line to send.
 On workers, `plangraph oversight run --check feeder.notice` reads persisted feeder
@@ -937,6 +938,11 @@ folder that is no member is not read. Each registered hook program also carries 
 `host-binaries` mark, so a controller installed earlier stages it too. A
 controller that cannot read a newer candidate's hook settings prints `WARN` and
 leaves that check to the candidate CLI.
+
+One released binary is `fleet-msg`: it runs the fleet bus client that sends
+[urgent lines](operations/oversight-inbox.md), from any folder. A release prints
+the path of a client that is missing. `fleet-msg --version` alone is answered by
+the released program itself, so the health probe needs no checkout.
 
 Each call of the candidate CLI has a time budget: 540 seconds for activation,
 120 seconds for planning, readback and owner lookup. A call that runs out of

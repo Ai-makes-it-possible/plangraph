@@ -22,3 +22,15 @@ pub(super) fn oversight(home: &Path, args: &[&str]) -> String {
     );
     String::from_utf8(output.stdout).unwrap()
 }
+
+/// Put an invented bus client where the default checkout of `home` holds it.
+pub(super) fn bus_client(home: &Path, script: &str) {
+    let tools = home.join("code/plangraph/tools");
+    std::fs::create_dir_all(&tools).unwrap();
+    let name = if cfg!(windows) {
+        "fleet-msg.cmd"
+    } else {
+        "fleet-msg"
+    };
+    pg_worker_core::executable_test_support::write_executable(tools.join(name), script);
+}

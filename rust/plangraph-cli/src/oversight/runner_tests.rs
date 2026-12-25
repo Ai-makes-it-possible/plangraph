@@ -3,7 +3,8 @@ use super::config::{Config, BUILTIN, RUNNER_PERIOD};
 use super::finding::{Severity, Signal};
 use super::inbox::{Reading, Store};
 use super::probe_fake::FakeProbe;
-use super::runner::{record_unrecorded, run_checks, runner_line, Runtime};
+use super::runner::{run_checks, runner_line, Runtime};
+use super::send::record_unrecorded;
 use std::collections::BTreeSet;
 use std::process::Command;
 use std::sync::Arc;
@@ -160,25 +161,30 @@ fn oversight_unit_faults_reach_routing_and_attended_session() {
     };
     let report = run(10_000);
     let mut deliveries = Vec::new();
-    let unrecorded = super::runner::deliver(&store, &report.urgent, |role, line| {
+    let send = |role: &str, line: &str| {
         deliveries.push((role.to_owned(), line.to_owned()));
         Ok(())
-    });
+    };
+    let unrecorded = super::outbox::deliver(&store, &report.urgent, 10_000, send, &mut |_| ());
     assert!(unrecorded.is_empty());
     for role in ["attended-impl", "routing"] {
         let inbox = store.read().unwrap();
-        assert_eq!(inbox.list(role, 10_000).len(), 2);
+        let rows = inbox.list(role, 10_000);
+        assert_eq!(rows.len(), 2);
+        for unit in ["pg-oversight.timer", "pg-oversight.service"] {
+            assert!(rows.iter().any(|row| row.summary.contains(unit)));
+        }
+        // Lines of one role and one check go as one message that counts them.
         let lines: Vec<_> = deliveries
             .iter()
             .filter(|(to, _)| to == role)
             .map(|(_, line)| line.as_str())
             .collect();
-        assert_eq!(lines.len(), 2);
-        assert!(lines.iter().any(|line| line.contains("pg-oversight.timer")));
-        assert!(lines
-            .iter()
-            .any(|line| line.contains("pg-oversight.service")));
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].contains("oversight.unit 2 lines"), "{}", lines[0]);
     }
+    let inbox = store.read().unwrap();
+    assert!(inbox.still_owed("fixture", &[]).is_empty());
     assert!(run(10_360).urgent.is_empty());
 }
 

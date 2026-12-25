@@ -22,6 +22,27 @@ pub struct SiteConfig {
     pub land_app: LandApp,
     pub ci_waiting: CiWaiting,
     pub lab: pg_worker_core::lab_profile::Lab,
+    /// Keeper project name -> its repository and pause, for `sessions.waiting`.
+    pub projects: BTreeMap<String, Project>,
+    pub sessions_waiting: SessionsWaiting,
+}
+
+/// `[projects.NAME]`: one Keeper project.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Project {
+    /// `owner/name` of its `origin`, or only the name.
+    pub repository: Option<String>,
+    /// A paused project is not reported as standing still.
+    pub paused: bool,
+}
+
+/// `[sessions_waiting]`: the state files whose questions are watched.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct SessionsWaiting {
+    /// Paths or `*` patterns; `~/` expands to the home directory.
+    pub state_files: Vec<String>,
 }
 
 /// `plangraph runner waiting`: whose repositories are read for CI jobs no runner takes.
@@ -40,6 +61,8 @@ pub struct Paths {
     /// The host registry read by `pg_worker_core::hosts`.
     pub hosts: String,
     pub keeper_snapshot: String,
+    /// The fleet bus client, when it is not `tools/fleet-msg` of the plangraph checkout.
+    pub fleet_msg: Option<String>,
 }
 
 impl Default for Paths {
@@ -48,6 +71,7 @@ impl Default for Paths {
             checkout: "~/code/plangraph".into(),
             hosts: "~/.config/plangraph/hosts.json".into(),
             keeper_snapshot: "~/.local/share/plangraph/plan.snapshot.json".into(),
+            fleet_msg: None,
         }
     }
 }

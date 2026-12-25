@@ -2,7 +2,7 @@
 //! or cannot be read counts as a full computer.
 
 use super::adapters::{output_within, spawner_listing};
-use super::{lanes, same_host, sources, Env, Policy};
+use super::{lanes, same_host, sources, Env, Policy, Run};
 use serde_json::{json, Value};
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -103,16 +103,23 @@ pub(super) fn records_unreadable(env: &Env, home: &Path) -> bool {
         || any_torn(&lanes::sessions_dir(home, env), whole_session, session)
 }
 
-/// Read every writer of `computer` now: the launcher's sessions, then the spawner's records,
-/// which hold a launch before its session is published. A writer that gave its place back is
-/// listed with that mark. The rows are those of a run listing, each with its host.
-pub(super) fn writers(
+/// One row of this computer's run listing.
+pub(crate) struct ListedRun {
+    pub run: Run,
+    pub row: Value,
+    /// From the spawner's records; else a launcher session that they do not list.
+    pub spawned: bool,
+}
+
+/// Read every run row of this computer now: the launcher's sessions that the spawner does not
+/// list, then the spawner's records, which hold a launch before its session is published. A list
+/// that is partial or cannot be read is an error.
+pub(crate) fn local_rows(
     env: &Env,
     home: &Path,
     repo: &Path,
-    (computer, names): (&str, &Policy),
     read_only: bool,
-) -> Result<Vec<Value>, String> {
+) -> Result<Vec<ListedRun>, String> {
     let roster_failed = Cell::new(false);
     let roster = || {
         let rows = lanes::claude_roster(env).ok().flatten();
@@ -150,17 +157,56 @@ pub(super) fn writers(
     }
     // The spawner's row decides for a run it lists: an ended one's open session holds no place.
     let listed: BTreeSet<&str> = runs.iter().map(|run| run.run_id.as_str()).collect();
-    let mut here: BTreeMap<String, Value> = lanes
+    let unlisted = lanes
         .into_iter()
-        .filter_map(|row| Some((row["run_id"].as_str()?.to_owned(), row)))
-        .filter(|(id, _)| !listed.contains(id.as_str()))
-        .collect();
-    for (row, run) in rows.iter().zip(&runs).filter(|(_, run)| run.writer()) {
-        let mut row = row.clone();
+        .filter(|row| {
+            row["run_id"]
+                .as_str()
+                .is_some_and(|id| !listed.contains(id))
+        })
+        .collect::<Vec<_>>();
+    let lane_runs = sources::read_runs(&json!({ "runs": unlisted.clone() }))?;
+    let spawned = runs.into_iter().zip(rows.iter().cloned());
+    Ok(lane_runs
+        .into_iter()
+        .zip(unlisted)
+        .map(|(run, row)| ListedRun {
+            run,
+            row,
+            spawned: false,
+        })
+        .chain(spawned.map(|(run, row)| ListedRun {
+            run,
+            row,
+            spawned: true,
+        }))
+        .collect())
+}
+
+/// Read every writer of `computer` now. A writer that gave its place back is listed with that
+/// mark. The rows are those of a run listing, each with its host.
+pub(super) fn writers(
+    env: &Env,
+    home: &Path,
+    repo: &Path,
+    (computer, names): (&str, &Policy),
+    read_only: bool,
+) -> Result<Vec<Value>, String> {
+    let mut here = BTreeMap::new();
+    for ListedRun {
+        run,
+        mut row,
+        spawned,
+    } in local_rows(env, home, repo, read_only)?
+    {
+        // An open writer session holds a place whatever its row says.
+        if spawned && !run.writer() {
+            continue;
+        }
         if run.host.is_empty() {
             row["host"] = json!(computer);
         }
-        here.insert(run.run_id.clone(), row);
+        here.insert(run.run_id, row);
     }
     Ok(here
         .into_values()
