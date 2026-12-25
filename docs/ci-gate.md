@@ -167,7 +167,8 @@ queue run and is no Rust input, and a change of it is not docs only. A registere
 checks or the standalone worker use also runs that suite. A test refuses a page that a
 database test names and the registry does not list. The Rust
 workflow replay checks that the host-install test stays in this partition,
-so the host-install test is registered as a Rust input.
+so the host-install test is registered as a Rust input. The two container files of the
+disposable runner (`setup/runner.Dockerfile`, `setup/proxy.Dockerfile`) are compiled into the CLI and are registered too.
 
 Every six hours the schedule runs every suite on the default branch. If a
 successful attempt already recorded full coverage of that exact main commit,
